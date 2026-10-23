@@ -13,3 +13,8 @@ path = "src/main.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+fontdb = "0.24"
+iced = "0.14"
+samar-theme.workspace = true
