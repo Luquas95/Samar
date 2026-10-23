@@ -8,10 +8,12 @@ všechno potřebné je vestavěné, rychlé a laděné do jednoho vzhledu.
 - **Data jsou čisté soubory:** `.md` + YAML frontmatter na disku, žádná databáze jako zdroj pravdy
 - **AMOLED:** černé pozadí `#000000`, zelený text `#00aa00`
 - **Skriptovatelné:** JS bloky přímo v poznámkách (QuickJS), větší rozšíření jako Wasm komponenty
+- **Modulární:** každou funkci mimo jádro jde v Nastavení vypnout a vypnutá nic nestojí
 
 Dokumentace:
 
 - [Architektura](docs/ARCHITECTURE.md)
+- [Rozhodnutí (ADR)](docs/adr/README.md)
 - [Funkce (náhrada pluginů)](docs/FEATURES.md)
 - [Roadmapa](docs/ROADMAP.md)
 - [Vzhled (AMOLED téma)](docs/DESIGN.md)
