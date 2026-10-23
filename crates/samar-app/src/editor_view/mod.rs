@@ -1,0 +1,13 @@
+//! Widget editoru: sazba přes cosmic-text, zalamování řádků, scroll, výběr, schránka a IME.
+//!
+//! Model textu žije v `samar-editor`; tady je stav sazby ([`EditorState`]) a widget, který ho
+//! kreslí a překládá vstup na [`Action`].
+
+pub(crate) mod state;
+mod widget;
+
+pub use state::{Action, EditorState};
+pub use widget::{Colors, editor};
+
+#[cfg(test)]
+mod tests;

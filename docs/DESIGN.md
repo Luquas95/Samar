@@ -29,7 +29,7 @@ Pravidla:
 
 ## Fonty
 
-- Editor i UI: JetBrainsMono Nerd Font (stejný jako ve footu), velikost nastavitelná.
+- Editor i UI: Liberation Sans (SIL OFL), je součástí aplikace, takže funguje na každém systému (včetně Androidu). Velikost je nastavitelná. V `theme.toml` jde nahradit libovolným nainstalovaným fontem, nenalezený font se nahradí Liberation Sans.
 - Volitelně proporcionální font pro režim čtení.
 
 ## `theme.toml`
@@ -57,8 +57,8 @@ purple = "#D2B3FFA6"
 grey   = "#CACFD9A6"
 
 [font]
-ui     = "JetBrainsMono Nerd Font"
-editor = "JetBrainsMono Nerd Font"
+ui     = "Liberation Sans"
+editor = "Liberation Sans"
 size   = 13
 ```
 

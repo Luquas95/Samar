@@ -19,7 +19,7 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [ ] Iced aplikace: prázdné okno, titulek, ikona
 - [ ] `samar-theme`: načtení `theme.toml`, výchozí AMOLED téma
 - [ ] Živý reload tématu po uložení souboru
-- [ ] Načtení fontu JetBrainsMono Nerd Font + fallback
+- [ ] Vestavěný font Liberation Sans jako výchozí, vlastní font z `theme.toml` + fallback
 - [ ] Základní layout: levý panel | editor | pravý panel, měnitelná šířka
 
 ### 0.3 Prototyp editoru
