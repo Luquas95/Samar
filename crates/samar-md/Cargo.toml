@@ -1,0 +1,11 @@
+[package]
+name = "samar-md"
+description = "Markdown parser: CommonMark + GFM + rozšíření Samaru (wikilinky, ==zvýraznění==, callouty, tagy, úkoly) s pozicemi pro editor."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
