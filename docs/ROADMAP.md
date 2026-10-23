@@ -74,7 +74,28 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [ ] Záložky
 - [ ] Klávesové zkratky konfigurovatelné v `config.toml`
 
-**Hotovo, když** jde otevřít existující vault, procházet ho, hledat v něm a přejmenování souboru neporuší odkazy.
+### 1.5 Moduly
+- [ ] Trait `Module`, `Manifest` (id, název, popis, závislosti, výchozí stav), `ModuleCtx`
+- [ ] Registr modulů v `samar-core`, inicializace jen zapnutých modulů
+- [ ] Registrace příkazů, zkratek, panelů, typů bloků a reakcí na události přes `ModuleCtx`
+- [ ] Sekce `[modules]` v `config.toml`
+- [ ] Zapnutí a vypnutí za běhu bez restartu, kontrola závislostí
+- [ ] Bloky vypnutého modulu se zobrazí jako kód
+- [ ] Cargo features pro vynechání modulů při kompilaci
+- [ ] Ukázkový modul (např. počet slov) jako vzor pro další
+
+### 1.6 Nastavení
+- [ ] Schéma voleb (klíč, typ, výchozí hodnota, popis, sekce), registrace z jádra i modulů
+- [ ] Globální `~/.config/samar/config.toml` + `vault/.samar/config.toml` s předností vaultu
+- [ ] Zápis přes `toml_edit` se zachováním komentářů
+- [ ] Živé přenačtení po ruční úpravě, varování u neplatné hodnoty
+- [ ] Okno Nastavení (Ctrl+,) generované ze schématu, hledání
+- [ ] Sekce Obecné, Editor, Vzhled, Zkratky, Moduly, Šablony, Soubory + sekce modulů
+- [ ] Sekce Moduly: přepínače, popisy, závislosti
+- [ ] Editor zkratek s detekcí kolizí
+- [ ] Migrace konfigurace při změně schématu
+
+**Hotovo, když** jde otevřít existující vault, procházet ho, hledat v něm a přejmenování souboru neporuší odkazy. Každou funkci mimo jádro jde vypnout v Nastavení.
 
 ---
 
@@ -311,6 +332,9 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 ---
 
 ## Průběžně (všechny fáze)
+
+- [ ] ADR ke každému zásadnímu rozhodnutí (`docs/adr/`)
+- [ ] Každá nová funkce mimo jádro jako vypínatelný modul se sekcí v Nastavení
 
 - [ ] Testy parseru a indexu proti `fixtures/vault/`
 - [ ] Benchmarky: start, otevření poznámky, latence psaní, fulltext
