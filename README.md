@@ -15,3 +15,14 @@ Dokumentace:
 - [Funkce (náhrada pluginů)](docs/FEATURES.md)
 - [Roadmapa](docs/ROADMAP.md)
 - [Vzhled (AMOLED téma)](docs/DESIGN.md)
+- [Jak přispívat](CONTRIBUTING.md)
+
+## Build
+
+```sh
+cargo run -p samar-app
+```
+
+## Licence
+
+Dostupné pod licencí [MIT](LICENSE-MIT) nebo [Apache-2.0](LICENSE-APACHE), podle tvé volby.

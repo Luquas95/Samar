@@ -1,0 +1,11 @@
+[package]
+name = "samar-script"
+description = "Běh uživatelských skriptů: QuickJS pro bloky v poznámkách, Wasm host pro rozšíření."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
