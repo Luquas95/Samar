@@ -13,15 +13,20 @@
 | Rozšíření | Wasm Component Model (wasmtime; wasmi jako fallback) | sandbox, libovolný jazyk, typové API přes WIT |
 | Mermaid | vlastní nativní renderer v Rustu | žádná závislost na prohlížeči |
 | Matematika | sazba z projektu typst | nativní náhrada KaTeXu |
+| Funkce | vestavěné, vypínatelné moduly | rychlost závisí jen na zapnutých funkcích |
+| Nastavení | `config.toml` + okno Nastavení generované ze schématu | verzovatelné i pohodlné |
 | Platformy | 1. Linux, 2. Android | |
 | Synchronizace | až na konci (WebDAV/Nextcloud) | |
+
+Zdůvodnění jednotlivých rozhodnutí je v [ADR](adr/README.md).
 
 ## Struktura workspace
 
 ```
 samar/
 ├─ crates/
-│  ├─ samar-core     # vault, souborové operace, watcher (notify), frontmatter, konfigurace
+│  ├─ samar-core     # vault, souborové operace, watcher (notify), frontmatter,
+│  │                 #   konfigurace a její schéma, registr modulů
 │  ├─ samar-md       # parser: CommonMark + GFM + rozšíření (wikilinky, ==highlight==, callouty,
 │  │                 #   footnotes, tagy, úkoly, embedy), AST s pozicemi pro editor
 │  ├─ samar-index    # SQLite: soubory, odkazy, backlinky, tagy, úkoly, frontmatter, FTS5 fulltext
@@ -50,6 +55,53 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
 - **Poznámka** = `.md` soubor s volitelným YAML frontmatterem.
 - **Úkol** = řádek `- [ ]` / `- [x]` s volitelnými metadaty v textu
   (datum, opakování, priorita). Syntaxe je kompatibilní s pluginem Tasks (📅 🔁 ⏫ …).
+
+## Moduly
+
+Viz [ADR 0009](adr/0009-vestavene-moduly.md). Jádro (vault, index, editor, navigace, nastavení)
+je vždy zapnuté. Všechno ostatní je modul.
+
+```rust
+pub trait Module {
+    fn manifest(&self) -> &Manifest;          // id, název, popis, závislosti, výchozí stav
+    fn settings(&self) -> SettingsSchema;     // vlastní sekce v Nastavení
+    fn init(&mut self, ctx: &mut ModuleCtx);  // volá se jen u zapnutého modulu
+    fn shutdown(&mut self) {}
+}
+```
+
+V `ModuleCtx` modul registruje příkazy, zkratky, panely, typy bloků (renderery),
+pohledy a reakce na události (otevření a uložení souboru, změna indexu).
+
+```toml
+# config.toml
+[modules]
+tasks = true
+kanban = true
+mermaid = true
+excalidraw = false   # vypnuto: neinicializuje se, bloky se zobrazí jako kód
+statblocks = false
+```
+
+- Zapnutí a vypnutí za běhu bez restartu. Závislosti se kontrolují: vypnutí modulu,
+  na kterém závisí jiný zapnutý, si vyžádá potvrzení.
+- Cargo features (`--no-default-features --features tasks,mermaid`) umožní moduly vynechat při kompilaci.
+- Moduly komunikují jen přes `ModuleCtx` a události, nikdy přímým voláním jiného modulu.
+
+## Nastavení
+
+Viz [ADR 0010](adr/0010-nastaveni.md).
+
+- **Zdroj pravdy:** `~/.config/samar/config.toml` (globální) a `vault/.samar/config.toml`
+  (pro vault, má přednost).
+- **Schéma:** každá volba má klíč, typ, výchozí hodnotu, popis a sekci. Schéma registruje
+  jádro i každý modul.
+- **Okno Nastavení** (Ctrl+,): generované ze schématu, s hledáním a okamžitým projevem změn.
+  - Sekce: Obecné, Editor, Vzhled, Zkratky, Moduly, Šablony, Soubory a sekce zapnutých modulů.
+  - V sekci Moduly je seznam modulů s přepínačem, popisem a závislostmi.
+  - V sekci Zkratky je editor s detekcí kolizí.
+- **Zápis:** `toml_edit`, zachová komentáře a pořadí. Ruční úprava souboru se projeví
+  živě, neplatná hodnota = varování + výchozí hodnota.
 
 ## Index
 

@@ -22,7 +22,12 @@ PR se slučuje jen se zelenou CI.
 ## Struktura
 
 Popis crates a jejich odpovědností je v [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-Základní pravidlo: na Iced smí záviset jen `samar-app`, ostatní crates jsou čistá logika.
+Základní pravidla:
+
+- Na Iced smí záviset jen `samar-app`, ostatní crates jsou čistá logika.
+- Každá funkce mimo jádro je vypínatelný modul se sekcí v Nastavení ([ADR 0009](docs/adr/0009-vestavene-moduly.md)).
+- Zásadní rozhodnutí (technologie, datový formát, veřejné API) potřebuje ADR v `docs/adr/`
+  ([jak na to](docs/adr/README.md)).
 
 ## Postup práce
 
@@ -30,7 +35,26 @@ Základní pravidlo: na Iced smí záviset jen `samar-app`, ostatní crates jsou
    [milníků](https://github.com/Luquas95/Samar/milestones) (fáze z [docs/ROADMAP.md](docs/ROADMAP.md)).
 2. Pro každé issue vlastní větev: `issue-<číslo>-<krátký-popis>`, např. `issue-1-workspace`.
 3. Commity v češtině, první řádek stručně v rozkazovacím způsobu („Přidej parser wikilinků“).
-4. Pull request do `main` s `Closes #<číslo>` v popisu.
+4. Pull request do `main` s `Closes #<číslo>` v popisu, s milníkem a štítky.
+
+Pojmy používej podle [glosáře](docs/GLOSSARY.md).
+
+## Štítky
+
+Typ práce (jednotná sada pro všechny repozitáře autora):
+
+| Štítek | Kdy |
+|---|---|
+| `ToDo` | nová funkce k implementaci |
+| `Plan` | návrh funkce ke konzultaci |
+| `Bug` | chyba |
+| `Documentation` | dokumentace |
+| `Test` | k otestování uživatelem |
+| `Question` | otázka, chybí informace |
+| `Help wanted` | potřeba víc pozornosti |
+| `Ignore` | nepracovat na tom |
+
+Fáze: `fáze-0` až `fáze-11` odpovídají milníkům, `průběžně` označuje úkoly napříč fázemi.
 
 ## Testovací vault
 
