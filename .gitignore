@@ -1,0 +1,12 @@
+/target
+**/*.rs.bk
+
+# Cache indexu ve vaultech (i v testovacím)
+**/.samar/cache/
+
+# Editory a systém
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store

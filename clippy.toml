@@ -1,0 +1,9 @@
+# MSRV se bere z `rust-version` v Cargo.toml.
+
+# unwrap() je v testech v pořádku, v produkčním kódu ne (viz workspace lints).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-dbg-in-tests = true
+
+# Česká slova v dokumentaci nejsou překlepy v identifikátorech.
+doc-valid-idents = ["CommonMark", "QuickJS", "SQLite", "WebDAV", "Nextcloud", "AMOLED", ".."]
