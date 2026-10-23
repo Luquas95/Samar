@@ -14,6 +14,7 @@ Dokumentace:
 
 - [Architektura](docs/ARCHITECTURE.md)
 - [Rozhodnutí (ADR)](docs/adr/README.md)
+- [Glosář pojmů](docs/GLOSSARY.md)
 - [Funkce (náhrada pluginů)](docs/FEATURES.md)
 - [Roadmapa](docs/ROADMAP.md)
 - [Vzhled (AMOLED téma)](docs/DESIGN.md)
