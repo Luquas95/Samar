@@ -7,6 +7,8 @@ mod editor_view;
 mod fonts;
 mod icon;
 mod style;
+mod view;
+mod workspace;
 
 fn main() -> iced::Result {
     app::run()

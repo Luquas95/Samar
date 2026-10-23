@@ -1,1 +1,21 @@
 //! Vault, souborové operace, watcher, frontmatter a konfigurace.
+//!
+//! Zdrojem pravdy jsou `.md` soubory na disku (ADR 0004). Tento crate nezná žádné UI: stará se
+//! o otevření vaultu, bezpečné čtení a zápis poznámek, sledování změn z jiných programů,
+//! detekci konfliktů a seznam nedávných vaultů.
+
+mod atomic;
+mod autosave;
+mod error;
+mod recent;
+mod session;
+mod vault;
+mod watch;
+
+pub use atomic::write_atomic;
+pub use autosave::Autosave;
+pub use error::VaultError;
+pub use recent::RecentVaults;
+pub use session::{Conflict, ContentHash, External, NoteSession, SaveError};
+pub use vault::Vault;
+pub use watch::{EventKind, VaultEvent, VaultWatcher, watch};

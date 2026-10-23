@@ -1,17 +1,21 @@
-//! Stav aplikace, aktualizace a vykreslení: tři panely (soubory | editor | postranní panel)
-//! s měnitelnou šířkou a téma z `theme.toml`, které se živě přenačítá.
+//! Stav aplikace a jeho aktualizace: tři panely (soubory | editor | postranní panel)
+//! s měnitelnou šířkou, téma z `theme.toml` s živým přenačtením a otevřený vault
+//! s automatickým ukládáním. Vykreslení je ve `view.rs`.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream, StreamExt};
-use iced::widget::{column, container, pane_grid, row, text};
+use iced::widget::pane_grid;
 use iced::{Element, Length, Settings, Size, Subscription, Task, Theme, stream, window};
+use samar_core::{Autosave, RecentVaults, VaultEvent};
 use samar_theme::ThemeError;
 
-use crate::editor_view::{self, Action, EditorState};
+use crate::editor_view::{Action, EditorState};
 use crate::fonts::{self, Resolved, SystemFonts};
+use crate::workspace::{Resolution, Saved, Workspace};
 use crate::{icon, style};
 
 const TITLE: &str = "Samar";
@@ -23,6 +27,11 @@ const LEFT_RATIO: f32 = 0.2;
 const EDITOR_RATIO: f32 = 0.75;
 const MIN_PANEL_WIDTH: f32 = 120.0;
 const SPLIT_GRAB_LEEWAY: f32 = 6.0;
+
+/// Po jaké době bez úprav se poznámka uloží sama.
+const AUTOSAVE_DELAY: Duration = Duration::from_secs(1);
+/// Jak často se kontroluje, zda je čas uložit (jen když je co ukládat).
+const AUTOSAVE_POLL: Duration = Duration::from_millis(250);
 
 pub fn run() -> iced::Result {
     let mut app = iced::application(Samar::new, Samar::update, Samar::view);
@@ -38,6 +47,8 @@ pub fn run() -> iced::Result {
             ..Settings::default()
         })
         .window(window::Settings {
+            // Okno se zavírá až po uložení rozpracované poznámky (viz `Message::CloseRequested`).
+            exit_on_close_request: false,
             size: Size::new(1280.0, 800.0),
             min_size: Some(Size::new(640.0, 400.0)),
             icon: icon::window_icon(),
@@ -51,49 +62,79 @@ pub fn run() -> iced::Result {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Area {
+pub(crate) enum Area {
     LeftPanel,
     Editor,
     RightPanel,
 }
 
 #[derive(Debug, Clone)]
-enum Message {
+pub(crate) enum Message {
     Resized(pane_grid::ResizeEvent),
     Editor(Action),
     /// Soubor tématu se změnil; chyba je text, aby zprávu šlo klonovat.
     ThemeReloaded(Result<samar_theme::Theme, String>),
+    /// Otevře dialog pro výběr složky vaultu.
+    PickVault,
+    VaultPicked(Option<PathBuf>),
+    OpenVault(PathBuf),
+    /// Otevře poznámku (cesta relativní k vaultu).
+    OpenNote(String),
+    VaultEvents(Vec<VaultEvent>),
+    Resolve(Resolution),
+    /// Uplynul krok kontroly automatického ukládání.
+    Tick(Instant),
+    CloseRequested,
 }
 
 #[derive(Debug)]
-struct Samar {
+pub(crate) struct Samar {
     panes: pane_grid::State<Area>,
-    theme: samar_theme::Theme,
+    pub(crate) theme: samar_theme::Theme,
     theme_path: Option<PathBuf>,
+    /// Cesta z `SAMAR_THEME`: má přednost před tématem vaultu.
+    theme_override: bool,
     /// Poslední chyba při čtení `theme.toml`; platí dál předchozí funkční téma.
-    theme_error: Option<String>,
+    pub(crate) theme_error: Option<String>,
     system_fonts: SystemFonts,
-    ui_font: Resolved,
-    editor_font: Resolved,
-    editor: EditorState,
+    pub(crate) ui_font: Resolved,
+    pub(crate) editor_font: Resolved,
+    pub(crate) editor: EditorState,
+    pub(crate) workspace: Option<Workspace>,
+    pub(crate) recent: RecentVaults,
+    recent_path: Option<PathBuf>,
+    autosave: Autosave,
+    /// Chyba mimo otevřenou poznámku (např. vault nejde otevřít).
+    pub(crate) notice: Option<String>,
+    /// Zavření okna bylo jednou odmítnuto kvůli neuloženým změnám; podruhé už projde.
+    close_blocked: bool,
 }
 
 impl Samar {
     fn new() -> (Self, Task<Message>) {
-        let theme_path = std::env::var_os(THEME_ENV)
+        let theme_env = std::env::var_os(THEME_ENV)
             .filter(|path| !path.is_empty())
-            .map(PathBuf::from)
-            .or_else(samar_theme::default_path);
-        // Soubor z příkazové řádky se jen otevře k editaci, ukládání přijde s vaultem (fáze 1.1).
-        let text = std::env::args_os()
-            .nth(1)
-            .and_then(|path| fs::read_to_string(path).ok())
-            .unwrap_or_default();
-        Self::with_theme_path(theme_path, &text)
+            .map(PathBuf::from);
+        let theme_path = theme_env.clone().or_else(samar_theme::default_path);
+        let (mut app, _) = Self::with_theme_path(theme_path, "");
+        app.theme_override = theme_env.is_some();
+
+        app.recent_path = RecentVaults::default_path();
+        if let Some(Ok(mut recent)) = app.recent_path.as_deref().map(RecentVaults::load) {
+            recent.retain_existing();
+            app.recent = recent;
+        }
+
+        // `samar složka` otevře vault, `samar soubor.md` otevře složku souboru a v ní poznámku.
+        if let Some(arg) = std::env::args_os().nth(1) {
+            app.open_from_argument(Path::new(&arg));
+        }
+        (app, Task::none())
     }
 
+    /// Sestaví aplikaci bez vaultu; `text` je obsah odkládací plochy v editoru.
     fn with_theme_path(theme_path: Option<PathBuf>, text: &str) -> (Self, Task<Message>) {
-        if let Some(dir) = theme_path.as_deref().and_then(std::path::Path::parent) {
+        if let Some(dir) = theme_path.as_deref().and_then(Path::parent) {
             // Sledovaná složka musí existovat; nepovedlo-li se ji založit, sledování to nahlásí.
             let _ = fs::create_dir_all(dir);
         }
@@ -117,28 +158,76 @@ impl Samar {
             panes: pane_grid::State::with_configuration(layout()),
             theme,
             theme_path,
+            theme_override: false,
             theme_error,
             system_fonts,
             ui_font,
             editor_font,
             editor,
+            workspace: None,
+            recent: RecentVaults::default(),
+            recent_path: None,
+            autosave: Autosave::new(AUTOSAVE_DELAY),
+            notice: None,
+            close_blocked: false,
         };
         (app, Task::none())
     }
 
-    fn title(&self) -> String {
-        TITLE.to_owned()
+    fn open_from_argument(&mut self, arg: &Path) {
+        let Ok(path) = fs::canonicalize(arg) else {
+            self.notice = Some(format!("{} neexistuje.", arg.display()));
+            return;
+        };
+        if path.is_dir() {
+            self.open_vault(&path);
+        } else if let Some(dir) = path.parent() {
+            self.open_vault(dir);
+            let relative = self
+                .workspace
+                .as_ref()
+                .and_then(|ws| ws.vault().relative(&path));
+            if let Some(relative) = relative {
+                self.open_note(&relative);
+            }
+        }
     }
 
-    fn theme(&self) -> Theme {
+    fn title(&self) -> String {
+        let Some(workspace) = &self.workspace else {
+            return TITLE.to_owned();
+        };
+        let mut title = format!("{TITLE} — {}", workspace.vault().name());
+        if let Some(note) = workspace.note() {
+            let dirty = if workspace.is_dirty(&self.editor) {
+                "*"
+            } else {
+                ""
+            };
+            title = format!("{title} — {}{dirty}", note.relative());
+        }
+        title
+    }
+
+    pub(crate) fn theme(&self) -> Theme {
         style::iced_theme(&self.theme)
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        match &self.theme_path {
-            Some(path) => Subscription::run_with(path.clone(), watch_theme),
-            None => Subscription::none(),
+        let mut subscriptions = vec![window::close_requests().map(|_| Message::CloseRequested)];
+        if let Some(path) = &self.theme_path {
+            subscriptions.push(Subscription::run_with(path.clone(), watch_theme));
         }
+        if let Some(workspace) = &self.workspace {
+            subscriptions.push(Subscription::run_with(
+                workspace.vault().root().to_owned(),
+                watch_vault,
+            ));
+        }
+        if self.autosave.is_pending() {
+            subscriptions.push(Subscription::run_with(AUTOSAVE_POLL, ticks));
+        }
+        Subscription::batch(subscriptions)
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -146,18 +235,124 @@ impl Samar {
             Message::Resized(pane_grid::ResizeEvent { split, ratio }) => {
                 self.panes.resize(split, ratio);
             }
-            Message::Editor(action) => self.editor.apply(action),
-            Message::ThemeReloaded(Ok(theme)) => {
+            Message::Editor(action) => {
+                let before = self.editor.editor().revision();
+                self.editor.apply(action);
+                let edited = self.editor.editor().revision() != before;
+                if edited && self.workspace.as_ref().is_some_and(Workspace::can_autosave) {
+                    self.autosave.touch(Instant::now());
+                }
+            }
+            Message::ThemeReloaded(theme) => self.apply_theme(theme),
+            Message::PickVault => {
+                return Task::perform(pick_folder(), Message::VaultPicked);
+            }
+            Message::VaultPicked(Some(path)) | Message::OpenVault(path) => self.open_vault(&path),
+            Message::VaultPicked(None) => {}
+            Message::OpenNote(relative) => self.open_note(&relative),
+            Message::VaultEvents(events) => {
+                if let Some(workspace) = &mut self.workspace {
+                    workspace.apply_events(&events, &mut self.editor);
+                    // Po reloadu z disku nebo při konfliktu už není co automaticky ukládat.
+                    if !workspace.is_dirty(&self.editor) || !workspace.can_autosave() {
+                        self.autosave.clear();
+                    }
+                }
+            }
+            Message::Resolve(resolution) => {
+                if let Some(workspace) = &mut self.workspace {
+                    workspace.resolve(resolution, &mut self.editor);
+                    self.autosave.clear();
+                }
+            }
+            Message::Tick(now) => {
+                if self.autosave.is_due(now) {
+                    self.autosave.clear();
+                    self.save();
+                }
+            }
+            Message::CloseRequested => {
+                // Rozpracovaná poznámka se uloží; nepovede-li se to (konflikt), okno zůstane
+                // otevřené a až druhé zavření ho zavře i tak.
+                let saved = self.save() != Saved::No;
+                if saved || self.close_blocked {
+                    return iced::exit();
+                }
+                self.close_blocked = true;
+            }
+        }
+        Task::none()
+    }
+
+    /// Použije téma z načteného `theme.toml`; rozbitý soubor nesmí shodit ani přebarvit aplikaci,
+    /// jen se ohlásí a platí dál předchozí téma.
+    fn apply_theme(&mut self, theme: Result<samar_theme::Theme, String>) {
+        match theme {
+            Ok(theme) => {
                 self.ui_font = self.system_fonts.resolve(&theme.font.ui);
                 self.editor_font = self.system_fonts.resolve(&theme.font.editor);
                 self.editor.set_font(self.editor_font.font, theme.font.size);
                 self.theme = theme;
                 self.theme_error = None;
             }
-            // Rozbitý soubor tématu nesmí shodit ani přebarvit aplikaci, jen se ohlásí.
-            Message::ThemeReloaded(Err(error)) => self.theme_error = Some(error),
+            Err(error) => self.theme_error = Some(error),
         }
-        Task::none()
+    }
+
+    /// Uloží rozpracovanou poznámku (je-li něco k uložení).
+    fn save(&mut self) -> Saved {
+        self.autosave.clear();
+        match &mut self.workspace {
+            Some(workspace) => workspace.save(&self.editor),
+            None => Saved::Nothing,
+        }
+    }
+
+    fn open_vault(&mut self, path: &Path) {
+        // Rozpracovaná poznámka starého vaultu se nesmí ztratit.
+        if self.save() == Saved::No {
+            self.notice =
+                Some("Rozpracovanou poznámku nejde uložit, vyřeš to ve stavovém řádku.".into());
+            return;
+        }
+        match Workspace::open(path) {
+            Ok(workspace) => {
+                let root = workspace.vault().root().to_owned();
+                if !self.theme_override {
+                    let theme_file = workspace.vault().theme_file();
+                    self.theme_path = Some(theme_file.clone());
+                    let theme = samar_theme::Theme::load_or_default(&theme_file)
+                        .map_err(|error| error.to_string());
+                    self.apply_theme(theme);
+                }
+                self.recent.add(&root);
+                self.save_recent();
+                self.editor.replace_text("");
+                self.workspace = Some(workspace);
+                self.notice = None;
+            }
+            Err(error) => {
+                self.recent.remove(path);
+                self.save_recent();
+                self.notice = Some(error.to_string());
+            }
+        }
+    }
+
+    fn open_note(&mut self, relative: &str) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        self.notice = workspace.open_note(relative, &mut self.editor).err();
+        self.autosave.clear();
+    }
+
+    fn save_recent(&mut self) {
+        if let Some(path) = &self.recent_path
+            && let Err(error) = self.recent.save(path)
+        {
+            self.notice = Some(error.to_string());
+        }
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -172,89 +367,34 @@ impl Samar {
         .height(Length::Fill)
         .into()
     }
+}
 
-    /// Editor se stavovým řádkem.
-    fn editor_area(&self) -> Element<'_, Message> {
-        let colors = &self.theme.colors;
-        let size = self.theme.font.size;
-
-        let cursor = self.editor.editor().cursor();
-        // Stavový řádek: pozice kurzoru a upozornění (chyba tématu, chybějící font).
-        let mut items = vec![(
-            format!("Ř {}, S {}", cursor.line + 1, cursor.column + 1),
-            colors.muted,
-        )];
-        if let Some(error) = &self.theme_error {
-            items.push((format!("Téma se nepodařilo načíst: {error}"), colors.error));
-        }
-        let mut warned: Vec<&str> = Vec::new();
-        for (resolved, name) in [
-            (self.ui_font, &self.theme.font.ui),
-            (self.editor_font, &self.theme.font.editor),
-        ] {
-            // UI i editor mívají stejný font, upozornění stačí jednou.
-            if !resolved.found && !warned.contains(&name.as_str()) {
-                warned.push(name);
-                items.push((
-                    format!("Font „{name}“ není nainstalovaný, používám Liberation Sans."),
-                    colors.warning,
-                ));
+/// Pravidelné tikání pro kontrolu automatického ukládání. Iced bez `tokio` ani `smol` nemá
+/// časovač, proto tiká vlastní vlákno, které skončí, jakmile subscription zanikne.
+fn ticks(interval: &Duration) -> impl Stream<Item = Message> + use<> {
+    let interval = *interval;
+    stream::channel(1, async move |mut output| {
+        let (tx, mut rx) = mpsc::unbounded();
+        std::thread::spawn(move || {
+            while tx.unbounded_send(Instant::now()).is_ok() {
+                std::thread::sleep(interval);
+            }
+        });
+        while let Some(now) = rx.next().await {
+            if output.send(Message::Tick(now)).await.is_err() {
+                break;
             }
         }
-        let status = row(items.into_iter().map(|(message, color)| {
-            text(message)
-                .font(self.ui_font.font)
-                .size(size)
-                .color(style::color(color))
-                .into()
-        }))
-        .spacing(16);
+    })
+}
 
-        let editor = editor_view::editor(
-            &self.editor,
-            editor_view::Colors {
-                text: style::color(colors.fg),
-                cursor: style::color(colors.accent),
-                selection: style::color(colors.selection),
-            },
-            Message::Editor,
-        );
-        column![
-            container(editor)
-                .padding(12)
-                .width(Length::Fill)
-                .height(Length::Fill),
-            container(status).padding([6, 12]).width(Length::Fill),
-        ]
-        .into()
-    }
-
-    fn area_view(&self, area: Area) -> Element<'_, Message> {
-        let colors = &self.theme.colors;
-        let size = self.theme.font.size;
-        let muted = style::color(colors.muted);
-
-        let body = match area {
-            Area::LeftPanel => column![
-                text("Soubory")
-                    .font(self.ui_font.font)
-                    .size(size)
-                    .color(muted)
-            ],
-            Area::RightPanel => column![
-                text("Panel")
-                    .font(self.ui_font.font)
-                    .size(size)
-                    .color(muted)
-            ],
-            Area::Editor => return self.editor_area(),
-        };
-        container(body)
-            .padding(12)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
-    }
+/// Dialog pro výběr složky vaultu; `None`, když ho uživatel zavře bez výběru.
+async fn pick_folder() -> Option<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .set_title("Otevřít složku jako vault")
+        .pick_folder()
+        .await
+        .map(|folder| folder.path().to_owned())
 }
 
 /// Levý panel | editor | pravý panel (pojmy podle docs/GLOSSARY.md).
@@ -302,6 +442,40 @@ fn watch_theme(path: &PathBuf) -> impl Stream<Item = Message> + use<> {
     })
 }
 
+/// Proud změn ve vaultu z jiných programů; watcher žije, dokud běží tento stream.
+#[expect(
+    clippy::ptr_arg,
+    reason = "`Subscription::run_with` vyžaduje `fn(&D)` pro `D = PathBuf`"
+)]
+fn watch_vault(root: &PathBuf) -> impl Stream<Item = Message> + use<> {
+    let root = root.clone();
+    stream::channel(16, async move |mut output| {
+        let (tx, mut rx) = mpsc::unbounded();
+        let watcher = samar_core::Vault::open(&root).and_then(|vault| {
+            samar_core::watch(&vault, move |events| {
+                // Příjemce zanikl spolu se subscription, pak je odeslání zbytečné.
+                let _ = tx.unbounded_send(events);
+            })
+        });
+        let _watcher = match watcher {
+            Ok(watcher) => watcher,
+            Err(error) => {
+                log_watch_failure(&error);
+                return;
+            }
+        };
+        while let Some(events) = rx.next().await {
+            if output.send(Message::VaultEvents(events)).await.is_err() {
+                break;
+            }
+        }
+    })
+}
+
+fn log_watch_failure(error: &samar_core::VaultError) {
+    eprintln!("Sledování vaultu selhalo: {error}");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,12 +499,169 @@ mod tests {
         assert_eq!(found, [Area::LeftPanel, Area::Editor, Area::RightPanel]);
     }
 
-    /// Vykreslí okno bez displeje a uloží ho do `docs/screenshots/okno.png`
+    fn vault_dir(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in files {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    fn app() -> Samar {
+        Samar::with_theme_path(None, "").0
+    }
+
+    fn type_text(app: &mut Samar, text: &str) {
+        let _ = app.update(Message::Editor(Action::Insert(text.into())));
+    }
+
+    #[test]
+    fn opening_a_vault_lists_notes_remembers_it_and_names_the_window() {
+        let dir = vault_dir(&[("Úvod.md", "ahoj"), ("Projekty/Samar.md", "x")]);
+        let mut app = app();
+        assert_eq!(app.title(), "Samar");
+
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let workspace = app.workspace.as_ref().unwrap();
+        assert_eq!(workspace.notes(), ["Projekty/Samar.md", "Úvod.md"]);
+        assert_eq!(app.recent.paths().len(), 1);
+        assert!(app.title().starts_with("Samar — "));
+
+        let _ = app.update(Message::OpenNote("Úvod.md".into()));
+        assert_eq!(app.editor.editor().text(), "ahoj");
+        assert!(app.title().ends_with("— Úvod.md"));
+        type_text(&mut app, "x");
+        assert!(app.title().ends_with("— Úvod.md*"));
+    }
+
+    #[test]
+    fn autosave_writes_only_after_the_quiet_period() {
+        let dir = vault_dir(&[("a.md", "")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        let file = dir.path().join("a.md");
+
+        type_text(&mut app, "Příliš žluťoučký kůň");
+        assert!(app.autosave.is_pending());
+        let _ = app.update(Message::Tick(Instant::now()));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "", "příliš brzy");
+
+        let _ = app.update(Message::Tick(Instant::now() + Duration::from_secs(2)));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "Příliš žluťoučký kůň");
+        assert!(!app.autosave.is_pending());
+        assert!(!app.title().ends_with('*'));
+    }
+
+    #[test]
+    fn closing_the_window_flushes_unsaved_text() {
+        let dir = vault_dir(&[("a.md", "")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        type_text(&mut app, "rozepsáno");
+        let _ = app.update(Message::CloseRequested);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "rozepsáno"
+        );
+    }
+
+    #[test]
+    fn conflict_pauses_autosave_and_close_needs_a_second_request() {
+        let dir = vault_dir(&[("a.md", "1")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        type_text(&mut app, "moje ");
+        fs::write(dir.path().join("a.md"), "cizí").unwrap();
+        let _ = app.update(Message::VaultEvents(vec![VaultEvent {
+            kind: samar_core::EventKind::Modified,
+            path: "a.md".into(),
+        }]));
+
+        type_text(&mut app, "víc ");
+        assert!(
+            !app.autosave.is_pending(),
+            "konflikt nesmí spustit autosave"
+        );
+        let _ = app.update(Message::CloseRequested);
+        assert!(app.close_blocked);
+        assert_eq!(fs::read_to_string(dir.path().join("a.md")).unwrap(), "cizí");
+
+        let _ = app.update(Message::Resolve(Resolution::LoadFromDisk));
+        assert_eq!(app.editor.editor().text(), "cizí");
+        assert!(!app.workspace.as_ref().unwrap().is_dirty(&app.editor));
+    }
+
+    #[test]
+    fn vault_theme_overrides_the_default_and_a_broken_one_is_reported() {
+        let dir = vault_dir(&[(".samar/theme.toml", "[colors]\nfg = \"#123456\"\n")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        assert_eq!(
+            app.theme.colors.fg,
+            samar_theme::Rgba::rgb(0x12, 0x34, 0x56)
+        );
+
+        fs::write(
+            dir.path().join(".samar/theme.toml"),
+            "[colors]\nfg = \"nesmysl\"\n",
+        )
+        .unwrap();
+        let _ = app.update(Message::ThemeReloaded(
+            samar_theme::Theme::load(&dir.path().join(".samar/theme.toml"))
+                .map_err(|e| e.to_string()),
+        ));
+        assert!(app.theme_error.is_some());
+        assert_eq!(
+            app.theme.colors.fg,
+            samar_theme::Rgba::rgb(0x12, 0x34, 0x56)
+        );
+    }
+
+    #[test]
+    fn unusable_vault_is_reported_and_forgotten() {
+        let mut app = app();
+        let missing = std::env::temp_dir().join("samar-neexistuje-xyz");
+        app.recent.add(&missing);
+        let _ = app.update(Message::OpenVault(missing.clone()));
+        assert!(app.workspace.is_none());
+        assert!(app.notice.is_some());
+        assert!(app.recent.paths().is_empty());
+    }
+
+    #[test]
+    fn command_line_file_opens_its_folder_as_vault_and_the_note() {
+        let dir = vault_dir(&[("Základy.md", "# Základy"), ("jiná.md", "")]);
+        let mut app = app();
+        app.open_from_argument(&dir.path().join("Základy.md"));
+        assert_eq!(app.editor.editor().text(), "# Základy");
+        assert_eq!(app.workspace.as_ref().unwrap().notes().len(), 2);
+
+        let mut other = self::app();
+        other.open_from_argument(dir.path());
+        assert!(other.workspace.as_ref().unwrap().note().is_none());
+    }
+
+    /// Vykreslí okno s otevřeným vaultem bez displeje a uloží ho do `docs/screenshots/okno.png`
     /// (existující soubor porovná). Spuštění: `cargo test -p samar-app -- --ignored screenshot`.
     #[test]
     #[ignore = "generuje screenshot do docs/"]
     fn screenshot() {
-        let (app, _) = Samar::with_theme_path(None, SAMPLE);
+        // Složka s čitelným názvem, ať je na snímku hezké jméno vaultu.
+        let temp = vault_dir(&[("Poznámky/Základy.md", SAMPLE)]);
+        let root = temp.path().join("Poznámky");
+        for name in ["Denní/2026-10-23.md", "Projekty/Samar.md", "Úkoly.md"] {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().expect("složka")).expect("složka");
+            fs::write(path, "").expect("soubor");
+        }
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(root));
+        let _ = app.update(Message::OpenNote("Základy.md".into()));
         let mut ui = iced_test::Simulator::with_size(
             Settings::default(),
             Size::new(1280.0, 800.0),
@@ -341,7 +672,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../docs/screenshots/okno.png"
         );
-        fs::create_dir_all(std::path::Path::new(path).parent().expect("složka")).expect("složka");
+        fs::create_dir_all(Path::new(path).parent().expect("složka")).expect("složka");
         assert!(snapshot.matches_image(path).expect("uložení selhalo"));
     }
 }

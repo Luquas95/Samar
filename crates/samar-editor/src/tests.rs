@@ -359,3 +359,18 @@ fn line_edits_keep_a_mirror_in_sync_under_random_edits() {
         assert_eq!(mirror, expected, "krok {step}");
     }
 }
+
+#[test]
+fn revision_changes_with_every_text_change_but_not_with_movement() {
+    let mut editor = Editor::new("abc");
+    let start = editor.revision();
+    editor.move_cursor(Movement::DocEnd, false);
+    editor.select_all();
+    assert_eq!(editor.revision(), start);
+
+    editor.insert("x");
+    let edited = editor.revision();
+    assert_ne!(edited, start);
+    editor.undo();
+    assert_ne!(editor.revision(), edited);
+}

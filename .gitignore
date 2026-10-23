@@ -10,3 +10,6 @@
 *.swp
 *~
 .DS_Store
+
+# Konfigurace vaultu vzniká při otevření testovacího vaultu
+fixtures/vault/.samar/
