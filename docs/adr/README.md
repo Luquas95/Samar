@@ -1,0 +1,26 @@
+# Architecture Decision Records
+
+Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https://adr.github.io/madr/).
+
+| # | Rozhodnutí | Stav |
+|---|---|---|
+| [0001](0001-zaznamenavat-rozhodnuti-v-adr.md) | Zaznamenávat rozhodnutí v ADR | Přijato |
+| [0002](0002-rust-a-nativni-aplikace.md) | Rust a nativní aplikace | Přijato |
+| [0003](0003-iced-jako-ui-framework.md) | Iced jako UI framework | Přijato |
+| [0004](0004-soubory-jako-zdroj-pravdy.md) | Soubory `.md` jako zdroj pravdy, SQLite jen jako cache | Přijato |
+| [0005](0005-vlastni-editor.md) | Vlastní editor místo hotové komponenty | Přijato |
+| [0006](0006-quickjs-a-wasm.md) | QuickJS pro skripty, Wasm pro rozšíření | Přijato |
+| [0007](0007-nativni-mermaid.md) | Nativní renderer mermaid | Přijato |
+| [0008](0008-licence.md) | Licence MIT OR Apache-2.0 | Přijato |
+| [0009](0009-vestavene-moduly.md) | Vestavěné vypínatelné moduly místo pluginů | Přijato |
+| [0010](0010-nastaveni.md) | Nastavení: `config.toml` + generovaný panel | Přijato |
+
+## Jak přidat ADR
+
+1. Zkopíruj [šablonu](0000-sablona.md) jako `NNNN-kratky-nazev.md` (další volné číslo).
+2. Vyplň kontext, varianty, rozhodnutí a důsledky. Stav nastav na **Navrženo**.
+3. Přidej řádek do tabulky výše a pošli v PR spolu se změnou, které se týká.
+4. Po schválení změň stav na **Přijato**.
+
+Přijaté ADR se nepřepisují. Když se rozhodnutí změní, vznikne nové ADR a staré dostane stav
+**Nahrazeno [NNNN]**.
