@@ -10,6 +10,7 @@
 ```sh
 cargo build                                              # celý workspace
 cargo run -p samar-app                                   # spustí aplikaci (binárka `samar`)
+SAMAR_THEME=cesta/k/theme.toml cargo run -p samar-app    # s vlastním tématem (jinak ~/.config/samar/theme.toml)
 cargo fmt --all                                          # formátování
 cargo clippy --workspace --all-targets -- -D warnings    # lint
 cargo test --workspace                                   # testy
