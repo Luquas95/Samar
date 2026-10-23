@@ -1,0 +1,65 @@
+# Vzhled: AMOLED téma
+
+Výchozí téma vychází z barev, které autor používá v celém systému (foot, alacritty, waybar):
+zelený text na čistě černém pozadí.
+
+## Barvy
+
+`bg`, `fg`, `accent`, `warning` a `error` jsou převzaté ze systému.
+`border`, `muted` a `selection` jsou odvozené od zelené (schváleno).
+
+| Token | Hodnota | Použití |
+|---|---|---|
+| `bg` | `#000000` | pozadí všeho: editor, panely, dialogy |
+| `fg` | `#00aa00` | běžný text |
+| `accent` | `#00ff00` | aktivní prvek, kurzor, výběr v seznamech, odkazy pod myší |
+| `border` | `#0f2a0f` | tenké oddělovače panelů (místo šedých ploch) |
+| `muted` | `#007700` | méně důležitý text: cesty, data, metadata |
+| `warning` | `#f9e2af` | varování |
+| `error` | `#f38ba8` | chyby |
+| `selection` | `#003300` | výběr textu |
+
+Pravidla:
+
+- **Žádné šedé plochy.** Panely se odlišují čarou, ne barvou pozadí, protože na OLED tak zůstávají
+  pixely vypnuté.
+- Nadpisy, tučné písmo a odkazy se liší jasem a řezem zelené, ne jinými barvami.
+- Barevné zvýraznění (`==text==` a barvy 1–4) a barevné tagy jsou jediné místo,
+  kde se objevují další barvy.
+
+## Fonty
+
+- Editor i UI: JetBrainsMono Nerd Font (stejný jako ve footu), velikost nastavitelná.
+- Volitelně proporcionální font pro režim čtení.
+
+## `theme.toml`
+
+```toml
+[colors]
+bg        = "#000000"
+fg        = "#00aa00"
+accent    = "#00ff00"
+border    = "#0f2a0f"
+muted     = "#007700"
+warning   = "#f9e2af"
+error     = "#f38ba8"
+selection = "#003300"
+
+[highlight]          # převzato z Highlightru; Alt+Shift+1..4 = green, orange, red, purple
+pink   = "#FFB8EBA6"
+red    = "#FF5582A6"
+orange = "#FFB86CA6"
+yellow = "#FFF3A3A6"
+green  = "#BBFABBA6"
+cyan   = "#ABF7F7A6"
+blue   = "#ADCCFFA6"
+purple = "#D2B3FFA6"
+grey   = "#CACFD9A6"
+
+[font]
+ui     = "JetBrainsMono Nerd Font"
+editor = "JetBrainsMono Nerd Font"
+size   = 13
+```
+
+Téma se při uložení souboru živě přenačte.
