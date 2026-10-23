@@ -21,7 +21,12 @@ PR se slučuje jen se zelenou CI.
 ## Struktura
 
 Popis crates a jejich odpovědností je v [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-Základní pravidlo: na Iced smí záviset jen `samar-app`, ostatní crates jsou čistá logika.
+Základní pravidla:
+
+- Na Iced smí záviset jen `samar-app`, ostatní crates jsou čistá logika.
+- Každá funkce mimo jádro je vypínatelný modul se sekcí v Nastavení ([ADR 0009](docs/adr/0009-vestavene-moduly.md)).
+- Zásadní rozhodnutí (technologie, datový formát, veřejné API) potřebuje ADR v `docs/adr/`
+  ([jak na to](docs/adr/README.md)).
 
 ## Postup práce
 
