@@ -1,0 +1,522 @@
+use std::sync::{Arc, Weak};
+
+use iced::advanced::graphics::text::cosmic_text::{
+    Attrs, AttrsList, Buffer, BufferLine, Cursor, Family, FontSystem, LineEnding, Metrics, Scroll,
+    Shaping, Wrap,
+};
+use iced::advanced::graphics::text::font_system;
+use iced::advanced::mouse::click;
+use iced::{Font, Point, Rectangle, Size, font};
+use samar_editor::{Editor, LineEdit, Movement, Position};
+
+/// Výška řádku jako násobek velikosti písma.
+const LINE_HEIGHT_FACTOR: f32 = 1.4;
+const TAB_WIDTH: u16 = 4;
+const CURSOR_WIDTH: f32 = 2.0;
+
+/// Pohyb kurzoru ve widgetu. Svislé pohyby se počítají po vizuálních (zalomených) řádcích.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Motion {
+    Left,
+    Right,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    LineStart,
+    LineEnd,
+    WordLeft,
+    WordRight,
+    DocStart,
+    DocEnd,
+}
+
+/// Změna, kterou widget žádá po modelu. Souřadnice bodů jsou relativní k widgetu.
+#[derive(Debug, Clone)]
+pub enum Action {
+    Insert(String),
+    Backspace,
+    Delete,
+    DeleteWordBackward,
+    DeleteWordForward,
+    /// Vyjmutí: smaže výběr (text do schránky už zapsal widget).
+    DeleteSelection,
+    Move(Motion, bool),
+    SelectAll,
+    Undo,
+    Redo,
+    Click {
+        point: Point,
+        kind: click::Kind,
+        extend: bool,
+    },
+    Drag(Point),
+    /// Posun o počet pixelů, kladné číslo je dolů.
+    Scroll(f32),
+    Resize(Size),
+}
+
+/// Rodina písma pro sazbu; `Font::with_name` vyžaduje `'static`, takže se jen přenáší.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FamilySpec {
+    Name(&'static str),
+    Monospace,
+}
+
+impl From<Font> for FamilySpec {
+    fn from(font: Font) -> Self {
+        match font.family {
+            font::Family::Name(name) => Self::Name(name),
+            _ => Self::Monospace,
+        }
+    }
+}
+
+impl FamilySpec {
+    fn attrs(self) -> Attrs<'static> {
+        Attrs::new().family(match self {
+            Self::Name(name) => Family::Name(name),
+            Self::Monospace => Family::Monospace,
+        })
+    }
+}
+
+/// Model editoru spolu se sazbou. Sazba (cosmic-text) se po každé úpravě přepočítá jen pro
+/// změněné řádky podle [`LineEdit`], takže psaní nezávisí na délce dokumentu.
+#[derive(Debug)]
+pub struct EditorState {
+    editor: Editor,
+    buffer: Arc<Buffer>,
+    family: FamilySpec,
+    size: f32,
+    viewport: Size,
+    /// Vodorovná pozice, kterou drží svislý pohyb přes kratší řádky.
+    goal_x: Option<f32>,
+}
+
+impl EditorState {
+    pub fn new(text: &str, font: Font, size: f32) -> Self {
+        let family = FamilySpec::from(font);
+        let viewport = Size::new(800.0, 600.0);
+        let editor = Editor::new(text);
+
+        let mut buffer = Buffer::new_empty(metrics(size));
+        {
+            let mut system = font_system().write().expect("zámek písem je otrávený");
+            let fs = system.raw();
+            buffer.set_wrap(fs, Wrap::WordOrGlyph);
+            buffer.set_tab_width(fs, TAB_WIDTH);
+            buffer.set_size(fs, Some(viewport.width), Some(viewport.height));
+            buffer.lines = (0..editor.buffer().len_lines())
+                .map(|i| line(editor.buffer().line_text(i), family))
+                .collect();
+            buffer.set_scroll(Scroll::default());
+            buffer.shape_until_scroll(fs, false);
+        }
+
+        Self {
+            editor,
+            buffer: Arc::new(buffer),
+            family,
+            size,
+            viewport,
+            goal_x: None,
+        }
+    }
+
+    pub fn editor(&self) -> &Editor {
+        &self.editor
+    }
+
+    pub fn viewport(&self) -> Size {
+        self.viewport
+    }
+
+    pub fn line_height(&self) -> f32 {
+        self.size * LINE_HEIGHT_FACTOR
+    }
+
+    pub fn font_size(&self) -> f32 {
+        self.size
+    }
+
+    /// Slabý odkaz na sazbu pro vykreslení; držet ho smí jen tento stav.
+    pub fn raw_buffer(&self) -> Weak<Buffer> {
+        Arc::downgrade(&self.buffer)
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.editor.selected_text()
+    }
+
+    /// Změna písma nebo velikosti z přenačteného tématu.
+    pub fn set_font(&mut self, font: Font, size: f32) {
+        let family = FamilySpec::from(font);
+        if family == self.family && (size - self.size).abs() < f32::EPSILON {
+            return;
+        }
+        self.family = family;
+        self.size = size;
+        self.with_buffer(|buffer, fs, family, size| {
+            buffer.set_metrics(fs, metrics(size));
+            for line in &mut buffer.lines {
+                line.set_attrs_list(AttrsList::new(&family.attrs()));
+            }
+            buffer.shape_until_scroll(fs, false);
+        });
+        self.keep_cursor_visible();
+    }
+
+    pub fn apply(&mut self, action: Action) {
+        match action {
+            Action::Insert(text) => self.edit(|editor| editor.insert(&text)),
+            Action::Backspace => self.edit(Editor::backspace),
+            Action::Delete => self.edit(Editor::delete),
+            Action::DeleteWordBackward => self.edit(Editor::delete_word_backward),
+            Action::DeleteWordForward => self.edit(Editor::delete_word_forward),
+            Action::DeleteSelection => self.edit(|editor| {
+                editor.delete_selection();
+            }),
+            Action::Undo => self.edit(|editor| {
+                editor.undo();
+            }),
+            Action::Redo => self.edit(|editor| {
+                editor.redo();
+            }),
+            Action::Move(motion, extend) => self.move_cursor(motion, extend),
+            Action::SelectAll => {
+                self.editor.select_all();
+                self.goal_x = None;
+            }
+            Action::Click {
+                point,
+                kind,
+                extend,
+            } => {
+                let index = self.index_at(point);
+                let anchor = self.editor.selection().anchor;
+                match kind {
+                    click::Kind::Single if extend => self.editor.set_selection(anchor, index),
+                    click::Kind::Single => self.editor.set_selection(index, index),
+                    click::Kind::Double => {
+                        let range = self.editor.word_range(index);
+                        self.editor.set_selection(range.start, range.end);
+                    }
+                    click::Kind::Triple => {
+                        let range = self.editor.line_range(index);
+                        self.editor.set_selection(range.start, range.end);
+                    }
+                }
+                self.goal_x = None;
+            }
+            Action::Drag(point) => {
+                let index = self.index_at(point);
+                let anchor = self.editor.selection().anchor;
+                self.editor.set_selection(anchor, index);
+                self.goal_x = None;
+                self.keep_cursor_visible();
+            }
+            Action::Scroll(pixels) => self.scroll_by(pixels),
+            Action::Resize(size) => self.resize(size),
+        }
+    }
+
+    /// Počet řádků sazby (pro testy shody s modelem).
+    #[cfg(test)]
+    pub fn layout_line_count(&self) -> usize {
+        self.buffer.lines.len()
+    }
+
+    #[cfg(test)]
+    pub fn layout_line_text(&self, line: usize) -> &str {
+        self.buffer.lines[line].text()
+    }
+
+    // ---- geometrie pro kreslení ----
+
+    /// Obdélníky výběru relativní k widgetu.
+    pub fn selection_rects(&self) -> Vec<Rectangle> {
+        let selection = self.editor.selection();
+        if selection.is_empty() {
+            return Vec::new();
+        }
+        let start = self.cursor_at(selection.start());
+        let end = self.cursor_at(selection.end());
+        let newline_width = self.size * 0.5;
+
+        let mut rects = Vec::new();
+        let mut runs = self.buffer.layout_runs().peekable();
+        while let Some(run) = runs.next() {
+            if run.line_i < start.line || run.line_i > end.line {
+                continue;
+            }
+            let Some((x, width)) = run.highlight(start, end) else {
+                continue;
+            };
+            // Označený konec řádku se ukáže jako malý přesah za posledním znakem.
+            let last_of_line = runs.peek().is_none_or(|next| next.line_i != run.line_i);
+            let width = if last_of_line && run.line_i < end.line {
+                width + newline_width
+            } else {
+                width
+            };
+            if width > 0.0 {
+                rects.push(Rectangle::new(
+                    Point::new(x, run.line_top),
+                    Size::new(width, run.line_height),
+                ));
+            }
+        }
+        rects
+    }
+
+    /// Obdélník kurzoru (svislá čára) relativní k widgetu, pokud je na obrazovce.
+    pub fn cursor_rect(&self) -> Option<Rectangle> {
+        let cursor = self.cursor_at(self.editor.selection().head);
+        let (x, top, height) = self.cursor_geometry(cursor)?;
+        Some(Rectangle::new(
+            Point::new(x, top),
+            Size::new(CURSOR_WIDTH, height),
+        ))
+    }
+
+    // ---- vnitřek ----
+
+    fn with_buffer<R>(
+        &mut self,
+        f: impl FnOnce(&mut Buffer, &mut FontSystem, FamilySpec, f32) -> R,
+    ) -> R {
+        let mut system = font_system().write().expect("zámek písem je otrávený");
+        let buffer = Arc::make_mut(&mut self.buffer);
+        f(buffer, system.raw(), self.family, self.size)
+    }
+
+    fn edit(&mut self, change: impl FnOnce(&mut Editor)) {
+        change(&mut self.editor);
+        self.sync_lines();
+        self.goal_x = None;
+        self.keep_cursor_visible();
+    }
+
+    /// Přenese změněné řádky z modelu do sazby.
+    fn sync_lines(&mut self) {
+        let edits = self.editor.drain_line_edits();
+        if edits.is_empty() {
+            return;
+        }
+        let replacements: Vec<(LineEdit, Vec<String>)> = edits
+            .into_iter()
+            .map(|edit| {
+                let lines = (edit.first_line..edit.first_line + edit.inserted_lines)
+                    .map(|i| self.editor.buffer().line_text(i))
+                    .collect();
+                (edit, lines)
+            })
+            .collect();
+        self.with_buffer(|buffer, _, family, _| {
+            for (edit, texts) in replacements {
+                let first = edit.first_line.min(buffer.lines.len());
+                let end = (first + edit.removed_lines).min(buffer.lines.len());
+                buffer
+                    .lines
+                    .splice(first..end, texts.into_iter().map(|text| line(text, family)));
+            }
+            if buffer.lines.is_empty() {
+                buffer.lines.push(line(String::new(), family));
+            }
+        });
+    }
+
+    fn keep_cursor_visible(&mut self) {
+        let cursor = self.cursor_at(self.editor.selection().head);
+        self.with_buffer(|buffer, fs, _, _| {
+            clamp_scroll_line(buffer);
+            buffer.shape_until_cursor(fs, cursor, false);
+        });
+    }
+
+    fn resize(&mut self, size: Size) {
+        if size.width < 1.0 || size.height < 1.0 || size == self.viewport {
+            return;
+        }
+        self.viewport = size;
+        self.with_buffer(|buffer, fs, _, _| {
+            buffer.set_size(fs, Some(size.width), Some(size.height));
+            buffer.shape_until_scroll(fs, false);
+        });
+        self.keep_cursor_visible();
+    }
+
+    fn scroll_by(&mut self, pixels: f32) {
+        if pixels > 0.0 && self.at_document_end() {
+            return;
+        }
+        self.with_buffer(|buffer, fs, _, _| {
+            let mut scroll = buffer.scroll();
+            scroll.vertical += pixels;
+            buffer.set_scroll(scroll);
+            clamp_scroll_line(buffer);
+            buffer.shape_until_scroll(fs, false);
+        });
+    }
+
+    /// Je poslední řádek dokumentu celý vidět? Pak už se dál nescrolluje.
+    fn at_document_end(&self) -> bool {
+        let last_line = self.buffer.lines.len() - 1;
+        let mut runs = self.buffer.layout_runs().peekable();
+        while let Some(run) = runs.next() {
+            let is_last = run.line_i == last_line && runs.peek().is_none();
+            if is_last {
+                return run.line_top + run.line_height <= self.viewport.height;
+            }
+        }
+        false
+    }
+
+    fn move_cursor(&mut self, motion: Motion, extend: bool) {
+        let model = match motion {
+            Motion::Left => Some(Movement::Left),
+            Motion::Right => Some(Movement::Right),
+            Motion::LineStart => Some(Movement::LineStart),
+            Motion::LineEnd => Some(Movement::LineEnd),
+            Motion::WordLeft => Some(Movement::WordLeft),
+            Motion::WordRight => Some(Movement::WordRight),
+            Motion::DocStart => Some(Movement::DocStart),
+            Motion::DocEnd => Some(Movement::DocEnd),
+            Motion::Up | Motion::Down | Motion::PageUp | Motion::PageDown => None,
+        };
+        match model {
+            Some(movement) => {
+                self.editor.move_cursor(movement, extend);
+                self.goal_x = None;
+            }
+            None => self.move_vertically(motion, extend),
+        }
+        self.keep_cursor_visible();
+    }
+
+    /// Svislý pohyb po vizuálních řádcích se zachováním vodorovné pozice.
+    fn move_vertically(&mut self, motion: Motion, extend: bool) {
+        let head = self.editor.selection().head;
+        self.keep_cursor_visible();
+        let Some((x, top, height)) = self.cursor_geometry(self.cursor_at(head)) else {
+            return;
+        };
+        let goal_x = self.goal_x.unwrap_or(x);
+        let page = (self.viewport.height - height).max(height);
+
+        let (dy, at_edge): (f32, Movement) = match motion {
+            Motion::Up => (-height * 0.5, Movement::DocStart),
+            Motion::Down => (height * 1.5, Movement::DocEnd),
+            Motion::PageUp => (-page, Movement::DocStart),
+            _ => (page, Movement::DocEnd),
+        };
+        if matches!(motion, Motion::PageUp | Motion::PageDown) {
+            self.scroll_by(dy);
+        }
+        let target_y = match motion {
+            Motion::PageUp | Motion::PageDown => top + height * 0.5,
+            _ => top + dy,
+        };
+
+        let hit = (target_y >= 0.0)
+            .then(|| self.buffer.hit(goal_x, target_y))
+            .flatten();
+        match hit {
+            Some(cursor) => {
+                let index = self.index_of(cursor);
+                let anchor = self.editor.selection().anchor;
+                self.editor
+                    .set_selection(if extend { anchor } else { index }, index);
+            }
+            None => self.editor.move_cursor(at_edge, extend),
+        }
+        // Při pohybu na okraj dokumentu se vodorovná pozice nedrží.
+        self.goal_x = hit.map(|_| goal_x);
+    }
+
+    fn index_at(&self, point: Point) -> usize {
+        let x = point.x.clamp(0.0, self.viewport.width);
+        let y = point.y.clamp(0.0, self.viewport.height - 1.0);
+        match self.buffer.hit(x, y) {
+            Some(cursor) => self.index_of(cursor),
+            None if point.y <= 0.0 => 0,
+            None => self.editor.buffer().len_chars(),
+        }
+    }
+
+    /// Index znaku v modelu -> kurzor cosmic-textu (řádek, bajt v řádku).
+    fn cursor_at(&self, index: usize) -> Cursor {
+        let Position { line, column } = self.editor.buffer().position(index);
+        let text = self.editor.buffer().line_text(line);
+        let byte = text
+            .char_indices()
+            .nth(column)
+            .map_or(text.len(), |(b, _)| b);
+        Cursor::new(line, byte)
+    }
+
+    /// Kurzor cosmic-textu -> index znaku v modelu.
+    fn index_of(&self, cursor: Cursor) -> usize {
+        let text = self.editor.buffer().line_text(cursor.line);
+        let mut byte = cursor.index.min(text.len());
+        while !text.is_char_boundary(byte) {
+            byte -= 1;
+        }
+        self.editor.buffer().index(Position {
+            line: cursor.line,
+            column: text[..byte].chars().count(),
+        })
+    }
+
+    /// Vodorovná pozice, horní okraj a výška kurzoru ve vykreslených řádcích.
+    fn cursor_geometry(&self, cursor: Cursor) -> Option<(f32, f32, f32)> {
+        let mut runs = self.buffer.layout_runs().peekable();
+        while let Some(run) = runs.next() {
+            if run.line_i != cursor.line {
+                continue;
+            }
+            let (Some(first), Some(last)) = (run.glyphs.first(), run.glyphs.last()) else {
+                return Some((0.0, run.line_top, run.line_height));
+            };
+            let continues = runs.peek().is_some_and(|next| next.line_i == run.line_i);
+            let inside = cursor.index >= first.start
+                && (cursor.index < last.end || (!continues && cursor.index <= last.end));
+            // Kurzor na zalomení patří na začátek dalšího vizuálního řádku.
+            if !inside {
+                continue;
+            }
+            let x = run
+                .glyphs
+                .iter()
+                .find(|glyph| cursor.index >= glyph.start && cursor.index < glyph.end)
+                .map_or(last.x + last.w, |glyph| glyph.x);
+            return Some((x, run.line_top, run.line_height));
+        }
+        None
+    }
+}
+
+fn metrics(size: f32) -> Metrics {
+    Metrics::new(size, size * LINE_HEIGHT_FACTOR)
+}
+
+fn line(text: String, family: FamilySpec) -> BufferLine {
+    BufferLine::new(
+        text,
+        LineEnding::None,
+        AttrsList::new(&family.attrs()),
+        Shaping::Advanced,
+    )
+}
+
+/// Po mazání může `scroll.line` ukazovat za konec dokumentu.
+fn clamp_scroll_line(buffer: &mut Buffer) {
+    let mut scroll = buffer.scroll();
+    let last = buffer.lines.len().saturating_sub(1);
+    if scroll.line > last {
+        scroll.line = last;
+        scroll.vertical = 0.0;
+        buffer.set_scroll(scroll);
+    }
+}

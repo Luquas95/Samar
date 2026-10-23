@@ -3,6 +3,7 @@
 //! Jediný crate závislý na UI frameworku; veškerá logika žije v ostatních `samar-*` crates.
 
 mod app;
+mod editor_view;
 mod fonts;
 mod icon;
 mod style;
