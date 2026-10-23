@@ -34,7 +34,26 @@ Základní pravidla:
    [milníků](https://github.com/Luquas95/Samar/milestones) (fáze z [docs/ROADMAP.md](docs/ROADMAP.md)).
 2. Pro každé issue vlastní větev: `issue-<číslo>-<krátký-popis>`, např. `issue-1-workspace`.
 3. Commity v češtině, první řádek stručně v rozkazovacím způsobu („Přidej parser wikilinků“).
-4. Pull request do `main` s `Closes #<číslo>` v popisu.
+4. Pull request do `main` s `Closes #<číslo>` v popisu, s milníkem a štítky.
+
+Pojmy používej podle [glosáře](docs/GLOSSARY.md).
+
+## Štítky
+
+Typ práce (jednotná sada pro všechny repozitáře autora):
+
+| Štítek | Kdy |
+|---|---|
+| `ToDo` | nová funkce k implementaci |
+| `Plan` | návrh funkce ke konzultaci |
+| `Bug` | chyba |
+| `Documentation` | dokumentace |
+| `Test` | k otestování uživatelem |
+| `Question` | otázka, chybí informace |
+| `Help wanted` | potřeba víc pozornosti |
+| `Ignore` | nepracovat na tom |
+
+Fáze: `fáze-0` až `fáze-11` odpovídají milníkům, `průběžně` označuje úkoly napříč fázemi.
 
 ## Testovací vault
 
