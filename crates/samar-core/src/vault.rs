@@ -1,0 +1,242 @@
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use crate::error::VaultError;
+
+const SAMAR_DIR: &str = ".samar";
+
+/// Vault: složka s poznámkami. Konfigurace aplikace je ve `.samar/` (viz `docs/ARCHITECTURE.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Vault {
+    root: PathBuf,
+}
+
+impl Vault {
+    /// Otevře složku jako vault a založí v ní chybějící části `.samar/`
+    /// (`templates/`, `scripts/`, `extensions/`, `cache/`). Existující soubory nemění.
+    pub fn open(path: &Path) -> Result<Self, VaultError> {
+        let root = fs::canonicalize(path).map_err(|e| VaultError::io(path, e))?;
+        if !root.is_dir() {
+            return Err(VaultError::NotADirectory(root));
+        }
+        let vault = Self { root };
+        for dir in [
+            vault.samar_dir(),
+            vault.templates_dir(),
+            vault.scripts_dir(),
+            vault.extensions_dir(),
+            vault.cache_dir(),
+        ] {
+            fs::create_dir_all(&dir).map_err(|e| VaultError::io(dir, e))?;
+        }
+        Ok(vault)
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Název vaultu = název složky.
+    pub fn name(&self) -> String {
+        self.root.file_name().map_or_else(
+            || self.root.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        )
+    }
+
+    pub fn samar_dir(&self) -> PathBuf {
+        self.root.join(SAMAR_DIR)
+    }
+
+    pub fn config_file(&self) -> PathBuf {
+        self.samar_dir().join("config.toml")
+    }
+
+    pub fn theme_file(&self) -> PathBuf {
+        self.samar_dir().join("theme.toml")
+    }
+
+    pub fn templates_dir(&self) -> PathBuf {
+        self.samar_dir().join("templates")
+    }
+
+    pub fn scripts_dir(&self) -> PathBuf {
+        self.samar_dir().join("scripts")
+    }
+
+    pub fn extensions_dir(&self) -> PathBuf {
+        self.samar_dir().join("extensions")
+    }
+
+    pub fn cache_dir(&self) -> PathBuf {
+        self.samar_dir().join("cache")
+    }
+
+    /// Převede cestu relativní k vaultu (oddělovač `/`) na absolutní.
+    /// Odmítne absolutní cesty a `..`, aby se nedalo vyjít z vaultu.
+    pub fn resolve(&self, relative: &str) -> Result<PathBuf, VaultError> {
+        let outside = || VaultError::OutsideVault(relative.to_owned());
+        let mut path = self.root.clone();
+        let mut empty = true;
+        for component in Path::new(relative).components() {
+            match component {
+                Component::Normal(part) => {
+                    path.push(part);
+                    empty = false;
+                }
+                Component::CurDir => {}
+                _ => return Err(outside()),
+            }
+        }
+        if empty { Err(outside()) } else { Ok(path) }
+    }
+
+    /// Opak [`Vault::resolve`]: relativní cesta s `/`, nebo `None` mimo vault.
+    pub fn relative(&self, absolute: &Path) -> Option<String> {
+        let relative = absolute.strip_prefix(&self.root).ok()?;
+        let parts: Vec<_> = relative
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("/"))
+    }
+
+    /// Všechny poznámky (`.md`) ve vaultu jako relativní cesty, řazené podle názvu bez ohledu na
+    /// velikost písmen. Skryté soubory a složky (`.samar`, `.git`…) a symbolické odkazy se přeskočí.
+    pub fn list_notes(&self) -> Result<Vec<String>, VaultError> {
+        let mut notes = Vec::new();
+        collect_notes(&self.root, "", &mut notes)?;
+        notes.sort_by_cached_key(|path| (path.to_lowercase(), path.clone()));
+        Ok(notes)
+    }
+}
+
+fn collect_notes(dir: &Path, prefix: &str, notes: &mut Vec<String>) -> Result<(), VaultError> {
+    let entries = fs::read_dir(dir).map_err(|e| VaultError::io(dir, e))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| VaultError::io(dir, e))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let relative = format!("{prefix}{name}");
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            collect_notes(&entry.path(), &format!("{relative}/"), notes)?;
+        } else if kind.is_file() && is_markdown(&name) {
+            notes.push(relative);
+        }
+    }
+    Ok(())
+}
+
+fn is_markdown(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn touch(vault: &Vault, relative: &str) {
+        let path = vault.root().join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "x").unwrap();
+    }
+
+    #[test]
+    fn open_creates_samar_layout_and_keeps_existing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".samar")).unwrap();
+        fs::write(dir.path().join(".samar/config.toml"), "a = 1").unwrap();
+
+        let vault = Vault::open(dir.path()).unwrap();
+        for sub in ["templates", "scripts", "extensions", "cache"] {
+            assert!(vault.samar_dir().join(sub).is_dir(), "{sub}");
+        }
+        assert_eq!(fs::read_to_string(vault.config_file()).unwrap(), "a = 1");
+        // Opakované otevření nic nerozbije.
+        Vault::open(dir.path()).unwrap();
+        assert_eq!(vault.theme_file(), vault.root().join(".samar/theme.toml"));
+    }
+
+    #[test]
+    fn open_rejects_files_and_missing_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.md");
+        fs::write(&file, "x").unwrap();
+        assert!(matches!(
+            Vault::open(&file),
+            Err(VaultError::NotADirectory(_))
+        ));
+        assert!(matches!(
+            Vault::open(&dir.path().join("není")),
+            Err(VaultError::Io { .. })
+        ));
+    }
+
+    #[test]
+    fn resolve_stays_inside_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        assert_eq!(
+            vault.resolve("Projekty/Samar.md").unwrap(),
+            vault.root().join("Projekty").join("Samar.md")
+        );
+        assert_eq!(vault.resolve("./a.md").unwrap(), vault.root().join("a.md"));
+        for bad in ["", ".", "../venku.md", "a/../../b.md", "/etc/passwd"] {
+            assert!(
+                matches!(vault.resolve(bad), Err(VaultError::OutsideVault(_))),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn relative_is_the_inverse_of_resolve() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let absolute = vault.resolve("Denní/2026-10-23.md").unwrap();
+        assert_eq!(
+            vault.relative(&absolute).as_deref(),
+            Some("Denní/2026-10-23.md")
+        );
+        assert_eq!(vault.relative(vault.root()), None);
+        assert_eq!(vault.relative(Path::new("/jinde/a.md")), None);
+    }
+
+    #[test]
+    fn lists_only_visible_markdown_notes_sorted() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        for file in [
+            "b.md",
+            "Á.md",
+            "a.MD",
+            "Projekty/Samar.md",
+            "Přílohy/obrázek.svg",
+            ".samar/cache/x.md",
+            ".git/info.md",
+            ".skryté.md",
+            "poznámky.txt",
+        ] {
+            touch(&vault, file);
+        }
+        assert_eq!(
+            vault.list_notes().unwrap(),
+            ["a.MD", "b.md", "Projekty/Samar.md", "Á.md"]
+        );
+    }
+
+    #[test]
+    fn name_is_the_folder_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("Můj vault");
+        fs::create_dir(&sub).unwrap();
+        assert_eq!(Vault::open(&sub).unwrap().name(), "Můj vault");
+    }
+}

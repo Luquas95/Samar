@@ -52,6 +52,11 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
   - `scripts/`: sdílené JS moduly pro bloky v poznámkách
   - `extensions/`: Wasm komponenty
   - `cache/index.sqlite`: index, smazatelný kdykoli
+- **Nedávné vaulty** jsou stav UI mimo vault: `~/.local/state/samar/recent-vaults.toml`
+  (`$XDG_STATE_HOME`), nejvýše 10 položek.
+- **Zápis souborů** je atomický (dočasný soubor ve stejné složce + `rename`). Samar nikdy nepřepíše
+  soubor, který se na disku změnil od posledního načtení nebo uložení; nabídne načtení z disku
+  nebo přepsání.
 - **Poznámka** = `.md` soubor s volitelným YAML frontmatterem.
 - **Úkol** = řádek `- [ ]` / `- [x]` s volitelnými metadaty v textu
   (datum, opakování, priorita). Syntaxe je kompatibilní s pluginem Tasks (📅 🔁 ⏫ …).

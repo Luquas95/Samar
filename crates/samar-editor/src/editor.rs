@@ -25,6 +25,8 @@ pub struct Editor {
     goal_column: Option<usize>,
     history: History,
     line_edits: Vec<LineEdit>,
+    /// Zvyšuje se při každé změně textu (i undo a redo); slouží k poznání neuložených změn.
+    revision: u64,
 }
 
 impl Editor {
@@ -41,6 +43,10 @@ impl Editor {
 
     pub fn text(&self) -> String {
         self.buffer.to_string()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn selection(&self) -> Selection {
@@ -265,6 +271,7 @@ impl Editor {
         let last_removed_line = self.buffer.line_of(at + remove);
         self.buffer.remove(at..at + remove);
         self.buffer.insert(at, insert);
+        self.revision += 1;
         let last_inserted_line = self.buffer.line_of(at + insert.chars().count());
         self.line_edits.push(LineEdit {
             first_line,
