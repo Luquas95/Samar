@@ -1,0 +1,61 @@
+# Glosář
+
+Jednotné pojmy pro kód, dokumentaci i issues. V kódu se používá anglický ekvivalent ze sloupce **Kód**.
+
+## Obsah
+
+| Pojem | Kód | Význam |
+|---|---|---|
+| **Vault** | `Vault` | Složka na disku s poznámkami. Jedna instance Samaru pracuje s jedním vaultem. |
+| **Poznámka** | `Note` | Jeden `.md` soubor ve vaultu. |
+| **Příloha** | `Attachment` | Soubor ve vaultu, který není poznámka (obrázek, PDF, `.excalidraw`…). |
+| **Frontmatter** | `Frontmatter` | YAML hlavička poznámky mezi `---`. |
+| **Vlastnost** | `Property` | Jeden klíč a hodnota ve frontmatteru. |
+| **Tag** | `Tag` | `#tag` v textu nebo položka `tags` ve frontmatteru. Může být vnořený (`#a/b`). |
+| **Odkaz** | `Link` | Wikilink `[[…]]` nebo Markdown odkaz na poznámku či přílohu. |
+| **Embed** | `Embed` | Vložení obsahu jiné poznámky, sekce, bloku nebo přílohy: `![[…]]`. |
+| **Backlink** | `Backlink` | Odkaz z jiné poznámky na aktuální poznámku. |
+| **Nepropojená zmínka** | `UnlinkedMention` | Výskyt názvu poznámky v textu bez odkazu. |
+| **Sekce** | `Section` | Část poznámky od nadpisu po další nadpis stejné nebo vyšší úrovně. |
+| **Blok** | `Block` | Strukturní prvek dokumentu: odstavec, seznam, citace, tabulka, blok kódu… |
+| **ID bloku** | `BlockId` | Značka `^id` na konci bloku, cíl odkazu `[[poznámka#^id]]`. |
+| **Blok kódu** | `CodeBlock` | Ohraničený blok ` ``` `. Podle jazyka ho může vykreslit renderer. |
+| **Úkol** | `Task` | Položka seznamu se zaškrtávacím políčkem `- [ ]`. |
+| **Šablona** | `Template` | Poznámka v `.samar/templates/`, ze které vzniká nová poznámka. |
+| **Denní poznámka** | `DailyNote` | Poznámka vázaná na datum, vytvořená ze šablony. |
+| **Folder note** | `FolderNote` | Poznámka popisující složku, otevře se klikem na složku. |
+
+## Aplikace
+
+| Pojem | Kód | Význam |
+|---|---|---|
+| **Jádro** | `core` | Funkce, které nejdou vypnout: vault, index, editor, navigace, nastavení. |
+| **Modul** | `Module` | Vestavěná vypínatelná funkce mimo jádro (úkoly, mermaid, kanban…). Viz ADR 0009. |
+| **Manifest** | `Manifest` | Popis modulu: id, název, závislosti, výchozí stav. |
+| **Rozšíření** | `Extension` | Wasm komponenta od uživatele nebo třetí strany, běží v sandboxu. Není to modul. |
+| **Skript** | `Script` | JS kód v bloku ` ```samar-js ` nebo v šabloně, běží v QuickJS. |
+| **Renderer** | `Renderer` | Kód, který vykreslí blok kódu daného jazyka (mermaid, math…) nativně. |
+| **Pohled** | `View` | Zobrazení dat z indexu: seznam, tabulka, kanban, kalendář, graf. |
+| **Panel** | `Panel` | Boční část okna (strom souborů, backlinky, osnova…). |
+| **Příkaz** | `Command` | Akce spustitelná z palety příkazů nebo zkratkou. |
+| **Index** | `Index` | SQLite cache metadat a fulltextu. Dá se kdykoli smazat (ADR 0004). |
+| **Nastavení** | `Settings` | Hodnoty voleb z `config.toml` (globální + vault). |
+| **Schéma nastavení** | `SettingsSchema` | Definice voleb (typ, výchozí hodnota, popis), ze které se generuje okno Nastavení. |
+| **Téma** | `Theme` | Barvy a fonty z `theme.toml`. |
+
+## Režimy editoru
+
+| Pojem | Kód | Význam |
+|---|---|---|
+| **Zdroj** | `Source` | Čistý Markdown se zvýrazněním syntaxe. |
+| **Live Preview** | `LivePreview` | Syntaxe skrytá mimo řádek s kurzorem, bloky vykreslené na místě. |
+| **Čtení** | `Reading` | Plně vykreslený dokument, bez editace. |
+
+## Nepoužívat
+
+| Ne | Ale | Proč |
+|---|---|---|
+| plugin | modul / rozšíření | Samar pluginy záměrně nemá (ADR 0009). |
+| soubor (pro `.md`) | poznámka | „Soubor“ jen tam, kde jde o souborový systém. |
+| dokument | poznámka | |
+| složka vaultu (pro `.samar/`) | konfigurace vaultu | |
