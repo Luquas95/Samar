@@ -1,0 +1,319 @@
+# Vývojový plán
+
+Linux je primární platforma, Android přijde po stabilním desktopu, synchronizace jako poslední.
+Každá fáze končí bodem **Hotovo, když**, tedy ověřitelným stavem, po kterém se pokračuje dál.
+Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
+
+---
+
+## Fáze 0: Základy projektu
+
+### 0.1 Repozitář a nástroje
+- [ ] Cargo workspace s crates `samar-core`, `samar-md`, `samar-index`, `samar-query`, `samar-editor`, `samar-render`, `samar-script`, `samar-template`, `samar-theme`, `samar-app`
+- [ ] `rust-toolchain.toml` (stable), `rustfmt.toml`, `clippy.toml`
+- [ ] GitHub Actions: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`
+- [ ] Licence, `.gitignore`, `CONTRIBUTING.md`
+- [ ] Testovací vault `fixtures/vault/` (ukázky všech podporovaných syntaxí)
+
+### 0.2 Okno a téma
+- [ ] Iced aplikace: prázdné okno, titulek, ikona
+- [ ] `samar-theme`: načtení `theme.toml`, výchozí AMOLED téma
+- [ ] Živý reload tématu po uložení souboru
+- [ ] Načtení fontu JetBrainsMono Nerd Font + fallback
+- [ ] Základní layout: levý panel | editor | pravý panel, měnitelná šířka
+
+### 0.3 Prototyp editoru
+- [ ] Rope buffer (`ropey`), vkládání a mazání textu
+- [ ] Kurzor, pohyb šipkami, Home/End, Ctrl+šipky po slovech
+- [ ] Výběr myší i klávesnicí, kopírovat/vyjmout/vložit (Wayland clipboard)
+- [ ] Undo/redo se slučováním souvislých úprav
+- [ ] IME a česká diakritika (mrtvé klávesy, fcitx5)
+- [ ] Sazba přes cosmic-text, zalamování řádků, scroll
+- [ ] Benchmark: psaní v souboru s 10 000 řádky
+
+**Hotovo, když** okno s černo-zeleným tématem jde otevřít, dá se v něm psát česky a undo funguje.
+
+---
+
+## Fáze 1: Vault a navigace
+
+### 1.1 Vault
+- [ ] Otevření složky jako vaultu, seznam nedávných vaultů
+- [ ] `.samar/` konfigurace: `config.toml`, `theme.toml`, `templates/`, `scripts/`, `extensions/`, `cache/`
+- [ ] Čtení a zápis `.md`, atomický zápis (temp soubor + rename)
+- [ ] Autosave s debounce
+- [ ] Watcher (`notify`): změny z jiných programů, přejmenování, mazání
+- [ ] Detekce konfliktu: soubor změněn na disku i v editoru
+
+### 1.2 Index
+- [ ] `samar-md`: parser CommonMark + GFM s pozicemi
+- [ ] Rozšíření parseru: wikilinky `[[ ]]`, embedy `![[ ]]`, tagy `#tag/vnořený`, frontmatter
+- [ ] SQLite schéma: `files`, `links`, `tags`, `props`, `tasks`, `fts`
+- [ ] Inkrementální indexace (mtime + velikost), paralelně (rayon)
+- [ ] Index na pozadí bez blokování UI, průběh ve stavovém řádku
+- [ ] Benchmark: studený start < 300 ms u 1000 poznámek
+
+### 1.3 Strom souborů
+- [ ] Strom složek a souborů, rozbalování, řazení
+- [ ] Vytvořit, přejmenovat, smazat (do koše), přesunout
+- [ ] Drag & drop ve stromu
+- [ ] Při přejmenování nebo přesunu se aktualizují odkazy ve všech poznámkách
+- [ ] Ikony souborů a složek (Iconize)
+- [ ] Barvy souborů a složek (File Color)
+- [ ] Kontextové menu
+
+### 1.4 Navigace
+- [ ] Taby, pracovní historie zpět/vpřed (myš button8/9)
+- [ ] Rozdělení editoru (split vertikálně i horizontálně)
+- [ ] Quick switcher (Ctrl+O), fuzzy hledání
+- [ ] Paleta příkazů (Ctrl+P)
+- [ ] Fulltext (Ctrl+Shift+F): tolerance překlepů, náhled výsledků, zvýraznění shody (Omnisearch)
+- [ ] Domovská záložka s vyhledáváním (Home tab)
+- [ ] Homepage při startu
+- [ ] Nedávné soubory
+- [ ] Záložky
+- [ ] Klávesové zkratky konfigurovatelné v `config.toml`
+
+**Hotovo, když** jde otevřít existující vault, procházet ho, hledat v něm a přejmenování souboru neporuší odkazy.
+
+---
+
+## Fáze 2: Editor
+
+### 2.1 Zdrojový režim
+- [ ] Zvýraznění Markdown syntaxe
+- [ ] Inkrementální parsing jen změněného bloku
+- [ ] Pokračování seznamů a citací na Enter, odsazení Tab/Shift+Tab
+- [ ] Párování závorek a uvozovek, obalení výběru (`**`, `==`, `` ` ``)
+- [ ] Hledat a nahradit v poznámce (regex)
+- [ ] Více kurzorů
+
+### 2.2 Live Preview
+- [ ] Skrývání syntaxe mimo řádek s kurzorem (tučné, kurzíva, odkazy, nadpisy)
+- [ ] Inline obrázky
+- [ ] Blokové widgety na místě, na klik se rozbalí do zdroje
+- [ ] Zaškrtávací políčka úkolů klikatelná
+- [ ] Callouty `> [!note]`, sbalitelné
+
+### 2.3 Režim čtení
+- [ ] Plně vykreslený dokument
+- [ ] Výchozí režim podle složky, vzoru nebo frontmatteru (Current View)
+
+### 2.4 Odkazy
+- [ ] Doplňování `[[` (soubory, nadpisy `#`, bloky `^`)
+- [ ] Aliasy `[[soubor|text]]`, aliasy ve frontmatteru
+- [ ] Embedy poznámek, sekcí a obrázků
+- [ ] Náhled odkazu po najetí myší (Page preview)
+- [ ] Backlinky a nepropojené zmínky (panel)
+- [ ] Odchozí odkazy (panel)
+- [ ] Ctrl+klik otevře v novém tabu
+
+### 2.5 Formátování
+- [ ] `==zvýraznění==` + barvy přes Alt+Shift+1–4, odstranění Alt+Shift+- (Highlightr)
+- [ ] Barevný text (Colored Text)
+- [ ] Barevné tagy, vnořené tagy míchají barvu, kontrast WCAG AA (Colored Tags)
+- [ ] Poznámky pod čarou `[^1]`
+- [ ] Komentáře `%% %%`
+- [ ] Emoji: výběr a doplňování po `:` (Emoji Toolbar)
+
+### 2.6 Kód
+- [ ] Zvýraznění syntaxe (tree-sitter/syntect): bash, yaml, js, html, rust, php, ini, env…
+- [ ] Tlačítko „kopírovat“
+- [ ] Ctrl+K vloží blok kódu (Easy Codeblock)
+
+### 2.7 Tabulky
+- [ ] Nativní vykreslení tabulek
+- [ ] Tab/Enter navigace, automatické zarovnání, přidat/smazat řádek a sloupec (Advanced Tables)
+- [ ] Vzorce v tabulkách
+- [ ] Vložení tabulky z Excelu, Sheets nebo LibreOffice (Excel to Markdown Table)
+
+### 2.8 Lišty a panely
+- [ ] Plovoucí formátovací lišta nad výběrem (cMenu)
+- [ ] Konfigurovatelná lišta poznámky (Note Toolbar)
+- [ ] Osnova (Outline) a blok `toc` (Table of Contents)
+- [ ] Počet slov a znaků ve stavovém řádku
+
+### 2.9 Metadata a tagy
+- [ ] Editor frontmatteru (Properties) s typy: text, číslo, datum, seznam, checkbox
+- [ ] Panel tagů se stromem vnořených tagů
+- [ ] Přejmenování a sloučení tagů napříč vaultem (Tag Wrangler)
+- [ ] Folder notes: klik na složku otevře její poznámku (Folder Note)
+
+**Hotovo, když** se dá Samar používat na každodenní psaní místo Obsidianu (bez úkolů, skriptů a diagramů).
+
+---
+
+## Fáze 3: Úkoly
+
+### 3.1 Syntaxe
+- [ ] `- [ ]`, `- [x]`, vlastní stavy (`- [/]`, `- [-]`…)
+- [ ] Metadata ve stylu Tasks: 📅 termín, ⏳ naplánováno, 🛫 začátek, ✅ hotovo, ➕ vytvořeno
+- [ ] Priorita (🔺 ⏫ 🔼 🔽 ⏬)
+- [ ] Opakování 🔁 (`every week`, `every month on the 1st`…), nová instance po dokončení
+- [ ] Závislosti mezi úkoly
+
+### 3.2 Práce s úkoly
+- [ ] Index úkolů napříč vaultem
+- [ ] Dialog pro vytvoření a úpravu úkolu (datum výběrem z kalendáře)
+- [ ] Odložení úkolu, rychlé změny priority
+- [ ] Blok `tasks` s dotazem (filtr, řazení, seskupení)
+
+### 3.3 Pohledy
+- [ ] Seznam
+- [ ] Kanban (sloupce podle stavu, tagu nebo nadpisu), drag & drop
+- [ ] Kanban nad `.md` souborem (Kanban)
+- [ ] Kalendář (měsíc a týden)
+- [ ] Agenda (dnes, zítra, týden, po termínu)
+
+### 3.4 Čas
+- [ ] Pomodoro časovač
+- [ ] Měření času u úkolu, souhrny za den a týden (TaskNotes)
+
+**Hotovo, když** všechny úkoly ve vaultu jsou vidět na jednom místě a jdou spravovat v kanbanu i kalendáři.
+
+---
+
+## Fáze 4: Šablony a údržba
+
+### 4.1 Šablony
+- [ ] Šablony v `.samar/templates/`
+- [ ] Proměnné `{{title}}`, `{{date}}`, `{{date:FORMAT}}`, `{{time}}`, `{{folder}}`, `{{cursor}}`
+- [ ] Prompty `{{prompt:Otázka}}`, výběr ze seznamu `{{select:a|b|c}}`
+- [ ] JS v šabloně `{{js: … }}`
+- [ ] Automatická šablona podle složky
+- [ ] Vložení šablony do existující poznámky
+
+### 4.2 Denní poznámky
+- [ ] Denní, týdenní a měsíční poznámky (cesta s datem + šablona)
+- [ ] Kalendář denních poznámek v bočním panelu (Calendar)
+
+### 4.3 Údržba
+- [ ] Linter: pravidla v `config.toml`, formátování při uložení (Linter)
+- [ ] Rychlá úprava a hromadná změna frontmatteru (MetaEdit)
+- [ ] Sloučit poznámky, extrahovat výběr do nové poznámky (Note composer)
+- [ ] Lokální historie verzí souborů (File recovery)
+- [ ] Import JSON/CSV → poznámky podle šablony (JSON-CSV Importer)
+
+**Hotovo, když** se nová poznámka v projektu vytvoří ze šablony automaticky a denní poznámky fungují.
+
+---
+
+## Fáze 5: Skripty a pohledy
+
+### 5.1 QuickJS
+- [ ] `samar-script`: runtime `rquickjs`, limity času a paměti
+- [ ] API: `vault` (pages, read, search), `here`, `tasks`, `open()`
+- [ ] Blok ` ```samar-js `, automatické přepočítání při změně dat
+- [ ] Sdílené moduly z `.samar/scripts/` (`import`)
+- [ ] Chybová hlášení přímo v poznámce (řádek, zpráva)
+
+### 5.2 Nativní UI prvky pro skripty
+- [ ] `ui.table`, `ui.list`, `ui.grid`, `ui.card`, `ui.link`, `ui.header`
+- [ ] `ui.input`, `ui.button` (interaktivní prvky)
+- [ ] `ui.progress`: barva podle hodnoty (Advanced Progress Bars, ProgressBar)
+- [ ] `ui.heatmap` (Heatmap Tracker)
+- [ ] `ui.chart`: sloupcový, čárový, koláčový
+
+### 5.3 Deklarativní bloky
+- [ ] Blok `query`: tabulka, seznam nebo karty nad indexem bez psaní JS (Dataview)
+- [ ] Blok `progress`, blok `heatmap`
+- [ ] Blok `button`: příkaz, odkaz, vložení šablony (Buttons)
+- [ ] Pohledy nad poznámkami jako soubory (Bases): tabulka, karty, filtry, vzorce
+
+### 5.4 Wasm
+- [ ] WIT rozhraní `samar:api`
+- [ ] wasmtime host, AOT cache modulů
+- [ ] Oprávnění rozšíření (čtení, zápis, síť) v `config.toml`
+- [ ] Ukázkové rozšíření v Rustu
+- [ ] Vlastní typ bloku z Wasm rozšíření
+
+**Hotovo, když** dashboard projektu s průběhem a tabulkou stavů (dnešní `_stav.md`) jde napsat jako `samar-js` blok.
+
+---
+
+## Fáze 6: Renderery
+
+### 6.1 Matematika
+- [ ] Inline `$…$` a blokové `$$…$$` přes sazbu z typst
+
+### 6.2 Mermaid (nativně)
+- [ ] Parser společné syntaxe, `%%{init}%%` konfigurace
+- [ ] Layout engine pro grafy (Sugiyama)
+- [ ] `flowchart` / `graph`
+- [ ] `sequenceDiagram`
+- [ ] `classDiagram`
+- [ ] `erDiagram`
+- [ ] `C4Context`, `C4Container`, `C4Component`
+- [ ] `architecture-beta`
+- [ ] Další typy podle potřeby (gantt, state, pie, mindmap, timeline)
+- [ ] AMOLED barvy diagramů z tématu, export do SVG/PNG
+- [ ] Regresní testy proti vzorkům z vaultu
+
+### 6.3 Další bloky
+- [ ] `timeline` (Timeline, Chronos)
+- [ ] `statblock` pro D&D 5e a další systémy (Fantasy Statblocks)
+- [ ] `columns`: vícesloupcový layout (Multi-Column Markdown)
+- [ ] Mapa poznámek se souřadnicemi, OSM dlaždice (Map View)
+- [ ] Interaktivní mapy s vlastním obrázkem jako podkladem (Leaflet)
+
+**Hotovo, když** se všech 306 mermaid bloků z vaultu vykreslí nativně.
+
+---
+
+## Fáze 7: Vizualizace
+
+- [ ] Graf odkazů: globální a lokální, filtry, barvy podle tagu nebo složky
+- [ ] Interaktivní, stylovatelný graf s rozbalováním sousedů (Juggl)
+- [ ] Radar: poznámky podle témat a priority (Radar)
+
+**Hotovo, když** graf vaultu je plynulý (60 fps) i při 1000 uzlech.
+
+---
+
+## Fáze 8: Plátno a dokumenty
+
+- [ ] Canvas: nekonečné plátno, karty poznámek, šipky, skupiny (formát `.canvas`)
+- [ ] Excalidraw: kreslení a čtení `.excalidraw.md` (Excalidraw)
+- [ ] draw.io: zobrazení a úprava `.drawio` / `.drawio.svg` (Diagrams)
+- [ ] PDF a EPUB čtečka s anotacemi uloženými v Markdownu (Annotator)
+
+**Hotovo, když** se 8 existujících Excalidraw kreseb otevře a dá se v nich kreslit.
+
+---
+
+## Fáze 9: Integrace
+
+- [ ] Panel s AI agentem (Claude Code, Codex, OpenCode), vault jako pracovní adresář (Claudian, Copilot)
+- [ ] AI generování a přepis textu v editoru (Text Generator)
+- [ ] Blok `jira`: stav úkolů z Jiry (Jira Issue)
+- [ ] Import filmů, seriálů, her a hudby z API jako poznámek (Media DB)
+
+---
+
+## Fáze 10: Android
+
+- [ ] Build Iced aplikace pro Android (aarch64), podepsané APK
+- [ ] Přístup k vaultu (úložiště aplikace / SAF)
+- [ ] Mobilní layout: šuplík se stromem, jeden panel
+- [ ] Dotykový editor: výběr textu, kontextové menu, lišta nad klávesnicí
+- [ ] Gesta (swipe mezi panely)
+
+---
+
+## Fáze 11: Synchronizace
+
+- [ ] WebDAV klient (Nextcloud na Xia přes Tailscale) (Remotely Save)
+- [ ] Inkrementální sync podle hashů a mtime
+- [ ] Řešení konfliktů (3-way merge textu, jinak kopie souboru)
+- [ ] Sync na pozadí, stav v UI
+- [ ] Šifrování volitelně
+
+---
+
+## Průběžně (všechny fáze)
+
+- [ ] Testy parseru a indexu proti `fixtures/vault/`
+- [ ] Benchmarky: start, otevření poznámky, latence psaní, fulltext
+- [ ] Profilování paměti (cíl < 100 MB v klidu)
+- [ ] Balíček pro Arch (PKGBUILD), AppImage
+- [ ] Uživatelská dokumentace
