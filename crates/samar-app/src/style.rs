@@ -1,6 +1,6 @@
 //! Převod `samar-theme` na styly Icedu. Žádné šedé plochy: panely odděluje čára, ne barva.
 
-use iced::widget::{container, pane_grid};
+use iced::widget::{button, container, pane_grid, scrollable};
 use iced::{Border, Color, Theme, theme};
 use samar_theme::Rgba;
 
@@ -53,4 +53,45 @@ pub fn splits(theme: &samar_theme::Theme) -> pane_grid::Style {
             width: 2.0,
         },
     }
+}
+
+/// Tlačítko bez plochy: text barvy `fg`, při najetí nebo je-li aktivní `accent`.
+pub fn flat_button(
+    theme: &samar_theme::Theme,
+    active: bool,
+    status: button::Status,
+) -> button::Style {
+    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    let text_color = if active || hovered {
+        color(theme.colors.accent)
+    } else {
+        color(theme.colors.fg)
+    };
+    button::Style {
+        background: None,
+        text_color,
+        border: Border::default(),
+        shadow: iced::Shadow::default(),
+        snap: true,
+    }
+}
+
+/// Posuvník bez šedých ploch: kolejnice průhledná, jezdec ve tmavě zelené.
+pub fn scroll(
+    theme: &samar_theme::Theme,
+    base: &Theme,
+    status: scrollable::Status,
+) -> scrollable::Style {
+    let mut style = scrollable::default(base, status);
+    let scroller = iced::Background::Color(match status {
+        scrollable::Status::Active { .. } => color(theme.colors.border),
+        _ => color(theme.colors.muted),
+    });
+    for rail in [&mut style.vertical_rail, &mut style.horizontal_rail] {
+        rail.background = None;
+        rail.scroller.background = scroller;
+    }
+    style.container = container::Style::default();
+    style.gap = None;
+    style
 }

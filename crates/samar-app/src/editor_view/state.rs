@@ -96,7 +96,10 @@ pub struct EditorState {
 
 impl EditorState {
     pub fn new(text: &str, font: Font, size: f32) -> Self {
-        let family = FamilySpec::from(font);
+        Self::with_family(text, FamilySpec::from(font), size)
+    }
+
+    fn with_family(text: &str, family: FamilySpec, size: f32) -> Self {
         let viewport = Size::new(800.0, 600.0);
         let editor = Editor::new(text);
 
@@ -122,6 +125,20 @@ impl EditorState {
             viewport,
             goal_x: None,
         }
+    }
+
+    /// Nahradí celý obsah (načtení jiné poznámky nebo změna z disku). Historie undo se zahodí,
+    /// kurzor zůstane co nejblíž původní pozici.
+    pub fn replace_text(&mut self, text: &str) {
+        let head = self.editor.selection().head;
+        let mut fresh = Self {
+            goal_x: None,
+            ..Self::with_family(text, self.family, self.size)
+        };
+        fresh.resize(self.viewport);
+        fresh.editor.set_selection(head, head);
+        fresh.keep_cursor_visible();
+        *self = fresh;
     }
 
     pub fn editor(&self) -> &Editor {
