@@ -16,7 +16,8 @@ workspace = true
 
 [dependencies]
 fontdb = "0.24"
-iced = "0.14"
+iced = { version = "0.14", features = ["advanced"] }
+samar-editor.workspace = true
 samar-theme.workspace = true
 
 [dev-dependencies]

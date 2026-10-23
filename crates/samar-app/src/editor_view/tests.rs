@@ -1,0 +1,273 @@
+use std::time::Instant;
+
+use iced::advanced::mouse::click;
+use iced::{Font, Point, Size};
+
+use super::state::Motion;
+use super::{Action, EditorState};
+
+fn state(text: &str) -> EditorState {
+    let mut state = EditorState::new(text, Font::MONOSPACE, 14.0);
+    state.apply(Action::Resize(Size::new(400.0, 200.0)));
+    state
+}
+
+fn type_text(state: &mut EditorState, text: &str) {
+    for c in text.chars() {
+        state.apply(Action::Insert(c.to_string()));
+    }
+}
+
+fn click_at(state: &mut EditorState, x: f32, y: f32) {
+    state.apply(Action::Click {
+        point: Point::new(x, y),
+        kind: click::Kind::Single,
+        extend: false,
+    });
+}
+
+#[test]
+fn types_czech_text_and_undoes_it() {
+    let mut state = state("");
+    type_text(&mut state, "Příliš žluťoučký kůň");
+    assert_eq!(state.editor().text(), "Příliš žluťoučký kůň");
+    state.apply(Action::Insert("\n".into()));
+    type_text(&mut state, "úpěl ďábelské ódy");
+    assert_eq!(state.editor().cursor().line, 1);
+
+    // Slova, mezery a nový řádek jsou samostatné kroky: ódy, mezera, ďábelské, mezera, úpěl, Enter.
+    for _ in 0..6 {
+        state.apply(Action::Undo);
+    }
+    assert_eq!(state.editor().text(), "Příliš žluťoučký kůň");
+    state.apply(Action::Redo);
+    assert_eq!(state.editor().text(), "Příliš žluťoučký kůň\n");
+}
+
+#[test]
+fn cursor_rect_follows_typing_and_lines() {
+    let mut state = state("");
+    let start = state.cursor_rect().expect("kurzor na prázdném dokumentu");
+    type_text(&mut state, "abc");
+    let after = state.cursor_rect().expect("kurzor po psaní");
+    assert!(after.x > start.x);
+    state.apply(Action::Insert("\n".into()));
+    let next_line = state.cursor_rect().expect("kurzor na dalším řádku");
+    assert!(next_line.y > after.y);
+    assert_eq!(next_line.x, start.x);
+}
+
+#[test]
+fn click_places_cursor_and_drag_selects() {
+    let mut state = state("hello world\nsecond line");
+    click_at(&mut state, 0.0, 3.0);
+    assert_eq!(state.editor().selection().head, 0);
+
+    // Daleko vpravo na prvním řádku = konec řádku, pod textem = konec dokumentu.
+    click_at(&mut state, 390.0, 3.0);
+    assert_eq!(state.editor().selection().head, 11);
+    click_at(&mut state, 5.0, 190.0);
+    assert_eq!(state.editor().selection().head, 23);
+
+    click_at(&mut state, 0.0, 3.0);
+    state.apply(Action::Drag(Point::new(390.0, 3.0)));
+    assert_eq!(state.selected_text().as_deref(), Some("hello world"));
+    assert!(!state.selection_rects().is_empty());
+}
+
+#[test]
+fn double_and_triple_click_select_word_and_line() {
+    let mut state = state("foo bar\nbaz");
+    state.apply(Action::Click {
+        point: Point::new(0.0, 3.0),
+        kind: click::Kind::Double,
+        extend: false,
+    });
+    assert_eq!(state.selected_text().as_deref(), Some("foo"));
+    state.apply(Action::Click {
+        point: Point::new(0.0, 3.0),
+        kind: click::Kind::Triple,
+        extend: false,
+    });
+    assert_eq!(state.selected_text().as_deref(), Some("foo bar\n"));
+}
+
+#[test]
+fn shift_click_extends_selection() {
+    let mut state = state("hello world");
+    click_at(&mut state, 0.0, 3.0);
+    state.apply(Action::Click {
+        point: Point::new(390.0, 3.0),
+        kind: click::Kind::Single,
+        extend: true,
+    });
+    assert_eq!(state.selected_text().as_deref(), Some("hello world"));
+}
+
+#[test]
+fn long_lines_wrap_and_vertical_motion_follows_visual_lines() {
+    let text = "slovo ".repeat(40);
+    let mut state = state(&text);
+    state.apply(Action::Move(Motion::DocStart, false));
+    let first = state.cursor_rect().expect("kurzor");
+
+    state.apply(Action::Move(Motion::Down, false));
+    let second = state.cursor_rect().expect("kurzor po posunu dolů");
+    // Pořád první logický řádek, ale jiný vizuální řádek.
+    assert_eq!(state.editor().cursor().line, 0);
+    assert!(second.y > first.y);
+    assert!(state.editor().selection().head > 0);
+
+    state.apply(Action::Move(Motion::Up, false));
+    assert_eq!(state.editor().selection().head, 0);
+    // Na prvním vizuálním řádku už Up neudělá nic nového.
+    state.apply(Action::Move(Motion::Up, false));
+    assert_eq!(state.editor().selection().head, 0);
+}
+
+#[test]
+fn vertical_motion_keeps_horizontal_position_over_short_line() {
+    let mut state = state("dlouhý řádek\nkrátký\ndlouhý řádek");
+    click_at(&mut state, 100.0, 3.0);
+    let column = state.editor().cursor().column;
+    assert!(
+        column > 7,
+        "klik by měl skončit daleko za krátkým řádkem: {column}"
+    );
+    state.apply(Action::Move(Motion::Down, false));
+    assert_eq!(state.editor().cursor().line, 1);
+    state.apply(Action::Move(Motion::Down, false));
+    assert_eq!(state.editor().cursor().line, 2);
+    assert_eq!(state.editor().cursor().column, column);
+    state.apply(Action::Move(Motion::Down, false));
+    assert_eq!(
+        state.editor().selection().head,
+        state.editor().buffer().len_chars()
+    );
+}
+
+#[test]
+fn shift_down_selects_across_lines() {
+    let mut state = state("aaa\nbbb\nccc");
+    click_at(&mut state, 0.0, 3.0);
+    state.apply(Action::Move(Motion::Down, true));
+    state.apply(Action::Move(Motion::Down, true));
+    assert_eq!(state.selected_text().as_deref(), Some("aaa\nbbb\n"));
+}
+
+fn numbered(lines: usize) -> String {
+    (0..lines).map(|i| format!("řádek {i}\n")).collect()
+}
+
+#[test]
+fn scrolling_moves_the_view_and_typing_brings_the_cursor_back() {
+    let mut state = state(&numbered(1000));
+    state.apply(Action::Move(Motion::DocStart, false));
+    assert!(state.cursor_rect().is_some());
+
+    state.apply(Action::Scroll(2000.0));
+    assert!(
+        state.cursor_rect().is_none(),
+        "kurzor má být mimo obrazovku"
+    );
+
+    type_text(&mut state, "x");
+    let rect = state.cursor_rect().expect("psaní vrátí kurzor do výřezu");
+    assert!(rect.y >= 0.0 && rect.y < 200.0);
+}
+
+#[test]
+fn scrolling_stops_at_the_end_of_the_document() {
+    let mut state = state(&numbered(30));
+    for _ in 0..50 {
+        state.apply(Action::Scroll(500.0));
+    }
+    state.apply(Action::Move(Motion::DocEnd, false));
+    let rect = state.cursor_rect().expect("kurzor na konci");
+    // Poslední (prázdný) řádek leží dole ve výřezu, ne mimo něj.
+    assert!(rect.y + rect.height <= 200.5, "{rect:?}");
+}
+
+#[test]
+fn page_down_and_up_move_by_a_screen() {
+    let mut state = state(&numbered(500));
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::Move(Motion::PageDown, false));
+    let line = state.editor().cursor().line;
+    assert!((5..=14).contains(&line), "{line}");
+    state.apply(Action::Move(Motion::PageUp, false));
+    assert_eq!(state.editor().cursor().line, 0);
+}
+
+#[test]
+fn editing_in_the_middle_keeps_layout_in_sync_with_the_model() {
+    let mut state = state(&numbered(50));
+    click_at(&mut state, 0.0, 3.0);
+    state.apply(Action::Move(Motion::Down, false));
+    state.apply(Action::Insert("\n\nnový\n".into()));
+    state.apply(Action::Move(Motion::WordRight, true));
+    state.apply(Action::DeleteSelection);
+    state.apply(Action::Undo);
+    state.apply(Action::Undo);
+    state.apply(Action::Redo);
+
+    // Sazba musí mít přesně tolik řádků jako model.
+    assert_eq!(
+        state.layout_line_count(),
+        state.editor().buffer().len_lines()
+    );
+    for i in [0, 1, 3, 10, 40] {
+        assert_eq!(
+            state.layout_line_text(i),
+            state.editor().buffer().line_text(i)
+        );
+    }
+}
+
+#[test]
+fn set_font_keeps_text_and_cursor() {
+    let mut state = state("ahoj světe");
+    state.apply(Action::Move(Motion::DocEnd, false));
+    let before = state.cursor_rect().expect("kurzor");
+    state.set_font(Font::MONOSPACE, 28.0);
+    let after = state.cursor_rect().expect("kurzor po zvětšení");
+    assert!(after.x > before.x);
+    assert_eq!(state.editor().text(), "ahoj světe");
+}
+
+/// Měření latence psaní v dokumentu s 10 000 řádky (včetně přepočtu sazby).
+/// Spuštění: `cargo test -p samar-app --release -- --ignored --nocapture typing_latency`.
+#[test]
+#[ignore = "měření, ne kontrola"]
+fn typing_latency_in_10k_lines() {
+    let text: String = (0..10_000)
+        .map(|i| {
+            format!("Řádek {i}: příliš žluťoučký kůň úpěl ďábelské ódy, **tučně** a [[odkaz]].\n")
+        })
+        .collect();
+    let started = Instant::now();
+    let mut state = state(&text);
+    println!("otevření: {:?}", started.elapsed());
+
+    state.apply(Action::Click {
+        point: Point::new(0.0, 3.0),
+        kind: click::Kind::Single,
+        extend: false,
+    });
+    state.apply(Action::Move(Motion::PageDown, false));
+    for _ in 0..200 {
+        state.apply(Action::Move(Motion::PageDown, false));
+    }
+
+    let keys = 500;
+    let started = Instant::now();
+    for i in 0..keys {
+        state.apply(Action::Insert(["ž", "k", "ů", " "][i % 4].into()));
+    }
+    let per_key = started.elapsed() / keys as u32;
+    println!(
+        "psaní: {per_key:?} na znak, kurzor na řádku {}",
+        state.editor().cursor().line
+    );
+    assert!(per_key.as_millis() < 8, "psaní je pomalé: {per_key:?}");
+}

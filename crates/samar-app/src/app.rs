@@ -6,11 +6,12 @@ use std::path::PathBuf;
 
 use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream, StreamExt};
-use iced::widget::{column, container, pane_grid, text};
+use iced::widget::{column, container, pane_grid, row, text};
 use iced::{Element, Length, Settings, Size, Subscription, Task, Theme, stream, window};
 use samar_theme::ThemeError;
 
-use crate::fonts::{Resolved, SystemFonts};
+use crate::editor_view::{self, Action, EditorState};
+use crate::fonts::{self, Resolved, SystemFonts};
 use crate::{icon, style};
 
 const TITLE: &str = "Samar";
@@ -24,10 +25,14 @@ const MIN_PANEL_WIDTH: f32 = 120.0;
 const SPLIT_GRAB_LEEWAY: f32 = 6.0;
 
 pub fn run() -> iced::Result {
-    iced::application(Samar::new, Samar::update, Samar::view)
-        .title(Samar::title)
+    let mut app = iced::application(Samar::new, Samar::update, Samar::view);
+    for bytes in fonts::BUNDLED {
+        app = app.font(bytes);
+    }
+    app.title(Samar::title)
         .theme(Samar::theme)
         .subscription(Samar::subscription)
+        .default_font(fonts::default_font())
         .settings(Settings {
             antialiasing: true,
             ..Settings::default()
@@ -55,6 +60,7 @@ enum Area {
 #[derive(Debug, Clone)]
 enum Message {
     Resized(pane_grid::ResizeEvent),
+    Editor(Action),
     /// Soubor tématu se změnil; chyba je text, aby zprávu šlo klonovat.
     ThemeReloaded(Result<samar_theme::Theme, String>),
 }
@@ -69,6 +75,7 @@ struct Samar {
     system_fonts: SystemFonts,
     ui_font: Resolved,
     editor_font: Resolved,
+    editor: EditorState,
 }
 
 impl Samar {
@@ -77,10 +84,15 @@ impl Samar {
             .filter(|path| !path.is_empty())
             .map(PathBuf::from)
             .or_else(samar_theme::default_path);
-        Self::with_theme_path(theme_path)
+        // Soubor z příkazové řádky se jen otevře k editaci, ukládání přijde s vaultem (fáze 1.1).
+        let text = std::env::args_os()
+            .nth(1)
+            .and_then(|path| fs::read_to_string(path).ok())
+            .unwrap_or_default();
+        Self::with_theme_path(theme_path, &text)
     }
 
-    fn with_theme_path(theme_path: Option<PathBuf>) -> (Self, Task<Message>) {
+    fn with_theme_path(theme_path: Option<PathBuf>, text: &str) -> (Self, Task<Message>) {
         if let Some(dir) = theme_path.as_deref().and_then(std::path::Path::parent) {
             // Sledovaná složka musí existovat; nepovedlo-li se ji založit, sledování to nahlásí.
             let _ = fs::create_dir_all(dir);
@@ -99,6 +111,8 @@ impl Samar {
         let ui_font = system_fonts.resolve(&theme.font.ui);
         let editor_font = system_fonts.resolve(&theme.font.editor);
 
+        let editor = EditorState::new(text, editor_font.font, theme.font.size);
+
         let app = Self {
             panes: pane_grid::State::with_configuration(layout()),
             theme,
@@ -107,6 +121,7 @@ impl Samar {
             system_fonts,
             ui_font,
             editor_font,
+            editor,
         };
         (app, Task::none())
     }
@@ -131,9 +146,11 @@ impl Samar {
             Message::Resized(pane_grid::ResizeEvent { split, ratio }) => {
                 self.panes.resize(split, ratio);
             }
+            Message::Editor(action) => self.editor.apply(action),
             Message::ThemeReloaded(Ok(theme)) => {
                 self.ui_font = self.system_fonts.resolve(&theme.font.ui);
                 self.editor_font = self.system_fonts.resolve(&theme.font.editor);
+                self.editor.set_font(self.editor_font.font, theme.font.size);
                 self.theme = theme;
                 self.theme_error = None;
             }
@@ -156,6 +173,62 @@ impl Samar {
         .into()
     }
 
+    /// Editor se stavovým řádkem.
+    fn editor_area(&self) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        let size = self.theme.font.size;
+
+        let cursor = self.editor.editor().cursor();
+        // Stavový řádek: pozice kurzoru a upozornění (chyba tématu, chybějící font).
+        let mut items = vec![(
+            format!("Ř {}, S {}", cursor.line + 1, cursor.column + 1),
+            colors.muted,
+        )];
+        if let Some(error) = &self.theme_error {
+            items.push((format!("Téma se nepodařilo načíst: {error}"), colors.error));
+        }
+        let mut warned: Vec<&str> = Vec::new();
+        for (resolved, name) in [
+            (self.ui_font, &self.theme.font.ui),
+            (self.editor_font, &self.theme.font.editor),
+        ] {
+            // UI i editor mívají stejný font, upozornění stačí jednou.
+            if !resolved.found && !warned.contains(&name.as_str()) {
+                warned.push(name);
+                items.push((
+                    format!("Font „{name}“ není nainstalovaný, používám Liberation Sans."),
+                    colors.warning,
+                ));
+            }
+        }
+        let status = row(items.into_iter().map(|(message, color)| {
+            text(message)
+                .font(self.ui_font.font)
+                .size(size)
+                .color(style::color(color))
+                .into()
+        }))
+        .spacing(16);
+
+        let editor = editor_view::editor(
+            &self.editor,
+            editor_view::Colors {
+                text: style::color(colors.fg),
+                cursor: style::color(colors.accent),
+                selection: style::color(colors.selection),
+            },
+            Message::Editor,
+        );
+        column![
+            container(editor)
+                .padding(12)
+                .width(Length::Fill)
+                .height(Length::Fill),
+            container(status).padding([6, 12]).width(Length::Fill),
+        ]
+        .into()
+    }
+
     fn area_view(&self, area: Area) -> Element<'_, Message> {
         let colors = &self.theme.colors;
         let size = self.theme.font.size;
@@ -174,46 +247,7 @@ impl Samar {
                     .size(size)
                     .color(muted)
             ],
-            Area::Editor => {
-                let mut body = column![
-                    text(TITLE)
-                        .font(self.editor_font.font)
-                        .size(size * 2.0)
-                        .color(style::color(colors.accent)),
-                    text("Editor přibude ve fázi 0.3.")
-                        .font(self.editor_font.font)
-                        .size(size)
-                        .color(muted),
-                ]
-                .spacing(8);
-                if let Some(error) = &self.theme_error {
-                    body = body.push(
-                        text(format!("Téma se nepodařilo načíst: {error}"))
-                            .font(self.ui_font.font)
-                            .size(size)
-                            .color(style::color(colors.error)),
-                    );
-                }
-                let mut warned: Vec<&str> = Vec::new();
-                for (resolved, name) in [
-                    (self.ui_font, &self.theme.font.ui),
-                    (self.editor_font, &self.theme.font.editor),
-                ] {
-                    // UI i editor mívají stejný font, upozornění stačí jednou.
-                    if !resolved.found && !warned.contains(&name.as_str()) {
-                        warned.push(name);
-                        body = body.push(
-                            text(format!(
-                                "Font „{name}“ není nainstalovaný, používám systémový monospace."
-                            ))
-                            .font(self.ui_font.font)
-                            .size(size)
-                            .color(style::color(colors.warning)),
-                        );
-                    }
-                }
-                body
-            }
+            Area::Editor => return self.editor_area(),
         };
         container(body)
             .padding(12)
@@ -272,6 +306,8 @@ fn watch_theme(path: &PathBuf) -> impl Stream<Item = Message> + use<> {
 mod tests {
     use super::*;
 
+    const SAMPLE: &str = "# Samar\n\nPříliš žluťoučký kůň úpěl ďábelské ódy.\n\nPoznámky v Markdownu, nativně a rychle.";
+
     fn panels(configuration: &pane_grid::Configuration<Area>, out: &mut Vec<Area>) {
         match configuration {
             pane_grid::Configuration::Split { a, b, .. } => {
@@ -294,7 +330,7 @@ mod tests {
     #[test]
     #[ignore = "generuje screenshot do docs/"]
     fn screenshot() {
-        let (app, _) = Samar::with_theme_path(None);
+        let (app, _) = Samar::with_theme_path(None, SAMPLE);
         let mut ui = iced_test::Simulator::with_size(
             Settings::default(),
             Size::new(1280.0, 800.0),

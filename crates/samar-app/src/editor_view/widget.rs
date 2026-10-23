@@ -1,0 +1,328 @@
+use iced::advanced::clipboard::{self, Clipboard};
+use iced::advanced::graphics::text::Raw;
+use iced::advanced::graphics::text::Renderer as _;
+use iced::advanced::input_method::{self, InputMethod, Preedit};
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer::{self, Quad};
+use iced::advanced::widget::{Tree, tree};
+use iced::advanced::{Renderer as _, Shell, Widget, mouse};
+use iced::keyboard::key::Named;
+use iced::keyboard::{self, Key};
+use iced::{Background, Color, Element, Event, Length, Point, Rectangle, Size, Theme, window};
+
+use super::state::{Action, EditorState, Motion};
+
+/// Barvy widgetu z tématu.
+#[derive(Debug, Clone, Copy)]
+pub struct Colors {
+    pub text: Color,
+    pub cursor: Color,
+    pub selection: Color,
+}
+
+/// Editor textu, který kreslí [`EditorState`] a vstup posílá zpět jako [`Action`].
+pub fn editor<'a, Message: 'a>(
+    state: &'a EditorState,
+    colors: Colors,
+    on_action: impl Fn(Action) -> Message + 'a,
+) -> Element<'a, Message> {
+    Element::new(EditorWidget {
+        state,
+        colors,
+        on_action: Box::new(on_action),
+    })
+}
+
+struct EditorWidget<'a, Message> {
+    state: &'a EditorState,
+    colors: Colors,
+    on_action: Box<dyn Fn(Action) -> Message + 'a>,
+}
+
+/// Stav widgetu, který patří do stromu (ne do modelu): fokus, tažení myší, IME.
+#[derive(Debug)]
+struct Local {
+    focused: bool,
+    dragging: bool,
+    last_click: Option<mouse::Click>,
+    preedit: Option<Preedit>,
+    shift: bool,
+}
+
+impl Default for Local {
+    fn default() -> Self {
+        // Editor je jediný vstupní prvek, takže píše hned po startu.
+        Self {
+            focused: true,
+            dragging: false,
+            last_click: None,
+            preedit: None,
+            shift: false,
+        }
+    }
+}
+
+impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Message> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Local>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Local::default())
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut Tree,
+        _renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        layout::atomic(limits, Length::Fill, Length::Fill)
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        let local = tree.state.downcast_mut::<Local>();
+        let bounds = layout.bounds();
+        let relative = |point: Point| Point::new(point.x - bounds.x, point.y - bounds.y);
+        let publish = |shell: &mut Shell<'_, Message>, action: Action| {
+            shell.publish((self.on_action)(action));
+        };
+
+        match event {
+            Event::Window(window::Event::RedrawRequested(_)) => {
+                if bounds.size() != self.state.viewport() {
+                    publish(shell, Action::Resize(bounds.size()));
+                }
+                if local.focused {
+                    let rect = self.state.cursor_rect().unwrap_or_default();
+                    shell.request_input_method(&InputMethod::Enabled {
+                        cursor: Rectangle::new(
+                            Point::new(bounds.x + rect.x, bounds.y + rect.y),
+                            Size::new(1.0, rect.height.max(self.state.line_height())),
+                        ),
+                        purpose: input_method::Purpose::Normal,
+                        preedit: local.preedit.as_ref().map(Preedit::as_ref),
+                    });
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                match cursor.position_in(bounds) {
+                    Some(point) => {
+                        local.focused = true;
+                        local.dragging = true;
+                        let click = mouse::Click::new(point, mouse::Button::Left, local.last_click);
+                        local.last_click = Some(click);
+                        publish(
+                            shell,
+                            Action::Click {
+                                point,
+                                kind: click.kind(),
+                                extend: local.shift,
+                            },
+                        );
+                        shell.capture_event();
+                    }
+                    None => {
+                        local.focused = false;
+                        local.preedit = None;
+                    }
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                local.dragging = false;
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) if local.dragging => {
+                publish(shell, Action::Drag(relative(*position)));
+                shell.capture_event();
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
+                let pixels = match delta {
+                    mouse::ScrollDelta::Lines { y, .. } => -y * self.state.line_height() * 3.0,
+                    mouse::ScrollDelta::Pixels { y, .. } => -y,
+                };
+                publish(shell, Action::Scroll(pixels));
+                shell.capture_event();
+            }
+            Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+                local.shift = modifiers.shift();
+            }
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key,
+                modifiers,
+                text,
+                ..
+            }) if local.focused => {
+                local.shift = modifiers.shift();
+                if let Some(action) =
+                    key_action(key, *modifiers, text.as_deref(), |action| match action {
+                        Shortcut::Copy => {
+                            if let Some(selected) = self.state.selected_text() {
+                                clipboard.write(clipboard::Kind::Standard, selected);
+                            }
+                            None
+                        }
+                        Shortcut::Cut => {
+                            let selected = self.state.selected_text()?;
+                            clipboard.write(clipboard::Kind::Standard, selected);
+                            Some(Action::DeleteSelection)
+                        }
+                        Shortcut::Paste => clipboard
+                            .read(clipboard::Kind::Standard)
+                            .map(Action::Insert),
+                    })
+                {
+                    publish(shell, action);
+                    shell.capture_event();
+                }
+            }
+            Event::InputMethod(event) if local.focused => match event {
+                input_method::Event::Opened | input_method::Event::Closed => {
+                    local.preedit = None;
+                }
+                input_method::Event::Preedit(content, selection) => {
+                    local.preedit = (!content.is_empty()).then(|| Preedit {
+                        content: content.clone(),
+                        selection: selection.clone(),
+                        text_size: Some(self.state.font_size().into()),
+                    });
+                }
+                input_method::Event::Commit(text) => {
+                    local.preedit = None;
+                    publish(shell, Action::Insert(text.clone()));
+                }
+            },
+            _ => {}
+        }
+    }
+
+    fn draw(
+        &self,
+        _tree: &Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        renderer.with_layer(bounds, |renderer| {
+            for rect in self.state.selection_rects() {
+                renderer.fill_quad(
+                    Quad {
+                        bounds: rect + iced::Vector::new(bounds.x, bounds.y),
+                        ..Quad::default()
+                    },
+                    Background::Color(self.colors.selection),
+                );
+            }
+            renderer.fill_raw(Raw {
+                buffer: self.state.raw_buffer(),
+                position: bounds.position(),
+                color: self.colors.text,
+                clip_bounds: bounds,
+            });
+            if let Some(rect) = self.state.cursor_rect() {
+                renderer.fill_quad(
+                    Quad {
+                        bounds: rect + iced::Vector::new(bounds.x, bounds.y),
+                        ..Quad::default()
+                    },
+                    Background::Color(self.colors.cursor),
+                );
+            }
+        });
+    }
+
+    fn mouse_interaction(
+        &self,
+        _tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        if cursor.is_over(layout.bounds()) {
+            mouse::Interaction::Text
+        } else {
+            mouse::Interaction::None
+        }
+    }
+}
+
+/// Zkratky, které potřebují schránku.
+enum Shortcut {
+    Copy,
+    Cut,
+    Paste,
+}
+
+/// Převede stisk klávesy na akci; `clipboard` obslouží zkratky se schránkou.
+fn key_action(
+    key: &Key,
+    modifiers: keyboard::Modifiers,
+    text: Option<&str>,
+    mut clipboard: impl FnMut(Shortcut) -> Option<Action>,
+) -> Option<Action> {
+    let shift = modifiers.shift();
+    let ctrl = modifiers.control();
+
+    if let Key::Named(named) = key {
+        let motion = |plain: Motion, with_ctrl: Motion| {
+            Some(Action::Move(if ctrl { with_ctrl } else { plain }, shift))
+        };
+        return match named {
+            Named::ArrowLeft => motion(Motion::Left, Motion::WordLeft),
+            Named::ArrowRight => motion(Motion::Right, Motion::WordRight),
+            Named::ArrowUp => Some(Action::Move(Motion::Up, shift)),
+            Named::ArrowDown => Some(Action::Move(Motion::Down, shift)),
+            Named::Home => motion(Motion::LineStart, Motion::DocStart),
+            Named::End => motion(Motion::LineEnd, Motion::DocEnd),
+            Named::PageUp => Some(Action::Move(Motion::PageUp, shift)),
+            Named::PageDown => Some(Action::Move(Motion::PageDown, shift)),
+            Named::Backspace if ctrl => Some(Action::DeleteWordBackward),
+            Named::Backspace => Some(Action::Backspace),
+            Named::Delete if ctrl => Some(Action::DeleteWordForward),
+            Named::Delete if shift => clipboard(Shortcut::Cut),
+            Named::Delete => Some(Action::Delete),
+            Named::Insert if ctrl => clipboard(Shortcut::Copy),
+            Named::Insert if shift => clipboard(Shortcut::Paste),
+            Named::Enter => Some(Action::Insert("\n".into())),
+            Named::Tab if !ctrl => Some(Action::Insert("\t".into())),
+            _ => None,
+        };
+    }
+
+    if modifiers.command() {
+        let Key::Character(character) = key else {
+            return None;
+        };
+        return match character.to_lowercase().as_str() {
+            "a" => Some(Action::SelectAll),
+            "c" => clipboard(Shortcut::Copy),
+            "x" => clipboard(Shortcut::Cut),
+            "v" => clipboard(Shortcut::Paste),
+            "z" if shift => Some(Action::Redo),
+            "z" => Some(Action::Undo),
+            "y" => Some(Action::Redo),
+            _ => None,
+        };
+    }
+
+    let text = text?;
+    (!text.is_empty() && !text.chars().any(char::is_control)).then(|| Action::Insert(text.into()))
+}
