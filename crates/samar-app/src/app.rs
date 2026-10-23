@@ -46,10 +46,10 @@ pub fn run() -> iced::Result {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Panel {
-    Files,
+enum Area {
+    LeftPanel,
     Editor,
-    Side,
+    RightPanel,
 }
 
 #[derive(Debug, Clone)]
@@ -61,7 +61,7 @@ enum Message {
 
 #[derive(Debug)]
 struct Samar {
-    panes: pane_grid::State<Panel>,
+    panes: pane_grid::State<Area>,
     theme: samar_theme::Theme,
     theme_path: Option<PathBuf>,
     /// Poslední chyba při čtení `theme.toml`; platí dál předchozí funkční téma.
@@ -140,8 +140,8 @@ impl Samar {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        pane_grid(&self.panes, |_, panel, _| {
-            pane_grid::Content::new(self.panel_view(*panel)).style(|_| style::panel(&self.theme))
+        pane_grid(&self.panes, |_, area, _| {
+            pane_grid::Content::new(self.area_view(*area)).style(|_| style::panel(&self.theme))
         })
         .spacing(1)
         .min_size(MIN_PANEL_WIDTH)
@@ -152,25 +152,25 @@ impl Samar {
         .into()
     }
 
-    fn panel_view(&self, panel: Panel) -> Element<'_, Message> {
+    fn area_view(&self, area: Area) -> Element<'_, Message> {
         let colors = &self.theme.colors;
         let size = self.theme.font.size;
         let muted = style::color(colors.muted);
 
-        let body = match panel {
-            Panel::Files => column![
+        let body = match area {
+            Area::LeftPanel => column![
                 text("Soubory")
                     .font(self.ui_font.font)
                     .size(size)
                     .color(muted)
             ],
-            Panel::Side => column![
+            Area::RightPanel => column![
                 text("Panel")
                     .font(self.ui_font.font)
                     .size(size)
                     .color(muted)
             ],
-            Panel::Editor => {
+            Area::Editor => {
                 let mut body = column![
                     text(TITLE)
                         .font(self.editor_font.font)
@@ -216,17 +216,17 @@ impl Samar {
     }
 }
 
-/// Levý panel | editor | pravý panel.
-fn layout() -> pane_grid::Configuration<Panel> {
+/// Levý panel | editor | pravý panel (pojmy podle docs/GLOSSARY.md).
+fn layout() -> pane_grid::Configuration<Area> {
     pane_grid::Configuration::Split {
         axis: pane_grid::Axis::Vertical,
         ratio: LEFT_RATIO,
-        a: Box::new(pane_grid::Configuration::Pane(Panel::Files)),
+        a: Box::new(pane_grid::Configuration::Pane(Area::LeftPanel)),
         b: Box::new(pane_grid::Configuration::Split {
             axis: pane_grid::Axis::Vertical,
             ratio: EDITOR_RATIO,
-            a: Box::new(pane_grid::Configuration::Pane(Panel::Editor)),
-            b: Box::new(pane_grid::Configuration::Pane(Panel::Side)),
+            a: Box::new(pane_grid::Configuration::Pane(Area::Editor)),
+            b: Box::new(pane_grid::Configuration::Pane(Area::RightPanel)),
         }),
     }
 }
@@ -265,13 +265,13 @@ fn watch_theme(path: &PathBuf) -> impl Stream<Item = Message> + use<> {
 mod tests {
     use super::*;
 
-    fn panels(configuration: &pane_grid::Configuration<Panel>, out: &mut Vec<Panel>) {
+    fn panels(configuration: &pane_grid::Configuration<Area>, out: &mut Vec<Area>) {
         match configuration {
             pane_grid::Configuration::Split { a, b, .. } => {
                 panels(a, out);
                 panels(b, out);
             }
-            pane_grid::Configuration::Pane(panel) => out.push(*panel),
+            pane_grid::Configuration::Pane(area) => out.push(*area),
         }
     }
 
@@ -279,6 +279,6 @@ mod tests {
     fn layout_is_files_editor_side_in_order() {
         let mut found = Vec::new();
         panels(&layout(), &mut found);
-        assert_eq!(found, [Panel::Files, Panel::Editor, Panel::Side]);
+        assert_eq!(found, [Area::LeftPanel, Area::Editor, Area::RightPanel]);
     }
 }
