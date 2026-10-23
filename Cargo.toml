@@ -1,0 +1,41 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Luquas95/Samar"
+
+[workspace.dependencies]
+samar-core = { path = "crates/samar-core" }
+samar-md = { path = "crates/samar-md" }
+samar-index = { path = "crates/samar-index" }
+samar-query = { path = "crates/samar-query" }
+samar-editor = { path = "crates/samar-editor" }
+samar-render = { path = "crates/samar-render" }
+samar-script = { path = "crates/samar-script" }
+samar-template = { path = "crates/samar-template" }
+samar-theme = { path = "crates/samar-theme" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# Rychlejší vývojové buildy: závislosti optimalizované, vlastní kód s debug info.
+[profile.dev.package."*"]
+opt-level = 2
