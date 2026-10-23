@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 use std::process;
@@ -26,12 +26,22 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     ));
 
     let result = (|| {
-        let mut file = File::create_new(&temp)?;
-        file.write_all(contents)?;
-        // Zachovat práva původního souboru (např. 0600), ať přepsání nic nerozšíří.
-        if let Ok(meta) = fs::metadata(path) {
+        let existing = fs::metadata(path).ok();
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        // Dočasný soubor vzniká rovnou s právy původního souboru (např. 0600), ať obsah
+        // nikdy nebude chvíli čitelný pro ostatní.
+        #[cfg(unix)]
+        if let Some(meta) = &existing {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            options.mode(meta.permissions().mode());
+        }
+        let mut file = options.open(&temp)?;
+        // `mode` při vytvoření ořezává umask, takže práva se před zápisem ještě nastaví přesně.
+        if let Some(meta) = &existing {
             file.set_permissions(meta.permissions())?;
         }
+        file.write_all(contents)?;
         file.sync_all()?;
         drop(file);
         fs::rename(&temp, path)
