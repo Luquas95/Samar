@@ -17,8 +17,11 @@ workspace = true
 [dependencies]
 fontdb = "0.24"
 iced = { version = "0.14", features = ["advanced"] }
+rfd = "0.17.2"
+samar-core.workspace = true
 samar-editor.workspace = true
 samar-theme.workspace = true
 
 [dev-dependencies]
 iced_test = "0.14"
+tempfile = "3.27.0"
