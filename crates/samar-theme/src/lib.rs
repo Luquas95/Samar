@@ -97,8 +97,8 @@ pub struct FontSettings {
 impl Default for FontSettings {
     fn default() -> Self {
         Self {
-            ui: "JetBrainsMono Nerd Font".into(),
-            editor: "JetBrainsMono Nerd Font".into(),
+            ui: "Liberation Sans".into(),
+            editor: "Liberation Sans".into(),
             size: 13.0,
         }
     }
@@ -192,8 +192,8 @@ mod tests {
             grey   = "#CACFD9A6"
 
             [font]
-            ui     = "JetBrainsMono Nerd Font"
-            editor = "JetBrainsMono Nerd Font"
+            ui     = "Liberation Sans"
+            editor = "Liberation Sans"
             size   = 13
         "##;
         assert_eq!(Theme::from_toml(source).unwrap(), Theme::amoled());
