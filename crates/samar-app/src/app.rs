@@ -77,6 +77,10 @@ impl Samar {
             .filter(|path| !path.is_empty())
             .map(PathBuf::from)
             .or_else(samar_theme::default_path);
+        Self::with_theme_path(theme_path)
+    }
+
+    fn with_theme_path(theme_path: Option<PathBuf>) -> (Self, Task<Message>) {
         if let Some(dir) = theme_path.as_deref().and_then(std::path::Path::parent) {
             // Sledovaná složka musí existovat; nepovedlo-li se ji založit, sledování to nahlásí.
             let _ = fs::create_dir_all(dir);
@@ -190,11 +194,14 @@ impl Samar {
                             .color(style::color(colors.error)),
                     );
                 }
+                let mut warned: Vec<&str> = Vec::new();
                 for (resolved, name) in [
                     (self.ui_font, &self.theme.font.ui),
                     (self.editor_font, &self.theme.font.editor),
                 ] {
-                    if !resolved.found {
+                    // UI i editor mívají stejný font, upozornění stačí jednou.
+                    if !resolved.found && !warned.contains(&name.as_str()) {
+                        warned.push(name);
                         body = body.push(
                             text(format!(
                                 "Font „{name}“ není nainstalovaný, používám systémový monospace."
@@ -280,5 +287,25 @@ mod tests {
         let mut found = Vec::new();
         panels(&layout(), &mut found);
         assert_eq!(found, [Area::LeftPanel, Area::Editor, Area::RightPanel]);
+    }
+
+    /// Vykreslí okno bez displeje a uloží ho do `docs/screenshots/okno.png`
+    /// (existující soubor porovná). Spuštění: `cargo test -p samar-app -- --ignored screenshot`.
+    #[test]
+    #[ignore = "generuje screenshot do docs/"]
+    fn screenshot() {
+        let (app, _) = Samar::with_theme_path(None);
+        let mut ui = iced_test::Simulator::with_size(
+            Settings::default(),
+            Size::new(1280.0, 800.0),
+            app.view(),
+        );
+        let snapshot = ui.snapshot(&app.theme()).expect("vykreslení selhalo");
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/screenshots/okno.png"
+        );
+        fs::create_dir_all(std::path::Path::new(path).parent().expect("složka")).expect("složka");
+        assert!(snapshot.matches_image(path).expect("uložení selhalo"));
     }
 }
