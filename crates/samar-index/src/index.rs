@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
@@ -147,8 +148,8 @@ impl Index {
         let step = (total / 100).max(1);
         let parsed: Vec<Parsed> = changed
             .par_iter()
-            .filter_map(|(path, stamp)| {
-                let parsed = read_and_parse(&self.root, path, *stamp);
+            .filter_map(|(path, _)| {
+                let parsed = read_and_parse(&self.root, path);
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                 if n.is_multiple_of(step) || n == total {
                     progress(Progress { done: n, total });
@@ -177,10 +178,9 @@ impl Index {
         let path = self.root.join(relative);
         // Symlinkovaná složka v cestě by vedla ven z vaultu; kořen je kanonický (`Vault::open`).
         let inside = fs::canonicalize(&path).is_ok_and(|p| p.starts_with(&self.root));
-        let parsed = Some(path)
-            .filter(|_| inside)
-            .and_then(|path| stamp(&path))
-            .and_then(|s| read_and_parse(&self.root, relative, s));
+        let parsed = inside
+            .then(|| read_and_parse(&self.root, relative))
+            .flatten();
         let tx = self.conn.transaction()?;
         match &parsed {
             Some(note) => store(&tx, note)?,
@@ -262,6 +262,10 @@ fn remove_database(db: &Path) {
 fn stamp(path: &Path) -> Option<Stamp> {
     // Symbolické odkazy se přeskakují jako ve `Vault::list_notes`; neindexuje se nic mimo vault.
     let meta = fs::symlink_metadata(path).ok().filter(|m| m.is_file())?;
+    stamp_of(&meta)
+}
+
+fn stamp_of(meta: &fs::Metadata) -> Option<Stamp> {
     let mtime = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     Some(Stamp {
         mtime_ns: i64::try_from(mtime.as_nanos()).ok()?,
@@ -269,9 +273,28 @@ fn stamp(path: &Path) -> Option<Stamp> {
     })
 }
 
+/// Otevře běžný soubor bez následování symbolického odkazu na posledním úseku cesty.
+/// Kontrola typu i čtení jdou přes stejný otevřený soubor, takže mezi nimi nejde cestu podvrhnout.
+fn open_regular(path: &Path) -> Option<(fs::File, fs::Metadata)> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(path).ok()?;
+    let meta = file.metadata().ok().filter(fs::Metadata::is_file)?;
+    Some((file, meta))
+}
+
 /// Přečte a rozparsuje poznámku. Soubor, který zmizel, se přeskočí (řeší to další synchronizace).
-fn read_and_parse(root: &Path, relative: &str, stamp: Stamp) -> Option<Parsed> {
-    let bytes = fs::read(root.join(relative)).ok()?;
+fn read_and_parse(root: &Path, relative: &str) -> Option<Parsed> {
+    let (mut file, meta) = open_regular(&root.join(relative))?;
+    // Otisk se bere před čtením: změní-li se soubor během něj, příští synchronizace ho přeparsuje.
+    let stamp = stamp_of(&meta)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let doc = samar_md::parse(&text);
     let title = doc
