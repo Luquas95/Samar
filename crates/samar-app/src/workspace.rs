@@ -11,6 +11,7 @@ use samar_core::{
 use samar_index::rename_with_links;
 
 use crate::editor_view::EditorState;
+use crate::tabs::{Tabs, moved_path};
 
 /// Co brání uložení otevřené poznámky.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,21 +61,13 @@ impl OpenNote {
 pub struct Workspace {
     vault: Vault,
     note: Option<OpenNote>,
+    /// Taby; aktivní tab ukazuje na `note`, ostatní jsou uložené a načtou se při aktivaci.
+    tabs: Tabs,
     /// Rozbalené složky stromu (cesty relativní k vaultu).
     expanded: HashSet<String>,
     sort: SortMode,
     rows: Vec<TreeEntry>,
     style: TreeStyle,
-}
-
-/// Cesta `path` po přesunu `from` → `to`, nebo `None`, když se přesunu netýká.
-fn moved_path(path: &str, from: &str, to: &str) -> Option<String> {
-    if path == from {
-        Some(to.to_owned())
-    } else {
-        path.strip_prefix(&format!("{from}/"))
-            .map(|rest| format!("{to}/{rest}"))
-    }
 }
 
 /// Rodičovská složka cesty; kořen vaultu je prázdný řetězec.
@@ -109,6 +102,7 @@ impl Workspace {
         let mut workspace = Self {
             vault,
             note: None,
+            tabs: Tabs::default(),
             expanded: HashSet::new(),
             sort: SortMode::default(),
             rows: Vec::new(),
@@ -226,22 +220,29 @@ impl Workspace {
         Ok(target)
     }
 
-    /// Přesune položku do koše systému. Je-li v ní otevřená poznámka, zavře se.
+    /// Přesune položku do koše systému. Je-li v ní otevřená poznámka, zavře se její tab.
     pub fn trash_entry(&mut self, path: &str, editor: &mut EditorState) -> Result<(), String> {
         let open_inside = self
             .note
             .as_ref()
             .is_some_and(|note| moved_path(note.relative(), path, "").is_some());
+        let active_gone = self.tabs.remove(path);
         if open_inside {
             // Rozpracovaný text zmizí spolu se souborem, takže se ukládat nemá smysl.
             self.note = None;
             editor.replace_text("");
         }
-        self.vault.trash(path).map_err(|e| e.to_string())?;
+        let trashed = self.vault.trash(path).map_err(|e| e.to_string());
+        let next = self.tabs.active_path().map(str::to_owned);
+        let shown = match next {
+            Some(next) if active_gone => self.show(&next, editor),
+            _ => Ok(()),
+        };
+        trashed?;
         self.style.remove_path(path);
         self.save_style()?;
         self.refresh_all();
-        Ok(())
+        shown
     }
 
     pub fn set_icon(&mut self, path: &str, icon: Option<&str>) -> Result<(), String> {
@@ -273,6 +274,7 @@ impl Workspace {
             );
         }
         let report = rename_with_links(&self.vault, from, to).map_err(|e| e.to_string())?;
+        self.tabs.rename(from, to);
 
         self.expanded = self
             .expanded
@@ -324,9 +326,13 @@ impl Workspace {
             .is_some_and(|note| note.problem.is_none())
     }
 
-    /// Otevře poznámku v editoru. Rozpracovanou poznámku nejdřív uloží; nejde-li to,
-    /// zůstane otevřená a vrátí se důvod.
-    pub fn open_note(&mut self, relative: &str, editor: &mut EditorState) -> Result<(), String> {
+    pub fn tabs(&self) -> &Tabs {
+        &self.tabs
+    }
+
+    /// Načte poznámku do editoru bez změny tabů. Rozpracovanou poznámku nejdřív uloží; nejde-li
+    /// to, zůstane otevřená a vrátí se důvod.
+    fn show(&mut self, relative: &str, editor: &mut EditorState) -> Result<(), String> {
         if self
             .note
             .as_ref()
@@ -349,6 +355,97 @@ impl Workspace {
             problem: None,
         });
         self.reveal(relative);
+        Ok(())
+    }
+
+    /// Otevře poznámku v aktivním tabu (kroky zpět se zapamatují). Je-li už otevřená v jiném
+    /// tabu, přepne se na něj.
+    pub fn open_note(&mut self, relative: &str, editor: &mut EditorState) -> Result<(), String> {
+        if let Some(index) = self.tabs.index_of(relative) {
+            return self.activate_tab(index, editor);
+        }
+        self.show(relative, editor)?;
+        self.tabs.navigate(relative);
+        Ok(())
+    }
+
+    /// Otevře poznámku v novém tabu (nebo se přepne na tab, kde už je).
+    pub fn open_note_in_new_tab(
+        &mut self,
+        relative: &str,
+        editor: &mut EditorState,
+    ) -> Result<(), String> {
+        if let Some(index) = self.tabs.index_of(relative) {
+            return self.activate_tab(index, editor);
+        }
+        self.show(relative, editor)?;
+        self.tabs.open_new(relative);
+        Ok(())
+    }
+
+    pub fn activate_tab(&mut self, index: usize, editor: &mut EditorState) -> Result<(), String> {
+        let Some(path) = self.tabs.path(index).map(str::to_owned) else {
+            return Ok(());
+        };
+        self.show(&path, editor)?;
+        self.tabs.activate(index);
+        Ok(())
+    }
+
+    /// Přepne na tab o `delta` míst dál (dokola).
+    pub fn cycle_tab(&mut self, delta: isize, editor: &mut EditorState) -> Result<(), String> {
+        match self.tabs.neighbor(delta) {
+            Some(index) => self.activate_tab(index, editor),
+            None => Ok(()),
+        }
+    }
+
+    /// Zavře tab. Zavření aktivního tabu uloží rozpracovanou poznámku a ukáže sousední tab;
+    /// nejde-li uložit, tab zůstane.
+    pub fn close_tab(&mut self, index: usize, editor: &mut EditorState) -> Result<(), String> {
+        if index >= self.tabs.len() {
+            return Ok(());
+        }
+        if Some(index) != self.tabs.active_index() {
+            self.tabs.close(index);
+            return Ok(());
+        }
+        let mut after = self.tabs.clone();
+        after.close(index);
+        match after.active_path().map(str::to_owned) {
+            Some(next) => self.show(&next, editor)?,
+            None => {
+                if self.is_dirty(editor) && self.save(editor) == Saved::No {
+                    return Err(
+                        "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
+                            .into(),
+                    );
+                }
+                self.note = None;
+                editor.replace_text("");
+            }
+        }
+        self.tabs = after;
+        Ok(())
+    }
+
+    /// Krok zpět v historii aktivního tabu.
+    pub fn go_back(&mut self, editor: &mut EditorState) -> Result<(), String> {
+        let Some(target) = self.tabs.back_target().map(str::to_owned) else {
+            return Ok(());
+        };
+        self.show(&target, editor)?;
+        self.tabs.commit_back();
+        Ok(())
+    }
+
+    /// Krok vpřed v historii aktivního tabu.
+    pub fn go_forward(&mut self, editor: &mut EditorState) -> Result<(), String> {
+        let Some(target) = self.tabs.forward_target().map(str::to_owned) else {
+            return Ok(());
+        };
+        self.show(&target, editor)?;
+        self.tabs.commit_forward();
         Ok(())
     }
 
@@ -410,9 +507,14 @@ impl Workspace {
         let mut touched = false;
         for event in events {
             match &event.kind {
-                EventKind::Created | EventKind::Removed => relist = true,
+                EventKind::Created => relist = true,
+                EventKind::Removed => {
+                    relist = true;
+                    self.tabs.remove_inactive(&event.path);
+                }
                 EventKind::Renamed { from } => {
                     relist = true;
+                    self.tabs.rename(from, &event.path);
                     if let Some(note) = self.note.as_mut()
                         && note.relative() == from
                         && note.session.moved_to(&self.vault, &event.path).is_err()
@@ -774,5 +876,108 @@ mod tests {
         assert_eq!(paths(&ws), ["A", "a.md", "z.md"]);
         ws.cycle_sort();
         assert_eq!(paths(&ws), ["A", "z.md", "a.md"]);
+    }
+
+    fn active(ws: &Workspace) -> Option<&str> {
+        ws.note().map(OpenNote::relative)
+    }
+
+    #[test]
+    fn tabs_keep_their_own_notes_and_save_on_switch() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        type_text(&mut editor, "!");
+        ws.open_note_in_new_tab("b.md", &mut editor).unwrap();
+
+        assert_eq!(on_disk(&ws, "a.md"), "!A");
+        assert_eq!(editor.editor().text(), "B");
+        assert_eq!(ws.tabs().len(), 2);
+
+        ws.activate_tab(0, &mut editor).unwrap();
+        assert_eq!(active(&ws), Some("a.md"));
+        assert_eq!(editor.editor().text(), "!A");
+    }
+
+    #[test]
+    fn opening_open_note_switches_to_its_tab() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        ws.open_note_in_new_tab("b.md", &mut editor).unwrap();
+        ws.open_note("a.md", &mut editor).unwrap();
+        assert_eq!(ws.tabs().len(), 2);
+        assert_eq!(active(&ws), Some("a.md"));
+    }
+
+    #[test]
+    fn history_goes_back_and_forward_in_active_tab() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        ws.open_note("b.md", &mut editor).unwrap();
+        assert_eq!(ws.tabs().len(), 1);
+
+        ws.go_back(&mut editor).unwrap();
+        assert_eq!(active(&ws), Some("a.md"));
+        assert_eq!(ws.tabs().active_path(), Some("a.md"));
+        ws.go_forward(&mut editor).unwrap();
+        assert_eq!(active(&ws), Some("b.md"));
+        ws.go_forward(&mut editor).unwrap();
+        assert_eq!(active(&ws), Some("b.md"));
+    }
+
+    #[test]
+    fn closing_active_tab_shows_neighbor_and_last_tab_empties_editor() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        ws.open_note_in_new_tab("b.md", &mut editor).unwrap();
+        type_text(&mut editor, "!");
+
+        ws.close_tab(1, &mut editor).unwrap();
+        assert_eq!(on_disk(&ws, "b.md"), "!B");
+        assert_eq!(active(&ws), Some("a.md"));
+
+        ws.close_tab(0, &mut editor).unwrap();
+        assert!(ws.note().is_none());
+        assert!(ws.tabs().is_empty());
+        assert_eq!(editor.editor().text(), "");
+    }
+
+    #[test]
+    fn closing_tab_keeps_it_when_note_cannot_be_saved() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        fs::write(ws.vault().resolve("a.md").unwrap(), "z disku").unwrap();
+        type_text(&mut editor, "!");
+
+        assert!(ws.close_tab(0, &mut editor).is_err());
+        assert_eq!(ws.tabs().len(), 1);
+        assert_eq!(editor.editor().text(), "!A");
+    }
+
+    #[test]
+    fn rename_and_trash_update_tabs() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        ws.open_note_in_new_tab("b.md", &mut editor).unwrap();
+
+        ws.rename_entry("a.md", "c", &mut editor).unwrap();
+        assert_eq!(ws.tabs().paths().collect::<Vec<_>>(), ["c.md", "b.md"]);
+
+        ws.trash_entry("b.md", &mut editor).unwrap();
+        assert_eq!(ws.tabs().paths().collect::<Vec<_>>(), ["c.md"]);
+        assert_eq!(active(&ws), Some("c.md"));
+        assert_eq!(editor.editor().text(), "A");
+    }
+
+    #[test]
+    fn external_removal_closes_only_inactive_tabs() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        ws.open_note_in_new_tab("b.md", &mut editor).unwrap();
+
+        ws.apply_events(&[event(EventKind::Removed, "a.md")], &mut editor);
+        assert_eq!(ws.tabs().paths().collect::<Vec<_>>(), ["b.md"]);
+
+        ws.apply_events(&[event(EventKind::Removed, "b.md")], &mut editor);
+        assert_eq!(ws.tabs().paths().collect::<Vec<_>>(), ["b.md"]);
     }
 }

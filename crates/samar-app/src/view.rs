@@ -193,6 +193,7 @@ impl Samar {
         .on_enter(Message::HoverEnter(entry.path.clone()))
         .on_exit(Message::HoverLeave(entry.path.clone()))
         .on_right_press(Message::ContextMenu(entry.path.clone()))
+        .on_middle_press(Message::OpenInNewTab(entry.path.clone()))
         .into()
     }
 
@@ -213,6 +214,7 @@ impl Samar {
                 MenuItem::Style,
             ],
             (false, false) => &[
+                MenuItem::OpenInNewTab,
                 MenuItem::NewNote,
                 MenuItem::Rename,
                 MenuItem::Trash,
@@ -365,6 +367,7 @@ impl Samar {
         };
 
         column![
+            self.tab_bar(),
             container(main)
                 .padding(12)
                 .width(Length::Fill)
@@ -374,6 +377,78 @@ impl Samar {
                 .width(Length::Fill),
         ]
         .into()
+    }
+
+    /// Lišta tabů s tlačítky historie zpět a vpřed; bez otevřeného vaultu a tabů je prázdná.
+    fn tab_bar(&self) -> Element<'_, Message> {
+        let Some(workspace) = &self.workspace else {
+            return Space::new().height(Length::Shrink).into();
+        };
+        let tabs = workspace.tabs();
+        if tabs.is_empty() {
+            return Space::new().height(Length::Shrink).into();
+        }
+        let colors = &self.theme.colors;
+        let size = self.theme.font.size;
+        let font = self.ui_font.font;
+        let history = |label: &'static str, enabled: bool, message: Message| {
+            let theme = self.theme.clone();
+            let button = button(text(label).font(font).size(size))
+                .padding([2, 6])
+                .style(move |_, status| style::flat_button(&theme, false, status));
+            if enabled {
+                button.on_press(message)
+            } else {
+                button.style(move |_, _| button::Style {
+                    text_color: style::color(colors.muted),
+                    ..button::Style::default()
+                })
+            }
+        };
+        let mut bar = row![
+            history("‹", tabs.can_go_back(), Message::HistoryBack),
+            history("›", tabs.can_go_forward(), Message::HistoryForward),
+        ]
+        .spacing(2)
+        .align_y(iced::Alignment::Center);
+
+        let mut list = row![].spacing(4).align_y(iced::Alignment::Center);
+        for (index, path) in tabs.paths().enumerate() {
+            let active = tabs.active_index() == Some(index);
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let name = name.strip_suffix(".md").unwrap_or(name);
+            let dirty = active && workspace.is_dirty(&self.editor);
+            let label = if dirty {
+                format!("{name} ●")
+            } else {
+                name.to_owned()
+            };
+            let theme = self.theme.clone();
+            let open = button(text(label).font(font).size(size))
+                .padding([2, 6])
+                .on_press(Message::ActivateTab(index))
+                .style(move |_, status| style::flat_button(&theme, active, status));
+            let theme = self.theme.clone();
+            let close = button(text("×").font(font).size(size))
+                .padding([2, 4])
+                .on_press(Message::CloseTab(index))
+                .style(move |_, status| style::flat_button(&theme, false, status));
+            list = list.push(row![open, close].align_y(iced::Alignment::Center));
+        }
+        let theme = self.theme.clone();
+        let base = self.theme();
+        bar = bar.push(
+            scrollable(list)
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new().width(2).scroller_width(2),
+                ))
+                .width(Length::Fill)
+                .style(move |_, status| style::scroll(&theme, &base, status)),
+        );
+        container(bar.spacing(8))
+            .padding([4, 12])
+            .width(Length::Fill)
+            .into()
     }
 
     /// Stavový řádek: pozice, stav ukládání, konflikt s tlačítky, chyby a upozornění.
