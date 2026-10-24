@@ -59,6 +59,10 @@ impl Samar {
                 self.open_note_in_new_tab(&path);
                 return Task::none();
             }
+            MenuItem::ToggleBookmark => {
+                self.toggle_bookmark(&path);
+                return Task::none();
+            }
             MenuItem::NewNote => Prompt::NewNote {
                 parent: self.folder_of(&path),
             },
