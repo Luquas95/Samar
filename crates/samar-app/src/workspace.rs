@@ -239,6 +239,16 @@ impl Workspace {
 
     /// Přesune položku do koše systému. Je-li v ní otevřená poznámka, zavře se její tab.
     pub fn trash_entry(&mut self, path: &str, editor: &mut EditorState) -> Result<(), String> {
+        self.trash_with(path, editor, Vault::trash)
+    }
+
+    /// [`Workspace::trash_entry`] s vyměnitelným „košem“, aby testy nesahaly do skutečného koše.
+    fn trash_with(
+        &mut self,
+        path: &str,
+        editor: &mut EditorState,
+        trash: impl FnOnce(&Vault, &str) -> Result<(), VaultError>,
+    ) -> Result<(), String> {
         let open_inside = self
             .note
             .as_ref()
@@ -249,7 +259,7 @@ impl Workspace {
             self.note = None;
             editor.replace_text("");
         }
-        let trashed = self.vault.trash(path).map_err(|e| e.to_string());
+        let trashed = trash(&self.vault, path).map_err(|e| e.to_string());
         if trashed.is_ok() {
             self.recent.remove_path(path);
             self.bookmarks.remove_path(path);
@@ -963,6 +973,15 @@ mod tests {
         assert_eq!(paths(&ws), ["A", "z.md", "a.md"]);
     }
 
+    /// Smaže poznámku jako `trash_entry`, ale ze souborového systému, ne do koše uživatele.
+    fn remove(ws: &mut Workspace, path: &str, editor: &mut EditorState) {
+        ws.trash_with(path, editor, |vault, relative| {
+            fs::remove_file(vault.resolve(relative)?).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    }
+
     fn active(ws: &Workspace) -> Option<&str> {
         ws.note().map(OpenNote::relative)
     }
@@ -1047,7 +1066,7 @@ mod tests {
         ws.rename_entry("a.md", "c", &mut editor).unwrap();
         assert_eq!(ws.tabs().paths().collect::<Vec<_>>(), ["c.md", "b.md"]);
 
-        ws.trash_entry("b.md", &mut editor).unwrap();
+        remove(&mut ws, "b.md", &mut editor);
         assert_eq!(ws.tabs().paths().collect::<Vec<_>>(), ["c.md"]);
         assert_eq!(active(&ws), Some("c.md"));
         assert_eq!(editor.editor().text(), "A");
@@ -1076,7 +1095,7 @@ mod tests {
 
         ws.rename_entry("b.md", "c", &mut editor).unwrap();
         assert_eq!(ws.recent(), ["a.md", "c.md"]);
-        ws.trash_entry("a.md", &mut editor).unwrap();
+        remove(&mut ws, "a.md", &mut editor);
         assert_eq!(ws.recent(), ["c.md"]);
 
         let reopened = Workspace::open(dir.path()).unwrap();
