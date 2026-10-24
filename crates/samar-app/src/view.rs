@@ -1,10 +1,12 @@
 //! Vykreslení: levý panel (vault, poznámky), editor se stavovým řádkem a pravý panel.
 
-use iced::widget::{button, column, container, row, scrollable, text};
-use iced::{Color, Element, Length};
-use samar_core::Conflict;
+use iced::widget::{
+    Space, button, column, container, mouse_area, row, scrollable, text, text_input,
+};
+use iced::{Background, Color, Element, Length};
+use samar_core::{Conflict, TreeEntry};
 
-use crate::app::{Area, IndexStatus, Message, Samar};
+use crate::app::{Area, IndexStatus, MenuItem, Message, Prompt, Samar, tree};
 use crate::editor_view;
 use crate::style;
 use crate::workspace::{Problem, Resolution};
@@ -59,24 +61,29 @@ impl Samar {
 
         match &self.workspace {
             Some(workspace) => {
-                body = body.push(self.label(workspace.vault().name(), colors.accent));
+                body = body.push(self.tree_header(workspace.vault().name()));
+                if self.menu.as_deref() == Some("") {
+                    body = body.push(self.menu_view(""));
+                }
                 let active = workspace.note().map(|note| note.relative());
-                let notes = column(workspace.notes().iter().map(|note| {
-                    let title = note.strip_suffix(".md").unwrap_or(note).to_owned();
-                    self.link(
-                        title,
-                        active == Some(note.as_str()),
-                        Message::OpenNote(note.clone()),
-                    )
-                }));
+                let mut rows = column![];
+                for entry in workspace.rows() {
+                    rows = rows.push(self.tree_row(entry, active == Some(entry.path.as_str())));
+                    if self.menu.as_deref() == Some(entry.path.as_str()) {
+                        rows = rows.push(self.menu_view(&entry.path));
+                    }
+                }
                 let theme = self.theme.clone();
                 let base = self.theme();
                 body = body.push(
-                    scrollable(notes)
+                    scrollable(rows)
                         .width(Length::Fill)
                         .height(Length::Fill)
                         .style(move |_, status| style::scroll(&theme, &base, status)),
                 );
+                if let Some(prompt) = &self.prompt {
+                    body = body.push(self.prompt_view(prompt));
+                }
                 body =
                     body.push(self.link("Otevřít jinou složku…".into(), false, Message::PickVault));
             }
@@ -96,6 +103,243 @@ impl Samar {
             }
         }
         self.padded(body)
+    }
+
+    /// Hlavička stromu: název vaultu (cíl pro přesun do kořene, pravé tlačítko = menu) a řazení.
+    fn tree_header(&self, name: String) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        let dropping = self.drag.is_some() && self.hover.as_deref() == Some("");
+        let title = mouse_area(
+            container(self.label(name, colors.accent))
+                .width(Length::Fill)
+                .style(move |_| self.drop_highlight(dropping)),
+        )
+        .on_enter(Message::HoverEnter(String::new()))
+        .on_exit(Message::HoverLeave(String::new()))
+        .on_right_press(Message::ContextMenu(String::new()));
+        let sort = self
+            .workspace
+            .as_ref()
+            .map_or("", |workspace| workspace.sort().label());
+        row![
+            title,
+            button(
+                text(sort)
+                    .font(self.ui_font.font)
+                    .size(self.theme.font.size)
+            )
+            .padding(0)
+            .on_press(Message::CycleSort)
+            .style({
+                let theme = self.theme.clone();
+                move |_, status| style::flat_button(&theme, false, status)
+            })
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn drop_highlight(&self, active: bool) -> container::Style {
+        container::Style {
+            background: active
+                .then(|| Background::Color(style::color(self.theme.colors.selection))),
+            ..container::Style::default()
+        }
+    }
+
+    /// Jeden řádek stromu: odsazení, značka rozbalení, ikona a název v barvě položky.
+    fn tree_row(&self, entry: &TreeEntry, active: bool) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        let workspace = self.workspace.as_ref();
+        let styled = workspace.and_then(|ws| ws.style().rgb(&entry.path));
+        let color = match (active, styled) {
+            (true, _) => style::color(colors.accent),
+            (false, Some((r, g, b))) => Color::from_rgb8(r, g, b),
+            (false, None) => style::color(colors.fg),
+        };
+        let marker = match (
+            entry.is_dir,
+            workspace.is_some_and(|ws| ws.is_expanded(&entry.path)),
+        ) {
+            (true, true) => "▾ ",
+            (true, false) => "▸ ",
+            (false, _) => "  ",
+        };
+        let icon = workspace
+            .and_then(|ws| ws.style().icon(&entry.path))
+            .map(|icon| format!("{icon} "))
+            .unwrap_or_default();
+        let label = format!("{marker}{icon}{}", entry.name);
+        let dropping = self
+            .drag
+            .as_ref()
+            .is_some_and(|source| source != &entry.path)
+            && self.hover.as_deref() == Some(entry.path.as_str());
+
+        let content = row![
+            Space::new().width(Length::Fixed(14.0 * entry.depth as f32)),
+            text(label)
+                .font(self.ui_font.font)
+                .size(self.theme.font.size)
+                .color(color)
+        ];
+        mouse_area(
+            container(content)
+                .padding([2, 0])
+                .width(Length::Fill)
+                .style(move |_| self.drop_highlight(dropping)),
+        )
+        .on_press(Message::DragStart(entry.path.clone()))
+        .on_enter(Message::HoverEnter(entry.path.clone()))
+        .on_exit(Message::HoverLeave(entry.path.clone()))
+        .on_right_press(Message::ContextMenu(entry.path.clone()))
+        .into()
+    }
+
+    /// Kontextové menu rozbalené pod řádkem, na který se kliklo pravým tlačítkem.
+    fn menu_view(&self, path: &str) -> Element<'_, Message> {
+        let is_dir = path.is_empty()
+            || self
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| ws.rows().iter().any(|r| r.path == path && r.is_dir));
+        let items: &[MenuItem] = match (path.is_empty(), is_dir) {
+            (true, _) => &[MenuItem::NewNote, MenuItem::NewFolder],
+            (false, true) => &[
+                MenuItem::NewNote,
+                MenuItem::NewFolder,
+                MenuItem::Rename,
+                MenuItem::Trash,
+                MenuItem::Style,
+            ],
+            (false, false) => &[
+                MenuItem::NewNote,
+                MenuItem::Rename,
+                MenuItem::Trash,
+                MenuItem::Style,
+            ],
+        };
+        let mut menu = column![].spacing(2);
+        for item in items {
+            menu = menu.push(self.link(
+                item.label().to_owned(),
+                false,
+                Message::MenuPick(*item, path.to_owned()),
+            ));
+        }
+        menu = menu.push(self.link("Zavřít".into(), false, Message::CloseMenu));
+        let border = style::color(self.theme.colors.border);
+        container(menu)
+            .padding([4, 8])
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                border: iced::Border {
+                    color: border,
+                    width: 1.0,
+                    radius: 0.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
+    }
+
+    /// Dotaz pod stromem: název, potvrzení smazání, nebo výběr ikony a barvy.
+    fn prompt_view(&self, prompt: &Prompt) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        let size = self.theme.font.size;
+        let mut body = column![].spacing(4);
+        match prompt {
+            Prompt::NewNote { .. } | Prompt::NewFolder { .. } | Prompt::Rename { .. } => {
+                let title = match prompt {
+                    Prompt::NewNote { .. } => "Nová poznámka",
+                    Prompt::NewFolder { .. } => "Nová složka",
+                    _ => "Přejmenovat",
+                };
+                body = body.push(self.label(title, colors.muted));
+                body = body.push(
+                    text_input("Název", &self.prompt_input)
+                        .id(tree::prompt_id())
+                        .font(self.ui_font.font)
+                        .size(size)
+                        .on_input(Message::PromptInput)
+                        .on_submit(Message::PromptSubmit),
+                );
+                body = body.push(row![
+                    self.link("OK".into(), true, Message::PromptSubmit),
+                    self.link("Zrušit".into(), false, Message::PromptCancel),
+                ]);
+            }
+            Prompt::ConfirmTrash { path } => {
+                body = body.push(self.label(format!("Smazat „{path}“ do koše?"), colors.warning));
+                body = body.push(row![
+                    self.link("Smazat".into(), true, Message::PromptSubmit),
+                    self.link("Zrušit".into(), false, Message::PromptCancel),
+                ]);
+            }
+            Prompt::Style { path } => {
+                body = body.push(self.label("Ikona", colors.muted));
+                let mut icons = row![].spacing(6);
+                for icon in tree::ICONS {
+                    icons = icons.push(self.choice(
+                        (*icon).to_owned(),
+                        style::color(colors.fg),
+                        Message::SetIcon(path.clone(), Some((*icon).to_owned())),
+                    ));
+                }
+                icons = icons.push(self.choice(
+                    "×".into(),
+                    style::color(colors.muted),
+                    Message::SetIcon(path.clone(), None),
+                ));
+                body = body.push(icons.wrap());
+                body = body.push(self.label("Barva", colors.muted));
+                let mut swatches = row![].spacing(6);
+                for (r, g, b) in tree::COLORS {
+                    swatches = swatches.push(self.choice(
+                        "■".into(),
+                        Color::from_rgb8(*r, *g, *b),
+                        Message::SetColor(path.clone(), Some(format!("#{r:02x}{g:02x}{b:02x}"))),
+                    ));
+                }
+                swatches = swatches.push(self.choice(
+                    "×".into(),
+                    style::color(colors.muted),
+                    Message::SetColor(path.clone(), None),
+                ));
+                body = body.push(swatches.wrap());
+                body = body.push(self.link("Hotovo".into(), true, Message::PromptCancel));
+            }
+        }
+        let border = style::color(colors.border);
+        container(body)
+            .padding([4, 8])
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                border: iced::Border {
+                    color: border,
+                    width: 1.0,
+                    radius: 0.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
+    }
+
+    /// Malé tlačítko s jedním znakem (ikona nebo vzorek barvy).
+    fn choice<'a>(&self, label: String, color: Color, message: Message) -> Element<'a, Message> {
+        button(
+            text(label)
+                .font(self.ui_font.font)
+                .size(self.theme.font.size)
+                .color(color),
+        )
+        .padding([0, 2])
+        .on_press(message)
+        .style(|_, _| button::Style {
+            background: None,
+            ..button::Style::default()
+        })
+        .into()
     }
 
     fn editor_area(&self) -> Element<'_, Message> {
