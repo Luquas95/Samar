@@ -120,6 +120,14 @@ pub(crate) enum Message {
     HistoryBack,
     HistoryForward,
     /// Otevře (nebo zavře) Quick switcher či paletu příkazů.
+    /// Otevře poznámku z přehledu (nedávné, záložky) v aktivním tabu.
+    OpenNote(String),
+    /// Otevře domovský tab.
+    OpenHome,
+    /// Totéž pro právě otevřenou poznámku (příkaz z palety).
+    ToggleCurrentBookmark,
+    /// Dotaz z pole na domovském tabu: otevře fulltext s tímto dotazem.
+    HomeSearch(String),
     OpenOverlay(palette::OverlayKind),
     OverlayInput(String),
     /// Posune výběr ve výsledcích o `delta`.
@@ -137,6 +145,7 @@ pub(crate) enum Message {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuItem {
     OpenInNewTab,
+    ToggleBookmark,
     NewNote,
     NewFolder,
     Rename,
@@ -148,6 +157,7 @@ impl MenuItem {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::OpenInNewTab => "Otevřít v novém tabu",
+            Self::ToggleBookmark => "Záložka: přidat nebo odebrat",
             Self::NewNote => "Nová poznámka",
             Self::NewFolder => "Nová složka",
             Self::Rename => "Přejmenovat",
@@ -433,6 +443,23 @@ impl Samar {
                     self.save();
                 }
             }
+            Message::OpenNote(path) => self.open_note(&path),
+            Message::OpenHome => self.navigate(Workspace::open_home),
+            Message::ToggleCurrentBookmark => {
+                let current = self
+                    .workspace
+                    .as_ref()
+                    .and_then(|ws| ws.note())
+                    .map(|note| note.relative().to_owned());
+                if let Some(path) = current {
+                    self.toggle_bookmark(&path);
+                }
+            }
+            Message::HomeSearch(query) => {
+                let focus = self.open_overlay(palette::OverlayKind::Search);
+                self.overlay_input(query);
+                return focus;
+            }
             Message::OpenOverlay(kind) => return self.open_overlay(kind),
             Message::OverlayInput(query) => self.overlay_input(query),
             Message::OverlayMove(delta) => self.overlay_move(delta),
@@ -521,6 +548,7 @@ impl Samar {
                 self.prompt = None;
                 self.hover = None;
                 self.drag = None;
+                self.show_start_page();
                 Task::run(rx, Message::Index)
             }
             Err(error) => {
@@ -554,6 +582,25 @@ impl Samar {
         };
         self.notice = workspace.open_note(relative, &mut self.editor).err();
         self.autosave.clear();
+    }
+
+    fn toggle_bookmark(&mut self, path: &str) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        self.notice = workspace.toggle_bookmark(path).err();
+    }
+
+    /// Při otevření vaultu se ukáže homepage z `config.toml`, jinak domovský tab.
+    fn show_start_page(&mut self) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let result = match workspace.homepage_note() {
+            Some(path) => workspace.open_note(&path, &mut self.editor),
+            None => workspace.open_home(&mut self.editor),
+        };
+        self.notice = result.err();
     }
 
     fn open_note_in_new_tab(&mut self, relative: &str) {
