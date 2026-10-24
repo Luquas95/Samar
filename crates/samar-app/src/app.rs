@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream, StreamExt};
-use iced::widget::pane_grid;
+use iced::widget::{pane_grid, stack};
 use iced::{Element, Length, Settings, Size, Subscription, Task, Theme, stream, window};
 use samar_core::{Autosave, RecentVaults, VaultEvent};
 use samar_index::{IndexEvent, Indexer, Progress};
@@ -20,6 +20,7 @@ use crate::workspace::{Resolution, Saved, Workspace};
 use crate::{icon, style};
 
 mod keys;
+mod palette;
 pub(crate) mod tree;
 
 const TITLE: &str = "Samar";
@@ -118,6 +119,18 @@ pub(crate) enum Message {
     /// Historie aktivního tabu: zpět a vpřed.
     HistoryBack,
     HistoryForward,
+    /// Otevře (nebo zavře) Quick switcher či paletu příkazů.
+    OpenOverlay(palette::OverlayKind),
+    OverlayInput(String),
+    /// Posune výběr ve výsledcích o `delta`.
+    OverlayMove(isize),
+    /// Potvrdí vybraný výsledek (Enter).
+    OverlayAccept,
+    /// Klik na výsledek s daným pořadím.
+    OverlayPick(usize),
+    OverlayClose,
+    /// Klik do prázdného místa okna, které se nemá zavřít.
+    Noop,
 }
 
 /// Položky kontextového menu stromu.
@@ -198,6 +211,8 @@ pub(crate) struct Samar {
     pub(crate) drag: Option<String>,
     /// Zavření okna bylo jednou odmítnuto kvůli neuloženým změnám; podruhé už projde.
     close_blocked: bool,
+    /// Quick switcher nebo paleta příkazů, je-li otevřená.
+    pub(crate) overlay: Option<palette::Overlay>,
 }
 
 impl Samar {
@@ -267,6 +282,7 @@ impl Samar {
             hover: None,
             drag: None,
             close_blocked: false,
+            overlay: None,
         };
         (app, Task::none())
     }
@@ -332,10 +348,9 @@ impl Samar {
                 iced::Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => {
                     keys::mouse_button(button)
                 }
-                // Zkratky nesmí přebít to, co už zpracoval editor nebo textové pole.
                 iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                     key, modifiers, ..
-                }) if status == iced::event::Status::Ignored => keys::shortcut(&key, modifiers),
+                }) => keys::key_pressed(&key, modifiers, status),
                 _ => None,
             }));
         }
@@ -418,6 +433,13 @@ impl Samar {
                     self.save();
                 }
             }
+            Message::OpenOverlay(kind) => return self.open_overlay(kind),
+            Message::OverlayInput(query) => self.overlay_input(query),
+            Message::OverlayMove(delta) => self.overlay_move(delta),
+            Message::OverlayAccept => return self.overlay_accept(None),
+            Message::OverlayPick(index) => return self.overlay_accept(Some(index)),
+            Message::OverlayClose => self.overlay = None,
+            Message::Noop => {}
             Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
             Message::ActivateTab(index) => {
                 self.navigate(|ws, editor| ws.activate_tab(index, editor))
@@ -561,7 +583,7 @@ impl Samar {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        pane_grid(&self.panes, |_, area, _| {
+        let panes = pane_grid(&self.panes, |_, area, _| {
             pane_grid::Content::new(self.area_view(*area)).style(|_| style::panel(&self.theme))
         })
         .spacing(1)
@@ -569,8 +591,11 @@ impl Samar {
         .on_resize(SPLIT_GRAB_LEEWAY, Message::Resized)
         .style(|_| style::splits(&self.theme))
         .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+        match &self.overlay {
+            Some(overlay) => stack![panes, self.overlay_view(overlay)].into(),
+            None => panes.into(),
+        }
     }
 }
 
