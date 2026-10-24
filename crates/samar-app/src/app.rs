@@ -19,6 +19,7 @@ use crate::fonts::{self, Resolved, SystemFonts};
 use crate::workspace::{Resolution, Saved, Workspace};
 use crate::{icon, style};
 
+mod keys;
 pub(crate) mod tree;
 
 const TITLE: &str = "Samar";
@@ -106,11 +107,23 @@ pub(crate) enum Message {
     /// Uplynul krok kontroly automatického ukládání.
     Tick(Instant),
     CloseRequested,
+    /// Otevře poznámku v novém tabu (prostřední tlačítko, menu stromu).
+    OpenInNewTab(String),
+    ActivateTab(usize),
+    CloseTab(usize),
+    /// Přepne o tab dál (+1) nebo zpět (-1).
+    CycleTab(isize),
+    /// Zavře aktivní tab.
+    CloseActiveTab,
+    /// Historie aktivního tabu: zpět a vpřed.
+    HistoryBack,
+    HistoryForward,
 }
 
 /// Položky kontextového menu stromu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuItem {
+    OpenInNewTab,
     NewNote,
     NewFolder,
     Rename,
@@ -121,6 +134,7 @@ pub(crate) enum MenuItem {
 impl MenuItem {
     pub(crate) fn label(self) -> &'static str {
         match self {
+            Self::OpenInNewTab => "Otevřít v novém tabu",
             Self::NewNote => "Nová poznámka",
             Self::NewFolder => "Nová složka",
             Self::Rename => "Přejmenovat",
@@ -311,10 +325,17 @@ impl Samar {
             ));
         }
         if self.workspace.is_some() {
-            subscriptions.push(iced::event::listen_with(|event, _, _| match event {
+            subscriptions.push(iced::event::listen_with(|event, status, _| match event {
                 iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
                     iced::mouse::Button::Left,
                 )) => Some(Message::PointerReleased),
+                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => {
+                    keys::mouse_button(button)
+                }
+                // Zkratky nesmí přebít to, co už zpracoval editor nebo textové pole.
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key, modifiers, ..
+                }) if status == iced::event::Status::Ignored => keys::shortcut(&key, modifiers),
                 _ => None,
             }));
         }
@@ -397,6 +418,18 @@ impl Samar {
                     self.save();
                 }
             }
+            Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
+            Message::ActivateTab(index) => {
+                self.navigate(|ws, editor| ws.activate_tab(index, editor))
+            }
+            Message::CloseTab(index) => self.navigate(|ws, editor| ws.close_tab(index, editor)),
+            Message::CycleTab(delta) => self.navigate(|ws, editor| ws.cycle_tab(delta, editor)),
+            Message::CloseActiveTab => self.navigate(|ws, editor| match ws.tabs().active_index() {
+                Some(index) => ws.close_tab(index, editor),
+                None => Ok(()),
+            }),
+            Message::HistoryBack => self.navigate(Workspace::go_back),
+            Message::HistoryForward => self.navigate(Workspace::go_forward),
             Message::CloseRequested => {
                 // Rozpracovaná poznámka se uloží; nepovede-li se to (konflikt), okno zůstane
                 // otevřené a až druhé zavření ho zavře i tak.
@@ -497,6 +530,25 @@ impl Samar {
             return;
         };
         self.notice = workspace.open_note(relative, &mut self.editor).err();
+        self.autosave.clear();
+    }
+
+    fn open_note_in_new_tab(&mut self, relative: &str) {
+        if self.is_dir(relative) {
+            return;
+        }
+        self.navigate(|ws, editor| ws.open_note_in_new_tab(relative, editor));
+    }
+
+    /// Provede přepnutí poznámky nebo tabu; chyba (např. neuložitelná poznámka) jde do upozornění.
+    fn navigate(
+        &mut self,
+        action: impl FnOnce(&mut Workspace, &mut EditorState) -> Result<(), String>,
+    ) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        self.notice = action(workspace, &mut self.editor).err();
         self.autosave.clear();
     }
 

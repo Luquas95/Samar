@@ -7,6 +7,7 @@ mod editor_view;
 mod fonts;
 mod icon;
 mod style;
+mod tabs;
 mod view;
 mod workspace;
 
