@@ -282,6 +282,10 @@ fn key_action(
     let ctrl = modifiers.control();
 
     if let Key::Named(named) = key {
+        // Alt+šipky patří historii zpět a vpřed (viz `app::keys`).
+        if modifiers.alt() && matches!(named, Named::ArrowLeft | Named::ArrowRight) {
+            return None;
+        }
         let motion = |plain: Motion, with_ctrl: Motion| {
             Some(Action::Move(if ctrl { with_ctrl } else { plain }, shift))
         };

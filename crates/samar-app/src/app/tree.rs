@@ -27,7 +27,7 @@ pub(crate) fn prompt_id() -> Id {
 }
 
 impl Samar {
-    fn is_dir(&self, path: &str) -> bool {
+    pub(super) fn is_dir(&self, path: &str) -> bool {
         path.is_empty()
             || self
                 .workspace
@@ -55,6 +55,10 @@ impl Samar {
         self.notice = None;
         self.prompt_input.clear();
         let prompt = match item {
+            MenuItem::OpenInNewTab => {
+                self.open_note_in_new_tab(&path);
+                return Task::none();
+            }
             MenuItem::NewNote => Prompt::NewNote {
                 parent: self.folder_of(&path),
             },
