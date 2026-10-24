@@ -1,10 +1,24 @@
 //! Globální zkratky navigace mezi taby a historií.
 
+use iced::event::Status;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::mouse::Button;
 
 use super::Message;
+use super::palette::OverlayKind;
+
+/// Zpráva pro stisk klávesy, který už dostaly widgety (`status`). Zkratky nepřebíjejí to, co
+/// zpracoval editor nebo textové pole, jen Escape a šipky nahoru a dolů ovládají okno i z pole pro dotaz, které je bere.
+pub(super) fn key_pressed(key: &Key, modifiers: Modifiers, status: Status) -> Option<Message> {
+    match (key, status) {
+        (Key::Named(Named::Escape), _) => Some(Message::OverlayClose),
+        (Key::Named(Named::ArrowUp), _) if !modifiers.alt() => Some(Message::OverlayMove(-1)),
+        (Key::Named(Named::ArrowDown), _) if !modifiers.alt() => Some(Message::OverlayMove(1)),
+        (_, Status::Ignored) => shortcut(key, modifiers),
+        _ => None,
+    }
+}
 
 /// Zpráva pro stisk klávesy, nebo `None`, když to není zkratka navigace.
 pub(super) fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Message> {
@@ -14,6 +28,16 @@ pub(super) fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Message> {
         }
         Key::Named(Named::ArrowLeft) if modifiers.alt() => Some(Message::HistoryBack),
         Key::Named(Named::ArrowRight) if modifiers.alt() => Some(Message::HistoryForward),
+        Key::Character(character)
+            if modifiers.command() && !modifiers.shift() && character.eq_ignore_ascii_case("o") =>
+        {
+            Some(Message::OpenOverlay(OverlayKind::Switcher))
+        }
+        Key::Character(character)
+            if modifiers.command() && !modifiers.shift() && character.eq_ignore_ascii_case("p") =>
+        {
+            Some(Message::OpenOverlay(OverlayKind::Palette))
+        }
         Key::Character(character)
             if modifiers.command() && !modifiers.shift() && character.eq_ignore_ascii_case("w") =>
         {
@@ -38,6 +62,28 @@ mod tests {
 
     fn character(text: &str) -> Key {
         Key::Character(text.into())
+    }
+
+    #[test]
+    fn escape_closes_overlay_even_when_a_widget_took_the_key() {
+        let escape = Key::Named(Named::Escape);
+        assert!(matches!(
+            key_pressed(&escape, Modifiers::empty(), Status::Captured),
+            Some(Message::OverlayClose)
+        ));
+        let tab = Key::Named(Named::Tab);
+        assert!(key_pressed(&tab, Modifiers::CTRL, Status::Captured).is_none());
+        assert!(key_pressed(&tab, Modifiers::CTRL, Status::Ignored).is_some());
+    }
+
+    #[test]
+    fn arrows_move_overlay_selection_even_when_the_input_took_them() {
+        let down = Key::Named(Named::ArrowDown);
+        assert!(matches!(
+            key_pressed(&down, Modifiers::empty(), Status::Captured),
+            Some(Message::OverlayMove(1))
+        ));
+        assert!(key_pressed(&down, Modifiers::ALT, Status::Captured).is_none());
     }
 
     #[test]

@@ -1,0 +1,420 @@
+//! Quick switcher (Ctrl+O) a paleta příkazů (Ctrl+P): okno nad aplikací s polem pro dotaz
+//! a seznamem výsledků řazených podle fuzzy shody.
+
+use iced::widget::{Id, Space, column, container, mouse_area, operation, row, text, text_input};
+use iced::{Element, Length, Task};
+use samar_core::fuzzy_match;
+
+use super::{MenuItem, Message, Samar};
+use crate::style;
+
+/// Kolik výsledků je vidět najednou.
+const VISIBLE: usize = 12;
+/// Kolik nejlepších výsledků se drží v paměti.
+const LIMIT: usize = 200;
+
+pub(crate) fn input_id() -> Id {
+    Id::new("overlay-input")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OverlayKind {
+    Switcher,
+    Palette,
+}
+
+impl OverlayKind {
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::Switcher => "Najít poznámku…",
+            Self::Palette => "Spustit příkaz…",
+        }
+    }
+}
+
+/// Příkazy v paletě.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Command {
+    QuickSwitcher,
+    NewNote,
+    NewFolder,
+    NextTab,
+    PreviousTab,
+    CloseTab,
+    Back,
+    Forward,
+    CycleSort,
+    PickVault,
+}
+
+impl Command {
+    pub(crate) const ALL: [Self; 10] = [
+        Self::QuickSwitcher,
+        Self::NewNote,
+        Self::NewFolder,
+        Self::NextTab,
+        Self::PreviousTab,
+        Self::CloseTab,
+        Self::Back,
+        Self::Forward,
+        Self::CycleSort,
+        Self::PickVault,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::QuickSwitcher => "Otevřít poznámku…",
+            Self::NewNote => "Nová poznámka",
+            Self::NewFolder => "Nová složka",
+            Self::NextTab => "Další tab",
+            Self::PreviousTab => "Předchozí tab",
+            Self::CloseTab => "Zavřít tab",
+            Self::Back => "Zpět v historii",
+            Self::Forward => "Vpřed v historii",
+            Self::CycleSort => "Změnit řazení stromu",
+            Self::PickVault => "Otevřít jinou složku…",
+        }
+    }
+
+    /// Zkratka zobrazená vedle příkazu (prázdná, když žádná není).
+    pub(crate) fn shortcut(self) -> &'static str {
+        match self {
+            Self::QuickSwitcher => "Ctrl+O",
+            Self::NextTab => "Ctrl+Tab",
+            Self::PreviousTab => "Ctrl+Shift+Tab",
+            Self::CloseTab => "Ctrl+W",
+            Self::Back => "Alt+←",
+            Self::Forward => "Alt+→",
+            _ => "",
+        }
+    }
+
+    fn message(self) -> Message {
+        match self {
+            Self::QuickSwitcher => Message::OpenOverlay(OverlayKind::Switcher),
+            Self::NewNote => Message::MenuPick(MenuItem::NewNote, String::new()),
+            Self::NewFolder => Message::MenuPick(MenuItem::NewFolder, String::new()),
+            Self::NextTab => Message::CycleTab(1),
+            Self::PreviousTab => Message::CycleTab(-1),
+            Self::CloseTab => Message::CloseActiveTab,
+            Self::Back => Message::HistoryBack,
+            Self::Forward => Message::HistoryForward,
+            Self::CycleSort => Message::CycleSort,
+            Self::PickVault => Message::PickVault,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Target {
+    Note(String),
+    Command(Command),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    target: Target,
+    /// Text, ve kterém se hledalo.
+    label: String,
+    /// Doplněk vpravo (zkratka příkazu).
+    detail: &'static str,
+    /// Znaky `label` trefené dotazem.
+    positions: Vec<usize>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Overlay {
+    kind: OverlayKind,
+    pub(crate) query: String,
+    selected: usize,
+    /// Zdroj pro hledání: poznámky vaultu (otevřené taby první) nebo příkazy.
+    candidates: Vec<Entry>,
+    results: Vec<Entry>,
+}
+
+impl Overlay {
+    fn new(kind: OverlayKind, candidates: Vec<Entry>) -> Self {
+        let mut overlay = Self {
+            kind,
+            query: String::new(),
+            selected: 0,
+            candidates,
+            results: Vec::new(),
+        };
+        overlay.refresh();
+        overlay
+    }
+
+    fn refresh(&mut self) {
+        let mut found: Vec<(i32, &Entry, Vec<usize>)> = self
+            .candidates
+            .iter()
+            .filter_map(|entry| {
+                fuzzy_match(&self.query, &entry.label).map(|m| (m.score, entry, m.positions))
+            })
+            .collect();
+        // Řazení je stabilní, takže při stejném skóre zůstává pořadí kandidátů.
+        found.sort_by_key(|(score, _, _)| std::cmp::Reverse(*score));
+        found.truncate(LIMIT);
+        self.results = found
+            .into_iter()
+            .map(|(_, entry, positions)| Entry {
+                positions,
+                ..entry.clone()
+            })
+            .collect();
+        self.selected = 0;
+    }
+
+    fn move_selection(&mut self, delta: isize) {
+        let len = self.results.len();
+        if len == 0 {
+            return;
+        }
+        let len = isize::try_from(len).unwrap_or(isize::MAX);
+        let current = isize::try_from(self.selected).unwrap_or(0);
+        self.selected = usize::try_from((current + delta).rem_euclid(len)).unwrap_or(0);
+    }
+}
+
+fn note_label(path: &str) -> String {
+    path.strip_suffix(".md").unwrap_or(path).to_owned()
+}
+
+impl Samar {
+    /// Otevře okno, nebo ho zavře, když už je otevřené stejného druhu.
+    pub(super) fn open_overlay(&mut self, kind: OverlayKind) -> Task<Message> {
+        if self.overlay.as_ref().is_some_and(|o| o.kind == kind) {
+            self.overlay = None;
+            return Task::none();
+        }
+        let candidates = match kind {
+            OverlayKind::Switcher => {
+                let Some(workspace) = &self.workspace else {
+                    return Task::none();
+                };
+                // Otevřené taby jsou na začátku, takže při stejné shodě vyhrávají.
+                let open: Vec<&str> = workspace.tabs().paths().collect();
+                let notes = match workspace.vault().list_notes() {
+                    Ok(notes) => notes,
+                    Err(error) => {
+                        self.notice = Some(error.to_string());
+                        return Task::none();
+                    }
+                };
+                open.iter()
+                    .map(|path| (*path).to_owned())
+                    .chain(notes.into_iter().filter(|n| !open.contains(&n.as_str())))
+                    .map(|path| Entry {
+                        label: note_label(&path),
+                        target: Target::Note(path),
+                        detail: "",
+                        positions: Vec::new(),
+                    })
+                    .collect()
+            }
+            OverlayKind::Palette => Command::ALL
+                .iter()
+                .map(|command| Entry {
+                    target: Target::Command(*command),
+                    label: command.label().to_owned(),
+                    detail: command.shortcut(),
+                    positions: Vec::new(),
+                })
+                .collect(),
+        };
+        self.menu = None;
+        self.overlay = Some(Overlay::new(kind, candidates));
+        operation::focus(input_id())
+    }
+
+    pub(super) fn overlay_input(&mut self, query: String) {
+        if let Some(overlay) = &mut self.overlay {
+            overlay.query = query;
+            overlay.refresh();
+        }
+    }
+
+    pub(super) fn overlay_move(&mut self, delta: isize) {
+        if let Some(overlay) = &mut self.overlay {
+            overlay.move_selection(delta);
+        }
+    }
+
+    /// Provede výsledek `index` (nebo vybraný, když není zadán) a okno zavře.
+    pub(super) fn overlay_accept(&mut self, index: Option<usize>) -> Task<Message> {
+        let Some(overlay) = self.overlay.take() else {
+            return Task::none();
+        };
+        let index = index.unwrap_or(overlay.selected);
+        match overlay.results.get(index).map(|entry| &entry.target) {
+            Some(Target::Note(path)) => {
+                self.open_note(path);
+                Task::none()
+            }
+            Some(Target::Command(command)) => self.update(command.message()),
+            None => Task::none(),
+        }
+    }
+
+    /// Řádek výsledku: shodné znaky v barvě `accent`, vybraný řádek s ukazatelem.
+    fn overlay_row<'a>(
+        &self,
+        index: usize,
+        entry: &'a Entry,
+        selected: bool,
+    ) -> Element<'a, Message> {
+        let colors = &self.theme.colors;
+        let size = self.theme.font.size;
+        let font = self.ui_font.font;
+        let base = style::color(if selected { colors.accent } else { colors.fg });
+        let hit = style::color(colors.accent);
+        let piece = |content: String, color| text(content).font(font).size(size).color(color);
+
+        let mut line = row![piece(if selected { "› " } else { "  " }.to_owned(), base)];
+        let chars: Vec<char> = entry.label.chars().collect();
+        let mut start = 0;
+        while start < chars.len() {
+            let matched = entry.positions.contains(&start);
+            let end = (start..chars.len())
+                .find(|i| entry.positions.contains(i) != matched)
+                .unwrap_or(chars.len());
+            let run: String = chars[start..end].iter().collect();
+            line = line.push(if matched {
+                piece(run, hit).font(font)
+            } else {
+                piece(run, base)
+            });
+            start = end;
+        }
+        line = line.push(Space::new().width(Length::Fill));
+        if !entry.detail.is_empty() {
+            line = line.push(piece(entry.detail.to_owned(), style::color(colors.muted)));
+        }
+        mouse_area(container(line).padding([2, 8]).width(Length::Fill))
+            .on_press(Message::OverlayPick(index))
+            .into()
+    }
+
+    /// Okno nad celou aplikací; klik mimo ně ho zavře.
+    pub(crate) fn overlay_view<'a>(&'a self, overlay: &'a Overlay) -> Element<'a, Message> {
+        let colors = &self.theme.colors;
+        let size = self.theme.font.size;
+
+        let mut list = column![];
+        if overlay.results.is_empty() {
+            list = list.push(container(self.label("Nic nenalezeno", colors.muted)).padding([2, 8]));
+        }
+        let start = (overlay.selected + 1).saturating_sub(VISIBLE);
+        for (index, entry) in overlay.results.iter().enumerate().skip(start).take(VISIBLE) {
+            list = list.push(self.overlay_row(index, entry, index == overlay.selected));
+        }
+
+        let border = style::color(colors.border);
+        let background = style::color(colors.bg);
+        let panel = container(
+            column![
+                text_input(overlay.kind.placeholder(), &overlay.query)
+                    .id(input_id())
+                    .font(self.ui_font.font)
+                    .size(size)
+                    .on_input(Message::OverlayInput)
+                    .on_submit(Message::OverlayAccept),
+                list,
+            ]
+            .spacing(8),
+        )
+        .padding(12)
+        .width(Length::Fixed(560.0))
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(background)),
+            border: iced::Border {
+                color: border,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..container::Style::default()
+        });
+
+        mouse_area(
+            container(mouse_area(panel).on_press(Message::Noop))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding([80, 0])
+                .align_x(iced::Alignment::Center),
+        )
+        .on_press(Message::OverlayClose)
+        .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notes(paths: &[&str]) -> Vec<Entry> {
+        paths
+            .iter()
+            .map(|path| Entry {
+                label: note_label(path),
+                target: Target::Note((*path).to_owned()),
+                detail: "",
+                positions: Vec::new(),
+            })
+            .collect()
+    }
+
+    fn targets(overlay: &Overlay) -> Vec<&str> {
+        overlay
+            .results
+            .iter()
+            .map(|entry| match &entry.target {
+                Target::Note(path) => path.as_str(),
+                Target::Command(command) => command.label(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn empty_query_lists_everything_in_candidate_order() {
+        let overlay = Overlay::new(OverlayKind::Switcher, notes(&["b.md", "a.md"]));
+        assert_eq!(targets(&overlay), ["b.md", "a.md"]);
+    }
+
+    #[test]
+    fn query_filters_and_ranks() {
+        let mut overlay = Overlay::new(
+            OverlayKind::Switcher,
+            notes(&["Projekty/Plán.md", "Denní/2026-10-24.md", "Úvod.md"]),
+        );
+        overlay.query = "uvod".into();
+        overlay.refresh();
+        assert_eq!(targets(&overlay), ["Úvod.md"]);
+        assert_eq!(overlay.results[0].positions, [0, 1, 2, 3]);
+
+        overlay.query = "plan".into();
+        overlay.refresh();
+        assert_eq!(targets(&overlay), ["Projekty/Plán.md"]);
+    }
+
+    #[test]
+    fn selection_wraps_and_resets_on_new_query() {
+        let mut overlay = Overlay::new(OverlayKind::Switcher, notes(&["a.md", "b.md", "c.md"]));
+        overlay.move_selection(-1);
+        assert_eq!(overlay.selected, 2);
+        overlay.move_selection(1);
+        assert_eq!(overlay.selected, 0);
+        overlay.move_selection(1);
+        overlay.query = "b".into();
+        overlay.refresh();
+        assert_eq!(overlay.selected, 0);
+    }
+
+    #[test]
+    fn every_command_has_a_label_and_a_message() {
+        for command in Command::ALL {
+            assert!(!command.label().is_empty());
+            let _ = command.message();
+        }
+    }
+}
