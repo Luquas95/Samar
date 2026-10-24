@@ -27,7 +27,7 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [ ] Kurzor, pohyb šipkami, Home/End, Ctrl+šipky po slovech
 - [ ] Výběr myší i klávesnicí, kopírovat/vyjmout/vložit (Wayland clipboard)
 - [ ] Undo/redo se slučováním souvislých úprav
-- [ ] IME a česká diakritika (mrtvé klávesy, fcitx5)
+- [ ] Česká diakritika přes rozložení `cz (qwerty)`, včetně mrtvých kláves ´ a ˇ
 - [ ] Sazba přes cosmic-text, zalamování řádků, scroll
 - [ ] Benchmark: psaní v souboru s 10 000 řádky
 
@@ -317,6 +317,7 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [ ] Přístup k vaultu (úložiště aplikace / SAF)
 - [ ] Mobilní layout: šuplík se stromem, jeden panel
 - [ ] Dotykový editor: výběr textu, kontextové menu, lišta nad klávesnicí
+- [ ] IME: softwarová klávesnice, preedit, našeptávač (na desktopu ověřit i s fcitx5)
 - [ ] Gesta (swipe mezi panely)
 
 ---
