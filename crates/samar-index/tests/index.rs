@@ -1,0 +1,338 @@
+//! Integrační testy indexu nad skutečnými soubory v dočasném vaultu.
+#![allow(clippy::unwrap_used, reason = "testy")]
+
+use std::fs;
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use samar_core::{EventKind, Vault, VaultEvent};
+use samar_index::{Index, IndexEvent, Indexer, Progress, SyncReport};
+
+fn write(vault: &Vault, relative: &str, text: &str) {
+    let path = vault.root().join(relative);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn vault() -> (tempfile::TempDir, Vault) {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    (dir, vault)
+}
+
+fn sync(index: &mut Index, vault: &Vault) -> SyncReport {
+    index.sync(vault, &|_| {}).unwrap()
+}
+
+#[test]
+fn indexes_links_tags_tasks_props_and_resolves_names() {
+    let (_dir, vault) = vault();
+    write(
+        &vault,
+        "Základy.md",
+        "---\naliases: [Základní]\ntags: [test/a]\n---\n# Základy\nText #tag\n- [ ] Úkol 📅 2026-11-01 ⏫\n",
+    );
+    write(
+        &vault,
+        "Projekty/Samar.md",
+        "# Samar\n[[Základy#Seznamy]] a [[základní|alias]] ![[Nic]]\n",
+    );
+    write(
+        &vault,
+        "Odkazy.md",
+        "[[Samar]] [[Projekty/Samar]] [[#Tady]] [x](Z%C3%A1klady.md)\n",
+    );
+
+    let mut index = Index::open(&vault).unwrap();
+    let report = sync(&mut index, &vault);
+    assert_eq!(
+        report,
+        SyncReport {
+            added: 3,
+            updated: 0,
+            removed: 0,
+            unchanged: 0
+        }
+    );
+    assert_eq!(index.file_count().unwrap(), 3);
+
+    let back = index.backlinks("Základy.md").unwrap();
+    let from: Vec<_> = back
+        .iter()
+        .map(|b| (b.path.as_str(), b.kind.as_str()))
+        .collect();
+    // Wikilink s nadpisem, alias z frontmatteru a Markdown odkaz s procentovým kódováním.
+    assert_eq!(
+        from,
+        [
+            ("Odkazy.md", "markdown"),
+            ("Projekty/Samar.md", "wiki"),
+            ("Projekty/Samar.md", "wiki")
+        ]
+    );
+    assert_eq!(back[1].heading.as_deref(), Some("Seznamy"));
+    assert_eq!(index.backlinks("Projekty/Samar.md").unwrap().len(), 2);
+    assert!(
+        index.backlinks("Odkazy.md").unwrap().is_empty(),
+        "odkaz na sebe není backlink"
+    );
+
+    let tags: Vec<_> = index.tags().unwrap().into_iter().map(|t| t.name).collect();
+    assert_eq!(tags, ["tag", "test/a"]);
+    assert_eq!(index.files_with_tag("tag").unwrap(), ["Základy.md"]);
+    assert_eq!(
+        index.property("Základy.md", "aliases").unwrap(),
+        ["Základní"]
+    );
+
+    let tasks = index.tasks(true).unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].due.as_deref(), Some("2026-11-01"));
+    assert_eq!(tasks[0].priority, Some(3));
+}
+
+#[test]
+fn second_sync_is_incremental() {
+    let (_dir, vault) = vault();
+    write(&vault, "a.md", "[[b]]");
+    write(&vault, "b.md", "# B");
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+    assert_eq!(
+        sync(&mut index, &vault),
+        SyncReport {
+            added: 0,
+            updated: 0,
+            removed: 0,
+            unchanged: 2
+        }
+    );
+
+    write(&vault, "b.md", "# B změněno, delší");
+    write(&vault, "c.md", "[[a]]");
+    fs::remove_file(vault.root().join("a.md")).unwrap();
+    assert_eq!(
+        sync(&mut index, &vault),
+        SyncReport {
+            added: 1,
+            updated: 1,
+            removed: 1,
+            unchanged: 0
+        }
+    );
+    assert_eq!(index.file_count().unwrap(), 2);
+    assert!(index.backlinks("a.md").unwrap().is_empty());
+}
+
+#[test]
+fn persists_between_opens_and_rebuilds_when_deleted_or_corrupt() {
+    let (_dir, vault) = vault();
+    write(&vault, "a.md", "slovo");
+    {
+        let mut index = Index::open(&vault).unwrap();
+        sync(&mut index, &vault);
+    }
+    let mut index = Index::open(&vault).unwrap();
+    assert_eq!(sync(&mut index, &vault).unchanged, 1);
+    drop(index);
+
+    fs::write(
+        vault.cache_dir().join("index.sqlite"),
+        "tohle není databáze",
+    )
+    .unwrap();
+    let mut index = Index::open(&vault).unwrap();
+    assert_eq!(index.file_count().unwrap(), 0);
+    assert_eq!(sync(&mut index, &vault).added, 1);
+}
+
+#[test]
+fn update_and_remove_single_files() {
+    let (_dir, vault) = vault();
+    write(&vault, "a.md", "[[b]]");
+    write(&vault, "b.md", "#x");
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+
+    write(&vault, "b.md", "#y a [[a]]");
+    index.update_file("b.md").unwrap();
+    assert_eq!(index.tags().unwrap()[0].name, "y");
+    assert_eq!(index.backlinks("a.md").unwrap().len(), 1);
+
+    fs::remove_file(vault.root().join("b.md")).unwrap();
+    index.update_file("b.md").unwrap();
+    assert_eq!(index.file_count().unwrap(), 1);
+    assert!(index.backlinks("b.md").unwrap().is_empty());
+    index.remove_file("a.md").unwrap();
+    assert_eq!(index.file_count().unwrap(), 0);
+}
+
+#[test]
+fn full_text_search_ignores_diacritics_and_case() {
+    let (_dir, vault) = vault();
+    write(
+        &vault,
+        "Kůň.md",
+        "# Kůň\nPříliš žluťoučký kůň úpěl ďábelské ódy.\n",
+    );
+    write(&vault, "Jiná.md", "# Jiná\nNic o zvířatech.\n");
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+
+    let hits = index.search("ZLUTOUC kun", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].path, "Kůň.md");
+    assert!(hits[0].snippet.contains('['), "{}", hits[0].snippet);
+    assert!(index.search("   ", 10).unwrap().is_empty());
+    // Uvozovky ani operátory FTS nesmí rozbít dotaz.
+    index.search("\" OR (", 10).unwrap();
+}
+
+#[test]
+fn reports_progress_and_skips_non_markdown() {
+    let (_dir, vault) = vault();
+    for n in 0..250 {
+        write(&vault, &format!("n{n}.md"), "text");
+    }
+    write(&vault, "obrazek.png", "x");
+    let mut index = Index::open(&vault).unwrap();
+    let seen = Mutex::new(Vec::new());
+    index
+        .sync(&vault, &|p: Progress| seen.lock().unwrap().push(p))
+        .unwrap();
+    let seen = seen.into_inner().unwrap();
+    assert!(seen.iter().all(|p| p.total == 250));
+    assert_eq!(seen.iter().map(|p| p.done).max(), Some(250));
+    assert_eq!(index.file_count().unwrap(), 250);
+}
+
+#[test]
+fn indexer_syncs_in_background_and_applies_watcher_events() {
+    let (_dir, vault) = vault();
+    write(&vault, "a.md", "[[b]]");
+    write(&vault, "b.md", "x");
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let indexer = Indexer::spawn(&vault, move |event| {
+        let _ = tx.lock().unwrap().send(event);
+    });
+    let wait = |rx: &mpsc::Receiver<IndexEvent>, wanted: fn(&IndexEvent) -> bool| loop {
+        let event = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("událost indexu");
+        assert!(!matches!(event, IndexEvent::Failed(_)), "{event:?}");
+        if wanted(&event) {
+            return event;
+        }
+    };
+    let synced = wait(&rx, |e| matches!(e, IndexEvent::Synced(_)));
+    assert_eq!(
+        synced,
+        IndexEvent::Synced(SyncReport {
+            added: 2,
+            ..SyncReport::default()
+        })
+    );
+
+    write(&vault, "c.md", "[[a]]");
+    indexer.apply(&[
+        VaultEvent {
+            kind: EventKind::Created,
+            path: "c.md".into(),
+        },
+        VaultEvent {
+            kind: EventKind::Modified,
+            path: "obrazek.png".into(),
+        },
+    ]);
+    wait(&rx, |e| matches!(e, IndexEvent::Updated));
+    drop(indexer);
+
+    let index = Index::open(&vault).unwrap();
+    assert_eq!(index.file_count().unwrap(), 3);
+    assert_eq!(index.backlinks("a.md").unwrap()[0].path, "c.md");
+}
+
+#[test]
+fn indexes_the_fixture_vault() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vault");
+    let dir = tempfile::tempdir().unwrap();
+    copy_dir(&fixtures, dir.path());
+    let vault = Vault::open(dir.path()).unwrap();
+    let mut index = Index::open(&vault).unwrap();
+    let report = sync(&mut index, &vault);
+    assert!(report.added >= 10, "{report:?}");
+    // [[Samar]] z Odkazy.md vede na Projekty/Samar.md.
+    assert!(
+        index
+            .backlinks("Projekty/Samar.md")
+            .unwrap()
+            .iter()
+            .any(|b| b.path == "Odkazy.md")
+    );
+    assert!(index.tasks(false).unwrap().len() >= 25);
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            fs::create_dir_all(&target).unwrap();
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn ignores_symlinked_notes_and_non_ascii_event_paths() {
+    let (_dir, vault) = vault();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("tajne.md"), "tajné").unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("tajne.md"),
+        vault.root().join("odkaz.md"),
+    )
+    .unwrap();
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+    index.update_file("odkaz.md").unwrap();
+    assert_eq!(index.file_count().unwrap(), 0);
+
+    // Cesta, která nekončí na hranici znaku, nesmí shodit vlákno indexu.
+    let indexer = Indexer::spawn(&vault, |_| {});
+    indexer.apply(&[VaultEvent {
+        kind: EventKind::Modified,
+        path: "ář".into(),
+    }]);
+}
+
+#[test]
+fn ignores_notes_behind_symlinked_folders() {
+    let (_dir, vault) = vault();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("tajne.md"), "tajné").unwrap();
+    std::os::unix::fs::symlink(outside.path(), vault.root().join("slozka")).unwrap();
+    let mut index = Index::open(&vault).unwrap();
+    index.update_file("slozka/tajne.md").unwrap();
+    assert_eq!(index.file_count().unwrap(), 0);
+}
+
+#[test]
+fn does_not_block_on_fifo_named_like_a_note() {
+    let (_dir, vault) = vault();
+    // Bez `unsafe` jde FIFO založit jen příkazem.
+    let status = std::process::Command::new("mkfifo")
+        .arg(vault.root().join("roura.md"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mut index = Index::open(&vault).unwrap();
+    index.update_file("roura.md").unwrap();
+    assert_eq!(sync(&mut index, &vault).added, 0);
+    assert_eq!(index.file_count().unwrap(), 0);
+}
