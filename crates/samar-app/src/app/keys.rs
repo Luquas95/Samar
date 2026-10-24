@@ -9,6 +9,7 @@ use samar_core::Shortcut;
 
 use super::Message;
 use super::palette::OverlayKind;
+use crate::workspace::SplitDirection;
 
 /// Akce se zkratkou a její výchozí zápis. Jména akcí jsou klíče v `[keys]`.
 pub(crate) const DEFAULTS: &[(&str, &str)] = &[
@@ -21,6 +22,11 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("previous-tab", "Ctrl+Shift+Tab"),
     ("history-back", "Alt+Left"),
     ("history-forward", "Alt+Right"),
+    ("focus-other-group", "F6"),
+    // Bez výchozí zkratky; uživatel je navazuje v `[keys]`, jinak jsou v paletě příkazů.
+    ("split-right", ""),
+    ("split-down", ""),
+    ("close-group", ""),
 ];
 
 /// Zpráva, kterou akce provede.
@@ -35,6 +41,10 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "previous-tab" => Message::CycleTab(-1),
         "history-back" => Message::HistoryBack,
         "history-forward" => Message::HistoryForward,
+        "focus-other-group" => Message::FocusOtherGroup,
+        "split-right" => Message::Split(SplitDirection::Right),
+        "split-down" => Message::Split(SplitDirection::Down),
+        "close-group" => Message::CloseGroup,
         _ => return None,
     })
 }
@@ -122,8 +132,24 @@ mod tests {
         let keymap = keymap();
         for (id, text) in DEFAULTS {
             assert!(message(id).is_some(), "{id}");
-            assert!(keymap.shortcut(id).is_some(), "{id}: {text}");
+            // Prázdná výchozí zkratka = akce bez zkratky.
+            assert_eq!(
+                keymap.shortcut(id).is_some(),
+                !text.is_empty(),
+                "{id}: {text}"
+            );
         }
+    }
+
+    #[test]
+    fn panel_actions_are_unbound_by_default_except_focus() {
+        let keymap = keymap();
+        assert!(keymap.shortcut("split-right").is_none());
+        assert!(keymap.shortcut("close-group").is_none());
+        assert!(matches!(
+            action(&Key::Named(Named::F6), Modifiers::empty()),
+            Some(Message::FocusOtherGroup)
+        ));
     }
 
     #[test]
@@ -173,6 +199,7 @@ mod tests {
 
     #[test]
     fn only_possible_shortcuts_are_candidates() {
+        assert!(is_candidate(&Key::Named(Named::F6), Modifiers::empty()));
         assert!(!is_candidate(&character("a"), Modifiers::empty()));
         assert!(!is_candidate(&character("A"), Modifiers::SHIFT));
         assert!(is_candidate(&character("a"), Modifiers::CTRL));

@@ -17,7 +17,7 @@ use samar_theme::ThemeError;
 
 use crate::editor_view::{Action, EditorState};
 use crate::fonts::{self, Resolved, SystemFonts};
-use crate::workspace::{Resolution, Saved, Workspace};
+use crate::workspace::{Resolution, Saved, SplitDirection, Workspace};
 use crate::{icon, style};
 
 mod keys;
@@ -131,6 +131,17 @@ pub(crate) enum Message {
     OpenNote(String),
     /// Otevře domovský tab.
     OpenHome,
+    /// Rozdělí editor na dva panely.
+    Split(SplitDirection),
+    /// Přepne na druhý panel.
+    FocusOtherGroup,
+    /// Zavře aktivní panel.
+    CloseGroup,
+    /// Akce editoru v neaktivním panelu: klik a psaní ho nejdřív aktivují.
+    OtherEditor(Action),
+    /// Klik na tab, resp. křížek tabu v neaktivním panelu.
+    OtherTab(usize),
+    OtherCloseTab(usize),
     /// Totéž pro právě otevřenou poznámku (příkaz z palety).
     ToggleCurrentBookmark,
     /// Dotaz z pole na domovském tabu: otevře fulltext s tímto dotazem.
@@ -465,6 +476,35 @@ impl Samar {
             } => return self.key_pressed(&key, modifiers, handled),
             Message::OpenNote(path) => self.open_note(&path),
             Message::OpenHome => self.navigate(Workspace::open_home),
+            Message::Split(direction) => {
+                let fresh = EditorState::new("", self.editor_font.font, self.theme.font.size);
+                self.navigate(|ws, editor| ws.split(direction, fresh, editor));
+            }
+            Message::FocusOtherGroup => self.navigate(Workspace::focus_other_group),
+            Message::CloseGroup => self.navigate(Workspace::close_group),
+            Message::OtherEditor(action) => {
+                // Změna velikosti a posun kolečkem patří panelu, ne jeho aktivaci.
+                if matches!(action, Action::Resize(_) | Action::Scroll(_)) {
+                    if let Some(editor) = self
+                        .workspace
+                        .as_mut()
+                        .and_then(Workspace::parked_editor_mut)
+                    {
+                        editor.apply(action);
+                    }
+                } else {
+                    self.navigate(Workspace::focus_other_group);
+                    return self.update(Message::Editor(action));
+                }
+            }
+            Message::OtherTab(index) => self.navigate(|ws, editor| {
+                ws.focus_other_group(editor)?;
+                ws.activate_tab(index, editor)
+            }),
+            Message::OtherCloseTab(index) => self.navigate(|ws, editor| {
+                ws.focus_other_group(editor)?;
+                ws.close_tab(index, editor)
+            }),
             Message::ToggleCurrentBookmark => {
                 let current = self
                     .workspace
@@ -520,6 +560,13 @@ impl Samar {
                 self.ui_font = self.system_fonts.resolve(&theme.font.ui);
                 self.editor_font = self.system_fonts.resolve(&theme.font.editor);
                 self.editor.set_font(self.editor_font.font, theme.font.size);
+                if let Some(editor) = self
+                    .workspace
+                    .as_mut()
+                    .and_then(Workspace::parked_editor_mut)
+                {
+                    editor.set_font(self.editor_font.font, theme.font.size);
+                }
                 self.theme = theme;
                 self.theme_error = None;
             }
