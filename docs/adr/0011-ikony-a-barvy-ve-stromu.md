@@ -1,6 +1,6 @@
 # 0011: Ikony a barvy ve stromu souborů v `.samar/tree.toml`
 
-- **Stav:** Navrženo
+- **Stav:** Přijato
 - **Datum:** 2026-10-24
 
 ## Kontext
