@@ -8,8 +8,10 @@ use samar_core::{Conflict, TreeEntry};
 
 use crate::app::{Area, IndexStatus, MenuItem, Message, Prompt, Samar, tree};
 use crate::editor_view;
+use crate::editor_view::EditorState;
 use crate::style;
-use crate::workspace::{Problem, Resolution};
+use crate::tabs::Tabs;
+use crate::workspace::{Problem, Resolution, SplitDirection};
 
 /// Název poznámky bez složek a přípony.
 fn note_name(path: &str) -> &str {
@@ -355,38 +357,117 @@ impl Samar {
     }
 
     fn editor_area(&self) -> Element<'_, Message> {
-        let colors = &self.theme.colors;
-
-        // Vault je otevřený, ale žádná poznámka ne: editor by byl jen odkládací plocha.
-        let main: Element<'_, Message> = if self
-            .workspace
-            .as_ref()
-            .is_some_and(|ws| ws.note().is_none())
-        {
-            self.home_view()
-        } else {
-            editor_view::editor(
+        let body: Element<'_, Message> = match &self.workspace {
+            Some(workspace) => match workspace.parked() {
+                Some(parked) => {
+                    let active = self.pane(
+                        workspace.tabs(),
+                        &self.editor,
+                        workspace.note().is_some(),
+                        true,
+                    );
+                    let other = self.pane(parked.tabs(), parked.editor(), parked.has_note(), false);
+                    let (first, second) = if workspace.active_second() {
+                        (other, active)
+                    } else {
+                        (active, other)
+                    };
+                    let direction = workspace.split_direction().unwrap_or(SplitDirection::Right);
+                    let line = self.split_line(direction);
+                    match direction {
+                        SplitDirection::Down => column![first, line, second].into(),
+                        SplitDirection::Right => row![first, line, second].into(),
+                    }
+                }
+                None => self.pane(
+                    workspace.tabs(),
+                    &self.editor,
+                    workspace.note().is_some(),
+                    true,
+                ),
+            },
+            // Bez vaultu je editor jen odkládací plocha.
+            None => container(editor_view::editor(
                 &self.editor,
                 editor_view::Colors {
-                    text: style::color(colors.fg),
-                    cursor: style::color(colors.accent),
-                    selection: style::color(colors.selection),
+                    text: style::color(self.theme.colors.fg),
+                    cursor: style::color(self.theme.colors.accent),
+                    selection: style::color(self.theme.colors.selection),
                 },
                 Message::Editor,
-            )
+            ))
+            .padding(12)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
         };
 
         column![
-            self.tab_bar(),
-            container(main)
-                .padding(12)
-                .width(Length::Fill)
-                .height(Length::Fill),
+            container(body).width(Length::Fill).height(Length::Fill),
             container(self.status_row())
                 .padding([6, 12])
                 .width(Length::Fill),
         ]
         .into()
+    }
+
+    /// Panel editoru: lišta tabů a poznámka (nebo domovský tab).
+    fn pane<'a>(
+        &'a self,
+        tabs: &'a Tabs,
+        editor: &'a EditorState,
+        has_note: bool,
+        is_active: bool,
+    ) -> Element<'a, Message> {
+        let colors = &self.theme.colors;
+        // Vault je otevřený, ale žádná poznámka ne: místo editoru je domovský tab.
+        let main: Element<'_, Message> = if !has_note && self.workspace.is_some() {
+            self.home_view()
+        } else {
+            let text = if is_active { colors.fg } else { colors.muted };
+            let colors = editor_view::Colors {
+                text: style::color(text),
+                // Kurzor má jen aktivní panel.
+                cursor: if is_active {
+                    style::color(colors.accent)
+                } else {
+                    Color::TRANSPARENT
+                },
+                selection: style::color(colors.selection),
+            };
+            if is_active {
+                editor_view::editor(editor, colors, Message::Editor)
+            } else {
+                editor_view::editor(editor, colors, Message::OtherEditor)
+            }
+        };
+        column![
+            self.tab_bar(tabs, is_active),
+            container(main)
+                .padding(12)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        ]
+        .width(Length::FillPortion(1))
+        .height(Length::FillPortion(1))
+        .into()
+    }
+
+    /// Dělicí čára mezi panely.
+    fn split_line(&self, direction: SplitDirection) -> Element<'_, Message> {
+        let color = style::color(self.theme.colors.border);
+        let (width, height) = match direction {
+            SplitDirection::Right => (Length::Fixed(1.0), Length::Fill),
+            SplitDirection::Down => (Length::Fill, Length::Fixed(1.0)),
+        };
+        container(Space::new())
+            .width(width)
+            .height(height)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(color)),
+                ..container::Style::default()
+            })
+            .into()
     }
 
     /// Záložky nad stromem; kliknutí poznámku otevře.
@@ -442,11 +523,10 @@ impl Samar {
     }
 
     /// Lišta tabů s tlačítky historie zpět a vpřed; bez otevřeného vaultu a tabů je prázdná.
-    fn tab_bar(&self) -> Element<'_, Message> {
+    fn tab_bar<'a>(&'a self, tabs: &'a Tabs, is_active: bool) -> Element<'a, Message> {
         let Some(workspace) = &self.workspace else {
             return Space::new().height(Length::Shrink).into();
         };
-        let tabs = workspace.tabs();
         if tabs.is_empty() {
             return Space::new().height(Length::Shrink).into();
         }
@@ -468,8 +548,12 @@ impl Samar {
             }
         };
         let mut bar = row![
-            history("‹", tabs.can_go_back(), Message::HistoryBack),
-            history("›", tabs.can_go_forward(), Message::HistoryForward),
+            history("‹", is_active && tabs.can_go_back(), Message::HistoryBack),
+            history(
+                "›",
+                is_active && tabs.can_go_forward(),
+                Message::HistoryForward
+            ),
         ]
         .spacing(2)
         .align_y(iced::Alignment::Center);
@@ -483,7 +567,7 @@ impl Samar {
                 let name = path.rsplit('/').next().unwrap_or(path);
                 name.strip_suffix(".md").unwrap_or(name)
             };
-            let dirty = active && workspace.is_dirty(&self.editor);
+            let dirty = is_active && active && workspace.is_dirty(&self.editor);
             let label = if dirty {
                 format!("{name} ●")
             } else {
@@ -492,12 +576,20 @@ impl Samar {
             let theme = self.theme.clone();
             let open = button(text(label).font(font).size(size))
                 .padding([2, 6])
-                .on_press(Message::ActivateTab(index))
+                .on_press(if is_active {
+                    Message::ActivateTab(index)
+                } else {
+                    Message::OtherTab(index)
+                })
                 .style(move |_, status| style::flat_button(&theme, active, status));
             let theme = self.theme.clone();
             let close = button(text("×").font(font).size(size))
                 .padding([2, 4])
-                .on_press(Message::CloseTab(index))
+                .on_press(if is_active {
+                    Message::CloseTab(index)
+                } else {
+                    Message::OtherCloseTab(index)
+                })
                 .style(move |_, status| style::flat_button(&theme, false, status));
             list = list.push(row![open, close].align_y(iced::Alignment::Center));
         }
