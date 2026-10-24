@@ -4,6 +4,7 @@ use std::thread;
 use samar_core::{EventKind, Vault, VaultEvent};
 
 use crate::index::{Index, Progress, SyncReport};
+use crate::query::SearchHit;
 
 /// Co se na pozadí s indexem děje.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +15,11 @@ pub enum IndexEvent {
     Synced(SyncReport),
     /// Index se po změně souborů aktualizoval.
     Updated,
+    /// Výsledek hledání z [`Indexer::search`]; `id` je číslo, se kterým se hledalo.
+    Found {
+        id: u64,
+        hits: Result<Vec<SearchHit>, String>,
+    },
     /// Index nejde otevřít nebo aktualizovat (text pro stavový řádek).
     Failed(String),
 }
@@ -22,6 +28,11 @@ enum Command {
     Sync,
     Update(String),
     Remove(String),
+    Search {
+        id: u64,
+        query: String,
+        limit: usize,
+    },
 }
 
 /// Index běžící na vlastním vlákně. Po vytvoření sám zahájí synchronizaci s diskem;
@@ -48,6 +59,16 @@ impl Indexer {
     /// Znovu porovná všechny soubory s indexem.
     pub fn sync(&self) {
         self.send(Command::Sync);
+    }
+
+    /// Spustí fulltext; výsledek přijde jako [`IndexEvent::Found`] s týmž `id`. Hledání čeká ve
+    /// frontě za probíhající synchronizací; z nahromaděných hledání se provede jen poslední.
+    pub fn search(&self, id: u64, query: &str, limit: usize) {
+        self.send(Command::Search {
+            id,
+            query: query.to_owned(),
+            limit,
+        });
     }
 
     /// Přeindexuje podle změn zachycených watcherem. Jiné než `.md` soubory se ignorují.
@@ -90,6 +111,18 @@ fn run(vault: &Vault, queue: &Receiver<Command>, on_event: &(dyn Fn(IndexEvent) 
         // Nahromaděné příkazy se zpracují najednou; úplná synchronizace pokryje i dílčí změny.
         let mut batch = vec![first];
         batch.extend(queue.try_iter());
+        // Starší hledání nikoho nezajímá, uživatel mezitím psal dál.
+        let last_search = batch
+            .iter()
+            .rposition(|c| matches!(c, Command::Search { .. }));
+        if let Some(Command::Search { id, query, limit }) = last_search.map(|i| &batch[i]) {
+            let hits = index.search(query, *limit).map_err(|e| e.to_string());
+            on_event(IndexEvent::Found { id: *id, hits });
+        }
+        batch.retain(|c| !matches!(c, Command::Search { .. }));
+        if batch.is_empty() {
+            continue;
+        }
         let result = if batch.iter().any(|c| matches!(c, Command::Sync)) {
             index
                 .sync(vault, &|p| on_event(IndexEvent::Progress(p)))
@@ -106,7 +139,7 @@ fn apply_batch(index: &mut Index, batch: Vec<Command>) -> Result<(), crate::Inde
         match command {
             Command::Update(path) => index.update_file(&path)?,
             Command::Remove(path) => index.remove_file(&path)?,
-            Command::Sync => {}
+            Command::Sync | Command::Search { .. } => {}
         }
     }
     Ok(())
