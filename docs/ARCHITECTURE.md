@@ -52,7 +52,9 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
   - `scripts/`: sdílené JS moduly pro bloky v poznámkách
   - `extensions/`: Wasm komponenty
   - `tree.toml`: ikony a barvy souborů a složek ve stromu (viz [ADR 0011](adr/0011-ikony-a-barvy-ve-stromu.md))
+  - `bookmarks.toml`: záložky (seznam cest poznámek), vzniká při první záložce
   - `cache/index.sqlite`: index, smazatelný kdykoli
+  - `cache/recent.toml`: nedávno otevřené poznámky, smazatelné kdykoli
 - **Nedávné vaulty** jsou stav UI mimo vault: `~/.local/state/samar/recent-vaults.toml`
   (`$XDG_STATE_HOME`), nejvýše 10 položek.
 - **Zápis souborů** je atomický (dočasný soubor ve stejné složce + `rename`). Samar nikdy nepřepíše
