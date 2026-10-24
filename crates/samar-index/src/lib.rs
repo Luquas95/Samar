@@ -1,1 +1,17 @@
 //! SQLite index vaultu: soubory, odkazy, backlinky, tagy, úkoly, frontmatter a fulltext (FTS5).
+//!
+//! Index je jen cache (ADR 0004): zdrojem pravdy jsou `.md` soubory, index jde kdykoli smazat
+//! a sestavit znovu. Synchronizace je inkrementální (mtime + velikost) a paralelní (rayon);
+//! [`Indexer`] ji spouští na pozadí, aby neblokovala UI.
+
+mod error;
+mod index;
+mod indexer;
+mod query;
+mod resolve;
+mod schema;
+
+pub use error::IndexError;
+pub use index::{Index, Progress, SyncReport};
+pub use indexer::{IndexEvent, Indexer};
+pub use query::{Backlink, IndexedTask, SearchHit, TagCount};
