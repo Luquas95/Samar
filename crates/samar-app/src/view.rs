@@ -28,7 +28,7 @@ impl Samar {
             .into()
     }
 
-    fn label<'a>(
+    pub(crate) fn label<'a>(
         &self,
         message: impl text::IntoFragment<'a>,
         color: samar_theme::Rgba,
