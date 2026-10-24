@@ -1,0 +1,156 @@
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
+
+use crate::error::VaultError;
+use crate::vault::Vault;
+
+impl Vault {
+    /// Založí prázdnou poznámku (včetně chybějících složek v cestě). Existující soubor nepřepíše.
+    pub fn create_note(&self, relative: &str) -> Result<(), VaultError> {
+        let path = self.resolve(relative)?;
+        self.ensure_free(relative)?;
+        create_parent(&path)?;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map(drop)
+            .map_err(|e| already_exists_or_io(relative, &path, e))
+    }
+
+    /// Založí složku (včetně chybějících rodičů). Existující cesta je chyba.
+    pub fn create_folder(&self, relative: &str) -> Result<(), VaultError> {
+        let path = self.resolve(relative)?;
+        self.ensure_free(relative)?;
+        create_parent(&path)?;
+        fs::create_dir(&path).map_err(|e| already_exists_or_io(relative, &path, e))
+    }
+
+    /// Přejmenuje nebo přesune soubor či složku. Cíl nesmí existovat; složka nejde přesunout
+    /// do sebe sama. Chybějící cílové složky se založí.
+    pub fn rename(&self, from: &str, to: &str) -> Result<(), VaultError> {
+        let source = self.resolve(from)?;
+        let target = self.resolve(to)?;
+        if fs::symlink_metadata(&source).is_err() {
+            return Err(VaultError::Missing(from.to_owned()));
+        }
+        if to
+            .trim_end_matches('/')
+            .starts_with(&format!("{}/", from.trim_end_matches('/')))
+        {
+            return Err(VaultError::MoveIntoItself(from.to_owned()));
+        }
+        // Při změně velikosti písmen na nerozlišujícím systému cíl "existuje" jako zdroj sám.
+        if from != to {
+            self.ensure_free(to)?;
+        }
+        create_parent(&target)?;
+        fs::rename(&source, &target).map_err(|e| VaultError::io(&source, e))
+    }
+
+    /// Přesune soubor nebo složku do koše systému (XDG Trash), nic nemaže trvale.
+    pub fn trash(&self, relative: &str) -> Result<(), VaultError> {
+        let path = self.resolve(relative)?;
+        if fs::symlink_metadata(&path).is_err() {
+            return Err(VaultError::Missing(relative.to_owned()));
+        }
+        trash::delete(&path).map_err(|e| VaultError::Trash {
+            path: path.clone(),
+            message: e.to_string(),
+        })
+    }
+
+    fn ensure_free(&self, relative: &str) -> Result<(), VaultError> {
+        let path = self.resolve(relative)?;
+        match fs::symlink_metadata(&path) {
+            Ok(_) => Err(VaultError::AlreadyExists(relative.to_owned())),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(VaultError::io(path, e)),
+        }
+    }
+}
+
+fn create_parent(path: &Path) -> Result<(), VaultError> {
+    match path.parent() {
+        Some(parent) => fs::create_dir_all(parent).map_err(|e| VaultError::io(parent, e)),
+        None => Ok(()),
+    }
+}
+
+fn already_exists_or_io(relative: &str, path: &Path, error: std::io::Error) -> VaultError {
+    if error.kind() == ErrorKind::AlreadyExists {
+        VaultError::AlreadyExists(relative.to_owned())
+    } else {
+        VaultError::io(path, error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vault() -> (tempfile::TempDir, Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        (dir, vault)
+    }
+
+    #[test]
+    fn creates_notes_and_folders_with_missing_parents_but_never_overwrites() {
+        let (_dir, vault) = vault();
+        vault.create_note("Projekty/Nový/a.md").unwrap();
+        vault.create_folder("Archiv/2026").unwrap();
+        assert!(vault.root().join("Projekty/Nový/a.md").is_file());
+        assert!(vault.root().join("Archiv/2026").is_dir());
+        fs::write(vault.root().join("b.md"), "text").unwrap();
+        assert!(matches!(
+            vault.create_note("b.md"),
+            Err(VaultError::AlreadyExists(_))
+        ));
+        assert!(matches!(
+            vault.create_folder("Archiv"),
+            Err(VaultError::AlreadyExists(_))
+        ));
+        assert_eq!(
+            fs::read_to_string(vault.root().join("b.md")).unwrap(),
+            "text"
+        );
+        assert!(matches!(
+            vault.create_note("../venku.md"),
+            Err(VaultError::OutsideVault(_))
+        ));
+    }
+
+    #[test]
+    fn rename_moves_files_and_folders_and_refuses_to_overwrite() {
+        let (_dir, vault) = vault();
+        vault.create_note("a.md").unwrap();
+        vault.create_note("b.md").unwrap();
+        vault.create_note("Složka/x.md").unwrap();
+        vault.rename("a.md", "Jinde/c.md").unwrap();
+        assert!(vault.root().join("Jinde/c.md").is_file());
+        vault.rename("Složka", "Jinde/Složka").unwrap();
+        assert!(vault.root().join("Jinde/Složka/x.md").is_file());
+        assert!(matches!(
+            vault.rename("b.md", "Jinde/c.md"),
+            Err(VaultError::AlreadyExists(_))
+        ));
+        assert!(matches!(
+            vault.rename("Jinde", "Jinde/Složka/Jinde"),
+            Err(VaultError::MoveIntoItself(_))
+        ));
+        assert!(matches!(
+            vault.rename("není.md", "d.md"),
+            Err(VaultError::Missing(_))
+        ));
+    }
+
+    #[test]
+    fn rename_allows_changing_only_letter_case() {
+        let (_dir, vault) = vault();
+        vault.create_note("poznámka.md").unwrap();
+        vault.rename("poznámka.md", "Poznámka.md").unwrap();
+        assert!(vault.root().join("Poznámka.md").is_file());
+    }
+}

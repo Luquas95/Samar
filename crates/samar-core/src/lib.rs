@@ -7,6 +7,7 @@
 mod atomic;
 mod autosave;
 mod error;
+mod fileops;
 mod recent;
 mod session;
 mod vault;
