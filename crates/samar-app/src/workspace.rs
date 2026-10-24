@@ -66,12 +66,52 @@ impl OpenNote {
     }
 }
 
+/// Jak je editor rozdělený na dva panely.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitDirection {
+    /// Panely vedle sebe.
+    Right,
+    /// Panely pod sebou.
+    Down,
+}
+
+/// Panel editoru, který není aktivní: poznámka, taby a vlastní editor. Při přepnutí panelu se
+/// vymění za aktivní, takže všechny operace nad „otevřenou poznámkou“ platí pro aktivní panel.
+/// Neaktivní panel je vždy uložený, proto ho netřeba ukládat automaticky.
+#[derive(Debug)]
+pub struct Group {
+    note: Option<OpenNote>,
+    tabs: Tabs,
+    editor: EditorState,
+}
+
+impl Group {
+    pub fn tabs(&self) -> &Tabs {
+        &self.tabs
+    }
+
+    pub fn editor(&self) -> &EditorState {
+        &self.editor
+    }
+
+    /// Ukazuje panel poznámku (ne domovský tab)?
+    pub fn has_note(&self) -> bool {
+        self.note.is_some()
+    }
+}
+
 #[derive(Debug)]
 pub struct Workspace {
     vault: Vault,
     note: Option<OpenNote>,
-    /// Taby; aktivní tab ukazuje na `note`, ostatní jsou uložené a načtou se při aktivaci.
+    /// Taby aktivního panelu; aktivní tab ukazuje na `note`, ostatní jsou uložené a načtou se
+    /// při aktivaci.
     tabs: Tabs,
+    /// Druhý panel, když je editor rozdělený.
+    parked: Option<Group>,
+    split: SplitDirection,
+    /// Je aktivní panel ten druhý v pořadí (vpravo, dole)?
+    active_second: bool,
     /// Nedávno otevřené poznámky, nejnovější první (jen cache, `.samar/cache/recent.toml`).
     recent: PathList,
     /// Záložky (`.samar/bookmarks.toml`).
@@ -120,6 +160,9 @@ impl Workspace {
             vault,
             note: None,
             tabs: Tabs::default(),
+            parked: None,
+            split: SplitDirection::Right,
+            active_second: false,
             expanded: HashSet::new(),
             sort: SortMode::default(),
             rows: Vec::new(),
@@ -249,6 +292,30 @@ impl Workspace {
         editor: &mut EditorState,
         trash: impl FnOnce(&Vault, &str) -> Result<(), VaultError>,
     ) -> Result<(), String> {
+        let active_gone = self.detach(path, editor);
+        let parked_gone = self.with_parked(editor, |ws, ed| ws.detach(path, ed));
+        let trashed = trash(&self.vault, path).map_err(|e| e.to_string());
+        if trashed.is_ok() {
+            self.recent.remove_path(path);
+            self.bookmarks.remove_path(path);
+            self.save_lists();
+        }
+        let mut shown = self.show_after_removal(active_gone, editor);
+        if parked_gone == Some(true) {
+            let parked = self.with_parked(editor, |ws, ed| ws.show_after_removal(true, ed));
+            shown = shown.and(parked.unwrap_or(Ok(())));
+        }
+        self.prune_empty_groups(editor);
+        trashed?;
+        self.style.remove_path(path);
+        self.save_style()?;
+        self.refresh_all();
+        shown
+    }
+
+    /// Zavře taby a poznámku aktivního panelu pod smazanou cestou `path`; vrací, zda zanikl
+    /// aktivní tab.
+    fn detach(&mut self, path: &str, editor: &mut EditorState) -> bool {
         let open_inside = self
             .note
             .as_ref()
@@ -259,22 +326,19 @@ impl Workspace {
             self.note = None;
             editor.replace_text("");
         }
-        let trashed = trash(&self.vault, path).map_err(|e| e.to_string());
-        if trashed.is_ok() {
-            self.recent.remove_path(path);
-            self.bookmarks.remove_path(path);
-            self.save_lists();
-        }
-        let next = self.tabs.active_path().map(str::to_owned);
-        let shown = match next {
+        active_gone
+    }
+
+    /// Po smazání ukáže nový aktivní tab, pokud zanikl ten předchozí.
+    fn show_after_removal(
+        &mut self,
+        active_gone: bool,
+        editor: &mut EditorState,
+    ) -> Result<(), String> {
+        match self.tabs.active_path().map(str::to_owned) {
             Some(next) if active_gone => self.show(&next, editor),
             _ => Ok(()),
-        };
-        trashed?;
-        self.style.remove_path(path);
-        self.save_style()?;
-        self.refresh_all();
-        shown
+        }
     }
 
     pub fn set_icon(&mut self, path: &str, icon: Option<&str>) -> Result<(), String> {
@@ -306,7 +370,6 @@ impl Workspace {
             );
         }
         let report = rename_with_links(&self.vault, from, to).map_err(|e| e.to_string())?;
-        self.tabs.rename(from, to);
         self.recent.move_path(from, to);
         self.bookmarks.move_path(from, to);
         self.save_lists();
@@ -319,24 +382,41 @@ impl Workspace {
         self.style.move_path(from, to);
         let styled = self.save_style();
 
-        if let Some(note) = self.note.as_mut() {
-            if let Some(new) = moved_path(note.relative(), from, to)
-                && note.session.moved_to(&self.vault, &new).is_err()
-            {
-                note.problem = Some(Problem::Failed(format!("Neplatná cesta {new}")));
-            }
-            if report.updated.iter().any(|p| p == note.relative()) {
-                match note.session.reload() {
-                    Ok(text) => {
-                        editor.replace_text(&text);
-                        note.saved_revision = editor.editor().revision();
-                    }
-                    Err(error) => note.problem = Some(Problem::Failed(error.to_string())),
-                }
-            }
-        }
+        self.relocated_in_group(from, to, &report.updated, editor);
+        self.with_parked(editor, |ws, ed| {
+            ws.relocated_in_group(from, to, &report.updated, ed);
+        });
         self.refresh_all();
         styled
+    }
+
+    /// Přenese přejmenování do tabů a otevřené poznámky aktivního panelu; poznámku, které se
+    /// změnily odkazy (`updated`), znovu načte.
+    fn relocated_in_group(
+        &mut self,
+        from: &str,
+        to: &str,
+        updated: &[String],
+        editor: &mut EditorState,
+    ) {
+        self.tabs.rename(from, to);
+        let Some(note) = self.note.as_mut() else {
+            return;
+        };
+        if let Some(new) = moved_path(note.relative(), from, to)
+            && note.session.moved_to(&self.vault, &new).is_err()
+        {
+            note.problem = Some(Problem::Failed(format!("Neplatná cesta {new}")));
+        }
+        if updated.iter().any(|p| p == note.relative()) {
+            match note.session.reload() {
+                Ok(text) => {
+                    editor.replace_text(&text);
+                    note.saved_revision = editor.editor().revision();
+                }
+                Err(error) => note.problem = Some(Problem::Failed(error.to_string())),
+            }
+        }
     }
 
     pub fn vault(&self) -> &Vault {
@@ -409,6 +489,141 @@ impl Workspace {
         Ok(())
     }
 
+    /// Druhý panel, je-li editor rozdělený.
+    pub fn parked(&self) -> Option<&Group> {
+        self.parked.as_ref()
+    }
+
+    pub fn parked_editor_mut(&mut self) -> Option<&mut EditorState> {
+        self.parked.as_mut().map(|group| &mut group.editor)
+    }
+
+    pub fn split_direction(&self) -> Option<SplitDirection> {
+        self.parked.as_ref().map(|_| self.split)
+    }
+
+    /// Je aktivní panel ten druhý v pořadí (vpravo, dole)?
+    pub fn active_second(&self) -> bool {
+        self.parked.is_some() && self.active_second
+    }
+
+    /// Vymění aktivní a druhý panel včetně editoru, bez ukládání.
+    fn swap_groups(&mut self, editor: &mut EditorState) {
+        let Some(parked) = self.parked.as_mut() else {
+            return;
+        };
+        std::mem::swap(&mut self.note, &mut parked.note);
+        std::mem::swap(&mut self.tabs, &mut parked.tabs);
+        std::mem::swap(editor, &mut parked.editor);
+        self.active_second = !self.active_second;
+    }
+
+    /// Provede `action` nad druhým panelem, jako by byl aktivní; bez rozdělení vrací `None`.
+    fn with_parked<R>(
+        &mut self,
+        editor: &mut EditorState,
+        action: impl FnOnce(&mut Self, &mut EditorState) -> R,
+    ) -> Option<R> {
+        self.parked.as_ref()?;
+        self.swap_groups(editor);
+        let result = action(self, editor);
+        self.swap_groups(editor);
+        Some(result)
+    }
+
+    /// Uloží rozpracovanou poznámku aktivního panelu; nejde-li to, vrátí důvod.
+    fn save_for_switch(&mut self, editor: &EditorState) -> Result<(), String> {
+        if self.is_dirty(editor) && self.save(editor) == Saved::No {
+            return Err(
+                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Rozdělí editor: nový panel s domovským tabem se stane aktivním. `fresh` je prázdný
+    /// editor pro nový panel. Je-li editor už rozdělený, jen změní směr.
+    pub fn split(
+        &mut self,
+        direction: SplitDirection,
+        fresh: EditorState,
+        editor: &mut EditorState,
+    ) -> Result<(), String> {
+        if self.parked.is_some() {
+            self.split = direction;
+            return Ok(());
+        }
+        self.save_for_switch(editor)?;
+        self.parked = Some(Group {
+            note: self.note.take(),
+            tabs: std::mem::take(&mut self.tabs),
+            editor: std::mem::replace(editor, fresh),
+        });
+        self.split = direction;
+        // Nový panel je druhý v pořadí a hned aktivní.
+        self.active_second = true;
+        self.tabs.open_new(HOME);
+        Ok(())
+    }
+
+    /// Přepne na druhý panel (uloží rozpracovanou poznámku toho aktivního).
+    pub fn focus_other_group(&mut self, editor: &mut EditorState) -> Result<(), String> {
+        if self.parked.is_none() {
+            return Ok(());
+        }
+        self.save_for_switch(editor)?;
+        self.swap_groups(editor);
+        Ok(())
+    }
+
+    /// Zavře aktivní panel (jeho poznámka se uloží), zůstane druhý.
+    pub fn close_group(&mut self, editor: &mut EditorState) -> Result<(), String> {
+        if self.parked.is_none() {
+            return Ok(());
+        }
+        self.save_for_switch(editor)?;
+        self.swap_groups(editor);
+        self.parked = None;
+        self.active_second = false;
+        Ok(())
+    }
+
+    /// Panel bez tabů při rozdělení nedává smysl, zavře se.
+    fn prune_empty_groups(&mut self, editor: &mut EditorState) {
+        let Some(parked) = &self.parked else {
+            return;
+        };
+        if parked.tabs.is_empty() {
+            self.parked = None;
+            self.active_second = false;
+        } else if self.tabs.is_empty() {
+            // Aktivní panel je prázdný a nemá co ukládat.
+            self.swap_groups(editor);
+            self.parked = None;
+            self.active_second = false;
+        }
+    }
+
+    /// Je `relative` otevřená v tabu druhého panelu? Pak se na ten panel přepne a vrátí se
+    /// index tabu.
+    fn focus_group_with(
+        &mut self,
+        relative: &str,
+        editor: &mut EditorState,
+    ) -> Result<Option<usize>, String> {
+        let Some(index) = self
+            .parked
+            .as_ref()
+            .filter(|_| relative != HOME)
+            .and_then(|group| group.tabs.index_of(relative))
+        else {
+            return Ok(None);
+        };
+        self.focus_other_group(editor)?;
+        Ok(Some(index))
+    }
+
     pub fn tabs(&self) -> &Tabs {
         &self.tabs
     }
@@ -428,6 +643,14 @@ impl Workspace {
                 "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
                     .into(),
             );
+        }
+        let in_other_group = self
+            .parked
+            .as_ref()
+            .and_then(|group| group.note.as_ref())
+            .is_some_and(|note| note.relative() == relative);
+        if in_other_group {
+            return Err("Poznámka je otevřená v druhém panelu.".into());
         }
         if relative == HOME {
             self.note = None;
@@ -454,6 +677,9 @@ impl Workspace {
         if let Some(index) = self.tabs.index_of(relative) {
             return self.activate_tab(index, editor);
         }
+        if let Some(index) = self.focus_group_with(relative, editor)? {
+            return self.activate_tab(index, editor);
+        }
         self.show(relative, editor)?;
         self.tabs.navigate(relative);
         Ok(())
@@ -466,6 +692,9 @@ impl Workspace {
         editor: &mut EditorState,
     ) -> Result<(), String> {
         if let Some(index) = self.tabs.index_of(relative) {
+            return self.activate_tab(index, editor);
+        }
+        if let Some(index) = self.focus_group_with(relative, editor)? {
             return self.activate_tab(index, editor);
         }
         self.show(relative, editor)?;
@@ -516,6 +745,7 @@ impl Workspace {
             }
         }
         self.tabs = after;
+        self.prune_empty_groups(editor);
         Ok(())
     }
 
@@ -595,23 +825,42 @@ impl Workspace {
     pub fn apply_events(&mut self, events: &[VaultEvent], editor: &mut EditorState) {
         let mut relist = false;
         let mut lists = false;
-        let mut touched = false;
         for event in events {
             match &event.kind {
                 EventKind::Created => relist = true,
                 EventKind::Removed => {
                     relist = true;
-                    self.tabs.remove_inactive(&event.path);
                     self.recent.remove_path(&event.path);
                     self.bookmarks.remove_path(&event.path);
                     lists = true;
                 }
                 EventKind::Renamed { from } => {
                     relist = true;
-                    self.tabs.rename(from, &event.path);
                     self.recent.move_path(from, &event.path);
                     self.bookmarks.move_path(from, &event.path);
                     lists = true;
+                }
+                EventKind::Modified => {}
+            }
+        }
+        if lists {
+            self.save_lists();
+        }
+        if relist {
+            self.refresh_all();
+        }
+        self.events_in_group(events, editor);
+        self.with_parked(editor, |ws, ed| ws.events_in_group(events, ed));
+    }
+
+    /// Dopad změn z disku na taby a otevřenou poznámku aktivního panelu.
+    fn events_in_group(&mut self, events: &[VaultEvent], editor: &mut EditorState) {
+        let mut touched = false;
+        for event in events {
+            match &event.kind {
+                EventKind::Removed => self.tabs.remove_inactive(&event.path),
+                EventKind::Renamed { from } => {
+                    self.tabs.rename(from, &event.path);
                     if let Some(note) = self.note.as_mut()
                         && note.relative() == from
                         && note.session.moved_to(&self.vault, &event.path).is_err()
@@ -620,18 +869,12 @@ impl Workspace {
                             Some(Problem::Failed(format!("Neplatná cesta {}", event.path)));
                     }
                 }
-                EventKind::Modified => {}
+                EventKind::Created | EventKind::Modified => {}
             }
             touched |= self
                 .note
                 .as_ref()
                 .is_some_and(|note| note.relative() == event.path);
-        }
-        if lists {
-            self.save_lists();
-        }
-        if relist {
-            self.refresh_all();
         }
         if touched {
             self.check_open_note(editor);
@@ -1150,5 +1393,161 @@ mod tests {
             (".samar/config.toml", "homepage = \"Domov\""),
         ]);
         assert_eq!(ws.homepage_note().as_deref(), Some("Domov.md"));
+    }
+
+    fn fresh() -> EditorState {
+        EditorState::new("", Font::MONOSPACE, 14.0)
+    }
+
+    fn split(ws: &mut Workspace, editor: &mut EditorState) {
+        ws.split(SplitDirection::Right, fresh(), editor).unwrap();
+    }
+
+    /// Cesty poznámek v tabech neaktivního panelu.
+    fn parked_paths(ws: &Workspace) -> Vec<String> {
+        ws.parked()
+            .unwrap()
+            .tabs()
+            .paths()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn split_keeps_the_note_in_the_first_panel_and_activates_a_new_home() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        split(&mut ws, &mut editor);
+
+        assert!(ws.active_second());
+        assert!(ws.note().is_none());
+        assert_eq!(ws.tabs().paths().collect::<Vec<_>>(), [""]);
+        assert_eq!(parked_paths(&ws), ["a.md"]);
+        assert_eq!(ws.parked().unwrap().editor().editor().text(), "A");
+
+        ws.open_note("b.md", &mut editor).unwrap();
+        assert_eq!(editor.editor().text(), "B");
+        assert_eq!(ws.parked().unwrap().editor().editor().text(), "A");
+    }
+
+    #[test]
+    fn focusing_the_other_panel_saves_and_swaps_notes() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        split(&mut ws, &mut editor);
+        ws.open_note("b.md", &mut editor).unwrap();
+        type_text(&mut editor, "!");
+
+        ws.focus_other_group(&mut editor).unwrap();
+        assert_eq!(on_disk(&ws, "b.md"), "!B");
+        assert!(!ws.active_second());
+        assert_eq!(active(&ws), Some("a.md"));
+        assert_eq!(editor.editor().text(), "A");
+        assert_eq!(ws.parked().unwrap().editor().editor().text(), "!B");
+    }
+
+    #[test]
+    fn opening_a_note_shown_in_the_other_panel_focuses_that_panel() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        split(&mut ws, &mut editor);
+        ws.open_note("b.md", &mut editor).unwrap();
+
+        ws.open_note("a.md", &mut editor).unwrap();
+        assert_eq!(active(&ws), Some("a.md"));
+        assert!(!ws.active_second());
+        ws.open_note_in_new_tab("b.md", &mut editor).unwrap();
+        assert_eq!(active(&ws), Some("b.md"));
+        assert!(ws.active_second());
+    }
+
+    #[test]
+    fn the_same_note_is_never_loaded_in_both_panels() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B"), ("c.md", "C")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        split(&mut ws, &mut editor);
+        ws.open_note("b.md", &mut editor).unwrap();
+        // První panel odejde z a.md na c.md, druhý si a.md otevře.
+        ws.focus_other_group(&mut editor).unwrap();
+        ws.open_note("c.md", &mut editor).unwrap();
+        ws.focus_other_group(&mut editor).unwrap();
+        ws.open_note("a.md", &mut editor).unwrap();
+        assert_eq!(editor.editor().text(), "A");
+
+        // Krok zpět v prvním panelu by načetl a.md podruhé, to se odmítne.
+        ws.focus_other_group(&mut editor).unwrap();
+        assert!(ws.go_back(&mut editor).is_err());
+        assert_eq!(active(&ws), Some("c.md"));
+        assert_eq!(editor.editor().text(), "C");
+    }
+
+    #[test]
+    fn rename_and_external_changes_reach_the_parked_panel() {
+        let (dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        split(&mut ws, &mut editor);
+        ws.open_note("b.md", &mut editor).unwrap();
+
+        ws.rename_entry("a.md", "c", &mut editor).unwrap();
+        assert_eq!(parked_paths(&ws), ["c.md"]);
+
+        fs::write(dir.path().join("c.md"), "z disku").unwrap();
+        ws.apply_events(&[event(EventKind::Modified, "c.md")], &mut editor);
+        assert_eq!(ws.parked().unwrap().editor().editor().text(), "z disku");
+        assert_eq!(editor.editor().text(), "B");
+    }
+
+    #[test]
+    fn trashing_the_parked_note_closes_that_panel() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        split(&mut ws, &mut editor);
+        ws.open_note("b.md", &mut editor).unwrap();
+
+        remove(&mut ws, "a.md", &mut editor);
+        assert!(ws.parked().is_none());
+        assert_eq!(active(&ws), Some("b.md"));
+        assert_eq!(editor.editor().text(), "B");
+    }
+
+    #[test]
+    fn closing_the_last_tab_of_a_panel_closes_the_panel() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        split(&mut ws, &mut editor);
+        ws.open_note("b.md", &mut editor).unwrap();
+        type_text(&mut editor, "!");
+
+        ws.close_tab(0, &mut editor).unwrap();
+        assert!(ws.parked().is_none());
+        assert_eq!(on_disk(&ws, "b.md"), "!B");
+        assert_eq!(active(&ws), Some("a.md"));
+        assert_eq!(editor.editor().text(), "A");
+    }
+
+    #[test]
+    fn close_group_saves_and_keeps_the_other_panel() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        split(&mut ws, &mut editor);
+        ws.open_note("b.md", &mut editor).unwrap();
+        type_text(&mut editor, "!");
+
+        ws.close_group(&mut editor).unwrap();
+        assert!(ws.parked().is_none());
+        assert_eq!(on_disk(&ws, "b.md"), "!B");
+        assert_eq!(active(&ws), Some("a.md"));
+        assert!(!ws.active_second());
+    }
+
+    #[test]
+    fn resplitting_only_changes_direction() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        split(&mut ws, &mut editor);
+        ws.split(SplitDirection::Down, fresh(), &mut editor)
+            .unwrap();
+        assert_eq!(ws.split_direction(), Some(SplitDirection::Down));
+        assert_eq!(parked_paths(&ws), ["a.md"]);
     }
 }

@@ -48,7 +48,8 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
 - **Vault** = složka na disku. Konfigurace aplikace je ve `vault/.samar/`:
   - `config.toml`: zkratky (`[keys]`, např. `quick-switcher = "Alt+O"`, prázdný text akci odpojí;
     akce: `quick-switcher`, `command-palette`, `search`, `home`, `close-tab`, `next-tab`,
-    `previous-tab`, `history-back`, `history-forward`), `homepage`, výchozí režimy podle složek
+    `previous-tab`, `history-back`, `history-forward`, `focus-other-group` (F6), `split-right`, `split-down`,
+    `close-group`; poslední tři jsou bez výchozí zkratky, dostupné v paletě příkazů), `homepage`, výchozí režimy podle složek
   - `theme.toml`: barvy a fonty (viz [DESIGN.md](DESIGN.md))
   - `templates/`: šablony
   - `scripts/`: sdílené JS moduly pro bloky v poznámkách
