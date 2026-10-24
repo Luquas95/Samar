@@ -9,3 +9,7 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+pulldown-cmark = { version = "0.13.5", default-features = false }
+serde_yaml_ng = "0.10.0"
