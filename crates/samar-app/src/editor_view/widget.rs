@@ -303,6 +303,8 @@ fn key_action(
             Named::Insert if shift => clipboard(Shortcut::Paste),
             Named::Enter => Some(Action::Insert("\n".into())),
             Named::Tab if !ctrl => Some(Action::Insert("\t".into())),
+            // Mezerník je v Icedu pojmenovaná klávesa, ne znak.
+            Named::Space if !modifiers.command() => Some(Action::Insert(" ".into())),
             _ => None,
         };
     }
@@ -325,4 +327,87 @@ fn key_action(
 
     let text = text?;
     (!text.is_empty() && !text.chars().any(char::is_control)).then(|| Action::Insert(text.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(key: Key, modifiers: keyboard::Modifiers, text: Option<&str>) -> Option<Action> {
+        key_action(&key, modifiers, text, |_| Some(Action::SelectAll))
+    }
+
+    fn inserted(action: Option<Action>) -> Option<String> {
+        match action {
+            Some(Action::Insert(text)) => Some(text),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn space_inserts_a_space() {
+        let action = press(
+            Key::Named(Named::Space),
+            keyboard::Modifiers::empty(),
+            Some(" "),
+        );
+        assert_eq!(inserted(action).as_deref(), Some(" "));
+
+        let shifted = press(
+            Key::Named(Named::Space),
+            keyboard::Modifiers::SHIFT,
+            Some(" "),
+        );
+        assert_eq!(inserted(shifted).as_deref(), Some(" "));
+    }
+
+    #[test]
+    fn ctrl_space_does_not_insert() {
+        let action = press(
+            Key::Named(Named::Space),
+            keyboard::Modifiers::CTRL,
+            Some(" "),
+        );
+        assert!(inserted(action).is_none());
+    }
+
+    #[test]
+    fn characters_insert_their_text() {
+        // Česká klávesa „2“ v rozložení cz (qwerty) a znak složený mrtvou klávesou.
+        for text in ["ě", "ó", "Ť"] {
+            let action = press(
+                Key::Character(text.into()),
+                keyboard::Modifiers::empty(),
+                Some(text),
+            );
+            assert_eq!(inserted(action).as_deref(), Some(text));
+        }
+    }
+
+    #[test]
+    fn dead_key_alone_inserts_nothing() {
+        // Samotná mrtvá klávesa nemá text, znak přijde až s další klávesou.
+        let action = press(Key::Unidentified, keyboard::Modifiers::empty(), None);
+        assert!(action.is_none());
+    }
+
+    #[test]
+    fn enter_inserts_newline_not_carriage_return() {
+        let action = press(
+            Key::Named(Named::Enter),
+            keyboard::Modifiers::empty(),
+            Some("\r"),
+        );
+        assert_eq!(inserted(action).as_deref(), Some("\n"));
+    }
+
+    #[test]
+    fn shortcuts_do_not_insert_text() {
+        let action = press(
+            Key::Character("c".into()),
+            keyboard::Modifiers::CTRL,
+            Some("c"),
+        );
+        assert!(inserted(action).is_none());
+    }
 }
