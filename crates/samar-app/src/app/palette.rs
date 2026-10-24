@@ -4,6 +4,7 @@
 use iced::widget::{Id, Space, column, container, mouse_area, operation, row, text, text_input};
 use iced::{Element, Length, Task};
 use samar_core::fuzzy_match;
+use samar_index::SearchHit;
 
 use super::{MenuItem, Message, Samar};
 use crate::style;
@@ -12,6 +13,10 @@ use crate::style;
 const VISIBLE: usize = 12;
 /// Kolik nejlepších výsledků se drží v paměti.
 const LIMIT: usize = 200;
+/// Kolik nálezů fulltextu se žádá od indexu.
+const SEARCH_LIMIT: usize = 30;
+/// Nejvýše tolik znaků úryvku se zobrazí (jeden řádek okna bez zalamování).
+const PREVIEW_CHARS: usize = 70;
 
 pub(crate) fn input_id() -> Id {
     Id::new("overlay-input")
@@ -21,6 +26,8 @@ pub(crate) fn input_id() -> Id {
 pub(crate) enum OverlayKind {
     Switcher,
     Palette,
+    /// Fulltext přes index (Ctrl+Shift+F).
+    Search,
 }
 
 impl OverlayKind {
@@ -28,6 +35,7 @@ impl OverlayKind {
         match self {
             Self::Switcher => "Najít poznámku…",
             Self::Palette => "Spustit příkaz…",
+            Self::Search => "Hledat v poznámkách…",
         }
     }
 }
@@ -36,6 +44,7 @@ impl OverlayKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Command {
     QuickSwitcher,
+    Search,
     NewNote,
     NewFolder,
     NextTab,
@@ -48,8 +57,9 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::QuickSwitcher,
+        Self::Search,
         Self::NewNote,
         Self::NewFolder,
         Self::NextTab,
@@ -64,6 +74,7 @@ impl Command {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::QuickSwitcher => "Otevřít poznámku…",
+            Self::Search => "Hledat v poznámkách…",
             Self::NewNote => "Nová poznámka",
             Self::NewFolder => "Nová složka",
             Self::NextTab => "Další tab",
@@ -80,6 +91,7 @@ impl Command {
     pub(crate) fn shortcut(self) -> &'static str {
         match self {
             Self::QuickSwitcher => "Ctrl+O",
+            Self::Search => "Ctrl+Shift+F",
             Self::NextTab => "Ctrl+Tab",
             Self::PreviousTab => "Ctrl+Shift+Tab",
             Self::CloseTab => "Ctrl+W",
@@ -92,6 +104,7 @@ impl Command {
     fn message(self) -> Message {
         match self {
             Self::QuickSwitcher => Message::OpenOverlay(OverlayKind::Switcher),
+            Self::Search => Message::OpenOverlay(OverlayKind::Search),
             Self::NewNote => Message::MenuPick(MenuItem::NewNote, String::new()),
             Self::NewFolder => Message::MenuPick(MenuItem::NewFolder, String::new()),
             Self::NextTab => Message::CycleTab(1),
@@ -120,6 +133,8 @@ struct Entry {
     detail: &'static str,
     /// Znaky `label` trefené dotazem.
     positions: Vec<usize>,
+    /// Úryvek z fulltextu s nalezenými slovy v `[hranatých závorkách]`.
+    snippet: String,
 }
 
 #[derive(Debug)]
@@ -130,6 +145,10 @@ pub(crate) struct Overlay {
     /// Zdroj pro hledání: poznámky vaultu (otevřené taby první) nebo příkazy.
     candidates: Vec<Entry>,
     results: Vec<Entry>,
+    /// Číslo posledního hledání v indexu; starší odpovědi se zahodí.
+    search_id: u64,
+    /// Fulltext čeká na odpověď indexu.
+    waiting: bool,
 }
 
 impl Overlay {
@@ -140,12 +159,20 @@ impl Overlay {
             selected: 0,
             candidates,
             results: Vec::new(),
+            search_id: 0,
+            waiting: false,
         };
         overlay.refresh();
         overlay
     }
 
     fn refresh(&mut self) {
+        if self.kind == OverlayKind::Search {
+            // Výsledky fulltextu přicházejí z indexu, viz `Samar::search_found`.
+            self.results.clear();
+            self.selected = 0;
+            return;
+        }
         let mut found: Vec<(i32, &Entry, Vec<usize>)> = self
             .candidates
             .iter()
@@ -175,6 +202,42 @@ impl Overlay {
         let current = isize::try_from(self.selected).unwrap_or(0);
         self.selected = usize::try_from((current + delta).rem_euclid(len)).unwrap_or(0);
     }
+}
+
+/// Rozdělí úryvek z indexu na úseky; úseky v `[hranatých závorkách]` jsou nalezená slova.
+fn snippet_runs(snippet: &str) -> Vec<(String, bool)> {
+    let mut runs = Vec::new();
+    let mut rest = snippet.replace('\n', " ");
+    while !rest.is_empty() {
+        let (plain, tail) = rest.split_once('[').unwrap_or((rest.as_str(), ""));
+        if !plain.is_empty() {
+            runs.push((plain.to_owned(), false));
+        }
+        let Some((hit, after)) = tail.split_once(']') else {
+            break;
+        };
+        runs.push((hit.to_owned(), true));
+        rest = after.to_owned();
+    }
+    runs
+}
+
+/// Zkrátí úseky na celkem `max` znaků; ořez označí třemi tečkami.
+fn clip_runs(runs: Vec<(String, bool)>, max: usize) -> Vec<(String, bool)> {
+    let mut left = max;
+    let mut clipped = Vec::new();
+    for (run, matched) in runs {
+        let length = run.chars().count();
+        if length <= left {
+            left -= length;
+            clipped.push((run, matched));
+            continue;
+        }
+        let kept: String = run.chars().take(left).collect();
+        clipped.push((format!("{}…", kept.trim_end()), matched));
+        break;
+    }
+    clipped
 }
 
 fn note_label(path: &str) -> String {
@@ -210,8 +273,15 @@ impl Samar {
                         target: Target::Note(path),
                         detail: "",
                         positions: Vec::new(),
+                        snippet: String::new(),
                     })
                     .collect()
+            }
+            OverlayKind::Search => {
+                if self.indexer.is_none() {
+                    return Task::none();
+                }
+                Vec::new()
             }
             OverlayKind::Palette => Command::ALL
                 .iter()
@@ -220,6 +290,7 @@ impl Samar {
                     label: command.label().to_owned(),
                     detail: command.shortcut(),
                     positions: Vec::new(),
+                    snippet: String::new(),
                 })
                 .collect(),
         };
@@ -229,9 +300,47 @@ impl Samar {
     }
 
     pub(super) fn overlay_input(&mut self, query: String) {
-        if let Some(overlay) = &mut self.overlay {
-            overlay.query = query;
-            overlay.refresh();
+        let Some(overlay) = &mut self.overlay else {
+            return;
+        };
+        overlay.query = query;
+        overlay.refresh();
+        if overlay.kind == OverlayKind::Search {
+            overlay.search_id += 1;
+            overlay.waiting = !overlay.query.trim().is_empty();
+            if let (true, Some(indexer)) = (overlay.waiting, &self.indexer) {
+                indexer.search(overlay.search_id, &overlay.query, SEARCH_LIMIT);
+            }
+        }
+    }
+
+    /// Odpověď indexu na fulltext; platí jen ta na poslední dotaz.
+    pub(super) fn search_found(&mut self, id: u64, hits: Result<Vec<SearchHit>, String>) {
+        let Some(overlay) = &mut self.overlay else {
+            return;
+        };
+        if overlay.kind != OverlayKind::Search || overlay.search_id != id {
+            return;
+        }
+        overlay.waiting = false;
+        overlay.selected = 0;
+        match hits {
+            Ok(hits) => {
+                overlay.results = hits
+                    .into_iter()
+                    .map(|hit| Entry {
+                        label: note_label(&hit.path),
+                        target: Target::Note(hit.path),
+                        detail: "",
+                        positions: Vec::new(),
+                        snippet: hit.snippet,
+                    })
+                    .collect();
+            }
+            Err(error) => {
+                overlay.results.clear();
+                self.notice = Some(error);
+            }
         }
     }
 
@@ -291,7 +400,20 @@ impl Samar {
         if !entry.detail.is_empty() {
             line = line.push(piece(entry.detail.to_owned(), style::color(colors.muted)));
         }
-        mouse_area(container(line).padding([2, 8]).width(Length::Fill))
+        let mut content = column![line];
+        if !entry.snippet.is_empty() {
+            let mut preview = row![piece("    ".to_owned(), base)];
+            for (run, matched) in clip_runs(snippet_runs(&entry.snippet), PREVIEW_CHARS) {
+                let color = if matched {
+                    hit
+                } else {
+                    style::color(colors.muted)
+                };
+                preview = preview.push(piece(run, color));
+            }
+            content = content.push(preview);
+        }
+        mouse_area(container(content).padding([2, 8]).width(Length::Fill))
             .on_press(Message::OverlayPick(index))
             .into()
     }
@@ -303,7 +425,12 @@ impl Samar {
 
         let mut list = column![];
         if overlay.results.is_empty() {
-            list = list.push(container(self.label("Nic nenalezeno", colors.muted)).padding([2, 8]));
+            let message = match (overlay.kind, overlay.waiting) {
+                (OverlayKind::Search, _) if overlay.query.trim().is_empty() => "",
+                (_, true) => "Hledám…",
+                _ => "Nic nenalezeno",
+            };
+            list = list.push(container(self.label(message, colors.muted)).padding([2, 8]));
         }
         let start = (overlay.selected + 1).saturating_sub(VISIBLE);
         for (index, entry) in overlay.results.iter().enumerate().skip(start).take(VISIBLE) {
@@ -360,6 +487,7 @@ mod tests {
                 target: Target::Note((*path).to_owned()),
                 detail: "",
                 positions: Vec::new(),
+                snippet: String::new(),
             })
             .collect()
     }
@@ -408,6 +536,39 @@ mod tests {
         overlay.query = "b".into();
         overlay.refresh();
         assert_eq!(overlay.selected, 0);
+    }
+
+    #[test]
+    fn snippet_is_split_into_plain_and_matched_runs() {
+        assert_eq!(
+            snippet_runs("…žluťoučký [kůň] úpěl\n[ódy]"),
+            [
+                ("…žluťoučký ".to_owned(), false),
+                ("kůň".to_owned(), true),
+                (" úpěl ".to_owned(), false),
+                ("ódy".to_owned(), true),
+            ]
+        );
+        assert!(snippet_runs("").is_empty());
+        assert_eq!(snippet_runs("bez shody"), [("bez shody".to_owned(), false)]);
+    }
+
+    #[test]
+    fn clipping_keeps_runs_and_marks_the_cut() {
+        let runs = vec![("abc ".to_owned(), false), ("def".to_owned(), true)];
+        assert_eq!(clip_runs(runs.clone(), 10), runs);
+        assert_eq!(
+            clip_runs(runs, 5),
+            [("abc ".to_owned(), false), ("d…".to_owned(), true)]
+        );
+    }
+
+    #[test]
+    fn fulltext_overlay_waits_for_the_index_instead_of_filtering() {
+        let mut overlay = Overlay::new(OverlayKind::Search, Vec::new());
+        overlay.query = "abc".into();
+        overlay.refresh();
+        assert!(overlay.results.is_empty());
     }
 
     #[test]

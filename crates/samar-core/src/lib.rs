@@ -19,7 +19,7 @@ mod watch;
 pub use atomic::write_atomic;
 pub use autosave::Autosave;
 pub use error::VaultError;
-pub use fuzzy::{Match, fuzzy_match, rank};
+pub use fuzzy::{Match, fold_text, fuzzy_match, rank};
 pub use recent::RecentVaults;
 pub use session::{Conflict, ContentHash, External, NoteSession, SaveError};
 pub use tree::{SortMode, TreeEntry};
