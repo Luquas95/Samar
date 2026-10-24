@@ -63,8 +63,16 @@ impl Index {
     /// Otevře index vaultu; chybějící nebo nepoužitelný založí znovu.
     pub fn open(vault: &Vault) -> Result<Self, IndexError> {
         let db = vault.cache_dir().join(DB_FILE);
-        // Symbolický odkaz na místě databáze (např. z cizího vaultu) by nasměroval zápis jinam.
-        if fs::symlink_metadata(&db).is_ok_and(|m| m.is_symlink()) {
+        // Symbolický odkaz na místě databáze, jejích souborů `-wal` / `-shm` nebo celé složky
+        // cache (např. z cizího vaultu) by nasměroval zápis mimo vault.
+        let cache_outside =
+            fs::canonicalize(vault.cache_dir()).map_or(true, |dir| !dir.starts_with(vault.root()));
+        if cache_outside {
+            return Err(IndexError::Sqlite(rusqlite::Error::InvalidPath(
+                vault.cache_dir(),
+            )));
+        }
+        if database_files(&db).any(|f| fs::symlink_metadata(f).is_ok_and(|m| m.is_symlink())) {
             remove_database(&db);
         }
         let conn = match open_connection(&db) {
@@ -167,7 +175,12 @@ impl Index {
     /// Přeindexuje jednu poznámku (změna ze sledování vaultu). Neexistující soubor z indexu odstraní.
     pub fn update_file(&mut self, relative: &str) -> Result<(), IndexError> {
         let path = self.root.join(relative);
-        let parsed = stamp(&path).and_then(|s| read_and_parse(&self.root, relative, s));
+        // Symlinkovaná složka v cestě by vedla ven z vaultu; kořen je kanonický (`Vault::open`).
+        let inside = fs::canonicalize(&path).is_ok_and(|p| p.starts_with(&self.root));
+        let parsed = Some(path)
+            .filter(|_| inside)
+            .and_then(|path| stamp(&path))
+            .and_then(|s| read_and_parse(&self.root, relative, s));
         let tx = self.conn.transaction()?;
         match &parsed {
             Some(note) => store(&tx, note)?,
@@ -231,12 +244,18 @@ fn open_connection(db: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-fn remove_database(db: &Path) {
-    for suffix in ["", "-wal", "-shm"] {
+fn database_files(db: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    ["", "-wal", "-shm"].into_iter().map(|suffix| {
         let mut name = db.as_os_str().to_owned();
         name.push(suffix);
-        // Chybějící soubor nevadí, o to jde.
-        let _ = fs::remove_file(PathBuf::from(name));
+        PathBuf::from(name)
+    })
+}
+
+fn remove_database(db: &Path) {
+    for file in database_files(db) {
+        // Chybějící soubor nevadí, o to jde. U symbolického odkazu se smaže odkaz, ne cíl.
+        let _ = fs::remove_file(file);
     }
 }
 

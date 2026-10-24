@@ -310,3 +310,14 @@ fn ignores_symlinked_notes_and_non_ascii_event_paths() {
         path: "ář".into(),
     }]);
 }
+
+#[test]
+fn ignores_notes_behind_symlinked_folders() {
+    let (_dir, vault) = vault();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("tajne.md"), "tajné").unwrap();
+    std::os::unix::fs::symlink(outside.path(), vault.root().join("slozka")).unwrap();
+    let mut index = Index::open(&vault).unwrap();
+    index.update_file("slozka/tajne.md").unwrap();
+    assert_eq!(index.file_count().unwrap(), 0);
+}
