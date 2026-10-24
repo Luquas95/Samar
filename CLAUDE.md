@@ -42,6 +42,9 @@ Před každým commitem musí projít fmt, clippy i testy. Stejné kontroly bě�
 3. Commity česky, první řádek v rozkazovacím způsobu („Přidej parser wikilinků“).
 4. PR do `main` s `Closes #N`, milníkem a štítky. Slučuje uživatel, ne Claude.
 5. Hotové body v checklistu issue odškrtni.
+6. Změny vstupu, myši, schránky nebo vzhledu ověř **ve skutečném okně** (sezení Sway/Wayland,
+   postup v `CONTRIBUTING.md` → „Ruční test GUI“), ne jen v testech. Bod neodškrtávej, dokud to
+   neproběhlo. Výsledky a screenshoty dej do PR.
 
 ## Štítky
 
