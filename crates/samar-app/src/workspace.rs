@@ -369,6 +369,11 @@ impl Workspace {
         self.bookmarks.paths()
     }
 
+    /// Přepsání zkratek z `[keys]` v `config.toml` a varování k nim.
+    pub fn key_overrides(&self) -> (std::collections::BTreeMap<String, String>, Vec<String>) {
+        self.config.key_overrides()
+    }
+
     /// Poznámka otevřená při startu podle `homepage` v `config.toml`, existuje-li.
     pub fn homepage_note(&self) -> Option<String> {
         self.config.homepage_note(&self.vault)

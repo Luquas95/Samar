@@ -2,6 +2,7 @@
 //! s měnitelnou šířkou, téma z `theme.toml` s živým přenačtením a otevřený vault
 //! s automatickým ukládáním. Vykreslení je ve `view.rs`.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -10,7 +11,7 @@ use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream, StreamExt};
 use iced::widget::{pane_grid, stack};
 use iced::{Element, Length, Settings, Size, Subscription, Task, Theme, stream, window};
-use samar_core::{Autosave, RecentVaults, VaultEvent};
+use samar_core::{Autosave, Keymap, RecentVaults, VaultEvent};
 use samar_index::{IndexEvent, Indexer, Progress};
 use samar_theme::ThemeError;
 
@@ -120,6 +121,12 @@ pub(crate) enum Message {
     HistoryBack,
     HistoryForward,
     /// Otevře (nebo zavře) Quick switcher či paletu příkazů.
+    /// Stisk klávesy, který může být zkratkou. `handled`: klávesu už zpracoval widget.
+    KeyPressed {
+        key: iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+        handled: bool,
+    },
     /// Otevře poznámku z přehledu (nedávné, záložky) v aktivním tabu.
     OpenNote(String),
     /// Otevře domovský tab.
@@ -221,6 +228,8 @@ pub(crate) struct Samar {
     pub(crate) drag: Option<String>,
     /// Zavření okna bylo jednou odmítnuto kvůli neuloženým změnám; podruhé už projde.
     close_blocked: bool,
+    /// Zkratky navigace: výchozí s přepsáním z `[keys]` v `config.toml` otevřeného vaultu.
+    pub(crate) keymap: Keymap,
     /// Quick switcher nebo paleta příkazů, je-li otevřená.
     pub(crate) overlay: Option<palette::Overlay>,
 }
@@ -293,6 +302,7 @@ impl Samar {
             drag: None,
             close_blocked: false,
             overlay: None,
+            keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
         };
         (app, Task::none())
     }
@@ -360,7 +370,12 @@ impl Samar {
                 }
                 iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                     key, modifiers, ..
-                }) => keys::key_pressed(&key, modifiers, status),
+                }) if keys::is_candidate(&key, modifiers) => Some(Message::KeyPressed {
+                    key,
+                    modifiers,
+                    // Zkratky nepřebíjejí to, co už zpracoval editor nebo textové pole.
+                    handled: status == iced::event::Status::Captured,
+                }),
                 _ => None,
             }));
         }
@@ -443,6 +458,11 @@ impl Samar {
                     self.save();
                 }
             }
+            Message::KeyPressed {
+                key,
+                modifiers,
+                handled,
+            } => return self.key_pressed(&key, modifiers, handled),
             Message::OpenNote(path) => self.open_note(&path),
             Message::OpenHome => self.navigate(Workspace::open_home),
             Message::ToggleCurrentBookmark => {
@@ -549,6 +569,7 @@ impl Samar {
                 self.hover = None;
                 self.drag = None;
                 self.show_start_page();
+                self.load_keymap();
                 Task::run(rx, Message::Index)
             }
             Err(error) => {
@@ -584,6 +605,33 @@ impl Samar {
         self.autosave.clear();
     }
 
+    /// Escape a šipky ovládají okno i z pole dotazu, které je bere; ostatní zkratky platí jen
+    /// tehdy, když klávesu nezpracoval widget.
+    fn key_pressed(
+        &mut self,
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+        handled: bool,
+    ) -> Task<Message> {
+        use iced::keyboard::Key;
+        use iced::keyboard::key::Named;
+        let overlay = match key {
+            Key::Named(Named::Escape) => Some(Message::OverlayClose),
+            Key::Named(Named::ArrowUp) if !modifiers.alt() => Some(Message::OverlayMove(-1)),
+            Key::Named(Named::ArrowDown) if !modifiers.alt() => Some(Message::OverlayMove(1)),
+            _ => None,
+        };
+        if let Some(message) = overlay {
+            return self.update(message);
+        }
+        if handled {
+            return Task::none();
+        }
+        let message = keys::shortcut_of(key, modifiers)
+            .and_then(|shortcut| self.keymap.action(&shortcut).and_then(keys::message));
+        message.map_or_else(Task::none, |message| self.update(message))
+    }
+
     fn toggle_bookmark(&mut self, path: &str) {
         let Some(workspace) = &mut self.workspace else {
             return;
@@ -601,6 +649,20 @@ impl Samar {
             None => workspace.open_home(&mut self.editor),
         };
         self.notice = result.err();
+    }
+
+    /// Načte zkratky vaultu; chyby v `[keys]` ohlásí upozorněním a platí výchozí zkratky.
+    fn load_keymap(&mut self) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let (overrides, mut warnings) = workspace.key_overrides();
+        let (keymap, more) = Keymap::build(keys::DEFAULTS, &overrides);
+        warnings.extend(more);
+        self.keymap = keymap;
+        if !warnings.is_empty() && self.notice.is_none() {
+            self.notice = Some(warnings.join(" "));
+        }
     }
 
     fn open_note_in_new_tab(&mut self, relative: &str) {
@@ -1069,5 +1131,64 @@ mod tests {
         );
         let _ = app.update(Message::PromptCancel);
         assert!(app.prompt.is_none());
+    }
+
+    fn press(app: &mut Samar, key: iced::keyboard::Key, modifiers: iced::keyboard::Modifiers) {
+        let _ = app.update(Message::KeyPressed {
+            key,
+            modifiers,
+            handled: false,
+        });
+    }
+
+    #[test]
+    fn shortcuts_come_from_config_and_the_palette_shows_them() {
+        use iced::keyboard::{Key, Modifiers};
+        let dir = vault_dir(&[
+            ("a.md", "x"),
+            (
+                ".samar/config.toml",
+                "[keys]\nquick-switcher = \"Alt+O\"\nsearch = \"Ctrl+Hm\"\n",
+            ),
+        ]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+
+        // Přepsaná zkratka funguje, původní ne, chybná se ohlásí a platí výchozí.
+        press(&mut app, Key::Character("o".into()), Modifiers::CTRL);
+        assert!(app.overlay.is_none());
+        press(&mut app, Key::Character("o".into()), Modifiers::ALT);
+        assert!(app.overlay.is_some());
+        assert!(app.notice.as_deref().is_some_and(|n| n.contains("search")));
+        let _ = app.update(Message::OverlayClose);
+        press(
+            &mut app,
+            Key::Character("F".into()),
+            Modifiers::CTRL | Modifiers::SHIFT,
+        );
+        assert!(app.overlay.is_some());
+    }
+
+    #[test]
+    fn handled_keys_do_not_trigger_shortcuts_but_escape_closes_the_overlay() {
+        use iced::keyboard::key::Named;
+        use iced::keyboard::{Key, Modifiers};
+        let dir = vault_dir(&[("a.md", "x")]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        let _ = app.update(Message::KeyPressed {
+            key: Key::Character("p".into()),
+            modifiers: Modifiers::CTRL,
+            handled: true,
+        });
+        assert!(app.overlay.is_none());
+        press(&mut app, Key::Character("p".into()), Modifiers::CTRL);
+        assert!(app.overlay.is_some());
+        let _ = app.update(Message::KeyPressed {
+            key: Key::Named(Named::Escape),
+            modifiers: Modifiers::empty(),
+            handled: true,
+        });
+        assert!(app.overlay.is_none());
     }
 }
