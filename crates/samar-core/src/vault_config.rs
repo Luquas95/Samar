@@ -36,7 +36,7 @@ impl VaultConfig {
             format!("{page}.md")
         };
         vault
-            .resolve(&relative)
+            .resolve_note(&relative)
             .ok()
             .filter(|path| path.is_file())
             .map(|_| relative)
