@@ -11,6 +11,7 @@ use iced::futures::{SinkExt, Stream, StreamExt};
 use iced::widget::pane_grid;
 use iced::{Element, Length, Settings, Size, Subscription, Task, Theme, stream, window};
 use samar_core::{Autosave, RecentVaults, VaultEvent};
+use samar_index::{IndexEvent, Indexer, Progress};
 use samar_theme::ThemeError;
 
 use crate::editor_view::{Action, EditorState};
@@ -81,10 +82,24 @@ pub(crate) enum Message {
     /// Otevře poznámku (cesta relativní k vaultu).
     OpenNote(String),
     VaultEvents(Vec<VaultEvent>),
+    /// Zpráva z indexu běžícího na pozadí.
+    Index(IndexEvent),
     Resolve(Resolution),
     /// Uplynul krok kontroly automatického ukládání.
     Tick(Instant),
     CloseRequested,
+}
+
+/// Co ukazuje stavový řádek o indexu vaultu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum IndexStatus {
+    /// Bez vaultu, nebo ještě nezačal.
+    Idle,
+    /// Indexuje se; průběh je znám, až když se zjistí, kolik souborů se změnilo.
+    Running(Option<Progress>),
+    /// Hotovo, v indexu je tolik poznámek.
+    Ready(usize),
+    Failed(String),
 }
 
 #[derive(Debug)]
@@ -104,6 +119,9 @@ pub(crate) struct Samar {
     pub(crate) recent: RecentVaults,
     recent_path: Option<PathBuf>,
     autosave: Autosave,
+    /// Index vaultu na pozadí; zahozením se zastaví.
+    indexer: Option<Indexer>,
+    pub(crate) index_status: IndexStatus,
     /// Chyba mimo otevřenou poznámku (např. vault nejde otevřít).
     pub(crate) notice: Option<String>,
     /// Zavření okna bylo jednou odmítnuto kvůli neuloženým změnám; podruhé už projde.
@@ -126,10 +144,10 @@ impl Samar {
         }
 
         // `samar složka` otevře vault, `samar soubor.md` otevře složku souboru a v ní poznámku.
-        if let Some(arg) = std::env::args_os().nth(1) {
-            app.open_from_argument(Path::new(&arg));
-        }
-        (app, Task::none())
+        let task = std::env::args_os()
+            .nth(1)
+            .map_or_else(Task::none, |arg| app.open_from_argument(Path::new(&arg)));
+        (app, task)
     }
 
     /// Sestaví aplikaci bez vaultu; `text` je obsah odkládací plochy v editoru.
@@ -168,21 +186,23 @@ impl Samar {
             recent: RecentVaults::default(),
             recent_path: None,
             autosave: Autosave::new(AUTOSAVE_DELAY),
+            indexer: None,
+            index_status: IndexStatus::Idle,
             notice: None,
             close_blocked: false,
         };
         (app, Task::none())
     }
 
-    fn open_from_argument(&mut self, arg: &Path) {
+    fn open_from_argument(&mut self, arg: &Path) -> Task<Message> {
         let Ok(path) = fs::canonicalize(arg) else {
             self.notice = Some(format!("{} neexistuje.", arg.display()));
-            return;
+            return Task::none();
         };
         if path.is_dir() {
-            self.open_vault(&path);
+            self.open_vault(&path)
         } else if let Some(dir) = path.parent() {
-            self.open_vault(dir);
+            let task = self.open_vault(dir);
             let relative = self
                 .workspace
                 .as_ref()
@@ -190,6 +210,9 @@ impl Samar {
             if let Some(relative) = relative {
                 self.open_note(&relative);
             }
+            task
+        } else {
+            Task::none()
         }
     }
 
@@ -247,10 +270,16 @@ impl Samar {
             Message::PickVault => {
                 return Task::perform(pick_folder(), Message::VaultPicked);
             }
-            Message::VaultPicked(Some(path)) | Message::OpenVault(path) => self.open_vault(&path),
+            Message::VaultPicked(Some(path)) | Message::OpenVault(path) => {
+                return self.open_vault(&path);
+            }
             Message::VaultPicked(None) => {}
             Message::OpenNote(relative) => self.open_note(&relative),
+            Message::Index(event) => self.apply_index_event(event),
             Message::VaultEvents(events) => {
+                if let Some(indexer) = &self.indexer {
+                    indexer.apply(&events);
+                }
                 if let Some(workspace) = &mut self.workspace {
                     workspace.apply_events(&events, &mut self.editor);
                     // Po reloadu z disku nebo při konfliktu už není co automaticky ukládat.
@@ -308,12 +337,12 @@ impl Samar {
         }
     }
 
-    fn open_vault(&mut self, path: &Path) {
+    fn open_vault(&mut self, path: &Path) -> Task<Message> {
         // Rozpracovaná poznámka starého vaultu se nesmí ztratit.
         if self.save() == Saved::No {
             self.notice =
                 Some("Rozpracovanou poznámku nejde uložit, vyřeš to ve stavovém řádku.".into());
-            return;
+            return Task::none();
         }
         match Workspace::open(path) {
             Ok(workspace) => {
@@ -328,14 +357,37 @@ impl Samar {
                 self.recent.add(&root);
                 self.save_recent();
                 self.editor.replace_text("");
+                let (tx, rx) = mpsc::unbounded();
+                self.indexer = Some(Indexer::spawn(workspace.vault(), move |event| {
+                    // Příjemce zanikl s předchozím vaultem, pak je odeslání zbytečné.
+                    let _ = tx.unbounded_send(event);
+                }));
+                self.index_status = IndexStatus::Running(None);
                 self.workspace = Some(workspace);
                 self.notice = None;
+                Task::run(rx, Message::Index)
             }
             Err(error) => {
                 self.recent.remove(path);
                 self.save_recent();
                 self.notice = Some(error.to_string());
+                Task::none()
             }
+        }
+    }
+
+    fn apply_index_event(&mut self, event: IndexEvent) {
+        match event {
+            IndexEvent::Progress(progress) => {
+                self.index_status = IndexStatus::Running(Some(progress));
+            }
+            IndexEvent::Synced(report) => {
+                self.index_status =
+                    IndexStatus::Ready(report.added + report.updated + report.unchanged);
+            }
+            // Dílčí aktualizace po změně souboru nemění počet ani nezdržuje.
+            IndexEvent::Updated => {}
+            IndexEvent::Failed(error) => self.index_status = IndexStatus::Failed(error),
         }
     }
 
@@ -637,12 +689,12 @@ mod tests {
     fn command_line_file_opens_its_folder_as_vault_and_the_note() {
         let dir = vault_dir(&[("Základy.md", "# Základy"), ("jiná.md", "")]);
         let mut app = app();
-        app.open_from_argument(&dir.path().join("Základy.md"));
+        let _ = app.open_from_argument(&dir.path().join("Základy.md"));
         assert_eq!(app.editor.editor().text(), "# Základy");
         assert_eq!(app.workspace.as_ref().unwrap().notes().len(), 2);
 
         let mut other = self::app();
-        other.open_from_argument(dir.path());
+        let _ = other.open_from_argument(dir.path());
         assert!(other.workspace.as_ref().unwrap().note().is_none());
     }
 
