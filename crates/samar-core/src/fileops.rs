@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::error::VaultError;
 use crate::vault::Vault;
@@ -8,7 +8,7 @@ use crate::vault::Vault;
 impl Vault {
     /// Založí prázdnou poznámku (včetně chybějících složek v cestě). Existující soubor nepřepíše.
     pub fn create_note(&self, relative: &str) -> Result<(), VaultError> {
-        let path = self.resolve(relative)?;
+        let path = self.resolve_inside(relative)?;
         self.ensure_free(relative)?;
         create_parent(&path)?;
         fs::OpenOptions::new()
@@ -21,7 +21,7 @@ impl Vault {
 
     /// Založí složku (včetně chybějících rodičů). Existující cesta je chyba.
     pub fn create_folder(&self, relative: &str) -> Result<(), VaultError> {
-        let path = self.resolve(relative)?;
+        let path = self.resolve_inside(relative)?;
         self.ensure_free(relative)?;
         create_parent(&path)?;
         fs::create_dir(&path).map_err(|e| already_exists_or_io(relative, &path, e))
@@ -30,8 +30,8 @@ impl Vault {
     /// Přejmenuje nebo přesune soubor či složku. Cíl nesmí existovat; složka nejde přesunout
     /// do sebe sama. Chybějící cílové složky se založí.
     pub fn rename(&self, from: &str, to: &str) -> Result<(), VaultError> {
-        let source = self.resolve(from)?;
-        let target = self.resolve(to)?;
+        let source = self.resolve_inside(from)?;
+        let target = self.resolve_inside(to)?;
         if fs::symlink_metadata(&source).is_err() {
             return Err(VaultError::Missing(from.to_owned()));
         }
@@ -51,7 +51,7 @@ impl Vault {
 
     /// Přesune soubor nebo složku do koše systému (XDG Trash), nic nemaže trvale.
     pub fn trash(&self, relative: &str) -> Result<(), VaultError> {
-        let path = self.resolve(relative)?;
+        let path = self.resolve_inside(relative)?;
         if fs::symlink_metadata(&path).is_err() {
             return Err(VaultError::Missing(relative.to_owned()));
         }
@@ -61,8 +61,25 @@ impl Vault {
         })
     }
 
-    fn ensure_free(&self, relative: &str) -> Result<(), VaultError> {
+    /// Jako [`Vault::resolve`], ale navíc odmítne cestu, jejíž existující předek vede přes
+    /// symbolický odkaz mimo vault. Samotný poslední článek se nesleduje (odkaz se přesune jako odkaz).
+    fn resolve_inside(&self, relative: &str) -> Result<PathBuf, VaultError> {
         let path = self.resolve(relative)?;
+        let outside = || VaultError::OutsideVault(relative.to_owned());
+        let mut ancestor = path.parent();
+        while let Some(dir) = ancestor {
+            match fs::canonicalize(dir) {
+                Ok(real) if real.starts_with(self.root()) => return Ok(path),
+                Ok(_) => return Err(outside()),
+                Err(e) if e.kind() == ErrorKind::NotFound => ancestor = dir.parent(),
+                Err(e) => return Err(VaultError::io(dir, e)),
+            }
+        }
+        Err(outside())
+    }
+
+    fn ensure_free(&self, relative: &str) -> Result<(), VaultError> {
+        let path = self.resolve_inside(relative)?;
         match fs::symlink_metadata(&path) {
             Ok(_) => Err(VaultError::AlreadyExists(relative.to_owned())),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
@@ -152,5 +169,26 @@ mod tests {
         vault.create_note("poznámka.md").unwrap();
         vault.rename("poznámka.md", "Poznámka.md").unwrap();
         assert!(vault.root().join("Poznámka.md").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_paths_through_symlinked_folders_leading_outside() {
+        let (_dir, vault) = vault();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("tajné.md"), "x").unwrap();
+        std::os::unix::fs::symlink(outside.path(), vault.root().join("odkaz")).unwrap();
+        vault.create_note("a.md").unwrap();
+        for result in [
+            vault.create_note("odkaz/nová.md"),
+            vault.create_folder("odkaz/Nová/vnořená"),
+            vault.rename("a.md", "odkaz/a.md"),
+            vault.rename("odkaz/tajné.md", "tajné.md"),
+            vault.trash("odkaz/tajné.md"),
+        ] {
+            assert!(matches!(result, Err(VaultError::OutsideVault(_))));
+        }
+        assert!(outside.path().join("tajné.md").is_file());
+        assert!(!outside.path().join("nová.md").exists());
     }
 }
