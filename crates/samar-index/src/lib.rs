@@ -8,6 +8,7 @@ mod error;
 mod index;
 mod indexer;
 mod query;
+mod rename;
 mod resolve;
 mod schema;
 
@@ -15,3 +16,4 @@ pub use error::IndexError;
 pub use index::{Index, Progress, SyncReport};
 pub use indexer::{IndexEvent, Indexer};
 pub use query::{Backlink, IndexedTask, SearchHit, TagCount};
+pub use rename::{RenameReport, rename_with_links};
