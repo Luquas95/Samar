@@ -62,7 +62,7 @@ pub struct NoteSession {
 impl NoteSession {
     /// Otevře poznámku a vrátí její text.
     pub fn open(vault: &Vault, relative: &str) -> Result<(Self, String), VaultError> {
-        let path = vault.resolve(relative)?;
+        let path = vault.resolve_note(relative)?;
         let (text, hash) = read_text(&path)?;
         let session = Self {
             relative: relative.to_owned(),

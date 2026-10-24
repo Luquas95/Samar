@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use samar_core::{
-    Conflict, EventKind, External, NoteSession, SaveError, SortMode, TreeEntry, TreeStyle, Vault,
-    VaultError, VaultEvent,
+    Conflict, EventKind, External, NoteSession, PathList, SaveError, SortMode, TreeEntry,
+    TreeStyle, Vault, VaultConfig, VaultError, VaultEvent,
 };
 use samar_index::rename_with_links;
 
@@ -40,6 +40,15 @@ pub enum Saved {
     No,
 }
 
+/// „Cesta“ domovského tabu: žádná poznámka, jen přehled.
+pub const HOME: &str = "";
+
+const RECENT_FILE: &str = "recent.toml";
+const BOOKMARKS_FILE: &str = "bookmarks.toml";
+
+/// Kolik nedávno otevřených poznámek si Samar pamatuje.
+const RECENT_LIMIT: usize = 30;
+
 #[derive(Debug)]
 pub struct OpenNote {
     session: NoteSession,
@@ -63,6 +72,11 @@ pub struct Workspace {
     note: Option<OpenNote>,
     /// Taby; aktivní tab ukazuje na `note`, ostatní jsou uložené a načtou se při aktivaci.
     tabs: Tabs,
+    /// Nedávno otevřené poznámky, nejnovější první (jen cache, `.samar/cache/recent.toml`).
+    recent: PathList,
+    /// Záložky (`.samar/bookmarks.toml`).
+    bookmarks: PathList,
+    config: VaultConfig,
     /// Rozbalené složky stromu (cesty relativní k vaultu).
     expanded: HashSet<String>,
     sort: SortMode,
@@ -100,6 +114,9 @@ impl Workspace {
         let vault = Vault::open(path)?;
         let style = TreeStyle::load(&vault);
         let mut workspace = Self {
+            recent: PathList::load(&vault.cache_dir().join(RECENT_FILE)),
+            bookmarks: PathList::load(&vault.samar_dir().join(BOOKMARKS_FILE)),
+            config: VaultConfig::load(&vault),
             vault,
             note: None,
             tabs: Tabs::default(),
@@ -222,6 +239,16 @@ impl Workspace {
 
     /// Přesune položku do koše systému. Je-li v ní otevřená poznámka, zavře se její tab.
     pub fn trash_entry(&mut self, path: &str, editor: &mut EditorState) -> Result<(), String> {
+        self.trash_with(path, editor, Vault::trash)
+    }
+
+    /// [`Workspace::trash_entry`] s vyměnitelným „košem“, aby testy nesahaly do skutečného koše.
+    fn trash_with(
+        &mut self,
+        path: &str,
+        editor: &mut EditorState,
+        trash: impl FnOnce(&Vault, &str) -> Result<(), VaultError>,
+    ) -> Result<(), String> {
         let open_inside = self
             .note
             .as_ref()
@@ -232,7 +259,12 @@ impl Workspace {
             self.note = None;
             editor.replace_text("");
         }
-        let trashed = self.vault.trash(path).map_err(|e| e.to_string());
+        let trashed = trash(&self.vault, path).map_err(|e| e.to_string());
+        if trashed.is_ok() {
+            self.recent.remove_path(path);
+            self.bookmarks.remove_path(path);
+            self.save_lists();
+        }
         let next = self.tabs.active_path().map(str::to_owned);
         let shown = match next {
             Some(next) if active_gone => self.show(&next, editor),
@@ -275,6 +307,9 @@ impl Workspace {
         }
         let report = rename_with_links(&self.vault, from, to).map_err(|e| e.to_string())?;
         self.tabs.rename(from, to);
+        self.recent.move_path(from, to);
+        self.bookmarks.move_path(from, to);
+        self.save_lists();
 
         self.expanded = self
             .expanded
@@ -326,6 +361,49 @@ impl Workspace {
             .is_some_and(|note| note.problem.is_none())
     }
 
+    pub fn recent(&self) -> &[String] {
+        self.recent.paths()
+    }
+
+    pub fn bookmarks(&self) -> &[String] {
+        self.bookmarks.paths()
+    }
+
+    /// Poznámka otevřená při startu podle `homepage` v `config.toml`, existuje-li.
+    pub fn homepage_note(&self) -> Option<String> {
+        self.config.homepage_note(&self.vault)
+    }
+
+    /// Přidá poznámku do záložek, nebo ji z nich odebere. Vrací, zda je teď v záložkách.
+    pub fn toggle_bookmark(&mut self, path: &str) -> Result<bool, String> {
+        let added = self.bookmarks.toggle(path);
+        self.bookmarks
+            .save(&self.vault.samar_dir().join(BOOKMARKS_FILE))
+            .map_err(|e| e.to_string())?;
+        Ok(added)
+    }
+
+    /// Nedávné soubory jsou jen pomůcka (cache), selhání zápisu se proto neohlašuje; záložky
+    /// se po změně uloží znovu a jejich chyba se ohlásí při změně z UI.
+    fn save_lists(&self) {
+        let _ = self.recent.save(&self.vault.cache_dir().join(RECENT_FILE));
+        // Prázdné záložky nezakládají soubor ve vaultu.
+        let bookmarks = self.vault.samar_dir().join(BOOKMARKS_FILE);
+        if !self.bookmarks.paths().is_empty() || bookmarks.exists() {
+            let _ = self.bookmarks.save(&bookmarks);
+        }
+    }
+
+    /// Otevře domovský tab (nebo se na něj přepne).
+    pub fn open_home(&mut self, editor: &mut EditorState) -> Result<(), String> {
+        if let Some(index) = self.tabs.index_of(HOME) {
+            return self.activate_tab(index, editor);
+        }
+        self.show(HOME, editor)?;
+        self.tabs.open_new(HOME);
+        Ok(())
+    }
+
     pub fn tabs(&self) -> &Tabs {
         &self.tabs
     }
@@ -333,11 +411,11 @@ impl Workspace {
     /// Načte poznámku do editoru bez změny tabů. Rozpracovanou poznámku nejdřív uloží; nejde-li
     /// to, zůstane otevřená a vrátí se důvod.
     fn show(&mut self, relative: &str, editor: &mut EditorState) -> Result<(), String> {
-        if self
-            .note
-            .as_ref()
-            .is_some_and(|note| note.relative() == relative)
-        {
+        let showing = match &self.note {
+            Some(note) => note.relative() == relative,
+            None => relative == HOME,
+        };
+        if showing {
             return Ok(());
         }
         if self.is_dirty(editor) && self.save(editor) == Saved::No {
@@ -345,6 +423,11 @@ impl Workspace {
                 "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
                     .into(),
             );
+        }
+        if relative == HOME {
+            self.note = None;
+            editor.replace_text("");
+            return Ok(());
         }
         let (session, text) =
             NoteSession::open(&self.vault, relative).map_err(|e| e.to_string())?;
@@ -355,6 +438,8 @@ impl Workspace {
             problem: None,
         });
         self.reveal(relative);
+        self.recent.touch(relative, RECENT_LIMIT);
+        self.save_lists();
         Ok(())
     }
 
@@ -504,6 +589,7 @@ impl Workspace {
     /// Zpracuje změny na disku: obnoví seznam poznámek a zkontroluje otevřenou poznámku.
     pub fn apply_events(&mut self, events: &[VaultEvent], editor: &mut EditorState) {
         let mut relist = false;
+        let mut lists = false;
         let mut touched = false;
         for event in events {
             match &event.kind {
@@ -511,10 +597,16 @@ impl Workspace {
                 EventKind::Removed => {
                     relist = true;
                     self.tabs.remove_inactive(&event.path);
+                    self.recent.remove_path(&event.path);
+                    self.bookmarks.remove_path(&event.path);
+                    lists = true;
                 }
                 EventKind::Renamed { from } => {
                     relist = true;
                     self.tabs.rename(from, &event.path);
+                    self.recent.move_path(from, &event.path);
+                    self.bookmarks.move_path(from, &event.path);
+                    lists = true;
                     if let Some(note) = self.note.as_mut()
                         && note.relative() == from
                         && note.session.moved_to(&self.vault, &event.path).is_err()
@@ -529,6 +621,9 @@ impl Workspace {
                 .note
                 .as_ref()
                 .is_some_and(|note| note.relative() == event.path);
+        }
+        if lists {
+            self.save_lists();
         }
         if relist {
             self.refresh_all();
@@ -878,6 +973,15 @@ mod tests {
         assert_eq!(paths(&ws), ["A", "z.md", "a.md"]);
     }
 
+    /// Smaže poznámku jako `trash_entry`, ale ze souborového systému, ne do koše uživatele.
+    fn remove(ws: &mut Workspace, path: &str, editor: &mut EditorState) {
+        ws.trash_with(path, editor, |vault, relative| {
+            fs::remove_file(vault.resolve(relative)?).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    }
+
     fn active(ws: &Workspace) -> Option<&str> {
         ws.note().map(OpenNote::relative)
     }
@@ -962,7 +1066,7 @@ mod tests {
         ws.rename_entry("a.md", "c", &mut editor).unwrap();
         assert_eq!(ws.tabs().paths().collect::<Vec<_>>(), ["c.md", "b.md"]);
 
-        ws.trash_entry("b.md", &mut editor).unwrap();
+        remove(&mut ws, "b.md", &mut editor);
         assert_eq!(ws.tabs().paths().collect::<Vec<_>>(), ["c.md"]);
         assert_eq!(active(&ws), Some("c.md"));
         assert_eq!(editor.editor().text(), "A");
@@ -979,5 +1083,67 @@ mod tests {
 
         ws.apply_events(&[event(EventKind::Removed, "b.md")], &mut editor);
         assert_eq!(ws.tabs().paths().collect::<Vec<_>>(), ["b.md"]);
+    }
+
+    #[test]
+    fn recent_notes_are_remembered_across_workspaces_and_follow_renames() {
+        let (dir, mut ws, mut editor) = setup(&[("a.md", "A"), ("b.md", "B")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        ws.open_note("b.md", &mut editor).unwrap();
+        ws.open_note("a.md", &mut editor).unwrap();
+        assert_eq!(ws.recent(), ["a.md", "b.md"]);
+
+        ws.rename_entry("b.md", "c", &mut editor).unwrap();
+        assert_eq!(ws.recent(), ["a.md", "c.md"]);
+        remove(&mut ws, "a.md", &mut editor);
+        assert_eq!(ws.recent(), ["c.md"]);
+
+        let reopened = Workspace::open(dir.path()).unwrap();
+        assert_eq!(reopened.recent(), ["c.md"]);
+    }
+
+    #[test]
+    fn bookmarks_are_saved_in_the_vault_and_only_when_used() {
+        let (dir, mut ws, mut editor) = setup(&[("a.md", "A")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        assert!(!dir.path().join(".samar/bookmarks.toml").exists());
+
+        assert!(ws.toggle_bookmark("a.md").unwrap());
+        assert_eq!(ws.bookmarks(), ["a.md"]);
+        ws.rename_entry("a.md", "b", &mut editor).unwrap();
+        assert_eq!(Workspace::open(dir.path()).unwrap().bookmarks(), ["b.md"]);
+        assert!(!ws.toggle_bookmark("b.md").unwrap());
+        assert!(ws.bookmarks().is_empty());
+    }
+
+    #[test]
+    fn home_tab_shows_no_note_and_keeps_history() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        type_text(&mut editor, "!");
+
+        ws.open_home(&mut editor).unwrap();
+        assert!(ws.note().is_none());
+        assert_eq!(on_disk(&ws, "a.md"), "!A");
+        assert_eq!(ws.tabs().len(), 2);
+        // Opakované otevření domova jen přepne na existující tab.
+        ws.open_home(&mut editor).unwrap();
+        assert_eq!(ws.tabs().len(), 2);
+
+        // Z domova se klikem na poznámku jde zpět na domov.
+        ws.open_note("a.md", &mut editor).unwrap();
+        assert_eq!(ws.tabs().len(), 2);
+        ws.activate_tab(1, &mut editor).unwrap();
+        ws.close_tab(1, &mut editor).unwrap();
+        assert_eq!(active(&ws), Some("a.md"));
+    }
+
+    #[test]
+    fn homepage_note_comes_from_config() {
+        let (_dir, ws, _editor) = setup(&[
+            ("Domov.md", "D"),
+            (".samar/config.toml", "homepage = \"Domov\""),
+        ]);
+        assert_eq!(ws.homepage_note().as_deref(), Some("Domov.md"));
     }
 }

@@ -45,6 +45,8 @@ impl OverlayKind {
 pub(crate) enum Command {
     QuickSwitcher,
     Search,
+    Home,
+    ToggleBookmark,
     NewNote,
     NewFolder,
     NextTab,
@@ -57,9 +59,11 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::QuickSwitcher,
         Self::Search,
+        Self::Home,
+        Self::ToggleBookmark,
         Self::NewNote,
         Self::NewFolder,
         Self::NextTab,
@@ -75,6 +79,8 @@ impl Command {
         match self {
             Self::QuickSwitcher => "Otevřít poznámku…",
             Self::Search => "Hledat v poznámkách…",
+            Self::Home => "Domů",
+            Self::ToggleBookmark => "Záložka: přidat nebo odebrat u otevřené poznámky",
             Self::NewNote => "Nová poznámka",
             Self::NewFolder => "Nová složka",
             Self::NextTab => "Další tab",
@@ -92,6 +98,7 @@ impl Command {
         match self {
             Self::QuickSwitcher => "Ctrl+O",
             Self::Search => "Ctrl+Shift+F",
+            Self::Home => "Ctrl+T",
             Self::NextTab => "Ctrl+Tab",
             Self::PreviousTab => "Ctrl+Shift+Tab",
             Self::CloseTab => "Ctrl+W",
@@ -105,6 +112,8 @@ impl Command {
         match self {
             Self::QuickSwitcher => Message::OpenOverlay(OverlayKind::Switcher),
             Self::Search => Message::OpenOverlay(OverlayKind::Search),
+            Self::Home => Message::OpenHome,
+            Self::ToggleBookmark => Message::ToggleCurrentBookmark,
             Self::NewNote => Message::MenuPick(MenuItem::NewNote, String::new()),
             Self::NewFolder => Message::MenuPick(MenuItem::NewFolder, String::new()),
             Self::NextTab => Message::CycleTab(1),
@@ -256,8 +265,14 @@ impl Samar {
                 let Some(workspace) = &self.workspace else {
                     return Task::none();
                 };
-                // Otevřené taby jsou na začátku, takže při stejné shodě vyhrávají.
-                let open: Vec<&str> = workspace.tabs().paths().collect();
+                // Pořadí kandidátů je pořadí při stejné shodě: otevřené taby, nedávné, ostatní.
+                let mut open: Vec<&str> =
+                    workspace.tabs().paths().filter(|p| !p.is_empty()).collect();
+                for path in workspace.recent() {
+                    if !open.contains(&path.as_str()) {
+                        open.push(path);
+                    }
+                }
                 let notes = match workspace.vault().list_notes() {
                     Ok(notes) => notes,
                     Err(error) => {

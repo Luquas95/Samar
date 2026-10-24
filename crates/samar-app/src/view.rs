@@ -11,6 +11,12 @@ use crate::editor_view;
 use crate::style;
 use crate::workspace::{Problem, Resolution};
 
+/// Název poznámky bez složek a přípony.
+fn note_name(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.strip_suffix(".md").unwrap_or(name)
+}
+
 impl Samar {
     pub(crate) fn area_view(&self, area: Area) -> Element<'_, Message> {
         match area {
@@ -66,6 +72,9 @@ impl Samar {
                     body = body.push(self.menu_view(""));
                 }
                 let active = workspace.note().map(|note| note.relative());
+                if !workspace.bookmarks().is_empty() {
+                    body = body.push(self.bookmarks_view(workspace.bookmarks()));
+                }
                 let mut rows = column![];
                 for entry in workspace.rows() {
                     rows = rows.push(self.tree_row(entry, active == Some(entry.path.as_str())));
@@ -215,6 +224,7 @@ impl Samar {
             ],
             (false, false) => &[
                 MenuItem::OpenInNewTab,
+                MenuItem::ToggleBookmark,
                 MenuItem::NewNote,
                 MenuItem::Rename,
                 MenuItem::Trash,
@@ -353,7 +363,7 @@ impl Samar {
             .as_ref()
             .is_some_and(|ws| ws.note().is_none())
         {
-            self.label("Vyber poznámku v levém panelu.", colors.muted)
+            self.home_view()
         } else {
             editor_view::editor(
                 &self.editor,
@@ -377,6 +387,58 @@ impl Samar {
                 .width(Length::Fill),
         ]
         .into()
+    }
+
+    /// Záložky nad stromem; kliknutí poznámku otevře.
+    fn bookmarks_view<'a>(&'a self, bookmarks: &'a [String]) -> Element<'a, Message> {
+        let mut list = column![self.label("Záložky", self.theme.colors.muted)].spacing(2);
+        for path in bookmarks {
+            list = list.push(self.link(
+                format!("★ {}", note_name(path)),
+                false,
+                Message::OpenNote(path.clone()),
+            ));
+        }
+        list.into()
+    }
+
+    /// Domovský tab: hledání, nedávné poznámky a záložky.
+    fn home_view(&self) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        let size = self.theme.font.size;
+        let mut body = column![
+            text("Domů")
+                .font(self.ui_font.font)
+                .size(size * 1.6)
+                .color(style::color(colors.accent)),
+            text_input("Hledat v poznámkách…", "")
+                .font(self.ui_font.font)
+                .size(size)
+                .on_input(Message::HomeSearch),
+        ]
+        .spacing(12)
+        .max_width(560);
+        let Some(workspace) = &self.workspace else {
+            return self.padded(body);
+        };
+        for (title, paths) in [
+            ("Nedávné", workspace.recent()),
+            ("Záložky", workspace.bookmarks()),
+        ] {
+            if paths.is_empty() {
+                continue;
+            }
+            let mut list = column![self.label(title, colors.muted)].spacing(2);
+            for path in paths.iter().take(10) {
+                list = list.push(self.link(
+                    note_name(path).to_owned(),
+                    false,
+                    Message::OpenNote(path.clone()),
+                ));
+            }
+            body = body.push(list);
+        }
+        body.into()
     }
 
     /// Lišta tabů s tlačítky historie zpět a vpřed; bez otevřeného vaultu a tabů je prázdná.
@@ -415,8 +477,12 @@ impl Samar {
         let mut list = row![].spacing(4).align_y(iced::Alignment::Center);
         for (index, path) in tabs.paths().enumerate() {
             let active = tabs.active_index() == Some(index);
-            let name = path.rsplit('/').next().unwrap_or(path);
-            let name = name.strip_suffix(".md").unwrap_or(name);
+            let name = if path.is_empty() {
+                "Domů"
+            } else {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                name.strip_suffix(".md").unwrap_or(name)
+            };
             let dirty = active && workspace.is_dirty(&self.editor);
             let label = if dirty {
                 format!("{name} ●")

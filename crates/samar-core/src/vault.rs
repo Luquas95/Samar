@@ -91,6 +91,34 @@ impl Vault {
         if empty { Err(outside()) } else { Ok(path) }
     }
 
+    /// Cesta poznámky ke čtení: jako [`Vault::resolve`], ale odmítne skryté složky a soubory
+    /// (`.samar`, `.git`…), jiné než `.md`, symbolický odkaz na soubor a cestu přes symlinkovanou
+    /// složku mimo vault. Chrání před cestami z nedůvěryhodných souborů (config, záložky).
+    pub fn resolve_note(&self, relative: &str) -> Result<PathBuf, VaultError> {
+        let outside = || VaultError::OutsideVault(relative.to_owned());
+        let path = self.resolve(relative)?;
+        let hidden = Path::new(relative)
+            .components()
+            .any(|c| c.as_os_str().to_string_lossy().starts_with('.') && c != Component::CurDir);
+        let markdown = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
+        if hidden || !markdown {
+            return Err(outside());
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => return Err(outside()),
+            Ok(_) | Err(_) => {}
+        }
+        let parent = path.parent().ok_or_else(outside)?;
+        match fs::canonicalize(parent) {
+            Ok(real) if real.starts_with(&self.root) => Ok(path),
+            Ok(_) => Err(outside()),
+            // Chybějící složka: čtení pak selže běžnou chybou souboru.
+            Err(_) => Ok(path),
+        }
+    }
+
     /// Opak [`Vault::resolve`]: relativní cesta s `/`, nebo `None` mimo vault.
     pub fn relative(&self, absolute: &Path) -> Option<String> {
         let relative = absolute.strip_prefix(&self.root).ok()?;
@@ -256,5 +284,31 @@ mod tests {
         let sub = dir.path().join("Můj vault");
         fs::create_dir(&sub).unwrap();
         assert_eq!(Vault::open(&sub).unwrap().name(), "Můj vault");
+    }
+
+    #[test]
+    fn resolve_note_refuses_hidden_non_markdown_and_symlinked_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("tajne.md"), "x").unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        fs::write(dir.path().join("a.md"), "x").unwrap();
+        std::os::unix::fs::symlink(outside.path().join("tajne.md"), dir.path().join("odkaz.md"))
+            .unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("slozka")).unwrap();
+
+        assert!(vault.resolve_note("a.md").is_ok());
+        assert!(vault.resolve_note("nova/chybi.md").is_ok());
+        for refused in [
+            "odkaz.md",
+            "slozka/tajne.md",
+            ".samar/config.toml",
+            ".git/x.md",
+            "a.txt",
+            "../a.md",
+            "/etc/passwd",
+        ] {
+            assert!(vault.resolve_note(refused).is_err(), "{refused}");
+        }
     }
 }
