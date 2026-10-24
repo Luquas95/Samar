@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use crate::error::VaultError;
 use crate::vault::Vault;
@@ -142,6 +142,8 @@ fn collect(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn vault() -> (tempfile::TempDir, Vault) {
