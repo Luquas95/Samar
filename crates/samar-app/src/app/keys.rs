@@ -29,6 +29,11 @@ pub(super) fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Message> {
         Key::Named(Named::ArrowLeft) if modifiers.alt() => Some(Message::HistoryBack),
         Key::Named(Named::ArrowRight) if modifiers.alt() => Some(Message::HistoryForward),
         Key::Character(character)
+            if modifiers.command() && modifiers.shift() && character.eq_ignore_ascii_case("f") =>
+        {
+            Some(Message::OpenOverlay(OverlayKind::Search))
+        }
+        Key::Character(character)
             if modifiers.command() && !modifiers.shift() && character.eq_ignore_ascii_case("o") =>
         {
             Some(Message::OpenOverlay(OverlayKind::Switcher))
@@ -98,6 +103,15 @@ mod tests {
             Some(Message::CycleTab(-1))
         ));
         assert!(shortcut(&tab, Modifiers::empty()).is_none());
+    }
+
+    #[test]
+    fn ctrl_shift_f_opens_fulltext() {
+        assert!(matches!(
+            shortcut(&character("F"), Modifiers::CTRL | Modifiers::SHIFT),
+            Some(Message::OpenOverlay(OverlayKind::Search))
+        ));
+        assert!(shortcut(&character("f"), Modifiers::CTRL).is_none());
     }
 
     #[test]
