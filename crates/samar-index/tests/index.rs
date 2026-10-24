@@ -287,3 +287,26 @@ fn copy_dir(from: &Path, to: &Path) {
         }
     }
 }
+
+#[test]
+fn ignores_symlinked_notes_and_non_ascii_event_paths() {
+    let (_dir, vault) = vault();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("tajne.md"), "tajné").unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("tajne.md"),
+        vault.root().join("odkaz.md"),
+    )
+    .unwrap();
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+    index.update_file("odkaz.md").unwrap();
+    assert_eq!(index.file_count().unwrap(), 0);
+
+    // Cesta, která nekončí na hranici znaku, nesmí shodit vlákno indexu.
+    let indexer = Indexer::spawn(&vault, |_| {});
+    indexer.apply(&[VaultEvent {
+        kind: EventKind::Modified,
+        path: "ář".into(),
+    }]);
+}

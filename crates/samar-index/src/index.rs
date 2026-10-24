@@ -63,6 +63,10 @@ impl Index {
     /// Otevře index vaultu; chybějící nebo nepoužitelný založí znovu.
     pub fn open(vault: &Vault) -> Result<Self, IndexError> {
         let db = vault.cache_dir().join(DB_FILE);
+        // Symbolický odkaz na místě databáze (např. z cizího vaultu) by nasměroval zápis jinam.
+        if fs::symlink_metadata(&db).is_ok_and(|m| m.is_symlink()) {
+            remove_database(&db);
+        }
         let conn = match open_connection(&db) {
             Ok(conn) => conn,
             Err(_) => {
@@ -237,7 +241,8 @@ fn remove_database(db: &Path) {
 }
 
 fn stamp(path: &Path) -> Option<Stamp> {
-    let meta = fs::metadata(path).ok()?;
+    // Symbolické odkazy se přeskakují jako ve `Vault::list_notes`; neindexuje se nic mimo vault.
+    let meta = fs::symlink_metadata(path).ok().filter(|m| m.is_file())?;
     let mtime = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     Some(Stamp {
         mtime_ns: i64::try_from(mtime.as_nanos()).ok()?,
