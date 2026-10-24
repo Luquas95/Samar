@@ -1,11 +1,14 @@
 //! Otevřený vault a poznámka v editoru: ukládání, reakce na změny z disku a konflikty.
 //! Logika je tady bez UI, aby šla testovat na skutečných souborech.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use samar_core::{
-    Conflict, EventKind, External, NoteSession, SaveError, Vault, VaultError, VaultEvent,
+    Conflict, EventKind, External, NoteSession, SaveError, SortMode, TreeEntry, TreeStyle, Vault,
+    VaultError, VaultEvent,
 };
+use samar_index::rename_with_links;
 
 use crate::editor_view::EditorState;
 
@@ -56,27 +59,251 @@ impl OpenNote {
 #[derive(Debug)]
 pub struct Workspace {
     vault: Vault,
-    notes: Vec<String>,
     note: Option<OpenNote>,
+    /// Rozbalené složky stromu (cesty relativní k vaultu).
+    expanded: HashSet<String>,
+    sort: SortMode,
+    rows: Vec<TreeEntry>,
+    style: TreeStyle,
+}
+
+/// Cesta `path` po přesunu `from` → `to`, nebo `None`, když se přesunu netýká.
+fn moved_path(path: &str, from: &str, to: &str) -> Option<String> {
+    if path == from {
+        Some(to.to_owned())
+    } else {
+        path.strip_prefix(&format!("{from}/"))
+            .map(|rest| format!("{to}/{rest}"))
+    }
+}
+
+/// Rodičovská složka cesty; kořen vaultu je prázdný řetězec.
+pub fn parent_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+fn join(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{parent}/{name}")
+    }
+}
+
+/// Zkontroluje název nové položky; vrací název bez okolních mezer.
+fn valid_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
+        return Err("Název nesmí být prázdný ani obsahovat lomítko.".into());
+    }
+    if name.starts_with('.') {
+        return Err("Název nesmí začínat tečkou (skryté položky se nezobrazují).".into());
+    }
+    Ok(name)
 }
 
 impl Workspace {
     pub fn open(path: &Path) -> Result<Self, VaultError> {
         let vault = Vault::open(path)?;
-        let notes = vault.list_notes()?;
-        Ok(Self {
+        let style = TreeStyle::load(&vault);
+        let mut workspace = Self {
             vault,
-            notes,
             note: None,
-        })
+            expanded: HashSet::new(),
+            sort: SortMode::default(),
+            rows: Vec::new(),
+            style,
+        };
+        workspace.refresh_tree();
+        Ok(workspace)
+    }
+
+    pub fn rows(&self) -> &[TreeEntry] {
+        &self.rows
+    }
+
+    pub fn style(&self) -> &TreeStyle {
+        &self.style
+    }
+
+    pub fn sort(&self) -> SortMode {
+        self.sort
+    }
+
+    pub fn is_expanded(&self, path: &str) -> bool {
+        self.expanded.contains(path)
+    }
+
+    /// Přečte strom z disku znovu (po operaci nebo změně z jiného programu).
+    pub fn refresh_tree(&mut self) {
+        // Smazané složky nesmí zůstat v rozbalených, jinak by se po novém vytvoření samy otevřely.
+        self.expanded
+            .retain(|dir| self.vault.root().join(dir).is_dir());
+        if let Ok(rows) = self.vault.tree(&self.expanded, self.sort) {
+            self.rows = rows;
+        }
+    }
+
+    pub fn toggle_dir(&mut self, path: &str) {
+        if !self.expanded.remove(path) {
+            self.expanded.insert(path.to_owned());
+        }
+        self.refresh_tree();
+    }
+
+    pub fn cycle_sort(&mut self) {
+        self.sort = self.sort.next();
+        self.refresh_tree();
+    }
+
+    /// Rozbalí všechny složky nad `path`, aby byla položka vidět.
+    pub fn reveal(&mut self, path: &str) {
+        let mut parent = parent_of(path);
+        while !parent.is_empty() {
+            self.expanded.insert(parent.to_owned());
+            parent = parent_of(parent);
+        }
+        self.refresh_tree();
+    }
+
+    /// Založí poznámku `název.md` ve složce `parent` a vrátí její cestu.
+    pub fn create_note(&mut self, parent: &str, name: &str) -> Result<String, String> {
+        let name = valid_name(name)?;
+        let file = if name.to_lowercase().ends_with(".md") {
+            name.to_owned()
+        } else {
+            format!("{name}.md")
+        };
+        let path = join(parent, &file);
+        self.vault.create_note(&path).map_err(|e| e.to_string())?;
+        self.reveal(&path);
+        Ok(path)
+    }
+
+    pub fn create_folder(&mut self, parent: &str, name: &str) -> Result<String, String> {
+        let path = join(parent, valid_name(name)?);
+        self.vault.create_folder(&path).map_err(|e| e.to_string())?;
+        self.expanded.insert(parent.to_owned());
+        self.reveal(&path);
+        Ok(path)
+    }
+
+    /// Přejmenuje položku (název bez cesty; u poznámky se doplní `.md`). Vrací novou cestu.
+    pub fn rename_entry(
+        &mut self,
+        path: &str,
+        name: &str,
+        editor: &mut EditorState,
+    ) -> Result<String, String> {
+        let name = valid_name(name)?;
+        let is_note = path.to_lowercase().ends_with(".md");
+        let file = if is_note && !name.to_lowercase().ends_with(".md") {
+            format!("{name}.md")
+        } else {
+            name.to_owned()
+        };
+        let target = join(parent_of(path), &file);
+        if target != path {
+            self.relocate(path, &target, editor)?;
+        }
+        Ok(target)
+    }
+
+    /// Přesune položku do složky `dir` (prázdný řetězec = kořen). Vrací novou cestu.
+    pub fn move_entry(
+        &mut self,
+        path: &str,
+        dir: &str,
+        editor: &mut EditorState,
+    ) -> Result<String, String> {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let target = join(dir, name);
+        if target == path {
+            return Ok(target);
+        }
+        self.relocate(path, &target, editor)?;
+        self.reveal(&target);
+        Ok(target)
+    }
+
+    /// Přesune položku do koše systému. Je-li v ní otevřená poznámka, zavře se.
+    pub fn trash_entry(&mut self, path: &str, editor: &mut EditorState) -> Result<(), String> {
+        let open_inside = self
+            .note
+            .as_ref()
+            .is_some_and(|note| moved_path(note.relative(), path, "").is_some());
+        if open_inside {
+            // Rozpracovaný text zmizí spolu se souborem, takže se ukládat nemá smysl.
+            self.note = None;
+            editor.replace_text("");
+        }
+        self.vault.trash(path).map_err(|e| e.to_string())?;
+        self.style.remove_path(path);
+        self.save_style()?;
+        self.refresh_all();
+        Ok(())
+    }
+
+    pub fn set_icon(&mut self, path: &str, icon: Option<&str>) -> Result<(), String> {
+        self.style.set_icon(path, icon);
+        self.save_style()
+    }
+
+    pub fn set_color(&mut self, path: &str, color: Option<&str>) -> Result<(), String> {
+        self.style.set_color(path, color);
+        self.save_style()
+    }
+
+    fn save_style(&self) -> Result<(), String> {
+        self.style.save(&self.vault).map_err(|e| e.to_string())
+    }
+
+    fn refresh_all(&mut self) {
+        self.refresh_tree();
+    }
+
+    /// Přejmenuje nebo přesune `from` na `to`, opraví odkazy v poznámkách a přenese stav
+    /// (otevřená poznámka, rozbalené složky, ikony a barvy).
+    fn relocate(&mut self, from: &str, to: &str, editor: &mut EditorState) -> Result<(), String> {
+        // Odkazy se přepisují na disku, takže rozpracovaný text musí být uložený.
+        if self.is_dirty(editor) && self.save(editor) == Saved::No {
+            return Err(
+                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
+                    .into(),
+            );
+        }
+        let report = rename_with_links(&self.vault, from, to).map_err(|e| e.to_string())?;
+
+        self.expanded = self
+            .expanded
+            .iter()
+            .map(|dir| moved_path(dir, from, to).unwrap_or_else(|| dir.clone()))
+            .collect();
+        self.style.move_path(from, to);
+        let styled = self.save_style();
+
+        if let Some(note) = self.note.as_mut() {
+            if let Some(new) = moved_path(note.relative(), from, to)
+                && note.session.moved_to(&self.vault, &new).is_err()
+            {
+                note.problem = Some(Problem::Failed(format!("Neplatná cesta {new}")));
+            }
+            if report.updated.iter().any(|p| p == note.relative()) {
+                match note.session.reload() {
+                    Ok(text) => {
+                        editor.replace_text(&text);
+                        note.saved_revision = editor.editor().revision();
+                    }
+                    Err(error) => note.problem = Some(Problem::Failed(error.to_string())),
+                }
+            }
+        }
+        self.refresh_all();
+        styled
     }
 
     pub fn vault(&self) -> &Vault {
         &self.vault
-    }
-
-    pub fn notes(&self) -> &[String] {
-        &self.notes
     }
 
     pub fn note(&self) -> Option<&OpenNote> {
@@ -121,6 +348,7 @@ impl Workspace {
             saved_revision: editor.editor().revision(),
             problem: None,
         });
+        self.reveal(relative);
         Ok(())
     }
 
@@ -200,8 +428,8 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|note| note.relative() == event.path);
         }
-        if relist && let Ok(notes) = self.vault.list_notes() {
-            self.notes = notes;
+        if relist {
+            self.refresh_all();
         }
         if touched {
             self.check_open_note(editor);
@@ -260,6 +488,26 @@ mod tests {
         editor.apply(Action::Insert(text.into()));
     }
 
+    /// Všechny poznámky ve stromu (rozbalí všechny složky), řazené podle cesty.
+    fn notes(ws: &mut Workspace) -> Vec<String> {
+        while let Some(dir) = ws
+            .rows()
+            .iter()
+            .find(|row| row.is_dir && !ws.is_expanded(&row.path))
+            .map(|row| row.path.clone())
+        {
+            ws.toggle_dir(&dir);
+        }
+        let mut notes: Vec<String> = ws
+            .rows()
+            .iter()
+            .filter(|row| !row.is_dir)
+            .map(|row| row.path.clone())
+            .collect();
+        notes.sort_by_key(|path| path.to_lowercase());
+        notes
+    }
+
     fn on_disk(workspace: &Workspace, name: &str) -> String {
         fs::read_to_string(workspace.vault().resolve(name).unwrap()).unwrap()
     }
@@ -275,7 +523,7 @@ mod tests {
     fn lists_notes_and_opens_one_into_the_editor() {
         let (_dir, mut ws, mut editor) =
             setup(&[("b.md", "bé"), ("Projekty/a.md", "á"), ("x.txt", "")]);
-        assert_eq!(ws.notes(), ["b.md", "Projekty/a.md"]);
+        assert_eq!(notes(&mut ws), ["b.md", "Projekty/a.md"]);
 
         ws.open_note("Projekty/a.md", &mut editor).unwrap();
         assert_eq!(editor.editor().text(), "á");
@@ -378,7 +626,7 @@ mod tests {
         fs::remove_file(ws.vault().resolve("a.md").unwrap()).unwrap();
 
         ws.apply_events(&[event(EventKind::Removed, "a.md")], &mut editor);
-        assert!(ws.notes().is_empty());
+        assert!(notes(&mut ws).is_empty());
         assert_eq!(
             ws.note().unwrap().problem(),
             Some(&Problem::Conflict(Conflict::Deleted))
@@ -389,7 +637,7 @@ mod tests {
         assert_eq!(on_disk(&ws, "a.md"), "obsah");
         // Seznam poznámek se obnoví z události watcheru o znovu vytvořeném souboru.
         ws.apply_events(&[event(EventKind::Created, "a.md")], &mut editor);
-        assert_eq!(ws.notes(), ["a.md"]);
+        assert_eq!(notes(&mut ws), ["a.md"]);
         assert_eq!(ws.note().unwrap().problem(), None);
     }
 
@@ -413,7 +661,7 @@ mod tests {
             &mut editor,
         );
         assert_eq!(ws.note().unwrap().relative(), "Přejmenovaná.md");
-        assert_eq!(ws.notes(), ["Přejmenovaná.md"]);
+        assert_eq!(notes(&mut ws), ["Přejmenovaná.md"]);
         assert_eq!(ws.note().unwrap().problem(), None);
 
         type_text(&mut editor, "nový ");
@@ -427,7 +675,7 @@ mod tests {
         let (_dir, mut ws, mut editor) = setup(&[("a.md", "")]);
         fs::write(ws.vault().resolve("nová.md").unwrap(), "x").unwrap();
         ws.apply_events(&[event(EventKind::Created, "nová.md")], &mut editor);
-        assert_eq!(ws.notes(), ["a.md", "nová.md"]);
+        assert_eq!(notes(&mut ws), ["a.md", "nová.md"]);
     }
 
     #[test]
@@ -448,5 +696,83 @@ mod tests {
         assert!(ws.open_note("../venku.md", &mut editor).is_err());
         assert!(ws.open_note("neexistuje.md", &mut editor).is_err());
         assert!(ws.note().is_none());
+    }
+
+    #[test]
+    fn renaming_the_open_note_keeps_saving_and_fixes_links_in_others() {
+        let (_dir, mut ws, mut editor) = setup(&[("Samar.md", "text"), ("a.md", "viz [[Samar]]")]);
+        ws.open_note("Samar.md", &mut editor).unwrap();
+        type_text(&mut editor, "!");
+        let path = ws.rename_entry("Samar.md", "Projekt", &mut editor).unwrap();
+        assert_eq!(path, "Projekt.md");
+        assert_eq!(ws.note().unwrap().relative(), "Projekt.md");
+        assert_eq!(on_disk(&ws, "Projekt.md"), "!text");
+        assert_eq!(on_disk(&ws, "a.md"), "viz [[Projekt]]");
+        assert!(!ws.vault().root().join("Samar.md").exists());
+        type_text(&mut editor, "?");
+        assert_eq!(ws.save(&editor), Saved::Yes);
+        assert_eq!(on_disk(&ws, "Projekt.md"), "!?text");
+    }
+
+    #[test]
+    fn open_note_with_a_link_to_a_moved_file_is_reloaded_with_the_new_link() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "viz [[b]]"), ("b.md", "")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        ws.move_entry("b.md", "Archiv", &mut editor).unwrap();
+        // Krátký název stále vede na stejný soubor, takže se nic nepřepisuje.
+        assert_eq!(editor.editor().text(), "viz [[b]]");
+        ws.rename_entry("Archiv/b.md", "c", &mut editor).unwrap();
+        assert_eq!(editor.editor().text(), "viz [[c]]");
+        assert!(!ws.is_dirty(&editor));
+        assert_eq!(ws.note().unwrap().problem(), None);
+    }
+
+    #[test]
+    fn moving_a_folder_carries_the_open_note_expansion_and_style() {
+        let (_dir, mut ws, mut editor) = setup(&[("P/a.md", "x"), ("Q/b.md", "y")]);
+        ws.open_note("P/a.md", &mut editor).unwrap();
+        ws.set_icon("P", Some("★")).unwrap();
+        ws.set_color("P/a.md", Some("#00aa00")).unwrap();
+        ws.move_entry("P", "Q", &mut editor).unwrap();
+        assert_eq!(ws.note().unwrap().relative(), "Q/P/a.md");
+        assert!(ws.is_expanded("Q/P"));
+        assert_eq!(ws.style().icon("Q/P"), Some("★"));
+        assert_eq!(ws.style().color("Q/P/a.md"), Some("#00aa00"));
+        let paths: Vec<_> = ws.rows().iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(paths, ["Q", "Q/P", "Q/P/a.md", "Q/b.md"]);
+        // Styl přežije restart.
+        assert_eq!(TreeStyle::load(ws.vault()).icon("Q/P"), Some("★"));
+    }
+
+    #[test]
+    fn invalid_names_and_clashes_are_refused_without_touching_disk() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "x"), ("b.md", "y")]);
+        for bad in ["", "  ", "a/b", "..", ".skryté"] {
+            assert!(ws.create_note("", bad).is_err(), "{bad:?}");
+        }
+        assert!(ws.create_note("", "a").unwrap_err().contains("už existuje"));
+        assert!(ws.rename_entry("a.md", "b", &mut editor).is_err());
+        assert_eq!(on_disk(&ws, "a.md"), "x");
+        assert_eq!(ws.create_folder("", "Nová").unwrap(), "Nová");
+        assert_eq!(ws.create_note("Nová", "n.MD").unwrap(), "Nová/n.MD");
+        assert!(ws.is_expanded("Nová"));
+        assert!(
+            ws.move_entry("Nová", "Nová/vnořená", &mut editor).is_err(),
+            "složka do sebe sama"
+        );
+    }
+
+    #[test]
+    fn rows_follow_sort_and_expansion_and_reveal_opens_parents() {
+        let (_dir, mut ws, mut editor) = setup(&[("A/B/c.md", "x"), ("z.md", ""), ("a.md", "")]);
+        let paths =
+            |ws: &Workspace| -> Vec<String> { ws.rows().iter().map(|r| r.path.clone()).collect() };
+        assert_eq!(paths(&ws), ["A", "a.md", "z.md"]);
+        ws.open_note("A/B/c.md", &mut editor).unwrap();
+        assert_eq!(paths(&ws), ["A", "A/B", "A/B/c.md", "a.md", "z.md"]);
+        ws.toggle_dir("A");
+        assert_eq!(paths(&ws), ["A", "a.md", "z.md"]);
+        ws.cycle_sort();
+        assert_eq!(paths(&ws), ["A", "z.md", "a.md"]);
     }
 }
