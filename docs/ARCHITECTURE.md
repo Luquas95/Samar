@@ -51,6 +51,7 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
   - `templates/`: šablony
   - `scripts/`: sdílené JS moduly pro bloky v poznámkách
   - `extensions/`: Wasm komponenty
+  - `tree.toml`: ikony a barvy souborů a složek ve stromu (viz [ADR 0011](adr/0011-ikony-a-barvy-ve-stromu.md))
   - `cache/index.sqlite`: index, smazatelný kdykoli
 - **Nedávné vaulty** jsou stav UI mimo vault: `~/.local/state/samar/recent-vaults.toml`
   (`$XDG_STATE_HOME`), nejvýše 10 položek.
@@ -107,6 +108,16 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
   - V sekci Zkratky je editor s detekcí kolizí.
 - **Zápis:** `toml_edit`, zachová komentáře a pořadí. Ruční úprava souboru se projeví
   živě, neplatná hodnota = varování + výchozí hodnota.
+
+## Strom souborů
+
+Levý panel ukazuje složky a poznámky z disku (`Vault::tree`): složky nahoře, řazení A–Z / Z–A /
+podle změny, rozbalení drží aplikace. Operace (`Vault::create_note`, `create_folder`, `rename`,
+`trash`) leží v `samar-core`, nepřepisují existující cíl a nepustí cestu přes symlink mimo vault.
+Přejmenování a přesun běží přes `samar_index::rename_with_links`: soubor se přesune a odkazy
+(wikilinky, embedy, Markdown odkazy) se v ostatních poznámkách přepíšou jen tam, kde by po
+přesunu přestaly mířit na stejný soubor; alias, `#nadpis` a `^blok` zůstávají. Smazání jde do
+koše systému (XDG Trash).
 
 ## Index
 

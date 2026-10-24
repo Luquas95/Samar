@@ -1,0 +1,170 @@
+//! Akce nad stromem souborů: kontextové menu, dotazy (název, smazání, styl) a přesun tažením.
+
+use iced::Task;
+use iced::widget::{Id, operation};
+
+use super::{MenuItem, Message, Prompt, Samar};
+use crate::workspace::parent_of;
+
+/// Ikony nabízené v dialogu „Ikona a barva“ (běžné znaky, které má každé písmo).
+pub(crate) const ICONS: &[&str] = &["★", "●", "◆", "■", "♥", "✎", "⚑", "☰", "☀", "✔"];
+
+/// Barvy nabízené v dialogu „Ikona a barva“ (zeleň motivu AMOLED a pár doplňkových).
+pub(crate) const COLORS: &[(u8, u8, u8)] = &[
+    (0x00, 0xaa, 0x00),
+    (0xe5, 0xc0, 0x7b),
+    (0xe0, 0x6c, 0x75),
+    (0x61, 0xaf, 0xef),
+    (0xc6, 0x78, 0xdd),
+    (0x56, 0xb6, 0xc2),
+    (0xd1, 0x9a, 0x66),
+    (0xff, 0xff, 0xff),
+];
+
+/// Identifikátor textového pole dotazu, aby šlo do něj hned psát.
+pub(crate) fn prompt_id() -> Id {
+    Id::new("tree-prompt")
+}
+
+impl Samar {
+    fn is_dir(&self, path: &str) -> bool {
+        path.is_empty()
+            || self
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| ws.rows().iter().any(|row| row.path == path && row.is_dir))
+    }
+
+    /// Složka, ve které se má založit nová položka „u“ `path`.
+    fn folder_of(&self, path: &str) -> String {
+        if self.is_dir(path) {
+            path.to_owned()
+        } else {
+            parent_of(path).to_owned()
+        }
+    }
+
+    pub(super) fn toggle_dir(&mut self, path: &str) {
+        if let Some(workspace) = &mut self.workspace {
+            workspace.toggle_dir(path);
+        }
+    }
+
+    pub(super) fn menu_pick(&mut self, item: MenuItem, path: String) -> Task<Message> {
+        self.menu = None;
+        self.notice = None;
+        self.prompt_input.clear();
+        let prompt = match item {
+            MenuItem::NewNote => Prompt::NewNote {
+                parent: self.folder_of(&path),
+            },
+            MenuItem::NewFolder => Prompt::NewFolder {
+                parent: self.folder_of(&path),
+            },
+            MenuItem::Rename => {
+                let name = path.rsplit('/').next().unwrap_or(&path);
+                self.prompt_input = name.strip_suffix(".md").unwrap_or(name).to_owned();
+                Prompt::Rename { path }
+            }
+            MenuItem::Trash => Prompt::ConfirmTrash { path },
+            MenuItem::Style => Prompt::Style { path },
+        };
+        let text_prompt = matches!(
+            prompt,
+            Prompt::NewNote { .. } | Prompt::NewFolder { .. } | Prompt::Rename { .. }
+        );
+        self.prompt = Some(prompt);
+        if text_prompt {
+            operation::focus(prompt_id())
+        } else {
+            Task::none()
+        }
+    }
+
+    pub(super) fn prompt_submit(&mut self) {
+        let Some(prompt) = self.prompt.take() else {
+            return;
+        };
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let name = std::mem::take(&mut self.prompt_input);
+        // `Ok(Some(cesta))` otevře poznámku, `Err` nechá dotaz otevřený pro opravu.
+        let result: Result<Option<String>, String> = match &prompt {
+            Prompt::NewNote { parent } => workspace.create_note(parent, &name).map(Some),
+            Prompt::NewFolder { parent } => workspace.create_folder(parent, &name).map(|_| None),
+            Prompt::Rename { path } => workspace
+                .rename_entry(path, &name, &mut self.editor)
+                .map(|_| None),
+            Prompt::ConfirmTrash { path } => {
+                workspace.trash_entry(path, &mut self.editor).map(|()| None)
+            }
+            Prompt::Style { .. } => Ok(None),
+        };
+        self.autosave.clear();
+        match result {
+            Ok(open) => {
+                self.notice = None;
+                if let Some(path) = open {
+                    self.open_note(&path);
+                }
+            }
+            Err(error) => {
+                self.notice = Some(error);
+                self.prompt_input = name;
+                self.prompt = Some(prompt);
+            }
+        }
+    }
+
+    pub(super) fn set_style(
+        &mut self,
+        path: &str,
+        icon: Option<Option<String>>,
+        color: Option<Option<String>>,
+    ) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let mut result = Ok(());
+        if let Some(icon) = icon {
+            result = workspace.set_icon(path, icon.as_deref());
+        }
+        if let Some(color) = color {
+            result = result.and_then(|()| workspace.set_color(path, color.as_deref()));
+        }
+        self.notice = result.err();
+    }
+
+    pub(super) fn drag_start(&mut self, path: String) {
+        self.menu = None;
+        self.drag = Some(path);
+    }
+
+    /// Uvolnění tlačítka: na stejném řádku je to klik, na jiném přesun do složky pod ukazatelem.
+    pub(super) fn pointer_released(&mut self) {
+        let Some(source) = self.drag.take() else {
+            return;
+        };
+        let Some(target) = self.hover.clone() else {
+            return;
+        };
+        if target == source {
+            if self.is_dir(&source) {
+                self.toggle_dir(&source);
+            } else {
+                self.open_note(&source);
+            }
+            return;
+        }
+        let dir = self.folder_of(&target);
+        if dir == parent_of(&source) {
+            return;
+        }
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        self.notice = workspace.move_entry(&source, &dir, &mut self.editor).err();
+        self.autosave.clear();
+    }
+}
