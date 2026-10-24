@@ -321,3 +321,18 @@ fn ignores_notes_behind_symlinked_folders() {
     index.update_file("slozka/tajne.md").unwrap();
     assert_eq!(index.file_count().unwrap(), 0);
 }
+
+#[test]
+fn does_not_block_on_fifo_named_like_a_note() {
+    let (_dir, vault) = vault();
+    // Bez `unsafe` jde FIFO založit jen příkazem.
+    let status = std::process::Command::new("mkfifo")
+        .arg(vault.root().join("roura.md"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mut index = Index::open(&vault).unwrap();
+    index.update_file("roura.md").unwrap();
+    assert_eq!(sync(&mut index, &vault).added, 0);
+    assert_eq!(index.file_count().unwrap(), 0);
+}
