@@ -32,7 +32,7 @@ pub(crate) fn links(tx: &Transaction) -> rusqlite::Result<()> {
     Ok(())
 }
 
-struct Resolver<'a> {
+pub(crate) struct Resolver<'a> {
     /// Cesta bez `.md` malými písmeny → soubor.
     by_path: HashMap<String, i64>,
     /// Krátký název malými písmeny → kandidáti (cesta, id).
@@ -42,7 +42,7 @@ struct Resolver<'a> {
 }
 
 impl<'a> Resolver<'a> {
-    fn new(files: &'a [(i64, String)], aliases: &[(i64, String)]) -> Self {
+    pub(crate) fn new(files: &'a [(i64, String)], aliases: &[(i64, String)]) -> Self {
         let mut by_path = HashMap::new();
         let mut by_stem: HashMap<String, Vec<(&str, i64)>> = HashMap::new();
         let mut paths = Vec::new();
@@ -53,6 +53,14 @@ impl<'a> Resolver<'a> {
                 .entry(file_stem(path).to_lowercase())
                 .or_default()
                 .push((path, *id));
+            if !path.to_lowercase().ends_with(".md") {
+                // Příloha se v odkazu uvádí i s příponou: `![[obrázek.svg]]`.
+                let name = path.rsplit('/').next().unwrap_or(path);
+                by_stem
+                    .entry(name.to_lowercase())
+                    .or_default()
+                    .push((path, *id));
+            }
             paths.push((key, path.as_str(), *id));
         }
         for candidates in by_stem.values_mut() {
@@ -70,7 +78,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn resolve(&self, target: &str) -> Option<i64> {
+    pub(crate) fn resolve(&self, target: &str) -> Option<i64> {
         let key = strip_md(target.trim().trim_start_matches('/')).to_lowercase();
         if let Some(id) = self.by_path.get(&key) {
             return Some(*id);
