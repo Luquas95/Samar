@@ -8,6 +8,7 @@ use samar_index::SearchHit;
 
 use super::{MenuItem, Message, Samar};
 use crate::style;
+use crate::workspace::SplitDirection;
 
 /// Kolik výsledků je vidět najednou.
 const VISIBLE: usize = 12;
@@ -47,6 +48,10 @@ pub(crate) enum Command {
     Search,
     Home,
     ToggleBookmark,
+    SplitRight,
+    SplitDown,
+    FocusOtherGroup,
+    CloseGroup,
     NewNote,
     NewFolder,
     NextTab,
@@ -59,11 +64,15 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 17] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
         Self::ToggleBookmark,
+        Self::SplitRight,
+        Self::SplitDown,
+        Self::FocusOtherGroup,
+        Self::CloseGroup,
         Self::NewNote,
         Self::NewFolder,
         Self::NextTab,
@@ -81,6 +90,10 @@ impl Command {
             Self::Search => "Hledat v poznámkách…",
             Self::Home => "Domů",
             Self::ToggleBookmark => "Záložka: přidat nebo odebrat u otevřené poznámky",
+            Self::SplitRight => "Rozdělit editor vedle sebe",
+            Self::SplitDown => "Rozdělit editor pod sebe",
+            Self::FocusOtherGroup => "Přepnout na druhý panel",
+            Self::CloseGroup => "Zavřít panel",
             Self::NewNote => "Nová poznámka",
             Self::NewFolder => "Nová složka",
             Self::NextTab => "Další tab",
@@ -102,6 +115,10 @@ impl Command {
             Self::NextTab => "next-tab",
             Self::PreviousTab => "previous-tab",
             Self::CloseTab => "close-tab",
+            Self::SplitRight => "split-right",
+            Self::SplitDown => "split-down",
+            Self::FocusOtherGroup => "focus-other-group",
+            Self::CloseGroup => "close-group",
             Self::Back => "history-back",
             Self::Forward => "history-forward",
             _ => return None,
@@ -114,6 +131,10 @@ impl Command {
             Self::Search => Message::OpenOverlay(OverlayKind::Search),
             Self::Home => Message::OpenHome,
             Self::ToggleBookmark => Message::ToggleCurrentBookmark,
+            Self::SplitRight => Message::Split(SplitDirection::Right),
+            Self::SplitDown => Message::Split(SplitDirection::Down),
+            Self::FocusOtherGroup => Message::FocusOtherGroup,
+            Self::CloseGroup => Message::CloseGroup,
             Self::NewNote => Message::MenuPick(MenuItem::NewNote, String::new()),
             Self::NewFolder => Message::MenuPick(MenuItem::NewFolder, String::new()),
             Self::NextTab => Message::CycleTab(1),
