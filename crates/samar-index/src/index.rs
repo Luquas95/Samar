@@ -281,7 +281,8 @@ fn open_regular(path: &Path) -> Option<(fs::File, fs::Metadata)> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
+        // `O_NONBLOCK`: otevření FIFO nebo zařízení pojmenovaného `x.md` nesmí zablokovat vlákno.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let file = options.open(path).ok()?;
     let meta = file.metadata().ok().filter(fs::Metadata::is_file)?;
