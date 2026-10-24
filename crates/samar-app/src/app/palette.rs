@@ -93,19 +93,19 @@ impl Command {
         }
     }
 
-    /// Zkratka zobrazená vedle příkazu (prázdná, když žádná není).
-    pub(crate) fn shortcut(self) -> &'static str {
-        match self {
-            Self::QuickSwitcher => "Ctrl+O",
-            Self::Search => "Ctrl+Shift+F",
-            Self::Home => "Ctrl+T",
-            Self::NextTab => "Ctrl+Tab",
-            Self::PreviousTab => "Ctrl+Shift+Tab",
-            Self::CloseTab => "Ctrl+W",
-            Self::Back => "Alt+←",
-            Self::Forward => "Alt+→",
-            _ => "",
-        }
+    /// Akce, jejíž zkratku (z `Keymap`) paleta ukazuje vedle příkazu.
+    fn action(self) -> Option<&'static str> {
+        Some(match self {
+            Self::QuickSwitcher => "quick-switcher",
+            Self::Search => "search",
+            Self::Home => "home",
+            Self::NextTab => "next-tab",
+            Self::PreviousTab => "previous-tab",
+            Self::CloseTab => "close-tab",
+            Self::Back => "history-back",
+            Self::Forward => "history-forward",
+            _ => return None,
+        })
     }
 
     fn message(self) -> Message {
@@ -139,7 +139,7 @@ struct Entry {
     /// Text, ve kterém se hledalo.
     label: String,
     /// Doplněk vpravo (zkratka příkazu).
-    detail: &'static str,
+    detail: String,
     /// Znaky `label` trefené dotazem.
     positions: Vec<usize>,
     /// Úryvek z fulltextu s nalezenými slovy v `[hranatých závorkách]`.
@@ -286,7 +286,7 @@ impl Samar {
                     .map(|path| Entry {
                         label: note_label(&path),
                         target: Target::Note(path),
-                        detail: "",
+                        detail: String::new(),
                         positions: Vec::new(),
                         snippet: String::new(),
                     })
@@ -303,7 +303,11 @@ impl Samar {
                 .map(|command| Entry {
                     target: Target::Command(*command),
                     label: command.label().to_owned(),
-                    detail: command.shortcut(),
+                    detail: command
+                        .action()
+                        .and_then(|action| self.keymap.shortcut(action))
+                        .map(ToString::to_string)
+                        .unwrap_or_default(),
                     positions: Vec::new(),
                     snippet: String::new(),
                 })
@@ -346,7 +350,7 @@ impl Samar {
                     .map(|hit| Entry {
                         label: note_label(&hit.path),
                         target: Target::Note(hit.path),
-                        detail: "",
+                        detail: String::new(),
                         positions: Vec::new(),
                         snippet: hit.snippet,
                     })
@@ -413,7 +417,7 @@ impl Samar {
         }
         line = line.push(Space::new().width(Length::Fill));
         if !entry.detail.is_empty() {
-            line = line.push(piece(entry.detail.to_owned(), style::color(colors.muted)));
+            line = line.push(piece(entry.detail.clone(), style::color(colors.muted)));
         }
         let mut content = column![line];
         if !entry.snippet.is_empty() {
@@ -500,7 +504,7 @@ mod tests {
             .map(|path| Entry {
                 label: note_label(path),
                 target: Target::Note((*path).to_owned()),
-                detail: "",
+                detail: String::new(),
                 positions: Vec::new(),
                 snippet: String::new(),
             })

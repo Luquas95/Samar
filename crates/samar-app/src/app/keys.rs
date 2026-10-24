@@ -1,60 +1,91 @@
-//! Globální zkratky navigace mezi taby a historií.
+//! Klávesové zkratky navigace: výchozí zkratky akcí, převod stisku klávesy na zkratku a akce
+//! na zprávy. Uživatel je přepisuje v `[keys]` v `config.toml` (viz `samar_core::Keymap`).
+//! Escape a šipky nahoru a dolů v okně (switcher, paleta) pevné zůstávají.
 
-use iced::event::Status;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::mouse::Button;
+use samar_core::Shortcut;
 
 use super::Message;
 use super::palette::OverlayKind;
 
-/// Zpráva pro stisk klávesy, který už dostaly widgety (`status`). Zkratky nepřebíjejí to, co
-/// zpracoval editor nebo textové pole, jen Escape a šipky nahoru a dolů ovládají okno i z pole pro dotaz, které je bere.
-pub(super) fn key_pressed(key: &Key, modifiers: Modifiers, status: Status) -> Option<Message> {
-    match (key, status) {
-        (Key::Named(Named::Escape), _) => Some(Message::OverlayClose),
-        (Key::Named(Named::ArrowUp), _) if !modifiers.alt() => Some(Message::OverlayMove(-1)),
-        (Key::Named(Named::ArrowDown), _) if !modifiers.alt() => Some(Message::OverlayMove(1)),
-        (_, Status::Ignored) => shortcut(key, modifiers),
-        _ => None,
-    }
+/// Akce se zkratkou a její výchozí zápis. Jména akcí jsou klíče v `[keys]`.
+pub(crate) const DEFAULTS: &[(&str, &str)] = &[
+    ("quick-switcher", "Ctrl+O"),
+    ("command-palette", "Ctrl+P"),
+    ("search", "Ctrl+Shift+F"),
+    ("home", "Ctrl+T"),
+    ("close-tab", "Ctrl+W"),
+    ("next-tab", "Ctrl+Tab"),
+    ("previous-tab", "Ctrl+Shift+Tab"),
+    ("history-back", "Alt+Left"),
+    ("history-forward", "Alt+Right"),
+];
+
+/// Zpráva, kterou akce provede.
+pub(crate) fn message(action: &str) -> Option<Message> {
+    Some(match action {
+        "quick-switcher" => Message::OpenOverlay(OverlayKind::Switcher),
+        "command-palette" => Message::OpenOverlay(OverlayKind::Palette),
+        "search" => Message::OpenOverlay(OverlayKind::Search),
+        "home" => Message::OpenHome,
+        "close-tab" => Message::CloseActiveTab,
+        "next-tab" => Message::CycleTab(1),
+        "previous-tab" => Message::CycleTab(-1),
+        "history-back" => Message::HistoryBack,
+        "history-forward" => Message::HistoryForward,
+        _ => return None,
+    })
 }
 
-/// Zpráva pro stisk klávesy, nebo `None`, když to není zkratka navigace.
-pub(super) fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Message> {
-    match key {
-        Key::Named(Named::Tab) if modifiers.control() => {
-            Some(Message::CycleTab(if modifiers.shift() { -1 } else { 1 }))
+/// Stisk klávesy jako zkratka; `None` pro klávesy, které zkratkou být nemohou.
+pub(crate) fn shortcut_of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
+    let name = match key {
+        Key::Character(character) => character.to_lowercase(),
+        Key::Named(named) => match named {
+            Named::Tab => "tab",
+            Named::Enter => "enter",
+            Named::Space => "space",
+            Named::Backspace => "backspace",
+            Named::Delete => "delete",
+            Named::ArrowLeft => "left",
+            Named::ArrowRight => "right",
+            Named::ArrowUp => "up",
+            Named::ArrowDown => "down",
+            Named::Home => "home",
+            Named::End => "end",
+            Named::PageUp => "pageup",
+            Named::PageDown => "pagedown",
+            Named::F1 => "f1",
+            Named::F2 => "f2",
+            Named::F3 => "f3",
+            Named::F4 => "f4",
+            Named::F5 => "f5",
+            Named::F6 => "f6",
+            Named::F7 => "f7",
+            Named::F8 => "f8",
+            Named::F9 => "f9",
+            Named::F10 => "f10",
+            Named::F11 => "f11",
+            Named::F12 => "f12",
+            _ => return None,
         }
-        Key::Named(Named::ArrowLeft) if modifiers.alt() => Some(Message::HistoryBack),
-        Key::Named(Named::ArrowRight) if modifiers.alt() => Some(Message::HistoryForward),
-        Key::Character(character)
-            if modifiers.command() && modifiers.shift() && character.eq_ignore_ascii_case("f") =>
-        {
-            Some(Message::OpenOverlay(OverlayKind::Search))
-        }
-        Key::Character(character)
-            if modifiers.command() && !modifiers.shift() && character.eq_ignore_ascii_case("o") =>
-        {
-            Some(Message::OpenOverlay(OverlayKind::Switcher))
-        }
-        Key::Character(character)
-            if modifiers.command() && !modifiers.shift() && character.eq_ignore_ascii_case("p") =>
-        {
-            Some(Message::OpenOverlay(OverlayKind::Palette))
-        }
-        Key::Character(character)
-            if modifiers.command() && !modifiers.shift() && character.eq_ignore_ascii_case("t") =>
-        {
-            Some(Message::OpenHome)
-        }
-        Key::Character(character)
-            if modifiers.command() && !modifiers.shift() && character.eq_ignore_ascii_case("w") =>
-        {
-            Some(Message::CloseActiveTab)
-        }
-        _ => None,
-    }
+        .to_owned(),
+        Key::Unidentified => return None,
+    };
+    Some(Shortcut {
+        ctrl: modifiers.command(),
+        shift: modifiers.shift(),
+        alt: modifiers.alt(),
+        key: name,
+    })
+}
+
+/// Má se stisk klávesy vůbec posílat do `update`? Prosté psaní ne, zkratky vyžadují Ctrl nebo Alt,
+/// k tomu Escape, šipky a funkční klávesy.
+pub(crate) fn is_candidate(key: &Key, modifiers: Modifiers) -> bool {
+    modifiers.command() || modifiers.alt() || matches!(key, Key::Named(_))
 }
 
 /// Postranní tlačítka myši (button8 a button9) procházejí historii.
@@ -68,85 +99,84 @@ pub(super) fn mouse_button(button: Button) -> Option<Message> {
 
 #[cfg(test)]
 mod tests {
+    use samar_core::Keymap;
+
     use super::*;
 
     fn character(text: &str) -> Key {
         Key::Character(text.into())
     }
 
-    #[test]
-    fn escape_closes_overlay_even_when_a_widget_took_the_key() {
-        let escape = Key::Named(Named::Escape);
-        assert!(matches!(
-            key_pressed(&escape, Modifiers::empty(), Status::Captured),
-            Some(Message::OverlayClose)
-        ));
-        let tab = Key::Named(Named::Tab);
-        assert!(key_pressed(&tab, Modifiers::CTRL, Status::Captured).is_none());
-        assert!(key_pressed(&tab, Modifiers::CTRL, Status::Ignored).is_some());
+    fn keymap() -> Keymap {
+        Keymap::build(DEFAULTS, &Default::default()).0
+    }
+
+    fn action(key: &Key, modifiers: Modifiers) -> Option<Message> {
+        let keymap = keymap();
+        let shortcut = shortcut_of(key, modifiers)?;
+        keymap.action(&shortcut).and_then(message)
     }
 
     #[test]
-    fn arrows_move_overlay_selection_even_when_the_input_took_them() {
-        let down = Key::Named(Named::ArrowDown);
-        assert!(matches!(
-            key_pressed(&down, Modifiers::empty(), Status::Captured),
-            Some(Message::OverlayMove(1))
-        ));
-        assert!(key_pressed(&down, Modifiers::ALT, Status::Captured).is_none());
+    fn every_default_action_has_a_message_and_a_valid_shortcut() {
+        let keymap = keymap();
+        for (id, text) in DEFAULTS {
+            assert!(message(id).is_some(), "{id}");
+            assert!(keymap.shortcut(id).is_some(), "{id}: {text}");
+        }
     }
 
     #[test]
-    fn ctrl_tab_cycles_tabs() {
+    fn shortcuts_follow_modifiers_and_ignore_letter_case() {
+        assert!(matches!(
+            action(&character("O"), Modifiers::CTRL),
+            Some(Message::OpenOverlay(OverlayKind::Switcher))
+        ));
+        assert!(matches!(
+            action(&character("F"), Modifiers::CTRL | Modifiers::SHIFT),
+            Some(Message::OpenOverlay(OverlayKind::Search))
+        ));
+        assert!(action(&character("f"), Modifiers::CTRL).is_none());
+        assert!(action(&character("o"), Modifiers::empty()).is_none());
+    }
+
+    #[test]
+    fn tab_and_history_shortcuts() {
         let tab = Key::Named(Named::Tab);
         assert!(matches!(
-            shortcut(&tab, Modifiers::CTRL),
+            action(&tab, Modifiers::CTRL),
             Some(Message::CycleTab(1))
         ));
         assert!(matches!(
-            shortcut(&tab, Modifiers::CTRL | Modifiers::SHIFT),
+            action(&tab, Modifiers::CTRL | Modifiers::SHIFT),
             Some(Message::CycleTab(-1))
         ));
-        assert!(shortcut(&tab, Modifiers::empty()).is_none());
-    }
-
-    #[test]
-    fn ctrl_shift_f_opens_fulltext() {
+        assert!(action(&tab, Modifiers::empty()).is_none());
         assert!(matches!(
-            shortcut(&character("F"), Modifiers::CTRL | Modifiers::SHIFT),
-            Some(Message::OpenOverlay(OverlayKind::Search))
+            action(&Key::Named(Named::ArrowLeft), Modifiers::ALT),
+            Some(Message::HistoryBack)
         ));
-        assert!(shortcut(&character("f"), Modifiers::CTRL).is_none());
-    }
-
-    #[test]
-    fn ctrl_t_opens_home_tab() {
         assert!(matches!(
-            shortcut(&character("t"), Modifiers::CTRL),
+            action(&Key::Named(Named::ArrowRight), Modifiers::ALT),
+            Some(Message::HistoryForward)
+        ));
+        assert!(action(&Key::Named(Named::ArrowLeft), Modifiers::empty()).is_none());
+        assert!(matches!(
+            action(&character("w"), Modifiers::CTRL),
+            Some(Message::CloseActiveTab)
+        ));
+        assert!(matches!(
+            action(&character("t"), Modifiers::CTRL),
             Some(Message::OpenHome)
         ));
     }
 
     #[test]
-    fn ctrl_w_closes_tab() {
-        assert!(matches!(
-            shortcut(&character("w"), Modifiers::CTRL),
-            Some(Message::CloseActiveTab)
-        ));
-        assert!(shortcut(&character("w"), Modifiers::empty()).is_none());
-    }
-
-    #[test]
-    fn alt_arrows_walk_history() {
-        assert!(matches!(
-            shortcut(&Key::Named(Named::ArrowLeft), Modifiers::ALT),
-            Some(Message::HistoryBack)
-        ));
-        assert!(matches!(
-            shortcut(&Key::Named(Named::ArrowRight), Modifiers::ALT),
-            Some(Message::HistoryForward)
-        ));
-        assert!(shortcut(&Key::Named(Named::ArrowLeft), Modifiers::empty()).is_none());
+    fn only_possible_shortcuts_are_candidates() {
+        assert!(!is_candidate(&character("a"), Modifiers::empty()));
+        assert!(!is_candidate(&character("A"), Modifiers::SHIFT));
+        assert!(is_candidate(&character("a"), Modifiers::CTRL));
+        assert!(is_candidate(&Key::Named(Named::Escape), Modifiers::empty()));
     }
 
     #[test]
