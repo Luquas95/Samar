@@ -1,1 +1,228 @@
-//! Markdown parser: CommonMark + GFM + rozšíření Samaru (wikilinky, ==zvýraznění==, callouty, tagy, úkoly) s pozicemi pro editor.
+//! Markdown parser: CommonMark + GFM + rozšíření Samaru, vždy s pozicemi v původním textu.
+//!
+//! [`parse`] vrátí [`Document`]: bloky dokumentu (pro editor) a z nich vytěžená metadata
+//! (nadpisy, odkazy, tagy, úkoly, frontmatter), která plní index. Všechny pozice jsou bajtové
+//! rozsahy v původním textu včetně frontmatteru, takže je editor i index mohou používat přímo.
+//!
+//! CommonMark a GFM (tabulky, přeškrtnutí, poznámky pod čarou) zajišťuje `pulldown-cmark`;
+//! wikilinky, embedy, tagy, ID bloků a úkoly s metadaty (syntaxe pluginu Tasks) se hledají
+//! nad zdrojovým textem mimo kód, aby fungovaly i tam, kde je CommonMark nezná.
+
+mod frontmatter;
+mod inline;
+mod task;
+
+use std::ops::Range;
+
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag as MdTag, TagEnd};
+
+pub use frontmatter::{Frontmatter, Property};
+pub use task::{Priority, Task};
+
+/// Rozparsovaná poznámka.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Document {
+    pub frontmatter: Option<Frontmatter>,
+    /// Bloky CommonMarku a GFM v pořadí, v jakém začínají (vnořené po rodiči).
+    pub blocks: Vec<Block>,
+    pub headings: Vec<Heading>,
+    /// Odkazy a embedy: wikilinky, Markdown odkazy na soubory ve vaultu a Markdown obrázky.
+    pub links: Vec<Link>,
+    /// Tagy z textu i z frontmatteru.
+    pub tags: Vec<Tag>,
+    pub tasks: Vec<Task>,
+    /// Značky `^id` na konci bloků, cíle odkazů `[[poznámka#^id]]`.
+    pub block_ids: Vec<BlockId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub kind: BlockKind,
+    pub range: Range<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlockKind {
+    Paragraph,
+    Heading(u8),
+    BlockQuote,
+    CodeBlock { language: Option<String> },
+    List { ordered: bool },
+    Item,
+    Table,
+    Rule,
+    Html,
+    FootnoteDefinition,
+    MathBlock,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heading {
+    pub level: u8,
+    pub text: String,
+    pub range: Range<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkKind {
+    /// `[[cíl]]`
+    Wiki,
+    /// `![[cíl]]` nebo `![](soubor.png)`
+    Embed,
+    /// `[text](soubor.md)`
+    Markdown,
+}
+
+impl LinkKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Wiki => "wiki",
+            Self::Embed => "embed",
+            Self::Markdown => "markdown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub kind: LinkKind,
+    /// Cíl bez `#…`; prázdný u odkazu v rámci stejné poznámky (`[[#Nadpis]]`).
+    pub target: String,
+    pub heading: Option<String>,
+    pub block: Option<String>,
+    pub alias: Option<String>,
+    pub range: Range<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tag {
+    /// Název bez `#`, případně vnořený (`projekt/samar`).
+    pub name: String,
+    /// Pozice v textu; `None` u tagů z frontmatteru.
+    pub range: Option<Range<usize>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockId {
+    pub id: String,
+    pub range: Range<usize>,
+}
+
+fn options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_MATH
+}
+
+/// Rozparsuje poznámku. Nikdy neselže: rozbitý frontmatter se vloží s chybou, zbytek se parsuje dál.
+pub fn parse(text: &str) -> Document {
+    let mut doc = Document::default();
+    let body_start = frontmatter::split(text).map_or(0, |(fm, end)| {
+        doc.frontmatter = Some(fm);
+        end
+    });
+    let body = &text[body_start..];
+    let shift = |r: Range<usize>| r.start + body_start..r.end + body_start;
+
+    // Úseky, kde se nehledají wikilinky ani tagy (kód, HTML, matematika).
+    let mut skip: Vec<Range<usize>> = Vec::new();
+    let mut heading_text: Option<(u8, String, Range<usize>)> = None;
+    let mut items: Vec<Option<usize>> = Vec::new();
+
+    for (event, range) in Parser::new_ext(body, options()).into_offset_iter() {
+        let range = shift(range);
+        match event {
+            Event::Start(tag) => {
+                match &tag {
+                    MdTag::Heading { level, .. } => {
+                        heading_text = Some((*level as u8, String::new(), range.clone()));
+                    }
+                    MdTag::Item => {
+                        let parent = items.iter().rev().find_map(|t| *t);
+                        let task = task::parse_item(text, range.clone(), items.len(), parent);
+                        items.push(task.as_ref().map(|_| doc.tasks.len()));
+                        doc.tasks.extend(task);
+                    }
+                    MdTag::Link { dest_url, .. } => {
+                        doc.links
+                            .extend(inline::markdown_link(dest_url, false, range.clone()));
+                    }
+                    MdTag::Image { dest_url, .. } => {
+                        doc.links
+                            .extend(inline::markdown_link(dest_url, true, range.clone()));
+                    }
+                    MdTag::HtmlBlock | MdTag::CodeBlock(_) => skip.push(range.clone()),
+                    _ => {}
+                }
+                if let Some(kind) = block_kind(&tag) {
+                    doc.blocks.push(Block { kind, range });
+                }
+            }
+            Event::End(TagEnd::Item) => {
+                items.pop();
+            }
+            Event::End(TagEnd::Heading(_)) => {
+                if let Some((level, text, range)) = heading_text.take() {
+                    doc.headings.push(Heading {
+                        level,
+                        text: text.trim().to_owned(),
+                        range,
+                    });
+                }
+            }
+            Event::Text(t) => {
+                if let Some((_, text, _)) = &mut heading_text {
+                    text.push_str(&t);
+                }
+            }
+            Event::Code(t) => {
+                if let Some((_, text, _)) = &mut heading_text {
+                    text.push_str(&t);
+                }
+                skip.push(range);
+            }
+            Event::Rule => doc.blocks.push(Block {
+                kind: BlockKind::Rule,
+                range,
+            }),
+            Event::InlineHtml(_)
+            | Event::Html(_)
+            | Event::InlineMath(_)
+            | Event::DisplayMath(_) => {
+                skip.push(range);
+            }
+            _ => {}
+        }
+    }
+    inline::scan(text, body_start, &mut skip, &mut doc);
+    if let Some(fm) = &doc.frontmatter {
+        doc.tags.extend(fm.tags());
+    }
+    doc
+}
+
+fn block_kind(tag: &MdTag) -> Option<BlockKind> {
+    Some(match tag {
+        MdTag::Paragraph => BlockKind::Paragraph,
+        MdTag::Heading { level, .. } => BlockKind::Heading(*level as u8),
+        MdTag::BlockQuote(_) => BlockKind::BlockQuote,
+        MdTag::CodeBlock(kind) => BlockKind::CodeBlock {
+            language: match kind {
+                CodeBlockKind::Fenced(info) => info.split_whitespace().next().map(str::to_owned),
+                CodeBlockKind::Indented => None,
+            },
+        },
+        MdTag::List(start) => BlockKind::List {
+            ordered: start.is_some(),
+        },
+        MdTag::Item => BlockKind::Item,
+        MdTag::Table(_) => BlockKind::Table,
+        MdTag::HtmlBlock => BlockKind::Html,
+        MdTag::FootnoteDefinition(_) => BlockKind::FootnoteDefinition,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests;

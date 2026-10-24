@@ -4,7 +4,7 @@ use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Color, Element, Length};
 use samar_core::Conflict;
 
-use crate::app::{Area, Message, Samar};
+use crate::app::{Area, IndexStatus, Message, Samar};
 use crate::editor_view;
 use crate::style;
 use crate::workspace::{Problem, Resolution};
@@ -190,6 +190,25 @@ impl Samar {
             None => items.push(part(
                 "Bez vaultu se text neukládá.".into(),
                 style::color(colors.warning),
+            )),
+        }
+
+        match &self.index_status {
+            IndexStatus::Idle => {}
+            IndexStatus::Running(None) => {
+                items.push(part("Indexuji…".into(), style::color(colors.muted)))
+            }
+            IndexStatus::Running(Some(progress)) => items.push(part(
+                format!("Indexuji {}/{}", progress.done, progress.total),
+                style::color(colors.muted),
+            )),
+            IndexStatus::Ready(count) => items.push(part(
+                format!("Index: {count} poznámek"),
+                style::color(colors.muted),
+            )),
+            IndexStatus::Failed(error) => items.push(part(
+                format!("Index selhal: {error}"),
+                style::color(colors.error),
             )),
         }
 

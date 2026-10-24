@@ -110,13 +110,26 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
 
 ## Index
 
-1. Při startu se načte `index.sqlite` a porovnají se `mtime` a velikost souborů.
-2. Přeparsují se jen změněné soubory, a to na pozadí (rayon).
-3. Za běhu sleduje změny watcher (`notify`), takže úpravy z jiných programů se projeví hned.
-4. Tabulky: `files`, `links (src, dst, kind)`, `tags`, `tasks`, `props (file, key, value)`,
-   `fts (obsah)`.
+`samar-md` rozparsuje poznámku (CommonMark + GFM přes `pulldown-cmark`, wikilinky, embedy, tagy,
+ID bloků, úkoly s metadaty a frontmatter; všechno s bajtovými pozicemi). `samar-index` z toho
+plní SQLite v `.samar/cache/index.sqlite`.
 
-Cíl: **studený start pod 300 ms** u vaultu s ~1000 poznámkami.
+1. Při startu se index otevře a porovnají se `mtime` a velikost souborů.
+2. Přeparsují se jen změněné soubory, paralelně (rayon), a zapíšou se jednou transakcí.
+3. Běží to na vlastním vlákně (`Indexer`), takže UI neblokuje; průběh je ve stavovém řádku.
+4. Za běhu watcher (`notify`) posílá změny indexeru, takže úpravy z jiných programů se projeví hned.
+5. Index s jinou verzí schématu nebo poškozený se zahodí a sestaví znovu (je to jen cache).
+
+Tabulky: `files` (cesta, mtime, velikost, název), `links (src, dst, kind, target, heading, block,
+alias, pos)`, `tags`, `props (file, key, value)`, `tasks` (stav, termíny, priorita, opakování…)
+a `fts` (FTS5, `unicode61 remove_diacritics 2`, takže „kun“ najde „kůň“).
+
+Cíl odkazu (`links.dst`) se rozpoznává po každé změně: přesná cesta bez `.md`, jinak krátký název
+(při shodě vyhrává nejkratší cesta), nakonec alias z frontmatteru. Neexistující cíl má `dst = NULL`.
+
+Cíl: **studený start pod 300 ms** u vaultu s ~1000 poznámkami. Měří ho
+`cargo bench -p samar-index`: otevření a kontrola nezměněných 1000 poznámek trvá ~3,5 ms,
+s 10 změněnými ~60 ms, sestavení od nuly ~410 ms (na pozadí).
 
 ## Editor
 
