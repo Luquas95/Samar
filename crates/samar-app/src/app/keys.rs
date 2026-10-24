@@ -44,6 +44,11 @@ pub(super) fn shortcut(key: &Key, modifiers: Modifiers) -> Option<Message> {
             Some(Message::OpenOverlay(OverlayKind::Palette))
         }
         Key::Character(character)
+            if modifiers.command() && !modifiers.shift() && character.eq_ignore_ascii_case("t") =>
+        {
+            Some(Message::OpenHome)
+        }
+        Key::Character(character)
             if modifiers.command() && !modifiers.shift() && character.eq_ignore_ascii_case("w") =>
         {
             Some(Message::CloseActiveTab)
@@ -112,6 +117,14 @@ mod tests {
             Some(Message::OpenOverlay(OverlayKind::Search))
         ));
         assert!(shortcut(&character("f"), Modifiers::CTRL).is_none());
+    }
+
+    #[test]
+    fn ctrl_t_opens_home_tab() {
+        assert!(matches!(
+            shortcut(&character("t"), Modifiers::CTRL),
+            Some(Message::OpenHome)
+        ));
     }
 
     #[test]
