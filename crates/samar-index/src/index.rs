@@ -1,0 +1,367 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::UNIX_EPOCH;
+
+use rayon::prelude::*;
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use samar_core::Vault;
+use samar_md::Document;
+
+use crate::error::IndexError;
+use crate::{resolve, schema};
+
+const DB_FILE: &str = "index.sqlite";
+
+/// Průběh indexace: kolik změněných souborů je zpracováno z kolika.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub done: usize,
+    pub total: usize,
+}
+
+/// Co udělala synchronizace s diskem.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SyncReport {
+    pub added: usize,
+    pub updated: usize,
+    pub removed: usize,
+    pub unchanged: usize,
+}
+
+impl SyncReport {
+    pub fn changed(&self) -> bool {
+        self.added + self.updated + self.removed > 0
+    }
+}
+
+/// SQLite index vaultu (`.samar/cache/index.sqlite`). Je to jen cache: při nesouladu
+/// verze nebo poškození se soubor zahodí a sestaví znovu.
+#[derive(Debug)]
+pub struct Index {
+    conn: Connection,
+    root: PathBuf,
+}
+
+/// Stav souboru na disku, podle kterého se pozná změna.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    mtime_ns: i64,
+    size: i64,
+}
+
+struct Parsed {
+    path: String,
+    stamp: Stamp,
+    title: String,
+    text: String,
+    doc: Document,
+}
+
+impl Index {
+    /// Otevře index vaultu; chybějící nebo nepoužitelný založí znovu.
+    pub fn open(vault: &Vault) -> Result<Self, IndexError> {
+        let db = vault.cache_dir().join(DB_FILE);
+        let conn = match open_connection(&db) {
+            Ok(conn) => conn,
+            Err(_) => {
+                // Poškozený nebo starý index nemá cenu opravovat, je to cache.
+                remove_database(&db);
+                open_connection(&db)?
+            }
+        };
+        Ok(Self {
+            conn,
+            root: vault.root().to_owned(),
+        })
+    }
+
+    /// Index jen v paměti, pro testy a nástroje.
+    pub fn in_memory(root: &Path) -> Result<Self, IndexError> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        schema::create(&conn)?;
+        Ok(Self {
+            conn,
+            root: root.to_owned(),
+        })
+    }
+
+    /// Porovná poznámky na disku s indexem (mtime + velikost) a přeparsuje jen změněné,
+    /// paralelně. Smazané odstraní. `progress` se volá z pracovních vláken.
+    pub fn sync(
+        &mut self,
+        vault: &Vault,
+        progress: &(dyn Fn(Progress) + Sync),
+    ) -> Result<SyncReport, IndexError> {
+        let notes = vault.list_notes()?;
+        let on_disk: Vec<(String, Option<Stamp>)> = notes
+            .into_par_iter()
+            .map(|path| {
+                let stamp = stamp(&self.root.join(&path));
+                (path, stamp)
+            })
+            .collect();
+
+        let known = self.stamps()?;
+        let mut report = SyncReport::default();
+        let mut changed = Vec::new();
+        for (path, stamp) in &on_disk {
+            let Some(stamp) = stamp else { continue };
+            match known.get(path) {
+                Some(old) if old == stamp => report.unchanged += 1,
+                Some(_) => {
+                    report.updated += 1;
+                    changed.push((path.as_str(), *stamp));
+                }
+                None => {
+                    report.added += 1;
+                    changed.push((path.as_str(), *stamp));
+                }
+            }
+        }
+        let present: std::collections::HashSet<&str> =
+            on_disk.iter().map(|(p, _)| p.as_str()).collect();
+        let removed: Vec<&str> = known
+            .keys()
+            .map(String::as_str)
+            .filter(|p| !present.contains(p))
+            .collect();
+        report.removed = removed.len();
+
+        let total = changed.len();
+        let done = AtomicUsize::new(0);
+        let step = (total / 100).max(1);
+        let parsed: Vec<Parsed> = changed
+            .par_iter()
+            .filter_map(|(path, stamp)| {
+                let parsed = read_and_parse(&self.root, path, *stamp);
+                let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                if n.is_multiple_of(step) || n == total {
+                    progress(Progress { done: n, total });
+                }
+                parsed
+            })
+            .collect();
+
+        if !report.changed() {
+            return Ok(report);
+        }
+        let tx = self.conn.transaction()?;
+        for path in removed {
+            delete_file(&tx, path)?;
+        }
+        for note in &parsed {
+            store(&tx, note)?;
+        }
+        resolve::links(&tx)?;
+        tx.commit()?;
+        Ok(report)
+    }
+
+    /// Přeindexuje jednu poznámku (změna ze sledování vaultu). Neexistující soubor z indexu odstraní.
+    pub fn update_file(&mut self, relative: &str) -> Result<(), IndexError> {
+        let path = self.root.join(relative);
+        let parsed = stamp(&path).and_then(|s| read_and_parse(&self.root, relative, s));
+        let tx = self.conn.transaction()?;
+        match &parsed {
+            Some(note) => store(&tx, note)?,
+            None => delete_file(&tx, relative)?,
+        }
+        resolve::links(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Odstraní poznámku z indexu.
+    pub fn remove_file(&mut self, relative: &str) -> Result<(), IndexError> {
+        let tx = self.conn.transaction()?;
+        delete_file(&tx, relative)?;
+        resolve::links(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn file_count(&self) -> Result<usize, IndexError> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))?;
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
+    fn stamps(&self) -> Result<HashMap<String, Stamp>, IndexError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path, mtime_ns, size FROM files")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                Stamp {
+                    mtime_ns: row.get(1)?,
+                    size: row.get(2)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+}
+
+fn open_connection(db: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open(db)?;
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+    )?;
+    let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version == 0 {
+        schema::create(&conn)?;
+    } else if !schema::is_current(&conn)? {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    // Rychlá kontrola, že databáze není poškozená.
+    conn.query_row("SELECT COUNT(*) FROM files", [], |row| row.get::<_, i64>(0))?;
+    Ok(conn)
+}
+
+fn remove_database(db: &Path) {
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = db.as_os_str().to_owned();
+        name.push(suffix);
+        // Chybějící soubor nevadí, o to jde.
+        let _ = fs::remove_file(PathBuf::from(name));
+    }
+}
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some(Stamp {
+        mtime_ns: i64::try_from(mtime.as_nanos()).ok()?,
+        size: i64::try_from(meta.len()).ok()?,
+    })
+}
+
+/// Přečte a rozparsuje poznámku. Soubor, který zmizel, se přeskočí (řeší to další synchronizace).
+fn read_and_parse(root: &Path, relative: &str, stamp: Stamp) -> Option<Parsed> {
+    let bytes = fs::read(root.join(relative)).ok()?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let doc = samar_md::parse(&text);
+    let title = doc
+        .headings
+        .iter()
+        .find(|h| h.level == 1)
+        .map(|h| h.text.clone())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| file_stem(relative).to_owned());
+    Some(Parsed {
+        path: relative.to_owned(),
+        stamp,
+        title,
+        text,
+        doc,
+    })
+}
+
+pub(crate) fn file_stem(relative: &str) -> &str {
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
+
+fn delete_file(tx: &Transaction, path: &str) -> rusqlite::Result<()> {
+    tx.prepare_cached("DELETE FROM fts WHERE rowid = (SELECT id FROM files WHERE path = ?1)")?
+        .execute([path])?;
+    tx.prepare_cached("DELETE FROM files WHERE path = ?1")?
+        .execute([path])?;
+    Ok(())
+}
+
+fn store(tx: &Transaction, note: &Parsed) -> rusqlite::Result<()> {
+    delete_file(tx, &note.path)?;
+    tx.prepare_cached("INSERT INTO files (path, mtime_ns, size, title) VALUES (?1, ?2, ?3, ?4)")?
+        .execute(params![
+            note.path,
+            note.stamp.mtime_ns,
+            note.stamp.size,
+            note.title
+        ])?;
+    let id = tx.last_insert_rowid();
+    tx.prepare_cached("INSERT INTO fts (rowid, title, body) VALUES (?1, ?2, ?3)")?
+        .execute(params![id, note.title, note.text])?;
+
+    let doc = &note.doc;
+    let pos = |range: &std::ops::Range<usize>| i64::try_from(range.start).unwrap_or(i64::MAX);
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO links (src, kind, target, heading, block, alias, pos)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?;
+        for link in &doc.links {
+            stmt.execute(params![
+                id,
+                link.kind.as_str(),
+                link.target,
+                link.heading,
+                link.block,
+                link.alias,
+                pos(&link.range)
+            ])?;
+        }
+    }
+    {
+        let mut stmt =
+            tx.prepare_cached("INSERT INTO tags (file, name, pos) VALUES (?1, ?2, ?3)")?;
+        for tag in &doc.tags {
+            stmt.execute(params![id, tag.name, tag.range.as_ref().map(pos)])?;
+        }
+    }
+    if let Some(frontmatter) = &doc.frontmatter {
+        let mut stmt =
+            tx.prepare_cached("INSERT INTO props (file, key, value) VALUES (?1, ?2, ?3)")?;
+        for property in &frontmatter.properties {
+            for value in &property.values {
+                stmt.execute(params![id, property.key, value])?;
+            }
+        }
+    }
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO tasks (file, line, depth, parent, status, title, text, due, scheduled,
+                                start, created, done, cancelled, priority, recurrence, task_id, depends_on)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+        )?;
+        for task in &doc.tasks {
+            let parent = task.parent.map(|p| doc.tasks[p].line as i64);
+            stmt.execute(params![
+                id,
+                task.line as i64,
+                task.depth as i64,
+                parent,
+                task.status.to_string(),
+                task.title,
+                task.text,
+                task.due,
+                task.scheduled,
+                task.start,
+                task.created,
+                task.done,
+                task.cancelled,
+                task.priority.map(|p| p as i64),
+                task.recurrence,
+                task.id,
+                task.depends_on
+            ])?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn file_id(conn: &Connection, path: &str) -> rusqlite::Result<Option<i64>> {
+    conn.query_row("SELECT id FROM files WHERE path = ?1", [path], |row| {
+        row.get(0)
+    })
+    .optional()
+}
