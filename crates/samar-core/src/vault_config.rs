@@ -1,17 +1,21 @@
 //! Čtení `vault/.samar/config.toml`. Zatím jen volby, které potřebuje navigace; celé schéma
 //! voleb a okno Nastavení přijdou podle ADR 0010 a tenhle soubor převezmou.
 
+use std::collections::BTreeMap;
 use std::fs;
 
 use serde::Deserialize;
 
 use crate::vault::Vault;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct VaultConfig {
     /// Poznámka otevřená při startu (relativní cesta, `.md` lze vynechat).
     #[serde(default)]
     pub homepage: Option<String>,
+    /// Přepsání klávesových zkratek: `[keys]` s dvojicemi `akce = "Ctrl+O"`.
+    #[serde(default)]
+    keys: BTreeMap<String, toml::Value>,
 }
 
 impl VaultConfig {
@@ -25,6 +29,21 @@ impl VaultConfig {
             .map(|page| page.trim().to_owned())
             .filter(|page| !page.is_empty());
         config
+    }
+
+    /// Přepsání zkratek z `[keys]` a varování k hodnotám, které nejsou text.
+    pub fn key_overrides(&self) -> (BTreeMap<String, String>, Vec<String>) {
+        let mut overrides = BTreeMap::new();
+        let mut warnings = Vec::new();
+        for (action, value) in &self.keys {
+            match value.as_str() {
+                Some(text) => {
+                    overrides.insert(action.clone(), text.to_owned());
+                }
+                None => warnings.push(format!("Zkratky: hodnota u akce „{action}“ musí být text.")),
+            }
+        }
+        (overrides, warnings)
     }
 
     /// Cesta homepage jako poznámky vaultu (doplní `.md`), je-li nastavená a existuje.
@@ -69,6 +88,21 @@ mod tests {
         assert_eq!(VaultConfig::load(&vault), VaultConfig::default());
         let (_dir, vault) = vault_with("homepage = \"  \"");
         assert_eq!(VaultConfig::load(&vault).homepage, None);
+    }
+
+    #[test]
+    fn reads_key_overrides_and_reports_non_text_values() {
+        let (_dir, vault) =
+            vault_with("homepage = \"D\"\n[keys]\nquick-switcher = \"Alt+O\"\nbad = 5\n");
+        let config = VaultConfig::load(&vault);
+        assert_eq!(config.homepage.as_deref(), Some("D"));
+        let (overrides, warnings) = config.key_overrides();
+        assert_eq!(
+            overrides.get("quick-switcher").map(String::as_str),
+            Some("Alt+O")
+        );
+        assert_eq!(overrides.len(), 1);
+        assert_eq!(warnings.len(), 1);
     }
 
     #[test]
