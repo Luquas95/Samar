@@ -10,6 +10,7 @@
 
 mod frontmatter;
 mod inline;
+mod rewrite;
 mod task;
 
 use std::ops::Range;
@@ -17,6 +18,7 @@ use std::ops::Range;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag as MdTag, TagEnd};
 
 pub use frontmatter::{Frontmatter, Property};
+pub use rewrite::rewrite_links;
 pub use task::{Priority, Task};
 
 /// Rozparsovaná poznámka.
