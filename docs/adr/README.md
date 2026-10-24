@@ -14,7 +14,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0008](0008-licence.md) | Licence MIT OR Apache-2.0 | Přijato |
 | [0009](0009-vestavene-moduly.md) | Vestavěné vypínatelné moduly místo pluginů | Přijato |
 | [0010](0010-nastaveni.md) | Nastavení: `config.toml` + generovaný panel | Přijato |
-| [0011](0011-ikony-a-barvy-ve-stromu.md) | Ikony a barvy ve stromu v `.samar/tree.toml` | Navrženo |
+| [0011](0011-ikony-a-barvy-ve-stromu.md) | Ikony a barvy ve stromu v `.samar/tree.toml` | Přijato |
 
 ## Jak přidat ADR
 
