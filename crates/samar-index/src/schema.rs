@@ -1,7 +1,7 @@
 use rusqlite::Connection;
 
 /// Verze schématu. Při změně se starý index zahodí a sestaví znovu (je to jen cache).
-pub(crate) const VERSION: i32 = 1;
+pub(crate) const VERSION: i32 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE files (
@@ -68,6 +68,9 @@ CREATE VIRTUAL TABLE fts USING fts5(
     title, body,
     tokenize = 'unicode61 remove_diacritics 2'
 );
+
+-- Slovník pro opravu překlepů při hledání.
+CREATE VIRTUAL TABLE fts_vocab USING fts5vocab(fts, 'row');
 ";
 
 /// Otevře schéma; vrátí `false`, pokud databáze má jinou verzi a je třeba ji založit znovu.

@@ -43,6 +43,11 @@ fn fold(c: char) -> char {
         .map_or(lower, |(_, to)| *to)
 }
 
+/// Text bez velikosti písmen a diakritiky (znak po znaku, takže má stejný počet znaků).
+pub fn fold_text(text: &str) -> String {
+    text.chars().map(fold).collect()
+}
+
 fn is_boundary(prev: Option<char>) -> bool {
     prev.is_none_or(|c| matches!(c, '/' | '-' | '_' | '.' | ' ' | '(' | '['))
 }

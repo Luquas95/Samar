@@ -1,6 +1,7 @@
 //! Dotazy nad indexem: backlinky, fulltext, tagy, úkoly, vlastnosti.
 
 use rusqlite::params;
+use samar_core::fold_text;
 
 use crate::error::IndexError;
 use crate::index::{Index, file_id};
@@ -42,6 +43,68 @@ pub struct IndexedTask {
     pub priority: Option<u8>,
 }
 
+/// Slovo jako předponový výraz FTS s ošetřenými uvozovkami.
+fn prefix_term(word: &str) -> String {
+    format!("\"{}\"*", word.replace('"', "\"\""))
+}
+
+/// Nejvýše tolik podobných slov se doplní k jednomu hledanému.
+const SIMILAR_LIMIT: usize = 8;
+
+/// Slova ze slovníku, která se od `word` liší o překlep (u delších slov o dva). Krátká slova
+/// (do tří znaků) se neopravují, shodovala by se s příliš mnoha slovy.
+fn similar_terms(vocabulary: &[String], word: &str) -> Vec<String> {
+    let word: Vec<char> = fold_text(word)
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    let max = match word.len() {
+        0..=3 => return Vec::new(),
+        4..=6 => 1,
+        _ => 2,
+    };
+    let mut found: Vec<(usize, &String)> = vocabulary
+        .iter()
+        .filter_map(|term| {
+            let chars: Vec<char> = term.chars().collect();
+            distance_within(&word, &chars, max).map(|d| (d, term))
+        })
+        .filter(|(distance, _)| *distance > 0)
+        .collect();
+    found.sort_by_key(|(distance, term)| (*distance, term.len()));
+    found
+        .into_iter()
+        .take(SIMILAR_LIMIT)
+        .map(|(_, term)| term.clone())
+        .collect()
+}
+
+/// Editační vzdálenost (vložení, smazání, záměna, prohození sousedních znaků), je-li nejvýše `max`.
+fn distance_within(a: &[char], b: &[char], max: usize) -> Option<usize> {
+    if a.len().abs_diff(b.len()) > max {
+        return None;
+    }
+    let mut previous2: Vec<usize> = Vec::new();
+    let mut previous: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut current = vec![i; b.len() + 1];
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut best = (previous[j] + 1)
+                .min(current[j - 1] + 1)
+                .min(previous[j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(previous2[j - 2] + 1);
+            }
+            current[j] = best;
+        }
+        previous2 = previous;
+        previous = current;
+    }
+    let distance = previous[b.len()];
+    (distance <= max).then_some(distance)
+}
+
 impl Index {
     /// Odkazy a embedy na poznámku `path` z jiných poznámek.
     pub fn backlinks(&self, path: &str) -> Result<Vec<Backlink>, IndexError> {
@@ -67,15 +130,44 @@ impl Index {
     }
 
     /// Fulltext přes názvy a obsah. Slova se hledají jako předpony, bez ohledu na diakritiku
-    /// a velikost písmen; výsledky řadí podle relevance.
+    /// a velikost písmen; výsledky řadí podle relevance. Když přesných shod není dost,
+    /// doplní poznámky se slovy, která se od hledaných liší o překlep nebo dva.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>, IndexError> {
-        let terms: Vec<String> = query
-            .split_whitespace()
-            .map(|word| format!("\"{}\"*", word.replace('"', "\"\"")))
-            .collect();
-        if terms.is_empty() {
+        let words: Vec<&str> = query.split_whitespace().collect();
+        if words.is_empty() {
             return Ok(Vec::new());
         }
+        let exact: Vec<String> = words.iter().map(|word| prefix_term(word)).collect();
+        let mut hits = self.run_match(&exact.join(" "), limit)?;
+        if hits.len() >= limit {
+            return Ok(hits);
+        }
+
+        let vocabulary = self.vocabulary()?;
+        let groups: Vec<String> = words
+            .iter()
+            .map(|word| {
+                let mut alternatives = vec![prefix_term(word)];
+                alternatives.extend(
+                    similar_terms(&vocabulary, word)
+                        .into_iter()
+                        .map(|term| format!("\"{term}\"")),
+                );
+                format!("({})", alternatives.join(" OR "))
+            })
+            .collect();
+        for hit in self.run_match(&groups.join(" AND "), limit)? {
+            if hits.len() >= limit {
+                break;
+            }
+            if !hits.iter().any(|known| known.path == hit.path) {
+                hits.push(hit);
+            }
+        }
+        Ok(hits)
+    }
+
+    fn run_match(&self, expression: &str, limit: usize) -> Result<Vec<SearchHit>, IndexError> {
         let mut stmt = self.conn().prepare(
             "SELECT f.path, f.title, snippet(fts, 1, '[', ']', '…', 12)
              FROM fts JOIN files f ON f.id = fts.rowid
@@ -83,13 +175,20 @@ impl Index {
              ORDER BY bm25(fts, 5.0, 1.0)
              LIMIT ?2",
         )?;
-        let rows = stmt.query_map(params![terms.join(" "), limit as i64], |row| {
+        let rows = stmt.query_map(params![expression, limit as i64], |row| {
             Ok(SearchHit {
                 path: row.get(0)?,
                 title: row.get(1)?,
                 snippet: row.get(2)?,
             })
         })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Všechna slova z indexu (už bez diakritiky a malými písmeny).
+    fn vocabulary(&self) -> Result<Vec<String>, IndexError> {
+        let mut stmt = self.conn().prepare("SELECT term FROM fts_vocab")?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

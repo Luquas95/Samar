@@ -336,3 +336,73 @@ fn does_not_block_on_fifo_named_like_a_note() {
     assert_eq!(sync(&mut index, &vault).added, 0);
     assert_eq!(index.file_count().unwrap(), 0);
 }
+
+#[test]
+fn full_text_search_tolerates_typos() {
+    let (_dir, vault) = vault();
+    write(
+        &vault,
+        "Kůň.md",
+        "# Kůň\nPříliš žluťoučký kůň úpěl ďábelské ódy.\n",
+    );
+    write(&vault, "Jiná.md", "# Jiná\nNic o zvířatech.\n");
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+
+    // Chybějící a prohozené písmeno, u dlouhého slova dva překlepy.
+    for typo in [
+        "zlutoucky",
+        "zlutocuky",
+        "zltoucky",
+        "zlutouckyy",
+        "abelske",
+    ] {
+        let hits = index.search(typo, 10).unwrap();
+        assert_eq!(hits.len(), 1, "{typo}");
+        assert_eq!(hits[0].path, "Kůň.md");
+    }
+    // Příliš vzdálené nebo krátké slovo se neopravuje.
+    assert!(index.search("zvuk", 10).unwrap().is_empty());
+    assert!(index.search("nac", 10).unwrap().is_empty());
+}
+
+#[test]
+fn typo_tolerance_keeps_exact_hits_first() {
+    let (_dir, vault) = vault();
+    write(&vault, "a.md", "# A\nsamar notes\n");
+    write(&vault, "b.md", "# B\nsamor notes\n");
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+
+    let hits = index.search("samar", 10).unwrap();
+    let paths: Vec<&str> = hits.iter().map(|h| h.path.as_str()).collect();
+    assert_eq!(paths, ["a.md", "b.md"]);
+    assert_eq!(index.search("samar", 1).unwrap().len(), 1);
+}
+
+#[test]
+fn indexer_answers_only_the_latest_search_of_a_burst() {
+    let (_dir, vault) = vault();
+    write(&vault, "a.md", "# A\nžluťoučký kůň\n");
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let indexer = Indexer::spawn(&vault, move |event| {
+        let _ = tx.lock().unwrap().send(event);
+    });
+    loop {
+        let event = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        if matches!(event, IndexEvent::Synced(_)) {
+            break;
+        }
+    }
+    indexer.search(1, "zlutoucky", 10);
+    indexer.search(2, "zltoucky", 10);
+    let mut answers = Vec::new();
+    while let Ok(event) = rx.recv_timeout(Duration::from_millis(500)) {
+        if let IndexEvent::Found { id, hits } = event {
+            answers.push((id, hits.unwrap().len()));
+        }
+    }
+    // Druhé hledání je vždy zodpovězeno; první jen když ho vlákno stihlo před zařazením druhého.
+    assert_eq!(answers.last(), Some(&(2, 1)));
+}

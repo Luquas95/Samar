@@ -543,6 +543,7 @@ impl Samar {
             }
             // Dílčí aktualizace po změně souboru nemění počet ani nezdržuje.
             IndexEvent::Updated => {}
+            IndexEvent::Found { id, hits } => self.search_found(id, hits),
             IndexEvent::Failed(error) => self.index_status = IndexStatus::Failed(error),
         }
     }
