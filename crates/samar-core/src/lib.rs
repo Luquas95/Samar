@@ -7,8 +7,11 @@
 mod atomic;
 mod autosave;
 mod error;
+mod fileops;
 mod recent;
 mod session;
+mod tree;
+mod tree_style;
 mod vault;
 mod watch;
 
@@ -17,5 +20,7 @@ pub use autosave::Autosave;
 pub use error::VaultError;
 pub use recent::RecentVaults;
 pub use session::{Conflict, ContentHash, External, NoteSession, SaveError};
+pub use tree::{SortMode, TreeEntry};
+pub use tree_style::TreeStyle;
 pub use vault::Vault;
 pub use watch::{EventKind, VaultEvent, VaultWatcher, watch};

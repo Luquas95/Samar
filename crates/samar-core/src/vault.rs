@@ -109,9 +109,27 @@ impl Vault {
         notes.sort_by_cached_key(|path| (path.to_lowercase(), path.clone()));
         Ok(notes)
     }
+
+    /// Všechny viditelné soubory ve vaultu (poznámky i přílohy) jako relativní cesty,
+    /// řazené jako [`Vault::list_notes`].
+    pub fn list_files(&self) -> Result<Vec<String>, VaultError> {
+        let mut files = Vec::new();
+        collect(&self.root, "", &mut files, &|_| true)?;
+        files.sort_by_cached_key(|path| (path.to_lowercase(), path.clone()));
+        Ok(files)
+    }
 }
 
 fn collect_notes(dir: &Path, prefix: &str, notes: &mut Vec<String>) -> Result<(), VaultError> {
+    collect(dir, prefix, notes, &is_markdown)
+}
+
+fn collect(
+    dir: &Path,
+    prefix: &str,
+    notes: &mut Vec<String>,
+    wanted: &dyn Fn(&str) -> bool,
+) -> Result<(), VaultError> {
     let entries = fs::read_dir(dir).map_err(|e| VaultError::io(dir, e))?;
     for entry in entries {
         let entry = entry.map_err(|e| VaultError::io(dir, e))?;
@@ -124,8 +142,8 @@ fn collect_notes(dir: &Path, prefix: &str, notes: &mut Vec<String>) -> Result<()
             continue;
         };
         if kind.is_dir() {
-            collect_notes(&entry.path(), &format!("{relative}/"), notes)?;
-        } else if kind.is_file() && is_markdown(&name) {
+            collect(&entry.path(), &format!("{relative}/"), notes, wanted)?;
+        } else if kind.is_file() && wanted(&name) {
             notes.push(relative);
         }
     }
