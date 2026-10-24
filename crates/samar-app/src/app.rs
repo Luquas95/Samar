@@ -19,6 +19,8 @@ use crate::fonts::{self, Resolved, SystemFonts};
 use crate::workspace::{Resolution, Saved, Workspace};
 use crate::{icon, style};
 
+pub(crate) mod tree;
+
 const TITLE: &str = "Samar";
 /// Proměnná prostředí s cestou k vlastnímu `theme.toml` (jinak `~/.config/samar/theme.toml`).
 const THEME_ENV: &str = "SAMAR_THEME";
@@ -79,15 +81,63 @@ pub(crate) enum Message {
     PickVault,
     VaultPicked(Option<PathBuf>),
     OpenVault(PathBuf),
-    /// Otevře poznámku (cesta relativní k vaultu).
-    OpenNote(String),
     VaultEvents(Vec<VaultEvent>),
     /// Zpráva z indexu běžícího na pozadí.
     Index(IndexEvent),
     Resolve(Resolution),
+    CycleSort,
+    /// Pravé tlačítko na položce stromu (`""` = kořen vaultu); otevře kontextové menu.
+    ContextMenu(String),
+    CloseMenu,
+    /// Volba z kontextového menu nad položkou `path`.
+    MenuPick(MenuItem, String),
+    PromptInput(String),
+    PromptSubmit,
+    PromptCancel,
+    SetIcon(String, Option<String>),
+    SetColor(String, Option<String>),
+    /// Stisk levého tlačítka na řádku stromu: začátek tažení nebo kliknutí.
+    DragStart(String),
+    /// Ukazatel vstoupil na řádek stromu (`""` = kořen vaultu).
+    HoverEnter(String),
+    HoverLeave(String),
+    /// Levé tlačítko bylo uvolněno kdekoli v okně.
+    PointerReleased,
     /// Uplynul krok kontroly automatického ukládání.
     Tick(Instant),
     CloseRequested,
+}
+
+/// Položky kontextového menu stromu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MenuItem {
+    NewNote,
+    NewFolder,
+    Rename,
+    Trash,
+    Style,
+}
+
+impl MenuItem {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::NewNote => "Nová poznámka",
+            Self::NewFolder => "Nová složka",
+            Self::Rename => "Přejmenovat",
+            Self::Trash => "Smazat (do koše)",
+            Self::Style => "Ikona a barva…",
+        }
+    }
+}
+
+/// Dotaz pod stromem: zadání názvu, potvrzení smazání nebo výběr ikony a barvy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Prompt {
+    NewNote { parent: String },
+    NewFolder { parent: String },
+    Rename { path: String },
+    ConfirmTrash { path: String },
+    Style { path: String },
 }
 
 /// Co ukazuje stavový řádek o indexu vaultu.
@@ -124,6 +174,14 @@ pub(crate) struct Samar {
     pub(crate) index_status: IndexStatus,
     /// Chyba mimo otevřenou poznámku (např. vault nejde otevřít).
     pub(crate) notice: Option<String>,
+    /// Otevřené kontextové menu (cesta položky, `""` = kořen).
+    pub(crate) menu: Option<String>,
+    pub(crate) prompt: Option<Prompt>,
+    pub(crate) prompt_input: String,
+    /// Řádek stromu pod ukazatelem.
+    pub(crate) hover: Option<String>,
+    /// Položka, na které bylo stisknuto tlačítko a ještě nebylo uvolněno.
+    pub(crate) drag: Option<String>,
     /// Zavření okna bylo jednou odmítnuto kvůli neuloženým změnám; podruhé už projde.
     close_blocked: bool,
 }
@@ -189,6 +247,11 @@ impl Samar {
             indexer: None,
             index_status: IndexStatus::Idle,
             notice: None,
+            menu: None,
+            prompt: None,
+            prompt_input: String::new(),
+            hover: None,
+            drag: None,
             close_blocked: false,
         };
         (app, Task::none())
@@ -247,6 +310,14 @@ impl Samar {
                 watch_vault,
             ));
         }
+        if self.workspace.is_some() {
+            subscriptions.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                    iced::mouse::Button::Left,
+                )) => Some(Message::PointerReleased),
+                _ => None,
+            }));
+        }
         if self.autosave.is_pending() {
             subscriptions.push(Subscription::run_with(AUTOSAVE_POLL, ticks));
         }
@@ -274,7 +345,6 @@ impl Samar {
                 return self.open_vault(&path);
             }
             Message::VaultPicked(None) => {}
-            Message::OpenNote(relative) => self.open_note(&relative),
             Message::Index(event) => self.apply_index_event(event),
             Message::VaultEvents(events) => {
                 if let Some(indexer) = &self.indexer {
@@ -294,6 +364,33 @@ impl Samar {
                     self.autosave.clear();
                 }
             }
+            Message::CycleSort => {
+                if let Some(workspace) = &mut self.workspace {
+                    workspace.cycle_sort();
+                }
+            }
+            Message::ContextMenu(path) => {
+                self.menu = Some(path);
+                self.prompt = None;
+            }
+            Message::CloseMenu => self.menu = None,
+            Message::MenuPick(item, path) => return self.menu_pick(item, path),
+            Message::PromptInput(text) => self.prompt_input = text,
+            Message::PromptSubmit => self.prompt_submit(),
+            Message::PromptCancel => {
+                self.prompt = None;
+                self.prompt_input.clear();
+            }
+            Message::SetIcon(path, icon) => self.set_style(&path, Some(icon), None),
+            Message::SetColor(path, color) => self.set_style(&path, None, Some(color)),
+            Message::DragStart(path) => self.drag_start(path),
+            Message::HoverEnter(path) => self.hover = Some(path),
+            Message::HoverLeave(path) => {
+                if self.hover.as_ref() == Some(&path) {
+                    self.hover = None;
+                }
+            }
+            Message::PointerReleased => self.pointer_released(),
             Message::Tick(now) => {
                 if self.autosave.is_due(now) {
                     self.autosave.clear();
@@ -365,6 +462,10 @@ impl Samar {
                 self.index_status = IndexStatus::Running(None);
                 self.workspace = Some(workspace);
                 self.notice = None;
+                self.menu = None;
+                self.prompt = None;
+                self.hover = None;
+                self.drag = None;
                 Task::run(rx, Message::Index)
             }
             Err(error) => {
@@ -577,11 +678,12 @@ mod tests {
 
         let _ = app.update(Message::OpenVault(dir.path().to_owned()));
         let workspace = app.workspace.as_ref().unwrap();
-        assert_eq!(workspace.notes(), ["Projekty/Samar.md", "Úvod.md"]);
+        let rows: Vec<_> = workspace.rows().iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(rows, ["Projekty", "Úvod.md"]);
         assert_eq!(app.recent.paths().len(), 1);
         assert!(app.title().starts_with("Samar — "));
 
-        let _ = app.update(Message::OpenNote("Úvod.md".into()));
+        app.open_note("Úvod.md");
         assert_eq!(app.editor.editor().text(), "ahoj");
         assert!(app.title().ends_with("— Úvod.md"));
         type_text(&mut app, "x");
@@ -593,7 +695,7 @@ mod tests {
         let dir = vault_dir(&[("a.md", "")]);
         let mut app = app();
         let _ = app.update(Message::OpenVault(dir.path().to_owned()));
-        let _ = app.update(Message::OpenNote("a.md".into()));
+        app.open_note("a.md");
         let file = dir.path().join("a.md");
 
         type_text(&mut app, "Příliš žluťoučký kůň");
@@ -612,7 +714,7 @@ mod tests {
         let dir = vault_dir(&[("a.md", "")]);
         let mut app = app();
         let _ = app.update(Message::OpenVault(dir.path().to_owned()));
-        let _ = app.update(Message::OpenNote("a.md".into()));
+        app.open_note("a.md");
         type_text(&mut app, "rozepsáno");
         let _ = app.update(Message::CloseRequested);
         assert_eq!(
@@ -626,7 +728,7 @@ mod tests {
         let dir = vault_dir(&[("a.md", "1")]);
         let mut app = app();
         let _ = app.update(Message::OpenVault(dir.path().to_owned()));
-        let _ = app.update(Message::OpenNote("a.md".into()));
+        app.open_note("a.md");
         type_text(&mut app, "moje ");
         fs::write(dir.path().join("a.md"), "cizí").unwrap();
         let _ = app.update(Message::VaultEvents(vec![VaultEvent {
@@ -691,7 +793,7 @@ mod tests {
         let mut app = app();
         let _ = app.open_from_argument(&dir.path().join("Základy.md"));
         assert_eq!(app.editor.editor().text(), "# Základy");
-        assert_eq!(app.workspace.as_ref().unwrap().notes().len(), 2);
+        assert_eq!(app.workspace.as_ref().unwrap().rows().len(), 2);
 
         let mut other = self::app();
         let _ = other.open_from_argument(dir.path());
@@ -713,7 +815,7 @@ mod tests {
         }
         let mut app = app();
         let _ = app.update(Message::OpenVault(root));
-        let _ = app.update(Message::OpenNote("Základy.md".into()));
+        app.open_note("Základy.md");
         let mut ui = iced_test::Simulator::with_size(
             Settings::default(),
             Size::new(1280.0, 800.0),
@@ -726,5 +828,121 @@ mod tests {
         );
         fs::create_dir_all(Path::new(path).parent().expect("složka")).expect("složka");
         assert!(snapshot.matches_image(path).expect("uložení selhalo"));
+    }
+
+    fn open_vault_with(files: &[(&str, &str)]) -> (tempfile::TempDir, Samar) {
+        let dir = vault_dir(files);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        (dir, app)
+    }
+
+    /// Stisk a uvolnění tlačítka myši na řádku `path`.
+    fn click(app: &mut Samar, path: &str) {
+        let _ = app.update(Message::HoverEnter(path.into()));
+        let _ = app.update(Message::DragStart(path.into()));
+        let _ = app.update(Message::PointerReleased);
+    }
+
+    /// Tažení z řádku `from` na řádek `to` (`""` = kořen).
+    fn drag(app: &mut Samar, from: &str, to: &str) {
+        let _ = app.update(Message::HoverEnter(from.into()));
+        let _ = app.update(Message::DragStart(from.into()));
+        let _ = app.update(Message::HoverLeave(from.into()));
+        let _ = app.update(Message::HoverEnter(to.into()));
+        let _ = app.update(Message::PointerReleased);
+    }
+
+    #[test]
+    fn clicking_a_folder_toggles_it_and_clicking_a_note_opens_it() {
+        let (_dir, mut app) = open_vault_with(&[("P/a.md", "obsah")]);
+        click(&mut app, "P");
+        assert!(app.workspace.as_ref().unwrap().is_expanded("P"));
+        click(&mut app, "P/a.md");
+        assert_eq!(app.editor.editor().text(), "obsah");
+        click(&mut app, "P");
+        assert!(!app.workspace.as_ref().unwrap().is_expanded("P"));
+    }
+
+    #[test]
+    fn dragging_moves_into_folders_and_to_the_root_and_fixes_links() {
+        let (dir, mut app) = open_vault_with(&[
+            ("a.md", "viz [[Cíl/b]]"),
+            ("Cíl/b.md", "x"),
+            ("Jiná/c.md", "y"),
+        ]);
+        drag(&mut app, "a.md", "Jiná");
+        assert!(dir.path().join("Jiná/a.md").is_file());
+        // Puštění na soubor přesune do jeho složky.
+        drag(&mut app, "Jiná/a.md", "Cíl/b.md");
+        assert!(dir.path().join("Cíl/a.md").is_file());
+        drag(&mut app, "Cíl/a.md", "");
+        assert!(dir.path().join("a.md").is_file());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "viz [[Cíl/b]]"
+        );
+
+        drag(&mut app, "Cíl/b.md", "Jiná");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "viz [[Jiná/b]]"
+        );
+        assert_eq!(app.notice, None);
+    }
+
+    #[test]
+    fn dropping_a_folder_onto_itself_or_its_child_is_refused() {
+        let (dir, mut app) = open_vault_with(&[("P/Q/a.md", "x")]);
+        click(&mut app, "P");
+        drag(&mut app, "P", "P/Q");
+        assert!(dir.path().join("P/Q/a.md").is_file());
+        assert!(app.notice.is_some());
+    }
+
+    #[test]
+    fn context_menu_prompts_create_rename_and_style() {
+        let (dir, mut app) = open_vault_with(&[("P/a.md", "x")]);
+        let _ = app.update(Message::ContextMenu("P".into()));
+        assert_eq!(app.menu.as_deref(), Some("P"));
+        let _ = app.update(Message::MenuPick(MenuItem::NewNote, "P".into()));
+        assert!(app.menu.is_none());
+        let _ = app.update(Message::PromptInput("Nová".into()));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(dir.path().join("P/Nová.md").is_file());
+        assert!(app.prompt.is_none());
+        assert_eq!(
+            app.workspace.as_ref().unwrap().note().unwrap().relative(),
+            "P/Nová.md"
+        );
+
+        // Nová složka vedle souboru vznikne v jeho složce.
+        let _ = app.update(Message::MenuPick(MenuItem::NewFolder, "P/a.md".into()));
+        let _ = app.update(Message::PromptInput("Pod".into()));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(dir.path().join("P/Pod").is_dir());
+
+        // Přejmenování je předvyplněné bez přípony a chyba nechá dotaz otevřený.
+        let _ = app.update(Message::MenuPick(MenuItem::Rename, "P/a.md".into()));
+        assert_eq!(app.prompt_input, "a");
+        let _ = app.update(Message::PromptInput("Nová".into()));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(app.notice.as_deref().unwrap().contains("už existuje"));
+        assert!(app.prompt.is_some());
+        let _ = app.update(Message::PromptInput("b".into()));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(dir.path().join("P/b.md").is_file());
+        assert_eq!(app.notice, None);
+
+        let _ = app.update(Message::MenuPick(MenuItem::Style, "P".into()));
+        let _ = app.update(Message::SetIcon("P".into(), Some("★".into())));
+        let _ = app.update(Message::SetColor("P".into(), Some("#e06c75".into())));
+        let style = app.workspace.as_ref().unwrap().style();
+        assert_eq!(
+            (style.icon("P"), style.color("P")),
+            (Some("★"), Some("#e06c75"))
+        );
+        let _ = app.update(Message::PromptCancel);
+        assert!(app.prompt.is_none());
     }
 }
