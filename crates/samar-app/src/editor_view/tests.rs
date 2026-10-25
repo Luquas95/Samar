@@ -401,3 +401,12 @@ fn ctrl_click_adds_a_cursor_and_select_next_adds_a_selection_rect() {
     state.apply(Action::SelectNext);
     assert_eq!(state.selection_rects().len(), 2);
 }
+
+#[test]
+fn a_suspended_editor_wakes_up_on_click() {
+    let mut state = state("abc");
+    state.set_suspended(true);
+    assert!(state.is_suspended());
+    click_at(&mut state, 1.0, 3.0);
+    assert!(!state.is_suspended());
+}

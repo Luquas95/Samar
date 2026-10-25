@@ -559,7 +559,11 @@ impl Samar {
             Message::OverlayMove(delta) => self.overlay_move(delta),
             Message::OverlayAccept => return self.overlay_accept(None),
             Message::OverlayPick(index) => return self.overlay_accept(Some(index)),
-            Message::OverlayClose => self.overlay = None,
+            Message::OverlayClose => {
+                if self.overlay.take().is_some() {
+                    self.editor.request_focus();
+                }
+            }
             Message::Noop => {}
             Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
             Message::ActivateTab(index) => {

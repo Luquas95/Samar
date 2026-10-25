@@ -115,6 +115,10 @@ pub struct EditorState {
     /// Nalezené shody (hledání v poznámce) jako rozsahy znaků a ta aktuální.
     highlights: Vec<Range<usize>>,
     current_highlight: Option<usize>,
+    /// Vstup patří jinému prvku (pole hledání), editor klávesy ignoruje, dokud se do něj nekliknul.
+    suspended: bool,
+    /// Zvyšuje se, když má widget znovu převzít fokus (po zavření hledání).
+    focus_epoch: u64,
     /// Barvy zvýraznění Markdownu; bez nich je text obyčejný.
     syntax: Option<SyntaxColors>,
     highlighter: Highlighter,
@@ -167,9 +171,30 @@ impl EditorState {
             goal_x: None,
             highlights: Vec::new(),
             current_highlight: None,
+            suspended: false,
+            focus_epoch: 0,
             syntax,
             highlighter,
         }
+    }
+
+    /// Uspí vstup z klávesnice (fokus je jinde); klik do editoru ho probudí.
+    pub fn set_suspended(&mut self, suspended: bool) {
+        self.suspended = suspended;
+    }
+
+    /// Požádá widget, aby znovu převzal fokus a probudí vstup z klávesnice.
+    pub fn request_focus(&mut self) {
+        self.suspended = false;
+        self.focus_epoch += 1;
+    }
+
+    pub fn focus_epoch(&self) -> u64 {
+        self.focus_epoch
+    }
+
+    pub fn is_suspended(&self) -> bool {
+        self.suspended
     }
 
     /// Zapne (nebo vypne) zvýraznění Markdownu s danými barvami.
@@ -312,6 +337,7 @@ impl EditorState {
                 kind,
                 extend,
             } => {
+                self.suspended = false;
                 let index = self.index_at(point);
                 let anchor = self.editor.selection().anchor;
                 match kind {
@@ -336,6 +362,7 @@ impl EditorState {
                 self.keep_cursor_visible();
             }
             Action::AddCursor(point) => {
+                self.suspended = false;
                 let index = self.index_at(point);
                 self.editor.add_cursor(index);
                 self.goal_x = None;
