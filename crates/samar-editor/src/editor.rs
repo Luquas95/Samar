@@ -6,6 +6,9 @@ use crate::history::{Change, CharClass, EditKind, History};
 use crate::motion::{self, Movement};
 use crate::selection::Selection;
 
+mod multi;
+mod smart;
+
 /// Náhrada řádků po úpravě: řádky `first_line..first_line + removed_lines` původního textu
 /// jsou teď řádky `first_line..first_line + inserted_lines`. Podle toho si widget
 /// přepočítá sazbu jen pro změněné řádky, ne pro celý dokument.
@@ -21,6 +24,8 @@ pub struct LineEdit {
 pub struct Editor {
     buffer: Buffer,
     selection: Selection,
+    /// Další kurzory a výběry (více kurzorů); primární je `selection`.
+    extra: Vec<Selection>,
     /// Sloupec, který se drží při svislém pohybu přes kratší řádky.
     goal_column: Option<usize>,
     history: History,
@@ -58,6 +63,9 @@ impl Editor {
     }
 
     pub fn selected_text(&self) -> Option<String> {
+        if !self.extra.is_empty() {
+            return self.joined_selected_text();
+        }
         (!self.selection.is_empty()).then(|| self.buffer.slice(self.selection.range()))
     }
 
@@ -71,6 +79,7 @@ impl Editor {
     /// Nastaví výběr (indexy se oříznou na dokument). Přeruší slučování úprav.
     pub fn set_selection(&mut self, anchor: usize, head: usize) {
         let len = self.buffer.len_chars();
+        self.extra.clear();
         self.selection = Selection {
             anchor: anchor.min(len),
             head: head.min(len),
@@ -98,11 +107,31 @@ impl Editor {
 
     /// Posune kurzor; s `extend` roztahuje výběr, jinak ho zruší.
     pub fn move_cursor(&mut self, movement: Movement, extend: bool) {
-        let Selection { anchor, head } = self.selection;
-        let selection = self.selection;
+        if !self.extra.is_empty() {
+            self.move_all(movement, extend);
+            return;
+        }
+        let Selection { anchor, .. } = self.selection;
+        let (target, goal) = self.target_of(self.selection, movement, extend, self.goal_column);
+        self.selection = Selection {
+            anchor: if extend { anchor } else { target },
+            head: target,
+        };
+        self.goal_column = goal;
+        self.history.seal();
+    }
+
+    /// Kam se přesune kurzor výběru při pohybu; druhá hodnota je cílový sloupec svislého pohybu.
+    fn target_of(
+        &self,
+        selection: Selection,
+        movement: Movement,
+        extend: bool,
+        goal_column: Option<usize>,
+    ) -> (usize, Option<usize>) {
+        let head = selection.head;
         let buffer = &self.buffer;
         let mut goal = None;
-
         let target = match movement {
             Movement::Left if !extend && !selection.is_empty() => selection.start(),
             Movement::Right if !extend && !selection.is_empty() => selection.end(),
@@ -119,7 +148,7 @@ impl Editor {
             Movement::DocEnd => buffer.len_chars(),
             Movement::Up | Movement::Down => {
                 let position = buffer.position(head);
-                let column = self.goal_column.unwrap_or(position.column);
+                let column = goal_column.unwrap_or(position.column);
                 goal = Some(column);
                 match movement {
                     Movement::Up if position.line == 0 => 0,
@@ -135,13 +164,7 @@ impl Editor {
                 }
             }
         };
-
-        self.selection = Selection {
-            anchor: if extend { anchor } else { target },
-            head: target,
-        };
-        self.goal_column = goal;
-        self.history.seal();
+        (target, goal)
     }
 
     // ---- úpravy textu ----
@@ -150,6 +173,10 @@ impl Editor {
     pub fn insert(&mut self, text: &str) {
         let text = normalize_newlines(text);
         if text.is_empty() {
+            return;
+        }
+        if !self.extra.is_empty() {
+            self.insert_each(&text);
             return;
         }
         let mut chars = text.chars();
@@ -164,11 +191,18 @@ impl Editor {
 
     /// Smaže výběr, jinak grafém před kurzorem.
     pub fn backspace(&mut self) {
+        if !self.extra.is_empty() {
+            self.delete_each(true, false);
+            return;
+        }
         if !self.selection.is_empty() {
             self.delete_selection();
             return;
         }
         let head = self.selection.head;
+        if self.delete_empty_pair() {
+            return;
+        }
         let start = motion::prev_grapheme(&self.buffer, head);
         if start < head {
             self.replace(start..head, "", EditKind::Backspace);
@@ -177,6 +211,10 @@ impl Editor {
 
     /// Smaže výběr, jinak grafém za kurzorem.
     pub fn delete(&mut self) {
+        if !self.extra.is_empty() {
+            self.delete_each(false, false);
+            return;
+        }
         if !self.selection.is_empty() {
             self.delete_selection();
             return;
@@ -189,6 +227,10 @@ impl Editor {
     }
 
     pub fn delete_word_backward(&mut self) {
+        if !self.extra.is_empty() {
+            self.delete_each(true, true);
+            return;
+        }
         if !self.selection.is_empty() {
             self.delete_selection();
             return;
@@ -199,6 +241,10 @@ impl Editor {
     }
 
     pub fn delete_word_forward(&mut self) {
+        if !self.extra.is_empty() {
+            self.delete_each(false, true);
+            return;
+        }
         if !self.selection.is_empty() {
             self.delete_selection();
             return;
@@ -210,9 +256,63 @@ impl Editor {
 
     /// Smaže výběr a vrátí jeho text (vyjmout).
     pub fn delete_selection(&mut self) -> Option<String> {
+        if !self.extra.is_empty() {
+            let text = self.joined_selected_text()?;
+            self.edit_each(|_, selection| {
+                if selection.is_empty() {
+                    multi::Edit::nothing(selection.head)
+                } else {
+                    multi::Edit::replace(selection.range(), String::new())
+                }
+            });
+            return Some(text);
+        }
         let text = self.selected_text()?;
         self.replace(self.selection.range(), "", EditKind::Other);
         Some(text)
+    }
+
+    /// Nahradí `range` textem `text` jednou úpravou (jedno undo) a kurzor dá za vložený text.
+    pub fn replace_range(&mut self, range: Range<usize>, text: &str) {
+        let end = self.buffer.len_chars();
+        self.replace(
+            range.start.min(end)..range.end.min(end),
+            &normalize_newlines(text),
+            EditKind::Other,
+        );
+    }
+
+    /// Nahradí všechny shody jednou úpravou (jedno undo); mění se jen úsek mezi první a poslední
+    /// změnou. Vrací počet nahrazených shod.
+    pub fn replace_all(&mut self, search: &crate::Search, template: &str) -> usize {
+        let old = self.text();
+        let (new, count) = search.replace_all(&old, template);
+        if count == 0 || new == old {
+            return count;
+        }
+        let new = normalize_newlines(&new).into_owned();
+        let prefix = old
+            .chars()
+            .zip(new.chars())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let suffix = old
+            .chars()
+            .rev()
+            .zip(new.chars().rev())
+            .take_while(|(a, b)| a == b)
+            .count()
+            .min(old.chars().count() - prefix)
+            .min(new.chars().count() - prefix);
+        let old_len = old.chars().count();
+        let new_len = new.chars().count();
+        let inserted: String = new
+            .chars()
+            .skip(prefix)
+            .take(new_len - prefix - suffix)
+            .collect();
+        self.replace(prefix..old_len - suffix, &inserted, EditKind::Other);
+        count
     }
 
     // ---- undo / redo ----
@@ -225,6 +325,7 @@ impl Editor {
         for change in group.changes.iter().rev() {
             self.apply(change.at, change.inserted.chars().count(), &change.removed);
         }
+        self.extra.clear();
         self.selection = clamp(group.before, self.buffer.len_chars());
         self.goal_column = None;
         self.history.push_redo(group);
@@ -239,6 +340,7 @@ impl Editor {
         for change in &group.changes {
             self.apply(change.at, change.removed.chars().count(), &change.inserted);
         }
+        self.extra.clear();
         self.selection = clamp(group.after, self.buffer.len_chars());
         self.goal_column = None;
         self.history.push_undo(group);
@@ -248,10 +350,17 @@ impl Editor {
     // ---- vnitřek ----
 
     fn replace(&mut self, range: Range<usize>, text: &str, kind: EditKind) {
+        let caret = Selection::caret(range.start + text.chars().count());
+        self.replace_with(range, text, kind, caret);
+    }
+
+    /// Jako [`Editor::replace`], ale výběr po úpravě určí volající.
+    fn replace_with(&mut self, range: Range<usize>, text: &str, kind: EditKind, after: Selection) {
+        self.extra.clear();
         let before = self.selection;
         let removed = self.buffer.slice(range.clone());
         self.apply(range.start, range.len(), text);
-        self.selection = Selection::caret(range.start + text.chars().count());
+        self.selection = after;
         self.goal_column = None;
         self.history.record(
             Change {

@@ -24,6 +24,24 @@ pub fn iced_theme(theme: &samar_theme::Theme) -> Theme {
     )
 }
 
+/// Barvy zvýraznění Markdownu odvozené z barev motivu: značky tlumeně, nadpisy a odkazy
+/// zvýrazněnou zelenou, kód a zvýraznění varovnou barvou.
+pub fn syntax_colors(theme: &samar_theme::Theme) -> crate::editor_view::SyntaxColors {
+    let c = &theme.colors;
+    crate::editor_view::SyntaxColors {
+        marker: color(c.muted),
+        heading: color(c.accent),
+        quote: color(c.muted),
+        code: color(c.warning),
+        link: color(c.accent),
+        tag: color(c.accent),
+        highlight: color(c.warning),
+        comment: color(c.muted),
+        strike: color(c.muted),
+        frontmatter: color(c.muted),
+    }
+}
+
 /// Panel: průhledné pozadí a tenký rámeček barvy `border`.
 pub fn panel(theme: &samar_theme::Theme) -> container::Style {
     container::Style {

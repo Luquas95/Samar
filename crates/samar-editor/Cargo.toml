@@ -11,6 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+regex = { version = "1.11", default-features = false, features = ["std", "unicode", "perf"] }
 ropey = { version = "1.6.1", default-features = false, features = ["simd"] }
 unicode-segmentation = "1.13.3"
 
