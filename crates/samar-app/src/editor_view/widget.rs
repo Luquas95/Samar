@@ -18,6 +18,9 @@ pub struct Colors {
     pub text: Color,
     pub cursor: Color,
     pub selection: Color,
+    /// Shody hledání a aktuální shoda.
+    pub found: Color,
+    pub found_current: Color,
 }
 
 /// Editor textu, který kreslí [`EditorState`] a vstup posílá zpět jako [`Action`].
@@ -221,6 +224,19 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
     ) {
         let bounds = layout.bounds();
         renderer.with_layer(bounds, |renderer| {
+            for (rect, current) in self.state.highlight_rects() {
+                renderer.fill_quad(
+                    Quad {
+                        bounds: rect + iced::Vector::new(bounds.x, bounds.y),
+                        ..Quad::default()
+                    },
+                    Background::Color(if current {
+                        self.colors.found_current
+                    } else {
+                        self.colors.found
+                    }),
+                );
+            }
             for rect in self.state.selection_rects() {
                 renderer.fill_quad(
                     Quad {

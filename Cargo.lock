@@ -3085,6 +3085,7 @@ name = "samar-editor"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "regex",
  "ropey",
  "unicode-segmentation",
 ]

@@ -220,6 +220,49 @@ impl Editor {
         Some(text)
     }
 
+    /// Nahradí `range` textem `text` jednou úpravou (jedno undo) a kurzor dá za vložený text.
+    pub fn replace_range(&mut self, range: Range<usize>, text: &str) {
+        let end = self.buffer.len_chars();
+        self.replace(
+            range.start.min(end)..range.end.min(end),
+            &normalize_newlines(text),
+            EditKind::Other,
+        );
+    }
+
+    /// Nahradí všechny shody jednou úpravou (jedno undo); mění se jen úsek mezi první a poslední
+    /// změnou. Vrací počet nahrazených shod.
+    pub fn replace_all(&mut self, search: &crate::Search, template: &str) -> usize {
+        let old = self.text();
+        let (new, count) = search.replace_all(&old, template);
+        if count == 0 || new == old {
+            return count;
+        }
+        let new = normalize_newlines(&new).into_owned();
+        let prefix = old
+            .chars()
+            .zip(new.chars())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let suffix = old
+            .chars()
+            .rev()
+            .zip(new.chars().rev())
+            .take_while(|(a, b)| a == b)
+            .count()
+            .min(old.chars().count() - prefix)
+            .min(new.chars().count() - prefix);
+        let old_len = old.chars().count();
+        let new_len = new.chars().count();
+        let inserted: String = new
+            .chars()
+            .skip(prefix)
+            .take(new_len - prefix - suffix)
+            .collect();
+        self.replace(prefix..old_len - suffix, &inserted, EditKind::Other);
+        count
+    }
+
     // ---- undo / redo ----
 
     /// Vrátí poslední skupinu změn. `false`, pokud není co vracet.

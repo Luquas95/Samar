@@ -7,7 +7,9 @@ use iced::advanced::graphics::text::cosmic_text::{
 use iced::advanced::graphics::text::font_system;
 use iced::advanced::mouse::click;
 use iced::{Font, Point, Rectangle, Size, font};
-use samar_editor::{Editor, LineEdit, Movement, Position};
+use std::ops::Range;
+
+use samar_editor::{Editor, LineEdit, Movement, Position, Search};
 
 /// Výška řádku jako násobek velikosti písma.
 const LINE_HEIGHT_FACTOR: f32 = 1.4;
@@ -99,6 +101,9 @@ pub struct EditorState {
     viewport: Size,
     /// Vodorovná pozice, kterou drží svislý pohyb přes kratší řádky.
     goal_x: Option<f32>,
+    /// Nalezené shody (hledání v poznámce) jako rozsahy znaků a ta aktuální.
+    highlights: Vec<Range<usize>>,
+    current_highlight: Option<usize>,
 }
 
 impl EditorState {
@@ -131,6 +136,8 @@ impl EditorState {
             size,
             viewport,
             goal_x: None,
+            highlights: Vec::new(),
+            current_highlight: None,
         }
     }
 
@@ -171,6 +178,31 @@ impl EditorState {
 
     pub fn selected_text(&self) -> Option<String> {
         self.editor.selected_text()
+    }
+
+    /// Nastaví shody hledání ke zvýraznění (`current` je index aktuální).
+    pub fn set_highlights(&mut self, ranges: Vec<Range<usize>>, current: Option<usize>) {
+        self.highlights = ranges;
+        self.current_highlight = current;
+    }
+
+    /// Vybere rozsah a doscrolluje k němu.
+    pub fn select_range(&mut self, range: Range<usize>) {
+        self.editor.set_selection(range.start, range.end);
+        self.goal_x = None;
+        self.keep_cursor_visible();
+    }
+
+    /// Nahradí rozsah textem jednou úpravou.
+    pub fn replace_range(&mut self, range: Range<usize>, text: &str) {
+        self.edit(|editor| editor.replace_range(range, text));
+    }
+
+    /// Nahradí všechny shody jednou úpravou; vrací počet nahrazení.
+    pub fn replace_all(&mut self, search: &Search, template: &str) -> usize {
+        let mut count = 0;
+        self.edit(|editor| count = editor.replace_all(search, template));
+        count
     }
 
     /// Změna písma nebo velikosti z přenačteného tématu.
@@ -293,6 +325,40 @@ impl EditorState {
                     Point::new(x, run.line_top),
                     Size::new(width, run.line_height),
                 ));
+            }
+        }
+        rects
+    }
+
+    /// Obdélníky nalezených shod relativní k widgetu; `true` je u aktuální shody. Kreslí se jen
+    /// shody na viditelných řádcích.
+    pub fn highlight_rects(&self) -> Vec<(Rectangle, bool)> {
+        let mut rects = Vec::new();
+        if self.highlights.is_empty() {
+            return rects;
+        }
+        let cursors: Vec<(Cursor, Cursor)> = self
+            .highlights
+            .iter()
+            .map(|range| (self.cursor_at(range.start), self.cursor_at(range.end)))
+            .collect();
+        for run in self.buffer.layout_runs() {
+            let first = cursors.partition_point(|(_, end)| end.line < run.line_i);
+            for (index, (start, end)) in cursors.iter().enumerate().skip(first) {
+                if start.line > run.line_i {
+                    break;
+                }
+                if let Some((x, width)) = run.highlight(*start, *end)
+                    && width > 0.0
+                {
+                    rects.push((
+                        Rectangle::new(
+                            Point::new(x, run.line_top),
+                            Size::new(width, run.line_height),
+                        ),
+                        self.current_highlight == Some(index),
+                    ));
+                }
             }
         }
         rects

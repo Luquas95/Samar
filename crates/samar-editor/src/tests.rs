@@ -374,3 +374,42 @@ fn revision_changes_with_every_text_change_but_not_with_movement() {
     editor.undo();
     assert_ne!(editor.revision(), edited);
 }
+
+#[test]
+fn replace_all_is_one_undo_step_and_touches_only_the_changed_span() {
+    use crate::{Search, SearchOptions};
+    let mut editor = Editor::new("a kůň\nb kůň\nc");
+    let search = Search::new("kůň", SearchOptions::default())
+        .unwrap()
+        .unwrap();
+    editor.drain_line_edits();
+    assert_eq!(editor.replace_all(&search, "pes"), 2);
+    assert_eq!(editor.text(), "a pes\nb pes\nc");
+    // První změněný řádek je 0, poslední 1: řádek `c` se nepřekládá.
+    let edits = editor.drain_line_edits();
+    assert_eq!(edits.len(), 1);
+    assert_eq!((edits[0].first_line, edits[0].removed_lines), (0, 2));
+    assert!(editor.undo());
+    assert_eq!(editor.text(), "a kůň\nb kůň\nc");
+    assert!(!editor.undo());
+}
+
+#[test]
+fn replace_all_with_nothing_to_do_changes_nothing() {
+    use crate::{Search, SearchOptions};
+    let mut editor = Editor::new("abc");
+    let rev = editor.revision();
+    let none = Search::new("x", SearchOptions::default()).unwrap().unwrap();
+    assert_eq!(editor.replace_all(&none, "y"), 0);
+    let same = Search::new("b", SearchOptions::default()).unwrap().unwrap();
+    assert_eq!(editor.replace_all(&same, "b"), 1);
+    assert_eq!(editor.revision(), rev);
+}
+
+#[test]
+fn replace_range_replaces_one_match() {
+    let mut editor = Editor::new("jedna dva");
+    editor.replace_range(0..5, "1");
+    assert_eq!(editor.text(), "1 dva");
+    assert_eq!(editor.selection().head, 1);
+}

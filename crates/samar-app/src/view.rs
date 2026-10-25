@@ -389,11 +389,7 @@ impl Samar {
             // Bez vaultu je editor jen odkládací plocha.
             None => container(editor_view::editor(
                 &self.editor,
-                editor_view::Colors {
-                    text: style::color(self.theme.colors.fg),
-                    cursor: style::color(self.theme.colors.accent),
-                    selection: style::color(self.theme.colors.selection),
-                },
+                self.editor_colors(self.theme.colors.fg, style::color(self.theme.colors.accent)),
                 Message::Editor,
             ))
             .padding(12)
@@ -402,7 +398,11 @@ impl Samar {
             .into(),
         };
 
+        let find_bar = self
+            .find_bar()
+            .unwrap_or_else(|| Space::new().height(Length::Shrink).into());
         column![
+            find_bar,
             container(body).width(Length::Fill).height(Length::Fill),
             container(self.status_row())
                 .padding([6, 12])
@@ -425,16 +425,13 @@ impl Samar {
             self.home_view()
         } else {
             let text = if is_active { colors.fg } else { colors.muted };
-            let colors = editor_view::Colors {
-                text: style::color(text),
-                // Kurzor má jen aktivní panel.
-                cursor: if is_active {
-                    style::color(colors.accent)
-                } else {
-                    Color::TRANSPARENT
-                },
-                selection: style::color(colors.selection),
+            // Kurzor má jen aktivní panel.
+            let cursor = if is_active {
+                style::color(colors.accent)
+            } else {
+                Color::TRANSPARENT
             };
+            let colors = self.editor_colors(text, cursor);
             if is_active {
                 editor_view::editor(editor, colors, Message::Editor)
             } else {
@@ -451,6 +448,22 @@ impl Samar {
         .width(Length::FillPortion(1))
         .height(Length::FillPortion(1))
         .into()
+    }
+
+    /// Barvy editoru z tématu; shody hledání jsou průhledně žluté, aktuální průhledně zelená.
+    fn editor_colors(&self, text: samar_theme::Rgba, cursor: Color) -> editor_view::Colors {
+        let colors = &self.theme.colors;
+        let tint = |rgba: samar_theme::Rgba, alpha: f32| Color {
+            a: alpha,
+            ..style::color(rgba)
+        };
+        editor_view::Colors {
+            text: style::color(text),
+            cursor,
+            selection: style::color(colors.selection),
+            found: tint(colors.warning, 0.3),
+            found_current: tint(colors.accent, 0.55),
+        }
     }
 
     /// Dělicí čára mezi panely.
