@@ -305,8 +305,9 @@ fn key_action(
             Named::Delete => Some(Action::Delete),
             Named::Insert if ctrl => clipboard(Shortcut::Copy),
             Named::Insert if shift => clipboard(Shortcut::Paste),
-            Named::Enter => Some(Action::Insert("\n".into())),
-            Named::Tab if !ctrl => Some(Action::Insert("\t".into())),
+            Named::Enter => Some(Action::Newline),
+            Named::Tab if !ctrl && shift => Some(Action::Outdent),
+            Named::Tab if !ctrl => Some(Action::Indent),
             // Mezerník je v Icedu pojmenovaná klávesa, ne znak.
             Named::Space if !modifiers.command() => Some(Action::Insert(" ".into())),
             _ => None,
@@ -330,7 +331,14 @@ fn key_action(
     }
 
     let text = text?;
-    (!text.is_empty() && !text.chars().any(char::is_control)).then(|| Action::Insert(text.into()))
+    if text.is_empty() || text.chars().any(char::is_control) {
+        return None;
+    }
+    let mut chars = text.chars();
+    Some(match (chars.next(), chars.next()) {
+        (Some(c), None) => Action::Type(c),
+        _ => Action::Insert(text.into()),
+    })
 }
 
 #[cfg(test)]
@@ -344,6 +352,7 @@ mod tests {
     fn inserted(action: Option<Action>) -> Option<String> {
         match action {
             Some(Action::Insert(text)) => Some(text),
+            Some(Action::Type(c)) => Some(c.to_string()),
             _ => None,
         }
     }
@@ -396,13 +405,39 @@ mod tests {
     }
 
     #[test]
-    fn enter_inserts_newline_not_carriage_return() {
+    fn enter_is_a_newline_action_not_carriage_return() {
         let action = press(
             Key::Named(Named::Enter),
             keyboard::Modifiers::empty(),
             Some("\r"),
         );
-        assert_eq!(inserted(action).as_deref(), Some("\n"));
+        assert!(matches!(action, Some(Action::Newline)));
+    }
+
+    #[test]
+    fn tab_indents_and_shift_tab_outdents() {
+        let tab = || Key::Named(Named::Tab);
+        let action = press(tab(), keyboard::Modifiers::empty(), Some("\t"));
+        assert!(matches!(action, Some(Action::Indent)));
+        let action = press(tab(), keyboard::Modifiers::SHIFT, None);
+        assert!(matches!(action, Some(Action::Outdent)));
+        assert!(press(tab(), keyboard::Modifiers::CTRL, None).is_none());
+    }
+
+    #[test]
+    fn a_typed_character_is_a_type_action_and_longer_text_an_insert() {
+        let typed = press(
+            Key::Character("a".into()),
+            keyboard::Modifiers::empty(),
+            Some("a"),
+        );
+        assert!(matches!(typed, Some(Action::Type('a'))));
+        let composed = press(
+            Key::Character("a".into()),
+            keyboard::Modifiers::empty(),
+            Some("ab"),
+        );
+        assert!(matches!(composed, Some(Action::Insert(_))));
     }
 
     #[test]

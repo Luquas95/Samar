@@ -6,6 +6,8 @@ use crate::history::{Change, CharClass, EditKind, History};
 use crate::motion::{self, Movement};
 use crate::selection::Selection;
 
+mod smart;
+
 /// Náhrada řádků po úpravě: řádky `first_line..first_line + removed_lines` původního textu
 /// jsou teď řádky `first_line..first_line + inserted_lines`. Podle toho si widget
 /// přepočítá sazbu jen pro změněné řádky, ne pro celý dokument.
@@ -169,6 +171,9 @@ impl Editor {
             return;
         }
         let head = self.selection.head;
+        if self.delete_empty_pair() {
+            return;
+        }
         let start = motion::prev_grapheme(&self.buffer, head);
         if start < head {
             self.replace(start..head, "", EditKind::Backspace);
@@ -248,10 +253,16 @@ impl Editor {
     // ---- vnitřek ----
 
     fn replace(&mut self, range: Range<usize>, text: &str, kind: EditKind) {
+        let caret = Selection::caret(range.start + text.chars().count());
+        self.replace_with(range, text, kind, caret);
+    }
+
+    /// Jako [`Editor::replace`], ale výběr po úpravě určí volající.
+    fn replace_with(&mut self, range: Range<usize>, text: &str, kind: EditKind, after: Selection) {
         let before = self.selection;
         let removed = self.buffer.slice(range.clone());
         self.apply(range.start, range.len(), text);
-        self.selection = Selection::caret(range.start + text.chars().count());
+        self.selection = after;
         self.goal_column = None;
         self.history.record(
             Change {
