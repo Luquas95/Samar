@@ -4,9 +4,11 @@
 //! kreslí a překládá vstup na [`Action`].
 
 pub(crate) mod state;
+mod syntax;
 mod widget;
 
 pub use state::{Action, EditorState};
+pub use syntax::SyntaxColors;
 pub use widget::{Colors, editor};
 
 #[cfg(test)]

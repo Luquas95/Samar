@@ -1,0 +1,605 @@
+//! Zvýraznění Markdown syntaxe pro zdrojový režim editoru. Zvýrazňuje se po řádcích; mezi
+//! řádky se přenáší jen [`State`] (frontmatter, blok kódu, matematika, komentář), takže po
+//! úpravě stačí přepočítat změněné řádky a jít dál, jen dokud se stav na konci řádku mění
+//! ([`Highlighter`]).
+
+use std::ops::Range;
+
+/// Druh textu pro obarvení.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Class {
+    #[default]
+    Text,
+    /// Syntaktické značky: `#`, `**`, `-`, `>`, `|`, hranaté závorky u odkazů…
+    Marker,
+    Heading,
+    Quote,
+    /// Kód v řádku i v bloku, matematika.
+    Code,
+    Link,
+    Tag,
+    Highlight,
+    Comment,
+    Strike,
+    Frontmatter,
+}
+
+/// Styl úseku: druh a tučné/kurzíva (kombinuje se s druhem, např. tučný nadpis).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Style {
+    pub class: Class,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl Style {
+    const fn of(class: Class) -> Self {
+        Self {
+            class,
+            bold: false,
+            italic: false,
+        }
+    }
+}
+
+/// Úsek řádku (bajtové pozice v řádku) s jiným stylem než obyčejný text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Segment {
+    pub range: Range<usize>,
+    pub style: Style,
+}
+
+/// Co se přenáší na další řádek.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum State {
+    #[default]
+    Normal,
+    Frontmatter,
+    /// Ohrazený blok kódu: znak ohrady a její délka.
+    Fence(char, usize),
+    /// Blok matematiky `$$`.
+    Math,
+    /// Víceřádkový komentář `%%`.
+    Comment,
+}
+
+/// Zvýrazní jeden řádek; `first` říká, zda je to první řádek dokumentu (frontmatter).
+pub fn highlight_line(line: &str, state: State, first: bool) -> (Vec<Segment>, State) {
+    let mut paint = Paint::new(line);
+    let next = match state {
+        State::Frontmatter => {
+            paint.all(Class::Frontmatter);
+            if matches!(line.trim_end(), "---" | "...") {
+                paint.all(Class::Marker);
+                State::Normal
+            } else {
+                if let Some(colon) = line.find(':') {
+                    paint.range(0..colon + 1, Style::of(Class::Marker));
+                }
+                State::Frontmatter
+            }
+        }
+        State::Fence(mark, length) => {
+            paint.all(Class::Code);
+            match fence_of(line) {
+                Some((m, l, rest)) if m == mark && l >= length && rest.trim().is_empty() => {
+                    paint.all(Class::Marker);
+                    State::Normal
+                }
+                _ => state,
+            }
+        }
+        State::Math => {
+            paint.all(Class::Code);
+            if line.trim() == "$$" {
+                paint.all(Class::Marker);
+                State::Normal
+            } else {
+                State::Math
+            }
+        }
+        State::Comment => match line.find("%%") {
+            Some(end) => {
+                paint.range(0..end + 2, Style::of(Class::Comment));
+                paint.inline(end + 2, Style::default());
+                State::Normal
+            }
+            None => {
+                paint.all(Class::Comment);
+                State::Comment
+            }
+        },
+        State::Normal => normal_line(line, first, &mut paint),
+    };
+    (paint.finish(), next)
+}
+
+/// Běžný řádek mimo speciální bloky; vrací stav pro další řádek.
+fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
+    if first && line.trim_end() == "---" {
+        paint.all(Class::Marker);
+        return State::Frontmatter;
+    }
+    if let Some((mark, length, _)) = fence_of(line) {
+        paint.all(Class::Marker);
+        return State::Fence(mark, length);
+    }
+    if line.trim() == "$$" {
+        paint.all(Class::Marker);
+        return State::Math;
+    }
+    let trimmed = line.trim_start();
+    let indent = line.len() - trimmed.len();
+
+    // Nadpis.
+    let hashes = trimmed.chars().take_while(|c| *c == '#').count();
+    if (1..=6).contains(&hashes) && indent < 4 {
+        let after = &trimmed[hashes..];
+        if after.is_empty() || after.starts_with(' ') {
+            paint.range(indent..indent + hashes, Style::of(Class::Marker));
+            let base = Style {
+                class: Class::Heading,
+                bold: true,
+                italic: false,
+            };
+            paint.range(indent + hashes..line.len(), base);
+            paint.inline(indent + hashes, base);
+            return State::Normal;
+        }
+    }
+    // Vodorovná čára.
+    if is_rule(trimmed) {
+        paint.all(Class::Marker);
+        return State::Normal;
+    }
+    let mut start = indent;
+    let mut base = Style::default();
+    // Citace a callouty.
+    if trimmed.starts_with('>') {
+        let mut i = indent;
+        while line[i..].starts_with('>') {
+            paint.range(i..i + 1, Style::of(Class::Marker));
+            i += 1;
+            while line[i..].starts_with(' ') {
+                i += 1;
+            }
+        }
+        start = i;
+        base = Style::of(Class::Quote);
+        if line[start..].starts_with("[!")
+            && let Some(close) = line[start..].find(']')
+        {
+            paint.range(start..start + close + 1, Style::of(Class::Highlight));
+            paint.range(start + close + 1..line.len(), base);
+            paint.inline(start + close + 1, base);
+            return State::Normal;
+        }
+        paint.range(start..line.len(), base);
+    }
+    // Odrážka, číslování a zaškrtávátko.
+    start = list_marker(line, start, paint);
+    if line.trim_start().starts_with('|') {
+        paint.inline(start, base);
+        // Svislice tabulky jsou značky.
+        for (i, c) in line.char_indices() {
+            if c == '|' && paint.is_plain(i) {
+                paint.range(i..i + 1, Style::of(Class::Marker));
+            }
+        }
+        return State::Normal;
+    }
+    // Definice poznámky pod čarou `[^1]:`.
+    if line[start..].starts_with("[^")
+        && let Some(close) = line[start..].find("]:")
+    {
+        paint.range(start..start + close + 2, Style::of(Class::Marker));
+        start += close + 2;
+    }
+    // Komentář `%%` otevřený na řádku a nezavřený.
+    paint.inline(start, base);
+    if let Some(open) = unclosed_comment(line, &paint.skip_code(start)) {
+        paint.range(open..line.len(), Style::of(Class::Comment));
+        return State::Comment;
+    }
+    State::Normal
+}
+
+/// Ohrazení bloku kódu: znak, délka (alespoň 3), zbytek řádku. Odsazení nejvýše 3 mezery.
+fn fence_of(line: &str) -> Option<(char, usize, &str)> {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return None;
+    }
+    let mark = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let length = trimmed.chars().take_while(|c| *c == mark).count();
+    let rest = &trimmed[length..];
+    // Informační řetězec zahajující ohrady z `` ` `` nesmí obsahovat `` ` ``.
+    (length >= 3 && !(mark == '`' && rest.contains('`'))).then_some((mark, length, rest))
+}
+
+fn is_rule(trimmed: &str) -> bool {
+    let symbols: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+    symbols.len() >= 3
+        && symbols
+            .chars()
+            .all(|c| c == symbols.chars().next().unwrap_or(' '))
+        && matches!(symbols.chars().next(), Some('-' | '*' | '_'))
+}
+
+/// Obarví odrážku nebo číslo a zaškrtávátko od `start`; vrací pozici za nimi.
+fn list_marker(line: &str, start: usize, paint: &mut Paint) -> usize {
+    let rest = &line[start..];
+    let bullet = rest.starts_with(['-', '*', '+']) && rest[1..].starts_with(' ');
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let numbered = (1..=9).contains(&digits)
+        && rest[digits..].starts_with(['.', ')'])
+        && rest[digits + 1..].starts_with(' ');
+    let width = if bullet {
+        1
+    } else if numbered {
+        digits + 1
+    } else {
+        return start;
+    };
+    paint.range(start..start + width, Style::of(Class::Marker));
+    let mut end = start + width + 1;
+    let task = &line[end..];
+    if task.len() >= 3 && task.starts_with('[') && task[2..].starts_with(']') {
+        let inner = task.as_bytes()[1];
+        if matches!(inner, b' ' | b'x' | b'X') {
+            paint.range(end..end + 3, Style::of(Class::Marker));
+            end += 3;
+        }
+    }
+    end
+}
+
+/// Začátek `%%`, který se na řádku neuzavře (mimo kód).
+fn unclosed_comment(line: &str, plain: &[bool]) -> Option<usize> {
+    let mut open: Option<usize> = None;
+    let mut i = 0;
+    while let Some(found) = line[i..].find("%%") {
+        let at = i + found;
+        i = at + 2;
+        if !plain.get(at).copied().unwrap_or(true) {
+            continue;
+        }
+        open = match open {
+            Some(_) => None,
+            None => Some(at),
+        };
+    }
+    open
+}
+
+/// Malířské plátno nad řádkem: styl každého bajtu.
+struct Paint<'a> {
+    line: &'a str,
+    styles: Vec<Style>,
+    /// Bajty, které zabírá kód v řádku (v něm se nehledají další konstrukce).
+    code: Vec<bool>,
+}
+
+impl<'a> Paint<'a> {
+    fn new(line: &'a str) -> Self {
+        Self {
+            line,
+            styles: vec![Style::default(); line.len()],
+            code: vec![false; line.len()],
+        }
+    }
+
+    fn all(&mut self, class: Class) {
+        let style = Style::of(class);
+        self.styles.fill(style);
+    }
+
+    fn range(&mut self, range: Range<usize>, style: Style) {
+        let end = range.end.min(self.styles.len());
+        if range.start < end {
+            self.styles[range.start..end].fill(style);
+        }
+    }
+
+    fn is_plain(&self, index: usize) -> bool {
+        self.styles.get(index) == Some(&Style::default())
+    }
+
+    fn skip_code(&self, _from: usize) -> Vec<bool> {
+        self.code.iter().map(|code| !code).collect()
+    }
+
+    /// Obarví inline konstrukce v části řádku od `from`; `base` je styl okolního textu.
+    fn inline(&mut self, from: usize, base: Style) {
+        let end = self.line.len();
+        self.scan(from, end, base);
+    }
+
+    fn scan(&mut self, from: usize, to: usize, base: Style) {
+        let line = self.line;
+        let bytes = line.as_bytes();
+        let mut i = from;
+        while i < to {
+            let c = bytes[i];
+            match c {
+                b'\\' => i += 2,
+                b'`' => {
+                    let run = bytes[i..to].iter().take_while(|b| **b == b'`').count();
+                    let fence = "`".repeat(run);
+                    match line[i + run..to].find(&fence) {
+                        Some(found) => {
+                            let end = i + run + found + run;
+                            self.range(i..end, Style::of(Class::Code));
+                            self.code[i..end].fill(true);
+                            i = end;
+                        }
+                        None => i += run,
+                    }
+                }
+                b'$' if line[i..to].starts_with('$') && !line[i + 1..to].starts_with(' ') => {
+                    // Matematika v řádku `$x$`; cena `5 $` s mezerou za `$` se nebere.
+                    match line[i + 1..to].find('$') {
+                        Some(found) if found > 0 && !line[i + 1..i + 1 + found].ends_with(' ') => {
+                            let end = i + found + 2;
+                            self.range(i..end, Style::of(Class::Code));
+                            self.code[i..end].fill(true);
+                            i = end;
+                        }
+                        _ => i += 1,
+                    }
+                }
+                b'[' | b'!' => i = self.link(i, to, base),
+                b'=' if line[i..to].starts_with("==") => {
+                    i = self.pair(i, to, "==", Style::of(Class::Highlight), base);
+                }
+                b'~' if line[i..to].starts_with("~~") => {
+                    i = self.pair(i, to, "~~", Style::of(Class::Strike), base);
+                }
+                b'%' if line[i..to].starts_with("%%") => match line[i + 2..to].find("%%") {
+                    Some(found) => {
+                        let end = i + 2 + found + 2;
+                        self.range(i..end, Style::of(Class::Comment));
+                        i = end;
+                    }
+                    None => i += 2,
+                },
+                b'*' | b'_' => i = self.emphasis(i, to, base),
+                b'#' if self.tag_at(i, to) > i => {
+                    let end = self.tag_at(i, to);
+                    self.range(i..end, Style::of(Class::Tag));
+                    i = end;
+                }
+                b'^' if self.block_id_at(i, to) => {
+                    self.range(i..to, Style::of(Class::Marker));
+                    i = to;
+                }
+                _ => i += 1,
+            }
+            // Přeskočení vícebajtového znaku neleží na hranici, proto vždy dorovnáme.
+            while i < to && !line.is_char_boundary(i) {
+                i += 1;
+            }
+        }
+    }
+
+    /// Wikilink, embed a Markdown odkaz; vrací pozici za konstrukcí (nebo `i + 1`).
+    fn link(&mut self, i: usize, to: usize, base: Style) -> usize {
+        let line = self.line;
+        let embed = line[i..to].starts_with("![[");
+        let wiki = embed || line[i..to].starts_with("[[");
+        if wiki {
+            let open = i + if embed { 3 } else { 2 };
+            if let Some(found) = line[open..to].find("]]") {
+                let end = open + found + 2;
+                self.range(i..end, Style::of(Class::Link));
+                return end;
+            }
+            return i + 1;
+        }
+        let bracket = if line[i..to].starts_with("![") {
+            i + 1
+        } else {
+            i
+        };
+        if !line[bracket..to].starts_with('[') {
+            return i + 1;
+        }
+        // `[text](cíl)`
+        if let Some(close) = line[bracket + 1..to].find("](") {
+            let text_end = bracket + 1 + close;
+            if let Some(paren) = line[text_end + 2..to].find(')') {
+                let end = text_end + 2 + paren + 1;
+                self.range(i..end, Style::of(Class::Link));
+                self.range(text_end..end, Style::of(Class::Marker));
+                self.scan(bracket + 1, text_end, Style::of(Class::Link));
+                let _ = base;
+                return end;
+            }
+        }
+        i + 1
+    }
+
+    /// Dvojice `open`…`open` (zvýraznění, přeškrtnutí).
+    fn pair(&mut self, i: usize, to: usize, mark: &str, style: Style, base: Style) -> usize {
+        let line = self.line;
+        let inner = i + mark.len();
+        match line[inner..to].find(mark) {
+            Some(found) if found > 0 => {
+                let end = inner + found + mark.len();
+                self.range(i..end, style);
+                self.scan(
+                    inner,
+                    inner + found,
+                    Style {
+                        bold: base.bold,
+                        italic: base.italic,
+                        ..style
+                    },
+                );
+                end
+            }
+            _ => i + mark.len(),
+        }
+    }
+
+    /// Tučné (`**`, `__`) a kurzíva (`*`, `_`).
+    fn emphasis(&mut self, i: usize, to: usize, base: Style) -> usize {
+        let line = self.line;
+        let bytes = line.as_bytes();
+        let mark = bytes[i];
+        let run = bytes[i..to].iter().take_while(|b| **b == mark).count();
+        let width = if run >= 3 { 3 } else { run };
+        let delimiter = &line[i..i + width];
+        let inner = i + width;
+        let next = line[inner..to].chars().next();
+        if next.is_none_or(char::is_whitespace) {
+            return i + run;
+        }
+        // `_` uvnitř slova (snake_case) kurzívou není.
+        let previous = line[..i].chars().next_back();
+        if mark == b'_' && previous.is_some_and(char::is_alphanumeric) {
+            return i + run;
+        }
+        let mut search = inner;
+        while let Some(found) = line[search..to].find(delimiter) {
+            let close = search + found;
+            let before = line[..close].chars().next_back();
+            let after = line[close + width..to].chars().next();
+            let closes = close > inner
+                && before.is_some_and(|c| !c.is_whitespace())
+                && !(mark == b'_' && after.is_some_and(char::is_alphanumeric))
+                // U jednoduché hvězdičky nesmí zavírat část `**`.
+                && !(width == 1 && line[close + 1..to].starts_with(delimiter));
+            if closes {
+                let style = Style {
+                    bold: base.bold || width >= 2,
+                    italic: base.italic || width != 2,
+                    class: base.class,
+                };
+                self.range(i..i + width, Style::of(Class::Marker));
+                self.range(close..close + width, Style::of(Class::Marker));
+                self.range(inner..close, style);
+                self.scan(inner, close, style);
+                return close + width;
+            }
+            search = close + width;
+        }
+        i + run
+    }
+
+    /// Konec tagu `#tag` začínajícího na `i`, jinak `i`.
+    fn tag_at(&self, i: usize, to: usize) -> usize {
+        let line = self.line;
+        let previous = line[..i].chars().next_back();
+        if previous.is_some_and(|c| !c.is_whitespace() && !"([{,;".contains(c)) {
+            return i;
+        }
+        let body: usize = line[i + 1..to]
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))
+            .map(char::len_utf8)
+            .sum();
+        let text = &line[i + 1..i + 1 + body];
+        if body == 0 || text.chars().all(|c| c.is_ascii_digit()) {
+            return i;
+        }
+        i + 1 + body
+    }
+
+    /// `^id` na konci řádku (ID bloku).
+    fn block_id_at(&self, i: usize, to: usize) -> bool {
+        let rest = &self.line[i + 1..to];
+        let previous = self.line[..i].chars().next_back();
+        previous.is_none_or(char::is_whitespace)
+            && !rest.is_empty()
+            && rest.chars().all(|c| c.is_alphanumeric() || c == '-')
+    }
+
+    /// Souvislé úseky se stejným stylem; obyčejný text se nevrací.
+    fn finish(self) -> Vec<Segment> {
+        let mut out: Vec<Segment> = Vec::new();
+        for (index, style) in self.styles.iter().enumerate() {
+            if *style == Style::default() {
+                continue;
+            }
+            match out.last_mut() {
+                Some(last) if last.range.end == index && last.style == *style => {
+                    last.range.end = index + 1;
+                }
+                _ => out.push(Segment {
+                    range: index..index + 1,
+                    style: *style,
+                }),
+            }
+        }
+        out
+    }
+}
+
+/// Stav zvýraznění celého dokumentu pro přírůstkový přepočet: stav na konci každého řádku.
+#[derive(Debug, Clone, Default)]
+pub struct Highlighter {
+    /// Stav na konci každého řádku; `None` u řádků, které se ještě nepočítaly (nové řádky),
+    /// aby se nikdy nepovažovaly za nezměněné.
+    ends: Vec<Option<State>>,
+}
+
+impl Highlighter {
+    /// Zahodí vše a počítá znovu pro `lines` řádků.
+    pub fn reset(&mut self, lines: usize) {
+        self.ends.clear();
+        self.ends.resize(lines, None);
+    }
+
+    /// Počet řádků, pro které se drží stav.
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    /// Odpovídá úpravě řádků v textu: řádky `first..first + removed` jsou teď
+    /// `first..first + inserted`. Nové řádky se musí přepočítat ([`Highlighter::update`]).
+    pub fn splice(&mut self, first: usize, removed: usize, inserted: usize) {
+        let first = first.min(self.ends.len());
+        let end = (first + removed).min(self.ends.len());
+        self.ends
+            .splice(first..end, std::iter::repeat_n(None, inserted));
+    }
+
+    /// Přepočítá řádky od `from`: nejméně `count` řádků (změněná oblast) a pak dál, dokud se
+    /// stav na konci řádku liší od uloženého. `line(i)` vrátí text řádku, `emit` dostane
+    /// zvýraznění každého přepočítaného řádku. Vrací počet přepočítaných řádků.
+    pub fn update(
+        &mut self,
+        from: usize,
+        count: usize,
+        line: impl Fn(usize) -> String,
+        mut emit: impl FnMut(usize, Vec<Segment>),
+    ) -> usize {
+        let mut index = from;
+        let mut done = 0;
+        while index < self.ends.len() {
+            let start = if index == 0 {
+                State::Normal
+            } else {
+                self.ends[index - 1].unwrap_or_default()
+            };
+            let (segments, end) = highlight_line(&line(index), start, index == 0);
+            emit(index, segments);
+            done += 1;
+            let changed = self.ends[index] != Some(end);
+            self.ends[index] = Some(end);
+            index += 1;
+            if index >= from + count && !changed {
+                break;
+            }
+        }
+        done
+    }
+}
+
+#[cfg(test)]
+mod tests;
