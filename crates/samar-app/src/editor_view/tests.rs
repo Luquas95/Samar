@@ -246,7 +246,7 @@ fn typing_latency_in_10k_lines() {
         })
         .collect();
     let started = Instant::now();
-    let mut state = state(&text);
+    let mut state = colored(&text);
     println!("otevření: {:?}", started.elapsed());
 
     state.apply(Action::Click {
@@ -270,4 +270,143 @@ fn typing_latency_in_10k_lines() {
         state.editor().cursor().line
     );
     assert!(per_key.as_millis() < 8, "psaní je pomalé: {per_key:?}");
+}
+
+fn colored(text: &str) -> EditorState {
+    let mut state = state(text);
+    state.set_syntax(Some(super::SyntaxColors {
+        marker: iced::Color::from_rgb8(1, 1, 1),
+        heading: iced::Color::from_rgb8(2, 2, 2),
+        quote: iced::Color::from_rgb8(3, 3, 3),
+        code: iced::Color::from_rgb8(4, 4, 4),
+        link: iced::Color::from_rgb8(5, 5, 5),
+        tag: iced::Color::from_rgb8(6, 6, 6),
+        highlight: iced::Color::from_rgb8(7, 7, 7),
+        comment: iced::Color::from_rgb8(8, 8, 8),
+        strike: iced::Color::from_rgb8(9, 9, 9),
+        frontmatter: iced::Color::from_rgb8(10, 10, 10),
+    }));
+    state
+}
+
+#[test]
+fn markdown_is_colored_and_bold_and_plain_text_keeps_default() {
+    let state = colored("# Nadpis\ntext **tučně**\n");
+    assert_eq!(state.style_at(0, 0).0, Some((1, 1, 1)));
+    assert_eq!(state.style_at(0, 3), (Some((2, 2, 2)), true));
+    assert_eq!(state.style_at(1, 0), (None, false));
+    assert_eq!(state.style_at(1, 8), (None, true));
+}
+
+#[test]
+fn typing_a_fence_recolors_the_lines_below_and_removing_it_restores_them() {
+    let mut state = colored("a\nb **x**\nc");
+    assert_eq!(state.style_at(1, 4), (None, true));
+    state.apply(Action::Click {
+        point: Point::new(0.0, 0.0),
+        kind: click::Kind::Single,
+        extend: false,
+    });
+    type_text(&mut state, "```");
+    state.apply(Action::Newline);
+    // Pod otevřenou ohradou je všechno kód, tučné písmo zmizí.
+    assert_eq!(state.style_at(2, 4), (Some((4, 4, 4)), false));
+    assert_eq!(state.style_at(3, 0), (Some((4, 4, 4)), false));
+    for _ in 0..4 {
+        state.apply(Action::Backspace);
+    }
+    assert_eq!(state.style_at(1, 4), (None, true));
+}
+
+#[test]
+fn incremental_coloring_equals_coloring_from_scratch_after_edits() {
+    let mut state = colored("---\na: 1\n---\n```\nx\n```\n%% c\nd\n%%\ntext *i*");
+    state.apply(Action::Click {
+        point: Point::new(0.0, 0.0),
+        kind: click::Kind::Single,
+        extend: false,
+    });
+    for action in [
+        Action::Type('`'),
+        Action::Newline,
+        Action::Move(Motion::Down, false),
+        Action::Move(Motion::Down, false),
+        Action::Insert("%%".into()),
+        Action::Undo,
+        Action::Delete,
+        Action::Redo,
+    ] {
+        state.apply(action);
+        let fresh = colored(&state.editor().text());
+        for line in 0..state.layout_line_count() {
+            let length = state.layout_line_text(line).len();
+            for byte in 0..length {
+                assert_eq!(
+                    state.style_at(line, byte),
+                    fresh.style_at(line, byte),
+                    "{line}:{byte}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn recoloring_after_replacing_the_whole_text_and_switching_it_off() {
+    let mut state = colored("# a");
+    state.replace_text("*b*\n> c");
+    assert_eq!(state.style_at(0, 0).0, Some((1, 1, 1)));
+    assert_eq!(state.style_at(1, 0).0, Some((1, 1, 1)));
+    state.set_syntax(None);
+    assert_eq!(state.style_at(0, 0).0, None);
+}
+
+#[test]
+fn several_cursors_are_drawn_edited_together_and_collapse_on_demand() {
+    let mut state = state("a\nb\nc");
+    state.apply(Action::Click {
+        point: Point::new(0.0, 3.0),
+        kind: click::Kind::Single,
+        extend: false,
+    });
+    assert_eq!(state.cursor_rects().len(), 1);
+    state.apply(Action::AddCursorVertical(1));
+    state.apply(Action::AddCursorVertical(1));
+    assert_eq!(state.cursor_rects().len(), 3);
+    state.apply(Action::Type('x'));
+    assert_eq!(state.editor().text(), "xa\nxb\nxc");
+    state.apply(Action::Newline);
+    assert_eq!(state.editor().text(), "x\na\nx\nb\nx\nc");
+    // Rozložení sazby odpovídá modelu i po úpravě na více místech.
+    assert_eq!(
+        state.layout_line_count(),
+        state.editor().buffer().len_lines()
+    );
+    state.apply(Action::CollapseCursors);
+    assert_eq!(state.cursor_rects().len(), 1);
+}
+
+#[test]
+fn ctrl_click_adds_a_cursor_and_select_next_adds_a_selection_rect() {
+    let mut state = state("pes a pes");
+    state.apply(Action::Click {
+        point: Point::new(1.0, 3.0),
+        kind: click::Kind::Single,
+        extend: false,
+    });
+    state.apply(Action::AddCursor(Point::new(80.0, 3.0)));
+    assert_eq!(state.cursor_rects().len(), 2);
+    state.apply(Action::CollapseCursors);
+    state.apply(Action::SelectNext);
+    state.apply(Action::SelectNext);
+    assert_eq!(state.selection_rects().len(), 2);
+}
+
+#[test]
+fn a_suspended_editor_wakes_up_on_click() {
+    let mut state = state("abc");
+    state.set_suspended(true);
+    assert!(state.is_suspended());
+    click_at(&mut state, 1.0, 3.0);
+    assert!(!state.is_suspended());
 }

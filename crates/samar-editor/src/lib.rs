@@ -10,11 +10,13 @@ mod buffer;
 mod editor;
 mod history;
 mod motion;
+mod search;
 mod selection;
 
 pub use buffer::{Buffer, Position};
 pub use editor::{Editor, LineEdit};
 pub use motion::Movement;
+pub use search::{Search, SearchError, SearchOptions};
 pub use selection::Selection;
 
 #[cfg(test)]
