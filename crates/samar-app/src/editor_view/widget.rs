@@ -51,6 +51,8 @@ struct Local {
     preedit: Option<Preedit>,
     shift: bool,
     ctrl: bool,
+    /// Poslední vyřízená žádost o fokus (`EditorState::focus_epoch`).
+    focus_epoch: u64,
 }
 
 impl Default for Local {
@@ -63,6 +65,7 @@ impl Default for Local {
             preedit: None,
             shift: false,
             ctrl: false,
+            focus_epoch: 0,
         }
     }
 }
@@ -100,7 +103,16 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
+        // Klávesy a text, které už zpracoval jiný prvek (pole hledání nad editorem), sem nepatří.
         let local = tree.state.downcast_mut::<Local>();
+        if local.focus_epoch != self.state.focus_epoch() {
+            local.focus_epoch = self.state.focus_epoch();
+            local.focused = true;
+        }
+        let keyboard_event = matches!(event, Event::Keyboard(_) | Event::InputMethod(_));
+        if keyboard_event && (shell.is_event_captured() || self.state.is_suspended()) {
+            return;
+        }
         let bounds = layout.bounds();
         let relative = |point: Point| Point::new(point.x - bounds.x, point.y - bounds.y);
         let publish = |shell: &mut Shell<'_, Message>, action: Action| {
@@ -112,7 +124,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 if bounds.size() != self.state.viewport() {
                     publish(shell, Action::Resize(bounds.size()));
                 }
-                if local.focused {
+                if local.focused && !self.state.is_suspended() {
                     let rect = self.state.cursor_rect().unwrap_or_default();
                     shell.request_input_method(&InputMethod::Enabled {
                         cursor: Rectangle::new(
