@@ -50,6 +50,7 @@ struct Local {
     last_click: Option<mouse::Click>,
     preedit: Option<Preedit>,
     shift: bool,
+    ctrl: bool,
 }
 
 impl Default for Local {
@@ -61,6 +62,7 @@ impl Default for Local {
             last_click: None,
             preedit: None,
             shift: false,
+            ctrl: false,
         }
     }
 }
@@ -129,14 +131,16 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                         local.dragging = true;
                         let click = mouse::Click::new(point, mouse::Button::Left, local.last_click);
                         local.last_click = Some(click);
-                        publish(
-                            shell,
+                        let action = if local.ctrl && click.kind() == mouse::click::Kind::Single {
+                            Action::AddCursor(point)
+                        } else {
                             Action::Click {
                                 point,
                                 kind: click.kind(),
                                 extend: local.shift,
-                            },
-                        );
+                            }
+                        };
+                        publish(shell, action);
                         shell.capture_event();
                     }
                     None => {
@@ -162,6 +166,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
             }
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                 local.shift = modifiers.shift();
+                local.ctrl = modifiers.control();
             }
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key,
@@ -252,7 +257,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 color: self.colors.text,
                 clip_bounds: bounds,
             });
-            if let Some(rect) = self.state.cursor_rect() {
+            for rect in self.state.cursor_rects() {
                 renderer.fill_quad(
                     Quad {
                         bounds: rect + iced::Vector::new(bounds.x, bounds.y),
@@ -308,6 +313,8 @@ fn key_action(
         return match named {
             Named::ArrowLeft => motion(Motion::Left, Motion::WordLeft),
             Named::ArrowRight => motion(Motion::Right, Motion::WordRight),
+            Named::ArrowUp if ctrl && modifiers.alt() => Some(Action::AddCursorVertical(-1)),
+            Named::ArrowDown if ctrl && modifiers.alt() => Some(Action::AddCursorVertical(1)),
             Named::ArrowUp => Some(Action::Move(Motion::Up, shift)),
             Named::ArrowDown => Some(Action::Move(Motion::Down, shift)),
             Named::Home => motion(Motion::LineStart, Motion::DocStart),
@@ -342,6 +349,7 @@ fn key_action(
             "z" if shift => Some(Action::Redo),
             "z" => Some(Action::Undo),
             "y" => Some(Action::Redo),
+            "d" => Some(Action::SelectNext),
             _ => None,
         };
     }
@@ -428,6 +436,27 @@ mod tests {
             Some("\r"),
         );
         assert!(matches!(action, Some(Action::Newline)));
+    }
+
+    #[test]
+    fn multi_cursor_shortcuts() {
+        let ctrl_alt = keyboard::Modifiers::CTRL | keyboard::Modifiers::ALT;
+        let up = press(Key::Named(Named::ArrowUp), ctrl_alt, None);
+        assert!(matches!(up, Some(Action::AddCursorVertical(-1))));
+        let down = press(Key::Named(Named::ArrowDown), ctrl_alt, None);
+        assert!(matches!(down, Some(Action::AddCursorVertical(1))));
+        let plain = press(
+            Key::Named(Named::ArrowUp),
+            keyboard::Modifiers::empty(),
+            None,
+        );
+        assert!(matches!(plain, Some(Action::Move(Motion::Up, false))));
+        let next = press(
+            Key::Character("d".into()),
+            keyboard::Modifiers::CTRL,
+            Some("d"),
+        );
+        assert!(matches!(next, Some(Action::SelectNext)));
     }
 
     #[test]
