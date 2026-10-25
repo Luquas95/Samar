@@ -20,6 +20,7 @@ use crate::fonts::{self, Resolved, SystemFonts};
 use crate::workspace::{Resolution, Saved, SplitDirection, Workspace};
 use crate::{icon, style};
 
+mod find;
 mod keys;
 mod palette;
 pub(crate) mod tree;
@@ -121,6 +122,18 @@ pub(crate) enum Message {
     HistoryBack,
     HistoryForward,
     /// Otevře (nebo zavře) Quick switcher či paletu příkazů.
+    /// Otevře lištu hledání; `replace` ukáže i nahrazování.
+    OpenFind {
+        replace: bool,
+    },
+    FindInput(String),
+    ReplacementInput(String),
+    ToggleFind(find::Toggle),
+    FindNext,
+    FindPrevious,
+    ReplaceOne,
+    ReplaceAll,
+    CloseFind,
     /// Stisk klávesy, který může být zkratkou. `handled`: klávesu už zpracoval widget.
     KeyPressed {
         key: iced::keyboard::Key,
@@ -241,6 +254,8 @@ pub(crate) struct Samar {
     close_blocked: bool,
     /// Zkratky navigace: výchozí s přepsáním z `[keys]` v `config.toml` otevřeného vaultu.
     pub(crate) keymap: Keymap,
+    /// Lišta hledat a nahradit, je-li otevřená.
+    pub(crate) find: Option<find::Find>,
     /// Quick switcher nebo paleta příkazů, je-li otevřená.
     pub(crate) overlay: Option<palette::Overlay>,
 }
@@ -287,7 +302,8 @@ impl Samar {
         let ui_font = system_fonts.resolve(&theme.font.ui);
         let editor_font = system_fonts.resolve(&theme.font.editor);
 
-        let editor = EditorState::new(text, editor_font.font, theme.font.size);
+        let mut editor = EditorState::new(text, editor_font.font, theme.font.size);
+        editor.set_syntax(Some(style::syntax_colors(&theme)));
 
         let app = Self {
             panes: pane_grid::State::with_configuration(layout()),
@@ -314,6 +330,7 @@ impl Samar {
             close_blocked: false,
             overlay: None,
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
+            find: None,
         };
         (app, Task::none())
     }
@@ -397,6 +414,13 @@ impl Samar {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.update_message(message);
+        // Po každé změně textu, poznámky nebo panelu se přepočítají shody hledání.
+        self.sync_find();
+        task
+    }
+
+    fn update_message(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Resized(pane_grid::ResizeEvent { split, ratio }) => {
                 self.panes.resize(split, ratio);
@@ -474,10 +498,20 @@ impl Samar {
                 modifiers,
                 handled,
             } => return self.key_pressed(&key, modifiers, handled),
+            Message::OpenFind { replace } => return self.open_find(replace),
+            Message::FindInput(query) => self.find_input(query),
+            Message::ReplacementInput(text) => self.set_replacement(text),
+            Message::ToggleFind(toggle) => self.toggle_find(toggle),
+            Message::FindNext => self.step_find(1),
+            Message::FindPrevious => self.step_find(-1),
+            Message::ReplaceOne => self.replace_current(),
+            Message::ReplaceAll => self.replace_all_matches(),
+            Message::CloseFind => self.close_find(),
             Message::OpenNote(path) => self.open_note(&path),
             Message::OpenHome => self.navigate(Workspace::open_home),
             Message::Split(direction) => {
-                let fresh = EditorState::new("", self.editor_font.font, self.theme.font.size);
+                let mut fresh = EditorState::new("", self.editor_font.font, self.theme.font.size);
+                fresh.set_syntax(Some(style::syntax_colors(&self.theme)));
                 self.navigate(|ws, editor| ws.split(direction, fresh, editor));
             }
             Message::FocusOtherGroup => self.navigate(Workspace::focus_other_group),
@@ -525,7 +559,11 @@ impl Samar {
             Message::OverlayMove(delta) => self.overlay_move(delta),
             Message::OverlayAccept => return self.overlay_accept(None),
             Message::OverlayPick(index) => return self.overlay_accept(Some(index)),
-            Message::OverlayClose => self.overlay = None,
+            Message::OverlayClose => {
+                if self.overlay.take().is_some() {
+                    self.editor.request_focus();
+                }
+            }
             Message::Noop => {}
             Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
             Message::ActivateTab(index) => {
@@ -569,6 +607,15 @@ impl Samar {
                 }
                 self.theme = theme;
                 self.theme_error = None;
+                let syntax = Some(style::syntax_colors(&self.theme));
+                self.editor.set_syntax(syntax);
+                if let Some(editor) = self
+                    .workspace
+                    .as_mut()
+                    .and_then(Workspace::parked_editor_mut)
+                {
+                    editor.set_syntax(syntax);
+                }
             }
             Err(error) => self.theme_error = Some(error),
         }
@@ -663,6 +710,12 @@ impl Samar {
         use iced::keyboard::Key;
         use iced::keyboard::key::Named;
         let overlay = match key {
+            Key::Named(Named::Escape) if self.overlay.is_none() && self.find.is_some() => {
+                Some(Message::CloseFind)
+            }
+            Key::Named(Named::Escape) if self.overlay.is_none() => {
+                Some(Message::Editor(Action::CollapseCursors))
+            }
             Key::Named(Named::Escape) => Some(Message::OverlayClose),
             Key::Named(Named::ArrowUp) if !modifiers.alt() => Some(Message::OverlayMove(-1)),
             Key::Named(Named::ArrowDown) if !modifiers.alt() => Some(Message::OverlayMove(1)),
@@ -1237,5 +1290,101 @@ mod tests {
             handled: true,
         });
         assert!(app.overlay.is_none());
+    }
+
+    fn open_with_note(text: &str) -> (tempfile::TempDir, Samar) {
+        let dir = vault_dir(&[("a.md", text)]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        app.open_note("a.md");
+        (dir, app)
+    }
+
+    fn find_state(app: &Samar) -> (usize, Option<usize>) {
+        let find = app.find.as_ref().unwrap();
+        (find.count(), find.position())
+    }
+
+    #[test]
+    fn find_highlights_matches_steps_through_them_and_closes() {
+        let (_dir, mut app) = open_with_note("kůň a Kůň a pes");
+        let _ = app.update(Message::OpenFind { replace: false });
+        let _ = app.update(Message::FindInput("kun".into()));
+        assert_eq!(find_state(&app), (0, None));
+        let _ = app.update(Message::FindInput("kůň".into()));
+        assert_eq!(find_state(&app), (2, Some(1)));
+        assert_eq!(app.editor.editor().selection().range(), 0..3);
+
+        let _ = app.update(Message::FindNext);
+        assert_eq!(find_state(&app).1, Some(2));
+        assert_eq!(app.editor.editor().selection().range(), 6..9);
+        let _ = app.update(Message::FindNext);
+        assert_eq!(find_state(&app).1, Some(1));
+        let _ = app.update(Message::FindPrevious);
+        assert_eq!(find_state(&app).1, Some(2));
+
+        let _ = app.update(Message::ToggleFind(find::Toggle::CaseSensitive));
+        assert_eq!(find_state(&app).0, 1);
+        let _ = app.update(Message::CloseFind);
+        assert!(app.find.is_none());
+    }
+
+    #[test]
+    fn find_follows_edits_and_reports_a_bad_regex() {
+        let (_dir, mut app) = open_with_note("a1 b22");
+        let _ = app.update(Message::OpenFind { replace: false });
+        let _ = app.update(Message::ToggleFind(find::Toggle::Regex));
+        let _ = app.update(Message::FindInput(r"\d+".into()));
+        assert_eq!(find_state(&app).0, 2);
+        type_text(&mut app, "3");
+        assert_eq!(find_state(&app).0, 2);
+        let _ = app.update(Message::FindInput("(".into()));
+        assert!(app.find.as_ref().unwrap().error.is_some());
+        assert_eq!(find_state(&app), (0, None));
+    }
+
+    #[test]
+    fn replace_one_and_all_edit_the_note_and_are_saved() {
+        let (_dir, mut app) = open_with_note("pes a pes a pes");
+        let _ = app.update(Message::OpenFind { replace: true });
+        let _ = app.update(Message::FindInput("pes".into()));
+        let _ = app.update(Message::ReplacementInput("kočka".into()));
+        let _ = app.update(Message::ReplaceOne);
+        assert_eq!(app.editor.editor().text(), "kočka a pes a pes");
+        assert_eq!(find_state(&app).0, 2);
+        assert!(app.autosave.is_pending());
+
+        let _ = app.update(Message::ReplaceAll);
+        assert_eq!(app.editor.editor().text(), "kočka a kočka a kočka");
+        assert_eq!(find_state(&app).0, 0);
+        assert!(app.save() != Saved::No);
+        let on_disk = app.workspace.as_ref().unwrap().vault().root().join("a.md");
+        assert_eq!(
+            fs::read_to_string(on_disk).unwrap(),
+            "kočka a kočka a kočka"
+        );
+    }
+
+    #[test]
+    fn escape_closes_find_when_no_overlay_is_open() {
+        use iced::keyboard::key::Named;
+        use iced::keyboard::{Key, Modifiers};
+        let (_dir, mut app) = open_with_note("x");
+        let _ = app.update(Message::OpenFind { replace: false });
+        let _ = app.update(Message::KeyPressed {
+            key: Key::Named(Named::Escape),
+            modifiers: Modifiers::empty(),
+            handled: true,
+        });
+        assert!(app.find.is_none());
+    }
+
+    #[test]
+    fn find_needs_an_open_note() {
+        let dir = vault_dir(&[("a.md", "x")]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        let _ = app.update(Message::OpenFind { replace: false });
+        assert!(app.find.is_none());
     }
 }

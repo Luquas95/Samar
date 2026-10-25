@@ -1,0 +1,295 @@
+use super::*;
+
+/// Úseky řádku jako `(text, druh, tučné, kurzíva)`.
+fn spans(line: &str) -> Vec<(String, Class, bool, bool)> {
+    spans_in(line, State::Normal, false).0
+}
+
+fn spans_in(line: &str, state: State, first: bool) -> (Vec<(String, Class, bool, bool)>, State) {
+    let (segments, next) = highlight_line(line, state, first);
+    let spans = segments
+        .into_iter()
+        .map(|s| {
+            (
+                line[s.range].to_owned(),
+                s.style.class,
+                s.style.bold,
+                s.style.italic,
+            )
+        })
+        .collect();
+    (spans, next)
+}
+
+fn class_of(line: &str, text: &str) -> Option<Class> {
+    spans(line)
+        .into_iter()
+        .find(|(t, ..)| t == text)
+        .map(|(_, class, ..)| class)
+}
+
+#[test]
+fn plain_text_has_no_segments() {
+    assert!(spans("jen obyčejný text, čísla 123 a diakritika žluťoučký").is_empty());
+}
+
+#[test]
+fn heading_marker_and_text() {
+    let s = spans("## Nadpis *kurzíva*");
+    assert_eq!(s[0], ("##".into(), Class::Marker, false, false));
+    assert_eq!(s[1], (" Nadpis ".into(), Class::Heading, true, false));
+    assert!(
+        s.iter()
+            .any(|(t, c, b, i)| t == "kurzíva" && *c == Class::Heading && *b && *i)
+    );
+    assert!(
+        spans("#bez mezery")
+            .iter()
+            .all(|(_, c, ..)| *c == Class::Tag)
+    );
+    assert!(
+        spans("####### sedm")
+            .iter()
+            .all(|(_, c, ..)| *c != Class::Heading)
+    );
+}
+
+#[test]
+fn bold_and_italic_with_markers() {
+    let s = spans("a **tučně** b *kurzíva* c");
+    assert_eq!(s[0], ("**".into(), Class::Marker, false, false));
+    assert_eq!(s[1], ("tučně".into(), Class::Text, true, false));
+    assert_eq!(s[2], ("**".into(), Class::Marker, false, false));
+    assert!(s.contains(&("kurzíva".into(), Class::Text, false, true)));
+    let nested = spans("***obojí***");
+    assert!(
+        nested.iter().any(|(t, _, b, i)| t == "obojí" && *b && *i),
+        "{nested:?}"
+    );
+}
+
+#[test]
+fn underscores_inside_words_are_not_emphasis() {
+    assert!(spans("snake_case_name").is_empty());
+    assert!(spans("a * b * c").is_empty());
+    assert!(!spans("_kurzíva_").is_empty());
+}
+
+#[test]
+fn code_wikilinks_links_tags_highlight_strike_comment() {
+    assert_eq!(
+        class_of("a `kód **x**` b", "`kód **x**`"),
+        Some(Class::Code)
+    );
+    assert_eq!(
+        class_of("viz [[Poznámka#H|alias]] a", "[[Poznámka#H|alias]]"),
+        Some(Class::Link)
+    );
+    assert_eq!(class_of("![[obr.png]]", "![[obr.png]]"), Some(Class::Link));
+    assert!(
+        spans("[text](https://x.cz)")
+            .iter()
+            .any(|(t, c, ..)| t == "[text" && *c == Class::Link)
+    );
+    assert_eq!(
+        class_of("a #stav/hotovo b", "#stav/hotovo"),
+        Some(Class::Tag)
+    );
+    assert_eq!(
+        class_of("a ==vyznač== b", "==vyznač=="),
+        Some(Class::Highlight)
+    );
+    assert_eq!(class_of("a ~~pryč~~ b", "~~pryč~~"), Some(Class::Strike));
+    assert_eq!(
+        class_of("a %%skryto%% b", "%%skryto%%"),
+        Some(Class::Comment)
+    );
+    assert!(spans("číslo #123 a url https://x.cz/#kotva").is_empty());
+    assert!(spans("x#y").is_empty());
+}
+
+#[test]
+fn lists_tasks_quotes_and_rules() {
+    let s = spans("  - [ ] úkol");
+    assert_eq!(s[0], ("-".into(), Class::Marker, false, false));
+    assert_eq!(s[1], ("[ ]".into(), Class::Marker, false, false));
+    assert_eq!(spans("12. a")[0].0, "12.");
+    assert_eq!(
+        spans("> citace **t**")[0],
+        (">".into(), Class::Marker, false, false)
+    );
+    assert!(
+        spans("> citace")
+            .iter()
+            .any(|(t, c, ..)| t == "citace" && *c == Class::Quote)
+    );
+    assert!(
+        spans("> [!note] Titulek")
+            .iter()
+            .any(|(t, c, ..)| t == "[!note]" && *c == Class::Highlight)
+    );
+    assert_eq!(spans("---")[0].1, Class::Marker);
+    assert!(spans("-bez mezery").is_empty());
+    let table = spans("| a | **b** |");
+    assert_eq!(
+        table
+            .iter()
+            .filter(|(t, c, ..)| t == "|" && *c == Class::Marker)
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn escapes_and_prices_are_left_alone() {
+    assert!(spans(r"\*ne kurzíva\*").is_empty());
+    assert!(spans("Cena 5 $ a 10 $").is_empty());
+    assert_eq!(
+        class_of("vzorec $E=mc^2$ tady", "$E=mc^2$"),
+        Some(Class::Code)
+    );
+}
+
+#[test]
+fn block_ids_are_markers() {
+    assert_eq!(class_of("odstavec ^blok-1", "^blok-1"), Some(Class::Marker));
+    assert!(spans("a^b").is_empty());
+}
+
+#[test]
+fn frontmatter_is_tracked_across_lines() {
+    let (s, state) = spans_in("---", State::Normal, true);
+    assert_eq!(state, State::Frontmatter);
+    assert_eq!(s[0].1, Class::Marker);
+    let (s, state) = spans_in("tags: [a, b]", state, false);
+    assert_eq!(state, State::Frontmatter);
+    assert_eq!(s[0], ("tags:".into(), Class::Marker, false, false));
+    let (_, state) = spans_in("---", state, false);
+    assert_eq!(state, State::Normal);
+    // `---` mimo první řádek je vodorovná čára, ne frontmatter.
+    assert_eq!(spans_in("---", State::Normal, false).1, State::Normal);
+}
+
+#[test]
+fn fenced_code_blocks_open_and_close_by_matching_fence() {
+    let (_, state) = spans_in("```rust", State::Normal, false);
+    assert_eq!(state, State::Fence('`', 3));
+    let (s, state) = spans_in("let x = **1**;", state, false);
+    assert_eq!(s, [("let x = **1**;".into(), Class::Code, false, false)]);
+    assert_eq!(state, State::Fence('`', 3));
+    assert_eq!(spans_in("~~~", state, false).1, State::Fence('`', 3));
+    assert_eq!(spans_in("```", state, false).1, State::Normal);
+    // Delší ohrada se zavře jen stejně dlouhou nebo delší.
+    let (_, state) = spans_in("````", State::Normal, false);
+    assert_eq!(spans_in("```", state, false).1, state);
+    assert_eq!(spans_in("````", state, false).1, State::Normal);
+    // Odsazení čtyř mezer není ohrada.
+    assert_eq!(spans_in("    ```", State::Normal, false).1, State::Normal);
+}
+
+#[test]
+fn math_blocks_and_multiline_comments() {
+    let (_, state) = spans_in("$$", State::Normal, false);
+    assert_eq!(state, State::Math);
+    assert_eq!(spans_in("\\int x", state, false).0[0].1, Class::Code);
+    assert_eq!(spans_in("$$", state, false).1, State::Normal);
+
+    let (s, state) = spans_in("text %% začátek", State::Normal, false);
+    assert_eq!(state, State::Comment);
+    assert!(
+        s.iter()
+            .any(|(t, c, ..)| t == "%% začátek" && *c == Class::Comment)
+    );
+    let (s, state) = spans_in("uvnitř", state, false);
+    assert_eq!(s[0].1, Class::Comment);
+    assert_eq!(state, State::Comment);
+    let (s, state) = spans_in("konec %% a **tučně**", state, false);
+    assert_eq!(state, State::Normal);
+    assert_eq!(s[0], ("konec %%".into(), Class::Comment, false, false));
+    assert!(s.iter().any(|(t, _, b, _)| t == "tučně" && *b));
+}
+
+#[test]
+fn comment_markers_inside_inline_code_do_not_open_a_comment() {
+    assert_eq!(spans_in("`%%` text", State::Normal, false).1, State::Normal);
+}
+
+#[test]
+fn non_ascii_text_never_splits_a_character() {
+    for line in [
+        "**žluťoučký** `kůň` [[úvod]] #čeština ==ďábel== *ó* ~~ž~~",
+        "ů*ů*ů",
+        "[ž](ž)",
+    ] {
+        let (segments, _) = highlight_line(line, State::Normal, false);
+        for s in segments {
+            assert!(
+                line.is_char_boundary(s.range.start) && line.is_char_boundary(s.range.end),
+                "{line}"
+            );
+        }
+    }
+}
+
+fn run(text: &str) -> (Vec<String>, Highlighter) {
+    let lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    let mut h = Highlighter::default();
+    h.reset(lines.len());
+    h.update(0, lines.len(), |i| lines[i].clone(), |_, _| {});
+    (lines, h)
+}
+
+#[test]
+fn incremental_update_stops_when_the_state_stops_changing() {
+    let (mut lines, mut h) = run("a\n```\nkód\n```\nb\nc\nd");
+    // Vložení řádku `x` před blok: přepočtou se oba nové řádky a pak ještě jeden, který potvrdí,
+    // že stav uvnitř bloku se nezměnil. Zbytek dokumentu se nepřepočítává.
+    lines.insert(1, "x".into());
+    h.splice(1, 1, 2);
+    let done = h.update(1, 2, |i| lines[i].clone(), |_, _| {});
+    assert_eq!(done, 3);
+
+    // Smazání úvodní ohrady převrátí stav všech dalších řádků.
+    lines[2] = "bez ohrady".into();
+    let done = h.update(2, 1, |i| lines[i].clone(), |_, _| {});
+    assert!(done > 1, "{done}");
+    // Stav odpovídá úplnému přepočtu od začátku.
+    let (_, fresh) = run(&lines.join("\n"));
+    assert_eq!(h.ends, fresh.ends);
+}
+
+#[test]
+fn replacing_a_line_keeps_the_information_that_its_state_changed() {
+    let (mut lines, mut h) = run("---\na: 1\n---\ntext");
+    // Z první řádky přestane být frontmatter: stav všech dalších řádků se musí přepočítat,
+    // i když nový řádek sám končí ve stavu Normal.
+    lines[0] = "``---".into();
+    h.splice(0, 1, 1);
+    let done = h.update(0, 1, |i| lines[i].clone(), |_, _| {});
+    assert_eq!(done, 3);
+    let (_, fresh) = run(&lines.join("\n"));
+    assert_eq!(h.ends, fresh.ends);
+}
+
+#[test]
+fn incremental_update_matches_a_full_recompute_after_random_edits() {
+    let mut text: Vec<String> = [
+        "---", "a: 1", "---", "```", "x", "```", "%% c", "d", "%%", "$$", "e", "$$", "k",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    let mut h = Highlighter::default();
+    h.reset(text.len());
+    h.update(0, text.len(), |i| text[i].clone(), |_, _| {});
+    let replacements = ["```", "%%", "$$", "---", "text", "", "~~~"];
+    for step in 0..60 {
+        let line = (step * 7) % text.len();
+        text[line] = replacements[(step * 3) % replacements.len()].to_owned();
+        h.update(line, 1, |i| text[i].clone(), |_, _| {});
+        let mut fresh = Highlighter::default();
+        fresh.reset(text.len());
+        fresh.update(0, text.len(), |i| text[i].clone(), |_, _| {});
+        assert_eq!(h.ends, fresh.ends, "krok {step}");
+    }
+}

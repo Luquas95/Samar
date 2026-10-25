@@ -24,6 +24,9 @@ Pravidla:
 - **Žádné šedé plochy.** Panely se odlišují čarou, ne barvou pozadí, protože na OLED tak zůstávají
   pixely vypnuté.
 - Nadpisy, tučné písmo a odkazy se liší jasem a řezem zelené, ne jinými barvami.
+- Zvýraznění syntaxe ve zdrojovém režimu používá jen barvy z tabulky: značky (`#`, `**`, `-`, `>`), citace,
+  komentáře a frontmatter jsou `muted`, nadpisy, odkazy a tagy `accent` (nadpisy tučně), kód a `==zvýraznění==`
+  `warning`.
 - Barevné zvýraznění (`==text==` a barvy 1–4) a barevné tagy jsou jediné místo,
   kde se objevují další barvy.
 

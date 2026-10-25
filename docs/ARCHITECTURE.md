@@ -49,7 +49,8 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
   - `config.toml`: zkratky (`[keys]`, např. `quick-switcher = "Alt+O"`, prázdný text akci odpojí;
     akce: `quick-switcher`, `command-palette`, `search`, `home`, `close-tab`, `next-tab`,
     `previous-tab`, `history-back`, `history-forward`, `focus-other-group` (F6), `split-right`, `split-down`,
-    `close-group`; poslední tři jsou bez výchozí zkratky, dostupné v paletě příkazů), `homepage`, výchozí režimy podle složek
+    `close-group`, `find` (Ctrl+F), `replace` (Ctrl+H), `find-next` (F3), `find-previous` (Shift+F3); `split-right`, `split-down` a
+    `close-group` jsou bez výchozí zkratky, dostupné v paletě příkazů), `homepage`, výchozí režimy podle složek
   - `theme.toml`: barvy a fonty (viz [DESIGN.md](DESIGN.md))
   - `templates/`: šablony
   - `scripts/`: sdílené JS moduly pro bloky v poznámkách
@@ -209,3 +210,19 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 - Psaní: latence < 8 ms i u poznámek s 10 000 řádky
 - Fulltext: < 50 ms
 - Paměť v klidu: < 100 MB
+
+## Zdrojový režim editoru
+
+- **Chytré psaní** (`samar-editor/src/editor/smart.rs`): Enter pokračuje odrážky, číslování,
+  zaškrtávátka a citace a na prázdné položce seznam ukončí; Tab a Shift+Tab odsazují řádky;
+  psaní závorek a uvozovek je páruje, uzavírající znak se přeskočí a výběr se obalí (`**`, `==`,
+  `` ` ``, `[[ ]]`).
+- **Hledat a nahradit** (`samar-editor/src/search.rs`, `samar-app/src/app/find.rs`): prostý text nebo
+  regulární výraz (crate `regex`, skupiny `$1`), velikost písmen, celá slova. Nahradit vše je jedno undo.
+- **Zvýraznění** (`samar-md/src/highlight.rs`): zvýrazňuje se po řádcích a mezi řádky se přenáší jen
+  stav (frontmatter, blok kódu, matematika, komentář). `Highlighter` si pamatuje stav na konci každého
+  řádku a po úpravě přepočítá změněné řádky a dál jen dokud se stav mění. Do sazby se barvy dostanou
+  jako atributy řádků cosmic-textu (`samar-app/src/editor_view/syntax.rs`).
+- **Více kurzorů** (`samar-editor/src/editor/multi.rs`): Ctrl+klik a Ctrl+Alt+↑/↓ přidávají
+  kurzory, Ctrl+D vybírá další výskyt, Escape je sloučí. Psaní, mazání, Enter a vložení platí na
+  všech kurzorech jako jedno undo; po undo zůstane jen primární kurzor.

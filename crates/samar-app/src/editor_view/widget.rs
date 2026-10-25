@@ -18,6 +18,9 @@ pub struct Colors {
     pub text: Color,
     pub cursor: Color,
     pub selection: Color,
+    /// Shody hledání a aktuální shoda.
+    pub found: Color,
+    pub found_current: Color,
 }
 
 /// Editor textu, který kreslí [`EditorState`] a vstup posílá zpět jako [`Action`].
@@ -47,6 +50,9 @@ struct Local {
     last_click: Option<mouse::Click>,
     preedit: Option<Preedit>,
     shift: bool,
+    ctrl: bool,
+    /// Poslední vyřízená žádost o fokus (`EditorState::focus_epoch`).
+    focus_epoch: u64,
 }
 
 impl Default for Local {
@@ -58,6 +64,8 @@ impl Default for Local {
             last_click: None,
             preedit: None,
             shift: false,
+            ctrl: false,
+            focus_epoch: 0,
         }
     }
 }
@@ -95,7 +103,16 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
+        // Klávesy a text, které už zpracoval jiný prvek (pole hledání nad editorem), sem nepatří.
         let local = tree.state.downcast_mut::<Local>();
+        if local.focus_epoch != self.state.focus_epoch() {
+            local.focus_epoch = self.state.focus_epoch();
+            local.focused = true;
+        }
+        let keyboard_event = matches!(event, Event::Keyboard(_) | Event::InputMethod(_));
+        if keyboard_event && (shell.is_event_captured() || self.state.is_suspended()) {
+            return;
+        }
         let bounds = layout.bounds();
         let relative = |point: Point| Point::new(point.x - bounds.x, point.y - bounds.y);
         let publish = |shell: &mut Shell<'_, Message>, action: Action| {
@@ -107,7 +124,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 if bounds.size() != self.state.viewport() {
                     publish(shell, Action::Resize(bounds.size()));
                 }
-                if local.focused {
+                if local.focused && !self.state.is_suspended() {
                     let rect = self.state.cursor_rect().unwrap_or_default();
                     shell.request_input_method(&InputMethod::Enabled {
                         cursor: Rectangle::new(
@@ -126,14 +143,16 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                         local.dragging = true;
                         let click = mouse::Click::new(point, mouse::Button::Left, local.last_click);
                         local.last_click = Some(click);
-                        publish(
-                            shell,
+                        let action = if local.ctrl && click.kind() == mouse::click::Kind::Single {
+                            Action::AddCursor(point)
+                        } else {
                             Action::Click {
                                 point,
                                 kind: click.kind(),
                                 extend: local.shift,
-                            },
-                        );
+                            }
+                        };
+                        publish(shell, action);
                         shell.capture_event();
                     }
                     None => {
@@ -159,6 +178,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
             }
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                 local.shift = modifiers.shift();
+                local.ctrl = modifiers.control();
             }
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key,
@@ -221,6 +241,19 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
     ) {
         let bounds = layout.bounds();
         renderer.with_layer(bounds, |renderer| {
+            for (rect, current) in self.state.highlight_rects() {
+                renderer.fill_quad(
+                    Quad {
+                        bounds: rect + iced::Vector::new(bounds.x, bounds.y),
+                        ..Quad::default()
+                    },
+                    Background::Color(if current {
+                        self.colors.found_current
+                    } else {
+                        self.colors.found
+                    }),
+                );
+            }
             for rect in self.state.selection_rects() {
                 renderer.fill_quad(
                     Quad {
@@ -236,7 +269,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 color: self.colors.text,
                 clip_bounds: bounds,
             });
-            if let Some(rect) = self.state.cursor_rect() {
+            for rect in self.state.cursor_rects() {
                 renderer.fill_quad(
                     Quad {
                         bounds: rect + iced::Vector::new(bounds.x, bounds.y),
@@ -292,6 +325,8 @@ fn key_action(
         return match named {
             Named::ArrowLeft => motion(Motion::Left, Motion::WordLeft),
             Named::ArrowRight => motion(Motion::Right, Motion::WordRight),
+            Named::ArrowUp if ctrl && modifiers.alt() => Some(Action::AddCursorVertical(-1)),
+            Named::ArrowDown if ctrl && modifiers.alt() => Some(Action::AddCursorVertical(1)),
             Named::ArrowUp => Some(Action::Move(Motion::Up, shift)),
             Named::ArrowDown => Some(Action::Move(Motion::Down, shift)),
             Named::Home => motion(Motion::LineStart, Motion::DocStart),
@@ -305,8 +340,9 @@ fn key_action(
             Named::Delete => Some(Action::Delete),
             Named::Insert if ctrl => clipboard(Shortcut::Copy),
             Named::Insert if shift => clipboard(Shortcut::Paste),
-            Named::Enter => Some(Action::Insert("\n".into())),
-            Named::Tab if !ctrl => Some(Action::Insert("\t".into())),
+            Named::Enter => Some(Action::Newline),
+            Named::Tab if !ctrl && shift => Some(Action::Outdent),
+            Named::Tab if !ctrl => Some(Action::Indent),
             // Mezerník je v Icedu pojmenovaná klávesa, ne znak.
             Named::Space if !modifiers.command() => Some(Action::Insert(" ".into())),
             _ => None,
@@ -325,12 +361,20 @@ fn key_action(
             "z" if shift => Some(Action::Redo),
             "z" => Some(Action::Undo),
             "y" => Some(Action::Redo),
+            "d" => Some(Action::SelectNext),
             _ => None,
         };
     }
 
     let text = text?;
-    (!text.is_empty() && !text.chars().any(char::is_control)).then(|| Action::Insert(text.into()))
+    if text.is_empty() || text.chars().any(char::is_control) {
+        return None;
+    }
+    let mut chars = text.chars();
+    Some(match (chars.next(), chars.next()) {
+        (Some(c), None) => Action::Type(c),
+        _ => Action::Insert(text.into()),
+    })
 }
 
 #[cfg(test)]
@@ -344,6 +388,7 @@ mod tests {
     fn inserted(action: Option<Action>) -> Option<String> {
         match action {
             Some(Action::Insert(text)) => Some(text),
+            Some(Action::Type(c)) => Some(c.to_string()),
             _ => None,
         }
     }
@@ -396,13 +441,60 @@ mod tests {
     }
 
     #[test]
-    fn enter_inserts_newline_not_carriage_return() {
+    fn enter_is_a_newline_action_not_carriage_return() {
         let action = press(
             Key::Named(Named::Enter),
             keyboard::Modifiers::empty(),
             Some("\r"),
         );
-        assert_eq!(inserted(action).as_deref(), Some("\n"));
+        assert!(matches!(action, Some(Action::Newline)));
+    }
+
+    #[test]
+    fn multi_cursor_shortcuts() {
+        let ctrl_alt = keyboard::Modifiers::CTRL | keyboard::Modifiers::ALT;
+        let up = press(Key::Named(Named::ArrowUp), ctrl_alt, None);
+        assert!(matches!(up, Some(Action::AddCursorVertical(-1))));
+        let down = press(Key::Named(Named::ArrowDown), ctrl_alt, None);
+        assert!(matches!(down, Some(Action::AddCursorVertical(1))));
+        let plain = press(
+            Key::Named(Named::ArrowUp),
+            keyboard::Modifiers::empty(),
+            None,
+        );
+        assert!(matches!(plain, Some(Action::Move(Motion::Up, false))));
+        let next = press(
+            Key::Character("d".into()),
+            keyboard::Modifiers::CTRL,
+            Some("d"),
+        );
+        assert!(matches!(next, Some(Action::SelectNext)));
+    }
+
+    #[test]
+    fn tab_indents_and_shift_tab_outdents() {
+        let tab = || Key::Named(Named::Tab);
+        let action = press(tab(), keyboard::Modifiers::empty(), Some("\t"));
+        assert!(matches!(action, Some(Action::Indent)));
+        let action = press(tab(), keyboard::Modifiers::SHIFT, None);
+        assert!(matches!(action, Some(Action::Outdent)));
+        assert!(press(tab(), keyboard::Modifiers::CTRL, None).is_none());
+    }
+
+    #[test]
+    fn a_typed_character_is_a_type_action_and_longer_text_an_insert() {
+        let typed = press(
+            Key::Character("a".into()),
+            keyboard::Modifiers::empty(),
+            Some("a"),
+        );
+        assert!(matches!(typed, Some(Action::Type('a'))));
+        let composed = press(
+            Key::Character("a".into()),
+            keyboard::Modifiers::empty(),
+            Some("ab"),
+        );
+        assert!(matches!(composed, Some(Action::Insert(_))));
     }
 
     #[test]
