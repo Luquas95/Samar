@@ -35,6 +35,13 @@ pub enum Motion {
 #[derive(Debug, Clone)]
 pub enum Action {
     Insert(String),
+    /// Znak napsaný na klávesnici: párování závorek a obalení výběru.
+    Type(char),
+    /// Enter: pokračování seznamu, zaškrtávátka a citace.
+    Newline,
+    /// Tab a Shift+Tab: odsazení řádků seznamu a vybraných řádků.
+    Indent,
+    Outdent,
     Backspace,
     Delete,
     DeleteWordBackward,
@@ -187,6 +194,10 @@ impl EditorState {
     pub fn apply(&mut self, action: Action) {
         match action {
             Action::Insert(text) => self.edit(|editor| editor.insert(&text)),
+            Action::Type(c) => self.edit(|editor| editor.type_char(c)),
+            Action::Newline => self.edit(Editor::insert_newline),
+            Action::Indent => self.edit(Editor::indent),
+            Action::Outdent => self.edit(Editor::outdent),
             Action::Backspace => self.edit(Editor::backspace),
             Action::Delete => self.edit(Editor::delete),
             Action::DeleteWordBackward => self.edit(Editor::delete_word_backward),
