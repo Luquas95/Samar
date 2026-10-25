@@ -302,7 +302,8 @@ impl Samar {
         let ui_font = system_fonts.resolve(&theme.font.ui);
         let editor_font = system_fonts.resolve(&theme.font.editor);
 
-        let editor = EditorState::new(text, editor_font.font, theme.font.size);
+        let mut editor = EditorState::new(text, editor_font.font, theme.font.size);
+        editor.set_syntax(Some(style::syntax_colors(&theme)));
 
         let app = Self {
             panes: pane_grid::State::with_configuration(layout()),
@@ -509,7 +510,8 @@ impl Samar {
             Message::OpenNote(path) => self.open_note(&path),
             Message::OpenHome => self.navigate(Workspace::open_home),
             Message::Split(direction) => {
-                let fresh = EditorState::new("", self.editor_font.font, self.theme.font.size);
+                let mut fresh = EditorState::new("", self.editor_font.font, self.theme.font.size);
+                fresh.set_syntax(Some(style::syntax_colors(&self.theme)));
                 self.navigate(|ws, editor| ws.split(direction, fresh, editor));
             }
             Message::FocusOtherGroup => self.navigate(Workspace::focus_other_group),
@@ -601,6 +603,15 @@ impl Samar {
                 }
                 self.theme = theme;
                 self.theme_error = None;
+                let syntax = Some(style::syntax_colors(&self.theme));
+                self.editor.set_syntax(syntax);
+                if let Some(editor) = self
+                    .workspace
+                    .as_mut()
+                    .and_then(Workspace::parked_editor_mut)
+                {
+                    editor.set_syntax(syntax);
+                }
             }
             Err(error) => self.theme_error = Some(error),
         }

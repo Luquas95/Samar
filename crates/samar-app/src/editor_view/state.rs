@@ -10,6 +10,9 @@ use iced::{Font, Point, Rectangle, Size, font};
 use std::ops::Range;
 
 use samar_editor::{Editor, LineEdit, Movement, Position, Search};
+use samar_md::Highlighter;
+
+use super::syntax::{self, SyntaxColors};
 
 /// Výška řádku jako násobek velikosti písma.
 const LINE_HEIGHT_FACTOR: f32 = 1.4;
@@ -67,7 +70,7 @@ pub enum Action {
 
 /// Rodina písma pro sazbu; `Font::with_name` vyžaduje `'static`, takže se jen přenáší.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FamilySpec {
+pub(super) enum FamilySpec {
     Name(&'static str),
     Monospace,
 }
@@ -82,7 +85,7 @@ impl From<Font> for FamilySpec {
 }
 
 impl FamilySpec {
-    fn attrs(self) -> Attrs<'static> {
+    pub(super) fn attrs(self) -> Attrs<'static> {
         Attrs::new().family(match self {
             Self::Name(name) => Family::Name(name),
             Self::Monospace => Family::Monospace,
@@ -104,18 +107,27 @@ pub struct EditorState {
     /// Nalezené shody (hledání v poznámce) jako rozsahy znaků a ta aktuální.
     highlights: Vec<Range<usize>>,
     current_highlight: Option<usize>,
+    /// Barvy zvýraznění Markdownu; bez nich je text obyčejný.
+    syntax: Option<SyntaxColors>,
+    highlighter: Highlighter,
 }
 
 impl EditorState {
     pub fn new(text: &str, font: Font, size: f32) -> Self {
-        Self::with_family(text, FamilySpec::from(font), size)
+        Self::with_family(text, FamilySpec::from(font), size, None)
     }
 
-    fn with_family(text: &str, family: FamilySpec, size: f32) -> Self {
+    fn with_family(
+        text: &str,
+        family: FamilySpec,
+        size: f32,
+        syntax: Option<SyntaxColors>,
+    ) -> Self {
         let viewport = Size::new(800.0, 600.0);
         let editor = Editor::new(text);
 
         let mut buffer = Buffer::new_empty(metrics(size));
+        let mut highlighter = Highlighter::default();
         {
             let mut system = font_system().write().expect("zámek písem je otrávený");
             let fs = system.raw();
@@ -126,6 +138,15 @@ impl EditorState {
                 .map(|i| line(editor.buffer().line_text(i), family))
                 .collect();
             buffer.set_scroll(Scroll::default());
+            highlighter.reset(buffer.lines.len());
+            syntax::rehighlight(
+                &mut buffer,
+                &mut highlighter,
+                syntax.as_ref(),
+                family,
+                0,
+                usize::MAX,
+            );
             buffer.shape_until_scroll(fs, false);
         }
 
@@ -138,7 +159,40 @@ impl EditorState {
             goal_x: None,
             highlights: Vec::new(),
             current_highlight: None,
+            syntax,
+            highlighter,
         }
+    }
+
+    /// Zapne (nebo vypne) zvýraznění Markdownu s danými barvami.
+    pub fn set_syntax(&mut self, syntax: Option<SyntaxColors>) {
+        if self.syntax == syntax {
+            return;
+        }
+        self.syntax = syntax;
+        self.restyle();
+    }
+
+    /// Znovu obarví všechny řádky (po změně barev nebo písma).
+    fn restyle(&mut self) {
+        let mut highlighter = std::mem::take(&mut self.highlighter);
+        let syntax = self.syntax;
+        highlighter.reset(self.buffer.lines.len());
+        self.with_buffer(|buffer, fs, family, _| {
+            for line in &mut buffer.lines {
+                line.set_attrs_list(AttrsList::new(&family.attrs()));
+            }
+            syntax::rehighlight(
+                buffer,
+                &mut highlighter,
+                syntax.as_ref(),
+                family,
+                0,
+                usize::MAX,
+            );
+            buffer.shape_until_scroll(fs, false);
+        });
+        self.highlighter = highlighter;
     }
 
     /// Nahradí celý obsah (načtení jiné poznámky nebo změna z disku). Historie undo se zahodí,
@@ -147,7 +201,7 @@ impl EditorState {
         let head = self.editor.selection().head;
         let mut fresh = Self {
             goal_x: None,
-            ..Self::with_family(text, self.family, self.size)
+            ..Self::with_family(text, self.family, self.size, self.syntax)
         };
         fresh.resize(self.viewport);
         fresh.editor.set_selection(head, head);
@@ -213,13 +267,10 @@ impl EditorState {
         }
         self.family = family;
         self.size = size;
-        self.with_buffer(|buffer, fs, family, size| {
+        self.with_buffer(|buffer, fs, _, size| {
             buffer.set_metrics(fs, metrics(size));
-            for line in &mut buffer.lines {
-                line.set_attrs_list(AttrsList::new(&family.attrs()));
-            }
-            buffer.shape_until_scroll(fs, false);
         });
+        self.restyle();
         self.keep_cursor_visible();
     }
 
@@ -279,6 +330,16 @@ impl EditorState {
             Action::Scroll(pixels) => self.scroll_by(pixels),
             Action::Resize(size) => self.resize(size),
         }
+    }
+
+    /// Barva a tloušťka písma na bajtu řádku sazby (pro testy zvýraznění).
+    #[cfg(test)]
+    pub fn style_at(&self, line: usize, byte: usize) -> (Option<(u8, u8, u8)>, bool) {
+        let attrs = self.buffer.lines[line].attrs_list().get_span(byte);
+        (
+            attrs.color_opt.map(|c| (c.r(), c.g(), c.b())),
+            attrs.weight == iced::advanced::graphics::text::cosmic_text::Weight::BOLD,
+        )
     }
 
     /// Počet řádků sazby (pro testy shody s modelem).
@@ -407,18 +468,35 @@ impl EditorState {
                 (edit, lines)
             })
             .collect();
+        let mut highlighter = std::mem::take(&mut self.highlighter);
+        let syntax = self.syntax;
         self.with_buffer(|buffer, _, family, _| {
             for (edit, texts) in replacements {
                 let first = edit.first_line.min(buffer.lines.len());
                 let end = (first + edit.removed_lines).min(buffer.lines.len());
+                let inserted = texts.len();
                 buffer
                     .lines
                     .splice(first..end, texts.into_iter().map(|text| line(text, family)));
-            }
-            if buffer.lines.is_empty() {
-                buffer.lines.push(line(String::new(), family));
+                if buffer.lines.is_empty() {
+                    buffer.lines.push(line(String::new(), family));
+                }
+                if syntax.is_some() {
+                    highlighter.splice(first, end - first, inserted);
+                    // Počet řádků po úpravě odpovídá jen u jedné úpravy; `rehighlight` si
+                    // případný nesoulad opraví úplným přepočtem.
+                    syntax::rehighlight(
+                        buffer,
+                        &mut highlighter,
+                        syntax.as_ref(),
+                        family,
+                        first,
+                        inserted,
+                    );
+                }
             }
         });
+        self.highlighter = highlighter;
     }
 
     fn keep_cursor_visible(&mut self) {
