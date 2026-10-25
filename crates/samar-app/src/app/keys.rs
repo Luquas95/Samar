@@ -22,6 +22,10 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("previous-tab", "Ctrl+Shift+Tab"),
     ("history-back", "Alt+Left"),
     ("history-forward", "Alt+Right"),
+    ("find", "Ctrl+F"),
+    ("replace", "Ctrl+H"),
+    ("find-next", "F3"),
+    ("find-previous", "Shift+F3"),
     ("focus-other-group", "F6"),
     // Bez výchozí zkratky; uživatel je navazuje v `[keys]`, jinak jsou v paletě příkazů.
     ("split-right", ""),
@@ -41,6 +45,10 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "previous-tab" => Message::CycleTab(-1),
         "history-back" => Message::HistoryBack,
         "history-forward" => Message::HistoryForward,
+        "find" => Message::OpenFind { replace: false },
+        "replace" => Message::OpenFind { replace: true },
+        "find-next" => Message::FindNext,
+        "find-previous" => Message::FindPrevious,
         "focus-other-group" => Message::FocusOtherGroup,
         "split-right" => Message::Split(SplitDirection::Right),
         "split-down" => Message::Split(SplitDirection::Down),
@@ -153,6 +161,35 @@ mod tests {
     }
 
     #[test]
+    fn default_shortcuts_do_not_collide() {
+        let mut seen = std::collections::HashSet::new();
+        for (id, text) in DEFAULTS.iter().filter(|(_, text)| !text.is_empty()) {
+            let shortcut = Shortcut::parse(text).unwrap();
+            assert!(seen.insert(shortcut), "{id}: {text}");
+        }
+    }
+
+    #[test]
+    fn find_shortcuts() {
+        assert!(matches!(
+            action(&Key::Character("f".into()), Modifiers::CTRL),
+            Some(Message::OpenFind { replace: false })
+        ));
+        assert!(matches!(
+            action(&Key::Character("h".into()), Modifiers::CTRL),
+            Some(Message::OpenFind { replace: true })
+        ));
+        assert!(matches!(
+            action(&Key::Named(Named::F3), Modifiers::empty()),
+            Some(Message::FindNext)
+        ));
+        assert!(matches!(
+            action(&Key::Named(Named::F3), Modifiers::SHIFT),
+            Some(Message::FindPrevious)
+        ));
+    }
+
+    #[test]
     fn shortcuts_follow_modifiers_and_ignore_letter_case() {
         assert!(matches!(
             action(&character("O"), Modifiers::CTRL),
@@ -162,7 +199,7 @@ mod tests {
             action(&character("F"), Modifiers::CTRL | Modifiers::SHIFT),
             Some(Message::OpenOverlay(OverlayKind::Search))
         ));
-        assert!(action(&character("f"), Modifiers::CTRL).is_none());
+        assert!(action(&character("q"), Modifiers::CTRL).is_none());
         assert!(action(&character("o"), Modifiers::empty()).is_none());
     }
 
