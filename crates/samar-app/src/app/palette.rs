@@ -405,6 +405,7 @@ impl Samar {
         let Some(overlay) = self.overlay.take() else {
             return Task::none();
         };
+        self.editor.request_focus();
         let index = index.unwrap_or(overlay.selected);
         match overlay.results.get(index).map(|entry| &entry.target) {
             Some(Target::Note(path)) => {

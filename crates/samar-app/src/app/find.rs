@@ -91,6 +91,7 @@ impl Samar {
         find.replace_visible |= replace;
         self.find = Some(find);
         self.refresh_find(true);
+        self.editor.set_suspended(true);
         operation::focus(input_id())
     }
 
@@ -98,6 +99,7 @@ impl Samar {
         if self.find.take().is_some() {
             self.editor.set_highlights(Vec::new(), None);
         }
+        self.editor.request_focus();
     }
 
     pub(super) fn find_input(&mut self, query: String) {
