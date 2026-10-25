@@ -709,6 +709,9 @@ impl Samar {
             Key::Named(Named::Escape) if self.overlay.is_none() && self.find.is_some() => {
                 Some(Message::CloseFind)
             }
+            Key::Named(Named::Escape) if self.overlay.is_none() => {
+                Some(Message::Editor(Action::CollapseCursors))
+            }
             Key::Named(Named::Escape) => Some(Message::OverlayClose),
             Key::Named(Named::ArrowUp) if !modifiers.alt() => Some(Message::OverlayMove(-1)),
             Key::Named(Named::ArrowDown) if !modifiers.alt() => Some(Message::OverlayMove(1)),

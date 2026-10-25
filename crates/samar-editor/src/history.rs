@@ -95,6 +95,17 @@ impl History {
         self.open = Some(kind);
     }
 
+    /// Několik změn jako jedna položka undo (úprava na více kurzorech).
+    pub fn record_group(&mut self, changes: Vec<Change>, before: Selection, after: Selection) {
+        self.redo.clear();
+        self.undo.push(Group {
+            changes,
+            before,
+            after,
+        });
+        self.open = None;
+    }
+
     pub fn pop_undo(&mut self) -> Option<Group> {
         self.open = None;
         self.undo.pop()

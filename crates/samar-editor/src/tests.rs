@@ -413,3 +413,113 @@ fn replace_range_replaces_one_match() {
     assert_eq!(editor.text(), "1 dva");
     assert_eq!(editor.selection().head, 1);
 }
+
+fn sel(editor: &Editor) -> Vec<(usize, usize)> {
+    editor
+        .selections()
+        .into_iter()
+        .map(|s| (s.anchor, s.head))
+        .collect()
+}
+
+#[test]
+fn shift_left_over_a_selection_shrinks_from_the_head() {
+    let mut editor = Editor::new("abcdef");
+    editor.set_selection(1, 4);
+    editor.move_cursor(Movement::Left, true);
+    assert_eq!((editor.selection().anchor, editor.selection().head), (1, 3));
+}
+
+#[test]
+fn typing_with_several_cursors_edits_all_places_with_one_undo() {
+    let mut editor = Editor::new("a\nb\nc");
+    editor.set_selection(1, 1);
+    editor.add_cursor(3);
+    editor.add_cursor(5);
+    assert_eq!(sel(&editor), [(1, 1), (3, 3), (5, 5)]);
+    editor.insert("!");
+    assert_eq!(editor.text(), "a!\nb!\nc!");
+    assert_eq!(sel(&editor), [(2, 2), (5, 5), (8, 8)]);
+    editor.backspace();
+    assert_eq!(editor.text(), "a\nb\nc");
+    editor.undo();
+    assert_eq!(editor.text(), "a!\nb!\nc!");
+    editor.undo();
+    assert_eq!(editor.text(), "a\nb\nc");
+    assert!(!editor.has_multiple_cursors());
+    editor.redo();
+    assert_eq!(editor.text(), "a!\nb!\nc!");
+}
+
+#[test]
+fn deleting_and_moving_with_several_cursors() {
+    let mut editor = Editor::new("abc\ndef\nghi");
+    editor.set_selection(2, 2);
+    editor.add_cursor_vertical(1);
+    editor.add_cursor_vertical(1);
+    assert_eq!(sel(&editor), [(2, 2), (6, 6), (10, 10)]);
+    editor.move_cursor(Movement::Right, false);
+    assert_eq!(sel(&editor), [(3, 3), (7, 7), (11, 11)]);
+    editor.backspace();
+    assert_eq!(editor.text(), "ab\nde\ngh");
+    editor.move_cursor(Movement::LineStart, false);
+    editor.delete();
+    assert_eq!(editor.text(), "b\ne\nh");
+}
+
+#[test]
+fn cursors_that_meet_are_merged() {
+    let mut editor = Editor::new("ab");
+    editor.set_selection(0, 0);
+    editor.add_cursor(1);
+    editor.move_cursor(Movement::Left, false);
+    assert_eq!(sel(&editor), [(0, 0)]);
+    assert!(!editor.has_multiple_cursors());
+}
+
+#[test]
+fn select_next_occurrence_selects_the_word_then_each_further_match_and_wraps() {
+    let mut editor = Editor::new("pes a pes a pes");
+    editor.set_selection(1, 1);
+    assert!(editor.select_next_occurrence());
+    assert_eq!(sel(&editor), [(0, 3)]);
+    assert!(editor.select_next_occurrence());
+    assert!(editor.select_next_occurrence());
+    assert_eq!(sel(&editor), [(0, 3), (6, 9), (12, 15)]);
+    // Všechny výskyty už jsou vybrané.
+    assert!(!editor.select_next_occurrence());
+    editor.insert("kočka");
+    assert_eq!(editor.text(), "kočka a kočka a kočka");
+    assert_eq!(editor.selected_text(), None);
+}
+
+#[test]
+fn copying_joins_all_selections_and_enter_and_paste_work_per_cursor() {
+    let mut editor = Editor::new("- a\n- b");
+    editor.set_selection(3, 3);
+    editor.add_cursor(7);
+    editor.insert_newline();
+    assert_eq!(editor.text(), "- a\n- \n- b\n- ");
+    // Vložení dvou řádků na dva kurzory rozdělí řádky mezi kurzory.
+    let mut editor = Editor::new("x\ny");
+    editor.set_selection(1, 1);
+    editor.add_cursor(3);
+    editor.insert("1\n2");
+    assert_eq!(editor.text(), "x1\ny2");
+
+    let mut editor = Editor::new("jedna dva tři");
+    editor.set_selection(0, 5);
+    editor.add_cursor(6);
+    editor.set_selection(0, 5);
+    assert_eq!(editor.selected_text().as_deref(), Some("jedna"));
+}
+
+#[test]
+fn cut_removes_every_selection_and_returns_their_text() {
+    let mut editor = Editor::new("jedna dva tři");
+    editor.set_selection(0, 5);
+    editor.extra_for_test(6, 9);
+    let cut = editor.delete_selection().unwrap();
+    assert_eq!(cut, "jedna\ndva");
+    assert_eq!(editor.text(), "  tři");
+}
