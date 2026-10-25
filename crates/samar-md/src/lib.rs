@@ -9,6 +9,7 @@
 //! nad zdrojovým textem mimo kód, aby fungovaly i tam, kde je CommonMark nezná.
 
 mod frontmatter;
+mod highlight;
 mod inline;
 mod rewrite;
 mod task;
@@ -18,6 +19,7 @@ use std::ops::Range;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag as MdTag, TagEnd};
 
 pub use frontmatter::{Frontmatter, Property};
+pub use highlight::{Class, Highlighter, Segment, State, Style, highlight_line};
 pub use rewrite::rewrite_links;
 pub use task::{Priority, Task};
 
