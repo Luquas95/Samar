@@ -63,6 +63,14 @@ pub enum Action {
         extend: bool,
     },
     Drag(Point),
+    /// Ctrl+klik: přidá kurzor.
+    AddCursor(Point),
+    /// Ctrl+Alt+šipka: přidá kurzor o řádek výš (`-1`) nebo níž (`1`).
+    AddCursorVertical(i8),
+    /// Ctrl+D: vybere slovo, pak další výskyt vybraného textu.
+    SelectNext,
+    /// Escape: zruší všechny kurzory kromě primárního.
+    CollapseCursors,
     /// Posun o počet pixelů, kladné číslo je dolů.
     Scroll(f32),
     Resize(Size),
@@ -327,6 +335,21 @@ impl EditorState {
                 self.goal_x = None;
                 self.keep_cursor_visible();
             }
+            Action::AddCursor(point) => {
+                let index = self.index_at(point);
+                self.editor.add_cursor(index);
+                self.goal_x = None;
+            }
+            Action::AddCursorVertical(delta) => {
+                self.editor.add_cursor_vertical(isize::from(delta));
+                self.keep_cursor_visible();
+            }
+            Action::SelectNext => {
+                self.editor.select_next_occurrence();
+                self.goal_x = None;
+                self.keep_cursor_visible();
+            }
+            Action::CollapseCursors => self.editor.collapse_cursors(),
             Action::Scroll(pixels) => self.scroll_by(pixels),
             Action::Resize(size) => self.resize(size),
         }
@@ -355,14 +378,19 @@ impl EditorState {
 
     // ---- geometrie pro kreslení ----
 
-    /// Obdélníky výběru relativní k widgetu.
+    /// Obdélníky výběrů (všech kurzorů) relativní k widgetu.
     pub fn selection_rects(&self) -> Vec<Rectangle> {
-        let selection = self.editor.selection();
-        if selection.is_empty() {
-            return Vec::new();
-        }
-        let start = self.cursor_at(selection.start());
-        let end = self.cursor_at(selection.end());
+        self.editor
+            .selections()
+            .into_iter()
+            .filter(|selection| !selection.is_empty())
+            .flat_map(|selection| self.range_rects(selection.start(), selection.end()))
+            .collect()
+    }
+
+    fn range_rects(&self, from: usize, to: usize) -> Vec<Rectangle> {
+        let start = self.cursor_at(from);
+        let end = self.cursor_at(to);
         let newline_width = self.size * 0.5;
 
         let mut rects = Vec::new();
@@ -389,6 +417,21 @@ impl EditorState {
             }
         }
         rects
+    }
+
+    /// Kurzory všech výběrů (svislé čáry) viditelné na obrazovce.
+    pub fn cursor_rects(&self) -> Vec<Rectangle> {
+        self.editor
+            .selections()
+            .into_iter()
+            .filter_map(|selection| {
+                let (x, top, height) = self.cursor_geometry(self.cursor_at(selection.head))?;
+                Some(Rectangle::new(
+                    Point::new(x, top),
+                    Size::new(CURSOR_WIDTH, height),
+                ))
+            })
+            .collect()
     }
 
     /// Obdélníky nalezených shod relativní k widgetu; `true` je u aktuální shody. Kreslí se jen

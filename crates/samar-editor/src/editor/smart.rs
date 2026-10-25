@@ -1,6 +1,7 @@
 //! Chytré psaní Markdownu: pokračování seznamů a citací, odsazení, párování závorek
 //! a uvozovek a obalení výběru.
 
+use super::multi::Edit;
 use super::{EditKind, Editor, Selection};
 
 /// Přípona, kterou řádek seznamu nebo citace začíná.
@@ -109,7 +110,17 @@ impl Editor {
     /// Enter: pokračuje odrážku, číslování, zaškrtávátko a citaci předchozího řádku. Na prázdné
     /// položce seznam ukončí (u odsazené položky ji nejdřív o úroveň vrátí).
     pub fn insert_newline(&mut self) {
-        let selection = self.selection;
+        if self.has_multiple_cursors() {
+            self.newline_each();
+            return;
+        }
+        let edit = self.newline_edit(self.selection);
+        let after = Selection::caret(edit.range.start + edit.caret);
+        self.replace_with(edit.range, &edit.text, EditKind::Other, after);
+    }
+
+    /// Úprava, kterou Enter udělá na výběru `selection`.
+    pub(super) fn newline_edit(&self, selection: Selection) -> Edit {
         let start = selection.start();
         let line = self.buffer.line_of(start);
         let line_start = self.buffer.line_start(line);
@@ -119,35 +130,36 @@ impl Editor {
         let line_len = self.buffer.line_len_chars(line);
 
         if selection.is_empty() && prefix.marked && prefix.chars == line_len && column == line_len {
-            // Prázdná položka: Enter ji ukončí.
-            let (range, replacement) = if prefix.indent > 0 {
+            // Prázdná položka: Enter ji ukončí (odsazenou jen o úroveň vrátí).
+            return if prefix.indent > 0 {
                 let removed = outdent_chars(&text);
-                (line_start..line_start + removed, String::new())
+                Edit {
+                    range: line_start..line_start + removed,
+                    text: String::new(),
+                    caret: line_len - removed,
+                }
             } else {
-                (line_start..line_start + line_len, String::new())
+                Edit {
+                    range: line_start..line_start + line_len,
+                    text: String::new(),
+                    caret: 0,
+                }
             };
-            let caret = Selection::caret(
-                range.start
-                    + if prefix.indent > 0 {
-                        line_len - range.len()
-                    } else {
-                        0
-                    },
-            );
-            self.replace_with(range, &replacement, EditKind::Other, caret);
-            return;
         }
         let continuation = if column >= prefix.chars {
             prefix.next.as_str()
         } else {
             ""
         };
-        let inserted = format!("\n{continuation}");
-        self.replace(selection.range(), &inserted, EditKind::Other);
+        Edit::replace(selection.range(), format!("\n{continuation}"))
     }
 
     /// Tab: na řádku seznamu nebo při výběru přes víc řádků odsadí řádky, jinak vloží tabulátor.
     pub fn indent(&mut self) {
+        if self.has_multiple_cursors() {
+            self.insert("\t");
+            return;
+        }
         let selection = self.selection;
         let first = self.buffer.line_of(selection.start());
         let last = self.buffer.line_of(selection.end());
@@ -161,6 +173,9 @@ impl Editor {
 
     /// Shift+Tab: odsazení řádků o úroveň zpět.
     pub fn outdent(&mut self) {
+        if self.has_multiple_cursors() {
+            return;
+        }
         let selection = self.selection;
         let first = self.buffer.line_of(selection.start());
         let last = self.buffer.line_of(selection.end());
@@ -223,6 +238,10 @@ impl Editor {
     /// Zapsání jednoho znaku s chytrým chováním: obalení výběru, párování, přeskočení
     /// uzavírajícího znaku. Ostatní psaní jde přes [`Editor::insert`].
     pub fn type_char(&mut self, c: char) {
+        if self.has_multiple_cursors() {
+            self.insert(&c.to_string());
+            return;
+        }
         let selection = self.selection;
         if !selection.is_empty() {
             if let Some((open, close)) = wraps(c) {

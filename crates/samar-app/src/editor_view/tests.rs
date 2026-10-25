@@ -360,3 +360,44 @@ fn recoloring_after_replacing_the_whole_text_and_switching_it_off() {
     state.set_syntax(None);
     assert_eq!(state.style_at(0, 0).0, None);
 }
+
+#[test]
+fn several_cursors_are_drawn_edited_together_and_collapse_on_demand() {
+    let mut state = state("a\nb\nc");
+    state.apply(Action::Click {
+        point: Point::new(0.0, 3.0),
+        kind: click::Kind::Single,
+        extend: false,
+    });
+    assert_eq!(state.cursor_rects().len(), 1);
+    state.apply(Action::AddCursorVertical(1));
+    state.apply(Action::AddCursorVertical(1));
+    assert_eq!(state.cursor_rects().len(), 3);
+    state.apply(Action::Type('x'));
+    assert_eq!(state.editor().text(), "xa\nxb\nxc");
+    state.apply(Action::Newline);
+    assert_eq!(state.editor().text(), "x\na\nx\nb\nx\nc");
+    // Rozložení sazby odpovídá modelu i po úpravě na více místech.
+    assert_eq!(
+        state.layout_line_count(),
+        state.editor().buffer().len_lines()
+    );
+    state.apply(Action::CollapseCursors);
+    assert_eq!(state.cursor_rects().len(), 1);
+}
+
+#[test]
+fn ctrl_click_adds_a_cursor_and_select_next_adds_a_selection_rect() {
+    let mut state = state("pes a pes");
+    state.apply(Action::Click {
+        point: Point::new(1.0, 3.0),
+        kind: click::Kind::Single,
+        extend: false,
+    });
+    state.apply(Action::AddCursor(Point::new(80.0, 3.0)));
+    assert_eq!(state.cursor_rects().len(), 2);
+    state.apply(Action::CollapseCursors);
+    state.apply(Action::SelectNext);
+    state.apply(Action::SelectNext);
+    assert_eq!(state.selection_rects().len(), 2);
+}
