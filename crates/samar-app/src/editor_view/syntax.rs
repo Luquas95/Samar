@@ -4,6 +4,7 @@
 //! značky (`**`, `#`, hranaté závorky…): jejich úsek dostane zanedbatelnou velikost písma a
 //! průhlednou barvu, takže zabírá nulovou šířku, a nadpisy dostanou větší písmo.
 
+use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use iced::advanced::graphics::text::cosmic_text::{
@@ -11,7 +12,7 @@ use iced::advanced::graphics::text::cosmic_text::{
 };
 use iced::{Color, Size};
 use samar_core::EditorMode;
-use samar_md::{Class, Highlighter, LineMarks, Segment, TaskBox};
+use samar_md::{Class, Fold, Highlighter, LineBlock, LineMarks, Segment, TaskBox};
 
 use super::images::{self, ImageLoader, LoadedImage};
 use super::state::{FamilySpec, LINE_HEIGHT_FACTOR};
@@ -80,8 +81,10 @@ struct Look {
     conceal: bool,
     /// Zvětšit nadpis (Live Preview, i na řádku s kurzorem).
     scale_headings: bool,
-    /// Řádek je vykreslený obrázek této výšky: celý zdroj se skryje a výška se rezervuje.
-    image_height: Option<f32>,
+    /// Řádek je vykreslený obrázek nebo blok této výšky: celý zdroj se skryje, výška se rezervuje.
+    collapsed: Option<f32>,
+    /// Řádek bloku kódu se sází neproporcionálním písmem.
+    monospace: bool,
 }
 
 /// Co sazba potřebuje vědět o okolí: písmo, velikost, obrázky a rozměry editoru.
@@ -101,7 +104,12 @@ fn attrs_list(
     colors: &SyntaxColors,
     look: Look,
 ) -> AttrsList {
-    if let Some(height) = look.image_height {
+    let family = if look.monospace {
+        FamilySpec::Monospace
+    } else {
+        family
+    };
+    if let Some(height) = look.collapsed {
         let hidden = family
             .attrs()
             .color(TextColor::rgba(0, 0, 0, 0))
@@ -161,7 +169,14 @@ pub(super) struct Styler {
     mode: EditorMode,
     /// Řádky s kurzory nebo výběrem; v Live Preview ukazují zdroj.
     active: Vec<RangeInclusive<usize>>,
+    /// Hlavičky calloutů, jejichž sbalení se liší od výchozího (klik na hlavičku).
+    toggled_folds: BTreeSet<usize>,
 }
+
+/// Výška úvodní a závěrečné ohrady bloku kódu: jen odsazení panelu.
+const CODE_PAD: f32 = 6.0;
+/// Výška sbalených řádků: skoro nulová, ale řádek zůstane v sazbě.
+const COLLAPSED: f32 = 1.0;
 
 impl Styler {
     pub fn new(colors: Option<SyntaxColors>, mode: EditorMode) -> Self {
@@ -204,6 +219,19 @@ impl Styler {
             first..end,
             std::iter::repeat_n(LineMarks::default(), inserted),
         );
+        // Sbalení calloutů sleduje své řádky: smazané se zahodí, pozdější se posunou.
+        self.toggled_folds = std::mem::take(&mut self.toggled_folds)
+            .into_iter()
+            .filter_map(|line| {
+                if line < first {
+                    Some(line)
+                } else if line >= first + removed {
+                    Some(line + inserted - removed)
+                } else {
+                    None
+                }
+            })
+            .collect();
     }
 
     fn is_active(&self, line: usize) -> bool {
@@ -213,16 +241,166 @@ impl Styler {
     fn look(&self, line: usize, env: &Env) -> Look {
         let live = self.mode == EditorMode::LivePreview;
         let conceal = live && !self.is_active(line);
+        let collapsed = if conceal {
+            self.image(line, env)
+                .map(|(_, size)| size.height + images::GAP)
+                .or_else(|| self.block_height(line, env.size * LINE_HEIGHT_FACTOR))
+        } else {
+            None
+        };
+        let code = matches!(
+            self.marks.get(line).map(|marks| &marks.block),
+            Some(Some(LineBlock::Code))
+        );
         Look {
             conceal,
             scale_headings: live,
-            image_height: if conceal {
-                self.image(line, env)
-                    .map(|(_, size)| size.height + images::GAP)
-            } else {
-                None
-            },
+            collapsed,
+            monospace: live && code,
         }
+    }
+
+    /// Výška, na kterou se vykreslený řádek bloku sbalí (zdroj je skrytý, blok kreslí widget).
+    fn block_height(&self, line: usize, text_height: f32) -> Option<f32> {
+        match self.marks.get(line)?.block.as_ref()? {
+            LineBlock::Rule => Some(text_height),
+            LineBlock::FenceOpen | LineBlock::FenceClose => Some(CODE_PAD),
+            LineBlock::Code => None,
+            // Nezavřený frontmatter blok netvoří, je to obyčejný text.
+            LineBlock::FrontmatterStart => self.extent(line).map(|_| text_height),
+            LineBlock::Frontmatter | LineBlock::FrontmatterEnd => {
+                self.extent(line).map(|_| COLLAPSED)
+            }
+            LineBlock::CalloutHeader { .. } => Some(text_height * 1.3),
+            LineBlock::CalloutBody => {
+                let header = *self.extent(line)?.start();
+                self.is_folded(header).then_some(COLLAPSED)
+            }
+        }
+    }
+
+    /// Rozsah řádků bloku, ke kterému řádek patří (ohrady kódu, frontmatter, callout), nebo
+    /// `None` mimo blok a u nezavřeného frontmatteru.
+    pub fn extent(&self, line: usize) -> Option<RangeInclusive<usize>> {
+        let last = self.marks.len().checked_sub(1)?;
+        let is = |index: usize, kind: fn(&LineBlock) -> bool| {
+            self.marks
+                .get(index)
+                .and_then(|marks| marks.block.as_ref())
+                .is_some_and(kind)
+        };
+        let fence_open: fn(&LineBlock) -> bool = |b| matches!(b, LineBlock::FenceOpen);
+        let fence_close: fn(&LineBlock) -> bool = |b| matches!(b, LineBlock::FenceClose);
+        let code: fn(&LineBlock) -> bool = |b| matches!(b, LineBlock::Code);
+        let front_end: fn(&LineBlock) -> bool = |b| matches!(b, LineBlock::FrontmatterEnd);
+        let front: fn(&LineBlock) -> bool = |b| matches!(b, LineBlock::Frontmatter);
+        let header: fn(&LineBlock) -> bool = |b| matches!(b, LineBlock::CalloutHeader { .. });
+        let body: fn(&LineBlock) -> bool = |b| matches!(b, LineBlock::CalloutBody);
+
+        match self.marks.get(line)?.block.as_ref()? {
+            LineBlock::Rule => Some(line..=line),
+            LineBlock::FenceOpen | LineBlock::Code | LineBlock::FenceClose => {
+                let mut start = line;
+                while !is(start, fence_open) {
+                    start = start.checked_sub(1)?;
+                }
+                let mut end = line;
+                if !is(end, fence_close) {
+                    while end < last && is(end + 1, code) {
+                        end += 1;
+                    }
+                    if end < last && is(end + 1, fence_close) {
+                        end += 1;
+                    }
+                }
+                Some(start..=end)
+            }
+            LineBlock::FrontmatterStart | LineBlock::Frontmatter | LineBlock::FrontmatterEnd => {
+                let mut end = line;
+                if !is(end, front_end) {
+                    while end < last && is(end + 1, front) {
+                        end += 1;
+                    }
+                    if end < last && is(end + 1, front_end) {
+                        end += 1;
+                    } else {
+                        return None;
+                    }
+                }
+                Some(0..=end)
+            }
+            LineBlock::CalloutHeader { .. } | LineBlock::CalloutBody => {
+                let mut start = line;
+                while !is(start, header) {
+                    start = start.checked_sub(1)?;
+                }
+                let mut end = line;
+                while end < last && is(end + 1, body) {
+                    end += 1;
+                }
+                Some(start..=end)
+            }
+        }
+    }
+
+    /// Je callout s touto hlavičkou sbalený? Výchozí stav určuje `-` za `]`, klik ho obrací.
+    pub fn is_folded(&self, header: usize) -> bool {
+        let default = matches!(
+            self.marks.get(header).and_then(|m| m.block.as_ref()),
+            Some(LineBlock::CalloutHeader {
+                fold: Fold::Closed,
+                ..
+            })
+        );
+        default != self.toggled_folds.contains(&header)
+    }
+
+    /// Přepne sbalení calloutu s hlavičkou na řádku `header`; vrací `true`, když se sazba změnila.
+    pub fn toggle_fold(&mut self, buffer: &mut Buffer, env: &Env, header: usize) -> bool {
+        let foldable = matches!(
+            self.marks.get(header).and_then(|m| m.block.as_ref()),
+            Some(LineBlock::CalloutHeader { fold, .. }) if *fold != Fold::None
+        );
+        if !foldable || self.is_active(header) {
+            return false;
+        }
+        if !self.toggled_folds.remove(&header) {
+            self.toggled_folds.insert(header);
+        }
+        if let Some(range) = self.extent(header) {
+            for line in range {
+                if line < buffer.lines.len() {
+                    self.apply(buffer, env, line);
+                }
+            }
+        }
+        true
+    }
+
+    /// Rozbor řádku.
+    pub fn marks(&self, line: usize) -> Option<&LineMarks> {
+        self.marks.get(line)
+    }
+
+    /// Řádek je vykreslený (Live Preview a v něm není kurzor), takže bloky kreslí widget.
+    pub fn rendered(&self, line: usize) -> bool {
+        self.colors.is_some() && self.mode == EditorMode::LivePreview && !self.is_active(line)
+    }
+
+    /// Rozšíří rozsahy řádků tak, aby obsahovaly celé bloky: kurzor v bloku ho rozbalí do zdroje.
+    fn expand_to_blocks(&self, ranges: Vec<RangeInclusive<usize>>) -> Vec<RangeInclusive<usize>> {
+        let mut expanded: Vec<RangeInclusive<usize>> = ranges
+            .into_iter()
+            .map(|range| {
+                let start = self
+                    .extent(*range.start())
+                    .map_or(*range.start(), |e| *e.start());
+                let end = self.extent(*range.end()).map_or(*range.end(), |e| *e.end());
+                start..=end
+            })
+            .collect();
+        expanded.sort_by_key(|range| *range.start());
+        expanded
     }
 
     /// Obrázek, který tvoří vykreslený řádek, a jeho velikost na obrazovce.
@@ -306,6 +484,7 @@ impl Styler {
         env: &Env,
         active: Vec<RangeInclusive<usize>>,
     ) -> bool {
+        let active = self.expand_to_blocks(active);
         if active == self.active {
             return false;
         }

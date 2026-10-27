@@ -617,3 +617,137 @@ fn source_mode_and_editors_without_a_loader_draw_no_images() {
     let plain = live("x\n![[a.png]]");
     assert!(plain.image_rects().is_empty());
 }
+
+fn labels(state: &EditorState) -> Vec<(String, Option<usize>)> {
+    state
+        .decorations()
+        .into_iter()
+        .filter_map(|decor| match decor {
+            super::state::Decor::Label { text, fold, .. } => Some((text, fold)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn count(state: &EditorState, wanted: fn(&super::state::Decor) -> bool) -> usize {
+    state.decorations().iter().filter(|d| wanted(d)).count()
+}
+
+fn is_rule(decor: &super::state::Decor) -> bool {
+    matches!(decor, super::state::Decor::Rule(_))
+}
+
+fn is_panel(decor: &super::state::Decor) -> bool {
+    matches!(decor, super::state::Decor::Panel(_))
+}
+
+fn is_bar(decor: &super::state::Decor) -> bool {
+    matches!(decor, super::state::Decor::Bar(..))
+}
+
+#[test]
+fn a_rule_is_drawn_as_a_line_until_the_cursor_enters_it() {
+    let mut state = live("x\n---\ny");
+    assert_eq!(count(&state, is_rule), 1);
+    let rule = state
+        .decorations()
+        .into_iter()
+        .find_map(|d| match d {
+            super::state::Decor::Rule(rect) => Some(rect),
+            _ => None,
+        })
+        .expect("čára");
+    let line = state.line_height();
+    assert!(rule.y > line && rule.y < line * 2.0, "{rule:?}");
+    state.apply(Action::Move(Motion::Down, false));
+    assert_eq!(count(&state, is_rule), 0);
+}
+
+#[test]
+fn a_code_block_gets_a_frame_and_thin_fences_and_expands_as_a_whole() {
+    let mut state = live("x\n```rust\nlet a = 1;\nlet b = 2;\n```\ny");
+    assert_eq!(count(&state, is_panel), 1);
+    // Ohrady jsou jen odsazení panelu, kód má běžnou výšku.
+    assert!(state.layout_line_height(1) < state.line_height() * 0.6);
+    assert!(state.layout_line_height(4) < state.line_height() * 0.6);
+    assert_eq!(state.layout_line_height(2), state.line_height());
+
+    // Šipka dolů přeskočí tenkou ohradu a kurzor v bloku ukáže celý jeho zdroj, včetně ohrad.
+    state.apply(Action::Move(Motion::Down, false));
+    assert_eq!(state.editor().cursor().line, 2);
+    assert_eq!(count(&state, is_panel), 0);
+    assert_eq!(state.layout_line_height(1), state.line_height());
+    assert_eq!(state.layout_line_height(4), state.line_height());
+}
+
+#[test]
+fn closed_frontmatter_collapses_to_a_summary_and_unclosed_stays_text() {
+    let mut state = live("---\ntags: [a]\ncss: b\n---\ntext");
+    // Kurzor je na prvním řádku, tedy ve frontmatteru: ukazuje zdroj.
+    assert!(labels(&state).is_empty());
+    state.apply(Action::Move(Motion::DocEnd, false));
+    assert_eq!(labels(&state), [("Vlastnosti: tags, css".to_owned(), None)]);
+    assert!(state.layout_line_height(1) < 2.0);
+    assert!(state.layout_line_height(3) < 2.0);
+    assert_eq!(state.layout_line_height(4), state.line_height());
+
+    let mut open = live("---\na: 1\ntext");
+    open.apply(Action::Move(Motion::DocEnd, false));
+    assert!(labels(&open).is_empty());
+    assert_eq!(open.layout_line_height(1), open.line_height());
+}
+
+#[test]
+fn callouts_have_a_bar_a_title_and_fold_on_click() {
+    let mut state = live("x\n> [!warning]- Pozor\n> tělo\n> další\ny");
+    assert_eq!(count(&state, is_bar), 1);
+    assert_eq!(labels(&state), [("► Pozor".to_owned(), Some(1))]);
+    // Sbalený callout skryje tělo, hlavička je vyšší než běžný řádek.
+    assert!(state.layout_line_height(2) < 2.0);
+    assert!(state.layout_line_height(3) < 2.0);
+    assert!(state.layout_line_height(1) > state.line_height());
+
+    state.apply(Action::ToggleFold(1));
+    assert_eq!(labels(&state), [("▼ Pozor".to_owned(), Some(1))]);
+    assert_eq!(state.layout_line_height(2), state.line_height());
+    state.apply(Action::ToggleFold(1));
+    assert_eq!(labels(&state)[0].0, "► Pozor");
+}
+
+#[test]
+fn callout_defaults_titles_and_non_foldable_ones() {
+    let state = live("x\n> [!note]\n> text\n\n> [!tip]+ Rozbalený\n> text");
+    assert_eq!(
+        labels(&state),
+        [
+            ("Note".to_owned(), None),
+            ("▼ Rozbalený".to_owned(), Some(4))
+        ]
+    );
+    assert_eq!(count(&state, is_bar), 2);
+}
+
+#[test]
+fn the_cursor_inside_a_callout_shows_its_whole_source_and_fold_state_follows_lines() {
+    let mut state = live("x\n> [!warning]- Pozor\n> tělo\ny");
+    state.apply(Action::ToggleFold(1));
+    state.apply(Action::Move(Motion::Down, false));
+    state.apply(Action::Move(Motion::Down, false));
+    assert_eq!(state.editor().cursor().line, 2);
+    assert!(labels(&state).is_empty());
+    assert_eq!(count(&state, is_bar), 0);
+    assert_eq!(state.layout_line_height(1), state.line_height());
+
+    // Vložení řádku nahoře posune hlavičku a její stav sbalení jde s ní.
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::Insert("nový\n".into()));
+    assert_eq!(labels(&state), [("▼ Pozor".to_owned(), Some(2))]);
+}
+
+#[test]
+fn blocks_do_nothing_in_source_mode() {
+    let mut state = colored("x\n---\n```\nkód\n```\n> [!note]\n> t");
+    assert!(state.decorations().is_empty());
+    state.set_mode(EditorMode::LivePreview);
+    assert!(!state.decorations().is_empty());
+}
