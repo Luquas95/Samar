@@ -46,10 +46,11 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
 ## Datový model
 
 - **Vault** = složka na disku. Konfigurace aplikace je ve `vault/.samar/`:
-  - `config.toml`: zkratky (`[keys]`, např. `quick-switcher = "Alt+O"`, prázdný text akci odpojí;
+  - `config.toml`: výchozí režim editoru (`[editor] mode = "live-preview"` nebo `"source"`),
+    zkratky (`[keys]`, např. `quick-switcher = "Alt+O"`, prázdný text akci odpojí;
     akce: `quick-switcher`, `command-palette`, `search`, `home`, `close-tab`, `next-tab`,
     `previous-tab`, `history-back`, `history-forward`, `focus-other-group` (F6), `split-right`, `split-down`,
-    `close-group`, `find` (Ctrl+F), `replace` (Ctrl+H), `find-next` (F3), `find-previous` (Shift+F3); `split-right`, `split-down` a
+    `close-group`, `toggle-mode` (Ctrl+E), `find` (Ctrl+F), `replace` (Ctrl+H), `find-next` (F3), `find-previous` (Shift+F3); `split-right`, `split-down` a
     `close-group` jsou bez výchozí zkratky, dostupné v paletě příkazů), `homepage`, výchozí režimy podle složek
   - `theme.toml`: barvy a fonty (viz [DESIGN.md](DESIGN.md))
   - `templates/`: šablony
@@ -156,9 +157,10 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
 - **Parsing:** inkrementální, přeparsuje se jen změněný blok.
 - **Režimy:**
   - *Zdroj*: čistý Markdown se zvýrazněním syntaxe.
-  - *Live Preview*: syntaxe se skrývá mimo řádek s kurzorem (`**tučné**` → **tučné**),
-    bloky (mermaid, math, tabulky, obrázky, JS bloky) se vykreslí na místě
-    a na klik se rozbalí do zdroje.
+  - *Live Preview* (výchozí, Ctrl+E přepíná): syntaxe se skrývá mimo řádek s kurzorem
+    (`**tučné**` → **tučné**), bloky (obrázky, čára, kód, frontmatter, callouty a později tabulky,
+    mermaid, math, JS bloky) se vykreslí na místě a na klik se rozbalí do zdroje.
+    Viz [Live Preview](#live-preview) a [ADR 0012](adr/0012-live-preview-atributy-radku.md).
   - *Čtení*: plně vykreslený dokument.
 - **Sazba:** cosmic-text (shaping, bidi, fallback fontů, emoji).
 - **IME a klávesnice:** čeština s diakritikou musí fungovat od prvního dne.
@@ -226,3 +228,29 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 - **Více kurzorů** (`samar-editor/src/editor/multi.rs`): Ctrl+klik a Ctrl+Alt+↑/↓ přidávají
   kurzory, Ctrl+D vybírá další výskyt, Escape je sloučí. Psaní, mazání, Enter a vložení platí na
   všech kurzorech jako jedno undo; po undo zůstane jen primární kurzor.
+
+## Live Preview
+
+Viz [ADR 0012](adr/0012-live-preview-atributy-radku.md). Sazba zůstává jedna a obsahuje celý zdroj,
+takže kurzor, výběr, hledání, více kurzorů i undo fungují beze změny. Mění se jen vzhled řádků:
+
+- **Skrývání syntaxe** (`samar-md/src/highlight.rs`, `samar-app/src/editor_view/syntax.rs`):
+  `analyze_line` vrací kromě barev i `LineMarks::hidden` (rozsahy `**`, `#`, hranatých závorek…),
+  úroveň nadpisu, zaškrtávátko, obrázek a druh bloku. `Styler` je přenese do atributů řádku:
+  skrytý úsek má písmo o velikosti 0,01 a průhlednou barvu, nadpisy větší písmo. Řádky
+  s kurzorem nebo výběrem (a celé bloky, v nichž kurzor je) ukazují zdroj; při změně se přesází
+  jen tyto řádky.
+- **Zaškrtávátka úkolů**: odrážka se skryje, widget nakreslí čtvereček přes průhledný `[ ]`.
+  Klik přepíše znak jako jedno undo a kurzor nepřesune.
+- **Obrázky**: řádek, který je jen obrázek (`![[obr.png|300]]`, `![alt](cesta)`), se vykreslí na
+  místě. `ImageLoader` hledá soubor (`Vault::find_file`: cesta od kořene, jinak nejkratší cesta
+  s daným názvem), z hlavičky zjistí rozměry a pixely nechá načíst renderer. Výška řádku se
+  rezervuje podle velikosti obrázku (nejvýš šířka editoru a 80 % jeho výšky). Bez sítě, bez SVG;
+  chybějící soubor zůstane textem.
+- **Bloky**: čára (`---`), blok kódu (orámování, neproporcionální písmo, ohrady jen jako odsazení),
+  sbalený frontmatter se shrnutím vlastností a callouty (pruh a titulek podle typu, sbalení `-`/`+`
+  a klikem na hlavičku). `Styler::extent` určí rozsah bloku, nesbalené řádky se zmenší na
+  rezervovanou výšku a `EditorState::decorations` vrací kresby (`Decor`), které widget nakreslí
+  k sazbě. Nový typ bloku = nová varianta `LineBlock` v `samar-md`, výška v `Styler::block_height`
+  a kresba v `EditorState::decorations`.
+- **Režim** je volba editoru (`[editor] mode`, Ctrl+E, příkaz v paletě), platí pro všechny panely.

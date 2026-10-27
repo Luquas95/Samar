@@ -50,6 +50,8 @@ Jednotné pojmy pro kód, dokumentaci i issues. V kódu se používá anglický 
 | **Zdroj** | `Source` | Čistý Markdown se zvýrazněním syntaxe. |
 | **Live Preview** | `LivePreview` | Syntaxe skrytá mimo řádek s kurzorem, bloky vykreslené na místě. |
 | **Čtení** | `Reading` | Plně vykreslený dokument, bez editace. |
+| **Blok** | `LineBlock` | Víceřádkový nebo řádkový prvek, který Live Preview vykresluje na místě (čára, blok kódu, frontmatter, callout). Kurzor kdekoli v bloku ho rozbalí do zdroje. |
+| **Callout** | `Callout` | Citace `> [!typ]` s titulkem a volitelným sbalením (`-` sbalený, `+` rozbalený). |
 
 ## Nepoužívat
 

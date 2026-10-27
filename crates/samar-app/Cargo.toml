@@ -16,7 +16,8 @@ workspace = true
 
 [dependencies]
 fontdb = "0.24"
-iced = { version = "0.14", features = ["advanced"] }
+iced = { version = "0.14", features = ["advanced", "image-without-codecs"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 rfd = "0.17.2"
 samar-core.workspace = true
 samar-editor.workspace = true
