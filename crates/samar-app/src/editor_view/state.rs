@@ -7,15 +7,15 @@ use iced::advanced::graphics::text::cosmic_text::{
 use iced::advanced::graphics::text::font_system;
 use iced::advanced::mouse::click;
 use iced::{Font, Point, Rectangle, Size, font};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
+use samar_core::EditorMode;
 use samar_editor::{Editor, LineEdit, Movement, Position, Search};
-use samar_md::Highlighter;
 
-use super::syntax::{self, SyntaxColors};
+use super::syntax::{Styler, SyntaxColors};
 
 /// Výška řádku jako násobek velikosti písma.
-const LINE_HEIGHT_FACTOR: f32 = 1.4;
+pub(super) const LINE_HEIGHT_FACTOR: f32 = 1.4;
 const TAB_WIDTH: u16 = 4;
 const CURSOR_WIDTH: f32 = 2.0;
 
@@ -119,27 +119,25 @@ pub struct EditorState {
     suspended: bool,
     /// Zvyšuje se, když má widget znovu převzít fokus (po zavření hledání).
     focus_epoch: u64,
-    /// Barvy zvýraznění Markdownu; bez nich je text obyčejný.
-    syntax: Option<SyntaxColors>,
-    highlighter: Highlighter,
+    /// Zvýraznění Markdownu, rozbor řádků a skrývání značek v Live Preview.
+    styler: Styler,
 }
 
 impl EditorState {
     pub fn new(text: &str, font: Font, size: f32) -> Self {
-        Self::with_family(text, FamilySpec::from(font), size, None)
+        Self::with_family(
+            text,
+            FamilySpec::from(font),
+            size,
+            Styler::new(None, EditorMode::default()),
+        )
     }
 
-    fn with_family(
-        text: &str,
-        family: FamilySpec,
-        size: f32,
-        syntax: Option<SyntaxColors>,
-    ) -> Self {
+    fn with_family(text: &str, family: FamilySpec, size: f32, mut styler: Styler) -> Self {
         let viewport = Size::new(800.0, 600.0);
         let editor = Editor::new(text);
 
         let mut buffer = Buffer::new_empty(metrics(size));
-        let mut highlighter = Highlighter::default();
         {
             let mut system = font_system().write().expect("zámek písem je otrávený");
             let fs = system.raw();
@@ -150,19 +148,12 @@ impl EditorState {
                 .map(|i| line(editor.buffer().line_text(i), family))
                 .collect();
             buffer.set_scroll(Scroll::default());
-            highlighter.reset(buffer.lines.len());
-            syntax::rehighlight(
-                &mut buffer,
-                &mut highlighter,
-                syntax.as_ref(),
-                family,
-                0,
-                usize::MAX,
-            );
+            styler.reset(buffer.lines.len());
+            styler.rehighlight(&mut buffer, family, size, 0, usize::MAX);
             buffer.shape_until_scroll(fs, false);
         }
 
-        Self {
+        let mut state = Self {
             editor,
             buffer: Arc::new(buffer),
             family,
@@ -173,9 +164,10 @@ impl EditorState {
             current_highlight: None,
             suspended: false,
             focus_epoch: 0,
-            syntax,
-            highlighter,
-        }
+            styler,
+        };
+        state.refresh_look();
+        state
     }
 
     /// Uspí vstup z klávesnice (fokus je jinde); klik do editoru ho probudí.
@@ -199,33 +191,68 @@ impl EditorState {
 
     /// Zapne (nebo vypne) zvýraznění Markdownu s danými barvami.
     pub fn set_syntax(&mut self, syntax: Option<SyntaxColors>) {
-        if self.syntax == syntax {
+        if self.styler.colors() == syntax {
             return;
         }
-        self.syntax = syntax;
+        self.styler.set_colors(syntax);
         self.restyle();
     }
 
-    /// Znovu obarví všechny řádky (po změně barev nebo písma).
+    #[cfg(test)]
+    pub fn mode(&self) -> EditorMode {
+        self.styler.mode()
+    }
+
+    /// Přepne Zdroj a Live Preview.
+    pub fn set_mode(&mut self, mode: EditorMode) {
+        if self.styler.mode() == mode {
+            return;
+        }
+        self.styler.set_mode(mode);
+        self.restyle();
+    }
+
+    /// Znovu obarví všechny řádky (po změně barev, písma nebo režimu).
     fn restyle(&mut self) {
-        let mut highlighter = std::mem::take(&mut self.highlighter);
-        let syntax = self.syntax;
-        highlighter.reset(self.buffer.lines.len());
-        self.with_buffer(|buffer, fs, family, _| {
-            for line in &mut buffer.lines {
-                line.set_attrs_list(AttrsList::new(&family.attrs()));
-            }
-            syntax::rehighlight(
-                buffer,
-                &mut highlighter,
-                syntax.as_ref(),
-                family,
-                0,
-                usize::MAX,
-            );
+        let mut styler = std::mem::take(&mut self.styler);
+        self.with_buffer(|buffer, fs, family, size| {
+            styler.restyle(buffer, family, size);
             buffer.shape_until_scroll(fs, false);
         });
-        self.highlighter = highlighter;
+        self.styler = styler;
+        self.refresh_look();
+        self.keep_cursor_visible();
+    }
+
+    /// Řádky s kurzory nebo výběrem jako souvislé rozsahy; v Live Preview ukazují zdroj.
+    fn active_lines(&self) -> Vec<RangeInclusive<usize>> {
+        let text = self.editor.buffer();
+        let mut ranges: Vec<RangeInclusive<usize>> = self
+            .editor
+            .selections()
+            .into_iter()
+            .map(|selection| {
+                text.position(selection.start()).line..=text.position(selection.end()).line
+            })
+            .collect();
+        ranges.sort_by_key(|range| *range.start());
+        ranges
+    }
+
+    /// Po změně kurzoru nebo textu přepne řádky mezi zdrojem a vykreslením. Vrací `true`, když
+    /// se změnila sazba.
+    fn refresh_look(&mut self) -> bool {
+        let active = self.active_lines();
+        let mut styler = std::mem::take(&mut self.styler);
+        let changed = self.with_buffer(|buffer, fs, family, size| {
+            let changed = styler.set_active(buffer, family, size, active);
+            if changed {
+                buffer.shape_until_scroll(fs, false);
+            }
+            changed
+        });
+        self.styler = styler;
+        changed
     }
 
     /// Nahradí celý obsah (načtení jiné poznámky nebo změna z disku). Historie undo se zahodí,
@@ -234,7 +261,12 @@ impl EditorState {
         let head = self.editor.selection().head;
         let mut fresh = Self {
             goal_x: None,
-            ..Self::with_family(text, self.family, self.size, self.syntax)
+            ..Self::with_family(
+                text,
+                self.family,
+                self.size,
+                Styler::new(self.styler.colors(), self.styler.mode()),
+            )
         };
         fresh.resize(self.viewport);
         fresh.editor.set_selection(head, head);
@@ -304,10 +336,17 @@ impl EditorState {
             buffer.set_metrics(fs, metrics(size));
         });
         self.restyle();
-        self.keep_cursor_visible();
     }
 
     pub fn apply(&mut self, action: Action) {
+        let resize = matches!(action, Action::Resize(_) | Action::Scroll(_));
+        self.apply_action(action);
+        if !resize && self.refresh_look() {
+            self.keep_cursor_visible();
+        }
+    }
+
+    fn apply_action(&mut self, action: Action) {
         match action {
             Action::Insert(text) => self.edit(|editor| editor.insert(&text)),
             Action::Type(c) => self.edit(|editor| editor.type_char(c)),
@@ -396,6 +435,25 @@ impl EditorState {
     #[cfg(test)]
     pub fn layout_line_count(&self) -> usize {
         self.buffer.lines.len()
+    }
+
+    /// Součet šířek všech vizuálních řádků jednoho řádku dokumentu (pro testy skrývání).
+    #[cfg(test)]
+    pub fn layout_line_width(&self, line: usize) -> f32 {
+        self.buffer
+            .layout_runs()
+            .filter(|run| run.line_i == line)
+            .map(|run| run.line_w)
+            .sum()
+    }
+
+    /// Výška prvního vizuálního řádku jednoho řádku dokumentu (pro testy nadpisů).
+    #[cfg(test)]
+    pub fn layout_line_height(&self, line: usize) -> f32 {
+        self.buffer
+            .layout_runs()
+            .find(|run| run.line_i == line)
+            .map_or(0.0, |run| run.line_height)
     }
 
     #[cfg(test)]
@@ -538,9 +596,8 @@ impl EditorState {
                 (edit, lines)
             })
             .collect();
-        let mut highlighter = std::mem::take(&mut self.highlighter);
-        let syntax = self.syntax;
-        self.with_buffer(|buffer, _, family, _| {
+        let mut styler = std::mem::take(&mut self.styler);
+        self.with_buffer(|buffer, _, family, size| {
             for (edit, texts) in replacements {
                 let first = edit.first_line.min(buffer.lines.len());
                 let end = (first + edit.removed_lines).min(buffer.lines.len());
@@ -551,22 +608,15 @@ impl EditorState {
                 if buffer.lines.is_empty() {
                     buffer.lines.push(line(String::new(), family));
                 }
-                if syntax.is_some() {
-                    highlighter.splice(first, end - first, inserted);
+                if styler.colors().is_some() {
+                    styler.splice(first, end - first, inserted);
                     // Počet řádků po úpravě odpovídá jen u jedné úpravy; `rehighlight` si
                     // případný nesoulad opraví úplným přepočtem.
-                    syntax::rehighlight(
-                        buffer,
-                        &mut highlighter,
-                        syntax.as_ref(),
-                        family,
-                        first,
-                        inserted,
-                    );
+                    styler.rehighlight(buffer, family, size, first, inserted);
                 }
             }
         });
-        self.highlighter = highlighter;
+        self.styler = styler;
     }
 
     fn keep_cursor_visible(&mut self) {

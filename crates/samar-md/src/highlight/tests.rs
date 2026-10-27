@@ -293,3 +293,56 @@ fn incremental_update_matches_a_full_recompute_after_random_edits() {
         assert_eq!(h.ends, fresh.ends, "krok {step}");
     }
 }
+
+/// Skrývané úseky řádku jako text.
+fn hidden(line: &str) -> Vec<String> {
+    let (marks, _) = analyze_line(line, State::Normal, false);
+    marks
+        .hidden
+        .into_iter()
+        .map(|range| line[range].to_owned())
+        .collect()
+}
+
+#[test]
+fn heading_hides_hashes_and_the_space_and_reports_the_level() {
+    assert_eq!(hidden("## Nadpis"), ["## "]);
+    let (marks, _) = analyze_line("### Nadpis", State::Normal, false);
+    assert_eq!(marks.heading, Some(3));
+    let (marks, _) = analyze_line("text", State::Normal, false);
+    assert_eq!(marks.heading, None);
+    assert!(hidden("#bez mezery").is_empty());
+}
+
+#[test]
+fn emphasis_highlight_strike_and_code_hide_their_markers() {
+    assert_eq!(hidden("a **tučné** b"), ["**", "**"]);
+    assert_eq!(hidden("*kurzíva* a _taky_"), ["*", "*", "_", "_"]);
+    assert_eq!(hidden("***obojí***"), ["***", "***"]);
+    assert_eq!(hidden("==zvýraznění=="), ["==", "=="]);
+    assert_eq!(hidden("~~pryč~~"), ["~~", "~~"]);
+    assert_eq!(hidden("`kód` a ``dva ` tiky``"), ["`", "`", "``", "``"]);
+}
+
+#[test]
+fn links_show_only_their_text() {
+    assert_eq!(hidden("[text](soubor.md)"), ["[", "](soubor.md)"]);
+    assert_eq!(hidden("[[Poznámka]]"), ["[[", "]]"]);
+    assert_eq!(hidden("[[Poznámka|alias]]"), ["[[Poznámka|", "]]"]);
+    // Embed a obrázek mají vlastní vykreslení, jejich zdroj se neschovává po částech.
+    assert!(hidden("![[obr.png]]").is_empty());
+    assert!(hidden("![alt](obr.png)").is_empty());
+}
+
+#[test]
+fn nested_markers_inside_a_link_are_hidden_too() {
+    // Sousední značky splynou do jednoho úseku.
+    assert_eq!(hidden("[**tučný** odkaz](a.md)"), ["[**", "**", "](a.md)"]);
+}
+
+#[test]
+fn plain_text_escapes_and_prices_hide_nothing() {
+    assert!(hidden("obyčejný text").is_empty());
+    assert!(hidden("cena 5 * 3 = 15").is_empty());
+    assert!(hidden("snake_case_slovo").is_empty());
+}
