@@ -63,8 +63,26 @@ pub enum State {
     Comment,
 }
 
+/// Výsledek rozboru řádku: barvy a to, co Live Preview mimo řádek s kurzorem skryje.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LineMarks {
+    pub segments: Vec<Segment>,
+    /// Bajtové rozsahy značek, které Live Preview skryje (`**`, `#`, hranaté závorky…),
+    /// seřazené a bez překryvů.
+    pub hidden: Vec<Range<usize>>,
+    /// Úroveň nadpisu (1–6), je-li řádek nadpis.
+    pub heading: Option<u8>,
+}
+
 /// Zvýrazní jeden řádek; `first` říká, zda je to první řádek dokumentu (frontmatter).
 pub fn highlight_line(line: &str, state: State, first: bool) -> (Vec<Segment>, State) {
+    let (marks, next) = analyze_line(line, state, first);
+    (marks.segments, next)
+}
+
+/// Rozebere jeden řádek: zvýraznění, skrývané značky a nadpis; `first` říká, zda je to první
+/// řádek dokumentu (frontmatter).
+pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State) {
     let mut paint = Paint::new(line);
     let next = match state {
         State::Frontmatter => {
@@ -137,6 +155,8 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
         let after = &trimmed[hashes..];
         if after.is_empty() || after.starts_with(' ') {
             paint.range(indent..indent + hashes, Style::of(Class::Marker));
+            paint.hide(indent..indent + hashes + usize::from(after.starts_with(' ')));
+            paint.heading = u8::try_from(hashes).ok();
             let base = Style {
                 class: Class::Heading,
                 bold: true,
@@ -278,6 +298,9 @@ struct Paint<'a> {
     styles: Vec<Style>,
     /// Bajty, které zabírá kód v řádku (v něm se nehledají další konstrukce).
     code: Vec<bool>,
+    /// Bajty značek, které se v Live Preview skryjí.
+    hidden: Vec<bool>,
+    heading: Option<u8>,
 }
 
 impl<'a> Paint<'a> {
@@ -286,6 +309,16 @@ impl<'a> Paint<'a> {
             line,
             styles: vec![Style::default(); line.len()],
             code: vec![false; line.len()],
+            hidden: vec![false; line.len()],
+            heading: None,
+        }
+    }
+
+    /// Označí značky, které Live Preview skryje.
+    fn hide(&mut self, range: Range<usize>) {
+        let end = range.end.min(self.hidden.len());
+        if range.start < end {
+            self.hidden[range.start..end].fill(true);
         }
     }
 
@@ -331,6 +364,8 @@ impl<'a> Paint<'a> {
                             let end = i + run + found + run;
                             self.range(i..end, Style::of(Class::Code));
                             self.code[i..end].fill(true);
+                            self.hide(i..i + run);
+                            self.hide(end - run..end);
                             i = end;
                         }
                         None => i += run,
@@ -392,6 +427,13 @@ impl<'a> Paint<'a> {
             if let Some(found) = line[open..to].find("]]") {
                 let end = open + found + 2;
                 self.range(i..end, Style::of(Class::Link));
+                if !embed {
+                    // `[[cíl|text]]` ukáže jen text, `[[cíl]]` jen cíl.
+                    let target = &line[open..open + found];
+                    let shown = target.find('|').map_or(open, |bar| open + bar + 1);
+                    self.hide(i..shown);
+                    self.hide(end - 2..end);
+                }
                 return end;
             }
             return i + 1;
@@ -411,6 +453,10 @@ impl<'a> Paint<'a> {
                 let end = text_end + 2 + paren + 1;
                 self.range(i..end, Style::of(Class::Link));
                 self.range(text_end..end, Style::of(Class::Marker));
+                if bracket == i {
+                    self.hide(i..i + 1);
+                    self.hide(text_end..end);
+                }
                 self.scan(bracket + 1, text_end, Style::of(Class::Link));
                 let _ = base;
                 return end;
@@ -427,6 +473,8 @@ impl<'a> Paint<'a> {
             Some(found) if found > 0 => {
                 let end = inner + found + mark.len();
                 self.range(i..end, style);
+                self.hide(i..inner);
+                self.hide(end - mark.len()..end);
                 self.scan(
                     inner,
                     inner + found,
@@ -478,6 +526,8 @@ impl<'a> Paint<'a> {
                 };
                 self.range(i..i + width, Style::of(Class::Marker));
                 self.range(close..close + width, Style::of(Class::Marker));
+                self.hide(i..inner);
+                self.hide(close..close + width);
                 self.range(inner..close, style);
                 self.scan(inner, close, style);
                 return close + width;
@@ -515,8 +565,18 @@ impl<'a> Paint<'a> {
             && rest.chars().all(|c| c.is_alphanumeric() || c == '-')
     }
 
-    /// Souvislé úseky se stejným stylem; obyčejný text se nevrací.
-    fn finish(self) -> Vec<Segment> {
+    /// Souvislé úseky se stejným stylem (obyčejný text se nevrací) a skrývané rozsahy.
+    fn finish(self) -> LineMarks {
+        let mut hidden: Vec<Range<usize>> = Vec::new();
+        for (index, hide) in self.hidden.iter().enumerate() {
+            if !hide {
+                continue;
+            }
+            match hidden.last_mut() {
+                Some(last) if last.end == index => last.end = index + 1,
+                _ => hidden.push(index..index + 1),
+            }
+        }
         let mut out: Vec<Segment> = Vec::new();
         for (index, style) in self.styles.iter().enumerate() {
             if *style == Style::default() {
@@ -532,7 +592,11 @@ impl<'a> Paint<'a> {
                 }),
             }
         }
-        out
+        LineMarks {
+            segments: out,
+            hidden,
+            heading: self.heading,
+        }
     }
 }
 
@@ -571,13 +635,13 @@ impl Highlighter {
 
     /// Přepočítá řádky od `from`: nejméně `count` řádků (změněná oblast) a pak dál, dokud se
     /// stav na konci řádku liší od uloženého. `line(i)` vrátí text řádku, `emit` dostane
-    /// zvýraznění každého přepočítaného řádku. Vrací počet přepočítaných řádků.
+    /// rozbor každého přepočítaného řádku. Vrací počet přepočítaných řádků.
     pub fn update(
         &mut self,
         from: usize,
         count: usize,
         line: impl Fn(usize) -> String,
-        mut emit: impl FnMut(usize, Vec<Segment>),
+        mut emit: impl FnMut(usize, LineMarks),
     ) -> usize {
         let mut index = from;
         let mut done = 0;
@@ -587,8 +651,8 @@ impl Highlighter {
             } else {
                 self.ends[index - 1].unwrap_or_default()
             };
-            let (segments, end) = highlight_line(&line(index), start, index == 0);
-            emit(index, segments);
+            let (marks, end) = analyze_line(&line(index), start, index == 0);
+            emit(index, marks);
             done += 1;
             let changed = self.ends[index] != Some(end);
             self.ends[index] = Some(end);

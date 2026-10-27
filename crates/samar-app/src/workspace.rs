@@ -450,6 +450,10 @@ impl Workspace {
     }
 
     /// Přepsání zkratek z `[keys]` v `config.toml` a varování k nim.
+    pub fn editor_mode(&self) -> samar_core::EditorMode {
+        self.config.editor_mode()
+    }
+
     pub fn key_overrides(&self) -> (std::collections::BTreeMap<String, String>, Vec<String>) {
         self.config.key_overrides()
     }

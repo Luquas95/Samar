@@ -4,6 +4,8 @@ use iced::advanced::mouse::click;
 use iced::{Font, Point, Size};
 
 use super::state::Motion;
+use samar_core::EditorMode;
+
 use super::{Action, EditorState};
 
 fn state(text: &str) -> EditorState {
@@ -272,7 +274,15 @@ fn typing_latency_in_10k_lines() {
     assert!(per_key.as_millis() < 8, "psaní je pomalé: {per_key:?}");
 }
 
+/// Editor ve zdrojovém režimu s rozlišitelnými barvami.
 fn colored(text: &str) -> EditorState {
+    let mut state = live(text);
+    state.set_mode(EditorMode::Source);
+    state
+}
+
+/// Editor v Live Preview (výchozí režim) s rozlišitelnými barvami.
+fn live(text: &str) -> EditorState {
     let mut state = state(text);
     state.set_syntax(Some(super::SyntaxColors {
         marker: iced::Color::from_rgb8(1, 1, 1),
@@ -409,4 +419,96 @@ fn a_suspended_editor_wakes_up_on_click() {
     assert!(state.is_suspended());
     click_at(&mut state, 1.0, 3.0);
     assert!(!state.is_suspended());
+}
+
+/// Šířka řádku sazby v bodech (součet šířek glyfů všech vizuálních řádků).
+fn line_width(state: &EditorState, line: usize) -> f32 {
+    state.layout_line_width(line)
+}
+
+#[test]
+fn live_preview_hides_markers_away_from_the_cursor_and_shows_them_on_it() {
+    let mut state = live("text\n**tučně** a *kurzíva*\n==zvýrazněno== a `kód`");
+    let source = colored("text\n**tučně** a *kurzíva*\n==zvýrazněno== a `kód`");
+    // Kurzor je na prvním řádku: ostatní jsou vykreslené, takže jsou užší než jejich zdroj.
+    assert!(line_width(&state, 1) < line_width(&source, 1) - 3.0 * 5.0);
+    assert!(line_width(&state, 2) < line_width(&source, 2) - 5.0);
+    assert_eq!(line_width(&state, 0), line_width(&source, 0));
+
+    // Kurzor na druhém řádku ukáže jeho zdroj a skryje zdroj prvního i třetího.
+    let second_line = state.line_height() * 1.5;
+    click_at(&mut state, 1.0, second_line);
+    assert_eq!(state.editor().cursor().line, 1);
+    assert_eq!(line_width(&state, 1), line_width(&source, 1));
+    assert!(line_width(&state, 2) < line_width(&source, 2) - 5.0);
+}
+
+#[test]
+fn source_mode_never_hides_anything() {
+    let mut state = colored("a\n**b**\n# c");
+    let source_width = line_width(&state, 1);
+    state.apply(Action::Move(Motion::DocEnd, false));
+    assert_eq!(line_width(&state, 1), source_width);
+    state.set_mode(EditorMode::LivePreview);
+    assert!(line_width(&state, 1) < source_width - 5.0);
+    state.set_mode(EditorMode::Source);
+    assert_eq!(line_width(&state, 1), source_width);
+}
+
+#[test]
+fn live_preview_enlarges_headings_even_under_the_cursor() {
+    let state = live("# Velký\ntext");
+    let normal = state.line_height();
+    assert!(state.layout_line_height(0) > normal * 1.4);
+    assert_eq!(state.layout_line_height(1), normal);
+    let source = colored("# Velký\ntext");
+    assert_eq!(source.layout_line_height(0), normal);
+}
+
+#[test]
+fn a_selection_over_several_lines_shows_all_of_their_source() {
+    let mut state = live("a\n**b**\n**c**\n**d**");
+    let hidden = line_width(&state, 2);
+    let second_line = state.line_height() * 1.5;
+    state.apply(Action::Click {
+        point: Point::new(0.0, second_line),
+        kind: click::Kind::Single,
+        extend: false,
+    });
+    state.apply(Action::Move(Motion::Down, true));
+    // Označené řádky 1 a 2 ukazují zdroj, řádek 3 zůstal vykreslený.
+    assert!(line_width(&state, 2) > hidden + 5.0);
+    assert!(line_width(&state, 3) < line_width(&state, 2));
+}
+
+#[test]
+fn typing_a_marker_hides_it_once_the_cursor_leaves() {
+    let mut state = live("x\ny");
+    state.apply(Action::Move(Motion::DocEnd, false));
+    type_text(&mut state, " **a**");
+    let shown = line_width(&state, 1);
+    state.apply(Action::Move(Motion::DocStart, false));
+    assert!(line_width(&state, 1) < shown - 5.0);
+    assert_eq!(state.editor().text(), "x\ny **a**");
+}
+
+#[test]
+fn layout_matches_the_model_after_edits_in_live_preview() {
+    let mut state = live("# a\n**b**\ntext");
+    for action in [
+        Action::Move(Motion::DocEnd, false),
+        Action::Newline,
+        Action::Type('*'),
+        Action::Type('*'),
+        Action::Insert("x".into()),
+        Action::Move(Motion::Up, false),
+        Action::Undo,
+        Action::Redo,
+    ] {
+        state.apply(action);
+        assert_eq!(
+            state.layout_line_count(),
+            state.editor().buffer().len_lines()
+        );
+    }
 }
