@@ -10,7 +10,7 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key};
 use iced::{Background, Color, Element, Event, Length, Point, Rectangle, Size, Theme, window};
 
-use super::state::{Action, EditorState, Motion};
+use super::state::{Action, EditorState, Motion, TaskRect};
 
 /// Barvy widgetu z tématu.
 #[derive(Debug, Clone, Copy)]
@@ -21,6 +21,8 @@ pub struct Colors {
     /// Shody hledání a aktuální shoda.
     pub found: Color,
     pub found_current: Color,
+    /// Zaškrtávátka úkolů.
+    pub task: Color,
 }
 
 /// Editor textu, který kreslí [`EditorState`] a vstup posílá zpět jako [`Action`].
@@ -40,6 +42,16 @@ struct EditorWidget<'a, Message> {
     state: &'a EditorState,
     colors: Colors,
     on_action: Box<dyn Fn(Action) -> Message + 'a>,
+}
+
+impl<Message> EditorWidget<'_, Message> {
+    /// Zaškrtávátko úkolu pod bodem (relativním k widgetu).
+    fn task_at(&self, point: Point) -> Option<TaskRect> {
+        self.state
+            .task_boxes()
+            .into_iter()
+            .find(|task| task.rect.contains(point))
+    }
 }
 
 /// Stav widgetu, který patří do stromu (ne do modelu): fokus, tažení myší, IME.
@@ -141,6 +153,18 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                     Some(point) => {
                         local.focused = true;
                         local.dragging = true;
+                        if let Some(task) = self.task_at(point) {
+                            local.dragging = false;
+                            publish(
+                                shell,
+                                Action::ToggleTask {
+                                    index: task.index,
+                                    checked: task.checked,
+                                },
+                            );
+                            shell.capture_event();
+                            return;
+                        }
                         let click = mouse::Click::new(point, mouse::Button::Left, local.last_click);
                         local.last_click = Some(click);
                         let action = if local.ctrl && click.kind() == mouse::click::Kind::Single {
@@ -269,6 +293,25 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 color: self.colors.text,
                 clip_bounds: bounds,
             });
+            for task in self.state.task_boxes() {
+                let rect = task.rect + iced::Vector::new(bounds.x, bounds.y);
+                renderer.fill_quad(
+                    Quad {
+                        bounds: rect,
+                        border: iced::Border {
+                            color: self.colors.task,
+                            width: 1.5,
+                            radius: 3.0.into(),
+                        },
+                        ..Quad::default()
+                    },
+                    Background::Color(if task.checked {
+                        self.colors.task
+                    } else {
+                        Color::TRANSPARENT
+                    }),
+                );
+            }
             for rect in self.state.cursor_rects() {
                 renderer.fill_quad(
                     Quad {
@@ -289,7 +332,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
         _viewport: &Rectangle,
         _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        if cursor.is_over(layout.bounds()) {
+        let over_task = cursor
+            .position_in(layout.bounds())
+            .is_some_and(|point| self.task_at(point).is_some());
+        if over_task {
+            mouse::Interaction::Pointer
+        } else if cursor.is_over(layout.bounds()) {
             mouse::Interaction::Text
         } else {
             mouse::Interaction::None

@@ -512,3 +512,41 @@ fn layout_matches_the_model_after_edits_in_live_preview() {
         );
     }
 }
+
+#[test]
+fn task_boxes_are_drawn_on_rendered_lines_and_toggle_the_source() {
+    let mut state = live("text\n- [ ] úkol\n- [x] hotovo");
+    let boxes = state.task_boxes();
+    assert_eq!(boxes.len(), 2);
+    assert!(!boxes[0].checked && boxes[1].checked);
+    assert_eq!(boxes[0].index, 7);
+    // Zaškrtávátko leží nad řádkem, na kterém je.
+    let line = state.line_height();
+    assert!(boxes[0].rect.y >= line && boxes[0].rect.y < line * 2.0);
+
+    state.apply(Action::ToggleTask {
+        index: boxes[0].index,
+        checked: false,
+    });
+    assert_eq!(state.editor().text(), "text\n- [x] úkol\n- [x] hotovo");
+    state.apply(Action::ToggleTask {
+        index: boxes[1].index,
+        checked: true,
+    });
+    assert_eq!(state.editor().text(), "text\n- [x] úkol\n- [ ] hotovo");
+    // Jedno undo vrátí jedno přepnutí.
+    state.apply(Action::Undo);
+    assert_eq!(state.editor().text(), "text\n- [x] úkol\n- [x] hotovo");
+}
+
+#[test]
+fn the_task_under_the_cursor_shows_its_source_and_source_mode_has_no_boxes() {
+    let mut state = live("- [ ] a\n- [ ] b");
+    assert_eq!(state.task_boxes().len(), 1);
+    state.apply(Action::Move(Motion::DocEnd, false));
+    // Kurzor je na druhém úkolu: ten ukazuje zdroj, první se vykreslí.
+    assert_eq!(state.task_boxes().len(), 1);
+    assert_eq!(state.task_boxes()[0].index, 2);
+    state.set_mode(EditorMode::Source);
+    assert!(state.task_boxes().is_empty());
+}

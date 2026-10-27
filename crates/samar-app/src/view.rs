@@ -463,6 +463,7 @@ impl Samar {
             selection: style::color(colors.selection),
             found: tint(colors.warning, 0.3),
             found_current: tint(colors.accent, 0.55),
+            task: style::color(colors.accent),
         }
     }
 
