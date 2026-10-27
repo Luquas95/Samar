@@ -7,15 +7,17 @@ use iced::advanced::graphics::text::cosmic_text::{
 use iced::advanced::graphics::text::font_system;
 use iced::advanced::mouse::click;
 use iced::{Font, Point, Rectangle, Size, font};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
+use samar_core::EditorMode;
 use samar_editor::{Editor, LineEdit, Movement, Position, Search};
-use samar_md::Highlighter;
+use samar_md::LineBlock;
 
-use super::syntax::{self, SyntaxColors};
+use super::images::{ImageLoader, LoadedImage};
+use super::syntax::{Env, Styler, SyntaxColors};
 
 /// Výška řádku jako násobek velikosti písma.
-const LINE_HEIGHT_FACTOR: f32 = 1.4;
+pub(super) const LINE_HEIGHT_FACTOR: f32 = 1.4;
 const TAB_WIDTH: u16 = 4;
 const CURSOR_WIDTH: f32 = 2.0;
 
@@ -67,6 +69,14 @@ pub enum Action {
     AddCursor(Point),
     /// Ctrl+Alt+šipka: přidá kurzor o řádek výš (`-1`) nebo níž (`1`).
     AddCursorVertical(i8),
+    /// Klik na zaškrtávátko úkolu: přepíše `[ ]` na `[x]` a zpět. `index` je znak `[`,
+    /// `checked` aktuální stav.
+    ToggleTask {
+        index: usize,
+        checked: bool,
+    },
+    /// Klik na hlavičku calloutu: sbalí nebo rozbalí ho. `line` je řádek hlavičky.
+    ToggleFold(usize),
     /// Ctrl+D: vybere slovo, pak další výskyt vybraného textu.
     SelectNext,
     /// Escape: zruší všechny kurzory kromě primárního.
@@ -74,6 +84,55 @@ pub enum Action {
     /// Posun o počet pixelů, kladné číslo je dolů.
     Scroll(f32),
     Resize(Size),
+}
+
+/// Barva dekorace bloku; widget ji převede na barvu z tématu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Muted,
+    Accent,
+    Warning,
+    Error,
+}
+
+/// Dekorace vykresleného bloku (souřadnice relativní k widgetu), kterou widget nakreslí
+/// k sazbě: čára, orámování kódu, pruh calloutu a popisky.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Decor {
+    Rule(Rectangle),
+    Panel(Rectangle),
+    Bar(Rectangle, Tone),
+    Label {
+        rect: Rectangle,
+        text: String,
+        tone: Tone,
+        bold: bool,
+        /// Řádek hlavičky sbalitelného calloutu; klik na popisek ho sbalí nebo rozbalí.
+        fold: Option<usize>,
+    },
+}
+
+/// Barva pruhu a titulku calloutu podle typu.
+fn callout_tone(kind: &str) -> Tone {
+    match kind {
+        "warning" | "caution" | "attention" => Tone::Warning,
+        "danger" | "error" | "bug" | "failure" | "fail" | "missing" => Tone::Error,
+        "quote" | "cite" => Tone::Muted,
+        _ => Tone::Accent,
+    }
+}
+
+/// Šířka pruhu calloutu a odsazení titulku od něj.
+const CALLOUT_BAR: f32 = 2.0;
+const CALLOUT_INSET: f32 = 8.0;
+
+/// Zaškrtávátko úkolu vykreslené v sazbě.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TaskRect {
+    pub rect: Rectangle,
+    /// Index znaku `[` v modelu.
+    pub index: usize,
+    pub checked: bool,
 }
 
 /// Rodina písma pro sazbu; `Font::with_name` vyžaduje `'static`, takže se jen přenáší.
@@ -117,29 +176,36 @@ pub struct EditorState {
     current_highlight: Option<usize>,
     /// Vstup patří jinému prvku (pole hledání), editor klávesy ignoruje, dokud se do něj nekliknul.
     suspended: bool,
+    /// Obrázky poznámek; bez něj se řádky s obrázky ukazují jako zdroj.
+    images: Option<ImageLoader>,
     /// Zvyšuje se, když má widget znovu převzít fokus (po zavření hledání).
     focus_epoch: u64,
-    /// Barvy zvýraznění Markdownu; bez nich je text obyčejný.
-    syntax: Option<SyntaxColors>,
-    highlighter: Highlighter,
+    /// Zvýraznění Markdownu, rozbor řádků a skrývání značek v Live Preview.
+    styler: Styler,
 }
 
 impl EditorState {
     pub fn new(text: &str, font: Font, size: f32) -> Self {
-        Self::with_family(text, FamilySpec::from(font), size, None)
+        Self::with_family(
+            text,
+            FamilySpec::from(font),
+            size,
+            Styler::new(None, EditorMode::default()),
+            None,
+        )
     }
 
     fn with_family(
         text: &str,
         family: FamilySpec,
         size: f32,
-        syntax: Option<SyntaxColors>,
+        mut styler: Styler,
+        images: Option<ImageLoader>,
     ) -> Self {
         let viewport = Size::new(800.0, 600.0);
         let editor = Editor::new(text);
 
         let mut buffer = Buffer::new_empty(metrics(size));
-        let mut highlighter = Highlighter::default();
         {
             let mut system = font_system().write().expect("zámek písem je otrávený");
             let fs = system.raw();
@@ -150,19 +216,18 @@ impl EditorState {
                 .map(|i| line(editor.buffer().line_text(i), family))
                 .collect();
             buffer.set_scroll(Scroll::default());
-            highlighter.reset(buffer.lines.len());
-            syntax::rehighlight(
-                &mut buffer,
-                &mut highlighter,
-                syntax.as_ref(),
+            styler.reset(buffer.lines.len());
+            let env = Env {
                 family,
-                0,
-                usize::MAX,
-            );
+                size,
+                images: images.clone(),
+                view: viewport,
+            };
+            styler.rehighlight(&mut buffer, &env, 0, usize::MAX);
             buffer.shape_until_scroll(fs, false);
         }
 
-        Self {
+        let mut state = Self {
             editor,
             buffer: Arc::new(buffer),
             family,
@@ -173,9 +238,11 @@ impl EditorState {
             current_highlight: None,
             suspended: false,
             focus_epoch: 0,
-            syntax,
-            highlighter,
-        }
+            images,
+            styler,
+        };
+        state.refresh_look();
+        state
     }
 
     /// Uspí vstup z klávesnice (fokus je jinde); klik do editoru ho probudí.
@@ -199,33 +266,85 @@ impl EditorState {
 
     /// Zapne (nebo vypne) zvýraznění Markdownu s danými barvami.
     pub fn set_syntax(&mut self, syntax: Option<SyntaxColors>) {
-        if self.syntax == syntax {
+        if self.styler.colors() == syntax {
             return;
         }
-        self.syntax = syntax;
+        self.styler.set_colors(syntax);
         self.restyle();
     }
 
-    /// Znovu obarví všechny řádky (po změně barev nebo písma).
+    #[cfg(test)]
+    pub fn mode(&self) -> EditorMode {
+        self.styler.mode()
+    }
+
+    /// Přepne Zdroj a Live Preview.
+    pub fn set_mode(&mut self, mode: EditorMode) {
+        if self.styler.mode() == mode {
+            return;
+        }
+        self.styler.set_mode(mode);
+        self.restyle();
+    }
+
+    /// Nastaví hledání obrázků (po otevření vaultu); bez něj se obrázky nevykreslují.
+    pub fn set_images(&mut self, images: Option<ImageLoader>) {
+        self.images = images;
+        self.restyle();
+    }
+
+    fn env(&self) -> Env {
+        Env {
+            family: self.family,
+            size: self.size,
+            images: self.images.clone(),
+            view: self.viewport,
+        }
+    }
+
+    /// Znovu obarví všechny řádky (po změně barev, písma nebo režimu).
     fn restyle(&mut self) {
-        let mut highlighter = std::mem::take(&mut self.highlighter);
-        let syntax = self.syntax;
-        highlighter.reset(self.buffer.lines.len());
-        self.with_buffer(|buffer, fs, family, _| {
-            for line in &mut buffer.lines {
-                line.set_attrs_list(AttrsList::new(&family.attrs()));
-            }
-            syntax::rehighlight(
-                buffer,
-                &mut highlighter,
-                syntax.as_ref(),
-                family,
-                0,
-                usize::MAX,
-            );
+        let mut styler = std::mem::take(&mut self.styler);
+        let env = self.env();
+        self.with_buffer(|buffer, fs, _, _| {
+            styler.restyle(buffer, &env);
             buffer.shape_until_scroll(fs, false);
         });
-        self.highlighter = highlighter;
+        self.styler = styler;
+        self.refresh_look();
+        self.keep_cursor_visible();
+    }
+
+    /// Řádky s kurzory nebo výběrem jako souvislé rozsahy; v Live Preview ukazují zdroj.
+    fn active_lines(&self) -> Vec<RangeInclusive<usize>> {
+        let text = self.editor.buffer();
+        let mut ranges: Vec<RangeInclusive<usize>> = self
+            .editor
+            .selections()
+            .into_iter()
+            .map(|selection| {
+                text.position(selection.start()).line..=text.position(selection.end()).line
+            })
+            .collect();
+        ranges.sort_by_key(|range| *range.start());
+        ranges
+    }
+
+    /// Po změně kurzoru nebo textu přepne řádky mezi zdrojem a vykreslením. Vrací `true`, když
+    /// se změnila sazba.
+    fn refresh_look(&mut self) -> bool {
+        let active = self.active_lines();
+        let mut styler = std::mem::take(&mut self.styler);
+        let env = self.env();
+        let changed = self.with_buffer(|buffer, fs, _, _| {
+            let changed = styler.set_active(buffer, &env, active);
+            if changed {
+                buffer.shape_until_scroll(fs, false);
+            }
+            changed
+        });
+        self.styler = styler;
+        changed
     }
 
     /// Nahradí celý obsah (načtení jiné poznámky nebo změna z disku). Historie undo se zahodí,
@@ -234,7 +353,13 @@ impl EditorState {
         let head = self.editor.selection().head;
         let mut fresh = Self {
             goal_x: None,
-            ..Self::with_family(text, self.family, self.size, self.syntax)
+            ..Self::with_family(
+                text,
+                self.family,
+                self.size,
+                Styler::new(self.styler.colors(), self.styler.mode()),
+                self.images.clone(),
+            )
         };
         fresh.resize(self.viewport);
         fresh.editor.set_selection(head, head);
@@ -304,10 +429,17 @@ impl EditorState {
             buffer.set_metrics(fs, metrics(size));
         });
         self.restyle();
-        self.keep_cursor_visible();
     }
 
     pub fn apply(&mut self, action: Action) {
+        let resize = matches!(action, Action::Resize(_) | Action::Scroll(_));
+        self.apply_action(action);
+        if !resize && self.refresh_look() {
+            self.keep_cursor_visible();
+        }
+    }
+
+    fn apply_action(&mut self, action: Action) {
         match action {
             Action::Insert(text) => self.edit(|editor| editor.insert(&text)),
             Action::Type(c) => self.edit(|editor| editor.type_char(c)),
@@ -377,6 +509,25 @@ impl EditorState {
                 self.keep_cursor_visible();
             }
             Action::CollapseCursors => self.editor.collapse_cursors(),
+            Action::ToggleFold(line) => {
+                let mut styler = std::mem::take(&mut self.styler);
+                let env = self.env();
+                self.with_buffer(|buffer, fs, _, _| {
+                    if styler.toggle_fold(buffer, &env, line) {
+                        buffer.shape_until_scroll(fs, false);
+                    }
+                });
+                self.styler = styler;
+            }
+            Action::ToggleTask { index, checked } => {
+                // Přepsání jednoho znaku kurzor neposouvá; klik na zaškrtávátko ho nemá přenést.
+                let before = self.editor.selection();
+                self.edit(|editor| {
+                    let mark = if checked { " " } else { "x" };
+                    editor.replace_range(index + 1..index + 2, mark);
+                    editor.set_selection(before.anchor, before.head);
+                });
+            }
             Action::Scroll(pixels) => self.scroll_by(pixels),
             Action::Resize(size) => self.resize(size),
         }
@@ -396,6 +547,25 @@ impl EditorState {
     #[cfg(test)]
     pub fn layout_line_count(&self) -> usize {
         self.buffer.lines.len()
+    }
+
+    /// Součet šířek všech vizuálních řádků jednoho řádku dokumentu (pro testy skrývání).
+    #[cfg(test)]
+    pub fn layout_line_width(&self, line: usize) -> f32 {
+        self.buffer
+            .layout_runs()
+            .filter(|run| run.line_i == line)
+            .map(|run| run.line_w)
+            .sum()
+    }
+
+    /// Výška prvního vizuálního řádku jednoho řádku dokumentu (pro testy nadpisů).
+    #[cfg(test)]
+    pub fn layout_line_height(&self, line: usize) -> f32 {
+        self.buffer
+            .layout_runs()
+            .find(|run| run.line_i == line)
+            .map_or(0.0, |run| run.line_height)
     }
 
     #[cfg(test)]
@@ -495,6 +665,202 @@ impl EditorState {
         rects
     }
 
+    /// Vykreslené obrázky na viditelných řádcích: obdélník relativní k widgetu a uchycení.
+    pub fn image_rects(&self) -> Vec<(Rectangle, LoadedImage)> {
+        if self.images.is_none() {
+            return Vec::new();
+        }
+        let env = self.env();
+        let mut last = None;
+        self.buffer
+            .layout_runs()
+            .filter_map(|run| {
+                // Řádek s obrázkem má jeden vizuální řádek; o zalomení se nestaráme.
+                if last == Some(run.line_i) {
+                    return None;
+                }
+                last = Some(run.line_i);
+                let (image, size) = self.styler.image(run.line_i, &env)?;
+                Some((Rectangle::new(Point::new(0.0, run.line_top), size), image))
+            })
+            .collect()
+    }
+
+    /// Písmo editoru (pro popisky bloků).
+    pub fn font(&self) -> Font {
+        match self.family {
+            FamilySpec::Name(name) => Font::with_name(name),
+            FamilySpec::Monospace => Font::MONOSPACE,
+        }
+    }
+
+    /// Shrnutí frontmatteru do jednoho řádku: názvy jeho vlastností.
+    fn frontmatter_summary(&self, end: usize) -> String {
+        let keys: Vec<String> = (1..end)
+            .map(|line| self.editor.buffer().line_text(line))
+            .filter(|text| text.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+            .filter_map(|text| text.split_once(':').map(|(key, _)| key.trim().to_owned()))
+            .collect();
+        match keys.len() {
+            0 => "Vlastnosti".to_owned(),
+            1..=8 => format!("Vlastnosti: {}", keys.join(", ")),
+            _ => format!("Vlastnosti: {}, …", keys[..8].join(", ")),
+        }
+    }
+
+    /// Dekorace vykreslených bloků na viditelných řádcích (čára, orámování kódu, pruh a popisky
+    /// calloutů, shrnutí frontmatteru).
+    pub fn decorations(&self) -> Vec<Decor> {
+        let width = self.viewport.width;
+        let mut out = Vec::new();
+        // Rozestavěný panel kódu a pruh calloutu: začátek bloku, horní a dolní okraj řádků.
+        let mut panel: Option<(usize, f32, f32)> = None;
+        let mut bar: Option<(usize, f32, f32, Tone)> = None;
+        let flush_panel = |panel: &mut Option<(usize, f32, f32)>, out: &mut Vec<Decor>| {
+            if let Some((_, top, bottom)) = panel.take() {
+                out.push(Decor::Panel(Rectangle::new(
+                    Point::new(0.5, top),
+                    Size::new(width - 1.0, bottom - top),
+                )));
+            }
+        };
+        let flush_bar = |bar: &mut Option<(usize, f32, f32, Tone)>, out: &mut Vec<Decor>| {
+            if let Some((_, top, bottom, tone)) = bar.take() {
+                out.push(Decor::Bar(
+                    Rectangle::new(Point::new(0.0, top), Size::new(CALLOUT_BAR, bottom - top)),
+                    tone,
+                ));
+            }
+        };
+        for run in self.buffer.layout_runs() {
+            let line = run.line_i;
+            let block = self
+                .styler
+                .rendered(line)
+                .then(|| {
+                    self.styler
+                        .marks(line)
+                        .and_then(|marks| marks.block.as_ref())
+                })
+                .flatten();
+            let (top, bottom) = (run.line_top, run.line_top + run.line_height);
+            let extent = block.and_then(|_| self.styler.extent(line));
+
+            let in_code = matches!(
+                block,
+                Some(LineBlock::FenceOpen | LineBlock::Code | LineBlock::FenceClose)
+            );
+            match (&extent, in_code) {
+                (Some(extent), true) => match &mut panel {
+                    Some((start, _, end)) if start == extent.start() => *end = bottom,
+                    _ => {
+                        flush_panel(&mut panel, &mut out);
+                        panel = Some((*extent.start(), top, bottom));
+                    }
+                },
+                _ => flush_panel(&mut panel, &mut out),
+            }
+
+            let callout_kind = match block {
+                Some(LineBlock::CalloutHeader { kind, .. }) => Some(kind.as_str()),
+                Some(LineBlock::CalloutBody) => extent.as_ref().and_then(|e| {
+                    match self.styler.marks(*e.start()).and_then(|m| m.block.as_ref()) {
+                        Some(LineBlock::CalloutHeader { kind, .. }) => Some(kind.as_str()),
+                        _ => None,
+                    }
+                }),
+                _ => None,
+            };
+            match (&extent, callout_kind) {
+                (Some(extent), Some(kind)) => match &mut bar {
+                    Some((start, _, end, _)) if start == extent.start() => *end = bottom,
+                    _ => {
+                        flush_bar(&mut bar, &mut out);
+                        bar = Some((*extent.start(), top, bottom, callout_tone(kind)));
+                    }
+                },
+                _ => flush_bar(&mut bar, &mut out),
+            }
+
+            match block {
+                Some(LineBlock::Rule) => out.push(Decor::Rule(Rectangle::new(
+                    Point::new(0.0, top + run.line_height / 2.0),
+                    Size::new(width, 1.0),
+                ))),
+                Some(LineBlock::FrontmatterStart) => {
+                    if let Some(extent) = &extent {
+                        out.push(Decor::Label {
+                            rect: Rectangle::new(
+                                Point::new(0.0, top),
+                                Size::new(width, run.line_height),
+                            ),
+                            text: self.frontmatter_summary(*extent.end()),
+                            tone: Tone::Muted,
+                            bold: false,
+                            fold: None,
+                        });
+                    }
+                }
+                Some(LineBlock::CalloutHeader { kind, title, fold }) => {
+                    let foldable = *fold != samar_md::Fold::None;
+                    let name = if title.is_empty() {
+                        let mut chars = kind.chars();
+                        chars
+                            .next()
+                            .map(|c| c.to_uppercase().chain(chars).collect())
+                            .unwrap_or_default()
+                    } else {
+                        title.clone()
+                    };
+                    let text = match (foldable, self.styler.is_folded(line)) {
+                        (false, _) => name,
+                        (true, true) => format!("► {name}"),
+                        (true, false) => format!("▼ {name}"),
+                    };
+                    out.push(Decor::Label {
+                        rect: Rectangle::new(
+                            Point::new(CALLOUT_INSET, top),
+                            Size::new(width - CALLOUT_INSET, run.line_height),
+                        ),
+                        text,
+                        tone: callout_tone(kind),
+                        bold: true,
+                        fold: foldable.then_some(line),
+                    });
+                }
+                _ => {}
+            }
+        }
+        flush_panel(&mut panel, &mut out);
+        flush_bar(&mut bar, &mut out);
+        out
+    }
+
+    /// Zaškrtávátka úkolů na viditelných vykreslených řádcích.
+    pub fn task_boxes(&self) -> Vec<TaskRect> {
+        let side = self.size * 0.85;
+        self.buffer
+            .layout_runs()
+            .filter_map(|run| {
+                let task = self.styler.task_box(run.line_i)?;
+                let glyphs = || {
+                    run.glyphs
+                        .iter()
+                        .filter(|g| g.start >= task.range.start && g.end <= task.range.end)
+                };
+                let left = glyphs().map(|g| g.x).reduce(f32::min)?;
+                let right = glyphs().map(|g| g.x + g.w).reduce(f32::max)?;
+                let x = left + ((right - left) - side) / 2.0;
+                let y = run.line_top + (run.line_height - side) / 2.0;
+                Some(TaskRect {
+                    rect: Rectangle::new(Point::new(x, y), Size::new(side, side)),
+                    index: self.index_of(Cursor::new(run.line_i, task.range.start)),
+                    checked: task.checked,
+                })
+            })
+            .collect()
+    }
+
     /// Obdélník kurzoru (svislá čára) relativní k widgetu, pokud je na obrazovce.
     pub fn cursor_rect(&self) -> Option<Rectangle> {
         let cursor = self.cursor_at(self.editor.selection().head);
@@ -538,8 +904,8 @@ impl EditorState {
                 (edit, lines)
             })
             .collect();
-        let mut highlighter = std::mem::take(&mut self.highlighter);
-        let syntax = self.syntax;
+        let mut styler = std::mem::take(&mut self.styler);
+        let env = self.env();
         self.with_buffer(|buffer, _, family, _| {
             for (edit, texts) in replacements {
                 let first = edit.first_line.min(buffer.lines.len());
@@ -551,22 +917,15 @@ impl EditorState {
                 if buffer.lines.is_empty() {
                     buffer.lines.push(line(String::new(), family));
                 }
-                if syntax.is_some() {
-                    highlighter.splice(first, end - first, inserted);
+                if styler.colors().is_some() {
+                    styler.splice(first, end - first, inserted);
                     // Počet řádků po úpravě odpovídá jen u jedné úpravy; `rehighlight` si
                     // případný nesoulad opraví úplným přepočtem.
-                    syntax::rehighlight(
-                        buffer,
-                        &mut highlighter,
-                        syntax.as_ref(),
-                        family,
-                        first,
-                        inserted,
-                    );
+                    styler.rehighlight(buffer, &env, first, inserted);
                 }
             }
         });
-        self.highlighter = highlighter;
+        self.styler = styler;
     }
 
     fn keep_cursor_visible(&mut self) {
@@ -581,11 +940,19 @@ impl EditorState {
         if size.width < 1.0 || size.height < 1.0 || size == self.viewport {
             return;
         }
+        let width_changed = (size.width - self.viewport.width).abs() > f32::EPSILON;
         self.viewport = size;
+        let styler = std::mem::take(&mut self.styler);
+        let env = self.env();
         self.with_buffer(|buffer, fs, _, _| {
             buffer.set_size(fs, Some(size.width), Some(size.height));
+            // Šířka editoru mění velikost obrázků, takže se přepočítá výška jejich řádků.
+            if width_changed {
+                styler.refresh_images(buffer, &env);
+            }
             buffer.shape_until_scroll(fs, false);
         });
+        self.styler = styler;
         self.keep_cursor_visible();
     }
 

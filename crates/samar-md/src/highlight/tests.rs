@@ -293,3 +293,229 @@ fn incremental_update_matches_a_full_recompute_after_random_edits() {
         assert_eq!(h.ends, fresh.ends, "krok {step}");
     }
 }
+
+/// Skrývané úseky řádku jako text.
+fn hidden(line: &str) -> Vec<String> {
+    let (marks, _) = analyze_line(line, State::Normal, false);
+    marks
+        .hidden
+        .into_iter()
+        .map(|range| line[range].to_owned())
+        .collect()
+}
+
+#[test]
+fn heading_hides_hashes_and_the_space_and_reports_the_level() {
+    assert_eq!(hidden("## Nadpis"), ["## "]);
+    let (marks, _) = analyze_line("### Nadpis", State::Normal, false);
+    assert_eq!(marks.heading, Some(3));
+    let (marks, _) = analyze_line("text", State::Normal, false);
+    assert_eq!(marks.heading, None);
+    assert!(hidden("#bez mezery").is_empty());
+}
+
+#[test]
+fn emphasis_highlight_strike_and_code_hide_their_markers() {
+    assert_eq!(hidden("a **tučné** b"), ["**", "**"]);
+    assert_eq!(hidden("*kurzíva* a _taky_"), ["*", "*", "_", "_"]);
+    assert_eq!(hidden("***obojí***"), ["***", "***"]);
+    assert_eq!(hidden("==zvýraznění=="), ["==", "=="]);
+    assert_eq!(hidden("~~pryč~~"), ["~~", "~~"]);
+    assert_eq!(hidden("`kód` a ``dva ` tiky``"), ["`", "`", "``", "``"]);
+}
+
+#[test]
+fn links_show_only_their_text() {
+    assert_eq!(hidden("[text](soubor.md)"), ["[", "](soubor.md)"]);
+    assert_eq!(hidden("[[Poznámka]]"), ["[[", "]]"]);
+    assert_eq!(hidden("[[Poznámka|alias]]"), ["[[Poznámka|", "]]"]);
+    // Embed a obrázek mají vlastní vykreslení, jejich zdroj se neschovává po částech.
+    assert!(hidden("![[obr.png]]").is_empty());
+    assert!(hidden("![alt](obr.png)").is_empty());
+}
+
+#[test]
+fn nested_markers_inside_a_link_are_hidden_too() {
+    // Sousední značky splynou do jednoho úseku.
+    assert_eq!(hidden("[**tučný** odkaz](a.md)"), ["[**", "**", "](a.md)"]);
+}
+
+#[test]
+fn plain_text_escapes_and_prices_hide_nothing() {
+    assert!(hidden("obyčejný text").is_empty());
+    assert!(hidden("cena 5 * 3 = 15").is_empty());
+    assert!(hidden("snake_case_slovo").is_empty());
+}
+
+#[test]
+fn tasks_hide_the_bullet_and_report_the_box() {
+    let line = "  - [x] hotovo";
+    let (marks, _) = analyze_line(line, State::Normal, false);
+    let task = marks.task.expect("zaškrtávátko");
+    assert_eq!(&line[task.range], "[x]");
+    assert!(task.checked);
+    assert_eq!(hidden(line), ["- "]);
+
+    let (marks, _) = analyze_line("1. [ ] čeká", State::Normal, false);
+    assert!(!marks.task.expect("zaškrtávátko").checked);
+    assert_eq!(hidden("1. [ ] čeká"), ["1. "]);
+    // Obyčejná odrážka a hranaté závorky mimo seznam úkol nejsou.
+    assert!(
+        analyze_line("- text", State::Normal, false)
+            .0
+            .task
+            .is_none()
+    );
+    assert!(hidden("- text").is_empty());
+    assert!(
+        analyze_line("[ ] bez odrážky", State::Normal, false)
+            .0
+            .task
+            .is_none()
+    );
+}
+
+fn image(line: &str) -> Option<(String, Option<u32>, Option<u32>)> {
+    analyze_line(line, State::Normal, false)
+        .0
+        .image
+        .map(|image| (image.target, image.width, image.height))
+}
+
+#[test]
+fn a_line_with_just_an_image_is_recognized_in_both_syntaxes() {
+    assert_eq!(image("![[obr.png]]"), Some(("obr.png".into(), None, None)));
+    assert_eq!(
+        image("  ![[Přílohy/foto.JPG|300]]  "),
+        Some(("Přílohy/foto.JPG".into(), Some(300), None))
+    );
+    assert_eq!(
+        image("![[a.webp|300x200]]"),
+        Some(("a.webp".into(), Some(300), Some(200)))
+    );
+    assert_eq!(
+        image("![alt](obr.png)"),
+        Some(("obr.png".into(), None, None))
+    );
+    assert_eq!(
+        image("![alt|120](moje%20foto.gif)"),
+        Some(("moje foto.gif".into(), Some(120), None))
+    );
+    assert_eq!(
+        image("![](<s mezerou.bmp> )"),
+        Some(("s mezerou.bmp".into(), None, None))
+    );
+    assert_eq!(
+        image("![x](a.png \"titulek\")"),
+        Some(("a.png".into(), None, None))
+    );
+}
+
+#[test]
+fn other_lines_are_not_image_widgets() {
+    assert_eq!(image("![[poznámka]]"), None);
+    assert_eq!(image("![[plán.svg]]"), None);
+    assert_eq!(image("![x](https://example.com/a.png)"), None);
+    assert_eq!(image("text ![[a.png]] a dál"), None);
+    assert_eq!(image("![[a.png]] ![[b.png]]"), None);
+    assert_eq!(image("[[a.png]]"), None);
+    // V bloku kódu je to jen text.
+    assert!(
+        analyze_line("![[a.png]]", State::Fence('`', 3), false)
+            .0
+            .image
+            .is_none()
+    );
+}
+
+fn block(line: &str, state: State, first: bool) -> (Option<LineBlock>, State) {
+    let (marks, next) = analyze_line(line, state, first);
+    (marks.block, next)
+}
+
+#[test]
+fn rules_fences_and_frontmatter_tag_their_lines() {
+    assert_eq!(
+        block("---", State::Normal, false),
+        (Some(LineBlock::Rule), State::Normal)
+    );
+    assert_eq!(
+        block("---", State::Normal, true),
+        (Some(LineBlock::FrontmatterStart), State::Frontmatter)
+    );
+    assert_eq!(
+        block("a: 1", State::Frontmatter, false),
+        (Some(LineBlock::Frontmatter), State::Frontmatter)
+    );
+    assert_eq!(
+        block("---", State::Frontmatter, false),
+        (Some(LineBlock::FrontmatterEnd), State::Normal)
+    );
+    assert_eq!(
+        block("```rust", State::Normal, false),
+        (Some(LineBlock::FenceOpen), State::Fence('`', 3))
+    );
+    assert_eq!(
+        block("kód", State::Fence('`', 3), false),
+        (Some(LineBlock::Code), State::Fence('`', 3))
+    );
+    assert_eq!(
+        block("```", State::Fence('`', 3), false),
+        (Some(LineBlock::FenceClose), State::Normal)
+    );
+    assert_eq!(block("text", State::Normal, false).0, None);
+}
+
+#[test]
+fn callouts_carry_kind_title_fold_and_continue_over_quoted_lines() {
+    let (header, state) = block("> [!Warning]- Pozor  ", State::Normal, false);
+    assert_eq!(
+        header,
+        Some(LineBlock::CalloutHeader {
+            kind: "warning".into(),
+            title: "Pozor".into(),
+            fold: Fold::Closed,
+        })
+    );
+    assert_eq!(state, State::Callout);
+    let (header, _) = block("> [!tip]+", State::Normal, false);
+    assert_eq!(
+        header,
+        Some(LineBlock::CalloutHeader {
+            kind: "tip".into(),
+            title: String::new(),
+            fold: Fold::Open,
+        })
+    );
+    let (body, state) = block("> obsah", State::Callout, false);
+    assert_eq!(
+        (body, state),
+        (Some(LineBlock::CalloutBody), State::Callout)
+    );
+    // Callout končí prvním řádkem bez `>`.
+    assert_eq!(
+        block("jiný text", State::Callout, false),
+        (None, State::Normal)
+    );
+    // Vnořený callout je jen citace, nezačíná vlastní blok.
+    assert_eq!(
+        block("> > [!note] x", State::Normal, false),
+        (None, State::Normal)
+    );
+    // Obyčejná citace blokem není.
+    assert_eq!(
+        block("> citace", State::Normal, false),
+        (None, State::Normal)
+    );
+}
+
+#[test]
+fn the_quote_marker_of_a_callout_body_is_hidden() {
+    let (marks, _) = analyze_line("> obsah **tučně**", State::Callout, false);
+    let hidden: Vec<_> = marks
+        .hidden
+        .iter()
+        .map(|r| &"> obsah **tučně**"[r.clone()])
+        .collect();
+    assert_eq!(hidden, [">", "**", "**"]);
+}

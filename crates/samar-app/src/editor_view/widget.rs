@@ -1,16 +1,18 @@
 use iced::advanced::clipboard::{self, Clipboard};
 use iced::advanced::graphics::text::Raw;
 use iced::advanced::graphics::text::Renderer as _;
+use iced::advanced::image::{Image, Renderer as _};
 use iced::advanced::input_method::{self, InputMethod, Preedit};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
+use iced::advanced::text::{Alignment, LineHeight, Renderer as _, Shaping, Text, Wrapping};
 use iced::advanced::widget::{Tree, tree};
 use iced::advanced::{Renderer as _, Shell, Widget, mouse};
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key};
 use iced::{Background, Color, Element, Event, Length, Point, Rectangle, Size, Theme, window};
 
-use super::state::{Action, EditorState, Motion};
+use super::state::{Action, Decor, EditorState, Motion, TaskRect, Tone};
 
 /// Barvy widgetu z tématu.
 #[derive(Debug, Clone, Copy)]
@@ -21,6 +23,24 @@ pub struct Colors {
     /// Shody hledání a aktuální shoda.
     pub found: Color,
     pub found_current: Color,
+    /// Zaškrtávátka úkolů, zdůraznění a titulky calloutů.
+    pub task: Color,
+    pub muted: Color,
+    pub warning: Color,
+    pub error: Color,
+    /// Orámování bloku kódu.
+    pub border: Color,
+}
+
+impl Colors {
+    fn tone(&self, tone: Tone) -> Color {
+        match tone {
+            Tone::Muted => self.muted,
+            Tone::Accent => self.task,
+            Tone::Warning => self.warning,
+            Tone::Error => self.error,
+        }
+    }
 }
 
 /// Editor textu, který kreslí [`EditorState`] a vstup posílá zpět jako [`Action`].
@@ -40,6 +60,31 @@ struct EditorWidget<'a, Message> {
     state: &'a EditorState,
     colors: Colors,
     on_action: Box<dyn Fn(Action) -> Message + 'a>,
+}
+
+impl<Message> EditorWidget<'_, Message> {
+    /// Hlavička sbalitelného calloutu pod bodem (relativním k widgetu): řádek hlavičky.
+    fn fold_at(&self, point: Point) -> Option<usize> {
+        self.state
+            .decorations()
+            .into_iter()
+            .find_map(|decor| match decor {
+                Decor::Label {
+                    rect,
+                    fold: Some(line),
+                    ..
+                } if rect.contains(point) => Some(line),
+                _ => None,
+            })
+    }
+
+    /// Zaškrtávátko úkolu pod bodem (relativním k widgetu).
+    fn task_at(&self, point: Point) -> Option<TaskRect> {
+        self.state
+            .task_boxes()
+            .into_iter()
+            .find(|task| task.rect.contains(point))
+    }
 }
 
 /// Stav widgetu, který patří do stromu (ne do modelu): fokus, tažení myší, IME.
@@ -141,6 +186,24 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                     Some(point) => {
                         local.focused = true;
                         local.dragging = true;
+                        if let Some(task) = self.task_at(point) {
+                            local.dragging = false;
+                            publish(
+                                shell,
+                                Action::ToggleTask {
+                                    index: task.index,
+                                    checked: task.checked,
+                                },
+                            );
+                            shell.capture_event();
+                            return;
+                        }
+                        if let Some(line) = self.fold_at(point) {
+                            local.dragging = false;
+                            publish(shell, Action::ToggleFold(line));
+                            shell.capture_event();
+                            return;
+                        }
                         let click = mouse::Click::new(point, mouse::Button::Left, local.last_click);
                         local.last_click = Some(click);
                         let action = if local.ctrl && click.kind() == mouse::click::Kind::Single {
@@ -269,6 +332,92 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 color: self.colors.text,
                 clip_bounds: bounds,
             });
+            let offset = iced::Vector::new(bounds.x, bounds.y);
+            for decor in self.state.decorations() {
+                match decor {
+                    Decor::Rule(rect) => renderer.fill_quad(
+                        Quad {
+                            bounds: rect + offset,
+                            ..Quad::default()
+                        },
+                        Background::Color(self.colors.muted),
+                    ),
+                    Decor::Bar(rect, tone) => renderer.fill_quad(
+                        Quad {
+                            bounds: rect + offset,
+                            ..Quad::default()
+                        },
+                        Background::Color(self.colors.tone(tone)),
+                    ),
+                    Decor::Panel(rect) => renderer.fill_quad(
+                        Quad {
+                            bounds: rect + offset,
+                            border: iced::Border {
+                                color: self.colors.border,
+                                width: 1.0,
+                                radius: 4.0.into(),
+                            },
+                            ..Quad::default()
+                        },
+                        Background::Color(Color::TRANSPARENT),
+                    ),
+                    Decor::Label {
+                        rect,
+                        text,
+                        tone,
+                        bold,
+                        ..
+                    } => {
+                        let mut font = self.state.font();
+                        if bold {
+                            font.weight = iced::font::Weight::Bold;
+                        }
+                        renderer.fill_text(
+                            Text {
+                                content: text,
+                                bounds: rect.size(),
+                                size: self.state.font_size().into(),
+                                line_height: LineHeight::Absolute(rect.height.into()),
+                                font,
+                                align_x: Alignment::Left,
+                                align_y: iced::alignment::Vertical::Center,
+                                shaping: Shaping::Advanced,
+                                wrapping: Wrapping::None,
+                            },
+                            // Při zarovnání na střed je `y` střed popisku, ne jeho horní okraj.
+                            Point::new(rect.x, rect.y + rect.height / 2.0) + offset,
+                            self.colors.tone(tone),
+                            bounds,
+                        );
+                    }
+                }
+            }
+            for (rect, image) in self.state.image_rects() {
+                renderer.draw_image(
+                    Image::new(image.handle),
+                    rect + iced::Vector::new(bounds.x, bounds.y),
+                    bounds,
+                );
+            }
+            for task in self.state.task_boxes() {
+                let rect = task.rect + iced::Vector::new(bounds.x, bounds.y);
+                renderer.fill_quad(
+                    Quad {
+                        bounds: rect,
+                        border: iced::Border {
+                            color: self.colors.task,
+                            width: 1.5,
+                            radius: 3.0.into(),
+                        },
+                        ..Quad::default()
+                    },
+                    Background::Color(if task.checked {
+                        self.colors.task
+                    } else {
+                        Color::TRANSPARENT
+                    }),
+                );
+            }
             for rect in self.state.cursor_rects() {
                 renderer.fill_quad(
                     Quad {
@@ -289,7 +438,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
         _viewport: &Rectangle,
         _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        if cursor.is_over(layout.bounds()) {
+        let over_task = cursor
+            .position_in(layout.bounds())
+            .is_some_and(|point| self.task_at(point).is_some() || self.fold_at(point).is_some());
+        if over_task {
+            mouse::Interaction::Pointer
+        } else if cursor.is_over(layout.bounds()) {
             mouse::Interaction::Text
         } else {
             mouse::Interaction::None
