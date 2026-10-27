@@ -61,6 +61,8 @@ pub enum State {
     Math,
     /// Víceřádkový komentář `%%`.
     Comment,
+    /// Callout: další řádky uvozené `>` do něj patří.
+    Callout,
 }
 
 /// Výsledek rozboru řádku: barvy a to, co Live Preview mimo řádek s kurzorem skryje.
@@ -76,6 +78,44 @@ pub struct LineMarks {
     pub task: Option<TaskBox>,
     /// Řádek je celý jeden obrázek (`![[obr.png|300]]`, `![alt](obr.png)`).
     pub image: Option<ImageEmbed>,
+    /// Blok, ke kterému řádek patří (čára, kód, frontmatter, callout).
+    pub block: Option<LineBlock>,
+}
+
+/// Čím je řádek v blokovém prvku, který Live Preview vykresluje na místě.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineBlock {
+    /// Vodorovná čára (`---`, `***`, `___`).
+    Rule,
+    /// Úvodní ohrada bloku kódu, řádky kódu a závěrečná ohrada.
+    FenceOpen,
+    Code,
+    FenceClose,
+    /// Úvodní ohrada frontmatteru, jeho řádky a závěrečná ohrada.
+    FrontmatterStart,
+    Frontmatter,
+    FrontmatterEnd,
+    /// První řádek calloutu `> [!typ]+ Titulek`.
+    CalloutHeader {
+        /// Typ malými písmeny (`note`, `warning`…).
+        kind: String,
+        /// Titulek, prázdný bez vlastního.
+        title: String,
+        fold: Fold,
+    },
+    /// Další řádky calloutu uvozené `>`.
+    CalloutBody,
+}
+
+/// Sbalení calloutu podle znaménka za `]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    /// Bez znaménka: nesbaluje se.
+    None,
+    /// `-`: ve výchozím stavu sbalený.
+    Closed,
+    /// `+`: ve výchozím stavu rozbalený, ale jde sbalit.
+    Open,
 }
 
 /// Obrázek, který tvoří celý řádek. Cíl je cesta nebo název souboru ve vaultu.
@@ -169,11 +209,13 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
             paint.all(Class::Frontmatter);
             if matches!(line.trim_end(), "---" | "...") {
                 paint.all(Class::Marker);
+                paint.block = Some(LineBlock::FrontmatterEnd);
                 State::Normal
             } else {
                 if let Some(colon) = line.find(':') {
                     paint.range(0..colon + 1, Style::of(Class::Marker));
                 }
+                paint.block = Some(LineBlock::Frontmatter);
                 State::Frontmatter
             }
         }
@@ -182,9 +224,13 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
             match fence_of(line) {
                 Some((m, l, rest)) if m == mark && l >= length && rest.trim().is_empty() => {
                     paint.all(Class::Marker);
+                    paint.block = Some(LineBlock::FenceClose);
                     State::Normal
                 }
-                _ => state,
+                _ => {
+                    paint.block = Some(LineBlock::Code);
+                    state
+                }
             }
         }
         State::Math => {
@@ -208,6 +254,19 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
             }
         },
         State::Normal => normal_line(line, first, &mut paint),
+        State::Callout if line.trim_start().starts_with('>') => {
+            let next = normal_line(line, false, &mut paint);
+            // Značka `>` se v Live Preview skryje; mezera za ní zůstane jako odsazení od pruhu.
+            let indent = line.len() - line.trim_start().len();
+            paint.hide(indent..indent + 1);
+            paint.block = Some(LineBlock::CalloutBody);
+            if next == State::Normal {
+                State::Callout
+            } else {
+                next
+            }
+        }
+        State::Callout => normal_line(line, false, &mut paint),
     };
     let mut marks = paint.finish();
     if state == State::Normal {
@@ -220,10 +279,12 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
 fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
     if first && line.trim_end() == "---" {
         paint.all(Class::Marker);
+        paint.block = Some(LineBlock::FrontmatterStart);
         return State::Frontmatter;
     }
     if let Some((mark, length, _)) = fence_of(line) {
         paint.all(Class::Marker);
+        paint.block = Some(LineBlock::FenceOpen);
         return State::Fence(mark, length);
     }
     if line.trim() == "$$" {
@@ -254,6 +315,7 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
     // Vodorovná čára.
     if is_rule(trimmed) {
         paint.all(Class::Marker);
+        paint.block = Some(LineBlock::Rule);
         return State::Normal;
     }
     let mut start = indent;
@@ -261,9 +323,11 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
     // Citace a callouty.
     if trimmed.starts_with('>') {
         let mut i = indent;
+        let mut depth = 0;
         while line[i..].starts_with('>') {
             paint.range(i..i + 1, Style::of(Class::Marker));
             i += 1;
+            depth += 1;
             while line[i..].starts_with(' ') {
                 i += 1;
             }
@@ -276,6 +340,10 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
             paint.range(start..start + close + 1, Style::of(Class::Highlight));
             paint.range(start + close + 1..line.len(), base);
             paint.inline(start + close + 1, base);
+            if depth == 1 {
+                paint.block = Some(callout_header(&line[start..], close));
+                return State::Callout;
+            }
             return State::Normal;
         }
         paint.range(start..line.len(), base);
@@ -306,6 +374,27 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
         return State::Comment;
     }
     State::Normal
+}
+
+/// Hlavička calloutu z textu od `[!`; `close` je pozice `]`.
+fn callout_header(rest: &str, close: usize) -> LineBlock {
+    let kind = rest[2..close]
+        .split('|')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let after = &rest[close + 1..];
+    let (fold, title) = match after.chars().next() {
+        Some('-') => (Fold::Closed, &after[1..]),
+        Some('+') => (Fold::Open, &after[1..]),
+        _ => (Fold::None, after),
+    };
+    LineBlock::CalloutHeader {
+        kind,
+        title: title.trim().to_owned(),
+        fold,
+    }
 }
 
 /// Ohrazení bloku kódu: znak, délka (alespoň 3), zbytek řádku. Odsazení nejvýše 3 mezery.
@@ -392,6 +481,7 @@ struct Paint<'a> {
     hidden: Vec<bool>,
     heading: Option<u8>,
     task: Option<TaskBox>,
+    block: Option<LineBlock>,
 }
 
 impl<'a> Paint<'a> {
@@ -403,6 +493,7 @@ impl<'a> Paint<'a> {
             hidden: vec![false; line.len()],
             heading: None,
             task: None,
+            block: None,
         }
     }
 
@@ -690,6 +781,7 @@ impl<'a> Paint<'a> {
             heading: self.heading,
             task: self.task,
             image: None,
+            block: self.block,
         }
     }
 }

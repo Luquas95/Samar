@@ -427,3 +427,95 @@ fn other_lines_are_not_image_widgets() {
             .is_none()
     );
 }
+
+fn block(line: &str, state: State, first: bool) -> (Option<LineBlock>, State) {
+    let (marks, next) = analyze_line(line, state, first);
+    (marks.block, next)
+}
+
+#[test]
+fn rules_fences_and_frontmatter_tag_their_lines() {
+    assert_eq!(
+        block("---", State::Normal, false),
+        (Some(LineBlock::Rule), State::Normal)
+    );
+    assert_eq!(
+        block("---", State::Normal, true),
+        (Some(LineBlock::FrontmatterStart), State::Frontmatter)
+    );
+    assert_eq!(
+        block("a: 1", State::Frontmatter, false),
+        (Some(LineBlock::Frontmatter), State::Frontmatter)
+    );
+    assert_eq!(
+        block("---", State::Frontmatter, false),
+        (Some(LineBlock::FrontmatterEnd), State::Normal)
+    );
+    assert_eq!(
+        block("```rust", State::Normal, false),
+        (Some(LineBlock::FenceOpen), State::Fence('`', 3))
+    );
+    assert_eq!(
+        block("kód", State::Fence('`', 3), false),
+        (Some(LineBlock::Code), State::Fence('`', 3))
+    );
+    assert_eq!(
+        block("```", State::Fence('`', 3), false),
+        (Some(LineBlock::FenceClose), State::Normal)
+    );
+    assert_eq!(block("text", State::Normal, false).0, None);
+}
+
+#[test]
+fn callouts_carry_kind_title_fold_and_continue_over_quoted_lines() {
+    let (header, state) = block("> [!Warning]- Pozor  ", State::Normal, false);
+    assert_eq!(
+        header,
+        Some(LineBlock::CalloutHeader {
+            kind: "warning".into(),
+            title: "Pozor".into(),
+            fold: Fold::Closed,
+        })
+    );
+    assert_eq!(state, State::Callout);
+    let (header, _) = block("> [!tip]+", State::Normal, false);
+    assert_eq!(
+        header,
+        Some(LineBlock::CalloutHeader {
+            kind: "tip".into(),
+            title: String::new(),
+            fold: Fold::Open,
+        })
+    );
+    let (body, state) = block("> obsah", State::Callout, false);
+    assert_eq!(
+        (body, state),
+        (Some(LineBlock::CalloutBody), State::Callout)
+    );
+    // Callout končí prvním řádkem bez `>`.
+    assert_eq!(
+        block("jiný text", State::Callout, false),
+        (None, State::Normal)
+    );
+    // Vnořený callout je jen citace, nezačíná vlastní blok.
+    assert_eq!(
+        block("> > [!note] x", State::Normal, false),
+        (None, State::Normal)
+    );
+    // Obyčejná citace blokem není.
+    assert_eq!(
+        block("> citace", State::Normal, false),
+        (None, State::Normal)
+    );
+}
+
+#[test]
+fn the_quote_marker_of_a_callout_body_is_hidden() {
+    let (marks, _) = analyze_line("> obsah **tučně**", State::Callout, false);
+    let hidden: Vec<_> = marks
+        .hidden
+        .iter()
+        .map(|r| &"> obsah **tučně**"[r.clone()])
+        .collect();
+    assert_eq!(hidden, [">", "**", "**"]);
+}
