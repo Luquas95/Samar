@@ -519,10 +519,15 @@ impl EditorState {
                 });
                 self.styler = styler;
             }
-            Action::ToggleTask { index, checked } => self.edit(|editor| {
-                let mark = if checked { " " } else { "x" };
-                editor.replace_range(index + 1..index + 2, mark);
-            }),
+            Action::ToggleTask { index, checked } => {
+                // Přepsání jednoho znaku kurzor neposouvá; klik na zaškrtávátko ho nemá přenést.
+                let before = self.editor.selection();
+                self.edit(|editor| {
+                    let mark = if checked { " " } else { "x" };
+                    editor.replace_range(index + 1..index + 2, mark);
+                    editor.set_selection(before.anchor, before.head);
+                });
+            }
             Action::Scroll(pixels) => self.scroll_by(pixels),
             Action::Resize(size) => self.resize(size),
         }

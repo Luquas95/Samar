@@ -451,8 +451,12 @@ impl Styler {
                 |index, marks| results.push((index, marks)),
             );
         }
+        // Rozsah bloku čte rozbor sousedních řádků, proto se nejdřív uloží všechny a pak se aplikují.
+        let changed: Vec<usize> = results.iter().map(|(index, _)| *index).collect();
         for (index, marks) in results {
             self.marks[index] = marks;
+        }
+        for index in changed {
             self.apply(buffer, env, index);
         }
     }
