@@ -50,6 +50,7 @@ pub(crate) enum Command {
     ToggleBookmark,
     Find,
     Replace,
+    ToggleMode,
     SplitRight,
     SplitDown,
     FocusOtherGroup,
@@ -66,13 +67,14 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 19] = [
+    pub(crate) const ALL: [Self; 20] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
         Self::ToggleBookmark,
         Self::Find,
         Self::Replace,
+        Self::ToggleMode,
         Self::SplitRight,
         Self::SplitDown,
         Self::FocusOtherGroup,
@@ -96,6 +98,7 @@ impl Command {
             Self::ToggleBookmark => "Záložka: přidat nebo odebrat u otevřené poznámky",
             Self::Find => "Hledat v poznámce",
             Self::Replace => "Hledat a nahradit v poznámce",
+            Self::ToggleMode => "Přepnout Zdroj a Live Preview",
             Self::SplitRight => "Rozdělit editor vedle sebe",
             Self::SplitDown => "Rozdělit editor pod sebe",
             Self::FocusOtherGroup => "Přepnout na druhý panel",
@@ -123,6 +126,7 @@ impl Command {
             Self::CloseTab => "close-tab",
             Self::Find => "find",
             Self::Replace => "replace",
+            Self::ToggleMode => "toggle-mode",
             Self::SplitRight => "split-right",
             Self::SplitDown => "split-down",
             Self::FocusOtherGroup => "focus-other-group",
@@ -141,6 +145,7 @@ impl Command {
             Self::ToggleBookmark => Message::ToggleCurrentBookmark,
             Self::Find => Message::OpenFind { replace: false },
             Self::Replace => Message::OpenFind { replace: true },
+            Self::ToggleMode => Message::ToggleEditorMode,
             Self::SplitRight => Message::Split(SplitDirection::Right),
             Self::SplitDown => Message::Split(SplitDirection::Down),
             Self::FocusOtherGroup => Message::FocusOtherGroup,

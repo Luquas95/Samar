@@ -8,6 +8,41 @@ use serde::Deserialize;
 
 use crate::vault::Vault;
 
+/// Režim editoru poznámky.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EditorMode {
+    /// Čistý Markdown se zvýrazněním syntaxe.
+    Source,
+    /// Značky se skrývají mimo řádky s kurzorem, obrázky a bloky se vykreslují na místě.
+    #[default]
+    LivePreview,
+}
+
+impl EditorMode {
+    /// Druhý z režimů.
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Source => Self::LivePreview,
+            Self::LivePreview => Self::Source,
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_lowercase().as_str() {
+            "source" => Some(Self::Source),
+            "live-preview" => Some(Self::LivePreview),
+            _ => None,
+        }
+    }
+}
+
+/// Sekce `[editor]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct EditorSection {
+    #[serde(default)]
+    mode: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct VaultConfig {
     /// Poznámka otevřená při startu (relativní cesta, `.md` lze vynechat).
@@ -16,6 +51,9 @@ pub struct VaultConfig {
     /// Přepsání klávesových zkratek: `[keys]` s dvojicemi `akce = "Ctrl+O"`.
     #[serde(default)]
     keys: BTreeMap<String, toml::Value>,
+    /// Výchozí režim editoru: `[editor] mode = "live-preview"` nebo `"source"`.
+    #[serde(default)]
+    editor: EditorSection,
 }
 
 impl VaultConfig {
@@ -29,6 +67,15 @@ impl VaultConfig {
             .map(|page| page.trim().to_owned())
             .filter(|page| !page.is_empty());
         config
+    }
+
+    /// Výchozí režim editoru; chybějící nebo neznámá hodnota dá Live Preview.
+    pub fn editor_mode(&self) -> EditorMode {
+        self.editor
+            .mode
+            .as_deref()
+            .and_then(EditorMode::parse)
+            .unwrap_or_default()
     }
 
     /// Přepsání zkratek z `[keys]` a varování k hodnotám, které nejsou text.
@@ -78,6 +125,23 @@ mod tests {
         let (_dir, vault) =
             vault_with("theme = \"x\"\nhomepage = \" Domov \"\n[editor]\nsize = 3\n");
         assert_eq!(VaultConfig::load(&vault).homepage.as_deref(), Some("Domov"));
+    }
+
+    #[test]
+    fn editor_mode_defaults_to_live_preview_and_reads_the_config() {
+        let (_dir, vault) = vault_with("");
+        assert_eq!(
+            VaultConfig::load(&vault).editor_mode(),
+            EditorMode::LivePreview
+        );
+        let (_dir, vault) = vault_with("[editor]\nmode = \"source\"\n");
+        assert_eq!(VaultConfig::load(&vault).editor_mode(), EditorMode::Source);
+        let (_dir, vault) = vault_with("[editor]\nmode = \"nesmysl\"\n");
+        assert_eq!(
+            VaultConfig::load(&vault).editor_mode(),
+            EditorMode::LivePreview
+        );
+        assert_eq!(EditorMode::Source.toggled(), EditorMode::LivePreview);
     }
 
     #[test]

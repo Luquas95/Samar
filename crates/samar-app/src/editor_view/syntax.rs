@@ -1,12 +1,22 @@
-//! Barvy zvýraznění Markdownu a přenos zvýraznění do sazby (atributy řádků cosmic-textu).
+//! Barvy zvýraznění Markdownu, režimy editoru a přenos vzhledu do sazby (atributy řádků cosmic-textu).
+//!
+//! Ve zdrojovém režimu se řádky jen barví. V Live Preview se navíc mimo řádky s kurzorem skryjí
+//! značky (`**`, `#`, hranaté závorky…): jejich úsek dostane zanedbatelnou velikost písma a
+//! průhlednou barvu, takže zabírá nulovou šířku, a nadpisy dostanou větší písmo.
+
+use std::ops::RangeInclusive;
 
 use iced::Color;
 use iced::advanced::graphics::text::cosmic_text::{
-    Attrs, AttrsList, Buffer, Color as TextColor, Style as FontStyle, Weight,
+    Attrs, AttrsList, Buffer, Color as TextColor, Metrics, Style as FontStyle, Weight,
 };
-use samar_md::{Class, Highlighter, Segment};
+use samar_core::EditorMode;
+use samar_md::{Class, Highlighter, LineMarks, Segment};
 
-use super::state::FamilySpec;
+use super::state::{FamilySpec, LINE_HEIGHT_FACTOR};
+
+/// Velikost písma skrytých značek: dost malá, aby značka nezabírala místo.
+const HIDDEN_SIZE: f32 = 0.01;
 
 /// Barva každého druhu textu; obyčejný text má barvu widgetu.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,58 +61,222 @@ fn text_color(color: Color) -> TextColor {
     )
 }
 
+/// Násobek velikosti písma nadpisu dané úrovně (jen v Live Preview).
+fn heading_scale(level: u8) -> f32 {
+    match level {
+        1 => 1.6,
+        2 => 1.4,
+        3 => 1.2,
+        4 => 1.1,
+        _ => 1.0,
+    }
+}
+
+/// Jak se řádek v dané chvíli kreslí.
+#[derive(Debug, Clone, Copy)]
+struct Look {
+    /// Skrýt značky a zvětšit nadpis (Live Preview mimo řádek s kurzorem).
+    conceal: bool,
+    /// Zvětšit nadpis (Live Preview, i na řádku s kurzorem).
+    scale_headings: bool,
+}
+
 /// Atributy řádku se zvýrazněnými úseky (bajtové rozsahy v řádku).
-pub(super) fn attrs_list(
+fn attrs_list(
     family: FamilySpec,
-    segments: &[Segment],
+    size: f32,
+    marks: &LineMarks,
     colors: &SyntaxColors,
+    look: Look,
 ) -> AttrsList {
-    let base = family.attrs();
-    let mut list = AttrsList::new(&base);
-    for segment in segments {
-        let mut attrs: Attrs<'static> = family.attrs();
-        if let Some(color) = colors.color(segment.style.class) {
+    let scale = match marks.heading {
+        Some(level) if look.scale_headings => heading_scale(level),
+        _ => 1.0,
+    };
+    let line_metrics = Metrics::new(size * scale, size * scale * LINE_HEIGHT_FACTOR);
+    let with_metrics = |attrs: Attrs<'static>| {
+        if scale == 1.0 {
+            attrs
+        } else {
+            attrs.metrics(line_metrics)
+        }
+    };
+    let mut list = AttrsList::new(&with_metrics(family.attrs()));
+    for Segment { range, style } in &marks.segments {
+        let mut attrs: Attrs<'static> = with_metrics(family.attrs());
+        if let Some(color) = colors.color(style.class) {
             attrs = attrs.color(text_color(color));
         }
-        if segment.style.bold {
+        if style.bold {
             attrs = attrs.weight(Weight::BOLD);
         }
-        if segment.style.italic {
+        if style.italic {
             attrs = attrs.style(FontStyle::Italic);
         }
-        list.add_span(segment.range.clone(), &attrs);
+        list.add_span(range.clone(), &attrs);
+    }
+    if look.conceal {
+        for range in &marks.hidden {
+            let hidden = family
+                .attrs()
+                .color(TextColor::rgba(0, 0, 0, 0))
+                .metrics(Metrics::new(HIDDEN_SIZE, line_metrics.line_height));
+            list.add_span(range.clone(), &hidden);
+        }
     }
     list
 }
 
-/// Přepočítá zvýraznění řádků od `from` (nejméně `count`, pak dokud se mění stav) a uloží ho
-/// do sazby. Bez barev se nic neděje.
-pub(super) fn rehighlight(
-    buffer: &mut Buffer,
-    highlighter: &mut Highlighter,
-    colors: Option<&SyntaxColors>,
-    family: FamilySpec,
-    from: usize,
-    count: usize,
-) {
-    let Some(colors) = colors else {
-        return;
-    };
-    if highlighter.len() != buffer.lines.len() {
-        highlighter.reset(buffer.lines.len());
-        return rehighlight(buffer, highlighter, Some(colors), family, 0, usize::MAX);
+/// Vzhled všech řádků: zvýraznění s přírůstkovým přepočtem, rozbor každého řádku a řádky,
+/// které ukazují zdroj, protože jsou v nich kurzory.
+#[derive(Debug, Default)]
+pub(super) struct Styler {
+    highlighter: Highlighter,
+    marks: Vec<LineMarks>,
+    colors: Option<SyntaxColors>,
+    mode: EditorMode,
+    /// Řádky s kurzory nebo výběrem; v Live Preview ukazují zdroj.
+    active: Vec<RangeInclusive<usize>>,
+}
+
+impl Styler {
+    pub fn new(colors: Option<SyntaxColors>, mode: EditorMode) -> Self {
+        Self {
+            colors,
+            mode,
+            ..Self::default()
+        }
     }
-    let mut results = Vec::new();
-    {
-        let lines = &buffer.lines;
-        highlighter.update(
-            from,
-            count,
-            |index| lines[index].text().to_owned(),
-            |index, segments| results.push((index, segments)),
+
+    pub fn colors(&self) -> Option<SyntaxColors> {
+        self.colors
+    }
+
+    pub fn mode(&self) -> EditorMode {
+        self.mode
+    }
+
+    pub fn set_colors(&mut self, colors: Option<SyntaxColors>) {
+        self.colors = colors;
+    }
+
+    pub fn set_mode(&mut self, mode: EditorMode) {
+        self.mode = mode;
+    }
+
+    /// Zahodí vše a počítá znovu pro `lines` řádků.
+    pub fn reset(&mut self, lines: usize) {
+        self.highlighter.reset(lines);
+        self.marks.clear();
+        self.marks.resize(lines, LineMarks::default());
+    }
+
+    /// Řádky `first..first + removed` jsou teď `first..first + inserted`.
+    pub fn splice(&mut self, first: usize, removed: usize, inserted: usize) {
+        self.highlighter.splice(first, removed, inserted);
+        let first = first.min(self.marks.len());
+        let end = (first + removed).min(self.marks.len());
+        self.marks.splice(
+            first..end,
+            std::iter::repeat_n(LineMarks::default(), inserted),
         );
     }
-    for (index, segments) in results {
-        buffer.lines[index].set_attrs_list(attrs_list(family, &segments, colors));
+
+    fn is_active(&self, line: usize) -> bool {
+        self.active.iter().any(|range| range.contains(&line))
+    }
+
+    fn look(&self, line: usize) -> Look {
+        let live = self.mode == EditorMode::LivePreview;
+        Look {
+            conceal: live && !self.is_active(line),
+            scale_headings: live,
+        }
+    }
+
+    fn apply(&self, buffer: &mut Buffer, family: FamilySpec, size: f32, line: usize) {
+        let Some(colors) = &self.colors else {
+            return;
+        };
+        let list = attrs_list(family, size, &self.marks[line], colors, self.look(line));
+        buffer.lines[line].set_attrs_list(list);
+    }
+
+    /// Přepočítá zvýraznění řádků od `from` (nejméně `count`, pak dokud se mění stav) a uloží ho
+    /// do sazby. Bez barev se nic neděje.
+    pub fn rehighlight(
+        &mut self,
+        buffer: &mut Buffer,
+        family: FamilySpec,
+        size: f32,
+        from: usize,
+        count: usize,
+    ) {
+        if self.colors.is_none() {
+            return;
+        }
+        if self.highlighter.len() != buffer.lines.len() || self.marks.len() != buffer.lines.len() {
+            self.reset(buffer.lines.len());
+            return self.rehighlight(buffer, family, size, 0, usize::MAX);
+        }
+        let mut results = Vec::new();
+        {
+            let lines = &buffer.lines;
+            self.highlighter.update(
+                from,
+                count,
+                |index| lines[index].text().to_owned(),
+                |index, marks| results.push((index, marks)),
+            );
+        }
+        for (index, marks) in results {
+            self.marks[index] = marks;
+            self.apply(buffer, family, size, index);
+        }
+    }
+
+    /// Znovu obarví všechny řádky bez nového rozboru (po změně barev, písma nebo režimu).
+    pub fn restyle(&mut self, buffer: &mut Buffer, family: FamilySpec, size: f32) {
+        for line in &mut buffer.lines {
+            line.set_attrs_list(AttrsList::new(&family.attrs()));
+        }
+        self.reset(buffer.lines.len());
+        self.rehighlight(buffer, family, size, 0, usize::MAX);
+    }
+
+    /// Nastaví řádky, které ukazují zdroj. Vrací `true`, když se kvůli tomu změnila sazba.
+    pub fn set_active(
+        &mut self,
+        buffer: &mut Buffer,
+        family: FamilySpec,
+        size: f32,
+        active: Vec<RangeInclusive<usize>>,
+    ) -> bool {
+        if active == self.active {
+            return false;
+        }
+        let previous = std::mem::replace(&mut self.active, active);
+        if self.colors.is_none() || self.mode != EditorMode::LivePreview {
+            return false;
+        }
+        let was_active = |line: usize| previous.iter().any(|range| range.contains(&line));
+        let mut changed: Vec<usize> = previous
+            .iter()
+            .flat_map(|range| range.clone())
+            .filter(|line| !self.is_active(*line))
+            .chain(
+                self.active
+                    .iter()
+                    .flat_map(|range| range.clone())
+                    .filter(|line| !was_active(*line)),
+            )
+            .filter(|line| *line < buffer.lines.len() && *line < self.marks.len())
+            .collect();
+        changed.sort_unstable();
+        changed.dedup();
+        for line in &changed {
+            self.apply(buffer, family, size, *line);
+        }
+        !changed.is_empty()
     }
 }
