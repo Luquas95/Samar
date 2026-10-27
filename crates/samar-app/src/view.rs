@@ -464,6 +464,10 @@ impl Samar {
             found: tint(colors.warning, 0.3),
             found_current: tint(colors.accent, 0.55),
             task: style::color(colors.accent),
+            muted: style::color(colors.muted),
+            warning: style::color(colors.warning),
+            error: style::color(colors.error),
+            border: style::color(colors.border),
         }
     }
 

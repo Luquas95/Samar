@@ -11,6 +11,7 @@ use std::ops::{Range, RangeInclusive};
 
 use samar_core::EditorMode;
 use samar_editor::{Editor, LineEdit, Movement, Position, Search};
+use samar_md::LineBlock;
 
 use super::images::{ImageLoader, LoadedImage};
 use super::syntax::{Env, Styler, SyntaxColors};
@@ -74,6 +75,8 @@ pub enum Action {
         index: usize,
         checked: bool,
     },
+    /// Klik na hlavičku calloutu: sbalí nebo rozbalí ho. `line` je řádek hlavičky.
+    ToggleFold(usize),
     /// Ctrl+D: vybere slovo, pak další výskyt vybraného textu.
     SelectNext,
     /// Escape: zruší všechny kurzory kromě primárního.
@@ -82,6 +85,46 @@ pub enum Action {
     Scroll(f32),
     Resize(Size),
 }
+
+/// Barva dekorace bloku; widget ji převede na barvu z tématu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Muted,
+    Accent,
+    Warning,
+    Error,
+}
+
+/// Dekorace vykresleného bloku (souřadnice relativní k widgetu), kterou widget nakreslí
+/// k sazbě: čára, orámování kódu, pruh calloutu a popisky.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Decor {
+    Rule(Rectangle),
+    Panel(Rectangle),
+    Bar(Rectangle, Tone),
+    Label {
+        rect: Rectangle,
+        text: String,
+        tone: Tone,
+        bold: bool,
+        /// Řádek hlavičky sbalitelného calloutu; klik na popisek ho sbalí nebo rozbalí.
+        fold: Option<usize>,
+    },
+}
+
+/// Barva pruhu a titulku calloutu podle typu.
+fn callout_tone(kind: &str) -> Tone {
+    match kind {
+        "warning" | "caution" | "attention" => Tone::Warning,
+        "danger" | "error" | "bug" | "failure" | "fail" | "missing" => Tone::Error,
+        "quote" | "cite" => Tone::Muted,
+        _ => Tone::Accent,
+    }
+}
+
+/// Šířka pruhu calloutu a odsazení titulku od něj.
+const CALLOUT_BAR: f32 = 2.0;
+const CALLOUT_INSET: f32 = 8.0;
 
 /// Zaškrtávátko úkolu vykreslené v sazbě.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -466,6 +509,16 @@ impl EditorState {
                 self.keep_cursor_visible();
             }
             Action::CollapseCursors => self.editor.collapse_cursors(),
+            Action::ToggleFold(line) => {
+                let mut styler = std::mem::take(&mut self.styler);
+                let env = self.env();
+                self.with_buffer(|buffer, fs, _, _| {
+                    if styler.toggle_fold(buffer, &env, line) {
+                        buffer.shape_until_scroll(fs, false);
+                    }
+                });
+                self.styler = styler;
+            }
             Action::ToggleTask { index, checked } => self.edit(|editor| {
                 let mark = if checked { " " } else { "x" };
                 editor.replace_range(index + 1..index + 2, mark);
@@ -626,6 +679,156 @@ impl EditorState {
                 Some((Rectangle::new(Point::new(0.0, run.line_top), size), image))
             })
             .collect()
+    }
+
+    /// Písmo editoru (pro popisky bloků).
+    pub fn font(&self) -> Font {
+        match self.family {
+            FamilySpec::Name(name) => Font::with_name(name),
+            FamilySpec::Monospace => Font::MONOSPACE,
+        }
+    }
+
+    /// Shrnutí frontmatteru do jednoho řádku: názvy jeho vlastností.
+    fn frontmatter_summary(&self, end: usize) -> String {
+        let keys: Vec<String> = (1..end)
+            .map(|line| self.editor.buffer().line_text(line))
+            .filter(|text| text.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+            .filter_map(|text| text.split_once(':').map(|(key, _)| key.trim().to_owned()))
+            .collect();
+        match keys.len() {
+            0 => "Vlastnosti".to_owned(),
+            1..=8 => format!("Vlastnosti: {}", keys.join(", ")),
+            _ => format!("Vlastnosti: {}, …", keys[..8].join(", ")),
+        }
+    }
+
+    /// Dekorace vykreslených bloků na viditelných řádcích (čára, orámování kódu, pruh a popisky
+    /// calloutů, shrnutí frontmatteru).
+    pub fn decorations(&self) -> Vec<Decor> {
+        let width = self.viewport.width;
+        let mut out = Vec::new();
+        // Rozestavěný panel kódu a pruh calloutu: začátek bloku, horní a dolní okraj řádků.
+        let mut panel: Option<(usize, f32, f32)> = None;
+        let mut bar: Option<(usize, f32, f32, Tone)> = None;
+        let flush_panel = |panel: &mut Option<(usize, f32, f32)>, out: &mut Vec<Decor>| {
+            if let Some((_, top, bottom)) = panel.take() {
+                out.push(Decor::Panel(Rectangle::new(
+                    Point::new(0.5, top),
+                    Size::new(width - 1.0, bottom - top),
+                )));
+            }
+        };
+        let flush_bar = |bar: &mut Option<(usize, f32, f32, Tone)>, out: &mut Vec<Decor>| {
+            if let Some((_, top, bottom, tone)) = bar.take() {
+                out.push(Decor::Bar(
+                    Rectangle::new(Point::new(0.0, top), Size::new(CALLOUT_BAR, bottom - top)),
+                    tone,
+                ));
+            }
+        };
+        for run in self.buffer.layout_runs() {
+            let line = run.line_i;
+            let block = self
+                .styler
+                .rendered(line)
+                .then(|| {
+                    self.styler
+                        .marks(line)
+                        .and_then(|marks| marks.block.as_ref())
+                })
+                .flatten();
+            let (top, bottom) = (run.line_top, run.line_top + run.line_height);
+            let extent = block.and_then(|_| self.styler.extent(line));
+
+            let in_code = matches!(
+                block,
+                Some(LineBlock::FenceOpen | LineBlock::Code | LineBlock::FenceClose)
+            );
+            match (&extent, in_code) {
+                (Some(extent), true) => match &mut panel {
+                    Some((start, _, end)) if start == extent.start() => *end = bottom,
+                    _ => {
+                        flush_panel(&mut panel, &mut out);
+                        panel = Some((*extent.start(), top, bottom));
+                    }
+                },
+                _ => flush_panel(&mut panel, &mut out),
+            }
+
+            let callout_kind = match block {
+                Some(LineBlock::CalloutHeader { kind, .. }) => Some(kind.as_str()),
+                Some(LineBlock::CalloutBody) => extent.as_ref().and_then(|e| {
+                    match self.styler.marks(*e.start()).and_then(|m| m.block.as_ref()) {
+                        Some(LineBlock::CalloutHeader { kind, .. }) => Some(kind.as_str()),
+                        _ => None,
+                    }
+                }),
+                _ => None,
+            };
+            match (&extent, callout_kind) {
+                (Some(extent), Some(kind)) => match &mut bar {
+                    Some((start, _, end, _)) if start == extent.start() => *end = bottom,
+                    _ => {
+                        flush_bar(&mut bar, &mut out);
+                        bar = Some((*extent.start(), top, bottom, callout_tone(kind)));
+                    }
+                },
+                _ => flush_bar(&mut bar, &mut out),
+            }
+
+            match block {
+                Some(LineBlock::Rule) => out.push(Decor::Rule(Rectangle::new(
+                    Point::new(0.0, top + run.line_height / 2.0),
+                    Size::new(width, 1.0),
+                ))),
+                Some(LineBlock::FrontmatterStart) => {
+                    if let Some(extent) = &extent {
+                        out.push(Decor::Label {
+                            rect: Rectangle::new(
+                                Point::new(0.0, top),
+                                Size::new(width, run.line_height),
+                            ),
+                            text: self.frontmatter_summary(*extent.end()),
+                            tone: Tone::Muted,
+                            bold: false,
+                            fold: None,
+                        });
+                    }
+                }
+                Some(LineBlock::CalloutHeader { kind, title, fold }) => {
+                    let foldable = *fold != samar_md::Fold::None;
+                    let name = if title.is_empty() {
+                        let mut chars = kind.chars();
+                        chars
+                            .next()
+                            .map(|c| c.to_uppercase().chain(chars).collect())
+                            .unwrap_or_default()
+                    } else {
+                        title.clone()
+                    };
+                    let text = match (foldable, self.styler.is_folded(line)) {
+                        (false, _) => name,
+                        (true, true) => format!("► {name}"),
+                        (true, false) => format!("▼ {name}"),
+                    };
+                    out.push(Decor::Label {
+                        rect: Rectangle::new(
+                            Point::new(CALLOUT_INSET, top),
+                            Size::new(width - CALLOUT_INSET, run.line_height),
+                        ),
+                        text,
+                        tone: callout_tone(kind),
+                        bold: true,
+                        fold: foldable.then_some(line),
+                    });
+                }
+                _ => {}
+            }
+        }
+        flush_panel(&mut panel, &mut out);
+        flush_bar(&mut bar, &mut out);
+        out
     }
 
     /// Zaškrtávátka úkolů na viditelných vykreslených řádcích.
