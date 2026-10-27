@@ -529,6 +529,8 @@ fn task_boxes_are_drawn_on_rendered_lines_and_toggle_the_source() {
         checked: false,
     });
     assert_eq!(state.editor().text(), "text\n- [x] úkol\n- [x] hotovo");
+    // Kurzor zůstal na začátku dokumentu, klik ho nepřenesl na řádek úkolu.
+    assert_eq!(state.editor().cursor().line, 0);
     state.apply(Action::ToggleTask {
         index: boxes[1].index,
         checked: true,
@@ -750,4 +752,18 @@ fn blocks_do_nothing_in_source_mode() {
     assert!(state.decorations().is_empty());
     state.set_mode(EditorMode::LivePreview);
     assert!(!state.decorations().is_empty());
+}
+
+#[test]
+fn switching_back_to_live_preview_collapses_multiline_blocks_completely() {
+    let mut state = colored("---\ntags: [a]\ncss: b\n---\n\n> [!warning]- Pozor\n> tělo\n\nkonec");
+    state.apply(Action::Move(Motion::DocEnd, false));
+    state.set_mode(EditorMode::LivePreview);
+    for line in [1, 2, 3] {
+        assert!(
+            state.layout_line_height(line) < 2.0,
+            "frontmatter, řádek {line}"
+        );
+    }
+    assert!(state.layout_line_height(6) < 2.0, "sbalené tělo calloutu");
 }

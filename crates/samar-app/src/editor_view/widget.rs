@@ -384,7 +384,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                                 shaping: Shaping::Advanced,
                                 wrapping: Wrapping::None,
                             },
-                            rect.position() + offset,
+                            // Při zarovnání na střed je `y` střed popisku, ne jeho horní okraj.
+                            Point::new(rect.x, rect.y + rect.height / 2.0) + offset,
                             self.colors.tone(tone),
                             bounds,
                         );
