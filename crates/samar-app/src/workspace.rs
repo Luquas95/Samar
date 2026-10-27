@@ -10,7 +10,7 @@ use samar_core::{
 };
 use samar_index::rename_with_links;
 
-use crate::editor_view::EditorState;
+use crate::editor_view::{EditorState, ImageLoader};
 use crate::tabs::{Tabs, moved_path};
 
 /// Co brání uložení otevřené poznámky.
@@ -450,6 +450,16 @@ impl Workspace {
     }
 
     /// Přepsání zkratek z `[keys]` v `config.toml` a varování k nim.
+    /// Hledání obrázků poznámek ve vaultu (viz `Vault::find_file`).
+    pub fn image_loader(&self) -> ImageLoader {
+        let vault = self.vault.clone();
+        ImageLoader::new(move |target| vault.find_file(target))
+    }
+
+    pub fn editor_mode(&self) -> samar_core::EditorMode {
+        self.config.editor_mode()
+    }
+
     pub fn key_overrides(&self) -> (std::collections::BTreeMap<String, String>, Vec<String>) {
         self.config.key_overrides()
     }

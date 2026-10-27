@@ -27,6 +27,9 @@ Pravidla:
 - Zvýraznění syntaxe ve zdrojovém režimu používá jen barvy z tabulky: značky (`#`, `**`, `-`, `>`), citace,
   komentáře a frontmatter jsou `muted`, nadpisy, odkazy a tagy `accent` (nadpisy tučně), kód a `==zvýraznění==`
   `warning`.
+- Live Preview používá jen barvy z tabulky: zaškrtávátka a callouty typu poznámka jsou `accent`,
+  varování `warning`, nebezpečí a chyby `error`, citace `muted`; čára je `muted`, orámování bloku
+  kódu `border`. Bloky se odlišují čarou a pruhem, ne plochou (žádné šedé pozadí).
 - Barevné zvýraznění (`==text==` a barvy 1–4) a barevné tagy jsou jediné místo,
   kde se objevují další barvy.
 

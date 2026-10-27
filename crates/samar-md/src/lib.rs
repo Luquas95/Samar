@@ -19,7 +19,10 @@ use std::ops::Range;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag as MdTag, TagEnd};
 
 pub use frontmatter::{Frontmatter, Property};
-pub use highlight::{Class, Highlighter, Segment, State, Style, highlight_line};
+pub use highlight::{
+    Class, Fold, Highlighter, ImageEmbed, LineBlock, LineMarks, Segment, State, Style, TaskBox,
+    analyze_line, highlight_line,
+};
 pub use rewrite::rewrite_links;
 pub use task::{Priority, Task};
 

@@ -61,21 +61,161 @@ pub enum State {
     Math,
     /// Víceřádkový komentář `%%`.
     Comment,
+    /// Callout: další řádky uvozené `>` do něj patří.
+    Callout,
+}
+
+/// Výsledek rozboru řádku: barvy a to, co Live Preview mimo řádek s kurzorem skryje.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LineMarks {
+    pub segments: Vec<Segment>,
+    /// Bajtové rozsahy značek, které Live Preview skryje (`**`, `#`, hranaté závorky…),
+    /// seřazené a bez překryvů.
+    pub hidden: Vec<Range<usize>>,
+    /// Úroveň nadpisu (1–6), je-li řádek nadpis.
+    pub heading: Option<u8>,
+    /// Zaškrtávátko úkolu na řádku seznamu.
+    pub task: Option<TaskBox>,
+    /// Řádek je celý jeden obrázek (`![[obr.png|300]]`, `![alt](obr.png)`).
+    pub image: Option<ImageEmbed>,
+    /// Blok, ke kterému řádek patří (čára, kód, frontmatter, callout).
+    pub block: Option<LineBlock>,
+}
+
+/// Čím je řádek v blokovém prvku, který Live Preview vykresluje na místě.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineBlock {
+    /// Vodorovná čára (`---`, `***`, `___`).
+    Rule,
+    /// Úvodní ohrada bloku kódu, řádky kódu a závěrečná ohrada.
+    FenceOpen,
+    Code,
+    FenceClose,
+    /// Úvodní ohrada frontmatteru, jeho řádky a závěrečná ohrada.
+    FrontmatterStart,
+    Frontmatter,
+    FrontmatterEnd,
+    /// První řádek calloutu `> [!typ]+ Titulek`.
+    CalloutHeader {
+        /// Typ malými písmeny (`note`, `warning`…).
+        kind: String,
+        /// Titulek, prázdný bez vlastního.
+        title: String,
+        fold: Fold,
+    },
+    /// Další řádky calloutu uvozené `>`.
+    CalloutBody,
+}
+
+/// Sbalení calloutu podle znaménka za `]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    /// Bez znaménka: nesbaluje se.
+    None,
+    /// `-`: ve výchozím stavu sbalený.
+    Closed,
+    /// `+`: ve výchozím stavu rozbalený, ale jde sbalit.
+    Open,
+}
+
+/// Obrázek, který tvoří celý řádek. Cíl je cesta nebo název souboru ve vaultu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageEmbed {
+    /// Cíl odkazu bez kódování procent.
+    pub target: String,
+    /// Požadovaná šířka a výška v bodech (`|300`, `|300x200`).
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+/// Přípony obrázků, které umí editor vykreslit.
+const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+
+/// Rozpozná řádek, který je jen obrázek: Obsidianův embed `![[obr.png|300x200]]` nebo
+/// Markdown `![alt|300](cesta/obr.png)`. Vzdálené adresy a jiné přípony se nepoznají.
+fn image_embed(line: &str) -> Option<ImageEmbed> {
+    let line = line.trim();
+    let (target, hint) =
+        if let Some(inner) = line.strip_prefix("![[").and_then(|l| l.strip_suffix("]]")) {
+            if inner.contains("]]") || inner.contains("[[") {
+                return None;
+            }
+            match inner.split_once('|') {
+                Some((target, rest)) => (
+                    target.trim().to_owned(),
+                    rest.rsplit('|').next().map(str::to_owned),
+                ),
+                None => (inner.trim().to_owned(), None),
+            }
+        } else {
+            let rest = line.strip_prefix("![")?.strip_suffix(')')?;
+            let (alt, dest) = rest.split_once("](")?;
+            if alt.contains(']') || dest.contains(')') {
+                return None;
+            }
+            let dest = dest.trim();
+            // Titulek za mezerou (`obr.png "popis"`) se zahodí, `<…>` dovoluje mezery v cestě.
+            let dest = match dest.strip_prefix('<') {
+                Some(inner) => inner.split_once('>')?.0,
+                None => dest.split(' ').next()?,
+            };
+            (
+                crate::inline::percent_decode(dest),
+                alt.rsplit_once('|').map(|(_, size)| size.to_owned()),
+            )
+        };
+    let lower = target.to_lowercase();
+    let extension = lower.rsplit_once('.')?.1;
+    if target.contains("://") || !IMAGE_EXTENSIONS.contains(&extension) {
+        return None;
+    }
+    let (width, height) = hint.as_deref().map_or((None, None), image_size);
+    Some(ImageEmbed {
+        target,
+        width,
+        height,
+    })
+}
+
+/// `300` nebo `300x200` (Obsidian).
+fn image_size(hint: &str) -> (Option<u32>, Option<u32>) {
+    let number = |text: &str| text.trim().parse::<u32>().ok().filter(|n| *n > 0);
+    match hint.split_once('x') {
+        Some((width, height)) => (number(width), number(height)),
+        None => (number(hint), None),
+    }
+}
+
+/// Zaškrtávátko úkolu `[ ]` / `[x]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskBox {
+    /// Bajtový rozsah všech tří znaků `[x]` v řádku.
+    pub range: Range<usize>,
+    pub checked: bool,
 }
 
 /// Zvýrazní jeden řádek; `first` říká, zda je to první řádek dokumentu (frontmatter).
 pub fn highlight_line(line: &str, state: State, first: bool) -> (Vec<Segment>, State) {
+    let (marks, next) = analyze_line(line, state, first);
+    (marks.segments, next)
+}
+
+/// Rozebere jeden řádek: zvýraznění, skrývané značky a nadpis; `first` říká, zda je to první
+/// řádek dokumentu (frontmatter).
+pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State) {
     let mut paint = Paint::new(line);
     let next = match state {
         State::Frontmatter => {
             paint.all(Class::Frontmatter);
             if matches!(line.trim_end(), "---" | "...") {
                 paint.all(Class::Marker);
+                paint.block = Some(LineBlock::FrontmatterEnd);
                 State::Normal
             } else {
                 if let Some(colon) = line.find(':') {
                     paint.range(0..colon + 1, Style::of(Class::Marker));
                 }
+                paint.block = Some(LineBlock::Frontmatter);
                 State::Frontmatter
             }
         }
@@ -84,9 +224,13 @@ pub fn highlight_line(line: &str, state: State, first: bool) -> (Vec<Segment>, S
             match fence_of(line) {
                 Some((m, l, rest)) if m == mark && l >= length && rest.trim().is_empty() => {
                     paint.all(Class::Marker);
+                    paint.block = Some(LineBlock::FenceClose);
                     State::Normal
                 }
-                _ => state,
+                _ => {
+                    paint.block = Some(LineBlock::Code);
+                    state
+                }
             }
         }
         State::Math => {
@@ -110,18 +254,37 @@ pub fn highlight_line(line: &str, state: State, first: bool) -> (Vec<Segment>, S
             }
         },
         State::Normal => normal_line(line, first, &mut paint),
+        State::Callout if line.trim_start().starts_with('>') => {
+            let next = normal_line(line, false, &mut paint);
+            // Značka `>` se v Live Preview skryje; mezera za ní zůstane jako odsazení od pruhu.
+            let indent = line.len() - line.trim_start().len();
+            paint.hide(indent..indent + 1);
+            paint.block = Some(LineBlock::CalloutBody);
+            if next == State::Normal {
+                State::Callout
+            } else {
+                next
+            }
+        }
+        State::Callout => normal_line(line, false, &mut paint),
     };
-    (paint.finish(), next)
+    let mut marks = paint.finish();
+    if state == State::Normal {
+        marks.image = image_embed(line);
+    }
+    (marks, next)
 }
 
 /// Běžný řádek mimo speciální bloky; vrací stav pro další řádek.
 fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
     if first && line.trim_end() == "---" {
         paint.all(Class::Marker);
+        paint.block = Some(LineBlock::FrontmatterStart);
         return State::Frontmatter;
     }
     if let Some((mark, length, _)) = fence_of(line) {
         paint.all(Class::Marker);
+        paint.block = Some(LineBlock::FenceOpen);
         return State::Fence(mark, length);
     }
     if line.trim() == "$$" {
@@ -137,6 +300,8 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
         let after = &trimmed[hashes..];
         if after.is_empty() || after.starts_with(' ') {
             paint.range(indent..indent + hashes, Style::of(Class::Marker));
+            paint.hide(indent..indent + hashes + usize::from(after.starts_with(' ')));
+            paint.heading = u8::try_from(hashes).ok();
             let base = Style {
                 class: Class::Heading,
                 bold: true,
@@ -150,6 +315,7 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
     // Vodorovná čára.
     if is_rule(trimmed) {
         paint.all(Class::Marker);
+        paint.block = Some(LineBlock::Rule);
         return State::Normal;
     }
     let mut start = indent;
@@ -157,9 +323,11 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
     // Citace a callouty.
     if trimmed.starts_with('>') {
         let mut i = indent;
+        let mut depth = 0;
         while line[i..].starts_with('>') {
             paint.range(i..i + 1, Style::of(Class::Marker));
             i += 1;
+            depth += 1;
             while line[i..].starts_with(' ') {
                 i += 1;
             }
@@ -172,6 +340,10 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
             paint.range(start..start + close + 1, Style::of(Class::Highlight));
             paint.range(start + close + 1..line.len(), base);
             paint.inline(start + close + 1, base);
+            if depth == 1 {
+                paint.block = Some(callout_header(&line[start..], close));
+                return State::Callout;
+            }
             return State::Normal;
         }
         paint.range(start..line.len(), base);
@@ -202,6 +374,27 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
         return State::Comment;
     }
     State::Normal
+}
+
+/// Hlavička calloutu z textu od `[!`; `close` je pozice `]`.
+fn callout_header(rest: &str, close: usize) -> LineBlock {
+    let kind = rest[2..close]
+        .split('|')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let after = &rest[close + 1..];
+    let (fold, title) = match after.chars().next() {
+        Some('-') => (Fold::Closed, &after[1..]),
+        Some('+') => (Fold::Open, &after[1..]),
+        _ => (Fold::None, after),
+    };
+    LineBlock::CalloutHeader {
+        kind,
+        title: title.trim().to_owned(),
+        fold,
+    }
 }
 
 /// Ohrazení bloku kódu: znak, délka (alespoň 3), zbytek řádku. Odsazení nejvýše 3 mezery.
@@ -248,6 +441,12 @@ fn list_marker(line: &str, start: usize, paint: &mut Paint) -> usize {
         let inner = task.as_bytes()[1];
         if matches!(inner, b' ' | b'x' | b'X') {
             paint.range(end..end + 3, Style::of(Class::Marker));
+            // Úkol ukáže místo odrážky zaškrtávátko, které se kreslí přes `[ ]`.
+            paint.hide(start..start + width + 1);
+            paint.task = Some(TaskBox {
+                range: end..end + 3,
+                checked: inner != b' ',
+            });
             end += 3;
         }
     }
@@ -278,6 +477,11 @@ struct Paint<'a> {
     styles: Vec<Style>,
     /// Bajty, které zabírá kód v řádku (v něm se nehledají další konstrukce).
     code: Vec<bool>,
+    /// Bajty značek, které se v Live Preview skryjí.
+    hidden: Vec<bool>,
+    heading: Option<u8>,
+    task: Option<TaskBox>,
+    block: Option<LineBlock>,
 }
 
 impl<'a> Paint<'a> {
@@ -286,6 +490,18 @@ impl<'a> Paint<'a> {
             line,
             styles: vec![Style::default(); line.len()],
             code: vec![false; line.len()],
+            hidden: vec![false; line.len()],
+            heading: None,
+            task: None,
+            block: None,
+        }
+    }
+
+    /// Označí značky, které Live Preview skryje.
+    fn hide(&mut self, range: Range<usize>) {
+        let end = range.end.min(self.hidden.len());
+        if range.start < end {
+            self.hidden[range.start..end].fill(true);
         }
     }
 
@@ -331,6 +547,8 @@ impl<'a> Paint<'a> {
                             let end = i + run + found + run;
                             self.range(i..end, Style::of(Class::Code));
                             self.code[i..end].fill(true);
+                            self.hide(i..i + run);
+                            self.hide(end - run..end);
                             i = end;
                         }
                         None => i += run,
@@ -392,6 +610,13 @@ impl<'a> Paint<'a> {
             if let Some(found) = line[open..to].find("]]") {
                 let end = open + found + 2;
                 self.range(i..end, Style::of(Class::Link));
+                if !embed {
+                    // `[[cíl|text]]` ukáže jen text, `[[cíl]]` jen cíl.
+                    let target = &line[open..open + found];
+                    let shown = target.find('|').map_or(open, |bar| open + bar + 1);
+                    self.hide(i..shown);
+                    self.hide(end - 2..end);
+                }
                 return end;
             }
             return i + 1;
@@ -411,6 +636,10 @@ impl<'a> Paint<'a> {
                 let end = text_end + 2 + paren + 1;
                 self.range(i..end, Style::of(Class::Link));
                 self.range(text_end..end, Style::of(Class::Marker));
+                if bracket == i {
+                    self.hide(i..i + 1);
+                    self.hide(text_end..end);
+                }
                 self.scan(bracket + 1, text_end, Style::of(Class::Link));
                 let _ = base;
                 return end;
@@ -427,6 +656,8 @@ impl<'a> Paint<'a> {
             Some(found) if found > 0 => {
                 let end = inner + found + mark.len();
                 self.range(i..end, style);
+                self.hide(i..inner);
+                self.hide(end - mark.len()..end);
                 self.scan(
                     inner,
                     inner + found,
@@ -478,6 +709,8 @@ impl<'a> Paint<'a> {
                 };
                 self.range(i..i + width, Style::of(Class::Marker));
                 self.range(close..close + width, Style::of(Class::Marker));
+                self.hide(i..inner);
+                self.hide(close..close + width);
                 self.range(inner..close, style);
                 self.scan(inner, close, style);
                 return close + width;
@@ -515,8 +748,18 @@ impl<'a> Paint<'a> {
             && rest.chars().all(|c| c.is_alphanumeric() || c == '-')
     }
 
-    /// Souvislé úseky se stejným stylem; obyčejný text se nevrací.
-    fn finish(self) -> Vec<Segment> {
+    /// Souvislé úseky se stejným stylem (obyčejný text se nevrací) a skrývané rozsahy.
+    fn finish(self) -> LineMarks {
+        let mut hidden: Vec<Range<usize>> = Vec::new();
+        for (index, hide) in self.hidden.iter().enumerate() {
+            if !hide {
+                continue;
+            }
+            match hidden.last_mut() {
+                Some(last) if last.end == index => last.end = index + 1,
+                _ => hidden.push(index..index + 1),
+            }
+        }
         let mut out: Vec<Segment> = Vec::new();
         for (index, style) in self.styles.iter().enumerate() {
             if *style == Style::default() {
@@ -532,7 +775,14 @@ impl<'a> Paint<'a> {
                 }),
             }
         }
-        out
+        LineMarks {
+            segments: out,
+            hidden,
+            heading: self.heading,
+            task: self.task,
+            image: None,
+            block: self.block,
+        }
     }
 }
 
@@ -571,13 +821,13 @@ impl Highlighter {
 
     /// Přepočítá řádky od `from`: nejméně `count` řádků (změněná oblast) a pak dál, dokud se
     /// stav na konci řádku liší od uloženého. `line(i)` vrátí text řádku, `emit` dostane
-    /// zvýraznění každého přepočítaného řádku. Vrací počet přepočítaných řádků.
+    /// rozbor každého přepočítaného řádku. Vrací počet přepočítaných řádků.
     pub fn update(
         &mut self,
         from: usize,
         count: usize,
         line: impl Fn(usize) -> String,
-        mut emit: impl FnMut(usize, Vec<Segment>),
+        mut emit: impl FnMut(usize, LineMarks),
     ) -> usize {
         let mut index = from;
         let mut done = 0;
@@ -587,8 +837,8 @@ impl Highlighter {
             } else {
                 self.ends[index - 1].unwrap_or_default()
             };
-            let (segments, end) = highlight_line(&line(index), start, index == 0);
-            emit(index, segments);
+            let (marks, end) = analyze_line(&line(index), start, index == 0);
+            emit(index, marks);
             done += 1;
             let changed = self.ends[index] != Some(end);
             self.ends[index] = Some(end);

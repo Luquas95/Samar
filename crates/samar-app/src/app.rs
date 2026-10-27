@@ -11,11 +11,11 @@ use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream, StreamExt};
 use iced::widget::{pane_grid, stack};
 use iced::{Element, Length, Settings, Size, Subscription, Task, Theme, stream, window};
-use samar_core::{Autosave, Keymap, RecentVaults, VaultEvent};
+use samar_core::{Autosave, EditorMode, Keymap, RecentVaults, VaultEvent};
 use samar_index::{IndexEvent, Indexer, Progress};
 use samar_theme::ThemeError;
 
-use crate::editor_view::{Action, EditorState};
+use crate::editor_view::{Action, EditorState, ImageLoader};
 use crate::fonts::{self, Resolved, SystemFonts};
 use crate::workspace::{Resolution, Saved, SplitDirection, Workspace};
 use crate::{icon, style};
@@ -122,6 +122,8 @@ pub(crate) enum Message {
     HistoryBack,
     HistoryForward,
     /// Otevře (nebo zavře) Quick switcher či paletu příkazů.
+    /// Ctrl+E: přepne Zdroj a Live Preview.
+    ToggleEditorMode,
     /// Otevře lištu hledání; `replace` ukáže i nahrazování.
     OpenFind {
         replace: bool,
@@ -233,6 +235,10 @@ pub(crate) struct Samar {
     pub(crate) ui_font: Resolved,
     pub(crate) editor_font: Resolved,
     pub(crate) editor: EditorState,
+    /// Režim všech editorů; výchozí je z `config.toml` vaultu.
+    editor_mode: EditorMode,
+    /// Hledání obrázků ve vaultu; ukazuje je každý editor.
+    images: Option<ImageLoader>,
     pub(crate) workspace: Option<Workspace>,
     pub(crate) recent: RecentVaults,
     recent_path: Option<PathBuf>,
@@ -315,6 +321,8 @@ impl Samar {
             ui_font,
             editor_font,
             editor,
+            editor_mode: EditorMode::default(),
+            images: None,
             workspace: None,
             recent: RecentVaults::default(),
             recent_path: None,
@@ -498,6 +506,7 @@ impl Samar {
                 modifiers,
                 handled,
             } => return self.key_pressed(&key, modifiers, handled),
+            Message::ToggleEditorMode => self.set_editor_mode(self.editor_mode.toggled()),
             Message::OpenFind { replace } => return self.open_find(replace),
             Message::FindInput(query) => self.find_input(query),
             Message::ReplacementInput(text) => self.set_replacement(text),
@@ -512,6 +521,8 @@ impl Samar {
             Message::Split(direction) => {
                 let mut fresh = EditorState::new("", self.editor_font.font, self.theme.font.size);
                 fresh.set_syntax(Some(style::syntax_colors(&self.theme)));
+                fresh.set_mode(self.editor_mode);
+                fresh.set_images(self.images.clone());
                 self.navigate(|ws, editor| ws.split(direction, fresh, editor));
             }
             Message::FocusOtherGroup => self.navigate(Workspace::focus_other_group),
@@ -662,6 +673,8 @@ impl Samar {
                 self.prompt = None;
                 self.hover = None;
                 self.drag = None;
+                self.apply_vault_editor_mode();
+                self.apply_vault_images();
                 self.show_start_page();
                 self.load_keymap();
                 Task::run(rx, Message::Index)
@@ -749,6 +762,42 @@ impl Samar {
             None => workspace.open_home(&mut self.editor),
         };
         self.notice = result.err();
+    }
+
+    /// Přepne režim všech editorů (aktivního i odloženého v druhém panelu).
+    fn set_editor_mode(&mut self, mode: EditorMode) {
+        self.editor_mode = mode;
+        self.editor.set_mode(mode);
+        if let Some(editor) = self
+            .workspace
+            .as_mut()
+            .and_then(Workspace::parked_editor_mut)
+        {
+            editor.set_mode(mode);
+        }
+    }
+
+    /// Při otevření vaultu začnou editory ukazovat obrázky z tohoto vaultu.
+    fn apply_vault_images(&mut self) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        self.images = Some(workspace.image_loader());
+        self.editor.set_images(self.images.clone());
+        if let Some(editor) = self
+            .workspace
+            .as_mut()
+            .and_then(Workspace::parked_editor_mut)
+        {
+            editor.set_images(self.images.clone());
+        }
+    }
+
+    /// Při otevření vaultu převezme výchozí režim editoru z jeho `config.toml`.
+    fn apply_vault_editor_mode(&mut self) {
+        if let Some(workspace) = &self.workspace {
+            self.set_editor_mode(workspace.editor_mode());
+        }
     }
 
     /// Načte zkratky vaultu; chyby v `[keys]` ohlásí upozorněním a platí výchozí zkratky.
@@ -1303,6 +1352,16 @@ mod tests {
     fn find_state(app: &Samar) -> (usize, Option<usize>) {
         let find = app.find.as_ref().unwrap();
         (find.count(), find.position())
+    }
+
+    #[test]
+    fn editor_mode_defaults_to_live_preview_and_ctrl_e_toggles_it() {
+        let (_dir, mut app) = open_with_note("**a**");
+        assert_eq!(app.editor.mode(), EditorMode::LivePreview);
+        let _ = app.update(Message::ToggleEditorMode);
+        assert_eq!(app.editor.mode(), EditorMode::Source);
+        let _ = app.update(Message::ToggleEditorMode);
+        assert_eq!(app.editor.mode(), EditorMode::LivePreview);
     }
 
     #[test]
