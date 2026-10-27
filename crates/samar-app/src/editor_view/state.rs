@@ -12,7 +12,8 @@ use std::ops::{Range, RangeInclusive};
 use samar_core::EditorMode;
 use samar_editor::{Editor, LineEdit, Movement, Position, Search};
 
-use super::syntax::{Styler, SyntaxColors};
+use super::images::{ImageLoader, LoadedImage};
+use super::syntax::{Env, Styler, SyntaxColors};
 
 /// Výška řádku jako násobek velikosti písma.
 pub(super) const LINE_HEIGHT_FACTOR: f32 = 1.4;
@@ -132,6 +133,8 @@ pub struct EditorState {
     current_highlight: Option<usize>,
     /// Vstup patří jinému prvku (pole hledání), editor klávesy ignoruje, dokud se do něj nekliknul.
     suspended: bool,
+    /// Obrázky poznámek; bez něj se řádky s obrázky ukazují jako zdroj.
+    images: Option<ImageLoader>,
     /// Zvyšuje se, když má widget znovu převzít fokus (po zavření hledání).
     focus_epoch: u64,
     /// Zvýraznění Markdownu, rozbor řádků a skrývání značek v Live Preview.
@@ -145,10 +148,17 @@ impl EditorState {
             FamilySpec::from(font),
             size,
             Styler::new(None, EditorMode::default()),
+            None,
         )
     }
 
-    fn with_family(text: &str, family: FamilySpec, size: f32, mut styler: Styler) -> Self {
+    fn with_family(
+        text: &str,
+        family: FamilySpec,
+        size: f32,
+        mut styler: Styler,
+        images: Option<ImageLoader>,
+    ) -> Self {
         let viewport = Size::new(800.0, 600.0);
         let editor = Editor::new(text);
 
@@ -164,7 +174,13 @@ impl EditorState {
                 .collect();
             buffer.set_scroll(Scroll::default());
             styler.reset(buffer.lines.len());
-            styler.rehighlight(&mut buffer, family, size, 0, usize::MAX);
+            let env = Env {
+                family,
+                size,
+                images: images.clone(),
+                view: viewport,
+            };
+            styler.rehighlight(&mut buffer, &env, 0, usize::MAX);
             buffer.shape_until_scroll(fs, false);
         }
 
@@ -179,6 +195,7 @@ impl EditorState {
             current_highlight: None,
             suspended: false,
             focus_epoch: 0,
+            images,
             styler,
         };
         state.refresh_look();
@@ -227,11 +244,27 @@ impl EditorState {
         self.restyle();
     }
 
+    /// Nastaví hledání obrázků (po otevření vaultu); bez něj se obrázky nevykreslují.
+    pub fn set_images(&mut self, images: Option<ImageLoader>) {
+        self.images = images;
+        self.restyle();
+    }
+
+    fn env(&self) -> Env {
+        Env {
+            family: self.family,
+            size: self.size,
+            images: self.images.clone(),
+            view: self.viewport,
+        }
+    }
+
     /// Znovu obarví všechny řádky (po změně barev, písma nebo režimu).
     fn restyle(&mut self) {
         let mut styler = std::mem::take(&mut self.styler);
-        self.with_buffer(|buffer, fs, family, size| {
-            styler.restyle(buffer, family, size);
+        let env = self.env();
+        self.with_buffer(|buffer, fs, _, _| {
+            styler.restyle(buffer, &env);
             buffer.shape_until_scroll(fs, false);
         });
         self.styler = styler;
@@ -259,8 +292,9 @@ impl EditorState {
     fn refresh_look(&mut self) -> bool {
         let active = self.active_lines();
         let mut styler = std::mem::take(&mut self.styler);
-        let changed = self.with_buffer(|buffer, fs, family, size| {
-            let changed = styler.set_active(buffer, family, size, active);
+        let env = self.env();
+        let changed = self.with_buffer(|buffer, fs, _, _| {
+            let changed = styler.set_active(buffer, &env, active);
             if changed {
                 buffer.shape_until_scroll(fs, false);
             }
@@ -281,6 +315,7 @@ impl EditorState {
                 self.family,
                 self.size,
                 Styler::new(self.styler.colors(), self.styler.mode()),
+                self.images.clone(),
             )
         };
         fresh.resize(self.viewport);
@@ -572,6 +607,27 @@ impl EditorState {
         rects
     }
 
+    /// Vykreslené obrázky na viditelných řádcích: obdélník relativní k widgetu a uchycení.
+    pub fn image_rects(&self) -> Vec<(Rectangle, LoadedImage)> {
+        if self.images.is_none() {
+            return Vec::new();
+        }
+        let env = self.env();
+        let mut last = None;
+        self.buffer
+            .layout_runs()
+            .filter_map(|run| {
+                // Řádek s obrázkem má jeden vizuální řádek; o zalomení se nestaráme.
+                if last == Some(run.line_i) {
+                    return None;
+                }
+                last = Some(run.line_i);
+                let (image, size) = self.styler.image(run.line_i, &env)?;
+                Some((Rectangle::new(Point::new(0.0, run.line_top), size), image))
+            })
+            .collect()
+    }
+
     /// Zaškrtávátka úkolů na viditelných vykreslených řádcích.
     pub fn task_boxes(&self) -> Vec<TaskRect> {
         let side = self.size * 0.85;
@@ -641,7 +697,8 @@ impl EditorState {
             })
             .collect();
         let mut styler = std::mem::take(&mut self.styler);
-        self.with_buffer(|buffer, _, family, size| {
+        let env = self.env();
+        self.with_buffer(|buffer, _, family, _| {
             for (edit, texts) in replacements {
                 let first = edit.first_line.min(buffer.lines.len());
                 let end = (first + edit.removed_lines).min(buffer.lines.len());
@@ -656,7 +713,7 @@ impl EditorState {
                     styler.splice(first, end - first, inserted);
                     // Počet řádků po úpravě odpovídá jen u jedné úpravy; `rehighlight` si
                     // případný nesoulad opraví úplným přepočtem.
-                    styler.rehighlight(buffer, family, size, first, inserted);
+                    styler.rehighlight(buffer, &env, first, inserted);
                 }
             }
         });
@@ -675,11 +732,19 @@ impl EditorState {
         if size.width < 1.0 || size.height < 1.0 || size == self.viewport {
             return;
         }
+        let width_changed = (size.width - self.viewport.width).abs() > f32::EPSILON;
         self.viewport = size;
+        let styler = std::mem::take(&mut self.styler);
+        let env = self.env();
         self.with_buffer(|buffer, fs, _, _| {
             buffer.set_size(fs, Some(size.width), Some(size.height));
+            // Šířka editoru mění velikost obrázků, takže se přepočítá výška jejich řádků.
+            if width_changed {
+                styler.refresh_images(buffer, &env);
+            }
             buffer.shape_until_scroll(fs, false);
         });
+        self.styler = styler;
         self.keep_cursor_visible();
     }
 

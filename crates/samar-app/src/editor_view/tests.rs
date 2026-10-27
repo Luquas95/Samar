@@ -550,3 +550,70 @@ fn the_task_under_the_cursor_shows_its_source_and_source_mode_has_no_boxes() {
     state.set_mode(EditorMode::Source);
     assert!(state.task_boxes().is_empty());
 }
+
+/// Editor s obrázkem `a.png` (`width`×`height`) uloženým v dočasné složce.
+fn with_image(text: &str, width: u32, height: u32) -> (tempfile::TempDir, EditorState) {
+    let dir = tempfile::tempdir().unwrap();
+    image::RgbaImage::new(width, height)
+        .save(dir.path().join("a.png"))
+        .unwrap();
+    let root = dir.path().to_path_buf();
+    let mut state = live(text);
+    state.set_images(Some(super::ImageLoader::new(move |target| {
+        let path = root.join(target);
+        path.is_file().then_some(path)
+    })));
+    (dir, state)
+}
+
+#[test]
+fn an_image_line_reserves_its_height_and_is_drawn_until_the_cursor_enters_it() {
+    let (_dir, mut state) = with_image("text\n![[a.png]]\nkonec", 120, 60);
+    let normal = state.line_height();
+    assert!(
+        (state.layout_line_height(1) - 66.0).abs() < 0.5,
+        "{}",
+        state.layout_line_height(1)
+    );
+    let images = state.image_rects();
+    assert_eq!(images.len(), 1);
+    let (rect, loaded) = &images[0];
+    assert_eq!((loaded.width, loaded.height), (120, 60));
+    assert_eq!((rect.width, rect.height), (120.0, 60.0));
+    assert_eq!(rect.y, normal);
+    // Text pod obrázkem je odsunutý o výšku obrázku.
+    assert!(state.layout_line_height(2) == normal);
+
+    // Kurzor na řádku obrázku ukáže zdroj a obrázek zmizí.
+    state.apply(Action::Move(Motion::Down, false));
+    assert_eq!(state.editor().cursor().line, 1);
+    assert!(state.image_rects().is_empty());
+    assert_eq!(state.layout_line_height(1), normal);
+}
+
+#[test]
+fn wide_images_shrink_with_the_editor_width_and_missing_ones_stay_as_text() {
+    let (_dir, mut state) = with_image("x\n![[a.png]]\n\n![[chybi.png]]\n![[a.png|50]]", 800, 400);
+    state.apply(Action::Resize(Size::new(400.0, 600.0)));
+    // Editor je 400 bodů široký: 800×400 se zmenší na 400×200.
+    let first = state.image_rects()[0].0;
+    assert_eq!((first.width, first.height), (400.0, 200.0));
+    state.apply(Action::Resize(Size::new(200.0, 600.0)));
+    let first = state.image_rects()[0].0;
+    assert_eq!((first.width, first.height), (200.0, 100.0));
+    // Chybějící soubor se vykreslí jako obyčejný řádek a požadovaná šířka platí.
+    let rects = state.image_rects();
+    assert_eq!(rects.len(), 2);
+    assert_eq!(rects[1].0.width, 50.0);
+    assert_eq!(state.layout_line_height(3), state.line_height());
+}
+
+#[test]
+fn source_mode_and_editors_without_a_loader_draw_no_images() {
+    let (_dir, mut state) = with_image("x\n![[a.png]]", 10, 10);
+    assert_eq!(state.image_rects().len(), 1);
+    state.set_mode(EditorMode::Source);
+    assert!(state.image_rects().is_empty());
+    let plain = live("x\n![[a.png]]");
+    assert!(plain.image_rects().is_empty());
+}

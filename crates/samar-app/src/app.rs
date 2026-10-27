@@ -15,7 +15,7 @@ use samar_core::{Autosave, EditorMode, Keymap, RecentVaults, VaultEvent};
 use samar_index::{IndexEvent, Indexer, Progress};
 use samar_theme::ThemeError;
 
-use crate::editor_view::{Action, EditorState};
+use crate::editor_view::{Action, EditorState, ImageLoader};
 use crate::fonts::{self, Resolved, SystemFonts};
 use crate::workspace::{Resolution, Saved, SplitDirection, Workspace};
 use crate::{icon, style};
@@ -237,6 +237,8 @@ pub(crate) struct Samar {
     pub(crate) editor: EditorState,
     /// Režim všech editorů; výchozí je z `config.toml` vaultu.
     editor_mode: EditorMode,
+    /// Hledání obrázků ve vaultu; ukazuje je každý editor.
+    images: Option<ImageLoader>,
     pub(crate) workspace: Option<Workspace>,
     pub(crate) recent: RecentVaults,
     recent_path: Option<PathBuf>,
@@ -320,6 +322,7 @@ impl Samar {
             editor_font,
             editor,
             editor_mode: EditorMode::default(),
+            images: None,
             workspace: None,
             recent: RecentVaults::default(),
             recent_path: None,
@@ -519,6 +522,7 @@ impl Samar {
                 let mut fresh = EditorState::new("", self.editor_font.font, self.theme.font.size);
                 fresh.set_syntax(Some(style::syntax_colors(&self.theme)));
                 fresh.set_mode(self.editor_mode);
+                fresh.set_images(self.images.clone());
                 self.navigate(|ws, editor| ws.split(direction, fresh, editor));
             }
             Message::FocusOtherGroup => self.navigate(Workspace::focus_other_group),
@@ -670,6 +674,7 @@ impl Samar {
                 self.hover = None;
                 self.drag = None;
                 self.apply_vault_editor_mode();
+                self.apply_vault_images();
                 self.show_start_page();
                 self.load_keymap();
                 Task::run(rx, Message::Index)
@@ -769,6 +774,22 @@ impl Samar {
             .and_then(Workspace::parked_editor_mut)
         {
             editor.set_mode(mode);
+        }
+    }
+
+    /// Při otevření vaultu začnou editory ukazovat obrázky z tohoto vaultu.
+    fn apply_vault_images(&mut self) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        self.images = Some(workspace.image_loader());
+        self.editor.set_images(self.images.clone());
+        if let Some(editor) = self
+            .workspace
+            .as_mut()
+            .and_then(Workspace::parked_editor_mut)
+        {
+            editor.set_images(self.images.clone());
         }
     }
 

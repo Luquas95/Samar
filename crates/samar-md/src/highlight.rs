@@ -74,6 +74,76 @@ pub struct LineMarks {
     pub heading: Option<u8>,
     /// Zaškrtávátko úkolu na řádku seznamu.
     pub task: Option<TaskBox>,
+    /// Řádek je celý jeden obrázek (`![[obr.png|300]]`, `![alt](obr.png)`).
+    pub image: Option<ImageEmbed>,
+}
+
+/// Obrázek, který tvoří celý řádek. Cíl je cesta nebo název souboru ve vaultu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageEmbed {
+    /// Cíl odkazu bez kódování procent.
+    pub target: String,
+    /// Požadovaná šířka a výška v bodech (`|300`, `|300x200`).
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+/// Přípony obrázků, které umí editor vykreslit.
+const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+
+/// Rozpozná řádek, který je jen obrázek: Obsidianův embed `![[obr.png|300x200]]` nebo
+/// Markdown `![alt|300](cesta/obr.png)`. Vzdálené adresy a jiné přípony se nepoznají.
+fn image_embed(line: &str) -> Option<ImageEmbed> {
+    let line = line.trim();
+    let (target, hint) =
+        if let Some(inner) = line.strip_prefix("![[").and_then(|l| l.strip_suffix("]]")) {
+            if inner.contains("]]") || inner.contains("[[") {
+                return None;
+            }
+            match inner.split_once('|') {
+                Some((target, rest)) => (
+                    target.trim().to_owned(),
+                    rest.rsplit('|').next().map(str::to_owned),
+                ),
+                None => (inner.trim().to_owned(), None),
+            }
+        } else {
+            let rest = line.strip_prefix("![")?.strip_suffix(')')?;
+            let (alt, dest) = rest.split_once("](")?;
+            if alt.contains(']') || dest.contains(')') {
+                return None;
+            }
+            let dest = dest.trim();
+            // Titulek za mezerou (`obr.png "popis"`) se zahodí, `<…>` dovoluje mezery v cestě.
+            let dest = match dest.strip_prefix('<') {
+                Some(inner) => inner.split_once('>')?.0,
+                None => dest.split(' ').next()?,
+            };
+            (
+                crate::inline::percent_decode(dest),
+                alt.rsplit_once('|').map(|(_, size)| size.to_owned()),
+            )
+        };
+    let lower = target.to_lowercase();
+    let extension = lower.rsplit_once('.')?.1;
+    if target.contains("://") || !IMAGE_EXTENSIONS.contains(&extension) {
+        return None;
+    }
+    let (width, height) = hint.as_deref().map_or((None, None), image_size);
+    Some(ImageEmbed {
+        target,
+        width,
+        height,
+    })
+}
+
+/// `300` nebo `300x200` (Obsidian).
+fn image_size(hint: &str) -> (Option<u32>, Option<u32>) {
+    let number = |text: &str| text.trim().parse::<u32>().ok().filter(|n| *n > 0);
+    match hint.split_once('x') {
+        Some((width, height)) => (number(width), number(height)),
+        None => (number(hint), None),
+    }
 }
 
 /// Zaškrtávátko úkolu `[ ]` / `[x]`.
@@ -139,7 +209,11 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
         },
         State::Normal => normal_line(line, first, &mut paint),
     };
-    (paint.finish(), next)
+    let mut marks = paint.finish();
+    if state == State::Normal {
+        marks.image = image_embed(line);
+    }
+    (marks, next)
 }
 
 /// Běžný řádek mimo speciální bloky; vrací stav pro další řádek.
@@ -615,6 +689,7 @@ impl<'a> Paint<'a> {
             hidden,
             heading: self.heading,
             task: self.task,
+            image: None,
         }
     }
 }
