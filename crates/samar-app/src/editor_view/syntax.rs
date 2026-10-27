@@ -11,7 +11,7 @@ use iced::advanced::graphics::text::cosmic_text::{
     Attrs, AttrsList, Buffer, Color as TextColor, Metrics, Style as FontStyle, Weight,
 };
 use samar_core::EditorMode;
-use samar_md::{Class, Highlighter, LineMarks, Segment};
+use samar_md::{Class, Highlighter, LineMarks, Segment, TaskBox};
 
 use super::state::{FamilySpec, LINE_HEIGHT_FACTOR};
 
@@ -116,6 +116,11 @@ fn attrs_list(
         list.add_span(range.clone(), &attrs);
     }
     if look.conceal {
+        // Zaškrtávátko úkolu zabírá své místo a kreslí se přes průhledný text `[ ]`.
+        if let Some(task) = &marks.task {
+            let clear = with_metrics(family.attrs()).color(TextColor::rgba(0, 0, 0, 0));
+            list.add_span(task.range.clone(), &clear);
+        }
         for range in &marks.hidden {
             let hidden = family
                 .attrs()
@@ -192,6 +197,14 @@ impl Styler {
             conceal: live && !self.is_active(line),
             scale_headings: live,
         }
+    }
+
+    /// Zaškrtávátko úkolu na řádku, který je vykreslený (ne zdroj).
+    pub fn task_box(&self, line: usize) -> Option<&TaskBox> {
+        if self.colors.is_none() || self.mode != EditorMode::LivePreview || self.is_active(line) {
+            return None;
+        }
+        self.marks.get(line)?.task.as_ref()
     }
 
     fn apply(&self, buffer: &mut Buffer, family: FamilySpec, size: f32, line: usize) {

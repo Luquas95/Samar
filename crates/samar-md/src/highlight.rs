@@ -72,6 +72,16 @@ pub struct LineMarks {
     pub hidden: Vec<Range<usize>>,
     /// Úroveň nadpisu (1–6), je-li řádek nadpis.
     pub heading: Option<u8>,
+    /// Zaškrtávátko úkolu na řádku seznamu.
+    pub task: Option<TaskBox>,
+}
+
+/// Zaškrtávátko úkolu `[ ]` / `[x]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskBox {
+    /// Bajtový rozsah všech tří znaků `[x]` v řádku.
+    pub range: Range<usize>,
+    pub checked: bool,
 }
 
 /// Zvýrazní jeden řádek; `first` říká, zda je to první řádek dokumentu (frontmatter).
@@ -268,6 +278,12 @@ fn list_marker(line: &str, start: usize, paint: &mut Paint) -> usize {
         let inner = task.as_bytes()[1];
         if matches!(inner, b' ' | b'x' | b'X') {
             paint.range(end..end + 3, Style::of(Class::Marker));
+            // Úkol ukáže místo odrážky zaškrtávátko, které se kreslí přes `[ ]`.
+            paint.hide(start..start + width + 1);
+            paint.task = Some(TaskBox {
+                range: end..end + 3,
+                checked: inner != b' ',
+            });
             end += 3;
         }
     }
@@ -301,6 +317,7 @@ struct Paint<'a> {
     /// Bajty značek, které se v Live Preview skryjí.
     hidden: Vec<bool>,
     heading: Option<u8>,
+    task: Option<TaskBox>,
 }
 
 impl<'a> Paint<'a> {
@@ -311,6 +328,7 @@ impl<'a> Paint<'a> {
             code: vec![false; line.len()],
             hidden: vec![false; line.len()],
             heading: None,
+            task: None,
         }
     }
 
@@ -596,6 +614,7 @@ impl<'a> Paint<'a> {
             segments: out,
             hidden,
             heading: self.heading,
+            task: self.task,
         }
     }
 }

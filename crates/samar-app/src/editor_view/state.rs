@@ -67,6 +67,12 @@ pub enum Action {
     AddCursor(Point),
     /// Ctrl+Alt+šipka: přidá kurzor o řádek výš (`-1`) nebo níž (`1`).
     AddCursorVertical(i8),
+    /// Klik na zaškrtávátko úkolu: přepíše `[ ]` na `[x]` a zpět. `index` je znak `[`,
+    /// `checked` aktuální stav.
+    ToggleTask {
+        index: usize,
+        checked: bool,
+    },
     /// Ctrl+D: vybere slovo, pak další výskyt vybraného textu.
     SelectNext,
     /// Escape: zruší všechny kurzory kromě primárního.
@@ -74,6 +80,15 @@ pub enum Action {
     /// Posun o počet pixelů, kladné číslo je dolů.
     Scroll(f32),
     Resize(Size),
+}
+
+/// Zaškrtávátko úkolu vykreslené v sazbě.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TaskRect {
+    pub rect: Rectangle,
+    /// Index znaku `[` v modelu.
+    pub index: usize,
+    pub checked: bool,
 }
 
 /// Rodina písma pro sazbu; `Font::with_name` vyžaduje `'static`, takže se jen přenáší.
@@ -416,6 +431,10 @@ impl EditorState {
                 self.keep_cursor_visible();
             }
             Action::CollapseCursors => self.editor.collapse_cursors(),
+            Action::ToggleTask { index, checked } => self.edit(|editor| {
+                let mark = if checked { " " } else { "x" };
+                editor.replace_range(index + 1..index + 2, mark);
+            }),
             Action::Scroll(pixels) => self.scroll_by(pixels),
             Action::Resize(size) => self.resize(size),
         }
@@ -551,6 +570,31 @@ impl EditorState {
             }
         }
         rects
+    }
+
+    /// Zaškrtávátka úkolů na viditelných vykreslených řádcích.
+    pub fn task_boxes(&self) -> Vec<TaskRect> {
+        let side = self.size * 0.85;
+        self.buffer
+            .layout_runs()
+            .filter_map(|run| {
+                let task = self.styler.task_box(run.line_i)?;
+                let glyphs = || {
+                    run.glyphs
+                        .iter()
+                        .filter(|g| g.start >= task.range.start && g.end <= task.range.end)
+                };
+                let left = glyphs().map(|g| g.x).reduce(f32::min)?;
+                let right = glyphs().map(|g| g.x + g.w).reduce(f32::max)?;
+                let x = left + ((right - left) - side) / 2.0;
+                let y = run.line_top + (run.line_height - side) / 2.0;
+                Some(TaskRect {
+                    rect: Rectangle::new(Point::new(x, y), Size::new(side, side)),
+                    index: self.index_of(Cursor::new(run.line_i, task.range.start)),
+                    checked: task.checked,
+                })
+            })
+            .collect()
     }
 
     /// Obdélník kurzoru (svislá čára) relativní k widgetu, pokud je na obrazovce.

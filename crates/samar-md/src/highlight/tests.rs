@@ -346,3 +346,31 @@ fn plain_text_escapes_and_prices_hide_nothing() {
     assert!(hidden("cena 5 * 3 = 15").is_empty());
     assert!(hidden("snake_case_slovo").is_empty());
 }
+
+#[test]
+fn tasks_hide_the_bullet_and_report_the_box() {
+    let line = "  - [x] hotovo";
+    let (marks, _) = analyze_line(line, State::Normal, false);
+    let task = marks.task.expect("zaškrtávátko");
+    assert_eq!(&line[task.range], "[x]");
+    assert!(task.checked);
+    assert_eq!(hidden(line), ["- "]);
+
+    let (marks, _) = analyze_line("1. [ ] čeká", State::Normal, false);
+    assert!(!marks.task.expect("zaškrtávátko").checked);
+    assert_eq!(hidden("1. [ ] čeká"), ["1. "]);
+    // Obyčejná odrážka a hranaté závorky mimo seznam úkol nejsou.
+    assert!(
+        analyze_line("- text", State::Normal, false)
+            .0
+            .task
+            .is_none()
+    );
+    assert!(hidden("- text").is_empty());
+    assert!(
+        analyze_line("[ ] bez odrážky", State::Normal, false)
+            .0
+            .task
+            .is_none()
+    );
+}
