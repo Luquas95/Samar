@@ -119,6 +119,43 @@ impl Vault {
         }
     }
 
+    /// Soubor ve vaultu podle cíle odkazu (např. obrázku): přesná cesta od kořene vaultu, jinak
+    /// soubor s tímto názvem nebo koncem cesty, při shodě ten s nejkratší cestou. Skryté složky
+    /// a symbolické odkazy se přeskočí, nic mimo vault se nevrátí.
+    pub fn find_file(&self, target: &str) -> Option<PathBuf> {
+        let target = target.trim().trim_start_matches("./");
+        let visible = |path: &Path| {
+            let relative = self.relative(path)?;
+            let hidden = relative.split('/').any(|part| part.starts_with('.'));
+            let link = fs::symlink_metadata(path).ok()?.file_type().is_symlink();
+            let inside = fs::canonicalize(path.parent()?)
+                .ok()?
+                .starts_with(&self.root);
+            (!hidden && !link && inside && path.is_file()).then(|| path.to_path_buf())
+        };
+        if let Some(found) = self.resolve(target).ok().and_then(|path| visible(&path)) {
+            return Some(found);
+        }
+        let name = Path::new(target).file_name()?.to_str()?;
+        let mut candidates = Vec::new();
+        collect(&self.root, "", &mut candidates, &|file| file == name).ok()?;
+        let suffix = format!("/{target}");
+        let matches_path =
+            |candidate: &&String| *candidate == target || candidate.ends_with(&suffix);
+        let best = |list: Vec<&String>| {
+            list.into_iter()
+                .min_by_key(|path| (path.matches('/').count(), (*path).clone()))
+                .cloned()
+        };
+        let by_path: Vec<&String> = candidates.iter().filter(matches_path).collect();
+        let chosen = if by_path.is_empty() {
+            best(candidates.iter().collect())
+        } else {
+            best(by_path)
+        };
+        chosen.and_then(|relative| self.resolve(&relative).ok().and_then(|path| visible(&path)))
+    }
+
     /// Opak [`Vault::resolve`]: relativní cesta s `/`, nebo `None` mimo vault.
     pub fn relative(&self, absolute: &Path) -> Option<String> {
         let relative = absolute.strip_prefix(&self.root).ok()?;
@@ -192,6 +229,27 @@ mod tests {
         let path = vault.root().join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, "x").unwrap();
+    }
+
+    #[test]
+    fn find_file_prefers_exact_path_then_shortest_match_and_skips_hidden() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        touch(&vault, "Přílohy/a.png");
+        touch(&vault, "Projekty/Přílohy/a.png");
+        touch(&vault, "b.png");
+        touch(&vault, ".samar/skryty.png");
+        let found = |target: &str| vault.find_file(target).and_then(|p| vault.relative(&p));
+        assert_eq!(found("Přílohy/a.png").as_deref(), Some("Přílohy/a.png"));
+        assert_eq!(found("a.png").as_deref(), Some("Přílohy/a.png"));
+        assert_eq!(
+            found("Projekty/Přílohy/a.png").as_deref(),
+            Some("Projekty/Přílohy/a.png")
+        );
+        assert_eq!(found("b.png").as_deref(), Some("b.png"));
+        assert_eq!(found("skryty.png"), None);
+        assert_eq!(found("../ven.png"), None);
+        assert_eq!(found("nic.png"), None);
     }
 
     #[test]

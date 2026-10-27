@@ -374,3 +374,56 @@ fn tasks_hide_the_bullet_and_report_the_box() {
             .is_none()
     );
 }
+
+fn image(line: &str) -> Option<(String, Option<u32>, Option<u32>)> {
+    analyze_line(line, State::Normal, false)
+        .0
+        .image
+        .map(|image| (image.target, image.width, image.height))
+}
+
+#[test]
+fn a_line_with_just_an_image_is_recognized_in_both_syntaxes() {
+    assert_eq!(image("![[obr.png]]"), Some(("obr.png".into(), None, None)));
+    assert_eq!(
+        image("  ![[Přílohy/foto.JPG|300]]  "),
+        Some(("Přílohy/foto.JPG".into(), Some(300), None))
+    );
+    assert_eq!(
+        image("![[a.webp|300x200]]"),
+        Some(("a.webp".into(), Some(300), Some(200)))
+    );
+    assert_eq!(
+        image("![alt](obr.png)"),
+        Some(("obr.png".into(), None, None))
+    );
+    assert_eq!(
+        image("![alt|120](moje%20foto.gif)"),
+        Some(("moje foto.gif".into(), Some(120), None))
+    );
+    assert_eq!(
+        image("![](<s mezerou.bmp> )"),
+        Some(("s mezerou.bmp".into(), None, None))
+    );
+    assert_eq!(
+        image("![x](a.png \"titulek\")"),
+        Some(("a.png".into(), None, None))
+    );
+}
+
+#[test]
+fn other_lines_are_not_image_widgets() {
+    assert_eq!(image("![[poznámka]]"), None);
+    assert_eq!(image("![[plán.svg]]"), None);
+    assert_eq!(image("![x](https://example.com/a.png)"), None);
+    assert_eq!(image("text ![[a.png]] a dál"), None);
+    assert_eq!(image("![[a.png]] ![[b.png]]"), None);
+    assert_eq!(image("[[a.png]]"), None);
+    // V bloku kódu je to jen text.
+    assert!(
+        analyze_line("![[a.png]]", State::Fence('`', 3), false)
+            .0
+            .image
+            .is_none()
+    );
+}

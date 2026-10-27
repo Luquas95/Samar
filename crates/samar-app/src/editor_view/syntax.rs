@@ -6,13 +6,14 @@
 
 use std::ops::RangeInclusive;
 
-use iced::Color;
 use iced::advanced::graphics::text::cosmic_text::{
     Attrs, AttrsList, Buffer, Color as TextColor, Metrics, Style as FontStyle, Weight,
 };
+use iced::{Color, Size};
 use samar_core::EditorMode;
 use samar_md::{Class, Highlighter, LineMarks, Segment, TaskBox};
 
+use super::images::{self, ImageLoader, LoadedImage};
 use super::state::{FamilySpec, LINE_HEIGHT_FACTOR};
 
 /// Velikost písma skrytých značek: dost malá, aby značka nezabírala místo.
@@ -79,6 +80,17 @@ struct Look {
     conceal: bool,
     /// Zvětšit nadpis (Live Preview, i na řádku s kurzorem).
     scale_headings: bool,
+    /// Řádek je vykreslený obrázek této výšky: celý zdroj se skryje a výška se rezervuje.
+    image_height: Option<f32>,
+}
+
+/// Co sazba potřebuje vědět o okolí: písmo, velikost, obrázky a rozměry editoru.
+#[derive(Debug, Clone)]
+pub(super) struct Env {
+    pub family: FamilySpec,
+    pub size: f32,
+    pub images: Option<ImageLoader>,
+    pub view: Size,
 }
 
 /// Atributy řádku se zvýrazněnými úseky (bajtové rozsahy v řádku).
@@ -89,6 +101,13 @@ fn attrs_list(
     colors: &SyntaxColors,
     look: Look,
 ) -> AttrsList {
+    if let Some(height) = look.image_height {
+        let hidden = family
+            .attrs()
+            .color(TextColor::rgba(0, 0, 0, 0))
+            .metrics(Metrics::new(HIDDEN_SIZE, height));
+        return AttrsList::new(&hidden);
+    }
     let scale = match marks.heading {
         Some(level) if look.scale_headings => heading_scale(level),
         _ => 1.0,
@@ -191,12 +210,30 @@ impl Styler {
         self.active.iter().any(|range| range.contains(&line))
     }
 
-    fn look(&self, line: usize) -> Look {
+    fn look(&self, line: usize, env: &Env) -> Look {
         let live = self.mode == EditorMode::LivePreview;
+        let conceal = live && !self.is_active(line);
         Look {
-            conceal: live && !self.is_active(line),
+            conceal,
             scale_headings: live,
+            image_height: if conceal {
+                self.image(line, env)
+                    .map(|(_, size)| size.height + images::GAP)
+            } else {
+                None
+            },
         }
+    }
+
+    /// Obrázek, který tvoří vykreslený řádek, a jeho velikost na obrazovce.
+    pub fn image(&self, line: usize, env: &Env) -> Option<(LoadedImage, Size)> {
+        if self.colors.is_none() || self.mode != EditorMode::LivePreview || self.is_active(line) {
+            return None;
+        }
+        let embed = self.marks.get(line)?.image.as_ref()?;
+        let loaded = env.images.as_ref()?.get(&embed.target)?;
+        let size = images::display_size(embed, &loaded, env.view);
+        Some((loaded, size))
     }
 
     /// Zaškrtávátko úkolu na řádku, který je vykreslený (ne zdroj).
@@ -207,30 +244,24 @@ impl Styler {
         self.marks.get(line)?.task.as_ref()
     }
 
-    fn apply(&self, buffer: &mut Buffer, family: FamilySpec, size: f32, line: usize) {
+    fn apply(&self, buffer: &mut Buffer, env: &Env, line: usize) {
         let Some(colors) = &self.colors else {
             return;
         };
-        let list = attrs_list(family, size, &self.marks[line], colors, self.look(line));
+        let look = self.look(line, env);
+        let list = attrs_list(env.family, env.size, &self.marks[line], colors, look);
         buffer.lines[line].set_attrs_list(list);
     }
 
     /// Přepočítá zvýraznění řádků od `from` (nejméně `count`, pak dokud se mění stav) a uloží ho
     /// do sazby. Bez barev se nic neděje.
-    pub fn rehighlight(
-        &mut self,
-        buffer: &mut Buffer,
-        family: FamilySpec,
-        size: f32,
-        from: usize,
-        count: usize,
-    ) {
+    pub fn rehighlight(&mut self, buffer: &mut Buffer, env: &Env, from: usize, count: usize) {
         if self.colors.is_none() {
             return;
         }
         if self.highlighter.len() != buffer.lines.len() || self.marks.len() != buffer.lines.len() {
             self.reset(buffer.lines.len());
-            return self.rehighlight(buffer, family, size, 0, usize::MAX);
+            return self.rehighlight(buffer, env, 0, usize::MAX);
         }
         let mut results = Vec::new();
         {
@@ -244,25 +275,35 @@ impl Styler {
         }
         for (index, marks) in results {
             self.marks[index] = marks;
-            self.apply(buffer, family, size, index);
+            self.apply(buffer, env, index);
         }
     }
 
     /// Znovu obarví všechny řádky bez nového rozboru (po změně barev, písma nebo režimu).
-    pub fn restyle(&mut self, buffer: &mut Buffer, family: FamilySpec, size: f32) {
+    pub fn restyle(&mut self, buffer: &mut Buffer, env: &Env) {
         for line in &mut buffer.lines {
-            line.set_attrs_list(AttrsList::new(&family.attrs()));
+            line.set_attrs_list(AttrsList::new(&env.family.attrs()));
         }
         self.reset(buffer.lines.len());
-        self.rehighlight(buffer, family, size, 0, usize::MAX);
+        self.rehighlight(buffer, env, 0, usize::MAX);
+    }
+
+    /// Znovu spočítá výšku řádků s obrázky (po změně šířky editoru). Vrací `true`, když nějaké jsou.
+    pub fn refresh_images(&self, buffer: &mut Buffer, env: &Env) -> bool {
+        let lines: Vec<usize> = (0..self.marks.len().min(buffer.lines.len()))
+            .filter(|line| self.marks[*line].image.is_some())
+            .collect();
+        for line in &lines {
+            self.apply(buffer, env, *line);
+        }
+        !lines.is_empty()
     }
 
     /// Nastaví řádky, které ukazují zdroj. Vrací `true`, když se kvůli tomu změnila sazba.
     pub fn set_active(
         &mut self,
         buffer: &mut Buffer,
-        family: FamilySpec,
-        size: f32,
+        env: &Env,
         active: Vec<RangeInclusive<usize>>,
     ) -> bool {
         if active == self.active {
@@ -288,7 +329,7 @@ impl Styler {
         changed.sort_unstable();
         changed.dedup();
         for line in &changed {
-            self.apply(buffer, family, size, *line);
+            self.apply(buffer, env, *line);
         }
         !changed.is_empty()
     }
