@@ -1,6 +1,7 @@
 use iced::advanced::clipboard::{self, Clipboard};
 use iced::advanced::graphics::text::Raw;
 use iced::advanced::graphics::text::Renderer as _;
+use iced::advanced::image::{Image, Renderer as _};
 use iced::advanced::input_method::{self, InputMethod, Preedit};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
@@ -293,6 +294,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 color: self.colors.text,
                 clip_bounds: bounds,
             });
+            for (rect, image) in self.state.image_rects() {
+                renderer.draw_image(
+                    Image::new(image.handle),
+                    rect + iced::Vector::new(bounds.x, bounds.y),
+                    bounds,
+                );
+            }
             for task in self.state.task_boxes() {
                 let rect = task.rect + iced::Vector::new(bounds.x, bounds.y);
                 renderer.fill_quad(
