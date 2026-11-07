@@ -273,12 +273,16 @@ impl EditorState {
         self.restyle();
     }
 
-    #[cfg(test)]
     pub fn mode(&self) -> EditorMode {
         self.styler.mode()
     }
 
-    /// Přepne Zdroj a Live Preview.
+    /// Lze do textu psát (ne v režimu čtení)?
+    pub fn is_editable(&self) -> bool {
+        self.styler.mode().is_editable()
+    }
+
+    /// Přepne režim (Zdroj, Live Preview, čtení).
     pub fn set_mode(&mut self, mode: EditorMode) {
         if self.styler.mode() == mode {
             return;
@@ -522,7 +526,7 @@ impl EditorState {
             Action::ToggleTask { index, checked } => {
                 // Přepsání jednoho znaku kurzor neposouvá; klik na zaškrtávátko ho nemá přenést.
                 let before = self.editor.selection();
-                self.edit(|editor| {
+                self.edit_always(|editor| {
                     let mark = if checked { " " } else { "x" };
                     editor.replace_range(index + 1..index + 2, mark);
                     editor.set_selection(before.anchor, before.head);
@@ -618,6 +622,9 @@ impl EditorState {
 
     /// Kurzory všech výběrů (svislé čáry) viditelné na obrazovce.
     pub fn cursor_rects(&self) -> Vec<Rectangle> {
+        if !self.styler.mode().is_editable() {
+            return Vec::new();
+        }
         self.editor
             .selections()
             .into_iter()
@@ -882,7 +889,15 @@ impl EditorState {
         f(buffer, system.raw(), self.family, self.size)
     }
 
+    /// Úprava textu; v režimu čtení se zahazuje.
     fn edit(&mut self, change: impl FnOnce(&mut Editor)) {
+        if self.styler.mode().is_editable() {
+            self.edit_always(change);
+        }
+    }
+
+    /// Úprava, která smí proběhnout i v režimu čtení (zaškrtnutí úkolu).
+    fn edit_always(&mut self, change: impl FnOnce(&mut Editor)) {
         change(&mut self.editor);
         self.sync_lines();
         self.goal_x = None;

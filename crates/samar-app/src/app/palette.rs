@@ -51,6 +51,7 @@ pub(crate) enum Command {
     Find,
     Replace,
     ToggleMode,
+    ToggleReading,
     SplitRight,
     SplitDown,
     FocusOtherGroup,
@@ -67,7 +68,7 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 20] = [
+    pub(crate) const ALL: [Self; 21] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -75,6 +76,7 @@ impl Command {
         Self::Find,
         Self::Replace,
         Self::ToggleMode,
+        Self::ToggleReading,
         Self::SplitRight,
         Self::SplitDown,
         Self::FocusOtherGroup,
@@ -99,6 +101,7 @@ impl Command {
             Self::Find => "Hledat v poznámce",
             Self::Replace => "Hledat a nahradit v poznámce",
             Self::ToggleMode => "Přepnout Zdroj a Live Preview",
+            Self::ToggleReading => "Přepnout režim čtení",
             Self::SplitRight => "Rozdělit editor vedle sebe",
             Self::SplitDown => "Rozdělit editor pod sebe",
             Self::FocusOtherGroup => "Přepnout na druhý panel",
@@ -127,6 +130,7 @@ impl Command {
             Self::Find => "find",
             Self::Replace => "replace",
             Self::ToggleMode => "toggle-mode",
+            Self::ToggleReading => "toggle-reading",
             Self::SplitRight => "split-right",
             Self::SplitDown => "split-down",
             Self::FocusOtherGroup => "focus-other-group",
@@ -146,6 +150,7 @@ impl Command {
             Self::Find => Message::OpenFind { replace: false },
             Self::Replace => Message::OpenFind { replace: true },
             Self::ToggleMode => Message::ToggleEditorMode,
+            Self::ToggleReading => Message::ToggleReadingMode,
             Self::SplitRight => Message::Split(SplitDirection::Right),
             Self::SplitDown => Message::Split(SplitDirection::Down),
             Self::FocusOtherGroup => Message::FocusOtherGroup,

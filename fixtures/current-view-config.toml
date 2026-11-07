@@ -1,0 +1,16 @@
+# Ukázková konfigurace pro Current View (2.3); do vaultu se kopíruje jako `.samar/config.toml`
+# (složka `.samar` testovacího vaultu je v .gitignore, protože ji aplikace sama zapisuje).
+# První pravidlo, které platí pro poznámku, vyhrává; vlastnost `samar-mode` ve frontmatteru
+# má přednost před pravidly.
+[editor]
+mode = "live-preview"
+
+# Celá složka (i podsložky) se otevře ke čtení.
+[[editor.rule]]
+folder = "Archiv"
+mode = "reading"
+
+# Vzor cesty: `*` v rámci složky, `**` přes složky; vzor bez `/` platí pro název souboru.
+[[editor.rule]]
+pattern = "*.log.md"
+mode = "source"

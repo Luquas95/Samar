@@ -767,3 +767,71 @@ fn switching_back_to_live_preview_collapses_multiline_blocks_completely() {
     }
     assert!(state.layout_line_height(6) < 2.0, "sbalené tělo calloutu");
 }
+
+#[test]
+fn reading_mode_renders_every_line_even_under_the_cursor() {
+    let text = "**tučně** a *kurzíva*\n---\n- [ ] úkol";
+    let mut state = live(text);
+    let source = colored(text);
+    // Kurzor je na prvním řádku, který se v Live Preview ukáže jako zdroj; čára se kreslí.
+    assert_eq!(line_width(&state, 0), line_width(&source, 0));
+    let second_line = state.line_height() * 1.5;
+    click_at(&mut state, 1.0, second_line);
+    assert_eq!(state.editor().cursor().line, 1);
+    assert_eq!(count(&state, is_rule), 0);
+    state.set_mode(EditorMode::Reading);
+    assert!(line_width(&state, 0) < line_width(&source, 0) - 3.0 * 5.0);
+    assert_eq!(count(&state, is_rule), 1);
+    assert_eq!(state.task_boxes().len(), 1);
+    // Klik do vykresleného řádku ho nerozbalí.
+    click_at(&mut state, 1.0, 1.0);
+    assert!(line_width(&state, 0) < line_width(&source, 0) - 3.0 * 5.0);
+}
+
+#[test]
+fn reading_mode_ignores_edits_but_allows_selecting_and_copying() {
+    let mut state = live("první\ndruhý");
+    state.set_mode(EditorMode::Reading);
+    assert!(!state.is_editable());
+    assert!(state.cursor_rects().is_empty());
+    state.apply(Action::Insert("x".into()));
+    state.apply(Action::Type('y'));
+    state.apply(Action::Newline);
+    state.apply(Action::Backspace);
+    state.apply(Action::Delete);
+    state.apply(Action::Undo);
+    assert_eq!(state.editor().text(), "první\ndruhý");
+    state.apply(Action::SelectAll);
+    assert_eq!(state.selected_text().as_deref(), Some("první\ndruhý"));
+    state.apply(Action::DeleteSelection);
+    assert_eq!(state.editor().text(), "první\ndruhý");
+    let search = samar_editor::Search::new("první", samar_editor::SearchOptions::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.replace_all(&search, "x"), 0);
+    assert_eq!(state.editor().text(), "první\ndruhý");
+
+    state.set_mode(EditorMode::LivePreview);
+    assert!(state.is_editable());
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::Insert("x".into()));
+    assert_eq!(state.editor().text(), "xprvní\ndruhý");
+}
+
+#[test]
+fn reading_mode_still_toggles_tasks_and_callout_folds() {
+    let mut state = live("- [ ] úkol\n\n> [!note]- Pozor\n> tělo");
+    state.set_mode(EditorMode::Reading);
+    let task = state.task_boxes()[0];
+    state.apply(Action::ToggleTask {
+        index: task.index,
+        checked: task.checked,
+    });
+    assert_eq!(
+        state.editor().text(),
+        "- [x] úkol\n\n> [!note]- Pozor\n> tělo"
+    );
+    assert_eq!(labels(&state), [("► Pozor".to_owned(), Some(2))]);
+    state.apply(Action::ToggleFold(2));
+    assert_eq!(labels(&state), [("▼ Pozor".to_owned(), Some(2))]);
+}

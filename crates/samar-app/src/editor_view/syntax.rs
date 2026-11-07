@@ -234,12 +234,18 @@ impl Styler {
             .collect();
     }
 
+    /// Řádek ukazuje zdroj, protože je v něm kurzor. V režimu čtení nic zdroj neukazuje.
     fn is_active(&self, line: usize) -> bool {
-        self.active.iter().any(|range| range.contains(&line))
+        self.mode != EditorMode::Reading && self.active.iter().any(|range| range.contains(&line))
+    }
+
+    /// Syntaxe se skrývá a bloky se vykreslují (Live Preview a čtení).
+    fn is_rendering(&self) -> bool {
+        self.mode != EditorMode::Source
     }
 
     fn look(&self, line: usize, env: &Env) -> Look {
-        let live = self.mode == EditorMode::LivePreview;
+        let live = self.is_rendering();
         let conceal = live && !self.is_active(line);
         let collapsed = if conceal {
             self.image(line, env)
@@ -384,7 +390,7 @@ impl Styler {
 
     /// Řádek je vykreslený (Live Preview a v něm není kurzor), takže bloky kreslí widget.
     pub fn rendered(&self, line: usize) -> bool {
-        self.colors.is_some() && self.mode == EditorMode::LivePreview && !self.is_active(line)
+        self.colors.is_some() && self.is_rendering() && !self.is_active(line)
     }
 
     /// Rozšíří rozsahy řádků tak, aby obsahovaly celé bloky: kurzor v bloku ho rozbalí do zdroje.
@@ -405,7 +411,7 @@ impl Styler {
 
     /// Obrázek, který tvoří vykreslený řádek, a jeho velikost na obrazovce.
     pub fn image(&self, line: usize, env: &Env) -> Option<(LoadedImage, Size)> {
-        if self.colors.is_none() || self.mode != EditorMode::LivePreview || self.is_active(line) {
+        if self.colors.is_none() || !self.is_rendering() || self.is_active(line) {
             return None;
         }
         let embed = self.marks.get(line)?.image.as_ref()?;
@@ -416,7 +422,7 @@ impl Styler {
 
     /// Zaškrtávátko úkolu na řádku, který je vykreslený (ne zdroj).
     pub fn task_box(&self, line: usize) -> Option<&TaskBox> {
-        if self.colors.is_none() || self.mode != EditorMode::LivePreview || self.is_active(line) {
+        if self.colors.is_none() || !self.is_rendering() || self.is_active(line) {
             return None;
         }
         self.marks.get(line)?.task.as_ref()
@@ -493,7 +499,7 @@ impl Styler {
             return false;
         }
         let previous = std::mem::replace(&mut self.active, active);
-        if self.colors.is_none() || self.mode != EditorMode::LivePreview {
+        if self.colors.is_none() || !self.is_rendering() {
             return false;
         }
         let was_active = |line: usize| previous.iter().any(|range| range.contains(&line));

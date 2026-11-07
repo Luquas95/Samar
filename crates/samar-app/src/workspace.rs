@@ -1,12 +1,12 @@
 //! Otevřený vault a poznámka v editoru: ukládání, reakce na změny z disku a konflikty.
 //! Logika je tady bez UI, aby šla testovat na skutečných souborech.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use samar_core::{
-    Conflict, EventKind, External, NoteSession, PathList, SaveError, SortMode, TreeEntry,
-    TreeStyle, Vault, VaultConfig, VaultError, VaultEvent,
+    Conflict, EditorMode, EventKind, External, MODE_PROPERTY, NoteSession, PathList, SaveError,
+    SortMode, TreeEntry, TreeStyle, Vault, VaultConfig, VaultError, VaultEvent,
 };
 use samar_index::rename_with_links;
 
@@ -117,6 +117,11 @@ pub struct Workspace {
     /// Záložky (`.samar/bookmarks.toml`).
     bookmarks: PathList,
     config: VaultConfig,
+    /// Režim zvolený ručně (Ctrl+E, příkaz) u poznámky, dokud běží aplikace; má přednost před
+    /// frontmatterem, pravidly i výchozím režimem.
+    modes: BTreeMap<String, EditorMode>,
+    /// Poslední režim pro psaní poznámky, kam se vrací přepnutí čtení.
+    edit_modes: BTreeMap<String, EditorMode>,
     /// Rozbalené složky stromu (cesty relativní k vaultu).
     expanded: HashSet<String>,
     sort: SortMode,
@@ -164,6 +169,8 @@ impl Workspace {
             split: SplitDirection::Right,
             active_second: false,
             expanded: HashSet::new(),
+            modes: BTreeMap::new(),
+            edit_modes: BTreeMap::new(),
             sort: SortMode::default(),
             rows: Vec::new(),
             style,
@@ -456,11 +463,51 @@ impl Workspace {
         ImageLoader::new(move |target| vault.find_file(target))
     }
 
-    pub fn editor_mode(&self) -> samar_core::EditorMode {
+    pub fn editor_mode(&self) -> EditorMode {
         self.config.editor_mode()
     }
 
-    pub fn key_overrides(&self) -> (std::collections::BTreeMap<String, String>, Vec<String>) {
+    /// Výchozí režim poznámky: vlastnost `samar-mode` ve frontmatteru, jinak první pravidlo
+    /// `[[editor.rule]]`, jinak `[editor] mode`.
+    pub fn default_mode(&self, relative: &str, text: &str) -> EditorMode {
+        samar_md::frontmatter_of(text)
+            .and_then(|frontmatter| {
+                let value = frontmatter.get(MODE_PROPERTY)?.values.first()?;
+                EditorMode::parse(value)
+            })
+            .or_else(|| self.config.rule_mode(relative))
+            .unwrap_or_else(|| self.config.editor_mode())
+    }
+
+    /// Režim, ve kterém se poznámka otevře: ruční volba, jinak výchozí.
+    fn mode_for(&self, relative: &str, text: &str) -> EditorMode {
+        self.modes
+            .get(relative)
+            .copied()
+            .unwrap_or_else(|| self.default_mode(relative, text))
+    }
+
+    /// Ručně přepne režim otevřené poznámky (jen jí, ostatní zůstanou podle výchozího režimu).
+    pub fn set_note_mode(&mut self, mode: EditorMode, editor: &mut EditorState) {
+        if let Some(relative) = self.note.as_ref().map(|note| note.relative().to_owned()) {
+            if editor.is_editable() {
+                self.edit_modes.insert(relative.clone(), editor.mode());
+            }
+            self.modes.insert(relative, mode);
+        }
+        editor.set_mode(mode);
+    }
+
+    /// Režim, do kterého se vrátí přepnutí čtení: poslední režim pro psaní této poznámky.
+    pub fn edit_mode_of_note(&self) -> EditorMode {
+        self.note
+            .as_ref()
+            .and_then(|note| self.edit_modes.get(note.relative()))
+            .copied()
+            .unwrap_or(EditorMode::LivePreview)
+    }
+
+    pub fn key_overrides(&self) -> (BTreeMap<String, String>, Vec<String>) {
         self.config.key_overrides()
     }
 
@@ -665,11 +712,13 @@ impl Workspace {
         if relative == HOME {
             self.note = None;
             editor.replace_text("");
+            editor.set_mode(self.config.editor_mode());
             return Ok(());
         }
         let (session, text) =
             NoteSession::open(&self.vault, relative).map_err(|e| e.to_string())?;
         editor.replace_text(&text);
+        editor.set_mode(self.mode_for(relative, &text));
         self.note = Some(OpenNote {
             session,
             saved_revision: editor.editor().revision(),
@@ -1559,5 +1608,114 @@ mod tests {
             .unwrap();
         assert_eq!(ws.split_direction(), Some(SplitDirection::Down));
         assert_eq!(parked_paths(&ws), ["a.md"]);
+    }
+    const RULES: &str = "[editor]\nmode = \"source\"\n\
+        [[editor.rule]]\nfolder = \"Archiv\"\nmode = \"reading\"\n\
+        [[editor.rule]]\npattern = \"*.log.md\"\nmode = \"live-preview\"\n";
+
+    #[test]
+    fn a_note_opens_in_the_mode_from_frontmatter_then_rule_then_default() {
+        let (_dir, mut ws, mut editor) = setup(&[
+            (".samar/config.toml", RULES),
+            ("obycejna.md", "text"),
+            ("Archiv/stara.md", "text"),
+            (
+                "Archiv/psana.md",
+                "---\nsamar-mode: live-preview\n---\ntext",
+            ),
+            ("den.log.md", "text"),
+            ("cteni.md", "---\nsamar-mode: Reading\n---\ntext"),
+            ("rozbite.md", "---\nsamar-mode: nesmysl\n---\ntext"),
+        ]);
+        let mut mode_of = |note: &str| {
+            ws.open_note(note, &mut editor).unwrap();
+            editor.mode()
+        };
+        assert_eq!(mode_of("obycejna.md"), EditorMode::Source);
+        assert_eq!(mode_of("Archiv/stara.md"), EditorMode::Reading);
+        assert_eq!(mode_of("Archiv/psana.md"), EditorMode::LivePreview);
+        assert_eq!(mode_of("den.log.md"), EditorMode::LivePreview);
+        assert_eq!(mode_of("cteni.md"), EditorMode::Reading);
+        assert_eq!(mode_of("rozbite.md"), EditorMode::Source);
+    }
+
+    #[test]
+    fn a_manual_switch_applies_to_one_note_and_survives_switching_tabs() {
+        let (_dir, mut ws, mut editor) = setup(&[
+            (".samar/config.toml", RULES),
+            ("a.md", "A"),
+            ("Archiv/b.md", "B"),
+        ]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        ws.set_note_mode(EditorMode::LivePreview, &mut editor);
+        assert_eq!(editor.mode(), EditorMode::LivePreview);
+        ws.open_note_in_new_tab("Archiv/b.md", &mut editor).unwrap();
+        assert_eq!(editor.mode(), EditorMode::Reading);
+        ws.set_note_mode(EditorMode::Source, &mut editor);
+        ws.activate_tab(0, &mut editor).unwrap();
+        assert_eq!(editor.mode(), EditorMode::LivePreview);
+        ws.activate_tab(1, &mut editor).unwrap();
+        assert_eq!(editor.mode(), EditorMode::Source);
+    }
+
+    #[test]
+    fn reading_returns_to_the_last_editing_mode_of_the_note() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "A")]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        assert_eq!(ws.edit_mode_of_note(), EditorMode::LivePreview);
+        ws.set_note_mode(EditorMode::Source, &mut editor);
+        ws.set_note_mode(EditorMode::Reading, &mut editor);
+        assert_eq!(ws.edit_mode_of_note(), EditorMode::Source);
+        assert!(!editor.is_editable());
+    }
+
+    #[test]
+    fn the_second_panel_keeps_its_own_note_mode() {
+        let (_dir, mut ws, mut editor) = setup(&[
+            (".samar/config.toml", RULES),
+            ("a.md", "A"),
+            ("Archiv/b.md", "B"),
+        ]);
+        ws.open_note("a.md", &mut editor).unwrap();
+        split(&mut ws, &mut editor);
+        ws.open_note("Archiv/b.md", &mut editor).unwrap();
+        assert_eq!(editor.mode(), EditorMode::Reading);
+        assert_eq!(ws.parked().unwrap().editor().mode(), EditorMode::Source);
+    }
+
+    fn copy_dir(from: &Path, to: &Path) {
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                fs::create_dir_all(&target).unwrap();
+                copy_dir(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn the_fixture_vault_opens_notes_in_the_modes_of_its_example_config() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let dir = tempfile::tempdir().unwrap();
+        copy_dir(&fixtures.join("vault"), dir.path());
+        fs::create_dir_all(dir.path().join(".samar")).unwrap();
+        fs::copy(
+            fixtures.join("current-view-config.toml"),
+            dir.path().join(".samar/config.toml"),
+        )
+        .unwrap();
+        let mut ws = Workspace::open(dir.path()).unwrap();
+        let mut editor = EditorState::new("", Font::MONOSPACE, 14.0);
+        let mut mode_of = |note: &str| {
+            ws.open_note(note, &mut editor).unwrap();
+            editor.mode()
+        };
+        assert_eq!(mode_of("Režim čtení.md"), EditorMode::Reading);
+        assert_eq!(mode_of("Archiv/Stará poznámka.md"), EditorMode::Reading);
+        assert_eq!(mode_of("Deník.log.md"), EditorMode::Source);
+        assert_eq!(mode_of("Základy.md"), EditorMode::LivePreview);
     }
 }
