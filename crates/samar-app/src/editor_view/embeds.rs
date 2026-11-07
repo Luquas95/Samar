@@ -49,14 +49,14 @@ pub struct Embedded {
 pub(super) type EmbedStore = Arc<HashMap<EmbedKey, Option<Embedded>>>;
 
 /// Nejvíc řádků obsahu v jednom panelu; zbytek zkrátí „…“.
-pub(super) const MAX_LINES: usize = 14;
+pub const MAX_LINES: usize = 14;
 
 /// Řádek panelu: text a zda je tučný (nadpis).
-pub(super) type EmbedLine = (String, bool);
+pub type EmbedLine = (String, bool);
 
 /// Řádky panelu pro zdrojový Markdown úryvku: bez značek, zalomené na `columns` znaků,
 /// nejvýš [`MAX_LINES`].
-pub(super) fn display_lines(text: &str, columns: usize) -> Vec<EmbedLine> {
+pub fn display_lines(text: &str, columns: usize) -> Vec<EmbedLine> {
     let columns = columns.max(12);
     let mut out: Vec<EmbedLine> = Vec::new();
     let mut previous_blank = true;
