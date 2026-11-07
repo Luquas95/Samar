@@ -822,7 +822,7 @@ fn reading_mode_ignores_edits_but_allows_selecting_and_copying() {
 fn reading_mode_still_toggles_tasks_and_callout_folds() {
     let mut state = live("- [ ] úkol\n\n> [!note]- Pozor\n> tělo");
     state.set_mode(EditorMode::Reading);
-    let task = state.task_boxes()[0].clone();
+    let task = state.task_boxes()[0];
     state.apply(Action::ToggleTask {
         index: task.index,
         checked: task.checked,
