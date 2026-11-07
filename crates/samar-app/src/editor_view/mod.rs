@@ -4,11 +4,13 @@
 //! kreslí a překládá vstup na [`Action`].
 
 mod images;
+mod links;
 pub(crate) mod state;
 mod syntax;
 mod widget;
 
 pub use images::ImageLoader;
+pub use links::LinkRequest;
 pub use state::{Action, EditorState};
 pub use syntax::SyntaxColors;
 pub use widget::{Colors, editor};

@@ -22,6 +22,7 @@ use crate::{icon, style};
 
 mod find;
 mod keys;
+mod links;
 mod palette;
 pub(crate) mod tree;
 
@@ -246,6 +247,8 @@ pub(crate) struct Samar {
     autosave: Autosave,
     /// Index vaultu na pozadí; zahozením se zastaví.
     indexer: Option<Indexer>,
+    /// Dotazy do indexu čekající na odpověď.
+    lookups: links::Lookups,
     pub(crate) index_status: IndexStatus,
     /// Chyba mimo otevřenou poznámku (např. vault nejde otevřít).
     pub(crate) notice: Option<String>,
@@ -329,6 +332,7 @@ impl Samar {
             recent_path: None,
             autosave: Autosave::new(AUTOSAVE_DELAY),
             indexer: None,
+            lookups: links::Lookups::default(),
             index_status: IndexStatus::Idle,
             notice: None,
             menu: None,
@@ -440,6 +444,9 @@ impl Samar {
                 let edited = self.editor.editor().revision() != before;
                 if edited && self.workspace.as_ref().is_some_and(Workspace::can_autosave) {
                     self.autosave.touch(Instant::now());
+                }
+                if let Some(request) = self.editor.take_link_request() {
+                    self.follow_link(request);
                 }
             }
             Message::ThemeReloaded(theme) => self.apply_theme(theme),
@@ -708,6 +715,7 @@ impl Samar {
             // Dílčí aktualizace po změně souboru nemění počet ani nezdržuje.
             IndexEvent::Updated => {}
             IndexEvent::Found { id, hits } => self.search_found(id, hits),
+            IndexEvent::Answered { id, answer } => self.index_answered(id, answer),
             IndexEvent::Failed(error) => self.index_status = IndexStatus::Failed(error),
         }
     }
