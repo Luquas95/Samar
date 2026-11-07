@@ -12,6 +12,8 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key};
 use iced::{Background, Color, Element, Event, Length, Point, Rectangle, Size, Theme, window};
 
+use samar_core::EditorMode;
+
 use super::state::{Action, Decor, EditorState, Motion, TaskRect, Tone};
 
 /// Barvy widgetu z tématu.
@@ -432,15 +434,20 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
 
     fn mouse_interaction(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         _viewport: &Rectangle,
         _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        let over_task = cursor
-            .position_in(layout.bounds())
-            .is_some_and(|point| self.task_at(point).is_some() || self.fold_at(point).is_some());
+        // Odkaz se otevírá prostým klikem v režimu čtení, jinak Ctrl+klikem.
+        let follows_links =
+            self.state.mode() == EditorMode::Reading || tree.state.downcast_ref::<Local>().ctrl;
+        let over_task = cursor.position_in(layout.bounds()).is_some_and(|point| {
+            self.task_at(point).is_some()
+                || self.fold_at(point).is_some()
+                || (follows_links && self.state.link_at_point(point).is_some())
+        });
         if over_task {
             mouse::Interaction::Pointer
         } else if cursor.is_over(layout.bounds()) {

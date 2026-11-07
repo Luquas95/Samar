@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::sync::{Arc, Weak};
 
 use iced::advanced::graphics::text::cosmic_text::{
@@ -14,6 +15,7 @@ use samar_editor::{Editor, LineEdit, Movement, Position, Search};
 use samar_md::LineBlock;
 
 use super::images::{ImageLoader, LoadedImage};
+use super::links::{LinkIndex, LinkRequest, LinkSpan};
 use super::syntax::{Env, Styler, SyntaxColors};
 
 /// Výška řádku jako násobek velikosti písma.
@@ -65,7 +67,7 @@ pub enum Action {
         extend: bool,
     },
     Drag(Point),
-    /// Ctrl+klik: přidá kurzor.
+    /// Ctrl+klik: na odkazu ho otevře v novém tabu, jinak přidá kurzor.
     AddCursor(Point),
     /// Ctrl+Alt+šipka: přidá kurzor o řádek výš (`-1`) nebo níž (`1`).
     AddCursorVertical(i8),
@@ -182,6 +184,10 @@ pub struct EditorState {
     focus_epoch: u64,
     /// Zvýraznění Markdownu, rozbor řádků a skrývání značek v Live Preview.
     styler: Styler,
+    /// Odkazy v textu pro klikání; parsují se líně a platí pro jednu revizi textu.
+    links: RefCell<Option<LinkIndex>>,
+    /// Odkaz, který má aplikace sledovat (klik v režimu čtení, Ctrl+klik).
+    link_request: Option<LinkRequest>,
 }
 
 impl EditorState {
@@ -240,6 +246,8 @@ impl EditorState {
             focus_epoch: 0,
             images,
             styler,
+            links: RefCell::new(None),
+            link_request: None,
         };
         state.refresh_look();
         state
@@ -475,6 +483,18 @@ impl EditorState {
             } => {
                 self.suspended = false;
                 let index = self.index_at(point);
+                // V režimu čtení se odkazy otvírají prostým klikem.
+                if self.mode() == EditorMode::Reading
+                    && kind == click::Kind::Single
+                    && !extend
+                    && let Some(span) = self.link_at(index)
+                {
+                    self.link_request = Some(LinkRequest {
+                        link: span.link,
+                        new_tab: false,
+                    });
+                    return;
+                }
                 let anchor = self.editor.selection().anchor;
                 match kind {
                     click::Kind::Single if extend => self.editor.set_selection(anchor, index),
@@ -500,6 +520,13 @@ impl EditorState {
             Action::AddCursor(point) => {
                 self.suspended = false;
                 let index = self.index_at(point);
+                if let Some(span) = self.link_at(index) {
+                    self.link_request = Some(LinkRequest {
+                        link: span.link,
+                        new_tab: true,
+                    });
+                    return;
+                }
                 self.editor.add_cursor(index);
                 self.goal_x = None;
             }
@@ -535,6 +562,47 @@ impl EditorState {
             Action::Scroll(pixels) => self.scroll_by(pixels),
             Action::Resize(size) => self.resize(size),
         }
+    }
+
+    /// Odkaz, jehož zápis zasahuje na znak `index`.
+    pub fn link_at(&self, index: usize) -> Option<LinkSpan> {
+        let revision = self.editor.revision();
+        let mut cache = self.links.borrow_mut();
+        if cache.as_ref().is_none_or(|c| c.revision() != revision) {
+            *cache = Some(LinkIndex::build(&self.editor.text(), revision));
+        }
+        cache.as_ref()?.at(index).cloned()
+    }
+
+    /// Odkaz pod bodem (relativním k widgetu).
+    pub fn link_at_point(&self, point: Point) -> Option<LinkSpan> {
+        if point.x < 0.0 || point.y < 0.0 || point.x > self.viewport.width {
+            return None;
+        }
+        self.link_at(self.index_at(point))
+    }
+
+    /// Převezme žádost o sledování odkazu, kterou vyvolal klik.
+    pub fn take_link_request(&mut self) -> Option<LinkRequest> {
+        self.link_request.take()
+    }
+
+    /// Přesune kurzor na nadpis nebo blok, na který míří odkaz (`[[poznámka#Nadpis]]`).
+    /// Vrací `false`, když se v poznámce nenašel.
+    pub fn goto_fragment(&mut self, heading: Option<&str>, block: Option<&str>) -> bool {
+        let text = self.editor.text();
+        let doc = samar_md::parse(&text);
+        let range = match (heading, block) {
+            (Some(heading), _) => samar_md::section_range(&doc, &text, heading),
+            (None, Some(block)) => samar_md::block_range(&doc, &text, block),
+            (None, None) => None,
+        };
+        let Some(range) = range else {
+            return false;
+        };
+        let index = text[..range.start].chars().count();
+        self.select_range(index..index);
+        true
     }
 
     /// Barva a tloušťka písma na bajtu řádku sazby (pro testy zvýraznění).
