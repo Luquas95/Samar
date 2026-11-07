@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use samar_core::{EventKind, Vault, VaultEvent};
-use samar_index::{Index, IndexEvent, Indexer, Progress, SyncReport};
+use samar_index::{Answer, Index, IndexEvent, Indexer, Lookup, Progress, SyncReport};
 
 fn write(vault: &Vault, relative: &str, text: &str) {
     let path = vault.root().join(relative);
@@ -535,4 +535,36 @@ fn excerpts_cover_notes_sections_and_blocks() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn indexer_answers_lookups_in_order() {
+    let (_dir, vault) = vault();
+    write(&vault, "a.md", "# A\n[[b]]");
+    write(&vault, "b.md", "x");
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let indexer = Indexer::spawn(&vault, move |event| {
+        let _ = tx.lock().unwrap().send(event);
+    });
+    loop {
+        let event = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        if matches!(event, IndexEvent::Synced(_)) {
+            break;
+        }
+    }
+    indexer.lookup(1, Lookup::Resolve("B".into()));
+    indexer.lookup(2, Lookup::Backlinks("b.md".into()));
+    indexer.lookup(3, Lookup::Outgoing("a.md".into()));
+    let mut answers = Vec::new();
+    while answers.len() < 3 {
+        if let IndexEvent::Answered { id, answer } =
+            rx.recv_timeout(Duration::from_secs(10)).unwrap()
+        {
+            answers.push((id, answer.unwrap()));
+        }
+    }
+    assert_eq!(answers[0], (1, Answer::Resolved(Some("b.md".into()))));
+    assert!(matches!(&answers[1], (2, Answer::Backlinks(b)) if b[0].path == "a.md"));
+    assert!(matches!(&answers[2], (3, Answer::Outgoing(o)) if o.len() == 1));
 }
