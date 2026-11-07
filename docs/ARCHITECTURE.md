@@ -46,12 +46,12 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
 ## Datový model
 
 - **Vault** = složka na disku. Konfigurace aplikace je ve `vault/.samar/`:
-  - `config.toml`: výchozí režim editoru (`[editor] mode = "live-preview"` nebo `"source"`),
+  - `config.toml`: výchozí režim editoru (`[editor] mode = "live-preview"`, `"source"` nebo `"reading"`) a pravidla `[[editor.rule]]`,
     zkratky (`[keys]`, např. `quick-switcher = "Alt+O"`, prázdný text akci odpojí;
     akce: `quick-switcher`, `command-palette`, `search`, `home`, `close-tab`, `next-tab`,
     `previous-tab`, `history-back`, `history-forward`, `focus-other-group` (F6), `split-right`, `split-down`,
-    `close-group`, `toggle-mode` (Ctrl+E), `find` (Ctrl+F), `replace` (Ctrl+H), `find-next` (F3), `find-previous` (Shift+F3); `split-right`, `split-down` a
-    `close-group` jsou bez výchozí zkratky, dostupné v paletě příkazů), `homepage`, výchozí režimy podle složek
+    `close-group`, `toggle-mode` (Ctrl+E), `find` (Ctrl+F), `replace` (Ctrl+H), `find-next` (F3), `find-previous` (Shift+F3), `toggle-reading` (Ctrl+Shift+E); `split-right`, `split-down` a
+    `close-group` jsou bez výchozí zkratky, dostupné v paletě příkazů), `homepage`
   - `theme.toml`: barvy a fonty (viz [DESIGN.md](DESIGN.md))
   - `templates/`: šablony
   - `scripts/`: sdílené JS moduly pro bloky v poznámkách
@@ -161,7 +161,9 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
     (`**tučné**` → **tučné**), bloky (obrázky, čára, kód, frontmatter, callouty a později tabulky,
     mermaid, math, JS bloky) se vykreslí na místě a na klik se rozbalí do zdroje.
     Viz [Live Preview](#live-preview) a [ADR 0012](adr/0012-live-preview-atributy-radku.md).
-  - *Čtení*: plně vykreslený dokument.
+  - *Čtení*: plně vykreslený dokument jen pro čtení (jako Live Preview, ale nic se nerozbaluje do
+    zdroje a nejde psát). Viz [Režim poznámky](#režim-poznámky-a-current-view) a
+    [ADR 0013](adr/0013-rezim-poznamky-cteni-a-current-view.md).
 - **Sazba:** cosmic-text (shaping, bidi, fallback fontů, emoji).
 - **IME a klávesnice:** čeština s diakritikou musí fungovat od prvního dne.
 - **Chování:** doplňování `[[`, Tab/Enter v tabulkách, pokračování seznamů, tlačítko
@@ -253,4 +255,34 @@ takže kurzor, výběr, hledání, více kurzorů i undo fungují beze změny. M
   rezervovanou výšku a `EditorState::decorations` vrací kresby (`Decor`), které widget nakreslí
   k sazbě. Nový typ bloku = nová varianta `LineBlock` v `samar-md`, výška v `Styler::block_height`
   a kresba v `EditorState::decorations`.
-- **Režim** je volba editoru (`[editor] mode`, Ctrl+E, příkaz v paletě), platí pro všechny panely.
+- **Režim** je vlastnost poznámky, viz [Režim poznámky a Current View](#režim-poznámky-a-current-view).
+
+### Režim poznámky a Current View
+
+Režim (`EditorMode`: `Source`, `LivePreview`, `Reading`) se nastaví při zobrazení poznámky
+(`Workspace::show`), takže každý panel a každá poznámka má vlastní. Pořadí, kterým se určí:
+
+1. ruční volba v běžící aplikaci (Ctrl+E: Zdroj ↔ Live Preview, Ctrl+Shift+E: čtení a zpět,
+   příkazy v paletě); platí jen pro aktivní poznámku a neukládá se,
+2. vlastnost `samar-mode: source | live-preview | reading` ve frontmatteru,
+3. první platné pravidlo `[[editor.rule]]` v `vault/.samar/config.toml`:
+
+   ```toml
+   [editor]
+   mode = "live-preview"        # výchozí režim vaultu
+
+   [[editor.rule]]
+   folder = "Archiv"            # složka včetně podsložek
+   mode = "reading"
+
+   [[editor.rule]]
+   pattern = "*.log.md"         # vzor: * v rámci složky, ** přes složky, ? jeden znak;
+   mode = "source"              # vzor bez / platí pro název souboru
+   ```
+
+4. `[editor] mode`.
+
+**Čtení** používá stejnou sazbu a widgety jako Live Preview. `Styler::is_active` v něm nikdy
+nevrací pravdu (žádný řádek neukáže zdroj), `EditorState::edit` zahazuje úpravy a nahrazování,
+kurzor se nekreslí a IME se nezapíná. Výběr, kopírování, posun, sbalení calloutů a zaškrtnutí
+úkolu fungují dál. Nový typ bloku se pro čtení nepíše zvlášť.

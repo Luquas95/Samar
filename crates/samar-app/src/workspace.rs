@@ -1682,4 +1682,40 @@ mod tests {
         assert_eq!(editor.mode(), EditorMode::Reading);
         assert_eq!(ws.parked().unwrap().editor().mode(), EditorMode::Source);
     }
+
+    fn copy_dir(from: &Path, to: &Path) {
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                fs::create_dir_all(&target).unwrap();
+                copy_dir(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn the_fixture_vault_opens_notes_in_the_modes_of_its_example_config() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let dir = tempfile::tempdir().unwrap();
+        copy_dir(&fixtures.join("vault"), dir.path());
+        fs::create_dir_all(dir.path().join(".samar")).unwrap();
+        fs::copy(
+            fixtures.join("current-view-config.toml"),
+            dir.path().join(".samar/config.toml"),
+        )
+        .unwrap();
+        let mut ws = Workspace::open(dir.path()).unwrap();
+        let mut editor = EditorState::new("", Font::MONOSPACE, 14.0);
+        let mut mode_of = |note: &str| {
+            ws.open_note(note, &mut editor).unwrap();
+            editor.mode()
+        };
+        assert_eq!(mode_of("Režim čtení.md"), EditorMode::Reading);
+        assert_eq!(mode_of("Archiv/Stará poznámka.md"), EditorMode::Reading);
+        assert_eq!(mode_of("Deník.log.md"), EditorMode::Source);
+        assert_eq!(mode_of("Základy.md"), EditorMode::LivePreview);
+    }
 }
