@@ -10,9 +10,9 @@ pub(crate) mod state;
 mod syntax;
 mod widget;
 
-pub use embeds::{EmbedKey, Embedded};
+pub use embeds::{EmbedKey, Embedded, display_lines};
 pub use images::ImageLoader;
-pub use links::LinkRequest;
+pub use links::{HoverLink, LinkRequest};
 pub use state::{Action, EditorState};
 pub use syntax::SyntaxColors;
 pub use widget::{Colors, editor};

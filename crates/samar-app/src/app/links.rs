@@ -21,6 +21,8 @@ pub(super) enum Pending {
     Complete,
     /// Obsah embedu poznámky v editoru.
     Embed(EmbedKey),
+    /// Obsah náhledu odkazu po najetí myší.
+    Preview,
 }
 
 /// Otevřené dotazy do indexu podle čísla; odpověď se spáruje podle `id`.
@@ -101,6 +103,7 @@ impl Samar {
         };
         let pending = match pending {
             Pending::Complete => return self.completion_answered(id, answer),
+            Pending::Preview => return self.preview_answered(id, answer),
             Pending::Embed(key) => {
                 if let Answer::Excerpt(excerpt) = answer {
                     self.editor.set_embed(

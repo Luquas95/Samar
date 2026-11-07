@@ -25,6 +25,7 @@ mod find;
 mod keys;
 mod links;
 mod palette;
+mod preview;
 pub(crate) mod tree;
 
 const TITLE: &str = "Samar";
@@ -270,6 +271,10 @@ pub(crate) struct Samar {
     close_blocked: bool,
     /// Zkratky navigace: výchozí s přepsáním z `[keys]` v `config.toml` otevřeného vaultu.
     pub(crate) keymap: Keymap,
+    /// Náhled cíle odkazu pod myší, je-li otevřený.
+    preview: Option<preview::Preview>,
+    /// Prodleva náhledu odkazu po najetí myší z `config.toml` vaultu; `None` = vypnutý.
+    link_preview: Option<Duration>,
     /// Nabídka doplňování `[[` u kurzoru, je-li co nabídnout.
     completion: Option<completion::Completion>,
     /// Lišta hledat a nahradit, je-li otevřená.
@@ -353,6 +358,8 @@ impl Samar {
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
             find: None,
             completion: None,
+            preview: None,
+            link_preview: None,
         };
         (app, Task::none())
     }
@@ -450,7 +457,13 @@ impl Samar {
             Message::Editor(action) => {
                 let before = self.editor.editor().revision();
                 let passive = matches!(action, Action::Resize(_) | Action::Scroll(_));
+                let keeps_preview = matches!(action, Action::Hover(_) | Action::Resize(_));
                 self.editor.apply(action);
+                match self.editor.take_hover() {
+                    Some(hover) => self.hover_changed(hover),
+                    None if !keeps_preview => self.preview = None,
+                    None => {}
+                }
                 if !passive {
                     self.refresh_completion();
                     self.request_embeds();
@@ -552,10 +565,13 @@ impl Samar {
                 fresh.set_syntax(Some(style::syntax_colors(&self.theme)));
                 fresh.set_mode(self.editor_mode);
                 fresh.set_images(self.images.clone());
+                fresh.set_preview_delay(self.link_preview);
                 self.navigate(|ws, editor| ws.split(direction, fresh, editor));
             }
             Message::FocusOtherGroup => self.navigate(Workspace::focus_other_group),
             Message::CloseGroup => self.navigate(Workspace::close_group),
+            // Najetí na odkaz v druhém panelu ho neaktivuje a náhled tam nemá smysl.
+            Message::OtherEditor(Action::Hover(_)) => {}
             Message::OtherEditor(action) => {
                 // Změna velikosti a posun kolečkem patří panelu, ne jeho aktivaci.
                 if matches!(action, Action::Resize(_) | Action::Scroll(_)) {
@@ -837,13 +853,16 @@ impl Samar {
             return;
         };
         self.images = Some(workspace.image_loader());
+        self.link_preview = workspace.link_preview();
         self.editor.set_images(self.images.clone());
+        self.editor.set_preview_delay(self.link_preview);
         if let Some(editor) = self
             .workspace
             .as_mut()
             .and_then(Workspace::parked_editor_mut)
         {
             editor.set_images(self.images.clone());
+            editor.set_preview_delay(self.link_preview);
         }
     }
 
