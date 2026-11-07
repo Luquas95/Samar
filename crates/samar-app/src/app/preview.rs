@@ -7,7 +7,7 @@ use samar_index::{Answer, Lookup};
 
 use super::links::Pending;
 use super::{Message, Samar};
-use crate::editor_view::{HoverLink, display_lines};
+use crate::editor_view::{HoverLink, display_lines, drop_leading_title};
 use crate::style;
 
 const WIDTH: f32 = 420.0;
@@ -80,7 +80,8 @@ impl Samar {
         let viewport = self.editor.viewport();
         let size = self.theme.font.size;
         let columns = ((WIDTH - 24.0) / (size * 0.55)) as usize;
-        let lines = display_lines(&content.text, columns);
+        let mut lines = display_lines(&content.text, columns);
+        drop_leading_title(&mut lines, &content.title);
 
         let colors = &self.theme.colors;
         let mut body = column![

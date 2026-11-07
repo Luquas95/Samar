@@ -51,6 +51,20 @@ pub(super) type EmbedStore = Arc<HashMap<EmbedKey, Option<Embedded>>>;
 /// Nejvíc řádků obsahu v jednom panelu; zbytek zkrátí „…“.
 pub const MAX_LINES: usize = 14;
 
+/// Odstraní z řádků úvodní nadpis, který panel už ukazuje v titulku (shoduje se s `title`
+/// bez ohledu na velikost písmen), a prázdný řádek za ním.
+pub fn drop_leading_title(lines: &mut Vec<EmbedLine>, title: &str) {
+    let is_title = lines
+        .first()
+        .is_some_and(|(text, bold)| *bold && text.to_lowercase() == title.trim().to_lowercase());
+    if is_title {
+        lines.remove(0);
+        if lines.first().is_some_and(|(text, _)| text.is_empty()) {
+            lines.remove(0);
+        }
+    }
+}
+
 /// Řádek panelu: text a zda je tučný (nadpis).
 pub type EmbedLine = (String, bool);
 
@@ -213,6 +227,17 @@ mod tests {
         let cut = display_lines(&many, 80);
         assert_eq!(cut.len(), MAX_LINES + 1);
         assert_eq!(cut.last().unwrap().0, "…");
+    }
+
+    #[test]
+    fn a_leading_heading_that_repeats_the_title_is_dropped() {
+        let mut lines = display_lines("# Samar\n\nPopis.", 80);
+        drop_leading_title(&mut lines, "samar");
+        assert_eq!(lines, [("Popis.".to_owned(), false)]);
+
+        let mut other = display_lines("## Cíl\nPopis.", 80);
+        drop_leading_title(&mut other, "Samar");
+        assert_eq!(other.len(), 2);
     }
 
     #[test]

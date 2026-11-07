@@ -121,13 +121,13 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Výchozí režim podle složky, vzoru nebo frontmatteru (Current View)
 
 ### 2.4 Odkazy
-- [ ] Doplňování `[[` (soubory, nadpisy `#`, bloky `^`)
-- [ ] Aliasy `[[soubor|text]]`, aliasy ve frontmatteru
-- [ ] Embedy poznámek, sekcí a obrázků
-- [ ] Náhled odkazu po najetí myší (Page preview)
-- [ ] Backlinky a nepropojené zmínky (panel)
-- [ ] Odchozí odkazy (panel)
-- [ ] Ctrl+klik otevře v novém tabu
+- [x] Doplňování `[[` (soubory, nadpisy `#`, bloky `^`)
+- [x] Aliasy `[[soubor|text]]`, aliasy ve frontmatteru
+- [x] Embedy poznámek, sekcí a obrázků
+- [x] Náhled odkazu po najetí myší (Page preview)
+- [x] Backlinky a nepropojené zmínky (panel)
+- [x] Odchozí odkazy (panel)
+- [x] Ctrl+klik otevře v novém tabu
 
 ### 2.5 Formátování
 - [ ] `==zvýraznění==` + barvy přes Alt+Shift+1–4, odstranění Alt+Shift+- (Highlightr)
