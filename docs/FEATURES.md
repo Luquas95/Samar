@@ -11,7 +11,7 @@ má v Samaru vestavěný ekvivalent. Sloupec **Fáze** odkazuje na [ROADMAP.md](
 | Global search, Switcher, Command palette | fulltext (FTS5), quick switcher, paleta příkazů | 1 |
 | Backlinks, Outgoing links, Outline, Word count | boční panely, stavový řádek | 2 |
 | Tag pane, Properties | panel tagů, editor frontmatteru | 2 |
-| Page preview | náhled odkazu po najetí myší | 2 |
+| Page preview | náhled odkazu po najetí myší (`[links] preview` v `config.toml`) | 2 |
 | Bookmarks | záložky | 2 |
 | Templates, Daily notes | šablony (viz níže), denní poznámky | 4 |
 | Note composer | sloučit/rozdělit poznámky, extrahovat výběr | 4 |
