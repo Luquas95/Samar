@@ -46,3 +46,12 @@ Obrázek:
 ## Nepropojená zmínka
 
 Tady se zmiňuje Matematika, ale bez odkazu (pro panel nepropojených zmínek).
+
+## Ruční test (2.4)
+
+1. Napiš `[[Zák` – nabídka ukáže *Základy* i alias *Základní syntaxe*, Enter vloží odkaz a `]]`.
+2. Napiš `[[Základy#` (nadpisy) a `[[Odkazy#^` (bloky s ID).
+3. Ctrl+klik na odkaz otevře cíl v novém tabu; v režimu čtení stačí klik.
+4. Najeď myší na `[[Projekty/Samar]]` – po chvilce se ukáže náhled.
+5. Pravý panel ukazuje zpětné odkazy, nepropojené zmínky (Matematika výše) a odchozí odkazy
+   (neexistující cíl je označený).
