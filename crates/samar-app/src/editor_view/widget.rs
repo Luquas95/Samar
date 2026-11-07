@@ -252,6 +252,23 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 ..
             }) if local.focused => {
                 local.shift = modifiers.shift();
+                // Otevřená nabídka doplňování si bere navigační klávesy; app je zpracuje sama.
+                if self.state.intercepts_keys()
+                    && matches!(
+                        key,
+                        Key::Named(
+                            Named::ArrowUp
+                                | Named::ArrowDown
+                                | Named::Enter
+                                | Named::Tab
+                                | Named::Escape
+                        )
+                    )
+                    && !modifiers.control()
+                    && !modifiers.alt()
+                {
+                    return;
+                }
                 if let Some(action) =
                     key_action(key, *modifiers, text.as_deref(), |action| match action {
                         Shortcut::Copy => {

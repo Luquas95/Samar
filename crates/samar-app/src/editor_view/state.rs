@@ -188,6 +188,8 @@ pub struct EditorState {
     links: RefCell<Option<LinkIndex>>,
     /// Odkaz, který má aplikace sledovat (klik v režimu čtení, Ctrl+klik).
     link_request: Option<LinkRequest>,
+    /// Šipky nahoru a dolů, Enter, Tab a Escape patří otevřené nabídce, ne editoru.
+    intercepts_keys: bool,
 }
 
 impl EditorState {
@@ -248,6 +250,7 @@ impl EditorState {
             styler,
             links: RefCell::new(None),
             link_request: None,
+            intercepts_keys: false,
         };
         state.refresh_look();
         state
@@ -580,6 +583,15 @@ impl EditorState {
             return None;
         }
         self.link_at(self.index_at(point))
+    }
+
+    /// Nabídka doplňování je otevřená: editor nechá její klávesy aplikaci.
+    pub fn set_intercepts_keys(&mut self, intercepts: bool) {
+        self.intercepts_keys = intercepts;
+    }
+
+    pub fn intercepts_keys(&self) -> bool {
+        self.intercepts_keys
     }
 
     /// Převezme žádost o sledování odkazu, kterou vyvolal klik.

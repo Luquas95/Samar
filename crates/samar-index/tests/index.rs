@@ -473,6 +473,7 @@ fn suggests_notes_and_aliases_by_fuzzy_query() {
     let hits = index.suggest_notes("sam", 10).unwrap();
     assert_eq!(hits[0].path, "Samar.md");
     assert_eq!(hits[0].alias, None);
+    assert_eq!(hits[0].link, "Samar");
     let by_alias = index.suggest_notes("notes", 10).unwrap();
     assert_eq!(by_alias[0].alias.as_deref(), Some("Notes"));
     assert_eq!(by_alias[0].path, "Samar.md");
@@ -567,4 +568,34 @@ fn indexer_answers_lookups_in_order() {
     assert_eq!(answers[0], (1, Answer::Resolved(Some("b.md".into()))));
     assert!(matches!(&answers[1], (2, Answer::Backlinks(b)) if b[0].path == "a.md"));
     assert!(matches!(&answers[2], (3, Answer::Outgoing(o)) if o.len() == 1));
+}
+
+#[test]
+fn suggestions_use_the_full_path_only_for_ambiguous_names() {
+    let (_dir, vault) = vault();
+    write(&vault, "Práce/Plán.md", "# Plán");
+    write(&vault, "Domov/Plán.md", "# Plán");
+    write(&vault, "Jedinečná.md", "x");
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+    let links: Vec<_> = index
+        .suggest_notes("", 10)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.link)
+        .collect();
+    assert!(links.contains(&"Jedinečná".to_owned()), "{links:?}");
+    assert!(links.contains(&"Práce/Plán".to_owned()), "{links:?}");
+    assert!(links.contains(&"Domov/Plán".to_owned()), "{links:?}");
+    assert_eq!(
+        index
+            .outline_of("Jedinečná.md", "Domov/Plán")
+            .unwrap()
+            .headings,
+        ["Plán"]
+    );
+    assert_eq!(
+        index.outline_of("Jedinečná.md", "").unwrap().headings.len(),
+        0
+    );
 }
