@@ -78,6 +78,8 @@ pub struct LineMarks {
     pub task: Option<TaskBox>,
     /// Řádek je celý jeden obrázek (`![[obr.png|300]]`, `![alt](obr.png)`).
     pub image: Option<ImageEmbed>,
+    /// Řádek je celý jeden embed poznámky nebo její části (`![[Poznámka#Nadpis]]`).
+    pub note_embed: Option<NoteEmbed>,
     /// Blok, ke kterému řádek patří (čára, kód, frontmatter, callout).
     pub block: Option<LineBlock>,
 }
@@ -126,6 +128,58 @@ pub struct ImageEmbed {
     /// Požadovaná šířka a výška v bodech (`|300`, `|300x200`).
     pub width: Option<u32>,
     pub height: Option<u32>,
+}
+
+/// Embed poznámky, sekce nebo bloku, který tvoří celý řádek.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteEmbed {
+    /// Cíl bez `#…`; prázdný u `![[#Nadpis]]` (poznámka sama).
+    pub target: String,
+    pub heading: Option<String>,
+    pub block: Option<String>,
+}
+
+/// Přípony příloh, které nejsou poznámky: `![[plán.pdf]]` se jako poznámka nevykresluje.
+const ATTACHMENT_EXTENSIONS: [&str; 18] = [
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "pdf", "mp3", "wav", "ogg", "m4a", "flac",
+    "mp4", "webm", "mov", "mkv", "canvas",
+];
+
+/// Rozpozná řádek, který je jen `![[Poznámka]]`, `![[Poznámka#Nadpis]]` nebo `![[Poznámka#^blok]]`.
+fn note_embed(line: &str) -> Option<NoteEmbed> {
+    let inner = line.trim().strip_prefix("![[")?.strip_suffix("]]")?;
+    if inner.contains("[[") || inner.contains("]]") {
+        return None;
+    }
+    let reference = inner
+        .split_once('|')
+        .map_or(inner, |(reference, _)| reference);
+    let (target, fragment) = match reference.split_once('#') {
+        Some((target, fragment)) => (target.trim(), Some(fragment.trim())),
+        None => (reference.trim(), None),
+    };
+    if target.is_empty() && fragment.is_none_or(str::is_empty) {
+        return None;
+    }
+    let lower = target.to_lowercase();
+    if lower
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ATTACHMENT_EXTENSIONS.contains(&ext))
+    {
+        return None;
+    }
+    let (heading, block) = match fragment.filter(|f| !f.is_empty()) {
+        Some(fragment) => match fragment.strip_prefix('^') {
+            Some(block) => (None, Some(block.to_owned())),
+            None => (Some(fragment.to_owned()), None),
+        },
+        None => (None, None),
+    };
+    Some(NoteEmbed {
+        target: target.to_owned(),
+        heading,
+        block,
+    })
 }
 
 /// Přípony obrázků, které umí editor vykreslit.
@@ -271,6 +325,7 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
     let mut marks = paint.finish();
     if state == State::Normal {
         marks.image = image_embed(line);
+        marks.note_embed = note_embed(line);
     }
     (marks, next)
 }
@@ -781,6 +836,7 @@ impl<'a> Paint<'a> {
             heading: self.heading,
             task: self.task,
             image: None,
+            note_embed: None,
             block: self.block,
         }
     }
@@ -853,3 +909,43 @@ impl Highlighter {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod note_embed_tests {
+    use super::*;
+
+    fn embed(line: &str) -> Option<(String, Option<String>, Option<String>)> {
+        note_embed(line).map(|e| (e.target, e.heading, e.block))
+    }
+
+    #[test]
+    fn whole_line_embeds_of_notes_sections_and_blocks() {
+        assert_eq!(embed("![[Plán]]"), Some(("Plán".into(), None, None)));
+        assert_eq!(
+            embed("  ![[Plán#Cíl]]  "),
+            Some(("Plán".into(), Some("Cíl".into()), None))
+        );
+        assert_eq!(
+            embed("![[Plán#^ab|alias]]"),
+            Some(("Plán".into(), None, Some("ab".into())))
+        );
+        assert_eq!(
+            embed("![[#Tady]]"),
+            Some((String::new(), Some("Tady".into()), None))
+        );
+        assert_eq!(
+            embed("![[Verze 1.2]]"),
+            Some(("Verze 1.2".into(), None, None))
+        );
+    }
+
+    #[test]
+    fn attachments_text_around_and_several_embeds_are_not_note_embeds() {
+        assert_eq!(embed("![[obr.png]]"), None);
+        assert_eq!(embed("![[Smlouva.PDF]]"), None);
+        assert_eq!(embed("text ![[Plán]]"), None);
+        assert_eq!(embed("![[A]] ![[B]]"), None);
+        assert_eq!(embed("[[Plán]]"), None);
+        assert_eq!(embed("![[]]"), None);
+    }
+}
