@@ -20,6 +20,7 @@ use crate::fonts::{self, Resolved, SystemFonts};
 use crate::workspace::{Resolution, Saved, SplitDirection, Workspace};
 use crate::{icon, style};
 
+mod completion;
 mod find;
 mod keys;
 mod links;
@@ -174,6 +175,11 @@ pub(crate) enum Message {
     OverlayClose,
     /// Klik do prázdného místa okna, které se nemá zavřít.
     Noop,
+    /// Nabídka doplňování `[[`: posun výběru, potvrzení (Enter, Tab), zavření a klik na návrh.
+    CompletionMove(isize),
+    CompletionAccept,
+    CompletionClose,
+    CompletionPick(usize),
 }
 
 /// Položky kontextového menu stromu.
@@ -264,6 +270,8 @@ pub(crate) struct Samar {
     close_blocked: bool,
     /// Zkratky navigace: výchozí s přepsáním z `[keys]` v `config.toml` otevřeného vaultu.
     pub(crate) keymap: Keymap,
+    /// Nabídka doplňování `[[` u kurzoru, je-li co nabídnout.
+    completion: Option<completion::Completion>,
     /// Lišta hledat a nahradit, je-li otevřená.
     pub(crate) find: Option<find::Find>,
     /// Quick switcher nebo paleta příkazů, je-li otevřená.
@@ -344,6 +352,7 @@ impl Samar {
             overlay: None,
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
             find: None,
+            completion: None,
         };
         (app, Task::none())
     }
@@ -440,7 +449,11 @@ impl Samar {
             }
             Message::Editor(action) => {
                 let before = self.editor.editor().revision();
+                let passive = matches!(action, Action::Resize(_) | Action::Scroll(_));
                 self.editor.apply(action);
+                if !passive {
+                    self.refresh_completion();
+                }
                 let edited = self.editor.editor().revision() != before;
                 if edited && self.workspace.as_ref().is_some_and(Workspace::can_autosave) {
                     self.autosave.touch(Instant::now());
@@ -591,6 +604,10 @@ impl Samar {
                 }
             }
             Message::Noop => {}
+            Message::CompletionMove(delta) => self.move_completion(delta),
+            Message::CompletionAccept => self.accept_completion(None),
+            Message::CompletionClose => self.close_completion(),
+            Message::CompletionPick(index) => self.accept_completion(Some(index)),
             Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
             Message::ActivateTab(index) => {
                 self.navigate(|ws, editor| ws.activate_tab(index, editor))
@@ -738,7 +755,17 @@ impl Samar {
     ) -> Task<Message> {
         use iced::keyboard::Key;
         use iced::keyboard::key::Named;
+        let popup = self
+            .completion
+            .as_ref()
+            .is_some_and(completion::Completion::is_visible);
         let overlay = match key {
+            Key::Named(Named::ArrowUp) if popup && !handled => Some(Message::CompletionMove(-1)),
+            Key::Named(Named::ArrowDown) if popup && !handled => Some(Message::CompletionMove(1)),
+            Key::Named(Named::Enter | Named::Tab) if popup && !handled => {
+                Some(Message::CompletionAccept)
+            }
+            Key::Named(Named::Escape) if popup => Some(Message::CompletionClose),
             Key::Named(Named::Escape) if self.overlay.is_none() && self.find.is_some() => {
                 Some(Message::CloseFind)
             }
@@ -855,6 +882,7 @@ impl Samar {
         };
         self.notice = action(workspace, &mut self.editor).err();
         self.autosave.clear();
+        self.close_completion();
     }
 
     fn save_recent(&mut self) {

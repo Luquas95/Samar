@@ -43,6 +43,9 @@ pub enum Lookup {
     Suggest { query: String, limit: usize },
     /// Nadpisy a bloky poznámky.
     Outline(String),
+    /// Nadpisy a bloky poznámky, na kterou míří cíl odkazu psaného v poznámce `from`
+    /// (prázdný cíl je `from`). Odpověď je [`Answer::Outline`].
+    Fragments { from: String, target: String },
     /// Obsah, na který míří odkaz (embed, náhled).
     Excerpt {
         from: String,
@@ -215,6 +218,7 @@ fn answer(index: &Index, lookup: &Lookup) -> Result<Answer, crate::IndexError> {
             Answer::Suggestions(index.suggest_notes(query, *limit)?)
         }
         Lookup::Outline(path) => Answer::Outline(index.outline(path)?),
+        Lookup::Fragments { from, target } => Answer::Outline(index.outline_of(from, target)?),
         Lookup::Excerpt {
             from,
             target,
