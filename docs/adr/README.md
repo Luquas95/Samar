@@ -16,6 +16,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0010](0010-nastaveni.md) | Nastavení: `config.toml` + generovaný panel | Přijato |
 | [0011](0011-ikony-a-barvy-ve-stromu.md) | Ikony a barvy ve stromu v `.samar/tree.toml` | Přijato |
 | [0012](0012-live-preview-atributy-radku.md) | Live Preview skrývá syntaxi atributy řádku v jedné sazbě | Přijato |
+| [0013](0013-rezim-poznamky-cteni-a-current-view.md) | Režim je vlastnost poznámky; čtení je Live Preview bez zdroje a bez psaní | Přijato |
 
 ## Jak přidat ADR
 

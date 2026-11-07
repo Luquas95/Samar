@@ -59,7 +59,9 @@ Fáze: `fáze-0` až `fáze-11` odpovídají milníkům, `průběžně` označuj
 ## Testovací vault
 
 `fixtures/vault/` obsahuje ukázky všech syntaxí, které Samar podporuje. Při přidání nové
-syntaxe přidej i ukázku do fixtures a test, který ji ověřuje.
+syntaxe přidej i ukázku do fixtures a test, který ji ověřuje. Složka `.samar` testovacího vaultu
+je v `.gitignore`, protože ji aplikace sama zapisuje; ukázková konfigurace s pravidly režimů je proto
+v `fixtures/current-view-config.toml` (pro ruční test ji zkopíruj do `vault/.samar/config.toml`).
 
 ## Ruční test GUI (Wayland / Sway)
 
