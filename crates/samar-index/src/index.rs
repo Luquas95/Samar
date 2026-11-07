@@ -226,6 +226,10 @@ impl Index {
     pub(crate) fn conn(&self) -> &Connection {
         &self.conn
     }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
 }
 
 fn open_connection(db: &Path) -> rusqlite::Result<Connection> {
@@ -275,7 +279,7 @@ fn stamp_of(meta: &fs::Metadata) -> Option<Stamp> {
 
 /// Otevře běžný soubor bez následování symbolického odkazu na posledním úseku cesty.
 /// Kontrola typu i čtení jdou přes stejný otevřený soubor, takže mezi nimi nejde cestu podvrhnout.
-fn open_regular(path: &Path) -> Option<(fs::File, fs::Metadata)> {
+pub(crate) fn open_regular(path: &Path) -> Option<(fs::File, fs::Metadata)> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
