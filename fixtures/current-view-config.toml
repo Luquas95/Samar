@@ -2,6 +2,7 @@
 # (složka `.samar` testovacího vaultu je v .gitignore, protože ji aplikace sama zapisuje).
 # První pravidlo, které platí pro poznámku, vyhrává; vlastnost `samar-mode` ve frontmatteru
 # má přednost před pravidly.
+# Náhled odkazů po najetí myší se vypíná v `[links]` (`preview = false`, `preview-delay = 500`).
 [editor]
 mode = "live-preview"
 
