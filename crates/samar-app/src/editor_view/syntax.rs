@@ -470,6 +470,11 @@ impl Styler {
                     (None, None) => loaded.title.clone(),
                 };
                 let mut lines = embeds::display_lines(&loaded.text, columns);
+                // Titulek panelu už nese nadpis sekce, případně název poznámky.
+                embeds::drop_leading_title(
+                    &mut lines,
+                    key.heading.as_deref().unwrap_or(&loaded.title),
+                );
                 if loaded.fragment_missing {
                     lines.insert(0, ("Nadpis nebo blok v poznámce není.".to_owned(), false));
                 }
