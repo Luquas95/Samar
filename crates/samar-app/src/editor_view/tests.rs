@@ -835,3 +835,124 @@ fn reading_mode_still_toggles_tasks_and_callout_folds() {
     state.apply(Action::ToggleFold(2));
     assert_eq!(labels(&state), [("▼ Pozor".to_owned(), Some(2))]);
 }
+
+/// Bod uvnitř znaku na indexu `index` (relativní k widgetu).
+fn point_of(state: &mut EditorState, index: usize) -> Point {
+    state.select_range(index..index);
+    let rect = state.cursor_rect().expect("kurzor");
+    Point::new(rect.x + 2.0, rect.y + rect.height / 2.0)
+}
+
+#[test]
+fn ctrl_click_on_a_link_requests_a_new_tab_and_elsewhere_adds_a_cursor() {
+    let text = "Viz [[Samar#Cíl|projekt]] a konec";
+    let mut state = state(text);
+    let inside = point_of(&mut state, 8);
+    state.apply(Action::AddCursor(inside));
+    let request = state.take_link_request().expect("žádost o otevření");
+    assert!(request.new_tab);
+    assert_eq!(request.link.target, "Samar");
+    assert_eq!(request.link.heading.as_deref(), Some("Cíl"));
+    assert_eq!(state.editor().selections().len(), 1);
+    assert!(state.take_link_request().is_none());
+
+    let outside = point_of(&mut state, 1);
+    state.select_range(text.chars().count()..text.chars().count());
+    state.apply(Action::AddCursor(outside));
+    assert!(state.take_link_request().is_none());
+    assert_eq!(state.editor().selections().len(), 2);
+}
+
+#[test]
+fn plain_click_follows_links_only_in_reading_mode() {
+    let text = "Viz [[Samar]] a [text](Jiná.md)";
+    let mut state = state(text);
+    let inside = point_of(&mut state, 7);
+    state.apply(Action::Click {
+        point: inside,
+        kind: click::Kind::Single,
+        extend: false,
+    });
+    assert!(state.take_link_request().is_none());
+
+    state.set_mode(EditorMode::Reading);
+    state.apply(Action::Click {
+        point: inside,
+        kind: click::Kind::Single,
+        extend: false,
+    });
+    let request = state.take_link_request().expect("klik v režimu čtení");
+    assert!(!request.new_tab);
+    assert_eq!(request.link.target, "Samar");
+}
+
+#[test]
+fn goto_fragment_moves_the_cursor_to_a_heading_or_block() {
+    let text = "# A\núvod\n\n## Cíl\ntext\n\nodstavec ^ab\n";
+    let mut state = state(text);
+    assert!(state.goto_fragment(Some("cíl"), None));
+    assert_eq!(state.editor().cursor().line, 3);
+    assert!(state.goto_fragment(None, Some("ab")));
+    assert_eq!(state.editor().cursor().line, 6);
+    assert!(!state.goto_fragment(Some("Nic"), None));
+}
+
+fn label_texts(state: &EditorState) -> Vec<String> {
+    state
+        .decorations()
+        .into_iter()
+        .filter_map(|decor| match decor {
+            super::state::Decor::Label { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn note_embeds_are_requested_once_and_drawn_as_a_panel_away_from_the_cursor() {
+    let mut state = live("úvod\n\n![[Plán#Cíl]]\n\nkonec");
+    let key = super::EmbedKey {
+        target: "Plán".into(),
+        heading: Some("Cíl".into()),
+        block: None,
+    };
+    assert_eq!(state.wanted_embeds(), std::slice::from_ref(&key));
+    assert!(state.wanted_embeds().is_empty());
+
+    // Dokud obsah nepřišel, panel ukazuje jen název a zabírá jeden řádek navíc.
+    assert!(label_texts(&state).contains(&"Plán › Cíl".to_owned()));
+    let loading = state.layout_line_height(2);
+
+    state.set_embed(
+        key,
+        Some(super::Embedded {
+            title: "Plán".into(),
+            text: "## Cíl\nPrvní odstavec.\n\nDruhý odstavec.".into(),
+            fragment_missing: false,
+        }),
+    );
+    let shown = label_texts(&state);
+    assert!(shown.contains(&"Plán › Cíl".to_owned()), "{shown:?}");
+    assert!(shown.contains(&"První odstavec.".to_owned()), "{shown:?}");
+    assert!(state.layout_line_height(2) > loading + state.line_height());
+
+    // Kurzor na řádku embedu ukáže zdroj místo panelu.
+    state.select_range(8..8);
+    assert_eq!(state.editor().cursor().line, 2);
+    assert!(!label_texts(&state).iter().any(|l| l == "První odstavec."));
+
+    // Po změně poznámek se zeptá znovu, ale dosavadní obsah zůstává.
+    state.refresh_embeds();
+    assert_eq!(state.wanted_embeds().len(), 1);
+}
+
+#[test]
+fn missing_embed_target_shows_a_warning_panel_and_attachments_are_not_embeds() {
+    let mut state = live("![[Nikde]]\n\n![[obr.png]]\n\n![[plán.pdf]]\n\nkonec");
+    let wanted = state.wanted_embeds();
+    assert_eq!(wanted.len(), 1);
+    state.set_embed(wanted[0].clone(), None);
+    state
+        .select_range(state.editor().text().chars().count()..state.editor().text().chars().count());
+    assert!(label_texts(&state).iter().any(|l| l.contains("neexistuje")));
+}

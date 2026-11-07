@@ -286,3 +286,33 @@ Režim (`EditorMode`: `Source`, `LivePreview`, `Reading`) se nastaví při zobra
 nevrací pravdu (žádný řádek neukáže zdroj), `EditorState::edit` zahazuje úpravy a nahrazování,
 kurzor se nekreslí a IME se nezapíná. Výběr, kopírování, posun, sbalení calloutů a zaškrtnutí
 úkolu fungují dál. Nový typ bloku se pro čtení nepíše zvlášť.
+
+## Odkazy
+
+Rozhodnutí v [ADR 0014](adr/0014-odkazy-dotazy-na-pozadi-a-popupy.md).
+
+- **Rozpoznání cíle** dělá index (`links.dst`, `Index::resolve_link`): přesná cesta, krátký název,
+  alias z frontmatteru. UI se na index ptá přes `Indexer::lookup(id, Lookup)` a odpověď přijde jako
+  `IndexEvent::Answered`; aplikace (`app/links.rs`) k `id` drží, co s odpovědí.
+- **Otevření odkazu:** Ctrl+klik otevře cíl v novém tabu (mimo odkaz přidává kurzor), v režimu
+  čtení otevře odkaz prostý klik. Odkaz na `#nadpis` nebo `#^blok` skočí kurzorem na místo
+  (`EditorState::goto_fragment`). Nad odkazem je kurzor ruka (ve čtení vždy, jinak s Ctrl).
+- **Doplňování** (`app/completion.rs`): po `[[` nabídka poznámek a aliasů (`Index::suggest_notes`,
+  fuzzy jako Quick switcher; nejkratší jednoznačný název, při shodě celá cesta), po `#` nadpisů a
+  po `#^` bloků s ID (`Index::outline_of`). Alias se vloží jako `[[poznámka|alias]]`; `]]` se
+  dopíše jen když chybí. Šipky nahoru a dolů, Enter nebo Tab a Escape ovládají nabídku, dokud je vidět.
+- **Embedy:** `![[obrázek.png]]` je obrázek (viz Live Preview); `![[Poznámka]]`,
+  `![[Poznámka#Nadpis]]` a `![[Poznámka#^blok]]` samostatně na řádku jsou panel s titulkem a
+  začátkem obsahu (`editor_view/embeds.rs`). Kurzor na řádku ukáže zdroj.
+- **Náhled po najetí** (`app/preview.rs`): po prodlevě nad odkazem se pod ním ukáže začátek cíle.
+  Zapíná se v `config.toml` (výchozí zapnuto, prodleva 500 ms):
+
+  ```toml
+  [links]
+  preview = true
+  preview-delay = 500          # ms, 100 až 5000
+  ```
+
+- **Pravý panel** (`app/panel.rs`): zpětné odkazy (seskupené po poznámkách), nepropojené zmínky
+  (název nebo alias poznámky napsaný bez odkazu, celá slova, s úryvkem) a odchozí odkazy
+  (neexistující cíl je označený). Obnovuje se při změně poznámky a po každé změně indexu.
