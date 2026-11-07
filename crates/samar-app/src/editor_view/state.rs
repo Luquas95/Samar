@@ -17,7 +17,7 @@ use samar_md::LineBlock;
 
 use super::embeds::{EmbedKey, EmbedStore, Embedded};
 use super::images::{ImageLoader, LoadedImage};
-use super::links::{LinkIndex, LinkRequest, LinkSpan};
+use super::links::{HoverLink, LinkIndex, LinkRequest, LinkSpan};
 use super::syntax::{EMBED_INSET, EMBED_PAD, Env, Styler, SyntaxColors};
 
 /// Výška řádku jako násobek velikosti písma.
@@ -69,6 +69,8 @@ pub enum Action {
         extend: bool,
     },
     Drag(Point),
+    /// Myš chvíli stojí nad odkazem (`Some`) nebo ho opustila (`None`); pro náhled.
+    Hover(Option<HoverLink>),
     /// Ctrl+klik: na odkazu ho otevře v novém tabu, jinak přidá kurzor.
     AddCursor(Point),
     /// Ctrl+Alt+šipka: přidá kurzor o řádek výš (`-1`) nebo níž (`1`).
@@ -195,6 +197,10 @@ pub struct EditorState {
     /// Obsah embedů poznámek a ty, na které se už ptalo.
     embeds: EmbedStore,
     embeds_requested: HashSet<EmbedKey>,
+    /// Prodleva před náhledem odkazu po najetí; `None` = náhled je vypnutý.
+    preview_delay: Option<std::time::Duration>,
+    /// Poslední změna hoveru, kterou si aplikace ještě nepřevzala.
+    hover_change: Option<Option<HoverLink>>,
 }
 
 impl EditorState {
@@ -259,6 +265,8 @@ impl EditorState {
             intercepts_keys: false,
             embeds: EmbedStore::default(),
             embeds_requested: HashSet::new(),
+            preview_delay: None,
+            hover_change: None,
         };
         state.refresh_look();
         state
@@ -385,6 +393,7 @@ impl EditorState {
                 self.images.clone(),
             )
         };
+        fresh.preview_delay = self.preview_delay;
         fresh.resize(self.viewport);
         fresh.editor.set_selection(head, head);
         fresh.keep_cursor_visible();
@@ -531,6 +540,7 @@ impl EditorState {
                 self.goal_x = None;
                 self.keep_cursor_visible();
             }
+            Action::Hover(hover) => self.hover_change = Some(hover),
             Action::AddCursor(point) => {
                 self.suspended = false;
                 let index = self.index_at(point);
@@ -630,6 +640,20 @@ impl EditorState {
 
     pub fn intercepts_keys(&self) -> bool {
         self.intercepts_keys
+    }
+
+    /// Zapne náhled odkazů po najetí myší s danou prodlevou, nebo ho vypne (`None`).
+    pub fn set_preview_delay(&mut self, delay: Option<std::time::Duration>) {
+        self.preview_delay = delay;
+    }
+
+    pub fn preview_delay(&self) -> Option<std::time::Duration> {
+        self.preview_delay
+    }
+
+    /// Převezme změnu hoveru nad odkazem: `Some(Some(..))` najel, `Some(None)` odjel.
+    pub fn take_hover(&mut self) -> Option<Option<HoverLink>> {
+        self.hover_change.take()
     }
 
     /// Převezme žádost o sledování odkazu, kterou vyvolal klik.

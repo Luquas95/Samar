@@ -467,6 +467,11 @@ impl Workspace {
         self.config.editor_mode()
     }
 
+    /// Prodleva náhledu odkazu po najetí myší, `None` když je vypnutý.
+    pub fn link_preview(&self) -> Option<std::time::Duration> {
+        self.config.link_preview()
+    }
+
     /// Výchozí režim poznámky: vlastnost `samar-mode` ve frontmatteru, jinak první pravidlo
     /// `[[editor.rule]]`, jinak `[editor] mode`.
     pub fn default_mode(&self, relative: &str, text: &str) -> EditorMode {

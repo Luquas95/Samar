@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use iced::Point;
 use samar_md::{Link, parse};
 
 /// Odkaz s rozsahem v indexech znaků modelu (ne v bajtech).
@@ -19,6 +20,13 @@ pub struct LinkRequest {
     pub link: Link,
     /// Ctrl+klik: otevřít v novém tabu.
     pub new_tab: bool,
+}
+
+/// Odkaz, nad kterým myš chvíli stojí (pro náhled). `anchor` je bod v editoru.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HoverLink {
+    pub link: Link,
+    pub anchor: Point,
 }
 
 #[derive(Debug)]
