@@ -24,7 +24,7 @@ impl Samar {
         match area {
             Area::LeftPanel => self.left_panel(),
             Area::Editor => self.editor_area(),
-            Area::RightPanel => self.padded(self.label("Panel", self.theme.colors.muted)),
+            Area::RightPanel => self.right_panel(),
         }
     }
 
@@ -49,7 +49,12 @@ impl Samar {
     }
 
     /// Tlačítko jako text; `active` ho zvýrazní.
-    fn link<'a>(&self, label: String, active: bool, message: Message) -> Element<'a, Message> {
+    pub(crate) fn link<'a>(
+        &self,
+        label: String,
+        active: bool,
+        message: Message,
+    ) -> Element<'a, Message> {
         let theme = self.theme.clone();
         button(
             text(label)
