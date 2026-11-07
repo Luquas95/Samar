@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use samar_index::{Answer, Lookup};
 
 use super::Samar;
-use crate::editor_view::LinkRequest;
+use crate::editor_view::{EmbedKey, Embedded, LinkRequest};
 
 /// Na co se čeká z indexu.
 #[derive(Debug)]
@@ -19,6 +19,8 @@ pub(super) enum Pending {
     },
     /// Nabídka doplňování `[[`.
     Complete,
+    /// Obsah embedu poznámky v editoru.
+    Embed(EmbedKey),
 }
 
 /// Otevřené dotazy do indexu podle čísla; odpověď se spáruje podle `id`.
@@ -60,6 +62,31 @@ impl Samar {
         }
     }
 
+    /// Poznámky se změnily: obsah embedů se načte znovu, dosavadní zůstává vidět.
+    pub(super) fn reload_embeds(&mut self) {
+        self.editor.refresh_embeds();
+        self.request_embeds();
+    }
+
+    /// Zeptá se indexu na obsah embedů poznámek, které editor ještě nezná.
+    pub(super) fn request_embeds(&mut self) {
+        let from = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.note())
+            .map(|note| note.relative().to_owned())
+            .unwrap_or_default();
+        for key in self.editor.wanted_embeds() {
+            let lookup = Lookup::Excerpt {
+                from: from.clone(),
+                target: key.target.clone(),
+                heading: key.heading.clone(),
+                block: key.block.clone(),
+            };
+            self.ask_index(lookup, Pending::Embed(key));
+        }
+    }
+
     /// Zpracuje odpověď indexu, která patří některému z čekajících dotazů.
     pub(super) fn index_answered(&mut self, id: u64, answer: Result<Answer, String>) {
         let Some(pending) = self.lookups.pending.remove(&id) else {
@@ -72,10 +99,23 @@ impl Samar {
                 return;
             }
         };
-        if matches!(pending, Pending::Complete) {
-            self.completion_answered(id, answer);
-            return;
-        }
+        let pending = match pending {
+            Pending::Complete => return self.completion_answered(id, answer),
+            Pending::Embed(key) => {
+                if let Answer::Excerpt(excerpt) = answer {
+                    self.editor.set_embed(
+                        key,
+                        excerpt.map(|e| Embedded {
+                            title: e.title,
+                            text: e.text,
+                            fragment_missing: e.fragment_missing,
+                        }),
+                    );
+                }
+                return;
+            }
+            follow @ Pending::Follow { .. } => follow,
+        };
         let (
             Pending::Follow {
                 new_tab,

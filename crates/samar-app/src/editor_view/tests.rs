@@ -896,3 +896,63 @@ fn goto_fragment_moves_the_cursor_to_a_heading_or_block() {
     assert_eq!(state.editor().cursor().line, 6);
     assert!(!state.goto_fragment(Some("Nic"), None));
 }
+
+fn label_texts(state: &EditorState) -> Vec<String> {
+    state
+        .decorations()
+        .into_iter()
+        .filter_map(|decor| match decor {
+            super::state::Decor::Label { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn note_embeds_are_requested_once_and_drawn_as_a_panel_away_from_the_cursor() {
+    let mut state = live("úvod\n\n![[Plán#Cíl]]\n\nkonec");
+    let key = super::EmbedKey {
+        target: "Plán".into(),
+        heading: Some("Cíl".into()),
+        block: None,
+    };
+    assert_eq!(state.wanted_embeds(), std::slice::from_ref(&key));
+    assert!(state.wanted_embeds().is_empty());
+
+    // Dokud obsah nepřišel, panel ukazuje jen název a zabírá jeden řádek navíc.
+    assert!(label_texts(&state).contains(&"Plán › Cíl".to_owned()));
+    let loading = state.layout_line_height(2);
+
+    state.set_embed(
+        key,
+        Some(super::Embedded {
+            title: "Plán".into(),
+            text: "## Cíl\nPrvní odstavec.\n\nDruhý odstavec.".into(),
+            fragment_missing: false,
+        }),
+    );
+    let shown = label_texts(&state);
+    assert!(shown.contains(&"Plán › Cíl".to_owned()), "{shown:?}");
+    assert!(shown.contains(&"První odstavec.".to_owned()), "{shown:?}");
+    assert!(state.layout_line_height(2) > loading + state.line_height());
+
+    // Kurzor na řádku embedu ukáže zdroj místo panelu.
+    state.select_range(8..8);
+    assert_eq!(state.editor().cursor().line, 2);
+    assert!(!label_texts(&state).iter().any(|l| l == "První odstavec."));
+
+    // Po změně poznámek se zeptá znovu, ale dosavadní obsah zůstává.
+    state.refresh_embeds();
+    assert_eq!(state.wanted_embeds().len(), 1);
+}
+
+#[test]
+fn missing_embed_target_shows_a_warning_panel_and_attachments_are_not_embeds() {
+    let mut state = live("![[Nikde]]\n\n![[obr.png]]\n\n![[plán.pdf]]\n\nkonec");
+    let wanted = state.wanted_embeds();
+    assert_eq!(wanted.len(), 1);
+    state.set_embed(wanted[0].clone(), None);
+    state
+        .select_range(state.editor().text().chars().count()..state.editor().text().chars().count());
+    assert!(label_texts(&state).iter().any(|l| l.contains("neexistuje")));
+}
