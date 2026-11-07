@@ -11,6 +11,7 @@
 mod frontmatter;
 mod highlight;
 mod inline;
+mod links;
 mod rewrite;
 mod task;
 
@@ -23,6 +24,7 @@ pub use highlight::{
     Class, Fold, Highlighter, ImageEmbed, LineBlock, LineMarks, Segment, State, Style, TaskBox,
     analyze_line, highlight_line,
 };
+pub use links::{Completion, CompletionKind, block_range, completion_at, link_at, section_range};
 pub use rewrite::rewrite_links;
 pub use task::{Priority, Task};
 
