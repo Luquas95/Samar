@@ -16,23 +16,87 @@ pub enum EditorMode {
     /// Značky se skrývají mimo řádky s kurzorem, obrázky a bloky se vykreslují na místě.
     #[default]
     LivePreview,
+    /// Plně vykreslený dokument jen pro čtení: nic se nerozbaluje do zdroje.
+    Reading,
 }
 
 impl EditorMode {
-    /// Druhý z režimů.
+    /// Přepnutí Zdroj ↔ Live Preview; z čtení vede do Live Preview.
     pub fn toggled(self) -> Self {
         match self {
-            Self::Source => Self::LivePreview,
+            Self::Source | Self::Reading => Self::LivePreview,
             Self::LivePreview => Self::Source,
         }
     }
 
-    fn parse(text: &str) -> Option<Self> {
+    /// Přepnutí do čtení a zpět: z čtení se vrací `back` (režim, ze kterého se do čtení přešlo).
+    pub fn toggled_reading(self, back: Self) -> Self {
+        match self {
+            Self::Reading if back != Self::Reading => back,
+            Self::Reading => Self::LivePreview,
+            _ => Self::Reading,
+        }
+    }
+
+    /// Lze v režimu psát?
+    pub fn is_editable(self) -> bool {
+        self != Self::Reading
+    }
+
+    /// Režim podle názvu v konfiguraci nebo ve frontmatteru (`source`, `live-preview`, `reading`).
+    pub fn parse(text: &str) -> Option<Self> {
         match text.trim().to_lowercase().as_str() {
             "source" => Some(Self::Source),
             "live-preview" => Some(Self::LivePreview),
+            "reading" => Some(Self::Reading),
             _ => None,
         }
+    }
+}
+
+/// Klíč frontmatteru, který určí režim poznámky: `samar-mode: reading`.
+pub const MODE_PROPERTY: &str = "samar-mode";
+
+/// Pravidlo výchozího režimu (`[[editor.rule]]`): platí pro složku (`folder`, včetně podsložek)
+/// nebo pro vzor cesty (`pattern`, viz `glob`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ModeRule {
+    folder: Option<String>,
+    pattern: Option<String>,
+    mode: EditorMode,
+}
+
+impl ModeRule {
+    /// Přečte jedno pravidlo; chybné (bez režimu, bez složky i vzoru) se přeskočí.
+    fn parse(value: &toml::Value) -> Option<Self> {
+        let table = value.as_table()?;
+        let text = |key: &str| {
+            table
+                .get(key)
+                .and_then(toml::Value::as_str)
+                .map(|text| text.trim().trim_matches('/').to_owned())
+                .filter(|text| !text.is_empty())
+        };
+        let mode = EditorMode::parse(table.get("mode")?.as_str()?)?;
+        let rule = Self {
+            folder: text("folder"),
+            pattern: text("pattern"),
+            mode,
+        };
+        (rule.folder.is_some() || rule.pattern.is_some()).then_some(rule)
+    }
+
+    fn matches(&self, relative: &str) -> bool {
+        let in_folder = self.folder.as_deref().is_some_and(|folder| {
+            relative
+                .strip_prefix(folder)
+                .is_some_and(|rest| rest.starts_with('/'))
+        });
+        in_folder
+            || self
+                .pattern
+                .as_deref()
+                .is_some_and(|pattern| crate::glob::matches(pattern, relative))
     }
 }
 
@@ -41,6 +105,9 @@ impl EditorMode {
 struct EditorSection {
     #[serde(default)]
     mode: Option<String>,
+    /// Pravidla `[[editor.rule]]`; čtou se po jednom, takže chybné pravidlo nezahodí ostatní.
+    #[serde(default)]
+    rule: Vec<toml::Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -51,7 +118,7 @@ pub struct VaultConfig {
     /// Přepsání klávesových zkratek: `[keys]` s dvojicemi `akce = "Ctrl+O"`.
     #[serde(default)]
     keys: BTreeMap<String, toml::Value>,
-    /// Výchozí režim editoru: `[editor] mode = "live-preview"` nebo `"source"`.
+    /// Výchozí režim editoru: `[editor] mode = "live-preview"`, `"source"` nebo `"reading"`.
     #[serde(default)]
     editor: EditorSection,
 }
@@ -76,6 +143,17 @@ impl VaultConfig {
             .as_deref()
             .and_then(EditorMode::parse)
             .unwrap_or_default()
+    }
+
+    /// Režim podle prvního pravidla `[[editor.rule]]`, které platí pro poznámku `relative`
+    /// (cesta od kořene vaultu s `/`).
+    pub fn rule_mode(&self, relative: &str) -> Option<EditorMode> {
+        self.editor
+            .rule
+            .iter()
+            .filter_map(ModeRule::parse)
+            .find(|rule| rule.matches(relative))
+            .map(|rule| rule.mode)
     }
 
     /// Přepsání zkratek z `[keys]` a varování k hodnotám, které nejsou text.
@@ -142,6 +220,54 @@ mod tests {
             EditorMode::LivePreview
         );
         assert_eq!(EditorMode::Source.toggled(), EditorMode::LivePreview);
+        assert_eq!(EditorMode::Reading.toggled(), EditorMode::LivePreview);
+        let (_dir, vault) = vault_with("[editor]\nmode = \"Reading\"\n");
+        assert_eq!(VaultConfig::load(&vault).editor_mode(), EditorMode::Reading);
+    }
+
+    #[test]
+    fn reading_toggle_returns_to_the_previous_mode() {
+        let source = EditorMode::Source;
+        assert_eq!(source.toggled_reading(source), EditorMode::Reading);
+        assert_eq!(EditorMode::Reading.toggled_reading(source), source);
+        assert_eq!(
+            EditorMode::Reading.toggled_reading(EditorMode::Reading),
+            EditorMode::LivePreview
+        );
+        assert!(source.is_editable());
+        assert!(!EditorMode::Reading.is_editable());
+    }
+
+    #[test]
+    fn rules_match_folders_and_patterns_and_the_first_one_wins() {
+        let (_dir, vault) = vault_with(
+            "[[editor.rule]]\nfolder = \"Archiv/\"\nmode = \"reading\"\n\
+             [[editor.rule]]\npattern = \"*.log.md\"\nmode = \"source\"\n\
+             [[editor.rule]]\nfolder = \"Archiv/Nove\"\nmode = \"live-preview\"\n",
+        );
+        let config = VaultConfig::load(&vault);
+        assert_eq!(config.rule_mode("Archiv/a.md"), Some(EditorMode::Reading));
+        assert_eq!(
+            config.rule_mode("Archiv/Nove/a.md"),
+            Some(EditorMode::Reading)
+        );
+        assert_eq!(config.rule_mode("X/y.log.md"), Some(EditorMode::Source));
+        assert_eq!(config.rule_mode("Archiv.md"), None);
+        assert_eq!(config.rule_mode("Jine/a.md"), None);
+    }
+
+    #[test]
+    fn broken_rules_are_skipped_without_losing_the_others() {
+        let (_dir, vault) = vault_with(
+            "homepage = \"D\"\n[[editor.rule]]\nmode = \"reading\"\n\
+             [[editor.rule]]\nfolder = \"A\"\nmode = \"nesmysl\"\n\
+             [[editor.rule]]\nfolder = 5\nmode = \"reading\"\n\
+             [[editor.rule]]\nfolder = \"B\"\nmode = \"reading\"\n",
+        );
+        let config = VaultConfig::load(&vault);
+        assert_eq!(config.homepage.as_deref(), Some("D"));
+        assert_eq!(config.rule_mode("A/a.md"), None);
+        assert_eq!(config.rule_mode("B/a.md"), Some(EditorMode::Reading));
     }
 
     #[test]
