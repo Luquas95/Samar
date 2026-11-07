@@ -453,6 +453,7 @@ impl Samar {
                 self.editor.apply(action);
                 if !passive {
                     self.refresh_completion();
+                    self.request_embeds();
                 }
                 let edited = self.editor.editor().revision() != before;
                 if edited && self.workspace.as_ref().is_some_and(Workspace::can_autosave) {
@@ -728,9 +729,10 @@ impl Samar {
             IndexEvent::Synced(report) => {
                 self.index_status =
                     IndexStatus::Ready(report.added + report.updated + report.unchanged);
+                self.reload_embeds();
             }
-            // Dílčí aktualizace po změně souboru nemění počet ani nezdržuje.
-            IndexEvent::Updated => {}
+            // Dílčí aktualizace po změně souboru nemění počet ani nezdržuje, jen obnoví embedy.
+            IndexEvent::Updated => self.reload_embeds(),
             IndexEvent::Found { id, hits } => self.search_found(id, hits),
             IndexEvent::Answered { id, answer } => self.index_answered(id, answer),
             IndexEvent::Failed(error) => self.index_status = IndexStatus::Failed(error),
@@ -743,6 +745,7 @@ impl Samar {
         };
         self.notice = workspace.open_note(relative, &mut self.editor).err();
         self.autosave.clear();
+        self.request_embeds();
     }
 
     /// Escape a šipky ovládají okno i z pole dotazu, které je bere; ostatní zkratky platí jen
@@ -883,6 +886,7 @@ impl Samar {
         self.notice = action(workspace, &mut self.editor).err();
         self.autosave.clear();
         self.close_completion();
+        self.request_embeds();
     }
 
     fn save_recent(&mut self) {
