@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 
 use iced::advanced::graphics::text::cosmic_text::{
@@ -14,9 +15,10 @@ use samar_core::EditorMode;
 use samar_editor::{Editor, LineEdit, Movement, Position, Search};
 use samar_md::LineBlock;
 
+use super::embeds::{EmbedKey, EmbedStore, Embedded};
 use super::images::{ImageLoader, LoadedImage};
 use super::links::{LinkIndex, LinkRequest, LinkSpan};
-use super::syntax::{Env, Styler, SyntaxColors};
+use super::syntax::{EMBED_INSET, EMBED_PAD, Env, Styler, SyntaxColors};
 
 /// Výška řádku jako násobek velikosti písma.
 pub(super) const LINE_HEIGHT_FACTOR: f32 = 1.4;
@@ -190,6 +192,9 @@ pub struct EditorState {
     link_request: Option<LinkRequest>,
     /// Šipky nahoru a dolů, Enter, Tab a Escape patří otevřené nabídce, ne editoru.
     intercepts_keys: bool,
+    /// Obsah embedů poznámek a ty, na které se už ptalo.
+    embeds: EmbedStore,
+    embeds_requested: HashSet<EmbedKey>,
 }
 
 impl EditorState {
@@ -230,6 +235,7 @@ impl EditorState {
                 size,
                 images: images.clone(),
                 view: viewport,
+                embeds: EmbedStore::default(),
             };
             styler.rehighlight(&mut buffer, &env, 0, usize::MAX);
             buffer.shape_until_scroll(fs, false);
@@ -251,6 +257,8 @@ impl EditorState {
             links: RefCell::new(None),
             link_request: None,
             intercepts_keys: false,
+            embeds: EmbedStore::default(),
+            embeds_requested: HashSet::new(),
         };
         state.refresh_look();
         state
@@ -314,6 +322,7 @@ impl EditorState {
             size: self.size,
             images: self.images.clone(),
             view: self.viewport,
+            embeds: self.embeds.clone(),
         }
     }
 
@@ -417,6 +426,8 @@ impl EditorState {
     pub fn select_range(&mut self, range: Range<usize>) {
         self.editor.set_selection(range.start, range.end);
         self.goal_x = None;
+        // Řádek s novým kurzorem ukáže zdroj, ostatní se vykreslí.
+        self.refresh_look();
         self.keep_cursor_visible();
     }
 
@@ -583,6 +594,33 @@ impl EditorState {
             return None;
         }
         self.link_at(self.index_at(point))
+    }
+
+    /// Embedy poznámek, na jejichž obsah se ještě nikdo nezeptal. Volající je načte z indexu
+    /// a výsledek vrátí přes [`Self::set_embed`].
+    pub fn wanted_embeds(&mut self) -> Vec<EmbedKey> {
+        let fresh: Vec<EmbedKey> = self
+            .styler
+            .note_embeds()
+            .filter(|key| !self.embeds_requested.contains(key))
+            .collect();
+        self.embeds_requested.extend(fresh.iter().cloned());
+        fresh
+    }
+
+    /// Obsah embedu z indexu (`None`: cíl neexistuje). Řádky s embedem se znovu rozvrhnou.
+    pub fn set_embed(&mut self, key: EmbedKey, embedded: Option<Embedded>) {
+        if self.embeds.get(&key) == Some(&embedded) {
+            return;
+        }
+        Arc::make_mut(&mut self.embeds).insert(key, embedded);
+        self.restyle();
+    }
+
+    /// Při příští kontrole se obsah všech embedů načte znovu (poznámky se změnily); dosavadní
+    /// obsah zůstává vidět, dokud nepřijde nový.
+    pub fn refresh_embeds(&mut self) {
+        self.embeds_requested.clear();
     }
 
     /// Nabídka doplňování je otevřená: editor nechá její klávesy aplikaci.
@@ -800,6 +838,7 @@ impl EditorState {
     pub fn decorations(&self) -> Vec<Decor> {
         let width = self.viewport.width;
         let mut out = Vec::new();
+        let embed_env = self.styler.has_embeds().then(|| self.env());
         // Rozestavěný panel kódu a pruh calloutu: začátek bloku, horní a dolní okraj řádků.
         let mut panel: Option<(usize, f32, f32)> = None;
         let mut bar: Option<(usize, f32, f32, Tone)> = None;
@@ -867,6 +906,41 @@ impl EditorState {
                     }
                 },
                 _ => flush_bar(&mut bar, &mut out),
+            }
+
+            if let Some(view) = embed_env
+                .as_ref()
+                .and_then(|env| self.styler.embed_view(line, env))
+            {
+                let text_height = self.size * LINE_HEIGHT_FACTOR;
+                out.push(Decor::Panel(Rectangle::new(
+                    Point::new(0.5, top),
+                    Size::new(width - 1.0, run.line_height),
+                )));
+                out.push(Decor::Bar(
+                    Rectangle::new(
+                        Point::new(0.0, top),
+                        Size::new(CALLOUT_BAR, run.line_height),
+                    ),
+                    view.tone,
+                ));
+                let label = |index: usize, text: String, tone: Tone, bold: bool| Decor::Label {
+                    rect: Rectangle::new(
+                        Point::new(
+                            EMBED_INSET,
+                            top + EMBED_PAD / 2.0 + index as f32 * text_height,
+                        ),
+                        Size::new(width - EMBED_INSET, text_height),
+                    ),
+                    text,
+                    tone,
+                    bold,
+                    fold: None,
+                };
+                out.push(label(0, view.title.clone(), view.tone, true));
+                for (index, (text, bold)) in view.lines.iter().enumerate() {
+                    out.push(label(index + 1, text.clone(), Tone::Muted, *bold));
+                }
             }
 
             match block {
