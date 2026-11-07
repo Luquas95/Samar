@@ -317,6 +317,11 @@ fn find_mention(body: &str, name: &str) -> Option<usize> {
     while let Some(found) = lower[start..].find(&needle) {
         let pos = start + found;
         let end = pos + needle.len();
+        // Pozice z malých písmen nemusí v původním textu ležet na hranici znaku.
+        if !body.is_char_boundary(pos) || !body.is_char_boundary(end) {
+            start = end;
+            continue;
+        }
         let before = body[..pos].chars().next_back();
         let after = body[end..].chars().next();
         let whole =
@@ -360,5 +365,25 @@ fn first_line(text: &str, max: usize) -> String {
     match line.char_indices().nth(max) {
         Some((cut, _)) => format!("{}…", &line[..cut]),
         None => line.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mentions_in_text_with_case_changing_widths_never_panic() {
+        // `İ` (2 B) má malé `i̇` (3 B), `ẞ` (3 B) malé `ß` (2 B): celková délka může vyjít stejná.
+        let body = "İ ẞ samar ẞİ";
+        let _ = find_mention(body, "samar");
+        let _ = find_mention("İİİ ẞẞ", "ß");
+        let _ = find_mention("İ", "i");
+    }
+
+    #[test]
+    fn finds_whole_words_outside_links() {
+        assert_eq!(find_mention("a [[samar]] b samar.", "Samar"), Some(14));
+        assert_eq!(find_mention("samarkand", "samar"), None);
     }
 }
