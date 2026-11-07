@@ -18,32 +18,48 @@ pub fn matches(pattern: &str, path: &str) -> bool {
     }
 }
 
+/// Shoda po složkách; `**` zastupuje libovolný počet složek (i nula).
 fn segments(pattern: &[&str], path: &[&str]) -> bool {
-    match pattern.split_first() {
-        None => path.is_empty(),
-        Some((&"**", rest)) => (0..=path.len()).any(|skip| segments(rest, &path[skip..])),
-        Some((first, rest)) => match path.split_first() {
-            Some((name, tail)) => {
-                segment(first.as_bytes(), name.as_bytes()) && segments(rest, tail)
-            }
-            None => false,
-        },
-    }
+    wildcard(
+        pattern,
+        path,
+        |p| *p == "**",
+        |p, name| segment(p.as_bytes(), name.as_bytes()),
+    )
 }
 
-/// Shoda jednoho segmentu; `*` a `?` pracují po bajtech, což pro UTF-8 vzory stačí, protože
-/// `?` je jediná věc, která by mohla rozdělit znak (a ten se u vícebajtových znaků nehodí).
+/// Shoda jednoho segmentu; `*` zastupuje libovolný počet bajtů, `?` jeden bajt (pro znaky
+/// mimo ASCII se `?` nehodí, ostatní znaky se porovnávají přesně).
 fn segment(pattern: &[u8], name: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => name.is_empty(),
-        Some((b'*', rest)) => (0..=name.len()).any(|skip| segment(rest, &name[skip..])),
-        Some((b'?', rest)) => name
-            .split_first()
-            .is_some_and(|(_, tail)| segment(rest, tail)),
-        Some((byte, rest)) => name
-            .split_first()
-            .is_some_and(|(first, tail)| first == byte && segment(rest, tail)),
+    wildcard(pattern, name, |p| *p == b'*', |p, n| *p == b'?' || p == n)
+}
+
+/// Porovnání se zástupnými prvky v lineárním čase (jediný zpětný bod na poslední hvězdičce),
+/// takže vzor s mnoha hvězdičkami nemůže způsobit exponenciální zpětné vracení.
+fn wildcard<P, T>(
+    pattern: &[P],
+    text: &[T],
+    is_star: impl Fn(&P) -> bool,
+    same: impl Fn(&P, &T) -> bool,
+) -> bool {
+    let (mut p, mut t) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        if p < pattern.len() && is_star(&pattern[p]) {
+            star = Some((p, t));
+            p += 1;
+        } else if p < pattern.len() && same(&pattern[p], &text[t]) {
+            p += 1;
+            t += 1;
+        } else if let Some((star_p, star_t)) = star {
+            p = star_p + 1;
+            t = star_t + 1;
+            star = Some((star_p, star_t + 1));
+        } else {
+            return false;
+        }
     }
+    pattern[p..].iter().all(is_star)
 }
 
 #[cfg(test)]
@@ -72,6 +88,14 @@ mod tests {
     fn question_mark_matches_one_ascii_character() {
         assert!(matches("ch?p.md", "chap.md"));
         assert!(!matches("ch?p.md", "chp.md"));
+    }
+
+    #[test]
+    fn many_wildcards_do_not_blow_up() {
+        let pattern = format!("{}b.md", "*a".repeat(40));
+        assert!(!matches(&pattern, &format!("{}.md", "a".repeat(200))));
+        let deep = format!("{}x.md", "**/a/".repeat(30));
+        assert!(!matches(&deep, &format!("{}.md", "a/".repeat(100))));
     }
 
     #[test]

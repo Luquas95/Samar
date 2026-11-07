@@ -169,7 +169,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 if bounds.size() != self.state.viewport() {
                     publish(shell, Action::Resize(bounds.size()));
                 }
-                if local.focused && !self.state.is_suspended() {
+                if local.focused && !self.state.is_suspended() && self.state.is_editable() {
                     let rect = self.state.cursor_rect().unwrap_or_default();
                     shell.request_input_method(&InputMethod::Enabled {
                         cursor: Rectangle::new(
