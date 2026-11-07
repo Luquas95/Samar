@@ -273,7 +273,6 @@ impl EditorState {
         self.restyle();
     }
 
-    #[cfg(test)]
     pub fn mode(&self) -> EditorMode {
         self.styler.mode()
     }

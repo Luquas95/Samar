@@ -122,6 +122,11 @@ fn options() -> Options {
         | Options::ENABLE_MATH
 }
 
+/// Jen frontmatter poznámky, bez rozboru zbytku; levné i pro velké poznámky.
+pub fn frontmatter_of(text: &str) -> Option<Frontmatter> {
+    frontmatter::split(text).map(|(frontmatter, _)| frontmatter)
+}
+
 /// Rozparsuje poznámku. Nikdy neselže: rozbitý frontmatter se vloží s chybou, zbytek se parsuje dál.
 pub fn parse(text: &str) -> Document {
     let mut doc = Document::default();
