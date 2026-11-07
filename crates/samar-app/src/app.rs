@@ -124,6 +124,7 @@ pub(crate) enum Message {
     /// Otevře (nebo zavře) Quick switcher či paletu příkazů.
     /// Ctrl+E: přepne Zdroj a Live Preview.
     ToggleEditorMode,
+    ToggleReadingMode,
     /// Otevře lištu hledání; `replace` ukáže i nahrazování.
     OpenFind {
         replace: bool,
@@ -235,7 +236,7 @@ pub(crate) struct Samar {
     pub(crate) ui_font: Resolved,
     pub(crate) editor_font: Resolved,
     pub(crate) editor: EditorState,
-    /// Režim všech editorů; výchozí je z `config.toml` vaultu.
+    /// Výchozí režim editoru z `config.toml` vaultu (pro prázdné panely).
     editor_mode: EditorMode,
     /// Hledání obrázků ve vaultu; ukazuje je každý editor.
     images: Option<ImageLoader>,
@@ -506,7 +507,14 @@ impl Samar {
                 modifiers,
                 handled,
             } => return self.key_pressed(&key, modifiers, handled),
-            Message::ToggleEditorMode => self.set_editor_mode(self.editor_mode.toggled()),
+            Message::ToggleEditorMode => self.set_note_mode(self.editor.mode().toggled()),
+            Message::ToggleReadingMode => {
+                let back = self
+                    .workspace
+                    .as_ref()
+                    .map_or(EditorMode::LivePreview, Workspace::edit_mode_of_note);
+                self.set_note_mode(self.editor.mode().toggled_reading(back));
+            }
             Message::OpenFind { replace } => return self.open_find(replace),
             Message::FindInput(query) => self.find_input(query),
             Message::ReplacementInput(text) => self.set_replacement(text),
@@ -764,7 +772,15 @@ impl Samar {
         self.notice = result.err();
     }
 
-    /// Přepne režim všech editorů (aktivního i odloženého v druhém panelu).
+    /// Přepne režim poznámky v aktivním panelu; ostatní poznámky zůstávají ve svém režimu.
+    fn set_note_mode(&mut self, mode: EditorMode) {
+        match &mut self.workspace {
+            Some(workspace) => workspace.set_note_mode(mode, &mut self.editor),
+            None => self.editor.set_mode(mode),
+        }
+    }
+
+    /// Nastaví výchozí režim všech editorů (aktivního i odloženého v druhém panelu).
     fn set_editor_mode(&mut self, mode: EditorMode) {
         self.editor_mode = mode;
         self.editor.set_mode(mode);
@@ -1360,6 +1376,23 @@ mod tests {
         assert_eq!(app.editor.mode(), EditorMode::LivePreview);
         let _ = app.update(Message::ToggleEditorMode);
         assert_eq!(app.editor.mode(), EditorMode::Source);
+        let _ = app.update(Message::ToggleEditorMode);
+        assert_eq!(app.editor.mode(), EditorMode::LivePreview);
+    }
+
+    #[test]
+    fn reading_mode_toggles_back_and_blocks_typing() {
+        let (_dir, mut app) = open_with_note("**a**");
+        let _ = app.update(Message::ToggleEditorMode);
+        assert_eq!(app.editor.mode(), EditorMode::Source);
+        let _ = app.update(Message::ToggleReadingMode);
+        assert_eq!(app.editor.mode(), EditorMode::Reading);
+        let _ = app.update(Message::Editor(Action::Insert("x".into())));
+        assert_eq!(app.editor.editor().text(), "**a**");
+        // Ctrl+E vede z čtení do Live Preview, zkratka čtení zpět do režimu před čtením.
+        let _ = app.update(Message::ToggleReadingMode);
+        assert_eq!(app.editor.mode(), EditorMode::Source);
+        let _ = app.update(Message::ToggleReadingMode);
         let _ = app.update(Message::ToggleEditorMode);
         assert_eq!(app.editor.mode(), EditorMode::LivePreview);
     }

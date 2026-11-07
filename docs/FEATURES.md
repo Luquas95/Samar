@@ -28,7 +28,7 @@ má v Samaru vestavěný ekvivalent. Sloupec **Fáze** odkazuje na [ROADMAP.md](
 | Homepage | výchozí poznámka při startu (`config.toml`) | 1 |
 | Recent Files | panel nedávných souborů | 1 |
 | Iconize, File Color | ikony a barvy souborů a složek ve stromu | 1 |
-| Current View | výchozí režim (zdroj/live/čtení) podle složky nebo frontmatteru | 2 |
+| Current View | výchozí režim (zdroj/live/čtení) podle složky, vzoru nebo frontmatteru (`samar-mode`) | 2 |
 | Highlightr | barevné `==zvýraznění==`, Alt+Shift+1–4 | 2 |
 | Colored Text | barevný text | 2 |
 | Colored Tags | automaticky barevné tagy, vnořené tagy míchají barvu | 2 |
