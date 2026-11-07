@@ -4,7 +4,8 @@ use std::thread;
 use samar_core::{EventKind, Vault, VaultEvent};
 
 use crate::index::{Index, Progress, SyncReport};
-use crate::query::SearchHit;
+use crate::links::{Excerpt, Mention, NoteSuggestion, OutgoingLink, Outline};
+use crate::query::{Backlink, SearchHit};
 
 /// Co se na pozadí s indexem děje.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,11 +21,56 @@ pub enum IndexEvent {
         id: u64,
         hits: Result<Vec<SearchHit>, String>,
     },
+    /// Odpověď na [`Indexer::lookup`]; `id` je číslo, se kterým se ptalo.
+    Answered {
+        id: u64,
+        answer: Result<Answer, String>,
+    },
     /// Index nejde otevřít nebo aktualizovat (text pro stavový řádek).
     Failed(String),
 }
 
+/// Dotaz na odkazy a obsah poznámek pro [`Indexer::lookup`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lookup {
+    /// Odkazy z poznámky.
+    Outgoing(String),
+    /// Odkazy na poznámku z jiných.
+    Backlinks(String),
+    /// Zmínky názvu poznámky bez odkazu.
+    Mentions { path: String, limit: usize },
+    /// Návrhy cíle pro `[[dotaz`.
+    Suggest { query: String, limit: usize },
+    /// Nadpisy a bloky poznámky.
+    Outline(String),
+    /// Obsah, na který míří odkaz (embed, náhled).
+    Excerpt {
+        from: String,
+        target: String,
+        heading: Option<String>,
+        block: Option<String>,
+    },
+    /// Cesta poznámky, na kterou míří cíl odkazu.
+    Resolve(String),
+}
+
+/// Odpověď na [`Lookup`] stejného druhu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    Outgoing(Vec<OutgoingLink>),
+    Backlinks(Vec<Backlink>),
+    Mentions(Vec<Mention>),
+    Suggestions(Vec<NoteSuggestion>),
+    Outline(Outline),
+    Excerpt(Option<Excerpt>),
+    Resolved(Option<String>),
+}
+
 enum Command {
+    Lookup {
+        id: u64,
+        lookup: Lookup,
+    },
     Sync,
     Update(String),
     Remove(String),
@@ -69,6 +115,12 @@ impl Indexer {
             query: query.to_owned(),
             limit,
         });
+    }
+
+    /// Zeptá se indexu na odkazy nebo obsah; odpověď přijde jako [`IndexEvent::Answered`] s týmž
+    /// `id`. Dotazy se vyřizují v pořadí, před případnou synchronizací, která čeká ve frontě.
+    pub fn lookup(&self, id: u64, lookup: Lookup) {
+        self.send(Command::Lookup { id, lookup });
     }
 
     /// Přeindexuje podle změn zachycených watcherem. Jiné než `.md` soubory se ignorují.
@@ -120,6 +172,13 @@ fn run(vault: &Vault, queue: &Receiver<Command>, on_event: &(dyn Fn(IndexEvent) 
             on_event(IndexEvent::Found { id: *id, hits });
         }
         batch.retain(|c| !matches!(c, Command::Search { .. }));
+        for command in &batch {
+            if let Command::Lookup { id, lookup } = command {
+                let answer = answer(&index, lookup).map_err(|e| e.to_string());
+                on_event(IndexEvent::Answered { id: *id, answer });
+            }
+        }
+        batch.retain(|c| !matches!(c, Command::Lookup { .. }));
         if batch.is_empty() {
             continue;
         }
@@ -139,8 +198,29 @@ fn apply_batch(index: &mut Index, batch: Vec<Command>) -> Result<(), crate::Inde
         match command {
             Command::Update(path) => index.update_file(&path)?,
             Command::Remove(path) => index.remove_file(&path)?,
-            Command::Sync | Command::Search { .. } => {}
+            Command::Sync | Command::Search { .. } | Command::Lookup { .. } => {}
         }
     }
     Ok(())
+}
+
+fn answer(index: &Index, lookup: &Lookup) -> Result<Answer, crate::IndexError> {
+    Ok(match lookup {
+        Lookup::Outgoing(path) => Answer::Outgoing(index.outgoing(path)?),
+        Lookup::Backlinks(path) => Answer::Backlinks(index.backlinks(path)?),
+        Lookup::Mentions { path, limit } => {
+            Answer::Mentions(index.unlinked_mentions(path, *limit)?)
+        }
+        Lookup::Suggest { query, limit } => {
+            Answer::Suggestions(index.suggest_notes(query, *limit)?)
+        }
+        Lookup::Outline(path) => Answer::Outline(index.outline(path)?),
+        Lookup::Excerpt {
+            from,
+            target,
+            heading,
+            block,
+        } => Answer::Excerpt(index.excerpt(from, target, heading.as_deref(), block.as_deref())?),
+        Lookup::Resolve(target) => Answer::Resolved(index.resolve_link(target)?),
+    })
 }
