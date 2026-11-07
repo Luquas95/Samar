@@ -110,6 +110,17 @@ struct EditorSection {
     rule: Vec<toml::Value>,
 }
 
+/// Sekce `[links]`: náhled odkazu po najetí myší.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct LinksSection {
+    /// Ukazovat náhled cíle po najetí na odkaz (výchozí ano).
+    #[serde(default)]
+    preview: Option<bool>,
+    /// Prodleva před náhledem v milisekundách (výchozí 500).
+    #[serde(default, rename = "preview-delay")]
+    preview_delay: Option<u64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct VaultConfig {
     /// Poznámka otevřená při startu (relativní cesta, `.md` lze vynechat).
@@ -121,6 +132,9 @@ pub struct VaultConfig {
     /// Výchozí režim editoru: `[editor] mode = "live-preview"`, `"source"` nebo `"reading"`.
     #[serde(default)]
     editor: EditorSection,
+    /// Náhled odkazů: `[links] preview = true`, `preview-delay = 500`.
+    #[serde(default)]
+    links: LinksSection,
 }
 
 impl VaultConfig {
@@ -143,6 +157,16 @@ impl VaultConfig {
             .as_deref()
             .and_then(EditorMode::parse)
             .unwrap_or_default()
+    }
+
+    /// Prodleva před náhledem odkazu po najetí myší; `None`, když je náhled vypnutý
+    /// (`[links] preview = false`). Prodleva je nejméně 100 ms a nejvýše 5 s.
+    pub fn link_preview(&self) -> Option<std::time::Duration> {
+        if self.links.preview == Some(false) {
+            return None;
+        }
+        let millis = self.links.preview_delay.unwrap_or(500).clamp(100, 5000);
+        Some(std::time::Duration::from_millis(millis))
     }
 
     /// Režim podle prvního pravidla `[[editor.rule]]`, které platí pro poznámku `relative`
@@ -305,5 +329,22 @@ mod tests {
 
         let (_dir, vault) = vault_with("homepage = \"../ven.md\"");
         assert_eq!(VaultConfig::load(&vault).homepage_note(&vault), None);
+    }
+
+    #[test]
+    fn link_preview_is_on_by_default_and_configurable() {
+        use std::time::Duration;
+        let (_dir, vault) = vault_with("");
+        assert_eq!(
+            VaultConfig::load(&vault).link_preview(),
+            Some(Duration::from_millis(500))
+        );
+        let (_dir, vault) = vault_with("[links]\npreview-delay = 20\n");
+        assert_eq!(
+            VaultConfig::load(&vault).link_preview(),
+            Some(Duration::from_millis(100))
+        );
+        let (_dir, vault) = vault_with("[links]\npreview = false\n");
+        assert_eq!(VaultConfig::load(&vault).link_preview(), None);
     }
 }

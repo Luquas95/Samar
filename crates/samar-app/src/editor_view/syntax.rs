@@ -14,8 +14,9 @@ use iced::{Color, Size};
 use samar_core::EditorMode;
 use samar_md::{Class, Fold, Highlighter, LineBlock, LineMarks, Segment, TaskBox};
 
+use super::embeds::{self, EmbedKey, EmbedLine, EmbedStore};
 use super::images::{self, ImageLoader, LoadedImage};
-use super::state::{FamilySpec, LINE_HEIGHT_FACTOR};
+use super::state::{FamilySpec, LINE_HEIGHT_FACTOR, Tone};
 
 /// Velikost písma skrytých značek: dost malá, aby značka nezabírala místo.
 const HIDDEN_SIZE: f32 = 0.01;
@@ -94,6 +95,28 @@ pub(super) struct Env {
     pub size: f32,
     pub images: Option<ImageLoader>,
     pub view: Size,
+    /// Obsah embedů poznámek načtený z indexu.
+    pub embeds: EmbedStore,
+}
+
+/// Panel vykresleného embedu poznámky: titulek a řádky obsahu.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct EmbedView {
+    pub title: String,
+    pub lines: Vec<EmbedLine>,
+    pub tone: Tone,
+}
+
+/// Vnitřní okraj panelu embedu nahoře a dole dohromady.
+pub(super) const EMBED_PAD: f32 = 8.0;
+/// Odsazení obsahu embedu od levého okraje (pruh + mezera).
+pub(super) const EMBED_INSET: f32 = 12.0;
+
+impl EmbedView {
+    /// Výška, kterou panel zabírá místo skrytého zdrojového řádku.
+    pub fn height(&self, size: f32) -> f32 {
+        (1 + self.lines.len()) as f32 * size * LINE_HEIGHT_FACTOR + EMBED_PAD
+    }
 }
 
 /// Atributy řádku se zvýrazněnými úseky (bajtové rozsahy v řádku).
@@ -251,6 +274,7 @@ impl Styler {
             self.image(line, env)
                 .map(|(_, size)| size.height + images::GAP)
                 .or_else(|| self.block_height(line, env.size * LINE_HEIGHT_FACTOR))
+                .or_else(|| self.embed_view(line, env).map(|view| view.height(env.size)))
         } else {
             None
         };
@@ -420,6 +444,65 @@ impl Styler {
         Some((loaded, size))
     }
 
+    /// Panel embedu poznámky, který tvoří vykreslený řádek.
+    pub fn embed_view(&self, line: usize, env: &Env) -> Option<EmbedView> {
+        if self.colors.is_none() || !self.is_rendering() || self.is_active(line) {
+            return None;
+        }
+        let embed = self.marks.get(line)?.note_embed.as_ref()?;
+        let key = EmbedKey::of(embed);
+        let columns = ((env.view.width - 2.0 * EMBED_INSET) / (env.size * 0.55)) as usize;
+        Some(match env.embeds.get(&key) {
+            None => EmbedView {
+                title: key.name(),
+                lines: Vec::new(),
+                tone: Tone::Muted,
+            },
+            Some(None) => EmbedView {
+                title: key.name(),
+                lines: vec![("Cíl odkazu v tomto vaultu neexistuje.".to_owned(), false)],
+                tone: Tone::Warning,
+            },
+            Some(Some(loaded)) => {
+                let title = match (&key.heading, &key.block) {
+                    (Some(heading), _) => format!("{} › {heading}", loaded.title),
+                    (None, Some(block)) => format!("{} › ^{block}", loaded.title),
+                    (None, None) => loaded.title.clone(),
+                };
+                let mut lines = embeds::display_lines(&loaded.text, columns);
+                // Titulek panelu už nese nadpis sekce, případně název poznámky.
+                embeds::drop_leading_title(
+                    &mut lines,
+                    key.heading.as_deref().unwrap_or(&loaded.title),
+                );
+                if loaded.fragment_missing {
+                    lines.insert(0, ("Nadpis nebo blok v poznámce není.".to_owned(), false));
+                }
+                EmbedView {
+                    title,
+                    lines,
+                    tone: if loaded.fragment_missing {
+                        Tone::Warning
+                    } else {
+                        Tone::Accent
+                    },
+                }
+            }
+        })
+    }
+
+    /// Je v dokumentu embed poznámky?
+    pub fn has_embeds(&self) -> bool {
+        self.marks.iter().any(|marks| marks.note_embed.is_some())
+    }
+
+    /// Embedy poznámek v dokumentu (pro načtení obsahu z indexu).
+    pub fn note_embeds(&self) -> impl Iterator<Item = EmbedKey> + '_ {
+        self.marks
+            .iter()
+            .filter_map(|marks| marks.note_embed.as_ref().map(EmbedKey::of))
+    }
+
     /// Zaškrtávátko úkolu na řádku, který je vykreslený (ne zdroj).
     pub fn task_box(&self, line: usize) -> Option<&TaskBox> {
         if self.colors.is_none() || !self.is_rendering() || self.is_active(line) {
@@ -479,7 +562,9 @@ impl Styler {
     /// Znovu spočítá výšku řádků s obrázky (po změně šířky editoru). Vrací `true`, když nějaké jsou.
     pub fn refresh_images(&self, buffer: &mut Buffer, env: &Env) -> bool {
         let lines: Vec<usize> = (0..self.marks.len().min(buffer.lines.len()))
-            .filter(|line| self.marks[*line].image.is_some())
+            .filter(|line| {
+                self.marks[*line].image.is_some() || self.marks[*line].note_embed.is_some()
+            })
             .collect();
         for line in &lines {
             self.apply(buffer, env, *line);

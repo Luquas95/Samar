@@ -12,6 +12,9 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key};
 use iced::{Background, Color, Element, Event, Length, Point, Rectangle, Size, Theme, window};
 
+use samar_core::EditorMode;
+
+use super::links::HoverLink;
 use super::state::{Action, Decor, EditorState, Motion, TaskRect, Tone};
 
 /// Barvy widgetu z tématu.
@@ -98,6 +101,18 @@ struct Local {
     ctrl: bool,
     /// Poslední vyřízená žádost o fokus (`EditorState::focus_epoch`).
     focus_epoch: u64,
+    /// Odkaz pod myší, který čeká na náhled (nebo ho už ukázal).
+    hover: Option<Hover>,
+}
+
+#[derive(Debug)]
+struct Hover {
+    chars: std::ops::Range<usize>,
+    link: samar_md::Link,
+    point: Point,
+    since: std::time::Instant,
+    /// Náhled už byl ohlášen aplikaci.
+    shown: bool,
 }
 
 impl Default for Local {
@@ -110,6 +125,7 @@ impl Default for Local {
             preedit: None,
             shift: false,
             ctrl: false,
+            hover: None,
             focus_epoch: 0,
         }
     }
@@ -165,7 +181,24 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
         };
 
         match event {
-            Event::Window(window::Event::RedrawRequested(_)) => {
+            Event::Window(window::Event::RedrawRequested(now)) => {
+                if let (Some(delay), Some(hover)) = (self.state.preview_delay(), &mut local.hover)
+                    && !hover.shown
+                {
+                    let due = hover.since + delay;
+                    if *now >= due {
+                        hover.shown = true;
+                        publish(
+                            shell,
+                            Action::Hover(Some(HoverLink {
+                                link: hover.link.clone(),
+                                anchor: hover.point,
+                            })),
+                        );
+                    } else {
+                        shell.request_redraw_at(due);
+                    }
+                }
                 if bounds.size() != self.state.viewport() {
                     publish(shell, Action::Resize(bounds.size()));
                 }
@@ -231,6 +264,32 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 publish(shell, Action::Drag(relative(*position)));
                 shell.capture_event();
             }
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+                if let Some(delay) = self.state.preview_delay() {
+                    let point = cursor.position_in(bounds);
+                    let span = point.and_then(|point| self.state.link_at_point(point));
+                    let same = match (&local.hover, &span) {
+                        (Some(hover), Some(span)) => hover.chars == span.chars,
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    if !same {
+                        if local.hover.as_ref().is_some_and(|hover| hover.shown) {
+                            publish(shell, Action::Hover(None));
+                        }
+                        local.hover = span.zip(point).map(|(span, point)| Hover {
+                            chars: span.chars,
+                            link: span.link,
+                            point,
+                            since: std::time::Instant::now(),
+                            shown: false,
+                        });
+                        if local.hover.is_some() {
+                            shell.request_redraw_at(std::time::Instant::now() + delay);
+                        }
+                    }
+                }
+            }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
                 let pixels = match delta {
                     mouse::ScrollDelta::Lines { y, .. } => -y * self.state.line_height() * 3.0,
@@ -250,6 +309,23 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 ..
             }) if local.focused => {
                 local.shift = modifiers.shift();
+                // Otevřená nabídka doplňování si bere navigační klávesy; app je zpracuje sama.
+                if self.state.intercepts_keys()
+                    && matches!(
+                        key,
+                        Key::Named(
+                            Named::ArrowUp
+                                | Named::ArrowDown
+                                | Named::Enter
+                                | Named::Tab
+                                | Named::Escape
+                        )
+                    )
+                    && !modifiers.control()
+                    && !modifiers.alt()
+                {
+                    return;
+                }
                 if let Some(action) =
                     key_action(key, *modifiers, text.as_deref(), |action| match action {
                         Shortcut::Copy => {
@@ -432,15 +508,20 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
 
     fn mouse_interaction(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         _viewport: &Rectangle,
         _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        let over_task = cursor
-            .position_in(layout.bounds())
-            .is_some_and(|point| self.task_at(point).is_some() || self.fold_at(point).is_some());
+        // Odkaz se otevírá prostým klikem v režimu čtení, jinak Ctrl+klikem.
+        let follows_links =
+            self.state.mode() == EditorMode::Reading || tree.state.downcast_ref::<Local>().ctrl;
+        let over_task = cursor.position_in(layout.bounds()).is_some_and(|point| {
+            self.task_at(point).is_some()
+                || self.fold_at(point).is_some()
+                || (follows_links && self.state.link_at_point(point).is_some())
+        });
         if over_task {
             mouse::Interaction::Pointer
         } else if cursor.is_over(layout.bounds()) {

@@ -20,9 +20,13 @@ use crate::fonts::{self, Resolved, SystemFonts};
 use crate::workspace::{Resolution, Saved, SplitDirection, Workspace};
 use crate::{icon, style};
 
+mod completion;
 mod find;
 mod keys;
+mod links;
 mod palette;
+mod panel;
+mod preview;
 pub(crate) mod tree;
 
 const TITLE: &str = "Samar";
@@ -173,6 +177,11 @@ pub(crate) enum Message {
     OverlayClose,
     /// Klik do prázdného místa okna, které se nemá zavřít.
     Noop,
+    /// Nabídka doplňování `[[`: posun výběru, potvrzení (Enter, Tab), zavření a klik na návrh.
+    CompletionMove(isize),
+    CompletionAccept,
+    CompletionClose,
+    CompletionPick(usize),
 }
 
 /// Položky kontextového menu stromu.
@@ -246,6 +255,8 @@ pub(crate) struct Samar {
     autosave: Autosave,
     /// Index vaultu na pozadí; zahozením se zastaví.
     indexer: Option<Indexer>,
+    /// Dotazy do indexu čekající na odpověď.
+    lookups: links::Lookups,
     pub(crate) index_status: IndexStatus,
     /// Chyba mimo otevřenou poznámku (např. vault nejde otevřít).
     pub(crate) notice: Option<String>,
@@ -261,6 +272,14 @@ pub(crate) struct Samar {
     close_blocked: bool,
     /// Zkratky navigace: výchozí s přepsáním z `[keys]` v `config.toml` otevřeného vaultu.
     pub(crate) keymap: Keymap,
+    /// Obsah pravého panelu: zpětné odkazy, zmínky a odchozí odkazy.
+    panel: panel::Panel,
+    /// Náhled cíle odkazu pod myší, je-li otevřený.
+    preview: Option<preview::Preview>,
+    /// Prodleva náhledu odkazu po najetí myší z `config.toml` vaultu; `None` = vypnutý.
+    link_preview: Option<Duration>,
+    /// Nabídka doplňování `[[` u kurzoru, je-li co nabídnout.
+    completion: Option<completion::Completion>,
     /// Lišta hledat a nahradit, je-li otevřená.
     pub(crate) find: Option<find::Find>,
     /// Quick switcher nebo paleta příkazů, je-li otevřená.
@@ -329,6 +348,7 @@ impl Samar {
             recent_path: None,
             autosave: Autosave::new(AUTOSAVE_DELAY),
             indexer: None,
+            lookups: links::Lookups::default(),
             index_status: IndexStatus::Idle,
             notice: None,
             menu: None,
@@ -340,6 +360,10 @@ impl Samar {
             overlay: None,
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
             find: None,
+            completion: None,
+            panel: panel::Panel::default(),
+            preview: None,
+            link_preview: None,
         };
         (app, Task::none())
     }
@@ -436,10 +460,24 @@ impl Samar {
             }
             Message::Editor(action) => {
                 let before = self.editor.editor().revision();
+                let passive = matches!(action, Action::Resize(_) | Action::Scroll(_));
+                let keeps_preview = matches!(action, Action::Hover(_) | Action::Resize(_));
                 self.editor.apply(action);
+                match self.editor.take_hover() {
+                    Some(hover) => self.hover_changed(hover),
+                    None if !keeps_preview => self.preview = None,
+                    None => {}
+                }
+                if !passive {
+                    self.refresh_completion();
+                    self.request_embeds();
+                }
                 let edited = self.editor.editor().revision() != before;
                 if edited && self.workspace.as_ref().is_some_and(Workspace::can_autosave) {
                     self.autosave.touch(Instant::now());
+                }
+                if let Some(request) = self.editor.take_link_request() {
+                    self.follow_link(request);
                 }
             }
             Message::ThemeReloaded(theme) => self.apply_theme(theme),
@@ -531,10 +569,13 @@ impl Samar {
                 fresh.set_syntax(Some(style::syntax_colors(&self.theme)));
                 fresh.set_mode(self.editor_mode);
                 fresh.set_images(self.images.clone());
+                fresh.set_preview_delay(self.link_preview);
                 self.navigate(|ws, editor| ws.split(direction, fresh, editor));
             }
             Message::FocusOtherGroup => self.navigate(Workspace::focus_other_group),
             Message::CloseGroup => self.navigate(Workspace::close_group),
+            // Najetí na odkaz v druhém panelu ho neaktivuje a náhled tam nemá smysl.
+            Message::OtherEditor(Action::Hover(_)) => {}
             Message::OtherEditor(action) => {
                 // Změna velikosti a posun kolečkem patří panelu, ne jeho aktivaci.
                 if matches!(action, Action::Resize(_) | Action::Scroll(_)) {
@@ -584,6 +625,10 @@ impl Samar {
                 }
             }
             Message::Noop => {}
+            Message::CompletionMove(delta) => self.move_completion(delta),
+            Message::CompletionAccept => self.accept_completion(None),
+            Message::CompletionClose => self.close_completion(),
+            Message::CompletionPick(index) => self.accept_completion(Some(index)),
             Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
             Message::ActivateTab(index) => {
                 self.navigate(|ws, editor| ws.activate_tab(index, editor))
@@ -704,10 +749,17 @@ impl Samar {
             IndexEvent::Synced(report) => {
                 self.index_status =
                     IndexStatus::Ready(report.added + report.updated + report.unchanged);
+                self.reload_embeds();
+                self.refresh_panel();
             }
-            // Dílčí aktualizace po změně souboru nemění počet ani nezdržuje.
-            IndexEvent::Updated => {}
+            // Dílčí aktualizace po změně souboru nemění počet ani nezdržuje, jen obnoví embedy
+            // a pravý panel.
+            IndexEvent::Updated => {
+                self.reload_embeds();
+                self.refresh_panel();
+            }
             IndexEvent::Found { id, hits } => self.search_found(id, hits),
+            IndexEvent::Answered { id, answer } => self.index_answered(id, answer),
             IndexEvent::Failed(error) => self.index_status = IndexStatus::Failed(error),
         }
     }
@@ -718,6 +770,8 @@ impl Samar {
         };
         self.notice = workspace.open_note(relative, &mut self.editor).err();
         self.autosave.clear();
+        self.request_embeds();
+        self.refresh_panel();
     }
 
     /// Escape a šipky ovládají okno i z pole dotazu, které je bere; ostatní zkratky platí jen
@@ -730,7 +784,17 @@ impl Samar {
     ) -> Task<Message> {
         use iced::keyboard::Key;
         use iced::keyboard::key::Named;
+        let popup = self
+            .completion
+            .as_ref()
+            .is_some_and(completion::Completion::is_visible);
         let overlay = match key {
+            Key::Named(Named::ArrowUp) if popup && !handled => Some(Message::CompletionMove(-1)),
+            Key::Named(Named::ArrowDown) if popup && !handled => Some(Message::CompletionMove(1)),
+            Key::Named(Named::Enter | Named::Tab) if popup && !handled => {
+                Some(Message::CompletionAccept)
+            }
+            Key::Named(Named::Escape) if popup => Some(Message::CompletionClose),
             Key::Named(Named::Escape) if self.overlay.is_none() && self.find.is_some() => {
                 Some(Message::CloseFind)
             }
@@ -799,13 +863,16 @@ impl Samar {
             return;
         };
         self.images = Some(workspace.image_loader());
+        self.link_preview = workspace.link_preview();
         self.editor.set_images(self.images.clone());
+        self.editor.set_preview_delay(self.link_preview);
         if let Some(editor) = self
             .workspace
             .as_mut()
             .and_then(Workspace::parked_editor_mut)
         {
             editor.set_images(self.images.clone());
+            editor.set_preview_delay(self.link_preview);
         }
     }
 
@@ -847,6 +914,9 @@ impl Samar {
         };
         self.notice = action(workspace, &mut self.editor).err();
         self.autosave.clear();
+        self.close_completion();
+        self.request_embeds();
+        self.refresh_panel();
     }
 
     fn save_recent(&mut self) {

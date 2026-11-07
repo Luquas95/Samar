@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use samar_core::{EventKind, Vault, VaultEvent};
-use samar_index::{Index, IndexEvent, Indexer, Progress, SyncReport};
+use samar_index::{Answer, Index, IndexEvent, Indexer, Lookup, Progress, SyncReport};
 
 fn write(vault: &Vault, relative: &str, text: &str) {
     let path = vault.root().join(relative);
@@ -405,4 +405,197 @@ fn indexer_answers_only_the_latest_search_of_a_burst() {
     }
     // Druhé hledání je vždy zodpovězeno; první jen když ho vlákno stihlo před zařazením druhého.
     assert_eq!(answers.last(), Some(&(2, 1)));
+}
+
+fn linked_vault() -> (tempfile::TempDir, Vault, Index) {
+    let (dir, vault) = vault();
+    write(
+        &vault,
+        "Samar.md",
+        "---\naliases: [Notes]\n---\n# Samar\nÚvod\n\n## Cíl\nPoznámkový nástroj ^cil\n\n## Konec\nHotovo\n",
+    );
+    write(
+        &vault,
+        "Deník.md",
+        "Dnes jsem psal o Samar a [[Samar]] a o notes.\n",
+    );
+    write(
+        &vault,
+        "Nápady.md",
+        "Zmínka o samar bez odkazu, jinak Samarkand ne. A [[Jiná|Samar]] taky ne.\nA ještě notes.\n",
+    );
+    write(&vault, "Jiná.md", "# Jiná\n[[Samar#Cíl]] ![[Neexistuje]]\n");
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+    (dir, vault, index)
+}
+
+#[test]
+fn outgoing_links_come_with_their_resolved_targets() {
+    let (_dir, _vault, index) = linked_vault();
+    let out = index.outgoing("Jiná.md").unwrap();
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[0].resolved.as_deref(), Some("Samar.md"));
+    assert_eq!(out[0].heading.as_deref(), Some("Cíl"));
+    assert_eq!(out[1].kind, "embed");
+    assert_eq!(out[1].resolved, None);
+    assert!(index.outgoing("Neznámá.md").unwrap().is_empty());
+}
+
+#[test]
+fn resolve_link_follows_the_same_rules_as_the_index() {
+    let (_dir, _vault, index) = linked_vault();
+    assert_eq!(
+        index.resolve_link("samar").unwrap().as_deref(),
+        Some("Samar.md")
+    );
+    assert_eq!(
+        index.resolve_link("Notes").unwrap().as_deref(),
+        Some("Samar.md")
+    );
+    assert_eq!(index.resolve_link("Nikde").unwrap(), None);
+}
+
+#[test]
+fn unlinked_mentions_skip_linking_notes_links_and_longer_words() {
+    let (_dir, _vault, index) = linked_vault();
+    let mentions = index.unlinked_mentions("Samar.md", 50).unwrap();
+    let paths: Vec<_> = mentions.iter().map(|m| m.path.as_str()).collect();
+    // Deník na Samar odkazuje, Jiná také; zbývá jen Nápady (název i alias).
+    assert_eq!(paths, ["Nápady.md"]);
+    assert!(mentions[0].snippet.contains("samar bez odkazu"));
+    assert_eq!(mentions[0].pos, "Zmínka o ".len());
+}
+
+#[test]
+fn suggests_notes_and_aliases_by_fuzzy_query() {
+    let (_dir, _vault, index) = linked_vault();
+    let hits = index.suggest_notes("sam", 10).unwrap();
+    assert_eq!(hits[0].path, "Samar.md");
+    assert_eq!(hits[0].alias, None);
+    assert_eq!(hits[0].link, "Samar");
+    let by_alias = index.suggest_notes("notes", 10).unwrap();
+    assert_eq!(by_alias[0].alias.as_deref(), Some("Notes"));
+    assert_eq!(by_alias[0].path, "Samar.md");
+    let all = index.suggest_notes("", 10).unwrap();
+    assert!(all.len() >= 4);
+    assert!(index.suggest_notes("zzzz", 10).unwrap().is_empty());
+}
+
+#[test]
+fn outline_lists_headings_and_blocks_from_disk() {
+    let (_dir, _vault, index) = linked_vault();
+    let outline = index.outline("Samar.md").unwrap();
+    assert_eq!(outline.headings, ["Samar", "Cíl", "Konec"]);
+    assert_eq!(outline.blocks.len(), 1);
+    assert_eq!(outline.blocks[0].id, "cil");
+    assert_eq!(outline.blocks[0].preview, "Poznámkový nástroj");
+    assert_eq!(index.outline("Nikde.md").unwrap(), Default::default());
+}
+
+#[test]
+fn excerpts_cover_notes_sections_and_blocks() {
+    let (_dir, _vault, index) = linked_vault();
+    let note = index
+        .excerpt("Deník.md", "Samar", None, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(note.path, "Samar.md");
+    assert!(
+        note.text.starts_with("# Samar"),
+        "bez frontmatteru: {note:?}"
+    );
+    assert!(!note.fragment_missing);
+
+    let section = index
+        .excerpt("Deník.md", "Samar", Some("cíl"), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(section.text, "## Cíl\nPoznámkový nástroj ^cil");
+
+    let block = index
+        .excerpt("Deník.md", "Samar", None, Some("cil"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(block.text, "Poznámkový nástroj");
+
+    let own = index
+        .excerpt("Samar.md", "", Some("Konec"), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(own.text, "## Konec\nHotovo");
+
+    let missing = index
+        .excerpt("Deník.md", "Samar", Some("Nic"), None)
+        .unwrap()
+        .unwrap();
+    assert!(missing.fragment_missing);
+    assert!(
+        index
+            .excerpt("Deník.md", "Nikde", None, None)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn indexer_answers_lookups_in_order() {
+    let (_dir, vault) = vault();
+    write(&vault, "a.md", "# A\n[[b]]");
+    write(&vault, "b.md", "x");
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let indexer = Indexer::spawn(&vault, move |event| {
+        let _ = tx.lock().unwrap().send(event);
+    });
+    loop {
+        let event = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        if matches!(event, IndexEvent::Synced(_)) {
+            break;
+        }
+    }
+    indexer.lookup(1, Lookup::Resolve("B".into()));
+    indexer.lookup(2, Lookup::Backlinks("b.md".into()));
+    indexer.lookup(3, Lookup::Outgoing("a.md".into()));
+    let mut answers = Vec::new();
+    while answers.len() < 3 {
+        if let IndexEvent::Answered { id, answer } =
+            rx.recv_timeout(Duration::from_secs(10)).unwrap()
+        {
+            answers.push((id, answer.unwrap()));
+        }
+    }
+    assert_eq!(answers[0], (1, Answer::Resolved(Some("b.md".into()))));
+    assert!(matches!(&answers[1], (2, Answer::Backlinks(b)) if b[0].path == "a.md"));
+    assert!(matches!(&answers[2], (3, Answer::Outgoing(o)) if o.len() == 1));
+}
+
+#[test]
+fn suggestions_use_the_full_path_only_for_ambiguous_names() {
+    let (_dir, vault) = vault();
+    write(&vault, "Práce/Plán.md", "# Plán");
+    write(&vault, "Domov/Plán.md", "# Plán");
+    write(&vault, "Jedinečná.md", "x");
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+    let links: Vec<_> = index
+        .suggest_notes("", 10)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.link)
+        .collect();
+    assert!(links.contains(&"Jedinečná".to_owned()), "{links:?}");
+    assert!(links.contains(&"Práce/Plán".to_owned()), "{links:?}");
+    assert!(links.contains(&"Domov/Plán".to_owned()), "{links:?}");
+    assert_eq!(
+        index
+            .outline_of("Jedinečná.md", "Domov/Plán")
+            .unwrap()
+            .headings,
+        ["Plán"]
+    );
+    assert_eq!(
+        index.outline_of("Jedinečná.md", "").unwrap().headings.len(),
+        0
+    );
 }

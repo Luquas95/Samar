@@ -3,12 +3,16 @@
 //! Model textu žije v `samar-editor`; tady je stav sazby ([`EditorState`]) a widget, který ho
 //! kreslí a překládá vstup na [`Action`].
 
+mod embeds;
 mod images;
+mod links;
 pub(crate) mod state;
 mod syntax;
 mod widget;
 
+pub use embeds::{EmbedKey, Embedded, display_lines, drop_leading_title};
 pub use images::ImageLoader;
+pub use links::{HoverLink, LinkRequest};
 pub use state::{Action, EditorState};
 pub use syntax::SyntaxColors;
 pub use widget::{Colors, editor};

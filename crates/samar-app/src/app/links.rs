@@ -1,0 +1,154 @@
+//! Sledování odkazů: klik v režimu čtení a Ctrl+klik otevřou cíl (v novém tabu), případně
+//! skočí na nadpis nebo blok. Cíl se rozpoznává v indexu na pozadí, odpověď přijde jako událost.
+
+use std::collections::HashMap;
+
+use samar_index::{Answer, Lookup};
+
+use super::Samar;
+use crate::editor_view::{EmbedKey, Embedded, LinkRequest};
+
+/// Na co se čeká z indexu.
+#[derive(Debug)]
+pub(super) enum Pending {
+    /// Rozpoznání cíle odkazu, který uživatel otevřel.
+    Follow {
+        new_tab: bool,
+        heading: Option<String>,
+        block: Option<String>,
+    },
+    /// Nabídka doplňování `[[`.
+    Complete,
+    /// Obsah embedu poznámky v editoru.
+    Embed(EmbedKey),
+    /// Obsah náhledu odkazu po najetí myší.
+    Preview,
+    /// Jedna část pravého panelu s odkazy.
+    Panel(super::panel::Part),
+}
+
+/// Otevřené dotazy do indexu podle čísla; odpověď se spáruje podle `id`.
+#[derive(Debug, Default)]
+pub(super) struct Lookups {
+    next: u64,
+    pending: HashMap<u64, Pending>,
+}
+
+impl Samar {
+    /// Vyšle dotaz do indexu a zapamatuje si, co s odpovědí. Vrací jeho číslo, když index běží.
+    pub(super) fn ask_index(&mut self, lookup: Lookup, pending: Pending) -> Option<u64> {
+        let indexer = self.indexer.as_ref()?;
+        self.lookups.next += 1;
+        let id = self.lookups.next;
+        self.lookups.pending.insert(id, pending);
+        indexer.lookup(id, lookup);
+        Some(id)
+    }
+
+    /// Otevře cíl odkazu, na který uživatel kliknul.
+    pub(super) fn follow_link(&mut self, request: LinkRequest) {
+        let LinkRequest { link, new_tab } = request;
+        if link.target.is_empty() {
+            // `[[#Nadpis]]`: odkaz v rámci stejné poznámky.
+            self.jump_to_fragment(link.heading.as_deref(), link.block.as_deref());
+            return;
+        }
+        let pending = Pending::Follow {
+            new_tab,
+            heading: link.heading,
+            block: link.block,
+        };
+        if self
+            .ask_index(Lookup::Resolve(link.target), pending)
+            .is_none()
+        {
+            self.notice = Some("Index vaultu neběží, odkaz nejde otevřít.".into());
+        }
+    }
+
+    /// Poznámky se změnily: obsah embedů se načte znovu, dosavadní zůstává vidět.
+    pub(super) fn reload_embeds(&mut self) {
+        self.editor.refresh_embeds();
+        self.request_embeds();
+    }
+
+    /// Zeptá se indexu na obsah embedů poznámek, které editor ještě nezná.
+    pub(super) fn request_embeds(&mut self) {
+        let from = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.note())
+            .map(|note| note.relative().to_owned())
+            .unwrap_or_default();
+        for key in self.editor.wanted_embeds() {
+            let lookup = Lookup::Excerpt {
+                from: from.clone(),
+                target: key.target.clone(),
+                heading: key.heading.clone(),
+                block: key.block.clone(),
+            };
+            self.ask_index(lookup, Pending::Embed(key));
+        }
+    }
+
+    /// Zpracuje odpověď indexu, která patří některému z čekajících dotazů.
+    pub(super) fn index_answered(&mut self, id: u64, answer: Result<Answer, String>) {
+        let Some(pending) = self.lookups.pending.remove(&id) else {
+            return;
+        };
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                self.notice = Some(error);
+                return;
+            }
+        };
+        let pending = match pending {
+            Pending::Complete => return self.completion_answered(id, answer),
+            Pending::Preview => return self.preview_answered(id, answer),
+            Pending::Panel(part) => return self.panel_answered(part, id, answer),
+            Pending::Embed(key) => {
+                if let Answer::Excerpt(excerpt) = answer {
+                    self.editor.set_embed(
+                        key,
+                        excerpt.map(|e| Embedded {
+                            title: e.title,
+                            text: e.text,
+                            fragment_missing: e.fragment_missing,
+                        }),
+                    );
+                }
+                return;
+            }
+            follow @ Pending::Follow { .. } => follow,
+        };
+        let (
+            Pending::Follow {
+                new_tab,
+                heading,
+                block,
+            },
+            Answer::Resolved(path),
+        ) = (pending, answer)
+        else {
+            return;
+        };
+        match path {
+            Some(path) => {
+                if new_tab {
+                    self.open_note_in_new_tab(&path);
+                } else {
+                    self.open_note(&path);
+                }
+                self.jump_to_fragment(heading.as_deref(), block.as_deref());
+            }
+            None => self.notice = Some("Cíl odkazu v tomto vaultu neexistuje.".into()),
+        }
+    }
+
+    fn jump_to_fragment(&mut self, heading: Option<&str>, block: Option<&str>) {
+        if (heading.is_some() || block.is_some()) && !self.editor.goto_fragment(heading, block) {
+            self.notice = Some("Nadpis nebo blok z odkazu v poznámce není.".into());
+        }
+    }
+}

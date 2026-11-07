@@ -1,0 +1,242 @@
+//! Pravý panel: zpětné odkazy, nepropojené zmínky a odchozí odkazy otevřené poznámky.
+//! Data dodává index na pozadí; panel se obnoví při změně poznámky a po každé změně indexu.
+
+use iced::widget::{column, container, scrollable};
+use iced::{Element, Length};
+use samar_index::{Answer, Backlink, Lookup, Mention, OutgoingLink};
+
+use super::links::Pending;
+use super::{Message, Samar};
+use crate::style;
+
+/// Nejvíc nepropojených zmínek v panelu.
+const MENTION_LIMIT: usize = 50;
+
+/// Která část panelu čeká na odpověď.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Part {
+    Backlinks,
+    Mentions,
+    Outgoing,
+}
+
+/// Obsah panelu pro jednu poznámku.
+#[derive(Debug, Default)]
+pub(super) struct Panel {
+    /// Poznámka, ke které data patří.
+    path: String,
+    /// Čísla dotazů, na jejichž odpověď se čeká (zpětné odkazy, zmínky, odchozí).
+    requests: [u64; 3],
+    backlinks: Vec<Backlink>,
+    mentions: Vec<Mention>,
+    outgoing: Vec<OutgoingLink>,
+}
+
+impl Samar {
+    /// Znovu se zeptá indexu na odkazy aktivní poznámky; bez poznámky panel vyprázdní.
+    pub(super) fn refresh_panel(&mut self) {
+        let Some(path) = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.note())
+            .map(|note| note.relative().to_owned())
+        else {
+            self.panel = Panel::default();
+            return;
+        };
+        if self.panel.path != path {
+            // Jiná poznámka: staré řádky nemají zůstat vidět, dokud nepřijdou nové.
+            self.panel = Panel {
+                path: path.clone(),
+                ..Panel::default()
+            };
+        }
+        let asks = [
+            (Part::Backlinks, Lookup::Backlinks(path.clone())),
+            (
+                Part::Mentions,
+                Lookup::Mentions {
+                    path: path.clone(),
+                    limit: MENTION_LIMIT,
+                },
+            ),
+            (Part::Outgoing, Lookup::Outgoing(path)),
+        ];
+        for (part, lookup) in asks {
+            if let Some(id) = self.ask_index(lookup, Pending::Panel(part)) {
+                self.panel.requests[part as usize] = id;
+            }
+        }
+    }
+
+    pub(super) fn panel_answered(&mut self, part: Part, id: u64, answer: Answer) {
+        if self.panel.requests[part as usize] != id {
+            return;
+        }
+        match (part, answer) {
+            (Part::Backlinks, Answer::Backlinks(links)) => self.panel.backlinks = links,
+            (Part::Mentions, Answer::Mentions(mentions)) => self.panel.mentions = mentions,
+            (Part::Outgoing, Answer::Outgoing(links)) => self.panel.outgoing = links,
+            _ => {}
+        }
+    }
+
+    /// Obsah pravého panelu.
+    pub(crate) fn right_panel(&self) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        if self.panel.path.is_empty() {
+            return self.padded_panel(self.label("Žádná poznámka", colors.muted));
+        }
+        let mut body = column![].spacing(2);
+
+        body = body.push(self.section("Zpětné odkazy", self.panel.backlinks.len()));
+        for (path, count) in grouped(&self.panel.backlinks) {
+            let label = if count > 1 {
+                format!("{} ({count})", note_name(&path))
+            } else {
+                note_name(&path).to_owned()
+            };
+            body = body.push(self.row(label, Some(path)));
+        }
+
+        body = body.push(self.section("Nepropojené zmínky", self.panel.mentions.len()));
+        for mention in &self.panel.mentions {
+            body = body.push(self.row(
+                note_name(&mention.path).to_owned(),
+                Some(mention.path.clone()),
+            ));
+            body = body.push(self.label(mention.snippet.clone(), colors.muted));
+        }
+
+        body = body.push(self.section("Odchozí odkazy", self.panel.outgoing.len()));
+        for link in &self.panel.outgoing {
+            let mut label = link.target.clone();
+            if let Some(heading) = &link.heading {
+                label = format!("{label}#{heading}");
+            } else if let Some(block) = &link.block {
+                label = format!("{label}#^{block}");
+            }
+            if label.is_empty() {
+                label = "(tato poznámka)".to_owned();
+            }
+            match &link.resolved {
+                Some(path) => body = body.push(self.row(label, Some(path.clone()))),
+                None => {
+                    body = body.push(self.label(format!("{label} (neexistuje)"), colors.warning))
+                }
+            }
+        }
+
+        let theme = self.theme.clone();
+        let base = self.theme();
+        self.padded_panel(
+            scrollable(body)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_, status| style::scroll(&theme, &base, status)),
+        )
+    }
+
+    fn section(&self, title: &str, count: usize) -> Element<'_, Message> {
+        container(self.label(format!("{title} · {count}"), self.theme.colors.accent))
+            .padding([8, 0])
+            .into()
+    }
+
+    fn row(&self, label: String, target: Option<String>) -> Element<'_, Message> {
+        match target {
+            Some(path) => self.link(label, false, Message::OpenNote(path)),
+            None => self.label(label, self.theme.colors.muted),
+        }
+    }
+
+    fn padded_panel<'a>(&self, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+        container(content)
+            .padding(12)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+}
+
+/// Zpětné odkazy po poznámkách: cesta a počet odkazů z ní.
+fn grouped(backlinks: &[Backlink]) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for link in backlinks {
+        match out.last_mut() {
+            Some((path, count)) if *path == link.path => *count += 1,
+            _ => out.push((link.path.clone(), 1)),
+        }
+    }
+    out
+}
+
+fn note_name(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.strip_suffix(".md").unwrap_or(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn backlink(path: &str) -> Backlink {
+        Backlink {
+            path: path.into(),
+            kind: "wiki".into(),
+            pos: 0,
+            heading: None,
+            block: None,
+        }
+    }
+
+    #[test]
+    fn backlinks_are_grouped_by_note() {
+        let links = [backlink("A.md"), backlink("A.md"), backlink("B/C.md")];
+        assert_eq!(
+            grouped(&links),
+            [("A.md".to_owned(), 2), ("B/C.md".to_owned(), 1)]
+        );
+        assert_eq!(note_name("B/C.md"), "C");
+    }
+
+    #[test]
+    fn the_panel_follows_the_open_note_and_ignores_stale_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("A.md"), "[[B]]").unwrap();
+        std::fs::write(dir.path().join("B.md"), "x").unwrap();
+        let (mut app, _) = Samar::with_theme_path(None, "");
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        assert!(app.panel.path.is_empty());
+
+        app.open_note("A.md");
+        assert_eq!(app.panel.path, "A.md");
+        let ids = app.panel.requests;
+        assert!(ids.iter().all(|id| *id > 0), "{ids:?}");
+
+        let link = OutgoingLink {
+            kind: "wiki".into(),
+            target: "B".into(),
+            heading: None,
+            block: None,
+            alias: None,
+            pos: 0,
+            resolved: Some("B.md".into()),
+        };
+        app.panel_answered(
+            Part::Outgoing,
+            ids[2] + 50,
+            Answer::Outgoing(vec![link.clone()]),
+        );
+        assert!(
+            app.panel.outgoing.is_empty(),
+            "odpověď na cizí dotaz se zahodí"
+        );
+        app.panel_answered(Part::Outgoing, ids[2], Answer::Outgoing(vec![link]));
+        assert_eq!(app.panel.outgoing.len(), 1);
+
+        app.open_note("B.md");
+        assert_eq!(app.panel.path, "B.md");
+        assert!(app.panel.outgoing.is_empty(), "řádky staré poznámky zmizí");
+    }
+}
