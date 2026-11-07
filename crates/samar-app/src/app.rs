@@ -25,6 +25,7 @@ mod find;
 mod keys;
 mod links;
 mod palette;
+mod panel;
 mod preview;
 pub(crate) mod tree;
 
@@ -271,6 +272,8 @@ pub(crate) struct Samar {
     close_blocked: bool,
     /// Zkratky navigace: výchozí s přepsáním z `[keys]` v `config.toml` otevřeného vaultu.
     pub(crate) keymap: Keymap,
+    /// Obsah pravého panelu: zpětné odkazy, zmínky a odchozí odkazy.
+    panel: panel::Panel,
     /// Náhled cíle odkazu pod myší, je-li otevřený.
     preview: Option<preview::Preview>,
     /// Prodleva náhledu odkazu po najetí myší z `config.toml` vaultu; `None` = vypnutý.
@@ -358,6 +361,7 @@ impl Samar {
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
             find: None,
             completion: None,
+            panel: panel::Panel::default(),
             preview: None,
             link_preview: None,
         };
@@ -746,9 +750,14 @@ impl Samar {
                 self.index_status =
                     IndexStatus::Ready(report.added + report.updated + report.unchanged);
                 self.reload_embeds();
+                self.refresh_panel();
             }
-            // Dílčí aktualizace po změně souboru nemění počet ani nezdržuje, jen obnoví embedy.
-            IndexEvent::Updated => self.reload_embeds(),
+            // Dílčí aktualizace po změně souboru nemění počet ani nezdržuje, jen obnoví embedy
+            // a pravý panel.
+            IndexEvent::Updated => {
+                self.reload_embeds();
+                self.refresh_panel();
+            }
             IndexEvent::Found { id, hits } => self.search_found(id, hits),
             IndexEvent::Answered { id, answer } => self.index_answered(id, answer),
             IndexEvent::Failed(error) => self.index_status = IndexStatus::Failed(error),
@@ -762,6 +771,7 @@ impl Samar {
         self.notice = workspace.open_note(relative, &mut self.editor).err();
         self.autosave.clear();
         self.request_embeds();
+        self.refresh_panel();
     }
 
     /// Escape a šipky ovládají okno i z pole dotazu, které je bere; ostatní zkratky platí jen
@@ -906,6 +916,7 @@ impl Samar {
         self.autosave.clear();
         self.close_completion();
         self.request_embeds();
+        self.refresh_panel();
     }
 
     fn save_recent(&mut self) {
