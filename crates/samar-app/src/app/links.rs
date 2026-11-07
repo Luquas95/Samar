@@ -17,6 +17,8 @@ pub(super) enum Pending {
         heading: Option<String>,
         block: Option<String>,
     },
+    /// Nabídka doplňování `[[`.
+    Complete,
 }
 
 /// Otevřené dotazy do indexu podle čísla; odpověď se spáruje podle `id`.
@@ -27,16 +29,14 @@ pub(super) struct Lookups {
 }
 
 impl Samar {
-    /// Vyšle dotaz do indexu a zapamatuje si, co s odpovědí. `false`, když index neběží.
-    pub(super) fn ask_index(&mut self, lookup: Lookup, pending: Pending) -> bool {
-        let Some(indexer) = &self.indexer else {
-            return false;
-        };
+    /// Vyšle dotaz do indexu a zapamatuje si, co s odpovědí. Vrací jeho číslo, když index běží.
+    pub(super) fn ask_index(&mut self, lookup: Lookup, pending: Pending) -> Option<u64> {
+        let indexer = self.indexer.as_ref()?;
         self.lookups.next += 1;
         let id = self.lookups.next;
         self.lookups.pending.insert(id, pending);
         indexer.lookup(id, lookup);
-        true
+        Some(id)
     }
 
     /// Otevře cíl odkazu, na který uživatel kliknul.
@@ -52,7 +52,10 @@ impl Samar {
             heading: link.heading,
             block: link.block,
         };
-        if !self.ask_index(Lookup::Resolve(link.target), pending) {
+        if self
+            .ask_index(Lookup::Resolve(link.target), pending)
+            .is_none()
+        {
             self.notice = Some("Index vaultu neběží, odkaz nejde otevřít.".into());
         }
     }
@@ -69,6 +72,10 @@ impl Samar {
                 return;
             }
         };
+        if matches!(pending, Pending::Complete) {
+            self.completion_answered(id, answer);
+            return;
+        }
         let (
             Pending::Follow {
                 new_tab,

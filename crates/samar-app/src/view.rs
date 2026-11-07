@@ -433,7 +433,11 @@ impl Samar {
             };
             let colors = self.editor_colors(text, cursor);
             if is_active {
-                editor_view::editor(editor, colors, Message::Editor)
+                let widget = editor_view::editor(editor, colors, Message::Editor);
+                match self.completion_popup() {
+                    Some(popup) => iced::widget::stack![widget, popup].into(),
+                    None => widget,
+                }
             } else {
                 editor_view::editor(editor, colors, Message::OtherEditor)
             }

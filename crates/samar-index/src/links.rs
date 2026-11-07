@@ -51,6 +51,8 @@ pub struct Mention {
 pub struct NoteSuggestion {
     pub path: String,
     pub title: String,
+    /// Co se vloží do `[[…]]`: nejkratší jednoznačný název (jinak cesta bez `.md`).
+    pub link: String,
     /// Alias z frontmatteru, který dotaz trefil; text odkazu pak bude `[[cesta|alias]]`.
     pub alias: Option<String>,
 }
@@ -180,6 +182,18 @@ impl Index {
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_, _>>()?;
         let (ids, aliases) = self.names()?;
+        let mut stems: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for (path, _) in &files {
+            *stems.entry(file_stem(path).to_lowercase()).or_default() += 1;
+        }
+        let link_of = |path: &str| {
+            let stem = file_stem(path);
+            if stems.get(&stem.to_lowercase()).copied().unwrap_or(0) > 1 {
+                path.strip_suffix(".md").unwrap_or(path).to_owned()
+            } else {
+                stem.to_owned()
+            }
+        };
         let mut candidates: Vec<(String, NoteSuggestion)> = files
             .iter()
             .map(|(path, title)| {
@@ -188,6 +202,7 @@ impl Index {
                     NoteSuggestion {
                         path: path.clone(),
                         title: title.clone(),
+                        link: link_of(path),
                         alias: None,
                     },
                 )
@@ -206,6 +221,7 @@ impl Index {
                 NoteSuggestion {
                     path: path.clone(),
                     title,
+                    link: link_of(path),
                     alias: Some(alias.clone()),
                 },
             ));
@@ -235,6 +251,16 @@ impl Index {
             })
             .collect();
         Ok(Outline { headings, blocks })
+    }
+
+    /// Nadpisy a bloky poznámky, na kterou míří `target` (prázdný = poznámka `from`).
+    pub fn outline_of(&self, from: &str, target: &str) -> Result<Outline, IndexError> {
+        let path = if target.is_empty() {
+            Some(from.to_owned())
+        } else {
+            self.resolve_link(target)?
+        };
+        path.map_or_else(|| Ok(Outline::default()), |path| self.outline(&path))
     }
 
     /// Obsah, na který míří odkaz `[[target#heading]]` nebo `[[target#^block]]`, pro embed a náhled.
