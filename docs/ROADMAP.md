@@ -117,8 +117,8 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [ ] Callouty `> [!note]`, sbalitelné
 
 ### 2.3 Režim čtení
-- [ ] Plně vykreslený dokument
-- [ ] Výchozí režim podle složky, vzoru nebo frontmatteru (Current View)
+- [x] Plně vykreslený dokument
+- [x] Výchozí režim podle složky, vzoru nebo frontmatteru (Current View)
 
 ### 2.4 Odkazy
 - [ ] Doplňování `[[` (soubory, nadpisy `#`, bloky `^`)
