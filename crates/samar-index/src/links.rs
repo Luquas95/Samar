@@ -75,6 +75,7 @@ pub struct BlockSuggestion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Excerpt {
     pub path: String,
+    /// Název souboru bez složek a přípony.
     pub title: String,
     /// Zdrojový Markdown úryvku bez frontmatteru.
     pub text: String,
@@ -292,11 +293,7 @@ impl Index {
         };
         let fragment_missing = range.is_none();
         let range = range.unwrap_or(body_start..text.len());
-        let title = doc
-            .headings
-            .iter()
-            .find(|h| h.level == 1)
-            .map_or_else(|| file_stem(&path).to_owned(), |h| h.text.clone());
+        let title = file_stem(&path).to_owned();
         Ok(Some(Excerpt {
             text: text[range].trim().to_owned(),
             path,
