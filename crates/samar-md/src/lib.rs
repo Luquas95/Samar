@@ -8,6 +8,7 @@
 //! wikilinky, embedy, tagy, ID bloků a úkoly s metadaty (syntaxe pluginu Tasks) se hledají
 //! nad zdrojovým textem mimo kód, aby fungovaly i tam, kde je CommonMark nezná.
 
+mod code;
 mod format;
 mod frontmatter;
 mod highlight;
@@ -20,6 +21,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag as MdTag, TagEnd};
 
+pub use code::{Code, Token};
 pub use format::{Decoration, TextEdit, decorate};
 pub use frontmatter::{Frontmatter, Property};
 pub use highlight::{

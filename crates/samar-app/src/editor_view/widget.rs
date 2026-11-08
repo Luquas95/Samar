@@ -81,6 +81,17 @@ impl<Message> EditorWidget<'_, Message> {
             })
     }
 
+    /// Tlačítko „kopírovat“ pod bodem (relativním k widgetu): řádek úvodní ohrady bloku.
+    fn copy_at(&self, point: Point) -> Option<usize> {
+        self.state
+            .decorations()
+            .into_iter()
+            .find_map(|decor| match decor {
+                Decor::Copy { rect, line, .. } if rect.contains(point) => Some(line),
+                _ => None,
+            })
+    }
+
     /// Zaškrtávátko úkolu pod bodem (relativním k widgetu).
     fn task_at(&self, point: Point) -> Option<TaskRect> {
         self.state
@@ -234,6 +245,15 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                         if let Some(line) = self.fold_at(point) {
                             local.dragging = false;
                             publish(shell, Action::ToggleFold(line));
+                            shell.capture_event();
+                            return;
+                        }
+                        if let Some(line) = self.copy_at(point) {
+                            local.dragging = false;
+                            if let Some(code) = self.state.code_text(line) {
+                                clipboard.write(clipboard::Kind::Standard, code);
+                                publish(shell, Action::Copied(line));
+                            }
                             shell.capture_event();
                             return;
                         }
@@ -453,6 +473,28 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                         },
                         Background::Color(Color::TRANSPARENT),
                     ),
+                    Decor::Copy {
+                        rect, text, done, ..
+                    } => {
+                        renderer.fill_text(
+                            Text {
+                                content: text,
+                                bounds: rect.size(),
+                                size: (self.state.font_size() * 0.85).into(),
+                                line_height: LineHeight::Absolute(rect.height.into()),
+                                font: self.state.font(),
+                                align_x: Alignment::Right,
+                                align_y: iced::alignment::Vertical::Center,
+                                shaping: Shaping::Advanced,
+                                wrapping: Wrapping::None,
+                            },
+                            Point::new(rect.x + rect.width - 8.0, rect.y + rect.height / 2.0)
+                                + offset,
+                            self.colors
+                                .tone(if done { Tone::Accent } else { Tone::Muted }),
+                            bounds,
+                        );
+                    }
                     Decor::Label {
                         rect,
                         text,
@@ -536,6 +578,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
         let over_task = cursor.position_in(layout.bounds()).is_some_and(|point| {
             self.task_at(point).is_some()
                 || self.fold_at(point).is_some()
+                || self.copy_at(point).is_some()
                 || (follows_links && self.state.link_at_point(point).is_some())
         });
         if over_task {
@@ -652,6 +695,7 @@ fn key_action(
             "z" => Some(Action::Undo),
             "y" => Some(Action::Redo),
             "d" => Some(Action::SelectNext),
+            "k" if !shift => Some(Action::CodeBlock),
             _ => None,
         };
     }

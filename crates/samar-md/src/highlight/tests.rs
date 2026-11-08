@@ -172,26 +172,102 @@ fn frontmatter_is_tracked_across_lines() {
 
 #[test]
 fn fenced_code_blocks_open_and_close_by_matching_fence() {
-    let (_, state) = spans_in("```rust", State::Normal, false);
-    assert_eq!(state, State::Fence('`', 3));
+    let (_, state) = spans_in("```text", State::Normal, false);
+    assert_eq!(state, State::Fence('`', 3, None));
     let (s, state) = spans_in("let x = **1**;", state, false);
     assert_eq!(s, [("let x = **1**;".into(), Class::Code, false, false)]);
-    assert_eq!(state, State::Fence('`', 3));
-    assert_eq!(spans_in("~~~", state, false).1, State::Fence('`', 3));
+    assert_eq!(state, State::Fence('`', 3, None));
+    assert_eq!(
+        spans_in("~~~", state.clone(), false).1,
+        State::Fence('`', 3, None)
+    );
     assert_eq!(spans_in("```", state, false).1, State::Normal);
     // Delší ohrada se zavře jen stejně dlouhou nebo delší.
     let (_, state) = spans_in("````", State::Normal, false);
-    assert_eq!(spans_in("```", state, false).1, state);
+    assert_eq!(spans_in("```", state.clone(), false).1, state);
     assert_eq!(spans_in("````", state, false).1, State::Normal);
     // Odsazení čtyř mezer není ohrada.
     assert_eq!(spans_in("    ```", State::Normal, false).1, State::Normal);
 }
 
 #[test]
+fn code_blocks_with_a_known_language_get_token_colors() {
+    let (marks, state) = analyze_line("```rust title=\"a.rs\"", State::Normal, false);
+    assert_eq!(marks.block, Some(LineBlock::FenceOpen));
+    assert_eq!(marks.code_language.as_deref(), Some("rust"));
+    assert!(matches!(state, State::Fence('`', 3, Some(_))));
+
+    let (marks, state) = analyze_line("let x = 1; // hotovo", state, false);
+    assert_eq!(marks.block, Some(LineBlock::Code));
+    assert_eq!(marks.code_language, None);
+    let classes: Vec<(&str, Class)> = marks
+        .segments
+        .iter()
+        .map(|s| {
+            (
+                "let x = 1; // hotovo".get(s.range.clone()).unwrap_or(""),
+                s.style.class,
+            )
+        })
+        .collect();
+    assert!(
+        classes.contains(&("let", Class::Token(Token::Keyword))),
+        "{classes:?}"
+    );
+    assert!(
+        classes.contains(&("1", Class::Token(Token::Number))),
+        "{classes:?}"
+    );
+    assert!(
+        classes.contains(&("// hotovo", Class::Token(Token::Comment))),
+        "{classes:?}"
+    );
+    // Obyčejný text bloku se zvýrazněným jazykem nemá barvu kódu.
+    assert!(classes.iter().all(|(_, class)| *class != Class::Code));
+
+    let (marks, state) = analyze_line("```", state, false);
+    assert_eq!(marks.block, Some(LineBlock::FenceClose));
+    assert_eq!(state, State::Normal);
+}
+
+#[test]
+fn code_blocks_without_a_known_language_keep_the_code_color() {
+    let (_, state) = analyze_line("```mermaid", State::Normal, false);
+    let (marks, _) = analyze_line("graph TD", state, false);
+    assert_eq!(marks.segments.len(), 1);
+    assert_eq!(marks.segments[0].style.class, Class::Code);
+}
+
+#[test]
+fn highlighter_recomputes_a_code_block_after_an_edit_inside_it() {
+    let mut lines = ["```js", "/* a", "b */ let c;", "let d;", "```"];
+    let mut highlighter = Highlighter::default();
+    highlighter.reset(lines.len());
+    let mut marks = vec![LineMarks::default(); lines.len()];
+    highlighter.update(0, lines.len(), |i| lines[i].to_owned(), |i, m| marks[i] = m);
+    let comment = |marks: &LineMarks| {
+        marks
+            .segments
+            .iter()
+            .any(|s| s.style.class == Class::Token(Token::Comment))
+    };
+    assert!(comment(&marks[2]));
+    // Po zavření komentáře na řádku 1 už řádek 2 komentář není a přepočítá se i dál.
+    lines[1] = "/* a */";
+    highlighter.splice(1, 1, 1);
+    highlighter.update(1, 1, |i| lines[i].to_owned(), |i, m| marks[i] = m);
+    assert!(comment(&marks[1]));
+    assert!(!comment(&marks[2]));
+}
+
+#[test]
 fn math_blocks_and_multiline_comments() {
     let (_, state) = spans_in("$$", State::Normal, false);
     assert_eq!(state, State::Math);
-    assert_eq!(spans_in("\\int x", state, false).0[0].1, Class::Code);
+    assert_eq!(
+        spans_in("\\int x", state.clone(), false).0[0].1,
+        Class::Code
+    );
     assert_eq!(spans_in("$$", state, false).1, State::Normal);
 
     let (s, state) = spans_in("text %% začátek", State::Normal, false);
@@ -421,7 +497,7 @@ fn other_lines_are_not_image_widgets() {
     assert_eq!(image("[[a.png]]"), None);
     // V bloku kódu je to jen text.
     assert!(
-        analyze_line("![[a.png]]", State::Fence('`', 3), false)
+        analyze_line("![[a.png]]", State::Fence('`', 3, None), false)
             .0
             .image
             .is_none()
@@ -452,15 +528,15 @@ fn rules_fences_and_frontmatter_tag_their_lines() {
         (Some(LineBlock::FrontmatterEnd), State::Normal)
     );
     assert_eq!(
-        block("```rust", State::Normal, false),
-        (Some(LineBlock::FenceOpen), State::Fence('`', 3))
+        block("```text", State::Normal, false),
+        (Some(LineBlock::FenceOpen), State::Fence('`', 3, None))
     );
     assert_eq!(
-        block("kód", State::Fence('`', 3), false),
-        (Some(LineBlock::Code), State::Fence('`', 3))
+        block("kód", State::Fence('`', 3, None), false),
+        (Some(LineBlock::Code), State::Fence('`', 3, None))
     );
     assert_eq!(
-        block("```", State::Fence('`', 3), false),
+        block("```", State::Fence('`', 3, None), false),
         (Some(LineBlock::FenceClose), State::Normal)
     );
     assert_eq!(block("text", State::Normal, false).0, None);

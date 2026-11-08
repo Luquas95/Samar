@@ -43,6 +43,7 @@ pub fn syntax_colors(
         strike: color(c.muted),
         frontmatter: color(c.muted),
         footnote: color(c.accent),
+        tokens: token_colors(theme),
         background: color(c.bg),
         default_fill: color(
             theme
@@ -51,6 +52,23 @@ pub fn syntax_colors(
                 .unwrap_or(theme.highlight.yellow),
         ),
         colored_tags: formatting.colored_tags,
+    }
+}
+
+/// Barvy zvýrazněného kódu z palety `[highlight]` motivu; komentáře a operátory tlumeně.
+fn token_colors(theme: &samar_theme::Theme) -> crate::editor_view::TokenColors {
+    let h = &theme.highlight;
+    crate::editor_view::TokenColors {
+        keyword: color(h.purple),
+        function: color(h.blue),
+        type_: color(h.cyan),
+        constant: color(h.orange),
+        number: color(h.orange),
+        string: color(h.green),
+        comment: color(theme.colors.muted),
+        operator: color(theme.colors.muted),
+        property: color(h.yellow),
+        variable: color(h.pink),
     }
 }
 
