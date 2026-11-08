@@ -519,3 +519,149 @@ fn the_quote_marker_of_a_callout_body_is_hidden() {
         .collect();
     assert_eq!(hidden, [">", "**", "**"]);
 }
+
+fn marks(line: &str) -> LineMarks {
+    analyze_line(line, State::Normal, false).0
+}
+
+fn text_of<'a>(line: &'a str, range: &Range<usize>) -> &'a str {
+    &line[range.clone()]
+}
+
+#[test]
+fn equals_highlight_has_a_default_fill_and_hides_its_markers() {
+    let line = "Běžné ==zvýraznění== v textu";
+    let marks = marks(line);
+    assert_eq!(marks.fills.len(), 1);
+    assert_eq!(text_of(line, &marks.fills[0].range), "zvýraznění");
+    assert_eq!(marks.fills[0].color, None);
+    assert_eq!(marks.hidden.len(), 2);
+}
+
+#[test]
+fn mark_tag_fills_with_its_background_and_hides_the_tags() {
+    let line = r#"a <mark style="background: #BBFABBA6;">zelená</mark> b"#;
+    let marks = marks(line);
+    assert_eq!(marks.fills.len(), 1);
+    assert_eq!(text_of(line, &marks.fills[0].range), "zelená");
+    assert_eq!(marks.fills[0].color, Some([0xbb, 0xfa, 0xbb, 0xa6]));
+    assert_eq!(marks.hidden.len(), 2);
+    assert!(marks.tints.is_empty());
+}
+
+#[test]
+fn span_and_font_tint_the_text() {
+    let line =
+        r##"<span style="color: #f9e2af">žlutý</span> a <font color="#f38ba8">růžový</font>"##;
+    let marks = marks(line);
+    assert_eq!(marks.tints.len(), 2);
+    assert_eq!(text_of(line, &marks.tints[0].range), "žlutý");
+    assert_eq!(marks.tints[0].color, [0xf9, 0xe2, 0xaf, 255]);
+    assert_eq!(text_of(line, &marks.tints[1].range), "růžový");
+    assert_eq!(marks.tints[1].color, [0xf3, 0x8b, 0xa8, 255]);
+    assert!(marks.fills.is_empty());
+}
+
+#[test]
+fn html_without_color_or_closing_tag_is_plain_text() {
+    assert!(marks("<mark>bez barvy</mark>").fills.is_empty());
+    assert!(
+        marks(r#"<mark style="background: #fff">nezavřené"#)
+            .fills
+            .is_empty()
+    );
+    assert!(
+        marks(r#"<span style="font-weight: bold">tučné</span>"#)
+            .tints
+            .is_empty()
+    );
+    assert!(marks("a < b a c > d").fills.is_empty());
+}
+
+#[test]
+fn colors_parse_from_hex_functions_and_names() {
+    assert_eq!(parse_color("#fff"), Some([255, 255, 255, 255]));
+    assert_eq!(parse_color(" #00AA00 "), Some([0, 170, 0, 255]));
+    assert_eq!(parse_color("#00aa0080"), Some([0, 170, 0, 128]));
+    assert_eq!(parse_color("rgb(1, 2, 3)"), Some([1, 2, 3, 255]));
+    assert_eq!(parse_color("rgba(1,2,3,0.5)"), Some([1, 2, 3, 128]));
+    assert_eq!(parse_color("Red"), Some([255, 0, 0, 255]));
+    assert_eq!(parse_color("#12"), None);
+    assert_eq!(parse_color("#ggg"), None);
+    assert_eq!(parse_color("neexistuje"), None);
+}
+
+#[test]
+fn tags_are_reported_with_their_names() {
+    let line = "Tagy #projekt, #stav/hotovo a #123 nebo URL a#ne";
+    let tags = marks(line).tags;
+    let names: Vec<_> = tags.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["projekt", "stav/hotovo"]);
+    assert_eq!(text_of(line, &tags[1].range), "#stav/hotovo");
+}
+
+#[test]
+fn footnote_reference_definition_and_inline() {
+    let line = "Tvrzení[^1] a další[^dlouha] i ^[inline poznámka].";
+    let notes = marks(line).footnotes;
+    assert_eq!(notes.len(), 3);
+    assert_eq!(notes[0].kind, FootnoteKind::Reference);
+    assert_eq!(notes[0].id, "1");
+    assert_eq!(text_of(line, &notes[0].range), "[^1]");
+    assert_eq!(notes[1].id, "dlouha");
+    assert_eq!(notes[2].kind, FootnoteKind::Inline);
+    assert_eq!(text_of(line, &notes[2].range), "^[inline poznámka]");
+
+    let definition = "[^1]: Krátká poznámka.";
+    let notes = marks(definition).footnotes;
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].kind, FootnoteKind::Definition);
+    assert_eq!(notes[0].id, "1");
+    assert_eq!(text_of(definition, &notes[0].range), "[^1]:");
+}
+
+#[test]
+fn footnote_markers_are_hidden_but_the_id_stays() {
+    let line = "a[^1]b";
+    let marks = marks(line);
+    let hidden: Vec<_> = marks.hidden.iter().map(|r| text_of(line, r)).collect();
+    assert_eq!(hidden, ["[^", "]"]);
+}
+
+#[test]
+fn malformed_footnotes_are_plain_text() {
+    assert!(marks("a [^ b] c").footnotes.is_empty());
+    assert!(marks("a [^nezavřená").footnotes.is_empty());
+    assert!(marks("a ^[] b").footnotes.is_empty());
+}
+
+#[test]
+fn comment_lines_are_marked_for_reading() {
+    assert!(marks("%%celý řádek%%").comment_line);
+    assert!(marks("  %%celý řádek%%  ").comment_line);
+    assert!(!marks("Text %%komentář%% dál").comment_line);
+    assert!(!marks("Obyčejný řádek").comment_line);
+    // Víceřádkový komentář: úvodní řádek, vnitřek i prázdný řádek uvnitř.
+    let (open, state) = analyze_line("%%", State::Normal, false);
+    assert!(open.comment_line);
+    assert_eq!(state, State::Comment);
+    let (inside, state) = analyze_line("skrytý blok", state, false);
+    assert!(inside.comment_line);
+    let (blank, state) = analyze_line("", state, false);
+    assert!(blank.comment_line);
+    let (close, state) = analyze_line("%%", state, false);
+    assert!(close.comment_line);
+    assert_eq!(state, State::Normal);
+}
+
+#[test]
+fn text_after_a_closing_comment_is_not_a_comment_line() {
+    let (close, _) = analyze_line("konec %% a text", State::Comment, false);
+    assert!(!close.comment_line);
+}
+
+#[test]
+fn nested_highlight_inside_html_mark_keeps_both_fills() {
+    let line = r#"<mark style="background: #ff0000">a ==b== c</mark>"#;
+    assert_eq!(marks(line).fills.len(), 2);
+}

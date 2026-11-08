@@ -8,6 +8,7 @@ use iced::mouse::Button;
 use samar_core::Shortcut;
 
 use super::Message;
+use super::format::FormatAction;
 use super::palette::OverlayKind;
 use crate::workspace::SplitDirection;
 
@@ -29,6 +30,13 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("find-next", "F3"),
     ("find-previous", "Shift+F3"),
     ("focus-other-group", "F6"),
+    ("insert-emoji", "Ctrl+Shift+J"),
+    // Zvýraznění výběru (Highlightr): barvy zelená, oranžová, červená, fialová.
+    ("highlight-1", "Alt+Shift+1"),
+    ("highlight-2", "Alt+Shift+2"),
+    ("highlight-3", "Alt+Shift+3"),
+    ("highlight-4", "Alt+Shift+4"),
+    ("highlight-remove", "Alt+Shift+-"),
     // Bez výchozí zkratky; uživatel je navazuje v `[keys]`, jinak jsou v paletě příkazů.
     ("split-right", ""),
     ("split-down", ""),
@@ -54,6 +62,12 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "find-next" => Message::FindNext,
         "find-previous" => Message::FindPrevious,
         "focus-other-group" => Message::FocusOtherGroup,
+        "insert-emoji" => Message::OpenOverlay(OverlayKind::Emoji),
+        "highlight-1" => Message::Format(FormatAction::Highlight(1)),
+        "highlight-2" => Message::Format(FormatAction::Highlight(2)),
+        "highlight-3" => Message::Format(FormatAction::Highlight(3)),
+        "highlight-4" => Message::Format(FormatAction::Highlight(4)),
+        "highlight-remove" => Message::Format(FormatAction::RemoveHighlight),
         "split-right" => Message::Split(SplitDirection::Right),
         "split-down" => Message::Split(SplitDirection::Down),
         "close-group" => Message::CloseGroup,
@@ -151,6 +165,22 @@ mod tests {
                 "{id}: {text}"
             );
         }
+    }
+
+    #[test]
+    fn highlight_shortcuts_follow_alt_shift_digits() {
+        let modifiers = Modifiers::ALT | Modifiers::SHIFT;
+        for (digit, slot) in [("1", 1), ("2", 2), ("3", 3), ("4", 4)] {
+            assert!(matches!(
+                action(&character(digit), modifiers),
+                Some(Message::Format(FormatAction::Highlight(n))) if n == slot
+            ));
+        }
+        assert!(matches!(
+            action(&character("-"), modifiers),
+            Some(Message::Format(FormatAction::RemoveHighlight))
+        ));
+        assert!(action(&character("1"), Modifiers::ALT).is_none());
     }
 
     #[test]

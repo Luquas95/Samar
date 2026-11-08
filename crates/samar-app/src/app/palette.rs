@@ -6,6 +6,7 @@ use iced::{Element, Length, Task};
 use samar_core::fuzzy_match;
 use samar_index::SearchHit;
 
+use super::format::FormatAction;
 use super::{MenuItem, Message, Samar};
 use crate::style;
 use crate::workspace::SplitDirection;
@@ -29,6 +30,8 @@ pub(crate) enum OverlayKind {
     Palette,
     /// Fulltext přes index (Ctrl+Shift+F).
     Search,
+    /// Výběr emoji, které se vloží do poznámky.
+    Emoji,
 }
 
 impl OverlayKind {
@@ -37,6 +40,7 @@ impl OverlayKind {
             Self::Switcher => "Najít poznámku…",
             Self::Palette => "Spustit příkaz…",
             Self::Search => "Hledat v poznámkách…",
+            Self::Emoji => "Hledat emoji (anglicky)…",
         }
     }
 }
@@ -65,10 +69,11 @@ pub(crate) enum Command {
     Forward,
     CycleSort,
     PickVault,
+    InsertEmoji,
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 21] = [
+    pub(crate) const ALL: [Self; 22] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -90,6 +95,7 @@ impl Command {
         Self::Forward,
         Self::CycleSort,
         Self::PickVault,
+        Self::InsertEmoji,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -115,6 +121,7 @@ impl Command {
             Self::Forward => "Vpřed v historii",
             Self::CycleSort => "Změnit řazení stromu",
             Self::PickVault => "Otevřít jinou složku…",
+            Self::InsertEmoji => "Vložit emoji…",
         }
     }
 
@@ -137,6 +144,7 @@ impl Command {
             Self::CloseGroup => "close-group",
             Self::Back => "history-back",
             Self::Forward => "history-forward",
+            Self::InsertEmoji => "insert-emoji",
             _ => return None,
         })
     }
@@ -164,14 +172,38 @@ impl Command {
             Self::Forward => Message::HistoryForward,
             Self::CycleSort => Message::CycleSort,
             Self::PickVault => Message::PickVault,
+            Self::InsertEmoji => Message::OpenOverlay(OverlayKind::Emoji),
         }
     }
 }
+
+/// Příkazy formátování v paletě: zvýraznění, jeho odstranění a barvy textu.
+const FORMAT_COMMANDS: [FormatAction; 15] = [
+    FormatAction::Highlight(1),
+    FormatAction::Highlight(2),
+    FormatAction::Highlight(3),
+    FormatAction::Highlight(4),
+    FormatAction::RemoveHighlight,
+    FormatAction::TextColor(0),
+    FormatAction::TextColor(1),
+    FormatAction::TextColor(2),
+    FormatAction::TextColor(3),
+    FormatAction::TextColor(4),
+    FormatAction::TextColor(5),
+    FormatAction::TextColor(6),
+    FormatAction::TextColor(7),
+    FormatAction::TextColor(8),
+    FormatAction::RemoveTextColor,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
     Note(String),
     Command(Command),
+    /// Zvýraznění nebo barva textu výběru.
+    Format(FormatAction),
+    /// Emoji k vložení.
+    Emoji(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +252,20 @@ impl Overlay {
         if self.kind == OverlayKind::Search {
             // Výsledky fulltextu přicházejí z indexu, viz `Samar::search_found`.
             self.results.clear();
+            self.selected = 0;
+            return;
+        }
+        if self.kind == OverlayKind::Emoji {
+            self.results = samar_core::search_emoji(&self.query, LIMIT)
+                .into_iter()
+                .map(|hit| Entry {
+                    label: format!("{}  :{}:", hit.emoji, hit.shortcode),
+                    target: Target::Emoji(hit.emoji.to_owned()),
+                    detail: hit.name.to_owned(),
+                    positions: Vec::new(),
+                    snippet: String::new(),
+                })
+                .collect();
             self.selected = 0;
             return;
         }
@@ -339,6 +385,7 @@ impl Samar {
                 }
                 Vec::new()
             }
+            OverlayKind::Emoji => Vec::new(),
             OverlayKind::Palette => Command::ALL
                 .iter()
                 .map(|command| Entry {
@@ -352,6 +399,19 @@ impl Samar {
                     positions: Vec::new(),
                     snippet: String::new(),
                 })
+                .chain(FORMAT_COMMANDS.iter().map(|action| {
+                    Entry {
+                        target: Target::Format(*action),
+                        label: action.label(),
+                        detail: action
+                            .shortcut_action()
+                            .and_then(|id| self.keymap.shortcut(id))
+                            .map(ToString::to_string)
+                            .unwrap_or_default(),
+                        positions: Vec::new(),
+                        snippet: String::new(),
+                    }
+                }))
                 .collect(),
         };
         self.menu = None;
@@ -423,6 +483,12 @@ impl Samar {
                 Task::none()
             }
             Some(Target::Command(command)) => self.update(command.message()),
+            Some(Target::Format(action)) => self.update(Message::Format(*action)),
+            Some(Target::Emoji(emoji)) => {
+                let emoji = emoji.clone();
+                self.insert_text(&emoji);
+                Task::none()
+            }
             None => Task::none(),
         }
     }
@@ -553,13 +619,15 @@ mod tests {
             .collect()
     }
 
-    fn targets(overlay: &Overlay) -> Vec<&str> {
+    fn targets(overlay: &Overlay) -> Vec<String> {
         overlay
             .results
             .iter()
             .map(|entry| match &entry.target {
-                Target::Note(path) => path.as_str(),
-                Target::Command(command) => command.label(),
+                Target::Note(path) => path.clone(),
+                Target::Command(command) => command.label().to_owned(),
+                Target::Format(action) => action.label(),
+                Target::Emoji(emoji) => emoji.clone(),
             })
             .collect()
     }

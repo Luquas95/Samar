@@ -11,6 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+emojis = "0.9.1"
 notify = "8.2.0"
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"

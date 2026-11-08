@@ -304,11 +304,14 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
             }
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key,
+                modified_key,
+                physical_key,
                 modifiers,
                 text,
                 ..
             }) if local.focused => {
                 local.shift = modifiers.shift();
+                let key = &format_key(key, modified_key, physical_key, *modifiers);
                 // Otevřená nabídka doplňování si bere navigační klávesy; app je zpracuje sama.
                 if self.state.intercepts_keys()
                     && matches!(
@@ -391,6 +394,19 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                     } else {
                         self.colors.found
                     }),
+                );
+            }
+            for (rect, color) in self.state.fill_rects() {
+                renderer.fill_quad(
+                    Quad {
+                        bounds: rect + iced::Vector::new(bounds.x, bounds.y),
+                        border: iced::Border {
+                            radius: 2.0.into(),
+                            ..iced::Border::default()
+                        },
+                        ..Quad::default()
+                    },
+                    Background::Color(color),
                 );
             }
             for rect in self.state.selection_rects() {
@@ -540,6 +556,37 @@ enum Shortcut {
 }
 
 /// Převede stisk klávesy na akci; `clipboard` obslouží zkratky se schránkou.
+/// Klávesa pro zkratky formátování (Alt+Shift+1–4 a Alt+Shift+-) nezávisle na rozložení: na české
+/// klávesnici číslice vyžadují Shift, takže logická klávesa je jiný znak. Číslici proto
+/// určuje fyzická klávesa, pomlčku znak. Ostatní klávesy se vrací beze změny.
+pub fn format_key(
+    key: &Key,
+    modified_key: &Key,
+    physical: &keyboard::key::Physical,
+    modifiers: keyboard::Modifiers,
+) -> Key {
+    use keyboard::key::{Code, Physical};
+    if !(modifiers.alt() && modifiers.shift() && !modifiers.control()) {
+        return key.clone();
+    }
+    let digit = match physical {
+        Physical::Code(Code::Digit1 | Code::Numpad1) => Some("1"),
+        Physical::Code(Code::Digit2 | Code::Numpad2) => Some("2"),
+        Physical::Code(Code::Digit3 | Code::Numpad3) => Some("3"),
+        Physical::Code(Code::Digit4 | Code::Numpad4) => Some("4"),
+        _ => None,
+    };
+    if let Some(digit) = digit {
+        return Key::Character(digit.into());
+    }
+    let minus = |key: &Key| matches!(key, Key::Character(c) if c.as_str() == "-");
+    if minus(key) || minus(modified_key) || matches!(physical, Physical::Code(Code::NumpadSubtract))
+    {
+        return Key::Character("-".into());
+    }
+    key.clone()
+}
+
 fn key_action(
     key: &Key,
     modifiers: keyboard::Modifiers,
@@ -582,6 +629,14 @@ fn key_action(
             Named::Space if !modifiers.command() => Some(Action::Insert(" ".into())),
             _ => None,
         };
+    }
+
+    // Alt+Shift+1–4 a Alt+Shift+- jsou zkratky formátování, ne psaní.
+    if modifiers.alt()
+        && modifiers.shift()
+        && matches!(key, Key::Character(c) if matches!(c.as_str(), "1" | "2" | "3" | "4" | "-"))
+    {
+        return None;
     }
 
     if modifiers.command() {
