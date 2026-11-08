@@ -13,7 +13,7 @@ use iced::advanced::graphics::text::cosmic_text::{
 use iced::{Color, Size};
 use samar_core::EditorMode;
 use samar_md::{
-    Class, Fill, Fold, FootnoteKind, Highlighter, LineBlock, LineMarks, Segment, TaskBox,
+    Class, Fill, Fold, FootnoteKind, Highlighter, LineBlock, LineMarks, Segment, TaskBox, Token,
 };
 
 use super::embeds::{self, EmbedKey, EmbedLine, EmbedStore};
@@ -22,6 +22,38 @@ use super::state::{FamilySpec, LINE_HEIGHT_FACTOR, Tone};
 
 /// Velikost písma skrytých značek: dost malá, aby značka nezabírala místo.
 const HIDDEN_SIZE: f32 = 0.01;
+
+/// Barva každého druhu kódu ve zvýrazněném bloku.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TokenColors {
+    pub keyword: Color,
+    pub function: Color,
+    pub type_: Color,
+    pub constant: Color,
+    pub number: Color,
+    pub string: Color,
+    pub comment: Color,
+    pub operator: Color,
+    pub property: Color,
+    pub variable: Color,
+}
+
+impl TokenColors {
+    fn color(&self, token: Token) -> Color {
+        match token {
+            Token::Keyword => self.keyword,
+            Token::Function => self.function,
+            Token::Type => self.type_,
+            Token::Constant => self.constant,
+            Token::Number => self.number,
+            Token::String => self.string,
+            Token::Comment => self.comment,
+            Token::Operator => self.operator,
+            Token::Property => self.property,
+            Token::Variable => self.variable,
+        }
+    }
+}
 
 /// Barva každého druhu textu; obyčejný text má barvu widgetu.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -37,6 +69,8 @@ pub struct SyntaxColors {
     pub strike: Color,
     pub frontmatter: Color,
     pub footnote: Color,
+    /// Barvy zvýrazněného kódu v blocích s jazykem.
+    pub tokens: TokenColors,
     /// Pozadí editoru; podle něj se volí barva tagů s dostatečným kontrastem a barva textu
     /// na zvýraznění.
     pub background: Color,
@@ -61,6 +95,7 @@ impl SyntaxColors {
             Class::Strike => self.strike,
             Class::Frontmatter => self.frontmatter,
             Class::Footnote => self.footnote,
+            Class::Token(token) => self.tokens.color(token),
         })
     }
 
@@ -296,7 +331,7 @@ pub(super) struct Styler {
     toggled_folds: BTreeSet<usize>,
 }
 
-/// Výška úvodní a závěrečné ohrady bloku kódu: jen odsazení panelu.
+/// Výška závěrečné ohrady bloku kódu: jen odsazení panelu.
 const CODE_PAD: f32 = 6.0;
 /// Výška sbalených řádků: skoro nulová, ale řádek zůstane v sazbě.
 const COLLAPSED: f32 = 1.0;
@@ -405,7 +440,9 @@ impl Styler {
     fn block_height(&self, line: usize, text_height: f32) -> Option<f32> {
         match self.marks.get(line)?.block.as_ref()? {
             LineBlock::Rule => Some(text_height),
-            LineBlock::FenceOpen | LineBlock::FenceClose => Some(CODE_PAD),
+            // Úvodní ohrada nese jazyk a tlačítko „kopírovat“.
+            LineBlock::FenceOpen => Some(text_height),
+            LineBlock::FenceClose => Some(CODE_PAD),
             LineBlock::Code => None,
             // Nezavřený frontmatter blok netvoří, je to obyčejný text.
             LineBlock::FrontmatterStart => self.extent(line).map(|_| text_height),

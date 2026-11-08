@@ -295,6 +295,18 @@ fn test_colors() -> super::SyntaxColors {
         strike: iced::Color::from_rgb8(9, 9, 9),
         frontmatter: iced::Color::from_rgb8(10, 10, 10),
         footnote: iced::Color::from_rgb8(11, 11, 11),
+        tokens: super::TokenColors {
+            keyword: iced::Color::from_rgb8(21, 21, 21),
+            function: iced::Color::from_rgb8(22, 22, 22),
+            type_: iced::Color::from_rgb8(23, 23, 23),
+            constant: iced::Color::from_rgb8(24, 24, 24),
+            number: iced::Color::from_rgb8(25, 25, 25),
+            string: iced::Color::from_rgb8(26, 26, 26),
+            comment: iced::Color::from_rgb8(27, 27, 27),
+            operator: iced::Color::from_rgb8(28, 28, 28),
+            property: iced::Color::from_rgb8(29, 29, 29),
+            variable: iced::Color::from_rgb8(30, 30, 30),
+        },
         background: iced::Color::BLACK,
         default_fill: iced::Color::from_rgba8(255, 243, 163, 0.65),
         colored_tags: false,
@@ -678,17 +690,100 @@ fn a_rule_is_drawn_as_a_line_until_the_cursor_enters_it() {
 fn a_code_block_gets_a_frame_and_thin_fences_and_expands_as_a_whole() {
     let mut state = live("x\n```rust\nlet a = 1;\nlet b = 2;\n```\ny");
     assert_eq!(count(&state, is_panel), 1);
-    // Ohrady jsou jen odsazení panelu, kód má běžnou výšku.
-    assert!(state.layout_line_height(1) < state.line_height() * 0.6);
+    // Úvodní ohrada nese jazyk a tlačítko, závěrečná je jen odsazení panelu, kód má běžnou výšku.
+    assert!(state.layout_line_height(1) >= state.line_height());
     assert!(state.layout_line_height(4) < state.line_height() * 0.6);
     assert_eq!(state.layout_line_height(2), state.line_height());
 
-    // Šipka dolů přeskočí tenkou ohradu a kurzor v bloku ukáže celý jeho zdroj, včetně ohrad.
+    // Šipka dolů vstoupí na úvodní ohradu a kurzor v bloku ukáže celý jeho zdroj, včetně ohrad.
     state.apply(Action::Move(Motion::Down, false));
-    assert_eq!(state.editor().cursor().line, 2);
+    assert_eq!(state.editor().cursor().line, 1);
     assert_eq!(count(&state, is_panel), 0);
     assert_eq!(state.layout_line_height(1), state.line_height());
     assert_eq!(state.layout_line_height(4), state.line_height());
+}
+
+fn copy_buttons(state: &EditorState) -> Vec<(String, usize, bool)> {
+    state
+        .decorations()
+        .into_iter()
+        .filter_map(|decor| match decor {
+            super::state::Decor::Copy {
+                text, line, done, ..
+            } => Some((text, line, done)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_code_block_header_shows_the_language_and_a_copy_button() {
+    let mut state = live("x\n```rust\nlet a = 1;\nlet b = 2;\n```\ny");
+    assert_eq!(labels(&state), [("rust".to_owned(), None)]);
+    assert_eq!(copy_buttons(&state), [("Kopírovat".to_owned(), 1, false)]);
+    assert_eq!(
+        state.code_text(1).as_deref(),
+        Some("let a = 1;\nlet b = 2;")
+    );
+    // Jen úvodní ohrada je tlačítko; jiné řádky kód nevrací.
+    assert_eq!(state.code_text(2), None);
+    assert_eq!(state.code_text(0), None);
+
+    // Po zkopírování tlačítko ukáže potvrzení, a to zmizí s další akcí.
+    state.apply(Action::Copied(1));
+    assert_eq!(copy_buttons(&state), [("Zkopírováno".to_owned(), 1, true)]);
+    state.apply(Action::Hover(None));
+    assert_eq!(copy_buttons(&state).len(), 1);
+    assert!(copy_buttons(&state)[0].2);
+    state.apply(Action::Move(Motion::Down, false));
+    state.apply(Action::Move(Motion::DocEnd, false));
+    assert_eq!(copy_buttons(&state), [("Kopírovat".to_owned(), 1, false)]);
+}
+
+#[test]
+fn a_code_block_without_language_or_closing_fence_can_still_be_copied() {
+    let state = live("x\n```\nahoj\nsvět");
+    assert!(labels(&state).is_empty());
+    assert_eq!(copy_buttons(&state).len(), 1);
+    assert_eq!(state.code_text(1).as_deref(), Some("ahoj\nsvět"));
+    let empty = live("x\n```\n```\ny");
+    assert_eq!(empty.code_text(1).as_deref(), Some(""));
+}
+
+#[test]
+fn code_in_a_known_language_is_colored_by_token() {
+    let mut state = colored("```rust\nfn a() { let x = 1; } // hotovo\n```");
+    state.apply(Action::Move(Motion::DocEnd, false));
+    // `fn` je klíčové slovo, `1` číslo, komentář má vlastní barvu; mezera je obyčejný text.
+    assert_eq!(state.style_at(1, 0).0, Some((21, 21, 21)));
+    assert_eq!(state.style_at(1, 2).0, None);
+    assert_eq!(state.style_at(1, 17).0, Some((25, 25, 25)));
+    assert_eq!(state.style_at(1, 22).0, Some((27, 27, 27)));
+}
+
+#[test]
+fn ctrl_k_inserts_a_code_block_and_wraps_a_selection() {
+    let mut state = live("");
+    state.apply(Action::CodeBlock);
+    assert_eq!(state.editor().text(), "```\n\n```");
+    assert_eq!(state.editor().cursor().line, 1);
+    type_text(&mut state, "ls");
+    assert_eq!(state.editor().text(), "```\nls\n```");
+
+    let mut wrapped = live("a\nb");
+    wrapped.select_range(0..3);
+    wrapped.apply(Action::CodeBlock);
+    assert_eq!(wrapped.editor().text(), "```\na\nb\n```");
+    wrapped.apply(Action::Undo);
+    assert_eq!(wrapped.editor().text(), "a\nb");
+}
+
+#[test]
+fn ctrl_k_does_nothing_in_reading_mode() {
+    let mut state = live("text");
+    state.set_mode(EditorMode::Reading);
+    state.apply(Action::CodeBlock);
+    assert_eq!(state.editor().text(), "text");
 }
 
 #[test]
