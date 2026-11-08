@@ -5,6 +5,8 @@
 
 use std::ops::Range;
 
+use crate::code::{self, Code, Token};
+
 /// Druh textu pro obarvení.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Class {
@@ -24,6 +26,8 @@ pub enum Class {
     Frontmatter,
     /// Odkaz na poznámku pod čarou `[^1]`, její definice a inline poznámka `^[text]`.
     Footnote,
+    /// Úsek zvýrazněného kódu v bloku s jazykem (klíčové slovo, řetězec…).
+    Token(Token),
 }
 
 /// Styl úseku: druh a tučné/kurzíva (kombinuje se s druhem, např. tučný nadpis).
@@ -101,13 +105,14 @@ pub struct FootnoteSpan {
 }
 
 /// Co se přenáší na další řádek.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum State {
     #[default]
     Normal,
     Frontmatter,
-    /// Ohrazený blok kódu: znak ohrady a její délka.
-    Fence(char, usize),
+    /// Ohrazený blok kódu: znak ohrady, její délka a zvýraznění jazyka (`None` u neznámého
+    /// nebo chybějícího jazyka).
+    Fence(char, usize, Option<Code>),
     /// Blok matematiky `$$`.
     Math,
     /// Víceřádkový komentář `%%`.
@@ -133,6 +138,8 @@ pub struct LineMarks {
     pub note_embed: Option<NoteEmbed>,
     /// Blok, ke kterému řádek patří (čára, kód, frontmatter, callout).
     pub block: Option<LineBlock>,
+    /// Jazyk bloku kódu z úvodní ohrady (`rust`), malými písmeny; jen u řádku `FenceOpen`.
+    pub code_language: Option<String>,
     /// Podbarvené úseky (zvýraznění).
     pub fills: Vec<Fill>,
     /// Úseky s vlastní barvou textu.
@@ -334,8 +341,13 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
                 State::Frontmatter
             }
         }
-        State::Fence(mark, length) => {
-            paint.all(Class::Code);
+        State::Fence(mark, length, ref code) => {
+            // Zvýrazněný kód má obyčejný text barvy editoru, nezvýrazněný barvu kódu.
+            paint.all(if code.is_some() {
+                Class::Text
+            } else {
+                Class::Code
+            });
             match fence_of(line) {
                 Some((m, l, rest)) if m == mark && l >= length && rest.trim().is_empty() => {
                     paint.all(Class::Marker);
@@ -344,7 +356,16 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
                 }
                 _ => {
                     paint.block = Some(LineBlock::Code);
-                    state
+                    match code {
+                        Some(code) => {
+                            let (tokens, next) = code.line(line);
+                            for (range, token) in tokens {
+                                paint.range(range, Style::of(Class::Token(token)));
+                            }
+                            State::Fence(mark, length, Some(next))
+                        }
+                        None => state.clone(),
+                    }
                 }
             }
         }
@@ -390,6 +411,9 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
     if state == State::Normal {
         marks.image = image_embed(line);
         marks.note_embed = note_embed(line);
+        if marks.block == Some(LineBlock::FenceOpen) {
+            marks.code_language = fence_of(line).and_then(|(_, _, info)| code::language(info));
+        }
     }
     (marks, next)
 }
@@ -401,10 +425,10 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
         paint.block = Some(LineBlock::FrontmatterStart);
         return State::Frontmatter;
     }
-    if let Some((mark, length, _)) = fence_of(line) {
+    if let Some((mark, length, info)) = fence_of(line) {
         paint.all(Class::Marker);
         paint.block = Some(LineBlock::FenceOpen);
-        return State::Fence(mark, length);
+        return State::Fence(mark, length, Code::for_info(info));
     }
     if line.trim() == "$$" {
         paint.all(Class::Marker);
@@ -1030,6 +1054,7 @@ impl<'a> Paint<'a> {
             image: None,
             note_embed: None,
             block: self.block,
+            code_language: None,
             fills: self.fills,
             tints: self.tints,
             tags: self.tags,
@@ -1197,12 +1222,12 @@ impl Highlighter {
             let start = if index == 0 {
                 State::Normal
             } else {
-                self.ends[index - 1].unwrap_or_default()
+                self.ends[index - 1].clone().unwrap_or_default()
             };
             let (marks, end) = analyze_line(&line(index), start, index == 0);
             emit(index, marks);
             done += 1;
-            let changed = self.ends[index] != Some(end);
+            let changed = self.ends[index].as_ref() != Some(&end);
             self.ends[index] = Some(end);
             index += 1;
             if index >= from + count && !changed {

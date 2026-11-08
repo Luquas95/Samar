@@ -83,6 +83,10 @@ pub enum Action {
     },
     /// Klik na hlavičku calloutu: sbalí nebo rozbalí ho. `line` je řádek hlavičky.
     ToggleFold(usize),
+    /// Ctrl+K: vloží blok kódu, s výběrem ho obalí.
+    CodeBlock,
+    /// Widget zkopíroval kód bloku, jehož úvodní ohrada je na řádku `usize`; tlačítko to ukáže.
+    Copied(usize),
     /// Ctrl+D: vybere slovo, pak další výskyt vybraného textu.
     SelectNext,
     /// Escape: zruší všechny kurzory kromě primárního.
@@ -116,6 +120,14 @@ pub enum Decor {
         /// Řádek hlavičky sbalitelného calloutu; klik na popisek ho sbalí nebo rozbalí.
         fold: Option<usize>,
     },
+    /// Tlačítko „kopírovat“ v hlavičce bloku kódu; `line` je řádek úvodní ohrady.
+    Copy {
+        rect: Rectangle,
+        text: String,
+        line: usize,
+        /// Kód byl právě zkopírován.
+        done: bool,
+    },
 }
 
 /// Barva pruhu a titulku calloutu podle typu.
@@ -131,6 +143,8 @@ fn callout_tone(kind: &str) -> Tone {
 /// Šířka pruhu calloutu a odsazení titulku od něj.
 const CALLOUT_BAR: f32 = 2.0;
 const CALLOUT_INSET: f32 = 8.0;
+/// Odsazení jazyka a tlačítka „kopírovat“ od okraje bloku kódu.
+const CODE_INSET: f32 = 8.0;
 
 /// Zaškrtávátko úkolu vykreslené v sazbě.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -201,6 +215,8 @@ pub struct EditorState {
     preview_delay: Option<std::time::Duration>,
     /// Poslední změna hoveru, kterou si aplikace ještě nepřevzala.
     hover_change: Option<Option<HoverLink>>,
+    /// Řádek úvodní ohrady bloku kódu, jehož kód se právě zkopíroval (do další akce).
+    copied: Option<usize>,
 }
 
 impl EditorState {
@@ -258,6 +274,7 @@ impl EditorState {
             current_highlight: None,
             suspended: false,
             focus_epoch: 0,
+            copied: None,
             images,
             styler,
             links: RefCell::new(None),
@@ -468,6 +485,12 @@ impl EditorState {
 
     pub fn apply(&mut self, action: Action) {
         let resize = matches!(action, Action::Resize(_) | Action::Scroll(_));
+        if !matches!(
+            action,
+            Action::Copied(_) | Action::Hover(_) | Action::Resize(_) | Action::Scroll(_)
+        ) {
+            self.copied = None;
+        }
         self.apply_action(action);
         if !resize && self.refresh_look() {
             self.keep_cursor_visible();
@@ -593,9 +616,27 @@ impl EditorState {
                     editor.set_selection(before.anchor, before.head);
                 });
             }
+            Action::CodeBlock => self.edit(Editor::insert_code_block),
+            Action::Copied(line) => self.copied = Some(line),
             Action::Scroll(pixels) => self.scroll_by(pixels),
             Action::Resize(size) => self.resize(size),
         }
+    }
+
+    /// Kód bloku, jehož úvodní ohrada je na řádku `line`, bez ohrad (pro tlačítko „kopírovat“).
+    pub fn code_text(&self, line: usize) -> Option<String> {
+        let extent = self.styler.extent(line)?;
+        let start = *extent.start();
+        let opens = self.styler.marks(start)?.block == Some(LineBlock::FenceOpen);
+        let last = *extent.end();
+        let closed = self.styler.marks(last)?.block == Some(LineBlock::FenceClose);
+        if !opens || start != line {
+            return None;
+        }
+        let end = if closed { last } else { last + 1 };
+        let buffer = self.editor.buffer();
+        let lines: Vec<String> = (start + 1..end).map(|i| buffer.line_text(i)).collect();
+        Some(lines.join("\n"))
     }
 
     /// Poznámka pod čarou na znaku `index`: přeskočí na její protějšek (odkaz -> definice,
@@ -1014,6 +1055,38 @@ impl EditorState {
             }
 
             match block {
+                Some(LineBlock::FenceOpen) => {
+                    let text_height = run.line_height;
+                    let inset = CODE_INSET;
+                    if let Some(language) = self
+                        .styler
+                        .marks(line)
+                        .and_then(|marks| marks.code_language.clone())
+                    {
+                        out.push(Decor::Label {
+                            rect: Rectangle::new(
+                                Point::new(inset, top),
+                                Size::new(width / 2.0, text_height),
+                            ),
+                            text: language,
+                            tone: Tone::Muted,
+                            bold: false,
+                            fold: None,
+                        });
+                    }
+                    let done = self.copied == Some(line);
+                    let text = if done { "Zkopírováno" } else { "Kopírovat" };
+                    let button = text.chars().count() as f32 * self.size * 0.62 + 2.0 * inset;
+                    out.push(Decor::Copy {
+                        rect: Rectangle::new(
+                            Point::new(width - button, top),
+                            Size::new(button, text_height),
+                        ),
+                        text: text.to_owned(),
+                        line,
+                        done,
+                    });
+                }
                 Some(LineBlock::Rule) => out.push(Decor::Rule(Rectangle::new(
                     Point::new(0.0, top + run.line_height / 2.0),
                     Size::new(width, 1.0),
