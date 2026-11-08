@@ -71,6 +71,31 @@ fn split_fragment(fragment: Option<&str>) -> (Option<String>, Option<String>) {
     }
 }
 
+/// Úseky komentářů `%% … %%` (i víceřádkové) od `from`; `skip` je kód, HTML a matematika,
+/// ve kterých `%%` komentář neotevírá. Nezavřený komentář sahá do konce textu, stejně jako
+/// při zvýraznění v editoru.
+pub(crate) fn comment_ranges(text: &str, from: usize, skip: &[Range<usize>]) -> Vec<Range<usize>> {
+    let in_skip = |at: usize| skip.iter().any(|r| r.start <= at && at < r.end);
+    let mut ranges = Vec::new();
+    let mut open: Option<usize> = None;
+    let mut i = from;
+    while let Some(found) = text[i..].find("%%") {
+        let at = i + found;
+        i = at + 2;
+        if in_skip(at) {
+            continue;
+        }
+        match open.take() {
+            Some(start) => ranges.push(start..i),
+            None => open = Some(at),
+        }
+    }
+    if let Some(start) = open {
+        ranges.push(start..text.len());
+    }
+    ranges
+}
+
 /// Najde wikilinky, embedy, tagy a ID bloků v `text` od `from` (za frontmatterem).
 /// `skip` jsou úseky, které se přeskočí (kód, HTML, matematika).
 pub(crate) fn scan(text: &str, from: usize, skip: &mut [Range<usize>], doc: &mut Document) {

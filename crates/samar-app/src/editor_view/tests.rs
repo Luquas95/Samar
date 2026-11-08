@@ -281,10 +281,9 @@ fn colored(text: &str) -> EditorState {
     state
 }
 
-/// Editor v Live Preview (výchozí režim) s rozlišitelnými barvami.
-fn live(text: &str) -> EditorState {
-    let mut state = state(text);
-    state.set_syntax(Some(super::SyntaxColors {
+/// Barvy zvýraznění, které jdou v testech od sebe rozeznat.
+fn test_colors() -> super::SyntaxColors {
+    super::SyntaxColors {
         marker: iced::Color::from_rgb8(1, 1, 1),
         heading: iced::Color::from_rgb8(2, 2, 2),
         quote: iced::Color::from_rgb8(3, 3, 3),
@@ -295,7 +294,17 @@ fn live(text: &str) -> EditorState {
         comment: iced::Color::from_rgb8(8, 8, 8),
         strike: iced::Color::from_rgb8(9, 9, 9),
         frontmatter: iced::Color::from_rgb8(10, 10, 10),
-    }));
+        footnote: iced::Color::from_rgb8(11, 11, 11),
+        background: iced::Color::BLACK,
+        default_fill: iced::Color::from_rgba8(255, 243, 163, 0.65),
+        colored_tags: false,
+    }
+}
+
+/// Editor v Live Preview (výchozí režim) s rozlišitelnými barvami.
+fn live(text: &str) -> EditorState {
+    let mut state = state(text);
+    state.set_syntax(Some(test_colors()));
     state
 }
 
@@ -955,4 +964,110 @@ fn missing_embed_target_shows_a_warning_panel_and_attachments_are_not_embeds() {
     state
         .select_range(state.editor().text().chars().count()..state.editor().text().chars().count());
     assert!(label_texts(&state).iter().any(|l| l.contains("neexistuje")));
+}
+
+#[test]
+fn highlights_are_filled_with_their_color_and_the_text_stays_readable() {
+    let state = live("a ==výchozí== b <mark style=\"background: #BBFABBA6;\">zelená</mark> c");
+    let fills = state.fill_rects();
+    assert_eq!(fills.len(), 2);
+    assert!(fills.iter().all(|(rect, _)| rect.width > 5.0));
+    assert_eq!(fills[0].1, test_colors().default_fill);
+    assert_eq!(
+        fills[1].1,
+        iced::Color::from_rgba8(0xbb, 0xfa, 0xbb, f32::from(0xa6_u8) / 255.0)
+    );
+    // Na světlém podbarvení je písmo černé.
+    let at = "a ==".len();
+    assert_eq!(state.style_at(0, at).0, Some((0, 0, 0)));
+    // Mimo zvýraznění se podbarvení nekreslí.
+    assert!(live("obyčejný text").fill_rects().is_empty());
+}
+
+#[test]
+fn text_on_a_dark_fill_turns_white() {
+    let colors = test_colors();
+    let dark_red = iced::Color::from_rgba8(0x80, 0, 0, 1.0);
+    assert_eq!(colors.text_on(dark_red), iced::Color::WHITE);
+    assert_eq!(colors.text_on(colors.default_fill), iced::Color::BLACK);
+}
+
+#[test]
+fn span_and_font_color_the_text() {
+    let state =
+        live("<span style=\"color: #f9e2af\">žlutý</span> <font color=\"#112233\">x</font>");
+    let first = "<span style=\"color: #f9e2af\">".len();
+    assert_eq!(state.style_at(0, first).0, Some((0xf9, 0xe2, 0xaf)));
+    let second = state.editor().text().find(">x<").unwrap() + 1;
+    assert_eq!(state.style_at(0, second).0, Some((0x11, 0x22, 0x33)));
+}
+
+#[test]
+fn tags_get_their_own_color_only_when_enabled() {
+    let plain = live("#projekt a #stav/hotovo");
+    assert_eq!(plain.style_at(0, 1).0, Some((6, 6, 6)));
+    assert_eq!(plain.style_at(0, 14).0, Some((6, 6, 6)));
+
+    let mut colored = live("#projekt a #stav/hotovo");
+    colored.set_syntax(Some(super::SyntaxColors {
+        colored_tags: true,
+        ..test_colors()
+    }));
+    let first = colored.style_at(0, 1).0.expect("barva tagu");
+    let second = colored.style_at(0, 14).0.expect("barva tagu");
+    assert_ne!(first, (6, 6, 6));
+    assert_ne!(first, second);
+    // Stejný tag má všude stejnou barvu.
+    let again = {
+        let mut other = live("x #projekt");
+        other.set_syntax(Some(super::SyntaxColors {
+            colored_tags: true,
+            ..test_colors()
+        }));
+        other.style_at(0, 3).0
+    };
+    assert_eq!(Some(first), again);
+}
+
+#[test]
+fn ctrl_click_jumps_between_a_footnote_reference_and_its_definition() {
+    let text = "Věta[^1] konec.\n\n[^1]: Definice.";
+    // Ve zdrojovém režimu se při přesunu kurzoru sazba neposouvá, takže bod sedí.
+    let mut state = colored(text);
+    let reference = point_of(&mut state, 5);
+    state.select_range(text.chars().count()..text.chars().count());
+    state.apply(Action::AddCursor(reference));
+    // Skok na definici: kurzor je na řádku 2 a kurzorů je pořád jeden.
+    assert_eq!(state.editor().cursor().line, 2);
+    assert_eq!(state.editor().selections().len(), 1);
+    // A zpátky na první odkaz.
+    let definition = point_of(&mut state, text.chars().count() - 14);
+    state.apply(Action::AddCursor(definition));
+    assert_eq!(state.editor().cursor().line, 0);
+}
+
+#[test]
+fn a_footnote_without_a_definition_does_not_move_the_cursor() {
+    let mut state = colored("Věta[^x] konec.");
+    state.select_range(14..14);
+    let reference = point_of(&mut state, 5);
+    state.select_range(14..14);
+    state.apply(Action::AddCursor(reference));
+    assert_eq!(state.editor().selections().len(), 2);
+}
+
+#[test]
+fn comments_vanish_in_reading_mode_only() {
+    let text = "Text %%skrytý komentář%% dál\n%%celý řádek%%\nkonec";
+    let mut state = live(text);
+    state.select_range(text.chars().count()..text.chars().count());
+    let before = line_width(&state, 0);
+    let comment_line_before = line_width(&state, 1);
+    state.set_mode(EditorMode::Reading);
+    assert!(line_width(&state, 0) < before - 40.0);
+    assert!(line_width(&state, 1) < comment_line_before / 10.0);
+    // Ve zdrojovém režimu zůstává komentář viditelný.
+    let mut source = live(text);
+    source.set_mode(EditorMode::Source);
+    assert!(line_width(&source, 0) >= before - 1.0);
 }

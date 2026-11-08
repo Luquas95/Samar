@@ -467,6 +467,15 @@ impl Workspace {
         self.config.editor_mode()
     }
 
+    /// Volby formátování z `[formatting]` v `config.toml`.
+    pub fn formatting(&self) -> crate::app::Formatting {
+        crate::app::Formatting {
+            colored_tags: self.config.colored_tags(),
+            highlight: self.config.default_highlight().to_owned(),
+            emoji: self.config.emoji_completion(),
+        }
+    }
+
     /// Prodleva náhledu odkazu po najetí myší, `None` když je vypnutý.
     pub fn link_preview(&self) -> Option<std::time::Duration> {
         self.config.link_preview()

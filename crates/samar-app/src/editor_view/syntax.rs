@@ -12,7 +12,9 @@ use iced::advanced::graphics::text::cosmic_text::{
 };
 use iced::{Color, Size};
 use samar_core::EditorMode;
-use samar_md::{Class, Fold, Highlighter, LineBlock, LineMarks, Segment, TaskBox};
+use samar_md::{
+    Class, Fill, Fold, FootnoteKind, Highlighter, LineBlock, LineMarks, Segment, TaskBox,
+};
 
 use super::embeds::{self, EmbedKey, EmbedLine, EmbedStore};
 use super::images::{self, ImageLoader, LoadedImage};
@@ -34,6 +36,14 @@ pub struct SyntaxColors {
     pub comment: Color,
     pub strike: Color,
     pub frontmatter: Color,
+    pub footnote: Color,
+    /// Pozadí editoru; podle něj se volí barva tagů s dostatečným kontrastem a barva textu
+    /// na zvýraznění.
+    pub background: Color,
+    /// Podbarvení `==zvýraznění==` bez vlastní barvy.
+    pub default_fill: Color,
+    /// Tagy mají každý svou barvu z názvu (jinak všechny barvu `tag`).
+    pub colored_tags: bool,
 }
 
 impl SyntaxColors {
@@ -50,7 +60,49 @@ impl SyntaxColors {
             Class::Comment => self.comment,
             Class::Strike => self.strike,
             Class::Frontmatter => self.frontmatter,
+            Class::Footnote => self.footnote,
         })
+    }
+
+    /// Barva podbarvení: vlastní z `<mark>`, jinak výchozí.
+    pub fn fill(&self, fill: &Fill) -> Color {
+        fill.color.map_or(self.default_fill, |c| {
+            Color::from_rgba8(c[0], c[1], c[2], f32::from(c[3]) / 255.0)
+        })
+    }
+
+    /// Barva písma na podbarvení: černá nebo bílá podle toho, co je proti podbarvení (smíchanému
+    /// s pozadím) čitelnější.
+    pub fn text_on(&self, fill: Color) -> Color {
+        let mix = |top: f32, bottom: f32| top * fill.a + bottom * (1.0 - fill.a);
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let under = samar_theme::Rgba::rgb(
+            channel(mix(fill.r, self.background.r)),
+            channel(mix(fill.g, self.background.g)),
+            channel(mix(fill.b, self.background.b)),
+        );
+        let black = samar_theme::Rgba::rgb(0, 0, 0);
+        let white = samar_theme::Rgba::rgb(255, 255, 255);
+        if samar_theme::contrast_ratio(under, black) >= samar_theme::contrast_ratio(under, white) {
+            Color::BLACK
+        } else {
+            Color::WHITE
+        }
+    }
+
+    /// Barva tagu `name`: z názvu s kontrastem proti pozadí, nebo společná barva tagů.
+    pub fn tag_color(&self, name: &str) -> Color {
+        if !self.colored_tags {
+            return self.tag;
+        }
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let background = samar_theme::Rgba::rgb(
+            channel(self.background.r),
+            channel(self.background.g),
+            channel(self.background.b),
+        );
+        let color = samar_theme::tag_color(name, background);
+        Color::from_rgb8(color.r, color.g, color.b)
     }
 }
 
@@ -86,6 +138,8 @@ struct Look {
     collapsed: Option<f32>,
     /// Řádek bloku kódu se sází neproporcionálním písmem.
     monospace: bool,
+    /// Komentáře `%% %%` zmizí (režim čtení).
+    hide_comments: bool,
 }
 
 /// Co sazba potřebuje vědět o okolí: písmo, velikost, obrázky a rozměry editoru.
@@ -164,6 +218,52 @@ fn attrs_list(
             attrs = attrs.style(FontStyle::Italic);
         }
         list.add_span(range.clone(), &attrs);
+    }
+    // Barvy z formátování: podbarvení (písmo se přizpůsobí), vlastní barva textu, barva tagu.
+    for fill in &marks.fills {
+        let text = colors.text_on(colors.fill(fill));
+        list.add_span(
+            fill.range.clone(),
+            &with_metrics(family.attrs()).color(text_color(text)),
+        );
+    }
+    for tag in &marks.tags {
+        let attrs = with_metrics(family.attrs()).color(text_color(colors.tag_color(&tag.name)));
+        list.add_span(tag.range.clone(), &attrs);
+    }
+    for tint in &marks.tints {
+        let [r, g, b, a] = tint.color;
+        list.add_span(
+            tint.range.clone(),
+            &with_metrics(family.attrs()).color(TextColor::rgba(r, g, b, a)),
+        );
+    }
+    if look.conceal {
+        // Odkaz na poznámku pod čarou se ukáže jako malé číslo.
+        for note in marks
+            .footnotes
+            .iter()
+            .filter(|note| note.kind == FootnoteKind::Reference)
+        {
+            let attrs = family
+                .attrs()
+                .color(text_color(colors.footnote))
+                .metrics(Metrics::new(size * 0.75, line_metrics.line_height));
+            list.add_span(note.range.clone(), &attrs);
+        }
+    }
+    if look.hide_comments {
+        for segment in marks
+            .segments
+            .iter()
+            .filter(|segment| segment.style.class == Class::Comment)
+        {
+            let hidden = family
+                .attrs()
+                .color(TextColor::rgba(0, 0, 0, 0))
+                .metrics(Metrics::new(HIDDEN_SIZE, line_metrics.line_height));
+            list.add_span(segment.range.clone(), &hidden);
+        }
     }
     if look.conceal {
         // Zaškrtávátko úkolu zabírá své místo a kreslí se přes průhledný text `[ ]`.
@@ -270,9 +370,19 @@ impl Styler {
     fn look(&self, line: usize, env: &Env) -> Look {
         let live = self.is_rendering();
         let conceal = live && !self.is_active(line);
+        let reading = self.mode == EditorMode::Reading;
         let collapsed = if conceal {
-            self.image(line, env)
-                .map(|(_, size)| size.height + images::GAP)
+            // Řádek, který je celý komentář, v režimu čtení zmizí.
+            let comment = reading
+                .then(|| self.marks.get(line))
+                .flatten()
+                .is_some_and(|marks| marks.comment_line)
+                .then_some(COLLAPSED);
+            comment
+                .or_else(|| {
+                    self.image(line, env)
+                        .map(|(_, size)| size.height + images::GAP)
+                })
                 .or_else(|| self.block_height(line, env.size * LINE_HEIGHT_FACTOR))
                 .or_else(|| self.embed_view(line, env).map(|view| view.height(env.size)))
         } else {
@@ -287,6 +397,7 @@ impl Styler {
             scale_headings: live,
             collapsed,
             monospace: live && code,
+            hide_comments: conceal && reading,
         }
     }
 
