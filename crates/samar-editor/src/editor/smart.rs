@@ -293,6 +293,47 @@ impl Editor {
         self.replace_with(range, &wrapped, EditKind::Other, after);
     }
 
+    /// Ctrl+K: vloží blok kódu. S výběrem obalí ohradami vybrané řádky (výběr zůstane na
+    /// původním textu); bez výběru vloží prázdný blok na prázdný řádek, jinak pod aktuální řádek,
+    /// a kurzor dá dovnitř. Je to jedno undo.
+    pub fn insert_code_block(&mut self) {
+        const FENCE: &str = "```";
+        let range = self.selection.range();
+        let first = self.buffer.line_of(range.start);
+        let mut last = self.buffer.line_of(range.end);
+        // Výběr končící na začátku řádku (po Shift+↓) ten řádek nezahrnuje.
+        if range.start < range.end && last > first && range.end == self.buffer.line_start(last) {
+            last -= 1;
+        }
+        let start = self.buffer.line_start(first);
+        let end = self.buffer.line_start(last) + self.buffer.line_len_chars(last);
+        let text = self.buffer.slice(start..end);
+        let fence = FENCE.chars().count();
+
+        if range.start < range.end {
+            let length = text.chars().count();
+            let (anchor, head) = (start + fence + 1, start + fence + 1 + length);
+            let after = if self.selection.anchor <= self.selection.head {
+                Selection { anchor, head }
+            } else {
+                Selection {
+                    anchor: head,
+                    head: anchor,
+                }
+            };
+            let wrapped = format!("{FENCE}\n{text}\n{FENCE}");
+            self.replace_with(start..end, &wrapped, EditKind::Other, after);
+        } else if text.trim().is_empty() {
+            let block = format!("{FENCE}\n\n{FENCE}");
+            let caret = Selection::caret(start + fence + 1);
+            self.replace_with(start..end, &block, EditKind::Other, caret);
+        } else {
+            let block = format!("\n{FENCE}\n\n{FENCE}");
+            let caret = Selection::caret(end + 1 + fence + 1);
+            self.replace_with(end..end, &block, EditKind::Other, caret);
+        }
+    }
+
     /// Backspace mezi prázdnou dvojicí (`(|)`, `""`…) smaže obě. Vrací, zda se tak stalo.
     pub(super) fn delete_empty_pair(&mut self) -> bool {
         let head = self.selection.head;
@@ -331,6 +372,54 @@ mod tests {
 
     fn end(text: &str) -> Editor {
         editor(text, text.chars().count())
+    }
+
+    #[test]
+    fn code_block_on_an_empty_line_puts_the_cursor_inside() {
+        let mut e = end("text\n\n");
+        e.insert_code_block();
+        assert_eq!(e.text(), "text\n\n```\n\n```");
+        assert_eq!(e.selection(), Selection::caret(10));
+        assert_eq!(e.buffer().position(10).line, 3);
+    }
+
+    #[test]
+    fn code_block_without_a_selection_goes_below_a_non_empty_line() {
+        let mut e = editor("první\ndruhý", 2);
+        e.insert_code_block();
+        assert_eq!(e.text(), "první\n```\n\n```\ndruhý");
+        assert_eq!(e.selection(), Selection::caret(10));
+    }
+
+    #[test]
+    fn code_block_wraps_the_selected_lines_and_keeps_the_selection() {
+        let mut e = Editor::new("a\nb c\nd");
+        e.set_selection(3, 4);
+        e.insert_code_block();
+        assert_eq!(e.text(), "a\n```\nb c\n```\nd");
+        assert_eq!(e.selected_text().as_deref(), Some("b c"));
+        let mut e = Editor::new("a\nb\nc");
+        e.set_selection(0, 3);
+        e.insert_code_block();
+        assert_eq!(e.text(), "```\na\nb\n```\nc");
+    }
+
+    #[test]
+    fn selection_ending_at_a_line_start_does_not_include_that_line() {
+        let mut e = Editor::new("a\nb\nc");
+        e.set_selection(0, 2);
+        e.insert_code_block();
+        assert_eq!(e.text(), "```\na\n```\nb\nc");
+    }
+
+    #[test]
+    fn code_block_is_one_undo() {
+        let mut e = Editor::new("a\nb");
+        e.set_selection(0, 3);
+        e.insert_code_block();
+        e.undo();
+        assert_eq!(e.text(), "a\nb");
+        assert_eq!(e.selection(), Selection { anchor: 0, head: 3 });
     }
 
     #[test]

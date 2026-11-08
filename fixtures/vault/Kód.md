@@ -31,12 +31,48 @@ fn main() {
 ```
 
 ```ini
+; Komentář
 [sekce]
 klic = hodnota
+port = 8080
+```
+
+```toml
+[balicek]
+nazev = "samar"
+verze = "0.1.0"
+zapnuto = true
+tagy = ["a", "b"]
 ```
 
 ```env
+# Komentář
 API_KEY=nikdy-necommitovat
+export PORT=3000
+```
+
+```php
+$jmeno = "Samar";
+echo strlen($jmeno); // délka
+```
+
+```typescript
+interface Poznamka { nazev: string }
+const p: Poznamka = { nazev: "Úvod" };
+```
+
+```json
+{ "klic": [1, true, null], "text": "hodnota" }
+```
+
+```sql
+SELECT nazev FROM poznamky WHERE id = 1; -- jedna poznámka
+```
+
+```rust
+/* Víceřádkový
+   komentář */
+let ok = true;
 ```
 
 ```
