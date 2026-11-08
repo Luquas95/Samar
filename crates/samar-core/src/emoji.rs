@@ -72,7 +72,9 @@ pub fn search_emoji(query: &str, limit: usize) -> Vec<EmojiHit> {
                 u8::MAX
             });
         if score != u8::MAX {
-            scored.push((score, emoji.name().len(), emoji));
+            // Při stejné shodě je napřed emoji s kratším názvem (`smile` před `smiley_cat`).
+            let length = emoji.shortcode().map_or(name.len(), str::len);
+            scored.push((score, length, emoji));
         }
     }
     scored.sort_by_key(|(score, length, _)| (*score, *length));
@@ -92,6 +94,14 @@ mod tests {
         let hits = search_emoji("smile", 10);
         assert_eq!(hits[0].shortcode, "smile");
         assert_eq!(hits[0].emoji, "😄");
+    }
+
+    #[test]
+    fn shorter_names_win_among_prefix_matches() {
+        let hits = search_emoji("smi", 20);
+        let position = |code: &str| hits.iter().position(|h| h.shortcode == code);
+        assert!(position("smile") < position("smiley_cat"));
+        assert!(position("smile").is_some());
     }
 
     #[test]
