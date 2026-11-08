@@ -32,7 +32,7 @@ má v Samaru vestavěný ekvivalent. Sloupec **Fáze** odkazuje na [ROADMAP.md](
 | Highlightr | barevné `==zvýraznění==`, Alt+Shift+1–4 | 2 |
 | Colored Text | barevný text | 2 |
 | Colored Tags | automaticky barevné tagy, vnořené tagy míchají barvu | 2 |
-| Easy Codeblock | Ctrl+K vloží blok kódu, tlačítko kopírovat | 2 |
+| Easy Codeblock | Ctrl+K vloží blok kódu, tlačítko kopírovat, zvýraznění syntaxe | 2 |
 | Advanced Tables | Tab/Enter navigace, zarovnání, vzorce | 2 |
 | Table of Contents | blok `toc` a panel osnovy | 2 |
 | cMenu | plovoucí formátovací lišta nad výběrem | 2 |

@@ -138,9 +138,9 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Emoji: výběr a doplňování po `:` (Emoji Toolbar)
 
 ### 2.6 Kód
-- [ ] Zvýraznění syntaxe (tree-sitter/syntect): bash, yaml, js, html, rust, php, ini, env…
-- [ ] Tlačítko „kopírovat“
-- [ ] Ctrl+K vloží blok kódu (Easy Codeblock)
+- [x] Zvýraznění syntaxe (syntect): bash, yaml, js, html, rust, php, ini, env…
+- [x] Tlačítko „kopírovat“
+- [x] Ctrl+K vloží blok kódu (Easy Codeblock)
 
 ### 2.7 Tabulky
 - [ ] Nativní vykreslení tabulek
