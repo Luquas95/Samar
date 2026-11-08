@@ -202,7 +202,7 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 |---|---|
 | `mermaid` | vlastní parser + layout (Sugiyama/dagre pro grafy) + kreslení přes Iced canvas. Pořadí podle využití ve vaultu: flowchart → sequence → class → ER → C4 → architecture |
 | `$$ math $$` | sazba matematiky z typst |
-| kód | syntax highlighting přes tree-sitter nebo syntect |
+| kód | syntax highlighting přes syntect po řádcích ([ADR 0016](adr/0016-zvyrazneni-kodu-syntect.md)) |
 | tabulky | nativní mřížka, editovatelná |
 | obrázky | `image` crate, líné načítání, cache náhledů |
 | Excalidraw/Canvas | vlastní plátno (pozdní fáze), čte formát `.excalidraw.md` |
@@ -316,6 +316,25 @@ Rozhodnutí v [ADR 0014](adr/0014-odkazy-dotazy-na-pozadi-a-popupy.md).
 - **Pravý panel** (`app/panel.rs`): zpětné odkazy (seskupené po poznámkách), nepropojené zmínky
   (název nebo alias poznámky napsaný bez odkazu, celá slova, s úryvkem) a odchozí odkazy
   (neexistující cíl je označený). Obnovuje se při změně poznámky a po každé změně indexu.
+
+## Kód
+
+Rozhodnutí v [ADR 0016](adr/0016-zvyrazneni-kodu-syntect.md).
+
+- **Zvýraznění** (`samar-md/src/code.rs`): jazyk z informačního řetězce ohrady (` ```rust `) vybere
+  gramatiku syntectu: bash (`sh`, `zsh`), yaml (`yml`), javascript (`js`, `ts`, `jsx`, `tsx`), html,
+  rust (`rs`), php, json, python, css, sql, markdown, c, c++, go, java, ruby, diff a další z balíku.
+  `ini`, `toml` a `env` (`dotenv`) mají vlastní lexer (`code/config.rs`). Stav parseru nese
+  `State::Fence`, takže zvýraznění je přírůstkové a víceřádkové konstrukce (komentáře, řetězce)
+  fungují přes řádky. `analyze_line` vrací úseky `Class::Token(Token)`, `SyntaxColors::tokens`
+  je převede na barvy z palety `[highlight]` (`style.rs::token_colors`). Neznámý jazyk a blok bez
+  jazyka zůstávají v barvě `code`.
+- **Hlavička bloku** (`EditorState::decorations`): v Live Preview a ve čtení ukazuje úvodní ohrada
+  jazyk (`LineMarks::code_language`) a tlačítko „Kopírovat“ (`Decor::Copy`). Klik v widgetu zapíše
+  `EditorState::code_text` do schránky a pošle `Action::Copied`; tlačítko do další akce ukazuje
+  „Zkopírováno“. Kurzor v bloku ho rozbalí do zdroje, tlačítko pak zmizí.
+- **Ctrl+K** (`Editor::insert_code_block`): vloží prázdný blok s kurzorem uvnitř, s výběrem
+  obalí vybrané řádky ohradami. Jedno undo, v režimu čtení se nic neděje.
 
 ## Formátování
 

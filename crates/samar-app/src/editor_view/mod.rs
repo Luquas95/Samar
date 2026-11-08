@@ -14,7 +14,7 @@ pub use embeds::{EmbedKey, Embedded, display_lines, drop_leading_title};
 pub use images::ImageLoader;
 pub use links::{HoverLink, LinkRequest};
 pub use state::{Action, EditorState};
-pub use syntax::SyntaxColors;
+pub use syntax::{SyntaxColors, TokenColors};
 pub use widget::{Colors, editor, format_key};
 
 #[cfg(test)]

@@ -177,6 +177,61 @@ fn parses_whole_fixture_vault() {
     assert!(parse(&ukoly).tasks.len() >= 25);
 }
 
+/// Každý blok kódu ve fixtuře `Kód.md`, jehož jazyk známe, má zvýrazněné úseky; blok bez jazyka
+/// a s neznámým jazykem zůstane obarvený jako obyčejný kód.
+#[test]
+fn code_fixture_blocks_are_highlighted_by_language() {
+    use crate::{Class, LineBlock, State, analyze_line};
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vault");
+    let text = std::fs::read_to_string(dir.join("Kód.md")).unwrap();
+    let mut state = State::Normal;
+    // (jazyk bloku, počet zvýrazněných úseků, počet řádků kódu)
+    let mut blocks: Vec<(Option<String>, usize, usize)> = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let (marks, next) = analyze_line(line, state, index == 0);
+        match marks.block {
+            Some(LineBlock::FenceOpen) => blocks.push((marks.code_language, 0, 0)),
+            Some(LineBlock::Code) => {
+                if let Some(block) = blocks.last_mut() {
+                    block.2 += 1;
+                    block.1 += marks
+                        .segments
+                        .iter()
+                        .filter(|s| matches!(s.style.class, Class::Token(_)))
+                        .count();
+                }
+            }
+            _ => {}
+        }
+        state = next;
+    }
+    let languages: Vec<&str> = blocks.iter().filter_map(|b| b.0.as_deref()).collect();
+    for expected in [
+        "bash",
+        "yaml",
+        "javascript",
+        "rust",
+        "html",
+        "ini",
+        "toml",
+        "env",
+        "php",
+        "typescript",
+        "json",
+        "sql",
+    ] {
+        assert!(languages.contains(&expected), "{expected} chybí ve fixtuře");
+    }
+    for (language, tokens, lines) in &blocks {
+        assert!(*lines > 0, "{language:?}");
+        match language.as_deref() {
+            None => assert_eq!(*tokens, 0, "{language:?}"),
+            Some(language) => assert!(*tokens > 0, "{language} nemá zvýrazněné úseky"),
+        }
+    }
+}
+
 #[test]
 fn links_and_tags_inside_comments_are_ignored() {
     let doc = parse(
