@@ -130,12 +130,12 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Ctrl+klik otevře v novém tabu
 
 ### 2.5 Formátování
-- [ ] `==zvýraznění==` + barvy přes Alt+Shift+1–4, odstranění Alt+Shift+- (Highlightr)
-- [ ] Barevný text (Colored Text)
-- [ ] Barevné tagy, vnořené tagy míchají barvu, kontrast WCAG AA (Colored Tags)
-- [ ] Poznámky pod čarou `[^1]`
-- [ ] Komentáře `%% %%`
-- [ ] Emoji: výběr a doplňování po `:` (Emoji Toolbar)
+- [x] `==zvýraznění==` + barvy přes Alt+Shift+1–4, odstranění Alt+Shift+- (Highlightr)
+- [x] Barevný text (Colored Text)
+- [x] Barevné tagy, vnořené tagy míchají barvu, kontrast WCAG AA (Colored Tags)
+- [x] Poznámky pod čarou `[^1]`
+- [x] Komentáře `%% %%`
+- [x] Emoji: výběr a doplňování po `:` (Emoji Toolbar)
 
 ### 2.6 Kód
 - [ ] Zvýraznění syntaxe (tree-sitter/syntect): bash, yaml, js, html, rust, php, ini, env…

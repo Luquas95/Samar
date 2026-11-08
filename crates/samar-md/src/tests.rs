@@ -176,3 +176,15 @@ fn parses_whole_fixture_vault() {
     let ukoly = std::fs::read_to_string(dir.join("Úkoly.md")).unwrap();
     assert!(parse(&ukoly).tasks.len() >= 25);
 }
+
+#[test]
+fn links_and_tags_inside_comments_are_ignored() {
+    let doc = parse(
+        "Text [[Viditelná]] %%skrytý [[Odkaz]] #skryty%% dál #viditelny\n\n\
+         %%\nblok [[Jiný]] #taky-skryty\n%%\n\n`%% [[v kódu]] %%` [[Za]]\n",
+    );
+    let targets: Vec<_> = doc.links.iter().map(|l| l.target.as_str()).collect();
+    assert_eq!(targets, ["Viditelná", "Za"]);
+    let tags: Vec<_> = doc.tags.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(tags, ["viditelny"]);
+}

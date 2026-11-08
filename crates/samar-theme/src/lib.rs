@@ -4,6 +4,7 @@
 //! frameworku se stará `samar-app`. Formát souboru je popsán v `docs/DESIGN.md`.
 
 mod color;
+mod tags;
 mod watch;
 
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use std::{fs, io};
 use serde::Deserialize;
 
 pub use color::{ParseColorError, Rgba};
+pub use tags::{MIN_CONTRAST, contrast_ratio, ensure_contrast, luminance, tag_color};
 pub use watch::{ThemeWatcher, watch};
 
 /// Chyba při načtení nebo sledování tématu.
@@ -82,6 +84,42 @@ impl Default for Highlight {
             purple: Rgba::new(0xd2, 0xb3, 0xff, 0xa6),
             grey: Rgba::new(0xca, 0xcf, 0xd9, 0xa6),
         }
+    }
+}
+
+/// Názvy barev zvýraznění na klávesách Alt+Shift+1 až 4 (jako v Highlightru).
+pub const HIGHLIGHT_SLOTS: [&str; 4] = ["green", "orange", "red", "purple"];
+
+impl Highlight {
+    /// Barva podle názvu z `[highlight]` (`green`, `red`…).
+    pub fn by_name(&self, name: &str) -> Option<Rgba> {
+        Some(match name {
+            "pink" => self.pink,
+            "red" => self.red,
+            "orange" => self.orange,
+            "yellow" => self.yellow,
+            "green" => self.green,
+            "cyan" => self.cyan,
+            "blue" => self.blue,
+            "purple" => self.purple,
+            "grey" | "gray" => self.grey,
+            _ => return None,
+        })
+    }
+
+    /// Všechny barvy s názvy v pořadí tabulky.
+    pub fn all(&self) -> [(&'static str, Rgba); 9] {
+        [
+            ("pink", self.pink),
+            ("red", self.red),
+            ("orange", self.orange),
+            ("yellow", self.yellow),
+            ("green", self.green),
+            ("cyan", self.cyan),
+            ("blue", self.blue),
+            ("purple", self.purple),
+            ("grey", self.grey),
+        ]
     }
 }
 

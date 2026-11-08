@@ -316,3 +316,30 @@ Rozhodnutí v [ADR 0014](adr/0014-odkazy-dotazy-na-pozadi-a-popupy.md).
 - **Pravý panel** (`app/panel.rs`): zpětné odkazy (seskupené po poznámkách), nepropojené zmínky
   (název nebo alias poznámky napsaný bez odkazu, celá slova, s úryvkem) a odchozí odkazy
   (neexistující cíl je označený). Obnovuje se při změně poznámky a po každé změně indexu.
+
+## Formátování
+
+Rozhodnutí v [ADR 0015](adr/0015-formatovani-html-znacky-barvy-tagu-a-emoji.md).
+
+- **Zvýraznění:** `==text==` (výchozí barva) a `<mark style="background: #RRGGBBAA;">text</mark>`
+  (Highlightr). Alt+Shift+1–4 obalí výběr barvou zelená, oranžová, červená, fialová, výběr uvnitř
+  zvýraznění ho přebarví, Alt+Shift+- značky odstraní. Akce `highlight-1` až `highlight-4` a
+  `highlight-remove` jdou přepsat v `[keys]`; v paletě jsou i „Zvýraznit výběr: …“ a
+  „Barva textu: …“. Úpravu počítá `samar_md::decorate` (čistá funkce, jedno undo), podbarvení
+  kreslí widget pod sazbou (`EditorState::fill_rects`), písmo na něm je černé nebo bílé podle kontrastu.
+- **Barevný text:** `<span style="color: #RRGGBB">` a `<font color="…">`; barva písma se přenáší do
+  atributů řádku (`syntax.rs`).
+- **Barevné tagy** (`samar_theme::tag_color`): barva z otisku názvu, vnořený tag míchá barvy úrovní,
+  výsledek má kontrast WCAG AA proti pozadí.
+- **Poznámky pod čarou:** `[^id]` (malé `id`), definice `[^id]:` a inline `^[text]`;
+  Ctrl+klik (čtení: klik) přeskakuje mezi odkazem a definicí.
+- **Komentáře:** `%% … %%` jsou tlumené, ve čtení zmizí; index je přeskakuje.
+- **Emoji:** `samar_core::search_emoji` (crate `emojis`); nabídka po `:dotaz` (`app/completion.rs`) a
+  okno „Vložit emoji…“ (Ctrl+Shift+J).
+
+  ```toml
+  [formatting]
+  colored-tags = true            # každý tag má vlastní barvu
+  default-highlight = "yellow"   # barva ==zvýraznění== z [highlight] v theme.toml
+  emoji-completion = true        # nabídka emoji po ":"
+  ```
