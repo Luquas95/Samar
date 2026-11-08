@@ -121,6 +121,20 @@ struct LinksSection {
     preview_delay: Option<u64>,
 }
 
+/// Sekce `[formatting]`: barvy tagů, výchozí zvýraznění a emoji.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct FormattingSection {
+    /// Každý tag má vlastní barvu z názvu (výchozí ano).
+    #[serde(default, rename = "colored-tags")]
+    colored_tags: Option<bool>,
+    /// Název barvy z `[highlight]` v `theme.toml` pro `==zvýraznění==` (výchozí `yellow`).
+    #[serde(default, rename = "default-highlight")]
+    default_highlight: Option<String>,
+    /// Doplňování emoji po `:` (výchozí ano).
+    #[serde(default, rename = "emoji-completion")]
+    emoji_completion: Option<bool>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct VaultConfig {
     /// Poznámka otevřená při startu (relativní cesta, `.md` lze vynechat).
@@ -135,6 +149,10 @@ pub struct VaultConfig {
     /// Náhled odkazů: `[links] preview = true`, `preview-delay = 500`.
     #[serde(default)]
     links: LinksSection,
+    /// Formátování: `[formatting] colored-tags = true`, `default-highlight = "yellow"`,
+    /// `emoji-completion = true`.
+    #[serde(default)]
+    formatting: FormattingSection,
 }
 
 impl VaultConfig {
@@ -167,6 +185,26 @@ impl VaultConfig {
         }
         let millis = self.links.preview_delay.unwrap_or(500).clamp(100, 5000);
         Some(std::time::Duration::from_millis(millis))
+    }
+
+    /// Mají tagy vlastní barvy podle názvu? (`[formatting] colored-tags`, výchozí ano.)
+    pub fn colored_tags(&self) -> bool {
+        self.formatting.colored_tags.unwrap_or(true)
+    }
+
+    /// Název barvy zvýraznění `==text==` (`[formatting] default-highlight`, výchozí `yellow`).
+    pub fn default_highlight(&self) -> &str {
+        self.formatting
+            .default_highlight
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("yellow")
+    }
+
+    /// Nabízet emoji po napsání `:` a dvou znaků? (`[formatting] emoji-completion`, výchozí ano.)
+    pub fn emoji_completion(&self) -> bool {
+        self.formatting.emoji_completion.unwrap_or(true)
     }
 
     /// Režim podle prvního pravidla `[[editor.rule]]`, které platí pro poznámku `relative`
@@ -346,5 +384,25 @@ mod tests {
         );
         let (_dir, vault) = vault_with("[links]\npreview = false\n");
         assert_eq!(VaultConfig::load(&vault).link_preview(), None);
+    }
+
+    #[test]
+    fn formatting_defaults_and_overrides() {
+        let (_dir, vault) = vault_with("");
+        let config = VaultConfig::load(&vault);
+        assert!(config.colored_tags());
+        assert!(config.emoji_completion());
+        assert_eq!(config.default_highlight(), "yellow");
+
+        let (_dir, vault) = vault_with(
+            "[formatting]\ncolored-tags = false\ndefault-highlight = \" green \"\nemoji-completion = false\n",
+        );
+        let config = VaultConfig::load(&vault);
+        assert!(!config.colored_tags());
+        assert!(!config.emoji_completion());
+        assert_eq!(config.default_highlight(), "green");
+
+        let (_dir, vault) = vault_with("[formatting]\ndefault-highlight = \"\"\n");
+        assert_eq!(VaultConfig::load(&vault).default_highlight(), "yellow");
     }
 }

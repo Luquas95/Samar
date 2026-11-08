@@ -22,6 +22,8 @@ pub enum Class {
     Comment,
     Strike,
     Frontmatter,
+    /// Odkaz na poznámku pod čarou `[^1]`, její definice a inline poznámka `^[text]`.
+    Footnote,
 }
 
 /// Styl úseku: druh a tučné/kurzíva (kombinuje se s druhem, např. tučný nadpis).
@@ -47,6 +49,55 @@ impl Style {
 pub struct Segment {
     pub range: Range<usize>,
     pub style: Style,
+}
+
+/// Podbarvení úseku: `==text==` (výchozí barva) nebo `<mark style="background: #…">`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fill {
+    /// Podbarvený text bez značek.
+    pub range: Range<usize>,
+    /// Text se značkami (`==…==`, `<mark …>…</mark>`).
+    pub outer: Range<usize>,
+    /// RGBA; `None` u `==text==` (barvu zvýraznění určuje téma).
+    pub color: Option<[u8; 4]>,
+}
+
+/// Barevný text: `<span style="color: …">`, `<font color="…">`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tint {
+    /// Obarvený text bez značek.
+    pub range: Range<usize>,
+    /// Text se značkami (`<span …>…</span>`).
+    pub outer: Range<usize>,
+    pub color: [u8; 4],
+}
+
+/// Tag `#projekt/podtag` na řádku (rozsah včetně `#`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagSpan {
+    pub range: Range<usize>,
+    /// Název bez `#`, např. `stav/hotovo`.
+    pub name: String,
+}
+
+/// Druh výskytu poznámky pod čarou.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FootnoteKind {
+    /// Odkaz v textu `[^1]`.
+    Reference,
+    /// Definice na začátku řádku `[^1]:`.
+    Definition,
+    /// Inline poznámka `^[text]`.
+    Inline,
+}
+
+/// Výskyt poznámky pod čarou na řádku.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FootnoteSpan {
+    pub range: Range<usize>,
+    /// Identifikátor bez `[^` a `]` (u inline poznámky prázdný).
+    pub id: String,
+    pub kind: FootnoteKind,
 }
 
 /// Co se přenáší na další řádek.
@@ -82,6 +133,16 @@ pub struct LineMarks {
     pub note_embed: Option<NoteEmbed>,
     /// Blok, ke kterému řádek patří (čára, kód, frontmatter, callout).
     pub block: Option<LineBlock>,
+    /// Podbarvené úseky (zvýraznění).
+    pub fills: Vec<Fill>,
+    /// Úseky s vlastní barvou textu.
+    pub tints: Vec<Tint>,
+    /// Tagy na řádku.
+    pub tags: Vec<TagSpan>,
+    /// Poznámky pod čarou na řádku.
+    pub footnotes: Vec<FootnoteSpan>,
+    /// Celý řádek je komentář `%% %%` (nebo prázdný řádek uvnitř víceřádkového); v čtení zmizí.
+    pub comment_line: bool,
 }
 
 /// Čím je řádek v blokovém prvku, který Live Preview vykresluje na místě.
@@ -323,6 +384,9 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
         State::Callout => normal_line(line, false, &mut paint),
     };
     let mut marks = paint.finish();
+    if state == State::Comment && line.trim().is_empty() {
+        marks.comment_line = true;
+    }
     if state == State::Normal {
         marks.image = image_embed(line);
         marks.note_embed = note_embed(line);
@@ -419,7 +483,12 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
     if line[start..].starts_with("[^")
         && let Some(close) = line[start..].find("]:")
     {
-        paint.range(start..start + close + 2, Style::of(Class::Marker));
+        paint.range(start..start + close + 2, Style::of(Class::Footnote));
+        paint.footnotes.push(FootnoteSpan {
+            range: start..start + close + 2,
+            id: line[start + 2..start + close].to_owned(),
+            kind: FootnoteKind::Definition,
+        });
         start += close + 2;
     }
     // Komentář `%%` otevřený na řádku a nezavřený.
@@ -537,6 +606,10 @@ struct Paint<'a> {
     heading: Option<u8>,
     task: Option<TaskBox>,
     block: Option<LineBlock>,
+    fills: Vec<Fill>,
+    tints: Vec<Tint>,
+    tags: Vec<TagSpan>,
+    footnotes: Vec<FootnoteSpan>,
 }
 
 impl<'a> Paint<'a> {
@@ -549,6 +622,10 @@ impl<'a> Paint<'a> {
             heading: None,
             task: None,
             block: None,
+            fills: Vec::new(),
+            tints: Vec::new(),
+            tags: Vec::new(),
+            footnotes: Vec::new(),
         }
     }
 
@@ -621,6 +698,9 @@ impl<'a> Paint<'a> {
                         _ => i += 1,
                     }
                 }
+                b'[' if line[i..to].starts_with("[^") => i = self.footnote(i, to, base),
+                b'^' if line[i..to].starts_with("^[") => i = self.inline_footnote(i, to),
+                b'<' => i = self.html_span(i, to, base),
                 b'[' | b'!' => i = self.link(i, to, base),
                 b'=' if line[i..to].starts_with("==") => {
                     i = self.pair(i, to, "==", Style::of(Class::Highlight), base);
@@ -640,6 +720,10 @@ impl<'a> Paint<'a> {
                 b'#' if self.tag_at(i, to) > i => {
                     let end = self.tag_at(i, to);
                     self.range(i..end, Style::of(Class::Tag));
+                    self.tags.push(TagSpan {
+                        range: i..end,
+                        name: line[i + 1..end].to_owned(),
+                    });
                     i = end;
                 }
                 b'^' if self.block_id_at(i, to) => {
@@ -713,6 +797,13 @@ impl<'a> Paint<'a> {
                 self.range(i..end, style);
                 self.hide(i..inner);
                 self.hide(end - mark.len()..end);
+                if mark == "==" {
+                    self.fills.push(Fill {
+                        range: inner..inner + found,
+                        outer: i..end,
+                        color: None,
+                    });
+                }
                 self.scan(
                     inner,
                     inner + found,
@@ -726,6 +817,96 @@ impl<'a> Paint<'a> {
             }
             _ => i + mark.len(),
         }
+    }
+
+    /// Odkaz na poznámku pod čarou `[^id]`; vrací pozici za ním (nebo `i + 1`).
+    fn footnote(&mut self, i: usize, to: usize, base: Style) -> usize {
+        let _ = base;
+        let line = self.line;
+        let Some(close) = line[i + 2..to].find(']') else {
+            return i + 1;
+        };
+        let id = &line[i + 2..i + 2 + close];
+        if id.is_empty() || id.contains(char::is_whitespace) || id.contains('[') {
+            return i + 1;
+        }
+        let end = i + 2 + close + 1;
+        self.range(i..end, Style::of(Class::Footnote));
+        self.hide(i..i + 2);
+        self.hide(end - 1..end);
+        self.footnotes.push(FootnoteSpan {
+            range: i..end,
+            id: id.to_owned(),
+            kind: FootnoteKind::Reference,
+        });
+        end
+    }
+
+    /// Inline poznámka `^[text]`; vrací pozici za ní (nebo `i + 1`).
+    fn inline_footnote(&mut self, i: usize, to: usize) -> usize {
+        let line = self.line;
+        let mut depth = 0usize;
+        for (offset, c) in line[i + 1..to].char_indices() {
+            match c {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let end = i + 1 + offset + 1;
+                        if end - i <= 3 {
+                            return i + 1;
+                        }
+                        self.range(i..end, Style::of(Class::Footnote));
+                        self.footnotes.push(FootnoteSpan {
+                            range: i..end,
+                            id: String::new(),
+                            kind: FootnoteKind::Inline,
+                        });
+                        return end;
+                    }
+                }
+                _ => {}
+            }
+        }
+        i + 1
+    }
+
+    /// `<mark style="background: …">`, `<span style="color: …">` a `<font color="…">` s obsahem
+    /// na tomtéž řádku; vrací pozici za koncovou značkou (nebo `i + 1`).
+    fn html_span(&mut self, i: usize, to: usize, base: Style) -> usize {
+        let line = self.line;
+        let Some(open_len) = line[i..to].find('>') else {
+            return i + 1;
+        };
+        let open_end = i + open_len + 1;
+        let Some((name, color)) = html_open_tag(&line[i..open_end]) else {
+            return i + 1;
+        };
+        let closing = format!("</{name}>");
+        let Some(found) = line[open_end..to].find(&closing) else {
+            return i + 1;
+        };
+        let close_start = open_end + found;
+        let end = close_start + closing.len();
+        self.range(i..open_end, Style::of(Class::Marker));
+        self.range(close_start..end, Style::of(Class::Marker));
+        self.hide(i..open_end);
+        self.hide(close_start..end);
+        let inner = open_end..close_start;
+        match name {
+            "mark" => self.fills.push(Fill {
+                range: inner.clone(),
+                outer: i..end,
+                color: Some(color),
+            }),
+            _ => self.tints.push(Tint {
+                range: inner.clone(),
+                outer: i..end,
+                color,
+            }),
+        }
+        self.scan(inner.start, inner.end, base);
+        end
     }
 
     /// Tučné (`**`, `__`) a kurzíva (`*`, `_`).
@@ -830,6 +1011,17 @@ impl<'a> Paint<'a> {
                 }),
             }
         }
+        let comment_line = {
+            let mut covered = vec![false; self.line.len()];
+            for segment in out.iter().filter(|s| s.style.class == Class::Comment) {
+                covered[segment.range.clone()].fill(true);
+            }
+            covered.iter().any(|c| *c)
+                && self
+                    .line
+                    .char_indices()
+                    .all(|(i, c)| c.is_whitespace() || covered[i])
+        };
         LineMarks {
             segments: out,
             hidden,
@@ -838,8 +1030,122 @@ impl<'a> Paint<'a> {
             image: None,
             note_embed: None,
             block: self.block,
+            fills: self.fills,
+            tints: self.tints,
+            tags: self.tags,
+            footnotes: self.footnotes,
+            comment_line,
         }
     }
+}
+
+/// Otevírací HTML značka formátování: název (`mark`, `span`, `font`) a její barva. `mark` bere
+/// `background`, `span` a `font` barvu textu; jiné značky a značky bez barvy se nepoznají.
+fn html_open_tag(tag: &str) -> Option<(&'static str, [u8; 4])> {
+    let inner = tag.strip_prefix('<')?.strip_suffix('>')?.trim();
+    let (name, attributes) = inner.split_once(char::is_whitespace)?;
+    let name = match name.to_ascii_lowercase().as_str() {
+        "mark" => "mark",
+        "span" => "span",
+        "font" => "font",
+        _ => return None,
+    };
+    let style = attribute(attributes, "style");
+    let value = match name {
+        "mark" => css_property(&style?, &["background", "background-color"]),
+        "span" => css_property(&style?, &["color"]),
+        _ => attribute(attributes, "color"),
+    }?;
+    parse_color(&value).map(|color| (name, color))
+}
+
+/// Hodnota atributu `name="…"` (nebo s apostrofy) z textu atributů.
+fn attribute(attributes: &str, name: &str) -> Option<String> {
+    let lower = attributes.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(found) = lower[from..].find(name) {
+        let at = from + found;
+        from = at + name.len();
+        let before_ok = at == 0 || lower[..at].ends_with(char::is_whitespace);
+        let rest = attributes[at + name.len()..].trim_start();
+        let Some(rest) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        if !before_ok {
+            continue;
+        }
+        let body = &rest[1..];
+        let end = body.find(quote)?;
+        return Some(body[..end].to_owned());
+    }
+    None
+}
+
+/// Hodnota CSS vlastnosti z `style`; bere první z `names`.
+fn css_property(style: &str, names: &[&str]) -> Option<String> {
+    style.split(';').find_map(|declaration| {
+        let (key, value) = declaration.split_once(':')?;
+        let key = key.trim().to_ascii_lowercase();
+        names
+            .contains(&key.as_str())
+            .then(|| value.trim().to_owned())
+    })
+}
+
+/// Barva z CSS: `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb(r, g, b)`, `rgba(r, g, b, a)` a základní
+/// anglické názvy. Vrací RGBA bajty.
+pub fn parse_color(text: &str) -> Option<[u8; 4]> {
+    let text = text.trim().to_ascii_lowercase();
+    if let Some(hex) = text.strip_prefix('#') {
+        if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let digit = |index: usize| u8::from_str_radix(&hex[index..=index], 16).ok();
+        let byte = |index: usize| u8::from_str_radix(&hex[index..index + 2], 16).ok();
+        return match hex.len() {
+            3 => Some([digit(0)? * 17, digit(1)? * 17, digit(2)? * 17, 255]),
+            6 => Some([byte(0)?, byte(2)?, byte(4)?, 255]),
+            8 => Some([byte(0)?, byte(2)?, byte(4)?, byte(6)?]),
+            _ => None,
+        };
+    }
+    if let Some(args) = text
+        .strip_prefix("rgba(")
+        .or_else(|| text.strip_prefix("rgb("))
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        let parts: Vec<&str> = args.split(',').map(str::trim).collect();
+        if !(3..=4).contains(&parts.len()) {
+            return None;
+        }
+        let channel = |index: usize| parts[index].parse::<u8>().ok();
+        let alpha = match parts.get(3) {
+            Some(a) => (a.parse::<f32>().ok()?.clamp(0.0, 1.0) * 255.0).round() as u8,
+            None => 255,
+        };
+        return Some([channel(0)?, channel(1)?, channel(2)?, alpha]);
+    }
+    let rgb = match text.as_str() {
+        "black" => [0, 0, 0],
+        "white" => [255, 255, 255],
+        "red" => [255, 0, 0],
+        "green" => [0, 128, 0],
+        "lime" => [0, 255, 0],
+        "blue" => [0, 0, 255],
+        "yellow" => [255, 255, 0],
+        "orange" => [255, 165, 0],
+        "purple" => [128, 0, 128],
+        "pink" => [255, 192, 203],
+        "cyan" | "aqua" => [0, 255, 255],
+        "magenta" | "fuchsia" => [255, 0, 255],
+        "gray" | "grey" => [128, 128, 128],
+        "brown" => [165, 42, 42],
+        "teal" => [0, 128, 128],
+        _ => return None,
+    };
+    Some([rgb[0], rgb[1], rgb[2], 255])
 }
 
 /// Stav zvýraznění celého dokumentu pro přírůstkový přepočet: stav na konci každého řádku.

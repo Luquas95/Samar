@@ -39,6 +39,8 @@ pub(super) struct Completion {
     selected: usize,
     /// Číslo dotazu do indexu, na který se čeká.
     request: u64,
+    /// Nabídka emoji po `:`; návrhy se berou ze vestavěných dat, ne z indexu.
+    emoji: bool,
 }
 
 impl Completion {
@@ -53,10 +55,11 @@ impl Samar {
     pub(super) fn refresh_completion(&mut self) {
         let context = self.completion_context();
         let Some((kind, note, query, replace)) = context else {
-            self.close_completion();
+            self.refresh_emoji_completion();
             return;
         };
         if let Some(open) = &mut self.completion
+            && !open.emoji
             && open.kind == kind
             && open.note == note
             && open.query == query
@@ -81,10 +84,13 @@ impl Samar {
             },
         };
         // Dokud odpověď nedorazí, zůstává předchozí nabídka, ať popup nebliká.
-        let (items, selected) = self
-            .completion
-            .take()
-            .map_or((Vec::new(), 0), |c| (c.items, c.selected));
+        let (items, selected) = self.completion.take().map_or((Vec::new(), 0), |c| {
+            if c.emoji {
+                (Vec::new(), 0)
+            } else {
+                (c.items, c.selected)
+            }
+        });
         let request = self.ask_index(lookup, Pending::Complete).unwrap_or(0);
         self.completion = Some(Completion {
             kind,
@@ -94,8 +100,73 @@ impl Samar {
             items,
             selected,
             request,
+            emoji: false,
         });
         self.sync_completion_keys();
+    }
+
+    /// Nabídka emoji, když kurzor stojí za `:` a aspoň dvěma znaky názvu (`:smi`). Dvojtečka
+    /// uprostřed slova (`12:30`, `http://`) nabídku neotevře.
+    fn refresh_emoji_completion(&mut self) {
+        let Some((query, replace)) = self.emoji_context() else {
+            self.close_completion();
+            return;
+        };
+        let items: Vec<Item> = samar_core::search_emoji(&query, VISIBLE * 2)
+            .into_iter()
+            .map(|hit| Item {
+                label: format!("{}  :{}:", hit.emoji, hit.shortcode),
+                detail: hit.name.to_owned(),
+                insert: hit.emoji.to_owned(),
+            })
+            .collect();
+        if items.is_empty() {
+            self.close_completion();
+            return;
+        }
+        let selected = self
+            .completion
+            .as_ref()
+            .filter(|c| c.emoji && c.query == query)
+            .map_or(0, |c| c.selected.min(items.len() - 1));
+        self.completion = Some(Completion {
+            kind: CompletionKind::Note,
+            note: String::new(),
+            query,
+            replace,
+            items,
+            selected,
+            request: 0,
+            emoji: true,
+        });
+        self.sync_completion_keys();
+    }
+
+    /// Dotaz a úsek (`:dotaz` v indexech znaků) rozepsaného emoji pod kurzorem.
+    fn emoji_context(&self) -> Option<(String, Range<usize>)> {
+        if !self.formatting.emoji || !self.editor.is_editable() {
+            return None;
+        }
+        let selection = self.editor.editor().selection();
+        if selection.anchor != selection.head {
+            return None;
+        }
+        let position = self.editor.editor().cursor();
+        let buffer = self.editor.editor().buffer();
+        let line: Vec<char> = buffer.line_text(position.line).chars().collect();
+        let cursor = position.column.min(line.len());
+        let word = |c: &char| c.is_alphanumeric() || matches!(c, '_' | '+' | '-');
+        let start = line[..cursor].iter().rposition(|c| !word(c))?;
+        if line[start] != ':' {
+            return None;
+        }
+        let query: String = line[start + 1..cursor].iter().collect();
+        let before = start.checked_sub(1).map(|i| line[i]);
+        if query.chars().count() < 2 || before.is_some_and(|c| c.is_alphanumeric() || c == ':') {
+            return None;
+        }
+        let line_start = buffer.line_start(position.line);
+        Some((query, line_start + start..line_start + cursor))
     }
 
     /// Typ, poznámka, dotaz a úsek textu rozepsaného odkazu pod kurzorem.
@@ -167,6 +238,15 @@ impl Samar {
         let Some(item) = open.items.get(index.unwrap_or(open.selected)) else {
             return;
         };
+        if open.emoji {
+            // Rozepsané `:dotaz` se nahradí znakem emoji.
+            self.editor
+                .replace_range(open.replace.clone(), &item.insert);
+            let caret = open.replace.start + item.insert.chars().count();
+            self.editor.select_range(caret..caret);
+            self.touch_autosave();
+            return;
+        }
         let buffer = self.editor.editor().buffer();
         let end = open.replace.end;
         let closed = buffer.slice(end..(end + 2).min(buffer.len_chars())) == "]]";
@@ -174,6 +254,11 @@ impl Samar {
         self.editor.replace_range(open.replace.start..end, &text);
         let caret = open.replace.start + caret + if closed { 2 } else { 0 };
         self.editor.select_range(caret..caret);
+        self.touch_autosave();
+    }
+
+    /// Po úpravě z aplikace (ne z widgetu) naplánuje automatické uložení.
+    pub(super) fn touch_autosave(&mut self) {
         if self
             .workspace
             .as_ref()
