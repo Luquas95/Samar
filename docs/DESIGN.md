@@ -28,10 +28,13 @@ Pravidla:
   komentáře a frontmatter jsou `muted`, nadpisy, odkazy a poznámky pod čarou `accent` (nadpisy tučně),
   kód `warning`. `==zvýraznění==` a `<mark>` mají podbarvení z `[highlight]` (výchozí `yellow`) a písmo
   černé nebo bílé podle kontrastu; tagy mají každý svou barvu z názvu (kontrast WCAG AA proti `bg`).
+- Zvýrazněný kód v blocích s jazykem bere barvy z `[highlight]`: klíčová slova `purple`, funkce `blue`,
+  typy `cyan`, čísla a konstanty `orange`, řetězce `green`, klíče a vlastnosti `yellow`, proměnné `pink`;
+  komentáře a operátory jsou `muted`, ostatní text má barvu `fg`. Blok bez jazyka zůstává `warning`.
 - Live Preview používá jen barvy z tabulky: zaškrtávátka a callouty typu poznámka jsou `accent`,
   varování `warning`, nebezpečí a chyby `error`, citace `muted`; čára je `muted`, orámování bloku
   kódu `border`. Bloky se odlišují čarou a pruhem, ne plochou (žádné šedé pozadí).
-- Barevné zvýraznění (`==text==` a barvy 1–4) a barevné tagy jsou jediné místo,
+- Barevné zvýraznění (`==text==` a barvy 1–4), barevné tagy a zvýrazněný kód jsou jediné místo,
   kde se objevují další barvy.
 
 ## Fonty
