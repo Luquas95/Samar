@@ -8,12 +8,12 @@ use iced::advanced::graphics::text::cosmic_text::{
 };
 use iced::advanced::graphics::text::font_system;
 use iced::advanced::mouse::click;
-use iced::{Font, Point, Rectangle, Size, font};
+use iced::{Color, Font, Point, Rectangle, Size, font};
 use std::ops::{Range, RangeInclusive};
 
 use samar_core::EditorMode;
 use samar_editor::{Editor, LineEdit, Movement, Position, Search};
-use samar_md::LineBlock;
+use samar_md::{FootnoteKind, LineBlock};
 
 use super::embeds::{EmbedKey, EmbedStore, Embedded};
 use super::images::{ImageLoader, LoadedImage};
@@ -510,6 +510,13 @@ impl EditorState {
                 if self.mode() == EditorMode::Reading
                     && kind == click::Kind::Single
                     && !extend
+                    && self.jump_to_footnote(index)
+                {
+                    return;
+                }
+                if self.mode() == EditorMode::Reading
+                    && kind == click::Kind::Single
+                    && !extend
                     && let Some(span) = self.link_at(index)
                 {
                     self.link_request = Some(LinkRequest {
@@ -544,6 +551,9 @@ impl EditorState {
             Action::AddCursor(point) => {
                 self.suspended = false;
                 let index = self.index_at(point);
+                if self.jump_to_footnote(index) {
+                    return;
+                }
                 if let Some(span) = self.link_at(index) {
                     self.link_request = Some(LinkRequest {
                         link: span.link,
@@ -586,6 +596,42 @@ impl EditorState {
             Action::Scroll(pixels) => self.scroll_by(pixels),
             Action::Resize(size) => self.resize(size),
         }
+    }
+
+    /// Poznámka pod čarou na znaku `index`: přeskočí na její protějšek (odkaz -> definice,
+    /// definice -> první odkaz). Vrací, zda se na poznámce stálo a kurzor se přesunul.
+    fn jump_to_footnote(&mut self, index: usize) -> bool {
+        let at = self.cursor_at(index);
+        let Some(here) = self.styler.marks(at.line).and_then(|marks| {
+            marks
+                .footnotes
+                .iter()
+                .find(|note| note.range.start <= at.index && at.index < note.range.end)
+                .cloned()
+        }) else {
+            return false;
+        };
+        let wanted = match here.kind {
+            FootnoteKind::Reference => FootnoteKind::Definition,
+            FootnoteKind::Definition => FootnoteKind::Reference,
+            FootnoteKind::Inline => return false,
+        };
+        let found = (0..self.editor.buffer().len_lines()).find_map(|line| {
+            let note = self.styler.marks(line)?.footnotes.iter().find(|note| {
+                note.kind == wanted
+                    && note.id == here.id
+                    && (line, note.range.start) != (at.line, here.range.start)
+            })?;
+            Some(self.index_of(Cursor::new(line, note.range.start)))
+        });
+        let Some(target) = found else {
+            return false;
+        };
+        self.editor.set_selection(target, target);
+        self.goal_x = None;
+        self.refresh_look();
+        self.keep_cursor_visible();
+        true
     }
 
     /// Odkaz, jehož zápis zasahuje na znak `index`.
@@ -1019,6 +1065,43 @@ impl EditorState {
         flush_panel(&mut panel, &mut out);
         flush_bar(&mut bar, &mut out);
         out
+    }
+
+    /// Podbarvení (`==zvýraznění==`, `<mark>`) na viditelných řádcích: obdélník relativní
+    /// k widgetu a barva. Pozici určují glyfy úseku, takže skryté značky šířku nepřidají.
+    pub fn fill_rects(&self) -> Vec<(Rectangle, Color)> {
+        let Some(colors) = self.styler.colors() else {
+            return Vec::new();
+        };
+        let mut rects = Vec::new();
+        for run in self.buffer.layout_runs() {
+            let Some(marks) = self.styler.marks(run.line_i) else {
+                continue;
+            };
+            for fill in &marks.fills {
+                let glyphs = || {
+                    run.glyphs
+                        .iter()
+                        .filter(|g| g.start >= fill.range.start && g.end <= fill.range.end)
+                };
+                let (Some(left), Some(right)) = (
+                    glyphs().map(|g| g.x).reduce(f32::min),
+                    glyphs().map(|g| g.x + g.w).reduce(f32::max),
+                ) else {
+                    continue;
+                };
+                if right - left > 0.5 {
+                    rects.push((
+                        Rectangle::new(
+                            Point::new(left, run.line_top),
+                            Size::new(right - left, run.line_height),
+                        ),
+                        colors.fill(fill),
+                    ));
+                }
+            }
+        }
+        rects
     }
 
     /// Zaškrtávátka úkolů na viditelných vykreslených řádcích.

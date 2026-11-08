@@ -17,6 +17,8 @@ Barevné zvýraznění (formát Highlightru):
 
 Barevný text: <span style="color: #f9e2af">žlutý</span>, <font color="#f38ba8">růžový</font>.
 
+Zvýraznění barvou z klávesové zkratky: vyber text a stiskni Alt+Shift+1 až 4, Alt+Shift+- ho odstraní.
+
 ## Tagy
 
 Inline tagy: #projekt, #stav/aktivni, #stav/hotovo, #vnořený/tag/hluboko, #čeština.
@@ -29,6 +31,10 @@ Tvrzení s poznámkou[^1] a další[^dlouha]. Inline poznámka^[Takhle vypadá i
 [^1]: Krátká poznámka.
 [^dlouha]: Delší poznámka
     přes více řádků.
+
+## Emoji
+
+Piš `:smile:` nebo jen `:smi` a vyber z nabídky: 😄 👍 ❤️. Ctrl+Shift+J otevře výběr emoji.
 
 ## Komentáře
 

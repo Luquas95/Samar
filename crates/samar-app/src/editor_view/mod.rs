@@ -15,7 +15,7 @@ pub use images::ImageLoader;
 pub use links::{HoverLink, LinkRequest};
 pub use state::{Action, EditorState};
 pub use syntax::SyntaxColors;
-pub use widget::{Colors, editor};
+pub use widget::{Colors, editor, format_key};
 
 #[cfg(test)]
 mod tests;

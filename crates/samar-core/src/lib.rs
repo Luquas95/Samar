@@ -6,6 +6,7 @@
 
 mod atomic;
 mod autosave;
+mod emoji;
 mod error;
 mod fileops;
 mod fuzzy;
@@ -22,6 +23,7 @@ mod watch;
 
 pub use atomic::write_atomic;
 pub use autosave::Autosave;
+pub use emoji::{EmojiHit, search_emoji};
 pub use error::VaultError;
 pub use fuzzy::{Match, fold_text, fuzzy_match, rank};
 pub use keymap::{Keymap, Shortcut};

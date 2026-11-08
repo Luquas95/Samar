@@ -18,6 +18,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0012](0012-live-preview-atributy-radku.md) | Live Preview skrývá syntaxi atributy řádku v jedné sazbě | Přijato |
 | [0013](0013-rezim-poznamky-cteni-a-current-view.md) | Režim je vlastnost poznámky; čtení je Live Preview bez zdroje a bez psaní | Přijato |
 | [0014](0014-odkazy-dotazy-na-pozadi-a-popupy.md) | Odkazy se rozpoznávají v indexu na pozadí, nabídky a náhledy jsou popupy přes editor | Přijato |
+| [0015](0015-formatovani-html-znacky-barvy-tagu-a-emoji.md) | Barvy se v poznámce ukládají jako HTML značky, barvu tagu počítá aplikace, emoji jsou vestavěná data | Přijato |
 
 ## Jak přidat ADR
 
