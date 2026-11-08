@@ -22,6 +22,7 @@ use crate::{icon, style};
 
 mod completion;
 mod find;
+mod format;
 mod keys;
 mod links;
 mod palette;
@@ -182,6 +183,8 @@ pub(crate) enum Message {
     CompletionAccept,
     CompletionClose,
     CompletionPick(usize),
+    /// Zvýraznění nebo barva textu výběru.
+    Format(format::FormatAction),
 }
 
 /// Položky kontextového menu stromu.
@@ -232,6 +235,27 @@ pub(crate) enum IndexStatus {
     Failed(String),
 }
 
+/// Volby formátování z `[formatting]` v `config.toml` vaultu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Formatting {
+    /// Tagy mají vlastní barvu z názvu.
+    pub colored_tags: bool,
+    /// Název barvy z `[highlight]` pro `==zvýraznění==`.
+    pub highlight: String,
+    /// Po `:` se nabízejí emoji.
+    pub emoji: bool,
+}
+
+impl Default for Formatting {
+    fn default() -> Self {
+        Self {
+            colored_tags: true,
+            highlight: "yellow".to_owned(),
+            emoji: true,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Samar {
     panes: pane_grid::State<Area>,
@@ -278,6 +302,8 @@ pub(crate) struct Samar {
     preview: Option<preview::Preview>,
     /// Prodleva náhledu odkazu po najetí myší z `config.toml` vaultu; `None` = vypnutý.
     link_preview: Option<Duration>,
+    /// Volby formátování z `[formatting]` v `config.toml` vaultu.
+    pub(crate) formatting: Formatting,
     /// Nabídka doplňování `[[` u kurzoru, je-li co nabídnout.
     completion: Option<completion::Completion>,
     /// Lišta hledat a nahradit, je-li otevřená.
@@ -329,7 +355,7 @@ impl Samar {
         let editor_font = system_fonts.resolve(&theme.font.editor);
 
         let mut editor = EditorState::new(text, editor_font.font, theme.font.size);
-        editor.set_syntax(Some(style::syntax_colors(&theme)));
+        editor.set_syntax(Some(style::syntax_colors(&theme, &Formatting::default())));
 
         let app = Self {
             panes: pane_grid::State::with_configuration(layout()),
@@ -364,6 +390,7 @@ impl Samar {
             panel: panel::Panel::default(),
             preview: None,
             link_preview: None,
+            formatting: Formatting::default(),
         };
         (app, Task::none())
     }
@@ -430,9 +457,18 @@ impl Samar {
                     keys::mouse_button(button)
                 }
                 iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-                    key, modifiers, ..
-                }) if keys::is_candidate(&key, modifiers) => Some(Message::KeyPressed {
                     key,
+                    modified_key,
+                    physical_key,
+                    modifiers,
+                    ..
+                }) if keys::is_candidate(&key, modifiers) => Some(Message::KeyPressed {
+                    key: crate::editor_view::format_key(
+                        &key,
+                        &modified_key,
+                        &physical_key,
+                        modifiers,
+                    ),
                     modifiers,
                     // Zkratky nepřebíjejí to, co už zpracoval editor nebo textové pole.
                     handled: status == iced::event::Status::Captured,
@@ -566,7 +602,7 @@ impl Samar {
             Message::OpenHome => self.navigate(Workspace::open_home),
             Message::Split(direction) => {
                 let mut fresh = EditorState::new("", self.editor_font.font, self.theme.font.size);
-                fresh.set_syntax(Some(style::syntax_colors(&self.theme)));
+                fresh.set_syntax(Some(style::syntax_colors(&self.theme, &self.formatting)));
                 fresh.set_mode(self.editor_mode);
                 fresh.set_images(self.images.clone());
                 fresh.set_preview_delay(self.link_preview);
@@ -628,6 +664,7 @@ impl Samar {
             Message::CompletionMove(delta) => self.move_completion(delta),
             Message::CompletionAccept => self.accept_completion(None),
             Message::CompletionClose => self.close_completion(),
+            Message::Format(action) => self.format_selection(action),
             Message::CompletionPick(index) => self.accept_completion(Some(index)),
             Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
             Message::ActivateTab(index) => {
@@ -671,7 +708,7 @@ impl Samar {
                 }
                 self.theme = theme;
                 self.theme_error = None;
-                let syntax = Some(style::syntax_colors(&self.theme));
+                let syntax = Some(style::syntax_colors(&self.theme, &self.formatting));
                 self.editor.set_syntax(syntax);
                 if let Some(editor) = self
                     .workspace
@@ -727,6 +764,7 @@ impl Samar {
                 self.hover = None;
                 self.drag = None;
                 self.apply_vault_editor_mode();
+                self.apply_vault_formatting();
                 self.apply_vault_images();
                 self.show_start_page();
                 self.load_keymap();
@@ -873,6 +911,23 @@ impl Samar {
         {
             editor.set_images(self.images.clone());
             editor.set_preview_delay(self.link_preview);
+        }
+    }
+
+    /// Při otevření vaultu převezme volby formátování z jeho `config.toml` a přebarví editory.
+    fn apply_vault_formatting(&mut self) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        self.formatting = workspace.formatting();
+        let syntax = Some(style::syntax_colors(&self.theme, &self.formatting));
+        self.editor.set_syntax(syntax);
+        if let Some(editor) = self
+            .workspace
+            .as_mut()
+            .and_then(Workspace::parked_editor_mut)
+        {
+            editor.set_syntax(syntax);
         }
     }
 
@@ -1548,5 +1603,98 @@ mod tests {
         let _ = app.open_vault(dir.path());
         let _ = app.update(Message::OpenFind { replace: false });
         assert!(app.find.is_none());
+    }
+
+    #[test]
+    fn alt_shift_digits_highlight_the_selection_and_alt_shift_minus_removes_it() {
+        use iced::keyboard::{Key, Modifiers};
+        let (_dir, mut app) = open_with_note("první druhý třetí");
+        app.editor.select_range(0..5);
+        let modifiers = Modifiers::ALT | Modifiers::SHIFT;
+        let _ = app.update(Message::KeyPressed {
+            key: Key::Character("1".into()),
+            modifiers,
+            handled: false,
+        });
+        assert_eq!(
+            app.editor.editor().text(),
+            "<mark style=\"background: #BBFABBA6;\">první</mark> druhý třetí"
+        );
+        assert_eq!(app.editor.selected_text().as_deref(), Some("první"));
+        assert!(app.autosave.is_pending());
+
+        // Další barva přebarví stejné zvýraznění, minus ho odstraní; vše jde vrátit jedním undo.
+        let _ = app.update(Message::KeyPressed {
+            key: Key::Character("3".into()),
+            modifiers,
+            handled: false,
+        });
+        assert!(app.editor.editor().text().contains("#FF5582A6"));
+        let _ = app.update(Message::KeyPressed {
+            key: Key::Character("-".into()),
+            modifiers,
+            handled: false,
+        });
+        assert_eq!(app.editor.editor().text(), "první druhý třetí");
+    }
+
+    #[test]
+    fn text_color_and_reading_mode_format_nothing_when_not_editable() {
+        let (_dir, mut app) = open_with_note("slovo");
+        app.editor.select_range(0..5);
+        let _ = app.update(Message::Format(format::FormatAction::TextColor(1)));
+        assert_eq!(
+            app.editor.editor().text(),
+            "<span style=\"color: #FF5582\">slovo</span>"
+        );
+        let _ = app.update(Message::Format(format::FormatAction::RemoveTextColor));
+        assert_eq!(app.editor.editor().text(), "slovo");
+
+        app.editor.set_mode(EditorMode::Reading);
+        let _ = app.update(Message::Format(format::FormatAction::Highlight(1)));
+        assert_eq!(app.editor.editor().text(), "slovo");
+    }
+
+    #[test]
+    fn typing_a_colon_and_two_letters_offers_emoji_and_enter_inserts_one() {
+        let (_dir, mut app) = open_with_note("");
+        type_text(&mut app, "Ahoj :smil");
+        let open = app.completion.as_ref().expect("nabídka emoji");
+        assert!(open.is_visible());
+        let _ = app.update(Message::CompletionAccept);
+        let text = app.editor.editor().text();
+        assert!(text.starts_with("Ahoj "), "{text}");
+        assert!(!text.contains(':'), "{text}");
+        assert!(text.chars().last().is_some_and(|c| !c.is_ascii()));
+        assert!(app.completion.is_none());
+    }
+
+    #[test]
+    fn colons_inside_words_times_and_short_queries_offer_no_emoji() {
+        for text in ["12:30", "http://smile", "a :s", "x::smile"] {
+            let (_dir, mut app) = open_with_note("");
+            type_text(&mut app, text);
+            assert!(app.completion.is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn emoji_completion_can_be_switched_off() {
+        let (_dir, mut app) = open_with_note("");
+        app.formatting.emoji = false;
+        type_text(&mut app, "a :smile");
+        assert!(app.completion.is_none());
+    }
+
+    #[test]
+    fn emoji_overlay_inserts_the_picked_emoji_at_the_cursor() {
+        let (_dir, mut app) = open_with_note("před po");
+        app.editor.select_range(5..5);
+        let _ = app.update(Message::OpenOverlay(palette::OverlayKind::Emoji));
+        assert!(app.overlay.is_some());
+        let _ = app.update(Message::OverlayInput("thumbsup".into()));
+        let _ = app.update(Message::OverlayAccept);
+        assert_eq!(app.editor.editor().text(), "před 👍po");
+        assert!(app.overlay.is_none());
     }
 }

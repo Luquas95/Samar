@@ -8,6 +8,7 @@
 //! wikilinky, embedy, tagy, ID bloků a úkoly s metadaty (syntaxe pluginu Tasks) se hledají
 //! nad zdrojovým textem mimo kód, aby fungovaly i tam, kde je CommonMark nezná.
 
+mod format;
 mod frontmatter;
 mod highlight;
 mod inline;
@@ -19,10 +20,12 @@ use std::ops::Range;
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag as MdTag, TagEnd};
 
+pub use format::{Decoration, TextEdit, decorate};
 pub use frontmatter::{Frontmatter, Property};
 pub use highlight::{
-    Class, Fold, Highlighter, ImageEmbed, LineBlock, LineMarks, NoteEmbed, Segment, State, Style,
-    TaskBox, analyze_line, highlight_line,
+    Class, Fill, Fold, FootnoteKind, FootnoteSpan, Highlighter, ImageEmbed, LineBlock, LineMarks,
+    NoteEmbed, Segment, State, Style, TagSpan, TaskBox, Tint, analyze_line, highlight_line,
+    parse_color,
 };
 pub use links::{Completion, CompletionKind, block_range, completion_at, link_at, section_range};
 pub use rewrite::rewrite_links;
@@ -209,6 +212,8 @@ pub fn parse(text: &str) -> Document {
             _ => {}
         }
     }
+    let comments = inline::comment_ranges(text, body_start, &skip);
+    skip.extend(comments);
     inline::scan(text, body_start, &mut skip, &mut doc);
     if let Some(fm) = &doc.frontmatter {
         doc.tags.extend(fm.tags());

@@ -25,8 +25,9 @@ Pravidla:
   pixely vypnuté.
 - Nadpisy, tučné písmo a odkazy se liší jasem a řezem zelené, ne jinými barvami.
 - Zvýraznění syntaxe ve zdrojovém režimu používá jen barvy z tabulky: značky (`#`, `**`, `-`, `>`), citace,
-  komentáře a frontmatter jsou `muted`, nadpisy, odkazy a tagy `accent` (nadpisy tučně), kód a `==zvýraznění==`
-  `warning`.
+  komentáře a frontmatter jsou `muted`, nadpisy, odkazy a poznámky pod čarou `accent` (nadpisy tučně),
+  kód `warning`. `==zvýraznění==` a `<mark>` mají podbarvení z `[highlight]` (výchozí `yellow`) a písmo
+  černé nebo bílé podle kontrastu; tagy mají každý svou barvu z názvu (kontrast WCAG AA proti `bg`).
 - Live Preview používá jen barvy z tabulky: zaškrtávátka a callouty typu poznámka jsou `accent`,
   varování `warning`, nebezpečí a chyby `error`, citace `muted`; čára je `muted`, orámování bloku
   kódu `border`. Bloky se odlišují čarou a pruhem, ne plochou (žádné šedé pozadí).
