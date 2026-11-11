@@ -109,6 +109,26 @@ pub fn rename_with_links(vault: &Vault, from: &str, to: &str) -> Result<RenameRe
     Ok(report)
 }
 
+/// Přejmenuje tag `old` (i s podtagy) na `new` ve všech poznámkách vaultu, v textu i ve
+/// frontmatteru (Tag Wrangler). Když `new` už existuje, tagy se sloučí. Zápis je atomický.
+pub fn rename_tag(vault: &Vault, old: &str, new: &str) -> Result<RenameReport, IndexError> {
+    let mut report = RenameReport::default();
+    for path in vault.list_notes()? {
+        let absolute = vault.resolve(&path)?;
+        let Ok(text) = fs::read_to_string(&absolute) else {
+            continue;
+        };
+        if let Some(text) = samar_md::rename_tag(&text, old, new) {
+            write_atomic(&absolute, text.as_bytes()).map_err(|e| samar_core::VaultError::Io {
+                path: absolute.clone(),
+                source: e,
+            })?;
+            report.updated.push(path);
+        }
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,5 +219,21 @@ mod tests {
         fs::write(v.resolve("a.md").unwrap(), "[[Jinde/y]]").unwrap();
         rename_with_links(&v, "Jinde/y.md", "Jinde/z.md").unwrap();
         assert_eq!(read(&v, "a.md"), "[[Jinde/z]]");
+    }
+
+    #[test]
+    fn renames_a_tag_in_every_note() {
+        let (_dir, vault) = vault(&[
+            ("a.md", "#staré a #staré/pod\n"),
+            ("Složka/b.md", "---\ntags: [staré, jiné]\n---\ntext\n"),
+            ("c.md", "#jiné\n"),
+        ]);
+        let report = rename_tag(&vault, "staré", "nové").unwrap();
+        let mut updated = report.updated;
+        updated.sort();
+        assert_eq!(updated, vec!["Složka/b.md", "a.md"]);
+        assert_eq!(read(&vault, "a.md"), "#nové a #nové/pod\n");
+        assert!(read(&vault, "Složka/b.md").contains("  - nové\n  - jiné\n"));
+        assert_eq!(read(&vault, "c.md"), "#jiné\n");
     }
 }

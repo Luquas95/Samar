@@ -127,6 +127,8 @@ pub struct Workspace {
     sort: SortMode,
     rows: Vec<TreeEntry>,
     style: TreeStyle,
+    /// Typy vlastností frontmatteru (`.samar/types.toml`).
+    property_types: samar_core::PropertyTypes,
 }
 
 /// Rodičovská složka cesty; kořen vaultu je prázdný řetězec.
@@ -158,7 +160,9 @@ impl Workspace {
     pub fn open(path: &Path) -> Result<Self, VaultError> {
         let vault = Vault::open(path)?;
         let style = TreeStyle::load(&vault);
+        let property_types = samar_core::PropertyTypes::load(&vault);
         let mut workspace = Self {
+            property_types,
             recent: PathList::load(&vault.cache_dir().join(RECENT_FILE)),
             bookmarks: PathList::load(&vault.samar_dir().join(BOOKMARKS_FILE)),
             config: VaultConfig::load(&vault),
@@ -200,8 +204,110 @@ impl Workspace {
         // Smazané složky nesmí zůstat v rozbalených, jinak by se po novém vytvoření samy otevřely.
         self.expanded
             .retain(|dir| self.vault.root().join(dir).is_dir());
-        if let Ok(rows) = self.vault.tree(&self.expanded, self.sort) {
+        if let Ok(mut rows) = self.vault.tree(&self.expanded, self.sort) {
+            // Poznámka složky se ve stromu skryje, otevírá ji klik na složku.
+            if let Some(notes) = self.config.folder_notes().filter(|notes| notes.hide) {
+                let root = self.vault.root().to_owned();
+                rows.retain(|row| {
+                    row.is_dir || !notes.is_folder_note(&row.path, |dir| root.join(dir).is_dir())
+                });
+            }
             self.rows = rows;
+        }
+    }
+
+    /// Typ vlastnosti z `types.toml`, je-li zapsaný.
+    pub fn property_kind(&self, key: &str) -> Option<samar_md::PropertyKind> {
+        self.property_types
+            .get(key)
+            .and_then(samar_md::PropertyKind::parse)
+    }
+
+    /// Uloží typ vlastnosti pro celý vault.
+    pub fn set_property_kind(
+        &mut self,
+        key: &str,
+        kind: samar_md::PropertyKind,
+    ) -> Result<(), String> {
+        self.property_types.set(key, Some(kind.as_str()));
+        self.property_types
+            .save(&self.vault)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Existující poznámka složky `dir` (`[folder-notes]`).
+    pub fn folder_note(&self, dir: &str) -> Option<String> {
+        let path = self.config.folder_notes()?.note_of(dir);
+        self.vault
+            .resolve(&path)
+            .ok()
+            .filter(|absolute| absolute.is_file())
+            .map(|_| path)
+    }
+
+    /// Poznámka složky `dir`: existující, nebo nově založená s nadpisem podle názvu složky.
+    pub fn create_folder_note(&mut self, dir: &str) -> Result<String, String> {
+        if let Some(path) = self.folder_note(dir) {
+            return Ok(path);
+        }
+        let notes = self.config.folder_notes().ok_or_else(|| {
+            "Poznámky složek jsou vypnuté ([folder-notes] enabled = false).".to_owned()
+        })?;
+        let path = notes.note_of(dir);
+        self.vault.create_note(&path).map_err(|e| e.to_string())?;
+        let name = dir.rsplit('/').next().unwrap_or(dir);
+        let absolute = self.vault.resolve(&path).map_err(|e| e.to_string())?;
+        samar_core::write_atomic(&absolute, format!("# {name}\n").as_bytes())
+            .map_err(|e| e.to_string())?;
+        self.refresh_tree();
+        Ok(path)
+    }
+
+    /// Přejmenuje tag `old` (i podtagy) na `new` ve všech poznámkách (při shodě tagy sloučí)
+    /// a otevřené poznámky znovu načte. Vrací počet změněných poznámek.
+    pub fn rename_tag(
+        &mut self,
+        old: &str,
+        new: &str,
+        editor: &mut EditorState,
+    ) -> Result<usize, String> {
+        let new = new.trim().trim_start_matches('#').trim_matches('/');
+        let valid = !new.is_empty()
+            && new
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))
+            && !new.chars().all(|c| c.is_ascii_digit() || c == '/')
+            && !new.contains("//");
+        if !valid {
+            return Err(format!(
+                "„{new}“ není platný tag (písmena, číslice, _, -, / a ne jen číslice)."
+            ));
+        }
+        if self.is_dirty(editor) && self.save(editor) == Saved::No {
+            return Err(
+                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
+                    .into(),
+            );
+        }
+        let report = samar_index::rename_tag(&self.vault, old, new).map_err(|e| e.to_string())?;
+        self.reload_updated(&report.updated, editor);
+        self.with_parked(editor, |ws, ed| ws.reload_updated(&report.updated, ed));
+        Ok(report.updated.len())
+    }
+
+    /// Znovu načte otevřenou poznámku, je-li mezi změněnými na disku.
+    fn reload_updated(&mut self, updated: &[String], editor: &mut EditorState) {
+        let Some(note) = self.note.as_mut() else {
+            return;
+        };
+        if updated.iter().any(|p| p == note.relative()) {
+            match note.session.reload() {
+                Ok(text) => {
+                    editor.replace_text(&text);
+                    note.saved_revision = editor.editor().revision();
+                }
+                Err(error) => note.problem = Some(Problem::Failed(error.to_string())),
+            }
         }
     }
 
