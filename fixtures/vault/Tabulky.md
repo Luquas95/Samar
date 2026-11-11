@@ -18,3 +18,18 @@ Wikilink s aliasem v tabulce (svislice musí být escapovaná):
 | Odkaz |
 |---|
 | [[Základy\|základy]] |
+
+Vzorce (Advanced Tables): příkaz „Tabulka: přepočítat vzorce“ přepíše sloupec Celkem a součet.
+
+| Položka | Kusů | Cena | Celkem |
+| ------- | ---: | ---: | -----: |
+| jablka  |    4 | 12,5 |     50 |
+| hrušky  |    2 |   15 |     30 |
+| Součet  |      |      |     80 |
+<!-- TBLFM: @2$4..@>$4=$2*$3 :: @>$4=sum(@2..@-1) -->
+
+Tabulka širší než editor (zkuste úzké okno) zůstane nezarovnaná a svislice budou vidět:
+
+| a | b | c | d |
+|---|---|---|---|
+| velmi dlouhý text v buňce, který se nevejde | další dlouhý text v buňce | ještě jeden dlouhý text | a poslední dlouhý text |

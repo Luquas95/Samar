@@ -362,7 +362,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                             clipboard.write(clipboard::Kind::Standard, selected);
                             Some(Action::DeleteSelection)
                         }
-                        Shortcut::Paste => clipboard
+                        Shortcut::Paste => {
+                            clipboard.read(clipboard::Kind::Standard).map(Action::Paste)
+                        }
+                        Shortcut::PastePlain => clipboard
                             .read(clipboard::Kind::Standard)
                             .map(Action::Insert),
                     })
@@ -453,6 +456,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                             ..Quad::default()
                         },
                         Background::Color(self.colors.muted),
+                    ),
+                    Decor::Grid(rect) => renderer.fill_quad(
+                        Quad {
+                            bounds: rect + offset,
+                            ..Quad::default()
+                        },
+                        Background::Color(self.colors.border),
                     ),
                     Decor::Bar(rect, tone) => renderer.fill_quad(
                         Quad {
@@ -596,6 +606,8 @@ enum Shortcut {
     Copy,
     Cut,
     Paste,
+    /// Ctrl+Shift+V: vložit text beze změny (bez převodu na tabulku).
+    PastePlain,
 }
 
 /// Převede stisk klávesy na akci; `clipboard` obslouží zkratky se schránkou.
@@ -690,6 +702,7 @@ fn key_action(
             "a" => Some(Action::SelectAll),
             "c" => clipboard(Shortcut::Copy),
             "x" => clipboard(Shortcut::Cut),
+            "v" if shift => clipboard(Shortcut::PastePlain),
             "v" => clipboard(Shortcut::Paste),
             "z" if shift => Some(Action::Redo),
             "z" => Some(Action::Undo),

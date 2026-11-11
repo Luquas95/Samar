@@ -51,7 +51,8 @@ fn rewrite_one(source: &str, link: &Link, target: &str) -> Option<String> {
             s.push_str(block);
         }
         if let Some(alias) = &link.alias {
-            s.push('|');
+            // Escapovaná svislice (odkaz v tabulce) zůstane escapovaná.
+            s.push_str(if source.contains("\\|") { "\\|" } else { "|" });
             s.push_str(alias);
         }
         s.push_str("]]");
@@ -109,6 +110,18 @@ mod tests {
         assert_eq!(
             retarget(text, "Staré", "Složka/Nové").unwrap(),
             "a [[Složka/Nové#Nadpis|ukázka]] b ![[Složka/Nové]] c [[Složka/Nové#^id]] d [[Jiné]]"
+        );
+    }
+
+    #[test]
+    fn escaped_alias_pipe_in_a_table_stays_escaped() {
+        let text = "| [[Staré\\|alias]] |";
+        let doc = parse(text);
+        assert_eq!(doc.links[0].target, "Staré");
+        assert_eq!(doc.links[0].alias.as_deref(), Some("alias"));
+        assert_eq!(
+            retarget(text, "Staré", "Nové").unwrap(),
+            "| [[Nové\\|alias]] |"
         );
     }
 
