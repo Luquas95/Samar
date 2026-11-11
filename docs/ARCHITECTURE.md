@@ -56,6 +56,7 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
   - `templates/`: šablony
   - `scripts/`: sdílené JS moduly pro bloky v poznámkách
   - `extensions/`: Wasm komponenty
+  - `types.toml`: typy vlastností frontmatteru pro celý vault (viz [ADR 0019](adr/0019-vlastnosti-tagy-a-poznamky-slozek.md))
   - `tree.toml`: ikony a barvy souborů a složek ve stromu (viz [ADR 0011](adr/0011-ikony-a-barvy-ve-stromu.md))
   - `bookmarks.toml`: záložky (seznam cest poznámek), vzniká při první záložce
   - `cache/index.sqlite`: index, smazatelný kdykoli
@@ -392,6 +393,29 @@ Rozhodnutí v [ADR 0018](adr/0018-listy-osnova-a-obsah.md).
 
   [status]
   word-count = true              # počet slov a znaků ve stavovém řádku
+  ```
+
+## Metadata a tagy
+
+Rozhodnutí v [ADR 0019](adr/0019-vlastnosti-tagy-a-poznamky-slozek.md).
+
+- **Editor vlastností** (pravý panel, záložka „Vlastnosti“, `app/meta.rs`): každá vlastnost
+  frontmatteru s typem (text, číslo, datum, seznam, zaškrtávátko) a polem pro hodnotu. Enter
+  hodnotu uloží, zaškrtávátko a změna typu platí hned, „×“ vlastnost odebere, pole „Nová
+  vlastnost“ ji přidá. Zápis dělá `samar_md::set_property`/`remove_property` jen na řádcích
+  klíče, jako jednu úpravu editoru. Typ je v `.samar/types.toml`, jinak se odhadne z hodnoty.
+- **Panel tagů** (záložka „Tagy“): strom vnořených tagů z indexu (`Lookup::Tags`), klik na tag
+  ukáže jeho poznámky i s podtagy (`Lookup::TaggedFiles`). „Přejmenovat nebo sloučit“ přepíše
+  tag ve všech poznámkách (`samar_index::rename_tag`: text i vlastnost `tags`, podtagy s rodičem,
+  velikost písmen se nerozlišuje).
+- **Poznámky složek:** klik na složku otevře `Složka/Složka.md` (nebo `Složka.md` vedle ní), ve
+  stromu je poznámka skrytá. Menu složky „Poznámka složky“ ji otevře nebo založí.
+
+  ```toml
+  [folder-notes]
+  enabled = true
+  location = "inside"            # "inside" = Složka/Složka.md, "outside" = Složka.md
+  hide = true                    # skrýt poznámku složky ve stromu
   ```
 
 ## Formátování
