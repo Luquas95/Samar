@@ -25,6 +25,9 @@ pub(super) enum Pending {
     Preview,
     /// Jedna část pravého panelu s odkazy.
     Panel(super::panel::Part),
+    /// Tagy vaultu a poznámky vybraného tagu (panel tagů).
+    Tags,
+    TagFiles,
 }
 
 /// Otevřené dotazy do indexu podle čísla; odpověď se spáruje podle `id`.
@@ -107,6 +110,7 @@ impl Samar {
             Pending::Complete => return self.completion_answered(id, answer),
             Pending::Preview => return self.preview_answered(id, answer),
             Pending::Panel(part) => return self.panel_answered(part, id, answer),
+            Pending::Tags | Pending::TagFiles => return self.tags_answered(id, answer),
             Pending::Embed(key) => {
                 if let Answer::Excerpt(excerpt) = answer {
                     self.editor.set_embed(

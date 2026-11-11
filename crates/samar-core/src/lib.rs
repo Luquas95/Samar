@@ -13,6 +13,7 @@ mod fuzzy;
 mod glob;
 mod keymap;
 mod path_list;
+mod property_types;
 mod recent;
 mod session;
 mod tree;
@@ -28,10 +29,13 @@ pub use error::VaultError;
 pub use fuzzy::{Match, fold_text, fuzzy_match, rank};
 pub use keymap::{Keymap, Shortcut};
 pub use path_list::PathList;
+pub use property_types::PropertyTypes;
 pub use recent::RecentVaults;
 pub use session::{Conflict, ContentHash, External, NoteSession, SaveError};
 pub use tree::{SortMode, TreeEntry};
 pub use tree_style::TreeStyle;
 pub use vault::Vault;
-pub use vault_config::{EditorMode, MODE_PROPERTY, ToolbarCommand, ToolbarItem, VaultConfig};
+pub use vault_config::{
+    EditorMode, FolderNotes, MODE_PROPERTY, ToolbarCommand, ToolbarItem, VaultConfig,
+};
 pub use watch::{EventKind, VaultEvent, VaultWatcher, watch};

@@ -63,6 +63,16 @@ impl Samar {
                 self.toggle_bookmark(&path);
                 return Task::none();
             }
+            MenuItem::FolderNote => {
+                let Some(workspace) = &mut self.workspace else {
+                    return Task::none();
+                };
+                match workspace.create_folder_note(&path) {
+                    Ok(note) => self.open_note(&note),
+                    Err(error) => self.notice = Some(error),
+                }
+                return Task::none();
+            }
             MenuItem::NewNote => Prompt::NewNote {
                 parent: self.folder_of(&path),
             },
@@ -160,6 +170,14 @@ impl Samar {
         if target == source {
             if self.is_dir(&source) {
                 self.toggle_dir(&source);
+                // Složka s poznámkou (Folder Note) ji klikem otevře.
+                if let Some(note) = self
+                    .workspace
+                    .as_ref()
+                    .and_then(|workspace| workspace.folder_note(&source))
+                {
+                    self.open_note(&note);
+                }
             } else {
                 self.open_note(&source);
             }

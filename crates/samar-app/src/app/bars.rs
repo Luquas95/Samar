@@ -42,6 +42,8 @@ pub(crate) enum PanelTab {
     #[default]
     Links,
     Outline,
+    Properties,
+    Tags,
 }
 
 /// Tlačítka plovoucí lišty: popisek, značka a zda je popisek tučný nebo kurzívou.

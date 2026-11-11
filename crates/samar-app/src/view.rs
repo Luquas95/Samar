@@ -223,6 +223,7 @@ impl Samar {
         let items: &[MenuItem] = match (path.is_empty(), is_dir) {
             (true, _) => &[MenuItem::NewNote, MenuItem::NewFolder],
             (false, true) => &[
+                MenuItem::FolderNote,
                 MenuItem::NewNote,
                 MenuItem::NewFolder,
                 MenuItem::Rename,

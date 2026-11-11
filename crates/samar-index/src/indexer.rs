@@ -5,7 +5,7 @@ use samar_core::{EventKind, Vault, VaultEvent};
 
 use crate::index::{Index, Progress, SyncReport};
 use crate::links::{Excerpt, Mention, NoteSuggestion, OutgoingLink, Outline};
-use crate::query::{Backlink, SearchHit};
+use crate::query::{Backlink, SearchHit, TagCount};
 
 /// Co se na pozadí s indexem děje.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +55,10 @@ pub enum Lookup {
     },
     /// Cesta poznámky, na kterou míří cíl odkazu.
     Resolve(String),
+    /// Všechny tagy s počtem poznámek (panel tagů).
+    Tags,
+    /// Poznámky s tagem nebo jeho podtagem.
+    TaggedFiles(String),
 }
 
 /// Odpověď na [`Lookup`] stejného druhu.
@@ -67,6 +71,8 @@ pub enum Answer {
     Outline(Outline),
     Excerpt(Option<Excerpt>),
     Resolved(Option<String>),
+    Tags(Vec<TagCount>),
+    Files(Vec<String>),
 }
 
 enum Command {
@@ -226,5 +232,7 @@ fn answer(index: &Index, lookup: &Lookup) -> Result<Answer, crate::IndexError> {
             block,
         } => Answer::Excerpt(index.excerpt(from, target, heading.as_deref(), block.as_deref())?),
         Lookup::Resolve(target) => Answer::Resolved(index.resolve_link(target)?),
+        Lookup::Tags => Answer::Tags(index.tags()?),
+        Lookup::TaggedFiles(tag) => Answer::Files(index.files_with_tag_tree(tag)?),
     })
 }
