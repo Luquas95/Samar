@@ -154,9 +154,10 @@ impl Styler {
         if !self.rendered(header) {
             // Tabulka ukazuje zdroj; zarovnání se zahodí.
             self.tables.remove(&header);
-            let had = rows.iter().fold(false, |had, line| {
-                self.spacing.remove(line).is_some() || had
-            });
+            let mut had = false;
+            for line in &rows {
+                had |= self.spacing.remove(line).is_some();
+            }
             return had;
         }
 
