@@ -4,7 +4,8 @@
 //! značky (`**`, `#`, hranaté závorky…): jejich úsek dostane zanedbatelnou velikost písma a
 //! průhlednou barvu, takže zabírá nulovou šířku, a nadpisy dostanou větší písmo.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 use iced::advanced::graphics::text::cosmic_text::{
@@ -19,6 +20,10 @@ use samar_md::{
 use super::embeds::{self, EmbedKey, EmbedLine, EmbedStore};
 use super::images::{self, ImageLoader, LoadedImage};
 use super::state::{FamilySpec, LINE_HEIGHT_FACTOR, Tone};
+
+mod tables;
+
+pub(super) use tables::{TableGeometry, TablePart};
 
 /// Velikost písma skrytých značek: dost malá, aby značka nezabírala místo.
 const HIDDEN_SIZE: f32 = 0.01;
@@ -175,6 +180,20 @@ struct Look {
     monospace: bool,
     /// Komentáře `%% %%` zmizí (režim čtení).
     hide_comments: bool,
+    /// Řádek tabulky: zdroj (neproporcionální písmo) nebo vykreslený řádek mřížky.
+    table: Option<TableLook>,
+}
+
+/// Jak se kreslí řádek tabulky.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TableLook {
+    /// Zdroj tabulky (Zdroj, nebo kurzor v tabulce): neproporcionální písmo, aby šlo zarovnat
+    /// mezerami.
+    Source,
+    /// Vykreslený řádek: svislice jsou průhledné a za nimi je mezera do dalšího sloupce, mezery
+    /// kolem obsahu buněk zmizí. `fallback`: tabulka se nevejde na šířku, svislice zůstanou
+    /// vidět a nic se nezarovnává.
+    Rendered { header: bool, fallback: bool },
 }
 
 /// Co sazba potřebuje vědět o okolí: písmo, velikost, obrázky a rozměry editoru.
@@ -215,11 +234,22 @@ fn attrs_list(
     marks: &LineMarks,
     colors: &SyntaxColors,
     look: Look,
+    spacing: Option<&[f32]>,
 ) -> AttrsList {
-    let family = if look.monospace {
+    let family = if look.monospace || look.table == Some(TableLook::Source) {
         FamilySpec::Monospace
     } else {
         family
+    };
+    // Záhlaví vykreslené tabulky je celé tučné.
+    let header = matches!(look.table, Some(TableLook::Rendered { header: true, .. }));
+    let plain = move || {
+        let attrs = family.attrs();
+        if header {
+            attrs.weight(Weight::BOLD)
+        } else {
+            attrs
+        }
     };
     if let Some(height) = look.collapsed {
         let hidden = family
@@ -240,9 +270,9 @@ fn attrs_list(
             attrs.metrics(line_metrics)
         }
     };
-    let mut list = AttrsList::new(&with_metrics(family.attrs()));
+    let mut list = AttrsList::new(&with_metrics(plain()));
     for Segment { range, style } in &marks.segments {
-        let mut attrs: Attrs<'static> = with_metrics(family.attrs());
+        let mut attrs: Attrs<'static> = with_metrics(plain());
         if let Some(color) = colors.color(style.class) {
             attrs = attrs.color(text_color(color));
         }
@@ -259,18 +289,18 @@ fn attrs_list(
         let text = colors.text_on(colors.fill(fill));
         list.add_span(
             fill.range.clone(),
-            &with_metrics(family.attrs()).color(text_color(text)),
+            &with_metrics(plain()).color(text_color(text)),
         );
     }
     for tag in &marks.tags {
-        let attrs = with_metrics(family.attrs()).color(text_color(colors.tag_color(&tag.name)));
+        let attrs = with_metrics(plain()).color(text_color(colors.tag_color(&tag.name)));
         list.add_span(tag.range.clone(), &attrs);
     }
     for tint in &marks.tints {
         let [r, g, b, a] = tint.color;
         list.add_span(
             tint.range.clone(),
-            &with_metrics(family.attrs()).color(TextColor::rgba(r, g, b, a)),
+            &with_metrics(plain()).color(TextColor::rgba(r, g, b, a)),
         );
     }
     if look.conceal {
@@ -300,10 +330,33 @@ fn attrs_list(
             list.add_span(segment.range.clone(), &hidden);
         }
     }
+    if let (Some(TableLook::Rendered { fallback, .. }), Some(row)) = (look.table, &marks.table) {
+        let hidden = plain()
+            .color(TextColor::rgba(0, 0, 0, 0))
+            .metrics(Metrics::new(HIDDEN_SIZE, line_metrics.line_height));
+        if !fallback {
+            // Mezery kolem obsahu buněk zmizí, odsazení dělá mezera za svislicí.
+            for cell in &row.cells {
+                list.add_span(cell.raw.start..cell.content.start, &hidden);
+                list.add_span(cell.content.end..cell.raw.end, &hidden);
+            }
+            // `\|` v buňce se ukáže jako `|`.
+            for escape in &row.escapes {
+                list.add_span(*escape..escape + 1, &hidden);
+            }
+            for (index, pipe) in row.pipes.iter().enumerate() {
+                let mut attrs = with_metrics(plain()).color(TextColor::rgba(0, 0, 0, 0));
+                if let Some(extra) = spacing.and_then(|spacing| spacing.get(index)) {
+                    attrs = attrs.letter_spacing(*extra);
+                }
+                list.add_span(*pipe..pipe + 1, &attrs);
+            }
+        }
+    }
     if look.conceal {
         // Zaškrtávátko úkolu zabírá své místo a kreslí se přes průhledný text `[ ]`.
         if let Some(task) = &marks.task {
-            let clear = with_metrics(family.attrs()).color(TextColor::rgba(0, 0, 0, 0));
+            let clear = with_metrics(plain()).color(TextColor::rgba(0, 0, 0, 0));
             list.add_span(task.range.clone(), &clear);
         }
         for range in &marks.hidden {
@@ -329,12 +382,21 @@ pub(super) struct Styler {
     active: Vec<RangeInclusive<usize>>,
     /// Hlavičky calloutů, jejichž sbalení se liší od výchozího (klik na hlavičku).
     toggled_folds: BTreeSet<usize>,
+    /// Hranice sloupců vykreslených tabulek; klíč je řádek záhlaví.
+    tables: BTreeMap<usize, TableGeometry>,
+    /// Mezery za svislicemi řádků vykreslených tabulek (em); `None` = tabulka se nevejde
+    /// na šířku a nezarovnává se. Řádek bez záznamu se právě měří.
+    spacing: BTreeMap<usize, Option<Vec<f32>>>,
+    /// Tabulky (řádky záhlaví), jejichž řádky se změnily a mají se znovu zarovnat.
+    pending: RefCell<BTreeSet<usize>>,
 }
 
 /// Výška závěrečné ohrady bloku kódu: jen odsazení panelu.
 const CODE_PAD: f32 = 6.0;
 /// Výška sbalených řádků: skoro nulová, ale řádek zůstane v sazbě.
 const COLLAPSED: f32 = 1.0;
+/// Výška oddělovacího řádku vykreslené tabulky (čára pod záhlavím).
+const TABLE_RULE: f32 = 1.0;
 
 impl Styler {
     pub fn new(colors: Option<SyntaxColors>, mode: EditorMode) -> Self {
@@ -366,6 +428,9 @@ impl Styler {
         self.highlighter.reset(lines);
         self.marks.clear();
         self.marks.resize(lines, LineMarks::default());
+        self.tables.clear();
+        self.spacing.clear();
+        self.pending.borrow_mut().clear();
     }
 
     /// Řádky `first..first + removed` jsou teď `first..first + inserted`.
@@ -377,19 +442,31 @@ impl Styler {
             first..end,
             std::iter::repeat_n(LineMarks::default(), inserted),
         );
-        // Sbalení calloutů sleduje své řádky: smazané se zahodí, pozdější se posunou.
+        // Sbalení calloutů a zarovnání tabulek sledují své řádky: smazané se zahodí, pozdější
+        // se posunou.
+        let shift = |line: usize| {
+            if line < first {
+                Some(line)
+            } else if line >= first + removed {
+                Some(line + inserted - removed)
+            } else {
+                None
+            }
+        };
         self.toggled_folds = std::mem::take(&mut self.toggled_folds)
             .into_iter()
-            .filter_map(|line| {
-                if line < first {
-                    Some(line)
-                } else if line >= first + removed {
-                    Some(line + inserted - removed)
-                } else {
-                    None
-                }
-            })
+            .filter_map(shift)
             .collect();
+        self.tables = std::mem::take(&mut self.tables)
+            .into_iter()
+            .filter_map(|(line, geometry)| Some((shift(line)?, geometry)))
+            .collect();
+        self.spacing = std::mem::take(&mut self.spacing)
+            .into_iter()
+            .filter_map(|(line, spacing)| Some((shift(line)?, spacing)))
+            .collect();
+        let pending = std::mem::take(&mut *self.pending.borrow_mut());
+        *self.pending.borrow_mut() = pending.into_iter().filter_map(shift).collect();
     }
 
     /// Řádek ukazuje zdroj, protože je v něm kurzor. V režimu čtení nic zdroj neukazuje.
@@ -406,6 +483,28 @@ impl Styler {
         let live = self.is_rendering();
         let conceal = live && !self.is_active(line);
         let reading = self.mode == EditorMode::Reading;
+        let part = self
+            .colors
+            .is_some()
+            .then(|| self.table_part(line))
+            .flatten();
+        let table = part.and_then(|(_, part)| {
+            if !conceal {
+                return Some(TableLook::Source);
+            }
+            let fallback = matches!(self.spacing.get(&line), Some(None));
+            match part {
+                TablePart::Header => Some(TableLook::Rendered {
+                    header: true,
+                    fallback,
+                }),
+                TablePart::Body => Some(TableLook::Rendered {
+                    header: false,
+                    fallback,
+                }),
+                TablePart::Delimiter | TablePart::Formula => None,
+            }
+        });
         let collapsed = if conceal {
             // Řádek, který je celý komentář, v režimu čtení zmizí.
             let comment = reading
@@ -413,7 +512,14 @@ impl Styler {
                 .flatten()
                 .is_some_and(|marks| marks.comment_line)
                 .then_some(COLLAPSED);
+            // Oddělovač tabulky je čára pod záhlavím, vzorce se skryjí.
+            let table_line = part.and_then(|(_, part)| match part {
+                TablePart::Delimiter => Some(TABLE_RULE),
+                TablePart::Formula => Some(COLLAPSED),
+                TablePart::Header | TablePart::Body => None,
+            });
             comment
+                .or(table_line)
                 .or_else(|| {
                     self.image(line, env)
                         .map(|(_, size)| size.height + images::GAP)
@@ -433,6 +539,7 @@ impl Styler {
             collapsed,
             monospace: live && code,
             hide_comments: conceal && reading,
+            table,
         }
     }
 
@@ -475,6 +582,9 @@ impl Styler {
         let header: fn(&LineBlock) -> bool = |b| matches!(b, LineBlock::CalloutHeader { .. });
         let body: fn(&LineBlock) -> bool = |b| matches!(b, LineBlock::CalloutBody);
 
+        if self.marks.get(line)?.block.is_none() {
+            return self.table_extent(line);
+        }
         match self.marks.get(line)?.block.as_ref()? {
             LineBlock::Rule => Some(line..=line),
             LineBlock::FenceOpen | LineBlock::Code | LineBlock::FenceClose => {
@@ -664,8 +774,22 @@ impl Styler {
             return;
         };
         let look = self.look(line, env);
-        let list = attrs_list(env.family, env.size, &self.marks[line], colors, look);
+        let spacing = self
+            .spacing
+            .get(&line)
+            .and_then(|spacing| spacing.as_deref());
+        let list = attrs_list(
+            env.family,
+            env.size,
+            &self.marks[line],
+            colors,
+            look,
+            spacing,
+        );
         buffer.lines[line].set_attrs_list(list);
+        if let Some((header, _)) = self.table_part(line) {
+            self.pending.borrow_mut().insert(header);
+        }
     }
 
     /// Přepočítá zvýraznění řádků od `from` (nejméně `count`, pak dokud se mění stav) a uloží ho
@@ -693,8 +817,24 @@ impl Styler {
         for (index, marks) in results {
             self.marks[index] = marks;
         }
-        for index in changed {
-            self.apply(buffer, env, index);
+        // Zda řádek patří do tabulky, záleží na sousedech: přestyluje se celý souvislý úsek
+        // řádků se svislicemi kolem změny.
+        let mut lines: BTreeSet<usize> = changed.iter().copied().collect();
+        let mut covered = BTreeSet::new();
+        for index in &changed {
+            for probe in index.saturating_sub(1)..=index + 1 {
+                if covered.insert(probe) {
+                    for line in self.table_run(probe) {
+                        covered.insert(line);
+                        lines.insert(line);
+                    }
+                }
+            }
+        }
+        for index in lines {
+            if index < buffer.lines.len() {
+                self.apply(buffer, env, index);
+            }
         }
     }
 
@@ -717,7 +857,16 @@ impl Styler {
         for line in &lines {
             self.apply(buffer, env, *line);
         }
-        !lines.is_empty()
+        // Zda se tabulka vejde, záleží na šířce.
+        let headers: Vec<usize> = self.tables.keys().copied().collect();
+        self.pending.borrow_mut().extend(headers);
+        self.pending.borrow_mut().extend(
+            self.spacing
+                .iter()
+                .filter(|(_, spacing)| spacing.is_none())
+                .filter_map(|(line, _)| self.table_part(*line).map(|(header, _)| header)),
+        );
+        !lines.is_empty() || !self.pending.borrow().is_empty()
     }
 
     /// Nastaví řádky, které ukazují zdroj. Vrací `true`, když se kvůli tomu změnila sazba.
