@@ -146,6 +146,56 @@ struct ToolbarSection {
     item: Vec<toml::Value>,
 }
 
+/// Sekce `[folder-notes]`: poznámka složky (Folder Note).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct FolderNotesSection {
+    /// Klik na složku otevře její poznámku (výchozí ano).
+    #[serde(default)]
+    enabled: Option<bool>,
+    /// `inside` (`Složka/Složka.md`, výchozí) nebo `outside` (`Složka.md` vedle složky).
+    #[serde(default)]
+    location: Option<String>,
+    /// Skrýt poznámku složky ve stromu (výchozí ano).
+    #[serde(default)]
+    hide: Option<bool>,
+}
+
+/// Kde leží poznámka složky.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FolderNotes {
+    /// `Složka/Složka.md` (jinak `Složka.md` vedle složky).
+    pub inside: bool,
+    /// Poznámka složky se ve stromu neukazuje.
+    pub hide: bool,
+}
+
+impl FolderNotes {
+    /// Cesta poznámky složky `folder` (relativní cesta složky).
+    pub fn note_of(&self, folder: &str) -> String {
+        let folder = folder.trim_end_matches('/');
+        let name = folder.rsplit('/').next().unwrap_or(folder);
+        if self.inside {
+            format!("{folder}/{name}.md")
+        } else {
+            format!("{folder}.md")
+        }
+    }
+
+    /// Je `path` poznámkou nějaké složky z `folders`? (Pro skrytí ve stromu.)
+    pub fn is_folder_note(&self, path: &str, is_folder: impl Fn(&str) -> bool) -> bool {
+        let Some(stem) = path.strip_suffix(".md") else {
+            return false;
+        };
+        if self.inside {
+            let (folder, name) = stem.rsplit_once('/').unwrap_or(("", stem));
+            let folder_name = folder.rsplit('/').next().unwrap_or(folder);
+            !folder.is_empty() && folder_name == name && is_folder(folder)
+        } else {
+            is_folder(stem)
+        }
+    }
+}
+
 /// Sekce `[status]`: stavový řádek.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 struct StatusSection {
@@ -240,6 +290,9 @@ pub struct VaultConfig {
     /// Stavový řádek: `[status] word-count = true`.
     #[serde(default)]
     status: StatusSection,
+    /// Poznámky složek: `[folder-notes] enabled = true`, `location = "inside"`, `hide = true`.
+    #[serde(default, rename = "folder-notes")]
+    folder_notes: FolderNotesSection,
 }
 
 impl VaultConfig {
@@ -292,6 +345,17 @@ impl VaultConfig {
     /// Nabízet emoji po napsání `:` a dvou znaků? (`[formatting] emoji-completion`, výchozí ano.)
     pub fn emoji_completion(&self) -> bool {
         self.formatting.emoji_completion.unwrap_or(true)
+    }
+
+    /// Poznámky složek, jsou-li zapnuté (`[folder-notes]`, výchozí zapnuté, uvnitř složky).
+    pub fn folder_notes(&self) -> Option<FolderNotes> {
+        if self.folder_notes.enabled == Some(false) {
+            return None;
+        }
+        Some(FolderNotes {
+            inside: self.folder_notes.location.as_deref().map(str::trim) != Some("outside"),
+            hide: self.folder_notes.hide.unwrap_or(true),
+        })
     }
 
     /// Ukazovat plovoucí formátovací lištu nad výběrem? (`[toolbar] selection`, výchozí ano.)
@@ -460,6 +524,29 @@ mod tests {
         let config = VaultConfig::load(&vault);
         assert!(config.selection_toolbar() && config.word_count());
         assert!(config.toolbar_items().0.is_empty());
+    }
+
+    #[test]
+    fn folder_notes_inside_outside_and_off() {
+        let (_dir, vault) = vault_with("");
+        let notes = VaultConfig::load(&vault)
+            .folder_notes()
+            .expect("výchozí zapnuto");
+        assert_eq!(notes.note_of("Projekty/Samar"), "Projekty/Samar/Samar.md");
+        let folders = ["Projekty", "Projekty/Samar"];
+        let is_folder = |p: &str| folders.contains(&p);
+        assert!(notes.is_folder_note("Projekty/Samar/Samar.md", is_folder));
+        assert!(!notes.is_folder_note("Projekty/Samar/Jiná.md", is_folder));
+        assert!(!notes.is_folder_note("Samar.md", is_folder));
+
+        let (_dir, vault) = vault_with("[folder-notes]\nlocation = \"outside\"\nhide = false\n");
+        let notes = VaultConfig::load(&vault).folder_notes().expect("zapnuto");
+        assert_eq!(notes.note_of("Projekty/Samar"), "Projekty/Samar.md");
+        assert!(notes.is_folder_note("Projekty.md", is_folder));
+        assert!(!notes.hide);
+
+        let (_dir, vault) = vault_with("[folder-notes]\nenabled = false\n");
+        assert_eq!(VaultConfig::load(&vault).folder_notes(), None);
     }
 
     #[test]

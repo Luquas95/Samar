@@ -216,6 +216,28 @@ impl Index {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Poznámky s tagem nebo jeho podtagem (`projekt` najde i `projekt/samar`), bez ohledu na
+    /// velikost písmen.
+    pub fn files_with_tag_tree(&self, tag: &str) -> Result<Vec<String>, IndexError> {
+        let tag = tag.trim_start_matches('#').to_lowercase();
+        let nested = format!("{tag}/");
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT DISTINCT t.name, f.path FROM tags t JOIN files f ON f.id = t.file")?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
+        let mut files: Vec<String> = Vec::new();
+        for row in rows {
+            let (name, path) = row?;
+            let name = name.to_lowercase();
+            if name == tag || name.starts_with(&nested) {
+                files.push(path);
+            }
+        }
+        files.sort();
+        files.dedup();
+        Ok(files)
+    }
+
     /// Úkoly ze všech poznámek; `open_only` vynechá hotové (`x`) a zrušené (`-`).
     pub fn tasks(&self, open_only: bool) -> Result<Vec<IndexedTask>, IndexError> {
         let filter = if open_only {

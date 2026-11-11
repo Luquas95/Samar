@@ -155,10 +155,10 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Počet slov a znaků ve stavovém řádku
 
 ### 2.9 Metadata a tagy
-- [ ] Editor frontmatteru (Properties) s typy: text, číslo, datum, seznam, checkbox
-- [ ] Panel tagů se stromem vnořených tagů
-- [ ] Přejmenování a sloučení tagů napříč vaultem (Tag Wrangler)
-- [ ] Folder notes: klik na složku otevře její poznámku (Folder Note)
+- [x] Editor frontmatteru (Properties) s typy: text, číslo, datum, seznam, checkbox
+- [x] Panel tagů se stromem vnořených tagů
+- [x] Přejmenování a sloučení tagů napříč vaultem (Tag Wrangler)
+- [x] Folder notes: klik na složku otevře její poznámku (Folder Note)
 
 **Hotovo, když** se dá Samar používat na každodenní psaní místo Obsidianu (bez úkolů, skriptů a diagramů).
 

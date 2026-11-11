@@ -1,0 +1,570 @@
+//! Metadata v pravém panelu: editor vlastností frontmatteru s typy (Properties) a panel tagů se
+//! stromem vnořených tagů, poznámkami s tagem a přejmenováním či sloučením tagu (Tag Wrangler).
+//!
+//! Vlastnosti se zapisují čistými funkcemi `samar_md::set_property` a spol. jako jedna úprava
+//! editoru (jedno undo), kurzor zůstává na místě. Typ vlastnosti platí pro celý vault
+//! (`.samar/types.toml`); bez něj se odhadne z hodnoty.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use iced::widget::{checkbox, column, container, pick_list, row, text_input};
+use iced::{Element, Length, Padding};
+use samar_index::{Answer, Lookup, TagCount};
+use samar_md::{PropertyKind, PropertyValue, TextEdit};
+
+use super::links::Pending;
+use super::{Message, Samar};
+
+/// Zpráva panelu metadat.
+#[derive(Debug, Clone)]
+pub(crate) enum MetaMessage {
+    /// Psaní do pole hodnoty vlastnosti (uloží se Enterem).
+    Input(String, String),
+    Submit(String),
+    Check(String, bool),
+    Kind(String, KindChoice),
+    Remove(String),
+    NewKey(String),
+    Add,
+    /// Klik na tag: ukáže jeho poznámky.
+    SelectTag(String),
+    /// Rozbalí nebo sbalí podtagy.
+    ToggleTag(String),
+    RenameStart,
+    RenameInput(String),
+    RenameSubmit,
+    RenameCancel,
+}
+
+/// Typ vlastnosti s českým názvem pro výběr.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct KindChoice(pub PropertyKind);
+
+impl fmt::Display for KindChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self.0 {
+            PropertyKind::Text => "Text",
+            PropertyKind::Number => "Číslo",
+            PropertyKind::Date => "Datum",
+            PropertyKind::List => "Seznam",
+            PropertyKind::Checkbox => "Zaškrtávátko",
+        })
+    }
+}
+
+const KINDS: [KindChoice; 5] = [
+    KindChoice(PropertyKind::Text),
+    KindChoice(PropertyKind::Number),
+    KindChoice(PropertyKind::Date),
+    KindChoice(PropertyKind::List),
+    KindChoice(PropertyKind::Checkbox),
+];
+
+/// Stav panelu metadat.
+#[derive(Debug, Default)]
+pub(crate) struct Meta {
+    /// Rozepsané hodnoty vlastností (klíč → text pole) a poznámka, ke které patří.
+    drafts: BTreeMap<String, String>,
+    drafts_note: String,
+    /// Název nové vlastnosti.
+    new_key: String,
+    /// Tagy vaultu s počtem poznámek.
+    tags: Vec<TagCount>,
+    tags_request: u64,
+    /// Rozbalené tagy ve stromu (malými písmeny).
+    expanded: BTreeSet<String>,
+    /// Vybraný tag a jeho poznámky.
+    pub(super) selected: Option<String>,
+    files: Vec<String>,
+    files_request: u64,
+    /// Nový název vybraného tagu, když se přejmenovává.
+    renaming: Option<String>,
+}
+
+/// Uzel stromu tagů: celé jméno, poslední část, počet poznámek a zda má podtagy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TagNode {
+    pub name: String,
+    pub label: String,
+    pub depth: usize,
+    pub files: usize,
+    pub has_children: bool,
+}
+
+/// Strom tagů z abecedního seznamu: každá úroveň vnoření je uzel (i když sama poznámky nemá).
+/// Počet u rodiče je součet za podtagy (poznámka s více podtagy se počítá vícekrát).
+pub(crate) fn tag_tree(tags: &[TagCount]) -> Vec<TagNode> {
+    let mut totals: BTreeMap<String, usize> = BTreeMap::new();
+    let mut lower_to_name: BTreeMap<String, String> = BTreeMap::new();
+    for tag in tags {
+        let parts: Vec<&str> = tag.name.split('/').collect();
+        for depth in 1..=parts.len() {
+            let name = parts[..depth].join("/");
+            let key = name.to_lowercase();
+            lower_to_name.entry(key.clone()).or_insert(name);
+            *totals.entry(key).or_default() += tag.files;
+        }
+    }
+    let keys: Vec<&String> = totals.keys().collect();
+    keys.iter()
+        .enumerate()
+        .map(|(index, key)| {
+            let name = lower_to_name[*key].clone();
+            let prefix = format!("{key}/");
+            TagNode {
+                label: name.rsplit('/').next().unwrap_or(&name).to_owned(),
+                depth: name.matches('/').count(),
+                files: totals[*key],
+                has_children: keys
+                    .get(index + 1)
+                    .is_some_and(|next| next.starts_with(&prefix)),
+                name,
+            }
+        })
+        .collect()
+}
+
+impl Samar {
+    /// Zeptá se indexu na tagy (a na poznámky vybraného tagu).
+    pub(super) fn refresh_tags(&mut self) {
+        if let Some(id) = self.ask_index(Lookup::Tags, Pending::Tags) {
+            self.meta.tags_request = id;
+        }
+        if let Some(tag) = self.meta.selected.clone()
+            && let Some(id) = self.ask_index(Lookup::TaggedFiles(tag), Pending::TagFiles)
+        {
+            self.meta.files_request = id;
+        }
+    }
+
+    pub(super) fn tags_answered(&mut self, id: u64, answer: Answer) {
+        match answer {
+            Answer::Tags(tags) if id == self.meta.tags_request => self.meta.tags = tags,
+            Answer::Files(files) if id == self.meta.files_request => self.meta.files = files,
+            _ => {}
+        }
+    }
+
+    pub(super) fn meta_message(&mut self, message: MetaMessage) {
+        match message {
+            MetaMessage::Input(key, value) => {
+                self.sync_drafts();
+                self.meta.drafts.insert(key, value);
+            }
+            MetaMessage::Submit(key) => self.submit_property(&key),
+            MetaMessage::Check(key, checked) => {
+                self.write_property(&key, &PropertyValue::Checkbox(checked));
+            }
+            MetaMessage::Kind(key, KindChoice(kind)) => self.change_kind(&key, kind),
+            MetaMessage::Remove(key) => {
+                let text = self.editor.editor().text();
+                if let Some(edit) = samar_md::remove_property(&text, &key) {
+                    self.apply_frontmatter_edit(&text, &edit);
+                }
+                self.meta.drafts.remove(&key);
+            }
+            MetaMessage::NewKey(key) => self.meta.new_key = key,
+            MetaMessage::Add => self.add_property(),
+            MetaMessage::SelectTag(tag) => {
+                self.meta.renaming = None;
+                if self.meta.selected.as_deref() == Some(tag.as_str()) {
+                    self.meta.selected = None;
+                    self.meta.files.clear();
+                } else {
+                    self.meta.selected = Some(tag);
+                    self.meta.files.clear();
+                    self.refresh_tags();
+                }
+            }
+            MetaMessage::ToggleTag(tag) => {
+                // Tagy nerozlišují velikost písmen, rozbalení se drží malými písmeny.
+                let tag = tag.to_lowercase();
+                if !self.meta.expanded.remove(&tag) {
+                    self.meta.expanded.insert(tag);
+                }
+            }
+            MetaMessage::RenameStart => self.meta.renaming = self.meta.selected.clone(),
+            MetaMessage::RenameInput(name) => self.meta.renaming = Some(name),
+            MetaMessage::RenameCancel => self.meta.renaming = None,
+            MetaMessage::RenameSubmit => self.rename_selected_tag(),
+        }
+    }
+
+    /// Rozepsané hodnoty patří k jedné poznámce; v jiné se zahodí.
+    fn sync_drafts(&mut self) {
+        let note = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.note())
+            .map(|note| note.relative().to_owned())
+            .unwrap_or_default();
+        if self.meta.drafts_note != note {
+            self.meta.drafts.clear();
+            self.meta.drafts_note = note;
+        }
+    }
+
+    /// Typ vlastnosti: z `types.toml`, jinak podle hodnoty.
+    fn kind_of(&self, key: &str, value: &PropertyValue) -> PropertyKind {
+        self.workspace
+            .as_ref()
+            .and_then(|ws| ws.property_kind(key))
+            .unwrap_or_else(|| value.kind())
+    }
+
+    fn submit_property(&mut self, key: &str) {
+        self.sync_drafts();
+        let Some(input) = self.meta.drafts.get(key).cloned() else {
+            return;
+        };
+        let current = self
+            .editor
+            .properties()
+            .and_then(|entries| entries.into_iter().find(|e| e.key == key));
+        let kind = current
+            .as_ref()
+            .map_or(PropertyKind::Text, |entry| self.kind_of(key, &entry.value));
+        match PropertyValue::from_input(kind, &input) {
+            Some(value) => {
+                self.write_property(key, &value);
+                self.meta.drafts.remove(key);
+            }
+            None => {
+                self.notice = Some(match kind {
+                    PropertyKind::Date => format!("„{input}“ není datum ve tvaru RRRR-MM-DD."),
+                    _ => format!("„{input}“ není číslo."),
+                });
+            }
+        }
+    }
+
+    fn write_property(&mut self, key: &str, value: &PropertyValue) {
+        if !self.editor.is_editable() {
+            return;
+        }
+        let text = self.editor.editor().text();
+        let edit = samar_md::set_property(&text, key, value);
+        self.apply_frontmatter_edit(&text, &edit);
+    }
+
+    fn change_kind(&mut self, key: &str, kind: PropertyKind) {
+        if let Some(workspace) = &mut self.workspace
+            && let Err(error) = workspace.set_property_kind(key, kind)
+        {
+            self.notice = Some(error);
+        }
+        let current = self
+            .editor
+            .properties()
+            .and_then(|entries| entries.into_iter().find(|e| e.key == key));
+        if let Some(entry) = current {
+            let converted = entry.value.convert(kind);
+            if converted != entry.value {
+                self.write_property(key, &converted);
+            }
+        }
+        self.meta.drafts.remove(key);
+    }
+
+    fn add_property(&mut self) {
+        let key = self.meta.new_key.trim().to_owned();
+        if key.is_empty() || !self.editor.is_editable() {
+            return;
+        }
+        let exists = self
+            .editor
+            .properties()
+            .is_some_and(|entries| entries.iter().any(|e| e.key == key));
+        if exists {
+            self.notice = Some(format!("Vlastnost „{key}“ už v poznámce je."));
+            return;
+        }
+        let kind = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.property_kind(&key))
+            .unwrap_or(PropertyKind::Text);
+        let empty = PropertyValue::Text(String::new()).convert(kind);
+        self.write_property(&key, &empty);
+        self.meta.new_key.clear();
+    }
+
+    /// Použije úpravu frontmatteru jako jednu úpravu editoru; kurzor zůstane na stejném textu.
+    fn apply_frontmatter_edit(&mut self, text: &str, edit: &TextEdit) {
+        let chars = |byte: usize| text[..byte.min(text.len())].chars().count();
+        self.editor
+            .replace_keeping_selection(chars(edit.range.start)..chars(edit.range.end), &edit.text);
+        self.touch_autosave();
+    }
+
+    fn rename_selected_tag(&mut self) {
+        let (Some(old), Some(new)) = (self.meta.selected.clone(), self.meta.renaming.clone())
+        else {
+            return;
+        };
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        match workspace.rename_tag(&old, &new, &mut self.editor) {
+            Ok(count) => {
+                let new = new.trim().trim_start_matches('#').to_owned();
+                let merged = self
+                    .meta
+                    .tags
+                    .iter()
+                    .any(|tag| tag.name.eq_ignore_ascii_case(&new));
+                self.notice = Some(format!(
+                    "Tag #{old} {} #{new} v {}.",
+                    if merged {
+                        "sloučen s"
+                    } else {
+                        "přejmenován na"
+                    },
+                    super::bars::plural(count, "poznámce", "poznámkách", "poznámkách")
+                ));
+                self.meta.renaming = None;
+                self.meta.selected = Some(new);
+                self.autosave.clear();
+                self.refresh_tags();
+            }
+            Err(error) => self.notice = Some(error),
+        }
+    }
+
+    /// Editor vlastností otevřené poznámky.
+    pub(crate) fn properties_view(&self) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        let Some(entries) = self.editor.properties() else {
+            return self.label(
+                "Frontmatter nejde přečíst (chyba YAML), opravte ho ve zdroji.",
+                colors.warning,
+            );
+        };
+        let editable = self.editor.is_editable();
+        let size = self.theme.font.size;
+        let font = self.ui_font.font;
+        let note = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.note())
+            .map(|note| note.relative().to_owned())
+            .unwrap_or_default();
+        let drafts_valid = self.meta.drafts_note == note;
+        let mut list = column![].spacing(10);
+        if entries.is_empty() {
+            list = list.push(self.label("Poznámka nemá vlastnosti.", colors.muted));
+        }
+        for entry in entries {
+            let key = entry.key.clone();
+            let kind = self.kind_of(&key, &entry.value);
+            let value = entry.value.convert(kind);
+            let mut header =
+                row![container(self.label(key.clone(), colors.accent)).width(Length::Fill)]
+                    .spacing(6)
+                    .align_y(iced::Alignment::Center);
+            if editable {
+                let changed = key.clone();
+                header = header.push(
+                    pick_list(KINDS, Some(KindChoice(kind)), move |choice| {
+                        Message::Meta(MetaMessage::Kind(changed.clone(), choice))
+                    })
+                    .font(font)
+                    .text_size(size * 0.85)
+                    .padding([1, 4]),
+                );
+                header = header.push(self.link(
+                    "×".to_owned(),
+                    false,
+                    Message::Meta(MetaMessage::Remove(key.clone())),
+                ));
+            }
+            let field: Element<'_, Message> = match (&value, editable) {
+                (PropertyValue::Checkbox(checked), true) => {
+                    let toggled = key.clone();
+                    checkbox(*checked)
+                        .on_toggle(move |on| Message::Meta(MetaMessage::Check(toggled.clone(), on)))
+                        .into()
+                }
+                (_, false) => self.label(value.as_text(), colors.fg),
+                _ => {
+                    let shown = drafts_valid
+                        .then(|| self.meta.drafts.get(&key).cloned())
+                        .flatten()
+                        .unwrap_or_else(|| value.as_text());
+                    let placeholder = match kind {
+                        PropertyKind::Date => "RRRR-MM-DD",
+                        PropertyKind::Number => "číslo",
+                        PropertyKind::List => "a, b, c",
+                        _ => "prázdné",
+                    };
+                    let (input, submit) = (key.clone(), key.clone());
+                    text_input(placeholder, &shown)
+                        .font(font)
+                        .size(size)
+                        .on_input(move |text| {
+                            Message::Meta(MetaMessage::Input(input.clone(), text))
+                        })
+                        .on_submit(Message::Meta(MetaMessage::Submit(submit)))
+                        .into()
+                }
+            };
+            list = list.push(column![header, field].spacing(2));
+        }
+        if editable {
+            list = list.push(
+                text_input("Nová vlastnost + Enter", &self.meta.new_key)
+                    .font(font)
+                    .size(size)
+                    .on_input(|key| Message::Meta(MetaMessage::NewKey(key)))
+                    .on_submit(Message::Meta(MetaMessage::Add)),
+            );
+            list = list.push(self.label("Hodnotu uloží Enter.", colors.muted));
+        }
+        list.into()
+    }
+
+    /// Strom tagů vaultu, poznámky vybraného tagu a jeho přejmenování.
+    pub(crate) fn tags_view(&self) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        if self.meta.tags.is_empty() {
+            return self.label("Ve vaultu nejsou tagy.", colors.muted);
+        }
+        let mut list = column![].spacing(0);
+        let nodes = tag_tree(&self.meta.tags);
+        // Uzel je vidět, když jsou rozbalení všichni jeho předci.
+        let visible = |node: &TagNode| {
+            let parts: Vec<&str> = node.name.split('/').collect();
+            (1..parts.len()).all(|depth| {
+                self.meta
+                    .expanded
+                    .contains(&parts[..depth].join("/").to_lowercase())
+            })
+        };
+        for node in nodes.iter().filter(|node| visible(node)) {
+            let arrow = if !node.has_children {
+                "  "
+            } else if self.meta.expanded.contains(&node.name.to_lowercase()) {
+                "▾ "
+            } else {
+                "▸ "
+            };
+            let selected = self.meta.selected.as_deref() == Some(node.name.as_str());
+            let mut line = row![].spacing(0);
+            line = line.push(
+                container(if node.has_children {
+                    self.link(
+                        arrow.to_owned(),
+                        false,
+                        Message::Meta(MetaMessage::ToggleTag(node.name.clone())),
+                    )
+                } else {
+                    self.label(arrow, colors.muted)
+                })
+                .width(Length::Fixed(18.0)),
+            );
+            line = line.push(self.link(
+                format!("#{} ({})", node.label, node.files),
+                selected,
+                Message::Meta(MetaMessage::SelectTag(node.name.clone())),
+            ));
+            list = list.push(container(line).padding(Padding {
+                left: node.depth as f32 * 14.0,
+                ..Padding::ZERO
+            }));
+        }
+        if let Some(tag) = &self.meta.selected {
+            let mut detail = column![].spacing(2);
+            match &self.meta.renaming {
+                Some(name) => {
+                    detail = detail.push(self.label(
+                        format!("Přejmenovat #{tag} (i podtagy; existující tag se sloučí):"),
+                        colors.muted,
+                    ));
+                    detail = detail.push(
+                        text_input("nový název", name)
+                            .font(self.ui_font.font)
+                            .size(self.theme.font.size)
+                            .on_input(|name| Message::Meta(MetaMessage::RenameInput(name)))
+                            .on_submit(Message::Meta(MetaMessage::RenameSubmit)),
+                    );
+                    detail = detail.push(row![
+                        self.link(
+                            "Přejmenovat".into(),
+                            true,
+                            Message::Meta(MetaMessage::RenameSubmit)
+                        ),
+                        self.link(
+                            "Zrušit".into(),
+                            false,
+                            Message::Meta(MetaMessage::RenameCancel)
+                        ),
+                    ]);
+                }
+                None => {
+                    detail = detail.push(self.link(
+                        format!("Přejmenovat nebo sloučit #{tag}…"),
+                        false,
+                        Message::Meta(MetaMessage::RenameStart),
+                    ));
+                }
+            }
+            detail = detail.push(self.label(format!("Poznámky s #{tag}"), colors.accent));
+            for path in &self.meta.files {
+                detail =
+                    detail.push(self.link(path.clone(), false, Message::OpenNote(path.clone())));
+            }
+            list = list.push(container(detail).padding(Padding {
+                top: 12.0,
+                ..Padding::ZERO
+            }));
+        }
+        list.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tag(name: &str, files: usize) -> TagCount {
+        TagCount {
+            name: name.to_owned(),
+            files,
+        }
+    }
+
+    #[test]
+    fn tags_differing_in_case_share_a_node() {
+        let nodes = tag_tree(&[tag("Projekt", 1), tag("projekt/web", 1)]);
+        let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, vec!["Projekt", "projekt/web"]);
+        assert!(nodes[0].has_children);
+    }
+
+    #[test]
+    fn nested_tags_become_a_tree_with_totals() {
+        let nodes = tag_tree(&[tag("projekt/samar", 2), tag("projekt/web", 1), tag("x", 4)]);
+        let shown: Vec<(&str, &str, usize, usize, bool)> = nodes
+            .iter()
+            .map(|n| {
+                (
+                    n.name.as_str(),
+                    n.label.as_str(),
+                    n.depth,
+                    n.files,
+                    n.has_children,
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                ("projekt", "projekt", 0, 3, true),
+                ("projekt/samar", "samar", 1, 2, false),
+                ("projekt/web", "web", 1, 1, false),
+                ("x", "x", 0, 4, false),
+            ]
+        );
+    }
+}
