@@ -1,10 +1,11 @@
 //! Pravý panel: zpětné odkazy, nepropojené zmínky a odchozí odkazy otevřené poznámky.
 //! Data dodává index na pozadí; panel se obnoví při změně poznámky a po každé změně indexu.
 
-use iced::widget::{column, container, scrollable};
-use iced::{Element, Length};
+use iced::widget::{column, container, row, scrollable};
+use iced::{Element, Length, Padding};
 use samar_index::{Answer, Backlink, Lookup, Mention, OutgoingLink};
 
+use super::bars::PanelTab;
 use super::links::Pending;
 use super::{Message, Samar};
 use crate::style;
@@ -83,9 +84,42 @@ impl Samar {
 
     /// Obsah pravého panelu.
     pub(crate) fn right_panel(&self) -> Element<'_, Message> {
+        let tabs = row![
+            self.link(
+                "Odkazy".to_owned(),
+                self.panel_tab == PanelTab::Links,
+                Message::PanelTab(PanelTab::Links)
+            ),
+            self.link(
+                "Osnova".to_owned(),
+                self.panel_tab == PanelTab::Outline,
+                Message::PanelTab(PanelTab::Outline)
+            ),
+        ]
+        .spacing(12);
+        let content = match self.panel_tab {
+            PanelTab::Links => self.links_panel(),
+            PanelTab::Outline => self.outline_view(),
+        };
+        let theme = self.theme.clone();
+        let base = self.theme();
+        self.padded_panel(column![
+            container(tabs).padding(Padding {
+                bottom: 8.0,
+                ..Padding::ZERO
+            }),
+            scrollable(content)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_, status| style::scroll(&theme, &base, status)),
+        ])
+    }
+
+    /// Zpětné odkazy, nepropojené zmínky a odchozí odkazy otevřené poznámky.
+    fn links_panel(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
         if self.panel.path.is_empty() {
-            return self.padded_panel(self.label("Žádná poznámka", colors.muted));
+            return self.label("Žádná poznámka", colors.muted);
         }
         let mut body = column![].spacing(2);
 
@@ -127,14 +161,7 @@ impl Samar {
             }
         }
 
-        let theme = self.theme.clone();
-        let base = self.theme();
-        self.padded_panel(
-            scrollable(body)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(move |_, status| style::scroll(&theme, &base, status)),
-        )
+        body.into()
     }
 
     fn section(&self, title: &str, count: usize) -> Element<'_, Message> {

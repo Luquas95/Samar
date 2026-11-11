@@ -243,3 +243,54 @@ fn links_and_tags_inside_comments_are_ignored() {
     let tags: Vec<_> = doc.tags.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(tags, ["viditelny"]);
 }
+
+/// Bloky `toc` ve fixtuře mají volby a nadpisy poznámky z nich dají obsah.
+#[test]
+fn toc_fixture_lists_its_chapters() {
+    use crate::{LineBlock, State, TocOptions, analyze_line, toc_items};
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vault");
+    let text = std::fs::read_to_string(dir.join("Lišty a osnova.md")).unwrap();
+    let mut state = State::Normal;
+    let mut headings = Vec::new();
+    let mut toc_lines: Vec<Vec<String>> = Vec::new();
+    let mut in_toc = false;
+    for (index, line) in text.lines().enumerate() {
+        let (marks, next) = analyze_line(line, state, index == 0);
+        if let Some(level) = marks.heading {
+            headings.push((index, level, line.trim_start_matches('#').trim().to_owned()));
+        }
+        match marks.block {
+            Some(LineBlock::FenceOpen) => {
+                in_toc = marks.code_language.as_deref() == Some("toc");
+                if in_toc {
+                    toc_lines.push(Vec::new());
+                }
+            }
+            Some(LineBlock::Code) if in_toc => {
+                if let Some(block) = toc_lines.last_mut() {
+                    block.push(line.to_owned());
+                }
+            }
+            _ => {}
+        }
+        state = next;
+    }
+    assert_eq!(toc_lines.len(), 2);
+    let options = TocOptions::parse(toc_lines[0].iter().map(String::as_str));
+    let items: Vec<String> = toc_items(&headings, &options)
+        .into_iter()
+        .map(|item| item.text)
+        .collect();
+    assert_eq!(
+        items,
+        [
+            "1. První kapitola",
+            "1. Podkapitola",
+            "2. Druhá kapitola",
+            "3. Bez obsahu"
+        ]
+    );
+    let options = TocOptions::parse(toc_lines[1].iter().map(String::as_str));
+    assert!(toc_items(&headings, &options).is_empty());
+}

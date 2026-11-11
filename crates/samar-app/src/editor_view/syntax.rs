@@ -22,8 +22,10 @@ use super::images::{self, ImageLoader, LoadedImage};
 use super::state::{FamilySpec, LINE_HEIGHT_FACTOR, Tone};
 
 mod tables;
+mod toc;
 
 pub(super) use tables::{TableGeometry, TablePart};
+pub(super) use toc::Toc;
 
 /// Velikost písma skrytých značek: dost malá, aby značka nezabírala místo.
 const HIDDEN_SIZE: f32 = 0.01;
@@ -389,6 +391,8 @@ pub(super) struct Styler {
     spacing: BTreeMap<usize, Option<Vec<f32>>>,
     /// Tabulky (řádky záhlaví), jejichž řádky se změnily a mají se znovu zarovnat.
     pending: RefCell<BTreeSet<usize>>,
+    /// Obsah bloků ` ```toc `; klíč je řádek úvodní ohrady.
+    tocs: BTreeMap<usize, Toc>,
 }
 
 /// Výška závěrečné ohrady bloku kódu: jen odsazení panelu.
@@ -431,6 +435,7 @@ impl Styler {
         self.tables.clear();
         self.spacing.clear();
         self.pending.borrow_mut().clear();
+        self.tocs.clear();
     }
 
     /// Řádky `first..first + removed` jsou teď `first..first + inserted`.
@@ -467,6 +472,10 @@ impl Styler {
             .collect();
         let pending = std::mem::take(&mut *self.pending.borrow_mut());
         *self.pending.borrow_mut() = pending.into_iter().filter_map(shift).collect();
+        self.tocs = std::mem::take(&mut self.tocs)
+            .into_iter()
+            .filter_map(|(line, toc)| Some((shift(line)?, toc)))
+            .collect();
     }
 
     /// Řádek ukazuje zdroj, protože je v něm kurzor. V režimu čtení nic zdroj neukazuje.
@@ -547,10 +556,16 @@ impl Styler {
     fn block_height(&self, line: usize, text_height: f32) -> Option<f32> {
         match self.marks.get(line)?.block.as_ref()? {
             LineBlock::Rule => Some(text_height),
-            // Úvodní ohrada nese jazyk a tlačítko „kopírovat“.
-            LineBlock::FenceOpen => Some(text_height),
-            LineBlock::FenceClose => Some(CODE_PAD),
-            LineBlock::Code => None,
+            // Úvodní ohrada nese jazyk a tlačítko „kopírovat“, u bloku `toc` celý obsah.
+            LineBlock::FenceOpen => Some(self.toc(line).map_or(text_height, |toc| {
+                toc.rows() as f32 * text_height + CODE_PAD
+            })),
+            LineBlock::FenceClose => Some(if self.in_toc(line) {
+                COLLAPSED
+            } else {
+                CODE_PAD
+            }),
+            LineBlock::Code => self.in_toc(line).then_some(COLLAPSED),
             // Nezavřený frontmatter blok netvoří, je to obyčejný text.
             LineBlock::FrontmatterStart => self.extent(line).map(|_| text_height),
             LineBlock::Frontmatter | LineBlock::FrontmatterEnd => {
@@ -836,6 +851,7 @@ impl Styler {
                 self.apply(buffer, env, index);
             }
         }
+        self.refresh_tocs(buffer, env);
     }
 
     /// Znovu obarví všechny řádky bez nového rozboru (po změně barev, písma nebo režimu).
