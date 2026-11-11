@@ -149,10 +149,10 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Vložení tabulky z Excelu, Sheets nebo LibreOffice (Excel to Markdown Table)
 
 ### 2.8 Lišty a panely
-- [ ] Plovoucí formátovací lišta nad výběrem (cMenu)
-- [ ] Konfigurovatelná lišta poznámky (Note Toolbar)
-- [ ] Osnova (Outline) a blok `toc` (Table of Contents)
-- [ ] Počet slov a znaků ve stavovém řádku
+- [x] Plovoucí formátovací lišta nad výběrem (cMenu)
+- [x] Konfigurovatelná lišta poznámky (Note Toolbar)
+- [x] Osnova (Outline) a blok `toc` (Table of Contents)
+- [x] Počet slov a znaků ve stavovém řádku
 
 ### 2.9 Metadata a tagy
 - [ ] Editor frontmatteru (Properties) s typy: text, číslo, datum, seznam, checkbox

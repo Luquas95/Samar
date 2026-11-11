@@ -363,6 +363,37 @@ Rozhodnutí v [ADR 0017](adr/0017-tabulky-v-sazbe-a-advanced-tables.md).
 - **Schránka:** Ctrl+V s tabulkou z tabulkového procesoru (řádky s tabulátory) vloží Markdown
   tabulku (`samar_md::table_from_clipboard`), Ctrl+Shift+V vloží text beze změny.
 
+## Lišty a panely
+
+Rozhodnutí v [ADR 0018](adr/0018-listy-osnova-a-obsah.md).
+
+- **Plovoucí lišta nad výběrem** (`app/bars.rs`): popup nad výběrem s tlačítky B, I, S, H, `</>`
+  a `[[ ]]`. Značku přidá nebo odebere `samar_md::toggle_wrap` (jedno undo). Stejné úpravy jsou
+  v paletě („Formát: …“) a na akcích `format-bold` (Ctrl+B), `format-italic` (Ctrl+I),
+  `format-strike`, `format-highlight`, `format-code` a `format-link`.
+- **Lišta poznámky:** položky `[[toolbar.item]]` s `label` a jedním z `action` (akce z `[keys]`),
+  `insert` (text na místo kurzoru) nebo `open` (poznámka jako wikilink), volitelně `folder`.
+  Lišta je nad aktivním editorem, bez položek není vidět.
+- **Osnova:** pravý panel přepíná Odkazy | Osnova. Nadpisy jsou z rozboru řádků editoru
+  (`Styler::headings`), aktuální sekce je zvýrazněná, klik přesune kurzor (`Action::GotoLine`).
+- **Blok `toc`:** ` ```toc ` s volbami `title`, `minLevel`, `maxLevel`, `style: nestedOrderedList`
+  (`samar_md::TocOptions`, `toc_items`). V Live Preview a ve čtení je to seznam nadpisů
+  (`editor_view/syntax/toc.rs`, `Decor::TocEntry`), klik skočí na nadpis.
+- **Stavový řádek:** počet slov a znaků bez frontmatteru (`samar_md::text_stats`), s výběrem počty
+  výběru.
+
+  ```toml
+  [toolbar]
+  selection = true               # plovoucí lišta nad výběrem
+
+  [[toolbar.item]]
+  label = "Úkol"
+  insert = "- [ ] "
+
+  [status]
+  word-count = true              # počet slov a znaků ve stavovém řádku
+  ```
+
 ## Formátování
 
 Rozhodnutí v [ADR 0015](adr/0015-formatovani-html-znacky-barvy-tagu-a-emoji.md).
