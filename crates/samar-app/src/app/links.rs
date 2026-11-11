@@ -28,6 +28,8 @@ pub(super) enum Pending {
     /// Tagy vaultu a poznámky vybraného tagu (panel tagů).
     Tags,
     TagFiles,
+    /// Úkoly vaultu (závislosti, pohledy na úkoly).
+    Tasks,
 }
 
 /// Otevřené dotazy do indexu podle čísla; odpověď se spáruje podle `id`.
@@ -111,6 +113,7 @@ impl Samar {
             Pending::Preview => return self.preview_answered(id, answer),
             Pending::Panel(part) => return self.panel_answered(part, id, answer),
             Pending::Tags | Pending::TagFiles => return self.tags_answered(id, answer),
+            Pending::Tasks => return self.tasks_answered(id, answer),
             Pending::Embed(key) => {
                 if let Answer::Excerpt(excerpt) = answer {
                     self.editor.set_embed(

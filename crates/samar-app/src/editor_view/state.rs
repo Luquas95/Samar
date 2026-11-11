@@ -13,7 +13,10 @@ use std::ops::{Range, RangeInclusive};
 
 use samar_core::EditorMode;
 use samar_editor::{Editor, LineEdit, Movement, Position, Search};
-use samar_md::{FootnoteKind, FormulaError, LineBlock, TableOp};
+use samar_md::{
+    FootnoteKind, FormulaError, LineBlock, NewInstance, StatusKind, TableOp, TaskStatuses,
+    ToggleOptions,
+};
 
 use super::embeds::{EmbedKey, EmbedStore, Embedded};
 use super::images::{ImageLoader, LoadedImage};
@@ -77,12 +80,9 @@ pub enum Action {
     AddCursor(Point),
     /// Ctrl+Alt+šipka: přidá kurzor o řádek výš (`-1`) nebo níž (`1`).
     AddCursorVertical(i8),
-    /// Klik na zaškrtávátko úkolu: přepíše `[ ]` na `[x]` a zpět. `index` je znak `[`,
-    /// `checked` aktuální stav.
-    ToggleTask {
-        index: usize,
-        checked: bool,
-    },
+    /// Klik na zaškrtávátko úkolu: přepne stav na další (`[ ]` → `[x]` → `[ ]`, `[/]` → `[x]`…),
+    /// doplní datum dokončení a u opakovaného úkolu vloží novou instanci. `index` je znak `[`.
+    ToggleTask(usize),
     /// Klik na hlavičku calloutu: sbalí nebo rozbalí ho. `line` je řádek hlavičky.
     ToggleFold(usize),
     /// Ctrl+K: vloží blok kódu, s výběrem ho obalí.
@@ -166,8 +166,74 @@ pub struct TaskRect {
     pub rect: Rectangle,
     /// Index znaku `[` v modelu.
     pub index: usize,
-    pub checked: bool,
+    /// Znak stavu a jeho druh.
+    pub status: char,
+    pub kind: StatusKind,
+    /// Úkol čeká na jiný otevřený úkol (`⛔ id`).
+    pub blocked: bool,
 }
+
+impl TaskRect {
+    /// Hotový úkol (plné zaškrtávátko).
+    pub fn checked(&self) -> bool {
+        self.kind == StatusKind::Done
+    }
+}
+
+/// Úkoly v editoru: stavy, dokončování a ID otevřených úkolů vaultu (pro závislosti).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskSettings {
+    pub statuses: TaskStatuses,
+    pub done_date: bool,
+    pub cancelled_date: bool,
+    pub new_instance: NewInstance,
+    /// ID (`🆔`) otevřených úkolů vaultu; úkol s `⛔` na některé z nich je blokovaný.
+    pub open_ids: HashSet<String>,
+}
+
+impl Default for TaskSettings {
+    fn default() -> Self {
+        Self {
+            statuses: TaskStatuses::default(),
+            done_date: true,
+            cancelled_date: true,
+            new_instance: NewInstance::Above,
+            open_ids: HashSet::new(),
+        }
+    }
+}
+
+impl TaskSettings {
+    /// Volby pro přepnutí úkolu k dnešnímu dni.
+    fn toggle_options(&self, today: chrono::NaiveDate) -> ToggleOptions {
+        ToggleOptions {
+            today,
+            done_date: self.done_date,
+            cancelled_date: self.cancelled_date,
+            new_instance: self.new_instance,
+        }
+    }
+
+    /// Je úkol s textem řádku `line` blokovaný otevřeným úkolem?
+    pub fn is_blocked(&self, line: &str) -> bool {
+        if self.open_ids.is_empty() {
+            return false;
+        }
+        let Some(at) = line.find('⛔') else {
+            return false;
+        };
+        let rest = line[at + '⛔'.len_utf8()..].trim_start_matches('\u{fe0f}');
+        let value = rest.find(TASK_MARKERS).map_or(rest, |end| &rest[..end]);
+        samar_md::dependencies(value)
+            .iter()
+            .any(|id| self.open_ids.contains(id))
+    }
+}
+
+/// Emoji, která začínají další metadata úkolu (konec hodnoty `⛔`).
+const TASK_MARKERS: [char; 13] = [
+    '📅', '⏳', '🛫', '➕', '✅', '❌', '🔁', '🆔', '🔺', '⏫', '🔼', '🔽', '⏬',
+];
 
 /// Rodina písma pro sazbu; `Font::with_name` vyžaduje `'static`, takže se jen přenáší.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,6 +301,8 @@ pub struct EditorState {
     stats: RefCell<Option<(u64, samar_md::TextStats)>>,
     /// Vlastnosti frontmatteru pro revizi textu (panel vlastností).
     properties: RefCell<Option<(u64, Option<Vec<samar_md::PropertyEntry>>)>>,
+    /// Stavy a dokončování úkolů, otevřená ID úkolů vaultu.
+    tasks: Arc<TaskSettings>,
 }
 
 impl EditorState {
@@ -305,6 +373,7 @@ impl EditorState {
             hover_change: None,
             stats: RefCell::new(None),
             properties: RefCell::new(None),
+            tasks: Arc::default(),
         };
         state.refresh_look();
         state
@@ -707,14 +776,9 @@ impl EditorState {
                 });
                 self.styler = styler;
             }
-            Action::ToggleTask { index, checked } => {
-                // Přepsání jednoho znaku kurzor neposouvá; klik na zaškrtávátko ho nemá přenést.
-                let before = self.editor.selection();
-                self.edit_always(|editor| {
-                    let mark = if checked { " " } else { "x" };
-                    editor.replace_range(index + 1..index + 2, mark);
-                    editor.set_selection(before.anchor, before.head);
-                });
+            Action::ToggleTask(index) => {
+                let today = chrono::Local::now().date_naive();
+                self.toggle_task(index, today);
             }
             Action::CodeBlock => self.edit(Editor::insert_code_block),
             Action::GotoLine(line) => {
@@ -733,6 +797,51 @@ impl EditorState {
             Action::Scroll(pixels) => self.scroll_by(pixels),
             Action::Resize(size) => self.resize(size),
         }
+    }
+
+    /// Přepne úkol se znakem `[` na `index` na další stav jako jedno undo. Kurzor zůstane na
+    /// stejném textu (posune se jen o vloženou novou instanci nad ním).
+    pub(super) fn toggle_task(&mut self, index: usize, today: chrono::NaiveDate) {
+        let buffer = self.editor.buffer();
+        let line = buffer.line_of(index);
+        let start = buffer.line_start(line);
+        let text = buffer.line_text(line);
+        let (body, cr) = match text.strip_suffix('\r') {
+            Some(body) => (body, "\r"),
+            None => (text.as_str(), ""),
+        };
+        let options = self.tasks.toggle_options(today);
+        let Some(new) = samar_md::toggle_task(body, &self.tasks.statuses, &options) else {
+            return;
+        };
+        let new = new.replace('\n', &format!("{cr}\n"));
+        let old_len = body.chars().count();
+        let new_len = new.chars().count();
+        let before = self.editor.selection();
+        // Nová instance nad úkolem posune text řádku; pozice za ním se posunou o rozdíl délek.
+        let above = new
+            .find('\n')
+            .filter(|_| options.new_instance == NewInstance::Above);
+        let shift_inside = above.map_or(0, |at| new[..=at].chars().count());
+        let shift = |pos: usize| {
+            if pos < start {
+                pos
+            } else if pos <= start + old_len {
+                (pos + shift_inside).min(start + new_len)
+            } else {
+                pos + new_len - old_len
+            }
+        };
+        // Klik na zaškrtávátko nerolouje ke kurzoru; úkol zůstane pod myší.
+        self.editor.replace_range(start..start + old_len, &new);
+        self.editor
+            .set_selection(shift(before.anchor), shift(before.head));
+        self.sync_lines();
+        self.goal_x = None;
+        self.with_buffer(|buffer, fs, _, _| {
+            clamp_scroll_line(buffer);
+            buffer.shape_until_scroll(fs, false);
+        });
     }
 
     /// Řádky tabulky s kurzorem (záhlaví až poslední řádek těla, bez vzorců) a řádek kurzoru.
@@ -1059,6 +1168,15 @@ impl EditorState {
 
     pub fn intercepts_keys(&self) -> bool {
         self.intercepts_keys
+    }
+
+    /// Nastaví stavy a dokončování úkolů a otevřená ID úkolů vaultu.
+    pub fn set_tasks(&mut self, tasks: Arc<TaskSettings>) {
+        self.tasks = tasks;
+    }
+
+    pub fn tasks(&self) -> &Arc<TaskSettings> {
+        &self.tasks
     }
 
     /// Zapne náhled odkazů po najetí myší s danou prodlevou, nebo ho vypne (`None`).
@@ -1671,10 +1789,17 @@ impl EditorState {
                 let right = glyphs().map(|g| g.x + g.w).reduce(f32::max)?;
                 let x = left + ((right - left) - side) / 2.0;
                 let y = run.line_top + (run.line_height - side) / 2.0;
+                let status = self.tasks.statuses.get(task.status);
+                let blocked = status.kind.is_open()
+                    && self
+                        .tasks
+                        .is_blocked(&self.editor.buffer().line_text(run.line_i));
                 Some(TaskRect {
                     rect: Rectangle::new(Point::new(x, y), Size::new(side, side)),
                     index: self.index_of(Cursor::new(run.line_i, task.range.start)),
-                    checked: task.checked,
+                    status: task.status,
+                    kind: status.kind,
+                    blocked,
                 })
             })
             .collect()

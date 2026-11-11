@@ -27,6 +27,8 @@ pub enum Class {
     Frontmatter,
     /// Odkaz na poznámku pod čarou `[^1]`, její definice a inline poznámka `^[text]`.
     Footnote,
+    /// Metadata úkolu (`📅 2026-11-01`, `🔁 every week`, priorita…).
+    TaskMeta,
     /// Úsek zvýrazněného kódu v bloku s jazykem (klíčové slovo, řetězec…).
     Token(Token),
 }
@@ -313,12 +315,20 @@ fn image_size(hint: &str) -> (Option<u32>, Option<u32>) {
     }
 }
 
-/// Zaškrtávátko úkolu `[ ]` / `[x]`.
+/// Zaškrtávátko úkolu `[ ]`, `[x]` nebo s vlastním stavem (`[/]`, `[-]`, `[?]`…).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskBox {
-    /// Bajtový rozsah všech tří znaků `[x]` v řádku.
+    /// Bajtový rozsah `[`, znaku stavu a `]` v řádku.
     pub range: Range<usize>,
-    pub checked: bool,
+    /// Znak stavu.
+    pub status: char,
+}
+
+impl TaskBox {
+    /// Hotový úkol (`x` / `X`).
+    pub fn checked(&self) -> bool {
+        matches!(self.status, 'x' | 'X')
+    }
 }
 
 /// Zvýrazní jeden řádek; `first` říká, zda je to první řádek dokumentu (frontmatter).
@@ -550,8 +560,20 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
         });
         start += close + 2;
     }
+    // Hotový a zrušený úkol je přeškrtnutý (tlumený); metadata úkolu jsou tlumená.
+    let closed = paint
+        .task
+        .as_ref()
+        .is_some_and(|task| matches!(task.status, 'x' | 'X' | '-'));
+    if closed {
+        base = Style::of(Class::Strike);
+        paint.range(start..line.len(), base);
+    }
     // Komentář `%%` otevřený na řádku a nezavřený.
     paint.inline(start, base);
+    if paint.task.is_some() && !closed {
+        task_metadata(line, start, base, paint);
+    }
     if let Some(open) = unclosed_comment(line, &paint.skip_code(start)) {
         paint.range(open..line.len(), Style::of(Class::Comment));
         return State::Comment;
@@ -619,21 +641,69 @@ fn list_marker(line: &str, start: usize, paint: &mut Paint) -> usize {
     };
     paint.range(start..start + width, Style::of(Class::Marker));
     let mut end = start + width + 1;
-    let task = &line[end..];
-    if task.len() >= 3 && task.starts_with('[') && task[2..].starts_with(']') {
-        let inner = task.as_bytes()[1];
-        if matches!(inner, b' ' | b'x' | b'X') {
-            paint.range(end..end + 3, Style::of(Class::Marker));
-            // Úkol ukáže místo odrážky zaškrtávátko, které se kreslí přes `[ ]`.
-            paint.hide(start..start + width + 1);
-            paint.task = Some(TaskBox {
-                range: end..end + 3,
-                checked: inner != b' ',
-            });
-            end += 3;
-        }
+    let mut chars = line[end..].chars();
+    if chars.next() == Some('[')
+        && let Some(status) = chars.next().filter(|c| !matches!(c, ']' | '\t'))
+        && chars.next() == Some(']')
+        && matches!(chars.next(), None | Some(' ' | '\t'))
+    {
+        let width = 2 + status.len_utf8();
+        paint.range(end..end + width, Style::of(Class::Marker));
+        // Úkol ukáže místo odrážky zaškrtávátko, které se kreslí přes `[ ]`.
+        paint.hide(start..start + width_of_marker(line, start) + 1);
+        paint.task = Some(TaskBox {
+            range: end..end + width,
+            status,
+        });
+        end += width;
     }
     end
+}
+
+/// Šířka odrážky nebo čísla s tečkou na pozici `start`.
+fn width_of_marker(line: &str, start: usize) -> usize {
+    let rest = &line[start..];
+    if rest.starts_with(['-', '*', '+']) {
+        1
+    } else {
+        rest.bytes().take_while(u8::is_ascii_digit).count() + 1
+    }
+}
+
+/// Značky metadat úkolu; u dat se obarví i datum, u `🔁` a `⛔` text do další značky.
+const TASK_MARKERS: [&str; 14] = [
+    "📅", "⏳", "🛫", "➕", "✅", "❌", "🔁", "🆔", "⛔", "🔺", "⏫", "🔼", "🔽", "⏬",
+];
+
+/// Obarví metadata úkolu za zaškrtávátkem (od `start`) mimo kód a odkazy.
+fn task_metadata(line: &str, start: usize, base: Style, paint: &mut Paint) {
+    let free = |paint: &Paint, i: usize| paint.styles.get(i).is_some_and(|s| *s == base);
+    let mut marks: Vec<(usize, &str)> = TASK_MARKERS
+        .iter()
+        .flat_map(|marker| line[start..].match_indices(marker))
+        .map(|(at, marker)| (start + at, marker))
+        .filter(|(at, _)| free(paint, *at))
+        .collect();
+    marks.sort_unstable();
+    for (n, (at, marker)) in marks.iter().enumerate() {
+        let limit = marks.get(n + 1).map_or(line.len(), |m| m.0);
+        let mut end = at + marker.len();
+        if line[end..].starts_with('\u{fe0f}') {
+            end += '\u{fe0f}'.len_utf8();
+        }
+        let rest = &line[end..limit];
+        let value = rest.trim_start();
+        let skipped = rest.len() - value.len();
+        end += match *marker {
+            "🔁" | "⛔" => rest.trim_end().len(),
+            "🔺" | "⏫" | "🔼" | "🔽" | "⏬" => 0,
+            _ => skipped + value.split_whitespace().next().map_or(0, str::len),
+        };
+        let range = *at..end;
+        if (range.start..range.end).all(|i| free(paint, i)) {
+            paint.range(range, Style::of(Class::TaskMeta));
+        }
+    }
 }
 
 /// Začátek `%%`, který se na řádku neuzavře (mimo kód).

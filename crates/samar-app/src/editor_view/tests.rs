@@ -6,7 +6,7 @@ use iced::{Font, Point, Size};
 use super::state::Motion;
 use samar_core::EditorMode;
 
-use super::{Action, EditorState};
+use super::{Action, EditorState, TaskSettings};
 
 fn state(text: &str) -> EditorState {
     let mut state = EditorState::new(text, Font::MONOSPACE, 14.0);
@@ -295,6 +295,7 @@ fn test_colors() -> super::SyntaxColors {
         strike: iced::Color::from_rgb8(9, 9, 9),
         frontmatter: iced::Color::from_rgb8(10, 10, 10),
         footnote: iced::Color::from_rgb8(11, 11, 11),
+        task_meta: iced::Color::from_rgb8(12, 12, 12),
         tokens: super::TokenColors {
             keyword: iced::Color::from_rgb8(21, 21, 21),
             function: iced::Color::from_rgb8(22, 22, 22),
@@ -537,29 +538,107 @@ fn layout_matches_the_model_after_edits_in_live_preview() {
 #[test]
 fn task_boxes_are_drawn_on_rendered_lines_and_toggle_the_source() {
     let mut state = live("text\n- [ ] úkol\n- [x] hotovo");
+    state.set_tasks(no_dates());
     let boxes = state.task_boxes();
     assert_eq!(boxes.len(), 2);
-    assert!(!boxes[0].checked && boxes[1].checked);
+    assert!(!boxes[0].checked() && boxes[1].checked());
     assert_eq!(boxes[0].index, 7);
     // Zaškrtávátko leží nad řádkem, na kterém je.
     let line = state.line_height();
     assert!(boxes[0].rect.y >= line && boxes[0].rect.y < line * 2.0);
 
-    state.apply(Action::ToggleTask {
-        index: boxes[0].index,
-        checked: false,
-    });
+    state.apply(Action::ToggleTask(boxes[0].index));
     assert_eq!(state.editor().text(), "text\n- [x] úkol\n- [x] hotovo");
     // Kurzor zůstal na začátku dokumentu, klik ho nepřenesl na řádek úkolu.
     assert_eq!(state.editor().cursor().line, 0);
-    state.apply(Action::ToggleTask {
-        index: boxes[1].index,
-        checked: true,
-    });
+    state.apply(Action::ToggleTask(boxes[1].index));
     assert_eq!(state.editor().text(), "text\n- [x] úkol\n- [ ] hotovo");
     // Jedno undo vrátí jedno přepnutí.
     state.apply(Action::Undo);
     assert_eq!(state.editor().text(), "text\n- [x] úkol\n- [x] hotovo");
+}
+
+/// Úkoly bez doplňování data dokončení (testy nezávisí na dnešku).
+fn no_dates() -> std::sync::Arc<TaskSettings> {
+    std::sync::Arc::new(TaskSettings {
+        done_date: false,
+        cancelled_date: false,
+        ..TaskSettings::default()
+    })
+}
+
+#[test]
+fn custom_statuses_cycle_and_blocked_tasks_are_marked() {
+    let text =
+        "- [/] dělám\n- [-] zrušeno\n- [?] otázka\n- [ ] A 🆔 a1\n- [ ] B ⛔ a1\n- [ ] C ⛔ zz";
+    let mut state = live(text);
+    let mut settings = TaskSettings {
+        done_date: false,
+        ..TaskSettings::default()
+    };
+    settings.open_ids.insert("a1".into());
+    state.set_tasks(std::sync::Arc::new(settings));
+    state.apply(Action::Move(Motion::DocEnd, false));
+    state.apply(Action::Move(Motion::Down, false));
+    let boxes = state.task_boxes();
+    let kinds: Vec<_> = boxes
+        .iter()
+        .map(|b| (b.status, b.kind, b.blocked))
+        .collect();
+    use samar_md::StatusKind::{Cancelled, InProgress, Todo};
+    assert_eq!(
+        kinds[..5],
+        [
+            ('/', InProgress, false),
+            ('-', Cancelled, false),
+            ('?', Todo, false),
+            (' ', Todo, false),
+            (' ', Todo, true),
+        ]
+    );
+    state.apply(Action::ToggleTask(boxes[0].index));
+    state.apply(Action::ToggleTask(boxes[1].index));
+    assert!(
+        state
+            .editor()
+            .text()
+            .starts_with("- [x] dělám\n- [ ] zrušeno\n")
+    );
+}
+
+#[test]
+fn toggling_a_task_does_not_scroll_to_the_cursor() {
+    let text = format!("{}- [ ] dole\n", numbered(200));
+    let mut state = live(&text);
+    state.set_tasks(no_dates());
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::Scroll(100_000.0));
+    let task = *state.task_boxes().last().expect("úkol na konci je vidět");
+    state.apply(Action::ToggleTask(task.index));
+    assert!(state.editor().text().ends_with("- [x] dole\n"));
+    assert!(state.cursor_rect().is_none(), "výřez zůstal dole");
+    assert_eq!(state.task_boxes().last().map(|t| t.rect), Some(task.rect));
+}
+
+#[test]
+fn completing_a_recurring_task_inserts_the_next_one_and_keeps_the_cursor() {
+    let mut state = live("úvod\n- [ ] Zalít 🔁 every week 📅 2026-11-10\nkonec");
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 11).expect("datum");
+    // Kurzor na „konec“.
+    state.apply(Action::Move(Motion::DocEnd, false));
+    let index = state.task_boxes()[0].index;
+    state.toggle_task(index, today);
+    assert_eq!(
+        state.editor().text(),
+        "úvod\n- [ ] Zalít 🔁 every week 📅 2026-11-17\n\
+         - [x] Zalít 🔁 every week 📅 2026-11-10 ✅ 2026-11-11\nkonec"
+    );
+    assert_eq!(state.editor().cursor().line, 3);
+    state.apply(Action::Undo);
+    assert_eq!(
+        state.editor().text(),
+        "úvod\n- [ ] Zalít 🔁 every week 📅 2026-11-10\nkonec"
+    );
 }
 
 #[test]
@@ -926,11 +1005,9 @@ fn reading_mode_ignores_edits_but_allows_selecting_and_copying() {
 fn reading_mode_still_toggles_tasks_and_callout_folds() {
     let mut state = live("- [ ] úkol\n\n> [!note]- Pozor\n> tělo");
     state.set_mode(EditorMode::Reading);
+    state.set_tasks(no_dates());
     let task = state.task_boxes()[0];
-    state.apply(Action::ToggleTask {
-        index: task.index,
-        checked: task.checked,
-    });
+    state.apply(Action::ToggleTask(task.index));
     assert_eq!(
         state.editor().text(),
         "- [x] úkol\n\n> [!note]- Pozor\n> tělo"

@@ -2,6 +2,17 @@
 
 use std::ops::Range;
 
+mod recurrence;
+mod status;
+mod toggle;
+
+#[cfg(test)]
+mod tests;
+
+pub use recurrence::{MonthDay, Recurrence, Unit};
+pub use status::{StatusKind, TaskStatus, TaskStatuses};
+pub use toggle::{NewInstance, ToggleOptions, set_task_status, task_status_at, toggle_task};
+
 /// Úkol v seznamu. Stav je libovolný znak mezi závorkami (`' '`, `x`, `/`, `-`…).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
@@ -44,6 +55,25 @@ impl Task {
     pub fn is_done(&self) -> bool {
         matches!(self.status, 'x' | 'X')
     }
+
+    /// ID úkolů, na kterých tento závisí (`⛔ abc, def`).
+    pub fn dependencies(&self) -> Vec<String> {
+        dependencies(self.depends_on.as_deref().unwrap_or_default())
+    }
+
+    /// Rozebrané pravidlo opakování, je-li platné.
+    pub fn recurrence_rule(&self) -> Option<Recurrence> {
+        Recurrence::parse(self.recurrence.as_deref()?)
+    }
+}
+
+/// ID z hodnoty `⛔` (oddělená čárkou nebo mezerou).
+pub fn dependencies(text: &str) -> Vec<String> {
+    text.split([',', ' '])
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 const MARKERS: [&str; 14] = [
@@ -108,7 +138,7 @@ fn strip_list_marker(line: &str) -> Option<&str> {
     rest.strip_prefix([' ', '\t']).map(str::trim_start)
 }
 
-fn metadata(body: &str, task: &mut Task) {
+pub(crate) fn metadata(body: &str, task: &mut Task) {
     let clean: String = body.replace('\u{fe0f}', "");
     let mut marks: Vec<(usize, &str)> = Vec::new();
     for marker in MARKERS {
