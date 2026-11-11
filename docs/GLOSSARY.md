@@ -21,6 +21,9 @@ Jednotné pojmy pro kód, dokumentaci i issues. V kódu se používá anglický 
 | **ID bloku** | `BlockId` | Značka `^id` na konci bloku, cíl odkazu `[[poznámka#^id]]`. |
 | **Blok kódu** | `CodeBlock` | Ohraničený blok ` ``` `. Podle jazyka ho může vykreslit renderer. |
 | **Úkol** | `Task` | Položka seznamu se zaškrtávacím políčkem `- [ ]`. |
+| **Stav úkolu** | `TaskStatus` | Znak v závorkách (`[ ]`, `[x]`, `[/]`…) s druhem (`StatusKind`) a stavem po kliknutí. |
+| **Opakování** | `Recurrence` | Pravidlo `🔁 every …`; po dokončení vznikne nová instance úkolu. |
+| **Blokovaný úkol** | `blocked` | Otevřený úkol, jehož `⛔` míří na ID (`🆔`) jiného otevřeného úkolu. |
 | **Šablona** | `Template` | Poznámka v `.samar/templates/`, ze které vzniká nová poznámka. |
 | **Denní poznámka** | `DailyNote` | Poznámka vázaná na datum, vytvořená ze šablony. |
 | **Folder note** | `FolderNote` | Poznámka popisující složku, otevře se klikem na složku. |
