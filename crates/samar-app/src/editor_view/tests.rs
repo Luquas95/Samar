@@ -1166,3 +1166,160 @@ fn comments_vanish_in_reading_mode_only() {
     source.set_mode(EditorMode::Source);
     assert!(line_width(&source, 0) >= before - 1.0);
 }
+
+const TABLE: &str =
+    "text\n| Název | Cena |\n| :-- | --: |\n| kůň | 5 |\n| dlouhý název | 1 234 |\nkonec";
+
+/// Počet čar mřížky a rámečků tabulek mezi dekoracemi.
+fn table_lines(state: &EditorState) -> usize {
+    state
+        .decorations()
+        .iter()
+        .filter(|decor| matches!(decor, super::state::Decor::Grid(_)))
+        .count()
+}
+
+#[test]
+fn rendered_table_aligns_columns_and_draws_a_grid() {
+    let state = live(TABLE);
+    // Obsah druhého sloupce začíná ve všech řádcích za stejnou hranicí; vpravo zarovnaná čísla
+    // končí na stejném místě.
+    let name = state.glyph_x(1, 2).expect("Název");
+    let horse = state.glyph_x(3, 2).expect("kůň");
+    assert!((name - horse).abs() < 0.5, "{name} {horse}");
+    let price_header_end = state.glyph_x(1, 15).expect("za Cena");
+    let five_end = state.glyph_x(3, 11).expect("za 5");
+    assert!(
+        (price_header_end - five_end).abs() < 0.5,
+        "{price_header_end} {five_end}"
+    );
+    // Svislá čára mezi sloupci a vodorovná mezi řádky těla.
+    assert_eq!(table_lines(&state), 2);
+    // Oddělovací řádek je jen čára.
+    assert!(state.layout_line_height(2) < 2.0);
+}
+
+#[test]
+fn cursor_in_a_table_shows_its_source() {
+    let mut state = live(TABLE);
+    state.apply(Action::Move(Motion::Down, false));
+    assert_eq!(state.editor().cursor().line, 1);
+    assert_eq!(table_lines(&state), 0);
+    assert!(state.layout_line_height(2) > 10.0);
+    state.apply(Action::Move(Motion::DocEnd, false));
+    assert_eq!(table_lines(&state), 2);
+}
+
+#[test]
+fn source_mode_shows_tables_as_text() {
+    let state = colored(TABLE);
+    assert_eq!(table_lines(&state), 0);
+    assert!(state.layout_line_height(2) > 10.0);
+}
+
+#[test]
+fn tab_and_enter_move_between_cells_and_format_the_table() {
+    let mut state = live("| a | b |\n|-|-|\n| 1 | 2 |");
+    state.apply(Action::Move(Motion::Right, false));
+    state.apply(Action::Move(Motion::Right, false));
+    state.apply(Action::Indent);
+    assert_eq!(
+        state.editor().text(),
+        "| a   | b   |\n| --- | --- |\n| 1   | 2   |"
+    );
+    assert_eq!(state.selected_text().as_deref(), Some("b"));
+    state.apply(Action::Type('x'));
+    state.apply(Action::Newline);
+    assert_eq!(state.editor().cursor().line, 2);
+    // Tab v poslední buňce přidá řádek.
+    state.apply(Action::Indent);
+    assert_eq!(state.editor().buffer().len_lines(), 4);
+    // Enter na prázdném posledním řádku tabulku opustí.
+    state.apply(Action::Newline);
+    assert_eq!(
+        state.editor().text(),
+        "| a   | x   |\n| --- | --- |\n| 1   | 2   |\n"
+    );
+    assert_eq!(state.editor().cursor().line, 3);
+    // Celé je to vrátitelné.
+    for _ in 0..10 {
+        state.apply(Action::Undo);
+    }
+    assert_eq!(state.editor().text(), "| a | b |\n|-|-|\n| 1 | 2 |");
+}
+
+#[test]
+fn tab_outside_a_table_still_indents() {
+    let mut state = live("- položka");
+    state.apply(Action::Indent);
+    assert_eq!(state.editor().text(), "\t- položka");
+}
+
+#[test]
+fn pasting_from_a_spreadsheet_inserts_a_table() {
+    let mut state = live("úvod");
+    state.apply(Action::Move(Motion::LineEnd, false));
+    state.apply(Action::Paste("a\tb\r\n1\t2\r\n".into()));
+    assert_eq!(
+        state.editor().text(),
+        "úvod\n\n| a   | b   |\n| --- | --- |\n| 1   | 2   |"
+    );
+    let mut state = live("");
+    state.apply(Action::Insert("a\tb\n1\t2".into()));
+    assert_eq!(
+        state.editor().text(),
+        "a\tb\n1\t2",
+        "Ctrl+Shift+V vloží text"
+    );
+    let mut state = live("```\n\n```");
+    state.apply(Action::Move(Motion::Down, false));
+    state.apply(Action::Paste("a\tb\n1\t2".into()));
+    assert_eq!(
+        state.editor().text(),
+        "```\na\tb\n1\t2\n```",
+        "v kódu zůstane text"
+    );
+}
+
+#[test]
+fn table_commands_and_formulas() {
+    let mut state = live("| a | b |\n|---|---|\n| 1 | 2 |\n<!-- TBLFM: $2=$1*10 -->");
+    state.apply(Action::Move(Motion::Down, false));
+    state.apply(Action::Move(Motion::Down, false));
+    assert!(state.table_op(samar_md::TableOp::InsertRowBelow));
+    assert_eq!(state.editor().cursor().line, 3);
+    state.apply(Action::Type('3'));
+    assert!(state.table_formulas().is_ok());
+    assert_eq!(
+        state.editor().text(),
+        "| a   | b   |\n| --- | --- |\n| 1   | 10  |\n| 3   | 30  |\n<!-- TBLFM: $2=$1*10 -->"
+    );
+    assert!(!state.table_op(samar_md::TableOp::DeleteColumn) || state.in_table());
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::Move(Motion::Up, false));
+    let mut outside = live("text");
+    assert!(!outside.table_op(samar_md::TableOp::Format));
+    assert!(outside.table_formulas().is_err());
+}
+
+#[test]
+fn insert_table_puts_the_cursor_into_the_header() {
+    let mut state = live("text");
+    state.insert_table();
+    assert_eq!(
+        state.editor().text(),
+        "text\n\n|     |     |\n| --- | --- |\n|     |     |"
+    );
+    assert_eq!(state.editor().cursor().line, 2);
+    assert_eq!(state.editor().cursor().column, 2);
+}
+
+#[test]
+fn reading_mode_renders_tables_and_ignores_table_keys() {
+    let mut state = live(TABLE);
+    state.set_mode(EditorMode::Reading);
+    state.apply(Action::Move(Motion::Down, false));
+    assert_eq!(table_lines(&state), 2);
+    state.apply(Action::Indent);
+    assert_eq!(state.editor().text(), TABLE);
+}

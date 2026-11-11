@@ -741,3 +741,31 @@ fn nested_highlight_inside_html_mark_keeps_both_fills() {
     let line = r#"<mark style="background: #ff0000">a ==b== c</mark>"#;
     assert_eq!(marks(line).fills.len(), 2);
 }
+
+#[test]
+fn table_rows_mark_pipes_and_delimiters() {
+    let (marks, _) = analyze_line("| a | [[x\\|y]] |", State::Normal, false);
+    let row = marks.table.expect("řádek tabulky");
+    assert_eq!(row.pipes, vec![0, 4, 15]);
+    assert!(
+        marks
+            .segments
+            .iter()
+            .any(|s| s.range == (0..1) && s.style.class == Class::Marker)
+    );
+    let (marks, _) = analyze_line("|---|:-:|", State::Normal, false);
+    assert!(marks.table.expect("oddělovač").is_delimiter());
+    assert!(
+        marks
+            .segments
+            .iter()
+            .all(|s| s.style.class == Class::Marker)
+    );
+    // V kódu ani v nadpisu tabulka není.
+    let (marks, _) = analyze_line("| a |", State::Fence('`', 3, None), false);
+    assert_eq!(marks.table, None);
+    let (marks, _) = analyze_line("# a | b", State::Normal, false);
+    assert_eq!(marks.table, None);
+    let (marks, _) = analyze_line("<!-- TBLFM: $2=$1 -->", State::Normal, false);
+    assert!(marks.table_formula);
+}

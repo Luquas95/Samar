@@ -15,6 +15,7 @@ mod highlight;
 mod inline;
 mod links;
 mod rewrite;
+mod table;
 mod task;
 
 use std::ops::Range;
@@ -31,6 +32,10 @@ pub use highlight::{
 };
 pub use links::{Completion, CompletionKind, block_range, completion_at, link_at, section_range};
 pub use rewrite::rewrite_links;
+pub use table::{
+    Align, Cell, FormulaError, Table, TableEdit, TableLine, TableOp, edit_table, evaluate_formulas,
+    formula_line, new_table, table_from_clipboard, table_line,
+};
 pub use task::{Priority, Task};
 
 /// Rozparsovaná poznámka.

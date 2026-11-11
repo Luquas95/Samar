@@ -10,6 +10,7 @@ use samar_core::Shortcut;
 use super::Message;
 use super::format::FormatAction;
 use super::palette::OverlayKind;
+use super::table::TableAction;
 use crate::workspace::SplitDirection;
 
 /// Akce se zkratkou a její výchozí zápis. Jména akcí jsou klíče v `[keys]`.
@@ -37,6 +38,24 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("highlight-3", "Alt+Shift+3"),
     ("highlight-4", "Alt+Shift+4"),
     ("highlight-remove", "Alt+Shift+-"),
+    // Tabulky (Advanced Tables); Tab, Shift+Tab a Enter v tabulce obsluhuje editor.
+    ("table-insert", ""),
+    ("table-format", ""),
+    ("table-row-above", ""),
+    ("table-row-below", ""),
+    ("table-row-delete", ""),
+    ("table-row-up", ""),
+    ("table-row-down", ""),
+    ("table-column-left", ""),
+    ("table-column-right", ""),
+    ("table-column-delete", ""),
+    ("table-column-move-left", ""),
+    ("table-column-move-right", ""),
+    ("table-align-left", ""),
+    ("table-align-center", ""),
+    ("table-align-right", ""),
+    ("table-align-none", ""),
+    ("table-formulas", ""),
     // Bez výchozí zkratky; uživatel je navazuje v `[keys]`, jinak jsou v paletě příkazů.
     ("split-right", ""),
     ("split-down", ""),
@@ -71,6 +90,9 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "split-right" => Message::Split(SplitDirection::Right),
         "split-down" => Message::Split(SplitDirection::Down),
         "close-group" => Message::CloseGroup,
+        table if table.starts_with("table-") => {
+            Message::Table(TableAction::from_shortcut_action(table)?)
+        }
         _ => return None,
     })
 }

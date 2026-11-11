@@ -6,6 +6,7 @@
 use std::ops::Range;
 
 use crate::code::{self, Code, Token};
+use crate::table::{TableLine, formula_line, table_line};
 
 /// Druh textu pro obarvení.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -150,6 +151,10 @@ pub struct LineMarks {
     pub footnotes: Vec<FootnoteSpan>,
     /// Celý řádek je komentář `%% %%` (nebo prázdný řádek uvnitř víceřádkového); v čtení zmizí.
     pub comment_line: bool,
+    /// Řádek může být řádkem tabulky (má svislice); zda tabulku tvoří, určí sousední řádky.
+    pub table: Option<TableLine>,
+    /// Řádek se vzorci tabulky `<!-- TBLFM: … -->`.
+    pub table_formula: bool,
 }
 
 /// Čím je řádek v blokovém prvku, který Live Preview vykresluje na místě.
@@ -326,6 +331,7 @@ pub fn highlight_line(line: &str, state: State, first: bool) -> (Vec<Segment>, S
 /// řádek dokumentu (frontmatter).
 pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State) {
     let mut paint = Paint::new(line);
+    let mut table = None;
     let next = match state {
         State::Frontmatter => {
             paint.all(Class::Frontmatter);
@@ -389,7 +395,28 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
                 State::Comment
             }
         },
-        State::Normal => normal_line(line, first, &mut paint),
+        State::Normal => {
+            let next = normal_line(line, first, &mut paint);
+            if next == State::Normal && paint.block.is_none() && paint.heading.is_none() {
+                table = table_line(line);
+            }
+            if let Some(row) = &table {
+                if row.is_delimiter() {
+                    paint.all(Class::Marker);
+                } else {
+                    let plain: Vec<usize> = row
+                        .pipes
+                        .iter()
+                        .copied()
+                        .filter(|pipe| paint.is_plain(*pipe))
+                        .collect();
+                    for pipe in plain {
+                        paint.range(pipe..pipe + 1, Style::of(Class::Marker));
+                    }
+                }
+            }
+            next
+        }
         State::Callout if line.trim_start().starts_with('>') => {
             let next = normal_line(line, false, &mut paint);
             // Značka `>` se v Live Preview skryje; mezera za ní zůstane jako odsazení od pruhu.
@@ -405,6 +432,14 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
         State::Callout => normal_line(line, false, &mut paint),
     };
     let mut marks = paint.finish();
+    marks.table = table;
+    if state == State::Normal && formula_line(line).is_some() {
+        marks.table_formula = true;
+        marks.segments = vec![Segment {
+            range: 0..line.len(),
+            style: Style::of(Class::Comment),
+        }];
+    }
     if state == State::Comment && line.trim().is_empty() {
         marks.comment_line = true;
     }
@@ -1060,6 +1095,8 @@ impl<'a> Paint<'a> {
             tags: self.tags,
             footnotes: self.footnotes,
             comment_line,
+            table: None,
+            table_formula: false,
         }
     }
 }

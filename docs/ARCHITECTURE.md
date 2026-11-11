@@ -203,7 +203,7 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 | `mermaid` | vlastní parser + layout (Sugiyama/dagre pro grafy) + kreslení přes Iced canvas. Pořadí podle využití ve vaultu: flowchart → sequence → class → ER → C4 → architecture |
 | `$$ math $$` | sazba matematiky z typst |
 | kód | syntax highlighting přes syntect po řádcích ([ADR 0016](adr/0016-zvyrazneni-kodu-syntect.md)) |
-| tabulky | nativní mřížka, editovatelná |
+| tabulky | text v sazbě zarovnaný do mřížky, editovatelný ([ADR 0017](adr/0017-tabulky-v-sazbe-a-advanced-tables.md)) |
 | obrázky | `image` crate, líné načítání, cache náhledů |
 | Excalidraw/Canvas | vlastní plátno (pozdní fáze), čte formát `.excalidraw.md` |
 
@@ -335,6 +335,33 @@ Rozhodnutí v [ADR 0016](adr/0016-zvyrazneni-kodu-syntect.md).
   „Zkopírováno“. Kurzor v bloku ho rozbalí do zdroje, tlačítko pak zmizí.
 - **Ctrl+K** (`Editor::insert_code_block`): vloží prázdný blok s kurzorem uvnitř, s výběrem
   obalí vybrané řádky ohradami. Jedno undo, v režimu čtení se nic neděje.
+
+## Tabulky
+
+Rozhodnutí v [ADR 0017](adr/0017-tabulky-v-sazbe-a-advanced-tables.md).
+
+- **Rozbor** (`samar-md/src/table.rs`): `table_line` rozebere řádek se svislicemi (buňky, escapy
+  `\|`, zarovnání oddělovače), `LineMarks::table` ho nese do editoru. Tabulku tvoří záhlaví,
+  oddělovač se stejným počtem buněk a souvislé řádky se svislicemi pod ním (`Styler::table_extent`),
+  případně řádky `<!-- TBLFM: … -->` hned pod ní.
+- **Vykreslení** (`samar-app/src/editor_view/syntax/tables.rs`): v Live Preview a ve čtení jsou
+  svislice průhledné, mezery kolem obsahu buněk mají nulovou šířku a každá svislice dostane mezeru
+  (`letter_spacing`) do začátku další buňky podle změřených šířek sloupců a zarovnání. Záhlaví je
+  tučné, oddělovač je čára, vzorce zmizí; rámeček a mřížku kreslí widget (`Decor::Grid`). Tabulka
+  širší než editor zůstane nezarovnaná. Kurzor v tabulce ukáže zdroj neproporcionálním písmem.
+- **Úpravy** (`samar_md::edit_table`): Tab a Shift+Tab přecházejí mezi buňkami (na konci přibude
+  řádek), Enter do dalšího řádku (na prázdném posledním tabulku opustí). Každý přechod tabulku
+  zarovná. Příkazy palety „Tabulka: …“: vložit novou, zarovnat, přidat/smazat/posunout řádek
+  a sloupec, zarovnání sloupce, přepočítat vzorce. Akce `table-insert`, `table-format`,
+  `table-row-above`, `table-row-below`, `table-row-delete`, `table-row-up`, `table-row-down`,
+  `table-column-left`, `table-column-right`, `table-column-delete`, `table-column-move-left`,
+  `table-column-move-right`, `table-align-left`, `table-align-center`, `table-align-right`,
+  `table-align-none` a `table-formulas` jsou v `[keys]` bez výchozí zkratky.
+- **Vzorce** (`samar-md/src/table/formula.rs`): `<!-- TBLFM: $4=$2*$3 :: @>$4=sum(@2..@-1) -->`;
+  `@1` je záhlaví, `@>` poslední řádek, `@-1` relativně, `$>` poslední sloupec, rozsahy `..`,
+  `+ - * / ^`, funkce `sum`, `mean`, `min`, `max`, `count`, `abs`, `round`, `floor`, `ceil`.
+- **Schránka:** Ctrl+V s tabulkou z tabulkového procesoru (řádky s tabulátory) vloží Markdown
+  tabulku (`samar_md::table_from_clipboard`), Ctrl+Shift+V vloží text beze změny.
 
 ## Formátování
 
