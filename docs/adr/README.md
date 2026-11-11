@@ -20,6 +20,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0014](0014-odkazy-dotazy-na-pozadi-a-popupy.md) | Odkazy se rozpoznávají v indexu na pozadí, nabídky a náhledy jsou popupy přes editor | Přijato |
 | [0015](0015-formatovani-html-znacky-barvy-tagu-a-emoji.md) | Barvy se v poznámce ukládají jako HTML značky, barvu tagu počítá aplikace, emoji jsou vestavěná data | Přijato |
 | [0016](0016-zvyrazneni-kodu-syntect.md) | Zvýraznění kódu přes syntect po řádcích, barvy z palety motivu, ini/toml/env vlastním lexerem | Přijato |
+| [0017](0017-tabulky-v-sazbe-a-advanced-tables.md) | Tabulky zůstávají textem v sazbě, sloupce zarovnává mezera za svislicí; úpravy a vzorce jako Advanced Tables | Přijato |
 
 ## Jak přidat ADR
 
