@@ -28,6 +28,7 @@ mod links;
 mod palette;
 mod panel;
 mod preview;
+mod table;
 pub(crate) mod tree;
 
 const TITLE: &str = "Samar";
@@ -185,6 +186,8 @@ pub(crate) enum Message {
     CompletionPick(usize),
     /// Zvýraznění nebo barva textu výběru.
     Format(format::FormatAction),
+    /// Příkaz tabulky (paleta, zkratka).
+    Table(table::TableAction),
 }
 
 /// Položky kontextového menu stromu.
@@ -665,6 +668,7 @@ impl Samar {
             Message::CompletionAccept => self.accept_completion(None),
             Message::CompletionClose => self.close_completion(),
             Message::Format(action) => self.format_selection(action),
+            Message::Table(action) => self.table_action(action),
             Message::CompletionPick(index) => self.accept_completion(Some(index)),
             Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
             Message::ActivateTab(index) => {

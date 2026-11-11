@@ -7,6 +7,7 @@ use samar_core::fuzzy_match;
 use samar_index::SearchHit;
 
 use super::format::FormatAction;
+use super::table::TableAction;
 use super::{MenuItem, Message, Samar};
 use crate::style;
 use crate::workspace::SplitDirection;
@@ -202,6 +203,8 @@ enum Target {
     Command(Command),
     /// Zvýraznění nebo barva textu výběru.
     Format(FormatAction),
+    /// Příkaz tabulky.
+    Table(TableAction),
     /// Emoji k vložení.
     Emoji(String),
 }
@@ -399,6 +402,19 @@ impl Samar {
                     positions: Vec::new(),
                     snippet: String::new(),
                 })
+                .chain(TableAction::ALL.iter().map(|action| {
+                    Entry {
+                        target: Target::Table(*action),
+                        label: action.label().to_owned(),
+                        detail: action
+                            .shortcut_action()
+                            .and_then(|id| self.keymap.shortcut(id))
+                            .map(ToString::to_string)
+                            .unwrap_or_default(),
+                        positions: Vec::new(),
+                        snippet: String::new(),
+                    }
+                }))
                 .chain(FORMAT_COMMANDS.iter().map(|action| {
                     Entry {
                         target: Target::Format(*action),
@@ -484,6 +500,7 @@ impl Samar {
             }
             Some(Target::Command(command)) => self.update(command.message()),
             Some(Target::Format(action)) => self.update(Message::Format(*action)),
+            Some(Target::Table(action)) => self.update(Message::Table(*action)),
             Some(Target::Emoji(emoji)) => {
                 let emoji = emoji.clone();
                 self.insert_text(&emoji);
@@ -627,6 +644,7 @@ mod tests {
                 Target::Note(path) => path.clone(),
                 Target::Command(command) => command.label().to_owned(),
                 Target::Format(action) => action.label(),
+                Target::Table(action) => action.label().to_owned(),
                 Target::Emoji(emoji) => emoji.clone(),
             })
             .collect()
