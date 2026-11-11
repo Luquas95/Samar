@@ -162,7 +162,11 @@ fn wikilink(text: &str, start: usize, kind: LinkKind) -> Option<Link> {
     }
     let inner = &text[inner_start..inner_end];
     let (reference, alias) = match inner.split_once('|') {
-        Some((reference, alias)) => (reference, Some(alias.trim().to_owned())),
+        // V tabulce je svislice aliasu escapovaná (`[[cíl\\|alias]]`).
+        Some((reference, alias)) => (
+            reference.strip_suffix('\\').unwrap_or(reference),
+            Some(alias.trim().to_owned()),
+        ),
         None => (inner, None),
     };
     let (target, fragment) = match reference.split_once('#') {

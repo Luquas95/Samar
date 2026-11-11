@@ -13,12 +13,12 @@ use std::ops::{Range, RangeInclusive};
 
 use samar_core::EditorMode;
 use samar_editor::{Editor, LineEdit, Movement, Position, Search};
-use samar_md::{FootnoteKind, LineBlock};
+use samar_md::{FootnoteKind, FormulaError, LineBlock, TableOp};
 
 use super::embeds::{EmbedKey, EmbedStore, Embedded};
 use super::images::{ImageLoader, LoadedImage};
 use super::links::{HoverLink, LinkIndex, LinkRequest, LinkSpan};
-use super::syntax::{EMBED_INSET, EMBED_PAD, Env, Styler, SyntaxColors};
+use super::syntax::{EMBED_INSET, EMBED_PAD, Env, Styler, SyntaxColors, TablePart};
 
 /// Výška řádku jako násobek velikosti písma.
 pub(super) const LINE_HEIGHT_FACTOR: f32 = 1.4;
@@ -46,6 +46,8 @@ pub enum Motion {
 #[derive(Debug, Clone)]
 pub enum Action {
     Insert(String),
+    /// Vložení ze schránky (Ctrl+V): tabulka z tabulkového procesoru se převede na Markdown.
+    Paste(String),
     /// Znak napsaný na klávesnici: párování závorek a obalení výběru.
     Type(char),
     /// Enter: pokračování seznamu, zaškrtávátka a citace.
@@ -110,6 +112,8 @@ pub enum Tone {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Decor {
     Rule(Rectangle),
+    /// Čára mřížky tabulky (barva rámečků).
+    Grid(Rectangle),
     Panel(Rectangle),
     Bar(Rectangle, Tone),
     Label {
@@ -260,6 +264,7 @@ impl EditorState {
                 embeds: EmbedStore::default(),
             };
             styler.rehighlight(&mut buffer, &env, 0, usize::MAX);
+            styler.align_tables(&mut buffer, fs, &env);
             buffer.shape_until_scroll(fs, false);
         }
 
@@ -357,6 +362,7 @@ impl EditorState {
         let env = self.env();
         self.with_buffer(|buffer, fs, _, _| {
             styler.restyle(buffer, &env);
+            styler.align_tables(buffer, fs, &env);
             buffer.shape_until_scroll(fs, false);
         });
         self.styler = styler;
@@ -387,6 +393,7 @@ impl EditorState {
         let env = self.env();
         let changed = self.with_buffer(|buffer, fs, _, _| {
             let changed = styler.set_active(buffer, &env, active);
+            let changed = styler.align_tables(buffer, fs, &env) || changed;
             if changed {
                 buffer.shape_until_scroll(fs, false);
             }
@@ -500,10 +507,29 @@ impl EditorState {
     fn apply_action(&mut self, action: Action) {
         match action {
             Action::Insert(text) => self.edit(|editor| editor.insert(&text)),
+            Action::Paste(text) => {
+                if self.is_editable() {
+                    self.paste(&text);
+                }
+            }
             Action::Type(c) => self.edit(|editor| editor.type_char(c)),
-            Action::Newline => self.edit(Editor::insert_newline),
-            Action::Indent => self.edit(Editor::indent),
-            Action::Outdent => self.edit(Editor::outdent),
+            // V tabulce Enter, Tab a Shift+Tab přecházejí mezi buňkami a tabulku zarovnají.
+            Action::Newline => {
+                if self.editor.selection().is_empty() && self.table_op(TableOp::NextRow) {
+                    return;
+                }
+                self.edit(Editor::insert_newline);
+            }
+            Action::Indent => {
+                if !self.table_op(TableOp::NextCell) {
+                    self.edit(Editor::indent);
+                }
+            }
+            Action::Outdent => {
+                if !self.table_op(TableOp::PreviousCell) {
+                    self.edit(Editor::outdent);
+                }
+            }
             Action::Backspace => self.edit(Editor::backspace),
             Action::Delete => self.edit(Editor::delete),
             Action::DeleteWordBackward => self.edit(Editor::delete_word_backward),
@@ -602,6 +628,7 @@ impl EditorState {
                 let env = self.env();
                 self.with_buffer(|buffer, fs, _, _| {
                     if styler.toggle_fold(buffer, &env, line) {
+                        styler.align_tables(buffer, fs, &env);
                         buffer.shape_until_scroll(fs, false);
                     }
                 });
@@ -621,6 +648,201 @@ impl EditorState {
             Action::Scroll(pixels) => self.scroll_by(pixels),
             Action::Resize(size) => self.resize(size),
         }
+    }
+
+    /// Řádky tabulky s kurzorem (záhlaví až poslední řádek těla, bez vzorců) a řádek kurzoru.
+    /// `None` mimo tabulku, s více kurzory a na řádku se vzorci.
+    fn table_at_cursor(&self) -> Option<(RangeInclusive<usize>, usize)> {
+        if self.editor.has_multiple_cursors() || self.styler.colors().is_none() {
+            return None;
+        }
+        let line = self.editor.cursor().line;
+        let extent = self.styler.table_extent(line)?;
+        let header = *extent.start();
+        let mut last = *extent.end();
+        while last > header && self.styler.marks(last).is_some_and(|m| m.table_formula) {
+            last -= 1;
+        }
+        (line <= last).then_some((header..=last, line))
+    }
+
+    /// Je kurzor v tabulce (záhlaví nebo řádek těla)?
+    pub fn in_table(&self) -> bool {
+        self.table_at_cursor().is_some()
+    }
+
+    /// Text řádků `lines` a rozsah jejich znaků (bez koncového konce řádku).
+    fn lines_text(&self, lines: &RangeInclusive<usize>) -> (Vec<String>, Range<usize>) {
+        let buffer = self.editor.buffer();
+        let texts = lines.clone().map(|line| buffer.line_text(line)).collect();
+        let start = buffer.line_start(*lines.start());
+        let end = buffer.line_start(*lines.end()) + buffer.line_len_chars(*lines.end());
+        (texts, start..end)
+    }
+
+    /// Nahradí řádky `lines` novými a vybere bajty `selection` na řádku `line` nového textu.
+    /// Beze změny textu jen přesune výběr (bez záznamu do historie).
+    fn replace_lines(
+        &mut self,
+        lines: &RangeInclusive<usize>,
+        new: &[String],
+        line: usize,
+        selection: Range<usize>,
+    ) {
+        let (old, chars) = self.lines_text(lines);
+        let before: usize = new[..line].iter().map(|l| l.chars().count() + 1).sum();
+        let char_of = |byte: usize| new[line][..byte.min(new[line].len())].chars().count();
+        let anchor = chars.start + before + char_of(selection.start);
+        let head = chars.start + before + char_of(selection.end);
+        if old == new {
+            self.editor.set_selection(anchor, head);
+            self.goal_x = None;
+            self.keep_cursor_visible();
+            return;
+        }
+        let text = new.join("\n");
+        self.edit(|editor| {
+            editor.replace_range(chars, &text);
+            editor.set_selection(anchor, head);
+        });
+    }
+
+    /// Úprava tabulky s kurzorem (Tab, Enter, příkazy tabulky). Vrací `false` mimo tabulku
+    /// nebo když úprava nejde (smazat záhlaví, jediný sloupec…).
+    pub fn table_op(&mut self, op: TableOp) -> bool {
+        if !self.is_editable() {
+            return false;
+        }
+        let Some((lines, line)) = self.table_at_cursor() else {
+            return false;
+        };
+        let (texts, _) = self.lines_text(&lines);
+        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        let row = line - lines.start();
+        let head = self.editor.cursor();
+        let byte = refs[row]
+            .char_indices()
+            .nth(head.column)
+            .map_or(refs[row].len(), |(index, _)| index);
+        // Enter na prázdném posledním řádku tabulku opustí: řádek zmizí a kurzor je pod ní.
+        if op == TableOp::NextRow
+            && row + 1 == refs.len()
+            && row > 1
+            && samar_md::table_line(refs[row])
+                .is_some_and(|parsed| parsed.cells.iter().all(|cell| cell.content.is_empty()))
+        {
+            let Some(edit) = samar_md::edit_table(&refs[..row], 0, 0, TableOp::Format) else {
+                return false;
+            };
+            let mut new = edit.lines;
+            new.push(String::new());
+            let last = new.len() - 1;
+            self.replace_lines(&lines, &new, last, 0..0);
+            return true;
+        }
+        let Some(edit) = samar_md::edit_table(&refs, row, byte, op) else {
+            return false;
+        };
+        self.replace_lines(&lines, &edit.lines, edit.line, edit.selection);
+        true
+    }
+
+    /// Přepočítá vzorce `<!-- TBLFM: … -->` pod tabulkou s kurzorem.
+    pub fn table_formulas(&mut self) -> Result<(), FormulaError> {
+        let not_in_table = || FormulaError("Kurzor není v tabulce.".to_owned());
+        if !self.is_editable() {
+            return Err(not_in_table());
+        }
+        let (lines, _) = self.table_at_cursor().ok_or_else(not_in_table)?;
+        let buffer = self.editor.buffer();
+        let mut formulas = Vec::new();
+        let mut below = lines.end() + 1;
+        while self.styler.marks(below).is_some_and(|m| m.table_formula) {
+            let text = buffer.line_text(below);
+            formulas.extend(samar_md::formula_line(&text).map(str::to_owned));
+            below += 1;
+        }
+        if formulas.is_empty() {
+            return Err(FormulaError(
+                "Pod tabulkou nejsou vzorce <!-- TBLFM: … -->.".to_owned(),
+            ));
+        }
+        let (texts, _) = self.lines_text(&lines);
+        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        let new = samar_md::evaluate_formulas(&refs, &formulas.join("::"))?;
+        let selection = self.editor.selection();
+        let (_, chars) = self.lines_text(&lines);
+        // Kurzor zůstane na stejném řádku a znaku (nebo na konci kratšího řádku).
+        let cursor = self.editor.buffer().position(selection.head);
+        let row = cursor.line - lines.start();
+        let byte = new[row]
+            .char_indices()
+            .nth(cursor.column)
+            .map_or(new[row].len(), |(index, _)| index);
+        debug_assert!(chars.start <= selection.head);
+        self.replace_lines(&lines, &new, row, byte..byte);
+        Ok(())
+    }
+
+    /// Vloží prázdnou tabulku (2 sloupce, 1 řádek) na prázdný řádek nebo pod aktuální řádek a
+    /// kurzor dá do první buňky záhlaví.
+    pub fn insert_table(&mut self) {
+        if !self.is_editable() {
+            return;
+        }
+        let table = samar_md::new_table(2, 1);
+        let line = self.editor.cursor().line;
+        let buffer = self.editor.buffer();
+        let start = buffer.line_start(line);
+        let end = start + buffer.line_len_chars(line);
+        let empty = buffer.line_text(line).trim().is_empty();
+        let (range, text, caret) = if empty {
+            (start..end, table, start + 2)
+        } else {
+            (end..end, format!("\n\n{table}"), end + 4)
+        };
+        self.edit(|editor| {
+            editor.replace_range(range, &text);
+            editor.set_selection(caret, caret);
+        });
+    }
+
+    /// Vložení ze schránky: tabulka z tabulkového procesoru (řádky s tabulátory) se vloží jako
+    /// Markdown tabulka, mimo blok kódu. Jinak se vloží text beze změny.
+    fn paste(&mut self, text: &str) {
+        let line = self.editor.cursor().line;
+        let in_code = self.styler.marks(line).is_some_and(|marks| {
+            matches!(
+                marks.block,
+                Some(LineBlock::Code | LineBlock::FenceOpen | LineBlock::FenceClose)
+            )
+        });
+        let table = (!in_code && !self.editor.has_multiple_cursors())
+            .then(|| samar_md::table_from_clipboard(text))
+            .flatten();
+        let Some(table) = table else {
+            self.edit(|editor| editor.insert(text));
+            return;
+        };
+        let buffer = self.editor.buffer();
+        let selection = self.editor.selection();
+        let start = buffer.position(selection.start());
+        let end = buffer.position(selection.end());
+        let before = buffer.line_text(start.line);
+        let after = buffer.line_text(end.line);
+        let text_before = before
+            .chars()
+            .take(start.column)
+            .any(|c| !c.is_whitespace());
+        let text_after = after.chars().skip(end.column).any(|c| !c.is_whitespace());
+        let mut text = table;
+        if text_before {
+            text.insert_str(0, "\n\n");
+        }
+        if text_after {
+            text.push_str("\n\n");
+        }
+        self.edit(|editor| editor.insert(&text));
     }
 
     /// Kód bloku, jehož úvodní ohrada je na řádku `line`, bez ohrad (pro tlačítko „kopírovat“).
@@ -790,6 +1012,17 @@ impl EditorState {
             .filter(|run| run.line_i == line)
             .map(|run| run.line_w)
             .sum()
+    }
+
+    /// Levý okraj glyfu na bajtu `byte` řádku `line` (pro testy zarovnání tabulek).
+    #[cfg(test)]
+    pub fn glyph_x(&self, line: usize, byte: usize) -> Option<f32> {
+        self.buffer
+            .layout_runs()
+            .filter(|run| run.line_i == line)
+            .flat_map(|run| run.glyphs.iter())
+            .find(|glyph| glyph.start == byte)
+            .map(|glyph| glyph.x)
     }
 
     /// Výška prvního vizuálního řádku jednoho řádku dokumentu (pro testy nadpisů).
@@ -1137,7 +1370,95 @@ impl EditorState {
         }
         flush_panel(&mut panel, &mut out);
         flush_bar(&mut bar, &mut out);
+        self.table_decorations(&mut out);
         out
+    }
+
+    /// Rámeček a mřížka vykreslených tabulek na viditelných řádcích.
+    fn table_decorations(&self, out: &mut Vec<Decor>) {
+        /// Rozkreslená tabulka: záhlaví, horní a dolní okraj, horní okraje řádků těla a čára
+        /// pod záhlavím.
+        struct Drawing<'a> {
+            header: usize,
+            borders: &'a [f32],
+            top: f32,
+            bottom: f32,
+            rows: Vec<f32>,
+            rule: Option<f32>,
+        }
+        let flush = |drawing: Option<Drawing>, out: &mut Vec<Decor>| {
+            let Some(drawing) = drawing else {
+                return;
+            };
+            let (Some(first), Some(last)) = (drawing.borders.first(), drawing.borders.last())
+            else {
+                return;
+            };
+            let height = drawing.bottom - drawing.top;
+            out.push(Decor::Panel(Rectangle::new(
+                Point::new(first + 0.5, drawing.top),
+                Size::new(last - first - 1.0, height),
+            )));
+            for x in &drawing.borders[1..drawing.borders.len() - 1] {
+                out.push(Decor::Grid(Rectangle::new(
+                    Point::new(*x, drawing.top),
+                    Size::new(1.0, height),
+                )));
+            }
+            for y in drawing.rows {
+                out.push(Decor::Grid(Rectangle::new(
+                    Point::new(*first, y),
+                    Size::new(last - first, 1.0),
+                )));
+            }
+            if let Some(y) = drawing.rule {
+                out.push(Decor::Rule(Rectangle::new(
+                    Point::new(*first, y),
+                    Size::new(last - first, 1.0),
+                )));
+            }
+        };
+        let mut drawing: Option<Drawing> = None;
+        let mut previous_line = None;
+        for run in self.buffer.layout_runs() {
+            let line = run.line_i;
+            let first_run = previous_line != Some(line);
+            previous_line = Some(line);
+            let part = self
+                .styler
+                .rendered(line)
+                .then(|| self.styler.table_part(line))
+                .flatten();
+            let geometry =
+                part.and_then(|(header, _)| Some((header, self.styler.table_geometry(header)?)));
+            let Some(((header, geometry), (_, part))) = geometry.zip(part) else {
+                flush(drawing.take(), out);
+                continue;
+            };
+            let (top, bottom) = (run.line_top, run.line_top + run.line_height);
+            if drawing.as_ref().is_none_or(|d| d.header != header) {
+                flush(drawing.take(), out);
+                drawing = Some(Drawing {
+                    header,
+                    borders: &geometry.borders,
+                    // Tabulka odrolovaná nahoru: horní okraj rámečku je mimo widget.
+                    top: if line == header { top } else { top - 2.0 },
+                    bottom,
+                    rows: Vec::new(),
+                    rule: None,
+                });
+            }
+            if let Some(drawing) = drawing.as_mut() {
+                match part {
+                    TablePart::Delimiter if first_run => drawing.rule = Some(top),
+                    TablePart::Body if first_run && line > header + 2 => drawing.rows.push(top),
+                    TablePart::Formula => continue,
+                    _ => {}
+                }
+                drawing.bottom = bottom;
+            }
+        }
+        flush(drawing, out);
     }
 
     /// Podbarvení (`==zvýraznění==`, `<mark>`) na viditelných řádcích: obdélník relativní
@@ -1255,7 +1576,7 @@ impl EditorState {
             .collect();
         let mut styler = std::mem::take(&mut self.styler);
         let env = self.env();
-        self.with_buffer(|buffer, _, family, _| {
+        self.with_buffer(|buffer, fs, family, _| {
             for (edit, texts) in replacements {
                 let first = edit.first_line.min(buffer.lines.len());
                 let end = (first + edit.removed_lines).min(buffer.lines.len());
@@ -1273,6 +1594,7 @@ impl EditorState {
                     styler.rehighlight(buffer, &env, first, inserted);
                 }
             }
+            styler.align_tables(buffer, fs, &env);
         });
         self.styler = styler;
     }
@@ -1291,13 +1613,15 @@ impl EditorState {
         }
         let width_changed = (size.width - self.viewport.width).abs() > f32::EPSILON;
         self.viewport = size;
-        let styler = std::mem::take(&mut self.styler);
+        let mut styler = std::mem::take(&mut self.styler);
         let env = self.env();
         self.with_buffer(|buffer, fs, _, _| {
             buffer.set_size(fs, Some(size.width), Some(size.height));
-            // Šířka editoru mění velikost obrázků, takže se přepočítá výška jejich řádků.
+            // Šířka editoru mění velikost obrázků a to, zda se vejdou tabulky, takže se
+            // přepočítá výška řádků s obrázky a zarovnání tabulek.
             if width_changed {
                 styler.refresh_images(buffer, &env);
+                styler.align_tables(buffer, fs, &env);
             }
             buffer.shape_until_scroll(fs, false);
         });

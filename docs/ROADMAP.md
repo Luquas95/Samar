@@ -143,10 +143,10 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Ctrl+K vloží blok kódu (Easy Codeblock)
 
 ### 2.7 Tabulky
-- [ ] Nativní vykreslení tabulek
-- [ ] Tab/Enter navigace, automatické zarovnání, přidat/smazat řádek a sloupec (Advanced Tables)
-- [ ] Vzorce v tabulkách
-- [ ] Vložení tabulky z Excelu, Sheets nebo LibreOffice (Excel to Markdown Table)
+- [x] Nativní vykreslení tabulek
+- [x] Tab/Enter navigace, automatické zarovnání, přidat/smazat řádek a sloupec (Advanced Tables)
+- [x] Vzorce v tabulkách
+- [x] Vložení tabulky z Excelu, Sheets nebo LibreOffice (Excel to Markdown Table)
 
 ### 2.8 Lišty a panely
 - [ ] Plovoucí formátovací lišta nad výběrem (cMenu)
