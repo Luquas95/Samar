@@ -82,6 +82,8 @@ fn indexes_links_tags_tasks_props_and_resolves_names() {
     let tags: Vec<_> = index.tags().unwrap().into_iter().map(|t| t.name).collect();
     assert_eq!(tags, ["tag", "test/a"]);
     assert_eq!(index.files_with_tag("tag").unwrap(), ["Základy.md"]);
+    assert_eq!(index.files_with_tag_tree("TEST").unwrap().len(), 1);
+    assert!(index.files_with_tag_tree("tes").unwrap().is_empty());
     assert_eq!(
         index.property("Základy.md", "aliases").unwrap(),
         ["Základní"]
