@@ -521,6 +521,21 @@ impl Workspace {
             .unwrap_or(EditorMode::LivePreview)
     }
 
+    /// Položky lišty poznámky z `[[toolbar.item]]` a varování k chybným.
+    pub fn toolbar_items(&self) -> (Vec<samar_core::ToolbarItem>, Vec<String>) {
+        self.config.toolbar_items()
+    }
+
+    /// Plovoucí lišta nad výběrem (`[toolbar] selection`).
+    pub fn selection_toolbar(&self) -> bool {
+        self.config.selection_toolbar()
+    }
+
+    /// Počet slov a znaků ve stavovém řádku (`[status] word-count`).
+    pub fn word_count(&self) -> bool {
+        self.config.word_count()
+    }
+
     pub fn key_overrides(&self) -> (BTreeMap<String, String>, Vec<String>) {
         self.config.key_overrides()
     }

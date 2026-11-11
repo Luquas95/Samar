@@ -179,7 +179,13 @@ impl Command {
 }
 
 /// Příkazy formátování v paletě: zvýraznění, jeho odstranění a barvy textu.
-const FORMAT_COMMANDS: [FormatAction; 15] = [
+const FORMAT_COMMANDS: [FormatAction; 21] = [
+    FormatAction::Wrap(samar_md::Wrap::Bold),
+    FormatAction::Wrap(samar_md::Wrap::Italic),
+    FormatAction::Wrap(samar_md::Wrap::Strike),
+    FormatAction::Wrap(samar_md::Wrap::Highlight),
+    FormatAction::Wrap(samar_md::Wrap::Code),
+    FormatAction::Wrap(samar_md::Wrap::Link),
     FormatAction::Highlight(1),
     FormatAction::Highlight(2),
     FormatAction::Highlight(3),

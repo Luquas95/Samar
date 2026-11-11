@@ -439,7 +439,11 @@ impl Samar {
             let colors = self.editor_colors(text, cursor);
             if is_active {
                 let widget = editor_view::editor(editor, colors, Message::Editor);
-                match self.completion_popup().or_else(|| self.preview_popup()) {
+                match self
+                    .completion_popup()
+                    .or_else(|| self.preview_popup())
+                    .or_else(|| self.selection_toolbar())
+                {
                     Some(popup) => iced::widget::stack![widget, popup].into(),
                     None => widget,
                 }
@@ -447,8 +451,13 @@ impl Samar {
                 editor_view::editor(editor, colors, Message::OtherEditor)
             }
         };
+        let toolbar = is_active
+            .then(|| self.note_toolbar())
+            .flatten()
+            .unwrap_or_else(|| Space::new().height(Length::Shrink).into());
         column![
             self.tab_bar(tabs, is_active),
+            toolbar,
             container(main)
                 .padding(12)
                 .width(Length::Fill)
@@ -658,6 +667,9 @@ impl Samar {
             format!("Ř {}, S {}", cursor.line + 1, cursor.column + 1),
             style::color(colors.muted),
         )];
+        if let Some(count) = self.word_count_text() {
+            items.push(part(count, style::color(colors.muted)));
+        }
 
         match &self.workspace {
             Some(workspace) => {
