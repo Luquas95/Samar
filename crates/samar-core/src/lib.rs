@@ -33,5 +33,5 @@ pub use session::{Conflict, ContentHash, External, NoteSession, SaveError};
 pub use tree::{SortMode, TreeEntry};
 pub use tree_style::TreeStyle;
 pub use vault::Vault;
-pub use vault_config::{EditorMode, MODE_PROPERTY, VaultConfig};
+pub use vault_config::{EditorMode, MODE_PROPERTY, ToolbarCommand, ToolbarItem, VaultConfig};
 pub use watch::{EventKind, VaultEvent, VaultWatcher, watch};
