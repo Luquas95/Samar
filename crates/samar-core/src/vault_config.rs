@@ -204,6 +204,78 @@ struct StatusSection {
     word_count: Option<bool>,
 }
 
+/// Sekce `[tasks]`: dokončování úkolů a vlastní stavy.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct TasksSection {
+    /// Doplnit `✅ datum` při dokončení (výchozí ano).
+    #[serde(default, rename = "done-date")]
+    done_date: Option<bool>,
+    /// Doplnit `❌ datum` při zrušení (výchozí ano).
+    #[serde(default, rename = "cancelled-date")]
+    cancelled_date: Option<bool>,
+    /// Kam vložit novou instanci opakovaného úkolu: `above` (výchozí) nebo `below`.
+    #[serde(default, rename = "recurrence-position")]
+    recurrence_position: Option<String>,
+    /// Vlastní stavy `[[tasks.status]]`; čtou se po jednom, chybný nezahodí ostatní.
+    #[serde(default)]
+    status: Vec<toml::Value>,
+}
+
+/// Vlastní stav úkolu (`[[tasks.status]] symbol = "/", name = "Dělám", kind = "in-progress",
+/// next = "x"`). Druh je `todo`, `in-progress`, `done`, `cancelled` nebo `non-task`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskStatusDef {
+    pub symbol: char,
+    pub name: String,
+    pub kind: String,
+    /// Stav po kliknutí; výchozí `x` (u hotových a zrušených mezera).
+    pub next: Option<char>,
+}
+
+const STATUS_KINDS: [&str; 5] = ["todo", "in-progress", "done", "cancelled", "non-task"];
+
+impl TaskStatusDef {
+    fn parse(value: &toml::Value) -> Result<Self, String> {
+        let table = value
+            .as_table()
+            .ok_or_else(|| "stav musí být tabulka".to_owned())?;
+        let text = |key: &str| table.get(key).and_then(toml::Value::as_str);
+        let single = |key: &str| -> Result<Option<char>, String> {
+            let Some(value) = text(key) else {
+                return Ok(None);
+            };
+            let mut chars = value.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) if c != ']' && c != '\n' => Ok(Some(c)),
+                _ => Err(format!("„{key}“ musí být jeden znak, ne „{value}“")),
+            }
+        };
+        let symbol = single("symbol")?.ok_or_else(|| "stav nemá „symbol“".to_owned())?;
+        let kind = text("kind").unwrap_or("todo").trim().to_lowercase();
+        if !STATUS_KINDS.contains(&kind.as_str()) {
+            return Err(format!(
+                "stav „{symbol}“ má neznámý druh „{kind}“ (todo, in-progress, done, cancelled, non-task)"
+            ));
+        }
+        Ok(Self {
+            symbol,
+            name: text("name").map_or_else(|| symbol.to_string(), |n| n.trim().to_owned()),
+            kind,
+            next: single("next")?,
+        })
+    }
+}
+
+/// Volby úkolů z `[tasks]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskOptions {
+    pub done_date: bool,
+    pub cancelled_date: bool,
+    /// Nová instance opakovaného úkolu nad dokončeným (jinak pod ním).
+    pub recurrence_above: bool,
+    pub statuses: Vec<TaskStatusDef>,
+}
+
 /// Co položka lišty poznámky udělá.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolbarCommand {
@@ -293,6 +365,9 @@ pub struct VaultConfig {
     /// Poznámky složek: `[folder-notes] enabled = true`, `location = "inside"`, `hide = true`.
     #[serde(default, rename = "folder-notes")]
     folder_notes: FolderNotesSection,
+    /// Úkoly: `[tasks] done-date = true`, `recurrence-position = "above"`, `[[tasks.status]]`.
+    #[serde(default)]
+    tasks: TasksSection,
 }
 
 impl VaultConfig {
@@ -366,6 +441,31 @@ impl VaultConfig {
     /// Ukazovat počet slov a znaků ve stavovém řádku? (`[status] word-count`, výchozí ano.)
     pub fn word_count(&self) -> bool {
         self.status.word_count.unwrap_or(true)
+    }
+
+    /// Volby úkolů a varování k chybným vlastním stavům (ty se přeskočí).
+    pub fn task_options(&self) -> (TaskOptions, Vec<String>) {
+        let mut statuses = Vec::new();
+        let mut warnings = Vec::new();
+        for value in &self.tasks.status {
+            match TaskStatusDef::parse(value) {
+                Ok(status) => statuses.push(status),
+                Err(error) => warnings.push(format!("Úkoly: {error}.")),
+            }
+        }
+        let position = self.tasks.recurrence_position.as_deref().map(str::trim);
+        if let Some(other) = position.filter(|p| !matches!(*p, "above" | "below")) {
+            warnings.push(format!(
+                "Úkoly: recurrence-position „{other}“ neznám (above, below)."
+            ));
+        }
+        let options = TaskOptions {
+            done_date: self.tasks.done_date.unwrap_or(true),
+            cancelled_date: self.tasks.cancelled_date.unwrap_or(true),
+            recurrence_above: position != Some("below"),
+            statuses,
+        };
+        (options, warnings)
     }
 
     /// Položky lišty poznámky a varování k chybným položkám (ty se přeskočí).
@@ -635,5 +735,32 @@ mod tests {
 
         let (_dir, vault) = vault_with("[formatting]\ndefault-highlight = \"\"\n");
         assert_eq!(VaultConfig::load(&vault).default_highlight(), "yellow");
+    }
+
+    #[test]
+    fn task_options_defaults_custom_statuses_and_warnings() {
+        let (_dir, vault) = vault_with("");
+        let (options, warnings) = VaultConfig::load(&vault).task_options();
+        assert!(options.done_date && options.cancelled_date && options.recurrence_above);
+        assert!(options.statuses.is_empty() && warnings.is_empty());
+
+        let (_dir, vault) = vault_with(
+            "[tasks]\ndone-date = false\nrecurrence-position = \"below\"\n\
+             [[tasks.status]]\nsymbol = \"b\"\nname = \"Blokováno\"\nnext = \"/\"\n\
+             [[tasks.status]]\nsymbol = \"ab\"\n\
+             [[tasks.status]]\nsymbol = \"d\"\nkind = \"hotovo\"\n",
+        );
+        let (options, warnings) = VaultConfig::load(&vault).task_options();
+        assert!(!options.done_date && !options.recurrence_above);
+        assert_eq!(
+            options.statuses,
+            [TaskStatusDef {
+                symbol: 'b',
+                name: "Blokováno".into(),
+                kind: "todo".into(),
+                next: Some('/'),
+            }]
+        );
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
     }
 }

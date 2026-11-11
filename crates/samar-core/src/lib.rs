@@ -36,6 +36,7 @@ pub use tree::{SortMode, TreeEntry};
 pub use tree_style::TreeStyle;
 pub use vault::Vault;
 pub use vault_config::{
-    EditorMode, FolderNotes, MODE_PROPERTY, ToolbarCommand, ToolbarItem, VaultConfig,
+    EditorMode, FolderNotes, MODE_PROPERTY, TaskOptions, TaskStatusDef, ToolbarCommand,
+    ToolbarItem, VaultConfig,
 };
 pub use watch::{EventKind, VaultEvent, VaultWatcher, watch};
