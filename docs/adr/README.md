@@ -22,6 +22,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0016](0016-zvyrazneni-kodu-syntect.md) | Zvýraznění kódu přes syntect po řádcích, barvy z palety motivu, ini/toml/env vlastním lexerem | Přijato |
 | [0017](0017-tabulky-v-sazbe-a-advanced-tables.md) | Tabulky zůstávají textem v sazbě, sloupce zarovnává mezera za svislicí; úpravy a vzorce jako Advanced Tables | Přijato |
 | [0018](0018-listy-osnova-a-obsah.md) | Lišta nad výběrem jako popup, lišta poznámky v `config.toml`, osnova a blok `toc` z rozboru řádků | Přijato |
+| [0019](0019-vlastnosti-tagy-a-poznamky-slozek.md) | Editor vlastností přepisuje jen řádky klíče, typy v `types.toml`, tagy se přejmenovávají v souborech, poznámka složky uvnitř složky | Přijato |
 
 ## Jak přidat ADR
 
