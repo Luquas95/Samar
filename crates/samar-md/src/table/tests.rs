@@ -247,4 +247,10 @@ fn formula_errors_are_reported() {
     assert!(evaluate_formulas(&table, "$1=@9").is_err());
     assert!(evaluate_formulas(&table, "$1=$1..$1").is_err());
     assert!(evaluate_formulas(&table, "$1=(1").is_err());
+    // Hluboké vnoření je chyba, ne přetečení zásobníku.
+    let deep = format!("$1={}1{}", "(".repeat(100_000), ")".repeat(100_000));
+    assert!(evaluate_formulas(&table, &deep).is_err());
+    assert!(evaluate_formulas(&table, &format!("$1={}1", "-".repeat(100_000))).is_err());
+    assert!(evaluate_formulas(&table, &format!("$1=2{}", "^2".repeat(100_000))).is_err());
+    assert!(evaluate_formulas(&table, "$1=((1+2))*-(-3)").is_ok());
 }

@@ -191,14 +191,23 @@ fn parse_index(text: &str) -> Option<(Index, usize)> {
     }
 }
 
+/// Nejvyšší hloubka vnoření výrazu (závorky, unární minus, mocniny); hlubší vzorec je chyba,
+/// aby vzorec z poznámky nemohl přetéct zásobník.
+const MAX_DEPTH: usize = 64;
+
 /// Rozkladač výrazu (rekurzivní sestup).
 struct Parser<'a> {
     text: &'a str,
     at: usize,
+    depth: usize,
 }
 
 fn parse_expression(text: &str) -> Result<Expr, FormulaError> {
-    let mut parser = Parser { text, at: 0 };
+    let mut parser = Parser {
+        text,
+        at: 0,
+        depth: 0,
+    };
     let expr = parser.sum()?;
     parser.skip_spaces();
     if parser.at < text.len() {
@@ -232,6 +241,16 @@ impl Parser<'_> {
     }
 
     fn sum(&mut self) -> Result<Expr, FormulaError> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return error("Vzorec je příliš hluboko vnořený.");
+        }
+        let result = self.sum_inner();
+        self.depth -= 1;
+        result
+    }
+
+    fn sum_inner(&mut self) -> Result<Expr, FormulaError> {
         let mut left = self.product()?;
         loop {
             let op = match self.peek() {
@@ -260,7 +279,7 @@ impl Parser<'_> {
     fn power(&mut self) -> Result<Expr, FormulaError> {
         let base = self.unary()?;
         if self.eat('^') {
-            let exponent = self.power()?;
+            let exponent = self.nested(Self::power)?;
             return Ok(Expr::Binary('^', Box::new(base), Box::new(exponent)));
         }
         Ok(base)
@@ -268,12 +287,26 @@ impl Parser<'_> {
 
     fn unary(&mut self) -> Result<Expr, FormulaError> {
         if self.eat('-') {
-            return Ok(Expr::Negate(Box::new(self.unary()?)));
+            return Ok(Expr::Negate(Box::new(self.nested(Self::unary)?)));
         }
         if self.eat('+') {
-            return self.unary();
+            return self.nested(Self::unary);
         }
         self.primary()
+    }
+
+    /// Zanořené pravidlo s kontrolou hloubky.
+    fn nested(
+        &mut self,
+        rule: fn(&mut Self) -> Result<Expr, FormulaError>,
+    ) -> Result<Expr, FormulaError> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return error("Vzorec je příliš hluboko vnořený.");
+        }
+        let result = rule(self);
+        self.depth -= 1;
+        result
     }
 
     fn primary(&mut self) -> Result<Expr, FormulaError> {
