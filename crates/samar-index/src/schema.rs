@@ -1,7 +1,9 @@
 use rusqlite::Connection;
 
 /// Verze schématu. Při změně se starý index zahodí a sestaví znovu (je to jen cache).
-pub(crate) const VERSION: i32 = 2;
+/// Zvyšuje se i tehdy, když se změní rozbor poznámek tak, že by starý index měl jiná data
+/// (3: escapovaná svislice aliasu `[[cíl\|alias]]` v tabulkách).
+pub(crate) const VERSION: i32 = 3;
 
 const SCHEMA: &str = "
 CREATE TABLE files (
