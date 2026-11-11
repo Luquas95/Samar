@@ -135,6 +135,87 @@ struct FormattingSection {
     emoji_completion: Option<bool>,
 }
 
+/// Sekce `[toolbar]`: plovoucí lišta nad výběrem a položky lišty poznámky.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct ToolbarSection {
+    /// Plovoucí formátovací lišta nad výběrem (výchozí ano).
+    #[serde(default)]
+    selection: Option<bool>,
+    /// Položky lišty poznámky `[[toolbar.item]]`; čtou se po jedné, chybná nezahodí ostatní.
+    #[serde(default)]
+    item: Vec<toml::Value>,
+}
+
+/// Sekce `[status]`: stavový řádek.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct StatusSection {
+    /// Počet slov a znaků (výchozí ano).
+    #[serde(default, rename = "word-count")]
+    word_count: Option<bool>,
+}
+
+/// Co položka lišty poznámky udělá.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolbarCommand {
+    /// Akce se zkratkou nebo příkaz (`action = "table-insert"`, jména jako v `[keys]`).
+    Action(String),
+    /// Vloží text na místo kurzoru (`insert = "- [ ] "`).
+    Insert(String),
+    /// Otevře poznámku jako wikilink (`open = "Projekty/Plán#Termíny"`).
+    Open(String),
+}
+
+/// Položka lišty poznámky (`[[toolbar.item]]`), jako plugin Note Toolbar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolbarItem {
+    pub label: String,
+    pub command: ToolbarCommand,
+    /// Položka je jen u poznámek v této složce (včetně podsložek).
+    pub folder: Option<String>,
+}
+
+impl ToolbarItem {
+    fn parse(value: &toml::Value) -> Result<Self, String> {
+        let table = value
+            .as_table()
+            .ok_or_else(|| "položka lišty musí být tabulka".to_owned())?;
+        let text = |key: &str| table.get(key).and_then(toml::Value::as_str);
+        let label = text("label")
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .ok_or_else(|| "položka lišty nemá „label“".to_owned())?
+            .to_owned();
+        let commands: Vec<ToolbarCommand> = [
+            text("action").map(|a| ToolbarCommand::Action(a.trim().to_owned())),
+            text("insert").map(|t| ToolbarCommand::Insert(t.to_owned())),
+            text("open").map(|o| ToolbarCommand::Open(o.trim().to_owned())),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let [command] = <[ToolbarCommand; 1]>::try_from(commands).map_err(|_| {
+            format!("položka lišty „{label}“ musí mít právě jedno z: action, insert, open")
+        })?;
+        let folder = text("folder")
+            .map(|folder| folder.trim().trim_matches('/').to_owned())
+            .filter(|folder| !folder.is_empty());
+        Ok(Self {
+            label,
+            command,
+            folder,
+        })
+    }
+
+    /// Patří položka k poznámce `relative` (cesta od kořene vaultu s `/`)?
+    pub fn applies_to(&self, relative: &str) -> bool {
+        self.folder.as_deref().is_none_or(|folder| {
+            relative
+                .strip_prefix(folder)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct VaultConfig {
     /// Poznámka otevřená při startu (relativní cesta, `.md` lze vynechat).
@@ -153,6 +234,12 @@ pub struct VaultConfig {
     /// `emoji-completion = true`.
     #[serde(default)]
     formatting: FormattingSection,
+    /// Lišty: `[toolbar] selection = true` a položky `[[toolbar.item]]`.
+    #[serde(default)]
+    toolbar: ToolbarSection,
+    /// Stavový řádek: `[status] word-count = true`.
+    #[serde(default)]
+    status: StatusSection,
 }
 
 impl VaultConfig {
@@ -205,6 +292,29 @@ impl VaultConfig {
     /// Nabízet emoji po napsání `:` a dvou znaků? (`[formatting] emoji-completion`, výchozí ano.)
     pub fn emoji_completion(&self) -> bool {
         self.formatting.emoji_completion.unwrap_or(true)
+    }
+
+    /// Ukazovat plovoucí formátovací lištu nad výběrem? (`[toolbar] selection`, výchozí ano.)
+    pub fn selection_toolbar(&self) -> bool {
+        self.toolbar.selection.unwrap_or(true)
+    }
+
+    /// Ukazovat počet slov a znaků ve stavovém řádku? (`[status] word-count`, výchozí ano.)
+    pub fn word_count(&self) -> bool {
+        self.status.word_count.unwrap_or(true)
+    }
+
+    /// Položky lišty poznámky a varování k chybným položkám (ty se přeskočí).
+    pub fn toolbar_items(&self) -> (Vec<ToolbarItem>, Vec<String>) {
+        let mut items = Vec::new();
+        let mut warnings = Vec::new();
+        for value in &self.toolbar.item {
+            match ToolbarItem::parse(value) {
+                Ok(item) => items.push(item),
+                Err(error) => warnings.push(format!("Lišta poznámky: {error}.")),
+            }
+        }
+        (items, warnings)
     }
 
     /// Režim podle prvního pravidla `[[editor.rule]]`, které platí pro poznámku `relative`
@@ -316,6 +426,40 @@ mod tests {
         assert_eq!(config.rule_mode("X/y.log.md"), Some(EditorMode::Source));
         assert_eq!(config.rule_mode("Archiv.md"), None);
         assert_eq!(config.rule_mode("Jine/a.md"), None);
+    }
+
+    #[test]
+    fn toolbar_items_status_and_selection_toolbar() {
+        let (_dir, vault) = vault_with(
+            "[toolbar]\nselection = false\n[status]\nword-count = false\n\
+             [[toolbar.item]]\nlabel = \"Tabulka\"\naction = \"table-insert\"\n\
+             [[toolbar.item]]\nlabel = \"Úkol\"\ninsert = \"- [ ] \"\nfolder = \"Projekty/\"\n\
+             [[toolbar.item]]\nlabel = \"Plán\"\nopen = \"Plán#Termíny\"\n\
+             [[toolbar.item]]\nlabel = \"Dvě\"\naction = \"a\"\ninsert = \"b\"\n\
+             [[toolbar.item]]\naction = \"find\"\n",
+        );
+        let config = VaultConfig::load(&vault);
+        assert!(!config.selection_toolbar());
+        assert!(!config.word_count());
+        let (items, warnings) = config.toolbar_items();
+        assert_eq!(items.len(), 3);
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(
+            items[0].command,
+            ToolbarCommand::Action("table-insert".into())
+        );
+        assert!(items[1].applies_to("Projekty/a.md"));
+        assert!(!items[1].applies_to("Jiné/a.md"));
+        assert!(items[2].applies_to("cokoli.md"));
+        assert_eq!(
+            items[2].command,
+            ToolbarCommand::Open("Plán#Termíny".into())
+        );
+
+        let (_dir, vault) = vault_with("");
+        let config = VaultConfig::load(&vault);
+        assert!(config.selection_toolbar() && config.word_count());
+        assert!(config.toolbar_items().0.is_empty());
     }
 
     #[test]

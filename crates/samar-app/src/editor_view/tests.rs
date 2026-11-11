@@ -1323,3 +1323,54 @@ fn reading_mode_renders_tables_and_ignores_table_keys() {
     state.apply(Action::Indent);
     assert_eq!(state.editor().text(), TABLE);
 }
+
+const TOC: &str =
+    "# Titul\n```toc\ntitle: Obsah\nminLevel: 2\n```\n## Úvod\ntext\n### Detail\n## Závěr";
+
+/// Položky obsahu mezi dekoracemi: text a řádek nadpisu.
+fn toc_entries(state: &EditorState) -> Vec<(String, usize)> {
+    state
+        .decorations()
+        .into_iter()
+        .filter_map(|decor| match decor {
+            super::state::Decor::TocEntry { text, line, .. } => Some((text, line)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn toc_block_lists_headings_and_follows_edits() {
+    let mut state = live(TOC);
+    assert_eq!(
+        toc_entries(&state),
+        vec![
+            ("Úvod".to_owned(), 5),
+            ("Detail".to_owned(), 7),
+            ("Závěr".to_owned(), 8)
+        ]
+    );
+    // Úvodní ohrada nese titulek a tři položky, řádky s volbami jsou sbalené.
+    let row = state.line_height();
+    assert!(state.layout_line_height(1) > 3.5 * row);
+    assert!(state.layout_line_height(2) < 2.0);
+    // Nový nadpis se v obsahu objeví hned.
+    state.apply(Action::Move(Motion::DocEnd, false));
+    type_text(&mut state, "\n## Nový");
+    assert_eq!(toc_entries(&state).last(), Some(&("Nový".to_owned(), 9)));
+}
+
+#[test]
+fn clicking_a_toc_entry_moves_the_cursor_to_the_heading() {
+    let mut state = live(TOC);
+    state.apply(Action::GotoLine(7));
+    assert_eq!(state.editor().cursor().line, 7);
+    assert_eq!(state.editor().cursor().column, 0);
+}
+
+#[test]
+fn source_mode_shows_the_toc_block_as_code() {
+    let state = colored(TOC);
+    assert!(toc_entries(&state).is_empty());
+    assert!(state.layout_line_height(2) > 10.0);
+}

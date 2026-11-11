@@ -87,6 +87,8 @@ pub enum Action {
     ToggleFold(usize),
     /// Ctrl+K: vloží blok kódu, s výběrem ho obalí.
     CodeBlock,
+    /// Přesune kurzor na začátek řádku a ukáže ho (osnova, položka obsahu).
+    GotoLine(usize),
     /// Widget zkopíroval kód bloku, jehož úvodní ohrada je na řádku `usize`; tlačítko to ukáže.
     Copied(usize),
     /// Ctrl+D: vybere slovo, pak další výskyt vybraného textu.
@@ -124,6 +126,12 @@ pub enum Decor {
         /// Řádek hlavičky sbalitelného calloutu; klik na popisek ho sbalí nebo rozbalí.
         fold: Option<usize>,
     },
+    /// Položka vykresleného obsahu (` ```toc `); klik přesune kurzor na nadpis na řádku `line`.
+    TocEntry {
+        rect: Rectangle,
+        text: String,
+        line: usize,
+    },
     /// Tlačítko „kopírovat“ v hlavičce bloku kódu; `line` je řádek úvodní ohrady.
     Copy {
         rect: Rectangle,
@@ -149,6 +157,8 @@ const CALLOUT_BAR: f32 = 2.0;
 const CALLOUT_INSET: f32 = 8.0;
 /// Odsazení jazyka a tlačítka „kopírovat“ od okraje bloku kódu.
 const CODE_INSET: f32 = 8.0;
+/// Odsazení obsahu bloku `toc` od horního okraje (polovina vnitřního okraje bloku).
+const TOC_PAD: f32 = 3.0;
 
 /// Zaškrtávátko úkolu vykreslené v sazbě.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -221,6 +231,8 @@ pub struct EditorState {
     hover_change: Option<Option<HoverLink>>,
     /// Řádek úvodní ohrady bloku kódu, jehož kód se právě zkopíroval (do další akce).
     copied: Option<usize>,
+    /// Počet slov a znaků pro revizi textu (stavový řádek se kreslí často).
+    stats: RefCell<Option<(u64, samar_md::TextStats)>>,
 }
 
 impl EditorState {
@@ -289,6 +301,7 @@ impl EditorState {
             embeds_requested: HashSet::new(),
             preview_delay: None,
             hover_change: None,
+            stats: RefCell::new(None),
         };
         state.refresh_look();
         state
@@ -644,6 +657,18 @@ impl EditorState {
                 });
             }
             Action::CodeBlock => self.edit(Editor::insert_code_block),
+            Action::GotoLine(line) => {
+                let lines = self.editor.buffer().len_lines();
+                let start = self
+                    .editor
+                    .buffer()
+                    .line_start(line.min(lines.saturating_sub(1)));
+                self.suspended = false;
+                self.editor.set_selection(start, start);
+                self.goal_x = None;
+                self.refresh_look();
+                self.scroll_line_to_top(line);
+            }
             Action::Copied(line) => self.copied = Some(line),
             Action::Scroll(pixels) => self.scroll_by(pixels),
             Action::Resize(size) => self.resize(size),
@@ -664,6 +689,31 @@ impl EditorState {
             last -= 1;
         }
         (line <= last).then_some((header..=last, line))
+    }
+
+    /// Počet slov a znaků poznámky (bez frontmatteru); počítá se jednou pro každou revizi.
+    pub fn text_stats(&self) -> samar_md::TextStats {
+        let revision = self.editor.revision();
+        let mut cache = self.stats.borrow_mut();
+        match *cache {
+            Some((cached, stats)) if cached == revision => stats,
+            _ => {
+                let stats = samar_md::text_stats(&self.editor.text());
+                *cache = Some((revision, stats));
+                stats
+            }
+        }
+    }
+
+    /// Počet slov a znaků výběru, je-li nějaký.
+    pub fn selection_stats(&self) -> Option<samar_md::TextStats> {
+        self.selected_text()
+            .map(|text| samar_md::selection_stats(&text))
+    }
+
+    /// Nadpisy poznámky pro osnovu: řádek, úroveň a text bez značek.
+    pub fn outline(&self) -> Vec<(usize, u8, String)> {
+        self.styler.headings(&self.buffer)
     }
 
     /// Je kurzor v tabulce (záhlaví nebo řádek těla)?
@@ -1288,6 +1338,9 @@ impl EditorState {
             }
 
             match block {
+                Some(LineBlock::FenceOpen) if self.styler.toc(line).is_some() => {
+                    self.toc_decorations(line, top, &mut out);
+                }
                 Some(LineBlock::FenceOpen) => {
                     let text_height = run.line_height;
                     let inset = CODE_INSET;
@@ -1372,6 +1425,50 @@ impl EditorState {
         flush_bar(&mut bar, &mut out);
         self.table_decorations(&mut out);
         out
+    }
+
+    /// Titulek a položky vykresleného bloku `toc` s úvodní ohradou na řádku `line`.
+    fn toc_decorations(&self, line: usize, top: f32, out: &mut Vec<Decor>) {
+        let Some(toc) = self.styler.toc(line) else {
+            return;
+        };
+        let width = self.viewport.width;
+        let text_height = self.size * LINE_HEIGHT_FACTOR;
+        let mut y = top + TOC_PAD;
+        if let Some(title) = &toc.title {
+            out.push(Decor::Label {
+                rect: Rectangle::new(
+                    Point::new(CODE_INSET, y),
+                    Size::new(width - CODE_INSET, text_height),
+                ),
+                text: title.clone(),
+                tone: Tone::Muted,
+                bold: true,
+                fold: None,
+            });
+            y += text_height;
+        }
+        if toc.items.is_empty() {
+            out.push(Decor::Label {
+                rect: Rectangle::new(
+                    Point::new(CODE_INSET, y),
+                    Size::new(width - CODE_INSET, text_height),
+                ),
+                text: "Žádné nadpisy pro obsah.".to_owned(),
+                tone: Tone::Muted,
+                bold: false,
+                fold: None,
+            });
+        }
+        for item in &toc.items {
+            let x = CODE_INSET + item.depth as f32 * self.size * 1.5;
+            out.push(Decor::TocEntry {
+                rect: Rectangle::new(Point::new(x, y), Size::new(width - x, text_height)),
+                text: item.text.clone(),
+                line: item.line,
+            });
+            y += text_height;
+        }
     }
 
     /// Rámeček a mřížka vykreslených tabulek na viditelných řádcích.
@@ -1627,6 +1724,18 @@ impl EditorState {
         });
         self.styler = styler;
         self.keep_cursor_visible();
+    }
+
+    /// Odroluje tak, aby řádek `line` byl nahoře.
+    fn scroll_line_to_top(&mut self, line: usize) {
+        self.with_buffer(|buffer, fs, _, _| {
+            let mut scroll = buffer.scroll();
+            scroll.line = line.min(buffer.lines.len().saturating_sub(1));
+            scroll.vertical = 0.0;
+            buffer.set_scroll(scroll);
+            clamp_scroll_line(buffer);
+            buffer.shape_until_scroll(fs, false);
+        });
     }
 
     fn scroll_by(&mut self, pixels: f32) {
