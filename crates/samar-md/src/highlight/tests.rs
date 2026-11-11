@@ -428,12 +428,12 @@ fn tasks_hide_the_bullet_and_report_the_box() {
     let line = "  - [x] hotovo";
     let (marks, _) = analyze_line(line, State::Normal, false);
     let task = marks.task.expect("zaškrtávátko");
+    assert!(task.checked());
     assert_eq!(&line[task.range], "[x]");
-    assert!(task.checked);
     assert_eq!(hidden(line), ["- "]);
 
     let (marks, _) = analyze_line("1. [ ] čeká", State::Normal, false);
-    assert!(!marks.task.expect("zaškrtávátko").checked);
+    assert!(!marks.task.expect("zaškrtávátko").checked());
     assert_eq!(hidden("1. [ ] čeká"), ["1. "]);
     // Obyčejná odrážka a hranaté závorky mimo seznam úkol nejsou.
     assert!(
@@ -449,6 +449,65 @@ fn tasks_hide_the_bullet_and_report_the_box() {
             .task
             .is_none()
     );
+}
+
+fn class_at(line: &str, text: &str) -> Option<Class> {
+    let (marks, _) = analyze_line(line, State::Normal, false);
+    let at = line.find(text)?;
+    let classes: Vec<Class> = marks
+        .segments
+        .iter()
+        .filter(|s| s.range.start <= at && at + text.len() <= s.range.end)
+        .map(|s| s.style.class)
+        .collect();
+    classes.last().copied()
+}
+
+#[test]
+fn custom_task_statuses_get_a_box() {
+    for (line, status) in [
+        ("- [/] dělám", '/'),
+        ("- [-] zrušeno", '-'),
+        ("- [?] otázka", '?'),
+    ] {
+        let (marks, _) = analyze_line(line, State::Normal, false);
+        let task = marks.task.expect("zaškrtávátko");
+        assert_eq!(task.status, status);
+        assert_eq!(line[task.range.clone()], format!("[{status}]"));
+    }
+    let line = "- [ž] vlastní";
+    let task = analyze_line(line, State::Normal, false)
+        .0
+        .task
+        .expect("úkol");
+    assert_eq!(&line[task.range], "[ž]");
+    assert!(
+        analyze_line("- [] nic", State::Normal, false)
+            .0
+            .task
+            .is_none()
+    );
+    assert!(
+        analyze_line("- [ab] dva", State::Normal, false)
+            .0
+            .task
+            .is_none()
+    );
+}
+
+#[test]
+fn task_metadata_is_muted_and_closed_tasks_struck() {
+    let line = "- [ ] Úkol ⏫ 🔁 every week 📅 2026-11-01 a dál `📅 kód`";
+    assert_eq!(class_at(line, "📅 2026-11-01"), Some(Class::TaskMeta));
+    assert_eq!(class_at(line, "🔁 every week"), Some(Class::TaskMeta));
+    assert_eq!(class_at(line, "⏫"), Some(Class::TaskMeta));
+    assert_eq!(class_at(line, "a dál"), None);
+    assert_eq!(class_at(line, "Úkol"), None);
+    assert_eq!(class_at(line, "📅 kód"), Some(Class::Code));
+    let done = "- [x] Hotovo ✅ 2026-11-01";
+    assert_eq!(class_at(done, "Hotovo"), Some(Class::Strike));
+    // Mimo úkol se emoji neobarvují.
+    assert_eq!(class_at("- text 📅 2026-11-01", "📅"), None);
 }
 
 fn image(line: &str) -> Option<(String, Option<u32>, Option<u32>)> {

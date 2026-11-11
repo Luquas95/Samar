@@ -3200,6 +3200,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 name = "samar-app"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "fontdb 0.24.0",
  "iced",
  "iced_test",
@@ -3254,6 +3255,7 @@ dependencies = [
 name = "samar-md"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "pulldown-cmark",
  "serde_yaml_ng",
  "syntect",
