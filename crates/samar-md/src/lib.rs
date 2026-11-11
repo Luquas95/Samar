@@ -14,6 +14,8 @@ mod frontmatter;
 mod highlight;
 mod inline;
 mod links;
+mod properties;
+mod retag;
 mod rewrite;
 mod stats;
 mod table;
@@ -34,6 +36,11 @@ pub use highlight::{
     parse_color,
 };
 pub use links::{Completion, CompletionKind, block_range, completion_at, link_at, section_range};
+pub use properties::{
+    PropertyEntry, PropertyKind, PropertyValue, is_date, property_entries, remove_property,
+    rename_property, set_property,
+};
+pub use retag::{rename_tag, renamed_tag};
 pub use rewrite::rewrite_links;
 pub use stats::{TextStats, selection_stats, text_stats};
 pub use table::{

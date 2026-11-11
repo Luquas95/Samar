@@ -68,6 +68,7 @@ impl Samar {
                 self.panel.requests[part as usize] = id;
             }
         }
+        self.refresh_tags();
     }
 
     pub(super) fn panel_answered(&mut self, part: Part, id: u64, answer: Answer) {
@@ -95,11 +96,23 @@ impl Samar {
                 self.panel_tab == PanelTab::Outline,
                 Message::PanelTab(PanelTab::Outline)
             ),
+            self.link(
+                "Vlastnosti".to_owned(),
+                self.panel_tab == PanelTab::Properties,
+                Message::PanelTab(PanelTab::Properties)
+            ),
+            self.link(
+                "Tagy".to_owned(),
+                self.panel_tab == PanelTab::Tags,
+                Message::PanelTab(PanelTab::Tags)
+            ),
         ]
-        .spacing(12);
+        .spacing(8);
         let content = match self.panel_tab {
             PanelTab::Links => self.links_panel(),
             PanelTab::Outline => self.outline_view(),
+            PanelTab::Properties => self.properties_view(),
+            PanelTab::Tags => self.tags_view(),
         };
         let theme = self.theme.clone();
         let base = self.theme();

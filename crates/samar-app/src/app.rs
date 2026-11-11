@@ -26,6 +26,7 @@ mod find;
 mod format;
 mod keys;
 mod links;
+mod meta;
 mod palette;
 mod panel;
 mod preview;
@@ -193,8 +194,10 @@ pub(crate) enum Message {
     ToolbarItem(usize),
     /// Přesun kurzoru na řádek (osnova).
     GotoLine(usize),
-    /// Přepnutí obsahu pravého panelu (odkazy, osnova).
+    /// Přepnutí obsahu pravého panelu (odkazy, osnova, vlastnosti, tagy).
     PanelTab(bars::PanelTab),
+    /// Editor vlastností a panel tagů.
+    Meta(meta::MetaMessage),
 }
 
 /// Položky kontextového menu stromu.
@@ -207,6 +210,8 @@ pub(crate) enum MenuItem {
     Rename,
     Trash,
     Style,
+    /// Otevře poznámku složky, nebo ji založí.
+    FolderNote,
 }
 
 impl MenuItem {
@@ -219,6 +224,7 @@ impl MenuItem {
             Self::Rename => "Přejmenovat",
             Self::Trash => "Smazat (do koše)",
             Self::Style => "Ikona a barva…",
+            Self::FolderNote => "Poznámka složky",
         }
     }
 }
@@ -312,6 +318,8 @@ pub(crate) struct Samar {
     pub(crate) panel_tab: bars::PanelTab,
     /// Lišty a stavový řádek z `config.toml` vaultu.
     pub(crate) bars: bars::Bars,
+    /// Editor vlastností a panel tagů.
+    meta: meta::Meta,
     /// Náhled cíle odkazu pod myší, je-li otevřený.
     preview: Option<preview::Preview>,
     /// Prodleva náhledu odkazu po najetí myší z `config.toml` vaultu; `None` = vypnutý.
@@ -404,6 +412,7 @@ impl Samar {
             panel: panel::Panel::default(),
             panel_tab: bars::PanelTab::default(),
             bars: bars::Bars::default(),
+            meta: meta::Meta::default(),
             preview: None,
             link_preview: None,
             formatting: Formatting::default(),
@@ -684,7 +693,13 @@ impl Samar {
             Message::Table(action) => self.table_action(action),
             Message::ToolbarItem(index) => return self.run_toolbar_item(index),
             Message::GotoLine(line) => self.goto_line(line),
-            Message::PanelTab(tab) => self.panel_tab = tab,
+            Message::PanelTab(tab) => {
+                self.panel_tab = tab;
+                if tab == bars::PanelTab::Tags {
+                    self.refresh_tags();
+                }
+            }
+            Message::Meta(message) => self.meta_message(message),
             Message::CompletionPick(index) => self.accept_completion(Some(index)),
             Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
             Message::ActivateTab(index) => {
@@ -1793,5 +1808,128 @@ mod tests {
         assert_eq!(app.editor.editor().cursor().line, 2);
         app.bars.word_count = false;
         assert_eq!(app.word_count_text(), None);
+    }
+
+    fn meta(app: &mut Samar, message: meta::MetaMessage) {
+        let _ = app.update(Message::Meta(message));
+    }
+
+    #[test]
+    fn property_editor_writes_typed_values_and_keeps_the_cursor() {
+        let (dir, mut app) = open_with_note("---\ntitle: Ahoj\nn: 1\n---\ntext");
+        app.editor.select_range(27..27);
+        meta(
+            &mut app,
+            meta::MetaMessage::Input("title".into(), "Nazdar".into()),
+        );
+        meta(&mut app, meta::MetaMessage::Submit("title".into()));
+        assert_eq!(
+            app.editor.editor().text(),
+            "---\ntitle: Nazdar\nn: 1\n---\ntext"
+        );
+        assert_eq!(
+            app.editor.editor().selection().head,
+            29,
+            "kurzor zůstal v textu"
+        );
+
+        meta(&mut app, meta::MetaMessage::Input("n".into(), "x".into()));
+        meta(&mut app, meta::MetaMessage::Submit("n".into()));
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("není číslo"))
+        );
+
+        meta(&mut app, meta::MetaMessage::NewKey("hotovo".into()));
+        meta(&mut app, meta::MetaMessage::Add);
+        meta(
+            &mut app,
+            meta::MetaMessage::Kind(
+                "hotovo".into(),
+                meta::KindChoice(samar_md::PropertyKind::Checkbox),
+            ),
+        );
+        meta(&mut app, meta::MetaMessage::Check("hotovo".into(), true));
+        assert!(app.editor.editor().text().contains("hotovo: true\n---"));
+        let types = fs::read_to_string(dir.path().join(".samar/types.toml")).unwrap();
+        assert!(types.contains("hotovo = \"checkbox\""), "{types}");
+
+        meta(&mut app, meta::MetaMessage::Remove("n".into()));
+        assert_eq!(
+            app.editor.editor().text(),
+            "---\ntitle: Nazdar\nhotovo: true\n---\ntext"
+        );
+        let _ = app.update(Message::Editor(Action::Undo));
+        assert!(
+            app.editor.editor().text().contains("n: 1"),
+            "každá změna je jedno undo"
+        );
+    }
+
+    #[test]
+    fn renaming_a_tag_rewrites_notes_and_reloads_the_open_one() {
+        let dir = vault_dir(&[
+            ("a.md", "#staré text"),
+            ("b.md", "---\ntags: [staré/pod]\n---\n"),
+        ]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        app.open_note("a.md");
+        app.meta.selected = Some("staré".into());
+        meta(&mut app, meta::MetaMessage::RenameStart);
+        meta(&mut app, meta::MetaMessage::RenameInput("#nové".into()));
+        meta(&mut app, meta::MetaMessage::RenameSubmit);
+        assert_eq!(app.editor.editor().text(), "#nové text");
+        assert!(
+            fs::read_to_string(dir.path().join("b.md"))
+                .unwrap()
+                .contains("- nové/pod")
+        );
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("2 poznámkách"))
+        );
+
+        app.meta.selected = Some("nové".into());
+        meta(&mut app, meta::MetaMessage::RenameStart);
+        meta(&mut app, meta::MetaMessage::RenameInput("1/2".into()));
+        meta(&mut app, meta::MetaMessage::RenameSubmit);
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("není platný tag"))
+        );
+    }
+
+    #[test]
+    fn clicking_a_folder_opens_its_folder_note_which_is_hidden_in_the_tree() {
+        let (_dir, mut app) = open_vault_with(&[
+            ("Projekty/Projekty.md", "# Projekty"),
+            ("Projekty/Samar.md", ""),
+            ("Jiné/a.md", ""),
+        ]);
+        click(&mut app, "Projekty");
+        assert_eq!(
+            app.workspace
+                .as_ref()
+                .and_then(|ws| ws.note())
+                .map(|n| n.relative().to_owned()),
+            Some("Projekty/Projekty.md".to_owned())
+        );
+        let rows: Vec<String> = app
+            .workspace
+            .as_ref()
+            .unwrap()
+            .rows()
+            .iter()
+            .map(|r| r.path.clone())
+            .collect();
+        assert!(rows.contains(&"Projekty/Samar.md".to_owned()));
+        assert!(!rows.contains(&"Projekty/Projekty.md".to_owned()));
+
+        let _ = app.update(Message::MenuPick(MenuItem::FolderNote, "Jiné".into()));
+        assert_eq!(app.editor.editor().text(), "# Jiné\n");
     }
 }

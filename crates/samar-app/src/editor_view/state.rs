@@ -233,6 +233,8 @@ pub struct EditorState {
     copied: Option<usize>,
     /// Počet slov a znaků pro revizi textu (stavový řádek se kreslí často).
     stats: RefCell<Option<(u64, samar_md::TextStats)>>,
+    /// Vlastnosti frontmatteru pro revizi textu (panel vlastností).
+    properties: RefCell<Option<(u64, Option<Vec<samar_md::PropertyEntry>>)>>,
 }
 
 impl EditorState {
@@ -302,6 +304,7 @@ impl EditorState {
             preview_delay: None,
             hover_change: None,
             stats: RefCell::new(None),
+            properties: RefCell::new(None),
         };
         state.refresh_look();
         state
@@ -475,6 +478,63 @@ impl EditorState {
         // Řádek s novým kurzorem ukáže zdroj, ostatní se vykreslí.
         self.refresh_look();
         self.keep_cursor_visible();
+    }
+
+    /// Nahradí rozsah textem jednou úpravou a výběr nechá na stejném textu (editor vlastností
+    /// mění frontmatter a kurzor nemá skočit).
+    pub fn replace_keeping_selection(&mut self, range: Range<usize>, text: &str) {
+        let selection = self.editor.selection();
+        let delta = text.chars().count() as isize - range.len() as isize;
+        let map = |position: usize| {
+            if position <= range.start {
+                position
+            } else if position >= range.end {
+                position.saturating_add_signed(delta)
+            } else {
+                range.start
+            }
+        };
+        let (anchor, head) = (map(selection.anchor), map(selection.head));
+        self.edit(|editor| {
+            editor.replace_range(range, text);
+            editor.set_selection(anchor, head);
+        });
+    }
+
+    /// Vlastnosti frontmatteru (prázdné bez frontmatteru, `None` při chybě YAML); počítají se
+    /// jednou pro revizi textu.
+    pub fn properties(&self) -> Option<Vec<samar_md::PropertyEntry>> {
+        let revision = self.editor.revision();
+        if let Some((cached, entries)) = self.properties.borrow().as_ref()
+            && *cached == revision
+        {
+            return entries.clone();
+        }
+        let buffer = self.editor.buffer();
+        let lines = buffer.len_lines();
+        let entries = if lines == 0 || buffer.line_text(0).trim_end() != "---" {
+            Some(Vec::new())
+        } else {
+            // Stačí text frontmatteru, ne celé poznámky.
+            let mut text = String::from("---\n");
+            let mut closed = false;
+            for line in 1..lines {
+                let content = buffer.line_text(line);
+                text.push_str(&content);
+                text.push('\n');
+                if matches!(content.trim_end(), "---" | "...") {
+                    closed = true;
+                    break;
+                }
+            }
+            if closed {
+                samar_md::property_entries(&text)
+            } else {
+                Some(Vec::new())
+            }
+        };
+        *self.properties.borrow_mut() = Some((revision, entries.clone()));
+        entries
     }
 
     /// Nahradí rozsah textem jednou úpravou.
