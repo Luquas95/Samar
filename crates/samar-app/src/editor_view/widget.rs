@@ -81,6 +81,17 @@ impl<Message> EditorWidget<'_, Message> {
             })
     }
 
+    /// Položka obsahu (` ```toc `) pod bodem: řádek nadpisu, na který vede.
+    fn toc_at(&self, point: Point) -> Option<usize> {
+        self.state
+            .decorations()
+            .into_iter()
+            .find_map(|decor| match decor {
+                Decor::TocEntry { rect, line, .. } if rect.contains(point) => Some(line),
+                _ => None,
+            })
+    }
+
     /// Tlačítko „kopírovat“ pod bodem (relativním k widgetu): řádek úvodní ohrady bloku.
     fn copy_at(&self, point: Point) -> Option<usize> {
         self.state
@@ -245,6 +256,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                         if let Some(line) = self.fold_at(point) {
                             local.dragging = false;
                             publish(shell, Action::ToggleFold(line));
+                            shell.capture_event();
+                            return;
+                        }
+                        if let Some(line) = self.toc_at(point) {
+                            local.dragging = false;
+                            publish(shell, Action::GotoLine(line));
                             shell.capture_event();
                             return;
                         }
@@ -483,6 +500,24 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                         },
                         Background::Color(Color::TRANSPARENT),
                     ),
+                    Decor::TocEntry { rect, text, .. } => {
+                        renderer.fill_text(
+                            Text {
+                                content: text,
+                                bounds: rect.size(),
+                                size: self.state.font_size().into(),
+                                line_height: LineHeight::Absolute(rect.height.into()),
+                                font: self.state.font(),
+                                align_x: Alignment::Left,
+                                align_y: iced::alignment::Vertical::Center,
+                                shaping: Shaping::Advanced,
+                                wrapping: Wrapping::None,
+                            },
+                            Point::new(rect.x, rect.y + rect.height / 2.0) + offset,
+                            self.colors.tone(Tone::Accent),
+                            bounds,
+                        );
+                    }
                     Decor::Copy {
                         rect, text, done, ..
                     } => {
@@ -589,6 +624,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
             self.task_at(point).is_some()
                 || self.fold_at(point).is_some()
                 || self.copy_at(point).is_some()
+                || self.toc_at(point).is_some()
                 || (follows_links && self.state.link_at_point(point).is_some())
         });
         if over_task {

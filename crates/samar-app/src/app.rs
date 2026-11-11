@@ -20,6 +20,7 @@ use crate::fonts::{self, Resolved, SystemFonts};
 use crate::workspace::{Resolution, Saved, SplitDirection, Workspace};
 use crate::{icon, style};
 
+mod bars;
 mod completion;
 mod find;
 mod format;
@@ -188,6 +189,12 @@ pub(crate) enum Message {
     Format(format::FormatAction),
     /// Příkaz tabulky (paleta, zkratka).
     Table(table::TableAction),
+    /// Položka lišty poznámky (index v `[[toolbar.item]]`).
+    ToolbarItem(usize),
+    /// Přesun kurzoru na řádek (osnova).
+    GotoLine(usize),
+    /// Přepnutí obsahu pravého panelu (odkazy, osnova).
+    PanelTab(bars::PanelTab),
 }
 
 /// Položky kontextového menu stromu.
@@ -301,6 +308,10 @@ pub(crate) struct Samar {
     pub(crate) keymap: Keymap,
     /// Obsah pravého panelu: zpětné odkazy, zmínky a odchozí odkazy.
     panel: panel::Panel,
+    /// Co pravý panel ukazuje (odkazy, osnova).
+    pub(crate) panel_tab: bars::PanelTab,
+    /// Lišty a stavový řádek z `config.toml` vaultu.
+    pub(crate) bars: bars::Bars,
     /// Náhled cíle odkazu pod myší, je-li otevřený.
     preview: Option<preview::Preview>,
     /// Prodleva náhledu odkazu po najetí myší z `config.toml` vaultu; `None` = vypnutý.
@@ -391,6 +402,8 @@ impl Samar {
             find: None,
             completion: None,
             panel: panel::Panel::default(),
+            panel_tab: bars::PanelTab::default(),
+            bars: bars::Bars::default(),
             preview: None,
             link_preview: None,
             formatting: Formatting::default(),
@@ -669,6 +682,9 @@ impl Samar {
             Message::CompletionClose => self.close_completion(),
             Message::Format(action) => self.format_selection(action),
             Message::Table(action) => self.table_action(action),
+            Message::ToolbarItem(index) => return self.run_toolbar_item(index),
+            Message::GotoLine(line) => self.goto_line(line),
+            Message::PanelTab(tab) => self.panel_tab = tab,
             Message::CompletionPick(index) => self.accept_completion(Some(index)),
             Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
             Message::ActivateTab(index) => {
@@ -772,6 +788,7 @@ impl Samar {
                 self.apply_vault_images();
                 self.show_start_page();
                 self.load_keymap();
+                self.load_bars();
                 Task::run(rx, Message::Index)
             }
             Err(error) => {
@@ -1700,5 +1717,81 @@ mod tests {
         let _ = app.update(Message::OverlayAccept);
         assert_eq!(app.editor.editor().text(), "před 👍po");
         assert!(app.overlay.is_none());
+    }
+
+    #[test]
+    fn ctrl_b_and_the_selection_toolbar_toggle_markers() {
+        let (_dir, mut app) = open_with_note("a slovo b");
+        assert!(app.selection_toolbar().is_none(), "bez výběru lišta není");
+        app.editor.select_range(2..7);
+        assert!(app.selection_toolbar().is_some());
+        let _ = app.update(Message::Format(format::FormatAction::Wrap(
+            samar_md::Wrap::Bold,
+        )));
+        assert_eq!(app.editor.editor().text(), "a **slovo** b");
+        assert_eq!(app.editor.selected_text().as_deref(), Some("slovo"));
+        let _ = app.update(Message::Format(format::FormatAction::Wrap(
+            samar_md::Wrap::Bold,
+        )));
+        assert_eq!(app.editor.editor().text(), "a slovo b");
+        assert!(matches!(
+            keys::message("format-bold"),
+            Some(Message::Format(format::FormatAction::Wrap(
+                samar_md::Wrap::Bold
+            )))
+        ));
+        app.bars.selection = false;
+        assert!(app.selection_toolbar().is_none());
+        app.bars.selection = true;
+        app.editor.set_mode(EditorMode::Reading);
+        assert!(app.selection_toolbar().is_none(), "ve čtení se nepíše");
+    }
+
+    #[test]
+    fn note_toolbar_items_run_actions_insert_text_and_warn_about_unknown_ones() {
+        let dir = vault_dir(&[
+            (
+                ".samar/config.toml",
+                "[[toolbar.item]]\nlabel = \"Úkol\"\ninsert = \"- [ ] \"\n\
+                 [[toolbar.item]]\nlabel = \"Tabulka\"\naction = \"table-insert\"\n\
+                 [[toolbar.item]]\nlabel = \"Jen projekty\"\ninsert = \"x\"\nfolder = \"Projekty\"\n\
+                 [[toolbar.item]]\nlabel = \"Nic\"\naction = \"neexistuje\"\n",
+            ),
+            ("a.md", ""),
+        ]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("neexistuje"))
+        );
+        app.open_note("a.md");
+        assert_eq!(app.toolbar_items_for_note().len(), 3);
+        assert!(app.note_toolbar().is_some());
+        let _ = app.update(Message::ToolbarItem(0));
+        assert_eq!(app.editor.editor().text(), "- [ ] ");
+        let _ = app.update(Message::ToolbarItem(1));
+        assert!(app.editor.editor().text().contains("| --- | --- |"));
+    }
+
+    #[test]
+    fn status_shows_words_and_the_outline_jumps_to_headings() {
+        let (_dir, mut app) = open_with_note("# Úvod\njedna dvě\n## Dál\ntři\n");
+        assert_eq!(app.word_count_text().as_deref(), Some("5 slov · 24 znaků"));
+        app.editor.select_range(7..12);
+        assert_eq!(
+            app.word_count_text().as_deref(),
+            Some("výběr: 1 slovo · 5 znaků")
+        );
+        assert_eq!(
+            app.editor.outline(),
+            vec![(0, 1, "Úvod".to_owned()), (2, 2, "Dál".to_owned())]
+        );
+        let _ = app.update(Message::PanelTab(bars::PanelTab::Outline));
+        let _ = app.update(Message::GotoLine(2));
+        assert_eq!(app.editor.editor().cursor().line, 2);
+        app.bars.word_count = false;
+        assert_eq!(app.word_count_text(), None);
     }
 }

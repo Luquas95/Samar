@@ -6,6 +6,7 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::mouse::Button;
 use samar_core::Shortcut;
+use samar_md::Wrap;
 
 use super::Message;
 use super::format::FormatAction;
@@ -38,6 +39,13 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("highlight-3", "Alt+Shift+3"),
     ("highlight-4", "Alt+Shift+4"),
     ("highlight-remove", "Alt+Shift+-"),
+    // Značky kolem výběru (plovoucí lišta nad výběrem).
+    ("format-bold", "Ctrl+B"),
+    ("format-italic", "Ctrl+I"),
+    ("format-strike", ""),
+    ("format-highlight", ""),
+    ("format-code", ""),
+    ("format-link", ""),
     // Tabulky (Advanced Tables); Tab, Shift+Tab a Enter v tabulce obsluhuje editor.
     ("table-insert", ""),
     ("table-format", ""),
@@ -87,6 +95,12 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "highlight-3" => Message::Format(FormatAction::Highlight(3)),
         "highlight-4" => Message::Format(FormatAction::Highlight(4)),
         "highlight-remove" => Message::Format(FormatAction::RemoveHighlight),
+        "format-bold" => Message::Format(FormatAction::Wrap(Wrap::Bold)),
+        "format-italic" => Message::Format(FormatAction::Wrap(Wrap::Italic)),
+        "format-strike" => Message::Format(FormatAction::Wrap(Wrap::Strike)),
+        "format-highlight" => Message::Format(FormatAction::Wrap(Wrap::Highlight)),
+        "format-code" => Message::Format(FormatAction::Wrap(Wrap::Code)),
+        "format-link" => Message::Format(FormatAction::Wrap(Wrap::Link)),
         "split-right" => Message::Split(SplitDirection::Right),
         "split-down" => Message::Split(SplitDirection::Down),
         "close-group" => Message::CloseGroup,

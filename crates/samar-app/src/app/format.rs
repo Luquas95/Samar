@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use samar_md::{Decoration, decorate};
+use samar_md::{Decoration, Wrap, decorate, toggle_wrap};
 use samar_theme::HIGHLIGHT_SLOTS;
 
 use super::Samar;
@@ -18,6 +18,8 @@ pub(crate) enum FormatAction {
     /// Barva textu podle pořadí v `Highlight::all` (0–8).
     TextColor(u8),
     RemoveTextColor,
+    /// Přidá nebo odebere značku kolem výběru (tučné, kurzíva…).
+    Wrap(Wrap),
 }
 
 /// České názvy barev v pořadí `samar_theme::Highlight::all`.
@@ -55,6 +57,15 @@ impl FormatAction {
                 COLOR_NAMES.get(usize::from(index)).copied().unwrap_or("")
             ),
             Self::RemoveTextColor => "Odstranit barvu textu".to_owned(),
+            Self::Wrap(wrap) => match wrap {
+                Wrap::Bold => "Formát: tučně",
+                Wrap::Italic => "Formát: kurzíva",
+                Wrap::Strike => "Formát: přeškrtnutí",
+                Wrap::Highlight => "Formát: zvýraznění ==",
+                Wrap::Code => "Formát: kód",
+                Wrap::Link => "Formát: odkaz [[ ]]",
+            }
+            .to_owned(),
         }
     }
 
@@ -66,6 +77,12 @@ impl FormatAction {
             Self::Highlight(3) => "highlight-3",
             Self::Highlight(4) => "highlight-4",
             Self::RemoveHighlight => "highlight-remove",
+            Self::Wrap(Wrap::Bold) => "format-bold",
+            Self::Wrap(Wrap::Italic) => "format-italic",
+            Self::Wrap(Wrap::Strike) => "format-strike",
+            Self::Wrap(Wrap::Highlight) => "format-highlight",
+            Self::Wrap(Wrap::Code) => "format-code",
+            Self::Wrap(Wrap::Link) => "format-link",
             _ => return None,
         })
     }
@@ -94,7 +111,15 @@ impl Samar {
             let color = highlight.all()[index].1;
             [color.r, color.g, color.b, color.a]
         };
+        let text = self.editor.editor().text();
+        let selection = self.editor.editor().selection();
+        let range = byte_index(&text, selection.start())..byte_index(&text, selection.end());
         let (kind, color) = match action {
+            FormatAction::Wrap(wrap) => {
+                let edit = toggle_wrap(&text, range, wrap);
+                self.apply_text_edit(&text, &edit);
+                return;
+            }
             FormatAction::Highlight(slot) => {
                 let name = HIGHLIGHT_SLOTS.get(usize::from(slot).saturating_sub(1));
                 let Some(color) = name.and_then(|name| highlight.by_name(name)) else {
@@ -113,14 +138,16 @@ impl Samar {
             FormatAction::RemoveTextColor => (Decoration::TextColor, None),
         };
 
-        let text = self.editor.editor().text();
-        let selection = self.editor.editor().selection();
-        let range = byte_index(&text, selection.start())..byte_index(&text, selection.end());
         let Some(edit) = decorate(&text, range, kind, color) else {
             return;
         };
+        self.apply_text_edit(&text, &edit);
+    }
+
+    /// Použije úpravu (bajty v `text`) jako jednu úpravu editoru a vybere její výběr.
+    fn apply_text_edit(&mut self, text: &str, edit: &samar_md::TextEdit) {
         let chars: Range<usize> =
-            char_index(&text, edit.range.start)..char_index(&text, edit.range.end);
+            char_index(text, edit.range.start)..char_index(text, edit.range.end);
         self.editor.replace_range(chars.clone(), &edit.text);
         let new_text = self.editor.editor().text();
         let selected =
