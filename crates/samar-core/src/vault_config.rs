@@ -117,6 +117,58 @@ struct TemplatesSection {
     rule: Vec<toml::Value>,
 }
 
+/// Období periodické poznámky.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Period {
+    Day,
+    Week,
+    Month,
+}
+
+impl Period {
+    pub const ALL: [Self; 3] = [Self::Day, Self::Week, Self::Month];
+
+    /// Sekce v `config.toml` (`daily-notes`, `weekly-notes`, `monthly-notes`).
+    pub fn section(self) -> &'static str {
+        match self {
+            Self::Day => "daily-notes",
+            Self::Week => "weekly-notes",
+            Self::Month => "monthly-notes",
+        }
+    }
+
+    /// Výchozí formát názvu (tokeny moment.js).
+    pub fn default_format(self) -> &'static str {
+        match self {
+            Self::Day => "YYYY-MM-DD",
+            Self::Week => "GGGG-[W]WW",
+            Self::Month => "YYYY-MM",
+        }
+    }
+}
+
+/// Sekce `[daily-notes]`, `[weekly-notes]` a `[monthly-notes]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct PeriodicSection {
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default)]
+    template: Option<String>,
+}
+
+/// Kde leží periodické poznámky a z jaké šablony vznikají.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeriodicNotes {
+    /// Složka od kořene vaultu (`""` = kořen).
+    pub folder: String,
+    /// Formát názvu (tokeny moment.js); může obsahovat `/` pro podsložky.
+    pub format: String,
+    /// Název šablony, je-li nastavená.
+    pub template: Option<String>,
+}
+
 /// Pravidlo automatické šablony (`[[templates.rule]]`): nová poznámka ve složce `folder`
 /// (včetně podsložek) nebo s cestou podle vzoru `pattern` dostane šablonu `template`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -491,6 +543,13 @@ pub struct VaultConfig {
     /// `long-break-every = 4`.
     #[serde(default)]
     pomodoro: PomodoroSection,
+    /// Denní, týdenní a měsíční poznámky: `folder`, `format`, `template`.
+    #[serde(default, rename = "daily-notes")]
+    daily_notes: PeriodicSection,
+    #[serde(default, rename = "weekly-notes")]
+    weekly_notes: PeriodicSection,
+    #[serde(default, rename = "monthly-notes")]
+    monthly_notes: PeriodicSection,
     /// Šablony: `[templates] folder`, `default` a `[[templates.rule]]`.
     #[serde(default)]
     templates: TemplatesSection,
@@ -692,6 +751,26 @@ impl VaultConfig {
             .map(|rule| rule.mode)
     }
 
+    /// Nastavení periodických poznámek daného období (prázdné hodnoty = výchozí).
+    pub fn periodic(&self, period: Period) -> PeriodicNotes {
+        let section = match period {
+            Period::Day => &self.daily_notes,
+            Period::Week => &self.weekly_notes,
+            Period::Month => &self.monthly_notes,
+        };
+        let text = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map(|text| text.trim().trim_matches('/').to_owned())
+                .filter(|text| !text.is_empty())
+        };
+        PeriodicNotes {
+            folder: text(&section.folder).unwrap_or_default(),
+            format: text(&section.format).unwrap_or_else(|| period.default_format().to_owned()),
+            template: text(&section.template),
+        }
+    }
+
     /// Složka šablon od kořene vaultu (`[templates] folder`, výchozí `.samar/templates`).
     pub fn templates_folder(&self) -> String {
         self.templates
@@ -859,6 +938,35 @@ mod tests {
         let config = VaultConfig::load(&vault);
         assert!(config.selection_toolbar() && config.word_count());
         assert!(config.toolbar_items().0.is_empty());
+    }
+
+    #[test]
+    fn periodic_notes_defaults_and_overrides() {
+        let (_dir, vault) = vault_with("");
+        let config = VaultConfig::load(&vault);
+        assert_eq!(
+            config.periodic(Period::Week),
+            PeriodicNotes {
+                folder: String::new(),
+                format: "GGGG-[W]WW".into(),
+                template: None
+            }
+        );
+        let (_dir, vault) = vault_with(
+            "[daily-notes]\nfolder = \"/Denní/\"\nformat = \"YYYY/MM/YYYY-MM-DD\"\ntemplate = \"denní\"\n\
+             [monthly-notes]\nformat = \" \"\ntemplate = \"\"\n",
+        );
+        let config = VaultConfig::load(&vault);
+        assert_eq!(
+            config.periodic(Period::Day),
+            PeriodicNotes {
+                folder: "Denní".into(),
+                format: "YYYY/MM/YYYY-MM-DD".into(),
+                template: Some("denní".into())
+            }
+        );
+        assert_eq!(config.periodic(Period::Month).format, "YYYY-MM");
+        assert_eq!(config.periodic(Period::Month).template, None);
     }
 
     #[test]
