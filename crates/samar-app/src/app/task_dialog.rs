@@ -586,7 +586,12 @@ impl Samar {
     }
 
     /// Malé textové tlačítko (bez roztažení na šířku).
-    fn link_small<'a>(&self, label: &str, active: bool, message: Message) -> Element<'a, Message> {
+    pub(super) fn link_small<'a>(
+        &self,
+        label: &str,
+        active: bool,
+        message: Message,
+    ) -> Element<'a, Message> {
         let theme = self.theme.clone();
         button(
             text(label.to_owned())

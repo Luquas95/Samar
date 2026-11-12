@@ -294,3 +294,19 @@ fn toc_fixture_lists_its_chapters() {
     let options = TocOptions::parse(toc_lines[1].iter().map(String::as_str));
     assert!(toc_items(&headings, &options).is_empty());
 }
+
+/// Fixtura `Nástěnka.md` je nástěnka pluginu Kanban se třemi sloupci.
+#[test]
+fn kanban_fixture_parses() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vault");
+    let text = std::fs::read_to_string(dir.join("Nástěnka.md")).unwrap();
+    assert!(crate::is_kanban(&text));
+    let board = crate::Board::parse(&text);
+    let cards: Vec<usize> = board.lanes.iter().map(|l| l.cards.len()).collect();
+    assert_eq!(cards, [3, 1, 2]);
+    assert!(board.lanes[2].complete);
+    assert_eq!(
+        board.lanes[0].cards[1].text,
+        "Kanban nad souborem\nformát pluginu Kanban"
+    );
+}

@@ -427,8 +427,15 @@ impl Samar {
     ) -> Element<'a, Message> {
         let colors = &self.theme.colors;
         // Vault je otevřený, ale žádná poznámka ne: místo editoru je domovský tab.
-        let main: Element<'_, Message> = if !has_note && self.workspace.is_some() {
+        let main: Element<'_, Message> = if !has_note
+            && self.workspace.is_some()
+            && tabs.active_path() == Some(crate::workspace::TASKS_VIEW)
+        {
+            self.tasks_view()
+        } else if !has_note && self.workspace.is_some() {
             self.home_view()
+        } else if is_active && has_note && self.board_note().is_some() {
+            self.board_view()
         } else {
             let text = if is_active { colors.fg } else { colors.muted };
             // Kurzor má jen aktivní panel.
@@ -452,10 +459,14 @@ impl Samar {
                 editor_view::editor(editor, colors, Message::OtherEditor)
             }
         };
-        let toolbar = is_active
-            .then(|| self.note_toolbar())
-            .flatten()
-            .unwrap_or_else(|| Space::new().height(Length::Shrink).into());
+        let toolbar = if is_active && has_note && self.board_as_markdown() {
+            self.board_markdown_bar()
+        } else {
+            is_active
+                .then(|| self.note_toolbar())
+                .flatten()
+                .unwrap_or_else(|| Space::new().height(Length::Shrink).into())
+        };
         column![
             self.tab_bar(tabs, is_active),
             toolbar,
@@ -600,6 +611,8 @@ impl Samar {
             let active = tabs.active_index() == Some(index);
             let name = if path.is_empty() {
                 "Domů"
+            } else if path == crate::workspace::TASKS_VIEW {
+                "Úkoly"
             } else {
                 let name = path.rsplit('/').next().unwrap_or(path);
                 name.strip_suffix(".md").unwrap_or(name)

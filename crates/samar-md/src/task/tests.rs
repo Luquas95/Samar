@@ -286,3 +286,33 @@ fn tasks_know_their_heading() {
     let headings: Vec<_> = doc.tasks.iter().map(|t| t.heading.as_deref()).collect();
     assert_eq!(headings, [None, Some("Sekce A"), Some("Pod")]);
 }
+
+#[test]
+fn retag_and_move_to_heading() {
+    assert_eq!(
+        retag_task_line(
+            "- [ ] A #práce 📅 2026-11-12",
+            Some("#Práce"),
+            Some("domov")
+        )
+        .as_deref(),
+        Some("- [ ] A #domov 📅 2026-11-12")
+    );
+    assert_eq!(
+        retag_task_line("- [ ] A #x", None, Some("x")).as_deref(),
+        Some("- [ ] A #x")
+    );
+    assert_eq!(retag_task_line("text", None, Some("x")), None);
+
+    let text =
+        "# Plán\n## Dnes\n- [ ] A\n  - [ ] pod A\n- [ ] B\n\n## Zítra\n- [ ] C\n\n## Prázdná\n";
+    let moved = move_task_to_heading(text, 2, "Zítra").expect("přesun");
+    assert_eq!(
+        moved,
+        "# Plán\n## Dnes\n- [ ] B\n\n## Zítra\n- [ ] C\n- [ ] A\n  - [ ] pod A\n\n## Prázdná\n"
+    );
+    let moved = move_task_to_heading(text, 4, "Prázdná").expect("přesun");
+    assert!(moved.ends_with("## Prázdná\n\n- [ ] B\n"), "{moved:?}");
+    assert_eq!(move_task_to_heading(text, 2, "Dnes"), None);
+    assert_eq!(move_task_to_heading(text, 2, "Neexistuje"), None);
+}
