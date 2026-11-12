@@ -73,6 +73,8 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("task-postpone-week", ""),
     ("task-priority-up", ""),
     ("task-priority-down", ""),
+    ("task-track", ""),
+    ("time-view", ""),
     // Bez výchozí zkratky; uživatel je navazuje v `[keys]`, jinak jsou v paletě příkazů.
     ("split-right", ""),
     ("split-down", ""),
@@ -114,6 +116,7 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "split-down" => Message::Split(SplitDirection::Down),
         "close-group" => Message::CloseGroup,
         "tasks-view" => Message::OpenTasksView,
+        "time-view" => Message::OpenTimeView,
         task if task.starts_with("task-") => {
             Message::TaskCommand(TaskCommand::from_shortcut_action(task)?)
         }
