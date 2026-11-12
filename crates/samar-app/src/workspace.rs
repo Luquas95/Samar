@@ -269,6 +269,67 @@ impl Workspace {
             .map(|_| path)
     }
 
+    /// Šablona pro novou poznámku `note` (`[[templates.rule]]`, `[templates] default`)
+    /// a varování k chybným pravidlům.
+    pub fn template_for(&self, note: &str) -> (Option<String>, Vec<String>) {
+        self.config.template_for(note)
+    }
+
+    /// Názvy šablon (cesty `.md` souborů ve složce šablon bez přípony), seřazené.
+    pub fn template_names(&self) -> Vec<String> {
+        fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let path = entry.path();
+                let relative = if prefix.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                if path.is_dir() {
+                    walk(&path, &relative, out);
+                } else if let Some(stem) = relative
+                    .strip_suffix(".md")
+                    .or_else(|| relative.strip_suffix(".MD"))
+                {
+                    out.push(stem.to_owned());
+                }
+            }
+        }
+        let mut names = Vec::new();
+        if let Ok(dir) = self.vault.resolve(&self.config.templates_folder()) {
+            walk(&dir, "", &mut names);
+        }
+        names.sort_by_key(|name| name.to_lowercase());
+        names
+    }
+
+    /// Text šablony `name` (cesta ve složce šablon bez `.md`).
+    pub fn read_template(&self, name: &str) -> Result<String, String> {
+        let path = format!("{}/{name}.md", self.config.templates_folder());
+        let absolute = self.vault.resolve(&path).map_err(|e| e.to_string())?;
+        std::fs::read_to_string(&absolute)
+            .map_err(|_| format!("Šablona „{name}“ neexistuje ({path})."))
+    }
+
+    /// Zapíše text do poznámky (atomicky) a otevřenou poznámku s touto cestou načte znovu.
+    pub fn write_note(
+        &mut self,
+        path: &str,
+        text: &str,
+        editor: &mut EditorState,
+    ) -> Result<(), String> {
+        let absolute = self.vault.resolve(path).map_err(|e| e.to_string())?;
+        samar_core::write_atomic(&absolute, text.as_bytes()).map_err(|e| e.to_string())?;
+        let updated = [path.to_owned()];
+        self.reload_updated(&updated, editor);
+        self.with_parked(editor, |ws, ed| ws.reload_updated(&updated, ed));
+        Ok(())
+    }
+
     /// Poznámka složky `dir`: existující, nebo nově založená s nadpisem podle názvu složky.
     pub fn create_folder_note(&mut self, dir: &str) -> Result<String, String> {
         if let Some(path) = self.folder_note(dir) {
@@ -2024,5 +2085,26 @@ mod tests {
         assert_eq!(mode_of("Archiv/Stará poznámka.md"), EditorMode::Reading);
         assert_eq!(mode_of("Deník.log.md"), EditorMode::Source);
         assert_eq!(mode_of("Základy.md"), EditorMode::LivePreview);
+
+        // Ukázkové šablony: pravidlo pro Projekty a obě šablony jdou vyplnit bez chyb.
+        assert_eq!(
+            ws.template_for("Projekty/Nový.md").0.as_deref(),
+            Some("projekt")
+        );
+        assert_eq!(ws.template_names(), ["projekt", "schůzka"]);
+        for name in ws.template_names() {
+            let text = ws.read_template(&name).unwrap();
+            let context = samar_template::Context {
+                path: "Projekty/Nový.md".into(),
+                now: chrono::Local::now().naive_local(),
+            };
+            let out = samar_template::render(&text, &context, &BTreeMap::new());
+            assert!(out.errors.is_empty(), "{name}: {:?}", out.errors);
+            assert!(
+                out.cursor.is_some() && !out.text.contains("{{"),
+                "{name}: {}",
+                out.text
+            );
+        }
     }
 }
