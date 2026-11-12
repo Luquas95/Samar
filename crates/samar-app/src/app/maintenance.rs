@@ -3,7 +3,6 @@
 //! a extrakce výběru do nové.
 
 use iced::Task;
-use iced::widget::operation;
 use samar_md::{LintRules, PropertyValue};
 
 use super::{Message, Prompt, Samar};
@@ -201,7 +200,9 @@ impl Samar {
             .unwrap_or_default();
         self.prompt = Some(Prompt::Extract { folder });
         self.menu = None;
-        operation::focus(super::tree::prompt_id())
+        // Klávesy patří poli s názvem, ne editoru (Enter by přepsal výběr).
+        self.editor.set_suspended(true);
+        Task::done(Message::Focus(super::tree::prompt_id()))
     }
 
     /// Založí poznámku `name` s vybraným textem a výběr nahradí odkazem na ni.

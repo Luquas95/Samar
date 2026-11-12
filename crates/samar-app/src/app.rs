@@ -195,6 +195,8 @@ pub(crate) enum Message {
     OverlayClose,
     /// Klik do prázdného místa okna, které se nemá zavřít.
     Noop,
+    /// Zaměří pole až v dalším kroku, kdy už je v okně (po zavření palety by se fokus ztratil).
+    Focus(iced::widget::Id),
     /// Nabídka doplňování `[[`: posun výběru, potvrzení (Enter, Tab), zavření a klik na návrh.
     CompletionMove(isize),
     CompletionAccept,
@@ -706,7 +708,9 @@ impl Samar {
             Message::PromptInput(text) => self.prompt_input = text,
             Message::PromptSubmit => return self.prompt_submit(),
             Message::PromptCancel => {
-                self.prompt = None;
+                if matches!(self.prompt.take(), Some(Prompt::Extract { .. })) {
+                    self.editor.request_focus();
+                }
                 self.prompt_input.clear();
             }
             Message::SetIcon(path, icon) => self.set_style(&path, Some(icon), None),
@@ -828,6 +832,7 @@ impl Samar {
                 }
             }
             Message::Noop => {}
+            Message::Focus(id) => return iced::widget::operation::focus(id),
             Message::CompletionMove(delta) => self.move_completion(delta),
             Message::CompletionAccept => self.accept_completion(None),
             Message::CompletionClose => self.close_completion(),

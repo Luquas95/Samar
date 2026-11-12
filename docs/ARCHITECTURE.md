@@ -50,7 +50,7 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
     zkratky (`[keys]`, např. `quick-switcher = "Alt+O"`, prázdný text akci odpojí;
     akce: `quick-switcher`, `command-palette`, `search`, `home`, `close-tab`, `next-tab`,
     `previous-tab`, `history-back`, `history-forward`, `focus-other-group` (F6), `split-right`, `split-down`,
-    `close-group`, `settings` (Ctrl+,), `tasks-view` (Ctrl+Shift+U), `time-view`, `task-track`, `template-insert`, `daily-note`, `weekly-note`, `monthly-note`, `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`,
+    `close-group`, `settings` (Ctrl+,), `tasks-view` (Ctrl+Shift+U), `time-view`, `task-track`, `template-insert`, `daily-note`, `weekly-note`, `monthly-note`, `save` (Ctrl+S), `lint-note`, `history-restore`, `note-merge`, `note-extract`, `meta-edit`, `import-data`, `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`,
     `task-postpone-week`, `task-priority-up`, `task-priority-down`, `toggle-mode` (Ctrl+E), `find` (Ctrl+F), `replace` (Ctrl+H), `find-next` (F3), `find-previous` (Shift+F3), `toggle-reading` (Ctrl+Shift+E); `split-right`, `split-down` a
     `close-group` jsou bez výchozí zkratky, dostupné v paletě příkazů), `homepage`
   - `theme.toml`: barvy a fonty (viz [DESIGN.md](DESIGN.md))
@@ -61,6 +61,7 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
   - `types.toml`: typy vlastností frontmatteru pro celý vault (viz [ADR 0019](adr/0019-vlastnosti-tagy-a-poznamky-slozek.md))
   - `tree.toml`: ikony a barvy souborů a složek ve stromu (viz [ADR 0011](adr/0011-ikony-a-barvy-ve-stromu.md))
   - `bookmarks.toml`: záložky (seznam cest poznámek), vzniká při první záložce
+  - `history/`: verze poznámek (`history/<cesta poznámky>/<čas>.md`), smazatelné kdykoli
   - `cache/index.sqlite`: index, smazatelný kdykoli
   - `cache/recent.toml`: nedávno otevřené poznámky, smazatelné kdykoli
 - **Nedávné vaulty** jsou stav UI mimo vault: `~/.local/state/samar/recent-vaults.toml`
@@ -105,7 +106,8 @@ statblocks = false
   vestavěné moduly v `samar-app/src/app/modules.rs`: `word-count` (vzor), `tasks`,
   `task-views`, `time`, `kanban`, `toc`, `outline`, `properties`, `tags`, `tables`,
   `highlightr`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`,
-  `templates`, `daily-notes`, `calendar`.
+  `templates`, `daily-notes`, `calendar`, `linter`, `history`, `meta-edit`, `note-composer`,
+  `importer`.
   Modul registruje (`register`) příkazy, panely, bloky a události; registr skryje příkazy
   a zkratky vypnutých modulů, jejich záložky panelu, a jejich bloky vykreslí jako kód. Za běhu
   se přepíná v paletě („Modul: zapnout/vypnout …“), změna se zapíše do `[modules]`.
@@ -131,7 +133,7 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
   `migrate`), okno `app/settings.rs`. Volby jádra: `homepage`, `editor.mode`,
   `formatting.colored-tags`, `formatting.default-highlight`; volby modulů registruje modul
   (`ModuleCtx::setting`): `tasks.*`, `pomodoro.*`, `links.preview-delay`, `folder-notes.*`,
-  `templates.*`, `daily-notes.*`, `weekly-notes.*`, `monthly-notes.*`.
+  `templates.*`, `daily-notes.*`, `weekly-notes.*`, `monthly-notes.*`, `linter.*`, `history.*`.
   Okno má přepínač „Ukládat do: vaultu / globálního nastavení“, u každé volby původ hodnoty
   a „Výchozí“. Soubory sleduje `samar_core::watch_files`. Migrace převádí dřívější volby
   funkcí, které se staly moduly, do `[modules]`.
@@ -175,6 +177,35 @@ template = "denní"        # šablona ze složky šablon
 
 [weekly-notes]            # format výchozí GGGG-[W]WW (pondělí týdne)
 [monthly-notes]           # format výchozí YYYY-MM
+```
+
+## Údržba
+
+Viz [ADR 0028](adr/0028-udrzba-linter-historie-skladani-vlastnosti-import.md).
+
+- **Linter** (`samar_md::lint`, `app/maintenance.rs`): pravidla `[linter]`, Ctrl+S uloží
+  a s `on-save = true` předtím poznámku upraví; automatické ukládání neformátuje.
+- **Historie verzí** (`samar_core::history`): `Workspace::save` ukládá verze do
+  `.samar/history`, příkaz `history-restore` je obnoví.
+- **Skládání poznámek** (`app/maintenance.rs`, `samar_index::retarget_links`): sloučení
+  a extrakce výběru.
+- **Úprava vlastností** (`app/meta_edit.rs`): rychlá a hromadná změna frontmatteru.
+- **Import** (`samar_core::import`, `app/importer.rs`): CSV/JSON → poznámky podle šablony
+  (`{{field:sloupec}}`).
+
+```toml
+[linter]
+on-save = false               # upravit při Ctrl+S
+trailing-spaces = true
+max-blank-lines = 1           # 0 = bez omezení
+heading-blank-lines = true
+list-marker = ""              # "-", "*" nebo "+"
+final-newline = true
+modified-property = ""        # např. "upraveno"
+
+[history]
+interval = 5                  # minuty mezi verzemi
+keep-days = 7
 ```
 
 ## Strom souborů

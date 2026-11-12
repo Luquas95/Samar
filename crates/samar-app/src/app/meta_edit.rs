@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use iced::widget::{Column, column, container, mouse_area, operation, pick_list, row, text_input};
+use iced::widget::{Column, column, container, mouse_area, pick_list, row, text_input};
 use iced::{Element, Length, Task};
 
 use super::maintenance::property_value;
@@ -119,7 +119,8 @@ impl Samar {
         dialog.count = self.meta_targets(&dialog).len();
         self.overlay = None;
         self.meta_edit = Some(dialog);
-        operation::focus(key_id())
+        self.editor.set_suspended(true);
+        Task::done(Message::Focus(key_id()))
     }
 
     /// Poznámky, kterých se úprava týká.
