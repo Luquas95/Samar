@@ -218,3 +218,71 @@ fn fixture_recurrences_parse_and_tasks_toggle() {
         }
     }
 }
+
+#[test]
+fn fields_roundtrip_in_tasks_order() {
+    let line =
+        "  - [/] Napsat #práce 📅 2026-11-20 ⏫ 🔁 every week ➕ 2026-11-01 🆔 a1 ⛔ b2, c3 ^blok";
+    let (prefix, fields) = TaskFields::from_line(line).expect("úkol");
+    assert_eq!(prefix, "  - [");
+    assert_eq!(fields.status, '/');
+    assert_eq!(fields.description, "Napsat #práce");
+    assert_eq!(fields.priority, Some(Priority::High));
+    assert_eq!(fields.due.as_deref(), Some("2026-11-20"));
+    assert_eq!(fields.recurrence.as_deref(), Some("every week"));
+    assert_eq!(fields.depends_on, ["b2", "c3"]);
+    assert_eq!(fields.block_id.as_deref(), Some("blok"));
+    assert_eq!(
+        fields.render(&prefix),
+        "  - [/] Napsat #práce 🆔 a1 ⛔ b2,c3 ⏫ 🔁 every week ➕ 2026-11-01 📅 2026-11-20 ^blok"
+    );
+    // Text za metadaty se přesune do popisu.
+    let (_, fields) = TaskFields::from_line("- [ ] A 📅 2026-11-20 #tag").expect("úkol");
+    assert_eq!(fields.description, "A #tag");
+    assert_eq!(TaskFields::default().render("- ["), "- [ ] ");
+}
+
+#[test]
+fn postpone_and_priority_shift() {
+    let today = date("2026-11-11");
+    let mut fields = TaskFields {
+        due: Some("2026-11-20".into()),
+        ..TaskFields::default()
+    };
+    assert_eq!(fields.postpone(1, today), Some("📅"));
+    assert_eq!(fields.due.as_deref(), Some("2026-11-21"));
+    // Úkol po termínu se odkládá od dneška.
+    let mut late = TaskFields {
+        scheduled: Some("2026-11-01".into()),
+        ..TaskFields::default()
+    };
+    assert_eq!(late.postpone(7, today), Some("⏳"));
+    assert_eq!(late.scheduled.as_deref(), Some("2026-11-18"));
+    assert_eq!(TaskFields::default().postpone(1, today), None);
+
+    let mut fields = TaskFields::default();
+    fields.shift_priority(true);
+    assert_eq!(fields.priority, Some(Priority::Medium));
+    for _ in 0..5 {
+        fields.shift_priority(true);
+    }
+    assert_eq!(fields.priority, Some(Priority::Highest));
+    let mut fields = TaskFields::default();
+    fields.shift_priority(false);
+    assert_eq!(fields.priority, Some(Priority::Low));
+    assert_eq!(
+        edit_task_line("- [ ] A ⏬", |f| {
+            f.shift_priority(true);
+            true
+        })
+        .as_deref(),
+        Some("- [ ] A 🔽")
+    );
+}
+
+#[test]
+fn tasks_know_their_heading() {
+    let doc = crate::parse("- [ ] nahoře\n# Sekce *A*\n- [ ] dole\n## Pod\n- [ ] hlouběji\n");
+    let headings: Vec<_> = doc.tasks.iter().map(|t| t.heading.as_deref()).collect();
+    assert_eq!(headings, [None, Some("Sekce A"), Some("Pod")]);
+}

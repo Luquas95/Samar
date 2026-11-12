@@ -382,8 +382,10 @@ fn store(tx: &Transaction, note: &Parsed) -> rusqlite::Result<()> {
     {
         let mut stmt = tx.prepare_cached(
             "INSERT INTO tasks (file, line, depth, parent, status, title, text, due, scheduled,
-                                start, created, done, cancelled, priority, recurrence, task_id, depends_on)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                                start, created, done, cancelled, priority, recurrence, task_id, depends_on,
+                                heading)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                     ?18)",
         )?;
         for task in &doc.tasks {
             let parent = task.parent.map(|p| doc.tasks[p].line as i64);
@@ -404,7 +406,8 @@ fn store(tx: &Transaction, note: &Parsed) -> rusqlite::Result<()> {
                 task.priority.map(|p| p as i64),
                 task.recurrence,
                 task.id,
-                task.depends_on
+                task.depends_on,
+                task.heading
             ])?;
         }
     }
