@@ -184,6 +184,8 @@ pub(crate) enum TimeMessage {
 #[derive(Debug, Clone)]
 pub(crate) struct TimeState {
     pub pomodoro: Pomodoro,
+    /// Ohlášení konce fáze Pomodora (ve stavovém řádku do dalšího spuštění).
+    announcement: Option<String>,
     /// Den, jehož týden ukazuje souhrn.
     week: NaiveDate,
 }
@@ -192,6 +194,7 @@ impl Default for TimeState {
     fn default() -> Self {
         Self {
             pomodoro: Pomodoro::default(),
+            announcement: None,
             week: chrono::Local::now().date_naive(),
         }
     }
@@ -217,7 +220,7 @@ impl Samar {
         if let Some(finished) = self.time.pomodoro.tick(now) {
             let next = self.time.pomodoro.phase();
             let minutes = self.time.pomodoro.remaining(now).as_secs() / 60;
-            self.notice = Some(match finished {
+            self.time.announcement = Some(match finished {
                 Phase::Work => format!(
                     "🍅 Pomodoro hotové ({}.). Další: {} ({minutes} min).",
                     self.time.pomodoro.completed(),
@@ -230,6 +233,12 @@ impl Samar {
 
     pub(super) fn time_message(&mut self, message: TimeMessage) {
         let now = Instant::now();
+        if matches!(
+            message,
+            TimeMessage::PomodoroStart | TimeMessage::PomodoroSkip | TimeMessage::PomodoroReset
+        ) {
+            self.time.announcement = None;
+        }
         match message {
             TimeMessage::PomodoroStart => self.time.pomodoro.start(now),
             TimeMessage::PomodoroPause => self.time.pomodoro.pause(now),
@@ -307,6 +316,9 @@ impl Samar {
     /// zastaví).
     pub(crate) fn time_status(&self) -> Vec<Element<'_, Message>> {
         let mut items = Vec::new();
+        if let Some(announcement) = &self.time.announcement {
+            items.push(self.status_button(announcement.clone(), Message::OpenTimeView));
+        }
         let pomodoro = &self.time.pomodoro;
         if !pomodoro.is_idle() {
             let remaining = pomodoro.remaining(Instant::now()).as_secs();
@@ -614,5 +626,18 @@ mod tests {
         app.time_message(TimeMessage::PomodoroStart);
         assert!(app.time_running());
         assert_eq!(app.time_status().len(), 1);
+        // Konec fáze se ohlásí ve stavovém řádku, ne jako chyba.
+        let later = Instant::now() + Duration::from_secs(26 * 60);
+        app.time_tick(later);
+        assert!(app.notice.is_none());
+        assert!(
+            app.time
+                .announcement
+                .as_deref()
+                .is_some_and(|a| a.contains("hotové"))
+        );
+        assert_eq!(app.time.pomodoro.phase(), Phase::ShortBreak);
+        app.time_message(TimeMessage::PomodoroStart);
+        assert!(app.time.announcement.is_none());
     }
 }

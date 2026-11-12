@@ -187,8 +187,8 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Agenda (dnes, zítra, týden, po termínu)
 
 ### 3.4 Čas
-- [ ] Pomodoro časovač
-- [ ] Měření času u úkolu, souhrny za den a týden (TaskNotes)
+- [x] Pomodoro časovač
+- [x] Měření času u úkolu, souhrny za den a týden (TaskNotes)
 
 **Hotovo, když** všechny úkoly ve vaultu jsou vidět na jednom místě a jdou spravovat v kanbanu i kalendáři.
 

@@ -566,7 +566,8 @@ impl Samar {
             }
         }
         list = list.push(self.label(format!("Úkolů: {}", result.total), colors.muted));
-        self.scroll(list.max_width(900))
+        // Pravý okraj, aby tlačítko ⏱ nezakrýval posuvník.
+        self.scroll(list.max_width(900).padding(iced::Padding::ZERO.right(14)))
     }
 
     /// Kanban: sloupce podle stavu, tagu nebo nadpisu; karty jde přetáhnout mezi sloupci.
@@ -809,7 +810,7 @@ impl Samar {
                 list = list.push(self.task_card(task, None, false));
             }
         }
-        self.scroll(list)
+        self.scroll(list.padding(iced::Padding::ZERO.right(14)))
     }
 }
 
