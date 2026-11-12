@@ -269,10 +269,14 @@ impl Samar {
         let size = self.theme.font.size;
         let mut body = column![].spacing(4);
         match prompt {
-            Prompt::NewNote { .. } | Prompt::NewFolder { .. } | Prompt::Rename { .. } => {
+            Prompt::NewNote { .. }
+            | Prompt::NewFolder { .. }
+            | Prompt::Rename { .. }
+            | Prompt::Extract { .. } => {
                 let title = match prompt {
                     Prompt::NewNote { .. } => "Nová poznámka",
                     Prompt::NewFolder { .. } => "Nová složka",
+                    Prompt::Extract { .. } => "Nová poznámka z výběru",
                     _ => "Přejmenovat",
                 };
                 body = body.push(self.label(title, colors.muted));
