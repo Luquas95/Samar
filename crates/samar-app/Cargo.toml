@@ -19,7 +19,7 @@ workspace = true
 default = [
     "word-count", "tasks", "task-views", "time", "kanban", "toc", "outline", "properties",
     "tags", "tables", "highlightr", "selection-toolbar", "note-toolbar", "emoji",
-    "link-preview", "folder-notes",
+    "link-preview", "folder-notes", "templates",
 ]
 word-count = []
 tasks = []
@@ -37,6 +37,7 @@ note-toolbar = []
 emoji = []
 link-preview = []
 folder-notes = []
+templates = []
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
@@ -49,6 +50,7 @@ samar-editor.workspace = true
 samar-index.workspace = true
 samar-md.workspace = true
 samar-query.workspace = true
+samar-template.workspace = true
 samar-theme.workspace = true
 toml = "1.1.8"
 

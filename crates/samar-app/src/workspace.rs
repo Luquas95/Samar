@@ -269,6 +269,96 @@ impl Workspace {
             .map(|_| path)
     }
 
+    /// Šablona pro novou poznámku `note` (`[[templates.rule]]`, `[templates] default`)
+    /// a varování k chybným pravidlům.
+    pub fn template_for(&self, note: &str) -> (Option<String>, Vec<String>) {
+        self.config.template_for(note)
+    }
+
+    /// Názvy šablon (cesty `.md` souborů ve složce šablon bez přípony), seřazené.
+    /// Symbolické odkazy se přeskakují (šablona nesmí vést mimo vault) a zanoření je omezené.
+    pub fn template_names(&self) -> Vec<String> {
+        const MAX_DEPTH: usize = 8;
+        fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<String>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                // `file_type` symlink nenásleduje.
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let relative = if prefix.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                if kind.is_dir() && depth < MAX_DEPTH {
+                    walk(&entry.path(), &relative, depth + 1, out);
+                } else if !kind.is_file() {
+                    continue;
+                } else if let Some(stem) = relative
+                    .strip_suffix(".md")
+                    .or_else(|| relative.strip_suffix(".MD"))
+                {
+                    out.push(stem.to_owned());
+                }
+            }
+        }
+        let mut names = Vec::new();
+        if let Ok(dir) = self.templates_dir() {
+            walk(&dir, "", 0, &mut names);
+        }
+        names.sort_by_key(|name| name.to_lowercase());
+        names
+    }
+
+    /// Text šablony `name` (cesta ve složce šablon bez `.md`).
+    /// Soubor nesmí být symbolický odkaz ani vést (přes odkazovanou složku) mimo vault.
+    pub fn read_template(&self, name: &str) -> Result<String, String> {
+        let path = format!("{}/{name}.md", self.config.templates_folder());
+        let missing = || format!("Šablona „{name}“ neexistuje ({path}).");
+        let absolute = self.vault.resolve(&path).map_err(|e| e.to_string())?;
+        let link = std::fs::symlink_metadata(&absolute).map_err(|_| missing())?;
+        let root = std::fs::canonicalize(self.vault.root()).map_err(|e| e.to_string())?;
+        let real = std::fs::canonicalize(&absolute).map_err(|_| missing())?;
+        if link.file_type().is_symlink() || !real.starts_with(&root) {
+            return Err(format!("Šablona „{name}“ vede mimo vault."));
+        }
+        std::fs::read_to_string(&real).map_err(|_| missing())
+    }
+
+    /// Složka šablon na disku, je-li uvnitř vaultu (i po rozbalení symbolických odkazů).
+    fn templates_dir(&self) -> Result<std::path::PathBuf, String> {
+        let dir = self
+            .vault
+            .resolve(&self.config.templates_folder())
+            .map_err(|e| e.to_string())?;
+        let root = std::fs::canonicalize(self.vault.root()).map_err(|e| e.to_string())?;
+        let real = std::fs::canonicalize(&dir).map_err(|e| e.to_string())?;
+        if real.starts_with(&root) {
+            Ok(real)
+        } else {
+            Err("Složka šablon vede mimo vault.".to_owned())
+        }
+    }
+
+    /// Zapíše text do poznámky (atomicky) a otevřenou poznámku s touto cestou načte znovu.
+    pub fn write_note(
+        &mut self,
+        path: &str,
+        text: &str,
+        editor: &mut EditorState,
+    ) -> Result<(), String> {
+        let absolute = self.vault.resolve(path).map_err(|e| e.to_string())?;
+        samar_core::write_atomic(&absolute, text.as_bytes()).map_err(|e| e.to_string())?;
+        let updated = [path.to_owned()];
+        self.reload_updated(&updated, editor);
+        self.with_parked(editor, |ws, ed| ws.reload_updated(&updated, ed));
+        Ok(())
+    }
+
     /// Poznámka složky `dir`: existující, nebo nově založená s nadpisem podle názvu složky.
     pub fn create_folder_note(&mut self, dir: &str) -> Result<String, String> {
         if let Some(path) = self.folder_note(dir) {
@@ -2024,5 +2114,26 @@ mod tests {
         assert_eq!(mode_of("Archiv/Stará poznámka.md"), EditorMode::Reading);
         assert_eq!(mode_of("Deník.log.md"), EditorMode::Source);
         assert_eq!(mode_of("Základy.md"), EditorMode::LivePreview);
+
+        // Ukázkové šablony: pravidlo pro Projekty a obě šablony jdou vyplnit bez chyb.
+        assert_eq!(
+            ws.template_for("Projekty/Nový.md").0.as_deref(),
+            Some("projekt")
+        );
+        assert_eq!(ws.template_names(), ["projekt", "schůzka"]);
+        for name in ws.template_names() {
+            let text = ws.read_template(&name).unwrap();
+            let context = samar_template::Context {
+                path: "Projekty/Nový.md".into(),
+                now: chrono::Local::now().naive_local(),
+            };
+            let out = samar_template::render(&text, &context, &BTreeMap::new());
+            assert!(out.errors.is_empty(), "{name}: {:?}", out.errors);
+            assert!(
+                out.cursor.is_some() && !out.text.contains("{{"),
+                "{name}: {}",
+                out.text
+            );
+        }
     }
 }

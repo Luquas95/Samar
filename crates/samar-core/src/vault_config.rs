@@ -87,16 +87,7 @@ impl ModeRule {
     }
 
     fn matches(&self, relative: &str) -> bool {
-        let in_folder = self.folder.as_deref().is_some_and(|folder| {
-            relative
-                .strip_prefix(folder)
-                .is_some_and(|rest| rest.starts_with('/'))
-        });
-        in_folder
-            || self
-                .pattern
-                .as_deref()
-                .is_some_and(|pattern| crate::glob::matches(pattern, relative))
+        path_matches(self.folder.as_deref(), self.pattern.as_deref(), relative)
     }
 }
 
@@ -108,6 +99,75 @@ struct EditorSection {
     /// Pravidla `[[editor.rule]]`; čtou se po jednom, takže chybné pravidlo nezahodí ostatní.
     #[serde(default)]
     rule: Vec<toml::Value>,
+}
+
+/// Výchozí složka šablon.
+pub const TEMPLATES_FOLDER: &str = ".samar/templates";
+
+/// Sekce `[templates]`: složka šablon, výchozí šablona a pravidla podle složky.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct TemplatesSection {
+    #[serde(default)]
+    folder: Option<String>,
+    /// Šablona nové poznámky, na kterou neplatí žádné pravidlo (prázdné = žádná).
+    #[serde(default)]
+    default: Option<String>,
+    /// Pravidla `[[templates.rule]]` (`folder` nebo `pattern` + `template`).
+    #[serde(default)]
+    rule: Vec<toml::Value>,
+}
+
+/// Pravidlo automatické šablony (`[[templates.rule]]`): nová poznámka ve složce `folder`
+/// (včetně podsložek) nebo s cestou podle vzoru `pattern` dostane šablonu `template`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateRule {
+    pub folder: Option<String>,
+    pub pattern: Option<String>,
+    /// Název šablony: cesta ve složce šablon bez `.md`.
+    pub template: String,
+}
+
+impl TemplateRule {
+    fn parse(value: &toml::Value) -> Result<Self, String> {
+        let table = value
+            .as_table()
+            .ok_or_else(|| "pravidlo musí být tabulka".to_owned())?;
+        let text = |key: &str| {
+            table
+                .get(key)
+                .and_then(toml::Value::as_str)
+                .map(|text| text.trim().trim_matches('/').to_owned())
+                .filter(|text| !text.is_empty())
+        };
+        let template = text("template").ok_or_else(|| "pravidlo nemá „template“".to_owned())?;
+        let rule = Self {
+            folder: text("folder"),
+            pattern: text("pattern"),
+            template,
+        };
+        if rule.folder.is_none() && rule.pattern.is_none() {
+            return Err(format!(
+                "pravidlo šablony „{}“ nemá „folder“ ani „pattern“",
+                rule.template
+            ));
+        }
+        Ok(rule)
+    }
+
+    /// Platí pravidlo pro poznámku `relative` (cesta od kořene vaultu s `/`)?
+    pub fn matches(&self, relative: &str) -> bool {
+        path_matches(self.folder.as_deref(), self.pattern.as_deref(), relative)
+    }
+}
+
+/// Je `relative` ve složce `folder` (včetně podsložek) nebo odpovídá vzoru `pattern`?
+fn path_matches(folder: Option<&str>, pattern: Option<&str>, relative: &str) -> bool {
+    let in_folder = folder.is_some_and(|folder| {
+        relative
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
+    });
+    in_folder || pattern.is_some_and(|pattern| crate::glob::matches(pattern, relative))
 }
 
 /// Sekce `[links]`: náhled odkazu po najetí myší.
@@ -431,6 +491,9 @@ pub struct VaultConfig {
     /// `long-break-every = 4`.
     #[serde(default)]
     pomodoro: PomodoroSection,
+    /// Šablony: `[templates] folder`, `default` a `[[templates.rule]]`.
+    #[serde(default)]
+    templates: TemplatesSection,
     /// Zapnuté a vypnuté moduly: `[modules] tasks = false` (ADR 0009).
     #[serde(default)]
     modules: BTreeMap<String, toml::Value>,
@@ -629,6 +692,41 @@ impl VaultConfig {
             .map(|rule| rule.mode)
     }
 
+    /// Složka šablon od kořene vaultu (`[templates] folder`, výchozí `.samar/templates`).
+    pub fn templates_folder(&self) -> String {
+        self.templates
+            .folder
+            .as_deref()
+            .map(|folder| folder.trim().trim_matches('/'))
+            .filter(|folder| !folder.is_empty())
+            .unwrap_or(TEMPLATES_FOLDER)
+            .to_owned()
+    }
+
+    /// Šablona nové poznámky `relative`: první platné pravidlo `[[templates.rule]]`, jinak
+    /// `[templates] default`. Vrací i varování k chybným pravidlům (ta se přeskočí).
+    pub fn template_for(&self, relative: &str) -> (Option<String>, Vec<String>) {
+        let mut warnings = Vec::new();
+        let mut found = None;
+        for value in &self.templates.rule {
+            match TemplateRule::parse(value) {
+                Ok(rule) if found.is_none() && rule.matches(relative) => {
+                    found = Some(rule.template);
+                }
+                Ok(_) => {}
+                Err(error) => warnings.push(format!("Šablony: {error}.")),
+            }
+        }
+        let default = self
+            .templates
+            .default
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(ToOwned::to_owned);
+        (found.or(default), warnings)
+    }
+
     /// Přepsání zkratek z `[keys]` a varování k hodnotám, které nejsou text.
     pub fn key_overrides(&self) -> (BTreeMap<String, String>, Vec<String>) {
         let mut overrides = BTreeMap::new();
@@ -761,6 +859,41 @@ mod tests {
         let config = VaultConfig::load(&vault);
         assert!(config.selection_toolbar() && config.word_count());
         assert!(config.toolbar_items().0.is_empty());
+    }
+
+    #[test]
+    fn templates_folder_rules_and_default() {
+        let (_dir, vault) = vault_with("");
+        let config = VaultConfig::load(&vault);
+        assert_eq!(config.templates_folder(), ".samar/templates");
+        assert_eq!(config.template_for("a.md"), (None, vec![]));
+
+        let (_dir, vault) = vault_with(
+            "[templates]\nfolder = \"/Šablony/\"\ndefault = \"poznámka\"\n\
+             [[templates.rule]]\nfolder = \"Projekty\"\ntemplate = \"projekt\"\n\
+             [[templates.rule]]\ntemplate = \"bez-slozky\"\n\
+             [[templates.rule]]\npattern = \"**/*.log.md\"\ntemplate = \"log\"\n\
+             [[templates.rule]]\nfolder = \"Projekty/Web\"\ntemplate = \"web\"\n",
+        );
+        let config = VaultConfig::load(&vault);
+        assert_eq!(config.templates_folder(), "Šablony");
+        let (found, warnings) = config.template_for("Projekty/Web/a.md");
+        // Platí první pravidlo; chybné se ohlásí.
+        assert_eq!(found.as_deref(), Some("projekt"));
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("bez-slozky"));
+        assert_eq!(
+            config.template_for("x/den.log.md").0.as_deref(),
+            Some("log")
+        );
+        assert_eq!(
+            config.template_for("Jinde/a.md").0.as_deref(),
+            Some("poznámka")
+        );
+        assert_eq!(
+            config.template_for("Projekty.md").0.as_deref(),
+            Some("poznámka")
+        );
     }
 
     #[test]

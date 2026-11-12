@@ -197,12 +197,12 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 ## Fáze 4: Šablony a údržba
 
 ### 4.1 Šablony
-- [ ] Šablony v `.samar/templates/`
-- [ ] Proměnné `{{title}}`, `{{date}}`, `{{date:FORMAT}}`, `{{time}}`, `{{folder}}`, `{{cursor}}`
-- [ ] Prompty `{{prompt:Otázka}}`, výběr ze seznamu `{{select:a|b|c}}`
-- [ ] JS v šabloně `{{js: … }}`
-- [ ] Automatická šablona podle složky
-- [ ] Vložení šablony do existující poznámky
+- [x] Šablony v `.samar/templates/`
+- [x] Proměnné `{{title}}`, `{{date}}`, `{{date:FORMAT}}`, `{{time}}`, `{{folder}}`, `{{cursor}}`
+- [x] Prompty `{{prompt:Otázka}}`, výběr ze seznamu `{{select:a|b|c}}`
+- [x] JS v šabloně `{{js: … }}`
+- [x] Automatická šablona podle složky
+- [x] Vložení šablony do existující poznámky
 
 ### 4.2 Denní poznámky
 - [ ] Denní, týdenní a měsíční poznámky (cesta s datem + šablona)

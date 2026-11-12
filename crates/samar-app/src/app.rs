@@ -36,6 +36,7 @@ mod settings;
 mod table;
 mod task_dialog;
 mod tasks;
+mod templates;
 mod time;
 pub(crate) mod tree;
 mod views;
@@ -229,6 +230,8 @@ pub(crate) enum Message {
     PanelTab(bars::PanelTab),
     /// Editor vlastností a panel tagů.
     Meta(meta::MetaMessage),
+    /// Dialog otázek šablony.
+    Template(templates::TemplateMessage),
 }
 
 /// Položky kontextového menu stromu.
@@ -379,6 +382,8 @@ pub(crate) struct Samar {
     pub(crate) overlay: Option<palette::Overlay>,
     /// Otevřený dialog úkolu.
     pub(crate) task_dialog: Option<task_dialog::TaskDialog>,
+    /// Šablona čekající na odpovědi na otázky.
+    pub(crate) template_dialog: Option<templates::TemplateDialog>,
 }
 
 impl Samar {
@@ -462,6 +467,7 @@ impl Samar {
             close_blocked: false,
             overlay: None,
             task_dialog: None,
+            template_dialog: None,
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
             find: None,
             completion: None,
@@ -656,7 +662,7 @@ impl Samar {
             Message::CloseMenu => self.menu = None,
             Message::MenuPick(item, path) => return self.menu_pick(item, path),
             Message::PromptInput(text) => self.prompt_input = text,
-            Message::PromptSubmit => self.prompt_submit(),
+            Message::PromptSubmit => return self.prompt_submit(),
             Message::PromptCancel => {
                 self.prompt = None;
                 self.prompt_input.clear();
@@ -801,6 +807,7 @@ impl Samar {
                 }
             }
             Message::Meta(message) => self.meta_message(message),
+            Message::Template(message) => self.template_message(message),
             Message::CompletionPick(index) => self.accept_completion(Some(index)),
             Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
             Message::ActivateTab(index) => {
@@ -988,6 +995,9 @@ impl Samar {
             Key::Named(Named::Escape) if self.settings.is_some() && self.overlay.is_none() => {
                 Some(Message::Settings(settings::SettingsMessage::Close))
             }
+            Key::Named(Named::Escape) if self.template_dialog.is_some() => {
+                Some(Message::Template(templates::TemplateMessage::Cancel))
+            }
             Key::Named(Named::Escape) if self.task_dialog.is_some() => {
                 Some(Message::TaskDialog(task_dialog::DialogMessage::Cancel))
             }
@@ -1161,6 +1171,9 @@ impl Samar {
         }
         if let Some(window) = &self.settings {
             return stack![panes, self.settings_view(window)].into();
+        }
+        if let Some(dialog) = &self.template_dialog {
+            return stack![panes, self.template_dialog_view(dialog)].into();
         }
         match &self.task_dialog {
             Some(dialog) => stack![panes, self.task_dialog_view(dialog)].into(),

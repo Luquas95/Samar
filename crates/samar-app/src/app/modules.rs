@@ -33,6 +33,7 @@ pub(crate) const NOTE_TOOLBAR: &str = "note-toolbar";
 pub(crate) const EMOJI: &str = "emoji";
 pub(crate) const LINK_PREVIEW: &str = "link-preview";
 pub(crate) const FOLDER_NOTES: &str = "folder-notes";
+pub(crate) const TEMPLATES: &str = "templates";
 
 /// Panely pravého panelu, které patří modulům.
 pub(crate) const PANEL_OUTLINE: &str = "outline";
@@ -237,9 +238,29 @@ fn folder_notes(ctx: &mut ModuleCtx) {
     });
 }
 
+fn templates(ctx: &mut ModuleCtx) {
+    ctx.command("template-insert", "Šablona: vložit do poznámky…", "");
+    ctx.setting(Setting {
+        key: "templates.folder",
+        section: TEMPLATES,
+        label: "Složka šablon",
+        description: "Složka se šablonami od kořene vaultu.",
+        kind: Kind::Text,
+        default: Value::Text(samar_core::TEMPLATES_FOLDER.to_owned()),
+    });
+    ctx.setting(Setting {
+        key: "templates.default",
+        section: TEMPLATES,
+        label: "Výchozí šablona",
+        description: "Šablona nové poznámky, na kterou neplatí žádné pravidlo [[templates.rule]] (prázdné = žádná).",
+        kind: Kind::Text,
+        default: Value::Text(String::new()),
+    });
+}
+
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 16] = [
+    let all: [(bool, Builtin); 17] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -425,6 +446,18 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                     &[],
                 ),
                 register: folder_notes,
+            },
+        ),
+        (
+            cfg!(feature = "templates"),
+            Builtin {
+                manifest: manifest(
+                    TEMPLATES,
+                    "Šablony",
+                    "Šablony v .samar/templates: proměnné, otázky, JS, šablona podle složky.",
+                    &[],
+                ),
+                register: templates,
             },
         ),
     ];
