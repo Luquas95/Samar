@@ -276,6 +276,31 @@ pub struct TaskOptions {
     pub statuses: Vec<TaskStatusDef>,
 }
 
+/// Zapíše `[modules] id = enabled` do `config.toml` vaultu; komentáře, pořadí a ostatní
+/// volby zůstanou (`toml_edit`). Soubor, který nejde rozebrat, se nepřepíše.
+pub fn write_module(vault: &Vault, id: &str, enabled: bool) -> Result<(), String> {
+    let path = vault.config_file();
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    let mut document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e| format!("{} nejde upravit: {e}", path.display()))?;
+    let modules = document
+        .entry("modules")
+        .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
+        .as_table_mut()
+        .ok_or_else(|| format!("{}: „modules“ není tabulka", path.display()))?;
+    modules.insert(id, toml_edit::value(enabled));
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    crate::atomic::write_atomic(&path, document.to_string().as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Sekce `[pomodoro]`: délky fází v minutách.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 struct PomodoroSection {
@@ -406,6 +431,9 @@ pub struct VaultConfig {
     /// `long-break-every = 4`.
     #[serde(default)]
     pomodoro: PomodoroSection,
+    /// Zapnuté a vypnuté moduly: `[modules] tasks = false` (ADR 0009).
+    #[serde(default)]
+    modules: BTreeMap<String, toml::Value>,
 }
 
 impl VaultConfig {
@@ -479,6 +507,21 @@ impl VaultConfig {
     /// Ukazovat počet slov a znaků ve stavovém řádku? (`[status] word-count`, výchozí ano.)
     pub fn word_count(&self) -> bool {
         self.status.word_count.unwrap_or(true)
+    }
+
+    /// Zapnutí modulů z `[modules]` a varování k hodnotám, které nejsou `true`/`false`.
+    pub fn modules(&self) -> (BTreeMap<String, bool>, Vec<String>) {
+        let mut modules = BTreeMap::new();
+        let mut warnings = Vec::new();
+        for (id, value) in &self.modules {
+            match value.as_bool() {
+                Some(on) => {
+                    modules.insert(id.clone(), on);
+                }
+                None => warnings.push(format!("Moduly: „{id}“ musí být true nebo false.")),
+            }
+        }
+        (modules, warnings)
     }
 
     /// Délky fází Pomodora; chybějící nebo nesmyslná hodnota (0, víc než 4 hodiny) je výchozí.
@@ -830,5 +873,28 @@ mod tests {
         assert_eq!(settings.work, 50);
         assert_eq!(settings.short_break, 5);
         assert_eq!(settings.long_break_every, 2);
+    }
+
+    #[test]
+    fn modules_are_read_and_written_with_comments_kept() {
+        let (_dir, vault) =
+            vault_with("# můj komentář\n[modules]\ntasks = false\nkanban = \"ne\"\n");
+        let (modules, warnings) = VaultConfig::load(&vault).modules();
+        assert_eq!(modules, BTreeMap::from([("tasks".to_owned(), false)]));
+        assert_eq!(warnings.len(), 1);
+        write_module(&vault, "tasks", true).expect("zápis");
+        write_module(&vault, "toc", false).expect("zápis");
+        let text = fs::read_to_string(vault.config_file()).expect("soubor");
+        assert!(text.starts_with("# můj komentář\n"), "{text}");
+        let (modules, _) = VaultConfig::load(&vault).modules();
+        assert_eq!(modules.get("tasks"), Some(&true));
+        assert_eq!(modules.get("toc"), Some(&false));
+
+        let (_dir, vault) = vault_with("");
+        fs::remove_file(vault.config_file()).ok();
+        write_module(&vault, "x", false).expect("nový soubor");
+        assert_eq!(VaultConfig::load(&vault).modules().0.get("x"), Some(&false));
+        let (_dir, vault) = vault_with("rozbité = [");
+        assert!(write_module(&vault, "x", false).is_err());
     }
 }
