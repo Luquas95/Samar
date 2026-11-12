@@ -24,3 +24,18 @@ folder = "Šablony"
 [[templates.rule]]
 folder = "Projekty"
 template = "projekt"
+
+# Denní, týdenní a měsíční poznámky (4.2): složka, formát názvu (moment.js) a šablona.
+# Kalendář je záložka pravého panelu.
+[daily-notes]
+folder = "Denní"
+format = "YYYY-MM-DD"
+template = "denní"
+
+[weekly-notes]
+folder = "Denní/Týdny"
+format = "GGGG-[W]WW"
+
+[monthly-notes]
+folder = "Denní/Měsíce"
+format = "YYYY-MM"

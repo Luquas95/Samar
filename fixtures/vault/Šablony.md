@@ -3,7 +3,8 @@
 Šablony jsou poznámky ve složce šablon (výchozí `.samar/templates/`, tady `Šablony/`, viz
 `fixtures/current-view-config.toml`). Nová poznámka ve složce `Projekty/` dostane šablonu
 [[Šablony/projekt|projekt]]; [[Šablony/schůzka|schůzku]] vložíš do otevřené poznámky příkazem
-„Šablona: vložit do poznámky…“.
+„Šablona: vložit do poznámky…“. Denní poznámka (příkaz „Denní poznámka: dnes“ nebo klik
+v záložce Kalendář) vzniká ze šablony [[Šablony/denní|denní]] ve složce `Denní/`.
 
 | Značka | Výsledek |
 |---|---|
