@@ -15,6 +15,7 @@
 mod date;
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use chrono::NaiveDateTime;
 pub use date::format_date;
@@ -24,6 +25,9 @@ use samar_script::{Limits, ScriptValue};
 pub const DATE_FORMAT: &str = "YYYY-MM-DD";
 /// Výchozí formát `{{time}}`.
 pub const TIME_FORMAT: &str = "HH:mm";
+
+/// Nejdelší celkový čas všech skriptů jedné šablony (jeden skript má nejvýš [`Limits`]).
+pub const SCRIPTS_TIME: Duration = Duration::from_secs(2);
 
 /// Na co se šablona ptá před vyplněním.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,6 +174,7 @@ pub fn render(template: &str, context: &Context, answers: &BTreeMap<String, Stri
     let mut text = String::new();
     let mut cursor = None;
     let mut errors = Vec::new();
+    let deadline = Instant::now() + SCRIPTS_TIME;
     for piece in pieces(template) {
         match piece {
             Piece::Text(plain) => text.push_str(plain),
@@ -190,7 +195,7 @@ pub fn render(template: &str, context: &Context, answers: &BTreeMap<String, Stri
                     let answer = answers.get(key).map(String::as_str).or(first);
                     text.push_str(answer.unwrap_or(""));
                 }
-                Tag::Js(code) => match run_js(code, context, answers) {
+                Tag::Js(code) => match run_js(code, context, answers, deadline) {
                     Ok(value) => text.push_str(&value),
                     Err(error) => errors.push(format!("{{{{js: … }}}}: {error}")),
                 },
@@ -210,7 +215,19 @@ fn run_js(
     code: &str,
     context: &Context,
     answers: &BTreeMap<String, String>,
+    deadline: Instant,
 ) -> Result<String, String> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(format!(
+            "skripty šablony běžely déle než {} s",
+            SCRIPTS_TIME.as_secs()
+        ));
+    }
+    let limits = Limits {
+        time: left.min(Limits::default().time),
+        ..Limits::default()
+    };
     let mut globals = BTreeMap::new();
     let mut here = BTreeMap::new();
     for (name, value) in [
@@ -239,7 +256,7 @@ fn run_js(
                 .collect(),
         ),
     );
-    samar_script::eval_to_string(code, &globals, Limits::default())
+    samar_script::eval_to_string(code, &globals, limits)
 }
 
 #[cfg(test)]
@@ -332,6 +349,14 @@ mod tests {
         );
         assert_eq!(out.text, "4 Web ACME 2026");
         assert!(out.errors.is_empty());
+        // Celkový čas skriptů je omezený, i když každý zvlášť se do limitu vejde.
+        let slow = "{{js: const t = Date.now(); while (Date.now() - t < 900) {} 1}}";
+        let out = fill(&slow.repeat(4));
+        assert!(
+            out.errors.iter().any(|e| e.contains("déle")),
+            "{:?}",
+            out.errors
+        );
         let out = fill("a{{js: throw new Error('rozbité')}}b");
         assert_eq!(out.text, "ab");
         assert!(out.errors[0].contains("rozbité"), "{:?}", out.errors);
