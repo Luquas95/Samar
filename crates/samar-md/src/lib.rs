@@ -15,6 +15,7 @@ mod highlight;
 mod inline;
 mod kanban;
 mod links;
+mod lint;
 mod properties;
 mod retag;
 mod rewrite;
@@ -40,6 +41,7 @@ pub use kanban::{
     Board, Card, KANBAN_PROPERTY, Lane, add_card, add_lane, is_kanban, move_card, toggle_card,
 };
 pub use links::{Completion, CompletionKind, block_range, completion_at, link_at, section_range};
+pub use lint::{LintRules, Linted, lint};
 pub use properties::{
     PropertyEntry, PropertyKind, PropertyValue, is_date, property_entries, remove_property,
     rename_property, set_property,

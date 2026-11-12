@@ -7,7 +7,8 @@
 //!   moment.js ([`format_date`]),
 //! - `{{cursor}}`: kam se po vložení postaví kurzor (značka zmizí),
 //! - `{{prompt:Otázka}}`: odpověď na otázku, `{{select:a|b|c}}`: výběr ze seznamu,
-//! - `{{js: kód}}`: výsledek skriptu v QuickJS (výraz nebo příkazy, hodnota posledního).
+//! - `{{js: kód}}`: výsledek skriptu v QuickJS (výraz nebo příkazy, hodnota posledního),
+//! - `{{field:sloupec}}`: hodnota sloupce importovaného záznamu (JSON/CSV import).
 //!
 //! Neznámá značka zůstane v textu, jak je. Vyplnění má dvě fáze: [`questions`] zjistí, na co se
 //! zeptat, a [`render`] s odpověďmi vytvoří text.
@@ -92,6 +93,7 @@ enum Tag<'a> {
     Prompt(&'a str),
     Select(&'a str),
     Js(&'a str),
+    Field(&'a str),
 }
 
 fn parse_tag(inner: &str) -> Option<Tag<'_>> {
@@ -111,6 +113,7 @@ fn parse_tag(inner: &str) -> Option<Tag<'_>> {
         ("prompt", Some(label)) if !label.trim().is_empty() => Tag::Prompt(label.trim()),
         ("select", Some(options)) if options.contains('|') => Tag::Select(options.trim()),
         ("js", Some(code)) => Tag::Js(code),
+        ("field", Some(name)) if !name.trim().is_empty() => Tag::Field(name.trim()),
         _ => return None,
     })
 }
@@ -187,7 +190,7 @@ pub fn render(template: &str, context: &Context, answers: &BTreeMap<String, Stri
                 Tag::Cursor => {
                     cursor.get_or_insert(text.len());
                 }
-                Tag::Prompt(label) => {
+                Tag::Prompt(label) | Tag::Field(label) => {
                     text.push_str(answers.get(label).map_or("", String::as_str));
                 }
                 Tag::Select(key) => {
@@ -336,6 +339,20 @@ mod tests {
         assert_eq!(
             render(template, &ctx, &answers).text,
             "ACME / vysoká / ACME / {{prompt: }}"
+        );
+    }
+
+    #[test]
+    fn fields_come_from_the_record_and_are_not_questions() {
+        let template = "# {{field:název}} ({{field: cena }} Kč) {{field:chybí}}";
+        assert!(questions(template).is_empty());
+        let record = BTreeMap::from([
+            ("název".to_owned(), "Kniha".to_owned()),
+            ("cena".to_owned(), "250".to_owned()),
+        ]);
+        assert_eq!(
+            render(template, &context("a.md"), &record).text,
+            "# Kniha (250 Kč) "
         );
     }
 
