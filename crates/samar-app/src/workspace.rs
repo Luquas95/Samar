@@ -6,7 +6,8 @@ use std::path::Path;
 
 use samar_core::{
     Conflict, EditorMode, EventKind, External, MODE_PROPERTY, NoteSession, PathList, SaveError,
-    SortMode, TreeEntry, TreeStyle, Vault, VaultConfig, VaultError, VaultEvent,
+    SortMode, TIMELOG_FILE, TimeLog, TreeEntry, TreeStyle, Vault, VaultConfig, VaultError,
+    VaultEvent,
 };
 use samar_index::rename_with_links;
 
@@ -118,6 +119,8 @@ pub struct Workspace {
     recent: PathList,
     /// Záložky (`.samar/bookmarks.toml`).
     bookmarks: PathList,
+    /// Měření času u úkolů (`.samar/timelog.toml`); `Err` = soubor nejde přečíst (nepřepíše se).
+    time_log: Result<TimeLog, String>,
     config: VaultConfig,
     /// Režim zvolený ručně (Ctrl+E, příkaz) u poznámky, dokud běží aplikace; má přednost před
     /// frontmatterem, pravidly i výchozím režimem.
@@ -167,6 +170,8 @@ impl Workspace {
             property_types,
             recent: PathList::load(&vault.cache_dir().join(RECENT_FILE)),
             bookmarks: PathList::load(&vault.samar_dir().join(BOOKMARKS_FILE)),
+            time_log: TimeLog::load(&vault.samar_dir().join(TIMELOG_FILE))
+                .map_err(|e| e.to_string()),
             config: VaultConfig::load(&vault),
             vault,
             note: None,
@@ -566,6 +571,11 @@ impl Workspace {
         self.recent.move_path(from, to);
         self.bookmarks.move_path(from, to);
         self.save_lists();
+        if let Ok(log) = &mut self.time_log
+            && log.move_note(from, to)
+        {
+            let _ = log.save(&self.vault.samar_dir().join(TIMELOG_FILE));
+        }
 
         self.expanded = self
             .expanded
@@ -764,6 +774,27 @@ impl Workspace {
         self.show(HOME, editor)?;
         self.tabs.open_new(HOME);
         Ok(())
+    }
+
+    /// Záznamy měření času, nebo důvod, proč je nejde přečíst.
+    pub fn time_log(&self) -> Result<&TimeLog, &str> {
+        self.time_log.as_ref().map_err(String::as_str)
+    }
+
+    /// Upraví záznamy měření času a uloží je. Rozbitý soubor se nepřepíše.
+    pub fn edit_time_log(&mut self, change: impl FnOnce(&mut TimeLog)) -> Result<(), String> {
+        let log = self
+            .time_log
+            .as_mut()
+            .map_err(|e| format!("Záznam času (.samar/{TIMELOG_FILE}) nejde přečíst: {e}"))?;
+        change(log);
+        log.save(&self.vault.samar_dir().join(TIMELOG_FILE))
+            .map_err(|e| e.to_string())
+    }
+
+    /// Délky fází Pomodora z `[pomodoro]`.
+    pub fn pomodoro_settings(&self) -> samar_core::PomodoroSettings {
+        self.config.pomodoro()
     }
 
     /// Otevře tab s pohledy na úkoly (nebo se na něj přepne).
