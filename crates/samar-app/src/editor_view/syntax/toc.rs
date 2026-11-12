@@ -68,9 +68,14 @@ impl Styler {
 
     /// Přepočítá obsah bloků `toc` a přestyluje ty, které se změnily.
     pub(super) fn refresh_tocs(&mut self, buffer: &mut Buffer, env: &Env) {
-        let opens: Vec<usize> = (0..self.marks.len())
-            .filter(|line| self.is_toc_open(*line))
-            .collect();
+        // Vypnutý modul obsahu: blok `toc` je obyčejný kód.
+        let opens: Vec<usize> = if env.blocks.contains("toc") {
+            (0..self.marks.len())
+                .filter(|line| self.is_toc_open(*line))
+                .collect()
+        } else {
+            Vec::new()
+        };
         if opens.is_empty() && self.tocs.is_empty() {
             return;
         }

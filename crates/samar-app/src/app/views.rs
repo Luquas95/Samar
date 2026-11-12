@@ -195,6 +195,10 @@ fn columns_of(task: &IndexedTask, by: KanbanBy) -> Vec<DropTarget> {
 impl Samar {
     /// Otevře tab s pohledy na úkoly.
     pub(super) fn open_tasks_view(&mut self) {
+        if !self.module_on(super::modules::TASK_VIEWS) {
+            self.notice = Some("Modul Pohledy na úkoly je vypnutý.".to_owned());
+            return;
+        }
         let Some(workspace) = &mut self.workspace else {
             return;
         };
@@ -331,9 +335,17 @@ impl Samar {
     /// Celý tab „Úkoly“: přepínač pohledů, filtr a obsah.
     pub(crate) fn tasks_view(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
+        if !self.module_on(super::modules::TASK_VIEWS) {
+            return container(self.label("Modul Pohledy na úkoly je vypnutý.", colors.muted))
+                .padding(12)
+                .into();
+        }
         let msg = |m: ViewMessage| Message::View(m);
         let mut kinds = row![].spacing(12).align_y(iced::Alignment::Center);
         for kind in ViewKind::ALL {
+            if kind == ViewKind::Time && !self.module_on(super::modules::TIME) {
+                continue;
+            }
             kinds = kinds.push(self.small_link(
                 kind.label(),
                 self.views.kind == kind,
@@ -361,7 +373,9 @@ impl Samar {
             header = header.push(filter);
         }
         let body = match self.filtered_tasks() {
-            _ if self.views.kind == ViewKind::Time => self.time_view(),
+            _ if self.views.kind == ViewKind::Time && self.module_on(super::modules::TIME) => {
+                self.time_view()
+            }
             Err(error) if self.views.kind != ViewKind::Agenda => {
                 self.label(format!("Chyba filtru: {error}"), colors.error)
             }
@@ -372,7 +386,7 @@ impl Samar {
                     ViewKind::Kanban => self.kanban_view(&tasks),
                     ViewKind::Calendar => self.calendar_view(&tasks),
                     ViewKind::Agenda => self.agenda_view(),
-                    ViewKind::Time => self.time_view(),
+                    ViewKind::Time => self.list_view(),
                 }
             }
         };
@@ -458,6 +472,7 @@ impl Samar {
             from,
         };
         let border = style::color(colors.border);
+        let timing = self.module_on(super::modules::TIME);
         let tracked = self.is_tracked(&task.path, &task.title);
         let track = self.small_link(
             if tracked { "■" } else { "⏱" },
@@ -467,28 +482,30 @@ impl Samar {
                 task: task.title.clone(),
             }),
         );
-        container(
-            row![
-                check,
-                mouse_area(content.width(Length::Fill))
-                    .on_press(Message::View(ViewMessage::DragStart(dragged)))
-                    .interaction(iced::mouse::Interaction::Grab),
-                track,
-            ]
-            .spacing(6)
-            .align_y(iced::Alignment::Start),
-        )
-        .padding([4, 6])
-        .width(Length::Fill)
-        .style(move |_| container::Style {
-            border: iced::Border {
-                color: border,
-                width: 1.0,
-                radius: 3.0.into(),
-            },
-            ..container::Style::default()
-        })
-        .into()
+        let mut line = row![
+            check,
+            mouse_area(content.width(Length::Fill))
+                .on_press(Message::View(ViewMessage::DragStart(dragged)))
+                .interaction(iced::mouse::Interaction::Grab),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Start);
+        // Měření času jen se zapnutým modulem Čas.
+        if timing {
+            line = line.push(track);
+        }
+        container(line)
+            .padding([4, 6])
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                border: iced::Border {
+                    color: border,
+                    width: 1.0,
+                    radius: 3.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
     }
 
     /// Cíl pro puštění karty: zvýrazní se, když nad ním je ukazatel s tahanou kartou.

@@ -53,6 +53,9 @@ pub(crate) struct BoardState {
 impl Samar {
     /// Cesta otevřené poznámky, je-li to nástěnka a má se ukázat jako nástěnka.
     pub(crate) fn board_note(&self) -> Option<String> {
+        if !self.module_on(super::modules::KANBAN) {
+            return None;
+        }
         let path = self
             .workspace
             .as_ref()?
@@ -66,10 +69,12 @@ impl Samar {
 
     /// Je otevřená poznámka nástěnka zobrazená jako Markdown?
     pub(crate) fn board_as_markdown(&self) -> bool {
-        self.workspace
-            .as_ref()
-            .and_then(|ws| ws.note())
-            .is_some_and(|note| self.board.markdown.contains(note.relative()))
+        self.module_on(super::modules::KANBAN)
+            && self
+                .workspace
+                .as_ref()
+                .and_then(|ws| ws.note())
+                .is_some_and(|note| self.board.markdown.contains(note.relative()))
             && samar_md::is_kanban(&self.editor.editor().text())
     }
 

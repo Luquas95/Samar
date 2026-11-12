@@ -151,6 +151,9 @@ impl Samar {
 
     /// Lišta poznámky nad editorem; bez položek není vidět.
     pub(crate) fn note_toolbar(&self) -> Option<Element<'_, Message>> {
+        if !self.module_on(super::modules::NOTE_TOOLBAR) {
+            return None;
+        }
         let items = self.toolbar_items_for_note();
         if items.is_empty() {
             return None;
@@ -190,6 +193,7 @@ impl Samar {
     pub(crate) fn selection_toolbar(&self) -> Option<Element<'_, Message>> {
         let editor = self.editor.editor();
         if !self.bars.selection
+            || !self.module_on(super::modules::SELECTION_TOOLBAR)
             || !self.editor.is_editable()
             || self.editor.is_suspended()
             || editor.has_multiple_cursors()
@@ -257,7 +261,7 @@ impl Samar {
 
     /// Počet slov a znaků pro stavový řádek (s výběrem jen výběru).
     pub(crate) fn word_count_text(&self) -> Option<String> {
-        if !self.bars.word_count {
+        if !self.bars.word_count || !self.module_on(super::modules::WORD_COUNT) {
             return None;
         }
         Some(match self.editor.selection_stats() {

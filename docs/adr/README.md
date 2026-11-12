@@ -27,6 +27,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0021](0021-dotazy-na-ukoly-a-dialog-ukolu.md) | Dotazy na úkoly v `samar-query` nad úkoly z indexu v paměti, dialog úkolu přepisuje celý řádek | Přijato |
 | [0022](0022-pohledy-na-ukoly-a-nastenka-kanban.md) | Pohledy na úkoly v tabu „Úkoly“ nad úkoly z indexu, nástěnka Kanban jako zobrazení poznámky | Přijato |
 | [0023](0023-pomodoro-a-mereni-casu.md) | Pomodoro v aplikaci, měření času u úkolů v `.samar/timelog.toml` | Přijato |
+| [0024](0024-registr-modulu.md) | Registr modulů: čistá registrace, zapnutí v `[modules]`, Cargo feature na modul | Přijato |
 
 ## Jak přidat ADR
 
