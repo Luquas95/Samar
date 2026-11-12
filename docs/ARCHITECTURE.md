@@ -50,7 +50,7 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
     zkratky (`[keys]`, např. `quick-switcher = "Alt+O"`, prázdný text akci odpojí;
     akce: `quick-switcher`, `command-palette`, `search`, `home`, `close-tab`, `next-tab`,
     `previous-tab`, `history-back`, `history-forward`, `focus-other-group` (F6), `split-right`, `split-down`,
-    `close-group`, `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`,
+    `close-group`, `tasks-view` (Ctrl+Shift+U), `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`,
     `task-postpone-week`, `task-priority-up`, `task-priority-down`, `toggle-mode` (Ctrl+E), `find` (Ctrl+F), `replace` (Ctrl+H), `find-next` (F3), `find-previous` (Shift+F3), `toggle-reading` (Ctrl+Shift+E); `split-right`, `split-down` a
     `close-group` jsou bez výchozí zkratky, dostupné v paletě příkazů), `homepage`
   - `theme.toml`: barvy a fonty (viz [DESIGN.md](DESIGN.md))
@@ -449,6 +449,15 @@ Rozhodnutí v [ADR 0020](adr/0020-syntaxe-ukolu-stavy-opakovani-zavislosti.md).
   Upraví úkol na řádku kurzoru, jinak vytvoří nový. Řádek skládá `samar_md::TaskFields`.
 - **Příkazy** (paleta a `[keys]`): `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L),
   `task-postpone-day`, `task-postpone-week`, `task-priority-up`, `task-priority-down`.
+- **Pohledy** ([ADR 0022](adr/0022-pohledy-na-ukoly-a-nastenka-kanban.md), `app/views.rs`): tab
+  „Úkoly“ (`tasks-view`, Ctrl+Shift+U, pseudo-cesta `:úkoly`) s přepínačem Seznam | Kanban |
+  Kalendář | Agenda a filtrem v jazyce dotazů (pokyny oddělené `;`). Kanban má sloupce podle
+  stavu, tagu nebo nadpisu, kalendář měsíc a týden, agenda sekce Po termínu, Dnes, Zítra
+  a Příštích 7 dní. Přetažení karty změní stav, tag, sekci nebo termín přímo v poznámce
+  (`Workspace::edit_task_in_file`, `samar_md::retag_task_line`, `move_task_to_heading`).
+- **Nástěnka Kanban** (`samar-md/src/kanban.rs`, `app/board.rs`): poznámka s `kanban-plugin` ve
+  frontmatteru (formát pluginu Kanban) se ukáže jako nástěnka; přetahování karet, zaškrtnutí,
+  nové karty a sloupce jako jedna úprava textu editoru, přepínač na Markdown.
 
 ```toml
 [tasks]
