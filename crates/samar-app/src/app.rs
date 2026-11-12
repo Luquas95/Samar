@@ -32,6 +32,7 @@ mod modules;
 mod palette;
 mod panel;
 mod preview;
+mod settings;
 mod table;
 mod task_dialog;
 mod tasks;
@@ -212,6 +213,12 @@ pub(crate) enum Message {
     Time(time::TimeMessage),
     /// Zapnutí nebo vypnutí modulu z palety.
     ToggleModule(modules::ModuleToggle),
+    /// Otevře okno Nastavení (Ctrl+,).
+    OpenSettings,
+    /// Zpráva okna Nastavení.
+    Settings(settings::SettingsMessage),
+    /// Soubor nastavení se změnil na disku (ruční úprava).
+    ConfigChanged,
     /// Otevře pohled „Čas“ v tabu Úkoly.
     OpenTimeView,
     /// Položka lišty poznámky (index v `[[toolbar.item]]`).
@@ -331,6 +338,10 @@ pub(crate) struct Samar {
     time: time::TimeState,
     /// Vestavěné moduly a které jsou zapnuté (ADR 0009).
     modules: samar_core::Registry,
+    /// Otevřené okno Nastavení.
+    pub(crate) settings: Option<settings::SettingsWindow>,
+    /// Globální `config.toml` (`None` v testech, aby nečetly nastavení uživatele).
+    global_config: Option<PathBuf>,
     pub(crate) index_status: IndexStatus,
     /// Chyba mimo otevřenou poznámku (např. vault nejde otevřít).
     pub(crate) notice: Option<String>,
@@ -378,6 +389,7 @@ impl Samar {
         let theme_path = theme_env.clone().or_else(samar_theme::default_path);
         let (mut app, _) = Self::with_theme_path(theme_path, "");
         app.theme_override = theme_env.is_some();
+        app.global_config = samar_core::settings::global_config_path();
 
         app.recent_path = RecentVaults::default_path();
         if let Some(Ok(mut recent)) = app.recent_path.as_deref().map(RecentVaults::load) {
@@ -438,6 +450,8 @@ impl Samar {
             board: board::BoardState::default(),
             time: time::TimeState::default(),
             modules: modules::registry(),
+            settings: None,
+            global_config: None,
             index_status: IndexStatus::Idle,
             notice: None,
             menu: None,
@@ -545,6 +559,13 @@ impl Samar {
         }
         if self.autosave.is_pending() {
             subscriptions.push(Subscription::run_with(AUTOSAVE_POLL, ticks));
+        }
+        // Ruční úprava config.toml (vaultu i globálního) se projeví hned.
+        if let Some(workspace) = &self.workspace {
+            let (global, vault) = workspace.config_files();
+            let mut files = vec![vault];
+            files.extend(global.map(ToOwned::to_owned));
+            subscriptions.push(Subscription::run_with(files, watch_config));
         }
         // Pomodoro a měření času: odpočet ve stavovém řádku po sekundách.
         if self.time_running() {
@@ -659,6 +680,9 @@ impl Samar {
             Message::Board(message) => self.board_message(message),
             Message::Time(message) => self.time_message(message),
             Message::ToggleModule(toggle) => self.toggle_module(&toggle),
+            Message::OpenSettings => return self.open_settings(),
+            Message::Settings(message) => self.settings_message(message),
+            Message::ConfigChanged => self.reload_config(),
             Message::OpenTimeView => {
                 self.open_tasks_view();
                 self.views.show(views::ViewKind::Time);
@@ -850,7 +874,7 @@ impl Samar {
                 Some("Rozpracovanou poznámku nejde uložit, vyřeš to ve stavovém řádku.".into());
             return Task::none();
         }
-        match Workspace::open(path) {
+        match Workspace::open_with(path, self.global_config.clone()) {
             Ok(workspace) => {
                 let root = workspace.vault().root().to_owned();
                 if !self.theme_override {
@@ -954,6 +978,9 @@ impl Samar {
             Key::Named(Named::ArrowDown) if popup && !handled => Some(Message::CompletionMove(1)),
             Key::Named(Named::Enter | Named::Tab) if popup && !handled => {
                 Some(Message::CompletionAccept)
+            }
+            Key::Named(Named::Escape) if self.settings.is_some() && self.overlay.is_none() => {
+                Some(Message::Settings(settings::SettingsMessage::Close))
             }
             Key::Named(Named::Escape) if self.task_dialog.is_some() => {
                 Some(Message::TaskDialog(task_dialog::DialogMessage::Cancel))
@@ -1123,10 +1150,15 @@ impl Samar {
         .style(|_| style::splits(&self.theme))
         .width(Length::Fill)
         .height(Length::Fill);
-        match (&self.overlay, &self.task_dialog) {
-            (Some(overlay), _) => stack![panes, self.overlay_view(overlay)].into(),
-            (None, Some(dialog)) => stack![panes, self.task_dialog_view(dialog)].into(),
-            (None, None) => panes.into(),
+        if let Some(overlay) = &self.overlay {
+            return stack![panes, self.overlay_view(overlay)].into();
+        }
+        if let Some(window) = &self.settings {
+            return stack![panes, self.settings_view(window)].into();
+        }
+        match &self.task_dialog {
+            Some(dialog) => stack![panes, self.task_dialog_view(dialog)].into(),
+            None => panes.into(),
         }
     }
 }
@@ -1198,6 +1230,29 @@ fn watch_theme(path: &PathBuf) -> impl Stream<Item = Message> + use<> {
         };
         while let Some(theme) = rx.next().await {
             if output.send(Message::ThemeReloaded(theme)).await.is_err() {
+                break;
+            }
+        }
+    })
+}
+
+/// Proud změn souborů nastavení; watcher žije, dokud běží tento stream.
+#[expect(
+    clippy::ptr_arg,
+    reason = "`Subscription::run_with` vyžaduje `fn(&D)` pro `D = Vec<PathBuf>`"
+)]
+fn watch_config(files: &Vec<PathBuf>) -> impl Stream<Item = Message> + use<> {
+    let files = files.clone();
+    stream::channel(4, async move |mut output| {
+        let (tx, mut rx) = mpsc::unbounded();
+        let watcher = samar_core::watch_files(&files, move || {
+            let _ = tx.unbounded_send(());
+        });
+        let Ok(_watcher) = watcher else {
+            return;
+        };
+        while rx.next().await.is_some() {
+            if output.send(Message::ConfigChanged).await.is_err() {
                 break;
             }
         }

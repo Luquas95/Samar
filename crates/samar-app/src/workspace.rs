@@ -122,6 +122,12 @@ pub struct Workspace {
     /// Měření času u úkolů (`.samar/timelog.toml`); `Err` = soubor nejde přečíst (nepřepíše se).
     time_log: Result<TimeLog, String>,
     config: VaultConfig,
+    /// Globální `config.toml` (`None` = bez globální vrstvy, např. v testech).
+    global_config: Option<std::path::PathBuf>,
+    /// Obě vrstvy nastavení pro okno Nastavení.
+    layers: samar_core::settings::Layers,
+    /// Varování z načtení nastavení (rozbitý soubor, migrace).
+    config_warnings: Vec<String>,
     /// Režim zvolený ručně (Ctrl+E, příkaz) u poznámky, dokud běží aplikace; má přednost před
     /// frontmatterem, pravidly i výchozím režimem.
     modes: BTreeMap<String, EditorMode>,
@@ -162,8 +168,16 @@ fn valid_name(name: &str) -> Result<&str, String> {
 }
 
 impl Workspace {
+    #[cfg(test)]
     pub fn open(path: &Path) -> Result<Self, VaultError> {
+        Self::open_with(path, None)
+    }
+
+    /// Otevře vault s globální konfigurací `global` (vault má přednost).
+    pub fn open_with(path: &Path, global: Option<std::path::PathBuf>) -> Result<Self, VaultError> {
         let vault = Vault::open(path)?;
+        let (config, layers, config_warnings) =
+            VaultConfig::load_layered(global.as_deref(), &vault);
         let style = TreeStyle::load(&vault);
         let property_types = samar_core::PropertyTypes::load(&vault);
         let mut workspace = Self {
@@ -172,7 +186,10 @@ impl Workspace {
             bookmarks: PathList::load(&vault.samar_dir().join(BOOKMARKS_FILE)),
             time_log: TimeLog::load(&vault.samar_dir().join(TIMELOG_FILE))
                 .map_err(|e| e.to_string()),
-            config: VaultConfig::load(&vault),
+            config,
+            global_config: global,
+            layers,
+            config_warnings,
             vault,
             note: None,
             tabs: Tabs::default(),
@@ -790,6 +807,30 @@ impl Workspace {
         change(log);
         log.save(&self.vault.samar_dir().join(TIMELOG_FILE))
             .map_err(|e| e.to_string())
+    }
+
+    /// Znovu načte nastavení z obou souborů (po úpravě v okně Nastavení nebo ručně).
+    pub fn reload_config(&mut self) {
+        let (config, layers, warnings) =
+            VaultConfig::load_layered(self.global_config.as_deref(), &self.vault);
+        self.config = config;
+        self.layers = layers;
+        self.config_warnings = warnings;
+    }
+
+    /// Vrstvy nastavení (globální a vaultu).
+    pub fn layers(&self) -> &samar_core::settings::Layers {
+        &self.layers
+    }
+
+    /// Varování z posledního načtení nastavení.
+    pub fn config_warnings(&self) -> &[String] {
+        &self.config_warnings
+    }
+
+    /// Soubory nastavení: globální (je-li) a vaultu.
+    pub fn config_files(&self) -> (Option<&Path>, std::path::PathBuf) {
+        (self.global_config.as_deref(), self.vault.config_file())
     }
 
     /// Zapnutí modulů z `[modules]` a varování k chybným hodnotám.
