@@ -28,6 +28,8 @@ Jednotné pojmy pro kód, dokumentaci i issues. V kódu se používá anglický 
 | **Dialog úkolu** | `TaskDialog` | Okno pro vytvoření a úpravu úkolu po polích (`TaskFields`). |
 | **Pohled na úkoly** | `ViewKind` | Seznam, kanban, kalendář nebo agenda úkolů celého vaultu v tabu „Úkoly“. |
 | **Nástěnka** | `Board` | Poznámka ve formátu pluginu Kanban (`kanban-plugin`): sloupce `##` s kartami `- [ ]`. |
+| **Pomodoro** | `Pomodoro` | Časovač práce a přestávek (fáze Práce, krátká a dlouhá přestávka). |
+| **Záznam času** | `TimeLog` | Změřený čas u úkolů v `.samar/timelog.toml` (poznámka, úkol, od–do). |
 | **Šablona** | `Template` | Poznámka v `.samar/templates/`, ze které vzniká nová poznámka. |
 | **Denní poznámka** | `DailyNote` | Poznámka vázaná na datum, vytvořená ze šablony. |
 | **Folder note** | `FolderNote` | Poznámka popisující složku, otevře se klikem na složku. |
