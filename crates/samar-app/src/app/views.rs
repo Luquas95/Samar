@@ -25,10 +25,18 @@ pub(crate) enum ViewKind {
     Kanban,
     Calendar,
     Agenda,
+    /// Pomodoro a měření času.
+    Time,
 }
 
 impl ViewKind {
-    const ALL: [Self; 4] = [Self::List, Self::Kanban, Self::Calendar, Self::Agenda];
+    const ALL: [Self; 5] = [
+        Self::List,
+        Self::Kanban,
+        Self::Calendar,
+        Self::Agenda,
+        Self::Time,
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -36,6 +44,7 @@ impl ViewKind {
             Self::Kanban => "Kanban",
             Self::Calendar => "Kalendář",
             Self::Agenda => "Agenda",
+            Self::Time => "Čas",
         }
     }
 }
@@ -119,6 +128,13 @@ pub(crate) struct Views {
     anchor: NaiveDate,
     dragged: Option<Dragged>,
     hover: Option<DropTarget>,
+}
+
+impl Views {
+    /// Přepne na pohled `kind`.
+    pub(crate) fn show(&mut self, kind: ViewKind) {
+        self.kind = kind;
+    }
 }
 
 impl Default for Views {
@@ -341,10 +357,11 @@ impl Samar {
             .align_y(iced::Alignment::Center),
         ]
         .spacing(8);
-        if self.views.kind != ViewKind::Agenda {
+        if !matches!(self.views.kind, ViewKind::Agenda | ViewKind::Time) {
             header = header.push(filter);
         }
         let body = match self.filtered_tasks() {
+            _ if self.views.kind == ViewKind::Time => self.time_view(),
             Err(error) if self.views.kind != ViewKind::Agenda => {
                 self.label(format!("Chyba filtru: {error}"), colors.error)
             }
@@ -355,6 +372,7 @@ impl Samar {
                     ViewKind::Kanban => self.kanban_view(&tasks),
                     ViewKind::Calendar => self.calendar_view(&tasks),
                     ViewKind::Agenda => self.agenda_view(),
+                    ViewKind::Time => self.time_view(),
                 }
             }
         };
@@ -440,12 +458,22 @@ impl Samar {
             from,
         };
         let border = style::color(colors.border);
+        let tracked = self.is_tracked(&task.path, &task.title);
+        let track = self.small_link(
+            if tracked { "■" } else { "⏱" },
+            tracked,
+            Message::Time(super::time::TimeMessage::Track {
+                note: task.path.clone(),
+                task: task.title.clone(),
+            }),
+        );
         container(
             row![
                 check,
                 mouse_area(content.width(Length::Fill))
                     .on_press(Message::View(ViewMessage::DragStart(dragged)))
                     .interaction(iced::mouse::Interaction::Grab),
+                track,
             ]
             .spacing(6)
             .align_y(iced::Alignment::Start),
@@ -538,7 +566,8 @@ impl Samar {
             }
         }
         list = list.push(self.label(format!("Úkolů: {}", result.total), colors.muted));
-        self.scroll(list.max_width(900))
+        // Pravý okraj, aby tlačítko ⏱ nezakrýval posuvník.
+        self.scroll(list.max_width(900).padding(iced::Padding::ZERO.right(14)))
     }
 
     /// Kanban: sloupce podle stavu, tagu nebo nadpisu; karty jde přetáhnout mezi sloupci.
@@ -781,7 +810,7 @@ impl Samar {
                 list = list.push(self.task_card(task, None, false));
             }
         }
-        self.scroll(list)
+        self.scroll(list.padding(iced::Padding::ZERO.right(14)))
     }
 }
 

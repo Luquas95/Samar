@@ -742,6 +742,7 @@ impl Samar {
             )),
         }
 
+        items.extend(self.time_status());
         if let Some(notice) = &self.notice {
             items.push(part(notice.clone(), style::color(colors.error)));
         }

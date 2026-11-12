@@ -276,6 +276,40 @@ pub struct TaskOptions {
     pub statuses: Vec<TaskStatusDef>,
 }
 
+/// Sekce `[pomodoro]`: délky fází v minutách.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct PomodoroSection {
+    #[serde(default)]
+    work: Option<u32>,
+    #[serde(default, rename = "short-break")]
+    short_break: Option<u32>,
+    #[serde(default, rename = "long-break")]
+    long_break: Option<u32>,
+    /// Po kolika pomodorech přijde dlouhá přestávka.
+    #[serde(default, rename = "long-break-every")]
+    long_break_every: Option<u32>,
+}
+
+/// Délky fází Pomodora (minuty) a počet pomodor do dlouhé přestávky.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PomodoroSettings {
+    pub work: u32,
+    pub short_break: u32,
+    pub long_break: u32,
+    pub long_break_every: u32,
+}
+
+impl Default for PomodoroSettings {
+    fn default() -> Self {
+        Self {
+            work: 25,
+            short_break: 5,
+            long_break: 15,
+            long_break_every: 4,
+        }
+    }
+}
+
 /// Co položka lišty poznámky udělá.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolbarCommand {
@@ -368,6 +402,10 @@ pub struct VaultConfig {
     /// Úkoly: `[tasks] done-date = true`, `recurrence-position = "above"`, `[[tasks.status]]`.
     #[serde(default)]
     tasks: TasksSection,
+    /// Pomodoro: `[pomodoro] work = 25`, `short-break = 5`, `long-break = 15`,
+    /// `long-break-every = 4`.
+    #[serde(default)]
+    pomodoro: PomodoroSection,
 }
 
 impl VaultConfig {
@@ -441,6 +479,21 @@ impl VaultConfig {
     /// Ukazovat počet slov a znaků ve stavovém řádku? (`[status] word-count`, výchozí ano.)
     pub fn word_count(&self) -> bool {
         self.status.word_count.unwrap_or(true)
+    }
+
+    /// Délky fází Pomodora; chybějící nebo nesmyslná hodnota (0, víc než 4 hodiny) je výchozí.
+    pub fn pomodoro(&self) -> PomodoroSettings {
+        let defaults = PomodoroSettings::default();
+        let pick = |value: Option<u32>, default: u32, max: u32| {
+            value.filter(|v| (1..=max).contains(v)).unwrap_or(default)
+        };
+        let section = &self.pomodoro;
+        PomodoroSettings {
+            work: pick(section.work, defaults.work, 240),
+            short_break: pick(section.short_break, defaults.short_break, 240),
+            long_break: pick(section.long_break, defaults.long_break, 240),
+            long_break_every: pick(section.long_break_every, defaults.long_break_every, 20),
+        }
     }
 
     /// Volby úkolů a varování k chybným vlastním stavům (ty se přeskočí).
@@ -762,5 +815,20 @@ mod tests {
             }]
         );
         assert_eq!(warnings.len(), 2, "{warnings:?}");
+    }
+
+    #[test]
+    fn pomodoro_defaults_and_overrides() {
+        let (_dir, vault) = vault_with("");
+        assert_eq!(
+            VaultConfig::load(&vault).pomodoro(),
+            PomodoroSettings::default()
+        );
+        let (_dir, vault) =
+            vault_with("[pomodoro]\nwork = 50\nshort-break = 0\nlong-break-every = 2\n");
+        let settings = VaultConfig::load(&vault).pomodoro();
+        assert_eq!(settings.work, 50);
+        assert_eq!(settings.short_break, 5);
+        assert_eq!(settings.long_break_every, 2);
     }
 }

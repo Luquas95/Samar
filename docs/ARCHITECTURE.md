@@ -50,13 +50,14 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
     zkratky (`[keys]`, např. `quick-switcher = "Alt+O"`, prázdný text akci odpojí;
     akce: `quick-switcher`, `command-palette`, `search`, `home`, `close-tab`, `next-tab`,
     `previous-tab`, `history-back`, `history-forward`, `focus-other-group` (F6), `split-right`, `split-down`,
-    `close-group`, `tasks-view` (Ctrl+Shift+U), `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`,
+    `close-group`, `tasks-view` (Ctrl+Shift+U), `time-view`, `task-track`, `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`,
     `task-postpone-week`, `task-priority-up`, `task-priority-down`, `toggle-mode` (Ctrl+E), `find` (Ctrl+F), `replace` (Ctrl+H), `find-next` (F3), `find-previous` (Shift+F3), `toggle-reading` (Ctrl+Shift+E); `split-right`, `split-down` a
     `close-group` jsou bez výchozí zkratky, dostupné v paletě příkazů), `homepage`
   - `theme.toml`: barvy a fonty (viz [DESIGN.md](DESIGN.md))
   - `templates/`: šablony
   - `scripts/`: sdílené JS moduly pro bloky v poznámkách
   - `extensions/`: Wasm komponenty
+  - `timelog.toml`: změřený čas u úkolů (viz [ADR 0023](adr/0023-pomodoro-a-mereni-casu.md))
   - `types.toml`: typy vlastností frontmatteru pro celý vault (viz [ADR 0019](adr/0019-vlastnosti-tagy-a-poznamky-slozek.md))
   - `tree.toml`: ikony a barvy souborů a složek ve stromu (viz [ADR 0011](adr/0011-ikony-a-barvy-ve-stromu.md))
   - `bookmarks.toml`: záložky (seznam cest poznámek), vzniká při první záložce
@@ -458,6 +459,20 @@ Rozhodnutí v [ADR 0020](adr/0020-syntaxe-ukolu-stavy-opakovani-zavislosti.md).
 - **Nástěnka Kanban** (`samar-md/src/kanban.rs`, `app/board.rs`): poznámka s `kanban-plugin` ve
   frontmatteru (formát pluginu Kanban) se ukáže jako nástěnka; přetahování karet, zaškrtnutí,
   nové karty a sloupce jako jedna úprava textu editoru, přepínač na Markdown.
+
+- **Čas** ([ADR 0023](adr/0023-pomodoro-a-mereni-casu.md), `app/time.rs`): pohled „Čas“ v tabu
+  Úkoly (`time-view`) s Pomodorem (Práce, krátká a dlouhá přestávka; spustit, pauza, přeskočit,
+  znovu) a měřením času u úkolů (⏱ na kartách, příkaz `task-track`). Záznamy jsou
+  v `.samar/timelog.toml` (`samar_core::TimeLog`), souhrny za dnešek a týden (po dnech
+  a úkolech). Stavový řádek ukazuje 🍅 zbývající čas a ⏱ běžící měření.
+
+  ```toml
+  [pomodoro]
+  work = 25                      # minuty práce
+  short-break = 5
+  long-break = 15
+  long-break-every = 4           # dlouhá přestávka po každých 4 pomodorech
+  ```
 
 ```toml
 [tasks]
