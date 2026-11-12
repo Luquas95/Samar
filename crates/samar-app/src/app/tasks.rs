@@ -237,6 +237,12 @@ impl Samar {
 
     /// Zeptá se indexu na úkoly vaultu (po synchronizaci a každé změně).
     pub(super) fn refresh_tasks(&mut self) {
+        if !self
+            .modules
+            .wants(super::modules::TASKS, samar_core::ModuleEvent::IndexUpdated)
+        {
+            return;
+        }
         if let Some(id) = self.ask_index(Lookup::Tasks, Pending::Tasks) {
             self.tasks.request = id;
         }
