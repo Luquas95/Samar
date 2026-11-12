@@ -1,0 +1,244 @@
+use chrono::NaiveDate;
+use samar_index::IndexedTask;
+use samar_md::TaskStatuses;
+
+use super::*;
+
+fn today() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 11, 11).expect("datum")
+}
+
+/// Úkol `- [status] title` v poznámce `path` s volitelnými poli.
+fn task(path: &str, line: usize, status: char, text: &str) -> IndexedTask {
+    let doc = samar_md::parse(&format!("- [{status}] {text}\n"));
+    let t = &doc.tasks[0];
+    IndexedTask {
+        path: path.to_owned(),
+        line,
+        depth: 0,
+        parent: None,
+        status,
+        title: t.title.clone(),
+        text: t.text.clone(),
+        due: t.due.clone(),
+        scheduled: t.scheduled.clone(),
+        start: t.start.clone(),
+        created: t.created.clone(),
+        done: t.done.clone(),
+        cancelled: t.cancelled.clone(),
+        priority: t.priority.map(|p| p as u8),
+        recurrence: t.recurrence.clone(),
+        id: t.id.clone(),
+        depends_on: t.dependencies(),
+        heading: None,
+    }
+}
+
+fn vault() -> Vec<IndexedTask> {
+    vec![
+        task(
+            "Práce/Plán.md",
+            1,
+            ' ',
+            "Napsat zprávu #práce 📅 2026-11-12 ⏫",
+        ),
+        task(
+            "Práce/Plán.md",
+            2,
+            'x',
+            "Odeslat fakturu ✅ 2026-11-10 📅 2026-11-09",
+        ),
+        task("Domov.md", 3, '/', "Uklidit #domov 📅 2026-11-20"),
+        task(
+            "Domov.md",
+            4,
+            ' ',
+            "Koupit mléko 🔁 every week ⏳ 2026-11-11",
+        ),
+        task("Domov.md", 5, '-', "Zrušená věc"),
+        task("Práce/Plán.md", 6, ' ', "Čeká na A ⛔ a1 🔽"),
+        task("Práce/Plán.md", 7, ' ', "A 🆔 a1 📅 2026-11-30"),
+    ]
+}
+
+/// Popisy úkolů ve výsledku dotazu, po skupinách.
+fn run(source: &str) -> Vec<(Vec<String>, Vec<String>)> {
+    let statuses = TaskStatuses::default();
+    let context = Context {
+        today: today(),
+        file: Some("Domov.md"),
+        statuses: &statuses,
+    };
+    let query = TaskQuery::parse(source, &context);
+    assert!(query.errors.is_empty(), "{:?}", query.errors);
+    let tasks = vault();
+    query
+        .run(&tasks, &context)
+        .groups
+        .into_iter()
+        .map(|g| {
+            (
+                g.names,
+                g.tasks.iter().map(|i| tasks[*i].title.clone()).collect(),
+            )
+        })
+        .collect()
+}
+
+fn titles(source: &str) -> Vec<String> {
+    run(source).into_iter().flat_map(|(_, t)| t).collect()
+}
+
+#[test]
+fn date_expressions() {
+    let day = |text: &str| parse_date(text, today()).map(|(a, b)| (a.to_string(), b.to_string()));
+    let one = |d: &str| Some((d.to_owned(), d.to_owned()));
+    assert_eq!(day("today"), one("2026-11-11"));
+    assert_eq!(day("tomorrow"), one("2026-11-12"));
+    assert_eq!(day("in two weeks"), one("2026-11-25"));
+    assert_eq!(day("3 days ago"), one("2026-11-08"));
+    assert_eq!(day("next monday"), one("2026-11-16"));
+    assert_eq!(
+        day("this week"),
+        Some(("2026-11-09".into(), "2026-11-15".into()))
+    );
+    assert_eq!(
+        day("next month"),
+        Some(("2026-12-01".into(), "2026-12-31".into()))
+    );
+    assert_eq!(day("2026-01-05"), one("2026-01-05"));
+    assert_eq!(day("someday"), None);
+}
+
+#[test]
+fn default_order_is_status_due_priority_path() {
+    assert_eq!(
+        titles(""),
+        [
+            "Uklidit #domov",
+            "Napsat zprávu #práce",
+            "A",
+            "Koupit mléko",
+            "Čeká na A",
+            "Odeslat fakturu",
+            "Zrušená věc",
+        ]
+    );
+}
+
+#[test]
+fn filters() {
+    assert_eq!(titles("not done").len(), 5);
+    assert_eq!(titles("done"), ["Odeslat fakturu", "Zrušená věc"]);
+    assert_eq!(
+        titles("due before 2026-11-15\nnot done"),
+        ["Napsat zprávu #práce"]
+    );
+    assert_eq!(titles("due tomorrow"), ["Napsat zprávu #práce"]);
+    assert_eq!(
+        titles("due in this week"),
+        ["Napsat zprávu #práce", "Odeslat fakturu"]
+    );
+    assert_eq!(titles("due before in two weeks\nnot done").len(), 2);
+    assert_eq!(titles("scheduled today"), ["Koupit mléko"]);
+    assert_eq!(
+        titles("no due date\nnot done"),
+        ["Koupit mléko", "Čeká na A"]
+    );
+    assert_eq!(titles("happens on 2026-11-11"), ["Koupit mléko"]);
+    assert_eq!(titles("priority is high"), ["Napsat zprávu #práce"]);
+    assert_eq!(titles("priority is below none"), ["Čeká na A"]);
+    assert_eq!(titles("tag includes #práce"), ["Napsat zprávu #práce"]);
+    assert_eq!(titles("has tags").len(), 2);
+    assert_eq!(titles("path includes Práce/").len(), 4);
+    assert_eq!(titles("path includes {{query.file.path}}").len(), 3);
+    assert_eq!(titles("description includes MLÉKO"), ["Koupit mléko"]);
+    assert_eq!(titles("description does not include a").len(), 3);
+    assert_eq!(titles("is recurring"), ["Koupit mléko"]);
+    assert_eq!(titles("is blocked"), ["Čeká na A"]);
+    assert_eq!(titles("is blocking"), ["A"]);
+    assert_eq!(titles("status.type is IN_PROGRESS"), ["Uklidit #domov"]);
+    assert_eq!(titles("status.name includes zruš"), ["Zrušená věc"]);
+}
+
+#[test]
+fn boolean_filters() {
+    assert_eq!(
+        titles("(due tomorrow) OR (is recurring)"),
+        ["Napsat zprávu #práce", "Koupit mléko"]
+    );
+    assert_eq!(
+        titles("(path includes Domov) AND NOT (done)"),
+        ["Uklidit #domov", "Koupit mléko"]
+    );
+    assert_eq!(
+        titles("NOT ((has due date) OR (done))"),
+        ["Koupit mléko", "Čeká na A"]
+    );
+}
+
+#[test]
+fn sorting_grouping_and_limits() {
+    assert_eq!(
+        titles("not done\nsort by description reverse")[..2],
+        ["Uklidit #domov", "Napsat zprávu #práce"]
+    );
+    assert_eq!(
+        titles("not done\nsort by description"),
+        [
+            "A",
+            "Čeká na A",
+            "Koupit mléko",
+            "Napsat zprávu #práce",
+            "Uklidit #domov"
+        ]
+    );
+    assert_eq!(
+        titles("not done\nsort by priority\nlimit 1"),
+        ["Napsat zprávu #práce"]
+    );
+    let groups = run("not done\ngroup by filename");
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].0, ["Domov"]);
+    assert_eq!(groups[1].0, ["Plán"]);
+    let groups = run("group by tags");
+    let names: Vec<_> = groups.iter().map(|g| g.0[0].clone()).collect();
+    assert_eq!(names, ["#domov", "#práce", "(bez tagů)"]);
+    let groups = run("not done\ngroup by due");
+    assert_eq!(
+        groups.first().map(|g| g.0[0].as_str()),
+        Some("2026-11-12 čtvrtek")
+    );
+    assert_eq!(groups.last().map(|g| g.0[0].as_str()), Some("Bez data"));
+    let groups = run("group by status.type\ngroup by folder");
+    assert_eq!(groups[0].0, ["Rozpracováno", "/"]);
+    let groups = run("group by filename\nlimit groups 1");
+    assert!(groups.iter().all(|g| g.1.len() == 1));
+}
+
+#[test]
+fn layout_options_and_errors() {
+    let statuses = TaskStatuses::default();
+    let context = Context {
+        today: today(),
+        file: None,
+        statuses: &statuses,
+    };
+    let query = TaskQuery::parse(
+        "# komentář\nshort mode\nhide backlink\nhide due date\nhide edit button\nexplain\n\
+         nesmysl\nsort by barvy\n(due today) AND",
+        &context,
+    );
+    assert!(query.short && query.hide_backlink && query.explain);
+    assert!(query.hidden.contains(&Field::Due));
+    assert_eq!(query.errors.len(), 3, "{:?}", query.errors);
+    let tasks = vault();
+    let line = task_line(&tasks[0], &query);
+    assert_eq!(line, "Napsat zprávu #práce ⏫");
+    let full = TaskQuery::default();
+    assert_eq!(
+        task_line(&tasks[3], &full),
+        "Koupit mléko 🔁 every week ⏳ 2026-11-11"
+    );
+    assert_eq!(tags_of("a #b/c d#e #1 #x-y"), ["b/c", "x-y"]);
+}

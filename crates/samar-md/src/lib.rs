@@ -48,8 +48,9 @@ pub use table::{
     formula_line, new_table, table_from_clipboard, table_line,
 };
 pub use task::{
-    MonthDay, NewInstance, Priority, Recurrence, StatusKind, Task, TaskStatus, TaskStatuses,
-    ToggleOptions, Unit, dependencies, set_task_status, task_status_at, toggle_task,
+    MonthDay, NewInstance, Priority, Recurrence, StatusKind, Task, TaskFields, TaskStatus,
+    TaskStatuses, ToggleOptions, Unit, dependencies, edit_task_line, priority_emoji,
+    set_task_status, task_status_at, toggle_task,
 };
 pub use toc::{TocItem, TocOptions, toc_items};
 pub use wrap::{Wrap, toggle_wrap};
@@ -180,7 +181,10 @@ pub fn parse(text: &str) -> Document {
                     }
                     MdTag::Item => {
                         let parent = items.iter().rev().find_map(|t| *t);
-                        let task = task::parse_item(text, range.clone(), items.len(), parent);
+                        let mut task = task::parse_item(text, range.clone(), items.len(), parent);
+                        if let Some(task) = &mut task {
+                            task.heading = doc.headings.last().map(|h| h.text.clone());
+                        }
                         items.push(task.as_ref().map(|_| doc.tasks.len()));
                         doc.tasks.extend(task);
                     }
