@@ -79,9 +79,9 @@ je vždy zapnuté. Všechno ostatní je modul.
 
 ```rust
 pub trait Module {
-    fn manifest(&self) -> &Manifest;          // id, název, popis, závislosti, výchozí stav
-    fn settings(&self) -> SettingsSchema;     // vlastní sekce v Nastavení
-    fn init(&mut self, ctx: &mut ModuleCtx);  // volá se jen u zapnutého modulu
+    fn manifest(&self) -> &Manifest;              // id, název, popis, závislosti, výchozí stav
+    fn register(&self, ctx: &mut ModuleCtx);      // příkazy, zkratky, panely, bloky, události
+    fn init(&mut self) {}                         // volá se jen u zapnutého modulu
     fn shutdown(&mut self) {}
 }
 ```
@@ -101,6 +101,13 @@ statblocks = false
 
 - Zapnutí a vypnutí za běhu bez restartu. Závislosti se kontrolují: vypnutí modulu,
   na kterém závisí jiný zapnutý, si vyžádá potvrzení.
+- **Implementace** ([ADR 0024](adr/0024-registr-modulu.md)): `samar_core::{Module, Registry}`,
+  vestavěné moduly v `samar-app/src/app/modules.rs`: `word-count` (vzor), `tasks`,
+  `task-views`, `time`, `kanban`, `toc`, `outline`, `properties`, `tags`, `tables`,
+  `highlightr`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`.
+  Modul registruje (`register`) příkazy, panely, bloky a události; registr skryje příkazy
+  a zkratky vypnutých modulů, jejich záložky panelu, a jejich bloky vykreslí jako kód. Za běhu
+  se přepíná v paletě („Modul: zapnout/vypnout …“), změna se zapíše do `[modules]`.
 - Cargo features (`--no-default-features --features tasks,mermaid`) umožní moduly vynechat při kompilaci.
 - Moduly komunikují jen přes `ModuleCtx` a události, nikdy přímým voláním jiného modulu.
 

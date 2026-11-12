@@ -41,6 +41,7 @@ Jednotné pojmy pro kód, dokumentaci i issues. V kódu se používá anglický 
 | **Jádro** | `core` | Funkce, které nejdou vypnout: vault, index, editor, navigace, nastavení. |
 | **Modul** | `Module` | Vestavěná vypínatelná funkce mimo jádro (úkoly, mermaid, kanban…). Viz ADR 0009. |
 | **Manifest** | `Manifest` | Popis modulu: id, název, závislosti, výchozí stav. |
+| **Registr modulů** | `Registry` | Vestavěné moduly, které jsou zapnuté, a co zaregistrovaly (příkazy, panely, bloky, události). |
 | **Rozšíření** | `Extension` | Wasm komponenta od uživatele nebo třetí strany, běží v sandboxu. Není to modul. |
 | **Skript** | `Script` | JS kód v bloku ` ```samar-js ` nebo v šabloně, běží v QuickJS. |
 | **Renderer** | `Renderer` | Kód, který vykreslí blok kódu daného jazyka (mermaid, math…) nativně. |
