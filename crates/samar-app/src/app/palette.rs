@@ -7,6 +7,7 @@ use samar_core::fuzzy_match;
 use samar_index::SearchHit;
 
 use super::format::FormatAction;
+use super::modules::ModuleToggle;
 use super::table::TableAction;
 use super::tasks::TaskCommand;
 use super::{MenuItem, Message, Samar};
@@ -223,6 +224,8 @@ enum Target {
     /// Příkaz tabulky.
     Table(TableAction),
     Task(TaskCommand),
+    /// Zapnutí nebo vypnutí modulu.
+    Module(ModuleToggle),
     /// Emoji k vložení.
     Emoji(String),
 }
@@ -459,11 +462,36 @@ impl Samar {
                         snippet: String::new(),
                     }
                 }))
+                // Příkazy vypnutých modulů v paletě nejsou.
+                .filter(|entry| self.palette_entry_enabled(&entry.target))
+                .chain(self.module_commands().into_iter().map(|(label, toggle)| Entry {
+                    target: Target::Module(toggle),
+                    label,
+                    detail: String::new(),
+                    positions: Vec::new(),
+                    snippet: String::new(),
+                }))
                 .collect(),
         };
         self.menu = None;
         self.overlay = Some(Overlay::new(kind, candidates));
         operation::focus(input_id())
+    }
+
+    /// Je položka palety dostupná se zapnutými moduly?
+    fn palette_entry_enabled(&self, target: &Target) -> bool {
+        match target {
+            Target::Command(command) => command.action().is_none_or(|a| self.action_enabled(a)),
+            Target::Table(action) => action
+                .shortcut_action()
+                .is_none_or(|a| self.action_enabled(a)),
+            Target::Task(command) => self.action_enabled(command.shortcut_action()),
+            Target::Format(action) => match action {
+                FormatAction::Wrap(_) => true,
+                _ => self.module_on(super::modules::HIGHLIGHTR),
+            },
+            Target::Note(_) | Target::Module(_) | Target::Emoji(_) => true,
+        }
     }
 
     pub(super) fn overlay_input(&mut self, query: String) {
@@ -533,6 +561,7 @@ impl Samar {
             Some(Target::Format(action)) => self.update(Message::Format(*action)),
             Some(Target::Table(action)) => self.update(Message::Table(*action)),
             Some(Target::Task(command)) => self.update(Message::TaskCommand(*command)),
+            Some(Target::Module(toggle)) => self.update(Message::ToggleModule(toggle.clone())),
             Some(Target::Emoji(emoji)) => {
                 let emoji = emoji.clone();
                 self.insert_text(&emoji);
@@ -678,6 +707,7 @@ mod tests {
                 Target::Format(action) => action.label(),
                 Target::Table(action) => action.label().to_owned(),
                 Target::Task(command) => command.label().to_owned(),
+                Target::Module(toggle) => toggle.id.to_owned(),
                 Target::Emoji(emoji) => emoji.clone(),
             })
             .collect()

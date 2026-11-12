@@ -1555,3 +1555,23 @@ fn tasks_block_shows_query_results_and_handles_clicks() {
     broken.set_mode(EditorMode::Source);
     assert!(query_rows(&broken).1.is_empty());
 }
+
+#[test]
+fn blocks_of_disabled_modules_are_plain_code() {
+    let mut state = live("úvod\n# Nadpis\n```toc\n```\n```tasks\nnot done\n```");
+    let rendered = |state: &EditorState| {
+        state
+            .decorations()
+            .iter()
+            .filter(|d| {
+                matches!(d, Decor::TocEntry { .. })
+                    || matches!(d, Decor::Label { text, .. } if text.ends_with("úkolů"))
+            })
+            .count()
+    };
+    assert_eq!(rendered(&state), 2);
+    state.set_blocks(std::collections::BTreeSet::new());
+    assert_eq!(rendered(&state), 0);
+    state.set_blocks(std::collections::BTreeSet::from(["toc"]));
+    assert_eq!(rendered(&state), 1);
+}

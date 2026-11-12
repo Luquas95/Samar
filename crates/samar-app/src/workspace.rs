@@ -792,6 +792,11 @@ impl Workspace {
             .map_err(|e| e.to_string())
     }
 
+    /// Zapnutí modulů z `[modules]` a varování k chybným hodnotám.
+    pub fn modules(&self) -> (BTreeMap<String, bool>, Vec<String>) {
+        self.config.modules()
+    }
+
     /// Délky fází Pomodora z `[pomodoro]`.
     pub fn pomodoro_settings(&self) -> samar_core::PomodoroSettings {
         self.config.pomodoro()
