@@ -258,3 +258,37 @@ fn deeply_nested_filters_are_an_error_not_a_crash() {
     let ok = format!("{}done{}", "(".repeat(20), ")".repeat(20));
     assert!(TaskQuery::parse(&ok, &context).errors.is_empty());
 }
+
+/// Každý blok `tasks` ve fixturách vaultu se rozebere bez chyb.
+#[test]
+fn fixture_queries_parse_without_errors() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vault");
+    let statuses = TaskStatuses::default();
+    let context = Context {
+        today: today(),
+        file: Some("Dotazy na úkoly.md"),
+        statuses: &statuses,
+    };
+    let mut blocks = 0;
+    for name in ["Dotazy na úkoly.md", "Úkoly.md"] {
+        let text = std::fs::read_to_string(dir.join(name)).expect("fixtura");
+        let mut source: Option<String> = None;
+        for line in text.lines() {
+            match (&mut source, line.trim()) {
+                (None, "```tasks") => source = Some(String::new()),
+                (Some(query), "```") => {
+                    let parsed = TaskQuery::parse(query, &context);
+                    assert!(parsed.errors.is_empty(), "{name}: {:?}", parsed.errors);
+                    blocks += 1;
+                    source = None;
+                }
+                (Some(query), line) => {
+                    query.push_str(line);
+                    query.push('\n');
+                }
+                (None, _) => {}
+            }
+        }
+    }
+    assert!(blocks >= 7);
+}
