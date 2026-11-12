@@ -80,7 +80,9 @@ má v Samaru vestavěný ekvivalent. Sloupec **Fáze** odkazuje na [ROADMAP.md](
 
 - Soubory v `vault/.samar/templates/`, obyčejný Markdown.
 - Proměnné: `{{title}}`, `{{date}}`, `{{date:YYYY-MM-DD}}`, `{{time}}`, `{{folder}}`, `{{cursor}}`.
-- Prompty: `{{prompt:Název projektu}}` se zeptá při vytvoření.
+- Prompty: `{{prompt:Název projektu}}` se zeptá při vytvoření, `{{select:a|b|c}}` nabídne výběr.
 - JS v šabloně: `{{js: ... }}` (QuickJS, stejné API jako bloky).
-- Pravidla: šablona podle složky (nová poznámka v `DEV_PROJECTS/` → šablona `projekt`).
+- Pravidla: šablona podle složky (nová poznámka v `DEV_PROJECTS/` → šablona `projekt`),
+  `[[templates.rule]]` v `config.toml`.
+- Vložení šablony do otevřené poznámky: příkaz „Šablona: vložit do poznámky…“.
 - Denní poznámky jsou šablona + cesta s datem.
