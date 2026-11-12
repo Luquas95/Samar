@@ -3,7 +3,7 @@ use std::time::Instant;
 use iced::advanced::mouse::click;
 use iced::{Font, Point, Size};
 
-use super::state::Motion;
+use super::state::{Decor, Motion};
 use samar_core::EditorMode;
 
 use super::{Action, EditorState, TaskSettings};
@@ -725,26 +725,26 @@ fn labels(state: &EditorState) -> Vec<(String, Option<usize>)> {
         .decorations()
         .into_iter()
         .filter_map(|decor| match decor {
-            super::state::Decor::Label { text, fold, .. } => Some((text, fold)),
+            Decor::Label { text, fold, .. } => Some((text, fold)),
             _ => None,
         })
         .collect()
 }
 
-fn count(state: &EditorState, wanted: fn(&super::state::Decor) -> bool) -> usize {
+fn count(state: &EditorState, wanted: fn(&Decor) -> bool) -> usize {
     state.decorations().iter().filter(|d| wanted(d)).count()
 }
 
-fn is_rule(decor: &super::state::Decor) -> bool {
-    matches!(decor, super::state::Decor::Rule(_))
+fn is_rule(decor: &Decor) -> bool {
+    matches!(decor, Decor::Rule(_))
 }
 
-fn is_panel(decor: &super::state::Decor) -> bool {
-    matches!(decor, super::state::Decor::Panel(_))
+fn is_panel(decor: &Decor) -> bool {
+    matches!(decor, Decor::Panel(_))
 }
 
-fn is_bar(decor: &super::state::Decor) -> bool {
-    matches!(decor, super::state::Decor::Bar(..))
+fn is_bar(decor: &Decor) -> bool {
+    matches!(decor, Decor::Bar(..))
 }
 
 #[test]
@@ -755,7 +755,7 @@ fn a_rule_is_drawn_as_a_line_until_the_cursor_enters_it() {
         .decorations()
         .into_iter()
         .find_map(|d| match d {
-            super::state::Decor::Rule(rect) => Some(rect),
+            Decor::Rule(rect) => Some(rect),
             _ => None,
         })
         .expect("čára");
@@ -787,7 +787,7 @@ fn copy_buttons(state: &EditorState) -> Vec<(String, usize, bool)> {
         .decorations()
         .into_iter()
         .filter_map(|decor| match decor {
-            super::state::Decor::Copy {
+            Decor::Copy {
                 text, line, done, ..
             } => Some((text, line, done)),
             _ => None,
@@ -1083,7 +1083,7 @@ fn label_texts(state: &EditorState) -> Vec<String> {
         .decorations()
         .into_iter()
         .filter_map(|decor| match decor {
-            super::state::Decor::Label { text, .. } => Some(text),
+            Decor::Label { text, .. } => Some(text),
             _ => None,
         })
         .collect()
@@ -1252,7 +1252,7 @@ fn table_lines(state: &EditorState) -> usize {
     state
         .decorations()
         .iter()
-        .filter(|decor| matches!(decor, super::state::Decor::Grid(_)))
+        .filter(|decor| matches!(decor, Decor::Grid(_)))
         .count()
 }
 
@@ -1410,7 +1410,7 @@ fn toc_entries(state: &EditorState) -> Vec<(String, usize)> {
         .decorations()
         .into_iter()
         .filter_map(|decor| match decor {
-            super::state::Decor::TocEntry { text, line, .. } => Some((text, line)),
+            Decor::TocEntry { text, line, .. } => Some((text, line)),
             _ => None,
         })
         .collect()
@@ -1450,4 +1450,108 @@ fn source_mode_shows_the_toc_block_as_code() {
     let state = colored(TOC);
     assert!(toc_entries(&state).is_empty());
     assert!(state.layout_line_height(2) > 10.0);
+}
+
+/// Úkol z indexu pro testy bloku `tasks`.
+fn indexed(path: &str, line: usize, status: char, title: &str) -> samar_index::IndexedTask {
+    samar_index::IndexedTask {
+        path: path.to_owned(),
+        line,
+        depth: 0,
+        parent: None,
+        status,
+        title: title.to_owned(),
+        text: title.to_owned(),
+        due: None,
+        scheduled: None,
+        start: None,
+        created: None,
+        done: None,
+        cancelled: None,
+        priority: None,
+        recurrence: None,
+        id: None,
+        depends_on: Vec::new(),
+        heading: None,
+    }
+}
+
+/// Úkoly z výsledků bloků `tasks` a popisky (skupiny, počet).
+fn query_rows(state: &EditorState) -> (Vec<(String, Option<String>)>, Vec<String>) {
+    let mut tasks = Vec::new();
+    let mut labels = Vec::new();
+    for decor in state.decorations() {
+        match decor {
+            Decor::TaskEntry { text, backlink, .. } => tasks.push((text, backlink)),
+            Decor::Label { text, .. } => labels.push(text),
+            _ => {}
+        }
+    }
+    (tasks, labels)
+}
+
+#[test]
+fn tasks_block_shows_query_results_and_handles_clicks() {
+    let text = "úvod\n```tasks\nnot done\ngroup by filename\n```\n- [ ] Tady";
+    let mut state = live(text);
+    let settings = TaskSettings {
+        all: std::sync::Arc::new(vec![
+            indexed("Jinde.md", 3, ' ', "Venku"),
+            indexed("Jinde.md", 4, 'x', "Hotovo"),
+            indexed("Tady.md", 5, ' ', "Tady"),
+        ]),
+        done_date: false,
+        ..TaskSettings::default()
+    };
+    state.set_note_path(Some("Tady.md"));
+    state.set_tasks(std::sync::Arc::new(settings));
+    let (tasks, labels) = query_rows(&state);
+    assert_eq!(
+        tasks,
+        [
+            ("Venku".to_owned(), Some("Jinde".to_owned())),
+            ("Tady".to_owned(), Some("Tady".to_owned())),
+        ]
+    );
+    assert!(labels.contains(&"Jinde".to_owned()) && labels.contains(&"2 úkoly".to_owned()));
+
+    // Úkol z této poznámky se přepne v editoru, z jiné se předá aplikaci.
+    state.apply(Action::QueryToggle {
+        path: "Tady.md".into(),
+        line: 5,
+        text: "Tady".into(),
+    });
+    assert!(state.editor().text().ends_with("- [x] Tady"));
+    assert_eq!(state.take_task_request(), None);
+    state.apply(Action::QueryToggle {
+        path: "Jinde.md".into(),
+        line: 3,
+        text: "Venku".into(),
+    });
+    assert_eq!(
+        state.take_task_request(),
+        Some(super::TaskRequest::Toggle {
+            path: "Jinde.md".into(),
+            line: 3,
+            text: "Venku".into()
+        })
+    );
+    // Změněný řádek se nepřepne.
+    state.apply(Action::QueryToggle {
+        path: "Tady.md".into(),
+        line: 5,
+        text: "Něco jiného".into(),
+    });
+    assert!(state.editor().text().ends_with("- [x] Tady"));
+
+    // Chyba dotazu se ukáže v bloku, ve zdrojovém režimu se blok nevykreslí.
+    let mut broken = live("úvod\n```tasks\nnesmysl\n```");
+    broken.set_tasks(std::sync::Arc::new(TaskSettings::default()));
+    let (_, labels) = query_rows(&broken);
+    assert!(
+        labels.iter().any(|l| l.starts_with("Chyba dotazu")),
+        "{labels:?}"
+    );
+    broken.set_mode(EditorMode::Source);
+    assert!(query_rows(&broken).1.is_empty());
 }

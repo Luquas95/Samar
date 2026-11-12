@@ -9,14 +9,14 @@ use samar_md::{NewInstance, StatusKind, TaskStatus, TaskStatuses};
 
 use super::Samar;
 use super::links::Pending;
-use crate::editor_view::TaskSettings;
+use crate::editor_view::{Action, TaskRequest, TaskSettings};
 use crate::workspace::Workspace;
 
 /// Úkoly vaultu z indexu a číslo dotazu, na jehož odpověď se čeká.
 #[derive(Debug, Default)]
 pub(super) struct Tasks {
     pub request: u64,
-    pub all: Vec<IndexedTask>,
+    pub all: Arc<Vec<IndexedTask>>,
 }
 
 /// Volby úkolů z konfigurace vaultu a varování k chybným stavům.
@@ -41,6 +41,8 @@ fn settings_of(workspace: &Workspace) -> (TaskSettings, Vec<String>) {
             NewInstance::Below
         },
         open_ids: HashSet::new(),
+        all: Arc::default(),
+        today: chrono::Local::now().date_naive(),
     };
     (settings, warnings)
 }
@@ -62,6 +64,7 @@ impl Samar {
         };
         let (mut settings, warnings) = settings_of(workspace);
         settings.open_ids = open_ids(&self.tasks.all, &settings.statuses);
+        settings.all = self.tasks.all.clone();
         self.set_task_settings(settings);
         if !warnings.is_empty() && self.notice.is_none() {
             self.notice = Some(warnings.join(" "));
@@ -84,6 +87,34 @@ impl Samar {
         }
     }
 
+    /// Vyřídí klik na úkol ve výsledku bloku `tasks`.
+    pub(super) fn task_request(&mut self, request: TaskRequest) {
+        match request {
+            TaskRequest::Open { path, line } => {
+                self.open_note(&path);
+                let opened = self
+                    .workspace
+                    .as_ref()
+                    .and_then(Workspace::note)
+                    .is_some_and(|note| note.relative() == path);
+                if opened {
+                    self.editor.apply(Action::GotoLine(line));
+                }
+            }
+            TaskRequest::Toggle { path, line, text } => {
+                let settings = self.editor.tasks().clone();
+                let Some(workspace) = &mut self.workspace else {
+                    return;
+                };
+                if let Err(error) =
+                    workspace.toggle_task_in_file(&path, line, &text, &settings, &mut self.editor)
+                {
+                    self.notice = Some(error);
+                }
+            }
+        }
+    }
+
     /// Zeptá se indexu na úkoly vaultu (po synchronizaci a každé změně).
     pub(super) fn refresh_tasks(&mut self) {
         if let Some(id) = self.ask_index(Lookup::Tasks, Pending::Tasks) {
@@ -98,9 +129,11 @@ impl Samar {
         if id != self.tasks.request {
             return;
         }
-        self.tasks.all = tasks;
+        self.tasks.all = Arc::new(tasks);
         let mut settings = (**self.editor.tasks()).clone();
         settings.open_ids = open_ids(&self.tasks.all, &settings.statuses);
+        settings.all = self.tasks.all.clone();
+        settings.today = chrono::Local::now().date_naive();
         self.set_task_settings(settings);
     }
 }
