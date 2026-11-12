@@ -148,6 +148,12 @@ fn task_date(task: &IndexedTask) -> Option<NaiveDate> {
         .or_else(|| date(task.start.as_deref()))
 }
 
+/// Den úkolu v agendě: termín, jinak naplánování; naplánovaný úkol v minulosti patří na dnešek
+/// (po termínu je jen úkol s termínem). Začátek do agendy nepatří.
+fn agenda_date(task: &IndexedTask, today: NaiveDate) -> Option<NaiveDate> {
+    date(task.due.as_deref()).or_else(|| date(task.scheduled.as_deref()).map(|d| d.max(today)))
+}
+
 /// Sloupec úkolu v kanbanu (může být ve více sloupcích tagů).
 fn columns_of(task: &IndexedTask, by: KanbanBy) -> Vec<DropTarget> {
     match by {
@@ -389,8 +395,10 @@ impl Samar {
             line: task.line,
             text: task.title.clone(),
         });
+        let theme = self.theme.clone();
         let check = checkbox(kind == StatusKind::Done)
             .size(size * 0.9)
+            .style(move |_, status| style::checkbox(&theme, status))
             .on_toggle(move |_| toggle.clone());
         let mut meta: Vec<String> = Vec::new();
         if let Some(due) = &task.due {
@@ -407,12 +415,16 @@ impl Samar {
         } else {
             colors.muted
         };
-        let mut content = column![
-            text(task.title.clone())
-                .font(self.ui_font.font)
-                .size(size)
-                .color(style::color(title_color))
-        ];
+        let title = text(task.title.clone())
+            .font(self.ui_font.font)
+            .color(style::color(title_color));
+        // V měsíci je karta jen jeden řádek menším písmem.
+        let title = if compact {
+            title.size(size * 0.85).wrapping(text::Wrapping::None)
+        } else {
+            title.size(size)
+        };
+        let mut content = column![title];
         if !compact {
             content = content.push(
                 text(meta.join(" · "))
@@ -736,7 +748,7 @@ impl Samar {
             .all
             .iter()
             .filter(|t| statuses.kind(t.status).is_open())
-            .filter_map(|t| Some((t, task_date(t)?)))
+            .filter_map(|t| Some((t, agenda_date(t, today)?)))
             .collect();
         open.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.priority.cmp(&a.0.priority)));
         // Do které sekce den patří: 0 po termínu, 1 dnes, 2 zítra, 3 příštích 7 dní.
@@ -927,6 +939,34 @@ mod tests {
                 DropTarget::Tag(Some("p".into())),
                 DropTarget::Tag(Some("q".into()))
             ]
+        );
+    }
+
+    #[test]
+    fn agenda_uses_due_then_scheduled_and_ignores_start() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 12).expect("datum");
+        let task = |due: Option<&str>, scheduled: Option<&str>, start: Option<&str>| IndexedTask {
+            due: due.map(str::to_owned),
+            scheduled: scheduled.map(str::to_owned),
+            start: start.map(str::to_owned),
+            ..indexed_blank()
+        };
+        let day = |d: &str| NaiveDate::parse_from_str(d, DATE_FORMAT).ok();
+        assert_eq!(
+            agenda_date(&task(Some("2026-11-01"), None, None), today),
+            day("2026-11-01")
+        );
+        assert_eq!(
+            agenda_date(&task(None, Some("2026-11-01"), None), today),
+            Some(today)
+        );
+        assert_eq!(
+            agenda_date(&task(None, Some("2026-11-20"), None), today),
+            day("2026-11-20")
+        );
+        assert_eq!(
+            agenda_date(&task(None, None, Some("2026-11-01")), today),
+            None
         );
     }
 

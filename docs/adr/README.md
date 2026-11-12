@@ -25,6 +25,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0019](0019-vlastnosti-tagy-a-poznamky-slozek.md) | Editor vlastností přepisuje jen řádky klíče, typy v `types.toml`, tagy se přejmenovávají v souborech, poznámka složky uvnitř složky | Přijato |
 | [0020](0020-syntaxe-ukolu-stavy-opakovani-zavislosti.md) | Úkoly v syntaxi Tasks, stavy z `[tasks]`, opakování přes chrono, závislosti z indexu | Přijato |
 | [0021](0021-dotazy-na-ukoly-a-dialog-ukolu.md) | Dotazy na úkoly v `samar-query` nad úkoly z indexu v paměti, dialog úkolu přepisuje celý řádek | Přijato |
+| [0022](0022-pohledy-na-ukoly-a-nastenka-kanban.md) | Pohledy na úkoly v tabu „Úkoly“ nad úkoly z indexu, nástěnka Kanban jako zobrazení poznámky | Přijato |
 
 ## Jak přidat ADR
 
