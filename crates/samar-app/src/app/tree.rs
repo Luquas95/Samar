@@ -99,12 +99,12 @@ impl Samar {
         }
     }
 
-    pub(super) fn prompt_submit(&mut self) {
+    pub(super) fn prompt_submit(&mut self) -> Task<Message> {
         let Some(prompt) = self.prompt.take() else {
-            return;
+            return Task::none();
         };
         let Some(workspace) = &mut self.workspace else {
-            return;
+            return Task::none();
         };
         let name = std::mem::take(&mut self.prompt_input);
         // `Ok(Some(cesta))` otevře poznámku, `Err` nechá dotaz otevřený pro opravu.
@@ -125,6 +125,10 @@ impl Samar {
                 self.notice = None;
                 if let Some(path) = open {
                     self.open_note(&path);
+                    // Nová poznámka dostane šablonu podle složky.
+                    if matches!(prompt, Prompt::NewNote { .. }) {
+                        return self.apply_folder_template(&path);
+                    }
                 }
             }
             Err(error) => {
@@ -133,6 +137,7 @@ impl Samar {
                 self.prompt = Some(prompt);
             }
         }
+        Task::none()
     }
 
     pub(super) fn set_style(

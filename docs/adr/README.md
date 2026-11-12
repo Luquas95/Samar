@@ -29,6 +29,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0023](0023-pomodoro-a-mereni-casu.md) | Pomodoro v aplikaci, měření času u úkolů v `.samar/timelog.toml` | Přijato |
 | [0024](0024-registr-modulu.md) | Registr modulů: čistá registrace, zapnutí v `[modules]`, Cargo feature na modul | Přijato |
 | [0025](0025-schema-nastaveni-vrstvy-a-migrace.md) | Schéma nastavení v Rustu, dvě vrstvy `config.toml`, migrace přejmenovaných klíčů | Přijato |
+| [0026](0026-sablony-dvoufazove-vyplneni-a-quickjs.md) | Šablony se vyplňují ve dvou fázích, JS v šabloně běží v QuickJS, šablona podle složky v `[[templates.rule]]` | Přijato |
 
 ## Jak přidat ADR
 

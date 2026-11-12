@@ -35,6 +35,8 @@ pub(crate) enum OverlayKind {
     Search,
     /// Výběr emoji, které se vloží do poznámky.
     Emoji,
+    /// Výběr šablony, která se vloží do poznámky.
+    Template,
 }
 
 impl OverlayKind {
@@ -44,6 +46,7 @@ impl OverlayKind {
             Self::Palette => "Spustit příkaz…",
             Self::Search => "Hledat v poznámkách…",
             Self::Emoji => "Hledat emoji (anglicky)…",
+            Self::Template => "Vybrat šablonu…",
         }
     }
 }
@@ -73,13 +76,14 @@ pub(crate) enum Command {
     CycleSort,
     PickVault,
     InsertEmoji,
+    InsertTemplate,
     TasksView,
     TimeView,
     Settings,
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 25] = [
+    pub(crate) const ALL: [Self; 26] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -102,6 +106,7 @@ impl Command {
         Self::CycleSort,
         Self::PickVault,
         Self::InsertEmoji,
+        Self::InsertTemplate,
         Self::TasksView,
         Self::TimeView,
         Self::Settings,
@@ -131,6 +136,7 @@ impl Command {
             Self::CycleSort => "Změnit řazení stromu",
             Self::PickVault => "Otevřít jinou složku…",
             Self::InsertEmoji => "Vložit emoji…",
+            Self::InsertTemplate => "Šablona: vložit do poznámky…",
             Self::TasksView => "Úkoly: seznam, kanban, kalendář a agenda",
             Self::TimeView => "Čas: Pomodoro a měření času",
             Self::Settings => "Nastavení…",
@@ -157,6 +163,7 @@ impl Command {
             Self::Back => "history-back",
             Self::Forward => "history-forward",
             Self::InsertEmoji => "insert-emoji",
+            Self::InsertTemplate => "template-insert",
             Self::TasksView => "tasks-view",
             Self::TimeView => "time-view",
             Self::Settings => "settings",
@@ -188,6 +195,7 @@ impl Command {
             Self::CycleSort => Message::CycleSort,
             Self::PickVault => Message::PickVault,
             Self::InsertEmoji => Message::OpenOverlay(OverlayKind::Emoji),
+            Self::InsertTemplate => Message::OpenOverlay(OverlayKind::Template),
             Self::TasksView => Message::OpenTasksView,
             Self::TimeView => Message::OpenTimeView,
             Self::Settings => Message::OpenSettings,
@@ -247,6 +255,8 @@ enum Target {
     Module(ModuleToggle),
     /// Emoji k vložení.
     Emoji(String),
+    /// Šablona k vložení (název).
+    Template(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -429,6 +439,26 @@ impl Samar {
                 Vec::new()
             }
             OverlayKind::Emoji => Vec::new(),
+            OverlayKind::Template => {
+                let Some(workspace) = &self.workspace else {
+                    return Task::none();
+                };
+                let names = workspace.template_names();
+                if names.is_empty() {
+                    self.notice = Some("Ve složce šablon nejsou žádné šablony.".into());
+                    return Task::none();
+                }
+                names
+                    .into_iter()
+                    .map(|name| Entry {
+                        label: name.clone(),
+                        target: Target::Template(name),
+                        detail: String::new(),
+                        positions: Vec::new(),
+                        snippet: String::new(),
+                    })
+                    .collect()
+            }
             OverlayKind::Palette => Command::ALL
                 .iter()
                 .map(|command| Entry {
@@ -509,7 +539,7 @@ impl Samar {
                 FormatAction::Wrap(_) => true,
                 _ => self.module_on(super::modules::HIGHLIGHTR),
             },
-            Target::Note(_) | Target::Module(_) | Target::Emoji(_) => true,
+            Target::Note(_) | Target::Module(_) | Target::Emoji(_) | Target::Template(_) => true,
         }
     }
 
@@ -581,6 +611,14 @@ impl Samar {
             Some(Target::Table(action)) => self.update(Message::Table(*action)),
             Some(Target::Task(command)) => self.update(Message::TaskCommand(*command)),
             Some(Target::Module(toggle)) => self.update(Message::ToggleModule(toggle.clone())),
+            Some(Target::Template(name)) => {
+                let name = name.clone();
+                self.start_template(
+                    &name,
+                    super::templates::TemplateTarget::Insert,
+                    chrono::Local::now().naive_local(),
+                )
+            }
             Some(Target::Emoji(emoji)) => {
                 let emoji = emoji.clone();
                 self.insert_text(&emoji);
@@ -588,6 +626,15 @@ impl Samar {
             }
             None => Task::none(),
         }
+    }
+
+    /// Popisky výsledků otevřeného okna (pro testy).
+    #[cfg(test)]
+    pub(crate) fn overlay_labels(&self) -> Vec<String> {
+        self.overlay
+            .as_ref()
+            .map(|o| o.results.iter().map(|e| e.label.clone()).collect())
+            .unwrap_or_default()
     }
 
     /// Řádek výsledku: shodné znaky v barvě `accent`, vybraný řádek s ukazatelem.
@@ -727,7 +774,7 @@ mod tests {
                 Target::Table(action) => action.label().to_owned(),
                 Target::Task(command) => command.label().to_owned(),
                 Target::Module(toggle) => toggle.id.to_owned(),
-                Target::Emoji(emoji) => emoji.clone(),
+                Target::Emoji(emoji) | Target::Template(emoji) => emoji.clone(),
             })
             .collect()
     }
