@@ -42,6 +42,8 @@ pub enum Saved {
 
 /// „Cesta“ domovského tabu: žádná poznámka, jen přehled.
 pub const HOME: &str = "";
+/// Pseudo-cesta tabu s pohledy na úkoly (seznam, kanban, kalendář, agenda).
+pub const TASKS_VIEW: &str = ":úkoly";
 
 const RECENT_FILE: &str = "recent.toml";
 const BOOKMARKS_FILE: &str = "bookmarks.toml";
@@ -296,8 +298,7 @@ impl Workspace {
     }
 
     /// Přepne úkol na řádku `line` poznámky `relative` přímo v souboru (klik ve výsledku bloku
-    /// `tasks`). Řádek musí pořád obsahovat úkol s textem `text` z indexu. Rozpracované
-    /// poznámky se nejdřív uloží, otevřené se po zápisu znovu načtou.
+    /// `tasks` nebo v pohledu úkolů). Řádek musí pořád obsahovat úkol s textem `text` z indexu.
     pub fn toggle_task_in_file(
         &mut self,
         relative: &str,
@@ -305,6 +306,52 @@ impl Workspace {
         text: &str,
         settings: &crate::editor_view::TaskSettings,
         editor: &mut EditorState,
+    ) -> Result<(), String> {
+        let options = settings.toggle_options(chrono::Local::now().date_naive());
+        self.edit_task_in_file(relative, line, text, editor, |body| {
+            samar_md::toggle_task(body, &settings.statuses, &options)
+        })
+    }
+
+    /// Upraví řádek úkolu `line` poznámky `relative` funkcí `change` (výsledek může mít víc
+    /// řádků). Řádek musí pořád obsahovat úkol s textem `text` z indexu.
+    pub fn edit_task_in_file(
+        &mut self,
+        relative: &str,
+        line: usize,
+        text: &str,
+        editor: &mut EditorState,
+        change: impl FnOnce(&str) -> Option<String>,
+    ) -> Result<(), String> {
+        let changed = "Úkol se v poznámce mezitím změnil; pohled se obnoví po přeindexování.";
+        self.edit_file(relative, editor, |content| {
+            let mut lines: Vec<String> = content.split_inclusive('\n').map(str::to_owned).collect();
+            let raw = lines.get(line).ok_or(changed)?;
+            let body = raw.trim_end_matches(['\n', '\r']);
+            let ending = &raw[body.len()..];
+            if samar_md::task_status_at(body).is_none() || !body.contains(text.trim()) {
+                return Err(changed.to_owned());
+            }
+            let Some(new) = change(body) else {
+                return Ok(None);
+            };
+            let separator = if ending.starts_with('\r') {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            lines[line] = format!("{}{ending}", new.replace('\n', separator));
+            Ok(Some(lines.concat()))
+        })
+    }
+
+    /// Přepíše poznámku `relative` na disku výsledkem `change` (`Ok(None)` = beze změny).
+    /// Rozpracované poznámky se nejdřív uloží, otevřené se po zápisu znovu načtou.
+    pub fn edit_file(
+        &mut self,
+        relative: &str,
+        editor: &mut EditorState,
+        change: impl FnOnce(&str) -> Result<Option<String>, String>,
     ) -> Result<(), String> {
         self.save_for_switch(editor)?;
         if let Some(Err(error)) = self.with_parked(editor, |ws, ed| ws.save_for_switch(ed)) {
@@ -315,23 +362,13 @@ impl Workspace {
             .resolve_note(relative)
             .map_err(|e| e.to_string())?;
         let content = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
-        let changed = "Úkol se v poznámce mezitím změnil; výsledek se obnoví po přeindexování.";
-        let mut lines: Vec<String> = content.split_inclusive('\n').map(str::to_owned).collect();
-        let raw = lines.get(line).ok_or(changed)?;
-        let body = raw.trim_end_matches(['\n', '\r']);
-        let ending = &raw[body.len()..];
-        if samar_md::task_status_at(body).is_none() || !body.contains(text.trim()) {
-            return Err(changed.to_owned());
-        }
-        let options = settings.toggle_options(chrono::Local::now().date_naive());
-        let new = samar_md::toggle_task(body, &settings.statuses, &options).ok_or(changed)?;
-        let separator = if ending.starts_with('\r') {
-            "\r\n"
-        } else {
-            "\n"
+        let Some(new) = change(&content)? else {
+            return Ok(());
         };
-        lines[line] = format!("{}{ending}", new.replace('\n', separator));
-        samar_core::write_atomic(&file, lines.concat().as_bytes()).map_err(|e| e.to_string())?;
+        if new == content {
+            return Ok(());
+        }
+        samar_core::write_atomic(&file, new.as_bytes()).map_err(|e| e.to_string())?;
         let updated = [relative.to_owned()];
         self.reload_updated(&updated, editor);
         self.with_parked(editor, |ws, ed| ws.reload_updated(&updated, ed));
@@ -729,6 +766,16 @@ impl Workspace {
         Ok(())
     }
 
+    /// Otevře tab s pohledy na úkoly (nebo se na něj přepne).
+    pub fn open_tasks_view(&mut self, editor: &mut EditorState) -> Result<(), String> {
+        if let Some(index) = self.tabs.index_of(TASKS_VIEW) {
+            return self.activate_tab(index, editor);
+        }
+        self.show(TASKS_VIEW, editor)?;
+        self.tabs.open_new(TASKS_VIEW);
+        Ok(())
+    }
+
     /// Druhý panel, je-li editor rozdělený.
     pub fn parked(&self) -> Option<&Group> {
         self.parked.as_ref()
@@ -855,7 +902,7 @@ impl Workspace {
         let Some(index) = self
             .parked
             .as_ref()
-            .filter(|_| relative != HOME)
+            .filter(|_| relative != HOME && relative != TASKS_VIEW)
             .and_then(|group| group.tabs.index_of(relative))
         else {
             return Ok(None);
@@ -873,7 +920,7 @@ impl Workspace {
     fn show(&mut self, relative: &str, editor: &mut EditorState) -> Result<(), String> {
         let showing = match &self.note {
             Some(note) => note.relative() == relative,
-            None => relative == HOME,
+            None => relative == HOME || relative == TASKS_VIEW,
         };
         if showing {
             return Ok(());
@@ -892,7 +939,7 @@ impl Workspace {
         if in_other_group {
             return Err("Poznámka je otevřená v druhém panelu.".into());
         }
-        if relative == HOME {
+        if relative == HOME || relative == TASKS_VIEW {
             self.note = None;
             editor.replace_text("");
             editor.set_mode(self.config.editor_mode());

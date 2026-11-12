@@ -21,6 +21,7 @@ use crate::workspace::{Resolution, Saved, SplitDirection, Workspace};
 use crate::{icon, style};
 
 mod bars;
+mod board;
 mod completion;
 mod find;
 mod format;
@@ -34,6 +35,7 @@ mod table;
 mod task_dialog;
 mod tasks;
 pub(crate) mod tree;
+mod views;
 
 const TITLE: &str = "Samar";
 /// Proměnná prostředí s cestou k vlastnímu `theme.toml` (jinak `~/.config/samar/theme.toml`).
@@ -196,6 +198,12 @@ pub(crate) enum Message {
     TaskCommand(tasks::TaskCommand),
     /// Zpráva dialogu úkolu.
     TaskDialog(task_dialog::DialogMessage),
+    /// Otevře tab s pohledy na úkoly.
+    OpenTasksView,
+    /// Zpráva pohledů na úkoly.
+    View(views::ViewMessage),
+    /// Zpráva nástěnky Kanban nad poznámkou.
+    Board(board::BoardMessage),
     /// Položka lišty poznámky (index v `[[toolbar.item]]`).
     ToolbarItem(usize),
     /// Přesun kurzoru na řádek (osnova).
@@ -305,6 +313,10 @@ pub(crate) struct Samar {
     lookups: links::Lookups,
     /// Úkoly vaultu z indexu (pro závislosti a pohledy).
     tasks: tasks::Tasks,
+    /// Stav pohledů na úkoly (seznam, kanban, kalendář, agenda).
+    views: views::Views,
+    /// Stav nástěnek Kanban (zobrazení jako Markdown, tažená karta).
+    board: board::BoardState,
     pub(crate) index_status: IndexStatus,
     /// Chyba mimo otevřenou poznámku (např. vault nejde otevřít).
     pub(crate) notice: Option<String>,
@@ -408,6 +420,8 @@ impl Samar {
             indexer: None,
             lookups: links::Lookups::default(),
             tasks: tasks::Tasks::default(),
+            views: views::Views::default(),
+            board: board::BoardState::default(),
             index_status: IndexStatus::Idle,
             notice: None,
             menu: None,
@@ -615,7 +629,14 @@ impl Samar {
                     self.hover = None;
                 }
             }
-            Message::PointerReleased => self.pointer_released(),
+            Message::PointerReleased => {
+                if !self.view_pointer_released() && !self.board_pointer_released() {
+                    self.pointer_released();
+                }
+            }
+            Message::OpenTasksView => self.open_tasks_view(),
+            Message::View(message) => self.view_message(message),
+            Message::Board(message) => self.board_message(message),
             Message::Tick(now) => {
                 if self.autosave.is_due(now) {
                     self.autosave.clear();
@@ -1180,7 +1201,7 @@ fn log_watch_failure(error: &samar_core::VaultError) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const SAMPLE: &str = "# Samar\n\nPříliš žluťoučký kůň úpěl ďábelské ódy.\n\nPoznámky v Markdownu, nativně a rychle.";
@@ -1202,7 +1223,7 @@ mod tests {
         assert_eq!(found, [Area::LeftPanel, Area::Editor, Area::RightPanel]);
     }
 
-    fn vault_dir(files: &[(&str, &str)]) -> tempfile::TempDir {
+    pub(crate) fn vault_dir(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         for (name, text) in files {
             let path = dir.path().join(name);
@@ -1212,7 +1233,7 @@ mod tests {
         dir
     }
 
-    fn app() -> Samar {
+    pub(crate) fn app() -> Samar {
         Samar::with_theme_path(None, "").0
     }
 
