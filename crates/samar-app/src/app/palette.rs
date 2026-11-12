@@ -6,6 +6,7 @@ use iced::{Element, Length, Task};
 use samar_core::fuzzy_match;
 use samar_index::SearchHit;
 
+use super::daily::DailyMessage;
 use super::format::FormatAction;
 use super::modules::ModuleToggle;
 use super::table::TableAction;
@@ -13,6 +14,7 @@ use super::tasks::TaskCommand;
 use super::{MenuItem, Message, Samar};
 use crate::style;
 use crate::workspace::SplitDirection;
+use samar_core::Period;
 
 /// Kolik výsledků je vidět najednou.
 const VISIBLE: usize = 12;
@@ -77,13 +79,16 @@ pub(crate) enum Command {
     PickVault,
     InsertEmoji,
     InsertTemplate,
+    DailyNote,
+    WeeklyNote,
+    MonthlyNote,
     TasksView,
     TimeView,
     Settings,
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 26] = [
+    pub(crate) const ALL: [Self; 29] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -107,6 +112,9 @@ impl Command {
         Self::PickVault,
         Self::InsertEmoji,
         Self::InsertTemplate,
+        Self::DailyNote,
+        Self::WeeklyNote,
+        Self::MonthlyNote,
         Self::TasksView,
         Self::TimeView,
         Self::Settings,
@@ -137,6 +145,9 @@ impl Command {
             Self::PickVault => "Otevřít jinou složku…",
             Self::InsertEmoji => "Vložit emoji…",
             Self::InsertTemplate => "Šablona: vložit do poznámky…",
+            Self::DailyNote => "Denní poznámka: dnes",
+            Self::WeeklyNote => "Týdenní poznámka: tento týden",
+            Self::MonthlyNote => "Měsíční poznámka: tento měsíc",
             Self::TasksView => "Úkoly: seznam, kanban, kalendář a agenda",
             Self::TimeView => "Čas: Pomodoro a měření času",
             Self::Settings => "Nastavení…",
@@ -164,6 +175,9 @@ impl Command {
             Self::Forward => "history-forward",
             Self::InsertEmoji => "insert-emoji",
             Self::InsertTemplate => "template-insert",
+            Self::DailyNote => "daily-note",
+            Self::WeeklyNote => "weekly-note",
+            Self::MonthlyNote => "monthly-note",
             Self::TasksView => "tasks-view",
             Self::TimeView => "time-view",
             Self::Settings => "settings",
@@ -196,6 +210,9 @@ impl Command {
             Self::PickVault => Message::PickVault,
             Self::InsertEmoji => Message::OpenOverlay(OverlayKind::Emoji),
             Self::InsertTemplate => Message::OpenOverlay(OverlayKind::Template),
+            Self::DailyNote => Message::Daily(DailyMessage::OpenCurrent(Period::Day)),
+            Self::WeeklyNote => Message::Daily(DailyMessage::OpenCurrent(Period::Week)),
+            Self::MonthlyNote => Message::Daily(DailyMessage::OpenCurrent(Period::Month)),
             Self::TasksView => Message::OpenTasksView,
             Self::TimeView => Message::OpenTimeView,
             Self::Settings => Message::OpenSettings,

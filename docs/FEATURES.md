@@ -85,4 +85,5 @@ má v Samaru vestavěný ekvivalent. Sloupec **Fáze** odkazuje na [ROADMAP.md](
 - Pravidla: šablona podle složky (nová poznámka v `DEV_PROJECTS/` → šablona `projekt`),
   `[[templates.rule]]` v `config.toml`.
 - Vložení šablony do otevřené poznámky: příkaz „Šablona: vložit do poznámky…“.
-- Denní poznámky jsou šablona + cesta s datem.
+- Denní poznámky jsou šablona + cesta s datem (`[daily-notes]`, `[weekly-notes]`, `[monthly-notes]`),
+  kalendář je záložka pravého panelu.

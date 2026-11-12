@@ -13,7 +13,7 @@
 //! funkce ukazuje (`app/bars.rs`).
 
 use samar_core::settings::{Kind, Setting, Value};
-use samar_core::{Builtin, Manifest, Module, ModuleCtx, ModuleEvent, Registry, Toggle};
+use samar_core::{Builtin, Manifest, Module, ModuleCtx, ModuleEvent, Period, Registry, Toggle};
 
 use super::Samar;
 
@@ -34,11 +34,14 @@ pub(crate) const EMOJI: &str = "emoji";
 pub(crate) const LINK_PREVIEW: &str = "link-preview";
 pub(crate) const FOLDER_NOTES: &str = "folder-notes";
 pub(crate) const TEMPLATES: &str = "templates";
+pub(crate) const DAILY_NOTES: &str = "daily-notes";
+pub(crate) const CALENDAR: &str = "calendar";
 
 /// Panely pravého panelu, které patří modulům.
 pub(crate) const PANEL_OUTLINE: &str = "outline";
 pub(crate) const PANEL_PROPERTIES: &str = "properties";
 pub(crate) const PANEL_TAGS: &str = "tags";
+pub(crate) const PANEL_CALENDAR: &str = "calendar";
 
 const fn manifest(
     id: &'static str,
@@ -258,9 +261,81 @@ fn templates(ctx: &mut ModuleCtx) {
     });
 }
 
+fn daily_notes(ctx: &mut ModuleCtx) {
+    ctx.command("daily-note", "Denní poznámka: dnes", "");
+    ctx.command("weekly-note", "Týdenní poznámka: tento týden", "");
+    ctx.command("monthly-note", "Měsíční poznámka: tento měsíc", "");
+    for (key, label, description) in [
+        (
+            "daily-notes.folder",
+            "Denní: složka",
+            "Složka denních poznámek od kořene vaultu (prázdné = kořen).",
+        ),
+        (
+            "daily-notes.format",
+            "Denní: formát názvu",
+            "Datum ve formátu moment.js, např. YYYY-MM-DD nebo YYYY/MM/YYYY-MM-DD.",
+        ),
+        (
+            "daily-notes.template",
+            "Denní: šablona",
+            "Šablona nové denní poznámky (prázdné = bez šablony).",
+        ),
+        (
+            "weekly-notes.folder",
+            "Týdenní: složka",
+            "Složka týdenních poznámek od kořene vaultu (prázdné = kořen).",
+        ),
+        (
+            "weekly-notes.format",
+            "Týdenní: formát názvu",
+            "Pondělí týdne ve formátu moment.js, např. GGGG-[W]WW.",
+        ),
+        (
+            "weekly-notes.template",
+            "Týdenní: šablona",
+            "Šablona nové týdenní poznámky (prázdné = bez šablony).",
+        ),
+        (
+            "monthly-notes.folder",
+            "Měsíční: složka",
+            "Složka měsíčních poznámek od kořene vaultu (prázdné = kořen).",
+        ),
+        (
+            "monthly-notes.format",
+            "Měsíční: formát názvu",
+            "První den měsíce ve formátu moment.js, např. YYYY-MM.",
+        ),
+        (
+            "monthly-notes.template",
+            "Měsíční: šablona",
+            "Šablona nové měsíční poznámky (prázdné = bez šablony).",
+        ),
+    ] {
+        let default = match key {
+            "daily-notes.format" => Period::Day.default_format(),
+            "weekly-notes.format" => Period::Week.default_format(),
+            "monthly-notes.format" => Period::Month.default_format(),
+            _ => "",
+        };
+        ctx.setting(Setting {
+            key,
+            section: DAILY_NOTES,
+            label,
+            description,
+            kind: Kind::Text,
+            default: Value::Text(default.to_owned()),
+        });
+    }
+}
+
+fn calendar(ctx: &mut ModuleCtx) {
+    ctx.panel(PANEL_CALENDAR);
+}
+
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 17] = [
+    let all: [(bool, Builtin); 19] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -460,6 +535,30 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                 register: templates,
             },
         ),
+        (
+            cfg!(feature = "daily-notes"),
+            Builtin {
+                manifest: manifest(
+                    DAILY_NOTES,
+                    "Denní poznámky",
+                    "Denní, týdenní a měsíční poznámky: cesta s datem a šablona.",
+                    &[],
+                ),
+                register: daily_notes,
+            },
+        ),
+        (
+            cfg!(feature = "calendar"),
+            Builtin {
+                manifest: manifest(
+                    CALENDAR,
+                    "Kalendář",
+                    "Záložka Kalendář v pravém panelu: denní, týdenní a měsíční poznámky.",
+                    &[DAILY_NOTES],
+                ),
+                register: calendar,
+            },
+        ),
     ];
     all.into_iter()
         .filter(|(compiled, _)| *compiled)
@@ -587,6 +686,7 @@ impl Samar {
             PanelTab::Outline => self.modules.panel_enabled(PANEL_OUTLINE),
             PanelTab::Properties => self.modules.panel_enabled(PANEL_PROPERTIES),
             PanelTab::Tags => self.modules.panel_enabled(PANEL_TAGS),
+            PanelTab::Calendar => self.modules.panel_enabled(PANEL_CALENDAR),
         }
     }
 }

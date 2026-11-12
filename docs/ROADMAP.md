@@ -205,8 +205,8 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Vložení šablony do existující poznámky
 
 ### 4.2 Denní poznámky
-- [ ] Denní, týdenní a měsíční poznámky (cesta s datem + šablona)
-- [ ] Kalendář denních poznámek v bočním panelu (Calendar)
+- [x] Denní, týdenní a měsíční poznámky (cesta s datem + šablona)
+- [x] Kalendář denních poznámek v bočním panelu (Calendar)
 
 ### 4.3 Údržba
 - [ ] Linter: pravidla v `config.toml`, formátování při uložení (Linter)

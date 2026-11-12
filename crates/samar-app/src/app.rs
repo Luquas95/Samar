@@ -23,6 +23,7 @@ use crate::{icon, style};
 mod bars;
 mod board;
 mod completion;
+mod daily;
 mod find;
 mod format;
 mod keys;
@@ -232,6 +233,8 @@ pub(crate) enum Message {
     Meta(meta::MetaMessage),
     /// Dialog otázek šablony.
     Template(templates::TemplateMessage),
+    /// Denní, týdenní a měsíční poznámky a kalendář.
+    Daily(daily::DailyMessage),
 }
 
 /// Položky kontextového menu stromu.
@@ -384,6 +387,8 @@ pub(crate) struct Samar {
     pub(crate) task_dialog: Option<task_dialog::TaskDialog>,
     /// Šablona čekající na odpovědi na otázky.
     pub(crate) template_dialog: Option<templates::TemplateDialog>,
+    /// Kalendář denních poznámek v pravém panelu.
+    calendar: daily::Calendar,
 }
 
 impl Samar {
@@ -468,6 +473,7 @@ impl Samar {
             overlay: None,
             task_dialog: None,
             template_dialog: None,
+            calendar: daily::Calendar::default(),
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
             find: None,
             completion: None,
@@ -643,6 +649,7 @@ impl Samar {
                         self.autosave.clear();
                     }
                 }
+                self.refresh_calendar();
             }
             Message::Resolve(resolution) => {
                 if let Some(workspace) = &mut self.workspace {
@@ -805,9 +812,11 @@ impl Samar {
                 if tab == bars::PanelTab::Tags {
                     self.refresh_tags();
                 }
+                self.refresh_calendar();
             }
             Message::Meta(message) => self.meta_message(message),
             Message::Template(message) => self.template_message(message),
+            Message::Daily(message) => return self.daily_message(message),
             Message::CompletionPick(index) => self.accept_completion(Some(index)),
             Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
             Message::ActivateTab(index) => {
@@ -915,6 +924,8 @@ impl Samar {
                 self.load_modules();
                 self.tasks = tasks::Tasks::default();
                 self.load_tasks();
+                self.calendar = daily::Calendar::default();
+                self.refresh_calendar();
                 if let Some(workspace) = &self.workspace {
                     self.time
                         .pomodoro
