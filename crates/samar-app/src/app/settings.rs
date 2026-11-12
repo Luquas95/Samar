@@ -48,6 +48,14 @@ const HIGHLIGHTS: &[(&str, &str)] = &[
     ("grey", "Šedá"),
 ];
 
+/// Popisky akcí jádra, které nemají příkaz v paletě.
+const CORE_LABELS: [(&str, &str); 4] = [
+    ("command-palette", "Paleta příkazů"),
+    ("find-next", "Hledat další"),
+    ("find-previous", "Hledat předchozí"),
+    ("settings", "Nastavení…"),
+];
+
 /// Volby jádra.
 pub(crate) fn core_schema() -> Vec<Setting> {
     vec![
@@ -163,12 +171,11 @@ impl Samar {
         iced::widget::operation::focus(search_id())
     }
 
-    /// Přenačte nastavení z disku a promítne ho do celé aplikace (okno Nastavení, ruční úprava).
-    pub(super) fn reload_config(&mut self) {
-        let Some(workspace) = &mut self.workspace else {
-            return;
+    /// Varování k nastavení otevřeného vaultu: chyby souborů, migrace a neplatné hodnoty.
+    pub(super) fn config_warnings(&self) -> Vec<String> {
+        let Some(workspace) = &self.workspace else {
+            return Vec::new();
         };
-        workspace.reload_config();
         let mut warnings: Vec<String> = workspace.config_warnings().to_vec();
         let merged = workspace.layers().merged();
         let schema: Vec<Setting> = core_schema()
@@ -176,6 +183,16 @@ impl Samar {
             .chain(self.modules.all_settings().cloned())
             .collect();
         warnings.extend(validate(&schema, &merged));
+        warnings
+    }
+
+    /// Přenačte nastavení z disku a promítne ho do celé aplikace (okno Nastavení, ruční úprava).
+    pub(super) fn reload_config(&mut self) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        workspace.reload_config();
+        let warnings = self.config_warnings();
         self.notice = None;
         self.load_modules();
         self.apply_vault_editor_mode();
@@ -349,6 +366,12 @@ impl Samar {
             .find(|c| c.action == action)
             .map(|c| c.label.to_owned())
             .or_else(|| super::palette::command_label(action))
+            .or_else(|| {
+                CORE_LABELS
+                    .iter()
+                    .find(|(a, _)| *a == action)
+                    .map(|(_, label)| (*label).to_owned())
+            })
             .unwrap_or_else(|| action.to_owned())
     }
 

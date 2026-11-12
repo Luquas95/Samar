@@ -283,15 +283,35 @@ pub fn migrate(path: &Path) -> Result<Vec<String>, String> {
         write_value(path, old, None)?;
         notes.push(format!("{old} → {new}"));
     }
-    // Prázdné tabulky po odebraných klíčích nechat nezmizí samy; odeber je.
+    // Prázdné tabulky po odebraných klíčích odeber; jejich komentáře přejdou na další tabulku
+    // (nebo na konec souboru), aby se neztratily.
     edit_document(path, |document| {
-        let empty: Vec<String> = document
-            .iter()
-            .filter(|(_, item)| item.as_table().is_some_and(|t| t.is_empty()))
-            .map(|(key, _)| key.to_owned())
-            .collect();
-        for key in empty {
-            document.remove(&key);
+        let keys: Vec<String> = document.iter().map(|(key, _)| key.to_owned()).collect();
+        let mut carried = String::new();
+        for key in keys {
+            let Some(table) = document
+                .get_mut(&key)
+                .and_then(toml_edit::Item::as_table_mut)
+            else {
+                continue;
+            };
+            let prefix = table
+                .decor()
+                .prefix()
+                .and_then(toml_edit::RawString::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            if table.is_empty() {
+                carried.push_str(&prefix);
+                document.remove(&key);
+            } else if !carried.is_empty() {
+                table.decor_mut().set_prefix(format!("{carried}{prefix}"));
+                carried.clear();
+            }
+        }
+        if !carried.is_empty() {
+            let trailing = document.trailing().as_str().unwrap_or_default().to_owned();
+            document.set_trailing(format!("{trailing}{carried}"));
         }
         Ok(())
     })?;
@@ -396,7 +416,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         fs::write(
             &path,
-            "[status]\nword-count = false\n# moje\n[links]\npreview = false\npreview-delay = 300\n[modules]\nlink-preview = true\n",
+            "# hlavička\n[status]\nword-count = false\n# moje\n[links]\npreview = false\npreview-delay = 300\n[modules]\nlink-preview = true\n",
         )
         .unwrap();
         let notes = migrate(&path).unwrap();
@@ -416,7 +436,9 @@ mod tests {
             Some(&toml::Value::Integer(300))
         );
         assert!(lookup(&table, "status").is_none());
-        assert!(fs::read_to_string(&path).unwrap().starts_with("# moje\n"));
+        let text = fs::read_to_string(&path).unwrap();
+        // Komentář vyprázdněné tabulky `[status]` přešel na další tabulku.
+        assert!(text.starts_with("# hlavička\n# moje\n[links]"), "{text}");
         assert!(migrate(&path).unwrap().is_empty());
     }
 }
