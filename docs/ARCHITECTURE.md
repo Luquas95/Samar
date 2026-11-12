@@ -50,11 +50,11 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
     zkratky (`[keys]`, např. `quick-switcher = "Alt+O"`, prázdný text akci odpojí;
     akce: `quick-switcher`, `command-palette`, `search`, `home`, `close-tab`, `next-tab`,
     `previous-tab`, `history-back`, `history-forward`, `focus-other-group` (F6), `split-right`, `split-down`,
-    `close-group`, `settings` (Ctrl+,), `tasks-view` (Ctrl+Shift+U), `time-view`, `task-track`, `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`,
+    `close-group`, `settings` (Ctrl+,), `tasks-view` (Ctrl+Shift+U), `time-view`, `task-track`, `template-insert`, `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`,
     `task-postpone-week`, `task-priority-up`, `task-priority-down`, `toggle-mode` (Ctrl+E), `find` (Ctrl+F), `replace` (Ctrl+H), `find-next` (F3), `find-previous` (Shift+F3), `toggle-reading` (Ctrl+Shift+E); `split-right`, `split-down` a
     `close-group` jsou bez výchozí zkratky, dostupné v paletě příkazů), `homepage`
   - `theme.toml`: barvy a fonty (viz [DESIGN.md](DESIGN.md))
-  - `templates/`: šablony
+  - `templates/`: šablony (složku mění `[templates] folder`, viz [Šablony](#šablony))
   - `scripts/`: sdílené JS moduly pro bloky v poznámkách
   - `extensions/`: Wasm komponenty
   - `timelog.toml`: změřený čas u úkolů (viz [ADR 0023](adr/0023-pomodoro-a-mereni-casu.md))
@@ -104,7 +104,8 @@ statblocks = false
 - **Implementace** ([ADR 0024](adr/0024-registr-modulu.md)): `samar_core::{Module, Registry}`,
   vestavěné moduly v `samar-app/src/app/modules.rs`: `word-count` (vzor), `tasks`,
   `task-views`, `time`, `kanban`, `toc`, `outline`, `properties`, `tags`, `tables`,
-  `highlightr`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`.
+  `highlightr`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`,
+  `templates`.
   Modul registruje (`register`) příkazy, panely, bloky a události; registr skryje příkazy
   a zkratky vypnutých modulů, jejich záložky panelu, a jejich bloky vykreslí jako kód. Za běhu
   se přepíná v paletě („Modul: zapnout/vypnout …“), změna se zapíše do `[modules]`.
@@ -129,10 +130,35 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
   `samar_core::settings` (schéma `Setting`, vrstvy `Layers`, `write_value`, `validate`,
   `migrate`), okno `app/settings.rs`. Volby jádra: `homepage`, `editor.mode`,
   `formatting.colored-tags`, `formatting.default-highlight`; volby modulů registruje modul
-  (`ModuleCtx::setting`): `tasks.*`, `pomodoro.*`, `links.preview-delay`, `folder-notes.*`.
+  (`ModuleCtx::setting`): `tasks.*`, `pomodoro.*`, `links.preview-delay`, `folder-notes.*`,
+  `templates.*`.
   Okno má přepínač „Ukládat do: vaultu / globálního nastavení“, u každé volby původ hodnoty
   a „Výchozí“. Soubory sleduje `samar_core::watch_files`. Migrace převádí dřívější volby
   funkcí, které se staly moduly, do `[modules]`.
+
+## Šablony
+
+Viz [ADR 0026](adr/0026-sablony-dvoufazove-vyplneni-a-quickjs.md). Šablona je Markdown ve složce
+šablon se značkami `{{title}}`, `{{folder}}`, `{{date}}`, `{{date:FORMAT}}` (tokeny moment.js),
+`{{time}}`, `{{cursor}}`, `{{prompt:Otázka}}`, `{{select:a|b|c}}` a `{{js: kód}}`.
+
+- `samar-template`: `questions` (otázky šablony) a `render` (vyplnění s odpověďmi, pozice kurzoru,
+  chyby skriptů), `format_date`.
+- `samar-script`: `eval_to_string` vyhodnotí skript v QuickJS (bez disku a sítě, limit času
+  a paměti).
+- Aplikace (`app/templates.rs`, modul `templates`): nová poznámka dostane šablonu podle
+  `[[templates.rule]]` (jinak `[templates] default`), příkaz `template-insert` vloží šablonu
+  na místo kurzoru. Otázky se kladou v dialogu, Escape ho zavře.
+
+```toml
+[templates]
+folder = ".samar/templates"   # výchozí
+default = ""                  # šablona nové poznámky bez pravidla
+
+[[templates.rule]]
+folder = "Projekty"           # nebo pattern = "**/*.log.md"
+template = "projekt"          # .samar/templates/projekt.md
+```
 
 ## Strom souborů
 
