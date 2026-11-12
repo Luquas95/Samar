@@ -11,6 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["alloc"] }
 emojis = "0.9.1"
 notify = "8.2.0"
 serde = { version = "1.0.229", features = ["derive"] }
