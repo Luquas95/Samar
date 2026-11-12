@@ -75,14 +75,14 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [ ] Klávesové zkratky konfigurovatelné v `config.toml`
 
 ### 1.5 Moduly
-- [ ] Trait `Module`, `Manifest` (id, název, popis, závislosti, výchozí stav), `ModuleCtx`
-- [ ] Registr modulů v `samar-core`, inicializace jen zapnutých modulů
-- [ ] Registrace příkazů, zkratek, panelů, typů bloků a reakcí na události přes `ModuleCtx`
-- [ ] Sekce `[modules]` v `config.toml`
-- [ ] Zapnutí a vypnutí za běhu bez restartu, kontrola závislostí
-- [ ] Bloky vypnutého modulu se zobrazí jako kód
-- [ ] Cargo features pro vynechání modulů při kompilaci
-- [ ] Ukázkový modul (např. počet slov) jako vzor pro další
+- [x] Trait `Module`, `Manifest` (id, název, popis, závislosti, výchozí stav), `ModuleCtx`
+- [x] Registr modulů v `samar-core`, inicializace jen zapnutých modulů
+- [x] Registrace příkazů, zkratek, panelů, typů bloků a reakcí na události přes `ModuleCtx`
+- [x] Sekce `[modules]` v `config.toml`
+- [x] Zapnutí a vypnutí za běhu bez restartu, kontrola závislostí
+- [x] Bloky vypnutého modulu se zobrazí jako kód
+- [x] Cargo features pro vynechání modulů při kompilaci
+- [x] Ukázkový modul (např. počet slov) jako vzor pro další
 
 ### 1.6 Nastavení
 - [ ] Schéma voleb (klíč, typ, výchozí hodnota, popis, sekce), registrace z jádra i modulů

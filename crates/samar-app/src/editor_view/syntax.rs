@@ -216,6 +216,8 @@ pub(super) struct Env {
     pub tasks: std::sync::Arc<super::state::TaskSettings>,
     /// Cesta poznámky v editoru.
     pub note: Option<std::sync::Arc<str>>,
+    /// Jazyky bloků, které vykreslují zapnuté moduly (`toc`, `tasks`); ostatní jsou kód.
+    pub blocks: std::sync::Arc<BTreeSet<&'static str>>,
 }
 
 /// Panel vykresleného embedu poznámky: titulek a řádky obsahu.

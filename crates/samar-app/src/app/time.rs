@@ -207,6 +207,9 @@ fn now_local() -> chrono::NaiveDateTime {
 impl Samar {
     /// Běží něco, co potřebuje tikat (Pomodoro nebo měření)?
     pub(super) fn time_running(&self) -> bool {
+        if !self.module_on(super::modules::TIME) {
+            return false;
+        }
         self.time.pomodoro.is_running()
             || self
                 .workspace
@@ -316,6 +319,9 @@ impl Samar {
     /// zastaví).
     pub(crate) fn time_status(&self) -> Vec<Element<'_, Message>> {
         let mut items = Vec::new();
+        if !self.module_on(super::modules::TIME) {
+            return items;
+        }
         if let Some(announcement) = &self.time.announcement {
             items.push(self.status_button(announcement.clone(), Message::OpenTimeView));
         }

@@ -12,6 +12,7 @@ mod fileops;
 mod fuzzy;
 mod glob;
 mod keymap;
+mod module;
 mod path_list;
 mod property_types;
 mod recent;
@@ -29,6 +30,9 @@ pub use emoji::{EmojiHit, search_emoji};
 pub use error::VaultError;
 pub use fuzzy::{Match, fold_text, fuzzy_match, rank};
 pub use keymap::{Keymap, Shortcut};
+pub use module::{
+    Builtin, CommandSpec, Manifest, Module, ModuleCtx, ModuleEvent, Registry, Toggle,
+};
 pub use path_list::PathList;
 pub use property_types::PropertyTypes;
 pub use recent::RecentVaults;
@@ -41,6 +45,6 @@ pub use tree_style::TreeStyle;
 pub use vault::Vault;
 pub use vault_config::{
     EditorMode, FolderNotes, MODE_PROPERTY, PomodoroSettings, TaskOptions, TaskStatusDef,
-    ToolbarCommand, ToolbarItem, VaultConfig,
+    ToolbarCommand, ToolbarItem, VaultConfig, write_module,
 };
 pub use watch::{EventKind, VaultEvent, VaultWatcher, watch};
