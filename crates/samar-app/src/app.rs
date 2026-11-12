@@ -913,6 +913,12 @@ impl Samar {
                         .pomodoro
                         .set_settings(workspace.pomodoro_settings());
                 }
+                let warnings = self.config_warnings();
+                if !warnings.is_empty() {
+                    let mut all = warnings;
+                    all.extend(self.notice.take());
+                    self.notice = Some(all.join(" "));
+                }
                 Task::run(rx, Message::Index)
             }
             Err(error) => {
