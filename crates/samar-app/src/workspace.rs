@@ -632,6 +632,11 @@ impl Workspace {
         self.config.toolbar_items()
     }
 
+    /// Volby úkolů z `[tasks]` a varování k chybným stavům.
+    pub fn task_options(&self) -> (samar_core::TaskOptions, Vec<String>) {
+        self.config.task_options()
+    }
+
     /// Plovoucí lišta nad výběrem (`[toolbar] selection`).
     pub fn selection_toolbar(&self) -> bool {
         self.config.selection_toolbar()

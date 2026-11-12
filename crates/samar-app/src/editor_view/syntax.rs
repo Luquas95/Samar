@@ -76,6 +76,8 @@ pub struct SyntaxColors {
     pub strike: Color,
     pub frontmatter: Color,
     pub footnote: Color,
+    /// Metadata úkolů (`📅 2026-11-01`, `🔁 every week`).
+    pub task_meta: Color,
     /// Barvy zvýrazněného kódu v blocích s jazykem.
     pub tokens: TokenColors,
     /// Pozadí editoru; podle něj se volí barva tagů s dostatečným kontrastem a barva textu
@@ -102,6 +104,7 @@ impl SyntaxColors {
             Class::Strike => self.strike,
             Class::Frontmatter => self.frontmatter,
             Class::Footnote => self.footnote,
+            Class::TaskMeta => self.task_meta,
             Class::Token(token) => self.tokens.color(token),
         })
     }

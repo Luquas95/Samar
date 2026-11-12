@@ -13,6 +13,7 @@ use iced::keyboard::{self, Key};
 use iced::{Background, Color, Element, Event, Length, Point, Rectangle, Size, Theme, window};
 
 use samar_core::EditorMode;
+use samar_md::StatusKind;
 
 use super::links::HoverLink;
 use super::state::{Action, Decor, EditorState, Motion, TaskRect, Tone};
@@ -43,6 +44,63 @@ impl Colors {
             Tone::Warning => self.warning,
             Tone::Error => self.error,
         }
+    }
+}
+
+/// Nakreslí zaškrtávátko podle druhu stavu: prázdné (k udělání), plné (hotovo), z poloviny
+/// plné (rozpracováno), s vodorovnou čárou (zrušeno), s tečkou (jiný vlastní stav) a tlumené
+/// (není úkol). Blokovaný úkol má orámování barvou varování.
+fn draw_task(renderer: &mut iced::Renderer, colors: &Colors, task: &TaskRect, bounds: Rectangle) {
+    let rect = task.rect + iced::Vector::new(bounds.x, bounds.y);
+    let border = if task.blocked {
+        colors.warning
+    } else if matches!(task.kind, StatusKind::Cancelled | StatusKind::NonTask) {
+        colors.muted
+    } else {
+        colors.task
+    };
+    renderer.fill_quad(
+        Quad {
+            bounds: rect,
+            border: iced::Border {
+                color: border,
+                width: 1.5,
+                radius: 3.0.into(),
+            },
+            ..Quad::default()
+        },
+        Background::Color(if task.checked() {
+            colors.task
+        } else {
+            Color::TRANSPARENT
+        }),
+    );
+    let inner = |x: f32, y: f32, width: f32, height: f32| Rectangle {
+        x: rect.x + rect.width * x,
+        y: rect.y + rect.height * y,
+        width: rect.width * width,
+        height: rect.height * height,
+    };
+    let mark = match task.kind {
+        StatusKind::InProgress => Some((inner(0.0, 0.0, 0.5, 1.0), colors.task, 3.0)),
+        StatusKind::Cancelled => Some((inner(0.2, 0.44, 0.6, 0.12), colors.muted, 0.0)),
+        StatusKind::Todo | StatusKind::NonTask if task.status != ' ' => {
+            Some((inner(0.32, 0.32, 0.36, 0.36), border, 1.5))
+        }
+        _ => None,
+    };
+    if let Some((bounds, color, radius)) = mark {
+        renderer.fill_quad(
+            Quad {
+                bounds,
+                border: iced::Border {
+                    radius: radius.into(),
+                    ..iced::Border::default()
+                },
+                ..Quad::default()
+            },
+            Background::Color(color),
+        );
     }
 }
 
@@ -243,13 +301,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                         local.dragging = true;
                         if let Some(task) = self.task_at(point) {
                             local.dragging = false;
-                            publish(
-                                shell,
-                                Action::ToggleTask {
-                                    index: task.index,
-                                    checked: task.checked,
-                                },
-                            );
+                            publish(shell, Action::ToggleTask(task.index));
                             shell.capture_event();
                             return;
                         }
@@ -579,23 +631,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 );
             }
             for task in self.state.task_boxes() {
-                let rect = task.rect + iced::Vector::new(bounds.x, bounds.y);
-                renderer.fill_quad(
-                    Quad {
-                        bounds: rect,
-                        border: iced::Border {
-                            color: self.colors.task,
-                            width: 1.5,
-                            radius: 3.0.into(),
-                        },
-                        ..Quad::default()
-                    },
-                    Background::Color(if task.checked {
-                        self.colors.task
-                    } else {
-                        Color::TRANSPARENT
-                    }),
-                );
+                draw_task(renderer, &self.colors, &task, bounds);
             }
             for rect in self.state.cursor_rects() {
                 renderer.fill_quad(
