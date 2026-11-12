@@ -31,6 +31,7 @@ mod palette;
 mod panel;
 mod preview;
 mod table;
+mod tasks;
 pub(crate) mod tree;
 
 const TITLE: &str = "Samar";
@@ -297,6 +298,8 @@ pub(crate) struct Samar {
     indexer: Option<Indexer>,
     /// Dotazy do indexu čekající na odpověď.
     lookups: links::Lookups,
+    /// Úkoly vaultu z indexu (pro závislosti a pohledy).
+    tasks: tasks::Tasks,
     pub(crate) index_status: IndexStatus,
     /// Chyba mimo otevřenou poznámku (např. vault nejde otevřít).
     pub(crate) notice: Option<String>,
@@ -397,6 +400,7 @@ impl Samar {
             autosave: Autosave::new(AUTOSAVE_DELAY),
             indexer: None,
             lookups: links::Lookups::default(),
+            tasks: tasks::Tasks::default(),
             index_status: IndexStatus::Idle,
             notice: None,
             menu: None,
@@ -631,6 +635,7 @@ impl Samar {
                 fresh.set_mode(self.editor_mode);
                 fresh.set_images(self.images.clone());
                 fresh.set_preview_delay(self.link_preview);
+                fresh.set_tasks(self.editor.tasks().clone());
                 self.navigate(|ws, editor| ws.split(direction, fresh, editor));
             }
             Message::FocusOtherGroup => self.navigate(Workspace::focus_other_group),
@@ -804,6 +809,8 @@ impl Samar {
                 self.show_start_page();
                 self.load_keymap();
                 self.load_bars();
+                self.tasks = tasks::Tasks::default();
+                self.load_tasks();
                 Task::run(rx, Message::Index)
             }
             Err(error) => {
@@ -825,12 +832,14 @@ impl Samar {
                     IndexStatus::Ready(report.added + report.updated + report.unchanged);
                 self.reload_embeds();
                 self.refresh_panel();
+                self.refresh_tasks();
             }
             // Dílčí aktualizace po změně souboru nemění počet ani nezdržuje, jen obnoví embedy
             // a pravý panel.
             IndexEvent::Updated => {
                 self.reload_embeds();
                 self.refresh_panel();
+                self.refresh_tasks();
             }
             IndexEvent::Found { id, hits } => self.search_found(id, hits),
             IndexEvent::Answered { id, answer } => self.index_answered(id, answer),

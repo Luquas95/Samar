@@ -43,6 +43,7 @@ pub fn syntax_colors(
         strike: color(c.muted),
         frontmatter: color(c.muted),
         footnote: color(c.accent),
+        task_meta: color(c.muted),
         tokens: token_colors(theme),
         background: color(c.bg),
         default_fill: color(

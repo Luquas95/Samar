@@ -47,7 +47,10 @@ pub use table::{
     Align, Cell, FormulaError, Table, TableEdit, TableLine, TableOp, edit_table, evaluate_formulas,
     formula_line, new_table, table_from_clipboard, table_line,
 };
-pub use task::{Priority, Task};
+pub use task::{
+    MonthDay, NewInstance, Priority, Recurrence, StatusKind, Task, TaskStatus, TaskStatuses,
+    ToggleOptions, Unit, dependencies, set_task_status, task_status_at, toggle_task,
+};
 pub use toc::{TocItem, TocOptions, toc_items};
 pub use wrap::{Wrap, toggle_wrap};
 

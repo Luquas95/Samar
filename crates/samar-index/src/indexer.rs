@@ -5,7 +5,7 @@ use samar_core::{EventKind, Vault, VaultEvent};
 
 use crate::index::{Index, Progress, SyncReport};
 use crate::links::{Excerpt, Mention, NoteSuggestion, OutgoingLink, Outline};
-use crate::query::{Backlink, SearchHit, TagCount};
+use crate::query::{Backlink, IndexedTask, SearchHit, TagCount};
 
 /// Co se na pozadí s indexem děje.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +59,8 @@ pub enum Lookup {
     Tags,
     /// Poznámky s tagem nebo jeho podtagem.
     TaggedFiles(String),
+    /// Všechny úkoly vaultu (i hotové).
+    Tasks,
 }
 
 /// Odpověď na [`Lookup`] stejného druhu.
@@ -73,6 +75,7 @@ pub enum Answer {
     Resolved(Option<String>),
     Tags(Vec<TagCount>),
     Files(Vec<String>),
+    Tasks(Vec<IndexedTask>),
 }
 
 enum Command {
@@ -234,5 +237,6 @@ fn answer(index: &Index, lookup: &Lookup) -> Result<Answer, crate::IndexError> {
         Lookup::Resolve(target) => Answer::Resolved(index.resolve_link(target)?),
         Lookup::Tags => Answer::Tags(index.tags()?),
         Lookup::TaggedFiles(tag) => Answer::Files(index.files_with_tag_tree(tag)?),
+        Lookup::Tasks => Answer::Tasks(index.tasks(false)?),
     })
 }

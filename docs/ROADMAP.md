@@ -167,11 +167,11 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 ## Fáze 3: Úkoly
 
 ### 3.1 Syntaxe
-- [ ] `- [ ]`, `- [x]`, vlastní stavy (`- [/]`, `- [-]`…)
-- [ ] Metadata ve stylu Tasks: 📅 termín, ⏳ naplánováno, 🛫 začátek, ✅ hotovo, ➕ vytvořeno
-- [ ] Priorita (🔺 ⏫ 🔼 🔽 ⏬)
-- [ ] Opakování 🔁 (`every week`, `every month on the 1st`…), nová instance po dokončení
-- [ ] Závislosti mezi úkoly
+- [x] `- [ ]`, `- [x]`, vlastní stavy (`- [/]`, `- [-]`…)
+- [x] Metadata ve stylu Tasks: 📅 termín, ⏳ naplánováno, 🛫 začátek, ✅ hotovo, ➕ vytvořeno
+- [x] Priorita (🔺 ⏫ 🔼 🔽 ⏬)
+- [x] Opakování 🔁 (`every week`, `every month on the 1st`…), nová instance po dokončení
+- [x] Závislosti mezi úkoly
 
 ### 3.2 Práce s úkoly
 - [ ] Index úkolů napříč vaultem
