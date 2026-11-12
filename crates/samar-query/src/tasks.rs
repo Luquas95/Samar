@@ -594,7 +594,7 @@ pub(crate) fn root_of(path: &str) -> &str {
 }
 
 /// Název souboru bez složek a přípony `.md`.
-pub(crate) fn stem_of(path: &str) -> &str {
+pub fn stem_of(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);
     name.strip_suffix(".md").unwrap_or(name)
 }

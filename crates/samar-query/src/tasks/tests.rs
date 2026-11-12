@@ -242,3 +242,19 @@ fn layout_options_and_errors() {
     );
     assert_eq!(tags_of("a #b/c d#e #1 #x-y"), ["b/c", "x-y"]);
 }
+
+#[test]
+fn deeply_nested_filters_are_an_error_not_a_crash() {
+    let statuses = TaskStatuses::default();
+    let context = Context {
+        today: today(),
+        file: None,
+        statuses: &statuses,
+    };
+    let deep = format!("{}done{}", "(".repeat(100_000), ")".repeat(100_000));
+    assert_eq!(TaskQuery::parse(&deep, &context).errors.len(), 1);
+    let nots = format!("{}(done)", "NOT ".repeat(100_000));
+    assert_eq!(TaskQuery::parse(&nots, &context).errors.len(), 1);
+    let ok = format!("{}done{}", "(".repeat(20), ")".repeat(20));
+    assert!(TaskQuery::parse(&ok, &context).errors.is_empty());
+}
