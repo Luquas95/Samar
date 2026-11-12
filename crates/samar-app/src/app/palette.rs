@@ -75,10 +75,11 @@ pub(crate) enum Command {
     InsertEmoji,
     TasksView,
     TimeView,
+    Settings,
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 24] = [
+    pub(crate) const ALL: [Self; 25] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -103,6 +104,7 @@ impl Command {
         Self::InsertEmoji,
         Self::TasksView,
         Self::TimeView,
+        Self::Settings,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -131,6 +133,7 @@ impl Command {
             Self::InsertEmoji => "Vložit emoji…",
             Self::TasksView => "Úkoly: seznam, kanban, kalendář a agenda",
             Self::TimeView => "Čas: Pomodoro a měření času",
+            Self::Settings => "Nastavení…",
         }
     }
 
@@ -156,6 +159,7 @@ impl Command {
             Self::InsertEmoji => "insert-emoji",
             Self::TasksView => "tasks-view",
             Self::TimeView => "time-view",
+            Self::Settings => "settings",
             _ => return None,
         })
     }
@@ -186,8 +190,23 @@ impl Command {
             Self::InsertEmoji => Message::OpenOverlay(OverlayKind::Emoji),
             Self::TasksView => Message::OpenTasksView,
             Self::TimeView => Message::OpenTimeView,
+            Self::Settings => Message::OpenSettings,
         }
     }
+}
+
+/// Popisek příkazu jádra nebo formátování podle akce (pro editor zkratek).
+pub(super) fn command_label(action: &str) -> Option<String> {
+    Command::ALL
+        .iter()
+        .find(|c| c.action() == Some(action))
+        .map(|c| c.label().to_owned())
+        .or_else(|| {
+            FORMAT_COMMANDS
+                .iter()
+                .find(|f| f.shortcut_action() == Some(action))
+                .map(|f| f.label())
+        })
 }
 
 /// Příkazy formátování v paletě: zvýraznění, jeho odstranění a barvy textu.

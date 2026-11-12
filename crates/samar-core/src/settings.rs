@@ -1,0 +1,422 @@
+//! Nastavení (ADR 0010): schéma voleb, dvě vrstvy `config.toml` a zápis se zachováním
+//! komentářů.
+//!
+//! - **Schéma:** každá volba má klíč (cesta v TOML, `tasks.done-date`), sekci, popisek, popis,
+//!   typ a výchozí hodnotu. Jádro i moduly ho registrují (moduly přes `ModuleCtx::setting`);
+//!   okno Nastavení se z něj generuje.
+//! - **Vrstvy:** globální `~/.config/samar/config.toml` a `vault/.samar/config.toml`; vault má
+//!   přednost (tabulky se slučují do hloubky).
+//! - **Zápis** přes `toml_edit`: komentáře, pořadí a ostatní volby zůstanou.
+//! - **Validace:** neplatná hodnota = varování a platí výchozí.
+//! - **Migrace:** staré klíče se při načtení přepíšou na nové ([`migrate`]).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Typ volby.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Bool,
+    /// Celé číslo v rozsahu (včetně).
+    Int {
+        min: i64,
+        max: i64,
+    },
+    Text,
+    /// Jedna z hodnot (`hodnota`, `popisek`).
+    Choice(&'static [(&'static str, &'static str)]),
+}
+
+/// Hodnota volby.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Value {
+    Bool(bool),
+    Int(i64),
+    Text(String),
+}
+
+impl Value {
+    /// Text pro pole v okně Nastavení.
+    pub fn as_text(&self) -> String {
+        match self {
+            Self::Bool(b) => b.to_string(),
+            Self::Int(n) => n.to_string(),
+            Self::Text(t) => t.clone(),
+        }
+    }
+
+    fn to_toml(&self) -> toml_edit::Value {
+        match self {
+            Self::Bool(b) => (*b).into(),
+            Self::Int(n) => (*n).into(),
+            Self::Text(t) => t.as_str().into(),
+        }
+    }
+}
+
+/// Volba ve schématu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setting {
+    /// Cesta v TOML s tečkami (`tasks.done-date`).
+    pub key: &'static str,
+    /// Sekce okna Nastavení (`general`, `editor`… nebo id modulu).
+    pub section: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub kind: Kind,
+    pub default: Value,
+}
+
+impl Setting {
+    /// Převede hodnotu z TOML; `Err` = neplatná hodnota (s popisem).
+    pub fn parse(&self, value: &toml::Value) -> Result<Value, String> {
+        let invalid = || format!("„{}“ má neplatnou hodnotu {value}", self.key);
+        match self.kind {
+            Kind::Bool => value.as_bool().map(Value::Bool).ok_or_else(invalid),
+            Kind::Int { min, max } => value
+                .as_integer()
+                .filter(|n| (min..=max).contains(n))
+                .map(Value::Int)
+                .ok_or_else(|| format!("{} (čekám číslo {min}–{max})", invalid())),
+            Kind::Text => value
+                .as_str()
+                .map(|s| Value::Text(s.to_owned()))
+                .ok_or_else(invalid),
+            Kind::Choice(choices) => value
+                .as_str()
+                .filter(|s| choices.iter().any(|(v, _)| v == s))
+                .map(|s| Value::Text(s.to_owned()))
+                .ok_or_else(|| {
+                    let options: Vec<&str> = choices.iter().map(|(v, _)| *v).collect();
+                    format!("{} (možnosti: {})", invalid(), options.join(", "))
+                }),
+        }
+    }
+
+    /// Převede text z pole v okně Nastavení; `Err` = neplatný vstup.
+    pub fn parse_input(&self, text: &str) -> Result<Value, String> {
+        let text = text.trim();
+        let value = match self.kind {
+            Kind::Bool => toml::Value::Boolean(text == "true"),
+            Kind::Int { .. } => toml::Value::Integer(
+                text.parse()
+                    .map_err(|_| format!("„{text}“ není celé číslo"))?,
+            ),
+            Kind::Text | Kind::Choice(_) => toml::Value::String(text.to_owned()),
+        };
+        self.parse(&value)
+    }
+}
+
+/// Odkud hodnota pochází.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Default,
+    Global,
+    Vault,
+}
+
+/// Hodnota v tabulce podle cesty s tečkami.
+pub fn lookup<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Value> {
+    let mut parts = key.split('.');
+    let first = parts.next()?;
+    let mut value = table.get(first)?;
+    for part in parts {
+        value = value.as_table()?.get(part)?;
+    }
+    Some(value)
+}
+
+/// Sloučí `top` do `base`: tabulky do hloubky, jinak vyhrává `top`.
+pub fn merge(base: &mut toml::Table, top: &toml::Table) {
+    for (key, value) in top {
+        match (base.get_mut(key), value) {
+            (Some(toml::Value::Table(existing)), toml::Value::Table(incoming)) => {
+                merge(existing, incoming);
+            }
+            _ => {
+                base.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// Načte TOML tabulku ze souboru; chybějící soubor je prázdná tabulka, rozbitý chyba.
+pub fn read_table(path: &Path) -> Result<toml::Table, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => text
+            .parse::<toml::Table>()
+            .map_err(|e| format!("{}: {e}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(toml::Table::new()),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
+/// Dvě vrstvy nastavení.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Layers {
+    pub global: toml::Table,
+    pub vault: toml::Table,
+}
+
+impl Layers {
+    /// Sloučená konfigurace (vault přes globální).
+    pub fn merged(&self) -> toml::Table {
+        let mut merged = self.global.clone();
+        merge(&mut merged, &self.vault);
+        merged
+    }
+
+    /// Platná hodnota volby a odkud je; neplatná hodnota = výchozí.
+    pub fn value(&self, setting: &Setting) -> (Value, Source) {
+        for (table, source) in [(&self.vault, Source::Vault), (&self.global, Source::Global)] {
+            if let Some(Ok(value)) = lookup(table, setting.key).map(|v| setting.parse(v)) {
+                return (value, source);
+            }
+        }
+        (setting.default.clone(), Source::Default)
+    }
+}
+
+/// Varování k neplatným hodnotám voleb ze schématu.
+pub fn validate<'a>(
+    schema: impl IntoIterator<Item = &'a Setting>,
+    table: &toml::Table,
+) -> Vec<String> {
+    schema
+        .into_iter()
+        .filter_map(|setting| {
+            let value = lookup(table, setting.key)?;
+            setting
+                .parse(value)
+                .err()
+                .map(|error| format!("Nastavení: {error}, platí výchozí."))
+        })
+        .collect()
+}
+
+/// Zapíše (`Some`) nebo odebere (`None`, návrat k výchozí) volbu `key` v souboru `path`;
+/// komentáře, pořadí a ostatní volby zůstanou. Rozbitý soubor se nepřepíše.
+pub fn write_value(path: &Path, key: &str, value: Option<&Value>) -> Result<(), String> {
+    edit_document(path, |document| {
+        let mut parts: Vec<&str> = key.split('.').collect();
+        let last = parts.pop().ok_or("prázdný klíč")?;
+        let mut table = document.as_table_mut();
+        for part in parts {
+            if value.is_none() && !table.contains_key(part) {
+                return Ok(());
+            }
+            table = table
+                .entry(part)
+                .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
+                .as_table_mut()
+                .ok_or_else(|| format!("„{part}“ není tabulka"))?;
+        }
+        match value {
+            Some(value) => {
+                table.insert(last, toml_edit::Item::Value(value.to_toml()));
+            }
+            None => {
+                table.remove(last);
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Upraví TOML dokument v souboru (chybějící = prázdný) a zapíše ho atomicky.
+fn edit_document(
+    path: &Path,
+    change: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<(), String>,
+) -> Result<(), String> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    let mut document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e| format!("{} nejde upravit: {e}", path.display()))?;
+    change(&mut document).map_err(|e| format!("{}: {e}", path.display()))?;
+    let new = document.to_string();
+    if new == text {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    crate::atomic::write_atomic(path, new.as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Přejmenované volby: starý klíč → nový. Při načtení se starý klíč přepíše na nový (pokud nový
+/// ještě není nastavený) a odebere se.
+const MIGRATIONS: [(&str, &str); 5] = [
+    // Funkce se staly moduly (ADR 0024).
+    ("status.word-count", "modules.word-count"),
+    ("toolbar.selection", "modules.selection-toolbar"),
+    ("links.preview", "modules.link-preview"),
+    ("folder-notes.enabled", "modules.folder-notes"),
+    ("formatting.emoji-completion", "modules.emoji"),
+];
+
+/// Převede staré klíče v souboru na nové (komentáře zůstanou). Vrací popis provedených změn;
+/// prázdný = nebylo co měnit.
+pub fn migrate(path: &Path) -> Result<Vec<String>, String> {
+    let table = read_table(path)?;
+    let pending: Vec<(&str, &str)> = MIGRATIONS
+        .iter()
+        .copied()
+        .filter(|(old, _)| lookup(&table, old).is_some())
+        .collect();
+    if pending.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut notes = Vec::new();
+    for (old, new) in pending {
+        let value = lookup(&table, old).cloned();
+        if lookup(&table, new).is_none()
+            && let Some(value) = value.as_ref().and_then(toml::Value::as_bool)
+        {
+            write_value(path, new, Some(&Value::Bool(value)))?;
+        }
+        write_value(path, old, None)?;
+        notes.push(format!("{old} → {new}"));
+    }
+    // Prázdné tabulky po odebraných klíčích nechat nezmizí samy; odeber je.
+    edit_document(path, |document| {
+        let empty: Vec<String> = document
+            .iter()
+            .filter(|(_, item)| item.as_table().is_some_and(|t| t.is_empty()))
+            .map(|(key, _)| key.to_owned())
+            .collect();
+        for key in empty {
+            document.remove(&key);
+        }
+        Ok(())
+    })?;
+    Ok(notes)
+}
+
+/// Globální konfigurace: `$XDG_CONFIG_HOME/samar/config.toml` (jinak `~/.config/…`).
+pub fn global_config_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+    Some(base.join("samar").join("config.toml"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CHOICES: &[(&str, &str)] = &[("above", "Nad"), ("below", "Pod")];
+
+    fn setting(key: &'static str, kind: Kind, default: Value) -> Setting {
+        Setting {
+            key,
+            section: "x",
+            label: "",
+            description: "",
+            kind,
+            default,
+        }
+    }
+
+    #[test]
+    fn values_are_parsed_validated_and_layered() {
+        let done = setting("tasks.done-date", Kind::Bool, Value::Bool(true));
+        let work = setting(
+            "pomodoro.work",
+            Kind::Int { min: 1, max: 240 },
+            Value::Int(25),
+        );
+        let position = setting(
+            "tasks.position",
+            Kind::Choice(CHOICES),
+            Value::Text("above".into()),
+        );
+        let layers = Layers {
+            global: "[tasks]\ndone-date = false\nposition = \"below\"\n[pomodoro]\nwork = 50\n"
+                .parse()
+                .unwrap(),
+            vault: "[pomodoro]\nwork = 0\n[tasks]\nposition = \"nikam\"\n"
+                .parse()
+                .unwrap(),
+        };
+        assert_eq!(layers.value(&done), (Value::Bool(false), Source::Global));
+        // Neplatná hodnota ve vaultu: platí globální.
+        assert_eq!(layers.value(&work), (Value::Int(50), Source::Global));
+        assert_eq!(
+            layers.value(&position),
+            (Value::Text("below".into()), Source::Global)
+        );
+        let merged = layers.merged();
+        assert_eq!(
+            lookup(&merged, "tasks.done-date"),
+            Some(&toml::Value::Boolean(false))
+        );
+        let warnings = validate([&done, &work, &position], &merged);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert_eq!(work.parse_input("30"), Ok(Value::Int(30)));
+        assert!(work.parse_input("tři").is_err() && work.parse_input("999").is_err());
+    }
+
+    #[test]
+    fn writing_keeps_comments_and_removing_resets() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c").join("config.toml");
+        write_value(&path, "tasks.done-date", Some(&Value::Bool(false))).unwrap();
+        fs::write(
+            &path,
+            format!("# komentář\n{}", fs::read_to_string(&path).unwrap()),
+        )
+        .unwrap();
+        write_value(&path, "pomodoro.work", Some(&Value::Int(30))).unwrap();
+        write_value(&path, "homepage", Some(&Value::Text("Domov".into()))).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        // Komentář zůstane u své tabulky (klíče nejvyšší úrovně jsou v TOML před tabulkami).
+        assert!(text.contains("# komentář\n[tasks]"), "{text}");
+        let table = read_table(&path).unwrap();
+        assert_eq!(
+            lookup(&table, "pomodoro.work"),
+            Some(&toml::Value::Integer(30))
+        );
+        write_value(&path, "tasks.done-date", None).unwrap();
+        write_value(&path, "nic.tady", None).unwrap();
+        assert_eq!(lookup(&read_table(&path).unwrap(), "tasks.done-date"), None);
+        fs::write(&path, "rozbité = [").unwrap();
+        assert!(write_value(&path, "a", Some(&Value::Int(1))).is_err());
+    }
+
+    #[test]
+    fn migration_moves_old_keys_to_modules() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(
+            &path,
+            "[status]\nword-count = false\n# moje\n[links]\npreview = false\npreview-delay = 300\n[modules]\nlink-preview = true\n",
+        )
+        .unwrap();
+        let notes = migrate(&path).unwrap();
+        assert_eq!(notes.len(), 2);
+        let table = read_table(&path).unwrap();
+        assert_eq!(
+            lookup(&table, "modules.word-count"),
+            Some(&toml::Value::Boolean(false))
+        );
+        // Nová hodnota už nastavená má přednost.
+        assert_eq!(
+            lookup(&table, "modules.link-preview"),
+            Some(&toml::Value::Boolean(true))
+        );
+        assert_eq!(
+            lookup(&table, "links.preview-delay"),
+            Some(&toml::Value::Integer(300))
+        );
+        assert!(lookup(&table, "status").is_none());
+        assert!(fs::read_to_string(&path).unwrap().starts_with("# moje\n"));
+        assert!(migrate(&path).unwrap().is_empty());
+    }
+}

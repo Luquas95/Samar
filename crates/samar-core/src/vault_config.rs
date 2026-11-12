@@ -440,13 +440,45 @@ impl VaultConfig {
     /// Načte konfiguraci vaultu. Chybějící soubor nebo neplatná hodnota dá výchozí hodnoty,
     /// ostatní klíče se ignorují.
     pub fn load(vault: &Vault) -> Self {
-        let text = fs::read_to_string(vault.config_file()).unwrap_or_default();
-        let mut config: Self = toml::from_str(&text).unwrap_or_default();
+        Self::load_layered(None, vault).0
+    }
+
+    /// Načte globální (`global`, je-li) a vaultovou konfiguraci a sloučí je (vault má přednost).
+    /// Staré klíče v obou souborech převede (`settings::migrate`). Vrací konfiguraci, obě vrstvy
+    /// a varování (rozbitý soubor, provedená migrace).
+    pub fn load_layered(
+        global: Option<&std::path::Path>,
+        vault: &Vault,
+    ) -> (Self, crate::settings::Layers, Vec<String>) {
+        use crate::settings::{Layers, migrate, read_table};
+        let mut warnings = Vec::new();
+        let vault_file = vault.config_file();
+        let mut read = |path: &std::path::Path| {
+            match migrate(path) {
+                Ok(notes) if !notes.is_empty() => warnings.push(format!(
+                    "Nastavení převedeno na novou verzi ({}): {}.",
+                    path.display(),
+                    notes.join(", ")
+                )),
+                Ok(_) => {}
+                Err(error) => warnings.push(format!("Nastavení: {error}")),
+            }
+            read_table(path).unwrap_or_else(|error| {
+                warnings.push(format!("Nastavení: {error}"));
+                toml::Table::new()
+            })
+        };
+        let layers = Layers {
+            global: global.map(&mut read).unwrap_or_default(),
+            vault: read(&vault_file),
+        };
+        let merged = layers.merged();
+        let mut config: Self = toml::Value::Table(merged).try_into().unwrap_or_default();
         config.homepage = config
             .homepage
             .map(|page| page.trim().to_owned())
             .filter(|page| !page.is_empty());
-        config
+        (config, layers, warnings)
     }
 
     /// Výchozí režim editoru; chybějící nebo neznámá hodnota dá Live Preview.
@@ -461,7 +493,7 @@ impl VaultConfig {
     /// Prodleva před náhledem odkazu po najetí myší; `None`, když je náhled vypnutý
     /// (`[links] preview = false`). Prodleva je nejméně 100 ms a nejvýše 5 s.
     pub fn link_preview(&self) -> Option<std::time::Duration> {
-        if self.links.preview == Some(false) {
+        if self.links.preview == Some(false) || !self.module_flag("link-preview") {
             return None;
         }
         let millis = self.links.preview_delay.unwrap_or(500).clamp(100, 5000);
@@ -485,12 +517,21 @@ impl VaultConfig {
 
     /// Nabízet emoji po napsání `:` a dvou znaků? (`[formatting] emoji-completion`, výchozí ano.)
     pub fn emoji_completion(&self) -> bool {
-        self.formatting.emoji_completion.unwrap_or(true)
+        self.formatting.emoji_completion.unwrap_or(true) && self.module_flag("emoji")
+    }
+
+    /// Je modul v `[modules]` zapnutý (chybí = výchozí zapnuto)? Staré volby (`[status]
+    /// word-count`, `[toolbar] selection`…) převádí migrace nastavení sem.
+    fn module_flag(&self, id: &str) -> bool {
+        self.modules
+            .get(id)
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(true)
     }
 
     /// Poznámky složek, jsou-li zapnuté (`[folder-notes]`, výchozí zapnuté, uvnitř složky).
     pub fn folder_notes(&self) -> Option<FolderNotes> {
-        if self.folder_notes.enabled == Some(false) {
+        if self.folder_notes.enabled == Some(false) || !self.module_flag("folder-notes") {
             return None;
         }
         Some(FolderNotes {
@@ -501,12 +542,12 @@ impl VaultConfig {
 
     /// Ukazovat plovoucí formátovací lištu nad výběrem? (`[toolbar] selection`, výchozí ano.)
     pub fn selection_toolbar(&self) -> bool {
-        self.toolbar.selection.unwrap_or(true)
+        self.toolbar.selection.unwrap_or(true) && self.module_flag("selection-toolbar")
     }
 
     /// Ukazovat počet slov a znaků ve stavovém řádku? (`[status] word-count`, výchozí ano.)
     pub fn word_count(&self) -> bool {
-        self.status.word_count.unwrap_or(true)
+        self.status.word_count.unwrap_or(true) && self.module_flag("word-count")
     }
 
     /// Zapnutí modulů z `[modules]` a varování k hodnotám, které nejsou `true`/`false`.

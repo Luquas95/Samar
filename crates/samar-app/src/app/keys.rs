@@ -18,6 +18,7 @@ use crate::workspace::SplitDirection;
 /// Akce se zkratkou a její výchozí zápis. Jména akcí jsou klíče v `[keys]`.
 pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("quick-switcher", "Ctrl+O"),
+    ("settings", "Ctrl+,"),
     ("command-palette", "Ctrl+P"),
     ("search", "Ctrl+Shift+F"),
     ("home", "Ctrl+T"),
@@ -85,6 +86,7 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
 pub(crate) fn message(action: &str) -> Option<Message> {
     Some(match action {
         "quick-switcher" => Message::OpenOverlay(OverlayKind::Switcher),
+        "settings" => Message::OpenSettings,
         "command-palette" => Message::OpenOverlay(OverlayKind::Palette),
         "search" => Message::OpenOverlay(OverlayKind::Search),
         "home" => Message::OpenHome,
