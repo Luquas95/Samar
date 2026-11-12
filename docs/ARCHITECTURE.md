@@ -418,6 +418,37 @@ Rozhodnutí v [ADR 0019](adr/0019-vlastnosti-tagy-a-poznamky-slozek.md).
   hide = true                    # skrýt poznámku složky ve stromu
   ```
 
+## Úkoly
+
+Rozhodnutí v [ADR 0020](adr/0020-syntaxe-ukolu-stavy-opakovani-zavislosti.md).
+
+- **Syntaxe** (`samar-md/src/task.rs`): řádek seznamu `- [c]` s libovolným znakem stavu
+  a metadaty pluginu Tasks: 📅 termín, ⏳ naplánováno, 🛫 začátek, ➕ vytvořeno, ✅ hotovo,
+  ❌ zrušeno, priorita 🔺 ⏫ 🔼 🔽 ⏬, 🔁 opakování, 🆔 ID a ⛔ závislosti (ID oddělená čárkou).
+- **Stavy** (`task/status.rs`): druh (`todo`, `in-progress`, `done`, `cancelled`, `non-task`)
+  a stav po kliknutí. Výchozí: ` ` → `x` → ` `, `/` → `x`, `-` → ` `, `>`, `<`, `?`, `!` jsou
+  otevřené, `"` není úkol.
+- **Přepnutí** (`task/toggle.rs`, `samar_md::toggle_task`): klik na zaškrtávátko změní stav,
+  doplní nebo odebere `✅`/`❌` s dnešním datem a u opakovaného úkolu vloží novou instanci.
+- **Opakování** (`task/recurrence.rs`): pravidla Tasks v angličtině (`every 2 weeks on Monday`,
+  `every month on the last Friday`, `when done`…); termín nové instance podle pravidla, ostatní
+  data posunutá o stejný počet dní.
+- **Závislosti:** aplikace drží úkoly vaultu z indexu (`Lookup::Tasks`, `app/tasks.rs`) a editoru
+  předává ID otevřených úkolů; blokovaný úkol má zaškrtávátko v barvě varování.
+
+```toml
+[tasks]
+done-date = true                 # ✅ datum při dokončení
+cancelled-date = true            # ❌ datum při zrušení
+recurrence-position = "above"    # nová instance nad ("above") nebo pod ("below") dokončeným
+
+[[tasks.status]]
+symbol = "b"
+name = "Blokováno"
+kind = "todo"                    # todo, in-progress, done, cancelled, non-task
+next = "/"                       # stav po kliknutí
+```
+
 ## Formátování
 
 Rozhodnutí v [ADR 0015](adr/0015-formatovani-html-znacky-barvy-tagu-a-emoji.md).

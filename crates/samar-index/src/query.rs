@@ -37,10 +37,28 @@ pub struct TagCount {
 pub struct IndexedTask {
     pub path: String,
     pub line: usize,
+    /// Hloubka vnoření v seznamech (0 = nejvyšší úroveň).
+    pub depth: usize,
+    /// Řádek nadřazeného úkolu ve stejné poznámce.
+    pub parent: Option<usize>,
     pub status: char,
+    /// Text úkolu bez metadat.
     pub title: String,
+    /// Celý text za zaškrtávátkem včetně metadat.
+    pub text: String,
     pub due: Option<String>,
+    pub scheduled: Option<String>,
+    pub start: Option<String>,
+    pub created: Option<String>,
+    pub done: Option<String>,
+    pub cancelled: Option<String>,
+    /// Priorita jako `samar_md::Priority as u8` (0 = nejnižší, 4 = nejvyšší).
     pub priority: Option<u8>,
+    pub recurrence: Option<String>,
+    /// Vlastní ID úkolu (`🆔`).
+    pub id: Option<String>,
+    /// ID úkolů, na kterých závisí (`⛔`).
+    pub depends_on: Vec<String>,
 }
 
 /// Slovo jako předponový výraz FTS s ošetřenými uvozovkami.
@@ -246,20 +264,36 @@ impl Index {
             ""
         };
         let mut stmt = self.conn().prepare(&format!(
-            "SELECT f.path, t.line, t.status, t.title, t.due, t.priority
+            "SELECT f.path, t.line, t.depth, t.parent, t.status, t.title, t.text, t.due,
+                    t.scheduled, t.start, t.created, t.done, t.cancelled, t.priority,
+                    t.recurrence, t.task_id, t.depends_on
              FROM tasks t JOIN files f ON f.id = t.file {filter}
              ORDER BY f.path, t.line"
         ))?;
+        let number = |value: i64| usize::try_from(value).unwrap_or(0);
         let rows = stmt.query_map([], |row| {
             Ok(IndexedTask {
                 path: row.get(0)?,
-                line: row.get::<_, i64>(1)?.try_into().unwrap_or(0),
-                status: row.get::<_, String>(2)?.chars().next().unwrap_or(' '),
-                title: row.get(3)?,
-                due: row.get(4)?,
+                line: number(row.get(1)?),
+                depth: number(row.get(2)?),
+                parent: row.get::<_, Option<i64>>(3)?.map(number),
+                status: row.get::<_, String>(4)?.chars().next().unwrap_or(' '),
+                title: row.get(5)?,
+                text: row.get(6)?,
+                due: row.get(7)?,
+                scheduled: row.get(8)?,
+                start: row.get(9)?,
+                created: row.get(10)?,
+                done: row.get(11)?,
+                cancelled: row.get(12)?,
                 priority: row
-                    .get::<_, Option<i64>>(5)?
+                    .get::<_, Option<i64>>(13)?
                     .and_then(|p| p.try_into().ok()),
+                recurrence: row.get(14)?,
+                id: row.get(15)?,
+                depends_on: samar_md::dependencies(
+                    &row.get::<_, Option<String>>(16)?.unwrap_or_default(),
+                ),
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

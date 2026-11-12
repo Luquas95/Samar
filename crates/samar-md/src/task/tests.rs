@@ -1,0 +1,220 @@
+use chrono::NaiveDate;
+
+use super::*;
+
+fn date(text: &str) -> NaiveDate {
+    NaiveDate::parse_from_str(text, "%Y-%m-%d").expect("datum")
+}
+
+fn next(rule: &str, from: &str) -> String {
+    Recurrence::parse(rule)
+        .unwrap_or_else(|| panic!("pravidlo {rule}"))
+        .next(date(from))
+        .expect("další výskyt")
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
+fn options() -> ToggleOptions {
+    ToggleOptions::new(date("2026-11-11"))
+}
+
+#[test]
+fn simple_recurrences() {
+    assert_eq!(next("every day", "2026-11-11"), "2026-11-12");
+    assert_eq!(next("every 3 days", "2026-11-30"), "2026-12-03");
+    assert_eq!(next("every week", "2026-11-11"), "2026-11-18");
+    assert_eq!(next("every 2 weeks", "2026-11-11"), "2026-11-25");
+    assert_eq!(next("every other week", "2026-11-11"), "2026-11-25");
+    assert_eq!(next("every month", "2026-01-31"), "2026-02-28");
+    assert_eq!(next("every year", "2024-02-29"), "2025-02-28");
+}
+
+#[test]
+fn weekday_recurrences() {
+    // 2026-11-13 je pátek.
+    assert_eq!(next("every weekday", "2026-11-13"), "2026-11-16");
+    assert_eq!(next("every weekday", "2026-11-11"), "2026-11-12");
+    assert_eq!(
+        next("every week on Monday, Friday", "2026-11-11"),
+        "2026-11-13"
+    );
+    assert_eq!(
+        next("every week on Monday and Friday", "2026-11-13"),
+        "2026-11-16"
+    );
+    assert_eq!(next("every Tuesday", "2026-11-11"), "2026-11-17");
+    assert_eq!(next("every 2 weeks on Monday", "2026-11-11"), "2026-11-23");
+}
+
+#[test]
+fn monthly_and_yearly_days() {
+    assert_eq!(next("every month on the 1st", "2026-11-01"), "2026-12-01");
+    assert_eq!(next("every month on the 15th", "2026-11-11"), "2026-11-15");
+    assert_eq!(next("every month on the 31st", "2026-11-11"), "2026-11-30");
+    assert_eq!(next("every month on the last", "2026-11-30"), "2026-12-31");
+    assert_eq!(
+        next("every month on the 2nd Tuesday", "2026-11-11"),
+        "2026-12-08"
+    );
+    assert_eq!(
+        next("every month on the last Friday", "2026-11-11"),
+        "2026-11-27"
+    );
+    assert_eq!(
+        next("every 3 months on the 1st", "2026-11-01"),
+        "2027-02-01"
+    );
+    assert_eq!(next("every year on January 5", "2026-11-11"), "2027-01-05");
+    assert_eq!(next("every year on Dec 24th", "2026-11-11"), "2026-12-24");
+}
+
+#[test]
+fn invalid_rules_and_when_done() {
+    for rule in [
+        "",
+        "every",
+        "every 0 days",
+        "each week",
+        "every week on Funday",
+        "daily",
+    ] {
+        assert_eq!(Recurrence::parse(rule), None, "{rule}");
+    }
+    let rule = Recurrence::parse("every week when done").expect("pravidlo");
+    assert!(rule.when_done);
+    assert_eq!(rule.unit, Unit::Week(Vec::new()));
+}
+
+#[test]
+fn statuses_cycle_and_custom_overrides() {
+    let statuses = TaskStatuses::default();
+    assert_eq!(statuses.next(' '), 'x');
+    assert_eq!(statuses.next('x'), ' ');
+    assert_eq!(statuses.next('/'), 'x');
+    assert_eq!(statuses.kind('-'), StatusKind::Cancelled);
+    assert_eq!(statuses.kind('Q'), StatusKind::Todo);
+    let custom = TaskStatuses::with([
+        TaskStatus::new('/', "Dělám", StatusKind::InProgress, '-'),
+        TaskStatus::new('b', "Blokováno", StatusKind::Todo, '/'),
+    ]);
+    assert_eq!(custom.next('/'), '-');
+    assert_eq!(custom.get('b').name, "Blokováno");
+    assert_eq!(
+        StatusKind::parse("in-progress"),
+        Some(StatusKind::InProgress)
+    );
+}
+
+#[test]
+fn status_position_in_nested_quoted_and_numbered_lines() {
+    assert_eq!(task_status_at("- [ ] a"), Some((3, ' ')));
+    assert_eq!(task_status_at("    * [/] a"), Some((7, '/')));
+    assert_eq!(task_status_at("> - [x] a"), Some((5, 'x')));
+    assert_eq!(task_status_at("12. [?]"), Some((5, '?')));
+    assert_eq!(task_status_at("- [ ]a"), None);
+    assert_eq!(task_status_at("-[ ] a"), None);
+    assert_eq!(task_status_at("text [ ] a"), None);
+}
+
+#[test]
+fn completing_adds_done_date_and_reopening_removes_it() {
+    let statuses = TaskStatuses::default();
+    let done = toggle_task("- [ ] Úkol 📅 2026-11-12", &statuses, &options());
+    assert_eq!(
+        done.as_deref(),
+        Some("- [x] Úkol 📅 2026-11-12 ✅ 2026-11-11")
+    );
+    let open = toggle_task(done.as_deref().unwrap_or_default(), &statuses, &options());
+    assert_eq!(open.as_deref(), Some("- [ ] Úkol 📅 2026-11-12"));
+    let with_id = toggle_task("- [ ] Úkol ^abc", &statuses, &options());
+    assert_eq!(with_id.as_deref(), Some("- [x] Úkol ✅ 2026-11-11 ^abc"));
+    let cancelled = set_task_status("- [ ] Úkol", '-', &statuses, &options());
+    assert_eq!(cancelled.as_deref(), Some("- [-] Úkol ❌ 2026-11-11"));
+    let mut plain = options();
+    plain.done_date = false;
+    assert_eq!(
+        toggle_task("- [/] Úkol", &statuses, &plain).as_deref(),
+        Some("- [x] Úkol")
+    );
+}
+
+#[test]
+fn completing_a_recurring_task_adds_the_next_instance() {
+    let statuses = TaskStatuses::default();
+    let line = "  - [ ] Zalít ➕ 2026-11-01 🔁 every week ⏳ 2026-11-09 📅 2026-11-10";
+    let result = toggle_task(line, &statuses, &options());
+    assert_eq!(
+        result.as_deref(),
+        Some(
+            "  - [ ] Zalít ➕ 2026-11-11 🔁 every week ⏳ 2026-11-16 📅 2026-11-17\n  \
+             - [x] Zalít ➕ 2026-11-01 🔁 every week ⏳ 2026-11-09 📅 2026-11-10 ✅ 2026-11-11"
+        )
+    );
+    let mut below = options();
+    below.new_instance = NewInstance::Below;
+    let result = toggle_task(
+        "- [ ] Nájem 🔁 every month on the 1st 📅 2026-11-01",
+        &statuses,
+        &below,
+    );
+    assert_eq!(
+        result.as_deref(),
+        Some(
+            "- [x] Nájem 🔁 every month on the 1st 📅 2026-11-01 ✅ 2026-11-11\n\
+             - [ ] Nájem 🔁 every month on the 1st 📅 2026-12-01"
+        )
+    );
+}
+
+#[test]
+fn when_done_counts_from_today_and_invalid_rule_adds_nothing() {
+    let statuses = TaskStatuses::default();
+    let result = toggle_task(
+        "- [ ] Vlasy 🔁 every 2 weeks when done 📅 2026-10-01",
+        &statuses,
+        &options(),
+    );
+    assert_eq!(
+        result.as_deref(),
+        Some(
+            "- [ ] Vlasy 🔁 every 2 weeks when done 📅 2026-11-25\n\
+             - [x] Vlasy 🔁 every 2 weeks when done 📅 2026-10-01 ✅ 2026-11-11"
+        )
+    );
+    let result = toggle_task("- [ ] Nevím 🔁 sometimes", &statuses, &options());
+    assert_eq!(
+        result.as_deref(),
+        Some("- [x] Nevím 🔁 sometimes ✅ 2026-11-11")
+    );
+}
+
+#[test]
+fn dependencies_are_split() {
+    assert_eq!(dependencies("abc, def ghi"), ["abc", "def", "ghi"]);
+    let doc = crate::parse("- [ ] A 🆔 abc\n- [ ] B ⛔ abc,def\n");
+    assert_eq!(doc.tasks[0].id.as_deref(), Some("abc"));
+    assert_eq!(doc.tasks[1].dependencies(), ["abc", "def"]);
+}
+
+/// Každé opakování ve fixtuře `Úkoly.md` je platné pravidlo a každý úkol se dá dokončit.
+#[test]
+fn fixture_recurrences_parse_and_tasks_toggle() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vault");
+    let text = std::fs::read_to_string(dir.join("Úkoly.md")).expect("fixtura");
+    let doc = crate::parse(&text);
+    let recurring: Vec<_> = doc
+        .tasks
+        .iter()
+        .filter(|t| t.recurrence.is_some())
+        .collect();
+    assert!(recurring.len() >= 10);
+    for task in recurring {
+        assert!(task.recurrence_rule().is_some(), "{}", task.text);
+        let line = &text[task.range.clone()];
+        let toggled = toggle_task(line, &TaskStatuses::default(), &options()).expect("úkol");
+        if !task.is_done() {
+            assert_eq!(toggled.lines().count(), 2, "{line}");
+        }
+    }
+}

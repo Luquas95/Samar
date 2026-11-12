@@ -32,7 +32,7 @@ fn indexes_links_tags_tasks_props_and_resolves_names() {
     write(
         &vault,
         "Základy.md",
-        "---\naliases: [Základní]\ntags: [test/a]\n---\n# Základy\nText #tag\n- [ ] Úkol 📅 2026-11-01 ⏫\n",
+        "---\naliases: [Základní]\ntags: [test/a]\n---\n# Základy\nText #tag\n- [ ] Úkol 📅 2026-11-01 ⏫ 🆔 a1 ⛔ b2, c3\n  - [x] Podúkol ✅ 2026-10-30\n",
     );
     write(
         &vault,
@@ -93,6 +93,13 @@ fn indexes_links_tags_tasks_props_and_resolves_names() {
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].due.as_deref(), Some("2026-11-01"));
     assert_eq!(tasks[0].priority, Some(3));
+    assert_eq!(tasks[0].id.as_deref(), Some("a1"));
+    assert_eq!(tasks[0].depends_on, ["b2", "c3"]);
+    let all = index.tasks(false).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[1].parent, Some(all[0].line));
+    assert_eq!(all[1].depth, 1);
+    assert_eq!(all[1].done.as_deref(), Some("2026-10-30"));
 }
 
 #[test]
