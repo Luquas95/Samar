@@ -40,7 +40,7 @@ má v Samaru vestavěný ekvivalent. Sloupec **Fáze** odkazuje na [ROADMAP.md](
 | Tasks | úkoly `- [ ]` s daty, opakováním, prioritou a dotazy | 3 |
 | TaskNotes | pohledy na úkoly: seznam, kanban, kalendář, agenda, pomodoro, měření času | 3 |
 | Kanban | kanban nad `.md` souborem | 3 |
-| Linter | formátování při uložení (pravidla v `config.toml`) | 4 |
+| Linter | formátování při uložení Ctrl+S (pravidla `[linter]` v `config.toml`) | 4 |
 | MetaEdit | rychlá úprava frontmatteru, hromadné změny | 4 |
 | Dataview | JS bloky (`samar-js`) a dotazovací bloky nad indexem | 5 |
 | Advanced Progress Bars, ProgressBar | blok `progress` + `ui.progress()` ve skriptech | 5 |

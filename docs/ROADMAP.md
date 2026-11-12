@@ -209,11 +209,11 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Kalendář denních poznámek v bočním panelu (Calendar)
 
 ### 4.3 Údržba
-- [ ] Linter: pravidla v `config.toml`, formátování při uložení (Linter)
-- [ ] Rychlá úprava a hromadná změna frontmatteru (MetaEdit)
-- [ ] Sloučit poznámky, extrahovat výběr do nové poznámky (Note composer)
-- [ ] Lokální historie verzí souborů (File recovery)
-- [ ] Import JSON/CSV → poznámky podle šablony (JSON-CSV Importer)
+- [x] Linter: pravidla v `config.toml`, formátování při uložení (Linter)
+- [x] Rychlá úprava a hromadná změna frontmatteru (MetaEdit)
+- [x] Sloučit poznámky, extrahovat výběr do nové poznámky (Note composer)
+- [x] Lokální historie verzí souborů (File recovery)
+- [x] Import JSON/CSV → poznámky podle šablony (JSON-CSV Importer)
 
 **Hotovo, když** se nová poznámka v projektu vytvoří ze šablony automaticky a denní poznámky fungují.
 

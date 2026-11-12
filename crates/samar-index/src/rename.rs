@@ -109,6 +109,53 @@ pub fn rename_with_links(vault: &Vault, from: &str, to: &str) -> Result<RenameRe
     Ok(report)
 }
 
+/// Přesměruje odkazy, které míří na soubor `from`, na soubor `to` (sloučení poznámek). Odkaz
+/// dostane nejkratší zápis cíle, který se rozpozná na `to`; `#nadpis`, `^blok` a alias zůstanou.
+/// Poznámka `from` se nemění (sloučení ji pak smaže).
+pub fn retarget_links(vault: &Vault, from: &str, to: &str) -> Result<RenameReport, IndexError> {
+    let files = vault.list_files()?;
+    let list: Vec<(i64, String)> = files
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(i, p)| (i as i64, p))
+        .collect();
+    let resolver = Resolver::new(&list, &[]);
+    let id_of = |path: &str| files.iter().position(|p| p == path).map(|i| i as i64);
+    let (Some(from_id), Some(to_id)) = (id_of(from), id_of(to)) else {
+        return Ok(RenameReport::default());
+    };
+    let full = to.strip_suffix(".md").unwrap_or(to).to_owned();
+    let name = full.rsplit('/').next().unwrap_or(&full).to_owned();
+    let target = if resolver.resolve(&name) == Some(to_id) {
+        name
+    } else {
+        full
+    };
+    let mut report = RenameReport::default();
+    for path in files
+        .iter()
+        .filter(|p| p.to_lowercase().ends_with(".md") && p.as_str() != from)
+    {
+        let absolute = vault.resolve(path)?;
+        let Ok(text) = fs::read_to_string(&absolute) else {
+            continue;
+        };
+        let rewritten = rewrite_links(&text, |link: &Link| {
+            (!link.target.is_empty() && resolver.resolve(&link.target) == Some(from_id))
+                .then(|| target.clone())
+        });
+        if let Some(text) = rewritten {
+            write_atomic(&absolute, text.as_bytes()).map_err(|e| samar_core::VaultError::Io {
+                path: absolute.clone(),
+                source: e,
+            })?;
+            report.updated.push(path.clone());
+        }
+    }
+    Ok(report)
+}
+
 /// Přejmenuje tag `old` (i s podtagy) na `new` ve všech poznámkách vaultu, v textu i ve
 /// frontmatteru (Tag Wrangler). Když `new` už existuje, tagy se sloučí. Zápis je atomický.
 pub fn rename_tag(vault: &Vault, old: &str, new: &str) -> Result<RenameReport, IndexError> {
@@ -146,6 +193,23 @@ mod tests {
 
     fn read(vault: &Vault, path: &str) -> String {
         fs::read_to_string(vault.resolve(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn retargeting_points_links_to_the_merged_note() {
+        let (_d, v) = vault(&[
+            ("Zdroj.md", "[[Cíl]]"),
+            ("P/Cíl.md", "[[Zdroj#Část]]"),
+            ("a.md", "[[Zdroj]] [[Zdroj|alias]] ![[Zdroj#^b1]] [[Jiné]]"),
+        ]);
+        let report = retarget_links(&v, "Zdroj.md", "P/Cíl.md").unwrap();
+        assert_eq!(report.updated, ["a.md", "P/Cíl.md"]);
+        assert_eq!(
+            read(&v, "a.md"),
+            "[[Cíl]] [[Cíl|alias]] ![[Cíl#^b1]] [[Jiné]]"
+        );
+        assert_eq!(read(&v, "P/Cíl.md"), "[[Cíl#Část]]");
+        assert_eq!(read(&v, "Zdroj.md"), "[[Cíl]]");
     }
 
     #[test]
