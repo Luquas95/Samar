@@ -35,6 +35,7 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("find-previous", "Shift+F3"),
     ("focus-other-group", "F6"),
     ("insert-emoji", "Ctrl+Shift+J"),
+    ("template-insert", ""),
     // Zvýraznění výběru (Highlightr): barvy zelená, oranžová, červená, fialová.
     ("highlight-1", "Alt+Shift+1"),
     ("highlight-2", "Alt+Shift+2"),
@@ -103,6 +104,7 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "find-previous" => Message::FindPrevious,
         "focus-other-group" => Message::FocusOtherGroup,
         "insert-emoji" => Message::OpenOverlay(OverlayKind::Emoji),
+        "template-insert" => Message::OpenOverlay(OverlayKind::Template),
         "highlight-1" => Message::Format(FormatAction::Highlight(1)),
         "highlight-2" => Message::Format(FormatAction::Highlight(2)),
         "highlight-3" => Message::Format(FormatAction::Highlight(3)),

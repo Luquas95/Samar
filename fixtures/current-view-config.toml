@@ -15,3 +15,12 @@ mode = "reading"
 [[editor.rule]]
 pattern = "*.log.md"
 mode = "source"
+
+# Šablony (4.1): složka šablon a šablona nové poznámky podle složky. Platí první pravidlo,
+# které sedí; `default` dostane nová poznámka, na kterou žádné pravidlo neplatí.
+[templates]
+folder = "Šablony"
+
+[[templates.rule]]
+folder = "Projekty"
+template = "projekt"
