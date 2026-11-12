@@ -12,6 +12,7 @@
 //! jen prvek stavového řádku) a jediná kontrola `self.module_on(WORD_COUNT)` v místě, kde se
 //! funkce ukazuje (`app/bars.rs`).
 
+use samar_core::settings::{Kind, Setting, Value};
 use samar_core::{Builtin, Manifest, Module, ModuleCtx, ModuleEvent, Registry, Toggle};
 
 use super::Samar;
@@ -64,6 +65,30 @@ fn tasks(ctx: &mut ModuleCtx) {
     ctx.command("task-priority-down", "Úkol: snížit prioritu", "");
     ctx.block("tasks");
     ctx.on(ModuleEvent::IndexUpdated);
+    ctx.setting(Setting {
+        key: "tasks.done-date",
+        section: TASKS,
+        label: "Datum dokončení",
+        description: "Při dokončení úkolu doplnit ✅ s dnešním datem.",
+        kind: Kind::Bool,
+        default: Value::Bool(true),
+    });
+    ctx.setting(Setting {
+        key: "tasks.cancelled-date",
+        section: TASKS,
+        label: "Datum zrušení",
+        description: "Při zrušení úkolu doplnit ❌ s dnešním datem.",
+        kind: Kind::Bool,
+        default: Value::Bool(true),
+    });
+    ctx.setting(Setting {
+        key: "tasks.recurrence-position",
+        section: TASKS,
+        label: "Nová instance opakovaného úkolu",
+        description: "Kam vložit novou instanci po dokončení opakovaného úkolu.",
+        kind: Kind::Choice(&[("above", "Nad dokončený"), ("below", "Pod dokončený")]),
+        default: Value::Text("above".to_owned()),
+    });
 }
 
 fn task_views(ctx: &mut ModuleCtx) {
@@ -77,6 +102,45 @@ fn task_views(ctx: &mut ModuleCtx) {
 fn time(ctx: &mut ModuleCtx) {
     ctx.command("time-view", "Čas: Pomodoro a měření času", "");
     ctx.command("task-track", "Úkol: měřit čas (spustit nebo zastavit)", "");
+    for (key, label, description, max, default) in [
+        (
+            "pomodoro.work",
+            "Práce (min)",
+            "Délka pracovní fáze Pomodora.",
+            240,
+            25,
+        ),
+        (
+            "pomodoro.short-break",
+            "Krátká přestávka (min)",
+            "Délka krátké přestávky.",
+            240,
+            5,
+        ),
+        (
+            "pomodoro.long-break",
+            "Dlouhá přestávka (min)",
+            "Délka dlouhé přestávky.",
+            240,
+            15,
+        ),
+        (
+            "pomodoro.long-break-every",
+            "Dlouhá přestávka po",
+            "Po kolika pomodorech přijde dlouhá přestávka.",
+            20,
+            4,
+        ),
+    ] {
+        ctx.setting(Setting {
+            key,
+            section: TIME,
+            label,
+            description,
+            kind: Kind::Int { min: 1, max },
+            default: Value::Int(default),
+        });
+    }
 }
 
 fn kanban(_: &mut ModuleCtx) {}
@@ -140,9 +204,38 @@ fn emoji(ctx: &mut ModuleCtx) {
     ctx.command("insert-emoji", "Vložit emoji…", "Ctrl+Shift+J");
 }
 
-fn link_preview(_: &mut ModuleCtx) {}
+fn link_preview(ctx: &mut ModuleCtx) {
+    ctx.setting(Setting {
+        key: "links.preview-delay",
+        section: LINK_PREVIEW,
+        label: "Prodleva náhledu (ms)",
+        description: "Jak dlouho držet myš nad odkazem, než se ukáže náhled.",
+        kind: Kind::Int {
+            min: 100,
+            max: 5000,
+        },
+        default: Value::Int(500),
+    });
+}
 
-fn folder_notes(_: &mut ModuleCtx) {}
+fn folder_notes(ctx: &mut ModuleCtx) {
+    ctx.setting(Setting {
+        key: "folder-notes.location",
+        section: FOLDER_NOTES,
+        label: "Umístění",
+        description: "Poznámka složky uvnitř (Složka/Složka.md) nebo vedle (Složka.md).",
+        kind: Kind::Choice(&[("inside", "Uvnitř složky"), ("outside", "Vedle složky")]),
+        default: Value::Text("inside".to_owned()),
+    });
+    ctx.setting(Setting {
+        key: "folder-notes.hide",
+        section: FOLDER_NOTES,
+        label: "Skrýt ve stromu",
+        description: "Poznámku složky ve stromu souborů neukazovat.",
+        kind: Kind::Bool,
+        default: Value::Bool(true),
+    });
+}
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
