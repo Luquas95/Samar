@@ -174,10 +174,10 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Závislosti mezi úkoly
 
 ### 3.2 Práce s úkoly
-- [ ] Index úkolů napříč vaultem
-- [ ] Dialog pro vytvoření a úpravu úkolu (datum výběrem z kalendáře)
-- [ ] Odložení úkolu, rychlé změny priority
-- [ ] Blok `tasks` s dotazem (filtr, řazení, seskupení)
+- [x] Index úkolů napříč vaultem
+- [x] Dialog pro vytvoření a úpravu úkolu (datum výběrem z kalendáře)
+- [x] Odložení úkolu, rychlé změny priority
+- [x] Blok `tasks` s dotazem (filtr, řazení, seskupení)
 
 ### 3.3 Pohledy
 - [ ] Seznam

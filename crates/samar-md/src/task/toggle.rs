@@ -151,7 +151,7 @@ fn next_instance(
     statuses: &TaskStatuses,
     options: &ToggleOptions,
 ) -> Option<String> {
-    let mut task = empty_task();
+    let mut task = Task::default();
     metadata(body.trim(), &mut task);
     let rule = Recurrence::parse(task.recurrence.as_deref()?)?;
     let date = |value: &Option<String>| {
@@ -189,28 +189,6 @@ fn next_instance(
         ' '
     };
     Some(format!("{prefix}{status}]{text}"))
-}
-
-fn empty_task() -> Task {
-    Task {
-        status: ' ',
-        title: String::new(),
-        text: String::new(),
-        line: 0,
-        range: 0..0,
-        depth: 0,
-        parent: None,
-        due: None,
-        scheduled: None,
-        start: None,
-        created: None,
-        done: None,
-        cancelled: None,
-        priority: None,
-        recurrence: None,
-        id: None,
-        depends_on: None,
-    }
 }
 
 /// Rozsah značky (i s variačním selektorem) a hodnoty za ní (data nebo slova bez značek).

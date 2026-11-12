@@ -50,7 +50,8 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
     zkratky (`[keys]`, např. `quick-switcher = "Alt+O"`, prázdný text akci odpojí;
     akce: `quick-switcher`, `command-palette`, `search`, `home`, `close-tab`, `next-tab`,
     `previous-tab`, `history-back`, `history-forward`, `focus-other-group` (F6), `split-right`, `split-down`,
-    `close-group`, `toggle-mode` (Ctrl+E), `find` (Ctrl+F), `replace` (Ctrl+H), `find-next` (F3), `find-previous` (Shift+F3), `toggle-reading` (Ctrl+Shift+E); `split-right`, `split-down` a
+    `close-group`, `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`,
+    `task-postpone-week`, `task-priority-up`, `task-priority-down`, `toggle-mode` (Ctrl+E), `find` (Ctrl+F), `replace` (Ctrl+H), `find-next` (F3), `find-previous` (Shift+F3), `toggle-reading` (Ctrl+Shift+E); `split-right`, `split-down` a
     `close-group` jsou bez výchozí zkratky, dostupné v paletě příkazů), `homepage`
   - `theme.toml`: barvy a fonty (viz [DESIGN.md](DESIGN.md))
   - `templates/`: šablony
@@ -435,6 +436,19 @@ Rozhodnutí v [ADR 0020](adr/0020-syntaxe-ukolu-stavy-opakovani-zavislosti.md).
   data posunutá o stejný počet dní.
 - **Závislosti:** aplikace drží úkoly vaultu z indexu (`Lookup::Tasks`, `app/tasks.rs`) a editoru
   předává ID otevřených úkolů; blokovaný úkol má zaškrtávátko v barvě varování.
+- **Index úkolů:** aplikace drží všechny úkoly vaultu v paměti (`Lookup::Tasks` po každé změně
+  indexu) včetně nadpisu sekce; z nich počítá blokování i výsledky bloků `tasks`.
+- **Blok ` ```tasks `** ([ADR 0021](adr/0021-dotazy-na-ukoly-a-dialog-ukolu.md)): dotaz v jazyce
+  pluginu Tasks (`samar-query/src/tasks.rs`: filtry s `AND`/`OR`/`NOT`, `sort by`, `group by`,
+  `limit`, `short mode`, `hide …`, `explain`, `{{query.file.path}}`). V Live Preview a ve čtení
+  ho kreslí editor (`editor_view/syntax/task_query.rs`, `Decor::TaskEntry`): skupiny, úkoly se
+  zaškrtávátkem a odkazem na poznámku, chyby dotazu a počet. Klik na zaškrtávátko přepne úkol
+  (i v jiné poznámce, `Workspace::toggle_task_in_file`), klik na text otevře poznámku na řádku.
+- **Dialog úkolu** (`app/task_dialog.rs`, Ctrl+Shift+T): popis, stav, priorita, opakování
+  (s kontrolou pravidla), data s kalendářem a rychlými volbami Dnes/Zítra, ID a závislosti.
+  Upraví úkol na řádku kurzoru, jinak vytvoří nový. Řádek skládá `samar_md::TaskFields`.
+- **Příkazy** (paleta a `[keys]`): `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L),
+  `task-postpone-day`, `task-postpone-week`, `task-priority-up`, `task-priority-down`.
 
 ```toml
 [tasks]
