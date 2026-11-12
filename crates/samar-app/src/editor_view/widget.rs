@@ -150,6 +150,30 @@ impl<Message> EditorWidget<'_, Message> {
             })
     }
 
+    /// Úkol ve výsledku bloku `tasks` pod bodem: akce přepnutí (na zaškrtávátku) nebo otevření.
+    fn query_task_at(&self, point: Point) -> Option<Action> {
+        self.state
+            .decorations()
+            .into_iter()
+            .find_map(|decor| match decor {
+                Decor::TaskEntry {
+                    check,
+                    path,
+                    line,
+                    source,
+                    ..
+                } if check.contains(point) => Some(Action::QueryToggle {
+                    path,
+                    line,
+                    text: source,
+                }),
+                Decor::TaskEntry {
+                    rect, path, line, ..
+                } if rect.contains(point) => Some(Action::QueryOpen { path, line }),
+                _ => None,
+            })
+    }
+
     /// Tlačítko „kopírovat“ pod bodem (relativním k widgetu): řádek úvodní ohrady bloku.
     fn copy_at(&self, point: Point) -> Option<usize> {
         self.state
@@ -314,6 +338,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                         if let Some(line) = self.toc_at(point) {
                             local.dragging = false;
                             publish(shell, Action::GotoLine(line));
+                            shell.capture_event();
+                            return;
+                        }
+                        if let Some(action) = self.query_task_at(point) {
+                            local.dragging = false;
+                            publish(shell, action);
                             shell.capture_event();
                             return;
                         }
@@ -592,6 +622,77 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                             bounds,
                         );
                     }
+                    Decor::TaskEntry {
+                        rect,
+                        check,
+                        text,
+                        backlink,
+                        status,
+                        kind,
+                        blocked,
+                        ..
+                    } => {
+                        let task = TaskRect {
+                            rect: check,
+                            index: 0,
+                            status,
+                            kind,
+                            blocked,
+                        };
+                        draw_task(renderer, &self.colors, &task, bounds);
+                        let gap = self.state.font_size() * 0.5;
+                        let small = self.state.font_size() * 0.85;
+                        // Odkaz na poznámku vpravo, text úkolu do zbylého místa.
+                        let link_width = backlink
+                            .as_ref()
+                            .map_or(0.0, |b| b.chars().count() as f32 * small * 0.55 + gap);
+                        let text_width = (rect.width - gap - link_width).max(0.0);
+                        let color = if kind.is_open() {
+                            self.colors.text
+                        } else {
+                            self.colors.muted
+                        };
+                        renderer.fill_text(
+                            Text {
+                                content: text,
+                                bounds: Size::new(text_width, rect.height),
+                                size: self.state.font_size().into(),
+                                line_height: LineHeight::Absolute(rect.height.into()),
+                                font: self.state.font(),
+                                align_x: Alignment::Left,
+                                align_y: iced::alignment::Vertical::Center,
+                                shaping: Shaping::Advanced,
+                                wrapping: Wrapping::None,
+                            },
+                            Point::new(rect.x + gap, rect.y + rect.height / 2.0) + offset,
+                            color,
+                            Rectangle::new(
+                                Point::new(rect.x + gap, rect.y) + offset,
+                                Size::new(text_width, rect.height),
+                            )
+                            .intersection(&bounds)
+                            .unwrap_or_default(),
+                        );
+                        if let Some(link) = backlink {
+                            renderer.fill_text(
+                                Text {
+                                    content: link,
+                                    bounds: Size::new(link_width, rect.height),
+                                    size: small.into(),
+                                    line_height: LineHeight::Absolute(rect.height.into()),
+                                    font: self.state.font(),
+                                    align_x: Alignment::Right,
+                                    align_y: iced::alignment::Vertical::Center,
+                                    shaping: Shaping::Advanced,
+                                    wrapping: Wrapping::None,
+                                },
+                                Point::new(rect.x + rect.width, rect.y + rect.height / 2.0)
+                                    + offset,
+                                self.colors.muted,
+                                bounds,
+                            );
+                        }
+                    }
                     Decor::Label {
                         rect,
                         text,
@@ -661,6 +762,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 || self.fold_at(point).is_some()
                 || self.copy_at(point).is_some()
                 || self.toc_at(point).is_some()
+                || self.query_task_at(point).is_some()
                 || (follows_links && self.state.link_at_point(point).is_some())
         });
         if over_task {

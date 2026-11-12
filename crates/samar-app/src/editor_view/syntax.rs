@@ -22,9 +22,11 @@ use super::images::{self, ImageLoader, LoadedImage};
 use super::state::{FamilySpec, LINE_HEIGHT_FACTOR, Tone};
 
 mod tables;
+mod task_query;
 mod toc;
 
 pub(super) use tables::{TableGeometry, TablePart};
+pub(super) use task_query::{QueryRow, TaskBlock};
 pub(super) use toc::Toc;
 
 /// Velikost písma skrytých značek: dost malá, aby značka nezabírala místo.
@@ -210,6 +212,10 @@ pub(super) struct Env {
     pub view: Size,
     /// Obsah embedů poznámek načtený z indexu.
     pub embeds: EmbedStore,
+    /// Úkoly vaultu a jejich nastavení (bloky `tasks`).
+    pub tasks: std::sync::Arc<super::state::TaskSettings>,
+    /// Cesta poznámky v editoru.
+    pub note: Option<std::sync::Arc<str>>,
 }
 
 /// Panel vykresleného embedu poznámky: titulek a řádky obsahu.
@@ -396,6 +402,8 @@ pub(super) struct Styler {
     pending: RefCell<BTreeSet<usize>>,
     /// Obsah bloků ` ```toc `; klíč je řádek úvodní ohrady.
     tocs: BTreeMap<usize, Toc>,
+    /// Výsledky bloků ` ```tasks `; klíč je řádek úvodní ohrady.
+    task_blocks: BTreeMap<usize, TaskBlock>,
 }
 
 /// Výška závěrečné ohrady bloku kódu: jen odsazení panelu.
@@ -439,6 +447,7 @@ impl Styler {
         self.spacing.clear();
         self.pending.borrow_mut().clear();
         self.tocs.clear();
+        self.task_blocks.clear();
     }
 
     /// Řádky `first..first + removed` jsou teď `first..first + inserted`.
@@ -478,6 +487,10 @@ impl Styler {
         self.tocs = std::mem::take(&mut self.tocs)
             .into_iter()
             .filter_map(|(line, toc)| Some((shift(line)?, toc)))
+            .collect();
+        self.task_blocks = std::mem::take(&mut self.task_blocks)
+            .into_iter()
+            .filter_map(|(line, block)| Some((shift(line)?, block)))
             .collect();
     }
 
@@ -560,15 +573,18 @@ impl Styler {
         match self.marks.get(line)?.block.as_ref()? {
             LineBlock::Rule => Some(text_height),
             // Úvodní ohrada nese jazyk a tlačítko „kopírovat“, u bloku `toc` celý obsah.
-            LineBlock::FenceOpen => Some(self.toc(line).map_or(text_height, |toc| {
-                toc.rows() as f32 * text_height + CODE_PAD
-            })),
-            LineBlock::FenceClose => Some(if self.in_toc(line) {
+            LineBlock::FenceOpen => Some(
+                self.toc(line)
+                    .map(Toc::rows)
+                    .or_else(|| self.task_block(line).map(TaskBlock::rows))
+                    .map_or(text_height, |rows| rows as f32 * text_height + CODE_PAD),
+            ),
+            LineBlock::FenceClose => Some(if self.in_toc(line) || self.in_task_block(line) {
                 COLLAPSED
             } else {
                 CODE_PAD
             }),
-            LineBlock::Code => self.in_toc(line).then_some(COLLAPSED),
+            LineBlock::Code => (self.in_toc(line) || self.in_task_block(line)).then_some(COLLAPSED),
             // Nezavřený frontmatter blok netvoří, je to obyčejný text.
             LineBlock::FrontmatterStart => self.extent(line).map(|_| text_height),
             LineBlock::Frontmatter | LineBlock::FrontmatterEnd => {
@@ -855,6 +871,7 @@ impl Styler {
             }
         }
         self.refresh_tocs(buffer, env);
+        self.refresh_task_blocks(buffer, env);
     }
 
     /// Znovu obarví všechny řádky bez nového rozboru (po změně barev, písma nebo režimu).

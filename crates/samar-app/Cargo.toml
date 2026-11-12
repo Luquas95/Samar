@@ -24,6 +24,7 @@ samar-core.workspace = true
 samar-editor.workspace = true
 samar-index.workspace = true
 samar-md.workspace = true
+samar-query.workspace = true
 samar-theme.workspace = true
 
 [dev-dependencies]

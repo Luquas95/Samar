@@ -13,6 +13,7 @@ use std::ops::{Range, RangeInclusive};
 
 use samar_core::EditorMode;
 use samar_editor::{Editor, LineEdit, Movement, Position, Search};
+use samar_index::IndexedTask;
 use samar_md::{
     FootnoteKind, FormulaError, LineBlock, NewInstance, StatusKind, TableOp, TaskStatuses,
     ToggleOptions,
@@ -21,7 +22,7 @@ use samar_md::{
 use super::embeds::{EmbedKey, EmbedStore, Embedded};
 use super::images::{ImageLoader, LoadedImage};
 use super::links::{HoverLink, LinkIndex, LinkRequest, LinkSpan};
-use super::syntax::{EMBED_INSET, EMBED_PAD, Env, Styler, SyntaxColors, TablePart};
+use super::syntax::{EMBED_INSET, EMBED_PAD, Env, QueryRow, Styler, SyntaxColors, TablePart};
 
 /// Výška řádku jako násobek velikosti písma.
 pub(super) const LINE_HEIGHT_FACTOR: f32 = 1.4;
@@ -83,6 +84,18 @@ pub enum Action {
     /// Klik na zaškrtávátko úkolu: přepne stav na další (`[ ]` → `[x]` → `[ ]`, `[/]` → `[x]`…),
     /// doplní datum dokončení a u opakovaného úkolu vloží novou instanci. `index` je znak `[`.
     ToggleTask(usize),
+    /// Klik na zaškrtávátko úkolu ve výsledku bloku `tasks`: úkol v poznámce `path` na řádku
+    /// `line` s textem `text` (z indexu).
+    QueryToggle {
+        path: String,
+        line: usize,
+        text: String,
+    },
+    /// Klik na text úkolu ve výsledku bloku `tasks`: otevře jeho poznámku na řádku.
+    QueryOpen {
+        path: String,
+        line: usize,
+    },
     /// Klik na hlavičku calloutu: sbalí nebo rozbalí ho. `line` je řádek hlavičky.
     ToggleFold(usize),
     /// Ctrl+K: vloží blok kódu, s výběrem ho obalí.
@@ -131,6 +144,22 @@ pub enum Decor {
         rect: Rectangle,
         text: String,
         line: usize,
+    },
+    /// Úkol ve výsledku bloku ` ```tasks `: zaškrtávátko `check` přepne úkol, klik na zbytek
+    /// řádku otevře jeho poznámku.
+    TaskEntry {
+        rect: Rectangle,
+        check: Rectangle,
+        text: String,
+        /// Odkud úkol je (poznámka › nadpis), kreslí se tlumeně vpravo.
+        backlink: Option<String>,
+        path: String,
+        line: usize,
+        /// Text úkolu z indexu.
+        source: String,
+        status: char,
+        kind: StatusKind,
+        blocked: bool,
     },
     /// Tlačítko „kopírovat“ v hlavičce bloku kódu; `line` je řádek úvodní ohrady.
     Copy {
@@ -189,6 +218,10 @@ pub struct TaskSettings {
     pub new_instance: NewInstance,
     /// ID (`🆔`) otevřených úkolů vaultu; úkol s `⛔` na některé z nich je blokovaný.
     pub open_ids: HashSet<String>,
+    /// Všechny úkoly vaultu z indexu (výsledky bloků `tasks`).
+    pub all: Arc<Vec<IndexedTask>>,
+    /// Dnešní datum pro dotazy (`due today`).
+    pub today: chrono::NaiveDate,
 }
 
 impl Default for TaskSettings {
@@ -199,13 +232,15 @@ impl Default for TaskSettings {
             cancelled_date: true,
             new_instance: NewInstance::Above,
             open_ids: HashSet::new(),
+            all: Arc::default(),
+            today: chrono::Local::now().date_naive(),
         }
     }
 }
 
 impl TaskSettings {
     /// Volby pro přepnutí úkolu k dnešnímu dni.
-    fn toggle_options(&self, today: chrono::NaiveDate) -> ToggleOptions {
+    pub(crate) fn toggle_options(&self, today: chrono::NaiveDate) -> ToggleOptions {
         ToggleOptions {
             today,
             done_date: self.done_date,
@@ -301,8 +336,26 @@ pub struct EditorState {
     stats: RefCell<Option<(u64, samar_md::TextStats)>>,
     /// Vlastnosti frontmatteru pro revizi textu (panel vlastností).
     properties: RefCell<Option<(u64, Option<Vec<samar_md::PropertyEntry>>)>>,
-    /// Stavy a dokončování úkolů, otevřená ID úkolů vaultu.
+    /// Stavy a dokončování úkolů, úkoly vaultu (bloky `tasks`) a otevřená ID úkolů.
     tasks: Arc<TaskSettings>,
+    /// Cesta poznámky v editoru (pro `{{query.file.path}}` v blocích `tasks`).
+    note_path: Option<Arc<str>>,
+    /// Klik na úkol ve výsledku bloku `tasks`, který má vyřídit aplikace.
+    task_request: Option<TaskRequest>,
+}
+
+/// Požadavek z výsledku bloku `tasks` na úkol v poznámce `path` na řádku `line`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskRequest {
+    /// Přepnout stav úkolu v jiné poznámce; `text` je text úkolu z indexu (kontrola, že se
+    /// řádek mezitím nezměnil).
+    Toggle {
+        path: String,
+        line: usize,
+        text: String,
+    },
+    /// Otevřít poznámku na řádku úkolu.
+    Open { path: String, line: usize },
 }
 
 impl EditorState {
@@ -313,6 +366,8 @@ impl EditorState {
             size,
             Styler::new(None, EditorMode::default()),
             None,
+            Arc::default(),
+            None,
         )
     }
 
@@ -322,6 +377,8 @@ impl EditorState {
         size: f32,
         mut styler: Styler,
         images: Option<ImageLoader>,
+        tasks: Arc<TaskSettings>,
+        note_path: Option<Arc<str>>,
     ) -> Self {
         let viewport = Size::new(800.0, 600.0);
         let editor = Editor::new(text);
@@ -344,6 +401,8 @@ impl EditorState {
                 images: images.clone(),
                 view: viewport,
                 embeds: EmbedStore::default(),
+                tasks: tasks.clone(),
+                note: note_path.clone(),
             };
             styler.rehighlight(&mut buffer, &env, 0, usize::MAX);
             styler.align_tables(&mut buffer, fs, &env);
@@ -373,7 +432,9 @@ impl EditorState {
             hover_change: None,
             stats: RefCell::new(None),
             properties: RefCell::new(None),
-            tasks: Arc::default(),
+            tasks,
+            note_path,
+            task_request: None,
         };
         state.refresh_look();
         state
@@ -438,6 +499,8 @@ impl EditorState {
             images: self.images.clone(),
             view: self.viewport,
             embeds: self.embeds.clone(),
+            tasks: self.tasks.clone(),
+            note: self.note_path.clone(),
         }
     }
 
@@ -500,6 +563,8 @@ impl EditorState {
                 self.size,
                 Styler::new(self.styler.colors(), self.styler.mode()),
                 self.images.clone(),
+                self.tasks.clone(),
+                self.note_path.clone(),
             )
         };
         fresh.preview_delay = self.preview_delay;
@@ -779,6 +844,26 @@ impl EditorState {
             Action::ToggleTask(index) => {
                 let today = chrono::Local::now().date_naive();
                 self.toggle_task(index, today);
+            }
+            Action::QueryToggle { path, line, text } => {
+                if self.note_path.as_deref() == Some(path.as_str()) {
+                    // Úkol v této poznámce se přepne tady (jedno undo), jen když řádek pořád
+                    // obsahuje stejný úkol.
+                    let current = self.editor.buffer().line_text(line);
+                    if let Some((at, _)) = samar_md::task_status_at(&current)
+                        && current.contains(text.trim())
+                    {
+                        let start = self.editor.buffer().line_start(line);
+                        let index = start + current[..at].chars().count() - 1;
+                        let today = chrono::Local::now().date_naive();
+                        self.toggle_task(index, today);
+                    }
+                } else {
+                    self.task_request = Some(TaskRequest::Toggle { path, line, text });
+                }
+            }
+            Action::QueryOpen { path, line } => {
+                self.task_request = Some(TaskRequest::Open { path, line });
             }
             Action::CodeBlock => self.edit(Editor::insert_code_block),
             Action::GotoLine(line) => {
@@ -1170,9 +1255,40 @@ impl EditorState {
         self.intercepts_keys
     }
 
-    /// Nastaví stavy a dokončování úkolů a otevřená ID úkolů vaultu.
+    /// Nastaví stavy a dokončování úkolů, úkoly vaultu a otevřená ID úkolů; bloky `tasks`
+    /// se přepočítají.
     pub fn set_tasks(&mut self, tasks: Arc<TaskSettings>) {
+        if self.tasks == tasks {
+            return;
+        }
         self.tasks = tasks;
+        self.refresh_task_blocks();
+    }
+
+    /// Cesta poznámky v editoru (relativní k vaultu).
+    pub fn set_note_path(&mut self, path: Option<&str>) {
+        if self.note_path.as_deref() == path {
+            return;
+        }
+        self.note_path = path.map(Arc::from);
+        self.refresh_task_blocks();
+    }
+
+    /// Převezme klik na úkol ve výsledku bloku `tasks`.
+    pub fn take_task_request(&mut self) -> Option<TaskRequest> {
+        self.task_request.take()
+    }
+
+    /// Přepočítá výsledky bloků `tasks` (nová data úkolů, jiná poznámka).
+    fn refresh_task_blocks(&mut self) {
+        let mut styler = std::mem::take(&mut self.styler);
+        let env = self.env();
+        self.with_buffer(|buffer, fs, _, _| {
+            if styler.refresh_task_blocks(buffer, &env) {
+                buffer.shape_until_scroll(fs, false);
+            }
+        });
+        self.styler = styler;
     }
 
     pub fn tasks(&self) -> &Arc<TaskSettings> {
@@ -1519,6 +1635,9 @@ impl EditorState {
                 Some(LineBlock::FenceOpen) if self.styler.toc(line).is_some() => {
                     self.toc_decorations(line, top, &mut out);
                 }
+                Some(LineBlock::FenceOpen) if self.styler.task_block(line).is_some() => {
+                    self.task_block_decorations(line, top, &mut out);
+                }
                 Some(LineBlock::FenceOpen) => {
                     let text_height = run.line_height;
                     let inset = CODE_INSET;
@@ -1645,6 +1764,74 @@ impl EditorState {
                 text: item.text.clone(),
                 line: item.line,
             });
+            y += text_height;
+        }
+    }
+
+    /// Skupiny, úkoly a poznámky výsledku bloku `tasks` s úvodní ohradou na řádku `line`.
+    fn task_block_decorations(&self, line: usize, top: f32, out: &mut Vec<Decor>) {
+        let Some(block) = self.styler.task_block(line) else {
+            return;
+        };
+        let width = self.viewport.width;
+        let text_height = self.size * LINE_HEIGHT_FACTOR;
+        let indent = self.size * 1.5;
+        let side = self.size * 0.85;
+        let mut y = top + TOC_PAD;
+        for row in &block.rows {
+            match row {
+                QueryRow::Group { text, level } => {
+                    let x = CODE_INSET + *level as f32 * indent;
+                    out.push(Decor::Label {
+                        rect: Rectangle::new(Point::new(x, y), Size::new(width - x, text_height)),
+                        text: text.clone(),
+                        tone: Tone::Accent,
+                        bold: true,
+                        fold: None,
+                    });
+                }
+                QueryRow::Note { text, tone } => out.push(Decor::Label {
+                    rect: Rectangle::new(
+                        Point::new(CODE_INSET, y),
+                        Size::new(width - CODE_INSET, text_height),
+                    ),
+                    text: text.clone(),
+                    tone: *tone,
+                    bold: false,
+                    fold: None,
+                }),
+                QueryRow::Task {
+                    text,
+                    source,
+                    path,
+                    line,
+                    status,
+                    kind,
+                    blocked,
+                    backlink,
+                    depth,
+                } => {
+                    let x = CODE_INSET + *depth as f32 * indent;
+                    out.push(Decor::TaskEntry {
+                        rect: Rectangle::new(
+                            Point::new(x + side, y),
+                            Size::new((width - x - side - CODE_INSET).max(0.0), text_height),
+                        ),
+                        check: Rectangle::new(
+                            Point::new(x, y + (text_height - side) / 2.0),
+                            Size::new(side, side),
+                        ),
+                        text: text.clone(),
+                        backlink: backlink.clone(),
+                        path: path.clone(),
+                        line: *line,
+                        source: source.clone(),
+                        status: *status,
+                        kind: *kind,
+                        blocked: *blocked,
+                    });
+                }
+            }
             y += text_height;
         }
     }

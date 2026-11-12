@@ -347,6 +347,7 @@ pub(super) fn parse_filter(line: &str, today: NaiveDate) -> Result<Filter, Strin
         tokens: &tokens,
         at: 0,
         today,
+        depth: 0,
     };
     let filter = parser.or()?;
     if parser.at < tokens.len() {
@@ -419,10 +420,14 @@ fn operators(buffer: &str, tokens: &mut Vec<Token>) {
     flush(&mut text, tokens);
 }
 
+/// Nejvyšší vnoření závorek a `NOT`; hlubší filtr je chyba (ochrana zásobníku).
+const MAX_DEPTH: usize = 64;
+
 struct Parser<'a> {
     tokens: &'a [Token],
     at: usize,
     today: NaiveDate,
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -453,6 +458,16 @@ impl Parser<'_> {
     }
 
     fn not(&mut self) -> Result<Filter, String> {
+        self.depth += 1;
+        let result = self.not_inner();
+        self.depth -= 1;
+        result
+    }
+
+    fn not_inner(&mut self) -> Result<Filter, String> {
+        if self.depth > MAX_DEPTH {
+            return Err("filtr je příliš vnořený".to_owned());
+        }
         if self.tokens.get(self.at) == Some(&Token::Not) {
             self.at += 1;
             return Ok(Filter::Not(Box::new(self.not()?)));

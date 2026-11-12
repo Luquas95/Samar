@@ -515,6 +515,12 @@ impl Samar {
         let task = self.update_message(message);
         // Po každé změně textu, poznámky nebo panelu se přepočítají shody hledání.
         self.sync_find();
+        let note = self
+            .workspace
+            .as_ref()
+            .and_then(Workspace::note)
+            .map(|note| note.relative().to_owned());
+        self.editor.set_note_path(note.as_deref());
         task
     }
 
@@ -543,6 +549,9 @@ impl Samar {
                 }
                 if let Some(request) = self.editor.take_link_request() {
                     self.follow_link(request);
+                }
+                if let Some(request) = self.editor.take_task_request() {
+                    self.task_request(request);
                 }
             }
             Message::ThemeReloaded(theme) => self.apply_theme(theme),
@@ -847,7 +856,7 @@ impl Samar {
         }
     }
 
-    fn open_note(&mut self, relative: &str) {
+    pub(super) fn open_note(&mut self, relative: &str) {
         let Some(workspace) = &mut self.workspace else {
             return;
         };
