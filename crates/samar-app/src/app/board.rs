@@ -164,6 +164,10 @@ impl Samar {
                     row![
                         checkbox(card.checked)
                             .size(size * 0.9)
+                            .style({
+                                let theme = self.theme.clone();
+                                move |_, status| style::checkbox(&theme, status)
+                            })
                             .on_toggle(move |_| toggle.clone()),
                         text(card.text.clone())
                             .font(self.ui_font.font)

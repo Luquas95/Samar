@@ -144,3 +144,32 @@ pub fn scroll(
     style.gap = None;
     style
 }
+
+/// Zaškrtávátko v barvách tématu: rámeček zvýrazňující barvou, zaškrtnuté vyplněné.
+pub fn checkbox(
+    theme: &samar_theme::Theme,
+    status: iced::widget::checkbox::Status,
+) -> iced::widget::checkbox::Style {
+    use iced::widget::checkbox::Status;
+    let (checked, hovered) = match status {
+        Status::Active { is_checked } | Status::Disabled { is_checked } => (is_checked, false),
+        Status::Hovered { is_checked } => (is_checked, true),
+    };
+    let accent = color(theme.colors.accent);
+    iced::widget::checkbox::Style {
+        background: iced::Background::Color(if checked {
+            accent
+        } else if hovered {
+            color(theme.colors.selection)
+        } else {
+            Color::TRANSPARENT
+        }),
+        icon_color: color(theme.colors.bg),
+        border: Border {
+            color: accent,
+            width: 1.5,
+            radius: 3.0.into(),
+        },
+        text_color: None,
+    }
+}
