@@ -76,6 +76,7 @@ impl Samar {
             return;
         };
         self.overlay = None;
+        self.editor.set_suspended(true);
         self.importer = Some(Importer {
             folder: "Import".into(),
             templates: workspace.template_names(),
@@ -102,9 +103,14 @@ impl Samar {
             ImportMessage::Picked(None) => {}
             ImportMessage::Load => {
                 let file = dialog.file.trim();
+                // Relativní cesta se bere od kořene vaultu.
+                let path = match (std::path::Path::new(file).is_absolute(), &self.workspace) {
+                    (false, Some(workspace)) => workspace.vault().root().join(file),
+                    _ => PathBuf::from(file),
+                };
                 let records = match ImportFormat::from_path(file) {
                     None => Err("Soubor musí mít příponu .json, .csv nebo .tsv.".to_owned()),
-                    Some(format) => std::fs::read_to_string(file)
+                    Some(format) => std::fs::read_to_string(&path)
                         .map_err(|e| format!("{file}: {e}"))
                         .and_then(|text| parse_records(&text, format)),
                 };
@@ -127,6 +133,7 @@ impl Samar {
                 if let Some(dialog) = self.importer.take() {
                     self.run_import(&dialog);
                 }
+                self.editor.request_focus();
             }
         }
         Task::none()
@@ -388,9 +395,9 @@ mod tests {
         let mut app = app();
         let _ = app.open_vault(dir.path());
         let _ = app.update(Message::OpenImporter);
-        let _ = app.update(Message::Import(ImportMessage::File(
-            data.to_string_lossy().into_owned(),
-        )));
+        // Relativní cesta od kořene vaultu.
+        assert!(data.starts_with(dir.path()));
+        let _ = app.update(Message::Import(ImportMessage::File("lidé.json".into())));
         let _ = app.update(Message::Import(ImportMessage::Folder("".into())));
         let _ = app.update(Message::Import(ImportMessage::Run));
         assert_eq!(

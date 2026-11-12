@@ -1,7 +1,7 @@
 //! Akce nad stromem souborů: kontextové menu, dotazy (název, smazání, styl) a přesun tažením.
 
 use iced::Task;
-use iced::widget::{Id, operation};
+use iced::widget::Id;
 
 use super::{MenuItem, Message, Prompt, Samar};
 use crate::workspace::parent_of;
@@ -96,7 +96,7 @@ impl Samar {
         );
         self.prompt = Some(prompt);
         if text_prompt {
-            operation::focus(prompt_id())
+            Task::done(Message::Focus(prompt_id()))
         } else {
             Task::none()
         }
@@ -109,7 +109,10 @@ impl Samar {
         let name = std::mem::take(&mut self.prompt_input);
         if let Prompt::Extract { folder } = &prompt {
             match self.extract_selection(folder, &name) {
-                Ok(()) => self.notice = None,
+                Ok(()) => {
+                    self.notice = None;
+                    self.editor.request_focus();
+                }
                 Err(error) => {
                     self.notice = Some(error);
                     self.prompt_input = name;
