@@ -19,7 +19,7 @@ workspace = true
 default = [
     "word-count", "tasks", "task-views", "time", "kanban", "toc", "outline", "properties",
     "tags", "tables", "highlightr", "selection-toolbar", "note-toolbar", "emoji",
-    "link-preview", "folder-notes", "templates",
+    "link-preview", "folder-notes", "templates", "daily-notes", "calendar",
 ]
 word-count = []
 tasks = []
@@ -38,6 +38,8 @@ emoji = []
 link-preview = []
 folder-notes = []
 templates = []
+daily-notes = []
+calendar = ["daily-notes"]
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }

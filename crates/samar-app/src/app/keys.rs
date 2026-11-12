@@ -9,11 +9,13 @@ use samar_core::Shortcut;
 use samar_md::Wrap;
 
 use super::Message;
+use super::daily::DailyMessage;
 use super::format::FormatAction;
 use super::palette::OverlayKind;
 use super::table::TableAction;
 use super::tasks::TaskCommand;
 use crate::workspace::SplitDirection;
+use samar_core::Period;
 
 /// Akce se zkratkou a její výchozí zápis. Jména akcí jsou klíče v `[keys]`.
 pub(crate) const DEFAULTS: &[(&str, &str)] = &[
@@ -36,6 +38,9 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("focus-other-group", "F6"),
     ("insert-emoji", "Ctrl+Shift+J"),
     ("template-insert", ""),
+    ("daily-note", ""),
+    ("weekly-note", ""),
+    ("monthly-note", ""),
     // Zvýraznění výběru (Highlightr): barvy zelená, oranžová, červená, fialová.
     ("highlight-1", "Alt+Shift+1"),
     ("highlight-2", "Alt+Shift+2"),
@@ -105,6 +110,9 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "focus-other-group" => Message::FocusOtherGroup,
         "insert-emoji" => Message::OpenOverlay(OverlayKind::Emoji),
         "template-insert" => Message::OpenOverlay(OverlayKind::Template),
+        "daily-note" => Message::Daily(DailyMessage::OpenCurrent(Period::Day)),
+        "weekly-note" => Message::Daily(DailyMessage::OpenCurrent(Period::Week)),
+        "monthly-note" => Message::Daily(DailyMessage::OpenCurrent(Period::Month)),
         "highlight-1" => Message::Format(FormatAction::Highlight(1)),
         "highlight-2" => Message::Format(FormatAction::Highlight(2)),
         "highlight-3" => Message::Format(FormatAction::Highlight(3)),
