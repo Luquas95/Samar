@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use chrono::NaiveDateTime;
-use iced::widget::{Id, column, container, mouse_area, operation, pick_list, row, text_input};
+use iced::widget::{Id, column, container, mouse_area, pick_list, row, text_input};
 use iced::{Element, Length, Task};
 use samar_template::{Context, Question};
 
@@ -121,8 +121,9 @@ impl Samar {
         self.overlay = None;
         let focus = matches!(dialog.questions.first(), Some(Question::Prompt { .. }));
         self.template_dialog = Some(dialog);
+        self.editor.set_suspended(true);
         if focus {
-            operation::focus(first_input_id())
+            Task::done(Message::Focus(first_input_id()))
         } else {
             Task::none()
         }

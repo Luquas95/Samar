@@ -26,9 +26,12 @@ mod completion;
 mod daily;
 mod find;
 mod format;
+mod importer;
 mod keys;
 mod links;
+mod maintenance;
 mod meta;
+mod meta_edit;
 mod modules;
 mod palette;
 mod panel;
@@ -192,6 +195,8 @@ pub(crate) enum Message {
     OverlayClose,
     /// Klik do prázdného místa okna, které se nemá zavřít.
     Noop,
+    /// Zaměří pole až v dalším kroku, kdy už je v okně (po zavření palety by se fokus ztratil).
+    Focus(iced::widget::Id),
     /// Nabídka doplňování `[[`: posun výběru, potvrzení (Enter, Tab), zavření a klik na návrh.
     CompletionMove(isize),
     CompletionAccept,
@@ -235,6 +240,18 @@ pub(crate) enum Message {
     Template(templates::TemplateMessage),
     /// Denní, týdenní a měsíční poznámky a kalendář.
     Daily(daily::DailyMessage),
+    /// Ctrl+S: uložit hned (s Linterem, je-li `[linter] on-save`).
+    SaveNow,
+    /// Upravit otevřenou poznámku Linterem.
+    LintNote,
+    /// Extrahovat výběr do nové poznámky (dotaz na název).
+    ExtractSelection,
+    /// Dialog rychlé a hromadné úpravy vlastností.
+    OpenMetaEdit,
+    MetaEdit(meta_edit::MetaEditMessage),
+    /// Dialog importu JSON/CSV.
+    OpenImporter,
+    Import(importer::ImportMessage),
 }
 
 /// Položky kontextového menu stromu.
@@ -269,11 +286,25 @@ impl MenuItem {
 /// Dotaz pod stromem: zadání názvu, potvrzení smazání nebo výběr ikony a barvy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Prompt {
-    NewNote { parent: String },
-    NewFolder { parent: String },
-    Rename { path: String },
-    ConfirmTrash { path: String },
-    Style { path: String },
+    NewNote {
+        parent: String,
+    },
+    NewFolder {
+        parent: String,
+    },
+    Rename {
+        path: String,
+    },
+    ConfirmTrash {
+        path: String,
+    },
+    /// Název nové poznámky z výběru (Note composer).
+    Extract {
+        folder: String,
+    },
+    Style {
+        path: String,
+    },
 }
 
 /// Co ukazuje stavový řádek o indexu vaultu.
@@ -389,6 +420,10 @@ pub(crate) struct Samar {
     pub(crate) template_dialog: Option<templates::TemplateDialog>,
     /// Kalendář denních poznámek v pravém panelu.
     calendar: daily::Calendar,
+    /// Otevřený dialog úpravy vlastností (MetaEdit).
+    pub(crate) meta_edit: Option<meta_edit::MetaEdit>,
+    /// Otevřený dialog importu.
+    pub(crate) importer: Option<importer::Importer>,
 }
 
 impl Samar {
@@ -474,6 +509,8 @@ impl Samar {
             task_dialog: None,
             template_dialog: None,
             calendar: daily::Calendar::default(),
+            meta_edit: None,
+            importer: None,
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
             find: None,
             completion: None,
@@ -671,7 +708,9 @@ impl Samar {
             Message::PromptInput(text) => self.prompt_input = text,
             Message::PromptSubmit => return self.prompt_submit(),
             Message::PromptCancel => {
-                self.prompt = None;
+                if matches!(self.prompt.take(), Some(Prompt::Extract { .. })) {
+                    self.editor.request_focus();
+                }
                 self.prompt_input.clear();
             }
             Message::SetIcon(path, icon) => self.set_style(&path, Some(icon), None),
@@ -793,6 +832,7 @@ impl Samar {
                 }
             }
             Message::Noop => {}
+            Message::Focus(id) => return iced::widget::operation::focus(id),
             Message::CompletionMove(delta) => self.move_completion(delta),
             Message::CompletionAccept => self.accept_completion(None),
             Message::CompletionClose => self.close_completion(),
@@ -817,6 +857,13 @@ impl Samar {
             Message::Meta(message) => self.meta_message(message),
             Message::Template(message) => self.template_message(message),
             Message::Daily(message) => return self.daily_message(message),
+            Message::SaveNow => self.save_now(),
+            Message::LintNote => self.lint_note(),
+            Message::ExtractSelection => return self.start_extract(),
+            Message::OpenMetaEdit => return self.open_meta_edit(),
+            Message::MetaEdit(message) => self.meta_edit_message(message),
+            Message::OpenImporter => self.open_importer(),
+            Message::Import(message) => return self.import_message(message),
             Message::CompletionPick(index) => self.accept_completion(Some(index)),
             Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
             Message::ActivateTab(index) => {
@@ -1006,6 +1053,12 @@ impl Samar {
             Key::Named(Named::Escape) if self.settings.is_some() && self.overlay.is_none() => {
                 Some(Message::Settings(settings::SettingsMessage::Close))
             }
+            Key::Named(Named::Escape) if self.meta_edit.is_some() => {
+                Some(Message::MetaEdit(meta_edit::MetaEditMessage::Close))
+            }
+            Key::Named(Named::Escape) if self.importer.is_some() => {
+                Some(Message::Import(importer::ImportMessage::Close))
+            }
             Key::Named(Named::Escape) if self.template_dialog.is_some() => {
                 Some(Message::Template(templates::TemplateMessage::Cancel))
             }
@@ -1185,6 +1238,12 @@ impl Samar {
         }
         if let Some(dialog) = &self.template_dialog {
             return stack![panes, self.template_dialog_view(dialog)].into();
+        }
+        if let Some(dialog) = &self.meta_edit {
+            return stack![panes, self.meta_edit_view(dialog)].into();
+        }
+        if let Some(dialog) = &self.importer {
+            return stack![panes, self.importer_view(dialog)].into();
         }
         match &self.task_dialog {
             Some(dialog) => stack![panes, self.task_dialog_view(dialog)].into(),
