@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Weak};
 
 use iced::advanced::graphics::text::cosmic_text::{
@@ -342,6 +342,8 @@ pub struct EditorState {
     note_path: Option<Arc<str>>,
     /// Klik na úkol ve výsledku bloku `tasks`, který má vyřídit aplikace.
     task_request: Option<TaskRequest>,
+    /// Jazyky bloků, které se vykreslují (zapnuté moduly); ostatní jsou obyčejný kód.
+    blocks: Arc<BTreeSet<&'static str>>,
 }
 
 /// Požadavek z výsledku bloku `tasks` na úkol v poznámce `path` na řádku `line`.
@@ -358,6 +360,25 @@ pub enum TaskRequest {
     Open { path: String, line: usize },
 }
 
+/// Co si stav editoru přenáší při načtení jiného textu (`replace_text`).
+struct Carried {
+    images: Option<ImageLoader>,
+    tasks: Arc<TaskSettings>,
+    note_path: Option<Arc<str>>,
+    blocks: Arc<BTreeSet<&'static str>>,
+}
+
+impl Default for Carried {
+    fn default() -> Self {
+        Self {
+            images: None,
+            tasks: Arc::default(),
+            note_path: None,
+            blocks: Arc::new(BTreeSet::from(["tasks", "toc"])),
+        }
+    }
+}
+
 impl EditorState {
     pub fn new(text: &str, font: Font, size: f32) -> Self {
         Self::with_family(
@@ -365,9 +386,7 @@ impl EditorState {
             FamilySpec::from(font),
             size,
             Styler::new(None, EditorMode::default()),
-            None,
-            Arc::default(),
-            None,
+            Carried::default(),
         )
     }
 
@@ -376,10 +395,14 @@ impl EditorState {
         family: FamilySpec,
         size: f32,
         mut styler: Styler,
-        images: Option<ImageLoader>,
-        tasks: Arc<TaskSettings>,
-        note_path: Option<Arc<str>>,
+        carried: Carried,
     ) -> Self {
+        let Carried {
+            images,
+            tasks,
+            note_path,
+            blocks,
+        } = carried;
         let viewport = Size::new(800.0, 600.0);
         let editor = Editor::new(text);
 
@@ -403,6 +426,7 @@ impl EditorState {
                 embeds: EmbedStore::default(),
                 tasks: tasks.clone(),
                 note: note_path.clone(),
+                blocks: blocks.clone(),
             };
             styler.rehighlight(&mut buffer, &env, 0, usize::MAX);
             styler.align_tables(&mut buffer, fs, &env);
@@ -435,6 +459,7 @@ impl EditorState {
             tasks,
             note_path,
             task_request: None,
+            blocks,
         };
         state.refresh_look();
         state
@@ -501,6 +526,7 @@ impl EditorState {
             embeds: self.embeds.clone(),
             tasks: self.tasks.clone(),
             note: self.note_path.clone(),
+            blocks: self.blocks.clone(),
         }
     }
 
@@ -562,9 +588,12 @@ impl EditorState {
                 self.family,
                 self.size,
                 Styler::new(self.styler.colors(), self.styler.mode()),
-                self.images.clone(),
-                self.tasks.clone(),
-                self.note_path.clone(),
+                Carried {
+                    images: self.images.clone(),
+                    tasks: self.tasks.clone(),
+                    note_path: self.note_path.clone(),
+                    blocks: self.blocks.clone(),
+                },
             )
         };
         fresh.preview_delay = self.preview_delay;
@@ -1333,6 +1362,15 @@ impl EditorState {
         }
         self.tasks = tasks;
         self.refresh_task_blocks();
+    }
+
+    /// Nastaví jazyky bloků, které se vykreslují (podle zapnutých modulů), a přestyluje.
+    pub fn set_blocks(&mut self, blocks: BTreeSet<&'static str>) {
+        if *self.blocks == blocks {
+            return;
+        }
+        self.blocks = Arc::new(blocks);
+        self.restyle();
     }
 
     /// Cesta poznámky v editoru (relativní k vaultu).

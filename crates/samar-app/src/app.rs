@@ -28,6 +28,7 @@ mod format;
 mod keys;
 mod links;
 mod meta;
+mod modules;
 mod palette;
 mod panel;
 mod preview;
@@ -209,6 +210,8 @@ pub(crate) enum Message {
     Board(board::BoardMessage),
     /// Pomodoro a měření času.
     Time(time::TimeMessage),
+    /// Zapnutí nebo vypnutí modulu z palety.
+    ToggleModule(modules::ModuleToggle),
     /// Otevře pohled „Čas“ v tabu Úkoly.
     OpenTimeView,
     /// Položka lišty poznámky (index v `[[toolbar.item]]`).
@@ -326,6 +329,8 @@ pub(crate) struct Samar {
     board: board::BoardState,
     /// Pomodoro a souhrn měření času.
     time: time::TimeState,
+    /// Vestavěné moduly a které jsou zapnuté (ADR 0009).
+    modules: samar_core::Registry,
     pub(crate) index_status: IndexStatus,
     /// Chyba mimo otevřenou poznámku (např. vault nejde otevřít).
     pub(crate) notice: Option<String>,
@@ -432,6 +437,7 @@ impl Samar {
             views: views::Views::default(),
             board: board::BoardState::default(),
             time: time::TimeState::default(),
+            modules: modules::registry(),
             index_status: IndexStatus::Idle,
             notice: None,
             menu: None,
@@ -652,6 +658,7 @@ impl Samar {
             Message::View(message) => self.view_message(message),
             Message::Board(message) => self.board_message(message),
             Message::Time(message) => self.time_message(message),
+            Message::ToggleModule(toggle) => self.toggle_module(&toggle),
             Message::OpenTimeView => {
                 self.open_tasks_view();
                 self.views.show(views::ViewKind::Time);
@@ -874,6 +881,7 @@ impl Samar {
                 self.show_start_page();
                 self.load_keymap();
                 self.load_bars();
+                self.load_modules();
                 self.tasks = tasks::Tasks::default();
                 self.load_tasks();
                 if let Some(workspace) = &self.workspace {
@@ -968,8 +976,13 @@ impl Samar {
         if handled {
             return Task::none();
         }
-        let message = keys::shortcut_of(key, modifiers)
-            .and_then(|shortcut| self.keymap.action(&shortcut).and_then(keys::message));
+        let message = keys::shortcut_of(key, modifiers).and_then(|shortcut| {
+            let action = self.keymap.action(&shortcut)?;
+            // Zkratky vypnutých modulů nefungují.
+            self.action_enabled(action)
+                .then(|| keys::message(action))
+                .flatten()
+        });
         message.map_or_else(Task::none, |message| self.update(message))
     }
 

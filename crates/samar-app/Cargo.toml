@@ -14,6 +14,30 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[features]
+# Vestavěné moduly (ADR 0009); bez některého se modul vůbec nezakompiluje do registru.
+default = [
+    "word-count", "tasks", "task-views", "time", "kanban", "toc", "outline", "properties",
+    "tags", "tables", "highlightr", "selection-toolbar", "note-toolbar", "emoji",
+    "link-preview", "folder-notes",
+]
+word-count = []
+tasks = []
+task-views = ["tasks"]
+time = ["tasks", "task-views"]
+kanban = []
+toc = []
+outline = []
+properties = []
+tags = []
+tables = []
+highlightr = []
+selection-toolbar = []
+note-toolbar = []
+emoji = []
+link-preview = []
+folder-notes = []
+
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 fontdb = "0.24"
