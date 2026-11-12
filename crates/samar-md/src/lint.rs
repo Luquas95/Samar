@@ -77,6 +77,8 @@ pub fn lint(text: &str, rules: &LintRules, modified: Option<(&str, &str)>) -> Li
     let kinds = classify(&lines);
     let mut out: Vec<(usize, String)> = Vec::new();
     let mut blank_run = 0;
+    // Pozice prázdných řádků, které linter vložil (kurzor na ně nepřechází).
+    let mut inserted = std::collections::HashSet::new();
     for (index, (line, kind)) in lines.iter().zip(&kinds).enumerate() {
         let kind = *kind;
         if kind == Kind::Blank {
@@ -94,6 +96,7 @@ pub fn lint(text: &str, rules: &LintRules, modified: Option<(&str, &str)>) -> Li
             .is_some_and(|(i, l)| !l.is_empty() && kinds.get(*i) == Some(&Kind::Heading));
         // Prázdný řádek před nadpisem (ne na začátku souboru) a za ním.
         if rules.heading_blank_lines && (kind == Kind::Heading && last_filled || after_heading) {
+            inserted.insert(out.len());
             out.push((index, String::new()));
         }
         if kind == Kind::Verbatim {
@@ -139,7 +142,8 @@ pub fn lint(text: &str, rules: &LintRules, modified: Option<(&str, &str)>) -> Li
         .map(|old| {
             let shifted = (old as isize + shift).max(0) as usize;
             out.iter()
-                .position(|(i, _)| *i >= shifted)
+                .enumerate()
+                .position(|(at, (i, _))| *i >= shifted && !inserted.contains(&at))
                 .unwrap_or_else(|| out.len().saturating_sub(1))
         })
         .collect();
@@ -313,5 +317,9 @@ mod tests {
         );
         assert_eq!(out.text, "---\nupraveno: y\n---\ntext\n");
         assert_eq!(out.map_line(3), 3);
+        // Kurzor pod nadpisem zůstane na svém řádku, ne na vloženém prázdném.
+        let out = lint("# A\ntext\n", &LintRules::default(), None);
+        assert_eq!(out.text, "# A\n\ntext\n");
+        assert_eq!(out.map_line(1), 2);
     }
 }
