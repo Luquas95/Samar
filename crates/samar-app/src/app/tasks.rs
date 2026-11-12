@@ -12,6 +12,61 @@ use super::links::Pending;
 use crate::editor_view::{Action, TaskRequest, TaskSettings};
 use crate::workspace::Workspace;
 
+/// Příkaz úkolu v paletě nebo na zkratce; platí pro úkol na řádku kurzoru.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TaskCommand {
+    /// Dialog: upravit úkol na řádku, nebo vytvořit nový.
+    Dialog,
+    /// Přepnout stav (jako klik na zaškrtávátko).
+    Toggle,
+    /// Odložit o den nebo o týden.
+    PostponeDay,
+    PostponeWeek,
+    /// Zvýšit nebo snížit prioritu o stupeň.
+    PriorityUp,
+    PriorityDown,
+}
+
+impl TaskCommand {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Dialog,
+        Self::Toggle,
+        Self::PostponeDay,
+        Self::PostponeWeek,
+        Self::PriorityUp,
+        Self::PriorityDown,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Dialog => "Úkol: vytvořit nebo upravit",
+            Self::Toggle => "Úkol: přepnout stav",
+            Self::PostponeDay => "Úkol: odložit o den",
+            Self::PostponeWeek => "Úkol: odložit o týden",
+            Self::PriorityUp => "Úkol: zvýšit prioritu",
+            Self::PriorityDown => "Úkol: snížit prioritu",
+        }
+    }
+
+    /// Akce v `[keys]`.
+    pub(crate) fn shortcut_action(self) -> &'static str {
+        match self {
+            Self::Dialog => "task-edit",
+            Self::Toggle => "task-toggle",
+            Self::PostponeDay => "task-postpone-day",
+            Self::PostponeWeek => "task-postpone-week",
+            Self::PriorityUp => "task-priority-up",
+            Self::PriorityDown => "task-priority-down",
+        }
+    }
+
+    pub(crate) fn from_shortcut_action(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|command| command.shortcut_action() == name)
+    }
+}
+
 /// Úkoly vaultu z indexu a číslo dotazu, na jehož odpověď se čeká.
 #[derive(Debug, Default)]
 pub(super) struct Tasks {
@@ -85,6 +140,62 @@ impl Samar {
         {
             editor.set_tasks(settings);
         }
+    }
+
+    /// Provede příkaz úkolu na řádku kurzoru.
+    pub(super) fn task_command(&mut self, command: TaskCommand) -> iced::Task<super::Message> {
+        if !self.editor.is_editable() {
+            return iced::Task::none();
+        }
+        if command == TaskCommand::Dialog {
+            self.open_task_dialog();
+            self.editor.set_suspended(true);
+            return iced::widget::operation::focus(super::task_dialog::description_id());
+        }
+        let line = self.editor.cursor_line();
+        let today = chrono::Local::now().date_naive();
+        let revision = self.editor.editor().revision();
+        let settings = self.editor.tasks().clone();
+        let mut missing_date = false;
+        let changed = self.editor.replace_line(
+            line,
+            |body| match command {
+                TaskCommand::Toggle => {
+                    let options = settings.toggle_options(today);
+                    samar_md::toggle_task(body, &settings.statuses, &options)
+                }
+                TaskCommand::PostponeDay | TaskCommand::PostponeWeek => {
+                    let days = if command == TaskCommand::PostponeDay {
+                        1
+                    } else {
+                        7
+                    };
+                    let edited = samar_md::edit_task_line(body, |fields| {
+                        fields.postpone(days, today).is_some()
+                    });
+                    missing_date = edited.is_none() && samar_md::task_status_at(body).is_some();
+                    edited
+                }
+                TaskCommand::PriorityUp | TaskCommand::PriorityDown => {
+                    samar_md::edit_task_line(body, |fields| {
+                        fields.shift_priority(command == TaskCommand::PriorityUp);
+                        true
+                    })
+                }
+                TaskCommand::Dialog => None,
+            },
+            settings.new_instance == NewInstance::Above,
+            true,
+        );
+        if missing_date {
+            self.notice = Some("Úkol nemá termín, naplánování ani začátek k odložení.".to_owned());
+        } else if !changed && samar_md::task_status_at(&self.editor.line_text(line)).is_none() {
+            self.notice = Some("Na řádku kurzoru není úkol.".to_owned());
+        }
+        if self.editor.editor().revision() != revision {
+            self.touch_autosave();
+        }
+        iced::Task::none()
     }
 
     /// Vyřídí klik na úkol ve výsledku bloku `tasks`.
