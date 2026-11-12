@@ -12,6 +12,8 @@ mod file_watch;
 mod fileops;
 mod fuzzy;
 mod glob;
+pub mod history;
+pub mod import;
 mod keymap;
 mod module;
 mod path_list;
@@ -47,8 +49,8 @@ pub use tree::{SortMode, TreeEntry};
 pub use tree_style::TreeStyle;
 pub use vault::Vault;
 pub use vault_config::{
-    EditorMode, FolderNotes, MODE_PROPERTY, Period, PeriodicNotes, PomodoroSettings,
-    TEMPLATES_FOLDER, TaskOptions, TaskStatusDef, ToolbarCommand, ToolbarItem, VaultConfig,
-    write_module,
+    EditorMode, FolderNotes, LinterSettings, MODE_PROPERTY, Period, PeriodicNotes,
+    PomodoroSettings, TEMPLATES_FOLDER, TaskOptions, TaskStatusDef, ToolbarCommand, ToolbarItem,
+    VaultConfig, write_module,
 };
 pub use watch::{EventKind, VaultEvent, VaultWatcher, watch};

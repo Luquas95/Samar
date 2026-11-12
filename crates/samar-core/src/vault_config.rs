@@ -117,6 +117,50 @@ struct TemplatesSection {
     rule: Vec<toml::Value>,
 }
 
+/// Sekce `[linter]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct LinterSection {
+    #[serde(default, rename = "on-save")]
+    on_save: Option<bool>,
+    #[serde(default, rename = "trailing-spaces")]
+    trailing_spaces: Option<bool>,
+    #[serde(default, rename = "max-blank-lines")]
+    max_blank_lines: Option<i64>,
+    #[serde(default, rename = "heading-blank-lines")]
+    heading_blank_lines: Option<bool>,
+    #[serde(default, rename = "list-marker")]
+    list_marker: Option<String>,
+    #[serde(default, rename = "final-newline")]
+    final_newline: Option<bool>,
+    #[serde(default, rename = "modified-property")]
+    modified_property: Option<String>,
+}
+
+/// Nastavení linteru (pravidla jsou v `samar_md::LintRules`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinterSettings {
+    /// Upravit poznámku při uložení (Ctrl+S).
+    pub on_save: bool,
+    pub trailing_spaces: bool,
+    /// `0` = bez omezení.
+    pub max_blank_lines: usize,
+    pub heading_blank_lines: bool,
+    /// `-`, `*` nebo `+`; `None` = neměnit.
+    pub list_marker: Option<char>,
+    pub final_newline: bool,
+    /// Vlastnost frontmatteru s časem úpravy (`None` = nenastavovat).
+    pub modified_property: Option<String>,
+}
+
+/// Sekce `[history]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct HistorySection {
+    #[serde(default)]
+    interval: Option<i64>,
+    #[serde(default, rename = "keep-days")]
+    keep_days: Option<i64>,
+}
+
 /// Období periodické poznámky.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Period {
@@ -543,6 +587,12 @@ pub struct VaultConfig {
     /// `long-break-every = 4`.
     #[serde(default)]
     pomodoro: PomodoroSection,
+    /// Linter: `[linter] on-save`, pravidla.
+    #[serde(default)]
+    linter: LinterSection,
+    /// Historie verzí: `[history] interval` (minuty), `keep-days`.
+    #[serde(default)]
+    history: HistorySection,
     /// Denní, týdenní a měsíční poznámky: `folder`, `format`, `template`.
     #[serde(default, rename = "daily-notes")]
     daily_notes: PeriodicSection,
@@ -751,6 +801,44 @@ impl VaultConfig {
             .map(|rule| rule.mode)
     }
 
+    /// Nastavení linteru (`[linter]`); chybějící hodnoty jsou výchozí.
+    pub fn linter(&self) -> LinterSettings {
+        let l = &self.linter;
+        LinterSettings {
+            on_save: l.on_save.unwrap_or(false),
+            trailing_spaces: l.trailing_spaces.unwrap_or(true),
+            max_blank_lines: l
+                .max_blank_lines
+                .map_or(1, |n| usize::try_from(n.clamp(0, 10)).unwrap_or(1)),
+            heading_blank_lines: l.heading_blank_lines.unwrap_or(true),
+            list_marker: l
+                .list_marker
+                .as_deref()
+                .map(str::trim)
+                .and_then(|m| match m {
+                    "-" | "*" | "+" => m.chars().next(),
+                    _ => None,
+                }),
+            final_newline: l.final_newline.unwrap_or(true),
+            modified_property: l
+                .modified_property
+                .as_deref()
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+                .map(ToOwned::to_owned),
+        }
+    }
+
+    /// Nastavení historie verzí (`[history] interval` v minutách 1–1440, `keep-days` 1–365).
+    pub fn history(&self) -> crate::history::HistorySettings {
+        let minutes = self.history.interval.unwrap_or(5).clamp(1, 1440);
+        crate::history::HistorySettings {
+            interval: std::time::Duration::from_secs(u64::try_from(minutes).unwrap_or(5) * 60),
+            keep_days: u32::try_from(self.history.keep_days.unwrap_or(7).clamp(1, 365))
+                .unwrap_or(7),
+        }
+    }
+
     /// Nastavení periodických poznámek daného období (prázdné hodnoty = výchozí).
     pub fn periodic(&self, period: Period) -> PeriodicNotes {
         let section = match period {
@@ -938,6 +1026,31 @@ mod tests {
         let config = VaultConfig::load(&vault);
         assert!(config.selection_toolbar() && config.word_count());
         assert!(config.toolbar_items().0.is_empty());
+    }
+
+    #[test]
+    fn linter_and_history_settings() {
+        let (_dir, vault) = vault_with("");
+        let config = VaultConfig::load(&vault);
+        let linter = config.linter();
+        assert!(!linter.on_save && linter.trailing_spaces && linter.final_newline);
+        assert_eq!((linter.max_blank_lines, linter.list_marker), (1, None));
+        assert_eq!(config.history(), crate::history::HistorySettings::default());
+        let (_dir, vault) = vault_with(
+            "[linter]\non-save = true\nmax-blank-lines = 0\nlist-marker = \"*\"\n\
+             modified-property = \" upraveno \"\n[history]\ninterval = 0\nkeep-days = 30\n",
+        );
+        let config = VaultConfig::load(&vault);
+        let linter = config.linter();
+        assert!(linter.on_save);
+        assert_eq!(linter.max_blank_lines, 0);
+        assert_eq!(linter.list_marker, Some('*'));
+        assert_eq!(linter.modified_property.as_deref(), Some("upraveno"));
+        assert_eq!(
+            config.history().interval,
+            std::time::Duration::from_secs(60)
+        );
+        assert_eq!(config.history().keep_days, 30);
     }
 
     #[test]
