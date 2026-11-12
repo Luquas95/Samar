@@ -50,6 +50,7 @@ samar-index.workspace = true
 samar-md.workspace = true
 samar-query.workspace = true
 samar-theme.workspace = true
+toml = "1.1.8"
 
 [dev-dependencies]
 iced_test = "0.14"

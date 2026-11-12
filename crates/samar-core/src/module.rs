@@ -47,6 +47,7 @@ pub struct CommandSpec {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModuleCtx {
     commands: Vec<CommandSpec>,
+    settings: Vec<crate::settings::Setting>,
     panels: Vec<&'static str>,
     blocks: Vec<&'static str>,
     events: Vec<ModuleEvent>,
@@ -65,6 +66,11 @@ impl ModuleCtx {
             label,
             default_key,
         });
+    }
+
+    /// Volba modulu pro okno Nastavení (sekce = id modulu, ADR 0010).
+    pub fn setting(&mut self, setting: crate::settings::Setting) {
+        self.settings.push(setting);
     }
 
     /// Panel (např. záložka pravého panelu `outline`).
@@ -316,6 +322,16 @@ impl Registry {
     /// Příkazy všech modulů (i vypnutých), např. pro výchozí zkratky.
     pub fn all_commands(&self) -> impl Iterator<Item = &CommandSpec> {
         self.declared.values().flat_map(|ctx| ctx.commands.iter())
+    }
+
+    /// Volby zapnutých modulů.
+    pub fn settings(&self) -> impl Iterator<Item = &crate::settings::Setting> {
+        self.active_ctx().flat_map(|ctx| ctx.settings.iter())
+    }
+
+    /// Volby všech modulů (i vypnutých), pro kontrolu hodnot v `config.toml`.
+    pub fn all_settings(&self) -> impl Iterator<Item = &crate::settings::Setting> {
+        self.declared.values().flat_map(|ctx| ctx.settings.iter())
     }
 
     /// Je panel zapnutý? Panel, který žádný modul neregistruje, patří jádru.

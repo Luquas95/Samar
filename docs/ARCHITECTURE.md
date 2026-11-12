@@ -50,7 +50,7 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
     zkratky (`[keys]`, např. `quick-switcher = "Alt+O"`, prázdný text akci odpojí;
     akce: `quick-switcher`, `command-palette`, `search`, `home`, `close-tab`, `next-tab`,
     `previous-tab`, `history-back`, `history-forward`, `focus-other-group` (F6), `split-right`, `split-down`,
-    `close-group`, `tasks-view` (Ctrl+Shift+U), `time-view`, `task-track`, `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`,
+    `close-group`, `settings` (Ctrl+,), `tasks-view` (Ctrl+Shift+U), `time-view`, `task-track`, `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`,
     `task-postpone-week`, `task-priority-up`, `task-priority-down`, `toggle-mode` (Ctrl+E), `find` (Ctrl+F), `replace` (Ctrl+H), `find-next` (F3), `find-previous` (Shift+F3), `toggle-reading` (Ctrl+Shift+E); `split-right`, `split-down` a
     `close-group` jsou bez výchozí zkratky, dostupné v paletě příkazů), `homepage`
   - `theme.toml`: barvy a fonty (viz [DESIGN.md](DESIGN.md))
@@ -125,6 +125,14 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
   - V sekci Zkratky je editor s detekcí kolizí.
 - **Zápis:** `toml_edit`, zachová komentáře a pořadí. Ruční úprava souboru se projeví
   živě, neplatná hodnota = varování + výchozí hodnota.
+- **Implementace** ([ADR 0025](adr/0025-schema-nastaveni-vrstvy-a-migrace.md)):
+  `samar_core::settings` (schéma `Setting`, vrstvy `Layers`, `write_value`, `validate`,
+  `migrate`), okno `app/settings.rs`. Volby jádra: `homepage`, `editor.mode`,
+  `formatting.colored-tags`, `formatting.default-highlight`; volby modulů registruje modul
+  (`ModuleCtx::setting`): `tasks.*`, `pomodoro.*`, `links.preview-delay`, `folder-notes.*`.
+  Okno má přepínač „Ukládat do: vaultu / globálního nastavení“, u každé volby původ hodnoty
+  a „Výchozí“. Soubory sleduje `samar_core::watch_files`. Migrace převádí dřívější volby
+  funkcí, které se staly moduly, do `[modules]`.
 
 ## Strom souborů
 
