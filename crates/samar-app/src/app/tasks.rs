@@ -25,16 +25,19 @@ pub(crate) enum TaskCommand {
     /// Zvýšit nebo snížit prioritu o stupeň.
     PriorityUp,
     PriorityDown,
+    /// Spustit nebo zastavit měření času úkolu.
+    Track,
 }
 
 impl TaskCommand {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Dialog,
         Self::Toggle,
         Self::PostponeDay,
         Self::PostponeWeek,
         Self::PriorityUp,
         Self::PriorityDown,
+        Self::Track,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -45,6 +48,7 @@ impl TaskCommand {
             Self::PostponeWeek => "Úkol: odložit o týden",
             Self::PriorityUp => "Úkol: zvýšit prioritu",
             Self::PriorityDown => "Úkol: snížit prioritu",
+            Self::Track => "Úkol: měřit čas (spustit nebo zastavit)",
         }
     }
 
@@ -57,6 +61,7 @@ impl TaskCommand {
             Self::PostponeWeek => "task-postpone-week",
             Self::PriorityUp => "task-priority-up",
             Self::PriorityDown => "task-priority-down",
+            Self::Track => "task-track",
         }
     }
 
@@ -147,6 +152,10 @@ impl Samar {
         if !self.editor.is_editable() {
             return iced::Task::none();
         }
+        if command == TaskCommand::Track {
+            self.track_cursor_task();
+            return iced::Task::none();
+        }
         if command == TaskCommand::Dialog {
             self.open_task_dialog();
             self.editor.set_suspended(true);
@@ -182,7 +191,7 @@ impl Samar {
                         true
                     })
                 }
-                TaskCommand::Dialog => None,
+                TaskCommand::Dialog | TaskCommand::Track => None,
             },
             settings.new_instance == NewInstance::Above,
             true,

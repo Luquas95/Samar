@@ -34,6 +34,7 @@ mod preview;
 mod table;
 mod task_dialog;
 mod tasks;
+mod time;
 pub(crate) mod tree;
 mod views;
 
@@ -51,6 +52,8 @@ const SPLIT_GRAB_LEEWAY: f32 = 6.0;
 const AUTOSAVE_DELAY: Duration = Duration::from_secs(1);
 /// Jak často se kontroluje, zda je čas uložit (jen když je co ukládat).
 const AUTOSAVE_POLL: Duration = Duration::from_millis(250);
+/// Takt odpočtu Pomodora a měření času.
+const CLOCK_TICK: Duration = Duration::from_secs(1);
 
 pub fn run() -> iced::Result {
     let mut app = iced::application(Samar::new, Samar::update, Samar::view);
@@ -204,6 +207,10 @@ pub(crate) enum Message {
     View(views::ViewMessage),
     /// Zpráva nástěnky Kanban nad poznámkou.
     Board(board::BoardMessage),
+    /// Pomodoro a měření času.
+    Time(time::TimeMessage),
+    /// Otevře pohled „Čas“ v tabu Úkoly.
+    OpenTimeView,
     /// Položka lišty poznámky (index v `[[toolbar.item]]`).
     ToolbarItem(usize),
     /// Přesun kurzoru na řádek (osnova).
@@ -317,6 +324,8 @@ pub(crate) struct Samar {
     views: views::Views,
     /// Stav nástěnek Kanban (zobrazení jako Markdown, tažená karta).
     board: board::BoardState,
+    /// Pomodoro a souhrn měření času.
+    time: time::TimeState,
     pub(crate) index_status: IndexStatus,
     /// Chyba mimo otevřenou poznámku (např. vault nejde otevřít).
     pub(crate) notice: Option<String>,
@@ -422,6 +431,7 @@ impl Samar {
             tasks: tasks::Tasks::default(),
             views: views::Views::default(),
             board: board::BoardState::default(),
+            time: time::TimeState::default(),
             index_status: IndexStatus::Idle,
             notice: None,
             menu: None,
@@ -530,6 +540,10 @@ impl Samar {
         if self.autosave.is_pending() {
             subscriptions.push(Subscription::run_with(AUTOSAVE_POLL, ticks));
         }
+        // Pomodoro a měření času: odpočet ve stavovém řádku po sekundách.
+        if self.time_running() {
+            subscriptions.push(Subscription::run_with(CLOCK_TICK, ticks));
+        }
         Subscription::batch(subscriptions)
     }
 
@@ -637,7 +651,13 @@ impl Samar {
             Message::OpenTasksView => self.open_tasks_view(),
             Message::View(message) => self.view_message(message),
             Message::Board(message) => self.board_message(message),
+            Message::Time(message) => self.time_message(message),
+            Message::OpenTimeView => {
+                self.open_tasks_view();
+                self.views.show(views::ViewKind::Time);
+            }
             Message::Tick(now) => {
+                self.time_tick(now);
                 if self.autosave.is_due(now) {
                     self.autosave.clear();
                     self.save();
@@ -856,6 +876,11 @@ impl Samar {
                 self.load_bars();
                 self.tasks = tasks::Tasks::default();
                 self.load_tasks();
+                if let Some(workspace) = &self.workspace {
+                    self.time
+                        .pomodoro
+                        .set_settings(workspace.pomodoro_settings());
+                }
                 Task::run(rx, Message::Index)
             }
             Err(error) => {

@@ -73,10 +73,11 @@ pub(crate) enum Command {
     PickVault,
     InsertEmoji,
     TasksView,
+    TimeView,
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 23] = [
+    pub(crate) const ALL: [Self; 24] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -100,6 +101,7 @@ impl Command {
         Self::PickVault,
         Self::InsertEmoji,
         Self::TasksView,
+        Self::TimeView,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -127,6 +129,7 @@ impl Command {
             Self::PickVault => "Otevřít jinou složku…",
             Self::InsertEmoji => "Vložit emoji…",
             Self::TasksView => "Úkoly: seznam, kanban, kalendář a agenda",
+            Self::TimeView => "Čas: Pomodoro a měření času",
         }
     }
 
@@ -151,6 +154,7 @@ impl Command {
             Self::Forward => "history-forward",
             Self::InsertEmoji => "insert-emoji",
             Self::TasksView => "tasks-view",
+            Self::TimeView => "time-view",
             _ => return None,
         })
     }
@@ -180,6 +184,7 @@ impl Command {
             Self::PickVault => Message::PickVault,
             Self::InsertEmoji => Message::OpenOverlay(OverlayKind::Emoji),
             Self::TasksView => Message::OpenTasksView,
+            Self::TimeView => Message::OpenTimeView,
         }
     }
 }

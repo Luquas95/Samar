@@ -16,6 +16,7 @@ mod path_list;
 mod property_types;
 mod recent;
 mod session;
+mod timelog;
 mod tree;
 mod tree_style;
 mod vault;
@@ -32,11 +33,14 @@ pub use path_list::PathList;
 pub use property_types::PropertyTypes;
 pub use recent::RecentVaults;
 pub use session::{Conflict, ContentHash, External, NoteSession, SaveError};
+pub use timelog::{
+    TIMELOG_FILE, TaskTime, TimeEntry, TimeLog, WeekSummary, format_duration, weekday_index,
+};
 pub use tree::{SortMode, TreeEntry};
 pub use tree_style::TreeStyle;
 pub use vault::Vault;
 pub use vault_config::{
-    EditorMode, FolderNotes, MODE_PROPERTY, TaskOptions, TaskStatusDef, ToolbarCommand,
-    ToolbarItem, VaultConfig,
+    EditorMode, FolderNotes, MODE_PROPERTY, PomodoroSettings, TaskOptions, TaskStatusDef,
+    ToolbarCommand, ToolbarItem, VaultConfig,
 };
 pub use watch::{EventKind, VaultEvent, VaultWatcher, watch};

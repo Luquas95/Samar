@@ -3219,6 +3219,7 @@ dependencies = [
 name = "samar-core"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "emojis",
  "notify",
  "serde",
