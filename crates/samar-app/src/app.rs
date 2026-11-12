@@ -31,6 +31,7 @@ mod palette;
 mod panel;
 mod preview;
 mod table;
+mod task_dialog;
 mod tasks;
 pub(crate) mod tree;
 
@@ -191,6 +192,10 @@ pub(crate) enum Message {
     Format(format::FormatAction),
     /// Příkaz tabulky (paleta, zkratka).
     Table(table::TableAction),
+    /// Příkaz úkolu na řádku kurzoru (paleta, zkratka).
+    TaskCommand(tasks::TaskCommand),
+    /// Zpráva dialogu úkolu.
+    TaskDialog(task_dialog::DialogMessage),
     /// Položka lišty poznámky (index v `[[toolbar.item]]`).
     ToolbarItem(usize),
     /// Přesun kurzoru na řádek (osnova).
@@ -335,6 +340,8 @@ pub(crate) struct Samar {
     pub(crate) find: Option<find::Find>,
     /// Quick switcher nebo paleta příkazů, je-li otevřená.
     pub(crate) overlay: Option<palette::Overlay>,
+    /// Otevřený dialog úkolu.
+    pub(crate) task_dialog: Option<task_dialog::TaskDialog>,
 }
 
 impl Samar {
@@ -410,6 +417,7 @@ impl Samar {
             drag: None,
             close_blocked: false,
             overlay: None,
+            task_dialog: None,
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
             find: None,
             completion: None,
@@ -515,6 +523,12 @@ impl Samar {
         let task = self.update_message(message);
         // Po každé změně textu, poznámky nebo panelu se přepočítají shody hledání.
         self.sync_find();
+        let note = self
+            .workspace
+            .as_ref()
+            .and_then(Workspace::note)
+            .map(|note| note.relative().to_owned());
+        self.editor.set_note_path(note.as_deref());
         task
     }
 
@@ -543,6 +557,9 @@ impl Samar {
                 }
                 if let Some(request) = self.editor.take_link_request() {
                     self.follow_link(request);
+                }
+                if let Some(request) = self.editor.take_task_request() {
+                    self.task_request(request);
                 }
             }
             Message::ThemeReloaded(theme) => self.apply_theme(theme),
@@ -696,6 +713,13 @@ impl Samar {
             Message::CompletionClose => self.close_completion(),
             Message::Format(action) => self.format_selection(action),
             Message::Table(action) => self.table_action(action),
+            Message::TaskCommand(command) => return self.task_command(command),
+            Message::TaskDialog(message) => {
+                self.task_dialog_message(message);
+                if self.task_dialog.is_none() {
+                    self.editor.request_focus();
+                }
+            }
             Message::ToolbarItem(index) => return self.run_toolbar_item(index),
             Message::GotoLine(line) => self.goto_line(line),
             Message::PanelTab(tab) => {
@@ -847,7 +871,7 @@ impl Samar {
         }
     }
 
-    fn open_note(&mut self, relative: &str) {
+    pub(super) fn open_note(&mut self, relative: &str) {
         let Some(workspace) = &mut self.workspace else {
             return;
         };
@@ -876,6 +900,9 @@ impl Samar {
             Key::Named(Named::ArrowDown) if popup && !handled => Some(Message::CompletionMove(1)),
             Key::Named(Named::Enter | Named::Tab) if popup && !handled => {
                 Some(Message::CompletionAccept)
+            }
+            Key::Named(Named::Escape) if self.task_dialog.is_some() => {
+                Some(Message::TaskDialog(task_dialog::DialogMessage::Cancel))
             }
             Key::Named(Named::Escape) if popup => Some(Message::CompletionClose),
             Key::Named(Named::Escape) if self.overlay.is_none() && self.find.is_some() => {
@@ -1037,9 +1064,10 @@ impl Samar {
         .style(|_| style::splits(&self.theme))
         .width(Length::Fill)
         .height(Length::Fill);
-        match &self.overlay {
-            Some(overlay) => stack![panes, self.overlay_view(overlay)].into(),
-            None => panes.into(),
+        match (&self.overlay, &self.task_dialog) {
+            (Some(overlay), _) => stack![panes, self.overlay_view(overlay)].into(),
+            (None, Some(dialog)) => stack![panes, self.task_dialog_view(dialog)].into(),
+            (None, None) => panes.into(),
         }
     }
 }
@@ -1525,6 +1553,47 @@ mod tests {
             handled: true,
         });
         assert!(app.overlay.is_none());
+    }
+
+    #[test]
+    fn task_commands_edit_the_task_on_the_cursor_line() {
+        use crate::app::task_dialog::DialogMessage;
+        use crate::app::tasks::TaskCommand;
+        let (_dir, mut app) = open_with_note("- [ ] Úkol 📅 2099-01-10\ntext");
+        let _ = app.update(Message::TaskCommand(TaskCommand::PriorityUp));
+        let _ = app.update(Message::TaskCommand(TaskCommand::PostponeWeek));
+        assert_eq!(
+            app.editor.editor().text(),
+            "- [ ] Úkol 🔼 📅 2099-01-17\ntext"
+        );
+        let _ = app.update(Message::TaskCommand(TaskCommand::Toggle));
+        assert!(app.editor.editor().text().starts_with("- [x] Úkol"));
+        let _ = app.update(Message::Editor(Action::Undo));
+        assert!(app.editor.editor().text().starts_with("- [ ] Úkol"));
+
+        // Na řádku bez úkolu ohlásí chybu; dialog vytvoří nový úkol pod řádkem.
+        let _ = app.update(Message::Editor(Action::Move(
+            crate::editor_view::state::Motion::DocEnd,
+            false,
+        )));
+        let _ = app.update(Message::TaskCommand(TaskCommand::PriorityUp));
+        assert_eq!(app.notice.as_deref(), Some("Na řádku kurzoru není úkol."));
+        let _ = app.update(Message::TaskCommand(TaskCommand::Dialog));
+        assert!(app.task_dialog.is_some());
+        let _ = app.update(Message::TaskDialog(DialogMessage::Description(
+            "Nový".into(),
+        )));
+        let _ = app.update(Message::TaskDialog(DialogMessage::Save));
+        assert!(app.task_dialog.is_none());
+        assert!(app.editor.editor().text().ends_with("text\n- [ ] Nový"));
+        // Escape dialog zavře beze změny.
+        let _ = app.update(Message::TaskCommand(TaskCommand::Dialog));
+        let _ = app.update(Message::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+            modifiers: iced::keyboard::Modifiers::empty(),
+            handled: true,
+        });
+        assert!(app.task_dialog.is_none());
     }
 
     fn open_with_note(text: &str) -> (tempfile::TempDir, Samar) {

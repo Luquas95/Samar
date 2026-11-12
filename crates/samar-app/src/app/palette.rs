@@ -8,6 +8,7 @@ use samar_index::SearchHit;
 
 use super::format::FormatAction;
 use super::table::TableAction;
+use super::tasks::TaskCommand;
 use super::{MenuItem, Message, Samar};
 use crate::style;
 use crate::workspace::SplitDirection;
@@ -211,6 +212,7 @@ enum Target {
     Format(FormatAction),
     /// Příkaz tabulky.
     Table(TableAction),
+    Task(TaskCommand),
     /// Emoji k vložení.
     Emoji(String),
 }
@@ -421,6 +423,19 @@ impl Samar {
                         snippet: String::new(),
                     }
                 }))
+                .chain(TaskCommand::ALL.iter().map(|command| {
+                    Entry {
+                        target: Target::Task(*command),
+                        label: command.label().to_owned(),
+                        detail: self
+                            .keymap
+                            .shortcut(command.shortcut_action())
+                            .map(ToString::to_string)
+                            .unwrap_or_default(),
+                        positions: Vec::new(),
+                        snippet: String::new(),
+                    }
+                }))
                 .chain(FORMAT_COMMANDS.iter().map(|action| {
                     Entry {
                         target: Target::Format(*action),
@@ -507,6 +522,7 @@ impl Samar {
             Some(Target::Command(command)) => self.update(command.message()),
             Some(Target::Format(action)) => self.update(Message::Format(*action)),
             Some(Target::Table(action)) => self.update(Message::Table(*action)),
+            Some(Target::Task(command)) => self.update(Message::TaskCommand(*command)),
             Some(Target::Emoji(emoji)) => {
                 let emoji = emoji.clone();
                 self.insert_text(&emoji);
@@ -651,6 +667,7 @@ mod tests {
                 Target::Command(command) => command.label().to_owned(),
                 Target::Format(action) => action.label(),
                 Target::Table(action) => action.label().to_owned(),
+                Target::Task(command) => command.label().to_owned(),
                 Target::Emoji(emoji) => emoji.clone(),
             })
             .collect()

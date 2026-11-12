@@ -3210,6 +3210,7 @@ dependencies = [
  "samar-editor",
  "samar-index",
  "samar-md",
+ "samar-query",
  "samar-theme",
  "tempfile",
 ]
@@ -3266,6 +3267,11 @@ dependencies = [
 [[package]]
 name = "samar-query"
 version = "0.1.0"
+dependencies = [
+ "chrono",
+ "samar-index",
+ "samar-md",
+]
 
 [[package]]
 name = "samar-render"

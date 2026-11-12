@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+mod edit;
 mod recurrence;
 mod status;
 mod toggle;
@@ -9,12 +10,13 @@ mod toggle;
 #[cfg(test)]
 mod tests;
 
+pub use edit::{TaskFields, edit_task_line, priority_emoji};
 pub use recurrence::{MonthDay, Recurrence, Unit};
 pub use status::{StatusKind, TaskStatus, TaskStatuses};
 pub use toggle::{NewInstance, ToggleOptions, set_task_status, task_status_at, toggle_task};
 
 /// Úkol v seznamu. Stav je libovolný znak mezi závorkami (`' '`, `x`, `/`, `-`…).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Task {
     pub status: char,
     /// Text úkolu bez metadat.
@@ -39,9 +41,11 @@ pub struct Task {
     pub recurrence: Option<String>,
     pub id: Option<String>,
     pub depends_on: Option<String>,
+    /// Text nadpisu sekce, ve které úkol je (bez značek).
+    pub heading: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Priority {
     Lowest,
     Low,
@@ -76,7 +80,7 @@ pub fn dependencies(text: &str) -> Vec<String> {
         .collect()
 }
 
-const MARKERS: [&str; 14] = [
+pub(crate) const MARKERS: [&str; 14] = [
     "📅", "⏳", "🛫", "➕", "✅", "❌", "🔁", "🆔", "⛔", "🔺", "⏫", "🔼", "🔽", "⏬",
 ];
 
@@ -111,16 +115,7 @@ pub(crate) fn parse_item(
         range: start..line_end,
         depth,
         parent,
-        due: None,
-        scheduled: None,
-        start: None,
-        created: None,
-        done: None,
-        cancelled: None,
-        priority: None,
-        recurrence: None,
-        id: None,
-        depends_on: None,
+        ..Task::default()
     };
     metadata(body, &mut task);
     Some(task)

@@ -295,6 +295,49 @@ impl Workspace {
         Ok(report.updated.len())
     }
 
+    /// Přepne úkol na řádku `line` poznámky `relative` přímo v souboru (klik ve výsledku bloku
+    /// `tasks`). Řádek musí pořád obsahovat úkol s textem `text` z indexu. Rozpracované
+    /// poznámky se nejdřív uloží, otevřené se po zápisu znovu načtou.
+    pub fn toggle_task_in_file(
+        &mut self,
+        relative: &str,
+        line: usize,
+        text: &str,
+        settings: &crate::editor_view::TaskSettings,
+        editor: &mut EditorState,
+    ) -> Result<(), String> {
+        self.save_for_switch(editor)?;
+        if let Some(Err(error)) = self.with_parked(editor, |ws, ed| ws.save_for_switch(ed)) {
+            return Err(error);
+        }
+        let file = self
+            .vault
+            .resolve_note(relative)
+            .map_err(|e| e.to_string())?;
+        let content = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        let changed = "Úkol se v poznámce mezitím změnil; výsledek se obnoví po přeindexování.";
+        let mut lines: Vec<String> = content.split_inclusive('\n').map(str::to_owned).collect();
+        let raw = lines.get(line).ok_or(changed)?;
+        let body = raw.trim_end_matches(['\n', '\r']);
+        let ending = &raw[body.len()..];
+        if samar_md::task_status_at(body).is_none() || !body.contains(text.trim()) {
+            return Err(changed.to_owned());
+        }
+        let options = settings.toggle_options(chrono::Local::now().date_naive());
+        let new = samar_md::toggle_task(body, &settings.statuses, &options).ok_or(changed)?;
+        let separator = if ending.starts_with('\r') {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        lines[line] = format!("{}{ending}", new.replace('\n', separator));
+        samar_core::write_atomic(&file, lines.concat().as_bytes()).map_err(|e| e.to_string())?;
+        let updated = [relative.to_owned()];
+        self.reload_updated(&updated, editor);
+        self.with_parked(editor, |ws, ed| ws.reload_updated(&updated, ed));
+        Ok(())
+    }
+
     /// Znovu načte otevřenou poznámku, je-li mezi změněnými na disku.
     fn reload_updated(&mut self, updated: &[String], editor: &mut EditorState) {
         let Some(note) = self.note.as_mut() else {

@@ -59,6 +59,8 @@ pub struct IndexedTask {
     pub id: Option<String>,
     /// ID úkolů, na kterých závisí (`⛔`).
     pub depends_on: Vec<String>,
+    /// Nadpis sekce, ve které úkol je.
+    pub heading: Option<String>,
 }
 
 /// Slovo jako předponový výraz FTS s ošetřenými uvozovkami.
@@ -266,7 +268,7 @@ impl Index {
         let mut stmt = self.conn().prepare(&format!(
             "SELECT f.path, t.line, t.depth, t.parent, t.status, t.title, t.text, t.due,
                     t.scheduled, t.start, t.created, t.done, t.cancelled, t.priority,
-                    t.recurrence, t.task_id, t.depends_on
+                    t.recurrence, t.task_id, t.depends_on, t.heading
              FROM tasks t JOIN files f ON f.id = t.file {filter}
              ORDER BY f.path, t.line"
         ))?;
@@ -294,6 +296,7 @@ impl Index {
                 depends_on: samar_md::dependencies(
                     &row.get::<_, Option<String>>(16)?.unwrap_or_default(),
                 ),
+                heading: row.get(17)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
