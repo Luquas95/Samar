@@ -85,29 +85,22 @@ impl Samar {
 
     /// Obsah pravého panelu.
     pub(crate) fn right_panel(&self) -> Element<'_, Message> {
-        let tabs = row![
-            self.link(
-                "Odkazy".to_owned(),
-                self.panel_tab == PanelTab::Links,
-                Message::PanelTab(PanelTab::Links)
-            ),
-            self.link(
-                "Osnova".to_owned(),
-                self.panel_tab == PanelTab::Outline,
-                Message::PanelTab(PanelTab::Outline)
-            ),
-            self.link(
-                "Vlastnosti".to_owned(),
-                self.panel_tab == PanelTab::Properties,
-                Message::PanelTab(PanelTab::Properties)
-            ),
-            self.link(
-                "Tagy".to_owned(),
-                self.panel_tab == PanelTab::Tags,
-                Message::PanelTab(PanelTab::Tags)
-            ),
-        ]
-        .spacing(8);
+        // Záložky vypnutých modulů (osnova, vlastnosti, tagy) se neukazují.
+        let mut tabs = row![].spacing(8);
+        for (tab, name) in [
+            (PanelTab::Links, "Odkazy"),
+            (PanelTab::Outline, "Osnova"),
+            (PanelTab::Properties, "Vlastnosti"),
+            (PanelTab::Tags, "Tagy"),
+        ] {
+            if self.panel_tab_enabled(tab) {
+                tabs = tabs.push(self.link(
+                    name.to_owned(),
+                    self.panel_tab == tab,
+                    Message::PanelTab(tab),
+                ));
+            }
+        }
         let content = match self.panel_tab {
             PanelTab::Links => self.links_panel(),
             PanelTab::Outline => self.outline_view(),

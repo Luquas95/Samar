@@ -1,0 +1,525 @@
+//! Vestavěné moduly Samaru (ADR 0009): každá funkce mimo jádro (vault, index, editor,
+//! navigace, nastavení) má manifest a registraci. Aplikace se registru ptá, co je zapnuté:
+//! příkazy a zkratky vypnutého modulu nejsou v paletě ani nefungují, jeho panel se skryje,
+//! jeho bloky (`tasks`, `toc`) jsou obyčejný kód a jeho prvky (stavový řádek, lišty, náhledy)
+//! se neukazují.
+//!
+//! Modul jde vynechat i při kompilaci: každý má Cargo feature se stejným jménem (výchozí jsou
+//! všechny), `--no-default-features --features tasks,toc` sestaví jen vybrané. Vynechaný modul
+//! se v registru vůbec neobjeví.
+//!
+//! **Vzor pro nový modul** je `word-count`: manifest v [`builtin`], registrace (žádné příkazy,
+//! jen prvek stavového řádku) a jediná kontrola `self.module_on(WORD_COUNT)` v místě, kde se
+//! funkce ukazuje (`app/bars.rs`).
+
+use samar_core::{Builtin, Manifest, Module, ModuleCtx, ModuleEvent, Registry, Toggle};
+
+use super::Samar;
+
+pub(crate) const WORD_COUNT: &str = "word-count";
+pub(crate) const TASKS: &str = "tasks";
+pub(crate) const TASK_VIEWS: &str = "task-views";
+pub(crate) const TIME: &str = "time";
+pub(crate) const KANBAN: &str = "kanban";
+pub(crate) const TOC: &str = "toc";
+pub(crate) const OUTLINE: &str = "outline";
+pub(crate) const PROPERTIES: &str = "properties";
+pub(crate) const TAGS: &str = "tags";
+pub(crate) const TABLES: &str = "tables";
+pub(crate) const HIGHLIGHTR: &str = "highlightr";
+pub(crate) const SELECTION_TOOLBAR: &str = "selection-toolbar";
+pub(crate) const NOTE_TOOLBAR: &str = "note-toolbar";
+pub(crate) const EMOJI: &str = "emoji";
+pub(crate) const LINK_PREVIEW: &str = "link-preview";
+pub(crate) const FOLDER_NOTES: &str = "folder-notes";
+
+/// Panely pravého panelu, které patří modulům.
+pub(crate) const PANEL_OUTLINE: &str = "outline";
+pub(crate) const PANEL_PROPERTIES: &str = "properties";
+pub(crate) const PANEL_TAGS: &str = "tags";
+
+const fn manifest(
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    depends: &'static [&'static str],
+) -> Manifest {
+    Manifest {
+        id,
+        name,
+        description,
+        depends,
+        default_enabled: true,
+    }
+}
+
+fn word_count(_: &mut ModuleCtx) {}
+
+fn tasks(ctx: &mut ModuleCtx) {
+    ctx.command("task-edit", "Úkol: vytvořit nebo upravit", "Ctrl+Shift+T");
+    ctx.command("task-toggle", "Úkol: přepnout stav", "Ctrl+L");
+    ctx.command("task-postpone-day", "Úkol: odložit o den", "");
+    ctx.command("task-postpone-week", "Úkol: odložit o týden", "");
+    ctx.command("task-priority-up", "Úkol: zvýšit prioritu", "");
+    ctx.command("task-priority-down", "Úkol: snížit prioritu", "");
+    ctx.block("tasks");
+    ctx.on(ModuleEvent::IndexUpdated);
+}
+
+fn task_views(ctx: &mut ModuleCtx) {
+    ctx.command(
+        "tasks-view",
+        "Úkoly: seznam, kanban, kalendář a agenda",
+        "Ctrl+Shift+U",
+    );
+}
+
+fn time(ctx: &mut ModuleCtx) {
+    ctx.command("time-view", "Čas: Pomodoro a měření času", "");
+    ctx.command("task-track", "Úkol: měřit čas (spustit nebo zastavit)", "");
+}
+
+fn kanban(_: &mut ModuleCtx) {}
+
+fn toc(ctx: &mut ModuleCtx) {
+    ctx.block("toc");
+}
+
+fn outline(ctx: &mut ModuleCtx) {
+    ctx.panel(PANEL_OUTLINE);
+}
+
+fn properties(ctx: &mut ModuleCtx) {
+    ctx.panel(PANEL_PROPERTIES);
+}
+
+fn tags(ctx: &mut ModuleCtx) {
+    ctx.panel(PANEL_TAGS);
+}
+
+fn tables(ctx: &mut ModuleCtx) {
+    for (action, label) in [
+        ("table-insert", "Tabulka: vložit novou"),
+        ("table-format", "Tabulka: zarovnat"),
+        ("table-row-above", "Tabulka: přidat řádek nad"),
+        ("table-row-below", "Tabulka: přidat řádek pod"),
+        ("table-row-delete", "Tabulka: smazat řádek"),
+        ("table-row-up", "Tabulka: posunout řádek nahoru"),
+        ("table-row-down", "Tabulka: posunout řádek dolů"),
+        ("table-column-left", "Tabulka: přidat sloupec vlevo"),
+        ("table-column-right", "Tabulka: přidat sloupec vpravo"),
+        ("table-column-delete", "Tabulka: smazat sloupec"),
+        ("table-column-move-left", "Tabulka: posunout sloupec vlevo"),
+        (
+            "table-column-move-right",
+            "Tabulka: posunout sloupec vpravo",
+        ),
+        ("table-align-left", "Tabulka: zarovnat sloupec vlevo"),
+        ("table-align-center", "Tabulka: zarovnat sloupec na střed"),
+        ("table-align-right", "Tabulka: zarovnat sloupec vpravo"),
+        ("table-align-none", "Tabulka: zrušit zarovnání sloupce"),
+        ("table-formulas", "Tabulka: přepočítat vzorce"),
+    ] {
+        ctx.command(action, label, "");
+    }
+}
+
+fn highlightr(ctx: &mut ModuleCtx) {
+    ctx.command("highlight-1", "Zvýraznit barvou 1", "Alt+Shift+1");
+    ctx.command("highlight-2", "Zvýraznit barvou 2", "Alt+Shift+2");
+    ctx.command("highlight-3", "Zvýraznit barvou 3", "Alt+Shift+3");
+    ctx.command("highlight-4", "Zvýraznit barvou 4", "Alt+Shift+4");
+    ctx.command("highlight-remove", "Odebrat zvýraznění", "Alt+Shift+-");
+}
+
+fn selection_toolbar(_: &mut ModuleCtx) {}
+
+fn note_toolbar(_: &mut ModuleCtx) {}
+
+fn emoji(ctx: &mut ModuleCtx) {
+    ctx.command("insert-emoji", "Vložit emoji…", "Ctrl+Shift+J");
+}
+
+fn link_preview(_: &mut ModuleCtx) {}
+
+fn folder_notes(_: &mut ModuleCtx) {}
+
+/// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
+pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
+    let all: [(bool, Builtin); 16] = [
+        (
+            cfg!(feature = "word-count"),
+            Builtin {
+                manifest: manifest(
+                    WORD_COUNT,
+                    "Počet slov",
+                    "Počet slov a znaků poznámky (nebo výběru) ve stavovém řádku.",
+                    &[],
+                ),
+                register: word_count,
+            },
+        ),
+        (
+            cfg!(feature = "tasks"),
+            Builtin {
+                manifest: manifest(
+                    TASKS,
+                    "Úkoly",
+                    "Stavy, opakování, dialog úkolu, odložení, priorita a blok tasks s dotazem.",
+                    &[],
+                ),
+                register: tasks,
+            },
+        ),
+        (
+            cfg!(feature = "task-views"),
+            Builtin {
+                manifest: manifest(
+                    TASK_VIEWS,
+                    "Pohledy na úkoly",
+                    "Tab Úkoly: seznam, kanban, kalendář a agenda úkolů celého vaultu.",
+                    &[TASKS],
+                ),
+                register: task_views,
+            },
+        ),
+        (
+            cfg!(feature = "time"),
+            Builtin {
+                manifest: manifest(
+                    TIME,
+                    "Čas",
+                    "Pomodoro a měření času u úkolů se souhrny za den a týden.",
+                    &[TASKS, TASK_VIEWS],
+                ),
+                register: time,
+            },
+        ),
+        (
+            cfg!(feature = "kanban"),
+            Builtin {
+                manifest: manifest(
+                    KANBAN,
+                    "Nástěnka Kanban",
+                    "Poznámka s kanban-plugin ve frontmatteru se ukáže jako nástěnka.",
+                    &[],
+                ),
+                register: kanban,
+            },
+        ),
+        (
+            cfg!(feature = "toc"),
+            Builtin {
+                manifest: manifest(TOC, "Obsah", "Blok toc s obsahem poznámky.", &[]),
+                register: toc,
+            },
+        ),
+        (
+            cfg!(feature = "outline"),
+            Builtin {
+                manifest: manifest(
+                    OUTLINE,
+                    "Osnova",
+                    "Záložka Osnova v pravém panelu: nadpisy poznámky.",
+                    &[],
+                ),
+                register: outline,
+            },
+        ),
+        (
+            cfg!(feature = "properties"),
+            Builtin {
+                manifest: manifest(
+                    PROPERTIES,
+                    "Vlastnosti",
+                    "Záložka Vlastnosti: editor frontmatteru s typy.",
+                    &[],
+                ),
+                register: properties,
+            },
+        ),
+        (
+            cfg!(feature = "tags"),
+            Builtin {
+                manifest: manifest(
+                    TAGS,
+                    "Tagy",
+                    "Záložka Tagy: strom tagů, poznámky tagu, přejmenování a sloučení tagů.",
+                    &[],
+                ),
+                register: tags,
+            },
+        ),
+        (
+            cfg!(feature = "tables"),
+            Builtin {
+                manifest: manifest(
+                    TABLES,
+                    "Tabulky",
+                    "Příkazy tabulek (Advanced Tables): řádky, sloupce, zarovnání, vzorce.",
+                    &[],
+                ),
+                register: tables,
+            },
+        ),
+        (
+            cfg!(feature = "highlightr"),
+            Builtin {
+                manifest: manifest(
+                    HIGHLIGHTR,
+                    "Barevné zvýraznění",
+                    "Zvýraznění a barva textu výběru (Highlightr), Alt+Shift+1–4.",
+                    &[],
+                ),
+                register: highlightr,
+            },
+        ),
+        (
+            cfg!(feature = "selection-toolbar"),
+            Builtin {
+                manifest: manifest(
+                    SELECTION_TOOLBAR,
+                    "Lišta nad výběrem",
+                    "Plovoucí formátovací lišta nad vybraným textem.",
+                    &[],
+                ),
+                register: selection_toolbar,
+            },
+        ),
+        (
+            cfg!(feature = "note-toolbar"),
+            Builtin {
+                manifest: manifest(
+                    NOTE_TOOLBAR,
+                    "Lišta poznámky",
+                    "Lišta nad editorem z [[toolbar.item]] v config.toml.",
+                    &[],
+                ),
+                register: note_toolbar,
+            },
+        ),
+        (
+            cfg!(feature = "emoji"),
+            Builtin {
+                manifest: manifest(
+                    EMOJI,
+                    "Emoji",
+                    "Doplňování emoji po dvojtečce a výběr emoji.",
+                    &[],
+                ),
+                register: emoji,
+            },
+        ),
+        (
+            cfg!(feature = "link-preview"),
+            Builtin {
+                manifest: manifest(
+                    LINK_PREVIEW,
+                    "Náhled odkazu",
+                    "Náhled obsahu odkazu po najetí myší.",
+                    &[],
+                ),
+                register: link_preview,
+            },
+        ),
+        (
+            cfg!(feature = "folder-notes"),
+            Builtin {
+                manifest: manifest(
+                    FOLDER_NOTES,
+                    "Poznámky složek",
+                    "Klik na složku otevře její poznámku (Folder Note).",
+                    &[],
+                ),
+                register: folder_notes,
+            },
+        ),
+    ];
+    all.into_iter()
+        .filter(|(compiled, _)| *compiled)
+        .map(|(_, module)| Box::new(module) as Box<dyn Module>)
+        .collect()
+}
+
+/// Registr se všemi zakompilovanými moduly ve výchozím stavu.
+pub(crate) fn registry() -> Registry {
+    let mut registry = Registry::new(builtin());
+    registry.configure(&std::collections::BTreeMap::new());
+    registry
+}
+
+/// Příkaz palety pro zapnutí nebo vypnutí modulu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ModuleToggle {
+    pub id: &'static str,
+    pub enable: bool,
+}
+
+impl Samar {
+    /// Je modul zapnutý (a zakompilovaný)?
+    pub(crate) fn module_on(&self, id: &str) -> bool {
+        self.modules.is_enabled(id)
+    }
+
+    /// Zapne moduly podle `[modules]` otevřeného vaultu.
+    pub(super) fn load_modules(&mut self) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let (config, mut warnings) = workspace.modules();
+        warnings.extend(self.modules.configure(&config));
+        if !warnings.is_empty() && self.notice.is_none() {
+            self.notice = Some(warnings.join(" "));
+        }
+        self.apply_modules();
+    }
+
+    /// Promítne zapnuté moduly do editorů (vykreslované bloky) a pravého panelu.
+    fn apply_modules(&mut self) {
+        let blocks = self.modules.blocks();
+        self.editor.set_blocks(blocks.clone());
+        if let Some(editor) = self
+            .workspace
+            .as_mut()
+            .and_then(crate::workspace::Workspace::parked_editor_mut)
+        {
+            editor.set_blocks(blocks);
+        }
+        if !self.panel_tab_enabled(self.panel_tab) {
+            self.panel_tab = super::bars::PanelTab::Links;
+        }
+    }
+
+    /// Zapne nebo vypne modul za běhu a zapíše to do `[modules]` v `config.toml`. Vypnutí modulu,
+    /// na kterém závisí jiné, vypne i je (paleta to říká v popisku příkazu).
+    pub(super) fn toggle_module(&mut self, toggle: &ModuleToggle) {
+        let changed = match self.modules.set_enabled(toggle.id, toggle.enable, true) {
+            Toggle::Done(changed) => changed,
+            Toggle::NeedsConfirmation(_) | Toggle::Unknown => return,
+        };
+        if let Some(workspace) = &self.workspace {
+            for id in &changed {
+                let on = self.modules.is_enabled(id);
+                if let Err(error) = samar_core::write_module(workspace.vault(), id, on) {
+                    self.notice = Some(error);
+                }
+            }
+        }
+        self.apply_modules();
+        // Zapnuté úkoly potřebují data z indexu.
+        if changed.contains(&TASKS) && self.module_on(TASKS) {
+            self.refresh_tasks();
+        }
+    }
+
+    /// Položky palety „Modul: zapnout/vypnout …“ (vypnutí s výčtem závislých modulů).
+    pub(super) fn module_commands(&self) -> Vec<(String, ModuleToggle)> {
+        self.modules
+            .manifests()
+            .map(|manifest| {
+                let on = self.modules.is_enabled(manifest.id);
+                let label = if on {
+                    let dependents: Vec<&str> = self
+                        .modules
+                        .dependents(manifest.id)
+                        .iter()
+                        .filter_map(|id| self.modules.manifest(id).map(|m| m.name))
+                        .collect();
+                    if dependents.is_empty() {
+                        format!("Modul: vypnout {}", manifest.name)
+                    } else {
+                        format!(
+                            "Modul: vypnout {} (vypne i: {})",
+                            manifest.name,
+                            dependents.join(", ")
+                        )
+                    }
+                } else {
+                    format!("Modul: zapnout {}", manifest.name)
+                };
+                (
+                    label,
+                    ModuleToggle {
+                        id: manifest.id,
+                        enable: !on,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// Je akce (z `[keys]` nebo palety) dostupná se zapnutými moduly?
+    pub(crate) fn action_enabled(&self, action: &str) -> bool {
+        self.modules.action_enabled(action)
+    }
+
+    /// Je záložka pravého panelu dostupná?
+    pub(crate) fn panel_tab_enabled(&self, tab: super::bars::PanelTab) -> bool {
+        use super::bars::PanelTab;
+        match tab {
+            PanelTab::Links => true,
+            PanelTab::Outline => self.modules.panel_enabled(PANEL_OUTLINE),
+            PanelTab::Properties => self.modules.panel_enabled(PANEL_PROPERTIES),
+            PanelTab::Tags => self.modules.panel_enabled(PANEL_TAGS),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Message;
+    use crate::app::bars::PanelTab;
+    use crate::app::tests::{app, vault_dir};
+
+    fn toggle(app: &mut Samar, id: &'static str, enable: bool) {
+        let _ = app.update(Message::ToggleModule(ModuleToggle { id, enable }));
+    }
+
+    #[test]
+    fn disabling_modules_hides_their_features_and_is_saved() {
+        let dir = vault_dir(&[(
+            "a.md",
+            "úvod\n```toc\n```\n- [ ] Úkol\n```tasks\nnot done\n```\n",
+        )]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        app.open_note("a.md");
+        for id in [TASKS, TASK_VIEWS, TIME, TOC, WORD_COUNT, TAGS] {
+            assert!(app.module_on(id), "{id}");
+        }
+        assert!(app.word_count_text().is_some());
+        assert!(app.action_enabled("task-edit") && app.action_enabled("quick-switcher"));
+
+        // Vypnutí úkolů vypne i moduly, které na nich závisí, a zapíše se do config.toml.
+        let labels: Vec<String> = app.module_commands().into_iter().map(|(l, _)| l).collect();
+        assert!(
+            labels
+                .iter()
+                .any(|l| l == "Modul: vypnout Úkoly (vypne i: Pohledy na úkoly, Čas)"),
+            "{labels:?}"
+        );
+        toggle(&mut app, TASKS, false);
+        assert!(!app.module_on(TASKS) && !app.module_on(TASK_VIEWS) && !app.module_on(TIME));
+        assert!(!app.action_enabled("task-edit") && !app.action_enabled("tasks-view"));
+        let config = std::fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
+        assert!(
+            config.contains("tasks = false") && config.contains("time = false"),
+            "{config}"
+        );
+
+        toggle(&mut app, WORD_COUNT, false);
+        assert_eq!(app.word_count_text(), None);
+        app.panel_tab = PanelTab::Tags;
+        toggle(&mut app, TAGS, false);
+        assert!(!app.panel_tab_enabled(PanelTab::Tags));
+        assert_eq!(app.panel_tab, PanelTab::Links);
+
+        // Po znovuotevření vaultu platí uložené [modules]; zapnutí Času zapne i závislosti.
+        let mut again = crate::app::tests::app();
+        let _ = again.open_vault(dir.path());
+        assert!(!again.module_on(TASKS) && !again.module_on(WORD_COUNT));
+        toggle(&mut again, TIME, true);
+        assert!(again.module_on(TASKS) && again.module_on(TASK_VIEWS) && again.module_on(TIME));
+    }
+}

@@ -33,6 +33,9 @@ impl Samar {
         let Some(HoverLink { link, anchor }) = hover else {
             return;
         };
+        if !self.module_on(super::modules::LINK_PREVIEW) {
+            return;
+        }
         let from = self
             .workspace
             .as_ref()

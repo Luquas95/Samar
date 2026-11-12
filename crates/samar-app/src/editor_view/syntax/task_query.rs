@@ -158,7 +158,7 @@ impl Styler {
     /// Přepočítá výsledky bloků `tasks` a přestyluje ty, které se změnily. Vrací `true`, když
     /// se něco změnilo. Ve zdrojovém režimu se bloky nevykreslují.
     pub(crate) fn refresh_task_blocks(&mut self, buffer: &mut Buffer, env: &Env) -> bool {
-        let opens: Vec<usize> = if self.is_rendering() {
+        let opens: Vec<usize> = if self.is_rendering() && env.blocks.contains("tasks") {
             (0..self.marks.len())
                 .filter(|line| self.is_tasks_open(*line))
                 .collect()

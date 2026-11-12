@@ -108,6 +108,10 @@ impl Samar {
     /// Nabídka emoji, když kurzor stojí za `:` a aspoň dvěma znaky názvu (`:smi`). Dvojtečka
     /// uprostřed slova (`12:30`, `http://`) nabídku neotevře.
     fn refresh_emoji_completion(&mut self) {
+        if !self.module_on(super::modules::EMOJI) {
+            self.close_completion();
+            return;
+        }
         let Some((query, replace)) = self.emoji_context() else {
             self.close_completion();
             return;

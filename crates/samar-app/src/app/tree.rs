@@ -174,6 +174,7 @@ impl Samar {
                 if let Some(note) = self
                     .workspace
                     .as_ref()
+                    .filter(|_| self.module_on(super::modules::FOLDER_NOTES))
                     .and_then(|workspace| workspace.folder_note(&source))
                 {
                     self.open_note(&note);
