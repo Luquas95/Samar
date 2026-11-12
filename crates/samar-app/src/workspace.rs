@@ -269,6 +269,25 @@ impl Workspace {
             .map(|_| path)
     }
 
+    /// Nastavení denních, týdenních nebo měsíčních poznámek.
+    pub fn periodic(&self, period: samar_core::Period) -> samar_core::PeriodicNotes {
+        self.config.periodic(period)
+    }
+
+    /// Existuje poznámka `path` (cesta od kořene vaultu)?
+    pub fn note_exists(&self, path: &str) -> bool {
+        self.vault
+            .resolve(path)
+            .is_ok_and(|absolute| absolute.is_file())
+    }
+
+    /// Založí prázdnou poznámku na cestě `path` (i s chybějícími složkami) a ukáže ji ve stromu.
+    pub fn create_note_at(&mut self, path: &str) -> Result<(), String> {
+        self.vault.create_note(path).map_err(|e| e.to_string())?;
+        self.reveal(path);
+        Ok(())
+    }
+
     /// Šablona pro novou poznámku `note` (`[[templates.rule]]`, `[templates] default`)
     /// a varování k chybným pravidlům.
     pub fn template_for(&self, note: &str) -> (Option<String>, Vec<String>) {
@@ -2120,7 +2139,11 @@ mod tests {
             ws.template_for("Projekty/Nový.md").0.as_deref(),
             Some("projekt")
         );
-        assert_eq!(ws.template_names(), ["projekt", "schůzka"]);
+        assert_eq!(ws.template_names(), ["denní", "projekt", "schůzka"]);
+        assert_eq!(
+            ws.periodic(samar_core::Period::Day).template.as_deref(),
+            Some("denní")
+        );
         for name in ws.template_names() {
             let text = ws.read_template(&name).unwrap();
             let context = samar_template::Context {
