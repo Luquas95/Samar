@@ -89,7 +89,10 @@ impl Samar {
         };
         let text_prompt = matches!(
             prompt,
-            Prompt::NewNote { .. } | Prompt::NewFolder { .. } | Prompt::Rename { .. }
+            Prompt::NewNote { .. }
+                | Prompt::NewFolder { .. }
+                | Prompt::Rename { .. }
+                | Prompt::Extract { .. }
         );
         self.prompt = Some(prompt);
         if text_prompt {
@@ -103,10 +106,21 @@ impl Samar {
         let Some(prompt) = self.prompt.take() else {
             return Task::none();
         };
+        let name = std::mem::take(&mut self.prompt_input);
+        if let Prompt::Extract { folder } = &prompt {
+            match self.extract_selection(folder, &name) {
+                Ok(()) => self.notice = None,
+                Err(error) => {
+                    self.notice = Some(error);
+                    self.prompt_input = name;
+                    self.prompt = Some(prompt);
+                }
+            }
+            return Task::none();
+        }
         let Some(workspace) = &mut self.workspace else {
             return Task::none();
         };
-        let name = std::mem::take(&mut self.prompt_input);
         // `Ok(Some(cesta))` otevře poznámku, `Err` nechá dotaz otevřený pro opravu.
         let result: Result<Option<String>, String> = match &prompt {
             Prompt::NewNote { parent } => workspace.create_note(parent, &name).map(Some),
@@ -117,7 +131,7 @@ impl Samar {
             Prompt::ConfirmTrash { path } => {
                 workspace.trash_entry(path, &mut self.editor).map(|()| None)
             }
-            Prompt::Style { .. } => Ok(None),
+            Prompt::Style { .. } | Prompt::Extract { .. } => Ok(None),
         };
         self.autosave.clear();
         match result {
