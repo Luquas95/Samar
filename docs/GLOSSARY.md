@@ -24,6 +24,8 @@ Jednotné pojmy pro kód, dokumentaci i issues. V kódu se používá anglický 
 | **Stav úkolu** | `TaskStatus` | Znak v závorkách (`[ ]`, `[x]`, `[/]`…) s druhem (`StatusKind`) a stavem po kliknutí. |
 | **Opakování** | `Recurrence` | Pravidlo `🔁 every …`; po dokončení vznikne nová instance úkolu. |
 | **Blokovaný úkol** | `blocked` | Otevřený úkol, jehož `⛔` míří na ID (`🆔`) jiného otevřeného úkolu. |
+| **Dotaz na úkoly** | `TaskQuery` | Obsah bloku ` ```tasks `: filtry, řazení a seskupení úkolů celého vaultu (jazyk pluginu Tasks). |
+| **Dialog úkolu** | `TaskDialog` | Okno pro vytvoření a úpravu úkolu po polích (`TaskFields`). |
 | **Šablona** | `Template` | Poznámka v `.samar/templates/`, ze které vzniká nová poznámka. |
 | **Denní poznámka** | `DailyNote` | Poznámka vázaná na datum, vytvořená ze šablony. |
 | **Folder note** | `FolderNote` | Poznámka popisující složku, otevře se klikem na složku. |
