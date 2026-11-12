@@ -300,8 +300,8 @@ fn toc_fixture_lists_its_chapters() {
 fn kanban_fixture_parses() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vault");
     let text = std::fs::read_to_string(dir.join("Nástěnka.md")).unwrap();
-    assert!(crate::is_kanban(&text));
-    let board = crate::Board::parse(&text);
+    assert!(is_kanban(&text));
+    let board = Board::parse(&text);
     let cards: Vec<usize> = board.lanes.iter().map(|l| l.cards.len()).collect();
     assert_eq!(cards, [3, 1, 2]);
     assert!(board.lanes[2].complete);
