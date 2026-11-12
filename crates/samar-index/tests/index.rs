@@ -100,6 +100,7 @@ fn indexes_links_tags_tasks_props_and_resolves_names() {
     assert_eq!(all[1].parent, Some(all[0].line));
     assert_eq!(all[1].depth, 1);
     assert_eq!(all[1].done.as_deref(), Some("2026-10-30"));
+    assert_eq!(all[0].heading.as_deref(), Some("Základy"));
 }
 
 #[test]

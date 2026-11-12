@@ -12,6 +12,7 @@ use super::Message;
 use super::format::FormatAction;
 use super::palette::OverlayKind;
 use super::table::TableAction;
+use super::tasks::TaskCommand;
 use crate::workspace::SplitDirection;
 
 /// Akce se zkratkou a její výchozí zápis. Jména akcí jsou klíče v `[keys]`.
@@ -64,6 +65,13 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("table-align-right", ""),
     ("table-align-none", ""),
     ("table-formulas", ""),
+    // Úkoly na řádku kurzoru.
+    ("task-edit", "Ctrl+Shift+T"),
+    ("task-toggle", "Ctrl+L"),
+    ("task-postpone-day", ""),
+    ("task-postpone-week", ""),
+    ("task-priority-up", ""),
+    ("task-priority-down", ""),
     // Bez výchozí zkratky; uživatel je navazuje v `[keys]`, jinak jsou v paletě příkazů.
     ("split-right", ""),
     ("split-down", ""),
@@ -104,6 +112,9 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "split-right" => Message::Split(SplitDirection::Right),
         "split-down" => Message::Split(SplitDirection::Down),
         "close-group" => Message::CloseGroup,
+        task if task.starts_with("task-") => {
+            Message::TaskCommand(TaskCommand::from_shortcut_action(task)?)
+        }
         table if table.starts_with("table-") => {
             Message::Table(TableAction::from_shortcut_action(table)?)
         }
