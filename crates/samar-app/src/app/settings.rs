@@ -389,6 +389,7 @@ impl Samar {
         for manifest in self.modules.manifests() {
             if self.modules.is_enabled(manifest.id)
                 && schema.iter().any(|s| s.section == manifest.id)
+                && !sections.iter().any(|(id, _)| *id == manifest.id)
             {
                 sections.push((manifest.id, manifest.name.to_owned()));
             }
@@ -423,9 +424,7 @@ impl Samar {
                         schema.iter().filter(|s| s.section == section).collect();
                     if items.is_empty() {
                         let note = match section {
-                            "templates" => {
-                                "Šablony přijdou ve fázi 4; zatím tu nejsou žádné volby."
-                            }
+                            "templates" => "Modul Šablony je vypnutý (sekce Moduly).",
                             "files" => "Volby souborů mají moduly (např. Poznámky složek).",
                             _ => "Žádné volby.",
                         };
