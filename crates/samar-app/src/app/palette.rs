@@ -39,6 +39,10 @@ pub(crate) enum OverlayKind {
     Emoji,
     /// Výběr šablony, která se vloží do poznámky.
     Template,
+    /// Verze otevřené poznámky v historii.
+    History,
+    /// Cíl sloučení otevřené poznámky.
+    MergeTarget,
 }
 
 impl OverlayKind {
@@ -49,6 +53,8 @@ impl OverlayKind {
             Self::Search => "Hledat v poznámkách…",
             Self::Emoji => "Hledat emoji (anglicky)…",
             Self::Template => "Vybrat šablonu…",
+            Self::History => "Vybrat verzi k obnovení…",
+            Self::MergeTarget => "Sloučit do poznámky…",
         }
     }
 }
@@ -79,6 +85,13 @@ pub(crate) enum Command {
     PickVault,
     InsertEmoji,
     InsertTemplate,
+    Save,
+    LintNote,
+    HistoryRestore,
+    MergeNote,
+    ExtractSelection,
+    MetaEdit,
+    ImportData,
     DailyNote,
     WeeklyNote,
     MonthlyNote,
@@ -88,7 +101,7 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 29] = [
+    pub(crate) const ALL: [Self; 36] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -112,6 +125,13 @@ impl Command {
         Self::PickVault,
         Self::InsertEmoji,
         Self::InsertTemplate,
+        Self::Save,
+        Self::LintNote,
+        Self::HistoryRestore,
+        Self::MergeNote,
+        Self::ExtractSelection,
+        Self::MetaEdit,
+        Self::ImportData,
         Self::DailyNote,
         Self::WeeklyNote,
         Self::MonthlyNote,
@@ -145,6 +165,13 @@ impl Command {
             Self::PickVault => "Otevřít jinou složku…",
             Self::InsertEmoji => "Vložit emoji…",
             Self::InsertTemplate => "Šablona: vložit do poznámky…",
+            Self::Save => "Uložit poznámku",
+            Self::LintNote => "Linter: upravit poznámku",
+            Self::HistoryRestore => "Historie verzí: obnovit…",
+            Self::MergeNote => "Poznámka: sloučit do jiné…",
+            Self::ExtractSelection => "Poznámka: extrahovat výběr do nové…",
+            Self::MetaEdit => "Vlastnosti: rychlá a hromadná úprava…",
+            Self::ImportData => "Import: JSON/CSV do poznámek…",
             Self::DailyNote => "Denní poznámka: dnes",
             Self::WeeklyNote => "Týdenní poznámka: tento týden",
             Self::MonthlyNote => "Měsíční poznámka: tento měsíc",
@@ -175,6 +202,13 @@ impl Command {
             Self::Forward => "history-forward",
             Self::InsertEmoji => "insert-emoji",
             Self::InsertTemplate => "template-insert",
+            Self::Save => "save",
+            Self::LintNote => "lint-note",
+            Self::HistoryRestore => "history-restore",
+            Self::MergeNote => "note-merge",
+            Self::ExtractSelection => "note-extract",
+            Self::MetaEdit => "meta-edit",
+            Self::ImportData => "import-data",
             Self::DailyNote => "daily-note",
             Self::WeeklyNote => "weekly-note",
             Self::MonthlyNote => "monthly-note",
@@ -210,6 +244,13 @@ impl Command {
             Self::PickVault => Message::PickVault,
             Self::InsertEmoji => Message::OpenOverlay(OverlayKind::Emoji),
             Self::InsertTemplate => Message::OpenOverlay(OverlayKind::Template),
+            Self::Save => Message::SaveNow,
+            Self::LintNote => Message::LintNote,
+            Self::HistoryRestore => Message::OpenOverlay(OverlayKind::History),
+            Self::MergeNote => Message::OpenOverlay(OverlayKind::MergeTarget),
+            Self::ExtractSelection => Message::ExtractSelection,
+            Self::MetaEdit => Message::OpenMetaEdit,
+            Self::ImportData => Message::OpenImporter,
             Self::DailyNote => Message::Daily(DailyMessage::OpenCurrent(Period::Day)),
             Self::WeeklyNote => Message::Daily(DailyMessage::OpenCurrent(Period::Week)),
             Self::MonthlyNote => Message::Daily(DailyMessage::OpenCurrent(Period::Month)),
@@ -274,6 +315,10 @@ enum Target {
     Emoji(String),
     /// Šablona k vložení (název).
     Template(String),
+    /// Verze z historie (soubor).
+    Snapshot(std::path::PathBuf),
+    /// Poznámka, do které se otevřená sloučí.
+    MergeInto(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -456,6 +501,59 @@ impl Samar {
                 Vec::new()
             }
             OverlayKind::Emoji => Vec::new(),
+            OverlayKind::History => {
+                let Some(workspace) = &self.workspace else {
+                    return Task::none();
+                };
+                let Some(note) = workspace.note() else {
+                    return Task::none();
+                };
+                let versions = samar_core::history::snapshots(workspace.vault(), note.relative());
+                if versions.is_empty() {
+                    self.notice = Some("Poznámka zatím nemá uložené verze.".into());
+                    return Task::none();
+                }
+                versions
+                    .into_iter()
+                    .map(|snapshot| {
+                        let detail = snapshot
+                            .read()
+                            .map(|t| {
+                                super::bars::plural(t.chars().count(), "znak", "znaky", "znaků")
+                            })
+                            .unwrap_or_default();
+                        Entry {
+                            label: snapshot.time.format("%Y-%m-%d %H:%M:%S").to_string(),
+                            target: Target::Snapshot(snapshot.file),
+                            detail,
+                            positions: Vec::new(),
+                            snippet: String::new(),
+                        }
+                    })
+                    .collect()
+            }
+            OverlayKind::MergeTarget => {
+                let Some(workspace) = &self.workspace else {
+                    return Task::none();
+                };
+                let Some(current) = workspace.note().map(|n| n.relative().to_owned()) else {
+                    return Task::none();
+                };
+                workspace
+                    .vault()
+                    .list_notes()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|path| *path != current)
+                    .map(|path| Entry {
+                        label: note_label(&path),
+                        target: Target::MergeInto(path),
+                        detail: String::new(),
+                        positions: Vec::new(),
+                        snippet: String::new(),
+                    })
+                    .collect()
+            }
             OverlayKind::Template => {
                 let Some(workspace) = &self.workspace else {
                     return Task::none();
@@ -556,7 +654,12 @@ impl Samar {
                 FormatAction::Wrap(_) => true,
                 _ => self.module_on(super::modules::HIGHLIGHTR),
             },
-            Target::Note(_) | Target::Module(_) | Target::Emoji(_) | Target::Template(_) => true,
+            Target::Note(_)
+            | Target::Module(_)
+            | Target::Emoji(_)
+            | Target::Template(_)
+            | Target::Snapshot(_)
+            | Target::MergeInto(_) => true,
         }
     }
 
@@ -628,6 +731,16 @@ impl Samar {
             Some(Target::Table(action)) => self.update(Message::Table(*action)),
             Some(Target::Task(command)) => self.update(Message::TaskCommand(*command)),
             Some(Target::Module(toggle)) => self.update(Message::ToggleModule(toggle.clone())),
+            Some(Target::Snapshot(file)) => {
+                let file = file.clone();
+                self.restore_snapshot(&file);
+                Task::none()
+            }
+            Some(Target::MergeInto(path)) => {
+                let path = path.clone();
+                self.merge_into(&path);
+                Task::none()
+            }
             Some(Target::Template(name)) => {
                 let name = name.clone();
                 self.start_template(
@@ -791,7 +904,10 @@ mod tests {
                 Target::Table(action) => action.label().to_owned(),
                 Target::Task(command) => command.label().to_owned(),
                 Target::Module(toggle) => toggle.id.to_owned(),
-                Target::Emoji(emoji) | Target::Template(emoji) => emoji.clone(),
+                Target::Emoji(emoji) | Target::Template(emoji) | Target::MergeInto(emoji) => {
+                    emoji.clone()
+                }
+                Target::Snapshot(file) => file.display().to_string(),
             })
             .collect()
     }

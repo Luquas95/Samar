@@ -39,3 +39,15 @@ format = "GGGG-[W]WW"
 [monthly-notes]
 folder = "Denní/Měsíce"
 format = "YYYY-MM"
+
+# Linter (4.3): pravidla formátování; `on-save` upraví poznámku při Ctrl+S (ne při
+# automatickém ukládání). Historie verzí je v `.samar/history`, `[history] interval` v minutách.
+[linter]
+on-save = true
+list-marker = "-"
+max-blank-lines = 1
+modified-property = "upraveno"
+
+[history]
+interval = 5
+keep-days = 7
