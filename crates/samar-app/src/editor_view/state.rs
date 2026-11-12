@@ -885,29 +885,56 @@ impl EditorState {
     }
 
     /// Přepne úkol se znakem `[` na `index` na další stav jako jedno undo. Kurzor zůstane na
-    /// stejném textu (posune se jen o vloženou novou instanci nad ním).
+    /// stejném textu (posune se jen o vloženou novou instanci nad ním) a zobrazení se neposune.
     pub(super) fn toggle_task(&mut self, index: usize, today: chrono::NaiveDate) {
+        let line = self.editor.buffer().line_of(index);
+        let options = self.tasks.toggle_options(today);
+        let statuses = self.tasks.statuses.clone();
+        let above = options.new_instance == NewInstance::Above;
+        self.replace_line(
+            line,
+            |body| samar_md::toggle_task(body, &statuses, &options),
+            above,
+            false,
+        );
+    }
+
+    /// Nahradí text řádku `line` (bez `\r`) výsledkem `change` jako jedno undo; `None` = beze
+    /// změny. Výsledek může mít víc řádků; `kept_last` říká, že původní text je poslední z nich
+    /// (kurzor na řádku se posune s ním). Kurzor zůstane na stejném textu. S `scroll` se
+    /// zobrazení posune ke kurzoru, jinak zůstane. Vrací `true`, když se text změnil.
+    pub fn replace_line(
+        &mut self,
+        line: usize,
+        change: impl FnOnce(&str) -> Option<String>,
+        kept_last: bool,
+        scroll: bool,
+    ) -> bool {
         let buffer = self.editor.buffer();
-        let line = buffer.line_of(index);
+        if line >= buffer.len_lines() {
+            return false;
+        }
         let start = buffer.line_start(line);
         let text = buffer.line_text(line);
         let (body, cr) = match text.strip_suffix('\r') {
             Some(body) => (body, "\r"),
             None => (text.as_str(), ""),
         };
-        let options = self.tasks.toggle_options(today);
-        let Some(new) = samar_md::toggle_task(body, &self.tasks.statuses, &options) else {
-            return;
+        let Some(new) = change(body) else {
+            return false;
         };
+        if new == body {
+            return false;
+        }
         let new = new.replace('\n', &format!("{cr}\n"));
         let old_len = body.chars().count();
         let new_len = new.chars().count();
         let before = self.editor.selection();
-        // Nová instance nad úkolem posune text řádku; pozice za ním se posunou o rozdíl délek.
-        let above = new
-            .find('\n')
-            .filter(|_| options.new_instance == NewInstance::Above);
-        let shift_inside = above.map_or(0, |at| new[..=at].chars().count());
+        let shift_inside = if kept_last {
+            new.rfind('\n').map_or(0, |at| new[..=at].chars().count())
+        } else {
+            0
+        };
         let shift = |pos: usize| {
             if pos < start {
                 pos
@@ -917,16 +944,43 @@ impl EditorState {
                 pos + new_len - old_len
             }
         };
-        // Klik na zaškrtávátko nerolouje ke kurzoru; úkol zůstane pod myší.
         self.editor.replace_range(start..start + old_len, &new);
         self.editor
             .set_selection(shift(before.anchor), shift(before.head));
         self.sync_lines();
         self.goal_x = None;
-        self.with_buffer(|buffer, fs, _, _| {
-            clamp_scroll_line(buffer);
-            buffer.shape_until_scroll(fs, false);
+        if scroll {
+            self.keep_cursor_visible();
+        } else {
+            self.with_buffer(|buffer, fs, _, _| {
+                clamp_scroll_line(buffer);
+                buffer.shape_until_scroll(fs, false);
+            });
+        }
+        true
+    }
+
+    /// Vloží řádek `text` za řádek `line` a dá na jeho konec kurzor (jedno undo).
+    pub fn insert_line_after(&mut self, line: usize, text: &str) {
+        let buffer = self.editor.buffer();
+        let line = line.min(buffer.len_lines().saturating_sub(1));
+        let end = buffer.line_start(line) + buffer.line_len_chars(line);
+        let inserted = format!("\n{text}");
+        let caret = end + inserted.chars().count();
+        self.edit_always(|editor| {
+            editor.replace_range(end..end, &inserted);
+            editor.set_selection(caret, caret);
         });
+    }
+
+    /// Řádek primárního kurzoru.
+    pub fn cursor_line(&self) -> usize {
+        self.editor.cursor().line
+    }
+
+    /// Text řádku (bez koncového `\n`).
+    pub fn line_text(&self, line: usize) -> String {
+        self.editor.buffer().line_text(line)
     }
 
     /// Řádky tabulky s kurzorem (záhlaví až poslední řádek těla, bez vzorců) a řádek kurzoru.
