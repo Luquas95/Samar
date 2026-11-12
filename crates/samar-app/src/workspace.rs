@@ -276,21 +276,28 @@ impl Workspace {
     }
 
     /// Názvy šablon (cesty `.md` souborů ve složce šablon bez přípony), seřazené.
+    /// Symbolické odkazy se přeskakují (šablona nesmí vést mimo vault) a zanoření je omezené.
     pub fn template_names(&self) -> Vec<String> {
-        fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+        const MAX_DEPTH: usize = 8;
+        fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<String>) {
             let Ok(entries) = std::fs::read_dir(dir) else {
                 return;
             };
             for entry in entries.flatten() {
+                // `file_type` symlink nenásleduje.
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
                 let name = entry.file_name().to_string_lossy().into_owned();
-                let path = entry.path();
                 let relative = if prefix.is_empty() {
                     name.clone()
                 } else {
                     format!("{prefix}/{name}")
                 };
-                if path.is_dir() {
-                    walk(&path, &relative, out);
+                if kind.is_dir() && depth < MAX_DEPTH {
+                    walk(&entry.path(), &relative, depth + 1, out);
+                } else if !kind.is_file() {
+                    continue;
                 } else if let Some(stem) = relative
                     .strip_suffix(".md")
                     .or_else(|| relative.strip_suffix(".MD"))
@@ -300,19 +307,41 @@ impl Workspace {
             }
         }
         let mut names = Vec::new();
-        if let Ok(dir) = self.vault.resolve(&self.config.templates_folder()) {
-            walk(&dir, "", &mut names);
+        if let Ok(dir) = self.templates_dir() {
+            walk(&dir, "", 0, &mut names);
         }
         names.sort_by_key(|name| name.to_lowercase());
         names
     }
 
     /// Text šablony `name` (cesta ve složce šablon bez `.md`).
+    /// Soubor nesmí být symbolický odkaz ani vést (přes odkazovanou složku) mimo vault.
     pub fn read_template(&self, name: &str) -> Result<String, String> {
         let path = format!("{}/{name}.md", self.config.templates_folder());
+        let missing = || format!("Šablona „{name}“ neexistuje ({path}).");
         let absolute = self.vault.resolve(&path).map_err(|e| e.to_string())?;
-        std::fs::read_to_string(&absolute)
-            .map_err(|_| format!("Šablona „{name}“ neexistuje ({path})."))
+        let link = std::fs::symlink_metadata(&absolute).map_err(|_| missing())?;
+        let root = std::fs::canonicalize(self.vault.root()).map_err(|e| e.to_string())?;
+        let real = std::fs::canonicalize(&absolute).map_err(|_| missing())?;
+        if link.file_type().is_symlink() || !real.starts_with(&root) {
+            return Err(format!("Šablona „{name}“ vede mimo vault."));
+        }
+        std::fs::read_to_string(&real).map_err(|_| missing())
+    }
+
+    /// Složka šablon na disku, je-li uvnitř vaultu (i po rozbalení symbolických odkazů).
+    fn templates_dir(&self) -> Result<std::path::PathBuf, String> {
+        let dir = self
+            .vault
+            .resolve(&self.config.templates_folder())
+            .map_err(|e| e.to_string())?;
+        let root = std::fs::canonicalize(self.vault.root()).map_err(|e| e.to_string())?;
+        let real = std::fs::canonicalize(&dir).map_err(|e| e.to_string())?;
+        if real.starts_with(&root) {
+            Ok(real)
+        } else {
+            Err("Složka šablon vede mimo vault.".to_owned())
+        }
     }
 
     /// Zapíše text do poznámky (atomicky) a otevřenou poznámku s touto cestou načte znovu.
