@@ -1,0 +1,400 @@
+//! Údržba poznámek: uložení (Ctrl+S) s Linterem (modul `linter`), obnova z historie verzí
+//! (modul `history`) a skládání poznámek (modul `note-composer`): sloučení do jiné poznámky
+//! a extrakce výběru do nové.
+
+use iced::Task;
+use iced::widget::operation;
+use samar_md::{LintRules, PropertyValue};
+
+use super::{Message, Prompt, Samar};
+use crate::workspace::{Saved, parent_of};
+
+/// Text bez frontmatteru (tělo poznámky).
+fn body_of(text: &str) -> &str {
+    let mut lines = text.split_inclusive('\n');
+    if lines.next().map(str::trim_end) != Some("---") {
+        return text;
+    }
+    let mut offset = text.find('\n').map_or(text.len(), |i| i + 1);
+    for line in lines {
+        offset += line.len();
+        if matches!(line.trim_end(), "---" | "...") {
+            return text[offset..].trim_start_matches(['\n', '\r']);
+        }
+    }
+    text
+}
+
+/// Pozice znaku na začátku řádku `line` (počítáno ve znacích).
+fn line_start_chars(text: &str, line: usize) -> usize {
+    text.split_inclusive('\n')
+        .take(line)
+        .map(|l| l.chars().count())
+        .sum()
+}
+
+impl Samar {
+    /// Ctrl+S: upraví poznámku Linterem (je-li zapnutý `[linter] on-save`) a hned ji uloží.
+    pub(super) fn save_now(&mut self) {
+        let on_save = self.module_on(super::modules::LINTER)
+            && self
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| ws.linter().on_save);
+        if on_save {
+            self.lint_note();
+        }
+        if self.save() == Saved::No {
+            self.notice = Some("Poznámku nejde uložit, vyřeš problém ve stavovém řádku.".into());
+        }
+    }
+
+    /// Upraví otevřenou poznámku pravidly `[linter]` jako jednu úpravu (jde vrátit Ctrl+Z);
+    /// kurzor zůstane na svém řádku. Čas úpravy se do frontmatteru zapíše, jen když se poznámka
+    /// od uložení změnila.
+    pub(super) fn lint_note(&mut self) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        if workspace.note().is_none() || !self.editor.is_editable() {
+            return;
+        }
+        let settings = workspace.linter();
+        let rules = LintRules {
+            trailing_spaces: settings.trailing_spaces,
+            max_blank_lines: settings.max_blank_lines,
+            heading_blank_lines: settings.heading_blank_lines,
+            list_marker: settings.list_marker,
+            final_newline: settings.final_newline,
+        };
+        let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+        let modified = settings
+            .modified_property
+            .as_deref()
+            .filter(|_| workspace.is_dirty(&self.editor))
+            .map(|key| (key, stamp.as_str()));
+        let text = self.editor.editor().text();
+        let linted = samar_md::lint(&text, &rules, modified);
+        if linted.text == text {
+            return;
+        }
+        let head = self.editor.editor().selection().head;
+        let line = self.editor.cursor_line();
+        let column = head.saturating_sub(line_start_chars(&text, line));
+        let new_line = linted.map_line(line);
+        let line_len = linted
+            .text
+            .lines()
+            .nth(new_line)
+            .map_or(0, |l| l.chars().count());
+        let at = line_start_chars(&linted.text, new_line) + column.min(line_len);
+        let total = text.chars().count();
+        self.editor
+            .replace_keeping_selection(0..total, &linted.text);
+        self.editor.select_range(at..at);
+        self.touch_autosave();
+    }
+
+    /// Obnoví otevřenou poznámku z verze v historii (jedna úprava, jde vrátit Ctrl+Z).
+    pub(super) fn restore_snapshot(&mut self, file: &std::path::Path) {
+        let snapshot = samar_core::history::Snapshot {
+            time: chrono::NaiveDateTime::default(),
+            file: file.to_owned(),
+        };
+        match snapshot.read() {
+            Ok(text) if self.editor.is_editable() => {
+                let line = self.editor.cursor_line();
+                let total = self.editor.editor().text().chars().count();
+                self.editor.replace_keeping_selection(0..total, &text);
+                let line = line.min(text.lines().count().saturating_sub(1));
+                let at = line_start_chars(&text, line);
+                self.editor.select_range(at..at);
+                self.touch_autosave();
+            }
+            Ok(_) => self.notice = Some("Poznámka je jen pro čtení.".into()),
+            Err(error) => self.notice = Some(error),
+        }
+    }
+
+    /// Sloučí otevřenou poznámku do `target`: tělo připojí na konec cíle, chybějící vlastnosti
+    /// doplní, odkazy na ni přesměruje na cíl a ji smaže do koše. Pak otevře cíl.
+    pub(super) fn merge_into(&mut self, target: &str) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let Some(source) = workspace.note().map(|n| n.relative().to_owned()) else {
+            return;
+        };
+        if source == target {
+            return;
+        }
+        if workspace.is_dirty(&self.editor) && workspace.save(&self.editor) == Saved::No {
+            self.notice = Some("Poznámku nejde uložit, vyřeš problém ve stavovém řádku.".into());
+            return;
+        }
+        let read = |path: &str| -> Result<String, String> {
+            let absolute = workspace.vault().resolve(path).map_err(|e| e.to_string())?;
+            std::fs::read_to_string(absolute).map_err(|e| format!("{path}: {e}"))
+        };
+        let (source_text, mut target_text) = match (read(&source), read(target)) {
+            (Ok(s), Ok(t)) => (s, t),
+            (Err(e), _) | (_, Err(e)) => {
+                self.notice = Some(e);
+                return;
+            }
+        };
+        let existing: Vec<String> = samar_md::property_entries(&target_text)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e.key)
+            .collect();
+        for entry in samar_md::property_entries(&source_text).unwrap_or_default() {
+            if !existing.contains(&entry.key) {
+                let edit = samar_md::set_property(&target_text, &entry.key, &entry.value);
+                target_text.replace_range(edit.range, &edit.text);
+            }
+        }
+        let body = body_of(&source_text).trim_end();
+        if !body.is_empty() {
+            let trimmed = target_text.trim_end().len();
+            target_text.truncate(trimmed);
+            if !target_text.is_empty() {
+                target_text.push_str("\n\n");
+            }
+            target_text.push_str(body);
+            target_text.push('\n');
+        }
+        let result = workspace
+            .write_note(target, &target_text, &mut self.editor)
+            .and_then(|()| {
+                samar_index::retarget_links(workspace.vault(), &source, target)
+                    .map_err(|e| e.to_string())
+            })
+            .and_then(|_| workspace.trash_entry(&source, &mut self.editor));
+        self.autosave.clear();
+        match result {
+            Ok(()) => {
+                self.open_note(target);
+                self.notice = Some(format!("Poznámka „{source}“ sloučena do „{target}“."));
+            }
+            Err(error) => self.notice = Some(error),
+        }
+    }
+
+    /// Otevře dotaz na název nové poznámky z výběru (předvyplní první nadpis výběru).
+    pub(super) fn start_extract(&mut self) -> Task<Message> {
+        let Some(note) = self.workspace.as_ref().and_then(|ws| ws.note()) else {
+            return Task::none();
+        };
+        let selected = self.editor.selected_text().unwrap_or_default();
+        if selected.trim().is_empty() || !self.editor.is_editable() {
+            self.notice =
+                Some("Nejdřív vyber text, který se má přesunout do nové poznámky.".into());
+            return Task::none();
+        }
+        let folder = parent_of(note.relative()).to_owned();
+        self.prompt_input = selected
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .filter(|l| l.trim_start().starts_with('#'))
+            .map(|l| samar_core::import::sanitize_name(l.trim_start_matches('#')))
+            .unwrap_or_default();
+        self.prompt = Some(Prompt::Extract { folder });
+        self.menu = None;
+        operation::focus(super::tree::prompt_id())
+    }
+
+    /// Založí poznámku `name` s vybraným textem a výběr nahradí odkazem na ni.
+    pub(super) fn extract_selection(&mut self, folder: &str, name: &str) -> Result<(), String> {
+        let selected = self
+            .editor
+            .selected_text()
+            .filter(|t| !t.trim().is_empty())
+            .ok_or_else(|| "Výběr je prázdný.".to_owned())?;
+        let workspace = self.workspace.as_mut().ok_or_else(String::new)?;
+        let path = workspace.create_note(folder, name)?;
+        let mut content = selected;
+        if !content.ends_with('\n') {
+            content.push('\n');
+        }
+        workspace.write_note(&path, &content, &mut self.editor)?;
+        let title = path.rsplit('/').next().unwrap_or(&path);
+        let title = title.strip_suffix(".md").unwrap_or(title);
+        self.insert_text(&format!("[[{title}]]"));
+        Ok(())
+    }
+}
+
+/// Hodnota vlastnosti z textu: podle typu stávající hodnoty, jinak odhadem (zaškrtávátko,
+/// číslo, datum, text).
+pub(crate) fn property_value(existing: Option<&PropertyValue>, input: &str) -> PropertyValue {
+    if let Some(value) = existing.and_then(|e| PropertyValue::from_input(e.kind(), input)) {
+        return value;
+    }
+    let input = input.trim();
+    if input.eq_ignore_ascii_case("true") || input.eq_ignore_ascii_case("false") {
+        PropertyValue::Checkbox(input.eq_ignore_ascii_case("true"))
+    } else if !input.is_empty() && input.parse::<f64>().is_ok_and(f64::is_finite) {
+        PropertyValue::Number(input.to_owned())
+    } else if samar_md::is_date(input) {
+        PropertyValue::Date(input.to_owned())
+    } else {
+        PropertyValue::Text(input.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::palette::OverlayKind;
+    use crate::app::tests::{app, vault_dir};
+
+    fn open(files: &[(&str, &str)]) -> (tempfile::TempDir, Samar) {
+        let dir = vault_dir(files);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        (dir, app)
+    }
+
+    #[test]
+    fn ctrl_s_lints_when_configured_and_keeps_the_cursor_line() {
+        let (dir, mut app) = open(&[
+            (
+                ".samar/config.toml",
+                "[linter]\non-save = true\nlist-marker = \"-\"\nmodified-property = \"upraveno\"\n",
+            ),
+            ("a.md", "úvod\n# Nadpis\n* bod   \n\n\n\nkonec"),
+        ]);
+        app.open_note("a.md");
+        // Kurzor na řádku „konec“ (6).
+        let at = line_start_chars(&app.editor.editor().text(), 6) + 2;
+        app.editor.select_range(at..at);
+        let _ = app.update(Message::Editor(crate::editor_view::Action::Insert(
+            "X".into(),
+        )));
+        let _ = app.update(Message::SaveNow);
+        let text = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+        let stamp = chrono::Local::now().format("%Y-%m-%d").to_string();
+        assert!(
+            text.starts_with(&format!("---\nupraveno: {stamp}")),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("---\núvod\n\n# Nadpis\n\n- bod\n\nkoXnec\n"),
+            "{text}"
+        );
+        assert_eq!(
+            app.editor
+                .editor()
+                .text()
+                .lines()
+                .nth(app.editor.cursor_line()),
+            Some("koXnec")
+        );
+        // Bez změny se čas znovu nezapíše a nic se nemění.
+        let before = app.editor.editor().text();
+        let _ = app.update(Message::SaveNow);
+        assert_eq!(app.editor.editor().text(), before);
+    }
+
+    #[test]
+    fn ctrl_s_without_on_save_only_saves_and_the_command_lints() {
+        let (dir, mut app) = open(&[("a.md", "a   \n")]);
+        app.open_note("a.md");
+        let _ = app.update(Message::Editor(crate::editor_view::Action::Insert(
+            "x".into(),
+        )));
+        let _ = app.update(Message::SaveNow);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "xa   \n"
+        );
+        let _ = app.update(Message::LintNote);
+        assert_eq!(app.editor.editor().text(), "xa\n");
+    }
+
+    #[test]
+    fn saves_are_kept_in_history_and_a_version_can_be_restored() {
+        let (dir, mut app) = open(&[("a.md", "původní\n")]);
+        app.open_note("a.md");
+        let _ = app.update(Message::Editor(crate::editor_view::Action::Insert(
+            "nové ".into(),
+        )));
+        let _ = app.update(Message::SaveNow);
+        let versions =
+            samar_core::history::snapshots(app.workspace.as_ref().unwrap().vault(), "a.md");
+        assert_eq!(versions.len(), 2);
+        assert!(dir.path().join(".samar/history/a.md").is_dir());
+
+        let _ = app.update(Message::OpenOverlay(OverlayKind::History));
+        assert_eq!(app.overlay_labels().len(), 2);
+        // Druhá (starší) verze je původní text.
+        let _ = app.update(Message::OverlayMove(1));
+        let _ = app.update(Message::OverlayAccept);
+        assert_eq!(app.editor.editor().text(), "původní\n");
+    }
+
+    #[test]
+    fn merging_appends_the_body_adds_properties_fixes_links_and_trashes_the_source() {
+        let (dir, mut app) = open(&[
+            ("Zdroj.md", "---\nstav: nový\nx: 1\n---\n# Zdroj\ntext\n"),
+            ("Cíl.md", "---\nx: 2\n---\nCíl\n"),
+            ("a.md", "[[Zdroj]] a [[Zdroj#Zdroj|z]]"),
+        ]);
+        app.open_note("Zdroj.md");
+        let _ = app.update(Message::OpenOverlay(OverlayKind::MergeTarget));
+        assert_eq!(app.overlay_labels(), ["a", "Cíl"]);
+        let _ = app.update(Message::OverlayInput("Cíl".into()));
+        let _ = app.update(Message::OverlayAccept);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("Cíl.md")).unwrap(),
+            "---\nx: 2\nstav: nový\n---\nCíl\n\n# Zdroj\ntext\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "[[Cíl]] a [[Cíl#Zdroj|z]]"
+        );
+        assert!(!dir.path().join("Zdroj.md").exists());
+        assert_eq!(
+            app.workspace.as_ref().unwrap().note().unwrap().relative(),
+            "Cíl.md"
+        );
+    }
+
+    #[test]
+    fn extracting_the_selection_creates_a_note_and_links_it() {
+        let (dir, mut app) = open(&[("P/a.md", "úvod\n## Detaily\nobsah\nkonec\n")]);
+        app.open_note("P/a.md");
+        app.editor.select_range(5..22);
+        let _ = app.update(Message::ExtractSelection);
+        assert_eq!(app.prompt_input, "Detaily");
+        let _ = app.update(Message::PromptSubmit);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("P/Detaily.md")).unwrap(),
+            "## Detaily\nobsah\n"
+        );
+        assert_eq!(app.editor.editor().text(), "úvod\n[[Detaily]]konec\n");
+    }
+
+    #[test]
+    fn property_values_follow_the_existing_type_or_are_guessed() {
+        assert_eq!(property_value(None, "true"), PropertyValue::Checkbox(true));
+        assert_eq!(
+            property_value(None, "12"),
+            PropertyValue::Number("12".into())
+        );
+        assert_eq!(
+            property_value(None, "2026-11-12"),
+            PropertyValue::Date("2026-11-12".into())
+        );
+        assert_eq!(
+            property_value(None, "ahoj"),
+            PropertyValue::Text("ahoj".into())
+        );
+        let list = PropertyValue::List(vec!["a".into()]);
+        assert_eq!(
+            property_value(Some(&list), "x, y"),
+            PropertyValue::List(vec!["x".into(), "y".into()])
+        );
+    }
+}

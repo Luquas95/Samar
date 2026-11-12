@@ -153,17 +153,16 @@ pub fn lint(text: &str, rules: &LintRules, modified: Option<(&str, &str)>) -> Li
 fn classify(lines: &[&str]) -> Vec<Kind> {
     let mut kinds = Vec::with_capacity(lines.len());
     let mut index = 0;
-    if lines.first().is_some_and(|l| l.trim_end() == "---") {
-        if let Some(end) = lines
+    if lines.first().is_some_and(|l| l.trim_end() == "---")
+        && let Some(end) = lines
             .iter()
             .skip(1)
             .position(|l| matches!(l.trim_end(), "---" | "..."))
-        {
-            for _ in 0..end + 2 {
-                kinds.push(Kind::Verbatim);
-            }
-            index = end + 2;
+    {
+        for _ in 0..end + 2 {
+            kinds.push(Kind::Verbatim);
         }
+        index = end + 2;
     }
     let mut fence: Option<String> = None;
     while index < lines.len() {

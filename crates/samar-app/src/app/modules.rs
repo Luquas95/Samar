@@ -36,6 +36,11 @@ pub(crate) const FOLDER_NOTES: &str = "folder-notes";
 pub(crate) const TEMPLATES: &str = "templates";
 pub(crate) const DAILY_NOTES: &str = "daily-notes";
 pub(crate) const CALENDAR: &str = "calendar";
+pub(crate) const LINTER: &str = "linter";
+pub(crate) const HISTORY: &str = "history";
+pub(crate) const META_EDIT: &str = "meta-edit";
+pub(crate) const NOTE_COMPOSER: &str = "note-composer";
+pub(crate) const IMPORTER: &str = "importer";
 
 /// Panely pravého panelu, které patří modulům.
 pub(crate) const PANEL_OUTLINE: &str = "outline";
@@ -329,13 +334,109 @@ fn daily_notes(ctx: &mut ModuleCtx) {
     }
 }
 
+fn linter(ctx: &mut ModuleCtx) {
+    ctx.command("lint-note", "Linter: upravit poznámku", "");
+    for (key, label, description, default) in [
+        (
+            "linter.on-save",
+            "Upravit při uložení",
+            "Upravit poznámku pravidly při uložení zkratkou Ctrl+S (automatické ukládání ne).",
+            false,
+        ),
+        (
+            "linter.trailing-spaces",
+            "Mezery na konci řádků",
+            "Odstranit mezery na konci řádků (dvě mezery = zalomení zůstanou).",
+            true,
+        ),
+        (
+            "linter.heading-blank-lines",
+            "Prázdné řádky u nadpisů",
+            "Prázdný řádek před nadpisem a za ním.",
+            true,
+        ),
+        (
+            "linter.final-newline",
+            "Konec souboru",
+            "Soubor končí právě jedním koncem řádku.",
+            true,
+        ),
+    ] {
+        ctx.setting(Setting {
+            key,
+            section: LINTER,
+            label,
+            description,
+            kind: Kind::Bool,
+            default: Value::Bool(default),
+        });
+    }
+    ctx.setting(Setting {
+        key: "linter.max-blank-lines",
+        section: LINTER,
+        label: "Nejvíc prázdných řádků",
+        description: "Kolik prázdných řádků smí být za sebou (0 = bez omezení).",
+        kind: Kind::Int { min: 0, max: 10 },
+        default: Value::Int(1),
+    });
+    ctx.setting(Setting {
+        key: "linter.list-marker",
+        section: LINTER,
+        label: "Značka odrážek",
+        description: "Sjednotit značky odrážek seznamu.",
+        kind: Kind::Choice(&[("", "Neměnit"), ("-", "-"), ("*", "*"), ("+", "+")]),
+        default: Value::Text(String::new()),
+    });
+    ctx.setting(Setting {
+        key: "linter.modified-property",
+        section: LINTER,
+        label: "Vlastnost s časem úpravy",
+        description: "Klíč frontmatteru, do kterého linter zapíše čas úpravy (prázdné = nezapisovat).",
+        kind: Kind::Text,
+        default: Value::Text(String::new()),
+    });
+}
+
+fn history(ctx: &mut ModuleCtx) {
+    ctx.command("history-restore", "Historie verzí: obnovit…", "");
+    ctx.setting(Setting {
+        key: "history.interval",
+        section: HISTORY,
+        label: "Odstup verzí (min)",
+        description: "Nejkratší odstup dvou uložených verzí jedné poznámky.",
+        kind: Kind::Int { min: 1, max: 1440 },
+        default: Value::Int(5),
+    });
+    ctx.setting(Setting {
+        key: "history.keep-days",
+        section: HISTORY,
+        label: "Držet dní",
+        description: "Starší verze se smažou (poslední verze zůstane vždy).",
+        kind: Kind::Int { min: 1, max: 365 },
+        default: Value::Int(7),
+    });
+}
+
+fn meta_edit(ctx: &mut ModuleCtx) {
+    ctx.command("meta-edit", "Vlastnosti: rychlá a hromadná úprava…", "");
+}
+
+fn note_composer(ctx: &mut ModuleCtx) {
+    ctx.command("note-merge", "Poznámka: sloučit do jiné…", "");
+    ctx.command("note-extract", "Poznámka: extrahovat výběr do nové…", "");
+}
+
+fn importer(ctx: &mut ModuleCtx) {
+    ctx.command("import-data", "Import: JSON/CSV do poznámek…", "");
+}
+
 fn calendar(ctx: &mut ModuleCtx) {
     ctx.panel(PANEL_CALENDAR);
 }
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 19] = [
+    let all: [(bool, Builtin); 24] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -559,6 +660,66 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                 register: calendar,
             },
         ),
+        (
+            cfg!(feature = "linter"),
+            Builtin {
+                manifest: manifest(
+                    LINTER,
+                    "Linter",
+                    "Pravidla formátování z [linter], úprava při uložení (Ctrl+S).",
+                    &[],
+                ),
+                register: linter,
+            },
+        ),
+        (
+            cfg!(feature = "history"),
+            Builtin {
+                manifest: manifest(
+                    HISTORY,
+                    "Historie verzí",
+                    "Lokální verze poznámek v .samar/history a jejich obnovení (File recovery).",
+                    &[],
+                ),
+                register: history,
+            },
+        ),
+        (
+            cfg!(feature = "meta-edit"),
+            Builtin {
+                manifest: manifest(
+                    META_EDIT,
+                    "Úprava vlastností",
+                    "Rychlá a hromadná změna frontmatteru (MetaEdit).",
+                    &[],
+                ),
+                register: meta_edit,
+            },
+        ),
+        (
+            cfg!(feature = "note-composer"),
+            Builtin {
+                manifest: manifest(
+                    NOTE_COMPOSER,
+                    "Skládání poznámek",
+                    "Sloučit poznámky, extrahovat výběr do nové (Note composer).",
+                    &[],
+                ),
+                register: note_composer,
+            },
+        ),
+        (
+            cfg!(feature = "importer"),
+            Builtin {
+                manifest: manifest(
+                    IMPORTER,
+                    "Import JSON/CSV",
+                    "Záznamy z JSON nebo CSV jako poznámky podle šablony.",
+                    &[],
+                ),
+                register: importer,
+            },
+        ),
     ];
     all.into_iter()
         .filter(|(compiled, _)| *compiled)
@@ -609,6 +770,10 @@ impl Samar {
             .and_then(crate::workspace::Workspace::parked_editor_mut)
         {
             editor.set_blocks(blocks);
+        }
+        let history = self.module_on(HISTORY);
+        if let Some(workspace) = &mut self.workspace {
+            workspace.set_history(history);
         }
         if !self.panel_tab_enabled(self.panel_tab) {
             self.panel_tab = super::bars::PanelTab::Links;

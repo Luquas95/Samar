@@ -45,11 +45,24 @@ impl Snapshot {
     }
 }
 
-/// Složka s historií poznámky `relative`.
+/// Složka s historií poznámky `relative`. Žádná už existující část cesty nesmí být symbolický
+/// odkaz, aby zápis ani mazání nevedly mimo vault.
 fn dir_of(vault: &Vault, relative: &str) -> Result<PathBuf, String> {
-    vault
+    let dir = vault
         .resolve(&format!(".samar/history/{relative}"))
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let mut path = vault.root().to_owned();
+    for part in dir.strip_prefix(vault.root()).map_err(|e| e.to_string())? {
+        path.push(part);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(format!("{}: symbolický odkaz v historii", path.display()));
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    Ok(dir)
 }
 
 /// Verze poznámky od nejnovější.
@@ -158,5 +171,25 @@ mod tests {
         assert_eq!(list[0].read().unwrap(), "v3");
         assert!(snapshots(&vault, "jiná.md").is_empty());
         assert!(record(&vault, "../ven.md", None, "x", at(1, 0), settings).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_in_the_history_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        fs::create_dir_all(dir.path().join(".samar/history")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join(".samar/history/P")).unwrap();
+        let result = record(
+            &vault,
+            "P/a.md",
+            None,
+            "x",
+            at(1, 0),
+            HistorySettings::default(),
+        );
+        assert!(result.is_err());
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 }

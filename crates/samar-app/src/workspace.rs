@@ -122,6 +122,8 @@ pub struct Workspace {
     /// Měření času u úkolů (`.samar/timelog.toml`); `Err` = soubor nejde přečíst (nepřepíše se).
     time_log: Result<TimeLog, String>,
     config: VaultConfig,
+    /// Ukládat verze do historie (modul `history`).
+    history: bool,
     /// Globální `config.toml` (`None` = bez globální vrstvy, např. v testech).
     global_config: Option<std::path::PathBuf>,
     /// Obě vrstvy nastavení pro okno Nastavení.
@@ -187,6 +189,7 @@ impl Workspace {
             time_log: TimeLog::load(&vault.samar_dir().join(TIMELOG_FILE))
                 .map_err(|e| e.to_string()),
             config,
+            history: false,
             global_config: global,
             layers,
             config_warnings,
@@ -267,6 +270,16 @@ impl Workspace {
             .ok()
             .filter(|absolute| absolute.is_file())
             .map(|_| path)
+    }
+
+    /// Nastavení linteru (`[linter]`).
+    pub fn linter(&self) -> samar_core::LinterSettings {
+        self.config.linter()
+    }
+
+    /// Zapne nebo vypne ukládání verzí do historie (modul `history`).
+    pub fn set_history(&mut self, on: bool) {
+        self.history = on;
     }
 
     /// Nastavení denních, týdenních nebo měsíčních poznámek.
@@ -1253,10 +1266,30 @@ impl Workspace {
             return Saved::Nothing;
         };
         let revision = editor.editor().revision();
-        match note.session.save(&editor.editor().text()) {
+        let text = editor.editor().text();
+        // Obsah na disku před uložením: první verze v historii má jít vrátit.
+        let previous = self
+            .history
+            .then(|| self.vault.resolve(note.relative()).ok())
+            .flatten()
+            .and_then(|path| std::fs::read_to_string(path).ok());
+        match note.session.save(&text) {
             Ok(()) => {
                 note.saved_revision = revision;
                 note.problem = None;
+                if self.history {
+                    let recorded = samar_core::history::record(
+                        &self.vault,
+                        note.relative(),
+                        previous.as_deref(),
+                        &text,
+                        chrono::Local::now().naive_local(),
+                        self.config.history(),
+                    );
+                    if let Err(error) = recorded {
+                        eprintln!("Historie verzí: {error}");
+                    }
+                }
                 Saved::Yes
             }
             Err(SaveError::Conflict(conflict)) => {
@@ -2139,7 +2172,11 @@ mod tests {
             ws.template_for("Projekty/Nový.md").0.as_deref(),
             Some("projekt")
         );
-        assert_eq!(ws.template_names(), ["denní", "projekt", "schůzka"]);
+        assert_eq!(
+            ws.template_names(),
+            ["denní", "kniha", "projekt", "schůzka"]
+        );
+        assert!(ws.linter().on_save);
         assert_eq!(
             ws.periodic(samar_core::Period::Day).template.as_deref(),
             Some("denní")
@@ -2152,11 +2189,9 @@ mod tests {
             };
             let out = samar_template::render(&text, &context, &BTreeMap::new());
             assert!(out.errors.is_empty(), "{name}: {:?}", out.errors);
-            assert!(
-                out.cursor.is_some() && !out.text.contains("{{"),
-                "{name}: {}",
-                out.text
-            );
+            assert!(!out.text.contains("{{"), "{name}: {}", out.text);
+            // Šablona importu nemá kurzor, ostatní ano.
+            assert_eq!(out.cursor.is_some(), name != "kniha", "{name}");
         }
     }
 }
