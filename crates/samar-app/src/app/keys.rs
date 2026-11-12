@@ -66,6 +66,7 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("table-align-none", ""),
     ("table-formulas", ""),
     // Úkoly na řádku kurzoru.
+    ("tasks-view", "Ctrl+Shift+U"),
     ("task-edit", "Ctrl+Shift+T"),
     ("task-toggle", "Ctrl+L"),
     ("task-postpone-day", ""),
@@ -112,6 +113,7 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "split-right" => Message::Split(SplitDirection::Right),
         "split-down" => Message::Split(SplitDirection::Down),
         "close-group" => Message::CloseGroup,
+        "tasks-view" => Message::OpenTasksView,
         task if task.starts_with("task-") => {
             Message::TaskCommand(TaskCommand::from_shortcut_action(task)?)
         }

@@ -224,3 +224,88 @@ pub fn edit_task_line(line: &str, change: impl FnOnce(&mut TaskFields) -> bool) 
     let (prefix, mut fields) = TaskFields::from_line(line)?;
     change(&mut fields).then(|| fields.render(&prefix))
 }
+
+/// Vymění tag úkolu: odebere `#from` (je-li) a přidá `#to` (je-li) na konec popisu. Tag se
+/// porovnává bez ohledu na velikost písmen. Vrací nový řádek, nebo `None`, není-li to úkol.
+pub fn retag_task_line(line: &str, from: Option<&str>, to: Option<&str>) -> Option<String> {
+    edit_task_line(line, |fields| {
+        let mut words: Vec<String> = fields
+            .description
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        if let Some(from) = from {
+            let from = from.trim_start_matches('#').to_lowercase();
+            words.retain(|w| w.strip_prefix('#').map(str::to_lowercase) != Some(from.clone()));
+        }
+        if let Some(to) = to {
+            let to = to.trim_start_matches('#');
+            let present = words.iter().any(|w| {
+                w.strip_prefix('#')
+                    .is_some_and(|t| t.eq_ignore_ascii_case(to))
+            });
+            if !to.is_empty() && !present {
+                words.push(format!("#{to}"));
+            }
+        }
+        fields.description = words.join(" ");
+        true
+    })
+}
+
+/// Přesune řádek úkolu `line` (i s hlouběji odsazenými řádky pod ním) na konec sekce nadpisu
+/// s textem `heading` ve stejné poznámce. Vrací nový text, nebo `None`, když nadpis neexistuje
+/// nebo úkol už v sekci je.
+pub fn move_task_to_heading(text: &str, line: usize, heading: &str) -> Option<String> {
+    let separator = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let lines: Vec<&str> = text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+    let level = |l: &str| {
+        let hashes = l.bytes().take_while(|b| *b == b'#').count();
+        ((1..=6).contains(&hashes) && l[hashes..].starts_with(' ')).then_some(hashes)
+    };
+    let title = |l: &str| l.trim_start_matches('#').trim().to_owned();
+    let target = lines
+        .iter()
+        .position(|l| level(l).is_some() && title(l) == heading.trim())?;
+    let target_level = level(lines[target])?;
+    let section_end = lines
+        .iter()
+        .enumerate()
+        .skip(target + 1)
+        .find(|(_, l)| level(l).is_some_and(|lv| lv <= target_level))
+        .map_or(lines.len(), |(n, _)| n);
+    let task = lines.get(line)?;
+    task_status_at(task)?;
+    if (target..section_end).contains(&line) {
+        return None;
+    }
+    let indent = task.len() - task.trim_start().len();
+    let block_end = lines
+        .iter()
+        .enumerate()
+        .skip(line + 1)
+        .find(|(_, l)| l.trim().is_empty() || l.len() - l.trim_start().len() <= indent)
+        .map_or(lines.len(), |(n, _)| n);
+    // Za poslední neprázdný řádek sekce.
+    let mut insert_at = section_end;
+    while insert_at > target + 1 && lines[insert_at - 1].trim().is_empty() {
+        insert_at -= 1;
+    }
+    let block: Vec<&str> = lines[line..block_end].to_vec();
+    let mut out: Vec<&str> = Vec::with_capacity(lines.len());
+    for (n, l) in lines.iter().enumerate() {
+        if n == insert_at {
+            if insert_at == target + 1 {
+                out.push("");
+            }
+            out.extend(block.iter().copied());
+        }
+        if !(line..block_end).contains(&n) {
+            out.push(l);
+        }
+    }
+    if insert_at >= lines.len() {
+        out.extend(block);
+    }
+    Some(out.join(separator))
+}

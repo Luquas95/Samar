@@ -72,10 +72,11 @@ pub(crate) enum Command {
     CycleSort,
     PickVault,
     InsertEmoji,
+    TasksView,
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 22] = [
+    pub(crate) const ALL: [Self; 23] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -98,6 +99,7 @@ impl Command {
         Self::CycleSort,
         Self::PickVault,
         Self::InsertEmoji,
+        Self::TasksView,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -124,6 +126,7 @@ impl Command {
             Self::CycleSort => "Změnit řazení stromu",
             Self::PickVault => "Otevřít jinou složku…",
             Self::InsertEmoji => "Vložit emoji…",
+            Self::TasksView => "Úkoly: seznam, kanban, kalendář a agenda",
         }
     }
 
@@ -147,6 +150,7 @@ impl Command {
             Self::Back => "history-back",
             Self::Forward => "history-forward",
             Self::InsertEmoji => "insert-emoji",
+            Self::TasksView => "tasks-view",
             _ => return None,
         })
     }
@@ -175,6 +179,7 @@ impl Command {
             Self::CycleSort => Message::CycleSort,
             Self::PickVault => Message::PickVault,
             Self::InsertEmoji => Message::OpenOverlay(OverlayKind::Emoji),
+            Self::TasksView => Message::OpenTasksView,
         }
     }
 }

@@ -13,6 +13,7 @@ mod format;
 mod frontmatter;
 mod highlight;
 mod inline;
+mod kanban;
 mod links;
 mod properties;
 mod retag;
@@ -35,6 +36,9 @@ pub use highlight::{
     NoteEmbed, Segment, State, Style, TagSpan, TaskBox, Tint, analyze_line, highlight_line,
     parse_color,
 };
+pub use kanban::{
+    Board, Card, KANBAN_PROPERTY, Lane, add_card, add_lane, is_kanban, move_card, toggle_card,
+};
 pub use links::{Completion, CompletionKind, block_range, completion_at, link_at, section_range};
 pub use properties::{
     PropertyEntry, PropertyKind, PropertyValue, is_date, property_entries, remove_property,
@@ -49,8 +53,8 @@ pub use table::{
 };
 pub use task::{
     MonthDay, NewInstance, Priority, Recurrence, StatusKind, Task, TaskFields, TaskStatus,
-    TaskStatuses, ToggleOptions, Unit, dependencies, edit_task_line, priority_emoji,
-    set_task_status, task_status_at, toggle_task,
+    TaskStatuses, ToggleOptions, Unit, dependencies, edit_task_line, move_task_to_heading,
+    priority_emoji, retag_task_line, set_task_status, task_status_at, toggle_task,
 };
 pub use toc::{TocItem, TocOptions, toc_items};
 pub use wrap::{Wrap, toggle_wrap};

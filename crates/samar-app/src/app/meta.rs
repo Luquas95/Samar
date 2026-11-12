@@ -382,7 +382,9 @@ impl Samar {
             let field: Element<'_, Message> = match (&value, editable) {
                 (PropertyValue::Checkbox(checked), true) => {
                     let toggled = key.clone();
+                    let theme = self.theme.clone();
                     checkbox(*checked)
+                        .style(move |_, status| crate::style::checkbox(&theme, status))
                         .on_toggle(move |on| Message::Meta(MetaMessage::Check(toggled.clone(), on)))
                         .into()
                 }

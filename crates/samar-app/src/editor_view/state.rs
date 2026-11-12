@@ -960,6 +960,22 @@ impl EditorState {
         true
     }
 
+    /// Nahradí celý text jako jednu úpravu (undo funguje); kurzor zůstane na stejném indexu
+    /// (oříznutém na délku). Vrací `true`, když se text změnil.
+    pub fn replace_all_text(&mut self, text: &str) -> bool {
+        if self.editor.text() == text {
+            return false;
+        }
+        let head = self.editor.selection().head;
+        let len = self.editor.buffer().len_chars();
+        self.edit_always(|editor| {
+            editor.replace_range(0..len, text);
+            let caret = head.min(editor.buffer().len_chars());
+            editor.set_selection(caret, caret);
+        });
+        true
+    }
+
     /// Vloží řádek `text` za řádek `line` a dá na jeho konec kurzor (jedno undo).
     pub fn insert_line_after(&mut self, line: usize, text: &str) {
         let buffer = self.editor.buffer();

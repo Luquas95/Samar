@@ -180,11 +180,11 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Blok `tasks` s dotazem (filtr, řazení, seskupení)
 
 ### 3.3 Pohledy
-- [ ] Seznam
-- [ ] Kanban (sloupce podle stavu, tagu nebo nadpisu), drag & drop
-- [ ] Kanban nad `.md` souborem (Kanban)
-- [ ] Kalendář (měsíc a týden)
-- [ ] Agenda (dnes, zítra, týden, po termínu)
+- [x] Seznam
+- [x] Kanban (sloupce podle stavu, tagu nebo nadpisu), drag & drop
+- [x] Kanban nad `.md` souborem (Kanban)
+- [x] Kalendář (měsíc a týden)
+- [x] Agenda (dnes, zítra, týden, po termínu)
 
 ### 3.4 Čas
 - [ ] Pomodoro časovač
