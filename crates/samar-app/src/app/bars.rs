@@ -44,6 +44,8 @@ pub(crate) enum PanelTab {
     Outline,
     Properties,
     Tags,
+    /// Kalendář denních poznámek.
+    Calendar,
 }
 
 /// Tlačítka plovoucí lišty: popisek, značka a zda je popisek tučný nebo kurzívou.

@@ -50,7 +50,7 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
     zkratky (`[keys]`, např. `quick-switcher = "Alt+O"`, prázdný text akci odpojí;
     akce: `quick-switcher`, `command-palette`, `search`, `home`, `close-tab`, `next-tab`,
     `previous-tab`, `history-back`, `history-forward`, `focus-other-group` (F6), `split-right`, `split-down`,
-    `close-group`, `settings` (Ctrl+,), `tasks-view` (Ctrl+Shift+U), `time-view`, `task-track`, `template-insert`, `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`,
+    `close-group`, `settings` (Ctrl+,), `tasks-view` (Ctrl+Shift+U), `time-view`, `task-track`, `template-insert`, `daily-note`, `weekly-note`, `monthly-note`, `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`,
     `task-postpone-week`, `task-priority-up`, `task-priority-down`, `toggle-mode` (Ctrl+E), `find` (Ctrl+F), `replace` (Ctrl+H), `find-next` (F3), `find-previous` (Shift+F3), `toggle-reading` (Ctrl+Shift+E); `split-right`, `split-down` a
     `close-group` jsou bez výchozí zkratky, dostupné v paletě příkazů), `homepage`
   - `theme.toml`: barvy a fonty (viz [DESIGN.md](DESIGN.md))
@@ -105,7 +105,7 @@ statblocks = false
   vestavěné moduly v `samar-app/src/app/modules.rs`: `word-count` (vzor), `tasks`,
   `task-views`, `time`, `kanban`, `toc`, `outline`, `properties`, `tags`, `tables`,
   `highlightr`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`,
-  `templates`.
+  `templates`, `daily-notes`, `calendar`.
   Modul registruje (`register`) příkazy, panely, bloky a události; registr skryje příkazy
   a zkratky vypnutých modulů, jejich záložky panelu, a jejich bloky vykreslí jako kód. Za běhu
   se přepíná v paletě („Modul: zapnout/vypnout …“), změna se zapíše do `[modules]`.
@@ -131,7 +131,7 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
   `migrate`), okno `app/settings.rs`. Volby jádra: `homepage`, `editor.mode`,
   `formatting.colored-tags`, `formatting.default-highlight`; volby modulů registruje modul
   (`ModuleCtx::setting`): `tasks.*`, `pomodoro.*`, `links.preview-delay`, `folder-notes.*`,
-  `templates.*`.
+  `templates.*`, `daily-notes.*`, `weekly-notes.*`, `monthly-notes.*`.
   Okno má přepínač „Ukládat do: vaultu / globálního nastavení“, u každé volby původ hodnoty
   a „Výchozí“. Soubory sleduje `samar_core::watch_files`. Migrace převádí dřívější volby
   funkcí, které se staly moduly, do `[modules]`.
@@ -158,6 +158,23 @@ default = ""                  # šablona nové poznámky bez pravidla
 [[templates.rule]]
 folder = "Projekty"           # nebo pattern = "**/*.log.md"
 template = "projekt"          # .samar/templates/projekt.md
+```
+
+## Denní poznámky
+
+Viz [ADR 0027](adr/0027-denni-tydenni-a-mesicni-poznamky-kalendar.md). Cesta = `folder` + datum
+začátku období ve formátu `format` + `.md`; neexistující poznámka se založí a vyplní šablonou
+`template` (`app/daily.rs`, modul `daily-notes`). Záložka Kalendář v pravém panelu (modul
+`calendar`) ukazuje měsíc s čísly týdnů a označí dny, týdny a měsíc, které poznámku mají.
+
+```toml
+[daily-notes]
+folder = "Denní"          # výchozí kořen vaultu
+format = "YYYY-MM-DD"     # moment.js, smí obsahovat /
+template = "denní"        # šablona ze složky šablon
+
+[weekly-notes]            # format výchozí GGGG-[W]WW (pondělí týdne)
+[monthly-notes]           # format výchozí YYYY-MM
 ```
 
 ## Strom souborů

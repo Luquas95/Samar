@@ -47,7 +47,8 @@ pub use tree::{SortMode, TreeEntry};
 pub use tree_style::TreeStyle;
 pub use vault::Vault;
 pub use vault_config::{
-    EditorMode, FolderNotes, MODE_PROPERTY, PomodoroSettings, TEMPLATES_FOLDER, TaskOptions,
-    TaskStatusDef, ToolbarCommand, ToolbarItem, VaultConfig, write_module,
+    EditorMode, FolderNotes, MODE_PROPERTY, Period, PeriodicNotes, PomodoroSettings,
+    TEMPLATES_FOLDER, TaskOptions, TaskStatusDef, ToolbarCommand, ToolbarItem, VaultConfig,
+    write_module,
 };
 pub use watch::{EventKind, VaultEvent, VaultWatcher, watch};

@@ -86,19 +86,17 @@ impl Samar {
     /// Obsah pravého panelu.
     pub(crate) fn right_panel(&self) -> Element<'_, Message> {
         // Záložky vypnutých modulů (osnova, vlastnosti, tagy) se neukazují.
-        let mut tabs = row![].spacing(8);
+        let mut tabs = row![].spacing(10);
         for (tab, name) in [
             (PanelTab::Links, "Odkazy"),
             (PanelTab::Outline, "Osnova"),
             (PanelTab::Properties, "Vlastnosti"),
             (PanelTab::Tags, "Tagy"),
+            (PanelTab::Calendar, "Kalendář"),
         ] {
             if self.panel_tab_enabled(tab) {
-                tabs = tabs.push(self.link(
-                    name.to_owned(),
-                    self.panel_tab == tab,
-                    Message::PanelTab(tab),
-                ));
+                tabs =
+                    tabs.push(self.link_small(name, self.panel_tab == tab, Message::PanelTab(tab)));
             }
         }
         let content = match self.panel_tab {
@@ -106,11 +104,12 @@ impl Samar {
             PanelTab::Outline => self.outline_view(),
             PanelTab::Properties => self.properties_view(),
             PanelTab::Tags => self.tags_view(),
+            PanelTab::Calendar => self.daily_calendar_view(),
         };
         let theme = self.theme.clone();
         let base = self.theme();
         self.padded_panel(column![
-            container(tabs).padding(Padding {
+            container(tabs.wrap().vertical_spacing(2.0)).padding(Padding {
                 bottom: 8.0,
                 ..Padding::ZERO
             }),
