@@ -26,7 +26,10 @@ mod tables;
 mod task_query;
 mod toc;
 
-pub(crate) use script_block::{ScriptResults, ScriptRow, ScriptView};
+pub(crate) use script_block::{
+    BOX_PAD, CHART_HEIGHT, HEAT_CELL, HEAT_GAP, NODE_GAP, ScriptResults, ScriptView, card_height,
+    header_height, node_height,
+};
 pub(super) use tables::{TableGeometry, TablePart};
 pub(super) use task_query::{QueryRow, TaskBlock};
 pub(super) use toc::Toc;

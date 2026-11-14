@@ -33,6 +33,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0027](0027-denni-tydenni-a-mesicni-poznamky-kalendar.md) | Denní, týdenní a měsíční poznámky = složka + datum ve formátu moment.js + šablona; kalendář v pravém panelu | Přijato |
 | [0028](0028-udrzba-linter-historie-skladani-vlastnosti-import.md) | Údržba: Linter při Ctrl+S, historie verzí v `.samar/history`, skládání poznámek, hromadné vlastnosti a import přes šablony | Přijato |
 | [0029](0029-bloky-samar-js-quickjs.md) | Bloky `samar-js`: ES modul v QuickJS nad snímkem dat z indexu, výsledky počítá aplikace | Přijato |
+| [0030](0030-ui-prvky-skriptu.md) | UI prvky skriptů: popis uzlů z JS, pevné výšky, kresba dekoracemi editoru, grafy přes tiny-skia, tlačítka znovuspuštěním skriptu | Přijato |
 
 ## Jak přidat ADR
 
