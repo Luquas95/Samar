@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 use iced::advanced::graphics::text::cosmic_text::{
@@ -23,7 +23,11 @@ use super::embeds::{EmbedKey, EmbedStore, Embedded};
 use super::images::{ImageLoader, LoadedImage};
 use super::links::{HoverLink, LinkIndex, LinkRequest, LinkSpan};
 use super::syntax::ScriptResults;
+
+mod script_ui;
+
 use super::syntax::{EMBED_INSET, EMBED_PAD, Env, QueryRow, Styler, SyntaxColors, TablePart};
+pub use script_ui::{Align, Paint, ScriptHit};
 
 /// Výška řádku jako násobek velikosti písma.
 pub(super) const LINE_HEIGHT_FACTOR: f32 = 1.4;
@@ -97,6 +101,8 @@ pub enum Action {
         path: String,
         line: usize,
     },
+    /// Klik na odkaz, tlačítko nebo pole ve výstupu bloku `samar-js`.
+    Script(ScriptHit),
     /// Klik na hlavičku calloutu: sbalí nebo rozbalí ho. `line` je řádek hlavičky.
     ToggleFold(usize),
     /// Ctrl+K: vloží blok kódu, s výběrem ho obalí.
@@ -171,6 +177,30 @@ pub enum Decor {
         line: usize,
         /// Kód byl právě zkopírován.
         done: bool,
+    },
+    /// Plocha výstupu skriptu (průběh, heatmapa, legenda grafu).
+    Fill {
+        rect: Rectangle,
+        paint: Paint,
+    },
+    /// Text výstupu skriptu s měřítkem písma a zarovnáním.
+    Text {
+        rect: Rectangle,
+        text: String,
+        tone: Tone,
+        scale: f32,
+        bold: bool,
+        align: Align,
+    },
+    /// Obrázek grafu ze skriptu.
+    Picture {
+        rect: Rectangle,
+        handle: iced::widget::image::Handle,
+    },
+    /// Klikací místo výstupu skriptu (nekreslí se).
+    Hit {
+        rect: Rectangle,
+        hit: ScriptHit,
     },
 }
 
@@ -345,6 +375,12 @@ pub struct EditorState {
     note_path: Option<Arc<str>>,
     /// Klik na úkol ve výsledku bloku `tasks`, který má vyřídit aplikace.
     task_request: Option<TaskRequest>,
+    /// Klik ve výstupu bloku `samar-js`, který má vyřídit aplikace.
+    script_request: Option<ScriptHit>,
+    /// Změřené šířky textů výstupů skriptů (text, tučně).
+    text_widths: RefCell<HashMap<(String, bool), f32>>,
+    /// Obrázky grafů skriptů podle obsahu a velikosti.
+    charts: RefCell<HashMap<u64, iced::widget::image::Handle>>,
     /// Jazyky bloků, které se vykreslují (zapnuté moduly); ostatní jsou obyčejný kód.
     blocks: Arc<BTreeSet<&'static str>>,
     /// Výsledky bloků `samar-js` podle zdroje (počítá je aplikace).
@@ -468,6 +504,9 @@ impl EditorState {
             tasks,
             note_path,
             task_request: None,
+            script_request: None,
+            text_widths: RefCell::new(HashMap::new()),
+            charts: RefCell::new(HashMap::new()),
             blocks,
             scripts,
         };
@@ -735,6 +774,8 @@ impl EditorState {
         self.with_buffer(|buffer, fs, _, size| {
             buffer.set_metrics(fs, metrics(size));
         });
+        self.text_widths.borrow_mut().clear();
+        self.measure_script_texts();
         self.restyle();
     }
 
@@ -903,6 +944,7 @@ impl EditorState {
                     self.task_request = Some(TaskRequest::Toggle { path, line, text });
                 }
             }
+            Action::Script(hit) => self.script_request = Some(hit),
             Action::QueryOpen { path, line } => {
                 self.task_request = Some(TaskRequest::Open { path, line });
             }
@@ -1444,7 +1486,21 @@ impl EditorState {
             return;
         }
         self.scripts = scripts;
+        self.measure_script_texts();
         self.refresh_task_blocks();
+    }
+
+    /// Převezme klik ve výstupu bloku `samar-js`.
+    pub fn take_script_request(&mut self) -> Option<ScriptHit> {
+        self.script_request.take()
+    }
+
+    /// Zdroj bloku `samar-js` s úvodní ohradou na řádku `line`.
+    pub fn script_source(&self, line: usize) -> Option<String> {
+        self.styler
+            .script_sources()
+            .find(|(open, _)| *open == line)
+            .map(|(_, source)| source.to_owned())
     }
 
     pub fn tasks(&self) -> &Arc<TaskSettings> {
@@ -1702,8 +1758,18 @@ impl EditorState {
                 ));
             }
         };
+        let text_height = self.size * LINE_HEIGHT_FACTOR;
+        let mut first_run = true;
         for run in self.buffer.layout_runs() {
             let line = run.line_i;
+            // Vysoký výstup skriptu, jehož úvodní ohrada odjela nad okno, se kreslí dál.
+            if std::mem::take(&mut first_run)
+                && let Some((open, offset)) = self.styler.script_block_above(line, text_height)
+            {
+                self.script_block_decorations(open, run.line_top - offset, &mut out);
+                // Rámeček bloku začíná u úvodní ohrady.
+                panel = Some((open, run.line_top - offset, run.line_top));
+            }
             let block = self
                 .styler
                 .rendered(line)
@@ -1922,29 +1988,6 @@ impl EditorState {
                 rect: Rectangle::new(Point::new(x, y), Size::new(width - x, text_height)),
                 text: item.text.clone(),
                 line: item.line,
-            });
-            y += text_height;
-        }
-    }
-
-    /// Výstup bloku `samar-js` s úvodní ohradou na řádku `line`.
-    fn script_block_decorations(&self, line: usize, top: f32, out: &mut Vec<Decor>) {
-        let Some(view) = self.styler.script_block(line) else {
-            return;
-        };
-        let width = self.viewport.width;
-        let text_height = self.size * LINE_HEIGHT_FACTOR;
-        let mut y = top + TOC_PAD;
-        for row in &view.rows {
-            out.push(Decor::Label {
-                rect: Rectangle::new(
-                    Point::new(CODE_INSET, y),
-                    Size::new(width - CODE_INSET, text_height),
-                ),
-                text: row.text().to_owned(),
-                tone: row.tone(),
-                bold: false,
-                fold: None,
             });
             y += text_height;
         }
