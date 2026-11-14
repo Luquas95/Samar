@@ -148,7 +148,7 @@ impl Samar {
                             if !enabled {
                                 continue;
                             }
-                            if let Err(error) = host.load(&name, &file, permissions) {
+                            if let Err(error) = host.load_bytes(&name, &bytes, permissions) {
                                 warnings.push(error);
                             }
                         }

@@ -244,7 +244,19 @@ impl Extensions {
         file: &Path,
         permissions: Permissions,
     ) -> Result<(), String> {
-        let component = Component::from_file(&self.engine, file)
+        let bytes = std::fs::read(file).map_err(|e| format!("rozšíření {name}: {e}"))?;
+        self.load_bytes(name, &bytes, permissions)
+    }
+
+    /// Načte rozšíření z obsahu souboru `.wasm`; oprávnění tak platí přesně pro bajty, jejichž
+    /// otisk volající ověřil (soubor se mezitím nedá podměnit).
+    pub fn load_bytes(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        permissions: Permissions,
+    ) -> Result<(), String> {
+        let component = Component::from_binary(&self.engine, bytes)
             .map_err(|e| format!("rozšíření {name}: {e}"))?;
         let mut store = self.store(name, permissions, Arc::new(NoVault));
         let instance = Extension::instantiate(&mut store, &component, &self.linker)
