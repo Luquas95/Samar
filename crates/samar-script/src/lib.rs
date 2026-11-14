@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 pub use block::{
-    Action, BlockOutput, Hit, Host, Node, Page, ScriptError, ScriptInput, TaskInfo, module_name,
-    run_block,
+    Action, BlockOutput, Card, ChartKind, Hit, Host, Inline, Node, Page, ScriptError, ScriptInput,
+    Series, TaskInfo, module_name, run_block,
 };
 
 use rquickjs::{CatchResultExt, Coerced, Context, Ctx, IntoJs, Object, Runtime};

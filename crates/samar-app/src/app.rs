@@ -253,6 +253,8 @@ pub(crate) enum Message {
     /// Dialog importu JSON/CSV.
     OpenImporter,
     Import(importer::ImportMessage),
+    /// Dialog pole bloku `samar-js`.
+    Script(scripts::ScriptMessage),
 }
 
 /// Položky kontextového menu stromu.
@@ -427,6 +429,8 @@ pub(crate) struct Samar {
     pub(crate) importer: Option<importer::Importer>,
     /// Stránky vaultu a výsledky bloků `samar-js`.
     scripts: scripts::Scripts,
+    /// Otevřený dialog pole bloku `samar-js`.
+    pub(crate) script_input: Option<scripts::ScriptInputDialog>,
 }
 
 impl Samar {
@@ -515,6 +519,7 @@ impl Samar {
             meta_edit: None,
             importer: None,
             scripts: scripts::Scripts::default(),
+            script_input: None,
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
             find: None,
             completion: None,
@@ -670,6 +675,9 @@ impl Samar {
                 }
                 if let Some(request) = self.editor.take_task_request() {
                     self.task_request(request);
+                }
+                if let Some(hit) = self.editor.take_script_request() {
+                    return self.script_hit(hit);
                 }
             }
             Message::ThemeReloaded(theme) => self.apply_theme(theme),
@@ -870,6 +878,7 @@ impl Samar {
             Message::MetaEdit(message) => self.meta_edit_message(message),
             Message::OpenImporter => self.open_importer(),
             Message::Import(message) => return self.import_message(message),
+            Message::Script(message) => self.script_message(message),
             Message::CompletionPick(index) => self.accept_completion(Some(index)),
             Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
             Message::ActivateTab(index) => {
@@ -1061,6 +1070,9 @@ impl Samar {
             Key::Named(Named::Escape) if self.settings.is_some() && self.overlay.is_none() => {
                 Some(Message::Settings(settings::SettingsMessage::Close))
             }
+            Key::Named(Named::Escape) if self.script_input.is_some() => {
+                Some(Message::Script(scripts::ScriptMessage::Cancel))
+            }
             Key::Named(Named::Escape) if self.meta_edit.is_some() => {
                 Some(Message::MetaEdit(meta_edit::MetaEditMessage::Close))
             }
@@ -1246,6 +1258,9 @@ impl Samar {
         }
         if let Some(dialog) = &self.template_dialog {
             return stack![panes, self.template_dialog_view(dialog)].into();
+        }
+        if let Some(dialog) = &self.script_input {
+            return stack![panes, self.script_input_view(dialog)].into();
         }
         if let Some(dialog) = &self.meta_edit {
             return stack![panes, self.meta_edit_view(dialog)].into();

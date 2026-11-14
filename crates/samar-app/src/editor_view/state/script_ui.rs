@@ -1,0 +1,993 @@
+//! Kresba výstupu bloků `samar-js` (ADR 0030): uzly z `samar_script::Node` se rozvrhnou do
+//! šířky editoru a převedou na dekorace (`Decor`), které nakreslí widget. Výšky uzlů jsou pevné
+//! (`syntax::node_height`), šířka se dělí až tady. Grafy se vykreslí přes tiny-skia do obrázku,
+//! který se drží v cache; šířky textů se měří při převzetí výsledků (`measure_script_texts`).
+
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use chrono::{Datelike, Days, NaiveDate};
+use iced::advanced::graphics::text::cosmic_text::{Attrs, Buffer, Metrics, Shaping, Weight};
+use iced::advanced::graphics::text::font_system;
+use iced::widget::image::Handle;
+use iced::{Color, Point, Rectangle, Size};
+use samar_script::{Card, ChartKind, Inline, Node, Series};
+
+use super::super::syntax::{
+    BOX_PAD, CHART_HEIGHT, HEAT_CELL, HEAT_GAP, NODE_GAP, ScriptView, card_height, header_height,
+    node_height,
+};
+use super::{CODE_INSET, Decor, EditorState, LINE_HEIGHT_FACTOR, TOC_PAD, Tone};
+
+/// Barvy řad grafů (sedí k tmavému tématu).
+const PALETTE: [(u8, u8, u8); 7] = [
+    (0x00, 0xaa, 0x00),
+    (0x61, 0xaf, 0xef),
+    (0xe5, 0xc0, 0x7b),
+    (0xc6, 0x78, 0xdd),
+    (0xe0, 0x6c, 0x75),
+    (0x56, 0xb6, 0xc2),
+    (0xd1, 0x9a, 0x66),
+];
+/// Nejvíc obrázků grafů v cache.
+const CHART_CACHE: usize = 64;
+
+/// Barva plochy: tón tématu s průhledností, nebo konkrétní barva.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Paint {
+    Tone(Tone, f32),
+    Rgb(Color),
+}
+
+/// Zarovnání textu ve výstupu skriptu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+}
+
+/// Klikací místo výstupu skriptu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScriptHit {
+    /// Odkaz na poznámku (cesta nebo název).
+    Link(String),
+    /// Tlačítko `index` v bloku s úvodní ohradou na řádku `line`.
+    Button { line: usize, index: usize },
+    /// Pole `key` v bloku s úvodní ohradou na řádku `line`.
+    Input {
+        line: usize,
+        key: String,
+        label: String,
+        value: String,
+    },
+}
+
+/// Barva řady `index`.
+fn palette(index: usize) -> Color {
+    let (r, g, b) = PALETTE[index % PALETTE.len()];
+    Color::from_rgb8(r, g, b)
+}
+
+/// Barva z textu skriptu: `#rrggbb` nebo název tónu.
+fn paint_of(name: &str, alpha: f32) -> Option<Paint> {
+    let name = name.trim().to_lowercase();
+    let tone = match name.as_str() {
+        "green" | "accent" | "zelená" => Some(Tone::Accent),
+        "red" | "error" | "červená" => Some(Tone::Error),
+        "yellow" | "orange" | "warning" | "žlutá" | "oranžová" => Some(Tone::Warning),
+        "grey" | "gray" | "muted" | "šedá" => Some(Tone::Muted),
+        _ => None,
+    };
+    if let Some(tone) = tone {
+        return Some(Paint::Tone(tone, alpha));
+    }
+    let hex = name.strip_prefix('#')?;
+    // Jen ASCII číslice: řez po bajtech by jinak mohl padnout doprostřed znaku.
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    let mut color = Color::from_rgb8(byte(0)?, byte(2)?, byte(4)?);
+    color.a = alpha;
+    Some(Paint::Rgb(color))
+}
+
+/// Všechny texty uzlu, jejichž šířku je třeba znát (a zda jsou tučné).
+fn texts_of(node: &Node, out: &mut Vec<(String, bool)>) {
+    let mut inlines = |parts: &[Inline], bold: bool| {
+        for part in parts {
+            out.push((part.label().to_owned(), bold));
+        }
+    };
+    match node {
+        Node::Text { parts } => inlines(parts, false),
+        Node::List { items, .. } => {
+            for item in items {
+                inlines(item, false);
+            }
+        }
+        Node::Table { headers, rows } => {
+            for header in headers {
+                out.push((header.clone(), true));
+            }
+            for cell in rows.iter().flatten() {
+                for part in cell {
+                    out.push((part.label().to_owned(), false));
+                }
+            }
+        }
+        Node::Card(card) => card_texts(card, out),
+        Node::Grid { cards, .. } => {
+            for card in cards {
+                card_texts(card, out);
+            }
+        }
+        Node::Progress { label, .. } => out.push((label.clone(), false)),
+        Node::Input { label, .. } => out.push((label.clone(), false)),
+        Node::Button { label, .. } => out.push((label.clone(), false)),
+        Node::Header { .. } | Node::Heatmap { .. } | Node::Chart { .. } => {}
+    }
+}
+
+fn card_texts(card: &Card, out: &mut Vec<(String, bool)>) {
+    for part in &card.title {
+        out.push((part.label().to_owned(), true));
+    }
+    for part in card.body.iter().flatten() {
+        out.push((part.label().to_owned(), false));
+    }
+}
+
+/// Rozvržení: kam se kreslí a jak široké jsou texty.
+struct Layout<'a> {
+    state: &'a EditorState,
+    out: &'a mut Vec<Decor>,
+    /// Řádek úvodní ohrady bloku.
+    line: usize,
+    th: f32,
+}
+
+impl Layout<'_> {
+    fn text(&mut self, rect: Rectangle, text: &str, tone: Tone, scale: f32, bold: bool) {
+        self.text_aligned(rect, text, tone, scale, bold, Align::Left);
+    }
+
+    fn text_aligned(
+        &mut self,
+        rect: Rectangle,
+        text: &str,
+        tone: Tone,
+        scale: f32,
+        bold: bool,
+        align: Align,
+    ) {
+        if text.is_empty() || rect.width <= 0.0 {
+            return;
+        }
+        self.out.push(Decor::Text {
+            rect,
+            text: text.to_owned(),
+            tone,
+            scale,
+            bold,
+            align,
+        });
+    }
+
+    fn fill(&mut self, rect: Rectangle, paint: Paint) {
+        self.out.push(Decor::Fill { rect, paint });
+    }
+
+    fn width(&self, text: &str, bold: bool) -> f32 {
+        self.state.text_width(text, bold)
+    }
+
+    /// Kusy textu za sebou od `x` do `right`; odkazy jsou klikací. Vrací konec textu.
+    fn inlines(&mut self, parts: &[Inline], x: f32, y: f32, right: f32, tone: Tone, bold: bool) {
+        let mut x = x;
+        for part in parts {
+            if x >= right {
+                break;
+            }
+            let width = self.width(part.label(), bold).min(right - x);
+            let rect = Rectangle::new(Point::new(x, y), Size::new(right - x, self.th));
+            match part {
+                Inline::Text(text) => self.text(rect, text, tone, 1.0, bold),
+                Inline::Link { target, label } => {
+                    self.text(rect, label, Tone::Accent, 1.0, bold);
+                    self.out.push(Decor::Hit {
+                        rect: Rectangle::new(Point::new(x, y), Size::new(width, self.th)),
+                        hit: ScriptHit::Link(target.clone()),
+                    });
+                }
+            }
+            x += width;
+        }
+    }
+
+    fn card(&mut self, card: &Card, rect: Rectangle) {
+        self.out.push(Decor::Panel(rect));
+        let inner = rect.x + BOX_PAD;
+        let right = rect.x + rect.width - BOX_PAD;
+        let mut y = rect.y + BOX_PAD;
+        self.inlines(&card.title, inner, y, right, Tone::Normal, true);
+        for line in &card.body {
+            y += self.th;
+            self.inlines(line, inner, y, right, Tone::Muted, false);
+        }
+    }
+
+    fn node(&mut self, node: &Node, x: f32, y: f32, width: f32) {
+        let th = self.th;
+        let right = x + width;
+        match node {
+            Node::Text { parts } => self.inlines(parts, x, y, right, Tone::Normal, false),
+            Node::Header { level, text } => {
+                let scale = match level {
+                    1 => 1.5,
+                    2 => 1.3,
+                    3 => 1.15,
+                    _ => 1.0,
+                };
+                let height = header_height(*level, th);
+                self.text(
+                    Rectangle::new(Point::new(x, y), Size::new(width, height)),
+                    text,
+                    Tone::Accent,
+                    scale,
+                    true,
+                );
+            }
+            Node::List { items, ordered } => {
+                let indent = th * 1.4;
+                for (index, item) in items.iter().enumerate() {
+                    let top = y + index as f32 * th;
+                    let marker = if *ordered {
+                        format!("{}.", index + 1)
+                    } else {
+                        "•".to_owned()
+                    };
+                    self.text(
+                        Rectangle::new(Point::new(x, top), Size::new(indent, th)),
+                        &marker,
+                        Tone::Muted,
+                        1.0,
+                        false,
+                    );
+                    self.inlines(item, x + indent, top, right, Tone::Normal, false);
+                }
+            }
+            Node::Table { headers, rows } => self.table(headers, rows, x, y, width),
+            Node::Card(card) => {
+                let rect = Rectangle::new(
+                    Point::new(x, y),
+                    Size::new(width, card_height(card.body.len(), th)),
+                );
+                self.card(card, rect);
+            }
+            Node::Grid { columns, cards } => {
+                let columns = (*columns).max(1);
+                let gap = NODE_GAP * 2.0;
+                let card_width = (width - gap * (columns - 1) as f32) / columns as f32;
+                let tallest = cards.iter().map(|c| c.body.len()).max().unwrap_or(0);
+                let height = card_height(tallest, th);
+                for (index, card) in cards.iter().enumerate() {
+                    let (row, column) = (index / columns, index % columns);
+                    let rect = Rectangle::new(
+                        Point::new(
+                            x + column as f32 * (card_width + gap),
+                            y + row as f32 * (height + NODE_GAP),
+                        ),
+                        Size::new(card_width, height),
+                    );
+                    self.card(card, rect);
+                }
+            }
+            Node::Progress {
+                value,
+                label,
+                color,
+            } => {
+                let label_width = (self.width(label, false) + th * 0.6).min(width * 0.4);
+                self.text(
+                    Rectangle::new(Point::new(x, y), Size::new(label_width, th)),
+                    label,
+                    Tone::Normal,
+                    1.0,
+                    false,
+                );
+                let bar = Rectangle::new(
+                    Point::new(x + label_width, y + th * 0.25),
+                    Size::new((width - label_width).max(0.0), th * 0.5),
+                );
+                self.fill(bar, Paint::Tone(Tone::Muted, 0.25));
+                let paint = color
+                    .as_deref()
+                    .and_then(|c| paint_of(c, 1.0))
+                    .unwrap_or_else(|| {
+                        let tone = if *value < 0.34 {
+                            Tone::Error
+                        } else if *value < 0.67 {
+                            Tone::Warning
+                        } else {
+                            Tone::Accent
+                        };
+                        Paint::Tone(tone, 1.0)
+                    });
+                let filled = bar.width * value.clamp(0.0, 1.0) as f32;
+                if filled > 0.0 {
+                    self.fill(
+                        Rectangle::new(bar.position(), Size::new(filled, bar.height)),
+                        paint,
+                    );
+                }
+            }
+            Node::Heatmap { days, label, color } => self.heatmap(days, label, color, x, y, width),
+            Node::Chart {
+                kind,
+                title,
+                labels,
+                series,
+            } => self.chart(*kind, title, labels, series, x, y, width),
+            Node::Input {
+                key,
+                label,
+                placeholder,
+                value,
+            } => {
+                let label_width = self.width(label, false) + th * 0.6;
+                self.text(
+                    Rectangle::new(Point::new(x, y + BOX_PAD), Size::new(label_width, th)),
+                    label,
+                    Tone::Normal,
+                    1.0,
+                    false,
+                );
+                let field = Rectangle::new(
+                    Point::new(x + label_width, y),
+                    Size::new((width - label_width).clamp(0.0, 360.0), th + 2.0 * BOX_PAD),
+                );
+                self.out.push(Decor::Panel(field));
+                let (shown, tone) = if value.is_empty() {
+                    (placeholder.as_str(), Tone::Muted)
+                } else {
+                    (value.as_str(), Tone::Normal)
+                };
+                self.text(
+                    Rectangle::new(
+                        Point::new(field.x + BOX_PAD, y + BOX_PAD),
+                        Size::new(field.width - 2.0 * BOX_PAD, th),
+                    ),
+                    shown,
+                    tone,
+                    1.0,
+                    false,
+                );
+                self.out.push(Decor::Hit {
+                    rect: field,
+                    hit: ScriptHit::Input {
+                        line: self.line,
+                        key: key.clone(),
+                        label: label.clone(),
+                        value: value.clone(),
+                    },
+                });
+            }
+            Node::Button { label, index } => {
+                let rect = Rectangle::new(
+                    Point::new(x, y),
+                    Size::new(
+                        (self.width(label, false) + 4.0 * BOX_PAD).min(width),
+                        th + 2.0 * BOX_PAD,
+                    ),
+                );
+                self.out.push(Decor::Panel(rect));
+                self.text_aligned(
+                    Rectangle::new(Point::new(rect.x, y + BOX_PAD), Size::new(rect.width, th)),
+                    label,
+                    Tone::Accent,
+                    1.0,
+                    false,
+                    Align::Center,
+                );
+                self.out.push(Decor::Hit {
+                    rect,
+                    hit: ScriptHit::Button {
+                        line: self.line,
+                        index: *index,
+                    },
+                });
+            }
+        }
+    }
+
+    fn table(&mut self, headers: &[String], rows: &[Vec<Vec<Inline>>], x: f32, y: f32, width: f32) {
+        let th = self.th;
+        let pad = BOX_PAD;
+        let columns = headers
+            .len()
+            .max(rows.iter().map(Vec::len).max().unwrap_or(0))
+            .max(1);
+        // Přirozená šířka sloupců podle nejširšího textu; je-li tabulka širší, zúží se poměrně.
+        let mut natural = vec![0.0f32; columns];
+        for (index, header) in headers.iter().enumerate() {
+            natural[index] = natural[index].max(self.width(header, true));
+        }
+        for row in rows {
+            for (index, cell) in row.iter().enumerate() {
+                let w: f32 = cell.iter().map(|p| self.width(p.label(), false)).sum();
+                natural[index] = natural[index].max(w);
+            }
+        }
+        let total: f32 = natural.iter().map(|w| w + 2.0 * pad).sum();
+        let scale = if total > width { width / total } else { 1.0 };
+        let widths: Vec<f32> = natural.iter().map(|w| (w + 2.0 * pad) * scale).collect();
+        let table_width = widths.iter().sum::<f32>();
+        let height = (rows.len() + 1) as f32 * th + 2.0;
+        self.out.push(Decor::Panel(Rectangle::new(
+            Point::new(x, y),
+            Size::new(table_width, height),
+        )));
+        // Čára pod záhlavím a mezi sloupci.
+        self.out.push(Decor::Grid(Rectangle::new(
+            Point::new(x, y + th),
+            Size::new(table_width, 1.0),
+        )));
+        let mut left = x;
+        for (index, w) in widths.iter().enumerate() {
+            if index > 0 {
+                self.out.push(Decor::Grid(Rectangle::new(
+                    Point::new(left, y),
+                    Size::new(1.0, height),
+                )));
+            }
+            if let Some(header) = headers.get(index) {
+                self.text(
+                    Rectangle::new(Point::new(left + pad, y), Size::new(w - 2.0 * pad, th)),
+                    header,
+                    Tone::Muted,
+                    1.0,
+                    true,
+                );
+            }
+            for (row_index, row) in rows.iter().enumerate() {
+                if let Some(cell) = row.get(index) {
+                    let top = y + (row_index + 1) as f32 * th + 1.0;
+                    self.inlines(cell, left + pad, top, left + w - pad, Tone::Normal, false);
+                }
+            }
+            left += w;
+        }
+    }
+
+    fn heatmap(
+        &mut self,
+        days: &[(String, f64)],
+        label: &str,
+        color: &Option<String>,
+        x: f32,
+        y: f32,
+        width: f32,
+    ) {
+        let mut top = y;
+        if !label.is_empty() {
+            self.text(
+                Rectangle::new(Point::new(x, y), Size::new(width, self.th)),
+                label,
+                Tone::Normal,
+                1.0,
+                false,
+            );
+            top += self.th;
+        }
+        let mut values: HashMap<NaiveDate, f64> = HashMap::new();
+        for (day, value) in days {
+            if let Ok(date) = NaiveDate::parse_from_str(day, "%Y-%m-%d") {
+                *values.entry(date).or_default() += value;
+            }
+        }
+        let end = values
+            .keys()
+            .max()
+            .copied()
+            .unwrap_or_else(|| chrono::Local::now().date_naive());
+        let step = HEAT_CELL + HEAT_GAP;
+        let weeks = ((width / step).floor() as u64).clamp(1, 53);
+        let first_monday = end.week(chrono::Weekday::Mon).first_day();
+        let Some(start) = first_monday.checked_sub_days(Days::new((weeks - 1) * 7)) else {
+            return;
+        };
+        let max = values
+            .values()
+            .copied()
+            .fold(0.0, f64::max)
+            .max(f64::EPSILON);
+        let custom = color.as_deref();
+        let mut date = start;
+        while date <= end {
+            let offset = (date - start).num_days() as u64;
+            let column = (offset / 7) as f32;
+            let row = date.weekday().num_days_from_monday() as f32;
+            let value = values.get(&date).copied().unwrap_or(0.0);
+            let paint = if value <= 0.0 {
+                Paint::Tone(Tone::Muted, 0.18)
+            } else {
+                let level = (value / max * 4.0).ceil().clamp(1.0, 4.0) as f32;
+                let alpha = 0.25 + 0.75 * level / 4.0;
+                custom
+                    .and_then(|c| paint_of(c, alpha))
+                    .unwrap_or(Paint::Tone(Tone::Accent, alpha))
+            };
+            self.fill(
+                Rectangle::new(
+                    Point::new(x + column * step, top + row * step),
+                    Size::new(HEAT_CELL, HEAT_CELL),
+                ),
+                paint,
+            );
+            let Some(next) = date.succ_opt() else {
+                break;
+            };
+            date = next;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn chart(
+        &mut self,
+        kind: ChartKind,
+        title: &str,
+        labels: &[String],
+        series: &[Series],
+        x: f32,
+        y: f32,
+        width: f32,
+    ) {
+        let th = self.th;
+        let mut top = y;
+        if !title.is_empty() {
+            self.text(
+                Rectangle::new(Point::new(x, y), Size::new(width, th)),
+                title,
+                Tone::Normal,
+                1.0,
+                true,
+            );
+            top += th;
+        }
+        let groups = labels
+            .len()
+            .max(series.iter().map(|s| s.values.len()).max().unwrap_or(0));
+        if groups == 0 {
+            return;
+        }
+        match kind {
+            ChartKind::Pie => {
+                let size = CHART_HEIGHT.min(width);
+                let handle = self
+                    .state
+                    .chart_image(kind, labels, series, size, CHART_HEIGHT);
+                self.out.push(Decor::Picture {
+                    rect: Rectangle::new(Point::new(x, top), Size::new(size, CHART_HEIGHT)),
+                    handle,
+                });
+                // Legenda vpravo: barva, popisek, hodnota a podíl.
+                let values = series.first().map(|s| s.values.as_slice()).unwrap_or(&[]);
+                let total: f64 = values.iter().map(|v| v.max(0.0)).sum();
+                let legend = x + size + th;
+                for index in 0..groups.min(((CHART_HEIGHT + th) / th) as usize) {
+                    let row = top + index as f32 * th;
+                    self.fill(
+                        Rectangle::new(
+                            Point::new(legend, row + th * 0.25),
+                            Size::new(th * 0.5, th * 0.5),
+                        ),
+                        Paint::Rgb(palette(index)),
+                    );
+                    let value = values.get(index).copied().unwrap_or(0.0);
+                    let percent = if total > 0.0 {
+                        (value.max(0.0) / total * 100.0).round()
+                    } else {
+                        0.0
+                    };
+                    let name = labels.get(index).cloned().unwrap_or_default();
+                    self.text(
+                        Rectangle::new(
+                            Point::new(legend + th * 0.8, row),
+                            Size::new((x + width - legend - th).max(0.0), th),
+                        ),
+                        &format!("{name} – {} ({percent} %)", format_number(value)),
+                        Tone::Normal,
+                        1.0,
+                        false,
+                    );
+                }
+            }
+            ChartKind::Bar | ChartKind::Line => {
+                let plot = width.min(720.0);
+                let handle = self
+                    .state
+                    .chart_image(kind, labels, series, plot, CHART_HEIGHT);
+                self.out.push(Decor::Picture {
+                    rect: Rectangle::new(Point::new(x, top), Size::new(plot, CHART_HEIGHT)),
+                    handle,
+                });
+                let max = series
+                    .iter()
+                    .flat_map(|s| s.values.iter().copied())
+                    .fold(0.0, f64::max);
+                self.text(
+                    Rectangle::new(Point::new(x + 4.0, top), Size::new(plot, th)),
+                    &format_number(max),
+                    Tone::Muted,
+                    0.8,
+                    false,
+                );
+                let group = plot / groups as f32;
+                for (index, name) in labels.iter().enumerate().take(groups) {
+                    self.text_aligned(
+                        Rectangle::new(
+                            Point::new(x + index as f32 * group, top + CHART_HEIGHT),
+                            Size::new(group, th),
+                        ),
+                        name,
+                        Tone::Muted,
+                        0.8,
+                        false,
+                        Align::Center,
+                    );
+                }
+                // Názvy řad vpravo od grafu.
+                let named: Vec<(usize, &Series)> = series
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| !s.name.is_empty())
+                    .collect();
+                let legend = x + plot + th;
+                for (row, (index, one)) in named.iter().enumerate() {
+                    let top = top + row as f32 * th;
+                    self.fill(
+                        Rectangle::new(
+                            Point::new(legend, top + th * 0.25),
+                            Size::new(th * 0.5, th * 0.5),
+                        ),
+                        Paint::Rgb(palette(*index)),
+                    );
+                    self.text(
+                        Rectangle::new(
+                            Point::new(legend + th * 0.8, top),
+                            Size::new((x + width - legend - th).max(0.0), th),
+                        ),
+                        &one.name,
+                        Tone::Normal,
+                        1.0,
+                        false,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Číslo bez zbytečných desetinných míst.
+fn format_number(value: f64) -> String {
+    if (value - value.round()).abs() < 1e-9 {
+        format!("{}", value.round() as i64)
+    } else {
+        format!("{value:.2}")
+    }
+}
+
+/// Obrázek grafu (průhledné pozadí, osa a sloupce, čáry nebo výseče).
+fn render_chart(
+    kind: ChartKind,
+    labels: &[String],
+    series: &[Series],
+    width: u32,
+    height: u32,
+) -> Handle {
+    use tiny_skia::{FillRule, Paint as Brush, PathBuilder, Pixmap, Rect, Stroke, Transform};
+    let Some(mut pixmap) = Pixmap::new(width.max(1), height.max(1)) else {
+        return Handle::from_rgba(1, 1, vec![0, 0, 0, 0]);
+    };
+    let (w, h) = (width as f32, height as f32);
+    let brush = |color: Color| {
+        let mut brush = Brush::default();
+        let [r, g, b, a] = color.into_rgba8();
+        brush.set_color_rgba8(r, g, b, a);
+        brush.anti_alias = true;
+        brush
+    };
+    let groups = labels
+        .len()
+        .max(series.iter().map(|s| s.values.len()).max().unwrap_or(0))
+        .max(1);
+    match kind {
+        ChartKind::Pie => {
+            let values = series.first().map(|s| s.values.as_slice()).unwrap_or(&[]);
+            let total: f64 = values.iter().map(|v| v.max(0.0)).sum();
+            let radius = (w.min(h) / 2.0 - 4.0).max(1.0);
+            let (cx, cy) = (w / 2.0, h / 2.0);
+            let mut angle = -std::f64::consts::FRAC_PI_2;
+            for (index, value) in values.iter().enumerate() {
+                if total <= 0.0 || *value <= 0.0 {
+                    continue;
+                }
+                let sweep = value / total * std::f64::consts::TAU;
+                let mut path = PathBuilder::new();
+                path.move_to(cx, cy);
+                let steps = ((sweep / std::f64::consts::TAU) * 96.0).ceil().max(2.0) as usize;
+                for step in 0..=steps {
+                    let a = angle + sweep * step as f64 / steps as f64;
+                    path.line_to(cx + radius * a.cos() as f32, cy + radius * a.sin() as f32);
+                }
+                path.close();
+                if let Some(path) = path.finish() {
+                    pixmap.fill_path(
+                        &path,
+                        &brush(palette(index)),
+                        FillRule::Winding,
+                        Transform::identity(),
+                        None,
+                    );
+                }
+                angle += sweep;
+            }
+        }
+        ChartKind::Bar | ChartKind::Line => {
+            let max = series
+                .iter()
+                .flat_map(|s| s.values.iter().copied())
+                .fold(0.0, f64::max)
+                .max(f64::EPSILON);
+            let plot_top = 14.0;
+            let baseline = h - 1.0;
+            let scale = |value: f64| (value.max(0.0) / max) as f32 * (baseline - plot_top);
+            let group = w / groups as f32;
+            if let Some(axis) = Rect::from_xywh(0.0, baseline, w, 1.0) {
+                pixmap.fill_rect(
+                    axis,
+                    &brush(Color::from_rgb8(0x55, 0x55, 0x55)),
+                    Transform::identity(),
+                    None,
+                );
+            }
+            if kind == ChartKind::Bar {
+                let count = series.len().max(1) as f32;
+                let inner = group * 0.7;
+                let bar = inner / count;
+                for (s, one) in series.iter().enumerate() {
+                    for (index, value) in one.values.iter().enumerate() {
+                        let height = scale(*value);
+                        let left = index as f32 * group + (group - inner) / 2.0 + s as f32 * bar;
+                        if let Some(rect) = Rect::from_xywh(
+                            left,
+                            baseline - height,
+                            (bar - 1.0).max(1.0),
+                            height.max(0.5),
+                        ) {
+                            pixmap.fill_rect(rect, &brush(palette(s)), Transform::identity(), None);
+                        }
+                    }
+                }
+            } else {
+                for (s, one) in series.iter().enumerate() {
+                    let points: Vec<(f32, f32)> = one
+                        .values
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| (i as f32 * group + group / 2.0, baseline - scale(*v)))
+                        .collect();
+                    let mut path = PathBuilder::new();
+                    for (i, (px, py)) in points.iter().enumerate() {
+                        if i == 0 {
+                            path.move_to(*px, *py);
+                        } else {
+                            path.line_to(*px, *py);
+                        }
+                    }
+                    if let Some(path) = path.finish() {
+                        let stroke = Stroke {
+                            width: 2.0,
+                            ..Stroke::default()
+                        };
+                        pixmap.stroke_path(
+                            &path,
+                            &brush(palette(s)),
+                            &stroke,
+                            Transform::identity(),
+                            None,
+                        );
+                    }
+                    for (px, py) in points {
+                        if let Some(dot) = PathBuilder::from_circle(px, py, 3.0) {
+                            pixmap.fill_path(
+                                &dot,
+                                &brush(palette(s)),
+                                FillRule::Winding,
+                                Transform::identity(),
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let rgba: Vec<u8> = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|pixel| {
+            let c = pixel.demultiply();
+            [c.red(), c.green(), c.blue(), c.alpha()]
+        })
+        .collect();
+    Handle::from_rgba(width.max(1), height.max(1), rgba)
+}
+
+impl EditorState {
+    /// Šířka textu písmem editoru (změřená, nebo odhad, dokud změřená není).
+    pub(super) fn text_width(&self, text: &str, bold: bool) -> f32 {
+        self.text_widths
+            .borrow()
+            .get(&(text.to_owned(), bold))
+            .copied()
+            .unwrap_or_else(|| text.chars().count() as f32 * self.size * 0.55)
+    }
+
+    /// Změří texty výstupů skriptů, které ještě změřené nejsou.
+    pub(super) fn measure_script_texts(&mut self) {
+        let mut wanted: Vec<(String, bool)> = Vec::new();
+        for view in self.scripts.values() {
+            for node in &view.nodes {
+                texts_of(node, &mut wanted);
+            }
+        }
+        wanted.sort();
+        wanted.dedup();
+        wanted.retain(|key| !self.text_widths.borrow().contains_key(key));
+        if wanted.is_empty() {
+            return;
+        }
+        let size = self.size;
+        let attrs = self.family.attrs();
+        let mut system = font_system().write().expect("zámek písem je otrávený");
+        let fs = system.raw();
+        let mut widths = self.text_widths.borrow_mut();
+        for (text, bold) in wanted {
+            let attrs: Attrs<'_> = if bold {
+                attrs.clone().weight(Weight::BOLD)
+            } else {
+                attrs.clone()
+            };
+            let mut buffer = Buffer::new(fs, Metrics::new(size, size * LINE_HEIGHT_FACTOR));
+            buffer.set_size(fs, None, None);
+            buffer.set_text(fs, &text, &attrs, Shaping::Advanced, None);
+            buffer.shape_until_scroll(fs, false);
+            let width = buffer
+                .layout_runs()
+                .map(|run| run.line_w)
+                .fold(0.0, f32::max);
+            widths.insert((text, bold), width);
+        }
+    }
+
+    /// Obrázek grafu dané velikosti (z cache).
+    fn chart_image(
+        &self,
+        kind: ChartKind,
+        labels: &[String],
+        series: &[Series],
+        width: f32,
+        height: f32,
+    ) -> Handle {
+        let (w, h) = (
+            width.max(1.0).round() as u32,
+            height.max(1.0).round() as u32,
+        );
+        let mut hasher = DefaultHasher::new();
+        format!("{kind:?}{labels:?}{series:?}").hash(&mut hasher);
+        (w, h).hash(&mut hasher);
+        let key = hasher.finish();
+        if let Some(handle) = self.charts.borrow().get(&key) {
+            return handle.clone();
+        }
+        let handle = render_chart(kind, labels, series, w, h);
+        let mut charts = self.charts.borrow_mut();
+        if charts.len() >= CHART_CACHE {
+            charts.clear();
+        }
+        charts.insert(key, handle.clone());
+        handle
+    }
+
+    /// Výstup bloku `samar-js` s úvodní ohradou na řádku `line`.
+    pub(super) fn script_block_decorations(&self, line: usize, top: f32, out: &mut Vec<Decor>) {
+        let Some(view) = self.styler.script_block(line) else {
+            return;
+        };
+        let th = self.size * LINE_HEIGHT_FACTOR;
+        let x = CODE_INSET;
+        let width = (self.viewport.width - 2.0 * CODE_INSET).max(0.0);
+        let mut layout = Layout {
+            state: self,
+            out,
+            line,
+            th,
+        };
+        let mut y = top + TOC_PAD;
+        draw_view(&mut layout, view, x, &mut y, width);
+    }
+}
+
+fn draw_view(layout: &mut Layout<'_>, view: &ScriptView, x: f32, y: &mut f32, width: f32) {
+    let th = layout.th;
+    for node in &view.nodes {
+        layout.node(node, x, *y, width);
+        *y += node_height(node, th) + NODE_GAP;
+    }
+    if let Some(error) = &view.error {
+        layout.text(
+            Rectangle::new(Point::new(x, *y), Size::new(width, th)),
+            error,
+            Tone::Error,
+            1.0,
+            false,
+        );
+        *y += th;
+    }
+    if let Some(note) = &view.note {
+        layout.text(
+            Rectangle::new(Point::new(x, *y), Size::new(width, th)),
+            note,
+            Tone::Muted,
+            1.0,
+            false,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colors_from_names_and_hex() {
+        assert_eq!(paint_of("red", 1.0), Some(Paint::Tone(Tone::Error, 1.0)));
+        assert_eq!(
+            paint_of("#ff0000", 0.5),
+            Some(Paint::Rgb(Color {
+                r: 1.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.5
+            }))
+        );
+        assert_eq!(paint_of("nesmysl", 1.0), None);
+        assert_eq!(paint_of("#ff00", 1.0), None);
+        assert_eq!(paint_of("#ééé", 1.0), None);
+        assert_eq!(paint_of("#gg0000", 1.0), None);
+        assert_eq!(format_number(3.0), "3");
+        assert_eq!(format_number(2.5), "2.50");
+    }
+
+    #[test]
+    fn charts_render_pixels_in_the_series_colors() {
+        let series = [Series {
+            name: String::new(),
+            values: vec![1.0, 3.0],
+        }];
+        let labels = ["a".to_owned(), "b".to_owned()];
+        for kind in [ChartKind::Bar, ChartKind::Line, ChartKind::Pie] {
+            let handle = render_chart(kind, &labels, &series, 100, 80);
+            let Handle::Rgba { pixels, .. } = &handle else {
+                panic!("{handle:?}");
+            };
+            let green = pixels
+                .chunks(4)
+                .filter(|p| p[1] == 0xaa && p[0] == 0 && p[3] == 255)
+                .count();
+            assert!(green > 20, "{kind:?}: {green}");
+        }
+    }
+}

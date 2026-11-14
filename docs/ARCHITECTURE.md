@@ -279,6 +279,10 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
   `state`, `open()`, `ui.text()`, `console.log()`; aplikace (`app/scripts.rs`, modul `scripts`)
   počítá bloky otevřené poznámky nad stránkami z indexu (`Index::pages`) a výsledky drží v cache,
   po změně dat je přepočítá. Moduly se importují z `.samar/scripts/`. Chyba je v bloku s řádkem.
+- **UI prvky** ([ADR 0030](adr/0030-ui-prvky-skriptu.md)): `ui.text`, `ui.header`, `ui.list`,
+  `ui.table`, `ui.card`, `ui.grid`, `ui.link`, `ui.progress`, `ui.heatmap`, `ui.chart`
+  (bar/line/pie), `ui.input` a `ui.button` (obsluha s `open()`, `setState()`, `run()`). Editor
+  je kreslí dekoracemi (`editor_view/state/script_ui.rs`), grafy přes tiny-skia.
 - Skript **nemá DOM**. Vrací popis UI (`ui.table`, `ui.list`, `ui.progress`, `ui.grid`,
   `ui.chart`, `ui.heatmap`, `ui.input`…), který Samar nativně vykreslí.
 - API: `vault` (pages, read, search), `here` (aktuální poznámka), `tasks`, `ui`, `open()`.

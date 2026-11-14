@@ -229,11 +229,11 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Chybová hlášení přímo v poznámce (řádek, zpráva)
 
 ### 5.2 Nativní UI prvky pro skripty
-- [ ] `ui.table`, `ui.list`, `ui.grid`, `ui.card`, `ui.link`, `ui.header`
-- [ ] `ui.input`, `ui.button` (interaktivní prvky)
-- [ ] `ui.progress`: barva podle hodnoty (Advanced Progress Bars, ProgressBar)
-- [ ] `ui.heatmap` (Heatmap Tracker)
-- [ ] `ui.chart`: sloupcový, čárový, koláčový
+- [x] `ui.table`, `ui.list`, `ui.grid`, `ui.card`, `ui.link`, `ui.header`
+- [x] `ui.input`, `ui.button` (interaktivní prvky)
+- [x] `ui.progress`: barva podle hodnoty (Advanced Progress Bars, ProgressBar)
+- [x] `ui.heatmap` (Heatmap Tracker)
+- [x] `ui.chart`: sloupcový, čárový, koláčový
 
 ### 5.3 Deklarativní bloky
 - [ ] Blok `query`: tabulka, seznam nebo karty nad indexem bez psaní JS (Dataview)

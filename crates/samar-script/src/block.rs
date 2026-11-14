@@ -65,6 +65,9 @@ pub struct ScriptInput {
     pub here: Option<String>,
     /// Hodnoty interaktivních prvků bloku (`state`).
     pub state: BTreeMap<String, String>,
+    /// Skript běží kvůli kliknutí na tlačítko s tímto pořadím (`ui.button`): po doběhnutí se
+    /// zavolá jeho obsluha.
+    pub event: Option<usize>,
 }
 
 /// Nález fulltextu.
@@ -84,11 +87,106 @@ pub trait Host {
     fn module(&self, name: &str) -> Result<String, String>;
 }
 
+/// Kus textu: prostý text, nebo odkaz na poznámku (`ui.link`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum Inline {
+    Text(String),
+    Link { target: String, label: String },
+}
+
+impl Inline {
+    /// Text, jak se ukáže.
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Text(text) => text,
+            Self::Link { label, .. } => label,
+        }
+    }
+}
+
+/// Karta (`ui.card`, položka `ui.grid`): titulek a řádky obsahu.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Card {
+    #[serde(default)]
+    pub title: Vec<Inline>,
+    #[serde(default)]
+    pub body: Vec<Vec<Inline>>,
+}
+
+/// Druh grafu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChartKind {
+    Bar,
+    Line,
+    Pie,
+}
+
+/// Řada hodnot grafu.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Series {
+    #[serde(default)]
+    pub name: String,
+    pub values: Vec<f64>,
+}
+
 /// Uzel výstupu skriptu.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Node {
-    Text { text: String },
+    /// Řádek textu (`ui.text`, `console.log`), může obsahovat odkazy.
+    Text {
+        parts: Vec<Inline>,
+    },
+    /// Nadpis úrovně 1–6.
+    Header {
+        level: u8,
+        text: String,
+    },
+    List {
+        items: Vec<Vec<Inline>>,
+        ordered: bool,
+    },
+    Table {
+        headers: Vec<String>,
+        rows: Vec<Vec<Vec<Inline>>>,
+    },
+    Card(Card),
+    Grid {
+        columns: usize,
+        cards: Vec<Card>,
+    },
+    /// Průběh 0–1; barva podle hodnoty, nebo `color` (`#rrggbb`, název tónu).
+    Progress {
+        value: f64,
+        label: String,
+        color: Option<String>,
+    },
+    /// Hodnoty po dnech (`RRRR-MM-DD`), posledních nejvýš 53 týdnů.
+    Heatmap {
+        days: Vec<(String, f64)>,
+        label: String,
+        color: Option<String>,
+    },
+    Chart {
+        kind: ChartKind,
+        title: String,
+        labels: Vec<String>,
+        series: Vec<Series>,
+    },
+    /// Textové pole navázané na `state[key]`.
+    Input {
+        key: String,
+        label: String,
+        placeholder: String,
+        value: String,
+    },
+    /// Tlačítko; `index` je pořadí tlačítka v bloku (obsluha se volá při kliknutí).
+    Button {
+        label: String,
+        index: usize,
+    },
 }
 
 /// Akce, kterou skript žádá po aplikaci.
@@ -97,6 +195,10 @@ pub enum Node {
 pub enum Action {
     /// Otevřít poznámku (`open()`).
     Open { target: String },
+    /// Nastavit hodnotu `state[key]` (`setState`) a blok spočítat znovu.
+    Set { key: String, value: String },
+    /// Spustit příkaz aplikace podle jména akce (`run("daily-note")`).
+    Command { id: String },
 }
 
 /// Chyba skriptu s řádkem v bloku (od 1), je-li známý.
@@ -278,6 +380,14 @@ pub fn run_block(
             .catch(&ctx);
         if let Err(caught) = result {
             output.error = Some(script_error(&caught, Instant::now() > deadline, limits));
+        } else if let Some(index) = input.event {
+            // Obsluha tlačítka běží až po vykreslení celého bloku.
+            let fired = ctx
+                .eval::<(), _>(format!("globalThis.__fire({index})"))
+                .catch(&ctx);
+            if let Err(caught) = fired {
+                output.error = Some(script_error(&caught, Instant::now() > deadline, limits));
+            }
         }
         // Výstup a akce i po chybě (co skript stihl).
         let collected: Option<String> = ctx
@@ -370,6 +480,7 @@ mod tests {
             }],
             here: Some("C.md".into()),
             state: BTreeMap::new(),
+            event: None,
         }
     }
 
@@ -381,7 +492,10 @@ mod tests {
         output
             .nodes
             .iter()
-            .map(|Node::Text { text }| text.clone())
+            .filter_map(|node| match node {
+                Node::Text { parts } => Some(parts.iter().map(Inline::label).collect()),
+                _ => None,
+            })
             .collect()
     }
 
@@ -440,6 +554,140 @@ ui.text(vault.pages(p => p.props.stav === "").map(p => p.link));
         assert_eq!(error.line, Some(2));
         let out = run("throw 'jen text';");
         assert!(out.error.unwrap().message.contains("jen text"));
+    }
+
+    #[test]
+    fn ui_nodes_describe_tables_cards_charts_and_controls() {
+        let out = run(r##"
+const ps = vault.pages({ folder: "Projekty" });
+ui.header("Přehled");
+ui.text("Projekt", ui.link(ps[0]), "a", ui.link("C", "céčko"));
+ui.list(ps.map(p => [ui.link(p), " – ", p.props.stav]), { ordered: true });
+ui.table(["Poznámka", "Stav"], ps.map(p => [ui.link(p), p.props.stav]));
+ui.card("Karta", "a\nb");
+ui.grid(ps.map(p => ({ title: ui.link(p), body: [p.props.stav] })), { columns: 2 });
+ui.progress(3, { max: 4 });
+ui.progress(0.2, { label: "málo", color: "#ff0000" });
+ui.heatmap({ "2026-11-01": 2, "2026-11-03": 5 });
+ui.chart({ type: "pie", labels: ["a", "b"], values: [1, "2"] });
+const q = ui.input("hledat", { placeholder: "slovo" });
+ui.button("Otevřít A", () => open("Projekty/A.md"));
+"##);
+        assert_eq!(out.error, None, "{out:?}");
+        let link = |target: &str, label: &str| Inline::Link {
+            target: target.into(),
+            label: label.into(),
+        };
+        assert_eq!(
+            out.nodes[0],
+            Node::Header {
+                level: 2,
+                text: "Přehled".into()
+            }
+        );
+        let Node::Text { parts } = &out.nodes[1] else {
+            panic!("{:?}", out.nodes[1]);
+        };
+        assert_eq!(parts[2], link("Projekty/A.md", "A"));
+        assert_eq!(parts[6], link("C.md", "céčko"));
+        let Node::Table { headers, rows } = &out.nodes[3] else {
+            panic!();
+        };
+        assert_eq!(headers, &["Poznámka", "Stav"]);
+        assert_eq!(rows[1][1], [Inline::Text("běží".into())]);
+        let Node::Card(card) = &out.nodes[4] else {
+            panic!();
+        };
+        assert_eq!(card.body.len(), 2);
+        assert!(matches!(&out.nodes[5], Node::Grid { columns: 2, cards } if cards.len() == 2));
+        assert_eq!(
+            out.nodes[6],
+            Node::Progress {
+                value: 0.75,
+                label: "75 %".into(),
+                color: None
+            }
+        );
+        assert!(
+            matches!(&out.nodes[8], Node::Heatmap { days, .. } if days.len() == 2 && days[1].1 == 5.0)
+        );
+        assert!(
+            matches!(&out.nodes[9], Node::Chart { kind: ChartKind::Pie, series, .. } if series[0].values == [1.0, 2.0])
+        );
+        assert_eq!(
+            out.nodes[10],
+            Node::Input {
+                key: "hledat".into(),
+                label: "hledat".into(),
+                placeholder: "slovo".into(),
+                value: String::new()
+            }
+        );
+        assert_eq!(
+            out.nodes[11],
+            Node::Button {
+                label: "Otevřít A".into(),
+                index: 0
+            }
+        );
+        // Bez kliknutí se obsluha nevolá.
+        assert!(out.actions.is_empty());
+    }
+
+    #[test]
+    fn a_click_runs_the_button_handler_with_state() {
+        let source = r#"
+const n = Number(state.n || 0);
+ui.text(`n = ${n}`, ui.input("jméno"));
+ui.button("+1", () => setState("n", n + 1));
+ui.button("Otevřít", { open: "C.md" });
+ui.button("Denní", { command: "daily-note", set: { n: 0 } });
+"#;
+        let mut data = input();
+        data.state.insert("n".into(), "4".into());
+        data.state.insert("jméno".into(), "Eva".into());
+        data.event = Some(0);
+        let out = run_block(source, &data, Rc::new(TestHost), Limits::default());
+        assert_eq!(texts(&out), ["n = 4 Eva"]);
+        assert_eq!(
+            out.actions,
+            [Action::Set {
+                key: "n".into(),
+                value: "5".into()
+            }]
+        );
+        data.event = Some(1);
+        let out = run_block(source, &data, Rc::new(TestHost), Limits::default());
+        assert_eq!(
+            out.actions,
+            [Action::Open {
+                target: "C.md".into()
+            }]
+        );
+        data.event = Some(2);
+        let out = run_block(source, &data, Rc::new(TestHost), Limits::default());
+        assert_eq!(
+            out.actions,
+            [
+                Action::Command {
+                    id: "daily-note".into()
+                },
+                Action::Set {
+                    key: "n".into(),
+                    value: "0".into()
+                }
+            ]
+        );
+        // Chyba v obsluze se ohlásí.
+        let mut broken = input();
+        broken.event = Some(0);
+        let out = run_block(
+            "ui.button('x', () => nic());",
+            &broken,
+            Rc::new(TestHost),
+            Limits::default(),
+        );
+        assert!(out.error.unwrap().message.contains("ReferenceError"));
     }
 
     #[test]

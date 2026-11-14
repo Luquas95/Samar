@@ -16,7 +16,7 @@ use samar_core::EditorMode;
 use samar_md::StatusKind;
 
 use super::links::HoverLink;
-use super::state::{Action, Decor, EditorState, Motion, TaskRect, Tone};
+use super::state::{Action, Align, Decor, EditorState, Motion, Paint, ScriptHit, TaskRect, Tone};
 
 /// Barvy widgetu z tématu.
 #[derive(Debug, Clone, Copy)]
@@ -171,6 +171,17 @@ impl<Message> EditorWidget<'_, Message> {
                 Decor::TaskEntry {
                     rect, path, line, ..
                 } if rect.contains(point) => Some(Action::QueryOpen { path, line }),
+                _ => None,
+            })
+    }
+
+    /// Odkaz, tlačítko nebo pole výstupu skriptu pod bodem.
+    fn script_hit_at(&self, point: Point) -> Option<ScriptHit> {
+        self.state
+            .decorations()
+            .into_iter()
+            .find_map(|decor| match decor {
+                Decor::Hit { rect, hit } if rect.contains(point) => Some(hit),
                 _ => None,
             })
     }
@@ -339,6 +350,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                         if let Some(line) = self.toc_at(point) {
                             local.dragging = false;
                             publish(shell, Action::GotoLine(line));
+                            shell.capture_event();
+                            return;
+                        }
+                        if let Some(hit) = self.script_hit_at(point) {
+                            local.dragging = false;
+                            publish(shell, Action::Script(hit));
                             shell.capture_event();
                             return;
                         }
@@ -694,6 +711,67 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                             );
                         }
                     }
+                    Decor::Fill { rect, paint } => {
+                        let color = match paint {
+                            Paint::Tone(tone, alpha) => {
+                                let mut color = self.colors.tone(tone);
+                                color.a *= alpha;
+                                color
+                            }
+                            Paint::Rgb(color) => color,
+                        };
+                        renderer.fill_quad(
+                            Quad {
+                                bounds: rect + offset,
+                                border: iced::Border {
+                                    radius: 2.0.into(),
+                                    ..iced::Border::default()
+                                },
+                                ..Quad::default()
+                            },
+                            Background::Color(color),
+                        );
+                    }
+                    Decor::Picture { rect, handle } => {
+                        renderer.draw_image(Image::new(handle), rect + offset, bounds);
+                    }
+                    Decor::Hit { .. } => {}
+                    Decor::Text {
+                        rect,
+                        text,
+                        tone,
+                        scale,
+                        bold,
+                        align,
+                    } => {
+                        let mut font = self.state.font();
+                        if bold {
+                            font.weight = iced::font::Weight::Bold;
+                        }
+                        let (align_x, x) = match align {
+                            Align::Left => (Alignment::Left, rect.x),
+                            Align::Center => (Alignment::Center, rect.x + rect.width / 2.0),
+                        };
+                        renderer.fill_text(
+                            Text {
+                                content: text,
+                                bounds: rect.size(),
+                                size: (self.state.font_size() * scale).into(),
+                                line_height: LineHeight::Absolute(rect.height.into()),
+                                font,
+                                align_x,
+                                align_y: iced::alignment::Vertical::Center,
+                                shaping: Shaping::Advanced,
+                                wrapping: Wrapping::None,
+                            },
+                            Point::new(x, rect.y + rect.height / 2.0) + offset,
+                            self.colors.tone(tone),
+                            rect.intersection(&Rectangle::new(Point::ORIGIN, bounds.size()))
+                                .map_or(bounds, |clip| clip + offset)
+                                .intersection(&bounds)
+                                .unwrap_or_default(),
+                        );
+                    }
                     Decor::Label {
                         rect,
                         text,
@@ -764,6 +842,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 || self.copy_at(point).is_some()
                 || self.toc_at(point).is_some()
                 || self.query_task_at(point).is_some()
+                || self.script_hit_at(point).is_some()
                 || (follows_links && self.state.link_at_point(point).is_some())
         });
         if over_task {
