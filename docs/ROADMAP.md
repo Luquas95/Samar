@@ -242,11 +242,11 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Pohledy nad poznámkami jako soubory (Bases): tabulka, karty, filtry, vzorce
 
 ### 5.4 Wasm
-- [ ] WIT rozhraní `samar:api`
-- [ ] wasmtime host, AOT cache modulů
-- [ ] Oprávnění rozšíření (čtení, zápis, síť) v `config.toml`
-- [ ] Ukázkové rozšíření v Rustu
-- [ ] Vlastní typ bloku z Wasm rozšíření
+- [x] WIT rozhraní `samar:api`
+- [x] wasmtime host, AOT cache modulů
+- [x] Oprávnění rozšíření (čtení, zápis, síť) v `config.toml`
+- [x] Ukázkové rozšíření v Rustu
+- [x] Vlastní typ bloku z Wasm rozšíření
 
 **Hotovo, když** dashboard projektu s průběhem a tabulkou stavů (dnešní `_stav.md`) jde napsat jako `samar-js` blok.
 

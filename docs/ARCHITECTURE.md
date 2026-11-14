@@ -107,7 +107,7 @@ statblocks = false
   `task-views`, `time`, `kanban`, `toc`, `outline`, `properties`, `tags`, `tables`,
   `highlightr`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`,
   `templates`, `daily-notes`, `calendar`, `linter`, `history`, `meta-edit`, `note-composer`,
-  `importer`, `scripts`, `declarative`.
+  `importer`, `scripts`, `declarative`, `extensions`.
   Modul registruje (`register`) příkazy, panely, bloky a události; registr skryje příkazy
   a zkratky vypnutých modulů, jejich záložky panelu, a jejich bloky vykreslí jako kód. Za běhu
   se přepíná v paletě („Modul: zapnout/vypnout …“), změna se zapíše do `[modules]`.
@@ -297,6 +297,10 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 - Napsat se dá v čemkoli, co umí Component Model (Rust, Go, AssemblyScript, JS přes componentize-js).
 - Hodí se na výkonnější věci: vlastní renderery bloků, importéry, integrace (Jira…).
 - Moduly se kompilují dopředu a ukládají do cache, takže start zůstává rychlý.
+- **Implementace** ([ADR 0032](adr/0032-wasm-rozsireni.md)): WIT `crates/samar-script/wit/samar-api.wit`,
+  host `samar_script::Extensions` (wasmtime 38, WASI p2 bez souborů, palivo a limity paměti),
+  cache v `$XDG_CACHE_HOME/samar/wasm`, rozšíření v `.samar/extensions/*.wasm` s oprávněními
+  `[extensions.název] read, write, network`; ukázka `extensions/samar-slova` (blok `slova`).
 - Nejde o „pluginy“ ve stylu Obsidianu: nemají přístup k vnitřku aplikace,
   jen k definovanému API.
 
