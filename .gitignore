@@ -13,3 +13,6 @@
 
 # Konfigurace vaultu vzniká při otevření testovacího vaultu
 fixtures/vault/.samar/
+
+# Sestavení ukázkových rozšíření
+extensions/*/target/

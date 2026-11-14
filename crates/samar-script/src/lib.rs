@@ -6,6 +6,8 @@
 
 mod block;
 mod declarative;
+#[cfg(feature = "wasm")]
+mod wasm;
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -15,6 +17,8 @@ pub use block::{
     Series, TaskInfo, module_name, run_block,
 };
 pub use declarative::{CompileError, DECLARATIVE, compile};
+#[cfg(feature = "wasm")]
+pub use wasm::{ExtensionHost, Extensions, PageData, Permissions};
 
 use rquickjs::{CatchResultExt, Coerced, Context, Ctx, IntoJs, Object, Runtime};
 
