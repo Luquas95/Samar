@@ -5,6 +5,7 @@
 //! (QuickJS bez modulů `std`/`os`) a běh je omezený časem i pamětí.
 
 mod block;
+mod declarative;
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -13,6 +14,7 @@ pub use block::{
     Action, BlockOutput, Card, ChartKind, Hit, Host, Inline, Node, Page, ScriptError, ScriptInput,
     Series, TaskInfo, module_name, run_block,
 };
+pub use declarative::{CompileError, DECLARATIVE, compile};
 
 use rquickjs::{CatchResultExt, Coerced, Context, Ctx, IntoJs, Object, Runtime};
 
