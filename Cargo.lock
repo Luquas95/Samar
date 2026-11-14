@@ -3278,8 +3278,10 @@ dependencies = [
  "samar-index",
  "samar-md",
  "samar-query",
+ "samar-script",
  "samar-template",
  "samar-theme",
+ "serde_json",
  "tempfile",
  "toml",
 ]
@@ -3355,6 +3357,9 @@ name = "samar-script"
 version = "0.1.0"
 dependencies = [
  "rquickjs",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

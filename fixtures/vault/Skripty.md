@@ -1,17 +1,29 @@
 # Skripty
 
-Bloky skriptů zatím nejsou implementované (fáze 5). Ukázky slouží jako cílová syntaxe.
+Blok `samar-js` je JavaScript (QuickJS) nad poznámkami a úkoly vaultu: `vault.pages()`,
+`vault.read()`, `vault.search()`, `here`, `tasks`, `open()`. Výstup píše `ui.text()`
+a `console.log()`; chyba se ukáže přímo v bloku s číslem řádku. Sdílené moduly jsou
+ve `.samar/scripts/` (`import { x } from "util"`).
 
 ## samar-js
 
 ```samar-js
 const pages = vault.pages({ folder: "Projekty" });
-const done = pages.filter(p => p.tags.includes("stav/hotovo")).length;
-ui.progress(done / pages.length, { label: `${done}/${pages.length} hotovo` });
-ui.table(["Poznámka", "Tagy"], pages.map(p => [ui.link(p), p.tags.join(", ")]));
+ui.text(`Projekty: ${pages.length} poznámek`);
+for (const p of pages) ui.text(`• ${p.name} (${p.tags.join(", ") || "bez tagů"})`);
+const open = tasks.filter(t => !t.done && !t.cancelled);
+ui.text(`Otevřené úkoly ve vaultu: ${open.length}, s termínem: ${open.filter(t => t.due).length}`);
+ui.text(`Tahle poznámka: ${here.name}, upravena ${here.mtime.slice(0, 10)}`);
 ```
 
-## Deklarativní bloky
+## Chyba v bloku
+
+```samar-js
+ui.text("tohle se vypíše");
+neexistujici_funkce();
+```
+
+## Cílová syntaxe (fáze 5.2 a 5.3)
 
 ```query
 table title, tags

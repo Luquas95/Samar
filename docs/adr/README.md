@@ -32,6 +32,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0026](0026-sablony-dvoufazove-vyplneni-a-quickjs.md) | Šablony se vyplňují ve dvou fázích, JS v šabloně běží v QuickJS, šablona podle složky v `[[templates.rule]]` | Přijato |
 | [0027](0027-denni-tydenni-a-mesicni-poznamky-kalendar.md) | Denní, týdenní a měsíční poznámky = složka + datum ve formátu moment.js + šablona; kalendář v pravém panelu | Přijato |
 | [0028](0028-udrzba-linter-historie-skladani-vlastnosti-import.md) | Údržba: Linter při Ctrl+S, historie verzí v `.samar/history`, skládání poznámek, hromadné vlastnosti a import přes šablony | Přijato |
+| [0029](0029-bloky-samar-js-quickjs.md) | Bloky `samar-js`: ES modul v QuickJS nad snímkem dat z indexu, výsledky počítá aplikace | Přijato |
 
 ## Jak přidat ADR
 

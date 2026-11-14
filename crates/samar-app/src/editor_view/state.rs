@@ -22,6 +22,7 @@ use samar_md::{
 use super::embeds::{EmbedKey, EmbedStore, Embedded};
 use super::images::{ImageLoader, LoadedImage};
 use super::links::{HoverLink, LinkIndex, LinkRequest, LinkSpan};
+use super::syntax::ScriptResults;
 use super::syntax::{EMBED_INSET, EMBED_PAD, Env, QueryRow, Styler, SyntaxColors, TablePart};
 
 /// Výška řádku jako násobek velikosti písma.
@@ -116,6 +117,8 @@ pub enum Action {
 /// Barva dekorace bloku; widget ji převede na barvu z tématu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
+    /// Barva textu.
+    Normal,
     Muted,
     Accent,
     Warning,
@@ -344,6 +347,8 @@ pub struct EditorState {
     task_request: Option<TaskRequest>,
     /// Jazyky bloků, které se vykreslují (zapnuté moduly); ostatní jsou obyčejný kód.
     blocks: Arc<BTreeSet<&'static str>>,
+    /// Výsledky bloků `samar-js` podle zdroje (počítá je aplikace).
+    scripts: Arc<ScriptResults>,
 }
 
 /// Požadavek z výsledku bloku `tasks` na úkol v poznámce `path` na řádku `line`.
@@ -366,6 +371,7 @@ struct Carried {
     tasks: Arc<TaskSettings>,
     note_path: Option<Arc<str>>,
     blocks: Arc<BTreeSet<&'static str>>,
+    scripts: Arc<ScriptResults>,
 }
 
 impl Default for Carried {
@@ -374,7 +380,8 @@ impl Default for Carried {
             images: None,
             tasks: Arc::default(),
             note_path: None,
-            blocks: Arc::new(BTreeSet::from(["tasks", "toc"])),
+            blocks: Arc::new(BTreeSet::from(["tasks", "toc", "samar-js"])),
+            scripts: Arc::default(),
         }
     }
 }
@@ -402,6 +409,7 @@ impl EditorState {
             tasks,
             note_path,
             blocks,
+            scripts,
         } = carried;
         let viewport = Size::new(800.0, 600.0);
         let editor = Editor::new(text);
@@ -427,6 +435,7 @@ impl EditorState {
                 tasks: tasks.clone(),
                 note: note_path.clone(),
                 blocks: blocks.clone(),
+                scripts: scripts.clone(),
             };
             styler.rehighlight(&mut buffer, &env, 0, usize::MAX);
             styler.align_tables(&mut buffer, fs, &env);
@@ -460,6 +469,7 @@ impl EditorState {
             note_path,
             task_request: None,
             blocks,
+            scripts,
         };
         state.refresh_look();
         state
@@ -527,6 +537,7 @@ impl EditorState {
             tasks: self.tasks.clone(),
             note: self.note_path.clone(),
             blocks: self.blocks.clone(),
+            scripts: self.scripts.clone(),
         }
     }
 
@@ -593,6 +604,7 @@ impl EditorState {
                     tasks: self.tasks.clone(),
                     note_path: self.note_path.clone(),
                     blocks: self.blocks.clone(),
+                    scripts: self.scripts.clone(),
                 },
             )
         };
@@ -1387,16 +1399,52 @@ impl EditorState {
         self.task_request.take()
     }
 
-    /// Přepočítá výsledky bloků `tasks` (nová data úkolů, jiná poznámka).
+    /// Přepočítá výsledky bloků `tasks` a `samar-js` (nová data, jiná poznámka).
     fn refresh_task_blocks(&mut self) {
         let mut styler = std::mem::take(&mut self.styler);
         let env = self.env();
         self.with_buffer(|buffer, fs, _, _| {
-            if styler.refresh_task_blocks(buffer, &env) {
+            let tasks = styler.refresh_task_blocks(buffer, &env);
+            if styler.refresh_script_blocks(buffer, &env) || tasks {
                 buffer.shape_until_scroll(fs, false);
             }
         });
         self.styler = styler;
+    }
+
+    /// Zdroje bloků `samar-js` v poznámce (bez opakování), aby je aplikace spočítala.
+    pub fn script_sources(&self) -> Vec<String> {
+        let mut sources: Vec<String> = self
+            .styler
+            .script_sources()
+            .map(|(_, source)| source.to_owned())
+            .collect();
+        sources.sort();
+        sources.dedup();
+        sources
+    }
+
+    /// Řádek úvodní ohrady prvního bloku `samar-js` se zdrojem `source`.
+    pub fn script_line(&self, source: &str) -> Option<usize> {
+        self.styler
+            .script_sources()
+            .find(|(_, s)| *s == source)
+            .map(|(line, _)| line)
+    }
+
+    /// Výsledky bloků `samar-js`, které editor právě má.
+    #[cfg(test)]
+    pub fn scripts(&self) -> &ScriptResults {
+        &self.scripts
+    }
+
+    /// Výsledky bloků `samar-js` (podle zdroje); bloky se přestylují.
+    pub fn set_scripts(&mut self, scripts: Arc<ScriptResults>) {
+        if self.scripts == scripts {
+            return;
+        }
+        self.scripts = scripts;
+        self.refresh_task_blocks();
     }
 
     pub fn tasks(&self) -> &Arc<TaskSettings> {
@@ -1746,6 +1794,9 @@ impl EditorState {
                 Some(LineBlock::FenceOpen) if self.styler.task_block(line).is_some() => {
                     self.task_block_decorations(line, top, &mut out);
                 }
+                Some(LineBlock::FenceOpen) if self.styler.script_block(line).is_some() => {
+                    self.script_block_decorations(line, top, &mut out);
+                }
                 Some(LineBlock::FenceOpen) => {
                     let text_height = run.line_height;
                     let inset = CODE_INSET;
@@ -1871,6 +1922,29 @@ impl EditorState {
                 rect: Rectangle::new(Point::new(x, y), Size::new(width - x, text_height)),
                 text: item.text.clone(),
                 line: item.line,
+            });
+            y += text_height;
+        }
+    }
+
+    /// Výstup bloku `samar-js` s úvodní ohradou na řádku `line`.
+    fn script_block_decorations(&self, line: usize, top: f32, out: &mut Vec<Decor>) {
+        let Some(view) = self.styler.script_block(line) else {
+            return;
+        };
+        let width = self.viewport.width;
+        let text_height = self.size * LINE_HEIGHT_FACTOR;
+        let mut y = top + TOC_PAD;
+        for row in &view.rows {
+            out.push(Decor::Label {
+                rect: Rectangle::new(
+                    Point::new(CODE_INSET, y),
+                    Size::new(width - CODE_INSET, text_height),
+                ),
+                text: row.text().to_owned(),
+                tone: row.tone(),
+                bold: false,
+                fold: None,
             });
             y += text_height;
         }
