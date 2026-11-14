@@ -132,6 +132,9 @@
     else if (handler && typeof handler === "object") {
       if (handler.open !== undefined) globalThis.open(handler.open);
       if (handler.command !== undefined) globalThis.run(handler.command);
+      if (handler.template !== undefined) {
+        actions.push({ type: "template", name: String(handler.template) });
+      }
       if (handler.set && typeof handler.set === "object") {
         for (const [key, value] of Object.entries(handler.set)) globalThis.setState(key, value);
       }
@@ -284,6 +287,257 @@
   };
   globalThis.ui = ui;
   globalThis.__show = show;
+
+  // ---- Deklarativní bloky (ADR 0031) ----
+  const pad = (n) => String(n).padStart(2, "0");
+  const dateText = (d) =>
+    d.getHours() || d.getMinutes()
+      ? `${day(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+      : day(d);
+  const fileOf = (p) =>
+    Object.freeze({
+      name: p.name,
+      basename: p.name,
+      path: p.path,
+      folder: p.folder,
+      ext: "md",
+      title: p.title,
+      mtime: new Date(p.mtime),
+      size: p.size,
+      tags: p.tags,
+      link: ui.link(p),
+      hasTag: (...names) => names.some((n) => p.hasTag(n)),
+      inFolder: (folder) => {
+        const f = String(folder).replace(/^\/+|\/+$/g, "");
+        return f === "" || p.path.startsWith(f + "/");
+      },
+      hasProperty: (key) => Object.prototype.hasOwnProperty.call(p.props, key),
+    });
+  // Rozsah výrazu: vlastnosti poznámky jménem, `file`, `note`, `formula`, `this`; neznámé jméno,
+  // které není globální, je `undefined` (ne chyba).
+  const scopeOf = (p, formula) => {
+    const target = Object.assign(Object.create(null), p.props, {
+      file: fileOf(p),
+      note: p.props,
+      formula,
+      this: globalThis.here ? fileOf(globalThis.here) : null,
+    });
+    return new Proxy(target, {
+      has: (t, key) => typeof key === "string" && (key in t || !(key in globalThis)),
+      get: (t, key) => (typeof key === "string" ? t[key] : undefined),
+    });
+  };
+  const compiled = new Map();
+  const expr = (code) => {
+    let fn = compiled.get(code);
+    if (!fn) {
+      fn = new Function("__s", `with (__s) { return (${code}); }`);
+      compiled.set(code, fn);
+    }
+    return fn;
+  };
+  const cell = (value) => {
+    if (value === undefined || value === null) return "";
+    if (value && value.__link) return value;
+    if (value instanceof Date) return dateText(value);
+    if (Array.isArray(value)) {
+      return value.map((v) => (v instanceof Date ? dateText(v) : show(v))).join(", ");
+    }
+    if (typeof value === "boolean") return value ? "ano" : "ne";
+    return show(value);
+  };
+  const plain = (value) => {
+    const c = cell(value);
+    return c && c.__link ? c.label : c;
+  };
+  const compare = (a, b) => {
+    if (a === b) return 0;
+    if (a === undefined || a === null || a === "") return 1;
+    if (b === undefined || b === null || b === "") return -1;
+    if (a instanceof Date && b instanceof Date) return a - b;
+    const na = Number(a);
+    const nb = Number(b);
+    if (Number.isFinite(na) && Number.isFinite(nb) && String(a).trim() !== "" && String(b).trim() !== "") {
+      return na - nb;
+    }
+    // QuickJS nemá Intl: porovnání bez diakritiky a velikosti písmen, pak přesně.
+    const fold = (v) =>
+      String(plain(v))
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase();
+    const fa = fold(a);
+    const fb = fold(b);
+    if (fa !== fb) return fa < fb ? -1 : 1;
+    return String(plain(a)) < String(plain(b)) ? -1 : 1;
+  };
+  const sortRows = (rows, sort, scope) => {
+    if (!sort || !sort.length) return rows;
+    const keys = sort.map((s) => ({ fn: expr(s.expr), desc: s.desc }));
+    return rows
+      .map((row) => ({ row, values: keys.map((k) => k.fn(scope(row))) }))
+      .sort((a, b) => {
+        for (let i = 0; i < keys.length; i += 1) {
+          const c = compare(a.values[i], b.values[i]);
+          if (c !== 0) return keys[i].desc ? -c : c;
+        }
+        return 0;
+      })
+      .map((item) => item.row);
+  };
+  const columnName = (name) =>
+    ({ "file.name": "Název", "file.path": "Cesta", "file.folder": "Složka", "file.mtime": "Upraveno", "file.size": "Velikost", "file.tags": "Tagy", "file.link": "Odkaz" })[name] ||
+    String(name).replace(/^(note|formula)\./, "");
+  const nothing = () => ui.text("Žádné poznámky.");
+
+  globalThis.__query = (spec) => {
+    const from = spec.from ? expr(spec.from) : null;
+    const wheres = spec.where.map(expr);
+    const scope = (p) => scopeOf(p, {});
+    let rows = pages.filter((p) => {
+      const s = scope(p);
+      return (!from || from(s)) && wheres.every((w) => w(s));
+    });
+    rows = sortRows(rows, spec.sort, scope);
+    if (spec.limit !== null) rows = rows.slice(0, spec.limit);
+    const fields = spec.fields.map((f) => ({ name: f.name, get: expr(f.expr) }));
+    const values = (p) => {
+      const s = scope(p);
+      return fields.map((f) => cell(f.get(s)));
+    };
+    if (!rows.length) return nothing();
+    if (spec.kind === "table") {
+      ui.table(["Poznámka", ...fields.map((f) => f.name)], rows.map((p) => [ui.link(p), ...values(p)]));
+    } else if (spec.kind === "cards") {
+      ui.grid(
+        rows.map((p) => ({
+          title: ui.link(p),
+          body: fields.map((f, i) => `${f.name}: ${plain(values(p)[i])}`),
+        })),
+        { columns: 3 },
+      );
+    } else {
+      ui.list(
+        rows.map((p) => {
+          const parts = [ui.link(p)];
+          values(p).forEach((v, i) => parts.push(i === 0 ? " – " : ", ", v));
+          return parts;
+        }),
+      );
+    }
+  };
+
+  globalThis.__base = (spec) => {
+    const formulas = Object.entries(spec.formulas).map(([name, code]) => [name, expr(code)]);
+    const scope = (p) => {
+      const formula = {};
+      const s = scopeOf(p, formula);
+      for (const [name, fn] of formulas) {
+        try {
+          formula[name] = fn(s);
+        } catch (error) {
+          formula[name] = `chyba: ${error.message}`;
+        }
+      }
+      return s;
+    };
+    const scopes = new Map(pages.map((p) => [p.path, scope(p)]));
+    const of = (p) => scopes.get(p.path);
+    const global = spec.filter ? expr(spec.filter) : null;
+    const base = pages.filter((p) => !global || global(of(p)));
+    for (const view of spec.views) {
+      const local = view.filter ? expr(view.filter) : null;
+      let rows = base.filter((p) => !local || local(of(p)));
+      rows = sortRows(rows, view.sort, of);
+      if (view.limit !== null && view.limit !== undefined) rows = rows.slice(0, view.limit);
+      if (spec.views.length > 1 || view.name) ui.header(view.name || view.type, 3);
+      if (!rows.length) {
+        nothing();
+        continue;
+      }
+      const columns = view.order.map((c) => ({ expr: c.expr, name: columnName(c.name), get: expr(c.expr) }));
+      const value = (column, p) =>
+        column.expr === "file.name" ? ui.link(p) : cell(column.get(of(p)));
+      if (view.type === "cards") {
+        ui.grid(
+          rows.map((p) => ({
+            title: ui.link(p),
+            body: columns
+              .filter((c) => c.expr !== "file.name")
+              .map((c) => `${c.name}: ${plain(value(c, p))}`),
+          })),
+          { columns: view.columns || 3 },
+        );
+      } else {
+        ui.table(
+          columns.map((c) => c.name),
+          rows.map((p) => columns.map((c) => value(c, p))),
+        );
+      }
+    }
+  };
+
+  // Poznámky ve složce nebo s tagem (`this` = poznámka s blokem).
+  const scoped = (spec) => (path) => {
+    const p = byPath.get(path);
+    if (spec.folder !== undefined) {
+      const f = String(spec.folder).replace(/^\/+|\/+$/g, "");
+      if (f === "this") return path === data.here;
+      if (f !== "" && !path.startsWith(f + "/")) return false;
+    }
+    if (spec.tag) return !!p && p.hasTag(spec.tag);
+    return true;
+  };
+
+  globalThis.__progress = (spec) => {
+    let value = number(spec.value, 0);
+    let max = number(spec.max, 1) || 1;
+    let total = null;
+    if (spec.tasks !== undefined) {
+      const inScope = scoped({ folder: spec.tasks, tag: spec.tag });
+      const list = data.tasks.filter((t) => !t.cancelled && inScope(t.path));
+      value = list.filter((t) => t.done).length;
+      total = list.length;
+      max = total || 1;
+    }
+    const options = { max };
+    if (spec.label !== undefined) options.label = spec.label;
+    else if (total !== null) options.label = `${value}/${total}`;
+    if (spec.color) options.color = spec.color;
+    ui.progress(value, options);
+  };
+
+  globalThis.__heatmap = (spec) => {
+    const inScope = scoped(spec);
+    const days = {};
+    const add = (date) => {
+      if (!date) return;
+      const d = day(date);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d)) days[d] = (days[d] || 0) + 1;
+    };
+    if ((spec.source || "tasks") === "notes") {
+      for (const p of pages) {
+        if (!inScope(p.path)) continue;
+        const own = spec.property ? p.props[spec.property] : undefined;
+        add(Array.isArray(own) ? own[0] : own || p.mtime);
+      }
+    } else {
+      for (const t of data.tasks) if (t.done && inScope(t.path)) add(t.completed);
+    }
+    ui.heatmap(days, { label: spec.label, color: spec.color });
+  };
+
+  globalThis.__button = (spec) => {
+    const action = String(spec.action || (spec.command ? "command" : spec.template ? "template" : "open")).toLowerCase();
+    const target = spec[action] !== undefined ? spec[action] : spec.target;
+    const handler =
+      action === "command"
+        ? { command: target }
+        : action === "template"
+          ? { template: target }
+          : { open: target !== undefined ? target : spec.link };
+    ui.button(spec.label || "Tlačítko", handler);
+  };
 
   const log = (...parts) => ui.text(...parts);
   globalThis.console = Object.freeze({ log, info: log, warn: log, error: log });

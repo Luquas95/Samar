@@ -263,9 +263,35 @@ impl Samar {
         let host = Rc::new(VaultHost {
             vault: workspace.vault().clone(),
         });
-        let output = samar_script::run_block(source, &input, host, Limits::default());
+        let open = self.editor.script_line(source);
+        // Klíč bloku je „jazyk\nzdroj“; deklarativní bloky se nejdřív přeloží na JS.
+        let (language, code) = source.split_once('\n').unwrap_or(("samar-js", source));
+        let script = if language == "samar-js" {
+            code.to_owned()
+        } else {
+            match samar_script::compile(language, code) {
+                Ok(script) => script,
+                Err(error) => {
+                    let output = BlockOutput {
+                        error: Some(samar_script::ScriptError {
+                            line: error.line,
+                            message: error.message,
+                        }),
+                        ..BlockOutput::default()
+                    };
+                    return (view_of(output, open), Vec::new());
+                }
+            }
+        };
+        let mut output = samar_script::run_block(&script, &input, host, Limits::default());
+        if language != "samar-js"
+            && let Some(error) = &mut output.error
+        {
+            // Řádek přeloženého JS by v bloku nic neříkal.
+            error.line = None;
+        }
         let actions = output.actions.clone();
-        (view_of(output, self.editor.script_line(source)), actions)
+        (view_of(output, open), actions)
     }
 
     /// Klik ve výstupu bloku: odkaz otevře poznámku, tlačítko spustí obsluhu, pole otevře
@@ -341,6 +367,17 @@ impl Samar {
                     changed = true;
                 }
                 Action::Open { target } => self.open_script_target(&target),
+                Action::Template { name } => {
+                    if self.module_on(super::modules::TEMPLATES) {
+                        tasks.push(self.start_template(
+                            &name,
+                            super::templates::TemplateTarget::Insert,
+                            chrono::Local::now().naive_local(),
+                        ));
+                    } else {
+                        self.notice = Some("Šablony jsou vypnuté (modul Šablony).".into());
+                    }
+                }
                 Action::Command { id } => match super::keys::message(&id) {
                     Some(message) if self.action_enabled(&id) => tasks.push(self.update(message)),
                     _ => self.notice = Some(format!("Skript: neznámý příkaz „{id}“.")),
@@ -592,6 +629,93 @@ mod tests {
         send(&mut app, ScriptHit::Link("Nic".into()));
         assert!(app.notice.as_deref().unwrap().contains("neexistuje"));
         drop(dir);
+    }
+
+    /// Výstupy všech bloků poznámky v pořadí ohrad (popisky textů, buněk a položek).
+    fn outputs(app: &Samar) -> Vec<String> {
+        let mut sources: Vec<(usize, String)> = app
+            .editor
+            .script_sources()
+            .into_iter()
+            .filter_map(|s| Some((app.editor.script_line(&s)?, s)))
+            .collect();
+        sources.sort();
+        sources
+            .into_iter()
+            .filter_map(|(_, source)| app.editor.scripts().get(&source).cloned())
+            .map(|view| {
+                let mut words: Vec<String> = Vec::new();
+                for node in &view.nodes {
+                    match node {
+                        Node::Table { rows, .. } => {
+                            for cell in rows.iter().flatten() {
+                                words.push(cell.iter().map(samar_script::Inline::label).collect());
+                            }
+                        }
+                        Node::Progress { label, .. } | Node::Button { label, .. } => {
+                            words.push(label.clone());
+                        }
+                        Node::Text { parts } => {
+                            words.push(parts.iter().map(samar_script::Inline::label).collect());
+                        }
+                        _ => {}
+                    }
+                }
+                words.extend(view.error.clone());
+                words.join(" | ")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn declarative_blocks_render_and_buttons_insert_templates() {
+        let (_dir, mut app) = open_indexed(&[
+            (
+                "Projekty/A.md",
+                "---\nstav: hotovo\n---\n#projekt\n- [x] a ✅ 2026-11-01\n",
+            ),
+            ("Projekty/B.md", "---\nstav: běží\n---\n#projekt\n- [ ] b\n"),
+            (".samar/templates/den.md", "VLOŽENO"),
+            (
+                "Přehled.md",
+                "```query\ntable stav\nfrom #projekt\nsort stav desc\n```\n\n```progress\nvalue: 1\nmax: 4\nlabel: Čtvrtina\n```\n\n```button\nlabel: Šablona\naction: template\ntemplate: den\n```\n\n```query\ntable a\nfrom Projekty\n```\n",
+            ),
+        ]);
+        app.open_note("Přehled.md");
+        let _ = app.update(Message::Noop);
+        let out = outputs(&app);
+        assert_eq!(out[0], "A | hotovo | B | běží");
+        assert_eq!(out[1], "Čtvrtina");
+        assert_eq!(out[2], "Šablona");
+        assert!(
+            out[3].starts_with("Chyba na řádku 2 bloku (21. řádek poznámky): FROM"),
+            "{out:?}"
+        );
+
+        // Tlačítko vloží šablonu na místo kurzoru.
+        app.editor.select_range(0..0);
+        let line = app
+            .editor
+            .script_sources()
+            .iter()
+            .find(|s| s.starts_with("button"))
+            .and_then(|s| app.editor.script_line(s))
+            .unwrap();
+        let _ = app.update(Message::Editor(crate::editor_view::Action::Script(
+            ScriptHit::Button { line, index: 0 },
+        )));
+        assert!(
+            app.editor.editor().text().starts_with("VLOŽENO```query"),
+            "{}",
+            app.editor.editor().text()
+        );
+
+        // Vypnutý modul ukáže deklarativní bloky jako kód, samar-js zůstane.
+        let _ = app.update(Message::ToggleModule(crate::app::modules::ModuleToggle {
+            id: crate::app::modules::DECLARATIVE,
+            enable: false,
+        }));
+        assert!(app.editor.script_sources().is_empty());
     }
 
     #[test]
