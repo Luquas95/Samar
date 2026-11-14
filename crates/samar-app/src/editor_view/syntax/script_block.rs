@@ -9,56 +9,91 @@ use std::collections::BTreeMap;
 
 use iced::advanced::graphics::text::cosmic_text::Buffer;
 use samar_md::LineBlock;
+use samar_script::Node;
 
-use super::super::state::Tone;
 use super::{Env, Styler};
 
 /// Jazyk bloku skriptu.
 pub(crate) const SCRIPT_LANGUAGE: &str = "samar-js";
 
-/// Řádek vykresleného výstupu skriptu.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ScriptRow {
-    Text(String),
-    /// Chyba skriptu (řádek a zpráva).
-    Error(String),
-    /// Tlumená poznámka (výpočet běží, prázdný výstup).
-    Note(String),
-}
+/// Mezera mezi uzly výstupu.
+pub(crate) const NODE_GAP: f32 = 4.0;
+/// Velikost a mezera buňky heatmapy.
+pub(crate) const HEAT_CELL: f32 = 11.0;
+pub(crate) const HEAT_GAP: f32 = 2.0;
+/// Výška plochy grafu.
+pub(crate) const CHART_HEIGHT: f32 = 180.0;
+/// Vnitřní okraj karty, pole a tlačítka.
+pub(crate) const BOX_PAD: f32 = 6.0;
 
-impl ScriptRow {
-    pub fn tone(&self) -> Tone {
-        match self {
-            Self::Text(_) => Tone::Normal,
-            Self::Error(_) => Tone::Error,
-            Self::Note(_) => Tone::Muted,
-        }
-    }
-
-    pub fn text(&self) -> &str {
-        match self {
-            Self::Text(text) | Self::Error(text) | Self::Note(text) => text,
-        }
-    }
-}
-
-/// Vykreslený výstup bloku skriptu.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Vykreslený výstup bloku skriptu: uzly, případná chyba a poznámka (výpočet běží, nic).
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ScriptView {
-    pub rows: Vec<ScriptRow>,
+    pub nodes: Vec<Node>,
+    pub error: Option<String>,
+    pub note: Option<String>,
 }
 
 impl ScriptView {
     /// Výstup, na který se čeká.
     pub fn pending() -> Self {
         Self {
-            rows: vec![ScriptRow::Note("Počítám…".to_owned())],
+            nodes: Vec::new(),
+            error: None,
+            note: Some("Počítám…".to_owned()),
         }
     }
 
     /// Výška výstupu v pixelech (aspoň jeden řádek).
     pub fn height(&self, text_height: f32) -> f32 {
-        self.rows.len().max(1) as f32 * text_height
+        let nodes: f32 = self
+            .nodes
+            .iter()
+            .map(|node| node_height(node, text_height) + NODE_GAP)
+            .sum();
+        let extra = (self.error.is_some() as u8 + self.note.is_some() as u8) as f32 * text_height;
+        (nodes + extra).max(text_height)
+    }
+}
+
+/// Výška karty s `body` řádky.
+pub(crate) fn card_height(body: usize, text_height: f32) -> f32 {
+    (1 + body) as f32 * text_height + 2.0 * BOX_PAD
+}
+
+/// Výška nadpisu podle úrovně.
+pub(crate) fn header_height(level: u8, text_height: f32) -> f32 {
+    if level <= 2 {
+        text_height * 1.5
+    } else {
+        text_height * 1.25
+    }
+}
+
+/// Výška uzlu nezávislá na šířce (šířku dělí až kresba).
+pub(crate) fn node_height(node: &Node, text_height: f32) -> f32 {
+    let th = text_height;
+    match node {
+        Node::Text { .. } | Node::Progress { .. } => th,
+        Node::Header { level, .. } => header_height(*level, th),
+        Node::List { items, .. } => items.len().max(1) as f32 * th,
+        Node::Table { rows, .. } => (rows.len() + 1) as f32 * th + 2.0,
+        Node::Card(card) => card_height(card.body.len(), th),
+        Node::Grid { columns, cards } => {
+            let columns = (*columns).max(1);
+            let rows = cards.len().div_ceil(columns);
+            let tallest = cards.iter().map(|c| c.body.len()).max().unwrap_or(0);
+            rows as f32 * card_height(tallest, th) + rows.saturating_sub(1) as f32 * NODE_GAP
+        }
+        Node::Heatmap { label, .. } => {
+            let label = if label.is_empty() { 0.0 } else { th };
+            label + 7.0 * (HEAT_CELL + HEAT_GAP)
+        }
+        Node::Chart { title, .. } => {
+            let title = if title.is_empty() { 0.0 } else { th };
+            title + CHART_HEIGHT + th
+        }
+        Node::Input { .. } | Node::Button { .. } => th + 2.0 * BOX_PAD,
     }
 }
 
@@ -76,6 +111,22 @@ impl Styler {
     /// Výstup bloku skriptu s úvodní ohradou na řádku `line`.
     pub(crate) fn script_block(&self, line: usize) -> Option<&ScriptView> {
         self.script_blocks.get(&line).map(|(_, view)| view)
+    }
+
+    /// Řádek `line` patří do vykresleného bloku skriptu, jehož úvodní ohrada je výš: vrátí
+    /// úvodní ohradu a o kolik je její horní okraj výš než horní okraj řádku `line` (výstup bloku
+    /// se kreslí, i když jeho začátek odjel nad okno).
+    pub(crate) fn script_block_above(&self, line: usize, text_height: f32) -> Option<(usize, f32)> {
+        let open = *self.extent(line)?.start();
+        if open == line || !self.script_blocks.contains_key(&open) {
+            return None;
+        }
+        let view = self.script_block(open)?;
+        let open_height = view.height(text_height) + super::CODE_PAD;
+        Some((
+            open,
+            open_height + (line - open - 1) as f32 * super::COLLAPSED,
+        ))
     }
 
     /// Patří řádek do bloku skriptu (kód a závěrečná ohrada)?
