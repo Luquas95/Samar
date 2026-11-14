@@ -1,0 +1,401 @@
+//! Host Wasm rozšíření (ADR 0032): komponenty podle WIT `samar:api` (`wit/samar-api.wit`)
+//! běží ve wasmtime. Zkompilovaný kód se drží v cache na disku (wasmtime cache), takže další
+//! start nekompiluje. Rozšíření nemá přístup k souborům ani k síti; poznámky čte a píše jen přes
+//! `host` a jen s oprávněním (`read`, `write`), síť (WASI sockets) dostane jen s `network`.
+//! Každé vykreslení má vlastní instanci s omezeným palivem (čas) a pamětí.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use wasmtime::component::{Component, Linker, ResourceTable};
+use wasmtime::{Cache, CacheConfig, Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
+use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
+
+use crate::Node;
+
+wasmtime::component::bindgen!({
+    path: "wit",
+    world: "extension",
+});
+
+use samar::api::host;
+
+/// Nejvíc paliva na jedno volání (zhruba instrukce; stovky milionů = desetiny sekundy).
+const FUEL: u64 = 400_000_000;
+/// Nejvíc paměti instance.
+const MEMORY: usize = 64 * 1024 * 1024;
+
+/// Co rozšíření smí (`[extensions.název]` v `config.toml`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Permissions {
+    pub read: bool,
+    pub write: bool,
+    pub network: bool,
+}
+
+/// Poznámka pro rozšíření.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageData {
+    pub path: String,
+    pub name: String,
+    pub folder: String,
+    pub title: String,
+    pub tags: Vec<String>,
+    pub props: Vec<(String, String)>,
+    pub mtime: String,
+}
+
+/// Přístup k vaultu pro rozšíření (dává aplikace).
+pub trait ExtensionHost: Send + Sync {
+    fn pages(&self) -> Vec<PageData>;
+    fn read(&self, path: &str) -> Option<String>;
+    fn write(&self, path: &str, text: &str) -> Result<(), String>;
+}
+
+/// Stav instance: WASI (bez souborů a bez sítě, není-li povolena), vault a limity.
+struct State {
+    wasi: WasiCtx,
+    table: ResourceTable,
+    host: Arc<dyn ExtensionHost>,
+    permissions: Permissions,
+    limits: StoreLimits,
+    name: String,
+}
+
+impl WasiView for State {
+    fn ctx(&mut self) -> WasiCtxView<'_> {
+        WasiCtxView {
+            ctx: &mut self.wasi,
+            table: &mut self.table,
+        }
+    }
+}
+
+impl State {
+    fn denied(&self, what: &str) -> String {
+        format!(
+            "rozšíření {} nemá oprávnění {what} ([extensions.{}] {what} = true)",
+            self.name, self.name
+        )
+    }
+}
+
+impl host::Host for State {
+    fn pages(&mut self) -> Result<Vec<host::Page>, String> {
+        if !self.permissions.read {
+            return Err(self.denied("read"));
+        }
+        Ok(self
+            .host
+            .pages()
+            .into_iter()
+            .map(|p| host::Page {
+                path: p.path,
+                name: p.name,
+                folder: p.folder,
+                title: p.title,
+                tags: p.tags,
+                props: p.props,
+                mtime: p.mtime,
+            })
+            .collect())
+    }
+
+    fn read_note(&mut self, path: String) -> Result<String, String> {
+        if !self.permissions.read {
+            return Err(self.denied("read"));
+        }
+        self.host
+            .read(&path)
+            .ok_or_else(|| format!("poznámka {path} neexistuje"))
+    }
+
+    fn write_note(&mut self, path: String, text: String) -> Result<(), String> {
+        if !self.permissions.write {
+            return Err(self.denied("write"));
+        }
+        self.host.write(&path, &text)
+    }
+
+    fn log(&mut self, message: String) {
+        // Bez řídicích znaků (escape sekvence terminálu, falešné řádky logu) a nejvýš 500 znaků.
+        let clean: String = message
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(500)
+            .collect();
+        eprintln!("rozšíření {}: {clean}", self.name);
+    }
+}
+
+/// Načtené rozšíření.
+struct Loaded {
+    name: String,
+    component: Component,
+    permissions: Permissions,
+    languages: Vec<String>,
+}
+
+/// Wasm rozšíření vaultu.
+pub struct Extensions {
+    engine: Engine,
+    linker: Linker<State>,
+    loaded: Vec<Loaded>,
+}
+
+impl std::fmt::Debug for Extensions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let loaded: Vec<(&str, &[String])> = self
+            .loaded
+            .iter()
+            .map(|l| (l.name.as_str(), l.languages.as_slice()))
+            .collect();
+        f.debug_struct("Extensions")
+            .field("loaded", &loaded)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Pro načtení a dotaz na jazyky stačí prázdný vault.
+struct NoVault;
+
+impl ExtensionHost for NoVault {
+    fn pages(&self) -> Vec<PageData> {
+        Vec::new()
+    }
+    fn read(&self, _path: &str) -> Option<String> {
+        None
+    }
+    fn write(&self, _path: &str, _text: &str) -> Result<(), String> {
+        Err("vault není k dispozici".to_owned())
+    }
+}
+
+impl Extensions {
+    /// Engine s palivem a cache zkompilovaného kódu ve složce `cache_dir`; bez ní se kompiluje
+    /// při každém načtení. Cache musí být mimo vault (ve složce uživatele): zkompilovaný kód
+    /// z cizí (sdílené, synchronizované) složky by se spustil bez kontroly.
+    pub fn new(cache_dir: Option<&Path>) -> Result<Self, String> {
+        let mut config = Config::new();
+        config.consume_fuel(true);
+        if let Some(dir) = cache_dir {
+            let mut cache = CacheConfig::new();
+            cache.with_directory(dir);
+            let cache = Cache::new(cache).map_err(|e| format!("cache rozšíření: {e}"))?;
+            config.cache(Some(cache));
+        }
+        let engine = Engine::new(&config).map_err(|e| e.to_string())?;
+        let mut linker = Linker::new(&engine);
+        // Nový Rust (std pro wasm32-wasip2) volá `wasi:cli/exit.exit-with-code`.
+        let mut options = wasmtime_wasi::p2::bindings::sync::LinkOptions::default();
+        options.cli_exit_with_code(true);
+        wasmtime_wasi::p2::add_to_linker_with_options_sync(&mut linker, &options)
+            .map_err(|e| e.to_string())?;
+        Extension::add_to_linker::<State, wasmtime::component::HasSelf<State>>(
+            &mut linker,
+            |state| state,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(Self {
+            engine,
+            linker,
+            loaded: Vec::new(),
+        })
+    }
+
+    fn store(
+        &self,
+        name: &str,
+        permissions: Permissions,
+        host: Arc<dyn ExtensionHost>,
+    ) -> Store<State> {
+        let mut wasi = WasiCtxBuilder::new();
+        if permissions.network {
+            wasi.inherit_network().allow_ip_name_lookup(true);
+        }
+        let mut store = Store::new(
+            &self.engine,
+            State {
+                wasi: wasi.build(),
+                table: ResourceTable::new(),
+                host,
+                permissions,
+                limits: StoreLimitsBuilder::new()
+                    .memory_size(MEMORY)
+                    .memories(4)
+                    .instances(16)
+                    .tables(16)
+                    .table_elements(100_000)
+                    .trap_on_grow_failure(true)
+                    .build(),
+                name: name.to_owned(),
+            },
+        );
+        store.limiter(|state| &mut state.limits);
+        // Nové úložiště má palivo nula; nastavení na kladnou hodnotu neselže.
+        let _ = store.set_fuel(FUEL);
+        store
+    }
+
+    /// Načte rozšíření ze souboru `.wasm` (komponenty) a zeptá se ho na jazyky bloků.
+    pub fn load(
+        &mut self,
+        name: &str,
+        file: &Path,
+        permissions: Permissions,
+    ) -> Result<(), String> {
+        let bytes = std::fs::read(file).map_err(|e| format!("rozšíření {name}: {e}"))?;
+        self.load_bytes(name, &bytes, permissions)
+    }
+
+    /// Načte rozšíření z obsahu souboru `.wasm`; oprávnění tak platí přesně pro bajty, jejichž
+    /// otisk volající ověřil (soubor se mezitím nedá podměnit).
+    pub fn load_bytes(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        permissions: Permissions,
+    ) -> Result<(), String> {
+        let component = Component::from_binary(&self.engine, bytes)
+            .map_err(|e| format!("rozšíření {name}: {e}"))?;
+        let mut store = self.store(name, permissions, Arc::new(NoVault));
+        let instance = Extension::instantiate(&mut store, &component, &self.linker)
+            .map_err(|e| format!("rozšíření {name}: {e:#}"))?;
+        let languages = instance
+            .samar_api_blocks()
+            .call_languages(&mut store)
+            .map_err(|e| format!("rozšíření {name}: {e:#}"))?;
+        self.loaded.retain(|l| l.name != name);
+        self.loaded.push(Loaded {
+            name: name.to_owned(),
+            component,
+            permissions,
+            languages,
+        });
+        Ok(())
+    }
+
+    /// Jazyky bloků všech načtených rozšíření.
+    pub fn languages(&self) -> impl Iterator<Item = &str> {
+        self.loaded
+            .iter()
+            .flat_map(|l| l.languages.iter().map(String::as_str))
+    }
+
+    /// Vykreslí blok jazyka `language` rozšířením, které ho umí.
+    pub fn render(
+        &self,
+        language: &str,
+        source: &str,
+        note: &str,
+        host: Arc<dyn ExtensionHost>,
+    ) -> Result<Vec<Node>, String> {
+        let loaded = self
+            .loaded
+            .iter()
+            .find(|l| l.languages.iter().any(|x| x == language))
+            .ok_or_else(|| format!("žádné rozšíření neumí blok {language}"))?;
+        let mut store = self.store(&loaded.name, loaded.permissions, host);
+        let instance = Extension::instantiate(&mut store, &loaded.component, &self.linker)
+            .map_err(|e| format!("rozšíření {}: {e:#}", loaded.name))?;
+        let json = instance
+            .samar_api_blocks()
+            .call_render(&mut store, language, source, note)
+            .map_err(|e| {
+                if store.get_fuel().is_ok_and(|fuel| fuel == 0) {
+                    format!("rozšíření {} běželo příliš dlouho", loaded.name)
+                } else {
+                    format!("rozšíření {}: {e:#}", loaded.name)
+                }
+            })??;
+        let nodes: Vec<serde_json::Value> = serde_json::from_str(&json)
+            .map_err(|e| format!("rozšíření {}: JSON: {e}", loaded.name))?;
+        nodes
+            .into_iter()
+            .map(|node| {
+                serde_json::from_value(node.clone())
+                    .map_err(|e| format!("rozšíření {}: neznámý uzel {node}: {e}", loaded.name))
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// Vault pro testy: jedna poznámka a zápis do paměti.
+    #[derive(Default)]
+    struct TestVault {
+        written: Mutex<Vec<(String, String)>>,
+    }
+
+    impl ExtensionHost for TestVault {
+        fn pages(&self) -> Vec<PageData> {
+            Vec::new()
+        }
+        fn read(&self, path: &str) -> Option<String> {
+            (path == "a.md").then(|| "---\ntags: [x]\n---\nslon slon slon žirafa žirafa myš\n```\nkód kód kód kód\n```\n".to_owned())
+        }
+        fn write(&self, path: &str, text: &str) -> Result<(), String> {
+            if let Ok(mut written) = self.written.lock() {
+                written.push((path.to_owned(), text.to_owned()));
+            }
+            Ok(())
+        }
+    }
+
+    fn example() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/extensions/slova.wasm")
+    }
+
+    #[test]
+    fn the_example_extension_renders_its_block_with_read_permission() {
+        let cache = tempfile::tempdir().unwrap();
+        let mut extensions = Extensions::new(Some(cache.path())).unwrap();
+        let read = Permissions {
+            read: true,
+            ..Permissions::default()
+        };
+        extensions.load("slova", &example(), read).unwrap();
+        assert_eq!(extensions.languages().collect::<Vec<_>>(), ["slova"]);
+        let nodes = extensions
+            .render("slova", "počet: 2", "a.md", Arc::new(TestVault::default()))
+            .unwrap();
+        assert!(matches!(&nodes[0], Node::Header { text, .. } if text.ends_with("a.md")));
+        let Node::Table { rows, .. } = &nodes[1] else {
+            panic!("{nodes:?}");
+        };
+        let cells: Vec<Vec<&str>> = rows
+            .iter()
+            .map(|r| r.iter().map(|c| c[0].label()).collect())
+            .collect();
+        assert_eq!(cells, [["slon", "3"], ["žirafa", "2"]]);
+        assert!(matches!(&nodes[2], Node::Chart { .. }));
+        assert!(
+            extensions
+                .render("jiný", "", "a.md", Arc::new(TestVault::default()))
+                .is_err()
+        );
+        // Zkompilovaný kód je v cache.
+        assert!(std::fs::read_dir(cache.path()).unwrap().next().is_some());
+    }
+
+    #[test]
+    fn without_permission_reading_is_refused() {
+        let mut extensions = Extensions::new(None).unwrap();
+        extensions
+            .load("slova", &example(), Permissions::default())
+            .unwrap();
+        let error = extensions
+            .render("slova", "", "a.md", Arc::new(TestVault::default()))
+            .unwrap_err();
+        assert!(error.contains("nemá oprávnění read"), "{error}");
+        assert!(
+            extensions
+                .load("x", Path::new("/neni.wasm"), Permissions::default())
+                .is_err()
+        );
+    }
+}

@@ -385,6 +385,8 @@ pub struct EditorState {
     blocks: Arc<BTreeSet<&'static str>>,
     /// Výsledky bloků `samar-js` podle zdroje (počítá je aplikace).
     scripts: Arc<ScriptResults>,
+    /// Jazyky bloků Wasm rozšíření.
+    extensions: Arc<BTreeSet<String>>,
 }
 
 /// Požadavek z výsledku bloku `tasks` na úkol v poznámce `path` na řádku `line`.
@@ -408,6 +410,7 @@ struct Carried {
     note_path: Option<Arc<str>>,
     blocks: Arc<BTreeSet<&'static str>>,
     scripts: Arc<ScriptResults>,
+    extensions: Arc<BTreeSet<String>>,
 }
 
 impl Default for Carried {
@@ -420,6 +423,7 @@ impl Default for Carried {
                 "tasks", "toc", "samar-js", "query", "progress", "heatmap", "button", "base",
             ])),
             scripts: Arc::default(),
+            extensions: Arc::default(),
         }
     }
 }
@@ -448,6 +452,7 @@ impl EditorState {
             note_path,
             blocks,
             scripts,
+            extensions,
         } = carried;
         let viewport = Size::new(800.0, 600.0);
         let editor = Editor::new(text);
@@ -474,6 +479,7 @@ impl EditorState {
                 note: note_path.clone(),
                 blocks: blocks.clone(),
                 scripts: scripts.clone(),
+                extensions: extensions.clone(),
             };
             styler.rehighlight(&mut buffer, &env, 0, usize::MAX);
             styler.align_tables(&mut buffer, fs, &env);
@@ -511,6 +517,7 @@ impl EditorState {
             charts: RefCell::new(HashMap::new()),
             blocks,
             scripts,
+            extensions,
         };
         state.refresh_look();
         state
@@ -579,6 +586,7 @@ impl EditorState {
             note: self.note_path.clone(),
             blocks: self.blocks.clone(),
             scripts: self.scripts.clone(),
+            extensions: self.extensions.clone(),
         }
     }
 
@@ -646,6 +654,7 @@ impl EditorState {
                     note_path: self.note_path.clone(),
                     blocks: self.blocks.clone(),
                     scripts: self.scripts.clone(),
+                    extensions: self.extensions.clone(),
                 },
             )
         };
@@ -1489,6 +1498,15 @@ impl EditorState {
         }
         self.scripts = scripts;
         self.measure_script_texts();
+        self.refresh_task_blocks();
+    }
+
+    /// Jazyky bloků, které vykreslují načtená Wasm rozšíření; bloky se přestylují.
+    pub fn set_extension_languages(&mut self, languages: Arc<BTreeSet<String>>) {
+        if self.extensions == languages {
+            return;
+        }
+        self.extensions = languages;
         self.refresh_task_blocks();
     }
 

@@ -1,0 +1,25 @@
+# Ukázkové Wasm rozšíření Samaru (ADR 0032): blok ```slova``` s nejčastějšími slovy poznámky.
+# Není součástí workspace aplikace; sestavuje se pro cíl wasm32-wasip2:
+#   rustup target add wasm32-wasip2
+#   cargo build --release --target wasm32-wasip2
+# Výsledek target/wasm32-wasip2/release/samar_slova.wasm se kopíruje do .samar/extensions/slova.wasm.
+[package]
+name = "samar-slova"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "0.57.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
