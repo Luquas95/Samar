@@ -152,6 +152,23 @@ pub struct LinterSettings {
     pub modified_property: Option<String>,
 }
 
+/// Nastavení jednoho Wasm rozšíření (`[extensions.název]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ExtensionSettings {
+    /// Načíst rozšíření (výchozí ano).
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// Smí číst poznámky.
+    #[serde(default)]
+    pub read: bool,
+    /// Smí zapisovat poznámky.
+    #[serde(default)]
+    pub write: bool,
+    /// Smí na síť.
+    #[serde(default)]
+    pub network: bool,
+}
+
 /// Sekce `[history]`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 struct HistorySection {
@@ -593,6 +610,9 @@ pub struct VaultConfig {
     /// Historie verzí: `[history] interval` (minuty), `keep-days`.
     #[serde(default)]
     history: HistorySection,
+    /// Wasm rozšíření: `[extensions.název] read = true, write = false, network = false`.
+    #[serde(default)]
+    extensions: BTreeMap<String, toml::Value>,
     /// Denní, týdenní a měsíční poznámky: `folder`, `format`, `template`.
     #[serde(default, rename = "daily-notes")]
     daily_notes: PeriodicSection,
@@ -829,6 +849,21 @@ impl VaultConfig {
         }
     }
 
+    /// Nastavení rozšíření `name` (chybí = výchozí: zapnuté, bez oprávnění) a varování,
+    /// je-li sekce chybná.
+    pub fn extension(&self, name: &str) -> (ExtensionSettings, Option<String>) {
+        match self.extensions.get(name) {
+            None => (ExtensionSettings::default(), None),
+            Some(value) => match value.clone().try_into::<ExtensionSettings>() {
+                Ok(settings) => (settings, None),
+                Err(error) => (
+                    ExtensionSettings::default(),
+                    Some(format!("Rozšíření {name}: chybné nastavení ({error}).")),
+                ),
+            },
+        }
+    }
+
     /// Nastavení historie verzí (`[history] interval` v minutách 1–1440, `keep-days` 1–365).
     pub fn history(&self) -> crate::history::HistorySettings {
         let minutes = self.history.interval.unwrap_or(5).clamp(1, 1440);
@@ -1026,6 +1061,23 @@ mod tests {
         let config = VaultConfig::load(&vault);
         assert!(config.selection_toolbar() && config.word_count());
         assert!(config.toolbar_items().0.is_empty());
+    }
+
+    #[test]
+    fn extension_permissions_default_to_none() {
+        let (_dir, vault) = vault_with(
+            "[extensions.slova]\nread = true\n[extensions.vypnute]\nenabled = false\n[extensions.rozbite]\nread = \"ano\"\n",
+        );
+        let config = VaultConfig::load(&vault);
+        let (slova, warning) = config.extension("slova");
+        assert!(slova.read && !slova.write && !slova.network && warning.is_none());
+        assert_eq!(config.extension("vypnute").0.enabled, Some(false));
+        assert_eq!(
+            config.extension("jiné"),
+            (ExtensionSettings::default(), None)
+        );
+        let (broken, warning) = config.extension("rozbite");
+        assert!(!broken.read && warning.is_some());
     }
 
     #[test]

@@ -24,6 +24,7 @@ mod bars;
 mod board;
 mod completion;
 mod daily;
+mod extensions;
 mod find;
 mod format;
 mod importer;
@@ -431,6 +432,8 @@ pub(crate) struct Samar {
     scripts: scripts::Scripts,
     /// Otevřený dialog pole bloku `samar-js`.
     pub(crate) script_input: Option<scripts::ScriptInputDialog>,
+    /// Načtená Wasm rozšíření a jazyky jejich bloků.
+    extensions: extensions::ExtensionState,
 }
 
 impl Samar {
@@ -520,6 +523,7 @@ impl Samar {
             importer: None,
             scripts: scripts::Scripts::default(),
             script_input: None,
+            extensions: extensions::ExtensionState::default(),
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
             find: None,
             completion: None,

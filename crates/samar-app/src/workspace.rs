@@ -272,6 +272,61 @@ impl Workspace {
             .map(|_| path)
     }
 
+    /// Nastavení Wasm rozšíření `name` se souborem s otiskem `sha256`: zda se má načíst
+    /// (vault ho smí vypnout) a oprávnění. Oprávnění platí jen z globálního `config.toml`
+    /// uživatele a jen pro soubor se stejným `sha256`, aby si cizí vault nemohl povolit čtení,
+    /// zápis ani síť sám. Vrací i varování.
+    pub fn extension(
+        &self,
+        name: &str,
+        sha256: &str,
+    ) -> (bool, samar_script::Permissions, Vec<String>) {
+        let mut warnings = Vec::new();
+        let (merged, warning) = self.config.extension(name);
+        warnings.extend(warning);
+        let enabled = merged.enabled != Some(false);
+        let grant = |table: &toml::Table| -> Option<toml::Table> {
+            table
+                .get("extensions")?
+                .as_table()?
+                .get(name)?
+                .as_table()
+                .cloned()
+        };
+        let flag = |table: &toml::Table, key: &str| {
+            table
+                .get(key)
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false)
+        };
+        let asks = |table: &toml::Table| {
+            ["read", "write", "network"]
+                .iter()
+                .any(|key| flag(table, key))
+        };
+        if grant(&self.layers.vault).is_some_and(|t| asks(&t)) {
+            warnings.push(format!(
+                "Rozšíření {name}: oprávnění ve config.toml vaultu se nepoužijí, patří do globálního nastavení."
+            ));
+        }
+        let mut permissions = samar_script::Permissions::default();
+        if let Some(table) = grant(&self.layers.global).filter(asks) {
+            let pinned = table.get("sha256").and_then(toml::Value::as_str);
+            if pinned.is_some_and(|hash| hash.trim().eq_ignore_ascii_case(sha256)) {
+                permissions = samar_script::Permissions {
+                    read: flag(&table, "read"),
+                    write: flag(&table, "write"),
+                    network: flag(&table, "network"),
+                };
+            } else {
+                warnings.push(format!(
+                    "Rozšíření {name}: oprávnění platí jen pro schválený soubor, doplň do globálního [extensions.{name}] sha256 = \"{sha256}\"."
+                ));
+            }
+        }
+        (enabled, permissions, warnings)
+    }
+
     /// Nastavení linteru (`[linter]`).
     pub fn linter(&self) -> samar_core::LinterSettings {
         self.config.linter()
