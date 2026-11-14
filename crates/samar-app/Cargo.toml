@@ -20,7 +20,7 @@ default = [
     "word-count", "tasks", "task-views", "time", "kanban", "toc", "outline", "properties",
     "tags", "tables", "highlightr", "selection-toolbar", "note-toolbar", "emoji",
     "link-preview", "folder-notes", "templates", "daily-notes", "calendar", "linter", "history", "meta-edit",
-    "note-composer", "importer", "scripts", "declarative",
+    "note-composer", "importer", "scripts", "declarative", "extensions",
 ]
 word-count = []
 tasks = []
@@ -48,6 +48,7 @@ note-composer = []
 importer = []
 scripts = []
 declarative = ["scripts"]
+extensions = ["scripts"]
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }

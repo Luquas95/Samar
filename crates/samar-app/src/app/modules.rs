@@ -43,6 +43,7 @@ pub(crate) const NOTE_COMPOSER: &str = "note-composer";
 pub(crate) const IMPORTER: &str = "importer";
 pub(crate) const SCRIPTS: &str = "scripts";
 pub(crate) const DECLARATIVE: &str = "declarative";
+pub(crate) const EXTENSIONS: &str = "extensions";
 
 /// Panely pravého panelu, které patří modulům.
 pub(crate) const PANEL_OUTLINE: &str = "outline";
@@ -443,13 +444,15 @@ fn declarative(ctx: &mut ModuleCtx) {
     }
 }
 
+fn extensions(_: &mut ModuleCtx) {}
+
 fn calendar(ctx: &mut ModuleCtx) {
     ctx.panel(PANEL_CALENDAR);
 }
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 26] = [
+    let all: [(bool, Builtin); 27] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -757,6 +760,18 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                 register: declarative,
             },
         ),
+        (
+            cfg!(feature = "extensions"),
+            Builtin {
+                manifest: manifest(
+                    EXTENSIONS,
+                    "Rozšíření",
+                    "Wasm rozšíření z .samar/extensions: vlastní bloky, oprávnění v [extensions].",
+                    &[SCRIPTS],
+                ),
+                register: extensions,
+            },
+        ),
     ];
     all.into_iter()
         .filter(|(compiled, _)| *compiled)
@@ -812,8 +827,9 @@ impl Samar {
         if let Some(workspace) = &mut self.workspace {
             workspace.set_history(history);
         }
-        // Zapnuté skripty potřebují stránky z indexu.
+        // Zapnuté skripty potřebují stránky z indexu, rozšíření se (znovu) načtou.
         self.refresh_pages();
+        self.load_extensions();
         if !self.panel_tab_enabled(self.panel_tab) {
             self.panel_tab = super::bars::PanelTab::Links;
         }
