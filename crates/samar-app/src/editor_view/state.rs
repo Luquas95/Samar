@@ -416,7 +416,9 @@ impl Default for Carried {
             images: None,
             tasks: Arc::default(),
             note_path: None,
-            blocks: Arc::new(BTreeSet::from(["tasks", "toc", "samar-js"])),
+            blocks: Arc::new(BTreeSet::from([
+                "tasks", "toc", "samar-js", "query", "progress", "heatmap", "button", "base",
+            ])),
             scripts: Arc::default(),
         }
     }

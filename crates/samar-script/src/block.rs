@@ -755,6 +755,13 @@ ui.button("Denní", { command: "daily-note", set: { n: 0 } });
                 .any(|n| matches!(n, Node::Grid { cards, .. } if cards.len() == 1))
         );
 
+        // Řazení bez ohledu na diakritiku a velikost písmen.
+        let out = run(&crate::compile("query", "list\nsort file.name desc").unwrap());
+        let Some(Node::List { items, .. }) = out.nodes.first() else {
+            panic!("{out:?}");
+        };
+        let names: Vec<&str> = items.iter().map(|i| i[0].label()).collect();
+        assert_eq!(names, ["C", "B", "A"]);
         let out = compiled("progress", "value: 7\nmax: 10\nlabel: Fáze 0");
         assert_eq!(
             out.nodes,
