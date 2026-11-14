@@ -39,6 +39,7 @@ pub struct Colors {
 impl Colors {
     fn tone(&self, tone: Tone) -> Color {
         match tone {
+            Tone::Normal => self.text,
             Tone::Muted => self.muted,
             Tone::Accent => self.task,
             Tone::Warning => self.warning,

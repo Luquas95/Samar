@@ -347,10 +347,10 @@ impl Index {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })? {
             let (file, name) = row?;
-            if let Some(page) = position.get(&file).and_then(|i| pages.get_mut(*i)) {
-                if !page.1.tags.contains(&name) {
-                    page.1.tags.push(name);
-                }
+            if let Some(page) = position.get(&file).and_then(|i| pages.get_mut(*i))
+                && !page.1.tags.contains(&name)
+            {
+                page.1.tags.push(name);
             }
         }
         let mut stmt = self
