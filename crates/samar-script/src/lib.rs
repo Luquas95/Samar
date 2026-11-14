@@ -4,8 +4,15 @@
 //! jako text, což potřebují šablony (`{{js: … }}`). Skript nemá přístup k disku ani k síti
 //! (QuickJS bez modulů `std`/`os`) a běh je omezený časem i pamětí.
 
+mod block;
+
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
+
+pub use block::{
+    Action, BlockOutput, Hit, Host, Node, Page, ScriptError, ScriptInput, TaskInfo, module_name,
+    run_block,
+};
 
 use rquickjs::{CatchResultExt, Coerced, Context, Ctx, IntoJs, Object, Runtime};
 

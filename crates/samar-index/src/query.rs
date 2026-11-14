@@ -33,6 +33,20 @@ pub struct TagCount {
     pub files: usize,
 }
 
+/// Poznámka vaultu s tagy a vlastnostmi (data pro skripty a pohledy).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageInfo {
+    pub path: String,
+    pub title: String,
+    /// Čas změny v nanosekundách od epochy Unixu.
+    pub mtime_ns: i64,
+    pub size: u64,
+    /// Tagy bez `#`, v pořadí výskytu, bez opakování.
+    pub tags: Vec<String>,
+    /// Vlastnosti frontmatteru (klíč, hodnota); seznam má víc řádků se stejným klíčem.
+    pub props: Vec<(String, String)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexedTask {
     pub path: String,
@@ -300,6 +314,61 @@ impl Index {
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Všechny poznámky s tagy a vlastnostmi, seřazené podle cesty.
+    pub fn pages(&self) -> Result<Vec<PageInfo>, IndexError> {
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT id, path, title, mtime_ns, size FROM files ORDER BY path")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                PageInfo {
+                    path: row.get(1)?,
+                    title: row.get(2)?,
+                    mtime_ns: row.get(3)?,
+                    size: row.get::<_, i64>(4)?.try_into().unwrap_or(0),
+                    tags: Vec::new(),
+                    props: Vec::new(),
+                },
+            ))
+        })?;
+        let mut pages: Vec<(i64, PageInfo)> = rows.collect::<Result<_, _>>()?;
+        let position: std::collections::HashMap<i64, usize> = pages
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| (*id, i))
+            .collect();
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT file, name FROM tags ORDER BY file, pos")?;
+        for row in stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })? {
+            let (file, name) = row?;
+            if let Some(page) = position.get(&file).and_then(|i| pages.get_mut(*i)) {
+                if !page.1.tags.contains(&name) {
+                    page.1.tags.push(name);
+                }
+            }
+        }
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT file, key, value FROM props ORDER BY file, rowid")?;
+        for row in stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })? {
+            let (file, key, value) = row?;
+            if let Some(page) = position.get(&file).and_then(|i| pages.get_mut(*i)) {
+                page.1.props.push((key, value));
+            }
+        }
+        Ok(pages.into_iter().map(|(_, page)| page).collect())
     }
 
     /// Hodnoty vlastnosti z frontmatteru poznámky.
