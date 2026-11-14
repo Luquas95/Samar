@@ -16,6 +16,16 @@ use super::{Env, Styler};
 /// Jazyk bloku skriptu.
 pub(crate) const SCRIPT_LANGUAGE: &str = "samar-js";
 
+/// Je jazyk bloku skript nebo deklarativní blok, jehož výsledek počítá aplikace?
+fn is_script_language(language: &str) -> bool {
+    language == SCRIPT_LANGUAGE || samar_script::DECLARATIVE.contains(&language)
+}
+
+/// Klíč výsledku bloku: jazyk a zdroj (oddělené koncem řádku).
+pub(crate) fn script_key(language: &str, source: &str) -> String {
+    format!("{language}\n{source}")
+}
+
 /// Mezera mezi uzly výstupu.
 pub(crate) const NODE_GAP: f32 = 4.0;
 /// Velikost a mezera buňky heatmapy.
@@ -101,11 +111,14 @@ pub(crate) fn node_height(node: &Node, text_height: f32) -> f32 {
 pub(crate) type ScriptResults = BTreeMap<String, ScriptView>;
 
 impl Styler {
-    fn is_script_open(&self, line: usize) -> bool {
-        self.marks.get(line).is_some_and(|marks| {
-            marks.block == Some(LineBlock::FenceOpen)
-                && marks.code_language.as_deref() == Some(SCRIPT_LANGUAGE)
-        })
+    /// Jazyk bloku skriptu s úvodní ohradou na řádku `line`, je-li jeho modul zapnutý.
+    fn script_language<'a>(&'a self, line: usize, env: &Env) -> Option<&'a str> {
+        let marks = self.marks.get(line)?;
+        let language = marks.code_language.as_deref()?;
+        (marks.block == Some(LineBlock::FenceOpen)
+            && is_script_language(language)
+            && env.blocks.contains(language))
+        .then_some(language)
     }
 
     /// Výstup bloku skriptu s úvodní ohradou na řádku `line`.
@@ -145,9 +158,9 @@ impl Styler {
     /// Najde bloky skriptů, převezme jejich výsledky z `env.scripts` a přestyluje změněné.
     /// Ve zdrojovém režimu a s vypnutým modulem se bloky nevykreslují.
     pub(crate) fn refresh_script_blocks(&mut self, buffer: &mut Buffer, env: &Env) -> bool {
-        let opens: Vec<usize> = if self.is_rendering() && env.blocks.contains(SCRIPT_LANGUAGE) {
+        let opens: Vec<(usize, String)> = if self.is_rendering() {
             (0..self.marks.len())
-                .filter(|line| self.is_script_open(*line))
+                .filter_map(|line| Some((line, self.script_language(line, env)?.to_owned())))
                 .collect()
         } else {
             Vec::new()
@@ -156,13 +169,13 @@ impl Styler {
             return false;
         }
         let mut fresh = BTreeMap::new();
-        for open in opens {
+        for (open, language) in opens {
             let end = self.extent(open).map_or(open, |extent| *extent.end());
             let source: Vec<String> = (open + 1..=end)
                 .filter(|line| self.marks[*line].block == Some(LineBlock::Code))
                 .filter_map(|line| buffer.lines.get(line).map(|l| l.text().to_owned()))
                 .collect();
-            let source = source.join("\n");
+            let source = script_key(&language, &source.join("\n"));
             let view = env
                 .scripts
                 .get(&source)

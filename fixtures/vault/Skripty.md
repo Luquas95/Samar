@@ -57,12 +57,40 @@ ui.text("tohle se vypíše");
 neexistujici_funkce();
 ```
 
-## Cílová syntaxe (fáze 5.3)
+## Deklarativní bloky
+
+Bez psaní JS: `query` (podmnožina Dataview: TABLE/LIST/CARDS, FROM, WHERE, SORT, LIMIT),
+`base` (podmnožina Obsidian Bases: filtry, vzorce, pohledy tabulka a karty), `progress`,
+`heatmap` a `button`.
 
 ```query
-table title, tags
-from "Projekty"
-sort title asc
+table file.folder as "Složka", file.mtime as "Upraveno"
+from "Projekty" or #projekt
+sort file.name asc
+```
+
+```query
+list
+from #denni
+```
+
+```base
+filters:
+  or:
+    - file.inFolder("Projekty")
+    - file.hasTag("denni")
+formulas:
+  velikost: 'file.size > 300 ? "velká" : "malá"'
+views:
+  - type: table
+    name: Tabulka
+    order: [file.name, file.folder, formula.velikost]
+    sort:
+      - property: file.size
+        direction: DESC
+  - type: cards
+    name: Karty
+    order: [file.name, file.tags]
 ```
 
 ```progress
@@ -71,8 +99,27 @@ max: 10
 label: Fáze 0
 ```
 
+```progress
+tasks: this
+label: Úkoly v této poznámce
+```
+
+```heatmap
+source: tasks
+label: Dokončené úkoly po dnech
+```
+
 ```button
 label: Nová denní poznámka
-action: template
-template: denni
+action: command
+command: daily-note
 ```
+
+```button
+label: Vložit schůzku
+action: template
+template: schůzka
+```
+
+- [x] Ukázkový hotový úkol ✅ 2026-11-14
+- [ ] Ukázkový otevřený úkol

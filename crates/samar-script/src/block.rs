@@ -199,6 +199,8 @@ pub enum Action {
     Set { key: String, value: String },
     /// Spustit příkaz aplikace podle jména akce (`run("daily-note")`).
     Command { id: String },
+    /// Vložit šablonu do poznámky (blok `button` s `action: template`).
+    Template { name: String },
 }
 
 /// Chyba skriptu s řádkem v bloku (od 1), je-li známý.
@@ -688,6 +690,115 @@ ui.button("Denní", { command: "daily-note", set: { n: 0 } });
             Limits::default(),
         );
         assert!(out.error.unwrap().message.contains("ReferenceError"));
+    }
+
+    fn table(out: &BlockOutput) -> (Vec<String>, Vec<Vec<String>>) {
+        let node = out.nodes.iter().find(|n| matches!(n, Node::Table { .. }));
+        let Some(Node::Table { headers, rows }) = node else {
+            panic!("{out:?}");
+        };
+        let rows = rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|cell| cell.iter().map(Inline::label).collect())
+                    .collect()
+            })
+            .collect();
+        (headers.clone(), rows)
+    }
+
+    #[test]
+    fn declarative_queries_bases_and_widgets_run() {
+        let compiled = |lang: &str, source: &str| run(&crate::compile(lang, source).unwrap());
+        let out = compiled(
+            "query",
+            "TABLE stav as \"Stav\", file.folder\nFROM #projekt\nSORT stav desc",
+        );
+        assert_eq!(out.error, None, "{out:?}");
+        let (headers, rows) = table(&out);
+        assert_eq!(headers, ["Poznámka", "Stav", "file.folder"]);
+        assert_eq!(
+            rows,
+            [["A", "hotovo", "Projekty"], ["B", "běží", "Projekty"]]
+        );
+
+        let out = compiled(
+            "query",
+            "list stav\nfrom \"Projekty\"\nwhere stav = \"běží\"",
+        );
+        let Some(Node::List { items, .. }) = out.nodes.first() else {
+            panic!("{out:?}");
+        };
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0].iter().map(Inline::label).collect::<String>(),
+            "B – běží"
+        );
+        let out = compiled("query", "cards stav\nfrom #nic");
+        assert_eq!(texts(&out), ["Žádné poznámky."]);
+        // Neznámá vlastnost je prázdná, ne chyba.
+        let out = compiled("query", "table chybí\nwhere chybí = undefined");
+        assert_eq!(out.error, None, "{out:?}");
+
+        let out = compiled(
+            "base",
+            "filters:\n  and:\n    - file.inFolder(\"Projekty\")\nformulas:\n  hotovo: 'stav == \"hotovo\" ? \"ano\" : \"ne\"'\nviews:\n  - type: table\n    order: [file.name, formula.hotovo, stav]\n    sort:\n      - property: file.name\n        direction: DESC\n  - type: cards\n    name: Karty\n    limit: 1\n",
+        );
+        assert_eq!(out.error, None, "{out:?}");
+        let (headers, rows) = table(&out);
+        assert_eq!(headers, ["Název", "hotovo", "stav"]);
+        assert_eq!(rows, [["B", "ne", "běží"], ["A", "ano", "hotovo"]]);
+        assert!(
+            out.nodes
+                .iter()
+                .any(|n| matches!(n, Node::Grid { cards, .. } if cards.len() == 1))
+        );
+
+        // Řazení bez ohledu na diakritiku a velikost písmen.
+        let out = run(&crate::compile("query", "list\nsort file.name desc").unwrap());
+        let Some(Node::List { items, .. }) = out.nodes.first() else {
+            panic!("{out:?}");
+        };
+        let names: Vec<&str> = items.iter().map(|i| i[0].label()).collect();
+        assert_eq!(names, ["C", "B", "A"]);
+        let out = compiled("progress", "value: 7\nmax: 10\nlabel: Fáze 0");
+        assert_eq!(
+            out.nodes,
+            [Node::Progress {
+                value: 0.7,
+                label: "Fáze 0".into(),
+                color: None
+            }]
+        );
+        let out = compiled("progress", "tasks: this");
+        assert!(
+            matches!(&out.nodes[0], Node::Progress { value, label, .. } if *value == 0.0 && label == "0/1")
+        );
+        let out = compiled("heatmap", "source: notes\nfolder: Projekty\nlabel: Úpravy");
+        assert!(
+            matches!(&out.nodes[0], Node::Heatmap { days, label, .. } if days == &[("2026-11-14".to_owned(), 2.0)] && label == "Úpravy")
+        );
+
+        let mut data = input();
+        data.event = Some(0);
+        let source =
+            crate::compile("button", "label: Nová\naction: template\ntemplate: denni").unwrap();
+        let out = run_block(&source, &data, Rc::new(TestHost), Limits::default());
+        assert_eq!(
+            out.actions,
+            [Action::Template {
+                name: "denni".into()
+            }]
+        );
+        let source = crate::compile("button", "label: Úkoly\nopen: Úkoly").unwrap();
+        let out = run_block(&source, &data, Rc::new(TestHost), Limits::default());
+        assert_eq!(
+            out.actions,
+            [Action::Open {
+                target: "Úkoly".into()
+            }]
+        );
     }
 
     #[test]
