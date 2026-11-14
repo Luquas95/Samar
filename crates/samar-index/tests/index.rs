@@ -609,3 +609,35 @@ fn suggestions_use_the_full_path_only_for_ambiguous_names() {
         0
     );
 }
+
+#[test]
+fn pages_carry_tags_and_properties_and_a_read_only_index_searches() {
+    let (_dir, vault) = vault();
+    write(
+        &vault,
+        "Projekty/A.md",
+        "---\nstav: rozpracováno\ntags: [projekt]\nlidé: [Eva, Jan]\n---\n# A\nslon #web\n",
+    );
+    write(&vault, "B.md", "nic");
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+    let pages = index.pages().unwrap();
+    assert_eq!(pages.len(), 2);
+    let a = pages.iter().find(|p| p.path == "Projekty/A.md").unwrap();
+    assert_eq!(a.tags, ["projekt", "web"]);
+    assert!(a.props.contains(&("stav".into(), "rozpracováno".into())));
+    let people: Vec<&str> = a
+        .props
+        .iter()
+        .filter(|(k, _)| k == "lidé")
+        .map(|(_, v)| v.as_str())
+        .collect();
+    assert_eq!(people, ["Eva", "Jan"]);
+    assert!(a.mtime_ns > 0 && a.size > 0);
+
+    let reader = Index::open_read_only(&vault).unwrap();
+    assert_eq!(reader.search("slon", 5).unwrap()[0].path, "Projekty/A.md");
+    drop(index);
+    let empty = tempfile::tempdir().unwrap();
+    assert!(Index::open_read_only(&Vault::open(empty.path()).unwrap()).is_err());
+}

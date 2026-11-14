@@ -36,6 +36,7 @@ mod modules;
 mod palette;
 mod panel;
 mod preview;
+mod scripts;
 mod settings;
 mod table;
 mod task_dialog;
@@ -424,6 +425,8 @@ pub(crate) struct Samar {
     pub(crate) meta_edit: Option<meta_edit::MetaEdit>,
     /// Otevřený dialog importu.
     pub(crate) importer: Option<importer::Importer>,
+    /// Stránky vaultu a výsledky bloků `samar-js`.
+    scripts: scripts::Scripts,
 }
 
 impl Samar {
@@ -511,6 +514,7 @@ impl Samar {
             calendar: daily::Calendar::default(),
             meta_edit: None,
             importer: None,
+            scripts: scripts::Scripts::default(),
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
             find: None,
             completion: None,
@@ -627,6 +631,8 @@ impl Samar {
         let task = self.update_message(message);
         // Po každé změně textu, poznámky nebo panelu se přepočítají shody hledání.
         self.sync_find();
+        // Nové bloky `samar-js` se spočítají (hotové výsledky jsou v paměti).
+        self.sync_scripts();
         let note = self
             .workspace
             .as_ref()
@@ -1006,6 +1012,7 @@ impl Samar {
                 self.reload_embeds();
                 self.refresh_panel();
                 self.refresh_tasks();
+                self.refresh_pages();
             }
             // Dílčí aktualizace po změně souboru nemění počet ani nezdržuje, jen obnoví embedy
             // a pravý panel.
@@ -1013,6 +1020,7 @@ impl Samar {
                 self.reload_embeds();
                 self.refresh_panel();
                 self.refresh_tasks();
+                self.refresh_pages();
             }
             IndexEvent::Found { id, hits } => self.search_found(id, hits),
             IndexEvent::Answered { id, answer } => self.index_answered(id, answer),

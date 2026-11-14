@@ -107,7 +107,7 @@ statblocks = false
   `task-views`, `time`, `kanban`, `toc`, `outline`, `properties`, `tags`, `tables`,
   `highlightr`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`,
   `templates`, `daily-notes`, `calendar`, `linter`, `history`, `meta-edit`, `note-composer`,
-  `importer`.
+  `importer`, `scripts`.
   Modul registruje (`register`) příkazy, panely, bloky a události; registr skryje příkazy
   a zkratky vypnutých modulů, jejich záložky panelu, a jejich bloky vykreslí jako kód. Za běhu
   se přepíná v paletě („Modul: zapnout/vypnout …“), změna se zapíše do `[modules]`.
@@ -274,6 +274,11 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 ```
 ````
 
+- **Implementace** ([ADR 0029](adr/0029-bloky-samar-js-quickjs.md)): `samar_script::run_block`
+  spustí blok jako ES modul s API `vault` (`pages`, `page`, `read`, `search`), `here`, `tasks`,
+  `state`, `open()`, `ui.text()`, `console.log()`; aplikace (`app/scripts.rs`, modul `scripts`)
+  počítá bloky otevřené poznámky nad stránkami z indexu (`Index::pages`) a výsledky drží v cache,
+  po změně dat je přepočítá. Moduly se importují z `.samar/scripts/`. Chyba je v bloku s řádkem.
 - Skript **nemá DOM**. Vrací popis UI (`ui.table`, `ui.list`, `ui.progress`, `ui.grid`,
   `ui.chart`, `ui.heatmap`, `ui.input`…), který Samar nativně vykreslí.
 - API: `vault` (pages, read, search), `here` (aktuální poznámka), `tasks`, `ui`, `open()`.
