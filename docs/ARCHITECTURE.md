@@ -107,7 +107,7 @@ statblocks = false
   `task-views`, `time`, `kanban`, `toc`, `outline`, `properties`, `tags`, `tables`,
   `highlightr`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`,
   `templates`, `daily-notes`, `calendar`, `linter`, `history`, `meta-edit`, `note-composer`,
-  `importer`, `scripts`.
+  `importer`, `scripts`, `declarative`.
   Modul registruje (`register`) příkazy, panely, bloky a události; registr skryje příkazy
   a zkratky vypnutých modulů, jejich záložky panelu, a jejich bloky vykreslí jako kód. Za běhu
   se přepíná v paletě („Modul: zapnout/vypnout …“), změna se zapíše do `[modules]`.
@@ -283,6 +283,9 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
   `ui.table`, `ui.card`, `ui.grid`, `ui.link`, `ui.progress`, `ui.heatmap`, `ui.chart`
   (bar/line/pie), `ui.input` a `ui.button` (obsluha s `open()`, `setState()`, `run()`). Editor
   je kreslí dekoracemi (`editor_view/state/script_ui.rs`), grafy přes tiny-skia.
+- **Deklarativní bloky** ([ADR 0031](adr/0031-deklarativni-bloky.md)): `query` (Dataview DQL:
+  TABLE/LIST/CARDS, FROM, WHERE, SORT, LIMIT), `base` (Obsidian Bases: filtry, vzorce, pohledy),
+  `progress`, `heatmap`, `button`; `samar_script::compile` je přeloží na JS a běží jako `samar-js`.
 - Skript **nemá DOM**. Vrací popis UI (`ui.table`, `ui.list`, `ui.progress`, `ui.grid`,
   `ui.chart`, `ui.heatmap`, `ui.input`…), který Samar nativně vykreslí.
 - API: `vault` (pages, read, search), `here` (aktuální poznámka), `tasks`, `ui`, `open()`.
