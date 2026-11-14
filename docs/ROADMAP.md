@@ -236,10 +236,10 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] `ui.chart`: sloupcový, čárový, koláčový
 
 ### 5.3 Deklarativní bloky
-- [ ] Blok `query`: tabulka, seznam nebo karty nad indexem bez psaní JS (Dataview)
-- [ ] Blok `progress`, blok `heatmap`
-- [ ] Blok `button`: příkaz, odkaz, vložení šablony (Buttons)
-- [ ] Pohledy nad poznámkami jako soubory (Bases): tabulka, karty, filtry, vzorce
+- [x] Blok `query`: tabulka, seznam nebo karty nad indexem bez psaní JS (Dataview)
+- [x] Blok `progress`, blok `heatmap`
+- [x] Blok `button`: příkaz, odkaz, vložení šablony (Buttons)
+- [x] Pohledy nad poznámkami jako soubory (Bases): tabulka, karty, filtry, vzorce
 
 ### 5.4 Wasm
 - [ ] WIT rozhraní `samar:api`
