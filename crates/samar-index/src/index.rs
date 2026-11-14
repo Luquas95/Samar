@@ -90,6 +90,29 @@ impl Index {
         })
     }
 
+    /// Otevře existující index jen pro čtení (dotazy skriptů vedle indexeru na pozadí).
+    /// Chybějící nebo jinou verzi nezakládá, vrátí chybu.
+    pub fn open_read_only(vault: &Vault) -> Result<Self, IndexError> {
+        let db = vault.cache_dir().join(DB_FILE);
+        let inside = fs::canonicalize(&db).is_ok_and(|real| {
+            fs::canonicalize(vault.root()).is_ok_and(|root| real.starts_with(root))
+        });
+        if !inside {
+            return Err(IndexError::Sqlite(rusqlite::Error::InvalidPath(db)));
+        }
+        let conn = Connection::open_with_flags(
+            &db,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        if !schema::is_current(&conn)? {
+            return Err(IndexError::Sqlite(rusqlite::Error::InvalidQuery));
+        }
+        Ok(Self {
+            conn,
+            root: vault.root().to_owned(),
+        })
+    }
+
     /// Index jen v paměti, pro testy a nástroje.
     pub fn in_memory(root: &Path) -> Result<Self, IndexError> {
         let conn = Connection::open_in_memory()?;
