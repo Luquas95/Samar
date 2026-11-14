@@ -115,10 +115,9 @@ impl Styler {
     fn script_language<'a>(&'a self, line: usize, env: &Env) -> Option<&'a str> {
         let marks = self.marks.get(line)?;
         let language = marks.code_language.as_deref()?;
-        (marks.block == Some(LineBlock::FenceOpen)
-            && is_script_language(language)
-            && env.blocks.contains(language))
-        .then_some(language)
+        let known = is_script_language(language) && env.blocks.contains(language)
+            || env.extensions.contains(language);
+        (marks.block == Some(LineBlock::FenceOpen) && known).then_some(language)
     }
 
     /// Výstup bloku skriptu s úvodní ohradou na řádku `line`.

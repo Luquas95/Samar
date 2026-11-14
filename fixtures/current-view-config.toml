@@ -51,3 +51,10 @@ modified-property = "upraveno"
 [history]
 interval = 5
 keep-days = 7
+
+# Wasm rozšíření (5.4): `.samar/extensions/název.wasm` (ukázka `fixtures/extensions/slova.wasm`,
+# zdroj `extensions/samar-slova`). Bez oprávnění rozšíření nečte ani nepíše poznámky a nemá síť.
+[extensions.slova]
+read = true
+write = false
+network = false

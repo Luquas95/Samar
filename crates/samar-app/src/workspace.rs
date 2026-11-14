@@ -272,6 +272,11 @@ impl Workspace {
             .map(|_| path)
     }
 
+    /// Nastavení Wasm rozšíření `name` a varování k chybné sekci.
+    pub fn extension(&self, name: &str) -> (samar_core::ExtensionSettings, Option<String>) {
+        self.config.extension(name)
+    }
+
     /// Nastavení linteru (`[linter]`).
     pub fn linter(&self) -> samar_core::LinterSettings {
         self.config.linter()

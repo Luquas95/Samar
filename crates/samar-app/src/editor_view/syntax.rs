@@ -225,6 +225,8 @@ pub(super) struct Env {
     pub blocks: std::sync::Arc<BTreeSet<&'static str>>,
     /// Výsledky bloků `samar-js` podle zdroje.
     pub scripts: std::sync::Arc<ScriptResults>,
+    /// Jazyky bloků, které vykreslují načtená Wasm rozšíření.
+    pub extensions: std::sync::Arc<BTreeSet<String>>,
 }
 
 /// Panel vykresleného embedu poznámky: titulek a řádky obsahu.
