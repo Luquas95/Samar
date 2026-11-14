@@ -1,0 +1,47 @@
+// Rozhraní Wasm rozšíření Samaru (ADR 0032). Rozšíření je komponenta (Component Model), která
+// importuje `host` a exportuje `blocks`. Co smí, určují oprávnění v `config.toml`
+// (`[extensions.název] read = true, write = false, network = false`).
+package samar:api@0.1.0;
+
+/// Funkce, které Samar dává rozšířením.
+interface host {
+    /// Poznámka vaultu.
+    record page {
+        /// Cesta od kořene vaultu (`Projekty/Web.md`).
+        path: string,
+        /// Název bez složky a `.md`.
+        name: string,
+        /// Složka (`""` = kořen).
+        folder: string,
+        /// Název z indexu (první nadpis nebo název souboru).
+        title: string,
+        tags: list<string>,
+        /// Vlastnosti frontmatteru (klíč, hodnota); seznam má víc dvojic se stejným klíčem.
+        props: list<tuple<string, string>>,
+        /// Čas změny `RRRR-MM-DDTHH:MM:SS` (místní čas).
+        mtime: string,
+    }
+
+    /// Poznámky vaultu (oprávnění `read`).
+    pages: func() -> result<list<page>, string>;
+    /// Text poznámky podle cesty od kořene vaultu (oprávnění `read`).
+    read-note: func(path: string) -> result<string, string>;
+    /// Přepíše nebo založí poznámku (oprávnění `write`).
+    write-note: func(path: string, text: string) -> result<_, string>;
+    /// Zpráva do logu Samaru (stderr).
+    log: func(message: string);
+}
+
+/// Vlastní typy bloků.
+interface blocks {
+    /// Jazyky bloků (` ```jazyk `), které rozšíření vykresluje.
+    languages: func() -> list<string>;
+    /// Vykreslí blok jazyka `language` se zdrojem `source` v poznámce `note`. Vrací JSON pole
+    /// uzlů ve stejném tvaru jako výstup `samar-js` (`[{"type": "text", "parts": ["Ahoj"]}, …]`).
+    render: func(language: string, source: string, note: string) -> result<string, string>;
+}
+
+world extension {
+    import host;
+    export blocks;
+}
