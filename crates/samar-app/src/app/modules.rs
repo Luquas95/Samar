@@ -41,6 +41,7 @@ pub(crate) const HISTORY: &str = "history";
 pub(crate) const META_EDIT: &str = "meta-edit";
 pub(crate) const NOTE_COMPOSER: &str = "note-composer";
 pub(crate) const IMPORTER: &str = "importer";
+pub(crate) const SCRIPTS: &str = "scripts";
 
 /// Panely pravého panelu, které patří modulům.
 pub(crate) const PANEL_OUTLINE: &str = "outline";
@@ -430,13 +431,18 @@ fn importer(ctx: &mut ModuleCtx) {
     ctx.command("import-data", "Import: JSON/CSV do poznámek…", "");
 }
 
+fn scripts(ctx: &mut ModuleCtx) {
+    ctx.block("samar-js");
+    ctx.on(ModuleEvent::IndexUpdated);
+}
+
 fn calendar(ctx: &mut ModuleCtx) {
     ctx.panel(PANEL_CALENDAR);
 }
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 24] = [
+    let all: [(bool, Builtin); 25] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -720,6 +726,18 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                 register: importer,
             },
         ),
+        (
+            cfg!(feature = "scripts"),
+            Builtin {
+                manifest: manifest(
+                    SCRIPTS,
+                    "Skripty",
+                    "Bloky samar-js: JavaScript (QuickJS) nad poznámkami a úkoly vaultu.",
+                    &[],
+                ),
+                register: scripts,
+            },
+        ),
     ];
     all.into_iter()
         .filter(|(compiled, _)| *compiled)
@@ -775,6 +793,8 @@ impl Samar {
         if let Some(workspace) = &mut self.workspace {
             workspace.set_history(history);
         }
+        // Zapnuté skripty potřebují stránky z indexu.
+        self.refresh_pages();
         if !self.panel_tab_enabled(self.panel_tab) {
             self.panel_tab = super::bars::PanelTab::Links;
         }

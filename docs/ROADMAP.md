@@ -222,11 +222,11 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 ## Fáze 5: Skripty a pohledy
 
 ### 5.1 QuickJS
-- [ ] `samar-script`: runtime `rquickjs`, limity času a paměti
-- [ ] API: `vault` (pages, read, search), `here`, `tasks`, `open()`
-- [ ] Blok ` ```samar-js `, automatické přepočítání při změně dat
-- [ ] Sdílené moduly z `.samar/scripts/` (`import`)
-- [ ] Chybová hlášení přímo v poznámce (řádek, zpráva)
+- [x] `samar-script`: runtime `rquickjs`, limity času a paměti
+- [x] API: `vault` (pages, read, search), `here`, `tasks`, `open()`
+- [x] Blok ` ```samar-js `, automatické přepočítání při změně dat
+- [x] Sdílené moduly z `.samar/scripts/` (`import`)
+- [x] Chybová hlášení přímo v poznámce (řádek, zpráva)
 
 ### 5.2 Nativní UI prvky pro skripty
 - [ ] `ui.table`, `ui.list`, `ui.grid`, `ui.card`, `ui.link`, `ui.header`
