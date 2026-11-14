@@ -21,10 +21,12 @@ use super::embeds::{self, EmbedKey, EmbedLine, EmbedStore};
 use super::images::{self, ImageLoader, LoadedImage};
 use super::state::{FamilySpec, LINE_HEIGHT_FACTOR, Tone};
 
+mod script_block;
 mod tables;
 mod task_query;
 mod toc;
 
+pub(crate) use script_block::{ScriptResults, ScriptRow, ScriptView};
 pub(super) use tables::{TableGeometry, TablePart};
 pub(super) use task_query::{QueryRow, TaskBlock};
 pub(super) use toc::Toc;
@@ -218,6 +220,8 @@ pub(super) struct Env {
     pub note: Option<std::sync::Arc<str>>,
     /// Jazyky bloků, které vykreslují zapnuté moduly (`toc`, `tasks`); ostatní jsou kód.
     pub blocks: std::sync::Arc<BTreeSet<&'static str>>,
+    /// Výsledky bloků `samar-js` podle zdroje.
+    pub scripts: std::sync::Arc<ScriptResults>,
 }
 
 /// Panel vykresleného embedu poznámky: titulek a řádky obsahu.
@@ -406,6 +410,8 @@ pub(super) struct Styler {
     tocs: BTreeMap<usize, Toc>,
     /// Výsledky bloků ` ```tasks `; klíč je řádek úvodní ohrady.
     task_blocks: BTreeMap<usize, TaskBlock>,
+    /// Bloky ` ```samar-js `: zdroj a výstup; klíč je řádek úvodní ohrady.
+    script_blocks: BTreeMap<usize, (String, ScriptView)>,
 }
 
 /// Výška závěrečné ohrady bloku kódu: jen odsazení panelu.
@@ -450,6 +456,7 @@ impl Styler {
         self.pending.borrow_mut().clear();
         self.tocs.clear();
         self.task_blocks.clear();
+        self.script_blocks.clear();
     }
 
     /// Řádky `first..first + removed` jsou teď `first..first + inserted`.
@@ -491,6 +498,10 @@ impl Styler {
             .filter_map(|(line, toc)| Some((shift(line)?, toc)))
             .collect();
         self.task_blocks = std::mem::take(&mut self.task_blocks)
+            .into_iter()
+            .filter_map(|(line, block)| Some((shift(line)?, block)))
+            .collect();
+        self.script_blocks = std::mem::take(&mut self.script_blocks)
             .into_iter()
             .filter_map(|(line, block)| Some((shift(line)?, block)))
             .collect();
@@ -579,14 +590,16 @@ impl Styler {
                 self.toc(line)
                     .map(Toc::rows)
                     .or_else(|| self.task_block(line).map(TaskBlock::rows))
-                    .map_or(text_height, |rows| rows as f32 * text_height + CODE_PAD),
+                    .map(|rows| rows as f32 * text_height)
+                    .or_else(|| self.script_block(line).map(|view| view.height(text_height)))
+                    .map_or(text_height, |height| height + CODE_PAD),
             ),
-            LineBlock::FenceClose => Some(if self.in_toc(line) || self.in_task_block(line) {
+            LineBlock::FenceClose => Some(if self.in_rendered_block(line) {
                 COLLAPSED
             } else {
                 CODE_PAD
             }),
-            LineBlock::Code => (self.in_toc(line) || self.in_task_block(line)).then_some(COLLAPSED),
+            LineBlock::Code => self.in_rendered_block(line).then_some(COLLAPSED),
             // Nezavřený frontmatter blok netvoří, je to obyčejný text.
             LineBlock::FrontmatterStart => self.extent(line).map(|_| text_height),
             LineBlock::Frontmatter | LineBlock::FrontmatterEnd => {
@@ -598,6 +611,12 @@ impl Styler {
                 self.is_folded(header).then_some(COLLAPSED)
             }
         }
+    }
+
+    /// Patří řádek do bloku, jehož zdroj se skrývá a kreslí se výsledek (`toc`, `tasks`,
+    /// `samar-js`)?
+    fn in_rendered_block(&self, line: usize) -> bool {
+        self.in_toc(line) || self.in_task_block(line) || self.in_script_block(line)
     }
 
     /// Rozsah řádků bloku, ke kterému řádek patří (ohrady kódu, frontmatter, callout), nebo
@@ -874,6 +893,7 @@ impl Styler {
         }
         self.refresh_tocs(buffer, env);
         self.refresh_task_blocks(buffer, env);
+        self.refresh_script_blocks(buffer, env);
     }
 
     /// Znovu obarví všechny řádky bez nového rozboru (po změně barev, písma nebo režimu).

@@ -3278,8 +3278,10 @@ dependencies = [
  "samar-index",
  "samar-md",
  "samar-query",
+ "samar-script",
  "samar-template",
  "samar-theme",
+ "serde_json",
  "tempfile",
  "toml",
 ]
