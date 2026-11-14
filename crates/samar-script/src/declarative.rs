@@ -1,0 +1,442 @@
+//! Deklarativní bloky (ADR 0031): `query` (podmnožina Dataview DQL), `progress`, `heatmap`,
+//! `button` a `base` (podmnožina Obsidian Bases) se přeloží na JS nad pomocnými funkcemi
+//! z prelude (`__query`, `__base`, `__progress`, `__heatmap`, `__button`) a běží stejně jako
+//! blok `samar-js`. Výrazy (`where`, `sort`, vzorce, filtry) jsou JS-like: `file.name`,
+//! vlastnosti frontmatteru jménem nebo `note.klíč`, `and`/`or`/`not` a `=` jako porovnání.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+
+/// Jazyky deklarativních bloků.
+pub const DECLARATIVE: [&str; 5] = ["query", "progress", "heatmap", "button", "base"];
+
+/// Chyba překladu s řádkem bloku (od 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompileError {
+    pub line: Option<usize>,
+    pub message: String,
+}
+
+fn error(line: Option<usize>, message: impl Into<String>) -> CompileError {
+    CompileError {
+        line,
+        message: message.into(),
+    }
+}
+
+/// Přeloží blok jazyka `language` na zdroj pro [`crate::run_block`].
+pub fn compile(language: &str, source: &str) -> Result<String, CompileError> {
+    let spec = match language {
+        "query" => ("__query", query(source)?),
+        "progress" => (
+            "__progress",
+            Value::Object(pairs(source)?.into_iter().collect()),
+        ),
+        "heatmap" => (
+            "__heatmap",
+            Value::Object(pairs(source)?.into_iter().collect()),
+        ),
+        "button" => (
+            "__button",
+            Value::Object(pairs(source)?.into_iter().collect()),
+        ),
+        "base" => ("__base", base(source)?),
+        other => return Err(error(None, format!("neznámý blok {other}"))),
+    };
+    Ok(format!("{}({});\n", spec.0, spec.1))
+}
+
+/// Řádky `klíč: hodnota` (prázdné a `#` komentáře se přeskočí).
+fn pairs(source: &str) -> Result<BTreeMap<String, Value>, CompileError> {
+    let mut out = BTreeMap::new();
+    for (index, line) in source.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            return Err(error(
+                Some(index + 1),
+                format!("čekám „klíč: hodnota“, je „{line}“"),
+            ));
+        };
+        let value = value.trim().trim_matches('"');
+        out.insert(key.trim().to_lowercase(), Value::String(value.to_owned()));
+    }
+    Ok(out)
+}
+
+/// Převod výrazu ve stylu Dataview na JS: `=` → `==`, `and`/`or`/`not` → `&&`/`||`/`!`.
+/// Text v uvozovkách zůstane; neznámé znaky (`;`, `{`, `` ` ``…) se odmítnou.
+pub fn expression(text: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '"' || c == '\'' {
+            let start = i;
+            i += 1;
+            while i < chars.len() && chars[i] != c {
+                if chars[i] == '\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            if i >= chars.len() {
+                return Err("neukončený text v uvozovkách".to_owned());
+            }
+            out.extend(&chars[start..=i]);
+            i += 1;
+            continue;
+        }
+        if c.is_alphabetic() || c == '_' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_alphanumeric() || matches!(chars[i], '_' | '.')) {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            out.push_str(match word.to_lowercase().as_str() {
+                "and" => "&&",
+                "or" => "||",
+                "not" => "!",
+                _ => &word,
+            });
+            continue;
+        }
+        if c == '=' {
+            let previous = out.chars().last();
+            let next = chars.get(i + 1).copied();
+            if next == Some('=') {
+                out.push_str("==");
+                i += 2;
+                if chars.get(i) == Some(&'=') {
+                    i += 1;
+                }
+                continue;
+            }
+            if matches!(previous, Some('!' | '<' | '>')) {
+                out.push('=');
+            } else {
+                out.push_str("==");
+            }
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_digit() || c.is_whitespace() || "()[],.+-*/%<>!&|?:".contains(c) {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        return Err(format!("nečekaný znak „{c}“"));
+    }
+    Ok(out)
+}
+
+/// Rozdělí text podle čárek mimo uvozovky a závorky.
+fn split_top(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut current = String::new();
+    for c in text.chars() {
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(' | '[') => depth += 1,
+            (None, ')' | ']') => depth -= 1,
+            (None, ',') if depth == 0 => {
+                parts.push(std::mem::take(&mut current).trim().to_owned());
+                continue;
+            }
+            _ => {}
+        }
+        current.push(c);
+    }
+    if !current.trim().is_empty() {
+        parts.push(current.trim().to_owned());
+    }
+    parts
+}
+
+/// Pole `výraz [as "Název"]` z TABLE/LIST/CARDS.
+fn field(text: &str) -> Result<Value, String> {
+    let (expr, name) = match text.rfind(" as ").or_else(|| text.rfind(" AS ")) {
+        Some(at) => (
+            &text[..at],
+            text[at + 4..].trim().trim_matches('"').to_owned(),
+        ),
+        None => (text, text.trim().to_owned()),
+    };
+    Ok(json!({ "expr": expression(expr.trim())?, "name": name }))
+}
+
+/// Zdroj FROM: `"složka"`, `#tag`, `-` neguje, spojení `and`/`or`.
+fn sources(text: &str) -> Result<String, String> {
+    let mut out = String::new();
+    for token in text.split_whitespace() {
+        let lower = token.to_lowercase();
+        match lower.as_str() {
+            "and" => out.push_str(" && "),
+            "or" => out.push_str(" || "),
+            _ => {
+                let (negate, token) = match token.strip_prefix('-') {
+                    Some(rest) => ("!", rest),
+                    None => ("", token),
+                };
+                if let Some(tag) = token.strip_prefix('#') {
+                    out.push_str(&format!("{negate}file.hasTag({})", json!(tag)));
+                } else if token.starts_with('"') {
+                    let folder = token.trim_matches('"');
+                    out.push_str(&format!("{negate}file.inFolder({})", json!(folder)));
+                } else {
+                    return Err(format!("FROM: čekám \"složku\" nebo #tag, je „{token}“"));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Dotaz `query`: `TABLE|LIST|CARDS pole…`, `FROM`, `WHERE`, `SORT`, `LIMIT` (každá klauzule
+/// na vlastním řádku nebo za sebou; velikost písmen klíčových slov nehraje roli).
+fn query(source: &str) -> Result<Value, CompileError> {
+    let mut kind = None;
+    let mut fields = Vec::new();
+    let mut from = String::new();
+    let mut filters = Vec::new();
+    let mut sort = Vec::new();
+    let mut limit = Value::Null;
+    for (index, raw) in source.lines().enumerate() {
+        let line = raw.trim();
+        let at = Some(index + 1);
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let rest = rest.trim();
+        match word.to_lowercase().as_str() {
+            "table" | "list" | "cards" if kind.is_none() => {
+                kind = Some(word.to_lowercase());
+                for part in split_top(rest) {
+                    fields.push(field(&part).map_err(|m| error(at, m))?);
+                }
+            }
+            "from" => from = sources(rest).map_err(|m| error(at, m))?,
+            "where" => filters.push(expression(rest).map_err(|m| error(at, m))?),
+            "sort" => {
+                for part in split_top(rest) {
+                    let lower = part.to_lowercase();
+                    let (expr, desc) = if let Some(e) = lower.strip_suffix(" desc") {
+                        (&part[..e.len()], true)
+                    } else if let Some(e) = lower.strip_suffix(" asc") {
+                        (&part[..e.len()], false)
+                    } else {
+                        (part.as_str(), false)
+                    };
+                    let expr = expression(expr.trim()).map_err(|m| error(at, m))?;
+                    sort.push(json!({ "expr": expr, "desc": desc }));
+                }
+            }
+            "limit" => {
+                let n: u64 = rest
+                    .parse()
+                    .map_err(|_| error(at, format!("LIMIT: „{rest}“ není číslo")))?;
+                limit = json!(n);
+            }
+            other => {
+                return Err(error(
+                    at,
+                    format!(
+                        "neznámá klauzule „{other}“ (TABLE, LIST, CARDS, FROM, WHERE, SORT, LIMIT)"
+                    ),
+                ));
+            }
+        }
+    }
+    let Some(kind) = kind else {
+        return Err(error(None, "dotaz musí začínat TABLE, LIST nebo CARDS"));
+    };
+    Ok(json!({
+        "kind": kind,
+        "fields": fields,
+        "from": from,
+        "where": filters,
+        "sort": sort,
+        "limit": limit,
+    }))
+}
+
+/// Filtr Bases: text výrazu, nebo `{ and: […] }`, `{ or: […] }`, `{ not: […] }`.
+fn filter(value: &serde_yaml_ng::Value) -> Result<String, String> {
+    use serde_yaml_ng::Value as Y;
+    match value {
+        Y::String(text) => Ok(format!("({})", expression(text)?)),
+        Y::Bool(b) => Ok(b.to_string()),
+        Y::Mapping(map) => {
+            let mut parts = Vec::new();
+            for (key, items) in map {
+                let key = key.as_str().unwrap_or_default().to_lowercase();
+                let list: Vec<String> = match items {
+                    Y::Sequence(items) => items.iter().map(filter).collect::<Result<_, _>>()?,
+                    other => vec![filter(other)?],
+                };
+                parts.push(match key.as_str() {
+                    "and" => format!("({})", list.join(" && ")),
+                    "or" => format!("({})", list.join(" || ")),
+                    "not" => format!("!({})", list.join(" || ")),
+                    other => return Err(format!("filtr: neznámý klíč „{other}“ (and, or, not)")),
+                });
+            }
+            Ok(parts.join(" && "))
+        }
+        Y::Null => Ok("true".to_owned()),
+        _ => Err("filtr musí být výraz nebo and/or/not".to_owned()),
+    }
+}
+
+/// Blok `base`: YAML s `filters`, `formulas` a `views` (`type: table|cards`, `name`, `order`,
+/// `sort: [{ property, direction }]`, `limit`, `filters`).
+fn base(source: &str) -> Result<Value, CompileError> {
+    use serde_yaml_ng::Value as Y;
+    let doc: Y = serde_yaml_ng::from_str(source)
+        .map_err(|e| error(e.location().map(|l| l.line()), format!("YAML: {e}")))?;
+    let at = |m: String| error(None, m);
+    let filters = doc.get("filters").map(filter).transpose().map_err(at)?;
+    let mut formulas = serde_json::Map::new();
+    if let Some(Y::Mapping(map)) = doc.get("formulas") {
+        for (name, expr) in map {
+            let name = name.as_str().unwrap_or_default().to_owned();
+            let text = match expr {
+                Y::String(text) => text.clone(),
+                other => serde_yaml_ng::to_string(other)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+            };
+            formulas.insert(name, Value::String(expression(&text).map_err(at)?));
+        }
+    }
+    let mut views = Vec::new();
+    let raw_views = match doc.get("views") {
+        Some(Y::Sequence(items)) => items.clone(),
+        _ => vec![Y::Mapping(serde_yaml_ng::Mapping::new())],
+    };
+    for view in &raw_views {
+        let text = |key: &str| view.get(key).and_then(Y::as_str).map(str::to_owned);
+        let order: Vec<Value> = match view.get("order") {
+            Some(Y::Sequence(items)) => items
+                .iter()
+                .filter_map(Y::as_str)
+                .map(|p| Ok(json!({ "expr": expression(p)?, "name": p })))
+                .collect::<Result<_, String>>()
+                .map_err(at)?,
+            _ => vec![json!({ "expr": "file.name", "name": "file.name" })],
+        };
+        let sort: Vec<Value> = match view.get("sort") {
+            Some(Y::Sequence(items)) => items
+                .iter()
+                .map(|item| {
+                    let property = item
+                        .get("property")
+                        .and_then(Y::as_str)
+                        .ok_or_else(|| "sort: chybí property".to_owned())?;
+                    let desc = item
+                        .get("direction")
+                        .and_then(Y::as_str)
+                        .is_some_and(|d| d.eq_ignore_ascii_case("desc"));
+                    Ok(json!({ "expr": expression(property)?, "desc": desc }))
+                })
+                .collect::<Result<_, String>>()
+                .map_err(at)?,
+            _ => Vec::new(),
+        };
+        views.push(json!({
+            "type": text("type").unwrap_or_else(|| "table".to_owned()),
+            "name": text("name").unwrap_or_default(),
+            "order": order,
+            "sort": sort,
+            "limit": view.get("limit").and_then(Y::as_u64),
+            "filter": view.get("filters").map(filter).transpose().map_err(at)?,
+            "columns": view.get("columns").and_then(Y::as_u64),
+        }));
+    }
+    Ok(json!({ "filter": filters, "formulas": formulas, "views": views }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expressions_become_javascript() {
+        assert_eq!(
+            expression(r#"stav = "hotovo" and not done or priority >= 2"#).unwrap(),
+            r#"stav == "hotovo" && ! done || priority >= 2"#
+        );
+        assert_eq!(expression("a != 'x=y'").unwrap(), "a != 'x=y'");
+        assert_eq!(
+            expression("file.hasTag(\"a\")").unwrap(),
+            "file.hasTag(\"a\")"
+        );
+        assert_eq!(expression("a === 1").unwrap(), "a == 1");
+        assert!(expression("a; b").is_err());
+        assert!(expression("`x`").is_err());
+        assert!(expression("\"neukončené").is_err());
+    }
+
+    #[test]
+    fn queries_compile_with_line_numbers_on_errors() {
+        let js = compile(
+            "query",
+            "TABLE stav as \"Stav\", file.mtime\nfrom \"Projekty\" or #projekt and -#archiv\nWHERE stav = \"běží\"\nsort file.name desc, stav\nlimit 5",
+        )
+        .unwrap();
+        assert!(js.starts_with("__query({"), "{js}");
+        assert!(js.contains(r#"file.inFolder(\"Projekty\") || file.hasTag(\"projekt\") && !file.hasTag(\"archiv\")"#), "{js}");
+        assert!(js.contains(r#""limit":5"#));
+        assert!(js.contains(r#""name":"Stav""#));
+        let error = compile("query", "table a\nfrom Projekty").unwrap_err();
+        assert_eq!(error.line, Some(2));
+        let error = compile("query", "table a\nlimit x").unwrap_err();
+        assert_eq!(error.line, Some(2));
+        assert!(compile("query", "from \"a\"").is_err());
+        assert!(
+            compile("query", "table a\ngroup by b")
+                .unwrap_err()
+                .message
+                .contains("group")
+        );
+    }
+
+    #[test]
+    fn simple_blocks_and_bases_compile() {
+        assert_eq!(
+            compile("progress", "value: 7\nmax: 10\nlabel: \"Fáze 0\"").unwrap(),
+            "__progress({\"label\":\"Fáze 0\",\"max\":\"10\",\"value\":\"7\"});\n"
+        );
+        assert_eq!(compile("button", "nesmysl").unwrap_err().line, Some(1));
+        let js = compile(
+            "base",
+            "filters:\n  and:\n    - file.inFolder(\"Projekty\")\n    - 'stav != \"hotovo\"'\nformulas:\n  dvojitě: 'priority * 2'\nviews:\n  - type: cards\n    name: Karty\n    order: [file.name, formula.dvojitě]\n    sort:\n      - property: file.mtime\n        direction: DESC\n    limit: 3\n",
+        )
+        .unwrap();
+        assert!(js.starts_with("__base({"), "{js}");
+        assert!(
+            js.contains(r#"(file.inFolder(\"Projekty\")) && (stav != \"hotovo\")"#),
+            "{js}"
+        );
+        assert!(js.contains(r#""dvojitě":"priority * 2""#));
+        assert!(js.contains(r#""desc":true"#));
+        assert!(
+            compile("base", "views: [")
+                .unwrap_err()
+                .message
+                .contains("YAML")
+        );
+        assert!(compile("base", "filters:\n  xor: [a]").is_err());
+        assert!(compile("neco", "").is_err());
+    }
+}
