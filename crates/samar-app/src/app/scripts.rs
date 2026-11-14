@@ -10,11 +10,15 @@ use std::sync::Arc;
 
 use samar_core::Vault;
 use samar_index::{Answer, IndexedTask, Lookup, PageInfo};
-use samar_script::{BlockOutput, Hit, Host, Limits, Node, Page, ScriptInput, TaskInfo};
+use samar_script::{BlockOutput, Hit, Host, Limits, Page, ScriptInput, TaskInfo};
 
-use super::Samar;
 use super::links::Pending;
-use crate::editor_view::{ScriptResults, ScriptRow, ScriptView};
+use super::{Message, Samar};
+use iced::Task;
+use iced::widget::{column, row, text_input};
+use samar_script::Action;
+
+use crate::editor_view::{ScriptHit, ScriptResults, ScriptView};
 
 /// Složka sdílených modulů skriptů.
 const SCRIPTS_FOLDER: &str = ".samar/scripts";
@@ -26,6 +30,8 @@ pub(super) struct Scripts {
     pages: Arc<Vec<PageInfo>>,
     /// Výsledky podle (poznámka, zdroj bloku).
     results: HashMap<(String, String), ScriptView>,
+    /// Hodnoty polí a `setState` podle (poznámka, zdroj bloku); platí, dokud běží aplikace.
+    state: HashMap<(String, String), BTreeMap<String, String>>,
 }
 
 /// Co skript smí: číst poznámky vaultu, hledat v indexu a načíst modul z `.samar/scripts`.
@@ -126,19 +132,9 @@ fn task_of(task: &IndexedTask) -> TaskInfo {
     }
 }
 
-/// Výstup skriptu jako řádky bloku; `open` je řádek úvodní ohrady v poznámce.
+/// Výstup skriptu pro editor; `open` je řádek úvodní ohrady v poznámce.
 fn view_of(output: BlockOutput, open: Option<usize>) -> ScriptView {
-    let mut rows: Vec<ScriptRow> = output
-        .nodes
-        .into_iter()
-        .flat_map(|node| match node {
-            Node::Text { text } => text
-                .lines()
-                .map(|line| ScriptRow::Text(line.to_owned()))
-                .collect::<Vec<_>>(),
-        })
-        .collect();
-    if let Some(error) = output.error {
+    let error = output.error.map(|error| {
         let place = match (error.line, open) {
             (Some(line), Some(open)) => {
                 format!(
@@ -149,12 +145,36 @@ fn view_of(output: BlockOutput, open: Option<usize>) -> ScriptView {
             (Some(line), None) => format!("Chyba na řádku {line} bloku: "),
             (None, _) => "Chyba skriptu: ".to_owned(),
         };
-        rows.push(ScriptRow::Error(format!("{place}{}", error.message)));
+        format!("{place}{}", error.message)
+    });
+    let note =
+        (output.nodes.is_empty() && error.is_none()).then(|| "Skript nic nevypsal.".to_owned());
+    ScriptView {
+        nodes: output.nodes,
+        error,
+        note,
     }
-    if rows.is_empty() {
-        rows.push(ScriptRow::Note("Skript nic nevypsal.".to_owned()));
-    }
-    ScriptView { rows }
+}
+
+/// Dialog pro hodnotu pole `ui.input` v bloku.
+#[derive(Debug, Clone)]
+pub(crate) struct ScriptInputDialog {
+    note: String,
+    source: String,
+    key: String,
+    label: String,
+    pub(crate) value: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum ScriptMessage {
+    Input(String),
+    Submit,
+    Cancel,
+}
+
+pub(crate) fn input_id() -> iced::widget::Id {
+    iced::widget::Id::new("script-input")
 }
 
 impl Samar {
@@ -212,7 +232,7 @@ impl Samar {
             let view = match self.scripts.results.get(&key) {
                 Some(view) => view.clone(),
                 None => {
-                    let view = self.run_script(&note, &source);
+                    let (view, _) = self.run_script(&note, &source, None);
                     self.scripts.results.insert(key, view.clone());
                     view
                 }
@@ -222,21 +242,193 @@ impl Samar {
         self.editor.set_scripts(Arc::new(map));
     }
 
-    fn run_script(&self, note: &str, source: &str) -> ScriptView {
+    /// Spustí blok; `event` = pořadí kliknutého tlačítka. Vrací výstup a akce skriptu.
+    fn run_script(
+        &self,
+        note: &str,
+        source: &str,
+        event: Option<usize>,
+    ) -> (ScriptView, Vec<Action>) {
         let Some(workspace) = &self.workspace else {
-            return ScriptView::pending();
+            return (ScriptView::pending(), Vec::new());
         };
+        let key = (note.to_owned(), source.to_owned());
         let input = ScriptInput {
             pages: self.scripts.pages.iter().map(page_of).collect(),
             tasks: self.tasks.all.iter().map(task_of).collect(),
             here: Some(note.to_owned()),
-            state: BTreeMap::new(),
+            state: self.scripts.state.get(&key).cloned().unwrap_or_default(),
+            event,
         };
         let host = Rc::new(VaultHost {
             vault: workspace.vault().clone(),
         });
         let output = samar_script::run_block(source, &input, host, Limits::default());
-        view_of(output, self.editor.script_line(source))
+        let actions = output.actions.clone();
+        (view_of(output, self.editor.script_line(source)), actions)
+    }
+
+    /// Klik ve výstupu bloku: odkaz otevře poznámku, tlačítko spustí obsluhu, pole otevře
+    /// dialog pro hodnotu.
+    pub(super) fn script_hit(&mut self, hit: ScriptHit) -> Task<Message> {
+        let Some(note) = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.note())
+            .map(|n| n.relative().to_owned())
+        else {
+            return Task::none();
+        };
+        match hit {
+            ScriptHit::Link(target) => {
+                self.open_script_target(&target);
+                Task::none()
+            }
+            ScriptHit::Button { line, index } => {
+                let Some(source) = self.editor.script_source(line) else {
+                    return Task::none();
+                };
+                let (view, actions) = self.run_script(&note, &source, Some(index));
+                if view.error.is_some() {
+                    self.scripts
+                        .results
+                        .insert((note.clone(), source.clone()), view);
+                    self.sync_scripts();
+                    return Task::none();
+                }
+                self.apply_script_actions(&note, &source, actions)
+            }
+            ScriptHit::Input {
+                line,
+                key,
+                label,
+                value,
+            } => {
+                let Some(source) = self.editor.script_source(line) else {
+                    return Task::none();
+                };
+                self.script_input = Some(ScriptInputDialog {
+                    note,
+                    source,
+                    key,
+                    label,
+                    value,
+                });
+                self.editor.set_suspended(true);
+                Task::done(Message::Focus(input_id()))
+            }
+        }
+    }
+
+    /// Provede akce obsluhy tlačítka: otevření poznámky, změnu stavu bloku a příkaz.
+    fn apply_script_actions(
+        &mut self,
+        note: &str,
+        source: &str,
+        actions: Vec<Action>,
+    ) -> Task<Message> {
+        let key = (note.to_owned(), source.to_owned());
+        let mut tasks = Vec::new();
+        let mut changed = false;
+        for action in actions {
+            match action {
+                Action::Set { key: name, value } => {
+                    self.scripts
+                        .state
+                        .entry(key.clone())
+                        .or_default()
+                        .insert(name, value);
+                    changed = true;
+                }
+                Action::Open { target } => self.open_script_target(&target),
+                Action::Command { id } => match super::keys::message(&id) {
+                    Some(message) if self.action_enabled(&id) => tasks.push(self.update(message)),
+                    _ => self.notice = Some(format!("Skript: neznámý příkaz „{id}“.")),
+                },
+            }
+        }
+        if changed {
+            self.scripts.results.remove(&key);
+            self.sync_scripts();
+        }
+        Task::batch(tasks)
+    }
+
+    /// Otevře poznámku podle cesty (i bez `.md`) nebo názvu.
+    fn open_script_target(&mut self, target: &str) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let target = target
+            .trim()
+            .trim_start_matches("[[")
+            .trim_end_matches("]]");
+        let by_path = [target.to_owned(), format!("{target}.md")]
+            .into_iter()
+            .find(|path| workspace.note_exists(path));
+        let by_name = || {
+            self.scripts
+                .pages
+                .iter()
+                .find(|p| page_of(p).name == target)
+                .map(|p| p.path.clone())
+        };
+        match by_path.or_else(by_name) {
+            Some(path) => self.open_note(&path),
+            None => self.notice = Some(format!("Poznámka „{target}“ neexistuje.")),
+        }
+    }
+
+    pub(super) fn script_message(&mut self, message: ScriptMessage) {
+        let Some(dialog) = &mut self.script_input else {
+            return;
+        };
+        match message {
+            ScriptMessage::Input(value) => dialog.value = value,
+            ScriptMessage::Cancel => {
+                self.script_input = None;
+                self.editor.request_focus();
+            }
+            ScriptMessage::Submit => {
+                let Some(dialog) = self.script_input.take() else {
+                    return;
+                };
+                let key = (dialog.note.clone(), dialog.source.clone());
+                self.scripts
+                    .state
+                    .entry(key.clone())
+                    .or_default()
+                    .insert(dialog.key, dialog.value);
+                self.scripts.results.remove(&key);
+                self.editor.request_focus();
+                self.sync_scripts();
+            }
+        }
+    }
+
+    pub(crate) fn script_input_view<'a>(
+        &'a self,
+        dialog: &'a ScriptInputDialog,
+    ) -> iced::Element<'a, Message> {
+        let colors = &self.theme.colors;
+        let msg = Message::Script;
+        let body = column![
+            self.label(dialog.label.clone(), colors.accent),
+            text_input("", &dialog.value)
+                .id(input_id())
+                .font(self.ui_font.font)
+                .size(self.theme.font.size)
+                .padding([3, 6])
+                .on_input(move |v| msg(ScriptMessage::Input(v)))
+                .on_submit(msg(ScriptMessage::Submit)),
+            row![
+                self.link_small("Uložit", true, msg(ScriptMessage::Submit)),
+                self.link_small("Zrušit", false, msg(ScriptMessage::Cancel)),
+            ]
+            .spacing(16),
+        ]
+        .spacing(8);
+        self.modal(body, 460.0, msg(ScriptMessage::Cancel))
     }
 }
 
@@ -245,13 +437,26 @@ mod tests {
     use super::*;
     use crate::app::tests::{app, vault_dir};
     use samar_index::Index;
+    use samar_script::Node;
 
     fn rows(app: &Samar) -> Vec<String> {
         let sources = app.editor.script_sources();
         sources
             .first()
             .and_then(|source| app.editor.scripts().get(source))
-            .map(|view| view.rows.iter().map(|r| r.text().to_owned()).collect())
+            .map(|view| {
+                view.nodes
+                    .iter()
+                    .filter_map(|node| match node {
+                        Node::Text { parts } => {
+                            Some(parts.iter().map(samar_script::Inline::label).collect())
+                        }
+                        _ => None,
+                    })
+                    .chain(view.error.clone())
+                    .chain(view.note.clone())
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -285,11 +490,11 @@ mod tests {
             ),
         ]);
         app.open_note("Dashboard.md");
-        let _ = app.update(crate::app::Message::Noop);
+        let _ = app.update(Message::Noop);
         assert_eq!(rows(&app), ["1/2 hotovo"]);
 
         app.open_note("Chyba.md");
-        let _ = app.update(crate::app::Message::Noop);
+        let _ = app.update(Message::Noop);
         let out = rows(&app);
         assert_eq!(out[0], "a");
         assert!(
@@ -298,7 +503,7 @@ mod tests {
         );
 
         app.open_note("Modul.md");
-        let _ = app.update(crate::app::Message::Noop);
+        let _ = app.update(Message::Noop);
         assert_eq!(rows(&app), ["ahoj"]);
     }
 
@@ -312,7 +517,7 @@ mod tests {
             ),
         ]);
         app.open_note("D.md");
-        let _ = app.update(crate::app::Message::Noop);
+        let _ = app.update(Message::Noop);
         assert_eq!(rows(&app), ["1"]);
         // Nová poznámka s tagem: po nových stránkách z indexu se blok spočítá znovu.
         std::fs::write(dir.path().join("B.md"), "#x\n").unwrap();
@@ -323,13 +528,70 @@ mod tests {
         app.rerun_scripts();
         assert_eq!(rows(&app), ["2"]);
 
-        let _ = app.update(crate::app::Message::ToggleModule(
-            crate::app::modules::ModuleToggle {
-                id: crate::app::modules::SCRIPTS,
-                enable: false,
-            },
-        ));
+        let _ = app.update(Message::ToggleModule(crate::app::modules::ModuleToggle {
+            id: crate::app::modules::SCRIPTS,
+            enable: false,
+        }));
         assert!(app.editor.script_sources().is_empty());
+    }
+
+    #[test]
+    fn links_buttons_and_inputs_drive_the_block() {
+        let (dir, mut app) = open_indexed(&[
+            ("Cíl.md", "cíl\n"),
+            (
+                "Panel.md",
+                "```samar-js\nconst n = Number(state.n || 0);\nconst who = ui.input('kdo', { label: 'Kdo' });\nui.text(`n = ${n}, kdo = ${who}`, ui.link('Cíl'));\nui.button('+1', () => setState('n', n + 1));\nui.button('Otevřít', { open: 'Cíl' });\nui.button('Rozbité', () => nic());\n```\n",
+            ),
+        ]);
+        let send = |app: &mut Samar, hit: ScriptHit| {
+            let _ = app.update(Message::Editor(crate::editor_view::Action::Script(hit)));
+        };
+        app.open_note("Panel.md");
+        let _ = app.update(Message::Noop);
+        assert_eq!(rows(&app), ["n = 0, kdo =  Cíl"]);
+        let line = 0;
+        send(&mut app, ScriptHit::Button { line, index: 0 });
+        send(&mut app, ScriptHit::Button { line, index: 0 });
+        assert_eq!(rows(&app), ["n = 2, kdo =  Cíl"]);
+
+        send(
+            &mut app,
+            ScriptHit::Input {
+                line,
+                key: "kdo".into(),
+                label: "Kdo".into(),
+                value: String::new(),
+            },
+        );
+        assert!(app.script_input.is_some());
+        let _ = app.update(Message::Script(ScriptMessage::Input("Eva".into())));
+        let _ = app.update(Message::Script(ScriptMessage::Submit));
+        assert!(app.script_input.is_none());
+        assert_eq!(rows(&app), ["n = 2, kdo = Eva Cíl"]);
+
+        // Chyba v obsluze se ukáže v bloku.
+        send(&mut app, ScriptHit::Button { line, index: 2 });
+        assert!(
+            rows(&app).iter().any(|r| r.contains("ReferenceError")),
+            "{:?}",
+            rows(&app)
+        );
+
+        send(&mut app, ScriptHit::Button { line, index: 1 });
+        assert_eq!(
+            app.workspace.as_ref().unwrap().note().unwrap().relative(),
+            "Cíl.md"
+        );
+        app.open_note("Panel.md");
+        send(&mut app, ScriptHit::Link("Cíl.md".into()));
+        assert_eq!(
+            app.workspace.as_ref().unwrap().note().unwrap().relative(),
+            "Cíl.md"
+        );
+        send(&mut app, ScriptHit::Link("Nic".into()));
+        assert!(app.notice.as_deref().unwrap().contains("neexistuje"));
+        drop(dir);
     }
 
     #[test]
