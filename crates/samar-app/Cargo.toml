@@ -20,7 +20,7 @@ default = [
     "word-count", "tasks", "task-views", "time", "kanban", "toc", "outline", "properties",
     "tags", "tables", "highlightr", "selection-toolbar", "note-toolbar", "emoji",
     "link-preview", "folder-notes", "templates", "daily-notes", "calendar", "linter", "history", "meta-edit",
-    "note-composer", "importer",
+    "note-composer", "importer", "scripts",
 ]
 word-count = []
 tasks = []
@@ -46,6 +46,7 @@ history = []
 meta-edit = []
 note-composer = []
 importer = []
+scripts = []
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
@@ -58,7 +59,9 @@ samar-editor.workspace = true
 samar-index.workspace = true
 samar-md.workspace = true
 samar-query.workspace = true
+samar-script.workspace = true
 samar-template.workspace = true
+serde_json = "1.0.154"
 samar-theme.workspace = true
 toml = "1.1.8"
 

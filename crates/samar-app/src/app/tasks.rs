@@ -261,5 +261,7 @@ impl Samar {
         settings.all = self.tasks.all.clone();
         settings.today = chrono::Local::now().date_naive();
         self.set_task_settings(settings);
+        // Skripty vidí úkoly vaultu.
+        self.rerun_scripts();
     }
 }
