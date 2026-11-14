@@ -53,8 +53,10 @@ interval = 5
 keep-days = 7
 
 # Wasm rozšíření (5.4): `.samar/extensions/název.wasm` (ukázka `fixtures/extensions/slova.wasm`,
-# zdroj `extensions/samar-slova`). Bez oprávnění rozšíření nečte ani nepíše poznámky a nemá síť.
+# zdroj `extensions/samar-slova`). Vault rozšíření jen vypne (`enabled = false`); oprávnění
+# (read, write, network) platí jen z globálního ~/.config/samar/config.toml a jen se sha256 souboru:
+#   [extensions.slova]
+#   read = true
+#   sha256 = "…otisk souboru…"
 [extensions.slova]
-read = true
-write = false
-network = false
+enabled = true
