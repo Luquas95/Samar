@@ -31,8 +31,11 @@ už existují (ADR 0029, 0030).
   WASI p2 bez souborů, proměnných a standardních vstupů; každé vykreslení má vlastní instanci
   s palivem (čas) a limity (64 MB paměti, počty instancí, tabulek a pamětí).
 - **Cache** wasmtime (varianta 2b) ve složce uživatele (varianta 3b).
-- **Oprávnění** `[extensions.název] read, write, network` (výchozí nic; `enabled = false`
-  rozšíření nenačte). `read` a `write` hlídá host (jen `.md` mimo skryté složky ve vaultu),
+- **Oprávnění** `[extensions.název] read, write, network` (výchozí nic) platí jen z globálního
+  `config.toml` uživatele a jen spolu se `sha256` souboru rozšíření: cizí vault si oprávnění
+  nepovolí sám (jeho `[extensions]` jen vypíná, `enabled = false`) a podvržený soubor se stejným
+  názvem oprávnění nedostane. Bez otisku Samar ukáže, jaký doplnit. `read` a `write` hlídá host
+  (jen `.md` mimo skryté složky, zápis ověřuje, že složka zůstává ve vaultu i po založení),
   `network` zapne WASI sockets (varianta 4b). Změna `config.toml` se projeví hned.
 - **Bloky**: rozšíření v `.samar/extensions/*.wasm` hlásí jazyky; editor je vykresluje stejně
   jako `samar-js` (cache, přepočet po změně dat, chyby v bloku). Modul `extensions`

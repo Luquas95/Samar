@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use samar_core::Vault;
 use samar_index::PageInfo;
-use samar_script::{ExtensionHost, Extensions, PageData, Permissions};
+use samar_script::{ExtensionHost, Extensions, PageData};
 
 use super::Samar;
 
@@ -54,11 +54,37 @@ impl ExtensionHost for VaultExtensionHost {
 
     fn write(&self, path: &str, text: &str) -> Result<(), String> {
         let file = self.vault.resolve_note(path).map_err(|e| e.to_string())?;
-        if let Some(parent) = file.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let root = std::fs::canonicalize(self.vault.root()).map_err(|e| e.to_string())?;
+        let outside = || format!("{path}: mimo vault");
+        let parent = file.parent().ok_or_else(outside)?;
+        // Nejhlubší existující předek musí být ve vaultu (žádný symbolický odkaz ven) ještě
+        // před založením složek a celá složka znovu po něm.
+        let existing = parent
+            .ancestors()
+            .find(|p| p.exists())
+            .ok_or_else(outside)?;
+        let real = std::fs::canonicalize(existing).map_err(|e| e.to_string())?;
+        if !real.starts_with(&root) {
+            return Err(outside());
+        }
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let real = std::fs::canonicalize(parent).map_err(|e| e.to_string())?;
+        if !real.starts_with(&root)
+            || std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink())
+        {
+            return Err(outside());
         }
         samar_core::write_atomic(&file, text.as_bytes()).map_err(|e| e.to_string())
     }
+}
+
+/// Otisk SHA-256 souboru rozšíření (hex).
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// Cache zkompilovaných rozšíření ve složce uživatele (`$XDG_CACHE_HOME/samar/wasm`), nikdy ve
@@ -112,16 +138,16 @@ impl Samar {
                 match Extensions::new(cache.as_deref()) {
                     Ok(mut host) => {
                         for (name, file) in files {
-                            let (settings, warning) = workspace.extension(&name);
-                            warnings.extend(warning);
-                            if settings.enabled == Some(false) {
+                            let Ok(bytes) = std::fs::read(&file) else {
+                                warnings.push(format!("Rozšíření {name} nejde přečíst."));
+                                continue;
+                            };
+                            let hash = sha256_hex(&bytes);
+                            let (enabled, permissions, found) = workspace.extension(&name, &hash);
+                            warnings.extend(found);
+                            if !enabled {
                                 continue;
                             }
-                            let permissions = Permissions {
-                                read: settings.read,
-                                write: settings.write,
-                                network: settings.network,
-                            };
                             if let Err(error) = host.load(&name, &file, permissions) {
                                 warnings.push(error);
                             }
@@ -162,14 +188,18 @@ mod tests {
         std::fs::read(path).unwrap()
     }
 
-    fn open_with(config: &str) -> (tempfile::TempDir, Samar) {
+    /// Vault s rozšířením; `global` je globální config.toml uživatele (`{hash}` = otisk ukázky).
+    fn open_with(config: &str, global: &str) -> (tempfile::TempDir, Samar) {
+        let hash = sha256_hex(&example());
         let dir = vault_dir(&[
             (".samar/config.toml", config),
+            ("global.toml", &global.replace("{hash}", &hash)),
             ("a.md", "úvod\n```slova\npočet: 1\n```\nslon slon žirafa\n"),
         ]);
         std::fs::create_dir_all(dir.path().join(".samar/extensions")).unwrap();
         std::fs::write(dir.path().join(".samar/extensions/slova.wasm"), example()).unwrap();
         let mut app = app();
+        app.global_config = Some(dir.path().join("global.toml"));
         let _ = app.open_vault(dir.path());
         (dir, app)
     }
@@ -203,7 +233,8 @@ mod tests {
 
     #[test]
     fn extension_blocks_render_with_permissions_from_the_config() {
-        let (dir, mut app) = open_with("[extensions.slova]\nread = true\n");
+        let granted = "[extensions.slova]\nread = true\nsha256 = \"{hash}\"\n";
+        let (dir, mut app) = open_with("", granted);
         assert!(app.extensions.languages.contains("slova"));
         app.open_note("a.md");
         let _ = app.update(Message::Noop);
@@ -211,8 +242,16 @@ mod tests {
         // Cache zkompilovaného kódu ve vaultu není.
         assert!(!dir.path().join(".samar/cache/wasm").exists());
 
-        // Bez oprávnění rozšíření poznámku nepřečte; vypnutý modul blok nevykreslí.
-        let (_dir, mut app) = open_with("");
+        // Oprávnění z vaultu ani bez otisku neplatí; vypnutý modul blok nevykreslí.
+        let (_dir, mut app) = open_with(
+            "[extensions.slova]\nread = true\n",
+            "[extensions.slova]\nread = true\n",
+        );
+        let notice = app.notice.clone().unwrap_or_default();
+        assert!(
+            notice.contains("vaultu se nepoužijí") && notice.contains("sha256 = "),
+            "{notice}"
+        );
         app.open_note("a.md");
         let _ = app.update(Message::Noop);
         assert!(
@@ -226,7 +265,7 @@ mod tests {
         }));
         assert!(app.editor.script_sources().is_empty());
 
-        let (_dir, app) = open_with("[extensions.slova]\nenabled = false\n");
+        let (_dir, app) = open_with("[extensions.slova]\nenabled = false\n", granted);
         assert!(app.extensions.languages.is_empty());
     }
 
@@ -245,6 +284,14 @@ mod tests {
         assert!(host.write("../ven.md", "x").is_err());
         assert!(host.write(".samar/config.toml", "x").is_err());
         assert_eq!(host.read("a.md").as_deref(), Some("x"));
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            std::os::unix::fs::symlink(outside.path(), dir.path().join("Ven")).unwrap();
+            assert!(host.write("Ven/x.md", "x").is_err());
+            assert!(host.write("Ven/Hluboko/x.md", "x").is_err());
+            assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+        }
         assert!(host.read(".samar/config.toml").is_none());
     }
 }
