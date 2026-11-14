@@ -82,7 +82,8 @@ fn paint_of(name: &str, alpha: f32) -> Option<Paint> {
         return Some(Paint::Tone(tone, alpha));
     }
     let hex = name.strip_prefix('#')?;
-    if hex.len() != 6 {
+    // Jen ASCII číslice: řez po bajtech by jinak mohl padnout doprostřed znaku.
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
     let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
@@ -964,6 +965,8 @@ mod tests {
         );
         assert_eq!(paint_of("nesmysl", 1.0), None);
         assert_eq!(paint_of("#ff00", 1.0), None);
+        assert_eq!(paint_of("#ééé", 1.0), None);
+        assert_eq!(paint_of("#gg0000", 1.0), None);
         assert_eq!(format_number(3.0), "3");
         assert_eq!(format_number(2.5), "2.50");
     }
