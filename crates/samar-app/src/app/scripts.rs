@@ -78,7 +78,7 @@ impl Host for VaultHost {
 }
 
 /// Stránka z indexu, jak ji vidí skript.
-fn page_of(info: &PageInfo) -> Page {
+pub(super) fn page_of(info: &PageInfo) -> Page {
     let file = info.path.rsplit('/').next().unwrap_or(&info.path);
     let name = file
         .strip_suffix(".md")
@@ -266,6 +266,32 @@ impl Samar {
         let open = self.editor.script_line(source);
         // Klíč bloku je „jazyk\nzdroj“; deklarativní bloky se nejdřív přeloží na JS.
         let (language, code) = source.split_once('\n').unwrap_or(("samar-js", source));
+        // Blok Wasm rozšíření.
+        if let Some(host) = self
+            .extensions
+            .host
+            .as_ref()
+            .filter(|_| self.extensions.languages.contains(language))
+        {
+            let vault = super::extensions::VaultExtensionHost {
+                vault: workspace.vault().clone(),
+                pages: self.scripts.pages.clone(),
+            };
+            let output = match host.render(language, code, note, Arc::new(vault)) {
+                Ok(nodes) => BlockOutput {
+                    nodes,
+                    ..BlockOutput::default()
+                },
+                Err(message) => BlockOutput {
+                    error: Some(samar_script::ScriptError {
+                        line: None,
+                        message,
+                    }),
+                    ..BlockOutput::default()
+                },
+            };
+            return (view_of(output, open), Vec::new());
+        }
         let script = if language == "samar-js" {
             code.to_owned()
         } else {

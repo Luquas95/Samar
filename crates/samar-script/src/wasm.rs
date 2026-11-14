@@ -118,7 +118,13 @@ impl host::Host for State {
     }
 
     fn log(&mut self, message: String) {
-        eprintln!("rozšíření {}: {message}", self.name);
+        // Bez řídicích znaků (escape sekvence terminálu, falešné řádky logu) a nejvýš 500 znaků.
+        let clean: String = message
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(500)
+            .collect();
+        eprintln!("rozšíření {}: {clean}", self.name);
     }
 }
 
@@ -166,8 +172,9 @@ impl ExtensionHost for NoVault {
 }
 
 impl Extensions {
-    /// Engine s palivem a cache zkompilovaného kódu ve složce `cache_dir` (např.
-    /// `.samar/cache/wasm`); bez ní se kompiluje při každém načtení.
+    /// Engine s palivem a cache zkompilovaného kódu ve složce `cache_dir`; bez ní se kompiluje
+    /// při každém načtení. Cache musí být mimo vault (ve složce uživatele): zkompilovaný kód
+    /// z cizí (sdílené, synchronizované) složky by se spustil bez kontroly.
     pub fn new(cache_dir: Option<&Path>) -> Result<Self, String> {
         let mut config = Config::new();
         config.consume_fuel(true);
@@ -213,7 +220,14 @@ impl Extensions {
                 table: ResourceTable::new(),
                 host,
                 permissions,
-                limits: StoreLimitsBuilder::new().memory_size(MEMORY).build(),
+                limits: StoreLimitsBuilder::new()
+                    .memory_size(MEMORY)
+                    .memories(4)
+                    .instances(16)
+                    .tables(16)
+                    .table_elements(100_000)
+                    .trap_on_grow_failure(true)
+                    .build(),
                 name: name.to_owned(),
             },
         );
