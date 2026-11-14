@@ -360,7 +360,16 @@
     if (Number.isFinite(na) && Number.isFinite(nb) && String(a).trim() !== "" && String(b).trim() !== "") {
       return na - nb;
     }
-    return String(plain(a)).localeCompare(String(plain(b)), "cs");
+    // QuickJS nemá Intl: porovnání bez diakritiky a velikosti písmen, pak přesně.
+    const fold = (v) =>
+      String(plain(v))
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase();
+    const fa = fold(a);
+    const fb = fold(b);
+    if (fa !== fb) return fa < fb ? -1 : 1;
+    return String(plain(a)) < String(plain(b)) ? -1 : 1;
   };
   const sortRows = (rows, sort, scope) => {
     if (!sort || !sort.length) return rows;

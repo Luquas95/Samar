@@ -42,6 +42,7 @@ pub(crate) const META_EDIT: &str = "meta-edit";
 pub(crate) const NOTE_COMPOSER: &str = "note-composer";
 pub(crate) const IMPORTER: &str = "importer";
 pub(crate) const SCRIPTS: &str = "scripts";
+pub(crate) const DECLARATIVE: &str = "declarative";
 
 /// Panely pravého panelu, které patří modulům.
 pub(crate) const PANEL_OUTLINE: &str = "outline";
@@ -436,13 +437,19 @@ fn scripts(ctx: &mut ModuleCtx) {
     ctx.on(ModuleEvent::IndexUpdated);
 }
 
+fn declarative(ctx: &mut ModuleCtx) {
+    for language in samar_script::DECLARATIVE {
+        ctx.block(language);
+    }
+}
+
 fn calendar(ctx: &mut ModuleCtx) {
     ctx.panel(PANEL_CALENDAR);
 }
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 25] = [
+    let all: [(bool, Builtin); 26] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -736,6 +743,18 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                     &[],
                 ),
                 register: scripts,
+            },
+        ),
+        (
+            cfg!(feature = "declarative"),
+            Builtin {
+                manifest: manifest(
+                    DECLARATIVE,
+                    "Deklarativní bloky",
+                    "Bloky query, base, progress, heatmap a button bez psaní JS.",
+                    &[SCRIPTS],
+                ),
+                register: declarative,
             },
         ),
     ];
