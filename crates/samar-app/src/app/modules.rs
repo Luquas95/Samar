@@ -23,6 +23,7 @@ pub(crate) const TASK_VIEWS: &str = "task-views";
 pub(crate) const TIME: &str = "time";
 pub(crate) const KANBAN: &str = "kanban";
 pub(crate) const TOC: &str = "toc";
+pub(crate) const MATH: &str = "math";
 pub(crate) const OUTLINE: &str = "outline";
 pub(crate) const PROPERTIES: &str = "properties";
 pub(crate) const TAGS: &str = "tags";
@@ -159,6 +160,10 @@ fn kanban(_: &mut ModuleCtx) {}
 
 fn toc(ctx: &mut ModuleCtx) {
     ctx.block("toc");
+}
+
+fn math(ctx: &mut ModuleCtx) {
+    ctx.block("math");
 }
 
 fn outline(ctx: &mut ModuleCtx) {
@@ -452,7 +457,7 @@ fn calendar(ctx: &mut ModuleCtx) {
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 27] = [
+    let all: [(bool, Builtin); 28] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -518,6 +523,18 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
             Builtin {
                 manifest: manifest(TOC, "Obsah", "Blok toc s obsahem poznámky.", &[]),
                 register: toc,
+            },
+        ),
+        (
+            cfg!(feature = "math"),
+            Builtin {
+                manifest: manifest(
+                    MATH,
+                    "Matematika",
+                    "Vzorce `$…$` a `$$…$$` se vysází (LaTeX přes typst) a vykreslí na místě.",
+                    &[],
+                ),
+                register: math,
             },
         ),
         (
