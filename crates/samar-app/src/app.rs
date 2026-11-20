@@ -1610,6 +1610,33 @@ pub(crate) mod tests {
         assert!(snapshot.matches_image(path).expect("uložení selhalo"));
     }
 
+    /// Vykreslí poznámku s matematikou bez displeje do souboru z `SAMAR_SHOT` (soubor nesmí
+    /// existovat, jinak se jen porovná). Spuštění:
+    /// `SAMAR_SHOT=/cesta/snimek.png cargo test -p samar-app -- --ignored math_screenshot`.
+    #[test]
+    #[ignore = "ruční vizuální kontrola, píše screenshot"]
+    fn math_screenshot() {
+        let path = std::env::var("SAMAR_SHOT").expect("nastav SAMAR_SHOT");
+        let text = include_str!("../../../fixtures/vault/Matematika.md");
+        let (_dir, mut app) = open_vault_with(&[("Matematika.md", text)]);
+        app.open_note("Matematika.md");
+        // Okno posílá rozměr editoru při překreslení, simulátor ne.
+        let _ = app.update(Message::Editor(Action::Resize(Size::new(650.0, 840.0))));
+        let shot = |app: &Samar, path: &str| {
+            let mut ui = iced_test::Simulator::with_size(
+                Settings::default(),
+                Size::new(1100.0, 900.0),
+                app.view(),
+            );
+            let snapshot = ui.snapshot(&app.theme()).expect("vykreslení selhalo");
+            assert!(snapshot.matches_image(path).expect("uložení selhalo"));
+        };
+        shot(&app, &path);
+        // Kurzor v bloku: ukáže se zdroj `$$…$$`.
+        let _ = app.update(Message::Editor(Action::GotoLine(7)));
+        shot(&app, &path.replace(".png", "-zdroj.png"));
+    }
+
     fn open_vault_with(files: &[(&str, &str)]) -> (tempfile::TempDir, Samar) {
         let dir = vault_dir(files);
         let mut app = app();
