@@ -36,6 +36,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0030](0030-ui-prvky-skriptu.md) | UI prvky skriptů: popis uzlů z JS, pevné výšky, kresba dekoracemi editoru, grafy přes tiny-skia, tlačítka znovuspuštěním skriptu | Přijato |
 | [0031](0031-deklarativni-bloky.md) | Deklarativní bloky se překládají na JS a běží jako `samar-js`; výrazy jsou JS-like | Přijato |
 | [0032](0032-wasm-rozsireni.md) | Wasm rozšíření: komponenty podle WIT `samar:api` ve wasmtime, oprávnění v `config.toml`, bloky vracejí uzly jako `samar-js` | Přijato |
+| [0033](0033-matematika-typst-a-mitex.md) | Matematika: LaTeX se převádí `mitex` na typst, sází ho `typst` a vykreslí se do obrázku | Přijato |
 
 ## Jak přidat ADR
 
