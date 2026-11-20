@@ -14,10 +14,11 @@ use iced::{Color, Point, Rectangle, Size};
 use samar_script::{Card, ChartKind, Inline, Node, Series};
 
 use super::super::syntax::{
-    BOX_PAD, CHART_HEIGHT, HEAT_CELL, HEAT_GAP, NODE_GAP, ScriptView, card_height, header_height,
-    node_height,
+    BOX_PAD, CHART_HEIGHT, HEAT_CELL, HEAT_GAP, MATH_PAD, NODE_GAP, ScriptView, card_height,
+    header_height, math_style, node_height,
 };
 use super::{CODE_INSET, Decor, EditorState, LINE_HEIGHT_FACTOR, TOC_PAD, Tone};
+use samar_render::math::measure;
 
 /// Barvy řad grafů (sedí k tmavému tématu).
 const PALETTE: [(u8, u8, u8); 7] = [
@@ -125,7 +126,7 @@ fn texts_of(node: &Node, out: &mut Vec<(String, bool)>) {
         Node::Progress { label, .. } => out.push((label.clone(), false)),
         Node::Input { label, .. } => out.push((label.clone(), false)),
         Node::Button { label, .. } => out.push((label.clone(), false)),
-        Node::Header { .. } | Node::Heatmap { .. } | Node::Chart { .. } => {}
+        Node::Header { .. } | Node::Heatmap { .. } | Node::Chart { .. } | Node::Math { .. } => {}
     }
 }
 
@@ -329,6 +330,31 @@ impl Layout<'_> {
                 labels,
                 series,
             } => self.chart(*kind, title, labels, series, x, y, width),
+            Node::Math { latex, display } => {
+                let style = math_style(*display, th, [255; 3]);
+                match measure(latex, style) {
+                    Some((w, h)) => {
+                        let left = if *display {
+                            x + ((width - w) / 2.0).max(0.0)
+                        } else {
+                            x
+                        };
+                        self.out.push(Decor::Math {
+                            rect: Rectangle::new(Point::new(left, y + MATH_PAD), Size::new(w, h)),
+                            latex: latex.clone(),
+                            display: *display,
+                            size: style.size,
+                        });
+                    }
+                    // Vzorec, který se nepodařilo vysázet, zůstane jako zdroj (v barvě chyby).
+                    None => self.out.push(Decor::Math {
+                        rect: Rectangle::new(Point::new(x, y), Size::new(width, th)),
+                        latex: latex.clone(),
+                        display: *display,
+                        size: style.size,
+                    }),
+                }
+            }
             Node::Input {
                 key,
                 label,

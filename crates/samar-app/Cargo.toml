@@ -20,7 +20,7 @@ default = [
     "word-count", "tasks", "task-views", "time", "kanban", "toc", "outline", "properties",
     "tags", "tables", "highlightr", "selection-toolbar", "note-toolbar", "emoji",
     "link-preview", "folder-notes", "templates", "daily-notes", "calendar", "linter", "history", "meta-edit",
-    "note-composer", "importer", "scripts", "declarative", "extensions",
+    "note-composer", "importer", "scripts", "declarative", "extensions", "math",
 ]
 word-count = []
 tasks = []
@@ -28,6 +28,7 @@ task-views = ["tasks"]
 time = ["tasks", "task-views"]
 kanban = []
 toc = []
+math = []
 outline = []
 properties = []
 tags = []
@@ -61,6 +62,7 @@ samar-editor.workspace = true
 samar-index.workspace = true
 samar-md.workspace = true
 samar-query.workspace = true
+samar-render.workspace = true
 samar-script.workspace = true
 samar-template.workspace = true
 serde_json = "1.0.154"

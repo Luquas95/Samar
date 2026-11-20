@@ -4,8 +4,9 @@
 //! Fonty jsou vestavěné (New Computer Modern Math z `typst-assets`), aplikace tak nepotřebuje
 //! žádný systémový font ani síť (ADR 0033).
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use typst::diag::{FileError, FileResult};
 use typst::foundations::{Bytes, Datetime, Duration};
@@ -185,12 +186,12 @@ fn document(typst: &str, style: MathStyle) -> String {
     )
 }
 
-/// Vysází vzorec v LaTeXu a vykreslí ho do obrázku. `scale` je počet pixelů na bod (HiDPI).
-pub fn render_math(latex: &str, style: MathStyle, scale: f32) -> Result<MathImage, MathError> {
+/// Vysází vzorec do jednostránkového dokumentu typstu.
+fn compile(latex: &str, style: MathStyle) -> Result<PagedDocument, MathError> {
     let typst = latex_to_typst(latex)?;
     let world = MathWorld::new(document(&typst, style))?;
     let compiled = typst::compile::<PagedDocument>(&world);
-    let doc = compiled.output.map_err(|errors| {
+    compiled.output.map_err(|errors| {
         MathError(
             errors
                 .iter()
@@ -198,7 +199,38 @@ pub fn render_math(latex: &str, style: MathStyle, scale: f32) -> Result<MathImag
                 .collect::<Vec<_>>()
                 .join("; "),
         )
-    })?;
+    })
+}
+
+type MeasureKey = (String, bool, u32);
+type MeasureCache = Mutex<HashMap<MeasureKey, Option<(f32, f32)>>>;
+
+/// Velikost vzorce v bodech (šířka, výška) bez vykreslení; výsledek se pamatuje, protože výšku
+/// řádku s vzorcem potřebuje sazba při každém přepočtu. `None`, když se vzorec nedá vysázet.
+pub fn measure(latex: &str, style: MathStyle) -> Option<(f32, f32)> {
+    static CACHE: OnceLock<MeasureCache> = OnceLock::new();
+    let key = (latex.to_owned(), style.display, style.size.to_bits());
+    let cache = CACHE.get_or_init(Mutex::default);
+    if let Some(known) = cache.lock().ok().and_then(|cache| cache.get(&key).copied()) {
+        return known;
+    }
+    let size = compile(latex, style).ok().and_then(|doc| {
+        let page = doc.pages().first()?;
+        let size = page.frame.size();
+        Some((size.x.to_pt() as f32, size.y.to_pt() as f32))
+    });
+    if let Ok(mut cache) = cache.lock() {
+        if cache.len() >= 512 {
+            cache.clear();
+        }
+        cache.insert(key, size);
+    }
+    size
+}
+
+/// Vysází vzorec v LaTeXu a vykreslí ho do obrázku. `scale` je počet pixelů na bod (HiDPI).
+pub fn render_math(latex: &str, style: MathStyle, scale: f32) -> Result<MathImage, MathError> {
+    let doc = compile(latex, style)?;
     let page = doc
         .pages()
         .first()
@@ -217,7 +249,9 @@ pub fn render_math(latex: &str, style: MathStyle, scale: f32) -> Result<MathImag
 
 /// tiny-skia drží předmultiplikované barvy, obrázek v aplikaci čeká nepředmultiplikované.
 fn unpremultiply(data: &[u8]) -> Vec<u8> {
-    data.chunks_exact(4)
+    data.as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|px| {
             let a = u16::from(px[3]);
             if a == 0 || a == 255 {
@@ -241,7 +275,7 @@ mod tests {
     };
 
     fn has_ink(image: &MathImage) -> bool {
-        image.rgba.chunks_exact(4).any(|px| px[3] > 0)
+        image.rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 0)
     }
 
     #[test]
@@ -266,7 +300,9 @@ mod tests {
         assert_eq!(image.rgba[3], 0, "roh je průhledný");
         let strongest = image
             .rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .max_by_key(|px| px[3])
             .expect("pixely");
         assert!(strongest[3] > 200, "písmo je dost husté");
@@ -289,6 +325,14 @@ mod tests {
         )
         .expect("vzorec");
         assert!(inline.height < small.height);
+    }
+
+    #[test]
+    fn measure_matches_the_rendered_size_and_is_cached() {
+        let (w, h) = measure(r"\frac{a}{b}", STYLE).expect("rozměr");
+        let image = render_math(r"\frac{a}{b}", STYLE, 1.0).expect("vzorec");
+        assert!((w - image.width as f32).abs() <= 1.0 && (h - image.height as f32).abs() <= 1.0);
+        assert_eq!(measure(r"\frac{a}{b}", STYLE), Some((w, h)));
     }
 
     #[test]

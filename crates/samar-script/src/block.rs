@@ -175,6 +175,12 @@ pub enum Node {
         labels: Vec<String>,
         series: Vec<Series>,
     },
+    /// Vzorec v LaTeXu (blok `$$…$$`); `display` ho vysází velký a vystředěný.
+    Math {
+        latex: String,
+        #[serde(default)]
+        display: bool,
+    },
     /// Textové pole navázané na `state[key]`.
     Input {
         key: String,
