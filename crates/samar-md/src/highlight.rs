@@ -159,6 +159,9 @@ pub struct LineMarks {
     pub table_formula: bool,
 }
 
+/// Jazyk, pod kterým se vykresluje blok matematiky `$$…$$` (i ohrada ` ```math `).
+pub const MATH_LANGUAGE: &str = "math";
+
 /// Čím je řádek v blokovém prvku, který Live Preview vykresluje na místě.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineBlock {
@@ -389,8 +392,10 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
             paint.all(Class::Code);
             if line.trim() == "$$" {
                 paint.all(Class::Marker);
+                paint.block = Some(LineBlock::FenceClose);
                 State::Normal
             } else {
+                paint.block = Some(LineBlock::Code);
                 State::Math
             }
         }
@@ -457,7 +462,12 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
         marks.image = image_embed(line);
         marks.note_embed = note_embed(line);
         if marks.block == Some(LineBlock::FenceOpen) {
-            marks.code_language = fence_of(line).and_then(|(_, _, info)| code::language(info));
+            marks.code_language = if line.trim() == "$$" {
+                // Blok matematiky se vykresluje jako blok jazyka `math` (ADR 0033).
+                Some(MATH_LANGUAGE.to_owned())
+            } else {
+                fence_of(line).and_then(|(_, _, info)| code::language(info))
+            };
         }
     }
     (marks, next)
@@ -477,6 +487,7 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
     }
     if line.trim() == "$$" {
         paint.all(Class::Marker);
+        paint.block = Some(LineBlock::FenceOpen);
         return State::Math;
     }
     let trimmed = line.trim_start();

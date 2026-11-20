@@ -261,6 +261,18 @@ fn highlighter_recomputes_a_code_block_after_an_edit_inside_it() {
 }
 
 #[test]
+fn math_block_is_marked_as_a_fenced_block_of_language_math() {
+    let (open, state) = analyze_line("$$", State::Normal, false);
+    assert_eq!(open.block, Some(LineBlock::FenceOpen));
+    assert_eq!(open.code_language.as_deref(), Some(MATH_LANGUAGE));
+    let (body, state) = analyze_line("\\frac{a}{b}", state, false);
+    assert_eq!(body.block, Some(LineBlock::Code));
+    let (close, state) = analyze_line("$$", state, false);
+    assert_eq!(close.block, Some(LineBlock::FenceClose));
+    assert_eq!(state, State::Normal);
+}
+
+#[test]
 fn math_blocks_and_multiline_comments() {
     let (_, state) = spans_in("$$", State::Normal, false);
     assert_eq!(state, State::Math);

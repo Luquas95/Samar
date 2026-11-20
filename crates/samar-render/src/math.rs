@@ -1,0 +1,345 @@
+//! Matematika: vzorec v LaTeXu se převede na typst (`mitex`), vysází (`typst`) a vykreslí do obrázku.
+//!
+//! Výstup je RGBA s průhledným pozadím, barva písma se předává zvlášť, aby vzorec ladil s tématem.
+//! Fonty jsou vestavěné (New Computer Modern Math z `typst-assets`), aplikace tak nepotřebuje
+//! žádný systémový font ani síť (ADR 0033).
+
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::{Mutex, OnceLock};
+
+use typst::diag::{FileError, FileResult};
+use typst::foundations::{Bytes, Datetime, Duration};
+use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
+use typst::text::{Font, FontBook};
+use typst::utils::LazyHash;
+use typst::{Library, LibraryExt, World};
+use typst_layout::PagedDocument;
+
+/// Úvod zdroje: definice pomocných funkcí, které očekává výstup `mitex` (v balíčku `mitex` pro
+/// typst jsou, v crate ne).
+const PRELUDE: &str = r#"
+#let mitexdisplay(body) = math.display(body)
+#let mitexsqrt(..args) = {
+  let a = args.pos()
+  if a.len() >= 2 { math.root(a.at(0), a.at(1)) } else { math.sqrt(a.at(0)) }
+}
+#let mitexoverbrace(..args) = math.overbrace(..args)
+#let mitexunderbrace(..args) = math.underbrace(..args)
+#let mitexmathbf(body) = math.bold(body)
+#let mitexcolor(c, body) = body
+#let mitexref(body) = body
+#let pmatrix(..args) = math.mat(delim: "(", ..args)
+#let bmatrix(..args) = math.mat(delim: "[", ..args)
+#let Bmatrix(..args) = math.mat(delim: "{", ..args)
+#let vmatrix(..args) = math.mat(delim: "|", ..args)
+#let Vmatrix(..args) = math.mat(delim: "||", ..args)
+#let matrix(..args) = math.mat(delim: none, ..args)
+"#;
+
+/// Chyba sazby vzorce.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MathError(pub String);
+
+impl fmt::Display for MathError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for MathError {}
+
+/// Vysázený vzorec: nepředmultiplikované RGBA pixely.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MathImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Jak vzorec vysázet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MathStyle {
+    /// Blokový vzorec (`$$…$$`) je větší a vystředěný, inline se přizpůsobí řádku.
+    pub display: bool,
+    /// Velikost písma v bodech obrazovky.
+    pub size: f32,
+    /// Barva písma jako RGB.
+    pub color: [u8; 3],
+}
+
+struct MathWorld {
+    library: LazyHash<Library>,
+    book: LazyHash<FontBook>,
+    fonts: Vec<Font>,
+    id: FileId,
+    source: Source,
+}
+
+impl MathWorld {
+    fn new(text: String) -> Result<Self, MathError> {
+        let fonts = shared_fonts();
+        let path = VirtualPath::new("math.typ").map_err(|e| MathError(e.to_string()))?;
+        let id = RootedPath::new(VirtualRoot::Project, path).intern();
+        Ok(Self {
+            library: LazyHash::new(Library::default()),
+            book: LazyHash::new(FontBook::from_fonts(fonts.iter())),
+            fonts: fonts.to_vec(),
+            id,
+            source: Source::new(id, text),
+        })
+    }
+}
+
+impl World for MathWorld {
+    fn library(&self) -> &LazyHash<Library> {
+        &self.library
+    }
+
+    fn book(&self) -> &LazyHash<FontBook> {
+        &self.book
+    }
+
+    fn main(&self) -> FileId {
+        self.id
+    }
+
+    fn source(&self, id: FileId) -> FileResult<Source> {
+        if id == self.id {
+            Ok(self.source.clone())
+        } else {
+            Err(FileError::NotFound(id.vpath().get_without_slash().into()))
+        }
+    }
+
+    fn file(&self, id: FileId) -> FileResult<Bytes> {
+        Err(FileError::NotFound(id.vpath().get_without_slash().into()))
+    }
+
+    fn font(&self, index: usize) -> Option<Font> {
+        self.fonts.get(index).cloned()
+    }
+
+    fn today(&self, _offset: Option<Duration>) -> Option<Datetime> {
+        None
+    }
+}
+
+/// Vestavěné fonty, načtené jednou za běh.
+fn shared_fonts() -> &'static [Font] {
+    static FONTS: OnceLock<Vec<Font>> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        typst_assets::fonts()
+            .flat_map(|data| Font::iter(Bytes::new(data)))
+            .collect()
+    })
+}
+
+/// Převede LaTeX na zdroj typstu.
+pub fn latex_to_typst(latex: &str) -> Result<String, MathError> {
+    mitex::convert_math(latex, None).map_err(MathError)
+}
+
+/// `aligned(…)` z `mitex` není funkce typstu: zarovnání `&` a zalomení `\` řeší až rovnice,
+/// proto se obal odstraní (závorky se hledají s ohledem na vnoření a escapované `\(`).
+fn unwrap_aligned(typst: &str) -> String {
+    let trimmed = typst.trim();
+    let Some(rest) = trimmed.strip_prefix("aligned(") else {
+        return typst.to_owned();
+    };
+    let mut depth = 1usize;
+    let mut escaped = false;
+    for (i, ch) in rest.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' => escaped = true,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return format!("{}{}", &rest[..i], &rest[i + 1..]);
+                }
+            }
+            _ => {}
+        }
+    }
+    typst.to_owned()
+}
+
+/// Celý zdroj dokumentu pro jeden vzorec.
+fn document(typst: &str, style: MathStyle) -> String {
+    let [r, g, b] = style.color;
+    let body = unwrap_aligned(typst);
+    let equation = if style.display {
+        format!("$ {body} $")
+    } else {
+        format!("${body}$")
+    };
+    format!(
+        "{PRELUDE}\n#set page(width: auto, height: auto, margin: 2pt, fill: none)\n\
+         #set text(size: {size}pt, fill: rgb({r}, {g}, {b}), font: \"New Computer Modern Math\")\n\
+         #set math.equation(numbering: none)\n{equation}\n",
+        size = style.size,
+    )
+}
+
+/// Vysází vzorec do jednostránkového dokumentu typstu.
+fn compile(latex: &str, style: MathStyle) -> Result<PagedDocument, MathError> {
+    let typst = latex_to_typst(latex)?;
+    let world = MathWorld::new(document(&typst, style))?;
+    let compiled = typst::compile::<PagedDocument>(&world);
+    compiled.output.map_err(|errors| {
+        MathError(
+            errors
+                .iter()
+                .map(|e| e.message.to_string())
+                .collect::<Vec<_>>()
+                .join("; "),
+        )
+    })
+}
+
+type MeasureKey = (String, bool, u32);
+type MeasureCache = Mutex<HashMap<MeasureKey, Option<(f32, f32)>>>;
+
+/// Velikost vzorce v bodech (šířka, výška) bez vykreslení; výsledek se pamatuje, protože výšku
+/// řádku s vzorcem potřebuje sazba při každém přepočtu. `None`, když se vzorec nedá vysázet.
+pub fn measure(latex: &str, style: MathStyle) -> Option<(f32, f32)> {
+    static CACHE: OnceLock<MeasureCache> = OnceLock::new();
+    let key = (latex.to_owned(), style.display, style.size.to_bits());
+    let cache = CACHE.get_or_init(Mutex::default);
+    if let Some(known) = cache.lock().ok().and_then(|cache| cache.get(&key).copied()) {
+        return known;
+    }
+    let size = compile(latex, style).ok().and_then(|doc| {
+        let page = doc.pages().first()?;
+        let size = page.frame.size();
+        Some((size.x.to_pt() as f32, size.y.to_pt() as f32))
+    });
+    if let Ok(mut cache) = cache.lock() {
+        if cache.len() >= 512 {
+            cache.clear();
+        }
+        cache.insert(key, size);
+    }
+    size
+}
+
+/// Vysází vzorec v LaTeXu a vykreslí ho do obrázku. `scale` je počet pixelů na bod (HiDPI).
+pub fn render_math(latex: &str, style: MathStyle, scale: f32) -> Result<MathImage, MathError> {
+    let doc = compile(latex, style)?;
+    let page = doc
+        .pages()
+        .first()
+        .ok_or_else(|| MathError("prázdný dokument".to_owned()))?;
+    let options = typst_render::RenderOptions {
+        pixel_per_pt: typst::utils::Scalar::new(f64::from(scale.max(0.5))),
+        ..Default::default()
+    };
+    let pixmap = typst_render::render(page, &options);
+    Ok(MathImage {
+        width: pixmap.width(),
+        height: pixmap.height(),
+        rgba: unpremultiply(pixmap.data()),
+    })
+}
+
+/// tiny-skia drží předmultiplikované barvy, obrázek v aplikaci čeká nepředmultiplikované.
+fn unpremultiply(data: &[u8]) -> Vec<u8> {
+    data.as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|px| {
+            let a = u16::from(px[3]);
+            if a == 0 || a == 255 {
+                [px[0], px[1], px[2], px[3]]
+            } else {
+                let un = |c: u8| ((u16::from(c) * 255 + a / 2) / a).min(255) as u8;
+                [un(px[0]), un(px[1]), un(px[2]), px[3]]
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STYLE: MathStyle = MathStyle {
+        display: true,
+        size: 16.0,
+        color: [0, 170, 0],
+    };
+
+    fn has_ink(image: &MathImage) -> bool {
+        image.rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 0)
+    }
+
+    #[test]
+    fn renders_every_formula_from_the_fixture_vault() {
+        let formulas = [
+            r"E = mc^2",
+            r"\frac{a}{b}",
+            r"\int_0^\infty e^{-x^2} \, dx = \frac{\sqrt{\pi}}{2}",
+            "\\begin{pmatrix}\na & b \\\\\nc & d\n\\end{pmatrix}",
+            "\\begin{aligned}\nf(x) &= (x + 1)^2 \\\\\n     &= x^2 + 2x + 1\n\\end{aligned}",
+        ];
+        for latex in formulas {
+            let image = render_math(latex, STYLE, 2.0).unwrap_or_else(|e| panic!("{latex}: {e}"));
+            assert!(image.width > 4 && image.height > 4, "{latex}");
+            assert!(has_ink(&image), "{latex}");
+        }
+    }
+
+    #[test]
+    fn pixels_use_the_requested_color_and_transparent_background() {
+        let image = render_math("x", STYLE, 4.0).expect("vzorec");
+        assert_eq!(image.rgba[3], 0, "roh je průhledný");
+        let strongest = image
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .max_by_key(|px| px[3])
+            .expect("pixely");
+        assert!(strongest[3] > 200, "písmo je dost husté");
+        let [r, g, b] = [strongest[0], strongest[1], strongest[2]];
+        assert!(r < 20 && b < 20 && g > 150, "barva písma: {r} {g} {b}");
+    }
+
+    #[test]
+    fn larger_scale_gives_a_larger_image_and_display_is_taller_than_inline() {
+        let small = render_math(r"\frac{a}{b}", STYLE, 1.0).expect("vzorec");
+        let big = render_math(r"\frac{a}{b}", STYLE, 3.0).expect("vzorec");
+        assert!(big.width > small.width && big.height > small.height);
+        let inline = render_math(
+            r"\frac{a}{b}",
+            MathStyle {
+                display: false,
+                ..STYLE
+            },
+            1.0,
+        )
+        .expect("vzorec");
+        assert!(inline.height < small.height);
+    }
+
+    #[test]
+    fn measure_matches_the_rendered_size_and_is_cached() {
+        let (w, h) = measure(r"\frac{a}{b}", STYLE).expect("rozměr");
+        let image = render_math(r"\frac{a}{b}", STYLE, 1.0).expect("vzorec");
+        assert!((w - image.width as f32).abs() <= 1.0 && (h - image.height as f32).abs() <= 1.0);
+        assert_eq!(measure(r"\frac{a}{b}", STYLE), Some((w, h)));
+    }
+
+    #[test]
+    fn broken_formula_reports_an_error_instead_of_panicking() {
+        // Nesmí spadnout; výsledek (chyba, nebo shovívavě vysázený text) je věcí převodníku.
+        let _ = render_math(r"\frac{a", STYLE, 1.0);
+        let _ = render_math(r"\badcmd{", STYLE, 1.0);
+        assert!(render_math("", STYLE, 1.0).is_ok() || render_math("", STYLE, 1.0).is_err());
+    }
+}

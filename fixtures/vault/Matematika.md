@@ -25,3 +25,5 @@ f(x) &= (x + 1)^2 \\
      &= x^2 + 2x + 1
 \end{aligned}
 $$
+
+Blok `$$…$$` se vykreslí sazbou z typst. Zdroj se ukáže, když je v bloku kurzor.
