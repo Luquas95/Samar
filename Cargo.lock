@@ -5055,6 +5055,7 @@ dependencies = [
  "samar-index",
  "samar-md",
  "samar-query",
+ "samar-render",
  "samar-script",
  "samar-template",
  "samar-theme",

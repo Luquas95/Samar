@@ -11,15 +11,38 @@ use iced::advanced::graphics::text::cosmic_text::Buffer;
 use samar_md::LineBlock;
 use samar_script::Node;
 
+use samar_md::MATH_LANGUAGE;
+use samar_render::math::{MathStyle, measure};
+
 use super::{Env, Styler};
+use crate::editor_view::state::LINE_HEIGHT_FACTOR;
 
 /// Jazyk bloku skriptu.
 pub(crate) const SCRIPT_LANGUAGE: &str = "samar-js";
 
 /// Je jazyk bloku skript nebo deklarativní blok, jehož výsledek počítá aplikace?
 fn is_script_language(language: &str) -> bool {
-    language == SCRIPT_LANGUAGE || samar_script::DECLARATIVE.contains(&language)
+    language == SCRIPT_LANGUAGE
+        || language == MATH_LANGUAGE
+        || samar_script::DECLARATIVE.contains(&language)
 }
+
+/// Velikost písma vzorce při dané výšce řádku.
+pub(crate) fn math_size(text_height: f32) -> f32 {
+    text_height / LINE_HEIGHT_FACTOR
+}
+
+/// Jak se vysází vzorec bloku: barva se řeší až při kreslení, rozměry na ní nezávisí.
+pub(crate) fn math_style(display: bool, text_height: f32, color: [u8; 3]) -> MathStyle {
+    MathStyle {
+        display,
+        size: math_size(text_height) * if display { 1.25 } else { 1.0 },
+        color,
+    }
+}
+
+/// Mezera nad a pod vzorcem bloku.
+pub(crate) const MATH_PAD: f32 = 6.0;
 
 /// Klíč výsledku bloku: jazyk a zdroj (oddělené koncem řádku).
 pub(crate) fn script_key(language: &str, source: &str) -> String {
@@ -103,6 +126,8 @@ pub(crate) fn node_height(node: &Node, text_height: f32) -> f32 {
             let title = if title.is_empty() { 0.0 } else { th };
             title + CHART_HEIGHT + th
         }
+        Node::Math { latex, display } => measure(latex, math_style(*display, th, [255; 3]))
+            .map_or(th, |(_, height)| height + 2.0 * MATH_PAD),
         Node::Input { .. } | Node::Button { .. } => th + 2.0 * BOX_PAD,
     }
 }
@@ -151,6 +176,7 @@ impl Styler {
     pub(crate) fn script_sources(&self) -> impl Iterator<Item = (usize, &str)> {
         self.script_blocks
             .iter()
+            .filter(|(_, (source, _))| !source.starts_with("math\n"))
             .map(|(line, (source, _))| (*line, source.as_str()))
     }
 
@@ -175,11 +201,23 @@ impl Styler {
                 .filter_map(|line| buffer.lines.get(line).map(|l| l.text().to_owned()))
                 .collect();
             let source = script_key(&language, &source.join("\n"));
-            let view = env
-                .scripts
-                .get(&source)
-                .cloned()
-                .unwrap_or_else(ScriptView::pending);
+            let view = if language == MATH_LANGUAGE {
+                // Vzorec se nepočítá skriptem: sází se hned při kreslení.
+                let latex = source.strip_prefix("math\n").unwrap_or_default().to_owned();
+                ScriptView {
+                    nodes: vec![Node::Math {
+                        latex,
+                        display: true,
+                    }],
+                    error: None,
+                    note: None,
+                }
+            } else {
+                env.scripts
+                    .get(&source)
+                    .cloned()
+                    .unwrap_or_else(ScriptView::pending)
+            };
             fresh.insert(open, (source, view));
         }
         if fresh == self.script_blocks {

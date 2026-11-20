@@ -735,6 +735,39 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                     Decor::Picture { rect, handle } => {
                         renderer.draw_image(Image::new(handle), rect + offset, bounds);
                     }
+                    Decor::Math {
+                        rect,
+                        latex,
+                        display,
+                        size,
+                    } => {
+                        match super::math_cache::math_handle(
+                            &latex,
+                            display,
+                            size,
+                            self.colors.text,
+                        ) {
+                            Some(handle) => {
+                                renderer.draw_image(Image::new(handle), rect + offset, bounds);
+                            }
+                            None => renderer.fill_text(
+                                Text {
+                                    content: latex,
+                                    bounds: rect.size(),
+                                    size: self.state.font_size().into(),
+                                    line_height: LineHeight::Absolute(rect.height.into()),
+                                    font: self.state.font(),
+                                    align_x: Alignment::Left,
+                                    align_y: iced::alignment::Vertical::Top,
+                                    shaping: Shaping::Basic,
+                                    wrapping: Wrapping::None,
+                                },
+                                rect.position() + offset,
+                                self.colors.error,
+                                bounds,
+                            ),
+                        }
+                    }
                     Decor::Hit { .. } => {}
                     Decor::Text {
                         rect,
