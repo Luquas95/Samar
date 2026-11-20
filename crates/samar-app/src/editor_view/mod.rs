@@ -6,6 +6,7 @@
 mod embeds;
 mod images;
 mod links;
+mod math_cache;
 pub(crate) mod state;
 mod syntax;
 mod widget;

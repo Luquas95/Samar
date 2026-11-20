@@ -1,1 +1,3 @@
 //! Nativní renderery bloků: mermaid, matematika, tabulky, timeline, statblock…
+
+pub mod math;

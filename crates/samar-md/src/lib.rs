@@ -34,8 +34,8 @@ pub use format::{Decoration, TextEdit, decorate};
 pub use frontmatter::{Frontmatter, Property};
 pub use highlight::{
     Class, Fill, Fold, FootnoteKind, FootnoteSpan, Highlighter, ImageEmbed, LineBlock, LineMarks,
-    NoteEmbed, Segment, State, Style, TagSpan, TaskBox, Tint, analyze_line, highlight_line,
-    parse_color,
+    MATH_LANGUAGE, NoteEmbed, Segment, State, Style, TagSpan, TaskBox, Tint, analyze_line,
+    highlight_line, parse_color,
 };
 pub use kanban::{
     Board, Card, KANBAN_PROPERTY, Lane, add_card, add_lane, is_kanban, move_card, toggle_card,

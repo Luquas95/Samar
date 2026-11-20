@@ -27,8 +27,8 @@ mod task_query;
 mod toc;
 
 pub(crate) use script_block::{
-    BOX_PAD, CHART_HEIGHT, HEAT_CELL, HEAT_GAP, NODE_GAP, ScriptResults, ScriptView, card_height,
-    header_height, node_height,
+    BOX_PAD, CHART_HEIGHT, HEAT_CELL, HEAT_GAP, MATH_PAD, NODE_GAP, ScriptResults, ScriptView,
+    card_height, header_height, math_style, node_height,
 };
 pub(super) use tables::{TableGeometry, TablePart};
 pub(super) use task_query::{QueryRow, TaskBlock};

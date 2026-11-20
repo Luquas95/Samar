@@ -30,7 +30,7 @@ use super::syntax::{EMBED_INSET, EMBED_PAD, Env, QueryRow, Styler, SyntaxColors,
 pub use script_ui::{Align, Paint, ScriptHit};
 
 /// Výška řádku jako násobek velikosti písma.
-pub(super) const LINE_HEIGHT_FACTOR: f32 = 1.4;
+pub(crate) const LINE_HEIGHT_FACTOR: f32 = 1.4;
 const TAB_WIDTH: u16 = 4;
 const CURSOR_WIDTH: f32 = 2.0;
 
@@ -191,6 +191,13 @@ pub enum Decor {
         scale: f32,
         bold: bool,
         align: Align,
+    },
+    /// Vzorec: obrázek se vysází při kreslení v barvě textu (viz `math_cache`).
+    Math {
+        rect: Rectangle,
+        latex: String,
+        display: bool,
+        size: f32,
     },
     /// Obrázek grafu ze skriptu.
     Picture {
@@ -421,6 +428,7 @@ impl Default for Carried {
             note_path: None,
             blocks: Arc::new(BTreeSet::from([
                 "tasks", "toc", "samar-js", "query", "progress", "heatmap", "button", "base",
+                "math",
             ])),
             scripts: Arc::default(),
             extensions: Arc::default(),
