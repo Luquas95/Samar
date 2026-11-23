@@ -309,7 +309,7 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 
 | Blok | Řešení |
 |---|---|
-| `mermaid` | vlastní parser + layout (Sugiyama pro grafy) → scéna kreslená přes Iced canvas, export SVG/PNG ([ADR 0034](adr/0034-mermaid-scena-a-iced-canvas.md)). Typy: flowchart, sequence, class, ER, C4, architecture, state, pie |
+| `mermaid` | vlastní parser + layout (Sugiyama pro grafy) → scéna kreslená přes Iced canvas, export SVG/PNG ([ADR 0034](adr/0034-mermaid-scena-a-iced-canvas.md)). Typy: flowchart, sequence, class, ER, C4, architecture, state, pie, gantt, timeline, mindmap |
 | `$$ math $$` | sazba matematiky z typst |
 | kód | syntax highlighting přes syntect po řádcích ([ADR 0016](adr/0016-zvyrazneni-kodu-syntect.md)) |
 | tabulky | text v sazbě zarovnaný do mřížky, editovatelný ([ADR 0017](adr/0017-tabulky-v-sazbe-a-advanced-tables.md)) |

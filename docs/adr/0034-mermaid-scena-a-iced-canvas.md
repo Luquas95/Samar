@@ -22,7 +22,7 @@ Varianta 1 (původní verze tohoto ADR zvolila variantu 2, ta byla zamítnuta ja
 ADR 0007). `samar_render::mermaid`:
 
 - **Parser a layout jsou vlastní**: každý typ diagramu má svůj parser (`flowchart`, `sequenceDiagram`,
-  `classDiagram`, `erDiagram`, `C4*`, `architecture-beta`, `stateDiagram`, `pie`). Společné je
+  `classDiagram`, `erDiagram`, `C4*`, `architecture-beta`, `stateDiagram`, `pie`, `gantt`, `timeline`, `mindmap`). Společné je
   předzpracování (front matter, `%%{init}%%`, komentáře) a layout orientovaných grafů
   (`layout.rs`, Sugiyama): odstranění cyklů, rozdělení do vrstev, dummy uzly pro dlouhé hrany
   a popisky (každá hrana je dlouhá dvě vrstvy, aby se do prostředka vešel popisek), barycentrické
@@ -38,7 +38,7 @@ ADR 0007). `samar_render::mermaid`:
 - **Barvy z tématu** (`Theme`, výchozí AMOLED). `themeVariables` z `%%{init}%%` (`primaryColor`,
   `primaryTextColor`, `primaryBorderColor`, `lineColor`, `fontSize`) je přepíšou; ostatní volby
   `theme` se ignorují, protože vzhled určuje téma aplikace.
-- **Nepodporovaný typ** (gantt, mindmap, timeline, journey…) nebo chybný zápis vrátí chybu a editor
+- **Nepodporovaný typ** (journey, gitGraph, quadrantChart, sankey…) nebo chybný zápis vrátí chybu a editor
   ukáže zdroj jako kód.
 - Modul `mermaid` je vypínatelný (ADR 0009), vypnutý ukazuje bloky jako kód.
 

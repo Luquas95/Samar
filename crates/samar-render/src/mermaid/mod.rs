@@ -2,7 +2,8 @@
 //! který se podle potřeby vykreslí do obrázku (`resvg`). Žádný prohlížeč ani JavaScript.
 //!
 //! Podporované typy: `flowchart`/`graph`, `sequenceDiagram`, `classDiagram`, `erDiagram`,
-//! `C4Context`/`C4Container`/`C4Component`, `architecture-beta`, `stateDiagram` a `pie`.
+//! `C4Context`/`C4Container`/`C4Component`, `architecture-beta`, `stateDiagram`, `pie`, `gantt`,
+//! `timeline` a `mindmap`.
 //! Ostatní typy vrací [`MermaidError::Unsupported`] a editor je ukáže jako zdroj.
 
 mod architecture;
@@ -11,13 +12,16 @@ mod class;
 mod edges;
 mod er;
 mod flowchart;
+mod gantt;
 mod layout;
+mod mindmap;
 mod pie;
 mod sequence;
 mod source;
 mod state;
 mod svg;
 mod text;
+mod timeline;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -125,6 +129,9 @@ pub enum Kind {
     Architecture,
     State,
     Pie,
+    Gantt,
+    Timeline,
+    Mindmap,
 }
 
 /// Hotový diagram jako SVG.
@@ -178,6 +185,9 @@ fn kind_of(first: &str) -> Option<Kind> {
         "architecture-beta" | "architecture" => Kind::Architecture,
         "stateDiagram" | "stateDiagram-v2" => Kind::State,
         "pie" => Kind::Pie,
+        "gantt" => Kind::Gantt,
+        "timeline" => Kind::Timeline,
+        "mindmap" => Kind::Mindmap,
         _ => return None,
     })
 }
@@ -210,6 +220,9 @@ pub fn render_svg(source: &str, theme: &Theme) -> Result<Diagram, MermaidError> 
         Kind::Architecture => architecture::render(&parsed, &theme),
         Kind::State => state::render(&parsed, &theme),
         Kind::Pie => pie::render(&parsed, &theme),
+        Kind::Gantt => gantt::render(&parsed, &theme),
+        Kind::Timeline => timeline::render(&parsed, &theme),
+        Kind::Mindmap => mindmap::render(&parsed, &theme),
     }
 }
 
