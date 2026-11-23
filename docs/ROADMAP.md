@@ -255,7 +255,7 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 ## Fáze 6: Renderery
 
 ### 6.1 Matematika
-- [ ] Inline `$…$` a blokové `$$…$$` přes sazbu z typst
+- [x] Inline `$…$` a blokové `$$…$$` přes sazbu z typst
 
 ### 6.2 Mermaid (nativně)
 - [ ] Parser společné syntaxe, `%%{init}%%` konfigurace
