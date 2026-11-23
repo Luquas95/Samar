@@ -40,7 +40,7 @@ fn has_ink(image: &DiagramImage) -> bool {
 fn every_supported_block_from_the_fixture_vault_renders_to_svg_and_pixels() {
     let theme = Theme::amoled();
     let all = fixture_blocks();
-    assert!(all.len() >= 12, "fixture má {} bloků", all.len());
+    assert!(all.len() >= 16, "fixture má {} bloků", all.len());
     let mut rendered = 0;
     for source in &all {
         if !is_supported(source) {
@@ -55,7 +55,7 @@ fn every_supported_block_from_the_fixture_vault_renders_to_svg_and_pixels() {
         assert_eq!(image.rgba.len(), (image.width * image.height * 4) as usize);
         rendered += 1;
     }
-    assert!(rendered >= 11, "vykresleno jen {rendered} bloků");
+    assert!(rendered >= 15, "vykresleno jen {rendered} bloků");
 }
 
 #[test]
@@ -70,6 +70,9 @@ fn fixture_covers_every_diagram_kind() {
         Kind::Architecture,
         Kind::State,
         Kind::Pie,
+        Kind::Gantt,
+        Kind::Timeline,
+        Kind::Mindmap,
     ] {
         assert!(kinds.contains(&wanted), "ve fixture chybí {wanted:?}");
     }
@@ -77,11 +80,11 @@ fn fixture_covers_every_diagram_kind() {
 
 #[test]
 fn unsupported_types_report_an_error_instead_of_panicking() {
-    let gantt = "gantt\n    title Plán\n    section A\n    Úkol :a1, 2026-01-01, 3d";
+    let gantt = "journey\n    title Den\n    section A\n      Káva: 5: Já";
     assert!(!is_supported(gantt));
     assert!(matches!(
         render_svg(gantt, &Theme::amoled()),
-        Err(MermaidError::Unsupported(kind)) if kind == "gantt"
+        Err(MermaidError::Unsupported(kind)) if kind == "journey"
     ));
     assert!(matches!(
         render_svg("", &Theme::amoled()),
@@ -162,7 +165,7 @@ fn measure_matches_the_rendered_svg_and_is_cached() {
     let d = render_svg(source, &theme).expect("diagram");
     assert_eq!((w, h), (d.width, d.height));
     assert_eq!(measure(source, &theme), Some((w, h)));
-    assert_eq!(measure("gantt\nx", &theme), None);
+    assert_eq!(measure("journey\nx", &theme), None);
 }
 
 #[test]
@@ -227,6 +230,9 @@ fn every_diagram_kind_survives_garbage_input() {
         "architecture-beta",
         "stateDiagram-v2",
         "pie",
+        "gantt",
+        "timeline",
+        "mindmap",
     ] {
         for garbage in [
             "",

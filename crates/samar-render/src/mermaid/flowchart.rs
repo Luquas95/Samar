@@ -533,7 +533,7 @@ fn outline_of(shape: Shape) -> Outline {
 }
 
 /// Nakreslí tvar uzlu se středem `c`.
-fn draw_shape(canvas: &mut Canvas, shape: Shape, c: Pt, w: f32, h: f32, style: &Style) {
+pub(super) fn draw_shape(canvas: &mut Canvas, shape: Shape, c: Pt, w: f32, h: f32, style: &Style) {
     let (x, y) = (c.x - w / 2.0, c.y - h / 2.0);
     let skew = 10.0;
     match shape {

@@ -149,14 +149,58 @@ pie showData title Poměr bloků ve vaultu
     "ostatní" : 56
 ```
 
+## gantt
+
+```mermaid
+gantt
+    title Plán fáze 6
+    dateFormat YYYY-MM-DD
+    section Mermaid
+    Parsery a layout :done, a1, 2026-11-16, 7d
+    Renderer v editoru :active, a2, after a1, 5d
+    Export SVG a PNG :crit, a3, after a2, 3d
+    Vydání :milestone, m1, 2026-12-05, 0d
+    section Další
+    Graf odkazů :2026-12-06, 14d
+```
+
+## timeline
+
+```mermaid
+timeline
+    title Historie Samaru
+    section Základ
+        2026-10 : Rozhodnutí o Rustu : Iced
+        2026-11 : Wasm rozšíření : Matematika
+    section Renderery
+        2026-11 : Mermaid
+                : Export SVG
+```
+
+## mindmap
+
+```mermaid
+mindmap
+  root((Samar))
+    Editor
+      Live Preview
+      Zdroj
+    Renderery
+      Mermaid
+      Matematika
+    Moduly
+      Úkoly
+      Kalendář
+    Index
+```
+
 ## Zatím nepodporované typy
 
 Zůstanou ve zdroji jako kód (viz ADR 0034).
 
 ```mermaid
-gantt
-    title Plán
-    dateFormat YYYY-MM-DD
-    section Fáze 6
-    Mermaid :a1, 2026-11-23, 14d
+journey
+    title Pracovní den
+    section Ráno
+      Káva: 5: Já
 ```
