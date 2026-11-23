@@ -30,8 +30,8 @@ mod toc;
 pub(crate) use inline_math::InlineMath;
 pub(crate) use script_block::{
     BOX_PAD, CHART_HEIGHT, DIAGRAM_PAD, HEAT_CELL, HEAT_GAP, MATH_PAD, NODE_GAP, ScriptResults,
-    ScriptView, card_height, diagram_font, diagram_size, diagram_theme, header_height, math_style,
-    node_height,
+    ScriptView, card_height, column_height, diagram_font, diagram_size, diagram_theme,
+    header_height, math_style, node_height, timeline_row,
 };
 pub(super) use tables::{TableGeometry, TablePart};
 pub(super) use task_query::{QueryRow, TaskBlock};

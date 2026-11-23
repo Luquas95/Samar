@@ -21,6 +21,7 @@ default = [
     "tags", "tables", "highlightr", "selection-toolbar", "note-toolbar", "emoji",
     "link-preview", "folder-notes", "templates", "daily-notes", "calendar", "linter", "history", "meta-edit",
     "note-composer", "importer", "scripts", "declarative", "extensions", "math", "mermaid",
+    "columns", "timeline", "statblock",
 ]
 word-count = []
 tasks = []
@@ -30,6 +31,9 @@ kanban = []
 toc = []
 math = []
 mermaid = []
+columns = []
+timeline = []
+statblock = []
 outline = []
 properties = []
 tags = []
