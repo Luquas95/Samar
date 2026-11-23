@@ -193,6 +193,11 @@ fn parse(source: &Source) -> Result<Model, MermaidError> {
                     Some(&b) => m.children[b].push(Item::Bound(index)),
                     None => m.root.push(Item::Bound(index)),
                 }
+                if stack.len() >= C4_MAX_DEPTH {
+                    return Err(MermaidError::Syntax(
+                        "příliš hluboké vnoření hranic".to_owned(),
+                    ));
+                }
                 stack.push(index);
                 continue;
             }
@@ -226,6 +231,11 @@ fn parse(source: &Source) -> Result<Model, MermaidError> {
             match stack.last() {
                 Some(&b) => m.children[b].push(item),
                 None => m.root.push(item),
+            }
+            if stack.len() >= C4_MAX_DEPTH {
+                return Err(MermaidError::Syntax(
+                    "příliš hluboké vnoření hranic".to_owned(),
+                ));
             }
             if opens {
                 stack.push(index);
@@ -287,6 +297,8 @@ struct Placed {
     h: f32,
 }
 
+/// Nejhlubší vnoření hranic; rozměry se počítají zkušebním rozložením, jehož cena roste s hloubkou.
+const C4_MAX_DEPTH: usize = 6;
 const ELEM_W: f32 = 216.0;
 /// Nejmenší vodorovný a svislý odstup prvků (vodorovný se zvětší podle popisků vztahů).
 const GAP_X: f32 = 44.0;

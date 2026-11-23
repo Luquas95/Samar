@@ -149,6 +149,20 @@ fn parse(source: &Source) -> Result<Model, MermaidError> {
     for (is_group, index, parent) in pending_parents {
         let parent = m.groups.iter().position(|g| g.id == parent);
         if is_group {
+            // Skupina nesmí být vlastním předkem (cyklus by zacyklil výpočet hloubky).
+            let mut up = parent;
+            let mut steps = 0;
+            while let Some(p) = up {
+                if p == index || steps > m.groups.len() {
+                    up = Some(usize::MAX);
+                    break;
+                }
+                up = m.groups[p].parent;
+                steps += 1;
+            }
+            if up == Some(usize::MAX) {
+                continue;
+            }
             m.groups[index].parent = parent;
         } else {
             m.nodes[index].parent = parent;
