@@ -771,16 +771,14 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                         }
                     }
                     Decor::Diagram { rect, source, size } => {
-                        match super::diagram_cache::diagram_handle(
+                        if !super::diagram_cache::draw_diagram(
+                            renderer,
                             &source,
                             size,
-                            rect.width,
+                            rect + offset,
                             &self.colors,
                         ) {
-                            Some(handle) => {
-                                renderer.draw_image(Image::new(handle), rect + offset, bounds);
-                            }
-                            None => renderer.fill_text(
+                            renderer.fill_text(
                                 Text {
                                     content: source,
                                     bounds: rect.size(),
@@ -795,7 +793,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                                 rect.position() + offset,
                                 self.colors.error,
                                 bounds,
-                            ),
+                            );
                         }
                     }
                     Decor::Hit { .. } => {}
