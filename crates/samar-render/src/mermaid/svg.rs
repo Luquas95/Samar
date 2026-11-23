@@ -101,7 +101,7 @@ impl Style {
                 num(self.width)
             );
             if let Some(dash) = &self.dash {
-                let _ = write!(out, " stroke-dasharray=\"{dash}\"");
+                let _ = write!(out, " stroke-dasharray=\"{}\"", escape(dash));
             }
             out.push_str(" stroke-linejoin=\"round\" stroke-linecap=\"round\"");
         }
@@ -131,6 +131,7 @@ pub fn escape(text: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
             c if (c as u32) < 0x20 && c != '\n' && c != '\t' => {}
             c => out.push(c),
         }
@@ -466,6 +467,20 @@ mod tests {
     #[test]
     fn escape_handles_markup() {
         assert_eq!(escape("a<b>&\"c\""), "a&lt;b&gt;&amp;&quot;c&quot;");
+        assert_eq!(escape("it's"), "it&#39;s");
+    }
+
+    #[test]
+    fn dash_attribute_cannot_inject_markup() {
+        let evil =
+            super::super::source::UserStyle::parse("stroke-dasharray:1\"/><script>x</script>");
+        assert_eq!(evil.dash, None);
+        let ok = super::super::source::UserStyle::parse("stroke-dasharray:5 5");
+        assert_eq!(ok.dash.as_deref(), Some("5 5"));
+        let mut c = Canvas::new();
+        let style = Style::line([0; 3], 1.0).dashed("1\"><b>");
+        c.line(Pt::new(0.0, 0.0), Pt::new(1.0, 1.0), &style);
+        assert!(!c.finish(2.0, 2.0, 0.0, 0.0).contains("<b>"));
     }
 
     #[test]

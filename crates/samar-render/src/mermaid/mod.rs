@@ -143,6 +143,12 @@ pub struct DiagramImage {
     pub rgba: Vec<u8>,
 }
 
+/// Největší zdroj diagramu (bajty) a počet jeho řádků; větší se nevykreslí (ochrana před zahlcením).
+const MAX_SOURCE_BYTES: usize = 200_000;
+const MAX_LINES: usize = 2_000;
+/// Nejhlubší vnoření podgrafů, složených stavů a skupin.
+pub(crate) const MAX_NESTING: usize = 16;
+
 /// Okraj kolem diagramu v bodech.
 pub(crate) const MARGIN: f32 = 12.0;
 
@@ -178,6 +184,9 @@ pub fn is_supported(source: &str) -> bool {
 /// Vykreslí diagram do SVG.
 pub fn render_svg(source: &str, theme: &Theme) -> Result<Diagram, MermaidError> {
     let parsed = source::Source::parse(source);
+    if source.len() > MAX_SOURCE_BYTES || parsed.lines.len() > MAX_LINES {
+        return Err(MermaidError::Syntax("diagram je příliš velký".to_owned()));
+    }
     let first = parsed
         .lines
         .first()
