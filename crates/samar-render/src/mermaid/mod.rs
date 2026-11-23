@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 
-pub use svg::Rgb;
+pub use svg::{Anchor, PathCmd, Prim, Pt, Rgb, Scene, Style};
 
 /// Barvy a písmo diagramů; bere se z tématu aplikace (AMOLED: černé pozadí, zelená).
 #[derive(Debug, Clone, PartialEq)]
@@ -130,9 +130,12 @@ pub enum Kind {
 /// Hotový diagram jako SVG.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Diagram {
+    /// Diagram jako SVG (export).
     pub svg: String,
     pub width: f32,
     pub height: f32,
+    /// Prvky diagramu; z nich kreslí editor (Iced canvas).
+    pub scene: Scene,
 }
 
 /// Vykreslený diagram: nepředmultiplikované RGBA pixely.
@@ -148,6 +151,9 @@ const MAX_SOURCE_BYTES: usize = 200_000;
 const MAX_LINES: usize = 2_000;
 /// Nejhlubší vnoření podgrafů, složených stavů a skupin.
 pub(crate) const MAX_NESTING: usize = 16;
+
+/// Výška řádku textu jako násobek velikosti písma.
+pub const LINE_FACTOR: f32 = text::LINE_FACTOR;
 
 /// Okraj kolem diagramu v bodech.
 pub(crate) const MARGIN: f32 = 12.0;
@@ -320,13 +326,15 @@ fn unpremultiply(data: &[u8]) -> Vec<u8> {
 }
 
 /// Dokončení SVG z plátna: rozměr podle ohraničení obsahu plus okraj.
-pub(crate) fn finish(canvas: svg::Canvas, min: svg::Pt, max: svg::Pt) -> Diagram {
+pub(crate) fn finish(canvas: svg::Canvas, min: Pt, max: Pt) -> Diagram {
     let width = (max.x - min.x + 2.0 * MARGIN).max(1.0);
     let height = (max.y - min.y + 2.0 * MARGIN).max(1.0);
+    let scene = canvas.finish(width, height, MARGIN - min.x, MARGIN - min.y);
     Diagram {
-        svg: canvas.finish(width, height, MARGIN - min.x, MARGIN - min.y),
+        svg: scene.to_svg(),
         width,
         height,
+        scene,
     }
 }
 
