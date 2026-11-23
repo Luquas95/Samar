@@ -14,6 +14,8 @@ use super::svg::Rgb;
 pub(crate) struct Source {
     /// Neprázdné řádky bez komentářů, ořezané.
     pub lines: Vec<String>,
+    /// Odsazení každého řádku v `lines` (tabulátor = 4); potřebuje ho `mindmap`.
+    pub indents: Vec<usize>,
     /// Konfigurace z `%%{init: …}%%` nebo front matteru (`config:`).
     pub config: Value,
     /// Název z front matteru (`title:`).
@@ -57,14 +59,22 @@ impl Source {
         }
         let text = INIT.replace_all(&text, "").into_owned();
 
-        let lines = text
+        let kept: Vec<(usize, String)> = text
             .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with("%%"))
-            .map(str::to_owned)
+            .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with("%%"))
+            .map(|l| {
+                let indent = l
+                    .chars()
+                    .take_while(|c| c.is_whitespace())
+                    .map(|c| if c == '\t' { 4 } else { 1 })
+                    .sum();
+                (indent, l.trim().to_owned())
+            })
             .collect();
+        let (indents, lines) = kept.into_iter().unzip();
         Self {
             lines,
+            indents,
             config,
             title,
         }

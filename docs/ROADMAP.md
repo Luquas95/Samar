@@ -266,7 +266,7 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] `erDiagram`
 - [x] `C4Context`, `C4Container`, `C4Component`
 - [x] `architecture-beta`
-- [ ] Další typy podle potřeby: hotovo `stateDiagram` a `pie`, zbývá gantt, mindmap, timeline
+- [x] Další typy podle potřeby (`stateDiagram`, `pie`, `gantt`, `mindmap`, `timeline`)
 - [x] AMOLED barvy diagramů z tématu, export do SVG/PNG
 - [x] Regresní testy proti vzorkům z vaultu
 

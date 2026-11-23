@@ -558,7 +558,7 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                 manifest: manifest(
                     MERMAID,
                     "Mermaid",
-                    "Diagramy ` ```mermaid ` se vykreslí nativně (flowchart, sequence, class, ER, C4, architecture, state, pie).",
+                    "Diagramy ` ```mermaid ` se vykreslí nativně (flowchart, sequence, class, ER, C4, architecture, state, pie, gantt, timeline, mindmap).",
                     &[],
                 ),
                 register: mermaid,

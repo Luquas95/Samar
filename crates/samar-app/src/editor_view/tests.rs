@@ -1600,7 +1600,7 @@ fn mermaid_fence_is_drawn_as_a_diagram_and_unsupported_types_stay_code() {
     assert!(diagrams(&state).is_empty());
 
     // Nepodporovaný typ zůstane zdrojem.
-    let gantt = live("úvod\n```mermaid\ngantt\ntitle X\n```\nkonec");
+    let gantt = live("úvod\n```mermaid\njourney\ntitle X\n```\nkonec");
     assert!(diagrams(&gantt).is_empty());
 }
 
