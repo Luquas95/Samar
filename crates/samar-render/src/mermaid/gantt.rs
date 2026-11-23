@@ -34,6 +34,11 @@ struct Model {
     tasks: Vec<Task>,
 }
 
+/// Nejdelší rozsah úlohy i celého diagramu (sto let); delší vstup je chyba.
+const MAX_SPAN_DAYS: f64 = 36_500.0;
+/// Nejvíc popisků na ose.
+const MAX_TICKS: usize = 100;
+
 /// Dny od 1. 1. 1970 pro občanské datum (proleptický gregoriánský kalendář).
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -74,14 +79,18 @@ fn parse_date(token: &str) -> Option<f64> {
 fn parse_duration(token: &str) -> Option<f64> {
     let unit = token.chars().last()?;
     let value: f64 = token[..token.len() - unit.len_utf8()].parse().ok()?;
-    Some(match unit {
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    let days = match unit {
         'd' => value,
         'w' => value * 7.0,
         'h' => value / 24.0,
         'M' => value * 30.0,
         'y' => value * 365.0,
         _ => return None,
-    })
+    };
+    (days <= MAX_SPAN_DAYS).then_some(days)
 }
 
 fn parse(source: &Source) -> Result<Model, MermaidError> {
@@ -172,6 +181,11 @@ fn parse(source: &Source) -> Result<Model, MermaidError> {
     if m.tasks.is_empty() {
         return Err(MermaidError::Syntax("gantt nemá žádné úlohy".to_owned()));
     }
+    let first = m.tasks.iter().map(|t| t.start).fold(f64::MAX, f64::min);
+    let last = m.tasks.iter().map(|t| t.end).fold(f64::MIN, f64::max);
+    if !(last - first).is_finite() || last - first > MAX_SPAN_DAYS {
+        return Err(MermaidError::Syntax("gantt je příliš dlouhý".to_owned()));
+    }
     Ok(m)
 }
 
@@ -239,7 +253,9 @@ pub(super) fn render(source: &Source, theme: &Theme) -> Result<Diagram, MermaidE
     // Mřížka a popisky osy.
     let step = tick_step(span);
     let mut tick = (min_day / step).ceil() * step;
-    while tick <= max_day + 1e-6 {
+    let mut ticks = 0;
+    while tick <= max_day + 1e-6 && ticks < MAX_TICKS {
+        ticks += 1;
         let x = x_of(tick);
         canvas.line(
             Pt::new(x, title_h + axis_h - 4.0),
@@ -371,6 +387,23 @@ mod tests {
         assert!(parse(&Source::parse("gantt")).is_err());
         assert!(parse(&Source::parse("gantt\nA : 2026-01-01, blbost")).is_err());
         assert!(parse(&Source::parse("gantt\nA : 5d")).is_err());
+    }
+
+    #[test]
+    fn absurd_durations_and_spans_are_rejected() {
+        for spec in [
+            "1e300d",
+            "infd",
+            "NaNd",
+            "-5d",
+            "99999999d",
+            "2026-01-01, 9999-12-31",
+        ] {
+            let text = format!("gantt\nA : 2026-01-01, {spec}");
+            assert!(parse(&Source::parse(&text)).is_err(), "{spec}");
+        }
+        assert!(parse_duration("36500d").is_some());
+        assert!(parse_duration("36501d").is_none());
     }
 
     #[test]
