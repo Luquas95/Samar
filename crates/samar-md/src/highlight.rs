@@ -173,6 +173,9 @@ pub struct LineMarks {
 /// Jazyk, pod kterým se vykresluje blok matematiky `$$…$$` (i ohrada ` ```math `).
 pub const MATH_LANGUAGE: &str = "math";
 
+/// Jazyk ohrady, kterou aplikace vykresluje jako diagram mermaid.
+pub const MERMAID_LANGUAGE: &str = "mermaid";
+
 /// Čím je řádek v blokovém prvku, který Live Preview vykresluje na místě.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineBlock {

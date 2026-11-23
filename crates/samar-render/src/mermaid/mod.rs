@@ -1,0 +1,325 @@
+//! Nativní renderer mermaid (ADR 0007, 0034): vlastní parser a layout v Rustu, výstup je SVG,
+//! který se podle potřeby vykreslí do obrázku (`resvg`). Žádný prohlížeč ani JavaScript.
+//!
+//! Podporované typy: `flowchart`/`graph`, `sequenceDiagram`, `classDiagram`, `erDiagram`,
+//! `C4Context`/`C4Container`/`C4Component`, `architecture-beta`, `stateDiagram` a `pie`.
+//! Ostatní typy vrací [`MermaidError::Unsupported`] a editor je ukáže jako zdroj.
+
+mod architecture;
+mod c4;
+mod class;
+mod edges;
+mod er;
+mod flowchart;
+mod layout;
+mod pie;
+mod sequence;
+mod source;
+mod state;
+mod svg;
+mod text;
+
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::{Arc, Mutex, OnceLock};
+
+pub use svg::Rgb;
+
+/// Barvy a písmo diagramů; bere se z tématu aplikace (AMOLED: černé pozadí, zelená).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Theme {
+    /// Běžný text.
+    pub text: Rgb,
+    /// Méně důležitý text (popisky vztahů, poznámky).
+    pub muted: Rgb,
+    /// Čáry a šipky.
+    pub line: Rgb,
+    /// Výplň uzlů (na AMOLEDu černá).
+    pub node_fill: Rgb,
+    /// Obrys uzlů.
+    pub node_stroke: Rgb,
+    /// Zvýraznění (aktivní prvky, hlavičky).
+    pub accent: Rgb,
+    /// Obrys skupin a hranic.
+    pub cluster_stroke: Rgb,
+    /// Pozadí pod popisky hran; stejné jako pozadí editoru.
+    pub background: Rgb,
+    /// Barvy řad (výseče koláče, hranice C4…).
+    pub palette: Vec<Rgb>,
+    /// Velikost písma v bodech.
+    pub font_size: f32,
+}
+
+impl Theme {
+    /// Výchozí AMOLED téma (`docs/DESIGN.md`).
+    pub fn amoled() -> Self {
+        Self {
+            text: [0, 170, 0],
+            muted: [0, 119, 0],
+            line: [0, 170, 0],
+            node_fill: [0, 0, 0],
+            node_stroke: [0, 170, 0],
+            accent: [0, 255, 0],
+            cluster_stroke: [0, 119, 0],
+            background: [0, 0, 0],
+            palette: vec![
+                [0, 170, 0],
+                [249, 226, 175],
+                [137, 180, 250],
+                [243, 139, 168],
+                [203, 166, 247],
+                [250, 179, 135],
+                [148, 226, 213],
+                [245, 194, 231],
+            ],
+            font_size: 14.0,
+        }
+    }
+
+    /// Barva řady podle pořadí.
+    pub(crate) fn series(&self, i: usize) -> Rgb {
+        self.palette
+            .get(i % self.palette.len().max(1))
+            .copied()
+            .unwrap_or(self.accent)
+    }
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self::amoled()
+    }
+}
+
+/// Proč se diagram nedal vykreslit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MermaidError {
+    /// Typ diagramu se zatím nepodporuje.
+    Unsupported(String),
+    /// Chyba v syntaxi nebo prázdný diagram.
+    Syntax(String),
+    /// Chyba při převodu SVG na obrázek.
+    Raster(String),
+}
+
+impl fmt::Display for MermaidError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported(kind) => write!(f, "nepodporovaný typ diagramu: {kind}"),
+            Self::Syntax(msg) => write!(f, "chyba v diagramu: {msg}"),
+            Self::Raster(msg) => write!(f, "vykreslení selhalo: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for MermaidError {}
+
+/// Typ diagramu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Flowchart,
+    Sequence,
+    Class,
+    Er,
+    C4,
+    Architecture,
+    State,
+    Pie,
+}
+
+/// Hotový diagram jako SVG.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Diagram {
+    pub svg: String,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Vykreslený diagram: nepředmultiplikované RGBA pixely.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagramImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Okraj kolem diagramu v bodech.
+pub(crate) const MARGIN: f32 = 12.0;
+
+/// Typ diagramu podle prvního řádku (po odstranění konfigurace a komentářů).
+pub fn kind(source: &str) -> Option<Kind> {
+    let parsed = source::Source::parse(source);
+    kind_of(parsed.lines.first()?)
+}
+
+fn kind_of(first: &str) -> Option<Kind> {
+    let word = first
+        .split(|c: char| c.is_whitespace() || c == ';')
+        .next()
+        .unwrap_or("");
+    Some(match word {
+        "flowchart" | "flowchart-elk" | "graph" => Kind::Flowchart,
+        "sequenceDiagram" => Kind::Sequence,
+        "classDiagram" | "classDiagram-v2" => Kind::Class,
+        "erDiagram" => Kind::Er,
+        "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => Kind::C4,
+        "architecture-beta" | "architecture" => Kind::Architecture,
+        "stateDiagram" | "stateDiagram-v2" => Kind::State,
+        "pie" => Kind::Pie,
+        _ => return None,
+    })
+}
+
+/// Zda se typ diagramu umí vykreslit nativně.
+pub fn is_supported(source: &str) -> bool {
+    kind(source).is_some()
+}
+
+/// Vykreslí diagram do SVG.
+pub fn render_svg(source: &str, theme: &Theme) -> Result<Diagram, MermaidError> {
+    let parsed = source::Source::parse(source);
+    let first = parsed
+        .lines
+        .first()
+        .ok_or_else(|| MermaidError::Syntax("prázdný diagram".to_owned()))?;
+    let kind = kind_of(first).ok_or_else(|| {
+        MermaidError::Unsupported(first.split_whitespace().next().unwrap_or("").to_owned())
+    })?;
+    let theme = parsed.themed(theme);
+    match kind {
+        Kind::Flowchart => flowchart::render(&parsed, &theme),
+        Kind::Sequence => sequence::render(&parsed, &theme),
+        Kind::Class => class::render(&parsed, &theme),
+        Kind::Er => er::render(&parsed, &theme),
+        Kind::C4 => c4::render(&parsed, &theme),
+        Kind::Architecture => architecture::render(&parsed, &theme),
+        Kind::State => state::render(&parsed, &theme),
+        Kind::Pie => pie::render(&parsed, &theme),
+    }
+}
+
+/// Rozměr diagramu v bodech (šířka, výška); výsledek se pamatuje, protože výšku bloku potřebuje
+/// sazba editoru při každém přepočtu.
+pub fn measure(source: &str, theme: &Theme) -> Option<(f32, f32)> {
+    type Key = (String, Vec<u8>);
+    type Cache = Mutex<HashMap<Key, Option<(f32, f32)>>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let key = (source.to_owned(), theme_key(theme));
+    let cache = CACHE.get_or_init(Mutex::default);
+    if let Some(known) = cache.lock().ok().and_then(|c| c.get(&key).copied()) {
+        return known;
+    }
+    let size = render_svg(source, theme)
+        .ok()
+        .map(|diagram| (diagram.width, diagram.height));
+    if let Ok(mut cache) = cache.lock() {
+        if cache.len() >= 512 {
+            cache.clear();
+        }
+        cache.insert(key, size);
+    }
+    size
+}
+
+fn theme_key(theme: &Theme) -> Vec<u8> {
+    let mut key = Vec::new();
+    for c in [
+        theme.text,
+        theme.muted,
+        theme.line,
+        theme.node_fill,
+        theme.node_stroke,
+        theme.accent,
+        theme.cluster_stroke,
+        theme.background,
+    ] {
+        key.extend(c);
+    }
+    key.extend(theme.font_size.to_bits().to_le_bytes());
+    key.extend(theme.palette.iter().flatten());
+    key
+}
+
+fn fontdb() -> Arc<resvg::usvg::fontdb::Database> {
+    static DB: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
+    DB.get_or_init(|| {
+        let mut db = resvg::usvg::fontdb::Database::new();
+        db.load_font_data(text::REGULAR_BYTES.to_vec());
+        db.load_font_data(text::BOLD_BYTES.to_vec());
+        db.set_sans_serif_family(text::FAMILY);
+        db.set_serif_family(text::FAMILY);
+        Arc::new(db)
+    })
+    .clone()
+}
+
+fn pixmap(svg: &str, scale: f32) -> Result<resvg::tiny_skia::Pixmap, MermaidError> {
+    let options = resvg::usvg::Options {
+        fontdb: fontdb(),
+        font_family: text::FAMILY.to_owned(),
+        ..resvg::usvg::Options::default()
+    };
+    let tree = resvg::usvg::Tree::from_str(svg, &options)
+        .map_err(|e| MermaidError::Raster(e.to_string()))?;
+    let scale = scale.max(0.25);
+    let size = tree.size();
+    let width = (size.width() * scale).ceil().max(1.0) as u32;
+    let height = (size.height() * scale).ceil().max(1.0) as u32;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)
+        .ok_or_else(|| MermaidError::Raster("neplatný rozměr obrázku".to_owned()))?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    Ok(pixmap)
+}
+
+/// Vykreslí diagram do obrázku. `scale` je počet pixelů na bod (HiDPI).
+pub fn render_image(source: &str, theme: &Theme, scale: f32) -> Result<DiagramImage, MermaidError> {
+    let diagram = render_svg(source, theme)?;
+    let pixmap = pixmap(&diagram.svg, scale)?;
+    Ok(DiagramImage {
+        width: pixmap.width(),
+        height: pixmap.height(),
+        rgba: unpremultiply(pixmap.data()),
+    })
+}
+
+/// Vykreslí diagram do PNG (export).
+pub fn render_png(source: &str, theme: &Theme, scale: f32) -> Result<Vec<u8>, MermaidError> {
+    let diagram = render_svg(source, theme)?;
+    pixmap(&diagram.svg, scale)?
+        .encode_png()
+        .map_err(|e| MermaidError::Raster(e.to_string()))
+}
+
+fn unpremultiply(data: &[u8]) -> Vec<u8> {
+    data.as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|px| {
+            let a = u16::from(px[3]);
+            if a == 0 || a == 255 {
+                [px[0], px[1], px[2], px[3]]
+            } else {
+                let un = |c: u8| ((u16::from(c) * 255 + a / 2) / a).min(255) as u8;
+                [un(px[0]), un(px[1]), un(px[2]), px[3]]
+            }
+        })
+        .collect()
+}
+
+/// Dokončení SVG z plátna: rozměr podle ohraničení obsahu plus okraj.
+pub(crate) fn finish(canvas: svg::Canvas, min: svg::Pt, max: svg::Pt) -> Diagram {
+    let width = (max.x - min.x + 2.0 * MARGIN).max(1.0);
+    let height = (max.y - min.y + 2.0 * MARGIN).max(1.0);
+    Diagram {
+        svg: canvas.finish(width, height, MARGIN - min.x, MARGIN - min.y),
+        width,
+        height,
+    }
+}
+
+#[cfg(test)]
+mod tests;

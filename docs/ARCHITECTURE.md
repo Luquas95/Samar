@@ -107,7 +107,7 @@ statblocks = false
   `task-views`, `time`, `kanban`, `toc`, `outline`, `properties`, `tags`, `tables`,
   `highlightr`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`,
   `templates`, `daily-notes`, `calendar`, `linter`, `history`, `meta-edit`, `note-composer`,
-  `importer`, `scripts`, `declarative`, `extensions`, `math`.
+  `importer`, `scripts`, `declarative`, `extensions`, `math`, `mermaid`.
   Modul registruje (`register`) příkazy, panely, bloky a události; registr skryje příkazy
   a zkratky vypnutých modulů, jejich záložky panelu, a jejich bloky vykreslí jako kód. Za běhu
   se přepíná v paletě („Modul: zapnout/vypnout …“), změna se zapíše do `[modules]`.
@@ -309,7 +309,7 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 
 | Blok | Řešení |
 |---|---|
-| `mermaid` | vlastní parser + layout (Sugiyama/dagre pro grafy) + kreslení přes Iced canvas. Pořadí podle využití ve vaultu: flowchart → sequence → class → ER → C4 → architecture |
+| `mermaid` | vlastní parser + layout (Sugiyama pro grafy) → SVG → obrázek přes `resvg` ([ADR 0034](adr/0034-mermaid-svg-a-resvg.md)). Typy: flowchart, sequence, class, ER, C4, architecture, state, pie |
 | `$$ math $$` | sazba matematiky z typst |
 | kód | syntax highlighting přes syntect po řádcích ([ADR 0016](adr/0016-zvyrazneni-kodu-syntect.md)) |
 | tabulky | text v sazbě zarovnaný do mřížky, editovatelný ([ADR 0017](adr/0017-tabulky-v-sazbe-a-advanced-tables.md)) |
@@ -497,6 +497,13 @@ Rozhodnutí v [ADR 0018](adr/0018-listy-osnova-a-obsah.md).
   zprůhlední a mezera za každým znakem (`letter_spacing`, rovnoměrně, aby pozice zůstaly souvislé)
   srovná jeho šířku na šířku vzorce; obrázek (`Decor::Math`) se kreslí přes pozice glyfů. Řádek
   s kurzorem ukazuje zdroj. Vzorec, který se zalomí přes dva řádky, zůstane zdrojem.
+- **Mermaid** ([ADR 0034](adr/0034-mermaid-svg-a-resvg.md)): ohrada ` ```mermaid ` je pro editor blok
+  jazyka `mermaid` (`samar_md::MERMAID_LANGUAGE`) a jede cestou bloků skriptů (`Node::Mermaid`,
+  `Decor::Diagram`). `samar_render::mermaid` diagram naparsuje, rozloží (`layout.rs`, Sugiyama),
+  složí do SVG (`render_svg`) a `resvg` ho vykreslí do RGBA obrázku (`render_image`, `render_png`);
+  `measure` dá rozměry pro výšku bloku. Diagram se zmenší do šířky okna, obrázky drží cache
+  v `editor_view/diagram_cache.rs`. Barvy bere z tématu editoru (`diagram_cache::theme_of`).
+  Nepodporovaný typ nebo chybný zápis zůstane zdrojem (kódem).
 - **Stavový řádek:** počet slov a znaků bez frontmatteru (`samar_md::text_stats`), s výběrem počty
   výběru.
 
