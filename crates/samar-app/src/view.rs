@@ -502,6 +502,7 @@ impl Samar {
             warning: style::color(colors.warning),
             error: style::color(colors.error),
             border: style::color(colors.border),
+            background: style::color(colors.bg),
         }
     }
 

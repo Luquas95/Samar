@@ -1576,6 +1576,43 @@ fn blocks_of_disabled_modules_are_plain_code() {
     assert_eq!(rendered(&state), 1);
 }
 
+fn diagrams(state: &EditorState) -> Vec<Decor> {
+    state
+        .decorations()
+        .into_iter()
+        .filter(|decor| matches!(decor, Decor::Diagram { .. }))
+        .collect()
+}
+
+#[test]
+fn mermaid_fence_is_drawn_as_a_diagram_and_unsupported_types_stay_code() {
+    let mut state = live("úvod\n```mermaid\nflowchart TD\nA --> B\n```\nkonec");
+    let drawn = diagrams(&state);
+    assert_eq!(drawn.len(), 1);
+    let Decor::Diagram { rect, source, .. } = &drawn[0] else {
+        unreachable!()
+    };
+    assert_eq!(source, "flowchart TD\nA --> B");
+    assert!(rect.width > 40.0 && rect.height > 40.0);
+
+    // Vypnutý modul: blok je obyčejný kód.
+    state.set_blocks(std::collections::BTreeSet::new());
+    assert!(diagrams(&state).is_empty());
+
+    // Nepodporovaný typ zůstane zdrojem.
+    let gantt = live("úvod\n```mermaid\ngantt\ntitle X\n```\nkonec");
+    assert!(diagrams(&gantt).is_empty());
+}
+
+#[test]
+fn mermaid_block_reserves_the_height_of_the_diagram() {
+    let source = live("a\n```mermaid\nflowchart TD\nA --> B\nB --> C\n```\nb");
+    let plain = live("a\n```rust\nflowchart TD\nA --> B\nB --> C\n```\nb");
+    let height = |state: &EditorState| state.layout_line_height(1);
+    assert!(height(&source) > height(&plain) + 20.0);
+    assert!(!diagrams(&source).is_empty());
+}
+
 fn inline_maths(state: &EditorState) -> Vec<Decor> {
     state
         .decorations()
