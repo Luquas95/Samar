@@ -21,11 +21,13 @@ use super::embeds::{self, EmbedKey, EmbedLine, EmbedStore};
 use super::images::{self, ImageLoader, LoadedImage};
 use super::state::{FamilySpec, LINE_HEIGHT_FACTOR, Tone};
 
+mod inline_math;
 mod script_block;
 mod tables;
 mod task_query;
 mod toc;
 
+pub(crate) use inline_math::InlineMath;
 pub(crate) use script_block::{
     BOX_PAD, CHART_HEIGHT, HEAT_CELL, HEAT_GAP, MATH_PAD, NODE_GAP, ScriptResults, ScriptView,
     card_height, header_height, math_style, node_height,
@@ -257,6 +259,7 @@ fn attrs_list(
     colors: &SyntaxColors,
     look: Look,
     spacing: Option<&[f32]>,
+    math: &[inline_math::MathHide],
 ) -> AttrsList {
     let family = if look.monospace || look.table == Some(TableLook::Source) {
         FamilySpec::Monospace
@@ -389,6 +392,16 @@ fn attrs_list(
             list.add_span(range.clone(), &hidden);
         }
     }
+    // Inline vzorec: zdroj je průhledný a mezery za znaky srovnají šířku (obrázek se kreslí přes něj).
+    for hide in math {
+        let clear = plain()
+            .color(TextColor::rgba(0, 0, 0, 0))
+            .metrics(Metrics::new(
+                size * scale,
+                line_metrics.line_height.max(hide.height),
+            ));
+        list.add_span(hide.range.clone(), &clear.letter_spacing(hide.spacing));
+    }
     list
 }
 
@@ -417,6 +430,10 @@ pub(super) struct Styler {
     task_blocks: BTreeMap<usize, TaskBlock>,
     /// Bloky ` ```samar-js `: zdroj a výstup; klíč je řádek úvodní ohrady.
     script_blocks: BTreeMap<usize, (String, ScriptView)>,
+    /// Vykreslené inline vzorce `$…$` podle řádku.
+    inline_math: BTreeMap<usize, Vec<InlineMath>>,
+    /// Řádky, jejichž inline vzorce se mají znovu změřit.
+    math_pending: RefCell<BTreeSet<usize>>,
 }
 
 /// Výška závěrečné ohrady bloku kódu: jen odsazení panelu.
@@ -462,6 +479,8 @@ impl Styler {
         self.tocs.clear();
         self.task_blocks.clear();
         self.script_blocks.clear();
+        self.inline_math.clear();
+        self.math_pending.borrow_mut().clear();
     }
 
     /// Řádky `first..first + removed` jsou teď `first..first + inserted`.
@@ -498,6 +517,12 @@ impl Styler {
             .collect();
         let pending = std::mem::take(&mut *self.pending.borrow_mut());
         *self.pending.borrow_mut() = pending.into_iter().filter_map(shift).collect();
+        self.inline_math = std::mem::take(&mut self.inline_math)
+            .into_iter()
+            .filter_map(|(line, math)| Some((shift(line)?, math)))
+            .collect();
+        let math_pending = std::mem::take(&mut *self.math_pending.borrow_mut());
+        *self.math_pending.borrow_mut() = math_pending.into_iter().filter_map(shift).collect();
         self.tocs = std::mem::take(&mut self.tocs)
             .into_iter()
             .filter_map(|(line, toc)| Some((shift(line)?, toc)))
@@ -845,6 +870,7 @@ impl Styler {
             colors,
             look,
             spacing,
+            &self.math_hides(line),
         );
         buffer.lines[line].set_attrs_list(list);
         if let Some((header, _)) = self.table_part(line) {
@@ -876,6 +902,11 @@ impl Styler {
         let changed: Vec<usize> = results.iter().map(|(index, _)| *index).collect();
         for (index, marks) in results {
             self.marks[index] = marks;
+        }
+        // Rozsahy starých vzorců už neplatí; přeměří se po přestylování.
+        for index in &changed {
+            self.inline_math.remove(index);
+            self.mark_math(*index);
         }
         // Zda řádek patří do tabulky, záleží na sousedech: přestyluje se celý souvislý úsek
         // řádků se svislicemi kolem změny.
@@ -920,6 +951,13 @@ impl Styler {
         for line in &lines {
             self.apply(buffer, env, *line);
         }
+        // Zalomení řádků závisí na šířce, takže se přeměří i inline vzorce.
+        let math_lines: Vec<usize> = (0..self.marks.len())
+            .filter(|line| !self.marks[*line].math.is_empty())
+            .collect();
+        for line in &math_lines {
+            self.mark_math(*line);
+        }
         // Zda se tabulka vejde, záleží na šířce.
         let headers: Vec<usize> = self.tables.keys().copied().collect();
         self.pending.borrow_mut().extend(headers);
@@ -929,7 +967,7 @@ impl Styler {
                 .filter(|(_, spacing)| spacing.is_none())
                 .filter_map(|(line, _)| self.table_part(*line).map(|(header, _)| header)),
         );
-        !lines.is_empty() || !self.pending.borrow().is_empty()
+        !lines.is_empty() || !math_lines.is_empty() || !self.pending.borrow().is_empty()
     }
 
     /// Nastaví řádky, které ukazují zdroj. Vrací `true`, když se kvůli tomu změnila sazba.
@@ -963,6 +1001,7 @@ impl Styler {
         changed.sort_unstable();
         changed.dedup();
         for line in &changed {
+            self.mark_math(*line);
             self.apply(buffer, env, *line);
         }
         !changed.is_empty()

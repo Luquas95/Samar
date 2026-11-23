@@ -273,6 +273,14 @@ fn math_block_is_marked_as_a_fenced_block_of_language_math() {
 }
 
 #[test]
+fn inline_math_is_collected_but_prices_and_code_are_not() {
+    let (marks, _) = analyze_line("a $x^2$ b, cena 5 $ a 10 $ a `$y$`", State::Normal, false);
+    assert_eq!(marks.math.len(), 1);
+    assert_eq!(marks.math[0].range, 2..7);
+    assert_eq!(marks.math[0].latex, "x^2");
+}
+
+#[test]
 fn math_blocks_and_multiline_comments() {
     let (_, state) = spans_in("$$", State::Normal, false);
     assert_eq!(state, State::Math);

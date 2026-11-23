@@ -493,6 +493,10 @@ Rozhodnutí v [ADR 0018](adr/0018-listy-osnova-a-obsah.md).
   (`Node::Math`, `Decor::Math`). `samar_render::math` převede LaTeX přes `mitex` na typst, vysází ho
   a vykreslí do RGBA obrázku v barvě textu; `measure` dá rozměry pro výšku řádku. Obrázky drží
   cache v `editor_view/math_cache.rs`. Vzorec, který se nevysází, se zobrazí jako zdroj v barvě chyby.
+  **Inline `$…$`** (`LineMarks::math`, `editor_view/syntax/inline_math.rs`): zdroj zůstane v sazbě,
+  zprůhlední a mezera za každým znakem (`letter_spacing`, rovnoměrně, aby pozice zůstaly souvislé)
+  srovná jeho šířku na šířku vzorce; obrázek (`Decor::Math`) se kreslí přes pozice glyfů. Řádek
+  s kurzorem ukazuje zdroj. Vzorec, který se zalomí přes dva řádky, zůstane zdrojem.
 - **Stavový řádek:** počet slov a znaků bez frontmatteru (`samar_md::text_stats`), s výběrem počty
   výběru.
 
