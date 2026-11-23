@@ -181,6 +181,13 @@ pub enum Node {
         #[serde(default)]
         display: bool,
     },
+    /// Diagram mermaid (blok ` ```mermaid `); kreslí ho aplikace nativním rendererem. `max_width`
+    /// je šířka, do které se má diagram vejít (0 = bez omezení).
+    Mermaid {
+        source: String,
+        #[serde(default)]
+        max_width: f32,
+    },
     /// Textové pole navázané na `state[key]`.
     Input {
         key: String,

@@ -14,8 +14,8 @@ use iced::{Color, Point, Rectangle, Size};
 use samar_script::{Card, ChartKind, Inline, Node, Series};
 
 use super::super::syntax::{
-    BOX_PAD, CHART_HEIGHT, HEAT_CELL, HEAT_GAP, MATH_PAD, NODE_GAP, ScriptView, card_height,
-    header_height, math_style, node_height,
+    BOX_PAD, CHART_HEIGHT, DIAGRAM_PAD, HEAT_CELL, HEAT_GAP, MATH_PAD, NODE_GAP, ScriptView,
+    card_height, diagram_font, diagram_size, header_height, math_style, node_height,
 };
 use super::{CODE_INSET, Decor, EditorState, LINE_HEIGHT_FACTOR, TOC_PAD, Tone};
 use samar_render::math::measure;
@@ -126,7 +126,11 @@ fn texts_of(node: &Node, out: &mut Vec<(String, bool)>) {
         Node::Progress { label, .. } => out.push((label.clone(), false)),
         Node::Input { label, .. } => out.push((label.clone(), false)),
         Node::Button { label, .. } => out.push((label.clone(), false)),
-        Node::Header { .. } | Node::Heatmap { .. } | Node::Chart { .. } | Node::Math { .. } => {}
+        Node::Header { .. }
+        | Node::Heatmap { .. }
+        | Node::Chart { .. }
+        | Node::Math { .. }
+        | Node::Mermaid { .. } => {}
     }
 }
 
@@ -353,6 +357,17 @@ impl Layout<'_> {
                         display: *display,
                         size: style.size,
                     }),
+                }
+            }
+            Node::Mermaid { source, max_width } => {
+                let font = diagram_font(th);
+                if let Some((w, h)) = diagram_size(source, font, *max_width) {
+                    let left = x + ((width - w) / 2.0).max(0.0);
+                    self.out.push(Decor::Diagram {
+                        rect: Rectangle::new(Point::new(left, y + DIAGRAM_PAD), Size::new(w, h)),
+                        source: source.clone(),
+                        size: font,
+                    });
                 }
             }
             Node::Input {
