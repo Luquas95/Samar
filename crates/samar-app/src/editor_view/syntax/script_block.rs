@@ -27,6 +27,12 @@ fn is_script_language(language: &str) -> bool {
         || language == MATH_LANGUAGE
         || language == MERMAID_LANGUAGE
         || samar_script::DECLARATIVE.contains(&language)
+        || is_static_language(language)
+}
+
+/// Blok, který se rozebere rovnou na uzly (bez skriptu): `columns`, `timeline`, `statblock`.
+fn is_static_language(language: &str) -> bool {
+    samar_script::STATIC_BLOCKS.contains(&language)
 }
 
 /// Velikost písma vzorce při dané výšce řádku.
@@ -159,8 +165,26 @@ pub(crate) fn node_height(node: &Node, text_height: f32) -> f32 {
             .map_or(th, |(_, height)| height + 2.0 * MATH_PAD),
         Node::Mermaid { source, max_width } => diagram_size(source, diagram_font(th), *max_width)
             .map_or(th, |(_, height)| height + 2.0 * DIAGRAM_PAD),
+        Node::Columns { columns } => columns
+            .iter()
+            .map(|nodes| column_height(nodes, th))
+            .fold(0.0, f32::max),
+        Node::Timeline { events } => events.len() as f32 * timeline_row(th),
         Node::Input { .. } | Node::Button { .. } => th + 2.0 * BOX_PAD,
     }
+}
+
+/// Výška jednoho sloupce bloku `columns`.
+pub(crate) fn column_height(nodes: &[Node], text_height: f32) -> f32 {
+    nodes
+        .iter()
+        .map(|node| node_height(node, text_height) + NODE_GAP)
+        .sum()
+}
+
+/// Výška řádku osy událostí.
+pub(crate) fn timeline_row(text_height: f32) -> f32 {
+    text_height * 1.5
 }
 
 /// Výsledky skriptů podle zdroje bloku.
@@ -208,7 +232,10 @@ impl Styler {
         self.script_blocks
             .iter()
             .filter(|(_, (source, _))| {
-                !source.starts_with("math\n") && !source.starts_with("mermaid\n")
+                let language = source.split('\n').next().unwrap_or_default();
+                language != MATH_LANGUAGE
+                    && language != MERMAID_LANGUAGE
+                    && !is_static_language(language)
             })
             .map(|(line, (source, _))| (*line, source.as_str()))
     }
@@ -255,6 +282,24 @@ impl Styler {
                     }],
                     error: None,
                     note: None,
+                }
+            } else if is_static_language(&language) {
+                // Bez skriptu: zdroj se rozebere hned; chyba se ukáže pod blokem.
+                let body = source
+                    .strip_prefix(language.as_str())
+                    .and_then(|rest| rest.strip_prefix('\n'))
+                    .unwrap_or_default();
+                match samar_script::static_nodes(&language, body) {
+                    Ok(nodes) => ScriptView {
+                        nodes,
+                        error: None,
+                        note: None,
+                    },
+                    Err(message) => ScriptView {
+                        nodes: Vec::new(),
+                        error: Some(message),
+                        note: None,
+                    },
                 }
             } else if language == MATH_LANGUAGE {
                 // Vzorec se nepočítá skriptem: sází se hned při kreslení.

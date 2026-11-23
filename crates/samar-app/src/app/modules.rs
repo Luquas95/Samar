@@ -25,6 +25,9 @@ pub(crate) const KANBAN: &str = "kanban";
 pub(crate) const TOC: &str = "toc";
 pub(crate) const MATH: &str = "math";
 pub(crate) const MERMAID: &str = "mermaid";
+pub(crate) const COLUMNS: &str = "columns";
+pub(crate) const TIMELINE: &str = "timeline";
+pub(crate) const STATBLOCK: &str = "statblock";
 pub(crate) const OUTLINE: &str = "outline";
 pub(crate) const PROPERTIES: &str = "properties";
 pub(crate) const TAGS: &str = "tags";
@@ -179,6 +182,18 @@ fn mermaid(ctx: &mut ModuleCtx) {
         "Mermaid: exportovat diagram pod kurzorem do PNG…",
         "",
     );
+}
+
+fn columns(ctx: &mut ModuleCtx) {
+    ctx.block("columns");
+}
+
+fn timeline(ctx: &mut ModuleCtx) {
+    ctx.block("timeline");
+}
+
+fn statblock(ctx: &mut ModuleCtx) {
+    ctx.block("statblock");
 }
 
 fn outline(ctx: &mut ModuleCtx) {
@@ -472,7 +487,7 @@ fn calendar(ctx: &mut ModuleCtx) {
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 29] = [
+    let all: [(bool, Builtin); 32] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -562,6 +577,42 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                     &[],
                 ),
                 register: mermaid,
+            },
+        ),
+        (
+            cfg!(feature = "columns"),
+            Builtin {
+                manifest: manifest(
+                    COLUMNS,
+                    "Sloupce",
+                    "Blok ` ```columns ` rozloží obsah do sloupců vedle sebe (oddělovač `---`).",
+                    &[],
+                ),
+                register: columns,
+            },
+        ),
+        (
+            cfg!(feature = "timeline"),
+            Builtin {
+                manifest: manifest(
+                    TIMELINE,
+                    "Časová osa",
+                    "Blok ` ```timeline ` vykreslí osu událostí (`- [2004-02-04] Událost`).",
+                    &[],
+                ),
+                register: timeline,
+            },
+        ),
+        (
+            cfg!(feature = "statblock"),
+            Builtin {
+                manifest: manifest(
+                    STATBLOCK,
+                    "Statblock",
+                    "Blok ` ```statblock ` vykreslí kartu příšery z YAML (D&D 5e a další systémy).",
+                    &[],
+                ),
+                register: statblock,
             },
         ),
         (
