@@ -1635,6 +1635,9 @@ pub(crate) mod tests {
         // Kurzor v bloku: ukáže se zdroj `$$…$$`.
         let _ = app.update(Message::Editor(Action::GotoLine(7)));
         shot(&app, &path.replace(".png", "-zdroj.png"));
+        // Kurzor na řádku s inline vzorci: ukáže se jejich zdroj.
+        let _ = app.update(Message::Editor(Action::GotoLine(2)));
+        shot(&app, &path.replace(".png", "-zdroj-inline.png"));
     }
 
     fn open_vault_with(files: &[(&str, &str)]) -> (tempfile::TempDir, Samar) {

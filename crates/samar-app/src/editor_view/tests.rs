@@ -1575,3 +1575,45 @@ fn blocks_of_disabled_modules_are_plain_code() {
     state.set_blocks(std::collections::BTreeSet::from(["toc"]));
     assert_eq!(rendered(&state), 1);
 }
+
+fn inline_maths(state: &EditorState) -> Vec<Decor> {
+    state
+        .decorations()
+        .into_iter()
+        .filter(|decor| matches!(decor, Decor::Math { display: false, .. }))
+        .collect()
+}
+
+#[test]
+fn inline_math_is_drawn_over_its_hidden_source_until_the_cursor_enters_the_line() {
+    let state_text = "úvod\n\nvzorec $x^2$ a $\\frac{a}{b}$ v textu\n\nkonec";
+    let mut state = live(state_text);
+    // Kurzor je na prvním řádku, vzorce jsou vykreslené.
+    let drawn = inline_maths(&state);
+    assert_eq!(drawn.len(), 2);
+    let Decor::Math { rect, latex, .. } = &drawn[0] else {
+        unreachable!()
+    };
+    assert_eq!(latex, "x^2");
+    assert!(rect.width > 2.0 && rect.height > 2.0);
+    // Další vzorec je vpravo od prvního.
+    let Decor::Math { rect: second, .. } = &drawn[1] else {
+        unreachable!()
+    };
+    assert!(second.x > rect.x + rect.width, "{rect:?} {second:?}");
+
+    // Kurzor na řádku se vzorci ukáže zdroj.
+    state.apply(Action::GotoLine(2));
+    assert!(inline_maths(&state).is_empty());
+    // A po odchodu se vzorce vrátí.
+    state.apply(Action::GotoLine(0));
+    assert_eq!(inline_maths(&state).len(), 2);
+}
+
+#[test]
+fn inline_math_stays_source_in_source_mode_and_for_prices() {
+    let mut state = live("a\n\ncena 5 $ a 10 $ není vzorec\n\nvzorec $x$");
+    assert_eq!(inline_maths(&state).len(), 1, "jen $x$");
+    state.set_mode(EditorMode::Source);
+    assert!(inline_maths(&state).is_empty());
+}
