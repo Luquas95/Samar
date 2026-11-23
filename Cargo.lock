@@ -5133,6 +5133,10 @@ name = "samar-render"
 version = "0.1.0"
 dependencies = [
  "mitex",
+ "regex",
+ "resvg",
+ "serde_json",
+ "ttf-parser",
  "typst",
  "typst-assets",
  "typst-layout",

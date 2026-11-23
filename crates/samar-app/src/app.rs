@@ -24,6 +24,7 @@ mod bars;
 mod board;
 mod completion;
 mod daily;
+mod diagram;
 mod extensions;
 mod find;
 mod format;
@@ -246,6 +247,10 @@ pub(crate) enum Message {
     SaveNow,
     /// Upravit otevřenou poznámku Linterem.
     LintNote,
+    /// Exportovat diagram mermaid pod kurzorem do souboru.
+    ExportDiagram(diagram::DiagramFormat),
+    /// Diagram se uložil (cesta), uložení se zrušilo (`None`), nebo selhalo.
+    DiagramExported(Result<Option<PathBuf>, String>),
     /// Extrahovat výběr do nové poznámky (dotaz na název).
     ExtractSelection,
     /// Dialog rychlé a hromadné úpravy vlastností.
@@ -877,6 +882,8 @@ impl Samar {
             Message::Daily(message) => return self.daily_message(message),
             Message::SaveNow => self.save_now(),
             Message::LintNote => self.lint_note(),
+            Message::ExportDiagram(format) => return self.export_diagram(format),
+            Message::DiagramExported(result) => self.diagram_exported(result),
             Message::ExtractSelection => return self.start_extract(),
             Message::OpenMetaEdit => return self.open_meta_edit(),
             Message::MetaEdit(message) => self.meta_edit_message(message),
@@ -1638,6 +1645,30 @@ pub(crate) mod tests {
         // Kurzor na řádku s inline vzorci: ukáže se jejich zdroj.
         let _ = app.update(Message::Editor(Action::GotoLine(2)));
         shot(&app, &path.replace(".png", "-zdroj-inline.png"));
+    }
+
+    /// Vykreslí poznámku s diagramy mermaid bez displeje do souboru z `SAMAR_SHOT` (soubor nesmí
+    /// existovat, jinak se jen porovná). Další snímky mají za příponou `-<číslo>`. Spuštění:
+    /// `SAMAR_SHOT=/cesta/snimek.png cargo test -p samar-app -- --ignored mermaid_screenshot`.
+    #[test]
+    #[ignore = "ruční vizuální kontrola, píše screenshot"]
+    fn mermaid_screenshot() {
+        let path = std::env::var("SAMAR_SHOT").expect("nastav SAMAR_SHOT");
+        let text = include_str!("../../../fixtures/vault/Mermaid.md");
+        let (_dir, mut app) = open_vault_with(&[("Mermaid.md", text)]);
+        app.open_note("Mermaid.md");
+        let _ = app.update(Message::Editor(Action::Resize(Size::new(590.0, 900.0))));
+        for (n, line) in [0usize, 18, 40, 58, 100].into_iter().enumerate() {
+            let _ = app.update(Message::Editor(Action::GotoLine(line)));
+            let mut ui = iced_test::Simulator::with_size(
+                Settings::default(),
+                Size::new(1300.0, 900.0),
+                app.view(),
+            );
+            let snapshot = ui.snapshot(&app.theme()).expect("vykreslení selhalo");
+            let target = path.replace(".png", &format!("-{}.png", n + 1));
+            assert!(snapshot.matches_image(target).expect("uložení selhalo"));
+        }
     }
 
     fn open_vault_with(files: &[(&str, &str)]) -> (tempfile::TempDir, Samar) {

@@ -108,3 +108,55 @@ C4Component
 flowchart LR
     A --> B
 ```
+
+## flowchart: tvary, hrany a styly
+
+```mermaid
+flowchart LR
+    A[Obdélník] --> B(Kulatý) --> C([Stadion]) --> D[[Podprogram]]
+    E[(Databáze)] -.-> F((Kruh))
+    F ==> G{Podmínka}
+    G -->|ano| H{{Šestiúhelník}}
+    G -- ne --> I[/Šikmý/]
+    A & B --> J>Prapor]
+    classDef zelena fill:#003300,stroke:#00ff00,color:#00ff00
+    class A zelena
+    linkStyle 0 stroke:#00ff00,stroke-width:3px
+```
+
+## stateDiagram
+
+```mermaid
+stateDiagram-v2
+    [*] --> Nečinný
+    Nečinný --> Práce : start
+    state Práce {
+        [*] --> Běží
+        Běží --> Pozastaveno : pauza
+        Pozastaveno --> Běží : pokračuj
+    }
+    Práce --> [*] : hotovo
+    note right of Nečinný : čeká na vstup
+```
+
+## pie
+
+```mermaid
+pie showData title Poměr bloků ve vaultu
+    "flowchart" : 150
+    "sequenceDiagram" : 70
+    "classDiagram" : 30
+    "ostatní" : 56
+```
+
+## Zatím nepodporované typy
+
+Zůstanou ve zdroji jako kód (viz ADR 0034).
+
+```mermaid
+gantt
+    title Plán
+    dateFormat YYYY-MM-DD
+    section Fáze 6
+    Mermaid :a1, 2026-11-23, 14d
+```

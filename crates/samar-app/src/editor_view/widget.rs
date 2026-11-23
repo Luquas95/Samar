@@ -34,6 +34,8 @@ pub struct Colors {
     pub error: Color,
     /// Orámování bloku kódu.
     pub border: Color,
+    /// Pozadí editoru (diagramy ho používají pod popisky hran).
+    pub background: Color,
 }
 
 impl Colors {
@@ -753,6 +755,34 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                             None => renderer.fill_text(
                                 Text {
                                     content: latex,
+                                    bounds: rect.size(),
+                                    size: self.state.font_size().into(),
+                                    line_height: LineHeight::Absolute(rect.height.into()),
+                                    font: self.state.font(),
+                                    align_x: Alignment::Left,
+                                    align_y: iced::alignment::Vertical::Top,
+                                    shaping: Shaping::Basic,
+                                    wrapping: Wrapping::None,
+                                },
+                                rect.position() + offset,
+                                self.colors.error,
+                                bounds,
+                            ),
+                        }
+                    }
+                    Decor::Diagram { rect, source, size } => {
+                        match super::diagram_cache::diagram_handle(
+                            &source,
+                            size,
+                            rect.width,
+                            &self.colors,
+                        ) {
+                            Some(handle) => {
+                                renderer.draw_image(Image::new(handle), rect + offset, bounds);
+                            }
+                            None => renderer.fill_text(
+                                Text {
+                                    content: source,
                                     bounds: rect.size(),
                                     size: self.state.font_size().into(),
                                     line_height: LineHeight::Absolute(rect.height.into()),

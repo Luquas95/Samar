@@ -199,6 +199,13 @@ pub enum Decor {
         display: bool,
         size: f32,
     },
+    /// Diagram mermaid: obrázek se vykreslí při kreslení v barvách tématu (viz `diagram_cache`).
+    Diagram {
+        rect: Rectangle,
+        source: String,
+        /// Velikost písma, při které se diagram sází.
+        size: f32,
+    },
     /// Obrázek grafu ze skriptu.
     Picture {
         rect: Rectangle,
@@ -428,7 +435,7 @@ impl Default for Carried {
             note_path: None,
             blocks: Arc::new(BTreeSet::from([
                 "tasks", "toc", "samar-js", "query", "progress", "heatmap", "button", "base",
-                "math",
+                "math", "mermaid",
             ])),
             scripts: Arc::default(),
             extensions: Arc::default(),
