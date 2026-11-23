@@ -474,6 +474,11 @@ fn parse(source: &Source) -> Result<Graph, MermaidError> {
             graph.statement(stmt, &mut current);
         }
     }
+    if (0..graph.subs.len()).any(|s| depth(&graph, s) >= super::MAX_NESTING) {
+        return Err(MermaidError::Syntax(
+            "příliš hluboké vnoření podgrafů".to_owned(),
+        ));
+    }
     if graph.nodes.is_empty() {
         return Err(MermaidError::Syntax("diagram nemá žádné uzly".to_owned()));
     }

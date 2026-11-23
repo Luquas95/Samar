@@ -245,3 +245,34 @@ fn every_diagram_kind_survives_garbage_input() {
         }
     }
 }
+
+#[test]
+fn oversized_and_deeply_nested_diagrams_are_rejected_not_hung() {
+    let theme = Theme::amoled();
+    let huge = format!("flowchart TD\n{}", "A --> B\n".repeat(3_000));
+    assert!(matches!(
+        render_svg(&huge, &theme),
+        Err(MermaidError::Syntax(_))
+    ));
+    let mut nested = String::from("flowchart TD\n");
+    for i in 0..40 {
+        nested.push_str(&format!("subgraph s{i}\n"));
+    }
+    nested.push_str("A\n");
+    nested.push_str(&"end\n".repeat(40));
+    assert!(matches!(
+        render_svg(&nested, &theme),
+        Err(MermaidError::Syntax(_))
+    ));
+    let cyclic = "architecture-beta\ngroup a(cloud)[A] in b\ngroup b(cloud)[B] in a\nservice s(server)[S] in a";
+    assert!(render_svg(cyclic, &theme).is_ok());
+    let states = format!(
+        "stateDiagram-v2\n{}A\n{}",
+        "state X {\n".repeat(40),
+        "}\n".repeat(40)
+    );
+    assert!(matches!(
+        render_svg(&states, &theme),
+        Err(MermaidError::Syntax(_))
+    ));
+}

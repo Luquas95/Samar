@@ -203,8 +203,14 @@ impl UserStyle {
                     style.width = value.trim_end_matches("px").trim().parse::<f32>().ok();
                 }
                 "stroke-dasharray" => {
-                    let dash: String = value.replace(',', " ");
-                    style.dash = Some(dash.trim().to_owned());
+                    // Jen čísla a mezery: hodnota jde do atributu SVG.
+                    let dash = value.replace(',', " ");
+                    if dash
+                        .split_whitespace()
+                        .all(|t| t.trim_end_matches("px").parse::<f32>().is_ok())
+                    {
+                        style.dash = Some(dash.split_whitespace().collect::<Vec<_>>().join(" "));
+                    }
                 }
                 _ => {}
             }

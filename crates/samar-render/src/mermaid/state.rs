@@ -110,6 +110,11 @@ fn parse(source: &Source) -> Result<Model, MermaidError> {
                 let i = m.state(text::unquote(body.trim()).as_str(), current);
                 m.states[i].composite = true;
                 scope.push(i);
+                if scope.len() > super::MAX_NESTING {
+                    return Err(MermaidError::Syntax(
+                        "příliš hluboké vnoření stavů".to_owned(),
+                    ));
+                }
             } else if let Some((quoted, id)) = rest.split_once(" as ") {
                 let i = m.state(id.trim(), current);
                 m.states[i].label = text::unquote(quoted);

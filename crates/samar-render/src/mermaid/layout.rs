@@ -376,6 +376,15 @@ fn order(layers: &mut [Vec<usize>], preds: &[Vec<usize>], succs: &[Vec<usize>]) 
     if layers.len() < 2 {
         return;
     }
+    // Velké grafy: jediný průchod bez počítání křížení (to je kvadratické v počtu hran).
+    let edge_count: usize = succs.iter().map(Vec::len).sum();
+    if edge_count > 1_500 {
+        for r in 1..layers.len() {
+            let (head, tail) = layers.split_at_mut(r);
+            sort_by_barycenter(&mut tail[0], &head[r - 1], preds);
+        }
+        return;
+    }
     let mut best = layers.to_vec();
     let mut best_cross = total_crossings(layers, succs);
     let total: usize = layers.iter().map(Vec::len).sum();
