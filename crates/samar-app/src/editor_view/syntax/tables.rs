@@ -130,6 +130,8 @@ impl Styler {
         }
         // Řádky zarovnaných tabulek se znovu nastylovaly a samy se zapsaly mezi čekající.
         self.pending.borrow_mut().clear();
+        // Inline vzorce se zarovnávají po tabulkách, aby znaly konečnou sazbu řádků.
+        changed |= self.align_math(buffer, fs, env);
         changed
     }
 

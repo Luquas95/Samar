@@ -1974,7 +1974,36 @@ impl EditorState {
         flush_panel(&mut panel, &mut out);
         flush_bar(&mut bar, &mut out);
         self.table_decorations(&mut out);
+        self.inline_math_decorations(&mut out);
         out
+    }
+
+    /// Inline vzorce `$…$` na viditelných řádcích: obrázek se kreslí přes (průhledný) zdroj,
+    /// vodorovně podle prvního glyfu a svisle na střed řádku.
+    fn inline_math_decorations(&self, out: &mut Vec<Decor>) {
+        let style = self.size;
+        for run in self.buffer.layout_runs() {
+            for math in self.styler.inline_math(run.line_i) {
+                let left = run
+                    .glyphs
+                    .iter()
+                    .filter(|g| g.start >= math.range.start && g.end <= math.range.end)
+                    .map(|g| g.x)
+                    .reduce(f32::min);
+                let Some(left) = left else {
+                    continue;
+                };
+                out.push(Decor::Math {
+                    rect: Rectangle::new(
+                        Point::new(left, run.line_top + (run.line_height - math.height) / 2.0),
+                        Size::new(math.width, math.height),
+                    ),
+                    latex: math.latex.clone(),
+                    display: false,
+                    size: super::syntax::math_style(false, style * LINE_HEIGHT_FACTOR, [0; 3]).size,
+                });
+            }
+        }
     }
 
     /// Titulek a položky vykresleného bloku `toc` s úvodní ohradou na řádku `line`.
