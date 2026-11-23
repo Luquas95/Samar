@@ -131,6 +131,13 @@ pub struct Series {
     pub values: Vec<f64>,
 }
 
+/// Událost osy (blok `timeline`): datum jako zapsané a popis.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TimelineEvent {
+    pub date: String,
+    pub text: Vec<Inline>,
+}
+
 /// Uzel výstupu skriptu.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -187,6 +194,14 @@ pub enum Node {
         source: String,
         #[serde(default)]
         max_width: f32,
+    },
+    /// Sloupce vedle sebe (blok `columns`); každý sloupec je seznam uzlů.
+    Columns {
+        columns: Vec<Vec<Node>>,
+    },
+    /// Osa událostí (blok `timeline`).
+    Timeline {
+        events: Vec<TimelineEvent>,
     },
     /// Textové pole navázané na `state[key]`.
     Input {

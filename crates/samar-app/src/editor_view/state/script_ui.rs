@@ -15,7 +15,8 @@ use samar_script::{Card, ChartKind, Inline, Node, Series};
 
 use super::super::syntax::{
     BOX_PAD, CHART_HEIGHT, DIAGRAM_PAD, HEAT_CELL, HEAT_GAP, MATH_PAD, NODE_GAP, ScriptView,
-    card_height, diagram_font, diagram_size, header_height, math_style, node_height,
+    card_height, column_height, diagram_font, diagram_size, header_height, math_style, node_height,
+    timeline_row,
 };
 use super::{CODE_INSET, Decor, EditorState, LINE_HEIGHT_FACTOR, TOC_PAD, Tone};
 use samar_render::math::measure;
@@ -126,6 +127,19 @@ fn texts_of(node: &Node, out: &mut Vec<(String, bool)>) {
         Node::Progress { label, .. } => out.push((label.clone(), false)),
         Node::Input { label, .. } => out.push((label.clone(), false)),
         Node::Button { label, .. } => out.push((label.clone(), false)),
+        Node::Columns { columns } => {
+            for node in columns.iter().flatten() {
+                texts_of(node, out);
+            }
+        }
+        Node::Timeline { events } => {
+            for event in events {
+                out.push((event.date.clone(), true));
+                for part in &event.text {
+                    out.push((part.label().to_owned(), false));
+                }
+            }
+        }
         Node::Header { .. }
         | Node::Heatmap { .. }
         | Node::Chart { .. }
@@ -368,6 +382,64 @@ impl Layout<'_> {
                         source: source.clone(),
                         size: font,
                     });
+                }
+            }
+            Node::Columns { columns } => {
+                let gap = th * 1.5;
+                let count = columns.len().max(1);
+                let column_width = (width - gap * (count - 1) as f32) / count as f32;
+                for (index, nodes) in columns.iter().enumerate() {
+                    let left = x + index as f32 * (column_width + gap);
+                    let mut top = y;
+                    for child in nodes {
+                        self.node(child, left, top, column_width);
+                        top += node_height(child, th) + NODE_GAP;
+                    }
+                    if index > 0 {
+                        self.out.push(Decor::Grid(Rectangle::new(
+                            Point::new(left - gap / 2.0, y),
+                            Size::new(1.0, column_height(nodes, th).max(th)),
+                        )));
+                    }
+                }
+            }
+            Node::Timeline { events } => {
+                let row = timeline_row(th);
+                let date_width = events
+                    .iter()
+                    .map(|e| self.width(&e.date, true))
+                    .fold(0.0, f32::max)
+                    .min(width * 0.35);
+                let axis = x + date_width + th;
+                let dot = th * 0.5;
+                if !events.is_empty() {
+                    self.fill(
+                        Rectangle::new(
+                            Point::new(axis - 0.5, y),
+                            Size::new(1.5, events.len() as f32 * row),
+                        ),
+                        Paint::Tone(Tone::Muted, 0.6),
+                    );
+                }
+                for (index, event) in events.iter().enumerate() {
+                    let top = y + index as f32 * row;
+                    let mid = top + (row - th) / 2.0;
+                    self.text_aligned(
+                        Rectangle::new(Point::new(x, mid), Size::new(date_width, th)),
+                        &event.date,
+                        Tone::Accent,
+                        1.0,
+                        true,
+                        Align::Left,
+                    );
+                    self.fill(
+                        Rectangle::new(
+                            Point::new(axis - dot / 2.0 + 0.5, top + (row - dot) / 2.0),
+                            Size::new(dot, dot),
+                        ),
+                        Paint::Tone(Tone::Accent, 1.0),
+                    );
+                    self.inlines(&event.text, axis + th, mid, right, Tone::Normal, false);
                 }
             }
             Node::Input {
