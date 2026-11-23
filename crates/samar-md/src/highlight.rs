@@ -87,6 +87,15 @@ pub struct TagSpan {
     pub name: String,
 }
 
+/// Inline vzorec `$…$` na řádku.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MathSpan {
+    /// Rozsah včetně obou `$`.
+    pub range: Range<usize>,
+    /// LaTeX mezi `$`.
+    pub latex: String,
+}
+
 /// Druh výskytu poznámky pod čarou.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FootnoteKind {
@@ -151,6 +160,8 @@ pub struct LineMarks {
     pub tags: Vec<TagSpan>,
     /// Poznámky pod čarou na řádku.
     pub footnotes: Vec<FootnoteSpan>,
+    /// Inline vzorce `$…$` (mimo kód).
+    pub math: Vec<MathSpan>,
     /// Celý řádek je komentář `%% %%` (nebo prázdný řádek uvnitř víceřádkového); v čtení zmizí.
     pub comment_line: bool,
     /// Řádek může být řádkem tabulky (má svislice); zda tabulku tvoří, určí sousední řádky.
@@ -750,6 +761,7 @@ struct Paint<'a> {
     tints: Vec<Tint>,
     tags: Vec<TagSpan>,
     footnotes: Vec<FootnoteSpan>,
+    math: Vec<MathSpan>,
 }
 
 impl<'a> Paint<'a> {
@@ -766,6 +778,7 @@ impl<'a> Paint<'a> {
             tints: Vec::new(),
             tags: Vec::new(),
             footnotes: Vec::new(),
+            math: Vec::new(),
         }
     }
 
@@ -833,6 +846,10 @@ impl<'a> Paint<'a> {
                             let end = i + found + 2;
                             self.range(i..end, Style::of(Class::Code));
                             self.code[i..end].fill(true);
+                            self.math.push(MathSpan {
+                                range: i..end,
+                                latex: line[i + 1..end - 1].to_owned(),
+                            });
                             i = end;
                         }
                         _ => i += 1,
@@ -1175,6 +1192,7 @@ impl<'a> Paint<'a> {
             tints: self.tints,
             tags: self.tags,
             footnotes: self.footnotes,
+            math: self.math,
             comment_line,
             table: None,
             table_formula: false,
