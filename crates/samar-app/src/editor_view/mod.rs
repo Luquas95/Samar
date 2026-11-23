@@ -3,6 +3,7 @@
 //! Model textu žije v `samar-editor`; tady je stav sazby ([`EditorState`]) a widget, který ho
 //! kreslí a překládá vstup na [`Action`].
 
+mod diagram_cache;
 mod embeds;
 mod images;
 mod links;

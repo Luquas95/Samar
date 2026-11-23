@@ -10,6 +10,7 @@ use samar_md::Wrap;
 
 use super::Message;
 use super::daily::DailyMessage;
+use super::diagram::DiagramFormat;
 use super::format::FormatAction;
 use super::palette::OverlayKind;
 use super::table::TableAction;
@@ -41,6 +42,8 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("save", "Ctrl+S"),
     ("lint-note", ""),
     ("history-restore", ""),
+    ("mermaid-export-svg", ""),
+    ("mermaid-export-png", ""),
     ("note-merge", ""),
     ("note-extract", ""),
     ("meta-edit", ""),
@@ -120,6 +123,8 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "save" => Message::SaveNow,
         "lint-note" => Message::LintNote,
         "history-restore" => Message::OpenOverlay(OverlayKind::History),
+        "mermaid-export-svg" => Message::ExportDiagram(DiagramFormat::Svg),
+        "mermaid-export-png" => Message::ExportDiagram(DiagramFormat::Png),
         "note-merge" => Message::OpenOverlay(OverlayKind::MergeTarget),
         "note-extract" => Message::ExtractSelection,
         "meta-edit" => Message::OpenMetaEdit,

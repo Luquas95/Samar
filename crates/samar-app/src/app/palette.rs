@@ -7,6 +7,7 @@ use samar_core::fuzzy_match;
 use samar_index::SearchHit;
 
 use super::daily::DailyMessage;
+use super::diagram::DiagramFormat;
 use super::format::FormatAction;
 use super::modules::ModuleToggle;
 use super::table::TableAction;
@@ -88,6 +89,8 @@ pub(crate) enum Command {
     Save,
     LintNote,
     HistoryRestore,
+    ExportDiagramSvg,
+    ExportDiagramPng,
     MergeNote,
     ExtractSelection,
     MetaEdit,
@@ -101,7 +104,7 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 36] = [
+    pub(crate) const ALL: [Self; 38] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -128,6 +131,8 @@ impl Command {
         Self::Save,
         Self::LintNote,
         Self::HistoryRestore,
+        Self::ExportDiagramSvg,
+        Self::ExportDiagramPng,
         Self::MergeNote,
         Self::ExtractSelection,
         Self::MetaEdit,
@@ -168,6 +173,8 @@ impl Command {
             Self::Save => "Uložit poznámku",
             Self::LintNote => "Linter: upravit poznámku",
             Self::HistoryRestore => "Historie verzí: obnovit…",
+            Self::ExportDiagramSvg => "Mermaid: exportovat diagram pod kurzorem do SVG…",
+            Self::ExportDiagramPng => "Mermaid: exportovat diagram pod kurzorem do PNG…",
             Self::MergeNote => "Poznámka: sloučit do jiné…",
             Self::ExtractSelection => "Poznámka: extrahovat výběr do nové…",
             Self::MetaEdit => "Vlastnosti: rychlá a hromadná úprava…",
@@ -205,6 +212,8 @@ impl Command {
             Self::Save => "save",
             Self::LintNote => "lint-note",
             Self::HistoryRestore => "history-restore",
+            Self::ExportDiagramSvg => "mermaid-export-svg",
+            Self::ExportDiagramPng => "mermaid-export-png",
             Self::MergeNote => "note-merge",
             Self::ExtractSelection => "note-extract",
             Self::MetaEdit => "meta-edit",
@@ -247,6 +256,8 @@ impl Command {
             Self::Save => Message::SaveNow,
             Self::LintNote => Message::LintNote,
             Self::HistoryRestore => Message::OpenOverlay(OverlayKind::History),
+            Self::ExportDiagramSvg => Message::ExportDiagram(DiagramFormat::Svg),
+            Self::ExportDiagramPng => Message::ExportDiagram(DiagramFormat::Png),
             Self::MergeNote => Message::OpenOverlay(OverlayKind::MergeTarget),
             Self::ExtractSelection => Message::ExtractSelection,
             Self::MetaEdit => Message::OpenMetaEdit,
