@@ -1,0 +1,184 @@
+//! Inline vzorce `$…$` v Live Preview a ve čtení (ADR 0033).
+//!
+//! Vzorec se nedá vložit do textu, který sází cosmic-text, proto se použije stejný trik jako
+//! u tabulek a zaškrtávátek úkolů: zdroj `$…$` zůstane v sazbě, ale zprůhlední a každý znak
+//! dostane mezeru (`letter_spacing`), která srovná jeho šířku na šířku vysázeného vzorce.
+//! Obrázek se pak kreslí přes pozice glyfů (`EditorState::inline_math_decorations`). Řádek
+//! s kurzorem ukazuje zdroj. Vzorec, který se nevysází nebo se zalomí přes dva řádky, zůstane
+//! jako zdroj.
+
+use std::ops::Range;
+
+use iced::advanced::graphics::text::cosmic_text::{Buffer, FontSystem};
+use samar_md::MATH_LANGUAGE;
+use samar_render::math::measure;
+
+use super::{Env, LINE_HEIGHT_FACTOR, Styler, math_style};
+
+/// Vykreslený inline vzorec: kde je ve zdroji řádku a jak je velký.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct InlineMath {
+    /// Rozsah včetně obou `$`.
+    pub range: Range<usize>,
+    pub latex: String,
+    /// Rozměry vysázeného vzorce v bodech.
+    pub width: f32,
+    pub height: f32,
+    /// Mezera za každým znakem zdroje (em, může být záporná), kterou se jeho šířka srovná
+    /// na šířku vzorce.
+    pub spacing: f32,
+}
+
+/// Co sazba řádku potřebuje vědět o skrytém zdroji vzorce.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct MathHide {
+    pub range: Range<usize>,
+    pub spacing: f32,
+    /// Výška řádku, aby se vzorec vešel.
+    pub height: f32,
+}
+
+impl Styler {
+    /// Vykreslené inline vzorce řádku.
+    pub(crate) fn inline_math(&self, line: usize) -> &[InlineMath] {
+        self.inline_math.get(&line).map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn math_hides(&self, line: usize) -> Vec<MathHide> {
+        // Řádek s kurzorem ukazuje zdroj, i než se přeměří.
+        if self.is_active(line) {
+            return Vec::new();
+        }
+        self.inline_math(line)
+            .iter()
+            .map(|math| MathHide {
+                range: math.range.clone(),
+                spacing: math.spacing,
+                height: math.height,
+            })
+            .collect()
+    }
+
+    /// Řádek se má znovu změřit (změnil se text, režim, kurzor nebo šířka editoru).
+    pub(super) fn mark_math(&self, line: usize) {
+        self.math_pending.borrow_mut().insert(line);
+    }
+
+    /// Řádek má ukazovat vykreslené vzorce, ne zdroj.
+    fn shows_math(&self, buffer: &Buffer, env: &Env, line: usize) -> bool {
+        self.rendered(line)
+            && env.blocks.contains(MATH_LANGUAGE)
+            && line < buffer.lines.len()
+            && self.marks.get(line).is_some_and(|marks| {
+                !marks.math.is_empty() && marks.block.is_none() && marks.table.is_none()
+            })
+    }
+
+    /// Změří a zarovná inline vzorce řádků, které se od posledního volání změnily. Vrací `true`,
+    /// když se změnila sazba.
+    pub fn align_math(&mut self, buffer: &mut Buffer, fs: &mut FontSystem, env: &Env) -> bool {
+        let pending = std::mem::take(&mut *self.math_pending.borrow_mut());
+        if self.colors.is_none() {
+            return false;
+        }
+        let mut changed = false;
+        for line in pending {
+            changed |= self.align_math_line(buffer, fs, env, line);
+        }
+        // Řádky se při zarovnání samy zapsaly mezi čekající.
+        self.math_pending.borrow_mut().clear();
+        changed
+    }
+
+    fn align_math_line(
+        &mut self,
+        buffer: &mut Buffer,
+        fs: &mut FontSystem,
+        env: &Env,
+        line: usize,
+    ) -> bool {
+        let had = self.inline_math.remove(&line).is_some();
+        let mut spans: Vec<InlineMath> = if self.shows_math(buffer, env, line) {
+            let text_height = env.size * LINE_HEIGHT_FACTOR;
+            self.marks[line]
+                .math
+                .iter()
+                .filter_map(|math| {
+                    let (width, height) =
+                        measure(&math.latex, math_style(false, text_height, [255; 3]))?;
+                    Some(InlineMath {
+                        range: math.range.clone(),
+                        latex: math.latex.clone(),
+                        width,
+                        height,
+                        spacing: 0.0,
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if spans.is_empty() {
+            if had {
+                self.apply(buffer, env, line);
+            }
+            return had;
+        }
+        // 1. Sazba se zdrojem a změření jeho šířky.
+        self.apply(buffer, env, line);
+        let Some(layout) = buffer.line_layout(fs, line) else {
+            return had;
+        };
+        for span in &mut spans {
+            let glyphs: Vec<f32> = layout
+                .iter()
+                .flat_map(|visual| visual.glyphs.iter())
+                .filter(|g| g.start >= span.range.start && g.end <= span.range.end)
+                .map(|g| g.w)
+                .collect();
+            // Rozdíl šířek se rozdělí mezi všechny znaky zdroje, aby jejich pozice zůstaly
+            // souvislé zleva doprava (mezera jen za prvním by je poslala před něj).
+            let natural: f32 = glyphs.iter().sum();
+            span.spacing = if glyphs.is_empty() {
+                0.0
+            } else {
+                (span.width - natural) / (glyphs.len() as f32 * env.size)
+            };
+        }
+        // 2. Zdroj se skryje a mezera doplní šířku.
+        self.inline_math.insert(line, spans);
+        self.apply(buffer, env, line);
+        // 3. Vzorec, který se zalomil přes dva řádky, se nedá nakreslit: zůstane zdrojem.
+        let broken: Vec<Range<usize>> = {
+            let Some(layout) = buffer.line_layout(fs, line) else {
+                return true;
+            };
+            self.inline_math(line)
+                .iter()
+                .filter(|span| {
+                    layout
+                        .iter()
+                        .filter(|visual| {
+                            visual
+                                .glyphs
+                                .iter()
+                                .any(|g| g.start >= span.range.start && g.end <= span.range.end)
+                        })
+                        .count()
+                        != 1
+                })
+                .map(|span| span.range.clone())
+                .collect()
+        };
+        if !broken.is_empty() {
+            if let Some(spans) = self.inline_math.get_mut(&line) {
+                spans.retain(|span| !broken.contains(&span.range));
+                if spans.is_empty() {
+                    self.inline_math.remove(&line);
+                }
+            }
+            self.apply(buffer, env, line);
+        }
+        true
+    }
+}

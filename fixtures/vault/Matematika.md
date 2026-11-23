@@ -27,3 +27,4 @@ f(x) &= (x + 1)^2 \\
 $$
 
 Blok `$$…$$` se vykreslí sazbou z typst. Zdroj se ukáže, když je v bloku kurzor.
+Inline `$…$` se vloží do řádku textu a na řádku s kurzorem se ukáže zdroj.
