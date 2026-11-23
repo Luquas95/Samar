@@ -258,17 +258,17 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [ ] Inline `$…$` a blokové `$$…$$` přes sazbu z typst
 
 ### 6.2 Mermaid (nativně)
-- [ ] Parser společné syntaxe, `%%{init}%%` konfigurace
-- [ ] Layout engine pro grafy (Sugiyama)
-- [ ] `flowchart` / `graph`
-- [ ] `sequenceDiagram`
-- [ ] `classDiagram`
-- [ ] `erDiagram`
-- [ ] `C4Context`, `C4Container`, `C4Component`
-- [ ] `architecture-beta`
-- [ ] Další typy podle potřeby (gantt, state, pie, mindmap, timeline)
-- [ ] AMOLED barvy diagramů z tématu, export do SVG/PNG
-- [ ] Regresní testy proti vzorkům z vaultu
+- [x] Parser společné syntaxe, `%%{init}%%` konfigurace
+- [x] Layout engine pro grafy (Sugiyama)
+- [x] `flowchart` / `graph`
+- [x] `sequenceDiagram`
+- [x] `classDiagram`
+- [x] `erDiagram`
+- [x] `C4Context`, `C4Container`, `C4Component`
+- [x] `architecture-beta`
+- [x] Další typy podle potřeby (`stateDiagram`, `pie`, `gantt`, `mindmap`, `timeline`)
+- [x] AMOLED barvy diagramů z tématu, export do SVG/PNG
+- [x] Regresní testy proti vzorkům z vaultu
 
 ### 6.3 Další bloky
 - [ ] `timeline` (Timeline, Chronos)

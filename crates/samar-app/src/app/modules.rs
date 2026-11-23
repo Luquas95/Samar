@@ -24,6 +24,7 @@ pub(crate) const TIME: &str = "time";
 pub(crate) const KANBAN: &str = "kanban";
 pub(crate) const TOC: &str = "toc";
 pub(crate) const MATH: &str = "math";
+pub(crate) const MERMAID: &str = "mermaid";
 pub(crate) const OUTLINE: &str = "outline";
 pub(crate) const PROPERTIES: &str = "properties";
 pub(crate) const TAGS: &str = "tags";
@@ -164,6 +165,20 @@ fn toc(ctx: &mut ModuleCtx) {
 
 fn math(ctx: &mut ModuleCtx) {
     ctx.block("math");
+}
+
+fn mermaid(ctx: &mut ModuleCtx) {
+    ctx.block("mermaid");
+    ctx.command(
+        "mermaid-export-svg",
+        "Mermaid: exportovat diagram pod kurzorem do SVG…",
+        "",
+    );
+    ctx.command(
+        "mermaid-export-png",
+        "Mermaid: exportovat diagram pod kurzorem do PNG…",
+        "",
+    );
 }
 
 fn outline(ctx: &mut ModuleCtx) {
@@ -457,7 +472,7 @@ fn calendar(ctx: &mut ModuleCtx) {
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 28] = [
+    let all: [(bool, Builtin); 29] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -535,6 +550,18 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                     &[],
                 ),
                 register: math,
+            },
+        ),
+        (
+            cfg!(feature = "mermaid"),
+            Builtin {
+                manifest: manifest(
+                    MERMAID,
+                    "Mermaid",
+                    "Diagramy ` ```mermaid ` se vykreslí nativně (flowchart, sequence, class, ER, C4, architecture, state, pie, gantt, timeline, mindmap).",
+                    &[],
+                ),
+                register: mermaid,
             },
         ),
         (
