@@ -271,11 +271,11 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Regresní testy proti vzorkům z vaultu
 
 ### 6.3 Další bloky
-- [ ] `timeline` (Timeline, Chronos)
-- [ ] `statblock` pro D&D 5e a další systémy (Fantasy Statblocks)
-- [ ] `columns`: vícesloupcový layout (Multi-Column Markdown)
-- [ ] Mapa poznámek se souřadnicemi, OSM dlaždice (Map View)
-- [ ] Interaktivní mapy s vlastním obrázkem jako podkladem (Leaflet)
+- [x] `timeline` (Timeline, Chronos)
+- [x] `statblock` pro D&D 5e a další systémy (Fantasy Statblocks)
+- [x] `columns`: vícesloupcový layout (Multi-Column Markdown)
+- [x] Mapa poznámek se souřadnicemi, OSM dlaždice (Map View)
+- [x] Interaktivní mapy s vlastním obrázkem jako podkladem (Leaflet)
 
 **Hotovo, když** se všech 306 mermaid bloků z vaultu vykreslí nativně.
 
@@ -283,9 +283,9 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 
 ## Fáze 7: Vizualizace
 
-- [ ] Graf odkazů: globální a lokální, filtry, barvy podle tagu nebo složky
-- [ ] Interaktivní, stylovatelný graf s rozbalováním sousedů (Juggl)
-- [ ] Radar: poznámky podle témat a priority (Radar)
+- [x] Graf odkazů: globální a lokální, filtry, barvy podle tagu nebo složky
+- [x] Interaktivní, stylovatelný graf s rozbalováním sousedů (Juggl)
+- [x] Radar: poznámky podle témat a priority (Radar)
 
 **Hotovo, když** graf vaultu je plynulý (60 fps) i při 1000 uzlech.
 
