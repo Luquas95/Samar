@@ -203,10 +203,16 @@ pub(crate) fn map_network_setting() -> Setting {
         key: "map.network",
         section: MAP,
         label: "Stahovat dlaždice z OpenStreetMap",
-        description: "Povolí připojení k tile.openstreetmap.org; dlaždice se ukládají do cache. Vypnuto: ukazují se jen už stažené dlaždice.",
+        description: "Povolí připojení k tile.openstreetmap.org; dlaždice se ukládají do cache. Platí jen v globálním nastavení, ne v config.toml vaultu. Vypnuto: ukazují se jen už stažené dlaždice.",
         kind: Kind::Bool,
         default: Value::Bool(false),
     }
+}
+
+/// Smí se stahovat? Jen když to uživatel zapnul ve svém globálním nastavení; hodnota z `config.toml`
+/// vaultu (který může být cizí nebo synchronizovaný) se ignoruje.
+pub(crate) fn network_allowed(value: &Value, source: samar_core::settings::Source) -> bool {
+    *value == Value::Bool(true) && source == samar_core::settings::Source::Global
 }
 
 fn map(ctx: &mut ModuleCtx) {
@@ -1092,5 +1098,15 @@ mod tests {
         assert!(!again.module_on(TASKS) && !again.module_on(WORD_COUNT));
         toggle(&mut again, TIME, true);
         assert!(again.module_on(TASKS) && again.module_on(TASK_VIEWS) && again.module_on(TIME));
+    }
+
+    #[test]
+    fn network_for_tiles_is_allowed_only_from_the_global_settings() {
+        use samar_core::settings::Source;
+        let on = Value::Bool(true);
+        assert!(network_allowed(&on, Source::Global));
+        assert!(!network_allowed(&on, Source::Vault));
+        assert!(!network_allowed(&on, Source::Default));
+        assert!(!network_allowed(&Value::Bool(false), Source::Global));
     }
 }
