@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use iced::advanced::mouse::click;
-use iced::{Font, Point, Size};
+use iced::{Font, Point, Rectangle, Size};
 
 use super::state::{Decor, Motion};
 use samar_core::EditorMode;
@@ -1653,4 +1653,53 @@ fn inline_math_stays_source_in_source_mode_and_for_prices() {
     assert_eq!(inline_maths(&state).len(), 1, "jen $x$");
     state.set_mode(EditorMode::Source);
     assert!(inline_maths(&state).is_empty());
+}
+
+fn texts(state: &EditorState) -> Vec<(String, Rectangle)> {
+    state
+        .decorations()
+        .into_iter()
+        .filter_map(|decor| match decor {
+            Decor::Text { text, rect, .. } => Some((text, rect)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn text_rect(state: &EditorState, text: &str) -> Rectangle {
+    texts(state)
+        .into_iter()
+        .find(|(t, _)| t == text)
+        .unwrap_or_else(|| panic!("text {text:?} se nevykreslil"))
+        .1
+}
+
+#[test]
+fn columns_block_draws_its_columns_side_by_side() {
+    let mut state = live("úvod\n```columns\nvlevo\n---\nvpravo\n```\nkonec");
+    let left = text_rect(&state, "vlevo");
+    let right = text_rect(&state, "vpravo");
+    assert!(right.x > left.x + 20.0, "{left:?} {right:?}");
+    assert!((right.y - left.y).abs() < 0.5);
+    state.set_blocks(std::collections::BTreeSet::new());
+    assert!(texts(&state).iter().all(|(t, _)| t != "vlevo"));
+}
+
+#[test]
+fn timeline_block_draws_dates_and_events() {
+    let state = live("úvod\n```timeline\n- [2004] Facebook\n- [1998] Google\n```\nkonec");
+    let google = text_rect(&state, "1998");
+    let facebook = text_rect(&state, "2004");
+    assert!(google.y < facebook.y, "řazeno podle data");
+    assert!(texts(&state).iter().any(|(t, _)| t == "Facebook"));
+}
+
+#[test]
+fn statblock_block_draws_a_card_and_reports_yaml_errors() {
+    let state =
+        live("úvod\n```statblock\nname: Goblin\nac: 15\nstats: [8, 14, 10, 10, 8, 8]\n```\nkonec");
+    assert!(texts(&state).iter().any(|(t, _)| t == "Goblin"));
+    assert!(texts(&state).iter().any(|(t, _)| t == "8 (-1)"));
+    let broken = live("úvod\n```statblock\nac: 15\n```\nkonec");
+    assert!(texts(&broken).iter().any(|(t, _)| t.contains("name")));
 }

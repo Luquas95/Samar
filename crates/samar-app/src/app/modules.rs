@@ -25,6 +25,10 @@ pub(crate) const KANBAN: &str = "kanban";
 pub(crate) const TOC: &str = "toc";
 pub(crate) const MATH: &str = "math";
 pub(crate) const MERMAID: &str = "mermaid";
+pub(crate) const COLUMNS: &str = "columns";
+pub(crate) const TIMELINE: &str = "timeline";
+pub(crate) const STATBLOCK: &str = "statblock";
+pub(crate) const MAP: &str = "map";
 pub(crate) const OUTLINE: &str = "outline";
 pub(crate) const PROPERTIES: &str = "properties";
 pub(crate) const TAGS: &str = "tags";
@@ -179,6 +183,41 @@ fn mermaid(ctx: &mut ModuleCtx) {
         "Mermaid: exportovat diagram pod kurzorem do PNG…",
         "",
     );
+}
+
+fn columns(ctx: &mut ModuleCtx) {
+    ctx.block("columns");
+}
+
+fn timeline(ctx: &mut ModuleCtx) {
+    ctx.block("timeline");
+}
+
+fn statblock(ctx: &mut ModuleCtx) {
+    ctx.block("statblock");
+}
+
+/// Volba stahování dlaždic OpenStreetMap (výchozí vypnuto, ADR 0035).
+pub(crate) fn map_network_setting() -> Setting {
+    Setting {
+        key: "map.network",
+        section: MAP,
+        label: "Stahovat dlaždice z OpenStreetMap",
+        description: "Povolí připojení k tile.openstreetmap.org; dlaždice se ukládají do cache. Platí jen v globálním nastavení, ne v config.toml vaultu. Vypnuto: ukazují se jen už stažené dlaždice.",
+        kind: Kind::Bool,
+        default: Value::Bool(false),
+    }
+}
+
+/// Smí se stahovat? Jen když to uživatel zapnul ve svém globálním nastavení; hodnota z `config.toml`
+/// vaultu (který může být cizí nebo synchronizovaný) se ignoruje.
+pub(crate) fn network_allowed(value: &Value, source: samar_core::settings::Source) -> bool {
+    *value == Value::Bool(true) && source == samar_core::settings::Source::Global
+}
+
+fn map(ctx: &mut ModuleCtx) {
+    ctx.block("map");
+    ctx.setting(map_network_setting());
 }
 
 fn outline(ctx: &mut ModuleCtx) {
@@ -472,7 +511,7 @@ fn calendar(ctx: &mut ModuleCtx) {
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 29] = [
+    let all: [(bool, Builtin); 33] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -562,6 +601,54 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                     &[],
                 ),
                 register: mermaid,
+            },
+        ),
+        (
+            cfg!(feature = "columns"),
+            Builtin {
+                manifest: manifest(
+                    COLUMNS,
+                    "Sloupce",
+                    "Blok ` ```columns ` rozloží obsah do sloupců vedle sebe (oddělovač `---`).",
+                    &[],
+                ),
+                register: columns,
+            },
+        ),
+        (
+            cfg!(feature = "timeline"),
+            Builtin {
+                manifest: manifest(
+                    TIMELINE,
+                    "Časová osa",
+                    "Blok ` ```timeline ` vykreslí osu událostí (`- [2004-02-04] Událost`).",
+                    &[],
+                ),
+                register: timeline,
+            },
+        ),
+        (
+            cfg!(feature = "statblock"),
+            Builtin {
+                manifest: manifest(
+                    STATBLOCK,
+                    "Statblock",
+                    "Blok ` ```statblock ` vykreslí kartu příšery z YAML (D&D 5e a další systémy).",
+                    &[],
+                ),
+                register: statblock,
+            },
+        ),
+        (
+            cfg!(feature = "map"),
+            Builtin {
+                manifest: manifest(
+                    MAP,
+                    "Mapa",
+                    "Blok ` ```map `: mapa poznámek se souřadnicemi (OpenStreetMap) a mapy s vlastním obrázkem jako podkladem.",
+                    &[SCRIPTS],
+                ),
+                register: map,
             },
         ),
         (
@@ -1011,5 +1098,15 @@ mod tests {
         assert!(!again.module_on(TASKS) && !again.module_on(WORD_COUNT));
         toggle(&mut again, TIME, true);
         assert!(again.module_on(TASKS) && again.module_on(TASK_VIEWS) && again.module_on(TIME));
+    }
+
+    #[test]
+    fn network_for_tiles_is_allowed_only_from_the_global_settings() {
+        use samar_core::settings::Source;
+        let on = Value::Bool(true);
+        assert!(network_allowed(&on, Source::Global));
+        assert!(!network_allowed(&on, Source::Vault));
+        assert!(!network_allowed(&on, Source::Default));
+        assert!(!network_allowed(&Value::Bool(false), Source::Global));
     }
 }
