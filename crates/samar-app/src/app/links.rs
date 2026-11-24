@@ -32,6 +32,9 @@ pub(super) enum Pending {
     Tasks,
     /// Stránky vaultu pro skripty.
     Pages,
+    /// Poznámky a odkazy pro graf.
+    GraphPages,
+    GraphLinks,
 }
 
 /// Otevřené dotazy do indexu podle čísla; odpověď se spáruje podle `id`.
@@ -117,6 +120,7 @@ impl Samar {
             Pending::Tags | Pending::TagFiles => return self.tags_answered(id, answer),
             Pending::Tasks => return self.tasks_answered(id, answer),
             Pending::Pages => return self.pages_answered(id, answer),
+            Pending::GraphPages | Pending::GraphLinks => return self.graph_answered(id, answer),
             Pending::Embed(key) => {
                 if let Answer::Excerpt(excerpt) = answer {
                     self.editor.set_embed(

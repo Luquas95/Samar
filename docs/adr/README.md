@@ -39,6 +39,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0033](0033-matematika-typst-a-mitex.md) | Matematika: LaTeX se převádí `mitex` na typst, sází ho `typst` a vykreslí se do obrázku | Přijato |
 | [0034](0034-mermaid-scena-a-iced-canvas.md) | Mermaid: vlastní parser a layout, scéna kreslená přes Iced canvas, export SVG a PNG | Přijato |
 | [0035](0035-bloky-sloupce-osa-statblock-a-mapy.md) | Bloky `columns`, `timeline`, `statblock` a `map`; dlaždice OSM jen se svolením | Přijato |
+| [0036](0036-graf-odkazu-a-radar.md) | Graf odkazů a radar: crate `samar-graph`, silové rozložení s mřížkou, kreslení přes canvas | Přijato |
 
 ## Jak přidat ADR
 
