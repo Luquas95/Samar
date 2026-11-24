@@ -320,6 +320,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 if bounds.size() != self.state.viewport() {
                     publish(shell, Action::Resize(bounds.size()));
                 }
+                // Dlaždice map se stahují na pozadí: do dokončení se kreslí znovu.
+                if super::tiles::busy() {
+                    shell.request_redraw_at(*now + std::time::Duration::from_millis(200));
+                }
                 if local.focused && !self.state.is_suspended() && self.state.is_editable() {
                     let rect = self.state.cursor_rect().unwrap_or_default();
                     shell.request_input_method(&InputMethod::Enabled {
@@ -736,6 +740,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                     }
                     Decor::Picture { rect, handle } => {
                         renderer.draw_image(Image::new(handle), rect + offset, bounds);
+                    }
+                    Decor::Tile { rect, clip, handle } => {
+                        let clip = (clip + offset).intersection(&bounds).unwrap_or_default();
+                        renderer.draw_image(Image::new(handle), rect + offset, clip);
                     }
                     Decor::Math {
                         rect,

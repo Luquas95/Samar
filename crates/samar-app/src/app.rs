@@ -1170,6 +1170,10 @@ impl Samar {
             return;
         };
         self.images = Some(workspace.image_loader());
+        // Dlaždice map: síť jen s výslovným svolením v nastavení (ADR 0035).
+        let network = workspace.layers().value(&modules::map_network_setting()).0
+            == samar_core::settings::Value::Bool(true);
+        crate::editor_view::configure_tiles(crate::editor_view::tiles_dir(), network);
         self.link_preview = workspace.link_preview();
         self.editor.set_images(self.images.clone());
         self.editor.set_preview_delay(self.link_preview);
@@ -1659,6 +1663,28 @@ pub(crate) mod tests {
         app.open_note("Mermaid.md");
         let _ = app.update(Message::Editor(Action::Resize(Size::new(590.0, 900.0))));
         for (n, line) in [0usize, 18, 40, 58, 100].into_iter().enumerate() {
+            let _ = app.update(Message::Editor(Action::GotoLine(line)));
+            let mut ui = iced_test::Simulator::with_size(
+                Settings::default(),
+                Size::new(1300.0, 900.0),
+                app.view(),
+            );
+            let snapshot = ui.snapshot(&app.theme()).expect("vykreslení selhalo");
+            let target = path.replace(".png", &format!("-{}.png", n + 1));
+            assert!(snapshot.matches_image(target).expect("uložení selhalo"));
+        }
+    }
+
+    /// Snímky bloků `columns`, `timeline` a `statblock` (jako `mermaid_screenshot`).
+    #[test]
+    #[ignore = "ruční vizuální kontrola, píše screenshot"]
+    fn blocks_screenshot() {
+        let path = std::env::var("SAMAR_SHOT").expect("nastav SAMAR_SHOT");
+        let text = include_str!("../../../fixtures/vault/Další bloky.md");
+        let (_dir, mut app) = open_vault_with(&[("Další bloky.md", text)]);
+        app.open_note("Další bloky.md");
+        let _ = app.update(Message::Editor(Action::Resize(Size::new(760.0, 900.0))));
+        for (n, line) in [0usize, 24].into_iter().enumerate() {
             let _ = app.update(Message::Editor(Action::GotoLine(line)));
             let mut ui = iced_test::Simulator::with_size(
                 Settings::default(),

@@ -27,6 +27,7 @@ fn is_script_language(language: &str) -> bool {
         || language == MATH_LANGUAGE
         || language == MERMAID_LANGUAGE
         || samar_script::DECLARATIVE.contains(&language)
+        || language == samar_script::MAP_LANGUAGE
         || is_static_language(language)
 }
 
@@ -170,6 +171,7 @@ pub(crate) fn node_height(node: &Node, text_height: f32) -> f32 {
             .map(|nodes| column_height(nodes, th))
             .fold(0.0, f32::max),
         Node::Timeline { events } => events.len() as f32 * timeline_row(th),
+        Node::Map { height, .. } => height.clamp(120.0, 900.0),
         Node::Input { .. } | Node::Button { .. } => th + 2.0 * BOX_PAD,
     }
 }
