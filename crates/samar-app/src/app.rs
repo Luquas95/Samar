@@ -28,6 +28,7 @@ mod diagram;
 mod extensions;
 mod find;
 mod format;
+mod graph;
 mod importer;
 mod keys;
 mod links;
@@ -215,6 +216,8 @@ pub(crate) enum Message {
     TaskDialog(task_dialog::DialogMessage),
     /// Otevře tab s pohledy na úkoly.
     OpenTasksView,
+    OpenGraphView,
+    Graph(graph::GraphMessage),
     /// Zpráva pohledů na úkoly.
     View(views::ViewMessage),
     /// Zpráva nástěnky Kanban nad poznámkou.
@@ -378,6 +381,7 @@ pub(crate) struct Samar {
     tasks: tasks::Tasks,
     /// Stav pohledů na úkoly (seznam, kanban, kalendář, agenda).
     views: views::Views,
+    graph: graph::GraphState,
     /// Stav nástěnek Kanban (zobrazení jako Markdown, tažená karta).
     board: board::BoardState,
     /// Pomodoro a souhrn měření času.
@@ -507,6 +511,7 @@ impl Samar {
             lookups: links::Lookups::default(),
             tasks: tasks::Tasks::default(),
             views: views::Views::default(),
+            graph: graph::GraphState::default(),
             board: board::BoardState::default(),
             time: time::TimeState::default(),
             modules: modules::registry(),
@@ -638,6 +643,10 @@ impl Samar {
         if self.time_running() {
             subscriptions.push(Subscription::run_with(CLOCK_TICK, ticks));
         }
+        // Graf: animace rozložení se snímkovou frekvencí, jen dokud se uzly hýbou.
+        if self.graph_animating() {
+            subscriptions.push(Subscription::run_with(graph::FRAME, ticks));
+        }
         Subscription::batch(subscriptions)
     }
 
@@ -751,6 +760,8 @@ impl Samar {
                 }
             }
             Message::OpenTasksView => self.open_tasks_view(),
+            Message::OpenGraphView => self.open_graph_view(),
+            Message::Graph(message) => self.graph_message(message),
             Message::View(message) => self.view_message(message),
             Message::Board(message) => self.board_message(message),
             Message::Time(message) => self.time_message(message),
@@ -764,6 +775,9 @@ impl Samar {
             }
             Message::Tick(now) => {
                 self.time_tick(now);
+                if self.graph_animating() {
+                    self.graph.tick();
+                }
                 if self.autosave.is_due(now) {
                     self.autosave.clear();
                     self.save();
@@ -1033,6 +1047,7 @@ impl Samar {
                 self.refresh_panel();
                 self.refresh_tasks();
                 self.refresh_pages();
+                self.refresh_graph_if_open();
             }
             // Dílčí aktualizace po změně souboru nemění počet ani nezdržuje, jen obnoví embedy
             // a pravý panel.
@@ -1041,6 +1056,7 @@ impl Samar {
                 self.refresh_panel();
                 self.refresh_tasks();
                 self.refresh_pages();
+                self.refresh_graph_if_open();
             }
             IndexEvent::Found { id, hits } => self.search_found(id, hits),
             IndexEvent::Answered { id, answer } => self.index_answered(id, answer),
@@ -1687,6 +1703,56 @@ pub(crate) mod tests {
         let _ = app.update(Message::Editor(Action::Resize(Size::new(760.0, 900.0))));
         for (n, line) in [0usize, 24].into_iter().enumerate() {
             let _ = app.update(Message::Editor(Action::GotoLine(line)));
+            let mut ui = iced_test::Simulator::with_size(
+                Settings::default(),
+                Size::new(1300.0, 900.0),
+                app.view(),
+            );
+            let snapshot = ui.snapshot(&app.theme()).expect("vykreslení selhalo");
+            let target = path.replace(".png", &format!("-{}.png", n + 1));
+            assert!(snapshot.matches_image(target).expect("uložení selhalo"));
+        }
+    }
+
+    /// Snímky grafu a radaru (data se vloží přímo, bez indexu).
+    #[test]
+    #[ignore = "ruční vizuální kontrola, píše screenshot"]
+    fn graph_screenshot() {
+        let path = std::env::var("SAMAR_SHOT").expect("nastav SAMAR_SHOT");
+        let (_dir, mut app) = open_vault_with(&[("A.md", "a")]);
+        let _ = app.update(Message::OpenGraphView);
+        let folders = ["Projekty", "Nápady", "Deník"];
+        let tags = ["projekt", "nápad", "deník"];
+        let priorities = ["high", "2", "low", ""];
+        let pages: Vec<samar_index::PageInfo> = (0..48)
+            .map(|i| samar_index::PageInfo {
+                path: format!("{}/Poznámka {i}.md", folders[i % 3]),
+                title: format!("Poznámka {i}"),
+                mtime_ns: 0,
+                size: 1,
+                tags: vec![tags[i % 3].to_owned()],
+                props: vec![("priority".to_owned(), priorities[i % 4].to_owned())],
+            })
+            .collect();
+        let links: Vec<(String, String)> = (1..48)
+            .flat_map(|i| {
+                let a = pages[i].path.clone();
+                [
+                    (a.clone(), pages[(i * 7) % i].path.clone()),
+                    (a, pages[i - 1].path.clone()),
+                ]
+            })
+            .collect();
+        app.graph.set_pages(pages);
+        app.graph.set_links(links);
+        for (n, mode) in [graph::Mode::Global, graph::Mode::Radar]
+            .into_iter()
+            .enumerate()
+        {
+            app.graph.update(graph::GraphMessage::Mode(mode));
+            for _ in 0..200 {
+                app.graph.tick();
+            }
             let mut ui = iced_test::Simulator::with_size(
                 Settings::default(),
                 Size::new(1300.0, 900.0),

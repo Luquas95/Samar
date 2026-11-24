@@ -641,3 +641,22 @@ fn pages_carry_tags_and_properties_and_a_read_only_index_searches() {
     let empty = tempfile::tempdir().unwrap();
     assert!(Index::open_read_only(&Vault::open(empty.path()).unwrap()).is_err());
 }
+
+#[test]
+fn link_pairs_list_resolved_links_between_notes_once() {
+    let (_dir, vault) = vault();
+    write(
+        &vault,
+        "A.md",
+        "[[B]] a znovu [[B]] a [[Neexistuje]] a ![[C]]",
+    );
+    write(&vault, "B.md", "zpět [[A]]");
+    write(&vault, "C.md", "nic");
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+    let pairs = index.link_pairs().unwrap();
+    let expected: Vec<(String, String)> = [("A.md", "B.md"), ("A.md", "C.md"), ("B.md", "A.md")]
+        .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        .to_vec();
+    assert_eq!(pairs, expected);
+}

@@ -63,6 +63,8 @@ pub enum Lookup {
     Tasks,
     /// Všechny poznámky s tagy a vlastnostmi.
     Pages,
+    /// Odkazy mezi poznámkami (graf).
+    LinkPairs,
 }
 
 /// Odpověď na [`Lookup`] stejného druhu.
@@ -79,6 +81,7 @@ pub enum Answer {
     Files(Vec<String>),
     Tasks(Vec<IndexedTask>),
     Pages(Vec<PageInfo>),
+    LinkPairs(Vec<(String, String)>),
 }
 
 enum Command {
@@ -242,5 +245,6 @@ fn answer(index: &Index, lookup: &Lookup) -> Result<Answer, crate::IndexError> {
         Lookup::TaggedFiles(tag) => Answer::Files(index.files_with_tag_tree(tag)?),
         Lookup::Tasks => Answer::Tasks(index.tasks(false)?),
         Lookup::Pages => Answer::Pages(index.pages()?),
+        Lookup::LinkPairs => Answer::LinkPairs(index.link_pairs()?),
     })
 }
