@@ -5,6 +5,7 @@
 //! (QuickJS bez modulů `std`/`os`) a běh je omezený časem i pamětí.
 
 mod block;
+mod blocks;
 mod declarative;
 #[cfg(feature = "wasm")]
 mod wasm;
@@ -13,10 +14,11 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 pub use block::{
-    Action, BlockOutput, Card, ChartKind, Hit, Host, Inline, Node, Page, ScriptError, ScriptInput,
-    Series, TaskInfo, module_name, run_block,
+    Action, BlockOutput, Card, ChartKind, Hit, Host, Inline, MapMarker, Node, Page, ScriptError,
+    ScriptInput, Series, TaskInfo, TimelineEvent, module_name, run_block,
 };
-pub use declarative::{CompileError, DECLARATIVE, compile};
+pub use blocks::{STATIC_BLOCKS, static_nodes};
+pub use declarative::{CompileError, DECLARATIVE, MAP_LANGUAGE, compile};
 #[cfg(feature = "wasm")]
 pub use wasm::{ExtensionHost, Extensions, PageData, Permissions};
 

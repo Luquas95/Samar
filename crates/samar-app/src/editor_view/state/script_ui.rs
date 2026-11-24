@@ -11,11 +11,15 @@ use iced::advanced::graphics::text::cosmic_text::{Attrs, Buffer, Metrics, Shapin
 use iced::advanced::graphics::text::font_system;
 use iced::widget::image::Handle;
 use iced::{Color, Point, Rectangle, Size};
-use samar_script::{Card, ChartKind, Inline, Node, Series};
+use samar_render::map::{LatLon, View, fit};
+use samar_script::{Card, ChartKind, Inline, MapMarker, Node, Series};
+
+use super::super::tiles::{self, Tile};
 
 use super::super::syntax::{
     BOX_PAD, CHART_HEIGHT, DIAGRAM_PAD, HEAT_CELL, HEAT_GAP, MATH_PAD, NODE_GAP, ScriptView,
-    card_height, diagram_font, diagram_size, header_height, math_style, node_height,
+    card_height, column_height, diagram_font, diagram_size, header_height, math_style, node_height,
+    timeline_row,
 };
 use super::{CODE_INSET, Decor, EditorState, LINE_HEIGHT_FACTOR, TOC_PAD, Tone};
 use samar_render::math::measure;
@@ -126,6 +130,24 @@ fn texts_of(node: &Node, out: &mut Vec<(String, bool)>) {
         Node::Progress { label, .. } => out.push((label.clone(), false)),
         Node::Input { label, .. } => out.push((label.clone(), false)),
         Node::Button { label, .. } => out.push((label.clone(), false)),
+        Node::Columns { columns } => {
+            for node in columns.iter().flatten() {
+                texts_of(node, out);
+            }
+        }
+        Node::Map { markers, .. } => {
+            for marker in markers {
+                out.push((marker.label.clone(), false));
+            }
+        }
+        Node::Timeline { events } => {
+            for event in events {
+                out.push((event.date.clone(), true));
+                for part in &event.text {
+                    out.push((part.label().to_owned(), false));
+                }
+            }
+        }
         Node::Header { .. }
         | Node::Heatmap { .. }
         | Node::Chart { .. }
@@ -370,6 +392,77 @@ impl Layout<'_> {
                     });
                 }
             }
+            Node::Columns { columns } => {
+                let gap = th * 1.5;
+                let count = columns.len().max(1);
+                let column_width = (width - gap * (count - 1) as f32) / count as f32;
+                for (index, nodes) in columns.iter().enumerate() {
+                    let left = x + index as f32 * (column_width + gap);
+                    let mut top = y;
+                    for child in nodes {
+                        self.node(child, left, top, column_width);
+                        top += node_height(child, th) + NODE_GAP;
+                    }
+                    if index > 0 {
+                        self.out.push(Decor::Grid(Rectangle::new(
+                            Point::new(left - gap / 2.0, y),
+                            Size::new(1.0, column_height(nodes, th).max(th)),
+                        )));
+                    }
+                }
+            }
+            Node::Map {
+                image,
+                center,
+                zoom,
+                height,
+                markers,
+            } => self.map(
+                image.as_deref(),
+                (*center, *zoom),
+                height.clamp(120.0, 900.0),
+                markers,
+                (x, y, width),
+            ),
+            Node::Timeline { events } => {
+                let row = timeline_row(th);
+                let date_width = events
+                    .iter()
+                    .map(|e| self.width(&e.date, true))
+                    .fold(0.0, f32::max)
+                    .min(width * 0.35);
+                let axis = x + date_width + th;
+                let dot = th * 0.5;
+                if !events.is_empty() {
+                    self.fill(
+                        Rectangle::new(
+                            Point::new(axis - 0.5, y),
+                            Size::new(1.5, events.len() as f32 * row),
+                        ),
+                        Paint::Tone(Tone::Muted, 0.6),
+                    );
+                }
+                for (index, event) in events.iter().enumerate() {
+                    let top = y + index as f32 * row;
+                    let mid = top + (row - th) / 2.0;
+                    self.text_aligned(
+                        Rectangle::new(Point::new(x, mid), Size::new(date_width, th)),
+                        &event.date,
+                        Tone::Accent,
+                        1.0,
+                        true,
+                        Align::Left,
+                    );
+                    self.fill(
+                        Rectangle::new(
+                            Point::new(axis - dot / 2.0 + 0.5, top + (row - dot) / 2.0),
+                            Size::new(dot, dot),
+                        ),
+                        Paint::Tone(Tone::Accent, 1.0),
+                    );
+                    self.inlines(&event.text, axis + th, mid, right, Tone::Normal, false);
+                }
+            }
             Node::Input {
                 key,
                 label,
@@ -499,6 +592,148 @@ impl Layout<'_> {
             }
             left += w;
         }
+    }
+
+    /// Mapa: dlaždice OpenStreetMap, nebo vlastní obrázek jako podklad, a na ní značky.
+    fn map(
+        &mut self,
+        image: Option<&str>,
+        (center, zoom): (Option<(f64, f64)>, Option<u8>),
+        height: f32,
+        markers: &[MapMarker],
+        (x, y, width): (f32, f32, f32),
+    ) {
+        let th = self.th;
+        let area = Rectangle::new(Point::new(x, y), Size::new(width, height));
+        self.fill(area, Paint::Tone(Tone::Muted, 0.12));
+        // Značky na ploše: střed značky a značka.
+        let mut placed: Vec<(Point, &MapMarker)> = Vec::new();
+        match image {
+            Some(target) => {
+                let Some(loaded) = self.state.images.as_ref().and_then(|i| i.get(target)) else {
+                    let message = format!("Obrázek „{target}“ nenalezen");
+                    self.text(area, &message, Tone::Error, 1.0, false);
+                    self.out.push(Decor::Panel(area));
+                    return;
+                };
+                let scale = (width / loaded.width as f32).min(height / loaded.height as f32);
+                let (w, h) = (loaded.width as f32 * scale, loaded.height as f32 * scale);
+                let (left, top) = (x + (width - w) / 2.0, y + (height - h) / 2.0);
+                self.out.push(Decor::Picture {
+                    rect: Rectangle::new(Point::new(left, top), Size::new(w, h)),
+                    handle: loaded.handle,
+                });
+                for marker in markers {
+                    let point = Point::new(
+                        left + marker.x as f32 * scale,
+                        top + marker.y as f32 * scale,
+                    );
+                    placed.push((point, marker));
+                }
+            }
+            None => {
+                let points: Vec<LatLon> = markers
+                    .iter()
+                    .filter_map(|m| LatLon::new(m.y, m.x))
+                    .collect();
+                let (w, h) = (f64::from(width), f64::from(height));
+                let fitted = fit(&points, w, h, 36.0, 12);
+                let view = View {
+                    center: center
+                        .and_then(|(lon, lat)| LatLon::new(lat, lon))
+                        .unwrap_or(fitted.center),
+                    zoom: zoom.unwrap_or(if center.is_some() { 12 } else { fitted.zoom }),
+                    ..fitted
+                };
+                let mut offline = false;
+                for (id, tx, ty) in view.tiles() {
+                    match tiles::tile(id) {
+                        Tile::Ready(handle) => self.out.push(Decor::Tile {
+                            rect: Rectangle::new(
+                                Point::new(x + tx as f32, y + ty as f32),
+                                Size::new(256.0, 256.0),
+                            ),
+                            clip: area,
+                            handle,
+                        }),
+                        Tile::Offline => offline = true,
+                        Tile::Loading | Tile::Failed => {}
+                    }
+                }
+                for marker in markers {
+                    if let Some(point) = LatLon::new(marker.y, marker.x) {
+                        let (px, py) = view.to_screen(point);
+                        placed.push((Point::new(x + px as f32, y + py as f32), marker));
+                    }
+                }
+                let note = if offline {
+                    Some("Dlaždice se nestahují: zapněte Nastavení › Mapa › Stahovat dlaždice")
+                } else {
+                    None
+                };
+                if let Some(note) = note {
+                    self.text(
+                        Rectangle::new(Point::new(x + 6.0, y + 4.0), Size::new(width - 12.0, th)),
+                        note,
+                        Tone::Warning,
+                        1.0,
+                        false,
+                    );
+                }
+                // Zdroj dat vyžaduje licence OpenStreetMap.
+                let credit = "© OpenStreetMap";
+                let credit_width = self.width(credit, false);
+                self.text(
+                    Rectangle::new(
+                        Point::new(x + width - credit_width - 6.0, y + height - th - 2.0),
+                        Size::new(credit_width + 2.0, th),
+                    ),
+                    credit,
+                    Tone::Muted,
+                    1.0,
+                    false,
+                );
+            }
+        }
+        let pin = 10.0;
+        for (point, marker) in placed {
+            if !area.contains(point) {
+                continue;
+            }
+            let dot = Rectangle::new(
+                Point::new(point.x - pin / 2.0, point.y - pin / 2.0),
+                Size::new(pin, pin),
+            );
+            let mut hit = dot;
+            self.fill(dot, Paint::Tone(Tone::Accent, 1.0));
+            if !marker.label.is_empty() {
+                let label_width = (self.width(&marker.label, false) + 8.0)
+                    .min((area.x + area.width - point.x - pin).max(0.0));
+                let label = Rectangle::new(
+                    Point::new(point.x + pin, point.y - th / 2.0),
+                    Size::new(label_width, th),
+                );
+                self.fill(label, Paint::Rgb(Color::from_rgba(0.0, 0.0, 0.0, 0.75)));
+                self.text(
+                    Rectangle::new(
+                        Point::new(label.x + 4.0, label.y),
+                        Size::new((label.width - 4.0).max(0.0), th),
+                    ),
+                    &marker.label,
+                    Tone::Normal,
+                    1.0,
+                    false,
+                );
+                hit.width = pin + label_width;
+            }
+            if let Some(link) = &marker.link {
+                self.out.push(Decor::Hit {
+                    rect: hit,
+                    hit: ScriptHit::Link(link.clone()),
+                });
+            }
+        }
+        self.out.push(Decor::Panel(area));
     }
 
     fn heatmap(

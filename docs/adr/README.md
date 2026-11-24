@@ -38,6 +38,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0032](0032-wasm-rozsireni.md) | Wasm rozšíření: komponenty podle WIT `samar:api` ve wasmtime, oprávnění v `config.toml`, bloky vracejí uzly jako `samar-js` | Přijato |
 | [0033](0033-matematika-typst-a-mitex.md) | Matematika: LaTeX se převádí `mitex` na typst, sází ho `typst` a vykreslí se do obrázku | Přijato |
 | [0034](0034-mermaid-scena-a-iced-canvas.md) | Mermaid: vlastní parser a layout, scéna kreslená přes Iced canvas, export SVG a PNG | Přijato |
+| [0035](0035-bloky-sloupce-osa-statblock-a-mapy.md) | Bloky `columns`, `timeline`, `statblock` a `map`; dlaždice OSM jen se svolením | Přijato |
 
 ## Jak přidat ADR
 

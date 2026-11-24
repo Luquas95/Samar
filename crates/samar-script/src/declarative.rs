@@ -11,6 +11,9 @@ use serde_json::{Value, json};
 /// Jazyky deklarativních bloků.
 pub const DECLARATIVE: [&str; 5] = ["query", "progress", "heatmap", "button", "base"];
 
+/// Jazyk bloku mapy (vlastní modul `map`, ne `declarative`).
+pub const MAP_LANGUAGE: &str = "map";
+
 /// Chyba překladu s řádkem bloku (od 1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompileError {
@@ -42,9 +45,129 @@ pub fn compile(language: &str, source: &str) -> Result<String, CompileError> {
             Value::Object(pairs(source)?.into_iter().collect()),
         ),
         "base" => ("__base", base(source)?),
+        "map" => ("__map", map(source)?),
         other => return Err(error(None, format!("neznámý blok {other}"))),
     };
     Ok(format!("{}({});\n", spec.0, spec.1))
+}
+
+/// Nejvíc ručně zapsaných značek mapy.
+const MAX_MARKERS: usize = 500;
+
+/// Zapsaná značka: řádek, dvojice čísel, popisek a odkaz.
+type RawMarker = (usize, (f64, f64), String, Option<String>);
+
+/// Blok `map`: `center`, `zoom`, `height`, `image` (vlastní podklad), `folder`/`tag`/`property`
+/// (značky z poznámek se souřadnicemi) a řádky `marker: šířka, délka | popisek | [[poznámka]]`.
+/// S `image` jsou souřadnice pixely obrázku (`x, y`).
+fn map(source: &str) -> Result<Value, CompileError> {
+    let mut spec = serde_json::Map::new();
+    // Souřadnice, jak jsou zapsané: dvojice, popisek, odkaz a řádek.
+    let mut raw: Vec<RawMarker> = Vec::new();
+    let mut center: Option<(usize, (f64, f64))> = None;
+    let mut image = false;
+    for (index, line) in source.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let at = index + 1;
+        let Some((key, value)) = line.split_once(':') else {
+            return Err(error(
+                Some(at),
+                format!("čekám „klíč: hodnota“, je „{line}“"),
+            ));
+        };
+        let (key, value) = (key.trim().to_lowercase(), value.trim());
+        match key.as_str() {
+            "marker" | "značka" => {
+                if raw.len() >= MAX_MARKERS {
+                    return Err(error(Some(at), format!("nejvíc {MAX_MARKERS} značek")));
+                }
+                let mut parts = value.split('|').map(str::trim);
+                let point = pair(parts.next().unwrap_or_default()).ok_or_else(|| {
+                    error(
+                        Some(at),
+                        "značka: čekám „šířka, délka | popisek | [[poznámka]]“",
+                    )
+                })?;
+                let label = parts.next().unwrap_or_default().to_owned();
+                let link = parts
+                    .next()
+                    .map(|l| l.trim_start_matches("[[").trim_end_matches("]]").trim())
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_owned);
+                raw.push((at, point, label, link));
+            }
+            "center" | "střed" => {
+                let point =
+                    pair(value).ok_or_else(|| error(Some(at), "střed: čekám „šířka, délka“"))?;
+                center = Some((at, point));
+            }
+            "zoom" => {
+                let zoom: u8 = value
+                    .parse()
+                    .ok()
+                    .filter(|z| *z <= 19)
+                    .ok_or_else(|| error(Some(at), "zoom je číslo 0 až 19"))?;
+                spec.insert("zoom".into(), json!(zoom));
+            }
+            "height" | "výška" => {
+                let height: f64 = value
+                    .parse()
+                    .ok()
+                    .filter(|h: &f64| h.is_finite())
+                    .ok_or_else(|| error(Some(at), "výška je číslo v pixelech"))?;
+                spec.insert("height".into(), json!(height.clamp(120.0, 900.0)));
+            }
+            "image" | "obrázek" => {
+                image = true;
+                spec.insert("image".into(), json!(value.trim_matches('"')));
+            }
+            "folder" | "složka" | "tag" | "property" | "vlastnost" => {
+                let key = match key.as_str() {
+                    "složka" => "folder",
+                    "vlastnost" => "property",
+                    other => other,
+                };
+                spec.insert(key.into(), json!(value.trim_matches('"')));
+            }
+            other => {
+                return Err(error(Some(at), format!("neznámá volba „{other}“")));
+            }
+        }
+    }
+    // Dlaždice: zapsáno „šířka, délka“, uzel má `x` = délka, `y` = šířka. Obrázek: `x, y` pixely.
+    let place = |at: usize, (a, b): (f64, f64)| -> Result<(f64, f64), CompileError> {
+        if image {
+            return Ok((a, b));
+        }
+        if a.abs() > 90.0 || b.abs() > 180.0 {
+            return Err(error(
+                Some(at),
+                "souřadnice jsou „šířka, délka“ ve stupních (šířka ±90, délka ±180)",
+            ));
+        }
+        Ok((b, a))
+    };
+    let mut markers = Vec::new();
+    for (at, point, label, link) in raw {
+        let (x, y) = place(at, point)?;
+        markers.push(json!({ "x": x, "y": y, "label": label, "link": link }));
+    }
+    if let Some((at, point)) = center {
+        let (x, y) = place(at, point)?;
+        spec.insert("center".into(), json!([x, y]));
+    }
+    spec.insert("markers".into(), Value::Array(markers));
+    Ok(Value::Object(spec))
+}
+
+/// Dvojice čísel `a, b` (konečných).
+fn pair(text: &str) -> Option<(f64, f64)> {
+    let (a, b) = text.split_once(',')?;
+    let (a, b) = (a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?);
+    (a.is_finite() && b.is_finite()).then_some((a, b))
 }
 
 /// Řádky `klíč: hodnota` (prázdné a `#` komentáře se přeskočí).
@@ -438,5 +561,59 @@ mod tests {
         );
         assert!(compile("base", "filters:\n  xor: [a]").is_err());
         assert!(compile("neco", "").is_err());
+    }
+
+    #[test]
+    fn every_map_block_of_the_fixture_vault_compiles() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/vault/Mapy.md");
+        let text = std::fs::read_to_string(path).expect("fixture");
+        let mut body: Option<String> = None;
+        let mut compiled = 0;
+        for line in text.lines() {
+            match (&mut body, line) {
+                (None, "```map") => body = Some(String::new()),
+                (Some(source), l) if l.starts_with("```") => {
+                    compile("map", source).unwrap_or_else(|e| panic!("{e:?}"));
+                    compiled += 1;
+                    body = None;
+                }
+                (Some(source), l) => {
+                    source.push_str(l);
+                    source.push('\n');
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(compiled, 3);
+    }
+
+    #[test]
+    fn map_blocks_compile_with_coordinate_order_and_validation() {
+        let js = compile(
+            "map",
+            "zoom: 9\nmarker: 50.08, 14.43 | Praha | [[Města/Praha]]\nmarker: 49.19, 16.6\nfolder: Místa",
+        )
+        .unwrap();
+        assert!(js.starts_with("__map({"), "{js}");
+        // Zapsáno šířka, délka; uzel má x = délka, y = šířka.
+        assert!(
+            js.contains(r#""x":14.43"#) && js.contains(r#""y":50.08"#),
+            "{js}"
+        );
+        assert!(js.contains(r#""link":"Města/Praha""#) && js.contains(r#""link":null"#));
+        assert!(js.contains(r#""folder":"Místa""#) && js.contains(r#""zoom":9"#));
+        // Obrázek: pixely beze změny pořadí a bez omezení na stupně.
+        let js = compile("map", "image: svět.png\nmarker: 1200, 800 | Hrad").unwrap();
+        assert!(
+            js.contains(r#""x":1200.0"#) && js.contains(r#""y":800.0"#),
+            "{js}"
+        );
+        // Chyby s řádkem.
+        assert_eq!(compile("map", "marker: 120, 14").unwrap_err().line, Some(1));
+        assert_eq!(compile("map", "zoom: 40").unwrap_err().line, Some(1));
+        assert_eq!(compile("map", "\nmarker: abc").unwrap_err().line, Some(2));
+        assert!(compile("map", "barva: červená").is_err());
+        let many = "marker: 1, 1\n".repeat(501);
+        assert!(compile("map", &many).is_err());
     }
 }
