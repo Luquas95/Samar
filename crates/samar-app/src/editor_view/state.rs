@@ -211,6 +211,12 @@ pub enum Decor {
         rect: Rectangle,
         handle: iced::widget::image::Handle,
     },
+    /// Dlaždice mapy oříznutá na plochu mapy (`clip`).
+    Tile {
+        rect: Rectangle,
+        clip: Rectangle,
+        handle: iced::widget::image::Handle,
+    },
     /// Klikací místo výstupu skriptu (nekreslí se).
     Hit {
         rect: Rectangle,

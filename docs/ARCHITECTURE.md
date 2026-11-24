@@ -107,7 +107,8 @@ statblocks = false
   `task-views`, `time`, `kanban`, `toc`, `outline`, `properties`, `tags`, `tables`,
   `highlightr`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`,
   `templates`, `daily-notes`, `calendar`, `linter`, `history`, `meta-edit`, `note-composer`,
-  `importer`, `scripts`, `declarative`, `extensions`, `math`, `mermaid`.
+  `importer`, `scripts`, `declarative`, `extensions`, `math`, `mermaid`, `columns`, `timeline`,
+  `statblock`, `map`.
   Modul registruje (`register`) příkazy, panely, bloky a události; registr skryje příkazy
   a zkratky vypnutých modulů, jejich záložky panelu, a jejich bloky vykreslí jako kód. Za běhu
   se přepíná v paletě („Modul: zapnout/vypnout …“), změna se zapíše do `[modules]`.
@@ -309,6 +310,8 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 
 | Blok | Řešení |
 |---|---|
+| `columns`, `timeline`, `statblock` | bloky rozebrané rovnou na uzly (`samar_script::static_nodes`), ADR [0035](adr/0035-bloky-sloupce-osa-statblock-a-mapy.md) |
+| `map` | mapa poznámek a vlastního obrázku; dlaždice OSM přes `ureq` jen s volbou `map.network` ([ADR 0035](adr/0035-bloky-sloupce-osa-statblock-a-mapy.md)) |
 | `mermaid` | vlastní parser + layout (Sugiyama pro grafy) → scéna kreslená přes Iced canvas, export SVG/PNG ([ADR 0034](adr/0034-mermaid-scena-a-iced-canvas.md)). Typy: flowchart, sequence, class, ER, C4, architecture, state, pie, gantt, timeline, mindmap |
 | `$$ math $$` | sazba matematiky z typst |
 | kód | syntax highlighting přes syntect po řádcích ([ADR 0016](adr/0016-zvyrazneni-kodu-syntect.md)) |

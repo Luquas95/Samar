@@ -11,7 +11,7 @@ takže poznámka zůstane čitelná i v jiných programech.
 
 ```columns
 # Vlevo
-Text s odkazem na [[Základy]] a **tučným** písmem.
+Text s odkazem na [[Základy]] a dalším textem.
 - první položka
 - druhá položka
 ---
