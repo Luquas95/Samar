@@ -29,6 +29,7 @@ pub(crate) const COLUMNS: &str = "columns";
 pub(crate) const TIMELINE: &str = "timeline";
 pub(crate) const STATBLOCK: &str = "statblock";
 pub(crate) const MAP: &str = "map";
+pub(crate) const GRAPH: &str = "graph";
 pub(crate) const OUTLINE: &str = "outline";
 pub(crate) const PROPERTIES: &str = "properties";
 pub(crate) const TAGS: &str = "tags";
@@ -206,6 +207,79 @@ pub(crate) fn map_network_setting() -> Setting {
         description: "Povolí připojení k tile.openstreetmap.org; dlaždice se ukládají do cache. Platí jen v globálním nastavení, ne v config.toml vaultu. Vypnuto: ukazují se jen už stažené dlaždice.",
         kind: Kind::Bool,
         default: Value::Bool(false),
+    }
+}
+
+/// Volby grafu; pořadí odpovídá čtení v `graph::load_graph_options`.
+pub(crate) fn graph_settings() -> Vec<Setting> {
+    vec![
+        Setting {
+            key: "graph.group-by",
+            section: GRAPH,
+            label: "Barvy uzlů podle",
+            description: "Podle čeho se barví uzly grafu: tag, složka, nebo nic.",
+            kind: Kind::Choice(&[("tag", "Tag"), ("folder", "Složka"), ("none", "Nic")]),
+            default: Value::Text("tag".to_owned()),
+        },
+        Setting {
+            key: "graph.orphans",
+            section: GRAPH,
+            label: "Poznámky bez odkazů",
+            description: "Ukázat v globálním grafu i poznámky, které nemají žádný odkaz.",
+            kind: Kind::Bool,
+            default: Value::Bool(false),
+        },
+        Setting {
+            key: "graph.labels",
+            section: GRAPH,
+            label: "Popisky uzlů",
+            description: "Psát názvy poznámek k uzlům (při přiblížení).",
+            kind: Kind::Bool,
+            default: Value::Bool(true),
+        },
+        Setting {
+            key: "graph.local-depth",
+            section: GRAPH,
+            label: "Hloubka lokálního grafu",
+            description: "Kolik kroků od otevřené poznámky se v lokálním grafu ukáže.",
+            kind: Kind::Int { min: 1, max: 6 },
+            default: Value::Int(2),
+        },
+        Setting {
+            key: "graph.node-size",
+            section: GRAPH,
+            label: "Velikost uzlů",
+            description: "Základní poloměr uzlu v bodech; uzly s víc odkazy jsou větší.",
+            kind: Kind::Int { min: 2, max: 12 },
+            default: Value::Int(5),
+        },
+        Setting {
+            key: "graph.radar-topic",
+            section: GRAPH,
+            label: "Vlastnost s tématem (radar)",
+            description: "Vlastnost frontmatteru, podle které se poznámky řadí do výsečí radaru; bez ní se vezme první tag.",
+            kind: Kind::Text,
+            default: Value::Text("topic".to_owned()),
+        },
+        Setting {
+            key: "graph.radar-priority",
+            section: GRAPH,
+            label: "Vlastnost s prioritou (radar)",
+            description: "Vlastnost s prioritou: 1 až 3, high/medium/low nebo vysoká/střední/nízká. Vyšší priorita je blíž středu.",
+            kind: Kind::Text,
+            default: Value::Text("priority".to_owned()),
+        },
+    ]
+}
+
+fn graph(ctx: &mut ModuleCtx) {
+    ctx.command(
+        "graph-view",
+        "Graf: odkazy, lokální graf a radar",
+        "Ctrl+Shift+G",
+    );
+    for setting in graph_settings() {
+        ctx.setting(setting);
     }
 }
 
@@ -511,7 +585,7 @@ fn calendar(ctx: &mut ModuleCtx) {
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 33] = [
+    let all: [(bool, Builtin); 34] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -649,6 +723,18 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                     &[SCRIPTS],
                 ),
                 register: map,
+            },
+        ),
+        (
+            cfg!(feature = "graph"),
+            Builtin {
+                manifest: manifest(
+                    GRAPH,
+                    "Graf",
+                    "Tab Graf: globální a lokální graf odkazů (filtry, barvy podle tagu nebo složky, rozbalování sousedů) a radar poznámek podle témat a priority.",
+                    &[],
+                ),
+                register: graph,
             },
         ),
         (

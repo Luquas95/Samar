@@ -11,6 +11,7 @@ repository = "https://github.com/Luquas95/Samar"
 
 [workspace.dependencies]
 samar-core = { path = "crates/samar-core" }
+samar-graph = { path = "crates/samar-graph" }
 samar-md = { path = "crates/samar-md" }
 samar-index = { path = "crates/samar-index" }
 samar-query = { path = "crates/samar-query" }

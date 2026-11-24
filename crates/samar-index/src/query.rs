@@ -316,6 +316,18 @@ impl Index {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Odkazy mezi poznámkami (zdroj, cíl) podle cest; jen ty, které ukazují na existující
+    /// poznámku. Opakované odkazy se sloučí, smyčky zůstanou (filtruje je až graf).
+    pub fn link_pairs(&self) -> Result<Vec<(String, String)>, IndexError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT DISTINCT s.path, d.path
+             FROM links l JOIN files s ON s.id = l.src JOIN files d ON d.id = l.dst
+             ORDER BY s.path, d.path",
+        )?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Všechny poznámky s tagy a vlastnostmi, seřazené podle cesty.
     pub fn pages(&self) -> Result<Vec<PageInfo>, IndexError> {
         let mut stmt = self
