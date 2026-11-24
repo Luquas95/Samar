@@ -45,6 +45,8 @@ pub enum Saved {
 pub const HOME: &str = "";
 /// Pseudo-cesta tabu s pohledy na úkoly (seznam, kanban, kalendář, agenda).
 pub const TASKS_VIEW: &str = ":úkoly";
+/// Pseudo-cesta tabu s grafem odkazů a radarem.
+pub const GRAPH_VIEW: &str = ":graf";
 
 const RECENT_FILE: &str = "recent.toml";
 const BOOKMARKS_FILE: &str = "bookmarks.toml";
@@ -1030,6 +1032,16 @@ impl Workspace {
         Ok(())
     }
 
+    /// Otevře tab s grafem (nebo se na něj přepne).
+    pub fn open_graph_view(&mut self, editor: &mut EditorState) -> Result<(), String> {
+        if let Some(index) = self.tabs.index_of(GRAPH_VIEW) {
+            return self.activate_tab(index, editor);
+        }
+        self.show(GRAPH_VIEW, editor)?;
+        self.tabs.open_new(GRAPH_VIEW);
+        Ok(())
+    }
+
     /// Druhý panel, je-li editor rozdělený.
     pub fn parked(&self) -> Option<&Group> {
         self.parked.as_ref()
@@ -1156,7 +1168,7 @@ impl Workspace {
         let Some(index) = self
             .parked
             .as_ref()
-            .filter(|_| relative != HOME && relative != TASKS_VIEW)
+            .filter(|_| relative != HOME && relative != TASKS_VIEW && relative != GRAPH_VIEW)
             .and_then(|group| group.tabs.index_of(relative))
         else {
             return Ok(None);
@@ -1174,7 +1186,7 @@ impl Workspace {
     fn show(&mut self, relative: &str, editor: &mut EditorState) -> Result<(), String> {
         let showing = match &self.note {
             Some(note) => note.relative() == relative,
-            None => relative == HOME || relative == TASKS_VIEW,
+            None => relative == HOME || relative == TASKS_VIEW || relative == GRAPH_VIEW,
         };
         if showing {
             return Ok(());
@@ -1193,7 +1205,7 @@ impl Workspace {
         if in_other_group {
             return Err("Poznámka je otevřená v druhém panelu.".into());
         }
-        if relative == HOME || relative == TASKS_VIEW {
+        if relative == HOME || relative == TASKS_VIEW || relative == GRAPH_VIEW {
             self.note = None;
             editor.replace_text("");
             editor.set_mode(self.config.editor_mode());

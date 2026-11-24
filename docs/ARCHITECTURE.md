@@ -32,6 +32,7 @@ samar/
 │  ├─ samar-index    # SQLite: soubory, odkazy, backlinky, tagy, úkoly, frontmatter, FTS5 fulltext
 │  ├─ samar-query    # dotazovací jazyk nad indexem (úkoly, tabulky, pohledy)
 │  ├─ samar-editor   # buffer (ropey), undo/redo, kurzory, IME, Live Preview dekorace
+│  ├─ samar-graph    # graf odkazů: model, filtry, silové rozložení, radar (bez UI)
 │  ├─ samar-render   # nativní renderery bloků: mermaid, math, tabulky, timeline, statblock…
 │  ├─ samar-script   # QuickJS runtime + Wasm host, společné API pro skripty
 │  ├─ samar-template # šablony: proměnné, prompty, JS v šabloně
@@ -108,7 +109,7 @@ statblocks = false
   `highlightr`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`,
   `templates`, `daily-notes`, `calendar`, `linter`, `history`, `meta-edit`, `note-composer`,
   `importer`, `scripts`, `declarative`, `extensions`, `math`, `mermaid`, `columns`, `timeline`,
-  `statblock`, `map`.
+  `statblock`, `map`, `graph`.
   Modul registruje (`register`) příkazy, panely, bloky a události; registr skryje příkazy
   a zkratky vypnutých modulů, jejich záložky panelu, a jejich bloky vykreslí jako kód. Za běhu
   se přepíná v paletě („Modul: zapnout/vypnout …“), změna se zapíše do `[modules]`.
@@ -311,6 +312,7 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 | Blok | Řešení |
 |---|---|
 | `columns`, `timeline`, `statblock` | bloky rozebrané rovnou na uzly (`samar_script::static_nodes`), ADR [0035](adr/0035-bloky-sloupce-osa-statblock-a-mapy.md) |
+| `graph` | tab Graf: globální a lokální graf odkazů a radar; `samar-graph` + canvas ([ADR 0036](adr/0036-graf-odkazu-a-radar.md)) |
 | `map` | mapa poznámek a vlastního obrázku; dlaždice OSM přes `ureq` jen s volbou `map.network` ([ADR 0035](adr/0035-bloky-sloupce-osa-statblock-a-mapy.md)) |
 | `mermaid` | vlastní parser + layout (Sugiyama pro grafy) → scéna kreslená přes Iced canvas, export SVG/PNG ([ADR 0034](adr/0034-mermaid-scena-a-iced-canvas.md)). Typy: flowchart, sequence, class, ER, C4, architecture, state, pie, gantt, timeline, mindmap |
 | `$$ math $$` | sazba matematiky z typst |

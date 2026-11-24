@@ -5177,6 +5177,7 @@ dependencies = [
  "rfd",
  "samar-core",
  "samar-editor",
+ "samar-graph",
  "samar-index",
  "samar-md",
  "samar-query",
@@ -5218,6 +5219,10 @@ dependencies = [
  "ropey",
  "unicode-segmentation",
 ]
+
+[[package]]
+name = "samar-graph"
+version = "0.1.0"
 
 [[package]]
 name = "samar-index"
