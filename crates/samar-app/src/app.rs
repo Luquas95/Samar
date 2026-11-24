@@ -1171,8 +1171,9 @@ impl Samar {
         };
         self.images = Some(workspace.image_loader());
         // Dlaždice map: síť jen s výslovným svolením v nastavení (ADR 0035).
-        let network = workspace.layers().value(&modules::map_network_setting()).0
-            == samar_core::settings::Value::Bool(true);
+        // Jen z globálního nastavení uživatele: cizí (sdílený) vault si síť nezapne sám.
+        let (value, source) = workspace.layers().value(&modules::map_network_setting());
+        let network = modules::network_allowed(&value, source);
         crate::editor_view::configure_tiles(crate::editor_view::tiles_dir(), network);
         self.link_preview = workspace.link_preview();
         self.editor.set_images(self.images.clone());

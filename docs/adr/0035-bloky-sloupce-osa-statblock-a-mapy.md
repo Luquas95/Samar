@@ -29,7 +29,7 @@ ale potřebují dlaždice z `tile.openstreetmap.org`.
   s `location`) a `image:` pro vlastní podklad (souřadnice jsou pak pixely). Projekce a výběr
   dlaždic jsou v `samar_render::map` (čistá logika, bez UI).
 - **Síť** (`ureq`, rustls): dlaždice se stahují jen při zapnuté volbě `map.network`
-  (**výchozí vypnuto**), s identifikací aplikace v `User-Agent`, nejvýš 4 souběžně, nejvýš 64
+  (**výchozí vypnuto**, platí jen v globálním nastavení uživatele; `config.toml` vaultu se ignoruje, protože vault může být cizí nebo synchronizovaný, stejně jako u oprávnění rozšíření v ADR 0032), s identifikací aplikace v `User-Agent`, nejvýš 4 souběžně, nejvýš 64
   dlaždic na pohled, limit 512 kB a kontrola PNG podpisu. Cache je ve složce uživatele
   (`$XDG_CACHE_HOME/samar/tiles`), ne ve vaultu. Bez svolení se kreslí jen dlaždice z cache
   a mapa to řekne. Pod mapou je uvedený zdroj „© OpenStreetMap“ (požadavek licence).
