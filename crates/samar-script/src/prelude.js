@@ -527,6 +527,36 @@
     ui.heatmap(days, { label: spec.label, color: spec.color });
   };
 
+  globalThis.__map = (spec) => {
+    const markers = spec.markers.slice();
+    const fromNotes = !spec.image && (spec.folder !== undefined || spec.tag || spec.property);
+    if (fromNotes) {
+      const inScope = scoped(spec);
+      const property = spec.property || "location";
+      for (const p of pages) {
+        if (markers.length >= 500) break;
+        if (!inScope(p.path)) continue;
+        const value = p.props[property];
+        const text = Array.isArray(value) ? value.join(",") : value == null ? "" : String(value);
+        const m = text.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+        if (!m) continue;
+        const lat = Number(m[1]);
+        const lon = Number(m[2]);
+        if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+          markers.push({ x: lon, y: lat, label: p.name, link: p.path });
+        }
+      }
+    }
+    out.push({
+      type: "map",
+      image: spec.image === undefined ? null : String(spec.image),
+      center: spec.center === undefined ? null : spec.center,
+      zoom: spec.zoom === undefined ? null : spec.zoom,
+      height: spec.height === undefined ? 320 : spec.height,
+      markers,
+    });
+  };
+
   globalThis.__button = (spec) => {
     const action = String(spec.action || (spec.command ? "command" : spec.template ? "template" : "open")).toLowerCase();
     const target = spec[action] !== undefined ? spec[action] : spec.target;

@@ -138,6 +138,19 @@ pub struct TimelineEvent {
     pub text: Vec<Inline>,
 }
 
+/// Značka mapy. U mapy z dlaždic je `x` zeměpisná délka a `y` šířka; u mapy s vlastním obrázkem
+/// jsou `x` a `y` pixely obrázku.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct MapMarker {
+    pub x: f64,
+    pub y: f64,
+    #[serde(default)]
+    pub label: String,
+    /// Poznámka, kterou značka otevře.
+    #[serde(default)]
+    pub link: Option<String>,
+}
+
 /// Uzel výstupu skriptu.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -202,6 +215,20 @@ pub enum Node {
     /// Osa událostí (blok `timeline`).
     Timeline {
         events: Vec<TimelineEvent>,
+    },
+    /// Mapa (blok `map`): dlaždice OpenStreetMap, nebo vlastní obrázek jako podklad.
+    Map {
+        /// Obrázek podkladu (cíl jako v `![[…]]`); bez něj se kreslí dlaždice.
+        #[serde(default)]
+        image: Option<String>,
+        /// Střed: délka a šířka (dlaždice), nebo pixel obrázku.
+        #[serde(default)]
+        center: Option<(f64, f64)>,
+        #[serde(default)]
+        zoom: Option<u8>,
+        /// Výška plochy mapy v pixelech.
+        height: f32,
+        markers: Vec<MapMarker>,
     },
     /// Textové pole navázané na `state[key]`.
     Input {
@@ -734,6 +761,51 @@ ui.button("Denní", { command: "daily-note", set: { n: 0 } });
             })
             .collect();
         (headers.clone(), rows)
+    }
+
+    #[test]
+    fn map_blocks_collect_markers_from_notes_with_coordinates() {
+        let mut input = input();
+        let mut praha = page("Místa/Praha.md", &["místo"], "");
+        praha
+            .props
+            .insert("location".into(), serde_json::json!(["50.08", "14.43"]));
+        let mut brno = page("Místa/Brno.md", &["místo"], "");
+        brno.props
+            .insert("location".into(), serde_json::json!("49.19, 16.6"));
+        let mut broken = page("Místa/Chyba.md", &["místo"], "");
+        broken
+            .props
+            .insert("location".into(), serde_json::json!("999, 1"));
+        input.pages.extend([praha, brno, broken]);
+        let script = crate::compile("map", "tag: místo\nmarker: 1, 2 | Ručně").unwrap();
+        let out = run_block(&script, &input, Rc::new(TestHost), Limits::default());
+        assert_eq!(out.error, None, "{out:?}");
+        let Some(Node::Map {
+            image,
+            markers,
+            height,
+            ..
+        }) = out.nodes.first()
+        else {
+            panic!("{out:?}");
+        };
+        assert_eq!(*image, None);
+        assert_eq!(*height, 320.0);
+        let labels: Vec<&str> = markers.iter().map(|m| m.label.as_str()).collect();
+        assert_eq!(labels, ["Ručně", "Praha", "Brno"]);
+        assert_eq!(markers[1].link.as_deref(), Some("Místa/Praha.md"));
+        assert!((markers[1].x - 14.43).abs() < 1e-9 && (markers[1].y - 50.08).abs() < 1e-9);
+
+        // Obrázek jako podklad: značky z poznámek se nepřidávají.
+        let script =
+            crate::compile("map", "image: svět.png\ntag: místo\nmarker: 10, 20 | Bod").unwrap();
+        let out = run_block(&script, &input, Rc::new(TestHost), Limits::default());
+        let Some(Node::Map { image, markers, .. }) = out.nodes.first() else {
+            panic!("{out:?}");
+        };
+        assert_eq!(image.as_deref(), Some("svět.png"));
+        assert_eq!(markers.len(), 1);
     }
 
     #[test]

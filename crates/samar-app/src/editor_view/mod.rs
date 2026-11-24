@@ -10,6 +10,7 @@ mod links;
 mod math_cache;
 pub(crate) mod state;
 mod syntax;
+mod tiles;
 mod widget;
 
 pub use embeds::{EmbedKey, Embedded, display_lines, drop_leading_title};
@@ -18,6 +19,7 @@ pub use links::{HoverLink, LinkRequest};
 pub use state::{Action, EditorState, ScriptHit, TaskRequest, TaskSettings};
 pub(crate) use syntax::{ScriptResults, ScriptView};
 pub use syntax::{SyntaxColors, TokenColors};
+pub use tiles::{configure as configure_tiles, default_dir as tiles_dir};
 pub use widget::{Colors, editor, format_key};
 
 #[cfg(test)]
