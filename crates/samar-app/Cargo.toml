@@ -21,7 +21,7 @@ default = [
     "tags", "tables", "highlightr", "selection-toolbar", "note-toolbar", "emoji",
     "link-preview", "folder-notes", "templates", "daily-notes", "calendar", "linter", "history", "meta-edit",
     "note-composer", "importer", "scripts", "declarative", "extensions", "math", "mermaid",
-    "columns", "timeline", "statblock", "map",
+    "columns", "timeline", "statblock", "map", "graph",
 ]
 word-count = []
 tasks = []
@@ -34,6 +34,7 @@ mermaid = []
 columns = []
 timeline = []
 statblock = []
+graph = []
 map = ["scripts"]
 outline = []
 properties = []
@@ -65,6 +66,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 rfd = "0.17.2"
 samar-core.workspace = true
 samar-editor.workspace = true
+samar-graph.workspace = true
 samar-index.workspace = true
 samar-md.workspace = true
 samar-query.workspace = true
