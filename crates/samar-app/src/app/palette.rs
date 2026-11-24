@@ -100,11 +100,12 @@ pub(crate) enum Command {
     MonthlyNote,
     TasksView,
     TimeView,
+    GraphView,
     Settings,
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 38] = [
+    pub(crate) const ALL: [Self; 39] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -142,6 +143,7 @@ impl Command {
         Self::MonthlyNote,
         Self::TasksView,
         Self::TimeView,
+        Self::GraphView,
         Self::Settings,
     ];
 
@@ -184,6 +186,7 @@ impl Command {
             Self::MonthlyNote => "Měsíční poznámka: tento měsíc",
             Self::TasksView => "Úkoly: seznam, kanban, kalendář a agenda",
             Self::TimeView => "Čas: Pomodoro a měření času",
+            Self::GraphView => "Graf: odkazy, lokální graf a radar",
             Self::Settings => "Nastavení…",
         }
     }
@@ -223,6 +226,7 @@ impl Command {
             Self::MonthlyNote => "monthly-note",
             Self::TasksView => "tasks-view",
             Self::TimeView => "time-view",
+            Self::GraphView => "graph-view",
             Self::Settings => "settings",
             _ => return None,
         })
@@ -267,6 +271,7 @@ impl Command {
             Self::MonthlyNote => Message::Daily(DailyMessage::OpenCurrent(Period::Month)),
             Self::TasksView => Message::OpenTasksView,
             Self::TimeView => Message::OpenTimeView,
+            Self::GraphView => Message::OpenGraphView,
             Self::Settings => Message::OpenSettings,
         }
     }

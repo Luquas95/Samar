@@ -436,6 +436,11 @@ impl Samar {
             && tabs.active_path() == Some(crate::workspace::TASKS_VIEW)
         {
             self.tasks_view()
+        } else if !has_note
+            && self.workspace.is_some()
+            && tabs.active_path() == Some(crate::workspace::GRAPH_VIEW)
+        {
+            self.graph_view()
         } else if !has_note && self.workspace.is_some() {
             self.home_view()
         } else if is_active && has_note && self.board_note().is_some() {
@@ -618,6 +623,8 @@ impl Samar {
                 "Domů"
             } else if path == crate::workspace::TASKS_VIEW {
                 "Úkoly"
+            } else if path == crate::workspace::GRAPH_VIEW {
+                "Graf"
             } else {
                 let name = path.rsplit('/').next().unwrap_or(path);
                 name.strip_suffix(".md").unwrap_or(name)
