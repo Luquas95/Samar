@@ -21,6 +21,9 @@ pub fn is_drawio_path(path: &str) -> bool {
     lower.ends_with(".drawio") || lower.ends_with(".drawio.svg")
 }
 
+/// Nejvíc bajtů rozbaleného diagramu (ochrana před archivní bombou).
+const MAX_DIAGRAM_BYTES: u64 = 32 * 1024 * 1024;
+
 type Attrs = Vec<(String, String)>;
 
 fn attr<'a>(attrs: &'a Attrs, key: &str) -> Option<&'a str> {
@@ -221,9 +224,14 @@ fn inflate(packed: &str) -> Result<String, DrawingError> {
         .decode(compact)
         .map_err(|_| DrawingError("Stlačený diagram není platný base64.".into()))?;
     let mut text = String::new();
+    // Čte se o bajt víc než dovoluje mez, aby šlo poznat, že diagram je větší.
     flate2::read::DeflateDecoder::new(raw.as_slice())
+        .take(MAX_DIAGRAM_BYTES + 1)
         .read_to_string(&mut text)
         .map_err(|_| DrawingError("Stlačený diagram se nepodařilo rozbalit.".into()))?;
+    if text.len() as u64 > MAX_DIAGRAM_BYTES {
+        return Err(DrawingError("Stlačený diagram je příliš velký.".into()));
+    }
     Ok(percent_decode(&text))
 }
 
@@ -1195,6 +1203,22 @@ mod tests {
             scene.find("in").expect("vnořený").geometry,
             Geometry::Rect { x, y, .. } if x == 110.0 && y == 120.0
         ));
+    }
+
+    #[test]
+    fn refuses_a_diagram_that_inflates_beyond_the_limit() {
+        use flate2::Compression;
+        use flate2::write::DeflateEncoder;
+        use std::io::Write;
+        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::best());
+        let chunk = vec![b'a'; 1 << 20];
+        for _ in 0..(MAX_DIAGRAM_BYTES >> 20) + 2 {
+            encoder.write_all(&chunk).expect("zápis");
+        }
+        let packed = STANDARD.encode(encoder.finish().expect("komprese"));
+        let text = format!("<mxfile><diagram>{packed}</diagram></mxfile>");
+        let error = DrawIoDoc::parse(&text, false).expect_err("bomba");
+        assert!(error.0.contains("příliš velký"));
     }
 
     #[test]
