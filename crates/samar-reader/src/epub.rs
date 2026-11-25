@@ -42,7 +42,10 @@ pub struct Epub {
 }
 
 const MAX_CHAPTERS: usize = 2000;
-const MAX_TEXT: usize = 32 * 1024 * 1024;
+/// Nejvíc položek `spine`, které se zpracují (i těch bez textu).
+const MAX_ITEMREFS: usize = 5000;
+/// Nejvíc rozbalených bajtů všech kapitol dohromady.
+const MAX_INFLATED: usize = 64 * 1024 * 1024;
 
 fn local_name<'a>(node: Node<'a, '_>) -> &'a str {
     node.tag_name().name()
@@ -333,17 +336,27 @@ impl Epub {
             .filter_map(|n| Some((n.attribute("id")?, n.attribute("href")?)))
             .collect();
         let mut chapters = Vec::new();
-        let mut total = 0;
+        let mut inflated = 0;
+        let mut seen: Vec<&str> = Vec::new();
         for item in root
             .descendants()
             .filter(|n| n.is_element() && local_name(*n) == "itemref")
+            .take(MAX_ITEMREFS)
         {
-            if chapters.len() >= MAX_CHAPTERS || total > MAX_TEXT {
+            if chapters.len() >= MAX_CHAPTERS || inflated > MAX_INFLATED {
                 break;
             }
-            let Some(href) = item
-                .attribute("idref")
-                .and_then(|id| manifest.iter().find(|(i, _)| *i == id))
+            let Some(idref) = item.attribute("idref") else {
+                continue;
+            };
+            // Každá položka se čte jednou, i když se v `spine` opakuje.
+            if seen.contains(&idref) {
+                continue;
+            }
+            seen.push(idref);
+            let Some(href) = manifest
+                .iter()
+                .find(|(id, _)| *id == idref)
                 .map(|(_, href)| *href)
             else {
                 continue;
@@ -351,12 +364,13 @@ impl Epub {
             let Ok(data) = zip.read(&resolve(&base_dir, href)) else {
                 continue;
             };
+            // Rozpočet se počítá z rozbalených dat, ať kapitola dá text, nebo ne.
+            inflated += data.len();
             let html = String::from_utf8_lossy(&data).into_owned();
             let blocks = chapter_blocks(&html);
             if blocks.is_empty() {
                 continue;
             }
-            total += blocks.iter().map(|b| b.text.len()).sum::<usize>();
             let title = blocks
                 .iter()
                 .find_map(|b| matches!(b.kind, BlockKind::Heading(_)).then(|| b.text.clone()))
@@ -467,6 +481,30 @@ mod tests {
             false,
         );
         assert!(Epub::open(&empty).is_err());
+    }
+
+    #[test]
+    fn repeated_and_empty_spine_items_do_not_burn_the_budget() {
+        let mut spine = String::new();
+        for _ in 0..MAX_ITEMREFS + 100 {
+            spine.push_str("<itemref idref=\"c1\"/>");
+        }
+        let opf = format!(
+            r#"<package><manifest><item id="c1" href="a.xhtml"/></manifest><spine>{spine}</spine></package>"#
+        );
+        let data = build(
+            &[
+                (
+                    "META-INF/container.xml",
+                    CONTAINER.replace("OEBPS/content.opf", "o.opf").as_bytes(),
+                ),
+                ("o.opf", opf.as_bytes()),
+                ("a.xhtml", b"<html><body><p>Jednou</p></body></html>"),
+            ],
+            true,
+        );
+        let epub = Epub::open(&data).expect("platný");
+        assert_eq!(epub.chapters.len(), 1);
     }
 
     #[test]
