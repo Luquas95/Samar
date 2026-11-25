@@ -32,6 +32,8 @@ const EMBEDDED: &str = "## Embedded Files";
 const DRAWING: &str = "## Drawing";
 const DEFAULT_STROKE: &str = "#1e1e1e";
 const DEFAULT_FONT: f32 = 20.0;
+/// Nejvíc znaků rozbalené kresby (ochrana před archivní bombou).
+const MAX_DRAWING_UNITS: usize = 32 * 1024 * 1024;
 
 /// Je soubor kresba Excalidrawu (podle názvu)?
 pub fn is_excalidraw_path(path: &str) -> bool {
@@ -113,8 +115,14 @@ fn parse_markdown(text: &str) -> Result<(Value, Container), DrawingError> {
     let json_text = match info.trim() {
         "compressed-json" => {
             let packed: String = body.chars().filter(|c| !c.is_whitespace()).collect();
-            let units = lz_str::decompress_from_base64(&packed)
-                .ok_or_else(|| DrawingError("Stlačenou kresbu se nepodařilo rozbalit.".into()))?;
+            let units = crate::lzdecode::decompress_base64(&packed, MAX_DRAWING_UNITS).ok_or_else(
+                || {
+                    DrawingError(
+                        "Stlačenou kresbu se nepodařilo rozbalit (poškozená, nebo příliš velká)."
+                            .into(),
+                    )
+                },
+            )?;
             String::from_utf16(&units)
                 .map_err(|_| DrawingError("Rozbalená kresba není platný text.".into()))?
         }

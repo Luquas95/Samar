@@ -7,6 +7,7 @@ mod drawing;
 mod drawio;
 mod excalidraw;
 mod jsoncanvas;
+mod lzdecode;
 mod scene;
 
 pub use color::Rgba;
