@@ -496,6 +496,19 @@ impl Drawing for CanvasDoc {
         }
     }
 
+    fn add_file_card(&mut self, path: &str, at: [f32; 2]) -> Option<String> {
+        Some(self.add_file(path, at))
+    }
+
+    fn open_target(&self, id: &str) -> Option<String> {
+        let node = self.node(id)?;
+        match string(node, "type")? {
+            "file" => string(node, "file").map(str::to_owned),
+            "link" => string(node, "url").map(str::to_owned),
+            _ => None,
+        }
+    }
+
     fn add(&mut self, tool: Tool, points: &[[f32; 2]], text: &str) -> Option<String> {
         let first = *points.first()?;
         let last = *points.last()?;
@@ -658,6 +671,18 @@ mod tests {
                 .add(Tool::Arrow, &[[5000.0, 5000.0], [6000.0, 6000.0]], "")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn file_and_link_cards_have_an_open_target() {
+        let canvas = doc();
+        assert_eq!(canvas.open_target("b").as_deref(), Some("Projekty/Plán.md"));
+        assert_eq!(
+            canvas.open_target("c").as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(canvas.open_target("a"), None);
+        assert_eq!(canvas.open_target("nic"), None);
     }
 
     #[test]

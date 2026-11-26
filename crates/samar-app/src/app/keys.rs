@@ -5,7 +5,7 @@
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::mouse::Button;
-use samar_core::Shortcut;
+use samar_core::{DocumentKind, Shortcut};
 use samar_md::Wrap;
 
 use super::Message;
@@ -85,6 +85,9 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     // Úkoly na řádku kurzoru.
     ("tasks-view", "Ctrl+Shift+U"),
     ("graph-view", "Ctrl+Shift+G"),
+    ("new-canvas", ""),
+    ("new-excalidraw", ""),
+    ("new-drawio", ""),
     ("task-edit", "Ctrl+Shift+T"),
     ("task-toggle", "Ctrl+L"),
     ("task-postpone-day", ""),
@@ -149,6 +152,9 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "close-group" => Message::CloseGroup,
         "tasks-view" => Message::OpenTasksView,
         "graph-view" => Message::OpenGraphView,
+        "new-canvas" => Message::NewDocument(DocumentKind::Canvas),
+        "new-excalidraw" => Message::NewDocument(DocumentKind::Excalidraw),
+        "new-drawio" => Message::NewDocument(DocumentKind::DrawIo),
         "time-view" => Message::OpenTimeView,
         task if task.starts_with("task-") => {
             Message::TaskCommand(TaskCommand::from_shortcut_action(task)?)

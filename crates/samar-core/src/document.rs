@@ -155,7 +155,7 @@ mod tests {
     fn symlinked_documents_are_refused() {
         let dir = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        std::fs::write(outside.path().join("tajne.pdf"), "x").unwrap();
+        fs::write(outside.path().join("tajne.pdf"), "x").unwrap();
         let vault = Vault::open(dir.path()).unwrap();
         std::os::unix::fs::symlink(
             outside.path().join("tajne.pdf"),
