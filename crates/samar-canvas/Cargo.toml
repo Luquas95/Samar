@@ -1,0 +1,21 @@
+[package]
+name = "samar-canvas"
+description = "Plátno a kresby (fáze 8): JSON Canvas, Excalidraw a draw.io jako scéna s úpravami. Čistá logika bez UI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64 = "0.22"
+flate2 = "1.1"
+roxmltree = "0.21"
+serde_json = "1.0.154"
+
+[dev-dependencies]
+lz-str = "0.2"
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

@@ -163,10 +163,12 @@ impl Indexer {
     }
 }
 
+/// Poznámka je `.md`; kresba Excalidraw (`.excalidraw.md`) nese JSON, ne text k hledání.
 fn is_note(path: &str) -> bool {
     std::path::Path::new(path)
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        && !path.to_lowercase().ends_with(".excalidraw.md")
 }
 
 fn run(vault: &Vault, queue: &Receiver<Command>, on_event: &(dyn Fn(IndexEvent) + Sync)) {

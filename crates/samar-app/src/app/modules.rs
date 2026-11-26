@@ -30,6 +30,10 @@ pub(crate) const TIMELINE: &str = "timeline";
 pub(crate) const STATBLOCK: &str = "statblock";
 pub(crate) const MAP: &str = "map";
 pub(crate) const GRAPH: &str = "graph";
+pub(crate) const CANVAS: &str = "canvas";
+pub(crate) const EXCALIDRAW: &str = "excalidraw";
+pub(crate) const DRAWIO: &str = "drawio";
+pub(crate) const READER: &str = "reader";
 pub(crate) const OUTLINE: &str = "outline";
 pub(crate) const PROPERTIES: &str = "properties";
 pub(crate) const TAGS: &str = "tags";
@@ -270,6 +274,99 @@ pub(crate) fn graph_settings() -> Vec<Setting> {
             default: Value::Text("priority".to_owned()),
         },
     ]
+}
+
+/// Mřížka přichytávání karet plátna.
+pub(crate) fn canvas_settings() -> Vec<Setting> {
+    vec![snap_setting(
+        "canvas.snap",
+        CANVAS,
+        "Mřížka přichytávání karet",
+        20,
+    )]
+}
+
+pub(crate) fn excalidraw_settings() -> Vec<Setting> {
+    vec![snap_setting(
+        "excalidraw.snap",
+        EXCALIDRAW,
+        "Mřížka přichytávání prvků",
+        0,
+    )]
+}
+
+pub(crate) fn drawio_settings() -> Vec<Setting> {
+    vec![snap_setting(
+        "drawio.snap",
+        DRAWIO,
+        "Mřížka přichytávání tvarů",
+        10,
+    )]
+}
+
+fn snap_setting(
+    key: &'static str,
+    section: &'static str,
+    label: &'static str,
+    default: i64,
+) -> Setting {
+    Setting {
+        key,
+        section,
+        label,
+        description: "Po přesunu se levý horní roh prvku přichytí k mřížce této velikosti (v bodech); 0 přichytávání vypíná.",
+        kind: Kind::Int { min: 0, max: 100 },
+        default: Value::Int(default),
+    }
+}
+
+/// Volby čtečky; pořadí odpovídá čtení v `docs::load_doc_options`.
+pub(crate) fn reader_settings() -> Vec<Setting> {
+    vec![
+        Setting {
+            key: "reader.font-size",
+            section: READER,
+            label: "Velikost písma EPUBu",
+            description: "Velikost textu při čtení knihy EPUB v bodech.",
+            kind: Kind::Int { min: 10, max: 40 },
+            default: Value::Int(16),
+        },
+        Setting {
+            key: "reader.pdf-invert",
+            section: READER,
+            label: "Obrátit barvy stránek PDF",
+            description: "Světlé stránky PDF se zobrazí tmavě (noční čtení).",
+            kind: Kind::Bool,
+            default: Value::Bool(false),
+        },
+    ]
+}
+
+fn canvas(ctx: &mut ModuleCtx) {
+    ctx.command("new-canvas", "Nové plátno", "");
+    for setting in canvas_settings() {
+        ctx.setting(setting);
+    }
+}
+
+fn excalidraw(ctx: &mut ModuleCtx) {
+    ctx.command("new-excalidraw", "Nová kresba Excalidraw", "");
+    for setting in excalidraw_settings() {
+        ctx.setting(setting);
+    }
+}
+
+fn drawio(ctx: &mut ModuleCtx) {
+    ctx.command("new-drawio", "Nový diagram draw.io", "");
+    for setting in drawio_settings() {
+        ctx.setting(setting);
+    }
+}
+
+fn reader(ctx: &mut ModuleCtx) {
+    for setting in reader_settings() {
+        ctx.setting(setting);
+    }
 }
 
 fn graph(ctx: &mut ModuleCtx) {
@@ -585,7 +682,7 @@ fn calendar(ctx: &mut ModuleCtx) {
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 34] = [
+    let all: [(bool, Builtin); 38] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -723,6 +820,54 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                     &[SCRIPTS],
                 ),
                 register: map,
+            },
+        ),
+        (
+            cfg!(feature = "canvas"),
+            Builtin {
+                manifest: manifest(
+                    CANVAS,
+                    "Plátno",
+                    "Soubory .canvas (JSON Canvas, formát Obsidianu): nekonečné plátno s kartami poznámek, textu a odkazů, šipkami a skupinami.",
+                    &[],
+                ),
+                register: canvas,
+            },
+        ),
+        (
+            cfg!(feature = "excalidraw"),
+            Builtin {
+                manifest: manifest(
+                    EXCALIDRAW,
+                    "Excalidraw",
+                    "Čtení a kreslení souborů .excalidraw a .excalidraw.md (včetně stlačených kreseb pluginu Excalidraw).",
+                    &[],
+                ),
+                register: excalidraw,
+            },
+        ),
+        (
+            cfg!(feature = "drawio"),
+            Builtin {
+                manifest: manifest(
+                    DRAWIO,
+                    "draw.io",
+                    "Zobrazení a úprava diagramů .drawio a .drawio.svg.",
+                    &[],
+                ),
+                register: drawio,
+            },
+        ),
+        (
+            cfg!(feature = "reader"),
+            Builtin {
+                manifest: manifest(
+                    READER,
+                    "Čtečka",
+                    "Čtení PDF a EPUB s anotacemi uloženými v Markdownu vedle dokumentu.",
+                    &[],
+                ),
+                register: reader,
             },
         ),
         (

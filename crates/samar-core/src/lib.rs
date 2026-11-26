@@ -6,6 +6,7 @@
 
 mod atomic;
 mod autosave;
+mod document;
 mod emoji;
 mod error;
 mod file_watch;
@@ -30,6 +31,7 @@ mod watch;
 
 pub use atomic::write_atomic;
 pub use autosave::Autosave;
+pub use document::DocumentKind;
 pub use emoji::{EmojiHit, search_emoji};
 pub use error::VaultError;
 pub use file_watch::{FileWatcher, watch_files};

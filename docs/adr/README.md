@@ -40,6 +40,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0034](0034-mermaid-scena-a-iced-canvas.md) | Mermaid: vlastní parser a layout, scéna kreslená přes Iced canvas, export SVG a PNG | Přijato |
 | [0035](0035-bloky-sloupce-osa-statblock-a-mapy.md) | Bloky `columns`, `timeline`, `statblock` a `map`; dlaždice OSM jen se svolením | Přijato |
 | [0036](0036-graf-odkazu-a-radar.md) | Graf odkazů a radar: crate `samar-graph`, silové rozložení s mřížkou, kreslení přes canvas | Přijato |
+| [0037](0037-platno-kresby-diagramy-a-ctecka.md) | Plátno, kresby a diagramy jako dokumenty ve vaultu; čtečka PDF a EPUB s anotacemi v Markdownu | Přijato |
 
 ## Jak přidat ADR
 

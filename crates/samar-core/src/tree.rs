@@ -50,8 +50,8 @@ pub struct TreeEntry {
 
 impl Vault {
     /// Plochý seznam řádků stromu v pořadí zobrazení. Obsah složky je v něm jen tehdy, je-li
-    /// její cesta v `expanded`. Skryté položky (`.samar`, `.git`…), symlinky a jiné než `.md`
-    /// soubory se vynechají; prázdné složky zůstanou, aby šlo do nich přesouvat.
+    /// její cesta v `expanded`. Skryté položky (`.samar`, `.git`…), symlinky a soubory, které
+    /// nejsou poznámky ani dokumenty (plátno, kresby, PDF, EPUB), se vynechají; prázdné složky zůstanou, aby šlo do nich přesouvat.
     pub fn tree(
         &self,
         expanded: &HashSet<String>,
@@ -86,7 +86,8 @@ fn collect(
         };
         let is_dir = kind.is_dir();
         let is_note = kind.is_file() && name.len() > 3 && name.to_lowercase().ends_with(".md");
-        if name.starts_with('.') || !(is_dir || is_note) {
+        let is_document = kind.is_file() && crate::DocumentKind::of(&name).is_some();
+        if name.starts_with('.') || !(is_dir || is_note || is_document) {
             continue;
         }
         let modified = entry
@@ -115,7 +116,8 @@ fn collect(
     });
     for item in items {
         let path = format!("{prefix}{}", item.name);
-        let name = if item.is_dir {
+        // Poznámky se ukazují bez `.md`, ostatní dokumenty s příponou (`Plán.canvas`).
+        let name = if item.is_dir || !item.name.to_lowercase().ends_with(".md") {
             item.name.clone()
         } else {
             item.name[..item.name.len() - 3].to_owned()
@@ -178,6 +180,40 @@ mod tests {
         );
         assert_eq!(rows[3].name, "A");
         assert!(rows[0].is_dir && !rows[3].is_dir);
+    }
+
+    #[test]
+    fn documents_are_listed_with_their_extension() {
+        let (_d, v) = vault();
+        for name in [
+            "Plán.canvas",
+            "Kniha.pdf",
+            "K.epub",
+            "Kresba.excalidraw.md",
+            "D.drawio.svg",
+            "obrázek.svg",
+        ] {
+            fs::write(v.root().join(name), "x").unwrap();
+        }
+        let rows = v.tree(&HashSet::new(), SortMode::NameAsc).unwrap();
+        assert_eq!(
+            paths(&rows)[3..],
+            [
+                "A.md",
+                "b.md",
+                "D.drawio.svg",
+                "K.epub",
+                "Kniha.pdf",
+                "Kresba.excalidraw.md",
+                "Plán.canvas"
+            ]
+        );
+        let name = |path: &str| rows.iter().find(|r| r.path == path).unwrap().name.clone();
+        assert_eq!(name("Plán.canvas"), "Plán.canvas");
+        assert_eq!(name("Kresba.excalidraw.md"), "Kresba.excalidraw");
+        // Poznámky se seznamem nemíchají: kresba Excalidraw není poznámka.
+        let notes = v.list_notes().unwrap();
+        assert!(notes.iter().all(|n| !n.contains("excalidraw")), "{notes:?}");
     }
 
     #[test]

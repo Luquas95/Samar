@@ -1,0 +1,19 @@
+[package]
+name = "samar-reader"
+description = "Čtečka PDF a EPUB s anotacemi uloženými v Markdownu (fáze 8). Čistá logika bez UI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+flate2 = "1.1"
+hayro = "0.7"
+roxmltree = "0.21"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[lints]
+workspace = true
