@@ -21,6 +21,7 @@ samar-reader = { path = "crates/samar-reader" }
 samar-editor = { path = "crates/samar-editor" }
 samar-render = { path = "crates/samar-render" }
 samar-script = { path = "crates/samar-script" }
+samar-sync = { path = "crates/samar-sync" }
 samar-template = { path = "crates/samar-template" }
 samar-theme = { path = "crates/samar-theme" }
 
