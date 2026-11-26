@@ -223,10 +223,12 @@ fn dechunk(mut data: &[u8], max_body: usize) -> Result<Vec<u8>, String> {
         if size == 0 {
             return Ok(out);
         }
-        if out.len() + size > max_body {
+        // Velikost bloku je cizí číslo: žádné přetečení, žádný blok větší než zbývá.
+        let total = out.len().checked_add(size).ok_or_else(bad)?;
+        if total > max_body {
             return Err("Odpověď serveru je příliš velká.".to_owned());
         }
-        if data.len() < size + 2 {
+        if size.checked_add(2).is_none_or(|needed| data.len() < needed) {
             return Err(bad());
         }
         out.extend_from_slice(&data[..size]);
