@@ -391,16 +391,7 @@ impl Samar {
                 return;
             }
         }
-        let result = workspace
-            .vault()
-            .resolve(&target)
-            .map_err(|e| e.to_string())
-            .and_then(|absolute| {
-                if let Some(parent) = absolute.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                }
-                samar_core::write_atomic(&absolute, text.as_bytes()).map_err(|e| e.to_string())
-            });
+        let result = write_media_note(workspace.vault(), &target, &text);
         match result {
             Ok(()) => {
                 workspace.refresh_tree();
@@ -565,6 +556,29 @@ impl Samar {
     }
 }
 
+/// Zapíše poznámku do vaultu a nikdy nejde přes symbolický odkaz: žádný existující předek cesty ani
+/// cíl nesmí být symlink a složka musí po vytvoření ležet uvnitř vaultu.
+fn write_media_note(vault: &samar_core::Vault, target: &str, text: &str) -> Result<(), String> {
+    let absolute = vault.resolve_note(target).map_err(|e| e.to_string())?;
+    for ancestor in absolute.ancestors() {
+        if ancestor == vault.root() {
+            break;
+        }
+        if std::fs::symlink_metadata(ancestor).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!(
+                "„{}“ je symbolický odkaz, do něj se nezapisuje.",
+                ancestor.display()
+            ));
+        }
+    }
+    if let Some(parent) = absolute.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    // Znovu po vytvoření složek: kanonická cesta rodiče musí ležet ve vaultu.
+    let absolute = vault.resolve_note(target).map_err(|e| e.to_string())?;
+    samar_core::write_atomic(&absolute, text.as_bytes()).map_err(|e| e.to_string())
+}
+
 fn loading_view() -> ScriptView {
     ScriptView {
         nodes: Vec::new(),
@@ -654,6 +668,36 @@ mod tests {
                 .status
                 .as_deref()
                 .is_some_and(|s| s.contains("globálním"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn media_notes_are_never_written_through_a_symlinked_folder() {
+        let (dir, mut app) = open();
+        let outside = tempfile::tempdir().expect("složka");
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("Média")).expect("odkaz");
+        app.integ.media.results = vec![Item {
+            kind: Kind::Movie,
+            title: "Matrix".into(),
+            year: None,
+            creator: None,
+            summary: String::new(),
+            genres: vec![],
+            url: String::new(),
+            cover: None,
+        }];
+        let _ = app.update(Message::Integration(IntegrationMessage::MediaImport(0)));
+        assert!(
+            std::fs::read_dir(outside.path())
+                .expect("čtení")
+                .next()
+                .is_none()
+        );
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("symbolický"))
         );
     }
 
