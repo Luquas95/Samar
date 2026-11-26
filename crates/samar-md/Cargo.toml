@@ -17,3 +17,10 @@ serde_yaml_ng = "0.10.0"
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2.2"
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
+
+[dev-dependencies]
+criterion = { version = "0.8.2", default-features = false }
+
+[[bench]]
+name = "open_note"
+harness = false

@@ -1,0 +1,34 @@
+# Maintainer: Luquas95
+# Balíček Samaru pro Arch Linux. NEZKOUŠENO: v tomto repozitáři nebyl dostupný `makepkg`.
+# Sestavení z hlavní větve: `makepkg -si` ve složce s tímto souborem.
+pkgname=samar
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Nativní Markdown poznámkový nástroj v Rustu (Iced)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Luquas95/Samar'
+license=('MIT' 'Apache-2.0')
+depends=('gcc-libs' 'fontconfig' 'libxkbcommon' 'wayland' 'vulkan-icd-loader')
+makedepends=('cargo' 'git' 'clang')
+source=("git+$url.git#branch=main")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd Samar
+  grep -m1 '^version' Cargo.toml | cut -d'"' -f2
+}
+
+build() {
+  cd Samar
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo build --release --locked -p samar-app
+}
+
+package() {
+  cd Samar
+  install -Dm755 target/release/samar "$pkgdir/usr/bin/samar"
+  install -Dm644 packaging/samar.desktop "$pkgdir/usr/share/applications/samar.desktop"
+  install -Dm644 packaging/appimage/samar.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/samar.png"
+  install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
+}
