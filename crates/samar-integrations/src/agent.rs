@@ -64,13 +64,24 @@ const PROJECT_CONFIG: [&str; 6] = [
     ".mcp.json",
 ];
 
-/// Které soubory a složky s konfigurací agentů v `cwd` leží.
-pub fn project_config(cwd: &Path) -> Vec<&'static str> {
-    PROJECT_CONFIG
-        .iter()
-        .copied()
-        .filter(|name| cwd.join(name).exists())
-        .collect()
+/// Které soubory a složky s konfigurací agentů leží v `cwd` a v jeho nadřazených složkách (agent
+/// je hledá i tam). Domovská složka uživatele se přeskakuje: jeho vlastní `~/.claude` je důvěryhodné.
+/// Symbolické odkazy (i rozbité) se počítají. Vrací cesty ke nalezeným položkám.
+pub fn project_config(cwd: &Path) -> Vec<String> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let mut found = Vec::new();
+    for dir in cwd.ancestors() {
+        if home.as_deref() == Some(dir) {
+            break;
+        }
+        for name in PROJECT_CONFIG {
+            let path = dir.join(name);
+            if std::fs::symlink_metadata(&path).is_ok() {
+                found.push(path.display().to_string());
+            }
+        }
+    }
+    found
 }
 
 /// Program s argumenty, připravený ke spuštění.
@@ -410,12 +421,27 @@ mod tests {
 
     #[test]
     fn detects_agent_configuration_in_a_directory() {
-        let dir = std::env::temp_dir().join(format!("samar-agent-cfg-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join(".claude")).expect("složka");
-        std::fs::write(dir.join(".mcp.json"), "{}").expect("soubor");
-        assert_eq!(project_config(&dir), [".claude", ".mcp.json"]);
-        std::fs::remove_dir_all(&dir).expect("úklid");
-        assert!(project_config(&dir).is_empty());
+        let base = std::env::temp_dir().join(format!("samar-agent-cfg-{}", std::process::id()));
+        let vault = base.join("vault");
+        std::fs::create_dir_all(vault.join(".claude")).expect("složka");
+        std::fs::write(vault.join(".mcp.json"), "{}").expect("soubor");
+        let found = project_config(&vault);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().any(|f| f.ends_with("vault/.claude")));
+        // Konfigurace v nadřazené složce platí také.
+        std::fs::remove_dir_all(vault.join(".claude")).expect("úklid");
+        std::fs::remove_file(vault.join(".mcp.json")).expect("úklid");
+        std::fs::write(base.join("opencode.json"), "{}").expect("soubor");
+        assert_eq!(project_config(&vault).len(), 1);
+        // Rozbitý symbolický odkaz se počítá.
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(base.join("opencode.json")).expect("úklid");
+            std::os::unix::fs::symlink("/neexistuje", vault.join(".codex")).expect("odkaz");
+            assert_eq!(project_config(&vault).len(), 1);
+        }
+        std::fs::remove_dir_all(&base).expect("úklid");
+        assert!(project_config(&vault).is_empty());
     }
 
     #[test]
