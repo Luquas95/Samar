@@ -776,6 +776,12 @@ impl Samar {
             )),
         }
 
+        if let Some((label, bad)) = self.sync_status() {
+            items.push(part(
+                label,
+                style::color(if bad { colors.error } else { colors.muted }),
+            ));
+        }
         items.extend(self.time_status());
         if let Some(notice) = &self.notice {
             items.push(part(notice.clone(), style::color(colors.error)));

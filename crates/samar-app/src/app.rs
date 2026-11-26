@@ -46,6 +46,7 @@ mod panel;
 mod preview;
 mod scripts;
 mod settings;
+mod sync;
 mod table;
 mod task_dialog;
 mod tasks;
@@ -225,6 +226,8 @@ pub(crate) enum Message {
     Graph(graph::GraphMessage),
     Doc(docs::DocMessage),
     OpenAgentView,
+    /// Synchronizovat vault přes WebDAV teď.
+    SyncNow,
     /// Okno změnilo velikost (kompaktní rozložení pro telefony).
     WindowSized(Size),
     /// Vysune šuplík (kompaktní rozložení), `None` ho zavře.
@@ -401,6 +404,7 @@ pub(crate) struct Samar {
     docs: docs::DocsState,
     integ: integrations::Integrations,
     mobile: mobile::Mobile,
+    sync: sync::SyncState,
     /// Stav nástěnek Kanban (zobrazení jako Markdown, tažená karta).
     board: board::BoardState,
     /// Pomodoro a souhrn měření času.
@@ -534,6 +538,7 @@ impl Samar {
             docs: docs::DocsState::default(),
             integ: integrations::Integrations::default(),
             mobile: mobile::Mobile::default(),
+            sync: sync::SyncState::default(),
             board: board::BoardState::default(),
             time: time::TimeState::default(),
             modules: modules::registry(),
@@ -810,6 +815,7 @@ impl Samar {
             Message::WindowSized(size) => self.mobile.resized(size),
             Message::Drawer(side) => self.mobile.drawer = side,
             Message::OpenAgentView => self.open_agent_view(),
+            Message::SyncNow => self.sync_start(true),
             Message::OpenMediaView => self.open_media_view(),
             Message::AgentRewrite => self.agent_rewrite(),
             Message::JiraRefresh => self.jira_refresh(),
@@ -832,6 +838,7 @@ impl Samar {
                     self.graph.tick();
                 }
                 self.agent_poll();
+                self.sync_poll(now);
                 if self.autosave.is_due(now) {
                     self.autosave.clear();
                     self.save();

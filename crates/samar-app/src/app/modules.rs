@@ -37,6 +37,7 @@ pub(crate) const READER: &str = "reader";
 pub(crate) const AGENT: &str = "agent";
 pub(crate) const JIRA: &str = "jira";
 pub(crate) const MEDIA_IMPORT: &str = "media-import";
+pub(crate) const SYNC: &str = "sync";
 pub(crate) const OUTLINE: &str = "outline";
 pub(crate) const PROPERTIES: &str = "properties";
 pub(crate) const TAGS: &str = "tags";
@@ -420,6 +421,72 @@ pub(crate) fn media_settings() -> Vec<Setting> {
     }]
 }
 
+/// Volby synchronizace; pořadí odpovídá čtení v `sync`. Adresa, přihlášení a šifrování platí jen
+/// z globálního nastavení.
+pub(crate) fn sync_settings() -> Vec<Setting> {
+    let text = |key: &'static str, label: &'static str, description: &'static str| Setting {
+        key,
+        section: SYNC,
+        label,
+        description,
+        kind: Kind::Text,
+        default: Value::Text(String::new()),
+    };
+    vec![
+        text(
+            "sync.url",
+            "Adresa WebDAV",
+            "Složka na serveru, např. https://cloud.example.com/remote.php/dav/files/jan/Vault. Platí jen v globálním nastavení, ne v config.toml vaultu.",
+        ),
+        text(
+            "sync.user",
+            "Uživatel",
+            "Jméno pro přihlášení k WebDAV. Jen globální nastavení.",
+        ),
+        text(
+            "sync.password",
+            "Heslo (u Nextcloudu heslo aplikace)",
+            "Ukládá se jen do globálního config.toml a nevypisuje se. Jen globální nastavení.",
+        ),
+        Setting {
+            key: "sync.allow-http",
+            section: SYNC,
+            label: "Povolit nešifrované http://",
+            description: "Jen pro server v důvěryhodné síti (např. Tailscale). Heslo i soubory pak jdou bez TLS. Jen globální nastavení.",
+            kind: Kind::Bool,
+            default: Value::Bool(false),
+        },
+        Setting {
+            key: "sync.encrypt",
+            section: SYNC,
+            label: "Šifrovat obsah souborů",
+            description: "Obsah se před nahráním zašifruje heslem níže (ChaCha20-Poly1305); názvy souborů zůstanou vidět. Všechna zařízení musí mít stejné heslo. Jen globální nastavení.",
+            kind: Kind::Bool,
+            default: Value::Bool(false),
+        },
+        text(
+            "sync.passphrase",
+            "Heslo k šifrování (aspoň 8 znaků)",
+            "Při ztrátě hesla nejdou soubory na serveru přečíst. Jen globální nastavení.",
+        ),
+        Setting {
+            key: "sync.interval",
+            section: SYNC,
+            label: "Automaticky po minutách",
+            description: "Jak často se synchronizuje na pozadí; 0 = jen příkazem „Synchronizovat teď“.",
+            kind: Kind::Int { min: 0, max: 1440 },
+            default: Value::Int(0),
+        },
+    ]
+}
+
+fn sync(ctx: &mut ModuleCtx) {
+    ctx.command("sync-now", "Synchronizovat vault (WebDAV) teď", "");
+    for setting in sync_settings() {
+        ctx.setting(setting);
+    }
+}
+
 fn agent(ctx: &mut ModuleCtx) {
     ctx.command("agent-view", "AI agent: panel", "");
     ctx.command("ai-rewrite", "AI: upravit výběr agentem…", "");
@@ -787,7 +854,7 @@ fn calendar(ctx: &mut ModuleCtx) {
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 41] = [
+    let all: [(bool, Builtin); 42] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -925,6 +992,18 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                     &[SCRIPTS],
                 ),
                 register: map,
+            },
+        ),
+        (
+            cfg!(feature = "sync"),
+            Builtin {
+                manifest: manifest(
+                    SYNC,
+                    "Synchronizace",
+                    "Synchronizace vaultu přes WebDAV (Nextcloud): podle hashů a časů, slučování změn, kopie při konfliktu, běh na pozadí a volitelné šifrování. Vyžaduje nastavení v globálním konfiguračním souboru.",
+                    &[],
+                ),
+                register: sync,
             },
         ),
         (
