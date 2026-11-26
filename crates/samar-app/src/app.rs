@@ -39,6 +39,7 @@ mod links;
 mod maintenance;
 mod meta;
 mod meta_edit;
+mod mobile;
 mod modules;
 mod palette;
 mod panel;
@@ -224,6 +225,10 @@ pub(crate) enum Message {
     Graph(graph::GraphMessage),
     Doc(docs::DocMessage),
     OpenAgentView,
+    /// Okno změnilo velikost (kompaktní rozložení pro telefony).
+    WindowSized(Size),
+    /// Vysune šuplík (kompaktní rozložení), `None` ho zavře.
+    Drawer(Option<mobile::Side>),
     OpenMediaView,
     AgentRewrite,
     JiraRefresh,
@@ -395,6 +400,7 @@ pub(crate) struct Samar {
     graph: graph::GraphState,
     docs: docs::DocsState,
     integ: integrations::Integrations,
+    mobile: mobile::Mobile,
     /// Stav nástěnek Kanban (zobrazení jako Markdown, tažená karta).
     board: board::BoardState,
     /// Pomodoro a souhrn měření času.
@@ -527,6 +533,7 @@ impl Samar {
             graph: graph::GraphState::default(),
             docs: docs::DocsState::default(),
             integ: integrations::Integrations::default(),
+            mobile: mobile::Mobile::default(),
             board: board::BoardState::default(),
             time: time::TimeState::default(),
             modules: modules::registry(),
@@ -606,7 +613,10 @@ impl Samar {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let mut subscriptions = vec![window::close_requests().map(|_| Message::CloseRequested)];
+        let mut subscriptions = vec![
+            window::close_requests().map(|_| Message::CloseRequested),
+            window::resize_events().map(|(_, size)| Message::WindowSized(size)),
+        ];
         if let Some(path) = &self.theme_path {
             subscriptions.push(Subscription::run_with(path.clone(), watch_theme));
         }
@@ -670,7 +680,14 @@ impl Samar {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        // Výběr poznámky nebo tabu zavře vysunutý šuplík.
+        let tab_before = self.mobile.drawer.is_some().then(|| self.active_tab());
         let task = self.update_message(message);
+        if let Some(before) = tab_before
+            && self.active_tab() != before
+        {
+            self.mobile.drawer = None;
+        }
         // Dokument aktivního tabu se načte (a PDF vykreslí) hned po přepnutí.
         let docs = self.sync_docs();
         let jira = self.drain_jira();
@@ -710,6 +727,9 @@ impl Samar {
                 let edited = self.editor.editor().revision() != before;
                 if edited && self.workspace.as_ref().is_some_and(Workspace::can_autosave) {
                     self.autosave.touch(Instant::now());
+                }
+                if let Some(direction) = self.editor.take_swipe() {
+                    self.mobile.swipe(direction);
                 }
                 if let Some(request) = self.editor.take_link_request() {
                     self.follow_link(request);
@@ -787,6 +807,8 @@ impl Samar {
             Message::OpenGraphView => self.open_graph_view(),
             Message::Graph(message) => self.graph_message(message),
             Message::Doc(message) => return self.doc_message(message),
+            Message::WindowSized(size) => self.mobile.resized(size),
+            Message::Drawer(side) => self.mobile.drawer = side,
             Message::OpenAgentView => self.open_agent_view(),
             Message::OpenMediaView => self.open_media_view(),
             Message::AgentRewrite => self.agent_rewrite(),
@@ -1305,15 +1327,20 @@ impl Samar {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let panes = pane_grid(&self.panes, |_, area, _| {
-            pane_grid::Content::new(self.area_view(*area)).style(|_| style::panel(&self.theme))
-        })
-        .spacing(1)
-        .min_size(MIN_PANEL_WIDTH)
-        .on_resize(SPLIT_GRAB_LEEWAY, Message::Resized)
-        .style(|_| style::splits(&self.theme))
-        .width(Length::Fill)
-        .height(Length::Fill);
+        let panes: Element<'_, Message> = if self.mobile.compact() {
+            self.compact_view()
+        } else {
+            pane_grid(&self.panes, |_, area, _| {
+                pane_grid::Content::new(self.area_view(*area)).style(|_| style::panel(&self.theme))
+            })
+            .spacing(1)
+            .min_size(MIN_PANEL_WIDTH)
+            .on_resize(SPLIT_GRAB_LEEWAY, Message::Resized)
+            .style(|_| style::splits(&self.theme))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+        };
         if let Some(overlay) = &self.overlay {
             return stack![panes, self.overlay_view(overlay)].into();
         }
@@ -1334,7 +1361,7 @@ impl Samar {
         }
         match &self.task_dialog {
             Some(dialog) => stack![panes, self.task_dialog_view(dialog)].into(),
-            None => panes.into(),
+            None => panes,
         }
     }
 }
@@ -1841,6 +1868,30 @@ pub(crate) mod tests {
                 Size::new(1300.0, 800.0),
                 app.view(),
             );
+            let snapshot = ui.snapshot(&app.theme()).expect("vykreslení selhalo");
+            let target = path.replace(".png", &format!("-{}.png", n + 1));
+            assert!(snapshot.matches_image(target).expect("uložení selhalo"));
+        }
+    }
+
+    /// Snímky kompaktního (mobilního) rozložení: editor a vysunutý levý šuplík.
+    #[test]
+    #[ignore = "ruční vizuální kontrola, píše screenshot"]
+    fn mobile_screenshot() {
+        let path = std::env::var("SAMAR_SHOT").expect("nastav SAMAR_SHOT");
+        let text = include_str!("../../../fixtures/vault/Základy.md");
+        let (_dir, mut app) = open_vault_with(&[
+            ("Základy.md", text),
+            ("Projekty/Samar.md", "# Samar"),
+            ("Nápady.md", "- jedna"),
+        ]);
+        app.open_note("Základy.md");
+        let size = Size::new(420.0, 860.0);
+        let _ = app.update(Message::WindowSized(size));
+        let _ = app.update(Message::Editor(Action::Resize(Size::new(420.0, 760.0))));
+        for (n, drawer) in [None, Some(mobile::Side::Left)].into_iter().enumerate() {
+            let _ = app.update(Message::Drawer(drawer));
+            let mut ui = iced_test::Simulator::with_size(Settings::default(), size, app.view());
             let snapshot = ui.snapshot(&app.theme()).expect("vykreslení selhalo");
             let target = path.replace(".png", &format!("-{}.png", n + 1));
             assert!(snapshot.matches_image(target).expect("uložení selhalo"));
