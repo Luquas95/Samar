@@ -202,11 +202,8 @@ impl Samar {
             return;
         }
         let settings = modules::sync_settings();
-        let minutes = match self
-            .workspace
-            .as_ref()
-            .map(|w| w.layers().value(&settings[6]).0)
-        {
+        // Interval platí jen z globálního nastavení, aby vault nemohl sám plánovat synchronizace.
+        let minutes = match self.sync_global(&settings[6]) {
             Some(Value::Int(n)) if n > 0 => n as u64,
             _ => {
                 self.sync.next = None;
@@ -267,6 +264,16 @@ mod tests {
                 .as_deref()
                 .is_some_and(|n| n.contains("globálním nastavení"))
         );
+    }
+
+    #[test]
+    fn a_vault_cannot_schedule_syncs_either() {
+        let dir = vault_dir(&[(".samar/config.toml", "[sync]\ninterval = 1\n")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let now = Instant::now();
+        app.sync_poll(now);
+        assert!(app.sync.next.is_none(), "interval z vaultu se ignoruje");
     }
 
     #[test]
