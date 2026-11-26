@@ -251,17 +251,27 @@ impl Run<'_> {
         self.root.join(STATE_DIR).join(BASE_DIR).join(relative)
     }
 
-    fn pack(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
+    fn pack(&self, relative: &str, plain: &[u8]) -> Result<Vec<u8>, String> {
         match self.options.cipher {
-            Some(cipher) => cipher.encrypt(plain),
+            Some(cipher) => cipher.encrypt(relative.as_bytes(), plain),
             None => Ok(plain.to_vec()),
         }
     }
 
-    fn unpack(&self, data: Vec<u8>) -> Result<Vec<u8>, String> {
+    /// Při zapnutém šifrování se nešifrovaný obsah ze serveru odmítne (server by jinak mohl
+    /// podstrčit vlastní text) a šifrovaný se ověřuje spolu s cestou souboru.
+    fn unpack(&self, relative: &str, data: Vec<u8>) -> Result<Vec<u8>, String> {
         match self.options.cipher {
-            Some(cipher) if is_encrypted(&data) => cipher.decrypt(&data),
-            _ => Ok(data),
+            Some(cipher) => {
+                if !is_encrypted(&data) {
+                    return Err(
+                        "Soubor na serveru není zašifrovaný, odmítnuto (šifrování je zapnuté)."
+                            .to_owned(),
+                    );
+                }
+                cipher.decrypt(relative.as_bytes(), &data)
+            }
+            None => Ok(data),
         }
     }
 
@@ -291,7 +301,7 @@ impl Run<'_> {
     fn upload(&mut self, relative: &str) -> Result<(), String> {
         let path = safe_local(self.root, relative)?;
         let plain = fs::read(&path).map_err(|e| e.to_string())?;
-        let etag = self.remote.put(relative, &self.pack(&plain)?)?;
+        let etag = self.remote.put(relative, &self.pack(relative, &plain)?)?;
         self.remember(relative, &plain, etag);
         self.report.uploaded += 1;
         Ok(())
@@ -304,7 +314,7 @@ impl Run<'_> {
             .get(relative)
             .map(|m| m.etag.clone())
             .unwrap_or_default();
-        let plain = self.unpack(self.remote.get(relative)?)?;
+        let plain = self.unpack(relative, self.remote.get(relative)?)?;
         write_atomic(&path, &plain)?;
         self.remember(relative, &plain, etag);
         self.report.downloaded += 1;
@@ -348,7 +358,7 @@ impl Run<'_> {
             .get(relative)
             .map(|m| m.etag.clone())
             .unwrap_or_default();
-        let remote = self.unpack(self.remote.get(relative)?)?;
+        let remote = self.unpack(relative, self.remote.get(relative)?)?;
         if sha(&local) == sha(&remote) {
             // Stejný obsah na obou stranách: jen se to zapamatuje.
             self.remember(relative, &local, etag);
@@ -363,7 +373,9 @@ impl Run<'_> {
             && let Some(merged) = merge3(&base, ours, theirs)
         {
             write_atomic(&path, merged.as_bytes())?;
-            let new_etag = self.remote.put(relative, &self.pack(merged.as_bytes())?)?;
+            let new_etag = self
+                .remote
+                .put(relative, &self.pack(relative, merged.as_bytes())?)?;
             self.remember(relative, merged.as_bytes(), new_etag);
             self.report.merged += 1;
             return Ok(());
@@ -371,7 +383,7 @@ impl Run<'_> {
         // Střet: vzdálená verze se uloží vedle, místní se nahraje jako hlavní.
         let copy = self.conflict_copy(relative)?;
         write_atomic(&safe_local(self.root, &copy)?, &remote)?;
-        let new_etag = self.remote.put(relative, &self.pack(&local)?)?;
+        let new_etag = self.remote.put(relative, &self.pack(relative, &local)?)?;
         self.remember(relative, &local, new_etag);
         self.report.conflicts.push(copy);
         Ok(())
@@ -787,6 +799,30 @@ mod tests {
         let cipher2 = Cipher::new("silne-heslo-123").expect("platné");
         sync(other.path(), &remote, &options(Some(&cipher2), &[])).expect("synchronizace");
         assert_eq!(read(other.path(), "tajne.md"), "Velmi tajný text");
+        // Nešifrovaný soubor na serveru při zapnutém šifrování: odmítnut, ne přijat.
+        remote.set("podstrceny.md", b"obycejny text od serveru");
+        let fourth = tempfile::tempdir().expect("složka");
+        let cipher4 = Cipher::new("silne-heslo-123").expect("platné");
+        let report4 =
+            sync(fourth.path(), &remote, &options(Some(&cipher4), &[])).expect("synchronizace");
+        assert!(!fourth.path().join("podstrceny.md").exists());
+        assert!(
+            report4
+                .errors
+                .iter()
+                .any(|e| e.contains("podstrceny.md") && e.contains("není zašifrovaný"))
+        );
+        // Šifrový text přesunutý pod jiný název se neověří.
+        let moved = remote.raw("tajne.md").expect("soubor");
+        remote.set("jiny.md", &moved);
+        let fifth = tempfile::tempdir().expect("složka");
+        let cipher5 = Cipher::new("silne-heslo-123").expect("platné");
+        let report5 =
+            sync(fifth.path(), &remote, &options(Some(&cipher5), &[])).expect("synchronizace");
+        assert!(!fifth.path().join("jiny.md").exists());
+        assert!(report5.errors.iter().any(|e| e.contains("jiny.md")));
+        remote.files.lock().expect("zámek").remove("jiny.md");
+        remote.files.lock().expect("zámek").remove("podstrceny.md");
         // Špatné heslo: chyba souboru, nic se nepřepíše.
         let third = tempfile::tempdir().expect("složka");
         let wrong = Cipher::new("jine-heslo-123").expect("platné");

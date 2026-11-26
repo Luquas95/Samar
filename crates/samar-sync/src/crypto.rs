@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use chacha20poly1305::aead::rand_core::RngCore;
-use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng};
+use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use sha2::Sha256;
 
@@ -63,11 +63,13 @@ impl Cipher {
         Ok(*Key::from_slice(bytes))
     }
 
-    pub fn encrypt(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
+    /// Zašifruje `plain`; `aad` (cesta souboru) se připojí k ověření, takže šifrový text nejde
+    /// přesunout k jinému souboru.
+    pub fn encrypt(&self, aad: &[u8], plain: &[u8]) -> Result<Vec<u8>, String> {
         let cipher = ChaCha20Poly1305::new(&self.key(self.run_salt)?);
         let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
         let sealed = cipher
-            .encrypt(&nonce, plain)
+            .encrypt(&nonce, Payload { msg: plain, aad })
             .map_err(|_| "Šifrování selhalo.".to_owned())?;
         let mut out = Vec::with_capacity(MAGIC.len() + SALT + NONCE + sealed.len());
         out.extend_from_slice(MAGIC);
@@ -77,7 +79,7 @@ impl Cipher {
         Ok(out)
     }
 
-    pub fn decrypt(&self, data: &[u8]) -> Result<Vec<u8>, String> {
+    pub fn decrypt(&self, aad: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
         let rest = data
             .strip_prefix(MAGIC)
             .ok_or_else(|| "Soubor není zašifrovaný ve formátu Samaru.".to_owned())?;
@@ -89,7 +91,7 @@ impl Cipher {
         let mut salt_array = [0u8; SALT];
         salt_array.copy_from_slice(salt);
         ChaCha20Poly1305::new(&self.key(salt_array)?)
-            .decrypt(Nonce::from_slice(nonce), sealed)
+            .decrypt(Nonce::from_slice(nonce), Payload { msg: sealed, aad })
             .map_err(|_| "Dešifrování selhalo (špatné heslo, nebo poškozený soubor).".to_owned())
     }
 }
@@ -102,19 +104,19 @@ mod tests {
     fn round_trips_and_hides_the_content() {
         let cipher = Cipher::new("dlouhe-heslo").expect("platné");
         let sealed = cipher
-            .encrypt("Tajná poznámka".as_bytes())
+            .encrypt(b"a.md", "Tajná poznámka".as_bytes())
             .expect("zašifrováno");
         assert!(is_encrypted(&sealed));
         assert!(!String::from_utf8_lossy(&sealed).contains("Tajná"));
         assert_eq!(
-            cipher.decrypt(&sealed).expect("dešifrováno"),
+            cipher.decrypt(b"a.md", &sealed).expect("dešifrováno"),
             "Tajná poznámka".as_bytes()
         );
         // Každé zašifrování má jiný nonce.
         assert_ne!(
             sealed,
             cipher
-                .encrypt("Tajná poznámka".as_bytes())
+                .encrypt(b"a.md", "Tajná poznámka".as_bytes())
                 .expect("zašifrováno")
         );
     }
@@ -122,26 +124,40 @@ mod tests {
     #[test]
     fn another_run_with_the_same_password_can_decrypt() {
         let first = Cipher::new("dlouhe-heslo").expect("platné");
-        let sealed = first.encrypt(b"data").expect("zašifrováno");
+        let sealed = first.encrypt(b"a.md", b"data").expect("zašifrováno");
         let second = Cipher::new("dlouhe-heslo").expect("platné");
-        assert_eq!(second.decrypt(&sealed).expect("dešifrováno"), b"data");
+        assert_eq!(
+            second.decrypt(b"a.md", &sealed).expect("dešifrováno"),
+            b"data"
+        );
+    }
+
+    #[test]
+    fn ciphertext_cannot_be_moved_to_another_file() {
+        let cipher = Cipher::new("dlouhe-heslo").expect("platné");
+        let sealed = cipher.encrypt(b"a.md", b"obsah").expect("zašifrováno");
+        assert!(cipher.decrypt(b"b.md", &sealed).is_err());
+        assert_eq!(
+            cipher.decrypt(b"a.md", &sealed).expect("dešifrováno"),
+            b"obsah"
+        );
     }
 
     #[test]
     fn wrong_passwords_and_tampering_are_detected() {
         let cipher = Cipher::new("dlouhe-heslo").expect("platné");
-        let mut sealed = cipher.encrypt(b"data").expect("zašifrováno");
+        let mut sealed = cipher.encrypt(b"a.md", b"data").expect("zašifrováno");
         assert!(
             Cipher::new("jine-heslo!!")
                 .expect("platné")
-                .decrypt(&sealed)
+                .decrypt(b"a.md", &sealed)
                 .is_err()
         );
         let last = sealed.len() - 1;
         sealed[last] ^= 1;
-        assert!(cipher.decrypt(&sealed).is_err());
-        assert!(cipher.decrypt(b"nic").is_err());
-        assert!(cipher.decrypt(b"SAMARENC1kratke").is_err());
+        assert!(cipher.decrypt(b"a.md", &sealed).is_err());
+        assert!(cipher.decrypt(b"a.md", b"nic").is_err());
+        assert!(cipher.decrypt(b"a.md", b"SAMARENC1kratke").is_err());
         assert!(!is_encrypted(b"obycejny text"));
         assert!(Cipher::new("krátké").is_err());
     }
