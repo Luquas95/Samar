@@ -11,6 +11,7 @@ mod math_cache;
 pub(crate) mod state;
 mod syntax;
 mod tiles;
+mod touch;
 mod widget;
 
 pub use embeds::{EmbedKey, Embedded, display_lines, drop_leading_title};
