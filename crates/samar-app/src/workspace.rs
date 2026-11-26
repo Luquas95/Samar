@@ -1186,7 +1186,12 @@ impl Workspace {
     fn show(&mut self, relative: &str, editor: &mut EditorState) -> Result<(), String> {
         let showing = match &self.note {
             Some(note) => note.relative() == relative,
-            None => relative == HOME || relative == TASKS_VIEW || relative == GRAPH_VIEW,
+            None => {
+                relative == HOME
+                    || relative == TASKS_VIEW
+                    || relative == GRAPH_VIEW
+                    || samar_core::DocumentKind::of(relative).is_some()
+            }
         };
         if showing {
             return Ok(());
@@ -1205,7 +1210,11 @@ impl Workspace {
         if in_other_group {
             return Err("Poznámka je otevřená v druhém panelu.".into());
         }
-        if relative == HOME || relative == TASKS_VIEW || relative == GRAPH_VIEW {
+        if relative == HOME
+            || relative == TASKS_VIEW
+            || relative == GRAPH_VIEW
+            || samar_core::DocumentKind::of(relative).is_some()
+        {
             self.note = None;
             editor.replace_text("");
             editor.set_mode(self.config.editor_mode());
