@@ -28,6 +28,7 @@ fn is_script_language(language: &str) -> bool {
         || language == MERMAID_LANGUAGE
         || samar_script::DECLARATIVE.contains(&language)
         || language == samar_script::MAP_LANGUAGE
+        || language == "jira"
         || is_static_language(language)
 }
 

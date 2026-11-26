@@ -34,6 +34,15 @@ pub(super) struct Scripts {
     state: HashMap<(String, String), BTreeMap<String, String>>,
 }
 
+impl Scripts {
+    /// Zahodí výsledky bloků daného jazyka; spočítají se znovu při dalším `sync_scripts`.
+    pub(super) fn forget_language(&mut self, language: &str) {
+        let prefix = format!("{language}\n");
+        self.results
+            .retain(|(_, source), _| !source.starts_with(&prefix));
+    }
+}
+
 /// Co skript smí: číst poznámky vaultu, hledat v indexu a načíst modul z `.samar/scripts`.
 struct VaultHost {
     vault: Vault,
@@ -266,6 +275,10 @@ impl Samar {
         let open = self.editor.script_line(source);
         // Klíč bloku je „jazyk\nzdroj“; deklarativní bloky se nejdřív přeloží na JS.
         let (language, code) = source.split_once('\n').unwrap_or(("samar-js", source));
+        // Blok Jira: výsledek z Jira Cloud (stahuje se na pozadí).
+        if language == "jira" {
+            return (self.jira_view(code), Vec::new());
+        }
         // Blok Wasm rozšíření.
         if let Some(host) = self
             .extensions
