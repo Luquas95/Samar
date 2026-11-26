@@ -215,10 +215,12 @@ fn collect(
     Ok(())
 }
 
+/// Poznámka je soubor `.md`; kresba Excalidraw `.excalidraw.md` je dokument, ne poznámka.
 fn is_markdown(name: &str) -> bool {
     Path::new(name)
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        && !name.to_lowercase().ends_with(".excalidraw.md")
 }
 
 #[cfg(test)]

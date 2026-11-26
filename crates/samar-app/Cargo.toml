@@ -21,7 +21,7 @@ default = [
     "tags", "tables", "highlightr", "selection-toolbar", "note-toolbar", "emoji",
     "link-preview", "folder-notes", "templates", "daily-notes", "calendar", "linter", "history", "meta-edit",
     "note-composer", "importer", "scripts", "declarative", "extensions", "math", "mermaid",
-    "columns", "timeline", "statblock", "map", "graph",
+    "columns", "timeline", "statblock", "map", "graph", "canvas", "excalidraw", "drawio", "reader",
 ]
 word-count = []
 tasks = []
@@ -35,6 +35,10 @@ columns = []
 timeline = []
 statblock = []
 graph = []
+canvas = []
+excalidraw = []
+drawio = []
+reader = []
 map = ["scripts"]
 outline = []
 properties = []
@@ -64,12 +68,14 @@ fontdb = "0.24"
 iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 rfd = "0.17.2"
+samar-canvas.workspace = true
 samar-core.workspace = true
 samar-editor.workspace = true
 samar-graph.workspace = true
 samar-index.workspace = true
 samar-md.workspace = true
 samar-query.workspace = true
+samar-reader.workspace = true
 samar-render.workspace = true
 samar-script.workspace = true
 samar-template.workspace = true

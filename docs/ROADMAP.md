@@ -293,10 +293,10 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 
 ## Fáze 8: Plátno a dokumenty
 
-- [ ] Canvas: nekonečné plátno, karty poznámek, šipky, skupiny (formát `.canvas`)
-- [ ] Excalidraw: kreslení a čtení `.excalidraw.md` (Excalidraw)
-- [ ] draw.io: zobrazení a úprava `.drawio` / `.drawio.svg` (Diagrams)
-- [ ] PDF a EPUB čtečka s anotacemi uloženými v Markdownu (Annotator)
+- [x] Canvas: nekonečné plátno, karty poznámek, šipky, skupiny (formát `.canvas`)
+- [x] Excalidraw: kreslení a čtení `.excalidraw.md` (Excalidraw)
+- [x] draw.io: zobrazení a úprava `.drawio` / `.drawio.svg` (Diagrams)
+- [x] PDF a EPUB čtečka s anotacemi uloženými v Markdownu (Annotator)
 
 **Hotovo, když** se 8 existujících Excalidraw kreseb otevře a dá se v nich kreslit.
 

@@ -198,6 +198,7 @@ impl Samar {
         self.apply_vault_editor_mode();
         self.apply_vault_formatting();
         self.apply_vault_images();
+        self.load_doc_options();
         self.load_keymap();
         self.load_bars();
         self.load_tasks();
