@@ -10,11 +10,13 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/Luquas95/Samar"
 
 [workspace.dependencies]
+samar-canvas = { path = "crates/samar-canvas" }
 samar-core = { path = "crates/samar-core" }
 samar-graph = { path = "crates/samar-graph" }
 samar-md = { path = "crates/samar-md" }
 samar-index = { path = "crates/samar-index" }
 samar-query = { path = "crates/samar-query" }
+samar-reader = { path = "crates/samar-reader" }
 samar-editor = { path = "crates/samar-editor" }
 samar-render = { path = "crates/samar-render" }
 samar-script = { path = "crates/samar-script" }

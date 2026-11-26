@@ -15,7 +15,7 @@ use super::tasks::TaskCommand;
 use super::{MenuItem, Message, Samar};
 use crate::style;
 use crate::workspace::SplitDirection;
-use samar_core::Period;
+use samar_core::{DocumentKind, Period};
 
 /// Kolik výsledků je vidět najednou.
 const VISIBLE: usize = 12;
@@ -44,6 +44,8 @@ pub(crate) enum OverlayKind {
     History,
     /// Cíl sloučení otevřené poznámky.
     MergeTarget,
+    /// Soubor, který se přidá jako karta na plátno.
+    CanvasCard,
 }
 
 impl OverlayKind {
@@ -56,6 +58,7 @@ impl OverlayKind {
             Self::Template => "Vybrat šablonu…",
             Self::History => "Vybrat verzi k obnovení…",
             Self::MergeTarget => "Sloučit do poznámky…",
+            Self::CanvasCard => "Přidat na plátno soubor…",
         }
     }
 }
@@ -101,11 +104,14 @@ pub(crate) enum Command {
     TasksView,
     TimeView,
     GraphView,
+    NewCanvas,
+    NewExcalidraw,
+    NewDrawIo,
     Settings,
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 39] = [
+    pub(crate) const ALL: [Self; 42] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -144,6 +150,9 @@ impl Command {
         Self::TasksView,
         Self::TimeView,
         Self::GraphView,
+        Self::NewCanvas,
+        Self::NewExcalidraw,
+        Self::NewDrawIo,
         Self::Settings,
     ];
 
@@ -187,6 +196,9 @@ impl Command {
             Self::TasksView => "Úkoly: seznam, kanban, kalendář a agenda",
             Self::TimeView => "Čas: Pomodoro a měření času",
             Self::GraphView => "Graf: odkazy, lokální graf a radar",
+            Self::NewCanvas => "Nové plátno",
+            Self::NewExcalidraw => "Nová kresba Excalidraw",
+            Self::NewDrawIo => "Nový diagram draw.io",
             Self::Settings => "Nastavení…",
         }
     }
@@ -227,6 +239,9 @@ impl Command {
             Self::TasksView => "tasks-view",
             Self::TimeView => "time-view",
             Self::GraphView => "graph-view",
+            Self::NewCanvas => "new-canvas",
+            Self::NewExcalidraw => "new-excalidraw",
+            Self::NewDrawIo => "new-drawio",
             Self::Settings => "settings",
             _ => return None,
         })
@@ -272,6 +287,9 @@ impl Command {
             Self::TasksView => Message::OpenTasksView,
             Self::TimeView => Message::OpenTimeView,
             Self::GraphView => Message::OpenGraphView,
+            Self::NewCanvas => Message::NewDocument(DocumentKind::Canvas),
+            Self::NewExcalidraw => Message::NewDocument(DocumentKind::Excalidraw),
+            Self::NewDrawIo => Message::NewDocument(DocumentKind::DrawIo),
             Self::Settings => Message::OpenSettings,
         }
     }
@@ -335,6 +353,8 @@ enum Target {
     Snapshot(std::path::PathBuf),
     /// Poznámka, do které se otevřená sloučí.
     MergeInto(String),
+    /// Soubor, který se přidá na plátno.
+    CanvasCard(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -570,6 +590,32 @@ impl Samar {
                     })
                     .collect()
             }
+            OverlayKind::CanvasCard => {
+                let Some(workspace) = &self.workspace else {
+                    return Task::none();
+                };
+                workspace
+                    .vault()
+                    .list_files()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|path| {
+                        let lower = path.to_lowercase();
+                        lower.ends_with(".md")
+                            || lower.ends_with(".png")
+                            || lower.ends_with(".jpg")
+                            || lower.ends_with(".jpeg")
+                            || lower.ends_with(".pdf")
+                    })
+                    .map(|path| Entry {
+                        label: path.clone(),
+                        target: Target::CanvasCard(path),
+                        detail: String::new(),
+                        positions: Vec::new(),
+                        snippet: String::new(),
+                    })
+                    .collect()
+            }
             OverlayKind::Template => {
                 let Some(workspace) = &self.workspace else {
                     return Task::none();
@@ -675,7 +721,8 @@ impl Samar {
             | Target::Emoji(_)
             | Target::Template(_)
             | Target::Snapshot(_)
-            | Target::MergeInto(_) => true,
+            | Target::MergeInto(_)
+            | Target::CanvasCard(_) => true,
         }
     }
 
@@ -756,6 +803,10 @@ impl Samar {
                 let path = path.clone();
                 self.merge_into(&path);
                 Task::none()
+            }
+            Some(Target::CanvasCard(path)) => {
+                let path = path.clone();
+                self.update(Message::Doc(super::docs::DocMessage::AddFile(path)))
             }
             Some(Target::Template(name)) => {
                 let name = name.clone();
@@ -920,9 +971,10 @@ mod tests {
                 Target::Table(action) => action.label().to_owned(),
                 Target::Task(command) => command.label().to_owned(),
                 Target::Module(toggle) => toggle.id.to_owned(),
-                Target::Emoji(emoji) | Target::Template(emoji) | Target::MergeInto(emoji) => {
-                    emoji.clone()
-                }
+                Target::Emoji(emoji)
+                | Target::Template(emoji)
+                | Target::MergeInto(emoji)
+                | Target::CanvasCard(emoji) => emoji.clone(),
                 Target::Snapshot(file) => file.display().to_string(),
             })
             .collect()

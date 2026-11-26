@@ -67,6 +67,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "alloc-no-stdlib"
+version = "2.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc7bb162ec39d46ab1ca8c77bf72e890535becd1751bb45f64c597edb4c8c6b3"
+
+[[package]]
+name = "alloc-stdlib"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195"
+dependencies = [
+ "alloc-no-stdlib",
+]
+
+[[package]]
 name = "alloca"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -475,6 +490,27 @@ dependencies = [
  "futures-io",
  "futures-lite",
  "piper",
+]
+
+[[package]]
+name = "brotli"
+version = "8.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5cc91aac060a7a1e25823bdccbfb6af1875b88f17c6daac97894eed8207166b3"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
+ "brotli-decompressor",
+]
+
+[[package]]
+name = "brotli-decompressor"
+version = "5.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
 ]
 
 [[package]]
@@ -2259,6 +2295,7 @@ version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "24d285dc30731c8485de5fa732fbdf2b3affdf01e4da7c2135022ca6fa664bf6"
 dependencies = [
+ "brotli",
  "hayro-postscript",
 ]
 
@@ -3333,6 +3370,12 @@ dependencies = [
  "lyon_path",
  "num-traits",
 ]
+
+[[package]]
+name = "lz-str"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "39f3d72d77227090eed75ea331285a53726e78374a1f357ff5757702c23c70cc"
 
 [[package]]
 name = "mach2"
@@ -5175,12 +5218,14 @@ dependencies = [
  "iced_test",
  "image",
  "rfd",
+ "samar-canvas",
  "samar-core",
  "samar-editor",
  "samar-graph",
  "samar-index",
  "samar-md",
  "samar-query",
+ "samar-reader",
  "samar-render",
  "samar-script",
  "samar-template",
@@ -5191,6 +5236,18 @@ dependencies = [
  "tiny-skia 0.11.4",
  "toml 1.1.8+spec-1.1.0",
  "ureq",
+]
+
+[[package]]
+name = "samar-canvas"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "lz-str",
+ "roxmltree 0.21.2",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -5257,6 +5314,16 @@ dependencies = [
  "chrono",
  "samar-index",
  "samar-md",
+]
+
+[[package]]
+name = "samar-reader"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hayro",
+ "roxmltree 0.21.2",
+ "tempfile",
 ]
 
 [[package]]
