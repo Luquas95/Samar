@@ -718,7 +718,9 @@ impl DrawIoDoc {
         points.push(last);
         let style = cell.style();
         let id = cell.id().to_owned();
-        let mid = points[points.len() / 2];
+        // Popisek hrany leží uprostřed (u dvou bodů mezi nimi, ne na konci).
+        let (m1, m2) = (points[(points.len() - 1) / 2], points[points.len() / 2]);
+        let mid = [(m1[0] + m2[0]) / 2.0, (m1[1] + m2[1]) / 2.0];
         let mut line = Shape::new(
             id.clone(),
             Geometry::Path {

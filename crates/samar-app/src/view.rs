@@ -441,6 +441,13 @@ impl Samar {
             && tabs.active_path() == Some(crate::workspace::GRAPH_VIEW)
         {
             self.graph_view()
+        } else if !has_note
+            && self.workspace.is_some()
+            && let Some(path) = tabs
+                .active_path()
+                .filter(|p| samar_core::DocumentKind::of(p).is_some())
+        {
+            self.doc_view(path)
         } else if !has_note && self.workspace.is_some() {
             self.home_view()
         } else if is_active && has_note && self.board_note().is_some() {
@@ -627,6 +634,7 @@ impl Samar {
                 "Graf"
             } else {
                 let name = path.rsplit('/').next().unwrap_or(path);
+                // `.md` se neukazuje ani u kresby Excalidraw; ostatní dokumenty mají příponu.
                 name.strip_suffix(".md").unwrap_or(name)
             };
             let dirty = is_active && active && workspace.is_dirty(&self.editor);

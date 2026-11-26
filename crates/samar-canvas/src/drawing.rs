@@ -64,6 +64,16 @@ pub trait Drawing {
     /// Přepíše text prvku.
     fn set_text(&mut self, id: &str, text: &str) -> bool;
 
+    /// Soubor, který prvek odkazuje (karta souboru na plátně); dvojklik ho otevře.
+    fn open_target(&self, _id: &str) -> Option<String> {
+        None
+    }
+
+    /// Přidá kartu souboru (jen plátno) s levým horním rohem v `at`.
+    fn add_file_card(&mut self, _path: &str, _at: [f32; 2]) -> Option<String> {
+        None
+    }
+
     /// Přidá prvek nástrojem `tool`: `points` jsou body tažení (u tvarů první a poslední),
     /// `text` je obsah pro textové nástroje. Vrací id nového prvku.
     fn add(&mut self, tool: Tool, points: &[[f32; 2]], text: &str) -> Option<String>;

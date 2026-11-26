@@ -1,0 +1,88 @@
+{
+  "nodes": [
+    {
+      "id": "g1",
+      "type": "group",
+      "label": "Samar",
+      "x": -40,
+      "y": -60,
+      "width": 760,
+      "height": 420,
+      "color": "5"
+    },
+    {
+      "id": "n1",
+      "type": "text",
+      "text": "# Nápad\nPoznámkový nástroj bez pluginů",
+      "x": 0,
+      "y": 0,
+      "width": 260,
+      "height": 120,
+      "color": "4"
+    },
+    {
+      "id": "n2",
+      "type": "file",
+      "file": "README.md",
+      "x": 340,
+      "y": -20,
+      "width": 340,
+      "height": 200
+    },
+    {
+      "id": "n3",
+      "type": "file",
+      "file": "Základy.md",
+      "x": 340,
+      "y": 220,
+      "width": 340,
+      "height": 120
+    },
+    {
+      "id": "n4",
+      "type": "text",
+      "text": "Plátno je kopie formátu **JSON Canvas**",
+      "x": 0,
+      "y": 200,
+      "width": 260,
+      "height": 100,
+      "color": "6"
+    },
+    {
+      "id": "n5",
+      "type": "link",
+      "url": "https://jsoncanvas.org",
+      "x": 800,
+      "y": 60,
+      "width": 260,
+      "height": 80
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "fromNode": "n1",
+      "toNode": "n2",
+      "label": "vede k"
+    },
+    {
+      "id": "e2",
+      "fromNode": "n1",
+      "toNode": "n4",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "e3",
+      "fromNode": "n2",
+      "toNode": "n3",
+      "color": "1"
+    },
+    {
+      "id": "e4",
+      "fromNode": "n2",
+      "toNode": "n5",
+      "toEnd": "none"
+    }
+  ]
+}

@@ -25,6 +25,8 @@ mod board;
 mod completion;
 mod daily;
 mod diagram;
+mod docs;
+mod docs_view;
 mod extensions;
 mod find;
 mod format;
@@ -218,6 +220,8 @@ pub(crate) enum Message {
     OpenTasksView,
     OpenGraphView,
     Graph(graph::GraphMessage),
+    Doc(docs::DocMessage),
+    NewDocument(samar_core::DocumentKind),
     /// Zpráva pohledů na úkoly.
     View(views::ViewMessage),
     /// Zpráva nástěnky Kanban nad poznámkou.
@@ -382,6 +386,7 @@ pub(crate) struct Samar {
     /// Stav pohledů na úkoly (seznam, kanban, kalendář, agenda).
     views: views::Views,
     graph: graph::GraphState,
+    docs: docs::DocsState,
     /// Stav nástěnek Kanban (zobrazení jako Markdown, tažená karta).
     board: board::BoardState,
     /// Pomodoro a souhrn měření času.
@@ -512,6 +517,7 @@ impl Samar {
             tasks: tasks::Tasks::default(),
             views: views::Views::default(),
             graph: graph::GraphState::default(),
+            docs: docs::DocsState::default(),
             board: board::BoardState::default(),
             time: time::TimeState::default(),
             modules: modules::registry(),
@@ -652,6 +658,9 @@ impl Samar {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.update_message(message);
+        // Dokument aktivního tabu se načte (a PDF vykreslí) hned po přepnutí.
+        let docs = self.sync_docs();
+        let task = Task::batch([task, docs]);
         // Po každé změně textu, poznámky nebo panelu se přepočítají shody hledání.
         self.sync_find();
         // Nové bloky `samar-js` se spočítají (hotové výsledky jsou v paměti).
@@ -711,6 +720,7 @@ impl Samar {
                 if let Some(indexer) = &self.indexer {
                     indexer.apply(&events);
                 }
+                self.docs_vault_events(&events);
                 if let Some(workspace) = &mut self.workspace {
                     workspace.apply_events(&events, &mut self.editor);
                     // Po reloadu z disku nebo při konfliktu už není co automaticky ukládat.
@@ -762,6 +772,8 @@ impl Samar {
             Message::OpenTasksView => self.open_tasks_view(),
             Message::OpenGraphView => self.open_graph_view(),
             Message::Graph(message) => self.graph_message(message),
+            Message::Doc(message) => return self.doc_message(message),
+            Message::NewDocument(kind) => self.new_document(kind),
             Message::View(message) => self.view_message(message),
             Message::Board(message) => self.board_message(message),
             Message::Time(message) => self.time_message(message),
@@ -1756,6 +1768,57 @@ pub(crate) mod tests {
             let mut ui = iced_test::Simulator::with_size(
                 Settings::default(),
                 Size::new(1300.0, 900.0),
+                app.view(),
+            );
+            let snapshot = ui.snapshot(&app.theme()).expect("vykreslení selhalo");
+            let target = path.replace(".png", &format!("-{}.png", n + 1));
+            assert!(snapshot.matches_image(target).expect("uložení selhalo"));
+        }
+    }
+
+    /// Snímky plátna, kresby Excalidraw, diagramu draw.io, PDF a EPUBu.
+    #[test]
+    #[ignore = "ruční vizuální kontrola, píše screenshot"]
+    fn docs_screenshot() {
+        let path = std::env::var("SAMAR_SHOT").expect("nastav SAMAR_SHOT");
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/vault");
+        let dir = vault_dir(&[
+            ("README.md", "# Samar\nPoznámkový nástroj."),
+            ("Základy.md", "Základy práce."),
+        ]);
+        let files = [
+            "Plátno.canvas",
+            "Kresby/Architektura.excalidraw.md",
+            "Kresby/Vývojový diagram.excalidraw.md",
+            "Kresby/Diagram.drawio",
+            "Dokumenty/Ukazka.pdf",
+            "Dokumenty/Ukázka.epub",
+        ];
+        for file in files {
+            let target = dir.path().join(file);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::copy(format!("{root}/{file}"), target).unwrap();
+        }
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        for (n, file) in files.iter().enumerate() {
+            let _ = app.update(Message::OpenNote((*file).into()));
+            if let Some(docs::Content::Pdf(state)) = app.docs.docs.get_mut(*file) {
+                let page = state.pdf.render(0, 700.0).expect("strana");
+                state.image = Some(docs::PdfImage {
+                    page: 0,
+                    zoom: 1.0,
+                    size: Size::new(page.width as f32, page.height as f32),
+                    handle: iced::widget::image::Handle::from_rgba(
+                        page.width,
+                        page.height,
+                        page.rgba,
+                    ),
+                });
+            }
+            let mut ui = iced_test::Simulator::with_size(
+                Settings::default(),
+                Size::new(1300.0, 800.0),
                 app.view(),
             );
             let snapshot = ui.snapshot(&app.theme()).expect("vykreslení selhalo");
