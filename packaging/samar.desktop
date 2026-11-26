@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Samar
+GenericName=Poznámky
+Comment=Nativní Markdown poznámkový nástroj
+Exec=samar %F
+Icon=samar
+Terminal=false
+Categories=Office;TextEditor;
+MimeType=text/markdown;
+StartupWMClass=samar

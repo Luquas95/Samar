@@ -53,6 +53,17 @@ pub fn window_icon() -> Option<Icon> {
 mod tests {
     use super::*;
 
+    /// Zapíše ikonu zvětšenou na 256 × 256 (pro balíčky): `SAMAR_ICON_OUT=cesta.png cargo test … -- --ignored`.
+    #[test]
+    #[ignore = "píše soubor s ikonou pro balíčky"]
+    fn export_icon_png() {
+        let out = std::env::var("SAMAR_ICON_OUT").expect("nastav SAMAR_ICON_OUT");
+        let small = ::image::RgbaImage::from_raw(SIZE, SIZE, pixels()).expect("ikona");
+        let big =
+            ::image::imageops::resize(&small, 256, 256, ::image::imageops::FilterType::Nearest);
+        big.save(out).expect("zápis");
+    }
+
     #[test]
     fn icon_is_valid_for_the_window_system() {
         assert!(window_icon().is_some());
