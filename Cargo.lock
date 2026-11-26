@@ -5223,6 +5223,7 @@ dependencies = [
  "samar-editor",
  "samar-graph",
  "samar-index",
+ "samar-integrations",
  "samar-md",
  "samar-query",
  "samar-reader",
@@ -5293,6 +5294,15 @@ dependencies = [
  "samar-md",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "samar-integrations"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]

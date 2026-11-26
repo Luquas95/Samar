@@ -33,6 +33,7 @@ samar/
 │  ├─ samar-query    # dotazovací jazyk nad indexem (úkoly, tabulky, pohledy)
 │  ├─ samar-editor   # buffer (ropey), undo/redo, kurzory, IME, Live Preview dekorace
 │  ├─ samar-graph    # graf odkazů: model, filtry, silové rozložení, radar (bez UI)
+│  ├─ samar-integrations # AI agent jako podproces, Jira, import médií z veřejných API (bez UI)
 │  ├─ samar-canvas   # plátno (JSON Canvas), Excalidraw a draw.io jako scéna s úpravami (bez UI)
 │  ├─ samar-reader   # čtečka PDF (hayro) a EPUB, anotace v Markdownu (bez UI)
 │  ├─ samar-render   # nativní renderery bloků: mermaid, math, tabulky, timeline, statblock…
@@ -322,6 +323,7 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 | tabulky | text v sazbě zarovnaný do mřížky, editovatelný ([ADR 0017](adr/0017-tabulky-v-sazbe-a-advanced-tables.md)) |
 | obrázky | `image` crate, líné načítání, cache náhledů |
 | `canvas`, `excalidraw`, `drawio` | dokumenty `.canvas`, `.excalidraw(.md)` a `.drawio(.svg)` jako taby: společná scéna kreslená přes Iced canvas, úpravy s ukládáním po každé změně ([ADR 0037](adr/0037-platno-kresby-diagramy-a-ctecka.md)) |
+| `agent`, `jira`, `media-import` | panel AI agenta (podproces s vaultem jako pracovním adresářem), blok `jira`, tab Média; jen s globálním povolením ([ADR 0038](adr/0038-integrace-agent-jira-media.md)) |
 | `reader` | PDF (`hayro`) a EPUB po kapitolách; anotace v poznámce `<soubor>.anotace.md` ([ADR 0037](adr/0037-platno-kresby-diagramy-a-ctecka.md)) |
 
 ## Výkon: cíle

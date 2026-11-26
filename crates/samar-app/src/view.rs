@@ -443,6 +443,16 @@ impl Samar {
             self.graph_view()
         } else if !has_note
             && self.workspace.is_some()
+            && tabs.active_path() == Some(crate::workspace::AGENT_VIEW)
+        {
+            self.agent_view()
+        } else if !has_note
+            && self.workspace.is_some()
+            && tabs.active_path() == Some(crate::workspace::MEDIA_VIEW)
+        {
+            self.media_view()
+        } else if !has_note
+            && self.workspace.is_some()
             && let Some(path) = tabs
                 .active_path()
                 .filter(|p| samar_core::DocumentKind::of(p).is_some())
@@ -632,6 +642,10 @@ impl Samar {
                 "Úkoly"
             } else if path == crate::workspace::GRAPH_VIEW {
                 "Graf"
+            } else if path == crate::workspace::AGENT_VIEW {
+                "Agent"
+            } else if path == crate::workspace::MEDIA_VIEW {
+                "Média"
             } else {
                 let name = path.rsplit('/').next().unwrap_or(path);
                 // `.md` se neukazuje ani u kresby Excalidraw; ostatní dokumenty mají příponu.

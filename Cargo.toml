@@ -15,6 +15,7 @@ samar-core = { path = "crates/samar-core" }
 samar-graph = { path = "crates/samar-graph" }
 samar-md = { path = "crates/samar-md" }
 samar-index = { path = "crates/samar-index" }
+samar-integrations = { path = "crates/samar-integrations" }
 samar-query = { path = "crates/samar-query" }
 samar-reader = { path = "crates/samar-reader" }
 samar-editor = { path = "crates/samar-editor" }
