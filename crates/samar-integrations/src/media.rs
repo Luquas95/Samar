@@ -251,17 +251,27 @@ fn file_name(title: &str) -> String {
     }
 }
 
-/// Hodnota YAML: v uvozovkách, když je to potřeba.
+/// Hodnota YAML: v uvozovkách, když je to potřeba. Řídicí znaky (konec řádku, tabulátor…) se
+/// nikdy nepropustí: v hodnotě z cizího API by jinak mohly založit další klíče frontmatteru.
 fn yaml(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let value = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     let risky = value.is_empty()
-        || value.starts_with(|c: char| "-?:,[]{}#&*!|>'\"%@`".contains(c) || c.is_whitespace())
+        || value.starts_with(|c: char| "-?:,[]{}#&*!|>'\"%@`".contains(c))
         || value.contains(": ")
         || value.contains(" #")
-        || value.ends_with(char::is_whitespace);
+        || matches!(
+            value.as_str(),
+            "true" | "false" | "null" | "yes" | "no" | "on" | "off" | "~"
+        )
+        || value.parse::<f64>().is_ok();
     if risky {
         format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
     } else {
-        value.to_owned()
+        value
     }
 }
 
@@ -386,6 +396,38 @@ mod tests {
         ));
         assert!(text.contains("genres: [Drama, \"Sci-Fi: mix\"]"));
         assert!(text.contains("tags: [media/seriál]\n---\n# Dark: Návrat?\n\nČas.\n"));
+    }
+
+    #[test]
+    fn values_from_the_api_cannot_add_front_matter_keys() {
+        let item = Item {
+            kind: Kind::Movie,
+            title: "Film\ntype: evil\n---\n".into(),
+            year: None,
+            creator: Some("A\r\nstatus: hotovo".into()),
+            summary: String::new(),
+            genres: vec!["x\ty".into()],
+            url: "https://a/b\nc: d".into(),
+            cover: None,
+        };
+        let (_, text) = note_for(&item);
+        let front = text.split("---\n").nth(1).expect("frontmatter");
+        assert!(
+            front.lines().all(|l| l.starts_with("type: film")
+                || l.starts_with("title:")
+                || l.starts_with("creator:")
+                || l.starts_with("genres:")
+                || l.starts_with("url:")
+                || l.starts_with("status: chci")
+                || l.starts_with("tags:")),
+            "{front}"
+        );
+        assert_eq!(
+            front.lines().filter(|l| l.starts_with("status:")).count(),
+            1
+        );
+        assert_eq!(yaml("true"), "\"true\"");
+        assert_eq!(yaml("2024"), "\"2024\"");
     }
 
     #[test]

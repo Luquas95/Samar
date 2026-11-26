@@ -47,6 +47,16 @@ pub const HOME: &str = "";
 pub const TASKS_VIEW: &str = ":úkoly";
 /// Pseudo-cesta tabu s grafem odkazů a radarem.
 pub const GRAPH_VIEW: &str = ":graf";
+pub const AGENT_VIEW: &str = ":agent";
+pub const MEDIA_VIEW: &str = ":média";
+
+/// Je cesta tabu pohled aplikace (domů, úkoly, graf, agent, média), ne soubor?
+pub fn is_view(path: &str) -> bool {
+    matches!(
+        path,
+        HOME | TASKS_VIEW | GRAPH_VIEW | AGENT_VIEW | MEDIA_VIEW
+    )
+}
 
 const RECENT_FILE: &str = "recent.toml";
 const BOOKMARKS_FILE: &str = "bookmarks.toml";
@@ -1042,6 +1052,26 @@ impl Workspace {
         Ok(())
     }
 
+    /// Otevře tab s panelem AI agenta (nebo se na něj přepne).
+    pub fn open_agent_view(&mut self, editor: &mut EditorState) -> Result<(), String> {
+        if let Some(index) = self.tabs.index_of(AGENT_VIEW) {
+            return self.activate_tab(index, editor);
+        }
+        self.show(AGENT_VIEW, editor)?;
+        self.tabs.open_new(AGENT_VIEW);
+        Ok(())
+    }
+
+    /// Otevře tab s importem médií (nebo se na něj přepne).
+    pub fn open_media_view(&mut self, editor: &mut EditorState) -> Result<(), String> {
+        if let Some(index) = self.tabs.index_of(MEDIA_VIEW) {
+            return self.activate_tab(index, editor);
+        }
+        self.show(MEDIA_VIEW, editor)?;
+        self.tabs.open_new(MEDIA_VIEW);
+        Ok(())
+    }
+
     /// Druhý panel, je-li editor rozdělený.
     pub fn parked(&self) -> Option<&Group> {
         self.parked.as_ref()
@@ -1168,7 +1198,7 @@ impl Workspace {
         let Some(index) = self
             .parked
             .as_ref()
-            .filter(|_| relative != HOME && relative != TASKS_VIEW && relative != GRAPH_VIEW)
+            .filter(|_| !is_view(relative))
             .and_then(|group| group.tabs.index_of(relative))
         else {
             return Ok(None);
@@ -1186,12 +1216,7 @@ impl Workspace {
     fn show(&mut self, relative: &str, editor: &mut EditorState) -> Result<(), String> {
         let showing = match &self.note {
             Some(note) => note.relative() == relative,
-            None => {
-                relative == HOME
-                    || relative == TASKS_VIEW
-                    || relative == GRAPH_VIEW
-                    || samar_core::DocumentKind::of(relative).is_some()
-            }
+            None => is_view(relative) || samar_core::DocumentKind::of(relative).is_some(),
         };
         if showing {
             return Ok(());
@@ -1210,11 +1235,7 @@ impl Workspace {
         if in_other_group {
             return Err("Poznámka je otevřená v druhém panelu.".into());
         }
-        if relative == HOME
-            || relative == TASKS_VIEW
-            || relative == GRAPH_VIEW
-            || samar_core::DocumentKind::of(relative).is_some()
-        {
+        if is_view(relative) || samar_core::DocumentKind::of(relative).is_some() {
             self.note = None;
             editor.replace_text("");
             editor.set_mode(self.config.editor_mode());

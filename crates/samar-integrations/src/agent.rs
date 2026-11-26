@@ -53,6 +53,26 @@ impl Provider {
     }
 }
 
+/// Konfigurace agentů uložená přímo ve vaultu (hooky, příkazy, servery MCP). Agent spuštěný
+/// ve vaultu ji načte a může podle ní spouštět programy, proto se bere jako nedůvěryhodná.
+const PROJECT_CONFIG: [&str; 6] = [
+    ".claude",
+    ".codex",
+    ".opencode",
+    "opencode.json",
+    "opencode.jsonc",
+    ".mcp.json",
+];
+
+/// Které soubory a složky s konfigurací agentů v `cwd` leží.
+pub fn project_config(cwd: &Path) -> Vec<&'static str> {
+    PROJECT_CONFIG
+        .iter()
+        .copied()
+        .filter(|name| cwd.join(name).exists())
+        .collect()
+}
+
 /// Program s argumenty, připravený ke spuštění.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invocation {
@@ -386,6 +406,16 @@ mod tests {
             args: vec![],
         };
         assert!(Run::spawn(&inv, &std::env::temp_dir()).is_err());
+    }
+
+    #[test]
+    fn detects_agent_configuration_in_a_directory() {
+        let dir = std::env::temp_dir().join(format!("samar-agent-cfg-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".claude")).expect("složka");
+        std::fs::write(dir.join(".mcp.json"), "{}").expect("soubor");
+        assert_eq!(project_config(&dir), [".claude", ".mcp.json"]);
+        std::fs::remove_dir_all(&dir).expect("úklid");
+        assert!(project_config(&dir).is_empty());
     }
 
     #[test]

@@ -304,10 +304,10 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 
 ## Fáze 9: Integrace
 
-- [ ] Panel s AI agentem (Claude Code, Codex, OpenCode), vault jako pracovní adresář (Claudian, Copilot)
-- [ ] AI generování a přepis textu v editoru (Text Generator)
-- [ ] Blok `jira`: stav úkolů z Jiry (Jira Issue)
-- [ ] Import filmů, seriálů, her a hudby z API jako poznámek (Media DB)
+- [x] Panel s AI agentem (Claude Code, Codex, OpenCode), vault jako pracovní adresář (Claudian, Copilot)
+- [x] AI generování a přepis textu v editoru (Text Generator)
+- [x] Blok `jira`: stav úkolů z Jiry (Jira Issue)
+- [x] Import filmů, seriálů, her a hudby z API jako poznámek (Media DB)
 
 ---
 
