@@ -32,6 +32,8 @@ mod find;
 mod format;
 mod graph;
 mod importer;
+mod integrations;
+mod integrations_view;
 mod keys;
 mod links;
 mod maintenance;
@@ -221,6 +223,11 @@ pub(crate) enum Message {
     OpenGraphView,
     Graph(graph::GraphMessage),
     Doc(docs::DocMessage),
+    OpenAgentView,
+    OpenMediaView,
+    AgentRewrite,
+    JiraRefresh,
+    Integration(integrations::IntegrationMessage),
     NewDocument(samar_core::DocumentKind),
     /// Zpráva pohledů na úkoly.
     View(views::ViewMessage),
@@ -387,6 +394,7 @@ pub(crate) struct Samar {
     views: views::Views,
     graph: graph::GraphState,
     docs: docs::DocsState,
+    integ: integrations::Integrations,
     /// Stav nástěnek Kanban (zobrazení jako Markdown, tažená karta).
     board: board::BoardState,
     /// Pomodoro a souhrn měření času.
@@ -518,6 +526,7 @@ impl Samar {
             views: views::Views::default(),
             graph: graph::GraphState::default(),
             docs: docs::DocsState::default(),
+            integ: integrations::Integrations::default(),
             board: board::BoardState::default(),
             time: time::TimeState::default(),
             modules: modules::registry(),
@@ -653,6 +662,10 @@ impl Samar {
         if self.graph_animating() {
             subscriptions.push(Subscription::run_with(graph::FRAME, ticks));
         }
+        // Agent: čtení výstupu běžícího podprocesu.
+        if self.agent_running() {
+            subscriptions.push(Subscription::run_with(integrations::POLL, ticks));
+        }
         Subscription::batch(subscriptions)
     }
 
@@ -660,7 +673,8 @@ impl Samar {
         let task = self.update_message(message);
         // Dokument aktivního tabu se načte (a PDF vykreslí) hned po přepnutí.
         let docs = self.sync_docs();
-        let task = Task::batch([task, docs]);
+        let jira = self.drain_jira();
+        let task = Task::batch([task, docs, jira]);
         // Po každé změně textu, poznámky nebo panelu se přepočítají shody hledání.
         self.sync_find();
         // Nové bloky `samar-js` se spočítají (hotové výsledky jsou v paměti).
@@ -773,6 +787,11 @@ impl Samar {
             Message::OpenGraphView => self.open_graph_view(),
             Message::Graph(message) => self.graph_message(message),
             Message::Doc(message) => return self.doc_message(message),
+            Message::OpenAgentView => self.open_agent_view(),
+            Message::OpenMediaView => self.open_media_view(),
+            Message::AgentRewrite => self.agent_rewrite(),
+            Message::JiraRefresh => self.jira_refresh(),
+            Message::Integration(message) => return self.integration_message(message),
             Message::NewDocument(kind) => self.new_document(kind),
             Message::View(message) => self.view_message(message),
             Message::Board(message) => self.board_message(message),
@@ -790,6 +809,7 @@ impl Samar {
                 if self.graph_animating() {
                     self.graph.tick();
                 }
+                self.agent_poll();
                 if self.autosave.is_due(now) {
                     self.autosave.clear();
                     self.save();

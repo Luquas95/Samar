@@ -34,6 +34,9 @@ pub(crate) const CANVAS: &str = "canvas";
 pub(crate) const EXCALIDRAW: &str = "excalidraw";
 pub(crate) const DRAWIO: &str = "drawio";
 pub(crate) const READER: &str = "reader";
+pub(crate) const AGENT: &str = "agent";
+pub(crate) const JIRA: &str = "jira";
+pub(crate) const MEDIA_IMPORT: &str = "media-import";
 pub(crate) const OUTLINE: &str = "outline";
 pub(crate) const PROPERTIES: &str = "properties";
 pub(crate) const TAGS: &str = "tags";
@@ -340,6 +343,108 @@ pub(crate) fn reader_settings() -> Vec<Setting> {
             default: Value::Bool(false),
         },
     ]
+}
+
+/// Volby AI agenta; pořadí odpovídá čtení v `integrations`. Příkaz platí jen z globálního nastavení.
+pub(crate) fn agent_settings() -> Vec<Setting> {
+    vec![
+        Setting {
+            key: "agent.provider",
+            section: AGENT,
+            label: "Výchozí agent",
+            description: "Který program se spustí: Claude Code, Codex, nebo OpenCode. Musí být nainstalovaný a přihlášený.",
+            kind: Kind::Choice(&[
+                ("claude", "Claude Code"),
+                ("codex", "Codex"),
+                ("opencode", "OpenCode"),
+            ]),
+            default: Value::Text("claude".to_owned()),
+        },
+        Setting {
+            key: "agent.command",
+            section: AGENT,
+            label: "Vlastní příkaz agenta",
+            description: "Šablona příkazu s {prompt}, např. claude -p --permission-mode acceptEdits {prompt}. Prázdné = výchozí příkaz agenta. Platí jen v globálním nastavení, ne v config.toml vaultu (spouští program).",
+            kind: Kind::Text,
+            default: Value::Text(String::new()),
+        },
+        Setting {
+            key: "agent.trust-vault-config",
+            section: AGENT,
+            label: "Důvěřovat konfiguraci agentů ve vaultu",
+            description: "Agent načte nastavení z vaultu (.claude, .codex, .opencode, opencode.json, .mcp.json) a může podle něj spouštět programy. Dokud je vypnuto, agent se ve vaultu s takovou konfigurací nespustí. Platí jen v globálním nastavení.",
+            kind: Kind::Bool,
+            default: Value::Bool(false),
+        },
+    ]
+}
+
+/// Přihlášení k Jiře; platí jen v globálním nastavení.
+pub(crate) fn jira_settings() -> Vec<Setting> {
+    let text = |key: &'static str, label: &'static str, description: &'static str| Setting {
+        key,
+        section: JIRA,
+        label,
+        description,
+        kind: Kind::Text,
+        default: Value::Text(String::new()),
+    };
+    vec![
+        text(
+            "jira.url",
+            "Adresa Jiry",
+            "Např. https://firma.atlassian.net. Blok jira se připojí jen k této adrese. Platí jen v globálním nastavení.",
+        ),
+        text(
+            "jira.email",
+            "E-mail účtu Jiry",
+            "E-mail, ke kterému patří API token. Platí jen v globálním nastavení.",
+        ),
+        text(
+            "jira.token",
+            "API token Jiry",
+            "Token z id.atlassian.com. Ukládá se jen do globálního config.toml (nikdy do vaultu) a nevypisuje se.",
+        ),
+    ]
+}
+
+/// Povolení sítě pro import médií (výchozí vypnuto, jen globálně).
+pub(crate) fn media_settings() -> Vec<Setting> {
+    vec![Setting {
+        key: "media-import.network",
+        section: MEDIA_IMPORT,
+        label: "Hledat v internetových službách",
+        description: "Povolí dotazy na TVmaze, iTunes Search a Steam při importu médií. Platí jen v globálním nastavení, ne v config.toml vaultu.",
+        kind: Kind::Bool,
+        default: Value::Bool(false),
+    }]
+}
+
+fn agent(ctx: &mut ModuleCtx) {
+    ctx.command("agent-view", "AI agent: panel", "");
+    ctx.command("ai-rewrite", "AI: upravit výběr agentem…", "");
+    for setting in agent_settings() {
+        ctx.setting(setting);
+    }
+}
+
+fn jira(ctx: &mut ModuleCtx) {
+    ctx.block("jira");
+    ctx.command("jira-refresh", "Jira: obnovit bloky", "");
+    for setting in jira_settings() {
+        ctx.setting(setting);
+    }
+}
+
+fn media_import(ctx: &mut ModuleCtx) {
+    ctx.command(
+        "media-import",
+        "Import médií: film, seriál, hudba, hra…",
+        "",
+    );
+    for setting in media_settings() {
+        ctx.setting(setting);
+    }
 }
 
 fn canvas(ctx: &mut ModuleCtx) {
@@ -682,7 +787,7 @@ fn calendar(ctx: &mut ModuleCtx) {
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 38] = [
+    let all: [(bool, Builtin); 41] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -820,6 +925,42 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                     &[SCRIPTS],
                 ),
                 register: map,
+            },
+        ),
+        (
+            cfg!(feature = "agent"),
+            Builtin {
+                manifest: manifest(
+                    AGENT,
+                    "AI agent",
+                    "Panel s AI agentem (Claude Code, Codex, OpenCode) s vaultem jako pracovním adresářem a úprava výběru agentem. Spouští program z globálního nastavení.",
+                    &[],
+                ),
+                register: agent,
+            },
+        ),
+        (
+            cfg!(feature = "jira"),
+            Builtin {
+                manifest: manifest(
+                    JIRA,
+                    "Jira",
+                    "Blok ` ```jira `: stav úkolu (key) nebo výsledek dotazu JQL z Jira Cloud. Vyžaduje přihlášení v globálním nastavení.",
+                    &[SCRIPTS],
+                ),
+                register: jira,
+            },
+        ),
+        (
+            cfg!(feature = "media-import"),
+            Builtin {
+                manifest: manifest(
+                    MEDIA_IMPORT,
+                    "Import médií",
+                    "Tab Média: hledání filmů, seriálů, hudby a her ve veřejných službách a vytvoření poznámky. Vyžaduje povolení sítě v globálním nastavení.",
+                    &[],
+                ),
+                register: media_import,
             },
         ),
         (
