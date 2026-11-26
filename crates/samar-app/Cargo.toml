@@ -73,6 +73,7 @@ samar-core.workspace = true
 samar-editor.workspace = true
 samar-graph.workspace = true
 samar-index.workspace = true
+samar-integrations.workspace = true
 samar-md.workspace = true
 samar-query.workspace = true
 samar-reader.workspace = true
