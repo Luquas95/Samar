@@ -10,7 +10,11 @@ use iced::advanced::widget::{Tree, tree};
 use iced::advanced::{Renderer as _, Shell, Widget, mouse};
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key};
-use iced::{Background, Color, Element, Event, Length, Point, Rectangle, Size, Theme, window};
+use iced::{
+    Background, Color, Element, Event, Length, Point, Rectangle, Size, Theme, touch, window,
+};
+
+use super::touch::{Gesture, Touch};
 
 use samar_core::EditorMode;
 use samar_md::StatusKind;
@@ -221,6 +225,8 @@ struct Local {
     focus_epoch: u64,
     /// Odkaz pod myší, který čeká na náhled (nebo ho už ukázal).
     hover: Option<Hover>,
+    /// Dotyk prstem (Android).
+    touch: Touch,
 }
 
 #[derive(Debug)]
@@ -244,9 +250,152 @@ impl Default for Local {
             shift: false,
             ctrl: false,
             hover: None,
+            touch: Touch::default(),
             focus_epoch: 0,
         }
     }
+}
+
+impl<Message> EditorWidget<'_, Message> {
+    /// Předá událost prstu automatu gest; vrací, co z ní vzniklo. Při stisku naplánuje kontrolu
+    /// dlouhého stisku.
+    fn touch_gestures(
+        &self,
+        tree: &mut Tree,
+        event: &Event,
+        bounds: Rectangle,
+        shell: &mut Shell<'_, Message>,
+    ) -> Vec<Gesture> {
+        let local = tree.state.downcast_mut::<Local>();
+        let now = std::time::Instant::now();
+        let gestures = match event {
+            Event::Touch(touch::Event::FingerPressed { id, position }) => {
+                if !bounds.contains(*position) {
+                    local.focused = false;
+                    return Vec::new();
+                }
+                local.focused = true;
+                local
+                    .touch
+                    .pressed(id.0, relative_to(bounds, *position), now);
+                Vec::new()
+            }
+            Event::Touch(touch::Event::FingerMoved { id, position }) => {
+                local.touch.moved(id.0, relative_to(bounds, *position), now)
+            }
+            Event::Touch(touch::Event::FingerLifted { id, position }) => {
+                local
+                    .touch
+                    .released(id.0, relative_to(bounds, *position), now)
+            }
+            Event::Touch(touch::Event::FingerLost { id, .. }) => {
+                if local.touch.cancelled(id.0) {
+                    vec![Gesture::SelectEnd]
+                } else {
+                    Vec::new()
+                }
+            }
+            Event::Window(window::Event::RedrawRequested(at)) if local.touch.is_down() => {
+                local.touch.tick(*at)
+            }
+            _ => return Vec::new(),
+        };
+        if let Some(due) = local.touch.long_press_due() {
+            shell.request_redraw_at(due);
+        }
+        if matches!(event, Event::Touch(_)) {
+            shell.capture_event();
+        }
+        gestures
+    }
+
+    /// Stisk nebo uvolnění levého tlačítka myši v bodě `point` (vzhledem k prvku).
+    #[allow(clippy::too_many_arguments)] // předává se vše, co potřebuje `Widget::update`
+    fn mouse_at(
+        &mut self,
+        point: Point,
+        press: bool,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let event = Event::Mouse(if press {
+            mouse::Event::ButtonPressed(mouse::Button::Left)
+        } else {
+            mouse::Event::ButtonReleased(mouse::Button::Left)
+        });
+        let at = Point::new(point.x + bounds.x, point.y + bounds.y);
+        self.update(
+            tree,
+            &event,
+            layout,
+            mouse::Cursor::Available(at),
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    /// Provede gesto: klepnutí a dlouhý stisk jako kliky myši (aby platily i úkoly, odkazy a bloky),
+    /// tažení jako posun nebo rozšíření výběru, švihnutí jako akci pro aplikaci.
+    #[allow(clippy::too_many_arguments)] // předává se vše, co potřebuje `Widget::update`
+    fn apply_gesture(
+        &mut self,
+        gesture: Gesture,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        match gesture {
+            Gesture::Tap(point) => {
+                self.mouse_at(
+                    point, true, tree, layout, renderer, clipboard, shell, viewport,
+                );
+                self.mouse_at(
+                    point, false, tree, layout, renderer, clipboard, shell, viewport,
+                );
+            }
+            Gesture::LongPress(point) => {
+                // Dva rychlé stisky na témž místě jsou dvojklik: vybere slovo.
+                self.mouse_at(
+                    point, true, tree, layout, renderer, clipboard, shell, viewport,
+                );
+                self.mouse_at(
+                    point, true, tree, layout, renderer, clipboard, shell, viewport,
+                );
+            }
+            Gesture::Select(point) => {
+                shell.publish((self.on_action)(Action::Drag(point)));
+            }
+            Gesture::SelectEnd => {
+                self.mouse_at(
+                    Point::ORIGIN,
+                    false,
+                    tree,
+                    layout,
+                    renderer,
+                    clipboard,
+                    shell,
+                    viewport,
+                );
+            }
+            Gesture::Scroll(dy) => shell.publish((self.on_action)(Action::Scroll(-dy))),
+            Gesture::Swipe(direction) => shell.publish((self.on_action)(Action::Swipe(direction))),
+        }
+    }
+}
+
+/// Bod okna vzhledem k levému hornímu rohu prvku.
+fn relative_to(bounds: Rectangle, point: Point) -> Point {
+    Point::new(point.x - bounds.x, point.y - bounds.y)
 }
 
 impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Message> {
@@ -277,11 +426,21 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
         event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
-        _renderer: &iced::Renderer,
+        renderer: &iced::Renderer,
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
+        // Dotyk prstem se převádí na gesta a ta na události myši a akce editoru.
+        let gestures = self.touch_gestures(tree, event, layout.bounds(), shell);
+        let touch_event = matches!(event, Event::Touch(_));
+        for gesture in gestures {
+            self.apply_gesture(gesture, tree, layout, renderer, clipboard, shell, viewport);
+        }
+        if touch_event {
+            return;
+        }
+        let _ = viewport;
         // Klávesy a text, které už zpracoval jiný prvek (pole hledání nad editorem), sem nepatří.
         let local = tree.state.downcast_mut::<Local>();
         if local.focus_epoch != self.state.focus_epoch() {
