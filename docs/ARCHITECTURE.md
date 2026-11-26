@@ -330,6 +330,8 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 
 ## Výkon: cíle
 
+Naměřené hodnoty a postup měření: [PERFORMANCE.md](PERFORMANCE.md).
+
 - Studený start: < 300 ms
 - Otevření poznámky: < 16 ms (1 snímek)
 - Psaní: latence < 8 ms i u poznámek s 10 000 řádky

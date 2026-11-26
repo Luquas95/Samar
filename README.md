@@ -12,7 +12,9 @@ všechno potřebné je vestavěné, rychlé a laděné do jednoho vzhledu.
 
 Dokumentace:
 
+- [Uživatelská příručka](docs/USER_GUIDE.md)
 - [Architektura](docs/ARCHITECTURE.md)
+- [Výkon a benchmarky](docs/PERFORMANCE.md)
 - [Rozhodnutí (ADR)](docs/adr/README.md)
 - [Glosář pojmů](docs/GLOSSARY.md)
 - [Funkce (náhrada pluginů)](docs/FEATURES.md)

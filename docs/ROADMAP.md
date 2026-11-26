@@ -334,11 +334,11 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 
 ## Průběžně (všechny fáze)
 
-- [ ] ADR ke každému zásadnímu rozhodnutí (`docs/adr/`)
-- [ ] Každá nová funkce mimo jádro jako vypínatelný modul se sekcí v Nastavení
+- [x] ADR ke každému zásadnímu rozhodnutí (`docs/adr/`)
+- [x] Každá nová funkce mimo jádro jako vypínatelný modul se sekcí v Nastavení
 
-- [ ] Testy parseru a indexu proti `fixtures/vault/`
-- [ ] Benchmarky: start, otevření poznámky, latence psaní, fulltext
-- [ ] Profilování paměti (cíl < 100 MB v klidu)
-- [ ] Balíček pro Arch (PKGBUILD), AppImage
-- [ ] Uživatelská dokumentace
+- [x] Testy parseru a indexu proti `fixtures/vault/`
+- [x] Benchmarky: start, otevření poznámky, latence psaní, fulltext
+- [ ] Profilování paměti (cíl < 100 MB v klidu): postup v `docs/PERFORMANCE.md`, neměřeno (chybí okno)
+- [ ] Balíček pro Arch (PKGBUILD), AppImage: soubory v `packaging/`, nezkoušeno (chybí `makepkg` a `linuxdeploy`)
+- [x] Uživatelská dokumentace

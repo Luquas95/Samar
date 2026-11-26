@@ -1,0 +1,86 @@
+# Uživatelská příručka
+
+Samar je nativní Markdown poznámkový nástroj. Poznámky jsou obyčejné soubory `.md` ve složce (vaultu);
+Samar je jen čte, hledá v nich a upravuje. Nic se neukládá do uzavřené databáze.
+
+## První spuštění
+
+```sh
+cargo run --release -p samar-app            # nebo nainstalovaná binárka `samar`
+```
+
+Při prvním spuštění vyber složku s poznámkami („Otevřít jinou složku…“). Složka `.samar/` ve vaultu
+drží jen cache (index) a nastavení vaultu; smazat ji jde kdykoli. Ukázkový vault je v `fixtures/vault/`.
+
+## Základy
+
+- **Příkazová paleta** `Ctrl+P`: všechny příkazy, i ty bez zkratky. **Otevřít poznámku** `Ctrl+O`,
+  **hledat v poznámkách** `Ctrl+Shift+F`, **nastavení** `Ctrl+,`.
+- **Taby** (`Ctrl+Tab`, `Ctrl+W`), **zpět a vpřed** v historii (`Alt+←`, `Alt+→`), **druhý panel** (`F6`).
+- **Režimy editoru:** Live Preview (formátování se ukáže, značky zmizí mimo kurzor) a zdrojový režim,
+  přepíná `Ctrl+E`; **režim čtení** `Ctrl+Shift+E`.
+- **Hledat v poznámce** `Ctrl+F`, **nahradit** `Ctrl+H` (včetně regulárních výrazů).
+- Poznámka se ukládá sama; změnu z jiného programu Samar zachytí, a při souběžné úpravě nabídne volbu.
+
+## Psaní
+
+- Formátování: `Ctrl+B` tučně, `Ctrl+I` kurzívou, zvýraznění `Alt+Shift+1…4`, tabulky, úkoly `- [ ]`,
+  callouty `> [!note]`, kód v ohradách, `$$ vzorce $$`, diagramy ` ```mermaid `.
+- **Odkazy** `[[Poznámka]]`, `[[Poznámka#Nadpis]]`, `[[Poznámka|popisek]]`; našeptávač při psaní `[[`.
+  Přejmenování a přesun souboru aktualizují odkazy. **Embedy** `![[Poznámka]]` a obrázky.
+- **Tagy** `#tag`, `#projekt/podtag` a **vlastnosti** ve frontmatteru (YAML); panely Osnova, Vlastnosti
+  a Tagy jsou v pravém panelu.
+- **Šablony**, **denní, týdenní a měsíční poznámky**, linter, historie verzí, sloučení a extrakce poznámek:
+  v paletě příkazů.
+
+## Úkoly
+
+Řádky `- [ ] text 📅 2026-12-01 ⏫` jsou úkoly (termín, priorita, opakování). Příkaz „Úkoly“ otevře
+seznam, kanban, kalendář a agendu; blok ` ```tasks ` v poznámce ukáže výsledek dotazu. Pomodoro a měření
+času najdeš v pohledu „Čas“.
+
+## Bloky v poznámkách
+
+| Blok | K čemu |
+|---|---|
+| ` ```mermaid ` | diagramy (vývojový, sekvenční, třídní, ER, stavový, Gantt…), export do SVG a PNG |
+| ` ```columns `, ` ```timeline `, ` ```statblock ` | sloupce, osa událostí, karta příšery |
+| ` ```map ` | mapa poznámek se souřadnicemi (OpenStreetMap vyžaduje `map.network` v globálním nastavení) |
+| ` ```samar-js ` | skript v JavaScriptu (QuickJS) s přístupem k poznámkám |
+| ` ```jira ` | stav úkolů z Jiry (viz Integrace) |
+
+Příklady všech bloků jsou ve `fixtures/vault/`.
+
+## Pohledy
+
+- **Graf** (`Ctrl+Shift+G`): graf odkazů, lokální graf a radar podle témat a priority.
+- **Plátno, kresby, diagramy:** soubory `.canvas`, `.excalidraw(.md)` a `.drawio(.svg)` se otevřou
+  jako taby; kreslí se nástroji v liště (výběr, obdélník, elipsa, čára, šipka, tužka, text), změny
+  se ukládají hned a jdou vrátit. „Nové plátno“ a podobně: paleta příkazů.
+- **Čtečka:** `.pdf` a `.epub`; anotace se ukládají do poznámky `<soubor>.anotace.md`.
+
+## Integrace
+
+Vše, co spouští program nebo sahá na internet, se zapíná **jen v globálním nastavení**
+(`~/.config/samar/config.toml`), nikdy ve vaultu (cizí vault tak nemůže nic spustit):
+
+- **AI agent:** panel „AI agent“ spustí Claude Code, Codex nebo OpenCode s vaultem jako pracovním adresářem;
+  „AI: upravit výběr agentem…“ pošle vybraný text. Příkaz jde změnit (`agent.command`).
+- **Jira:** `[jira] url`, `email`, `token`; blok ` ```jira ` s `key: PROJ-1` nebo `jql: …`.
+- **Import médií:** tab „Média“, hledání seriálů, filmů, alb a her (`media-import.network`).
+- **Synchronizace (WebDAV/Nextcloud):** `[sync] url`, `user`, `password`; „Synchronizovat vault teď“
+  nebo po minutách. Konflikty se slučují po řádcích, jinak vznikne kopie „(konflikt …)“; obsah jde šifrovat.
+
+## Nastavení a zkratky
+
+- **Nastavení** (`Ctrl+,`) generuje UI ze schématu voleb; každý modul má svou sekci a jde vypnout.
+- Dvě vrstvy: **globální** (`~/.config/samar/config.toml`, platí všude) a **vault** (`.samar/config.toml`).
+  Volby, které spouští programy, sahají na síť nebo obsahují hesla, berou jen globální vrstvu.
+- **Zkratky** se mění v sekci `[keys]` (název akce = zkratka, např. `graph-view = "Ctrl+Shift+G"`).
+- **Téma:** AMOLED černá a zelená; vlastní téma v TOML, živý reload.
+
+## Když něco nefunguje
+
+- Index poznámek je jen cache: smaž `.samar/cache/` a Samar ho sestaví znovu.
+- Poznámka se neuloží: stavový řádek ukáže důvod (konflikt s diskem, práva).
+- Hlášení a nápady: issues na GitHubu (`Luquas95/Samar`).
