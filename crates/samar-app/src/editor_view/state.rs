@@ -111,6 +111,8 @@ pub enum Action {
     GotoLine(usize),
     /// Widget zkopíroval kód bloku, jehož úvodní ohrada je na řádku `usize`; tlačítko to ukáže.
     Copied(usize),
+    /// Švihnutí prstem do strany (`1` doprava, `-1` doleva); mění panely, editor ho jen předá.
+    Swipe(i8),
     /// Ctrl+D: vybere slovo, pak další výskyt vybraného textu.
     SelectNext,
     /// Escape: zruší všechny kurzory kromě primárního.
@@ -374,6 +376,8 @@ pub struct EditorState {
     links: RefCell<Option<LinkIndex>>,
     /// Odkaz, který má aplikace sledovat (klik v režimu čtení, Ctrl+klik).
     link_request: Option<LinkRequest>,
+    /// Poslední švihnutí, na které aplikace ještě nereagovala.
+    swipe: Option<i8>,
     /// Šipky nahoru a dolů, Enter, Tab a Escape patří otevřené nabídce, ne editoru.
     intercepts_keys: bool,
     /// Obsah embedů poznámek a ty, na které se už ptalo.
@@ -534,6 +538,7 @@ impl EditorState {
             styler,
             links: RefCell::new(None),
             link_request: None,
+            swipe: None,
             intercepts_keys: false,
             embeds: EmbedStore::default(),
             embeds_requested: HashSet::new(),
@@ -826,7 +831,11 @@ impl EditorState {
         let resize = matches!(action, Action::Resize(_) | Action::Scroll(_));
         if !matches!(
             action,
-            Action::Copied(_) | Action::Hover(_) | Action::Resize(_) | Action::Scroll(_)
+            Action::Copied(_)
+                | Action::Hover(_)
+                | Action::Resize(_)
+                | Action::Scroll(_)
+                | Action::Swipe(_)
         ) {
             self.copied = None;
         }
@@ -1005,6 +1014,7 @@ impl EditorState {
                 self.scroll_line_to_top(line);
             }
             Action::Copied(line) => self.copied = Some(line),
+            Action::Swipe(direction) => self.swipe = Some(direction),
             Action::Scroll(pixels) => self.scroll_by(pixels),
             Action::Resize(size) => self.resize(size),
         }
@@ -1571,6 +1581,11 @@ impl EditorState {
     /// Převezme změnu hoveru nad odkazem: `Some(Some(..))` najel, `Some(None)` odjel.
     pub fn take_hover(&mut self) -> Option<Option<HoverLink>> {
         self.hover_change.take()
+    }
+
+    /// Převezme švihnutí prstem, na které má reagovat aplikace.
+    pub fn take_swipe(&mut self) -> Option<i8> {
+        self.swipe.take()
     }
 
     /// Převezme žádost o sledování odkazu, kterou vyvolal klik.

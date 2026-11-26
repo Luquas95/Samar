@@ -315,10 +315,10 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 
 - [ ] Build Iced aplikace pro Android (aarch64), podepsané APK
 - [ ] Přístup k vaultu (úložiště aplikace / SAF)
-- [ ] Mobilní layout: šuplík se stromem, jeden panel
+- [x] Mobilní layout: šuplík se stromem, jeden panel
 - [ ] Dotykový editor: výběr textu, kontextové menu, lišta nad klávesnicí
 - [ ] IME: softwarová klávesnice, preedit, našeptávač (na desktopu ověřit i s fcitx5)
-- [ ] Gesta (swipe mezi panely)
+- [x] Gesta (swipe mezi panely)
 
 ---
 
