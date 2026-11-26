@@ -21,7 +21,7 @@ default = [
     "tags", "tables", "highlightr", "selection-toolbar", "note-toolbar", "emoji",
     "link-preview", "folder-notes", "templates", "daily-notes", "calendar", "linter", "history", "meta-edit",
     "note-composer", "importer", "scripts", "declarative", "extensions", "math", "mermaid",
-    "columns", "timeline", "statblock", "map", "graph", "canvas", "excalidraw", "drawio", "reader", "agent", "jira", "media-import",
+    "columns", "timeline", "statblock", "map", "graph", "canvas", "excalidraw", "drawio", "reader", "agent", "jira", "media-import", "sync",
 ]
 word-count = []
 tasks = []
@@ -40,6 +40,7 @@ excalidraw = []
 drawio = []
 reader = []
 agent = []
+sync = []
 jira = ["scripts"]
 media-import = []
 map = ["scripts"]
@@ -82,6 +83,7 @@ samar-query.workspace = true
 samar-reader.workspace = true
 samar-render.workspace = true
 samar-script.workspace = true
+samar-sync.workspace = true
 samar-template.workspace = true
 serde_json = "1.0.154"
 samar-theme.workspace = true

@@ -324,11 +324,11 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 
 ## Fáze 11: Synchronizace
 
-- [ ] WebDAV klient (Nextcloud na Xia přes Tailscale) (Remotely Save)
-- [ ] Inkrementální sync podle hashů a mtime
-- [ ] Řešení konfliktů (3-way merge textu, jinak kopie souboru)
-- [ ] Sync na pozadí, stav v UI
-- [ ] Šifrování volitelně
+- [x] WebDAV klient (Nextcloud na Xia přes Tailscale) (Remotely Save)
+- [x] Inkrementální sync podle hashů a mtime
+- [x] Řešení konfliktů (3-way merge textu, jinak kopie souboru)
+- [x] Sync na pozadí, stav v UI
+- [x] Šifrování volitelně
 
 ---
 
