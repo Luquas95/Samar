@@ -30,3 +30,10 @@ a odpověď jde vložit za kurzor, nebo místo výběru. Příkaz agenta se měn
 
 Příkaz „Import médií“ hledá seriály (TVmaze), filmy a alba (iTunes) a hry (Steam) a vytvoří
 poznámku, třeba `Média/Seriály/Dark.md`. Hledání se povoluje volbou `media-import.network`.
+
+## Synchronizace
+
+Příkaz „Synchronizovat vault (WebDAV) teď“ srovná vault s Nextcloudem. Adresa, uživatel a heslo
+aplikace se zadávají **jen v globálním nastavení** (`[sync] url`, `user`, `password`). Při změně téhož
+souboru na obou stranách se text sloučí po řádcích; když to nejde, vzdálená verze se uloží vedle jako
+`název (konflikt datum).md`. Šifrování obsahu zapíná `sync.encrypt` s heslem `sync.passphrase`.
