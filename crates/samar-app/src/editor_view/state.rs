@@ -517,7 +517,7 @@ impl EditorState {
                 scripts: scripts.clone(),
                 extensions: extensions.clone(),
             };
-            styler.rehighlight(&mut buffer, &env, 0, usize::MAX);
+            styler.rehighlight_lazy(&mut buffer, &env, 0, super::syntax::FIRST_WINDOW);
             styler.align_tables(&mut buffer, fs, &env);
             buffer.shape_until_scroll(fs, false);
         }
@@ -625,6 +625,28 @@ impl EditorState {
             scripts: self.scripts.clone(),
             extensions: self.extensions.clone(),
         }
+    }
+
+    /// Zbývají řádky dlouhé poznámky, které se ještě nezvýraznily?
+    pub fn highlight_pending(&self) -> bool {
+        self.styler.is_pending()
+    }
+
+    /// Zvýrazní další dávku řádků dlouhé poznámky. Vrací `true`, když ještě něco zbývá.
+    pub fn highlight_step(&mut self) -> bool {
+        if !self.styler.is_pending() {
+            return false;
+        }
+        let mut styler = std::mem::take(&mut self.styler);
+        let env = self.env();
+        let mut more = false;
+        self.with_buffer(|buffer, fs, _, _| {
+            more = styler.highlight_step(buffer, &env, super::syntax::STEP_LINES);
+            styler.align_tables(buffer, fs, &env);
+        });
+        self.styler = styler;
+        self.refresh_look();
+        more
     }
 
     /// Znovu obarví všechny řádky (po změně barev, písma nebo režimu).
@@ -2381,7 +2403,7 @@ impl EditorState {
                     styler.splice(first, end - first, inserted);
                     // Počet řádků po úpravě odpovídá jen u jedné úpravy; `rehighlight` si
                     // případný nesoulad opraví úplným přepočtem.
-                    styler.rehighlight(buffer, &env, first, inserted);
+                    styler.rehighlight_lazy(buffer, &env, first, inserted);
                 }
             }
             styler.align_tables(buffer, fs, &env);
