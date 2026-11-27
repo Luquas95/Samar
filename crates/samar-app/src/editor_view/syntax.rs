@@ -437,6 +437,22 @@ pub(super) struct Styler {
     math_pending: RefCell<BTreeSet<usize>>,
 }
 
+/// Kolik řádků se zvýrazní hned při otevření; zbytek dlouhé poznámky po dávkách.
+pub(super) const FIRST_WINDOW: usize = 400;
+/// Kolik řádků se zvýrazní v jedné dávce.
+pub(super) const STEP_LINES: usize = 500;
+
+/// Co má `Styler::highlight` přepočítat.
+#[derive(Debug, Clone, Copy)]
+enum Pass {
+    /// Změněná oblast a řádky, kterým se kvůli ní změnil stav.
+    Range { from: usize, count: usize },
+    /// Totéž, ale nikdy nepočítané řádky za oblastí se přeskočí.
+    Window { from: usize, count: usize },
+    /// Další dávka nepočítaných řádků.
+    Step(usize),
+}
+
 /// Výška závěrečné ohrady bloku kódu: jen odsazení panelu.
 const CODE_PAD: f32 = 6.0;
 /// Výška sbalených řádků: skoro nulová, ale řádek zůstane v sazbě.
@@ -879,25 +895,57 @@ impl Styler {
         }
     }
 
-    /// Přepočítá zvýraznění řádků od `from` (nejméně `count`, pak dokud se mění stav) a uloží ho
-    /// do sazby. Bez barev se nic neděje.
-    pub fn rehighlight(&mut self, buffer: &mut Buffer, env: &Env, from: usize, count: usize) {
+    /// Přepočítá zvýraznění řádků od `from` (nejméně `count`) a uloží ho do sazby; nepočítané
+    /// řádky za změněnou oblastí nechá na [`Styler::highlight_step`]: dlouhá poznámka se otevře hned a dobarví se po částech.
+    pub fn rehighlight_lazy(&mut self, buffer: &mut Buffer, env: &Env, from: usize, count: usize) {
+        self.highlight(buffer, env, Pass::Window { from, count });
+    }
+
+    /// Zbývají řádky, které se ještě nezvýraznily?
+    pub fn is_pending(&self) -> bool {
+        self.colors.is_some() && self.highlighter.is_pending()
+    }
+
+    /// Zvýrazní další dávku nejvýš `budget` řádků. Vrací `true`, když ještě něco zbývá.
+    pub fn highlight_step(&mut self, buffer: &mut Buffer, env: &Env, budget: usize) -> bool {
+        if self.colors.is_none() {
+            return false;
+        }
+        self.highlight(buffer, env, Pass::Step(budget));
+        self.highlighter.is_pending()
+    }
+
+    fn highlight(&mut self, buffer: &mut Buffer, env: &Env, pass: Pass) {
         if self.colors.is_none() {
             return;
         }
         if self.highlighter.len() != buffer.lines.len() || self.marks.len() != buffer.lines.len() {
             self.reset(buffer.lines.len());
-            return self.rehighlight(buffer, env, 0, usize::MAX);
+            return self.highlight(
+                buffer,
+                env,
+                Pass::Range {
+                    from: 0,
+                    count: usize::MAX,
+                },
+            );
         }
         let mut results = Vec::new();
         {
             let lines = &buffer.lines;
-            self.highlighter.update(
-                from,
-                count,
-                |index| lines[index].text().to_owned(),
-                |index, marks| results.push((index, marks)),
-            );
+            let text = |index: usize| lines[index].text().to_owned();
+            let emit = |index, marks| results.push((index, marks));
+            match pass {
+                Pass::Range { from, count } => {
+                    self.highlighter.update(from, count, text, emit);
+                }
+                Pass::Window { from, count } => {
+                    self.highlighter.update_lazy(from, count, text, emit);
+                }
+                Pass::Step(budget) => {
+                    self.highlighter.step(budget, text, emit);
+                }
+            }
         }
         // Rozsah bloku čte rozbor sousedních řádků, proto se nejdřív uloží všechny a pak se aplikují.
         let changed: Vec<usize> = results.iter().map(|(index, _)| *index).collect();
@@ -939,7 +987,7 @@ impl Styler {
             line.set_attrs_list(AttrsList::new(&env.family.attrs()));
         }
         self.reset(buffer.lines.len());
-        self.rehighlight(buffer, env, 0, usize::MAX);
+        self.rehighlight_lazy(buffer, env, 0, FIRST_WINDOW);
     }
 
     /// Znovu spočítá výšku řádků s obrázky (po změně šířky editoru). Vrací `true`, když nějaké jsou.
