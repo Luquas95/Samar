@@ -660,3 +660,34 @@ fn link_pairs_list_resolved_links_between_notes_once() {
         .to_vec();
     assert_eq!(pairs, expected);
 }
+
+/// Dvě spojení k téže databázi, která zapisují současně (indexer na pozadí a jiný zápis), si
+/// počkají; dřív to občas skončilo „database is locked“.
+#[test]
+fn concurrent_connections_wait_instead_of_failing_with_busy() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::open(dir.path()).unwrap();
+    for n in 0..60 {
+        fs::write(
+            dir.path().join(format!("n{n}.md")),
+            format!("# {n}\n#tag{n}\n"),
+        )
+        .unwrap();
+    }
+    // Databáze už existuje (první otevření dělá jediné spojení, jako při startu aplikace).
+    Index::open(&vault).unwrap().sync(&vault, &|_| {}).unwrap();
+    let workers: Vec<_> = (0..4)
+        .map(|_| {
+            let vault = vault.clone();
+            std::thread::spawn(move || {
+                for _ in 0..3 {
+                    let mut index = Index::open(&vault).unwrap();
+                    index.sync(&vault, &|_| {}).unwrap();
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+}

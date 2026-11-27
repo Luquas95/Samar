@@ -78,6 +78,8 @@ impl Index {
         }
         let conn = match open_connection(&db) {
             Ok(conn) => conn,
+            // Databázi drží jiné spojení: nemazat ji pod ním, ať se zápis zopakuje později.
+            Err(error) if is_busy(&error) => return Err(error.into()),
             Err(_) => {
                 // Poškozený nebo starý index nemá cenu opravovat, je to cache.
                 remove_database(&db);
@@ -255,15 +257,42 @@ impl Index {
     }
 }
 
+/// Je chyba jen „databáze je zamčená jiným spojením“ (ne poškození)?
+fn is_busy(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(e, _)
+            if matches!(e.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
 fn open_connection(db: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(db)?;
+    // Víc spojení k téže databázi (indexer na pozadí, dotazy, test) si má počkat, ne spadnout na
+    // „database is locked“.
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     )?;
-    let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if version == 0 {
-        schema::create(&conn)?;
-    } else if !schema::is_current(&conn)? {
+    let version =
+        |conn: &Connection| conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i32>(0));
+    if version(&conn)? == 0 {
+        // Dvě spojení k nové databázi: schéma smí vytvořit jen jedno, druhé si počká a uvidí hotové.
+        conn.execute_batch("BEGIN IMMEDIATE")?;
+        let created = if version(&conn)? == 0 {
+            schema::create(&conn)
+        } else {
+            Ok(())
+        };
+        match created {
+            Ok(()) => conn.execute_batch("COMMIT")?,
+            Err(error) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(error);
+            }
+        }
+    }
+    if !schema::is_current(&conn)? {
         return Err(rusqlite::Error::InvalidQuery);
     }
     // Rychlá kontrola, že databáze není poškozená.
