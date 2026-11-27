@@ -848,3 +848,82 @@ fn table_rows_mark_pipes_and_delimiters() {
     let (marks, _) = analyze_line("<!-- TBLFM: $2=$1 -->", State::Normal, false);
     assert!(marks.table_formula);
 }
+
+/// Zvýrazní všechno najednou, jako referenci pro líné počítání.
+fn all_at_once(lines: &[String]) -> Vec<LineMarks> {
+    let mut h = Highlighter::default();
+    h.reset(lines.len());
+    let mut out = vec![LineMarks::default(); lines.len()];
+    h.update(0, usize::MAX, |i| lines[i].clone(), |i, m| out[i] = m);
+    out
+}
+
+fn long_note() -> Vec<String> {
+    let mut lines = Vec::new();
+    for block in 0..40 {
+        lines.push(format!("# Nadpis {block}"));
+        lines.push("text s **tučným** a [[odkazem]]".to_owned());
+        lines.push("```rust".to_owned());
+        lines.push("let x = 1; // kód".to_owned());
+        lines.push("```".to_owned());
+        lines.push("- [ ] úkol".to_owned());
+    }
+    lines
+}
+
+#[test]
+fn lazy_open_computes_a_window_and_steps_finish_the_rest() {
+    let lines = long_note();
+    let expected = all_at_once(&lines);
+    let mut h = Highlighter::default();
+    h.reset(lines.len());
+    let mut got = vec![LineMarks::default(); lines.len()];
+    let first = h.update_lazy(0, 50, |i| lines[i].clone(), |i, m| got[i] = m);
+    assert_eq!(first, 50);
+    assert!(h.is_pending());
+    let mut rounds = 0;
+    while h.is_pending() {
+        let done = h.step(40, |i| lines[i].clone(), |i, m| got[i] = m);
+        assert!(done > 0 && done <= 40);
+        rounds += 1;
+    }
+    assert!(rounds > 1);
+    assert_eq!(got, expected);
+    assert_eq!(h.step(40, |i| lines[i].clone(), |_, _| {}), 0);
+}
+
+#[test]
+fn an_edit_during_lazy_open_waits_for_the_steps_and_ends_up_correct() {
+    let mut lines = long_note();
+    let mut h = Highlighter::default();
+    h.reset(lines.len());
+    let mut got = vec![LineMarks::default(); lines.len()];
+    h.update_lazy(0, 50, |i| lines[i].clone(), |i, m| got[i] = m);
+    // Odstraněná úvodní ohrada kódu změní stav všech řádků za ní.
+    lines[2] = "obyčejný řádek".to_owned();
+    h.splice(2, 1, 1);
+    h.update_lazy(2, 1, |i| lines[i].clone(), |i, m| got[i] = m);
+    assert!(h.is_pending());
+    while h.is_pending() {
+        h.step(33, |i| lines[i].clone(), |i, m| got[i] = m);
+    }
+    assert_eq!(got, all_at_once(&lines));
+}
+
+#[test]
+fn a_step_that_stops_midway_invalidates_the_next_computed_line() {
+    let lines = long_note();
+    let mut h = Highlighter::default();
+    h.reset(lines.len());
+    let mut got = vec![LineMarks::default(); lines.len()];
+    h.update(0, usize::MAX, |i| lines[i].clone(), |i, m| got[i] = m);
+    let mut edited = lines.clone();
+    edited[2] = "obyčejný řádek".to_owned();
+    h.splice(2, 1, 1);
+    // Přepočet jen krátké dávky nesmí nechat za sebou zastaralý stav.
+    h.step(3, |i| edited[i].clone(), |i, m| got[i] = m);
+    while h.is_pending() {
+        h.step(7, |i| edited[i].clone(), |i, m| got[i] = m);
+    }
+    assert_eq!(got, all_at_once(&edited));
+}

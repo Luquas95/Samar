@@ -1353,11 +1353,59 @@ impl Highlighter {
         from: usize,
         count: usize,
         line: impl Fn(usize) -> String,
+        emit: impl FnMut(usize, LineMarks),
+    ) -> usize {
+        self.run(from, count, false, usize::MAX, line, emit)
+    }
+
+    /// Jako [`Highlighter::update`], ale za změněnou oblastí se zastaví u prvního řádku, který
+    /// se ještě nikdy nepočítal: ten dopočítá [`Highlighter::step`]. Díky tomu se dlouhá
+    /// poznámka otevře po částech.
+    pub fn update_lazy(
+        &mut self,
+        from: usize,
+        count: usize,
+        line: impl Fn(usize) -> String,
+        emit: impl FnMut(usize, LineMarks),
+    ) -> usize {
+        self.run(from, count, true, usize::MAX, line, emit)
+    }
+
+    /// Je ještě co dopočítat (řádky, které se nikdy nepočítaly)?
+    pub fn is_pending(&self) -> bool {
+        self.ends.iter().any(Option::is_none)
+    }
+
+    /// Dopočítá nejvýš `budget` řádků od prvního nepočítaného. Vrací jejich počet (0, když
+    /// už není co počítat).
+    pub fn step(
+        &mut self,
+        budget: usize,
+        line: impl Fn(usize) -> String,
+        emit: impl FnMut(usize, LineMarks),
+    ) -> usize {
+        match self.ends.iter().position(Option::is_none) {
+            Some(from) => self.run(from, 0, false, budget.max(1), line, emit),
+            None => 0,
+        }
+    }
+
+    fn run(
+        &mut self,
+        from: usize,
+        count: usize,
+        lazy: bool,
+        limit: usize,
+        line: impl Fn(usize) -> String,
         mut emit: impl FnMut(usize, LineMarks),
     ) -> usize {
+        let region_end = from.saturating_add(count);
         let mut index = from;
         let mut done = 0;
         while index < self.ends.len() {
+            if lazy && index >= region_end && self.ends[index].is_none() {
+                break;
+            }
             let start = if index == 0 {
                 State::Normal
             } else {
@@ -1369,7 +1417,14 @@ impl Highlighter {
             let changed = self.ends[index].as_ref() != Some(&end);
             self.ends[index] = Some(end);
             index += 1;
-            if index >= from + count && !changed {
+            if index >= region_end && !changed {
+                break;
+            }
+            if done >= limit {
+                // Další řádek už nezná správný počáteční stav, musí se přepočítat.
+                if changed && let Some(next) = self.ends.get_mut(index) {
+                    *next = None;
+                }
                 break;
             }
         }
