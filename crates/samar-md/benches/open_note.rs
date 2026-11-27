@@ -4,7 +4,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use samar_md::{State, analyze_line, parse};
+use samar_md::{Highlighter, State, analyze_line, parse};
 
 fn note(lines: usize) -> String {
     let mut text = String::from("---\ntags: [projekt, test]\naliases: [Ukázka]\n---\n# Ukázka\n\n");
@@ -34,6 +34,21 @@ fn highlight_all(text: &str) -> usize {
     segments
 }
 
+/// Co editor spočítá před prvním snímkem: jen první okno řádků, zbytek jde po dávkách.
+fn highlight_first_window(text: &str, window: usize) -> usize {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut highlighter = Highlighter::default();
+    highlighter.reset(lines.len());
+    let mut segments = 0;
+    highlighter.update_lazy(
+        0,
+        window,
+        |i| lines[i].to_owned(),
+        |_, marks| segments += marks.segments.len(),
+    );
+    segments
+}
+
 fn open_note(c: &mut Criterion) {
     for lines in [200, 10_000] {
         let text = note(lines);
@@ -44,6 +59,12 @@ fn open_note(c: &mut Criterion) {
             &format!("zvýraznění poznámky ({lines} řádků)"),
             |b| {
                 b.iter(|| black_box(highlight_all(black_box(&text))));
+            },
+        );
+        c.bench_function(
+            &format!("první okno zvýraznění ({lines} řádků)"),
+            |b| {
+                b.iter(|| black_box(highlight_first_window(black_box(&text), 400)));
             },
         );
     }

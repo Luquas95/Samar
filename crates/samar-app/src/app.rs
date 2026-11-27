@@ -677,6 +677,10 @@ impl Samar {
         if self.graph_animating() {
             subscriptions.push(Subscription::run_with(graph::FRAME, ticks));
         }
+        // Dlouhá poznámka: zbytek zvýraznění se dopočítává po dávkách.
+        if self.editor.highlight_pending() {
+            subscriptions.push(Subscription::run_with(HIGHLIGHT_STEP, ticks));
+        }
         // Agent: čtení výstupu běžícího podprocesu.
         if self.agent_running() {
             subscriptions.push(Subscription::run_with(integrations::POLL, ticks));
@@ -833,6 +837,7 @@ impl Samar {
                 self.views.show(views::ViewKind::Time);
             }
             Message::Tick(now) => {
+                self.editor.highlight_step();
                 self.time_tick(now);
                 if self.graph_animating() {
                     self.graph.tick();
@@ -1372,6 +1377,9 @@ impl Samar {
         }
     }
 }
+
+/// Odstup dávek zvýraznění dlouhé poznámky.
+const HIGHLIGHT_STEP: Duration = Duration::from_millis(20);
 
 /// Pravidelné tikání pro kontrolu automatického ukládání. Iced bez `tokio` ani `smol` nemá
 /// časovač, proto tiká vlastní vlákno, které skončí, jakmile subscription zanikne.
