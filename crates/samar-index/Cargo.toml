@@ -25,3 +25,7 @@ tempfile = "3.27.0"
 [[bench]]
 name = "cold_start"
 harness = false
+
+[[bench]]
+name = "fulltext"
+harness = false
