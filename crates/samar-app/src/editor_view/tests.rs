@@ -1703,3 +1703,22 @@ fn statblock_block_draws_a_card_and_reports_yaml_errors() {
     let broken = live("úvod\n```statblock\nac: 15\n```\nkonec");
     assert!(texts(&broken).iter().any(|(t, _)| t.contains("name")));
 }
+
+#[test]
+fn a_long_note_is_colored_in_batches_and_ends_up_fully_colored() {
+    let text = "# Nadpis\n".repeat(1500);
+    let mut state = colored(&text);
+    // Hned po otevření je obarvené jen první okno, zbytek čeká na dávky.
+    assert_eq!(state.style_at(0, 0).0, Some((1, 1, 1)));
+    assert_eq!(state.style_at(1400, 0).0, None);
+    assert!(state.highlight_pending());
+    let mut batches = 0;
+    while state.highlight_step() {
+        batches += 1;
+        assert!(batches < 100, "dávky nekončí");
+    }
+    assert!(batches >= 1);
+    assert!(!state.highlight_pending());
+    assert_eq!(state.style_at(1400, 0).0, Some((1, 1, 1)));
+    assert_eq!(state.style_at(1499, 0).0, Some((1, 1, 1)));
+}
