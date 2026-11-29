@@ -72,6 +72,20 @@ const AUTOSAVE_POLL: Duration = Duration::from_millis(250);
 /// Takt odpočtu Pomodora a měření času.
 const CLOCK_TICK: Duration = Duration::from_secs(1);
 
+/// Nastavení okna specifické pro platformu: identifikátor aplikace (Wayland, X11).
+#[cfg(not(target_os = "android"))]
+fn platform_specific() -> window::settings::PlatformSpecific {
+    window::settings::PlatformSpecific {
+        application_id: "samar".into(),
+        ..Default::default()
+    }
+}
+
+#[cfg(target_os = "android")]
+fn platform_specific() -> window::settings::PlatformSpecific {
+    window::settings::PlatformSpecific::default()
+}
+
 pub fn run() -> iced::Result {
     let mut app = iced::application(Samar::new, Samar::update, Samar::view);
     for bytes in fonts::BUNDLED {
@@ -91,10 +105,7 @@ pub fn run() -> iced::Result {
             size: Size::new(1280.0, 800.0),
             min_size: Some(Size::new(640.0, 400.0)),
             icon: icon::window_icon(),
-            platform_specific: window::settings::PlatformSpecific {
-                application_id: "samar".into(),
-                ..Default::default()
-            },
+            platform_specific: platform_specific(),
             ..window::Settings::default()
         })
         .run()
@@ -485,8 +496,10 @@ impl Samar {
         }
 
         // `samar složka` otevře vault, `samar soubor.md` otevře složku souboru a v ní poznámku.
+        // Bez argumentu se vezme `SAMAR_VAULT` (na Androidu vault v úložišti aplikace).
         let task = std::env::args_os()
             .nth(1)
+            .or_else(|| std::env::var_os("SAMAR_VAULT").filter(|path| !path.is_empty()))
             .map_or_else(Task::none, |arg| app.open_from_argument(Path::new(&arg)));
         (app, task)
     }
@@ -1402,11 +1415,7 @@ fn ticks(interval: &Duration) -> impl Stream<Item = Message> + use<> {
 
 /// Dialog pro výběr složky vaultu; `None`, když ho uživatel zavře bez výběru.
 async fn pick_folder() -> Option<PathBuf> {
-    rfd::AsyncFileDialog::new()
-        .set_title("Otevřít složku jako vault")
-        .pick_folder()
-        .await
-        .map(|folder| folder.path().to_owned())
+    crate::dialogs::pick_folder("Otevřít složku jako vault").await
 }
 
 /// Levý panel | editor | pravý panel (pojmy podle docs/GLOSSARY.md).
