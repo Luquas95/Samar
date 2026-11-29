@@ -46,16 +46,15 @@ pub(crate) fn mermaid_block_at(text: &str, line: usize) -> Option<String> {
 }
 
 async fn save(bytes: Vec<u8>, extension: &'static str) -> Result<Option<PathBuf>, String> {
-    let Some(file) = rfd::AsyncFileDialog::new()
-        .set_title("Exportovat diagram")
-        .set_file_name(format!("diagram.{extension}"))
-        .add_filter(extension.to_uppercase(), &[extension])
-        .save_file()
-        .await
+    let Some(path) = crate::dialogs::save_file(
+        "Exportovat diagram",
+        &format!("diagram.{extension}"),
+        extension,
+    )
+    .await
     else {
         return Ok(None);
     };
-    let path = file.path().to_owned();
     std::fs::write(&path, bytes).map_err(|e| format!("Diagram se nepodařilo uložit: {e}"))?;
     Ok(Some(path))
 }

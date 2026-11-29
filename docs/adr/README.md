@@ -44,6 +44,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0038](0038-integrace-agent-jira-media.md) | Integrace: AI agent jako podproces, blok Jira a import médií, vše jen s globálním povolením | Přijato |
 | [0039](0039-android-dotyk-a-kompaktni-rozlozeni.md) | Android: dotykové ovládání editoru a kompaktní rozložení; stav sestavení pro telefon | Přijato |
 | [0040](0040-synchronizace-webdav.md) | Synchronizace vaultu přes WebDAV: plán podle hashů, 3-way merge, vlastní klient HTTP, šifrování | Přijato |
+| [0041](0041-android-sestaveni.md) | Android: sestavení APK, úpravy závislostí (Iced, trash, rfd, QuickJS) a omezení | Přijato |
 
 ## Jak přidat ADR
 
