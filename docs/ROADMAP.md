@@ -313,7 +313,7 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 
 ## Fáze 10: Android
 
-- [ ] Build Iced aplikace pro Android (aarch64), podepsané APK
+- [x] Build Iced aplikace pro Android (aarch64), podepsané APK (sestavení a podpis ověřeny, spuštění na telefonu ne; ADR 0041)
 - [ ] Přístup k vaultu (úložiště aplikace / SAF)
 - [x] Mobilní layout: šuplík se stromem, jeden panel
 - [ ] Dotykový editor: výběr textu, kontextové menu, lišta nad klávesnicí

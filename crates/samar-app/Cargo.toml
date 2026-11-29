@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lib]
+# `cdylib` je knihovna, kterou na Androidu načte aktivita (`android_main`).
+crate-type = ["lib", "cdylib"]
+
 [[bin]]
 name = "samar"
 path = "src/main.rs"
@@ -71,7 +75,6 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 fontdb = "0.24"
 iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-rfd = "0.17.2"
 samar-canvas.workspace = true
 samar-core.workspace = true
 samar-editor.workspace = true
@@ -91,6 +94,13 @@ toml = "1.1.8"
 tiny-skia = { version = "0.11.4", default-features = false, features = ["std", "simd"] }
 sha2 = "0.10.9"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rfd = "0.17.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+iced_winit = "0.14"
+winit = { version = "0.30", default-features = false, features = ["android-native-activity", "rwh_06"] }
 
 [dev-dependencies]
 iced_test = "0.14"
