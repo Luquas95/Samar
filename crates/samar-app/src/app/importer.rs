@@ -52,12 +52,12 @@ pub(crate) enum ImportMessage {
 }
 
 async fn pick_file() -> Option<PathBuf> {
-    rfd::AsyncFileDialog::new()
-        .set_title("Soubor k importu")
-        .add_filter("JSON a CSV", &["json", "csv", "tsv", "txt"])
-        .pick_file()
-        .await
-        .map(|file| file.path().to_owned())
+    crate::dialogs::pick_file(
+        "Soubor k importu",
+        "JSON a CSV",
+        &["json", "csv", "tsv", "txt"],
+    )
+    .await
 }
 
 /// Výchozí šablona názvu: sloupec „title“, „name“, „název“… nebo první.

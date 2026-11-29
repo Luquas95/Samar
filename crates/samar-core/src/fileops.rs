@@ -55,10 +55,34 @@ impl Vault {
         if fs::symlink_metadata(&path).is_err() {
             return Err(VaultError::Missing(relative.to_owned()));
         }
-        trash::delete(&path).map_err(|e| VaultError::Trash {
-            path: path.clone(),
+        self.discard(&path, relative)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn discard(&self, path: &Path, _relative: &str) -> Result<(), VaultError> {
+        trash::delete(path).map_err(|e| VaultError::Trash {
+            path: path.to_owned(),
             message: e.to_string(),
         })
+    }
+
+    /// Android nemá koš systému: soubor se přesune do skryté složky `.samar/trash` ve vaultu
+    /// (kopie se stejnou cestou; při kolizi se přidá číslo).
+    #[cfg(target_os = "android")]
+    fn discard(&self, path: &Path, relative: &str) -> Result<(), VaultError> {
+        let base = self.root().join(".samar").join("trash").join(relative);
+        let mut target = base.clone();
+        let mut n = 1;
+        while fs::symlink_metadata(&target).is_ok() {
+            let name = base
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            target = base.with_file_name(format!("{name}.{n}"));
+            n += 1;
+        }
+        create_parent(&target)?;
+        fs::rename(path, &target).map_err(|e| VaultError::io(path, e))
     }
 
     /// Jako [`Vault::resolve`], ale navíc odmítne cestu, jejíž existující předek vede přes
