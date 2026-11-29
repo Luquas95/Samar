@@ -18,6 +18,8 @@
     html_logo_url = "https://raw.githubusercontent.com/iced-rs/iced/9ab6923e943f784985e9ef9ca28b10278297225d/docs/logo.svg"
 )]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+// Vendorovaná kopie (ADR 0041): upstream kód se nepřepisuje, jen se tlumí varování nové verze futures.
+#![allow(deprecated)]
 pub use iced_debug as debug;
 pub use iced_program as program;
 pub use program::core;
