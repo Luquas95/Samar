@@ -44,3 +44,8 @@ strip = true
 # Rychlejší vývojové buildy: závislosti optimalizované, vlastní kód s debug info.
 [profile.dev.package."*"]
 opt-level = 2
+
+# Iced 0.14 nepředává winitu `AndroidApp`, bez něhož se na Androidu nevytvoří smyčka událostí.
+# Kopie iced_winit 0.14.1 (MIT) s jedinou změnou v `src/lib.rs` (`set_android_app`), ADR 0041.
+[patch.crates-io]
+iced_winit = { path = "vendor/iced_winit" }
