@@ -5,7 +5,7 @@ use std::sync::Arc;
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf as Syntax;
 use hayro::vello_cpu::color::palette::css::WHITE;
-use hayro::{RenderCache, RenderSettings, render};
+use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 
 use crate::ReaderError;
 
@@ -71,11 +71,11 @@ impl Pdf {
             page,
             &RenderCache::new(),
             &InterpreterSettings::default(),
-            &RenderSettings {
+            &RenderSettings::default(),
+            &PixmapSettings {
                 x_scale: scale,
                 y_scale: scale,
                 bg_color: WHITE,
-                ..RenderSettings::default()
             },
         );
         // Pozadí je bílé a neprůhledné, předmultiplikace tedy na barvy nemá vliv.
