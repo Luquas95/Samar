@@ -304,7 +304,7 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 - Hodí se na výkonnější věci: vlastní renderery bloků, importéry, integrace (Jira…).
 - Moduly se kompilují dopředu a ukládají do cache, takže start zůstává rychlý.
 - **Implementace** ([ADR 0032](adr/0032-wasm-rozsireni.md)): WIT `crates/samar-script/wit/samar-api.wit`,
-  host `samar_script::Extensions` (wasmtime 38, WASI p2 bez souborů, palivo a limity paměti),
+  host `samar_script::Extensions` (wasmtime 51, WASI p2 bez souborů, palivo a limity paměti),
   cache v `$XDG_CACHE_HOME/samar/wasm`, rozšíření v `.samar/extensions/*.wasm`; oprávnění
   `[extensions.název] read, write, network, sha256` jen v globálním `config.toml`;
   ukázka `extensions/samar-slova` (blok `slova`).

@@ -186,11 +186,9 @@ impl Extensions {
         }
         let engine = Engine::new(&config).map_err(|e| e.to_string())?;
         let mut linker = Linker::new(&engine);
-        // Nový Rust (std pro wasm32-wasip2) volá `wasi:cli/exit.exit-with-code`.
-        let mut options = wasmtime_wasi::p2::bindings::sync::LinkOptions::default();
-        options.cli_exit_with_code(true);
-        wasmtime_wasi::p2::add_to_linker_with_options_sync(&mut linker, &options)
-            .map_err(|e| e.to_string())?;
+        // Nový Rust (std pro wasm32-wasip2) volá `wasi:cli/exit.exit-with-code`; od WASI 0.2.12
+        // (wasmtime-wasi 4x) je stabilní a linkuje se vždy, bez zvláštní volby.
+        wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| e.to_string())?;
         Extension::add_to_linker::<State, wasmtime::component::HasSelf<State>>(
             &mut linker,
             |state| state,
