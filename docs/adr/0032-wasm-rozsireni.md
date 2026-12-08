@@ -27,7 +27,7 @@ už existují (ADR 0029, 0030).
 - **WIT `samar:api`** (`crates/samar-script/wit/samar-api.wit`): rozšíření importuje `host`
   (`pages`, `read-note`, `write-note`, `log`) a exportuje `blocks` (`languages`, `render`).
   `render` vrací JSON pole uzlů jako `samar-js` (varianta 1b).
-- **Host** (`samar_script::Extensions`, feature `wasm`): wasmtime 38 s Component Model,
+- **Host** (`samar_script::Extensions`, feature `wasm`): wasmtime 51 s Component Model,
   WASI p2 bez souborů, proměnných a standardních vstupů; každé vykreslení má vlastní instanci
   s palivem (čas) a limity (64 MB paměti, počty instancí, tabulek a pamětí).
 - **Cache** wasmtime (varianta 2b) ve složce uživatele (varianta 3b).
