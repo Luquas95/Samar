@@ -36,10 +36,17 @@ dbg_macro = "warn"
 todo = "warn"
 unwrap_used = "warn"
 
+# Release pro sestavení u uživatele (makepkg, cargo install): bez LTO a s paralelním generováním
+# kódu, aby se vešel do 8 GB RAM a využil všechna jádra (issue #106).
 [profile.release]
+strip = true
+
+# Distribuční build (AppImage, budoucí releasy z CI): nejmenší a nejrychlejší binárka za cenu
+# dlouhého a paměťově náročného linkování. `cargo build --profile dist`, výstup v `target/dist/`.
+[profile.dist]
+inherits = "release"
 lto = "thin"
 codegen-units = 1
-strip = true
 
 # Rychlejší vývojové buildy: závislosti optimalizované, vlastní kód s debug info.
 [profile.dev.package."*"]
