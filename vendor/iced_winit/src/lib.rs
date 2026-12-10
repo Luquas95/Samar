@@ -179,6 +179,10 @@ where
         /// řídicí příkazy (hlavně vytvoření okna) nezpracovávají (#113).
         #[cfg(target_os = "android")]
         resumed: bool,
+        /// Samar: winit na Androidu neposílá `ModifiersChanged`; stav se skládá ze stisků
+        /// modifikačních kláves (#125).
+        #[cfg(target_os = "android")]
+        modifiers: winit::keyboard::ModifiersState,
 
         #[cfg(target_arch = "wasm32")]
         canvas: Option<web_sys::HtmlCanvasElement>,
@@ -194,6 +198,8 @@ where
         system_theme: Some(system_theme_sender),
         #[cfg(target_os = "android")]
         resumed: false,
+        #[cfg(target_os = "android")]
+        modifiers: winit::keyboard::ModifiersState::empty(),
 
         #[cfg(target_arch = "wasm32")]
         canvas: None,
@@ -254,6 +260,12 @@ where
             window_id: winit::window::WindowId,
             event: winit::event::WindowEvent,
         ) {
+            // Samar: klávesy z Androidu převést na to, co čeká desktop (#118, #123, #125).
+            #[cfg(target_os = "android")]
+            let mut event = event;
+            #[cfg(target_os = "android")]
+            let modifiers_changed = self.android_keyboard(&mut event);
+
             #[cfg(target_os = "windows")]
             let is_move_or_resize = matches!(
                 event,
@@ -268,6 +280,19 @@ where
                     event,
                 }),
             );
+
+            #[cfg(target_os = "android")]
+            if let Some(modifiers) = modifiers_changed {
+                self.process_event(
+                    event_loop,
+                    Event::EventLoopAwakened(winit::event::Event::WindowEvent {
+                        window_id,
+                        event: winit::event::WindowEvent::ModifiersChanged(
+                            modifiers.into(),
+                        ),
+                    }),
+                );
+            }
 
             // TODO: Remove when unnecessary
             // On Windows, we emulate an `AboutToWait` event after every `Resized` event
@@ -314,6 +339,46 @@ where
     where
         F: Future<Output = ()>,
     {
+        /// Samar (Android): Enter a Tab chodí jako znaky `\n` a `\t`, systémové Zpět jako
+        /// `BrowserBack` a modifikátory bez `ModifiersChanged`. Převede klávesu na pojmenovanou
+        /// (Zpět = Escape) a vrátí nový stav modifikátorů, pokud se změnil.
+        #[cfg(target_os = "android")]
+        fn android_keyboard(
+            &mut self,
+            event: &mut winit::event::WindowEvent,
+        ) -> Option<winit::keyboard::ModifiersState> {
+            use winit::event::{ElementState, WindowEvent};
+            use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+            let key = match event {
+                WindowEvent::KeyboardInput { event, .. } => event,
+                WindowEvent::Focused(false) if !self.modifiers.is_empty() => {
+                    self.modifiers = ModifiersState::empty();
+                    return Some(self.modifiers);
+                }
+                _ => return None,
+            };
+            let named = match &key.logical_key {
+                Key::Character(c) if c == "\n" || c == "\r" => Some(NamedKey::Enter),
+                Key::Character(c) if c == "\t" => Some(NamedKey::Tab),
+                Key::Named(NamedKey::BrowserBack) => Some(NamedKey::Escape),
+                _ => None,
+            };
+            if let Some(named) = named {
+                key.logical_key = Key::Named(named);
+            }
+            let flag = match &key.logical_key {
+                Key::Named(NamedKey::Control) => ModifiersState::CONTROL,
+                Key::Named(NamedKey::Shift) => ModifiersState::SHIFT,
+                Key::Named(NamedKey::Alt | NamedKey::AltGraph) => ModifiersState::ALT,
+                Key::Named(NamedKey::Super | NamedKey::Meta) => ModifiersState::SUPER,
+                _ => return None,
+            };
+            let before = self.modifiers;
+            self.modifiers.set(flag, key.state == ElementState::Pressed);
+            (self.modifiers != before).then_some(self.modifiers)
+        }
+
         fn process_event(
             &mut self,
             event_loop: &winit::event_loop::ActiveEventLoop,
@@ -1155,6 +1220,15 @@ async fn run_instance<P>(
                         match window_event {
                             winit::event::WindowEvent::Resized(_) => {
                                 window.raw.request_redraw();
+                            }
+                            // Samar: klepnutí do pole, které už fokus má, musí znovu
+                            // vysunout klávesnici skrytou systémovým Zpět (#119).
+                            #[cfg(target_os = "android")]
+                            winit::event::WindowEvent::Touch(winit::event::Touch {
+                                phase: winit::event::TouchPhase::Ended,
+                                ..
+                            }) => {
+                                window.show_ime_again();
                             }
                             winit::event::WindowEvent::ThemeChanged(theme) => {
                                 let mode = conversion::theme_mode(theme);
