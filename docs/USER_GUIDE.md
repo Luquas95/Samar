@@ -9,8 +9,18 @@ Samar je jen čte, hledá v nich a upravuje. Nic se neukládá do uzavřené dat
 cargo run --release -p samar-app            # nebo nainstalovaná binárka `samar`
 ```
 
-Při prvním spuštění vyber složku s poznámkami („Otevřít jinou složku…“). Složka `.samar/` ve vaultu
-drží jen cache (index) a nastavení vaultu; smazat ji jde kdykoli. Ukázkový vault je v `fixtures/vault/`.
+Bez otevřeného vaultu ukáže Samar uvítací obrazovku:
+
+- **Vytvořit nový vault** založí složku `~/samar` s poznámkou `Vítej.md` (základy a zkratky)
+  a otevře ji. Existující složku nepřepíše, jen ji otevře.
+- **Vytvořit vault jinde…** totéž ve složce podle výběru.
+- **Otevřít existující složku…** pro složku s poznámkami, například vault z Obsidianu.
+- **Prohlédnout ukázkový vault** rozbalí ukázky všech syntaxí do `~/.local/share/samar/ukazka`
+  (upravené soubory při dalším otevření nepřepíše).
+- **Vaulty z Obsidianu** (z `~/.config/obsidian/obsidian.json`, i Flatpak) a **nedávné** vaulty
+  jdou otevřít jedním klikem.
+
+Složka `.samar/` ve vaultu drží jen cache (index) a nastavení vaultu; smazat ji jde kdykoli.
 
 ## Základy
 
