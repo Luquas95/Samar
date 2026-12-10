@@ -175,6 +175,10 @@ where
         receiver: mpsc::UnboundedReceiver<Control>,
         error: Option<Error>,
         system_theme: Option<oneshot::Sender<theme::Mode>>,
+        /// Samar: na Androidu nativní okno vzniká až s `resumed`; do té doby se
+        /// řídicí příkazy (hlavně vytvoření okna) nezpracovávají (#113).
+        #[cfg(target_os = "android")]
+        resumed: bool,
 
         #[cfg(target_arch = "wasm32")]
         canvas: Option<web_sys::HtmlCanvasElement>,
@@ -188,6 +192,8 @@ where
         receiver: control_receiver,
         error: None,
         system_theme: Some(system_theme_sender),
+        #[cfg(target_os = "android")]
+        resumed: false,
 
         #[cfg(target_arch = "wasm32")]
         canvas: None,
@@ -209,6 +215,26 @@ where
                         .unwrap_or_default(),
                 );
             }
+
+            // Samar: první `resumed` zpracuje odložené příkazy (vytvoření okna), každý
+            // další znovu vytvoří povrchy oken, která Android mezitím zrušil (#113, #114).
+            #[cfg(target_os = "android")]
+            if self.resumed {
+                self.process_event(event_loop, Event::Resumed);
+            } else {
+                self.resumed = true;
+                self.process_event(
+                    event_loop,
+                    Event::EventLoopAwakened(winit::event::Event::AboutToWait),
+                );
+            }
+        }
+
+        /// Samar: Android ruší nativní okno; do dalšího `resumed` se nekreslí (#114)
+        /// a aplikace dostane `Unfocused`, aby uložila rozpracované úpravy (#124).
+        #[cfg(target_os = "android")]
+        fn suspended(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+            self.process_event(event_loop, Event::Suspended);
         }
 
         fn new_events(
@@ -303,6 +329,8 @@ where
                 let poll = self.instance.as_mut().poll(&mut self.context);
 
                 match poll {
+                    #[cfg(target_os = "android")]
+                    task::Poll::Pending if !self.resumed => break,
                     task::Poll::Pending => match self.receiver.try_next() {
                         Ok(Some(control)) => match control {
                             Control::ChangeFlow(flow) => {
@@ -498,6 +526,12 @@ enum Event<Message: 'static> {
         on_open: oneshot::Sender<window::Id>,
     },
     EventLoopAwakened(winit::event::Event<Message>),
+    /// Samar (Android): nativní okna jsou zrušená, nekreslit.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    Suspended,
+    /// Samar (Android): nativní okna jsou zpět, povrchy se musí vytvořit znovu.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    Resumed,
     Exit,
 }
 
@@ -537,6 +571,8 @@ async fn run_instance<P>(
 
     let mut window_manager = WindowManager::new();
     let mut is_window_opening = !is_daemon;
+    // Samar: Android v pozadí nemá nativní okno (`Event::Suspended`).
+    let mut suspended = false;
 
     let mut compositor = None;
     let mut events = Vec::new();
@@ -738,6 +774,30 @@ async fn run_instance<P>(
                 let _ = on_open.send(id);
                 is_window_opening = false;
             }
+            Event::Suspended => {
+                suspended = true;
+                for (id, _window) in window_manager.iter_mut() {
+                    runtime.broadcast(subscription::Event::Interaction {
+                        window: id,
+                        event: core::Event::Window(window::Event::Unfocused),
+                        status: core::event::Status::Ignored,
+                    });
+                }
+            }
+            Event::Resumed => {
+                suspended = false;
+                if let Some(compositor) = compositor.as_mut() {
+                    for (_id, window) in window_manager.iter_mut() {
+                        let size = window.state.physical_size();
+                        window.surface = compositor.create_surface(
+                            window.raw.clone(),
+                            size.width,
+                            size.height,
+                        );
+                        window.raw.request_redraw();
+                    }
+                }
+            }
             Event::EventLoopAwakened(event) => {
                 match event {
                     event::Event::NewEvents(event::StartCause::Init) => {
@@ -793,6 +853,11 @@ async fn run_instance<P>(
                         event: event::WindowEvent::RedrawRequested,
                         ..
                     } => {
+                        // Samar: bez nativního okna (Android v pozadí) se nekreslí.
+                        if suspended {
+                            continue;
+                        }
+
                         let Some(mut current_compositor) = compositor.as_mut()
                         else {
                             continue;
