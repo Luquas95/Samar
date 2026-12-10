@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream, StreamExt};
-use iced::widget::{pane_grid, stack};
+use iced::widget::{container, pane_grid, stack};
 use iced::{Element, Length, Settings, Size, Subscription, Task, Theme, stream, window};
 use samar_core::{Autosave, EditorMode, Keymap, RecentVaults, VaultEvent};
 use samar_index::{IndexEvent, Indexer, Progress};
@@ -866,7 +866,12 @@ impl Samar {
             Message::OpenGraphView => self.open_graph_view(),
             Message::Graph(message) => self.graph_message(message),
             Message::Doc(message) => return self.doc_message(message),
-            Message::WindowSized(size) => self.mobile.resized(size),
+            Message::WindowSized(size) => {
+                // Na Androidu chodí změna okrajů (klávesnice, lišty) jako změna velikosti.
+                #[cfg(target_os = "android")]
+                self.mobile.set_insets(iced_winit::android_insets());
+                self.mobile.resized(size);
+            }
             Message::Drawer(side) => self.mobile.drawer = side,
             Message::TouchStarted(point, at) => self.mobile.touch = Some((point, at)),
             Message::TouchEnded(point, at) => {
@@ -1451,6 +1456,18 @@ impl Samar {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        let screen = self.screen_view();
+        if self.mobile.insets == iced::Padding::ZERO {
+            return screen;
+        }
+        // Obsah se drží mimo systémové lišty a klávesnici, okraje mají barvu panelu.
+        container(screen)
+            .padding(self.mobile.insets)
+            .style(|_| style::panel(&self.theme))
+            .into()
+    }
+
+    fn screen_view(&self) -> Element<'_, Message> {
         let panes: Element<'_, Message> = if self.mobile.compact() {
             self.compact_view()
         } else {

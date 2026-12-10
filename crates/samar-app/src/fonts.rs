@@ -19,6 +19,10 @@ pub const BUNDLED: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/LiberationSans-BoldItalic.ttf"),
 ];
 
+/// Složka systémových písem Androidu (Roboto, Noto včetně symbolů a emoji).
+#[cfg(target_os = "android")]
+const ANDROID_FONTS: &str = "/system/fonts";
+
 pub fn default_font() -> Font {
     Font::with_name(DEFAULT_FAMILY)
 }
@@ -45,6 +49,14 @@ impl SystemFonts {
         let mut system = font_system().write().expect("zámek písem je otrávený");
         for bytes in BUNDLED {
             system.load_font(Cow::Borrowed(bytes));
+        }
+        // Na Androidu `load_system_fonts` nic nenajde a cosmic-text nemá záložní seznam, takže
+        // znaky mimo Liberation Sans (šipky, emoji úkolů) by byly prázdné obdélníky (#121).
+        // Písma ze systému se jen namapují, nenačítají se celá do paměti.
+        #[cfg(target_os = "android")]
+        {
+            db.load_fonts_dir(ANDROID_FONTS);
+            system.raw().db_mut().load_fonts_dir(ANDROID_FONTS);
         }
         Self { db }
     }
