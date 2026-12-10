@@ -1045,6 +1045,32 @@ fn ctrl_click_on_a_link_requests_a_new_tab_and_elsewhere_adds_a_cursor() {
 }
 
 #[test]
+fn tapping_a_rendered_link_follows_it_in_live_preview() {
+    let text = "abcdefghij\nViz [[Samar]] konec";
+    let mut state = state(text);
+    let x0 = point_of(&mut state, 0).x;
+    let width = point_of(&mut state, 1).x - x0;
+    let y = point_of(&mut state, 12).y;
+    // Kurzor na prvním řádku: odkaz na druhém je vykreslený („Viz Samar konec“).
+    state.select_range(0..0);
+    let on_link = Point::new(x0 + width * 6.0, y);
+    assert!(state.tap_link(on_link).is_some());
+    state.apply(Action::FollowLink(on_link));
+    let request = state.take_link_request().expect("žádost o otevření");
+    assert!(!request.new_tab);
+    assert_eq!(request.link.target, "Samar");
+
+    // Na řádku s kurzorem je vidět zdroj, klepnutí patří úpravám.
+    state.select_range(12..12);
+    assert!(state.tap_link(Point::new(x0 + width * 7.0, y)).is_none());
+
+    // Mimo Live Preview klepnutí odkaz neotevírá (čtení ho otevře klikem).
+    state.select_range(0..0);
+    state.set_mode(EditorMode::Source);
+    assert!(state.tap_link(on_link).is_none());
+}
+
+#[test]
 fn plain_click_follows_links_only_in_reading_mode() {
     let text = "Viz [[Samar]] a [text](Jiná.md)";
     let mut state = state(text);

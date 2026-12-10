@@ -82,6 +82,7 @@ where
                 redraw_at: None,
                 preedit: None,
                 ime_state: None,
+                ime_reshow: false,
             },
         );
 
@@ -173,6 +174,8 @@ where
     pub redraw_at: Option<Instant>,
     preedit: Option<Preedit<P::Renderer>>,
     ime_state: Option<(Rectangle, input_method::Purpose)>,
+    /// Samar: příští povolení IME znovu vysune klávesnici, i když už povolené je (#119).
+    ime_reshow: bool,
 }
 
 impl<P, C> Window<P, C>
@@ -279,9 +282,10 @@ where
         cursor: Rectangle,
         purpose: input_method::Purpose,
     ) {
-        if self.ime_state.is_none() {
+        if self.ime_state.is_none() || self.ime_reshow {
             self.raw.set_ime_allowed(true);
         }
+        self.ime_reshow = false;
 
         if self.ime_state != Some((cursor, purpose)) {
             self.raw.set_ime_cursor_area(
@@ -294,7 +298,14 @@ where
         }
     }
 
+    /// Samar: po klepnutí vyžádá klávesnici znovu, pokud pole s fokusem IME dál chce.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn show_ime_again(&mut self) {
+        self.ime_reshow = true;
+    }
+
     fn disable_ime(&mut self) {
+        self.ime_reshow = false;
         if self.ime_state.is_some() {
             self.raw.set_ime_allowed(false);
             self.ime_state = None;

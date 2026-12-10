@@ -838,10 +838,24 @@ impl Samar {
         };
 
         let cursor = self.editor.editor().cursor();
-        let mut items = vec![part(
+        let mut items = Vec::new();
+        // Paleta příkazů pro dotyk a zařízení bez klávesnice (#125); s klávesnicí Ctrl+P.
+        if self.workspace.is_some() {
+            let theme = self.theme.clone();
+            items.push(
+                button(text("Příkazy").font(font).size(size))
+                    .padding(0)
+                    .on_press(Message::OpenOverlay(
+                        crate::app::palette::OverlayKind::Palette,
+                    ))
+                    .style(move |_, status| style::flat_button(&theme, true, status))
+                    .into(),
+            );
+        }
+        items.push(part(
             format!("Ř {}, S {}", cursor.line + 1, cursor.column + 1),
             style::color(colors.muted),
-        )];
+        ));
         if let Some(count) = self.word_count_text() {
             items.push(part(count, style::color(colors.muted)));
         }
