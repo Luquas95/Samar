@@ -84,6 +84,8 @@ pub enum Action {
     Hover(Option<HoverLink>),
     /// Ctrl+klik: na odkazu ho otevře v novém tabu, jinak přidá kurzor.
     AddCursor(Point),
+    /// Klepnutí prstem na vykreslený odkaz v Live Preview: otevře ho (#122).
+    FollowLink(Point),
     /// Ctrl+Alt+šipka: přidá kurzor o řádek výš (`-1`) nebo níž (`1`).
     AddCursorVertical(i8),
     /// Klik na zaškrtávátko úkolu: přepne stav na další (`[ ]` → `[x]` → `[ ]`, `[/]` → `[x]`…),
@@ -976,6 +978,14 @@ impl EditorState {
                 self.editor.add_cursor(index);
                 self.goal_x = None;
             }
+            Action::FollowLink(point) => {
+                if let Some(span) = self.tap_link(point) {
+                    self.link_request = Some(LinkRequest {
+                        link: span.link,
+                        new_tab: false,
+                    });
+                }
+            }
             Action::AddCursorVertical(delta) => {
                 self.editor.add_cursor_vertical(isize::from(delta));
                 self.keep_cursor_visible();
@@ -1437,6 +1447,25 @@ impl EditorState {
             *cache = Some(LinkIndex::build(&self.editor.text(), revision));
         }
         cache.as_ref()?.at(index).cloned()
+    }
+
+    /// Odkaz, který klepnutí prstem v bodě otevře: jen v Live Preview a jen vykreslený, tedy
+    /// mimo řádek s kurzorem (tam je vidět zdroj a klepnutí do něj patří úpravám). V režimu
+    /// čtení odkazy otvírá už obyčejný klik.
+    pub fn tap_link(&self, point: Point) -> Option<LinkSpan> {
+        if self.mode() != EditorMode::LivePreview
+            || point.x < 0.0
+            || point.y < 0.0
+            || point.x > self.viewport.width
+        {
+            return None;
+        }
+        let index = self.index_at(point);
+        let line = self.editor.buffer().position(index).line;
+        if line == self.editor.cursor().line {
+            return None;
+        }
+        self.link_at(index)
     }
 
     /// Odkaz pod bodem (relativním k widgetu).
