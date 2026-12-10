@@ -83,7 +83,7 @@ fn platform_specific() -> window::settings::PlatformSpecific {
 
 #[cfg(target_os = "android")]
 fn platform_specific() -> window::settings::PlatformSpecific {
-    window::settings::PlatformSpecific::default()
+    window::settings::PlatformSpecific
 }
 
 pub fn run() -> iced::Result {
@@ -135,6 +135,9 @@ pub(crate) enum Message {
     NewVaultPicked(Option<PathBuf>),
     /// Rozbalí ukázkový vault do datové složky a otevře ho.
     OpenSampleVault,
+    /// Okno ztratilo fokus nebo aplikace odešla do pozadí (Android): rozpracované úpravy
+    /// se uloží hned, nečeká se na odpočet autosave (#124).
+    FocusLost,
     VaultEvents(Vec<VaultEvent>),
     /// Zpráva z indexu běžícího na pozadí.
     Index(IndexEvent),
@@ -660,6 +663,11 @@ impl Samar {
                 iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
                     iced::mouse::Button::Left,
                 )) => Some(Message::PointerReleased),
+                // Dotyk: zvednutý prst dokončí klepnutí nebo tažení jako uvolněné tlačítko (#116).
+                iced::Event::Touch(
+                    iced::touch::Event::FingerLifted { .. } | iced::touch::Event::FingerLost { .. },
+                ) => Some(Message::PointerReleased),
+                iced::Event::Window(window::Event::Unfocused) => Some(Message::FocusLost),
                 iced::Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => {
                     keys::mouse_button(button)
                 }
@@ -992,6 +1000,12 @@ impl Samar {
             Message::Template(message) => self.template_message(message),
             Message::Daily(message) => return self.daily_message(message),
             Message::SaveNow => self.save_now(),
+            Message::FocusLost => {
+                if self.autosave.is_pending() {
+                    self.autosave.clear();
+                    self.save();
+                }
+            }
             Message::LintNote => self.lint_note(),
             Message::ExportDiagram(format) => return self.export_diagram(format),
             Message::DiagramExported(result) => self.diagram_exported(result),
@@ -1654,6 +1668,21 @@ pub(crate) mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "Příliš žluťoučký kůň");
         assert!(!app.autosave.is_pending());
         assert!(!app.title().ends_with('*'));
+    }
+
+    #[test]
+    fn losing_focus_saves_immediately() {
+        let dir = vault_dir(&[("a.md", "")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        app.open_note("a.md");
+        let file = dir.path().join("a.md");
+
+        type_text(&mut app, "WW");
+        assert!(app.autosave.is_pending());
+        let _ = app.update(Message::FocusLost);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "WW");
+        assert!(!app.autosave.is_pending());
     }
 
     #[test]
