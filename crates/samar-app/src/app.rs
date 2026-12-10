@@ -128,6 +128,13 @@ pub(crate) enum Message {
     PickVault,
     VaultPicked(Option<PathBuf>),
     OpenVault(PathBuf),
+    /// Založí vault v dané složce (prázdná dostane uvítací poznámku) a otevře ho.
+    CreateVault(PathBuf),
+    /// Dialog pro výběr složky nového vaultu.
+    PickNewVault,
+    NewVaultPicked(Option<PathBuf>),
+    /// Rozbalí ukázkový vault do datové složky a otevře ho.
+    OpenSampleVault,
     VaultEvents(Vec<VaultEvent>),
     /// Zpráva z indexu běžícího na pozadí.
     Index(IndexEvent),
@@ -402,6 +409,8 @@ pub(crate) struct Samar {
     pub(crate) workspace: Option<Workspace>,
     pub(crate) recent: RecentVaults,
     recent_path: Option<PathBuf>,
+    /// Vaulty nainstalovaného Obsidianu pro uvítací obrazovku.
+    pub(crate) obsidian_vaults: Vec<PathBuf>,
     autosave: Autosave,
     /// Index vaultu na pozadí; zahozením se zastaví.
     indexer: Option<Indexer>,
@@ -494,6 +503,7 @@ impl Samar {
             recent.retain_existing();
             app.recent = recent;
         }
+        app.obsidian_vaults = samar_core::onboarding::obsidian_vaults();
 
         // `samar složka` otevře vault, `samar soubor.md` otevře složku souboru a v ní poznámku.
         // Bez argumentu se vezme `SAMAR_VAULT` (na Androidu vault v úložišti aplikace).
@@ -542,6 +552,7 @@ impl Samar {
             workspace: None,
             recent: RecentVaults::default(),
             recent_path: None,
+            obsidian_vaults: Vec::new(),
             autosave: Autosave::new(AUTOSAVE_DELAY),
             indexer: None,
             lookups: links::Lookups::default(),
@@ -770,7 +781,14 @@ impl Samar {
             Message::VaultPicked(Some(path)) | Message::OpenVault(path) => {
                 return self.open_vault(&path);
             }
-            Message::VaultPicked(None) => {}
+            Message::VaultPicked(None) | Message::NewVaultPicked(None) => {}
+            Message::PickNewVault => {
+                return Task::perform(pick_new_folder(), Message::NewVaultPicked);
+            }
+            Message::CreateVault(path) | Message::NewVaultPicked(Some(path)) => {
+                return self.create_vault(&path);
+            }
+            Message::OpenSampleVault => return self.open_sample_vault(),
             Message::Index(event) => self.apply_index_event(event),
             Message::VaultEvents(events) => {
                 if let Some(indexer) = &self.indexer {
@@ -1046,6 +1064,39 @@ impl Samar {
         match &mut self.workspace {
             Some(workspace) => workspace.save(&self.editor),
             None => Saved::Nothing,
+        }
+    }
+
+    /// Založí (nebo jen otevře neprázdný) vault; nově založený otevře na uvítací poznámce.
+    fn create_vault(&mut self, path: &Path) -> Task<Message> {
+        match samar_core::onboarding::create_vault(path) {
+            Ok(welcome) => {
+                let task = self.open_vault(path);
+                if let Some(note) = welcome
+                    && self.workspace.is_some()
+                {
+                    self.open_note(&note);
+                }
+                task
+            }
+            Err(error) => {
+                self.notice = Some(format!("Vault nejde založit: {error}"));
+                Task::none()
+            }
+        }
+    }
+
+    fn open_sample_vault(&mut self) -> Task<Message> {
+        let Some(path) = samar_core::onboarding::sample_vault_path() else {
+            self.notice = Some("Není známa domovská složka (HOME), ukázku nejde rozbalit.".into());
+            return Task::none();
+        };
+        match samar_core::onboarding::install_sample_vault(&path) {
+            Ok(_) => self.open_vault(&path),
+            Err(error) => {
+                self.notice = Some(format!("Ukázkový vault nejde rozbalit: {error}"));
+                Task::none()
+            }
         }
     }
 
@@ -1416,6 +1467,11 @@ fn ticks(interval: &Duration) -> impl Stream<Item = Message> + use<> {
 /// Dialog pro výběr složky vaultu; `None`, když ho uživatel zavře bez výběru.
 async fn pick_folder() -> Option<PathBuf> {
     crate::dialogs::pick_folder("Otevřít složku jako vault").await
+}
+
+/// Dialog pro výběr složky nového vaultu (prázdná dostane uvítací poznámku).
+async fn pick_new_folder() -> Option<PathBuf> {
+    crate::dialogs::pick_folder("Vybrat složku pro nový vault").await
 }
 
 /// Levý panel | editor | pravý panel (pojmy podle docs/GLOSSARY.md).
