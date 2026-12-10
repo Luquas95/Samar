@@ -13,6 +13,16 @@ use crate::style;
 use crate::tabs::Tabs;
 use crate::workspace::{Problem, Resolution, SplitDirection};
 
+/// Cesta pro zobrazení: domovská složka jako `~`.
+fn tilde(path: &std::path::Path) -> String {
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
+    match home.and_then(|home| path.strip_prefix(home).ok().map(std::path::Path::to_owned)) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 /// Název poznámky bez složek a přípony.
 fn note_name(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -66,6 +76,131 @@ impl Samar {
         .on_press(message)
         .style(move |_, status| style::flat_button(&theme, active, status))
         .into()
+    }
+
+    /// Uvítací obrazovka bez otevřeného vaultu.
+    fn welcome_view(&self) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        let size = self.theme.font.size;
+        let mut body = column![
+            text("Vítej v Samaru")
+                .font(self.ui_font.font)
+                .size(size * 1.8)
+                .color(style::color(colors.accent)),
+            self.label(
+                "Poznámky jsou obyčejné soubory .md ve složce, které Samar říká vault. \
+                 Založ si nový, otevři složku, kterou už máš (třeba vault z Obsidianu), \
+                 nebo si prohlédni ukázku.",
+                colors.fg,
+            ),
+        ]
+        .spacing(12)
+        .max_width(560);
+
+        if let Some(path) = samar_core::onboarding::default_vault_path() {
+            body = body.push(self.welcome_action(
+                "Vytvořit nový vault",
+                format!("Založí složku {} s uvítací poznámkou.", tilde(&path)),
+                Message::CreateVault(path),
+                true,
+            ));
+        }
+        body = body.push(self.welcome_action(
+            "Vytvořit vault jinde…",
+            "Vyber prázdnou složku, Samar do ní přidá uvítací poznámku.".into(),
+            Message::PickNewVault,
+            false,
+        ));
+        body = body.push(self.welcome_action(
+            "Otevřít existující složku…",
+            "Složka s poznámkami .md, například vault z Obsidianu.".into(),
+            Message::PickVault,
+            false,
+        ));
+        if let Some(path) = samar_core::onboarding::sample_vault_path() {
+            body = body.push(self.welcome_action(
+                "Prohlédnout ukázkový vault",
+                format!(
+                    "Ukázky všech podporovaných syntaxí, rozbalí se do {}.",
+                    tilde(&path)
+                ),
+                Message::OpenSampleVault,
+                false,
+            ));
+        }
+
+        let lists = [
+            ("Vaulty z Obsidianu", &self.obsidian_vaults[..]),
+            ("Nedávné", self.recent.paths()),
+        ];
+        for (title, paths) in lists {
+            if paths.is_empty() {
+                continue;
+            }
+            body = body.push(Space::new().height(4));
+            body = body.push(self.label(title, colors.muted));
+            for path in paths {
+                body = body.push(self.link(tilde(path), false, Message::OpenVault(path.clone())));
+            }
+        }
+
+        let theme = self.theme.clone();
+        let base = self.theme();
+        scrollable(
+            container(body)
+                .padding(32)
+                .width(Length::Fill)
+                .center_x(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_, status| style::scroll(&theme, &base, status))
+        .into()
+    }
+
+    /// Velké tlačítko uvítací obrazovky: název a vysvětlivka; `primary` má zelený rámeček.
+    fn welcome_action<'a>(
+        &self,
+        title: &'a str,
+        hint: String,
+        message: Message,
+        primary: bool,
+    ) -> Element<'a, Message> {
+        let colors = self.theme.colors.clone();
+        let content = column![
+            text(title)
+                .font(self.ui_font.font)
+                .size(self.theme.font.size * 1.1),
+            text(hint)
+                .font(self.ui_font.font)
+                .size(self.theme.font.size * 0.9)
+                .color(style::color(colors.muted)),
+        ]
+        .spacing(2);
+        button(content)
+            .padding([10, 14])
+            .width(Length::Fill)
+            .on_press(message)
+            .style(move |_, status| {
+                let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+                let edge = if primary || hovered {
+                    colors.accent
+                } else {
+                    colors.border
+                };
+                button::Style {
+                    background: None,
+                    text_color: style::color(if hovered { colors.accent } else { colors.fg }),
+                    border: iced::Border {
+                        color: style::color(edge),
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                    shadow: iced::Shadow::default(),
+                    snap: true,
+                }
+            })
+            .into()
     }
 
     fn left_panel(&self) -> Element<'_, Message> {
@@ -396,16 +531,8 @@ impl Samar {
                     true,
                 ),
             },
-            // Bez vaultu je editor jen odkládací plocha.
-            None => container(editor_view::editor(
-                &self.editor,
-                self.editor_colors(self.theme.colors.fg, style::color(self.theme.colors.accent)),
-                Message::Editor,
-            ))
-            .padding(12)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into(),
+            // Bez vaultu uvítací obrazovka: založit, otevřít nebo vyzkoušet vault (issue #105).
+            None => self.welcome_view(),
         };
 
         let find_bar = self
