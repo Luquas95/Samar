@@ -355,6 +355,10 @@ impl<Message> EditorWidget<'_, Message> {
         viewport: &Rectangle,
     ) {
         match gesture {
+            Gesture::Tap(point) if self.state.tap_link(point).is_some() => {
+                shell.publish((self.on_action)(Action::FollowLink(point)));
+                shell.capture_event();
+            }
             Gesture::Tap(point) => {
                 self.mouse_at(
                     point, true, tree, layout, renderer, clipboard, shell, viewport,

@@ -41,7 +41,7 @@ mod meta;
 mod meta_edit;
 mod mobile;
 mod modules;
-mod palette;
+pub(crate) mod palette;
 mod panel;
 mod preview;
 mod scripts;
@@ -160,6 +160,11 @@ pub(crate) enum Message {
     HoverLeave(String),
     /// Levé tlačítko bylo uvolněno kdekoli v okně.
     PointerReleased,
+    /// Prst se dotkl obrazovky (kdekoli v okně) v bodě a čase.
+    TouchStarted(iced::Point, Instant),
+    /// Prst se zvedl: švihnutí přes šuplík ho zavře, dlouhý stisk na řádku stromu otevře
+    /// kontextové menu, jinak jako uvolnění tlačítka (#116, #123, #125).
+    TouchEnded(iced::Point, Instant),
     /// Uplynul krok kontroly automatického ukládání.
     Tick(Instant),
     CloseRequested,
@@ -664,9 +669,15 @@ impl Samar {
                     iced::mouse::Button::Left,
                 )) => Some(Message::PointerReleased),
                 // Dotyk: zvednutý prst dokončí klepnutí nebo tažení jako uvolněné tlačítko (#116).
-                iced::Event::Touch(
-                    iced::touch::Event::FingerLifted { .. } | iced::touch::Event::FingerLost { .. },
-                ) => Some(Message::PointerReleased),
+                iced::Event::Touch(iced::touch::Event::FingerPressed { position, .. }) => {
+                    Some(Message::TouchStarted(position, Instant::now()))
+                }
+                iced::Event::Touch(iced::touch::Event::FingerLifted { position, .. }) => {
+                    Some(Message::TouchEnded(position, Instant::now()))
+                }
+                iced::Event::Touch(iced::touch::Event::FingerLost { .. }) => {
+                    Some(Message::PointerReleased)
+                }
                 iced::Event::Window(window::Event::Unfocused) => Some(Message::FocusLost),
                 iced::Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => {
                     keys::mouse_button(button)
@@ -857,6 +868,25 @@ impl Samar {
             Message::Doc(message) => return self.doc_message(message),
             Message::WindowSized(size) => self.mobile.resized(size),
             Message::Drawer(side) => self.mobile.drawer = side,
+            Message::TouchStarted(point, at) => self.mobile.touch = Some((point, at)),
+            Message::TouchEnded(point, at) => {
+                match self.mobile.touch_ended(point, at) {
+                    mobile::Touch::Swipe(direction) if self.mobile.drawer.is_some() => {
+                        self.mobile.swipe(direction);
+                        self.drag = None;
+                        return Task::none();
+                    }
+                    mobile::Touch::LongPress => {
+                        if let Some(path) = self.drag.take()
+                            && self.hover.as_deref() == Some(path.as_str())
+                        {
+                            return self.update(Message::ContextMenu(path));
+                        }
+                    }
+                    _ => {}
+                }
+                return self.update(Message::PointerReleased);
+            }
             Message::OpenAgentView => self.open_agent_view(),
             Message::SyncNow => self.sync_start(true),
             Message::OpenMediaView => self.open_media_view(),
@@ -1257,6 +1287,10 @@ impl Samar {
                 Some(Message::TaskDialog(task_dialog::DialogMessage::Cancel))
             }
             Key::Named(Named::Escape) if popup => Some(Message::CompletionClose),
+            // Systémové Zpět na Androidu přichází jako Escape: nejdřív zavře šuplík (#123).
+            Key::Named(Named::Escape) if self.overlay.is_none() && self.mobile.drawer.is_some() => {
+                Some(Message::Drawer(None))
+            }
             Key::Named(Named::Escape) if self.overlay.is_none() && self.find.is_some() => {
                 Some(Message::CloseFind)
             }

@@ -2,8 +2,10 @@
 //! (editor) a šuplíky, které se vysouvají přes něj: vlevo strom souborů, vpravo pravý panel.
 //! Šuplík otevře tlačítko v liště, nebo švihnutí prstem; výběr poznámky ho zavře.
 
+use std::time::{Duration, Instant};
+
 use iced::widget::{Space, column, container, mouse_area, row, stack};
-use iced::{Element, Length, Size};
+use iced::{Element, Length, Point, Size};
 
 use super::{Area, Message, Samar};
 use crate::style;
@@ -13,6 +15,23 @@ pub(crate) const COMPACT_WIDTH: f32 = 720.0;
 /// Šuplík zabere nejvýš tuto část šířky a nejvýš tolik bodů.
 const DRAWER_SHARE: f32 = 0.86;
 const DRAWER_MAX: f32 = 380.0;
+
+/// Vodorovný posun prstu (v bodech), od kterého je dotyk švihnutí.
+const SWIPE_DISTANCE: f32 = 60.0;
+/// Prst se smí při klepnutí a dlouhém stisku posunout nejvýš o tolik bodů.
+const TAP_SLOP: f32 = 12.0;
+/// Dotyk delší než tohle je dlouhý stisk (kontextové menu).
+const LONG_PRESS: Duration = Duration::from_millis(500);
+
+/// Co znamenal dokončený dotyk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Touch {
+    /// Klepnutí nebo tažení, které se nedá jinak zařadit.
+    Tap,
+    LongPress,
+    /// Švihnutí doprava (`1`) nebo doleva (`-1`).
+    Swipe(i8),
+}
 
 /// Strana, ze které se šuplík vysouvá.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +45,8 @@ pub(crate) struct Mobile {
     /// Poslední známá velikost okna.
     pub window: Size,
     pub drawer: Option<Side>,
+    /// Kde a kdy se prst dotkl obrazovky.
+    pub touch: Option<(Point, Instant)>,
 }
 
 impl Default for Mobile {
@@ -33,6 +54,7 @@ impl Default for Mobile {
         Self {
             window: Size::new(1280.0, 800.0),
             drawer: None,
+            touch: None,
         }
     }
 }
@@ -60,6 +82,24 @@ impl Mobile {
             (-1, _) => Some(Side::Right),
             (_, drawer) => drawer,
         };
+    }
+
+    /// Zařadí dokončený dotyk podle posunu a délky od začátku.
+    pub fn touch_ended(&mut self, point: Point, at: Instant) -> Touch {
+        let Some((start, since)) = self.touch.take() else {
+            return Touch::Tap;
+        };
+        let (dx, dy) = (point.x - start.x, point.y - start.y);
+        if dx.abs() >= SWIPE_DISTANCE && dx.abs() > dy.abs() * 1.5 {
+            return Touch::Swipe(if dx > 0.0 { 1 } else { -1 });
+        }
+        if dx.abs() <= TAP_SLOP
+            && dy.abs() <= TAP_SLOP
+            && at.saturating_duration_since(since) >= LONG_PRESS
+        {
+            return Touch::LongPress;
+        }
+        Touch::Tap
     }
 
     /// Okno se zvětšilo nad práh: šuplíky už nejsou potřeba.
@@ -200,6 +240,60 @@ mod tests {
         let _ = app.update(Message::Drawer(Some(Side::Right)));
         let _ = app.update(Message::OpenNote("b.md".into()));
         assert_eq!(app.mobile.drawer, Some(Side::Right));
+    }
+
+    #[test]
+    fn touches_are_taps_long_presses_or_swipes() {
+        let start = Instant::now();
+        let mut mobile = narrow();
+        let mut ended = |to: Point, after: u64| {
+            mobile.touch = Some((Point::new(100.0, 100.0), start));
+            mobile.touch_ended(to, start + Duration::from_millis(after))
+        };
+        assert_eq!(ended(Point::new(103.0, 98.0), 100), Touch::Tap);
+        assert_eq!(ended(Point::new(104.0, 101.0), 700), Touch::LongPress);
+        assert_eq!(ended(Point::new(200.0, 110.0), 200), Touch::Swipe(1));
+        assert_eq!(ended(Point::new(20.0, 90.0), 200), Touch::Swipe(-1));
+        // Svislý pohyb (rolování) švihnutí není.
+        assert_eq!(ended(Point::new(170.0, 300.0), 200), Touch::Tap);
+    }
+
+    #[test]
+    fn swiping_over_an_open_drawer_or_back_closes_it() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::WindowSized(Size::new(400.0, 800.0)));
+        let start = Instant::now();
+
+        let _ = app.update(Message::Drawer(Some(Side::Left)));
+        let _ = app.update(Message::TouchStarted(Point::new(300.0, 200.0), start));
+        let _ = app.update(Message::TouchEnded(Point::new(120.0, 210.0), start));
+        assert_eq!(app.mobile.drawer, None);
+
+        // Systémové Zpět (na Androidu Escape) zavře šuplík.
+        let _ = app.update(Message::Drawer(Some(Side::Right)));
+        let _ = app.update(Message::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+            modifiers: iced::keyboard::Modifiers::empty(),
+            handled: false,
+        });
+        assert_eq!(app.mobile.drawer, None);
+    }
+
+    #[test]
+    fn long_press_on_a_tree_row_opens_its_menu() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let start = Instant::now();
+        let at = Point::new(50.0, 50.0);
+        let _ = app.update(Message::TouchStarted(at, start));
+        let _ = app.update(Message::DragStart("a.md".into()));
+        let _ = app.update(Message::HoverEnter("a.md".into()));
+        let _ = app.update(Message::TouchEnded(at, start + Duration::from_millis(800)));
+        assert_eq!(app.menu.as_deref(), Some("a.md"));
+        assert!(app.drag.is_none());
     }
 
     #[test]
