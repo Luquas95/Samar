@@ -11,7 +11,7 @@
         android:label="Samar"
         android:hasCode="false"
         android:allowBackup="false"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        android:theme="@style/Samar">
         <activity
             android:name="android.app.NativeActivity"
             android:label="Samar"

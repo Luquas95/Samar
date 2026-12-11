@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Téma aktivity. Na Androidu 15+ (values-v35) navíc vypíná vynucené edge-to-edge, viz tam. -->
+<resources>
+    <style name="Samar" parent="@android:style/Theme.DeviceDefault.NoActionBar" />
+</resources>
