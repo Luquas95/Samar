@@ -47,6 +47,7 @@ mod panel;
 mod preview;
 mod scripts;
 mod settings;
+mod shifted;
 mod sync;
 mod table;
 mod task_dialog;
