@@ -446,7 +446,7 @@ mod tests {
             text(&lines),
             ["Text s odkazem na ", "Základy a dalším ", "textem."]
         );
-        assert!(matches!(&lines[1][0], Inline::Link { label, .. } if label == "Základy "));
+        assert!(matches!(&lines[1][0], Inline::Link { label, .. } if label == "Základy"));
         // Široký sloupec: jeden řádek, nic se neztratí.
         let wide = wrap_inlines(&parts, per_char * 100.0, th);
         assert_eq!(wide.len(), 1);
