@@ -28,7 +28,7 @@ a odpověď jde vložit za kurzor, nebo místo výběru. Příkaz agenta se měn
 
 ## Média
 
-Příkaz „Import médií“ hledá seriály (TVmaze), filmy a alba (iTunes) a hry (Steam) a vytvoří
+Příkaz „Import médií“ hledá seriály (TVmaze), filmy (Wikidata), alba (iTunes) a hry (Steam) a vytvoří
 poznámku, třeba `Média/Seriály/Dark.md`. Hledání se povoluje volbou `media-import.network`.
 
 ## Synchronizace

@@ -30,8 +30,9 @@ mod toc;
 pub(crate) use inline_math::InlineMath;
 pub(crate) use script_block::{
     BOX_PAD, CHART_HEIGHT, DIAGRAM_PAD, HEAT_CELL, HEAT_GAP, MATH_PAD, NODE_GAP, ScriptResults,
-    ScriptView, card_height, column_height, diagram_font, diagram_size, diagram_theme,
-    header_height, math_style, node_height, timeline_row,
+    ScriptView, card_height, column_gap, column_height, column_width, diagram_font, diagram_size,
+    diagram_theme, header_height, math_style, node_height, script_width, timeline_row,
+    wrap_inlines,
 };
 pub(super) use tables::{TableGeometry, TablePart};
 pub(super) use task_query::{QueryRow, TaskBlock};
@@ -609,7 +610,7 @@ impl Styler {
                     self.image(line, env)
                         .map(|(_, size)| size.height + images::GAP)
                 })
-                .or_else(|| self.block_height(line, env.size * LINE_HEIGHT_FACTOR))
+                .or_else(|| self.block_height(line, env.size * LINE_HEIGHT_FACTOR, env.view.width))
                 .or_else(|| self.embed_view(line, env).map(|view| view.height(env.size)))
         } else {
             None
@@ -629,7 +630,7 @@ impl Styler {
     }
 
     /// Výška, na kterou se vykreslený řádek bloku sbalí (zdroj je skrytý, blok kreslí widget).
-    fn block_height(&self, line: usize, text_height: f32) -> Option<f32> {
+    fn block_height(&self, line: usize, text_height: f32, view_width: f32) -> Option<f32> {
         match self.marks.get(line)?.block.as_ref()? {
             LineBlock::Rule => Some(text_height),
             // Úvodní ohrada nese jazyk a tlačítko „kopírovat“, u bloku `toc` celý obsah.
@@ -638,7 +639,10 @@ impl Styler {
                     .map(Toc::rows)
                     .or_else(|| self.task_block(line).map(TaskBlock::rows))
                     .map(|rows| rows as f32 * text_height)
-                    .or_else(|| self.script_block(line).map(|view| view.height(text_height)))
+                    .or_else(|| {
+                        self.script_block(line)
+                            .map(|view| view.height(text_height, script_width(view_width)))
+                    })
                     .map_or(text_height, |height| height + CODE_PAD),
             ),
             LineBlock::FenceClose => Some(if self.in_rendered_block(line) {
@@ -992,9 +996,12 @@ impl Styler {
 
     /// Znovu spočítá výšku řádků s obrázky (po změně šířky editoru). Vrací `true`, když nějaké jsou.
     pub fn refresh_images(&self, buffer: &mut Buffer, env: &Env) -> bool {
+        // Výška obrázků, embedů a výstupů bloků (zalomený text) závisí na šířce.
         let lines: Vec<usize> = (0..self.marks.len().min(buffer.lines.len()))
             .filter(|line| {
-                self.marks[*line].image.is_some() || self.marks[*line].note_embed.is_some()
+                self.marks[*line].image.is_some()
+                    || self.marks[*line].note_embed.is_some()
+                    || self.script_blocks.contains_key(line)
             })
             .collect();
         for line in &lines {
