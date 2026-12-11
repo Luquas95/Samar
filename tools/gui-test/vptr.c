@@ -1,6 +1,7 @@
 // vptr: virtuální ukazatel pro ruční test GUI v headless Swayi (wlr-virtual-pointer-unstable-v1).
 // Akce po sobě: m X Y (absolutní pohyb), c [n] (n kliků levým), d / u (stisk / puštění levého),
 // s N (N kroků kolečka, záporné nahoru), w MS (čekání). Rozměr výstupu VP_W a VP_H (výchozí 1600×1000).
+// Pauza po každé akci VP_GAP ms (výchozí 30; pro měření snímků při tažení např. 4).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,7 @@ int main(int argc, char **argv) {
   if (!mgr) { fprintf(stderr, "no virtual pointer manager\n"); return 1; }
   struct zwlr_virtual_pointer_v1 *p = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(mgr, seat);
   wl_display_roundtrip(dp); usleep(100000);
+  int gap = getenv("VP_GAP") ? atoi(getenv("VP_GAP")) * 1000 : 30000;
   int W = atoi(getenv("VP_W") ? getenv("VP_W") : "1600"), H = atoi(getenv("VP_H") ? getenv("VP_H") : "1000");
   for (int i = 1; i < argc; i++) {
     char *a = argv[i];
@@ -39,7 +41,7 @@ int main(int argc, char **argv) {
         zwlr_virtual_pointer_v1_axis_discrete(p, ms(), 0, wl_fixed_from_int(15*s), s);
         zwlr_virtual_pointer_v1_frame(p); wl_display_flush(dp); usleep(30000); } }
     else if (!strcmp(a, "w")) { wl_display_flush(dp); usleep(atoi(argv[++i]) * 1000); continue; }
-    wl_display_flush(dp); usleep(30000);
+    wl_display_flush(dp); usleep(gap);
   }
   wl_display_roundtrip(dp); usleep(100000);
   zwlr_virtual_pointer_v1_destroy(p); wl_display_roundtrip(dp); wl_display_disconnect(dp); return 0;
