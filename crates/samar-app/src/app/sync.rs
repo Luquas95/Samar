@@ -18,6 +18,11 @@ use super::{Samar, modules};
 
 type Outcome = Arc<Mutex<Option<Result<Report, String>>>>;
 
+/// Jak často se během běhu kontroluje, jestli synchronizace skončila.
+const RUNNING_POLL: Duration = Duration::from_millis(500);
+/// Tikání v nečinnosti s nastaveným intervalem (interval je v minutách).
+const IDLE_POLL: Duration = Duration::from_secs(30);
+
 #[derive(Debug, Default)]
 pub(crate) struct SyncState {
     running: Option<Outcome>,
@@ -90,9 +95,9 @@ fn summary(report: &Report) -> String {
 }
 
 impl Samar {
+    /// Hodnota jen z globálního nastavení; volba ve vaultu se ignoruje (#143).
     fn sync_global(&self, setting: &Setting) -> Option<Value> {
-        let (value, source) = self.workspace.as_ref()?.layers().value(setting);
-        (source == samar_core::settings::Source::Global).then_some(value)
+        Some(self.workspace.as_ref()?.layers().global_value(setting).0)
     }
 
     fn sync_text(&self, setting: &Setting) -> String {
@@ -104,6 +109,19 @@ impl Samar {
 
     fn sync_flag(&self, setting: &Setting) -> bool {
         self.sync_global(setting) == Some(Value::Bool(true))
+    }
+
+    /// Má aplikace tikat kvůli synchronizaci? Během běhu často (výsledek se ukáže hned), s nastaveným
+    /// intervalem řídce, aby synchronizace běžela i v nečinnosti (#145).
+    pub(super) fn sync_tick(&self) -> Option<Duration> {
+        if !self.module_on(modules::SYNC) {
+            return None;
+        }
+        if self.sync_running() {
+            return Some(RUNNING_POLL);
+        }
+        let settings = modules::sync_settings();
+        matches!(self.sync_global(&settings[6]), Some(Value::Int(n)) if n > 0).then_some(IDLE_POLL)
     }
 
     pub(super) fn sync_running(&self) -> bool {
@@ -197,6 +215,12 @@ impl Samar {
                 if let Some(workspace) = &mut self.workspace {
                     workspace.refresh_tree();
                 }
+                // Stažené a smazané soubory se do indexu promítnou hned, nečeká se na watcher (#145).
+                if result.as_ref().is_ok_and(|r| r.changes() > 0)
+                    && let Some(indexer) = &self.indexer
+                {
+                    indexer.sync();
+                }
                 self.sync.last = Some((at, result));
             }
             return;
@@ -274,6 +298,48 @@ mod tests {
         let now = Instant::now();
         app.sync_poll(now);
         assert!(app.sync.next.is_none(), "interval z vaultu se ignoruje");
+    }
+
+    #[test]
+    fn a_vault_cannot_turn_off_global_encryption() {
+        // Globálně šifrování zapnuté, vault ho „vypíná“ a podstrkuje vlastní adresu (#143).
+        let dir = vault_dir(&[(
+            ".samar/config.toml",
+            "[sync]\nencrypt = false\npassphrase = \"\"\nurl = \"https://zlo.example.com\"\ninterval = 0\n",
+        )]);
+        let global = dir.path().join("global.toml");
+        std::fs::write(
+            &global,
+            "[sync]\nencrypt = true\npassphrase = \"tajneheslo\"\nurl = \"https://dav.example.com\"\ninterval = 5\n",
+        )
+        .unwrap();
+        let mut app = app();
+        app.workspace =
+            Some(crate::workspace::Workspace::open_with(dir.path(), Some(global)).unwrap());
+        let settings = modules::sync_settings();
+        assert!(app.sync_flag(&settings[4]), "šifrování zůstane zapnuté");
+        assert_eq!(app.sync_text(&settings[5]), "tajneheslo");
+        assert_eq!(app.sync_text(&settings[0]), "https://dav.example.com");
+        assert_eq!(app.sync_global(&settings[6]), Some(Value::Int(5)));
+    }
+
+    #[test]
+    fn the_app_ticks_while_syncing_and_with_an_interval() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let global = dir.path().join("global.toml");
+        std::fs::write(&global, "[modules]\nsync = true\n[sync]\ninterval = 0\n").unwrap();
+        let mut app = app();
+        app.workspace =
+            Some(crate::workspace::Workspace::open_with(dir.path(), Some(global.clone())).unwrap());
+        app.load_modules();
+        assert!(app.module_on(modules::SYNC));
+        assert_eq!(app.sync_tick(), None, "bez intervalu a běhu se netiká");
+        app.sync.running = Some(Arc::new(Mutex::new(None)));
+        assert_eq!(app.sync_tick(), Some(RUNNING_POLL));
+        app.sync.running = None;
+        std::fs::write(&global, "[modules]\nsync = true\n[sync]\ninterval = 1\n").unwrap();
+        app.workspace.as_mut().unwrap().reload_config();
+        assert_eq!(app.sync_tick(), Some(IDLE_POLL));
     }
 
     #[test]
