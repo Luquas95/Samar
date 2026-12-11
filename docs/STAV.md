@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-11**, `main` = merge PR #152. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-11**, `main` = merge PR #162. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Hotovo (zmergováno)
 
@@ -21,30 +21,40 @@ Aktuální ke **2026-12-11**, `main` = merge PR #152. Podrobnosti jsou vždy v i
 - **Arch Linux:** sestavení `main` 29d92d7 (s uvítací obrazovkou) proběhlo a je nainstalované (2026-12-10). Uvítací obrazovka byla ručně otestovaná v okně: vytvoření vaultu, nedávné vaulty i ukázkový vault fungují. Issue #105 zatím zůstává otevřené k odškrtnutí.
 - **Android:** opravy z #128, #129 a #148 prošly clippy pro `aarch64-linux-android` a testy, ale **na zařízení zatím ověřené nejsou**. Je potřeba zopakovat ruční testy #108–#112 na tabletu.
 
-## Otevřené PR
+## Hotovo v této session (vše zmergované)
 
 | PR | Co | Issues |
 |---|---|---|
-| #155 | MSAA vypnuté na grafikách Intel Gen7–8 (ovladač Mesa hasvk), s ním zůstávala po zmenšení okna stará geometrie. `SAMAR_MSAA=0\|1` volbu přebije. | #154 |
+| #155 | MSAA vypnuté na grafikách Intel Gen7–8 (Mesa hasvk), `SAMAR_MSAA=0\|1` volbu přebije | #154 |
+| #156 | Ruční test GUI v headless Swayi (`tools/gui-test/`) | |
+| #157 | Ukázkový vault začíná na README | #105 |
+| #158 | `resvg` sjednocený s typst (−6 crates), `--remap-path-prefix` v PKGBUILD, rozbor `cargo tree -d` v issue | #106 |
+| #159 | Šipky Excalidraw jdou s taženým tvarem (`startBinding`/`endBinding`) | #142 |
+| #162 | Opt-out vynuceného edge-to-edge na Androidu 15 (téma `Samar`, `values-v35`), neověřeno na zařízení | #115 |
+| #160 | Texty bloků `columns`/`timeline`/`statblock` se měří (dřív odhad, mezera před odkazem) | #133 |
 
-#151 a #152 byly ručně otestované v okně (headless Sway, postup v `CONTRIBUTING.md`) a mají screenshoty v PR.
+## Otevřené PR
+
+| PR | Co | Stav |
+|---|---|---|
+| #161 | Návrh ADR 0042: IME na Androidu (GameActivity + úprava winitu) | **čeká na rozhodnutí uživatele**, nemergovat |
+| #163 | Graf: posun bez nové tesselace (`Shifted`), kamera sleduje rozložení (konec klubka) | ověřeno, čeká na CI |
 
 ## Další kroky (v tomto pořadí)
 
 Každý krok je samostatná větev a PR z aktuálního `origin/main`.
 
-1. **#117 IME na Androidu** (diakritika, návrhy, diktování, emoji). `NativeActivity` neumí plnohodnotný vstup, potřebuje přechod na `GameActivity`. Je to větší změna, předem sepsat plán nebo ADR.
-2. **Android 15 a novější.** `targetSdk 35` vynutí edge-to-edge a „content rect“ pak pokryje celé okno. Odsazení z #148 tam nejspíš nebude fungovat. Řešení je buď `windowOptOutEdgeToEdgeEnforcement` v tématu, nebo `WindowInsets` přes JNI.
-3. **Celé APK přes nový `build-apk.sh`** zatím neproběhlo (ověřen jen `android-cargo.sh check -p samar-script` s NDK 28.2). Sestavit a zopakovat ruční testy #108–#112 na tabletu.
-4. **Černá obrazovka po vypnutí a zapnutí displeje** (hlášení uživatele). Zatím není jasné, jestli na tabletu, nebo na Archu. Na Archu zkusit nejdřív s #155 (chyby wgpu na Haswellu). Po upřesnění založit issue.
-5. **#106 sestavení na Archu.** Zbývá rozbor duplicitních závislostí (`cargo tree -d`) a `--remap-path-prefix` („Package contains reference to $srcdir“).
-6. **#138 plynulost grafu:** po #151 se rozložení zastaví, ale při posunu se geometrie pořád tesseluje znovu. Změřit v release buildu a případně držet geometrii v cache nezávisle na posunu.
-7. **Drobnosti z ručního testu:** mezera před odkazem ve sloupci (odhad šířky znaku), šipky Excalidraw se při tažení tvaru nepřesouvají s ním.
+1. **#117 IME na Androidu:** podle rozhodnutí v #161 implementovat ADR 0042.
+2. **Celé APK přes `build-apk.sh`** zatím neproběhlo: systémové cargo nemá cíl Android a do globálního rustupu se nezasahuje (izolovaný rustup, viz níže). Pak zopakovat ruční testy #108–#112 a ověřit #162.
+3. **Černá obrazovka po vypnutí a zapnutí displeje** (hlášení uživatele). Zatím není jasné, jestli na tabletu, nebo na Archu. Na Archu zkusit s #155. Po upřesnění založit issue.
+4. **#106:** zbývá jen `cargo build --release --timings` před a po na volném stroji.
+5. **Šipky Excalidraw při změně velikosti tvaru** se zatím nepřizpůsobují (#159 řeší jen posun).
 
 ## Praktické poznámky
 
 - **Android build bez rustupu v systému:** izolovaný rustup s cílem `aarch64-linux-android` lze mít mimo `~/.rustup` (`RUSTUP_HOME`, `PATH` na jeho `cargo/bin`). Cargo z Archu cíl Android nemá.
-- **Ruční test GUI bez rušení uživatele:** `tools/gui-test/headless.sh` (headless Sway + virtuální ukazatel), viz `CONTRIBUTING.md`. Debug build `samar-app` trvá na stroji se 7 GB RAM s `CARGO_BUILD_JOBS=2` desítky minut poprvé a 3–5 minut po změně.
+- **Ruční test GUI bez rušení uživatele:** `tools/gui-test/headless.sh` (headless Sway + virtuální ukazatel), viz `CONTRIBUTING.md`. Po změně rozlišení výstupu nastavit `VP_W`/`VP_H`, aplikaci ukončovat `pkill -x samar`. Debug build `samar-app` trvá na stroji se 7 GB RAM s `CARGO_BUILD_JOBS=2` desítky minut poprvé a 3–5 minut po změně.
+- **Měření snímků:** release build, `WAYLAND_DEBUG=1`, tažení přes `vptr` s `VP_GAP=4`, počet `wl_surface.commit` (postup v `CONTRIBUTING.md`). Headless Sway má na Haswellu strop ~49 snímků/s, rozdíly proto ukazuje spíš čas CPU procesu. Release build celého workspace trvá na tomto stroji ~85 min, po změně v `samar-app` ~3 min.
 - **CI je rychlejší než lokální build** (cache závislostí), clippy a testy pro PR běží tam.
 - **Kontroly před commitem:**
   - desktop: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`,
