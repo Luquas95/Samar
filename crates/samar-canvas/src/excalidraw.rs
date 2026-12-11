@@ -315,44 +315,53 @@ impl ExcalidrawDoc {
             if !start && !end {
                 continue;
             }
-            let Some(points) = object.get_mut("points").and_then(Value::as_array_mut) else {
-                continue;
-            };
-            let count = points.len();
-            if count < 2 {
+            move_end(object, start, delta);
+        }
+    }
+
+    /// Absolutní poloha začátku (`start`) nebo konce šipky či čáry.
+    fn end_point(element: &Value, start: bool) -> Option<[f32; 2]> {
+        let points = element.get("points")?.as_array()?;
+        let point = if start {
+            points.first()?
+        } else {
+            points.last()?
+        }
+        .as_array()?;
+        let coord = |axis: usize| point.get(axis).and_then(Value::as_f64).unwrap_or(0.0) as f32;
+        Some([
+            number(element, "x", 0.0) + coord(0),
+            number(element, "y", 0.0) + coord(1),
+        ])
+    }
+
+    /// Po změně velikosti tvaru `id` z obdélníku `old` posune připojené konce šipek tak, aby
+    /// zůstaly na stejném poměrném místě tvaru.
+    fn follow_resize(&mut self, id: &str, old: [f32; 4], new: [f32; 4]) {
+        for element in self.elements_mut().iter_mut() {
+            if is_deleted(element) {
                 continue;
             }
-            // Body jsou relativní k (x, y) = první bod. Posun začátku = posun počátku
-            // a odečtení posunu od ostatních bodů.
-            let moved_points: Vec<usize> = if start {
-                (1..count).collect()
-            } else {
-                vec![count - 1]
-            };
-            let sign = if start { -1.0 } else { 1.0 };
-            for index in moved_points {
-                if let Some(point) = points[index].as_array_mut() {
-                    for (axis, d) in delta.iter().enumerate() {
-                        if let Some(value) = point.get_mut(axis) {
-                            let current = value.as_f64().unwrap_or(0.0);
-                            *value = json!(current + sign * f64::from(*d));
-                        }
-                    }
+            for (key, start) in [("startBinding", true), ("endBinding", false)] {
+                let bound = element
+                    .get(key)
+                    .and_then(|b| string(b, "elementId"))
+                    .is_some_and(|i| i == id);
+                if !bound {
+                    continue;
                 }
-            }
-            let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-            for point in points.iter().filter_map(Value::as_array) {
+                let Some(at) = Self::end_point(element, start) else {
+                    continue;
+                };
+                let mut delta = [0.0; 2];
                 for axis in 0..2 {
-                    let value = point.get(axis).and_then(Value::as_f64).unwrap_or(0.0);
-                    lo[axis] = lo[axis].min(value);
-                    hi[axis] = hi[axis].max(value);
+                    let fraction = (at[axis] - old[axis]) / old[axis + 2].max(1.0);
+                    delta[axis] = new[axis] + fraction * new[axis + 2] - at[axis];
+                }
+                if let Some(object) = element.as_object_mut() {
+                    move_end(object, start, delta);
                 }
             }
-            if start {
-                shift(object, delta);
-            }
-            object.insert("width".into(), json!(hi[0] - lo[0]));
-            object.insert("height".into(), json!(hi[1] - lo[1]));
         }
     }
 
@@ -503,6 +512,48 @@ impl ExcalidrawDoc {
 }
 
 /// Odhad rozměrů textu (Excalidraw si je při otevření přepočítá sám).
+/// Posune začátek (`start`) nebo konec šipky či čáry o `delta`; druhý konec zůstane na místě.
+/// Body jsou relativní k (x, y) = první bod, takže posun začátku = posun počátku a odečtení
+/// posunu od ostatních bodů. Přepočte `width`/`height`.
+fn move_end(object: &mut serde_json::Map<String, Value>, start: bool, delta: [f32; 2]) {
+    let Some(points) = object.get_mut("points").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let count = points.len();
+    if count < 2 {
+        return;
+    }
+    let moved: Vec<usize> = if start {
+        (1..count).collect()
+    } else {
+        vec![count - 1]
+    };
+    let sign = if start { -1.0 } else { 1.0 };
+    for index in moved {
+        if let Some(point) = points[index].as_array_mut() {
+            for (axis, d) in delta.iter().enumerate() {
+                if let Some(value) = point.get_mut(axis) {
+                    let current = value.as_f64().unwrap_or(0.0);
+                    *value = json!(current + sign * f64::from(*d));
+                }
+            }
+        }
+    }
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for point in points.iter().filter_map(Value::as_array) {
+        for axis in 0..2 {
+            let value = point.get(axis).and_then(Value::as_f64).unwrap_or(0.0);
+            lo[axis] = lo[axis].min(value);
+            hi[axis] = hi[axis].max(value);
+        }
+    }
+    if start {
+        shift(object, delta);
+    }
+    object.insert("width".into(), json!(hi[0] - lo[0]));
+    object.insert("height".into(), json!(hi[1] - lo[1]));
+}
+
 /// Posune `x` a `y` prvku o `delta`.
 fn shift(object: &mut serde_json::Map<String, Value>, delta: [f32; 2]) {
     for (key, d) in [("x", delta[0]), ("y", delta[1])] {
@@ -569,9 +620,27 @@ impl Drawing for ExcalidrawDoc {
         ) {
             return false;
         }
+        let (x, y) = (number(element, "x", 0.0), number(element, "y", 0.0));
+        let old = [
+            x,
+            y,
+            number(element, "width", 0.0),
+            number(element, "height", 0.0),
+        ];
+        let new = [x, y, size[0].max(10.0), size[1].max(10.0)];
         if let Some(object) = element.as_object_mut() {
-            object.insert("width".into(), json!(size[0].max(10.0)));
-            object.insert("height".into(), json!(size[1].max(10.0)));
+            object.insert("width".into(), json!(new[2]));
+            object.insert("height".into(), json!(new[3]));
+        }
+        self.follow_resize(id, old, new);
+        // Text uvnitř tvaru zůstane uprostřed.
+        let center = [(new[2] - old[2]) / 2.0, (new[3] - old[3]) / 2.0];
+        for element in self.elements_mut().iter_mut() {
+            if string(element, "containerId") == Some(id)
+                && let Some(object) = element.as_object_mut()
+            {
+                shift(object, center);
+            }
         }
         true
     }
@@ -964,6 +1033,22 @@ mod tests {
         let mut doc = ExcalidrawDoc::parse(&sample_json(), false).expect("platné");
         doc.move_by("f1", [10.0, 0.0]);
         assert_eq!(number(doc.element("a1").expect("a1"), "x", 0.0), 110.0);
+    }
+
+    #[test]
+    fn resizing_a_shape_keeps_bound_arrow_ends_on_it() {
+        let mut doc = ExcalidrawDoc::parse(&sample_json(), false).expect("platné");
+        // r1: x 10, y 20, 100×50; šipka a1 začíná na pravém okraji (110, 45).
+        assert!(doc.resize("r1", [200.0, 100.0]));
+        let arrow = doc.element("a1").expect("a1");
+        // Pravý okraj uprostřed výšky: (10 + 200, 20 + 50), konec zůstal na (190, 45).
+        assert_eq!(number(arrow, "x", 0.0), 210.0);
+        assert_eq!(number(arrow, "y", 0.0), 70.0);
+        assert_eq!(arrow["points"][1], json!([-20.0, -25.0]));
+        // Text t1 (30, 35) se posune o polovinu přírůstku (50, 25).
+        let text = doc.element("t1").expect("t1");
+        assert_eq!(number(text, "x", 0.0), 80.0);
+        assert_eq!(number(text, "y", 0.0), 60.0);
     }
 
     #[test]
