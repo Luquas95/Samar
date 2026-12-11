@@ -38,9 +38,8 @@ Každý krok je samostatná větev a PR z aktuálního `origin/main`.
 3. **Celé APK přes nový `build-apk.sh`** zatím neproběhlo (ověřen jen `android-cargo.sh check -p samar-script` s NDK 28.2). Sestavit a zopakovat ruční testy #108–#112 na tabletu.
 4. **Černá obrazovka po vypnutí a zapnutí displeje** (hlášení uživatele). Zatím není jasné, jestli na tabletu, nebo na Archu. Na Archu zkusit nejdřív s #155 (chyby wgpu na Haswellu). Po upřesnění založit issue.
 5. **#106 sestavení na Archu.** Zbývá rozbor duplicitních závislostí (`cargo tree -d`) a `--remap-path-prefix` („Package contains reference to $srcdir“).
-6. **Ukázkový vault** se otevírá na prázdné poznámce „Domů“. Zvážit výchozí `Základy.md`.
-7. **#138 plynulost grafu:** po #151 se rozložení zastaví, ale při posunu se geometrie pořád tesseluje znovu. Změřit v release buildu a případně držet geometrii v cache nezávisle na posunu.
-8. **Drobnosti z ručního testu:** mezera před odkazem ve sloupci (odhad šířky znaku), šipky Excalidraw se při tažení tvaru nepřesouvají s ním.
+6. **#138 plynulost grafu:** po #151 se rozložení zastaví, ale při posunu se geometrie pořád tesseluje znovu. Změřit v release buildu a případně držet geometrii v cache nezávisle na posunu.
+7. **Drobnosti z ručního testu:** mezera před odkazem ve sloupci (odhad šířky znaku), šipky Excalidraw se při tažení tvaru nepřesouvají s ním.
 
 ## Praktické poznámky
 
