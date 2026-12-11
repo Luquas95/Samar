@@ -37,7 +37,10 @@ out=target/android; rm -rf "$out"; mkdir -p "$out/lib/lib/arm64-v8a"
 cp target/aarch64-linux-android/release/libsamar_app.so "$out/lib/lib/arm64-v8a/"
 "$LLVM/bin/llvm-strip" "$out/lib/lib/arm64-v8a/libsamar_app.so"
 
-"$BT/aapt2" link -o "$out/base.apk" -I "$PLATFORM" "${DEBUG_MODE[@]}" --manifest packaging/android/AndroidManifest.xml
+# Zdroje (téma s opt-outem edge-to-edge pro Android 15, values-v35) potřebují platformu API 35+.
+"$BT/aapt2" compile --dir packaging/android/res -o "$out/res.zip"
+"$BT/aapt2" link -o "$out/base.apk" -I "$PLATFORM" "${DEBUG_MODE[@]}" \
+    --manifest packaging/android/AndroidManifest.xml "$out/res.zip"
 # Nativní knihovna musí být v APK nekomprimovaná (zipalign ji pak zarovná na stránku).
 python3 - "$out/base.apk" "$out/lib/lib/arm64-v8a/libsamar_app.so" <<'PY'
 import sys, zipfile
