@@ -453,10 +453,11 @@ impl Drawing for CanvasDoc {
 
     fn text_of(&self, id: &str) -> Option<String> {
         if let Some(node) = self.node(id) {
-            let key = if string(node, "type") == Some("group") {
-                "label"
-            } else {
-                "text"
+            // Karty souboru a odkazu text nemají: dvojklik je otevře (`open_target`), #140.
+            let key = match string(node, "type") {
+                Some("group") => "label",
+                Some("file" | "link") => return None,
+                _ => "text",
             };
             return Some(string(node, key).unwrap_or_default().to_owned());
         }
@@ -683,6 +684,9 @@ mod tests {
         );
         assert_eq!(canvas.open_target("a"), None);
         assert_eq!(canvas.open_target("nic"), None);
+        // Karty souboru a odkazu se dvojklikem otevřou, ne upravují (#140).
+        assert_eq!(canvas.text_of("b"), None);
+        assert_eq!(canvas.text_of("c"), None);
     }
 
     #[test]

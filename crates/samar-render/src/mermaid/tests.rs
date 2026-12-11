@@ -97,6 +97,31 @@ fn unsupported_types_report_an_error_instead_of_panicking() {
 }
 
 #[test]
+fn a_broken_flowchart_is_an_error_not_a_partial_diagram() {
+    // Zbytek řádku se nesmí tiše zahodit, jinak se chybný zápis vykreslí jako jiný diagram (#131).
+    for broken in [
+        "flowchart LR\n  A --> -->> (((",
+        "flowchart LR\n  A --> B ???",
+        "flowchart TD\n  A -->",
+    ] {
+        assert!(
+            matches!(
+                render_svg(broken, &Theme::amoled()),
+                Err(MermaidError::Syntax(_))
+            ),
+            "{broken}"
+        );
+    }
+    assert!(
+        render_svg(
+            "flowchart LR\n  A --> B & C;\n  B -.->|ano| D",
+            &Theme::amoled()
+        )
+        .is_ok()
+    );
+}
+
+#[test]
 fn kind_ignores_init_directive_comments_and_front_matter() {
     assert_eq!(
         kind("%%{init: {\"theme\": \"dark\"}}%%\nflowchart LR\nA-->B"),

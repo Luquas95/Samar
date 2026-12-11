@@ -221,6 +221,9 @@ pub enum Decor {
         clip: Rectangle,
         handle: iced::widget::image::Handle,
     },
+    /// Předěl vrstvy: další dekorace se kreslí nad vším předchozím, i nad obrázky (značky mapy
+    /// nad dlaždicemi, #135).
+    Layer,
     /// Klikací místo výstupu skriptu (nekreslí se).
     Hit {
         rect: Rectangle,
@@ -242,7 +245,7 @@ fn callout_tone(kind: &str) -> Tone {
 const CALLOUT_BAR: f32 = 2.0;
 const CALLOUT_INSET: f32 = 8.0;
 /// Odsazení jazyka a tlačítka „kopírovat“ od okraje bloku kódu.
-const CODE_INSET: f32 = 8.0;
+pub(crate) const CODE_INSET: f32 = 8.0;
 /// Odsazení obsahu bloku `toc` od horního okraje (polovina vnitřního okraje bloku).
 const TOC_PAD: f32 = 3.0;
 
@@ -1882,7 +1885,9 @@ impl EditorState {
             let line = run.line_i;
             // Vysoký výstup skriptu, jehož úvodní ohrada odjela nad okno, se kreslí dál.
             if std::mem::take(&mut first_run)
-                && let Some((open, offset)) = self.styler.script_block_above(line, text_height)
+                && let Some((open, offset)) =
+                    self.styler
+                        .script_block_above(line, text_height, self.viewport.width)
             {
                 self.script_block_decorations(open, run.line_top - offset, &mut out);
                 // Rámeček bloku začíná u úvodní ohrady.

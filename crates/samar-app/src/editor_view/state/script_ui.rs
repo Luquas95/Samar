@@ -1,6 +1,6 @@
 //! Kresba výstupu bloků `samar-js` (ADR 0030): uzly z `samar_script::Node` se rozvrhnou do
-//! šířky editoru a převedou na dekorace (`Decor`), které nakreslí widget. Výšky uzlů jsou pevné
-//! (`syntax::node_height`), šířka se dělí až tady. Grafy se vykreslí přes tiny-skia do obrázku,
+//! šířky editoru a převedou na dekorace (`Decor`), které nakreslí widget. Výšky uzlů počítá
+//! `syntax::node_height` (text se zalamuje podle šířky), kresba rozvrhuje stejně. Grafy se vykreslí přes tiny-skia do obrázku,
 //! který se drží v cache; šířky textů se měří při převzetí výsledků (`measure_script_texts`).
 
 use std::collections::HashMap;
@@ -18,8 +18,8 @@ use super::super::tiles::{self, Tile};
 
 use super::super::syntax::{
     BOX_PAD, CHART_HEIGHT, DIAGRAM_PAD, HEAT_CELL, HEAT_GAP, MATH_PAD, NODE_GAP, ScriptView,
-    card_height, column_height, diagram_font, diagram_size, header_height, math_style, node_height,
-    timeline_row,
+    card_height, column_gap, column_height, column_width, diagram_font, diagram_size,
+    header_height, math_style, node_height, timeline_row, wrap_inlines,
 };
 use super::{CODE_INSET, Decor, EditorState, LINE_HEIGHT_FACTOR, TOC_PAD, Tone};
 use samar_render::math::measure;
@@ -248,7 +248,12 @@ impl Layout<'_> {
         let th = self.th;
         let right = x + width;
         match node {
-            Node::Text { parts } => self.inlines(parts, x, y, right, Tone::Normal, false),
+            Node::Text { parts } => {
+                // Zalamuje se stejně jako ve výpočtu výšky (`node_height`), #133.
+                for (index, line) in wrap_inlines(parts, width, th).iter().enumerate() {
+                    self.inlines(line, x, y + index as f32 * th, right, Tone::Normal, false);
+                }
+            }
             Node::Header { level, text } => {
                 let scale = match level {
                     1 => 1.5,
@@ -393,20 +398,19 @@ impl Layout<'_> {
                 }
             }
             Node::Columns { columns } => {
-                let gap = th * 1.5;
-                let count = columns.len().max(1);
-                let column_width = (width - gap * (count - 1) as f32) / count as f32;
+                let gap = column_gap(th);
+                let column_width = column_width(width, columns.len(), th);
                 for (index, nodes) in columns.iter().enumerate() {
                     let left = x + index as f32 * (column_width + gap);
                     let mut top = y;
                     for child in nodes {
                         self.node(child, left, top, column_width);
-                        top += node_height(child, th) + NODE_GAP;
+                        top += node_height(child, th, column_width) + NODE_GAP;
                     }
                     if index > 0 {
                         self.out.push(Decor::Grid(Rectangle::new(
                             Point::new(left - gap / 2.0, y),
-                            Size::new(1.0, column_height(nodes, th).max(th)),
+                            Size::new(1.0, column_height(nodes, th, column_width).max(th)),
                         )));
                     }
                 }
@@ -695,6 +699,8 @@ impl Layout<'_> {
                 );
             }
         }
+        // Značky a popisky nad podkladem (dlaždicemi nebo obrázkem).
+        self.out.push(Decor::Layer);
         let pin = 10.0;
         for (point, marker) in placed {
             if !area.contains(point) {
@@ -705,6 +711,12 @@ impl Layout<'_> {
                 Size::new(pin, pin),
             );
             let mut hit = dot;
+            // Tmavý lem, aby byla značka vidět i na světlé mapě.
+            let rim = Rectangle::new(
+                Point::new(dot.x - 2.0, dot.y - 2.0),
+                Size::new(pin + 4.0, pin + 4.0),
+            );
+            self.fill(rim, Paint::Rgb(Color::from_rgba(0.0, 0.0, 0.0, 0.85)));
             self.fill(dot, Paint::Tone(Tone::Accent, 1.0));
             if !marker.label.is_empty() {
                 let label_width = (self.width(&marker.label, false) + 8.0)
@@ -1200,7 +1212,7 @@ fn draw_view(layout: &mut Layout<'_>, view: &ScriptView, x: f32, y: &mut f32, wi
     let th = layout.th;
     for node in &view.nodes {
         layout.node(node, x, *y, width);
-        *y += node_height(node, th) + NODE_GAP;
+        *y += node_height(node, th, width) + NODE_GAP;
     }
     if let Some(error) = &view.error {
         layout.text(
