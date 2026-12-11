@@ -91,6 +91,31 @@ Pasti:
 - `ydotool` potřebuje běžící `ydotoold` a člena skupiny `input`.
 - Obsah editoru je nejspolehlivější ověřit přes Ctrl+A, Ctrl+C a `wl-paste`, nebo v souboru po autosave.
 
+## Android
+
+Sestavení APK pro `arm64-v8a` (Android 9+, [ADR 0041](docs/adr/0041-android-sestaveni.md)). Potřeba je:
+
+- cíl Rustu: `rustup target add aarch64-linux-android`,
+- Android SDK v `$ANDROID_HOME` (výchozí `~/Android/Sdk`) s `build-tools` a `platforms;android-35` nebo novější,
+- Android NDK r23 nebo novější. Bez `ANDROID_NDK_HOME` se vezme nejnovější `$ANDROID_HOME/ndk/*`
+  (`sdkmanager "ndk;28.2.13676358"`),
+- `python3` (balení APK) a ladicí klíč `~/.android/debug.keystore`. Bez Android Studia ho vytvoří:
+  `keytool -genkeypair -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android
+  -keypass android -keyalg RSA -validity 10000 -dname "CN=Android Debug,O=Android,C=US"`.
+
+```sh
+packaging/android/android-cargo.sh clippy --lib -p samar-app -- -D warnings  # lint pro Android
+packaging/android/build-apk.sh                     # target/android/samar.apk, podpis ladicím klíčem
+packaging/android/build-apk.sh --debuggable        # laditelné APK (pro adb shell run-as)
+adb install -r --user 0 target/android/samar.apk   # --user 0: jinak se instaluje i do pracovního profilu
+```
+
+`android-cargo.sh` nastaví překladač, linker a `ar` z NDK (API 28) a spustí `cargo` pro
+`aarch64-linux-android`. Vazby QuickJS (`rquickjs-sys`) se pro Android generují při sestavení
+přes `bindgen` s `libclang` z NDK, jiný `clang` není potřeba.
+
+Sestavení bere až 5 GB RAM a na slabším stroji trvá přes půl hodiny. Android se v CI nesestavuje.
+
 ## Licence
 
 Samar je dostupný pod licencí MIT nebo Apache-2.0, podle volby uživatele.
