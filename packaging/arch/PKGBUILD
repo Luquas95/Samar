@@ -1,5 +1,5 @@
 # Maintainer: Luquas95
-# Balíček Samaru pro Arch Linux. NEZKOUŠENO: v tomto repozitáři nebyl dostupný `makepkg`.
+# Balíček Samaru pro Arch Linux (ověřeno `makepkg -Cf`, issue #106).
 # Sestavení z hlavní větve: `makepkg -si` ve složce s tímto souborem.
 pkgname=samar
 pkgver=0.1.0
@@ -24,6 +24,9 @@ pkgver() {
 build() {
   cd Samar
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  # Cesty ke zdrojům v binárce (panic zprávy) bez $srcdir a domovské složky sestavujícího
+  # („Package contains reference to $srcdir“, issue #106).
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
   cargo build --release --locked -p samar-app
 }
 
