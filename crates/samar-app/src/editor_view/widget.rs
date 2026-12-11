@@ -1042,7 +1042,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
             for decor in self.state.decorations() {
                 match decor {
                     Decor::Layer => parts.push(Vec::new()),
-                    decor => parts.last_mut().into_iter().for_each(|p| p.push(decor)),
+                    decor => {
+                        if let Some(part) = parts.last_mut() {
+                            part.push(decor);
+                        }
+                    }
                 }
             }
             let mut parts = parts.into_iter();
