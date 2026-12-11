@@ -33,6 +33,15 @@ fn escaped_and_code_wikilinks_are_ignored() {
 }
 
 #[test]
+fn links_in_columns_and_map_blocks_are_links() {
+    let doc = parse(
+        "```columns\nText s [[Základy]].\n---\nDruhý\n```\n\n```map\nmarker: 50, 14 | Praha | [[Mapy]]\n```\n\n```rust\n[[ne]]\n```\n",
+    );
+    let targets: Vec<&str> = doc.links.iter().map(|l| l.target.as_str()).collect();
+    assert_eq!(targets, ["Základy", "Mapy"]);
+}
+
+#[test]
 fn markdown_links_skip_external_and_decode() {
     let doc = parse(
         "[a](Prázdná%20poznámka.md) [b](https://x.cz) ![c](obr.png) [d](mailto:a@b.cz) [e](N.md#H)",

@@ -1,6 +1,7 @@
 //! Kreslení diagramů mermaid nativně přes Iced canvas (ADR 0034): `samar_render::mermaid` dá
-//! scénu (obdélníky, křivky, text…), tady se z ní skládá geometrie. Scéna i geometrie se drží
-//! v cache, aby se diagram nesestavoval a netesseloval při každém překreslení.
+//! scénu (obdélníky, křivky, text…), tady se z ní skládá geometrie. Scéna (rozvržení, drahá
+//! část) se drží v cache. Geometrie se skládá při každém kreslení: geometrie z `canvas::Cache`
+//! zůstávala po rolování kreslená na staré pozici (#130).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -9,7 +10,7 @@ use std::sync::Arc;
 use iced::advanced::Renderer as _;
 use iced::advanced::graphics::geometry::Renderer as _;
 use iced::advanced::text::Alignment;
-use iced::widget::canvas::{self, Cache, Fill, Frame, LineCap, LineDash, LineJoin, Path, Stroke};
+use iced::widget::canvas::{self, Fill, Frame, LineCap, LineDash, LineJoin, Path, Stroke};
 use iced::{Color, Pixels, Point, Rectangle, Size, Vector, alignment};
 use samar_render::mermaid::{self, Anchor, PathCmd, Prim, Scene, Style, Theme};
 
@@ -21,13 +22,8 @@ const LIMIT: usize = 64;
 
 type Key = (String, u32, Vec<u8>);
 
-struct Entry {
-    scene: Option<Arc<Scene>>,
-    geometry: Cache<iced::Renderer>,
-}
-
 thread_local! {
-    static CACHE: RefCell<HashMap<Key, Entry>> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<HashMap<Key, Option<Arc<Scene>>>> = RefCell::new(HashMap::new());
 }
 
 fn rgb(color: Color) -> [u8; 3] {
@@ -221,26 +217,27 @@ pub(super) fn draw_diagram(
         .collect();
     palette.extend(theme.palette.iter().flatten());
     let key = (source.to_owned(), size.to_bits(), palette);
-    let geometry = CACHE.with(|cache| {
+    let scene = CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.len() >= LIMIT && !cache.contains_key(&key) {
             cache.clear();
         }
-        let entry = cache.entry(key).or_insert_with(|| Entry {
-            scene: mermaid::render_svg(source, &theme)
-                .ok()
-                .map(|d| Arc::new(d.scene)),
-            geometry: Cache::new(),
-        });
-        let scene = entry.scene.clone()?;
-        let k = rect.width / scene.width.max(1.0);
-        Some(entry.geometry.draw(renderer, rect.size(), |frame| {
-            draw_scene(frame, &scene, k);
-        }))
+        cache
+            .entry(key)
+            .or_insert_with(|| {
+                mermaid::render_svg(source, &theme)
+                    .ok()
+                    .map(|d| Arc::new(d.scene))
+            })
+            .clone()
     });
-    let Some(geometry) = geometry else {
+    let Some(scene) = scene else {
         return false;
     };
+    let k = rect.width / scene.width.max(1.0);
+    let mut frame = Frame::new(renderer, rect.size());
+    draw_scene(&mut frame, &scene, k);
+    let geometry = frame.into_geometry();
     renderer.with_translation(Vector::new(rect.x, rect.y), |renderer| {
         renderer.draw_geometry(geometry);
     });

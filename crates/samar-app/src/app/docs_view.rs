@@ -4,7 +4,9 @@
 use std::time::{Duration, Instant};
 
 use iced::widget::canvas::{self, Frame, LineDash, Path, Stroke, Text};
-use iced::widget::{Id, Space, column, container, image, row, scrollable, text, text_input};
+use iced::widget::{
+    Id, Space, button, column, container, image, row, scrollable, text, text_input,
+};
 use iced::{Color, Element, Length, Point, Rectangle, Size, Vector, mouse};
 use samar_canvas::{Align, Geometry, Shape, Tool};
 use samar_core::DocumentKind;
@@ -653,29 +655,43 @@ impl Samar {
                 Message::OpenOverlay(OverlayKind::CanvasCard),
             ));
         }
-        if state.selected.is_some() {
-            actions = actions.push(self.small_link("Smazat", false, msg(DocMessage::Delete)));
-        }
+        // „Smazat“ je v liště vždy (bez výběru neaktivní) a poslední, aby se ostatní tlačítka
+        // po výběru neposouvala (#141).
+        let delete = {
+            let theme = self.theme.clone();
+            button(
+                text("Smazat")
+                    .font(self.ui_font.font)
+                    .size(self.theme.font.size),
+            )
+            .padding([2, 0])
+            .on_press_maybe(state.selected.is_some().then(|| msg(DocMessage::Delete)))
+            .style(move |_, status| style::flat_button(&theme, false, status))
+        };
         actions = actions
             .push(self.small_link("Zpět", false, msg(DocMessage::Undo)))
             .push(self.small_link("Vpřed", false, msg(DocMessage::Redo)))
-            .push(self.small_link("Celé", state.fit, msg(DocMessage::Fit)));
+            .push(self.small_link("Celé", state.fit, msg(DocMessage::Fit)))
+            .push(delete);
         let name = path.rsplit('/').next().unwrap_or(path);
+        // Úzké okno: lišta se zalomí na další řádek, žádná akce nezmizí za okrajem.
         let header = row![
             self.label(name.to_owned(), colors.accent),
-            Space::new().width(Length::Fixed(16.0)),
+            Space::new().width(Length::Fixed(8.0)),
             tools,
-            Space::new().width(Length::Fill),
+            Space::new().width(Length::Fixed(16.0)),
             actions,
         ]
         .spacing(8)
-        .align_y(iced::Alignment::Center);
+        .align_y(iced::Alignment::Center)
+        .wrap()
+        .vertical_spacing(4.0);
         let editing = self
             .docs
             .editing
             .as_ref()
             .filter(|editing| editing.path == path);
-        let mut body = column![container(header.spacing(8)).padding([6, 12])].spacing(0);
+        let mut body = column![container(header).padding([6, 12])].spacing(0);
         if let Some(editing) = editing {
             let label = match editing.target {
                 EditTarget::Existing(_) => "Text:",

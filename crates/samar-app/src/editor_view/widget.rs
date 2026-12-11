@@ -402,6 +402,308 @@ fn relative_to(bounds: Rectangle, point: Point) -> Point {
     Point::new(point.x - bounds.x, point.y - bounds.y)
 }
 
+impl<Message> EditorWidget<'_, Message> {
+    /// Nakreslí jednu dekoraci (panel, text, obrázek…) posunutou o `offset` a oříznutou na `bounds`.
+    fn draw_decor(
+        &self,
+        renderer: &mut iced::Renderer,
+        decor: Decor,
+        bounds: Rectangle,
+        offset: iced::Vector,
+    ) {
+        match decor {
+            Decor::Rule(rect) => renderer.fill_quad(
+                Quad {
+                    bounds: rect + offset,
+                    ..Quad::default()
+                },
+                Background::Color(self.colors.muted),
+            ),
+            Decor::Grid(rect) => renderer.fill_quad(
+                Quad {
+                    bounds: rect + offset,
+                    ..Quad::default()
+                },
+                Background::Color(self.colors.border),
+            ),
+            Decor::Bar(rect, tone) => renderer.fill_quad(
+                Quad {
+                    bounds: rect + offset,
+                    ..Quad::default()
+                },
+                Background::Color(self.colors.tone(tone)),
+            ),
+            Decor::Panel(rect) => renderer.fill_quad(
+                Quad {
+                    bounds: rect + offset,
+                    border: iced::Border {
+                        color: self.colors.border,
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                    ..Quad::default()
+                },
+                Background::Color(Color::TRANSPARENT),
+            ),
+            Decor::TocEntry { rect, text, .. } => {
+                renderer.fill_text(
+                    Text {
+                        content: text,
+                        bounds: rect.size(),
+                        size: self.state.font_size().into(),
+                        line_height: LineHeight::Absolute(rect.height.into()),
+                        font: self.state.font(),
+                        align_x: Alignment::Left,
+                        align_y: iced::alignment::Vertical::Center,
+                        shaping: Shaping::Advanced,
+                        wrapping: Wrapping::None,
+                    },
+                    Point::new(rect.x, rect.y + rect.height / 2.0) + offset,
+                    self.colors.tone(Tone::Accent),
+                    bounds,
+                );
+            }
+            Decor::Copy {
+                rect, text, done, ..
+            } => {
+                renderer.fill_text(
+                    Text {
+                        content: text,
+                        bounds: rect.size(),
+                        size: (self.state.font_size() * 0.85).into(),
+                        line_height: LineHeight::Absolute(rect.height.into()),
+                        font: self.state.font(),
+                        align_x: Alignment::Right,
+                        align_y: iced::alignment::Vertical::Center,
+                        shaping: Shaping::Advanced,
+                        wrapping: Wrapping::None,
+                    },
+                    Point::new(rect.x + rect.width - 8.0, rect.y + rect.height / 2.0) + offset,
+                    self.colors
+                        .tone(if done { Tone::Accent } else { Tone::Muted }),
+                    bounds,
+                );
+            }
+            Decor::TaskEntry {
+                rect,
+                check,
+                text,
+                backlink,
+                status,
+                kind,
+                blocked,
+                ..
+            } => {
+                let task = TaskRect {
+                    rect: check,
+                    index: 0,
+                    status,
+                    kind,
+                    blocked,
+                };
+                draw_task(renderer, &self.colors, &task, bounds);
+                let gap = self.state.font_size() * 0.5;
+                let small = self.state.font_size() * 0.85;
+                // Odkaz na poznámku vpravo, text úkolu do zbylého místa.
+                let link_width = backlink
+                    .as_ref()
+                    .map_or(0.0, |b| b.chars().count() as f32 * small * 0.55 + gap);
+                let text_width = (rect.width - gap - link_width).max(0.0);
+                let color = if kind.is_open() {
+                    self.colors.text
+                } else {
+                    self.colors.muted
+                };
+                renderer.fill_text(
+                    Text {
+                        content: text,
+                        bounds: Size::new(text_width, rect.height),
+                        size: self.state.font_size().into(),
+                        line_height: LineHeight::Absolute(rect.height.into()),
+                        font: self.state.font(),
+                        align_x: Alignment::Left,
+                        align_y: iced::alignment::Vertical::Center,
+                        shaping: Shaping::Advanced,
+                        wrapping: Wrapping::None,
+                    },
+                    Point::new(rect.x + gap, rect.y + rect.height / 2.0) + offset,
+                    color,
+                    Rectangle::new(
+                        Point::new(rect.x + gap, rect.y) + offset,
+                        Size::new(text_width, rect.height),
+                    )
+                    .intersection(&bounds)
+                    .unwrap_or_default(),
+                );
+                if let Some(link) = backlink {
+                    renderer.fill_text(
+                        Text {
+                            content: link,
+                            bounds: Size::new(link_width, rect.height),
+                            size: small.into(),
+                            line_height: LineHeight::Absolute(rect.height.into()),
+                            font: self.state.font(),
+                            align_x: Alignment::Right,
+                            align_y: iced::alignment::Vertical::Center,
+                            shaping: Shaping::Advanced,
+                            wrapping: Wrapping::None,
+                        },
+                        Point::new(rect.x + rect.width, rect.y + rect.height / 2.0) + offset,
+                        self.colors.muted,
+                        bounds,
+                    );
+                }
+            }
+            Decor::Fill { rect, paint } => {
+                let color = match paint {
+                    Paint::Tone(tone, alpha) => {
+                        let mut color = self.colors.tone(tone);
+                        color.a *= alpha;
+                        color
+                    }
+                    Paint::Rgb(color) => color,
+                };
+                renderer.fill_quad(
+                    Quad {
+                        bounds: rect + offset,
+                        border: iced::Border {
+                            radius: 2.0.into(),
+                            ..iced::Border::default()
+                        },
+                        ..Quad::default()
+                    },
+                    Background::Color(color),
+                );
+            }
+            Decor::Picture { rect, handle } => {
+                renderer.draw_image(Image::new(handle), rect + offset, bounds);
+            }
+            Decor::Tile { rect, clip, handle } => {
+                let clip = (clip + offset).intersection(&bounds).unwrap_or_default();
+                renderer.draw_image(Image::new(handle), rect + offset, clip);
+            }
+            Decor::Math {
+                rect,
+                latex,
+                display,
+                size,
+            } => match super::math_cache::math_handle(&latex, display, size, self.colors.text) {
+                Some(handle) => {
+                    renderer.draw_image(Image::new(handle), rect + offset, bounds);
+                }
+                None => renderer.fill_text(
+                    Text {
+                        content: latex,
+                        bounds: rect.size(),
+                        size: self.state.font_size().into(),
+                        line_height: LineHeight::Absolute(rect.height.into()),
+                        font: self.state.font(),
+                        align_x: Alignment::Left,
+                        align_y: iced::alignment::Vertical::Top,
+                        shaping: Shaping::Basic,
+                        wrapping: Wrapping::None,
+                    },
+                    rect.position() + offset,
+                    self.colors.error,
+                    bounds,
+                ),
+            },
+            Decor::Diagram { rect, source, size } => {
+                if !super::diagram_cache::draw_diagram(
+                    renderer,
+                    &source,
+                    size,
+                    rect + offset,
+                    &self.colors,
+                ) {
+                    renderer.fill_text(
+                        Text {
+                            content: source,
+                            bounds: rect.size(),
+                            size: self.state.font_size().into(),
+                            line_height: LineHeight::Absolute(rect.height.into()),
+                            font: self.state.font(),
+                            align_x: Alignment::Left,
+                            align_y: iced::alignment::Vertical::Top,
+                            shaping: Shaping::Basic,
+                            wrapping: Wrapping::None,
+                        },
+                        rect.position() + offset,
+                        self.colors.error,
+                        bounds,
+                    );
+                }
+            }
+            Decor::Hit { .. } | Decor::Layer => {}
+            Decor::Text {
+                rect,
+                text,
+                tone,
+                scale,
+                bold,
+                align,
+            } => {
+                let mut font = self.state.font();
+                if bold {
+                    font.weight = iced::font::Weight::Bold;
+                }
+                let (align_x, x) = match align {
+                    Align::Left => (Alignment::Left, rect.x),
+                    Align::Center => (Alignment::Center, rect.x + rect.width / 2.0),
+                };
+                renderer.fill_text(
+                    Text {
+                        content: text,
+                        bounds: rect.size(),
+                        size: (self.state.font_size() * scale).into(),
+                        line_height: LineHeight::Absolute(rect.height.into()),
+                        font,
+                        align_x,
+                        align_y: iced::alignment::Vertical::Center,
+                        shaping: Shaping::Advanced,
+                        wrapping: Wrapping::None,
+                    },
+                    Point::new(x, rect.y + rect.height / 2.0) + offset,
+                    self.colors.tone(tone),
+                    rect.intersection(&Rectangle::new(Point::ORIGIN, bounds.size()))
+                        .map_or(bounds, |clip| clip + offset)
+                        .intersection(&bounds)
+                        .unwrap_or_default(),
+                );
+            }
+            Decor::Label {
+                rect,
+                text,
+                tone,
+                bold,
+                ..
+            } => {
+                let mut font = self.state.font();
+                if bold {
+                    font.weight = iced::font::Weight::Bold;
+                }
+                renderer.fill_text(
+                    Text {
+                        content: text,
+                        bounds: rect.size(),
+                        size: self.state.font_size().into(),
+                        line_height: LineHeight::Absolute(rect.height.into()),
+                        font,
+                        align_x: Alignment::Left,
+                        align_y: iced::alignment::Vertical::Center,
+                        shaping: Shaping::Advanced,
+                        wrapping: Wrapping::None,
+                    },
+                    // Při zarovnání na střed je `y` střed popisku, ne jeho horní okraj.
+                    Point::new(rect.x, rect.y + rect.height / 2.0) + offset,
+                    self.colors.tone(tone),
+                    bounds,
+                );
+            }
+        }
+    }
+}
+
 impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Message> {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<Local>()
@@ -734,306 +1036,25 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 clip_bounds: bounds,
             });
             let offset = iced::Vector::new(bounds.x, bounds.y);
+            // Dekorace po předělu `Decor::Layer` jdou do vlastní vrstvy: kreslí se až nad obrázky
+            // (dlaždice mapy), které Iced jinak kreslí nad obdélníky téže vrstvy (#135).
+            let mut parts: Vec<Vec<Decor>> = vec![Vec::new()];
             for decor in self.state.decorations() {
                 match decor {
-                    Decor::Rule(rect) => renderer.fill_quad(
-                        Quad {
-                            bounds: rect + offset,
-                            ..Quad::default()
-                        },
-                        Background::Color(self.colors.muted),
-                    ),
-                    Decor::Grid(rect) => renderer.fill_quad(
-                        Quad {
-                            bounds: rect + offset,
-                            ..Quad::default()
-                        },
-                        Background::Color(self.colors.border),
-                    ),
-                    Decor::Bar(rect, tone) => renderer.fill_quad(
-                        Quad {
-                            bounds: rect + offset,
-                            ..Quad::default()
-                        },
-                        Background::Color(self.colors.tone(tone)),
-                    ),
-                    Decor::Panel(rect) => renderer.fill_quad(
-                        Quad {
-                            bounds: rect + offset,
-                            border: iced::Border {
-                                color: self.colors.border,
-                                width: 1.0,
-                                radius: 4.0.into(),
-                            },
-                            ..Quad::default()
-                        },
-                        Background::Color(Color::TRANSPARENT),
-                    ),
-                    Decor::TocEntry { rect, text, .. } => {
-                        renderer.fill_text(
-                            Text {
-                                content: text,
-                                bounds: rect.size(),
-                                size: self.state.font_size().into(),
-                                line_height: LineHeight::Absolute(rect.height.into()),
-                                font: self.state.font(),
-                                align_x: Alignment::Left,
-                                align_y: iced::alignment::Vertical::Center,
-                                shaping: Shaping::Advanced,
-                                wrapping: Wrapping::None,
-                            },
-                            Point::new(rect.x, rect.y + rect.height / 2.0) + offset,
-                            self.colors.tone(Tone::Accent),
-                            bounds,
-                        );
-                    }
-                    Decor::Copy {
-                        rect, text, done, ..
-                    } => {
-                        renderer.fill_text(
-                            Text {
-                                content: text,
-                                bounds: rect.size(),
-                                size: (self.state.font_size() * 0.85).into(),
-                                line_height: LineHeight::Absolute(rect.height.into()),
-                                font: self.state.font(),
-                                align_x: Alignment::Right,
-                                align_y: iced::alignment::Vertical::Center,
-                                shaping: Shaping::Advanced,
-                                wrapping: Wrapping::None,
-                            },
-                            Point::new(rect.x + rect.width - 8.0, rect.y + rect.height / 2.0)
-                                + offset,
-                            self.colors
-                                .tone(if done { Tone::Accent } else { Tone::Muted }),
-                            bounds,
-                        );
-                    }
-                    Decor::TaskEntry {
-                        rect,
-                        check,
-                        text,
-                        backlink,
-                        status,
-                        kind,
-                        blocked,
-                        ..
-                    } => {
-                        let task = TaskRect {
-                            rect: check,
-                            index: 0,
-                            status,
-                            kind,
-                            blocked,
-                        };
-                        draw_task(renderer, &self.colors, &task, bounds);
-                        let gap = self.state.font_size() * 0.5;
-                        let small = self.state.font_size() * 0.85;
-                        // Odkaz na poznámku vpravo, text úkolu do zbylého místa.
-                        let link_width = backlink
-                            .as_ref()
-                            .map_or(0.0, |b| b.chars().count() as f32 * small * 0.55 + gap);
-                        let text_width = (rect.width - gap - link_width).max(0.0);
-                        let color = if kind.is_open() {
-                            self.colors.text
-                        } else {
-                            self.colors.muted
-                        };
-                        renderer.fill_text(
-                            Text {
-                                content: text,
-                                bounds: Size::new(text_width, rect.height),
-                                size: self.state.font_size().into(),
-                                line_height: LineHeight::Absolute(rect.height.into()),
-                                font: self.state.font(),
-                                align_x: Alignment::Left,
-                                align_y: iced::alignment::Vertical::Center,
-                                shaping: Shaping::Advanced,
-                                wrapping: Wrapping::None,
-                            },
-                            Point::new(rect.x + gap, rect.y + rect.height / 2.0) + offset,
-                            color,
-                            Rectangle::new(
-                                Point::new(rect.x + gap, rect.y) + offset,
-                                Size::new(text_width, rect.height),
-                            )
-                            .intersection(&bounds)
-                            .unwrap_or_default(),
-                        );
-                        if let Some(link) = backlink {
-                            renderer.fill_text(
-                                Text {
-                                    content: link,
-                                    bounds: Size::new(link_width, rect.height),
-                                    size: small.into(),
-                                    line_height: LineHeight::Absolute(rect.height.into()),
-                                    font: self.state.font(),
-                                    align_x: Alignment::Right,
-                                    align_y: iced::alignment::Vertical::Center,
-                                    shaping: Shaping::Advanced,
-                                    wrapping: Wrapping::None,
-                                },
-                                Point::new(rect.x + rect.width, rect.y + rect.height / 2.0)
-                                    + offset,
-                                self.colors.muted,
-                                bounds,
-                            );
-                        }
-                    }
-                    Decor::Fill { rect, paint } => {
-                        let color = match paint {
-                            Paint::Tone(tone, alpha) => {
-                                let mut color = self.colors.tone(tone);
-                                color.a *= alpha;
-                                color
-                            }
-                            Paint::Rgb(color) => color,
-                        };
-                        renderer.fill_quad(
-                            Quad {
-                                bounds: rect + offset,
-                                border: iced::Border {
-                                    radius: 2.0.into(),
-                                    ..iced::Border::default()
-                                },
-                                ..Quad::default()
-                            },
-                            Background::Color(color),
-                        );
-                    }
-                    Decor::Picture { rect, handle } => {
-                        renderer.draw_image(Image::new(handle), rect + offset, bounds);
-                    }
-                    Decor::Tile { rect, clip, handle } => {
-                        let clip = (clip + offset).intersection(&bounds).unwrap_or_default();
-                        renderer.draw_image(Image::new(handle), rect + offset, clip);
-                    }
-                    Decor::Math {
-                        rect,
-                        latex,
-                        display,
-                        size,
-                    } => {
-                        match super::math_cache::math_handle(
-                            &latex,
-                            display,
-                            size,
-                            self.colors.text,
-                        ) {
-                            Some(handle) => {
-                                renderer.draw_image(Image::new(handle), rect + offset, bounds);
-                            }
-                            None => renderer.fill_text(
-                                Text {
-                                    content: latex,
-                                    bounds: rect.size(),
-                                    size: self.state.font_size().into(),
-                                    line_height: LineHeight::Absolute(rect.height.into()),
-                                    font: self.state.font(),
-                                    align_x: Alignment::Left,
-                                    align_y: iced::alignment::Vertical::Top,
-                                    shaping: Shaping::Basic,
-                                    wrapping: Wrapping::None,
-                                },
-                                rect.position() + offset,
-                                self.colors.error,
-                                bounds,
-                            ),
-                        }
-                    }
-                    Decor::Diagram { rect, source, size } => {
-                        if !super::diagram_cache::draw_diagram(
-                            renderer,
-                            &source,
-                            size,
-                            rect + offset,
-                            &self.colors,
-                        ) {
-                            renderer.fill_text(
-                                Text {
-                                    content: source,
-                                    bounds: rect.size(),
-                                    size: self.state.font_size().into(),
-                                    line_height: LineHeight::Absolute(rect.height.into()),
-                                    font: self.state.font(),
-                                    align_x: Alignment::Left,
-                                    align_y: iced::alignment::Vertical::Top,
-                                    shaping: Shaping::Basic,
-                                    wrapping: Wrapping::None,
-                                },
-                                rect.position() + offset,
-                                self.colors.error,
-                                bounds,
-                            );
-                        }
-                    }
-                    Decor::Hit { .. } => {}
-                    Decor::Text {
-                        rect,
-                        text,
-                        tone,
-                        scale,
-                        bold,
-                        align,
-                    } => {
-                        let mut font = self.state.font();
-                        if bold {
-                            font.weight = iced::font::Weight::Bold;
-                        }
-                        let (align_x, x) = match align {
-                            Align::Left => (Alignment::Left, rect.x),
-                            Align::Center => (Alignment::Center, rect.x + rect.width / 2.0),
-                        };
-                        renderer.fill_text(
-                            Text {
-                                content: text,
-                                bounds: rect.size(),
-                                size: (self.state.font_size() * scale).into(),
-                                line_height: LineHeight::Absolute(rect.height.into()),
-                                font,
-                                align_x,
-                                align_y: iced::alignment::Vertical::Center,
-                                shaping: Shaping::Advanced,
-                                wrapping: Wrapping::None,
-                            },
-                            Point::new(x, rect.y + rect.height / 2.0) + offset,
-                            self.colors.tone(tone),
-                            rect.intersection(&Rectangle::new(Point::ORIGIN, bounds.size()))
-                                .map_or(bounds, |clip| clip + offset)
-                                .intersection(&bounds)
-                                .unwrap_or_default(),
-                        );
-                    }
-                    Decor::Label {
-                        rect,
-                        text,
-                        tone,
-                        bold,
-                        ..
-                    } => {
-                        let mut font = self.state.font();
-                        if bold {
-                            font.weight = iced::font::Weight::Bold;
-                        }
-                        renderer.fill_text(
-                            Text {
-                                content: text,
-                                bounds: rect.size(),
-                                size: self.state.font_size().into(),
-                                line_height: LineHeight::Absolute(rect.height.into()),
-                                font,
-                                align_x: Alignment::Left,
-                                align_y: iced::alignment::Vertical::Center,
-                                shaping: Shaping::Advanced,
-                                wrapping: Wrapping::None,
-                            },
-                            // Při zarovnání na střed je `y` střed popisku, ne jeho horní okraj.
-                            Point::new(rect.x, rect.y + rect.height / 2.0) + offset,
-                            self.colors.tone(tone),
-                            bounds,
-                        );
-                    }
+                    Decor::Layer => parts.push(Vec::new()),
+                    decor => parts.last_mut().into_iter().for_each(|p| p.push(decor)),
                 }
+            }
+            let mut parts = parts.into_iter();
+            for decor in parts.next().unwrap_or_default() {
+                self.draw_decor(renderer, decor, bounds, offset);
+            }
+            for part in parts {
+                renderer.with_layer(bounds, |renderer| {
+                    for decor in part {
+                        self.draw_decor(renderer, decor, bounds, offset);
+                    }
+                });
             }
             for (rect, image) in self.state.image_rects() {
                 renderer.draw_image(
