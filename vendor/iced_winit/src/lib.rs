@@ -77,6 +77,47 @@ pub fn set_android_app(app: winit::platform::android::activity::AndroidApp) {
     let _ = ANDROID_APP.set(app);
 }
 
+/// Samar (Android): okraje okna mimo volnou plochu v logických bodech (nahoře, vpravo, dole,
+/// vlevo). Nativní okno kreslí i pod stavový řádek, lištu gest a klávesnici (`adjustResize`
+/// mění jen „content rect“ aktivity, ne velikost okna), aplikace se proto odsadí sama.
+#[cfg(target_os = "android")]
+static ANDROID_INSETS: std::sync::Mutex<[f32; 4]> = std::sync::Mutex::new([0.0; 4]);
+
+/// Samar (Android): aktuální okraje volné plochy (nahoře, vpravo, dole, vlevo).
+#[cfg(target_os = "android")]
+pub fn android_insets() -> [f32; 4] {
+    ANDROID_INSETS.lock().map(|insets| *insets).unwrap_or_default()
+}
+
+/// Samar (Android): přepočítá okraje z „content rect“ aktivity; vrátí `true`, když se změnily.
+#[cfg(target_os = "android")]
+fn update_android_insets(size: Size<u32>, scale: f32) -> bool {
+    let Some(app) = ANDROID_APP.get() else {
+        return false;
+    };
+    let rect = app.content_rect();
+    if rect.right <= rect.left || rect.bottom <= rect.top || scale <= 0.0 {
+        return false;
+    }
+    let width = i32::try_from(size.width).unwrap_or(i32::MAX);
+    let height = i32::try_from(size.height).unwrap_or(i32::MAX);
+    let logical = |px: i32| px.max(0) as f32 / scale;
+    let insets = [
+        logical(rect.top),
+        logical(width - rect.right),
+        logical(height - rect.bottom),
+        logical(rect.left),
+    ];
+    let Ok(mut current) = ANDROID_INSETS.lock() else {
+        return false;
+    };
+    if *current == insets {
+        return false;
+    }
+    *current = insets;
+    true
+}
+
 /// Runs a [`Program`] with the provided settings.
 pub fn run<P>(program: P) -> Result<(), Error>
 where
@@ -1288,6 +1329,23 @@ async fn run_instance<P>(
                         if actions > 0 {
                             proxy.free_slots(actions);
                             actions = 0;
+                        }
+
+                        // Samar (Android): winit změnu „content rect“ nehlásí (#115, #120).
+                        // Aplikace se o nových okrajích dozví jako o změně velikosti okna.
+                        #[cfg(target_os = "android")]
+                        for (id, window) in window_manager.iter_mut() {
+                            if update_android_insets(
+                                window.state.physical_size(),
+                                window.state.scale_factor(),
+                            ) {
+                                events.push((
+                                    id,
+                                    core::Event::Window(window::Event::Resized(
+                                        window.state.logical_size(),
+                                    )),
+                                ));
+                            }
                         }
 
                         if events.is_empty()

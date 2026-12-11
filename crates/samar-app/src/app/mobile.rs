@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use iced::widget::{Space, column, container, mouse_area, row, stack};
-use iced::{Element, Length, Point, Size};
+use iced::{Element, Length, Padding, Point, Size};
 
 use super::{Area, Message, Samar};
 use crate::style;
@@ -44,6 +44,8 @@ pub(crate) enum Side {
 pub(crate) struct Mobile {
     /// Poslední známá velikost okna.
     pub window: Size,
+    /// Okraje, které zakrývá systém (stavový řádek, lišta gest, klávesnice; #115, #120).
+    pub insets: Padding,
     pub drawer: Option<Side>,
     /// Kde a kdy se prst dotkl obrazovky.
     pub touch: Option<(Point, Instant)>,
@@ -53,6 +55,7 @@ impl Default for Mobile {
     fn default() -> Self {
         Self {
             window: Size::new(1280.0, 800.0),
+            insets: Padding::ZERO,
             drawer: None,
             touch: None,
         }
@@ -61,12 +64,34 @@ impl Default for Mobile {
 
 impl Mobile {
     pub fn compact(&self) -> bool {
-        self.window.width < COMPACT_WIDTH
+        self.usable().width < COMPACT_WIDTH
+    }
+
+    /// Plocha okna, kterou systém nezakrývá.
+    pub fn usable(&self) -> Size {
+        Size::new(
+            (self.window.width - self.insets.left - self.insets.right).max(0.0),
+            (self.window.height - self.insets.top - self.insets.bottom).max(0.0),
+        )
+    }
+
+    /// Nastaví okraje zakryté systémem (nahoře, vpravo, dole, vlevo). Hlásí je jen Android.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn set_insets(&mut self, [top, right, bottom, left]: [f32; 4]) {
+        self.insets = Padding {
+            top,
+            right,
+            bottom,
+            left,
+        };
+        if !self.compact() {
+            self.drawer = None;
+        }
     }
 
     /// Šířka šuplíku v bodech.
     pub fn drawer_width(&self) -> f32 {
-        (self.window.width * DRAWER_SHARE).clamp(220.0, DRAWER_MAX)
+        (self.usable().width * DRAWER_SHARE).clamp(220.0, DRAWER_MAX)
     }
 
     /// Švihnutí prstem: doprava (`1`) vytáhne levý šuplík nebo zavře pravý, doleva naopak.
@@ -198,6 +223,21 @@ mod tests {
         let mut wide = Mobile::default();
         wide.resized(Size::new(2000.0, 900.0));
         assert_eq!(wide.drawer_width(), DRAWER_MAX);
+    }
+
+    #[test]
+    fn system_insets_shrink_the_usable_area() {
+        let mut mobile = Mobile::default();
+        mobile.resized(Size::new(800.0, 1280.0));
+        assert!(!mobile.compact());
+        mobile.set_insets([24.0, 0.0, 600.0, 120.0]);
+        assert_eq!(mobile.usable(), Size::new(680.0, 656.0));
+        assert!(mobile.compact(), "užší než práh po odečtení okrajů");
+        mobile.drawer = Some(Side::Left);
+        mobile.set_insets([24.0, 0.0, 48.0, 0.0]);
+        assert_eq!(mobile.drawer, None, "zase široké okno šuplík zavře");
+        mobile.set_insets([2000.0, 0.0, 0.0, 0.0]);
+        assert_eq!(mobile.usable().height, 0.0);
     }
 
     #[test]
