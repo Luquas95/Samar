@@ -15,6 +15,7 @@ use samar_graph::{Filter, Graph, GroupBy, Layout, NoteNode, RINGS, RadarItem, Ra
 use samar_index::{Answer, Lookup, PageInfo};
 
 use super::links::Pending;
+use super::shifted::Shifted;
 use super::{Message, Samar};
 use crate::style;
 
@@ -27,6 +28,9 @@ pub(crate) const FRAME: std::time::Duration = std::time::Duration::from_millis(1
 const WARMUP_STEPS: usize = 60;
 /// Nejvyšší počet popisků uzlů najednou.
 const MAX_LABELS: usize = 120;
+/// Okraj (v bodech) kolem plátna, který se kreslí navíc. O tolik jde graf posunout tažením bez
+/// nového kreslení geometrie (#138).
+const PAN_MARGIN: f32 = 300.0;
 /// Barvy skupin (tag nebo složka); doplňují barvy tématu.
 const PALETTE: [(u8, u8, u8); 8] = [
     (0x61, 0xaf, 0xef),
@@ -64,6 +68,8 @@ pub(crate) enum GraphMessage {
     Labels(bool),
     /// Posun kamery o vektor v bodech obrazovky.
     Pan(Vector),
+    /// Konec posunu tažením: geometrie se nakreslí znovu pro nový posun.
+    PanEnd,
     /// Přiblížení o násobek kolem bodu plátna.
     Zoom {
         factor: f32,
@@ -210,6 +216,9 @@ pub(crate) struct GraphState {
     radar_points: Vec<RadarPoint>,
     radar_items: Vec<RadarItem>,
     pub cache: canvas::Cache,
+    /// Posun kamery, pro který je nakreslená geometrie v `cache`. Při tažení se geometrie jen
+    /// přeloží o rozdíl proti `camera.pan` a znovu se netesseluje (#138).
+    drawn_pan: Vector,
     pub request: (u64, u64),
     /// Naposledy převzaté volby z nastavení; stejné se znovu neaplikují (přepínače v liště zůstanou).
     options: Option<GraphOptions>,
@@ -246,6 +255,7 @@ impl Default for GraphState {
             radar_points: Vec::new(),
             radar_items: Vec::new(),
             cache: canvas::Cache::default(),
+            drawn_pan: Vector::new(0.0, 0.0),
             request: (0, 0),
             options: None,
         }
@@ -280,11 +290,25 @@ impl GraphState {
         }
     }
 
+    /// Zahodí nakreslenou geometrii; nová se nakreslí pro aktuální posun kamery.
+    fn redraw(&mut self) {
+        self.cache.clear();
+        self.drawn_pan = self.camera.pan;
+    }
+
+    /// O kolik se má nakreslená geometrie přeložit, aby odpovídala aktuálnímu posunu.
+    fn pan_offset(&self) -> Vector {
+        if self.mode == Mode::Radar {
+            return Vector::new(0.0, 0.0);
+        }
+        self.camera.pan - self.drawn_pan
+    }
+
     /// Jeden krok animace (volá se z časovače).
     pub fn tick(&mut self) {
         if self.is_animating() {
             self.layout.step();
-            self.cache.clear();
+            self.redraw();
         }
     }
 
@@ -340,7 +364,7 @@ impl GraphState {
         self.group_names = names;
         self.hover = None;
         self.rebuild_radar();
-        self.cache.clear();
+        self.redraw();
     }
 
     fn rebuild_radar(&mut self) {
@@ -412,29 +436,38 @@ impl GraphState {
             }
             GraphMessage::Labels(on) => {
                 self.labels = on;
-                self.cache.clear();
+                self.redraw();
             }
             GraphMessage::Pan(delta) => {
                 self.camera.pan =
                     Vector::new(self.camera.pan.x + delta.x, self.camera.pan.y + delta.y);
-                self.cache.clear();
+                // Geometrie se kreslí s okrajem `PAN_MARGIN`; dál se už musí nakreslit znovu.
+                let offset = self.pan_offset();
+                if offset.x.abs() > PAN_MARGIN || offset.y.abs() > PAN_MARGIN {
+                    self.redraw();
+                }
+            }
+            GraphMessage::PanEnd => {
+                if self.pan_offset() != Vector::new(0.0, 0.0) {
+                    self.redraw();
+                }
             }
             GraphMessage::Zoom { factor, at, size } => {
                 self.canvas_size = size;
                 self.camera.zoom_at(factor, at, size);
-                self.cache.clear();
+                self.redraw();
             }
             GraphMessage::Hover(hover) => {
                 if self.hover != hover {
                     self.hover = hover;
-                    self.cache.clear();
+                    self.redraw();
                 }
             }
             GraphMessage::DragNode { node, at, size } => {
                 self.canvas_size = size;
                 let world = self.camera.to_world(at, size);
                 self.layout.pin(node, world);
-                self.cache.clear();
+                self.redraw();
             }
             GraphMessage::DragEnd => {
                 for node in 0..self.layout.len() {
@@ -464,7 +497,7 @@ impl GraphState {
                     self.layout.step();
                 }
                 self.camera = Camera::fit(self.layout.positions(), self.canvas_size);
-                self.cache.clear();
+                self.redraw();
             }
             GraphMessage::Refresh => return GraphEffect::Reload,
         }
@@ -588,7 +621,11 @@ struct GraphCanvas<'a> {
 impl GraphCanvas<'_> {
     fn draw_graph(&self, frame: &mut Frame, size: Size) {
         let state = self.state;
-        let camera = state.camera;
+        // Kreslí se pro posun `drawn_pan`, rozdíl proti kameře dorovná `Shifted` (#138).
+        let camera = Camera {
+            pan: state.drawn_pan,
+            ..state.camera
+        };
         let positions = state.layout.positions();
         let hover = state.hover;
         let screen: Vec<Point> = positions
@@ -596,9 +633,10 @@ impl GraphCanvas<'_> {
             .map(|p| camera.to_screen(*p, size))
             .collect();
         // Co je celé mimo plátno, se netesseluje (přiblížený velký graf, #138).
+        let margin = PAN_MARGIN + 20.0;
         let view = Rectangle::new(
-            Point::new(-20.0, -20.0),
-            Size::new(size.width + 40.0, size.height + 40.0),
+            Point::new(-margin, -margin),
+            Size::new(size.width + 2.0 * margin, size.height + 2.0 * margin),
         );
         let on_screen = |a: Point, c: Point| {
             let (left, right) = (a.x.min(c.x), a.x.max(c.x));
@@ -660,7 +698,13 @@ impl GraphCanvas<'_> {
             );
         }
         // Popisky: označený vždy, ostatní při dostatečném přiblížení a jen v okně.
-        let visible = Rectangle::new(Point::ORIGIN, size);
+        let visible = Rectangle::new(
+            Point::new(-PAN_MARGIN, -PAN_MARGIN),
+            Size::new(
+                size.width + 2.0 * PAN_MARGIN,
+                size.height + 2.0 * PAN_MARGIN,
+            ),
+        );
         let mut drawn = 0;
         for (i, point) in screen.iter().enumerate() {
             let show =
@@ -837,7 +881,9 @@ impl canvas::Program<Message> for GraphCanvas<'_> {
                 }
             }
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                interaction.pan = None;
+                if interaction.pan.take().is_some() {
+                    return publish(GraphMessage::PanEnd);
+                }
                 match interaction.node.take() {
                     Some((node, false)) => publish(GraphMessage::Open(node)),
                     Some(_) => publish(GraphMessage::DragEnd),
@@ -1123,10 +1169,13 @@ impl Samar {
             };
             self.label(hint, colors.muted)
         } else {
-            canvas::Canvas::new(GraphCanvas { state, palette })
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
+            Shifted::new(
+                state.pan_offset(),
+                canvas::Canvas::new(GraphCanvas { state, palette })
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            )
+            .into()
         };
         container(column![header, controls, body, self.label(status, colors.muted)].spacing(8))
             .padding(12)
@@ -1267,6 +1316,28 @@ mod tests {
             .expect("B");
         let after = state.layout.positions()[b];
         assert!((before[0] - after[0]).abs() < 1.0 || state.is_animating());
+    }
+
+    #[test]
+    fn panning_shifts_the_drawn_geometry_until_the_margin_or_the_release() {
+        let mut state = loaded();
+        let start = state.camera.pan;
+        state.update(GraphMessage::Pan(Vector::new(40.0, -10.0)));
+        state.update(GraphMessage::Pan(Vector::new(60.0, 0.0)));
+        // Geometrie zůstává nakreslená pro původní posun, jen se přeloží.
+        assert_eq!(state.drawn_pan, start);
+        let offset = state.pan_offset();
+        assert!((offset.x - 100.0).abs() < 0.01 && (offset.y + 10.0).abs() < 0.01);
+        state.update(GraphMessage::PanEnd);
+        assert_eq!(state.pan_offset(), Vector::ZERO);
+        assert_eq!(state.drawn_pan, state.camera.pan);
+        // Za okrajem se kreslí znovu hned.
+        state.update(GraphMessage::Pan(Vector::new(PAN_MARGIN + 1.0, 0.0)));
+        assert_eq!(state.pan_offset(), Vector::ZERO);
+        // Radar se kamerou neposouvá.
+        state.update(GraphMessage::Pan(Vector::new(50.0, 0.0)));
+        state.update(GraphMessage::Mode(Mode::Radar));
+        assert_eq!(state.pan_offset(), Vector::ZERO);
     }
 
     #[test]
