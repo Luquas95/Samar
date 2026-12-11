@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo/samar.svg" width="128" alt="Logo Samaru: modrá kapka nad barevnými vlnkami"></p>
+
 # Samar
 
 Nativní Markdown poznámkový nástroj pro Linux (později Android), napsaný v Rustu.
