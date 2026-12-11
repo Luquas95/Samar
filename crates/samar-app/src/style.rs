@@ -111,7 +111,9 @@ pub fn flat_button(
     status: button::Status,
 ) -> button::Style {
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let text_color = if active || hovered {
+    let text_color = if status == button::Status::Disabled {
+        color(theme.colors.muted)
+    } else if active || hovered {
         color(theme.colors.accent)
     } else {
         color(theme.colors.fg)

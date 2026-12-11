@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use iced::advanced::graphics::text::cosmic_text::Buffer;
 use samar_md::LineBlock;
-use samar_script::Node;
+use samar_script::{Inline, Node};
 
 use samar_md::{MATH_LANGUAGE, MERMAID_LANGUAGE};
 use samar_render::math::{MathStyle, measure};
@@ -114,16 +114,21 @@ impl ScriptView {
         }
     }
 
-    /// Výška výstupu v pixelech (aspoň jeden řádek).
-    pub fn height(&self, text_height: f32) -> f32 {
+    /// Výška výstupu v pixelech (aspoň jeden řádek) při šířce `width`.
+    pub fn height(&self, text_height: f32, width: f32) -> f32 {
         let nodes: f32 = self
             .nodes
             .iter()
-            .map(|node| node_height(node, text_height) + NODE_GAP)
+            .map(|node| node_height(node, text_height, width) + NODE_GAP)
             .sum();
         let extra = (self.error.is_some() as u8 + self.note.is_some() as u8) as f32 * text_height;
         (nodes + extra).max(text_height)
     }
+}
+
+/// Šířka výstupu bloku skriptu v editoru široké `view_width` (stejně jako při kreslení).
+pub(crate) fn script_width(view_width: f32) -> f32 {
+    (view_width - 2.0 * crate::editor_view::state::CODE_INSET).max(0.0)
 }
 
 /// Výška karty s `body` řádky.
@@ -140,11 +145,57 @@ pub(crate) fn header_height(level: u8, text_height: f32) -> f32 {
     }
 }
 
-/// Výška uzlu nezávislá na šířce (šířku dělí až kresba).
-pub(crate) fn node_height(node: &Node, text_height: f32) -> f32 {
+/// Odhad šířky znaku vůči výšce řádku. Zalamuje se podle odhadu, ne podle změřené šířky, aby
+/// výška bloku (počítá se při sazbě, bez měření písma) a kresba zalomily stejně.
+const CHAR_WIDTH: f32 = 0.55 / LINE_HEIGHT_FACTOR;
+
+/// Rozdělí kousky textu na řádky široké nejvýš `width` (po slovech; slovo delší než řádek
+/// zůstane celé a ořízne se). Odkaz se láme po slovech jako text a zůstane klikací.
+pub(crate) fn wrap_inlines(parts: &[Inline], width: f32, text_height: f32) -> Vec<Vec<Inline>> {
+    let per_line = ((width / (text_height * CHAR_WIDTH)).floor() as usize).max(1);
+    let mut lines: Vec<Vec<Inline>> = vec![Vec::new()];
+    let mut used = 0usize;
+    for part in parts {
+        let label = part.label();
+        // Slova i s mezerou za nimi, aby se mezery kolem odkazů zachovaly.
+        for word in label.split_inclusive(' ') {
+            let length = word.trim_end().chars().count();
+            if used > 0 && used + length > per_line {
+                lines.push(Vec::new());
+                used = 0;
+            }
+            let word = if used == 0 { word.trim_start() } else { word };
+            if word.is_empty() {
+                continue;
+            }
+            used += word.chars().count();
+            let line = lines.last_mut().expect("aspoň jeden řádek");
+            match (part, line.last_mut()) {
+                (Inline::Text(_), Some(Inline::Text(text))) => text.push_str(word),
+                (
+                    Inline::Link { target, .. },
+                    Some(Inline::Link {
+                        target: last,
+                        label,
+                    }),
+                ) if last == target => label.push_str(word),
+                (Inline::Text(_), _) => line.push(Inline::Text(word.to_owned())),
+                (Inline::Link { target, .. }, _) => line.push(Inline::Link {
+                    target: target.clone(),
+                    label: word.to_owned(),
+                }),
+            }
+        }
+    }
+    lines
+}
+
+/// Výška uzlu při šířce `width` (text se zalamuje).
+pub(crate) fn node_height(node: &Node, text_height: f32, width: f32) -> f32 {
     let th = text_height;
     match node {
-        Node::Text { .. } | Node::Progress { .. } => th,
+        Node::Text { parts } => wrap_inlines(parts, width, th).len().max(1) as f32 * th,
+        Node::Progress { .. } => th,
         Node::Header { level, .. } => header_height(*level, th),
         Node::List { items, .. } => items.len().max(1) as f32 * th,
         Node::Table { rows, .. } => (rows.len() + 1) as f32 * th + 2.0,
@@ -167,21 +218,35 @@ pub(crate) fn node_height(node: &Node, text_height: f32) -> f32 {
             .map_or(th, |(_, height)| height + 2.0 * MATH_PAD),
         Node::Mermaid { source, max_width } => diagram_size(source, diagram_font(th), *max_width)
             .map_or(th, |(_, height)| height + 2.0 * DIAGRAM_PAD),
-        Node::Columns { columns } => columns
-            .iter()
-            .map(|nodes| column_height(nodes, th))
-            .fold(0.0, f32::max),
+        Node::Columns { columns } => {
+            let width = column_width(width, columns.len(), th);
+            columns
+                .iter()
+                .map(|nodes| column_height(nodes, th, width))
+                .fold(0.0, f32::max)
+        }
         Node::Timeline { events } => events.len() as f32 * timeline_row(th),
         Node::Map { height, .. } => height.clamp(120.0, 900.0),
         Node::Input { .. } | Node::Button { .. } => th + 2.0 * BOX_PAD,
     }
 }
 
-/// Výška jednoho sloupce bloku `columns`.
-pub(crate) fn column_height(nodes: &[Node], text_height: f32) -> f32 {
+/// Mezera mezi sloupci bloku `columns`.
+pub(crate) fn column_gap(text_height: f32) -> f32 {
+    text_height * 1.5
+}
+
+/// Šířka jednoho z `count` sloupců v bloku široké `width`.
+pub(crate) fn column_width(width: f32, count: usize, text_height: f32) -> f32 {
+    let count = count.max(1);
+    ((width - column_gap(text_height) * (count - 1) as f32) / count as f32).max(0.0)
+}
+
+/// Výška jednoho sloupce bloku `columns` široké `width`.
+pub(crate) fn column_height(nodes: &[Node], text_height: f32, width: f32) -> f32 {
     nodes
         .iter()
-        .map(|node| node_height(node, text_height) + NODE_GAP)
+        .map(|node| node_height(node, text_height, width) + NODE_GAP)
         .sum()
 }
 
@@ -211,13 +276,18 @@ impl Styler {
     /// Řádek `line` patří do vykresleného bloku skriptu, jehož úvodní ohrada je výš: vrátí
     /// úvodní ohradu a o kolik je její horní okraj výš než horní okraj řádku `line` (výstup bloku
     /// se kreslí, i když jeho začátek odjel nad okno).
-    pub(crate) fn script_block_above(&self, line: usize, text_height: f32) -> Option<(usize, f32)> {
+    pub(crate) fn script_block_above(
+        &self,
+        line: usize,
+        text_height: f32,
+        width: f32,
+    ) -> Option<(usize, f32)> {
         let open = *self.extent(line)?.start();
         if open == line || !self.script_blocks.contains_key(&open) {
             return None;
         }
         let view = self.script_block(open)?;
-        let open_height = view.height(text_height) + super::CODE_PAD;
+        let open_height = view.height(text_height, script_width(width)) + super::CODE_PAD;
         Some((
             open,
             open_height + (line - open - 1) as f32 * super::COLLAPSED,
@@ -344,5 +414,44 @@ impl Styler {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(parts: &[Vec<Inline>]) -> Vec<String> {
+        parts
+            .iter()
+            .map(|line| line.iter().map(Inline::label).collect())
+            .collect()
+    }
+
+    #[test]
+    fn column_text_wraps_by_words_and_keeps_text_after_a_link() {
+        // „Text s odkazem na [[Základy]] a dalším textem.“ v úzkém sloupci (#133).
+        let parts = vec![
+            Inline::Text("Text s odkazem na ".into()),
+            Inline::Link {
+                target: "Základy".into(),
+                label: "Základy".into(),
+            },
+            Inline::Text(" a dalším textem.".into()),
+        ];
+        let th = 20.0;
+        let per_char = th * CHAR_WIDTH;
+        let lines = wrap_inlines(&parts, per_char * 20.0, th);
+        assert_eq!(
+            text(&lines),
+            ["Text s odkazem na ", "Základy a dalším ", "textem."]
+        );
+        assert!(matches!(&lines[1][0], Inline::Link { label, .. } if label == "Základy "));
+        // Široký sloupec: jeden řádek, nic se neztratí.
+        let wide = wrap_inlines(&parts, per_char * 100.0, th);
+        assert_eq!(wide.len(), 1);
+        assert_eq!(text(&wide)[0], "Text s odkazem na Základy a dalším textem.");
+        let node = Node::Text { parts };
+        assert_eq!(node_height(&node, th, per_char * 20.0), 3.0 * th);
     }
 }
