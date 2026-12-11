@@ -30,6 +30,7 @@ mod docs_view;
 mod extensions;
 mod find;
 mod format;
+mod gpu;
 mod graph;
 mod importer;
 mod integrations;
@@ -96,7 +97,7 @@ pub fn run() -> iced::Result {
         .subscription(Samar::subscription)
         .default_font(fonts::default_font())
         .settings(Settings {
-            antialiasing: true,
+            antialiasing: gpu::msaa(),
             ..Settings::default()
         })
         .window(window::Settings {
