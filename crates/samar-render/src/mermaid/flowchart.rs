@@ -408,7 +408,11 @@ impl Graph {
                 _ => trimmed,
             };
             let Some(link) = parse_link(trimmed) else {
-                self.fail(format!("nečitelný zápis „{trimmed}“"));
+                // Rozbitá spojnice je chyba; jiný nečitelný zbytek (např. neznámý tvar popisku)
+                // se jako dřív přeskočí.
+                if trimmed.starts_with(['-', '=', '.', '~', '<']) {
+                    self.fail(format!("nečitelná spojnice „{trimmed}“"));
+                }
                 return;
             };
             let Some((next, after)) = self.parse_group(link.rest, current) else {

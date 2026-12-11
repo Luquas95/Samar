@@ -101,7 +101,7 @@ fn a_broken_flowchart_is_an_error_not_a_partial_diagram() {
     // Zbytek řádku se nesmí tiše zahodit, jinak se chybný zápis vykreslí jako jiný diagram (#131).
     for broken in [
         "flowchart LR\n  A --> -->> (((",
-        "flowchart LR\n  A --> B ???",
+        "flowchart LR\n  A --> B -.- ",
         "flowchart TD\n  A -->",
     ] {
         assert!(
