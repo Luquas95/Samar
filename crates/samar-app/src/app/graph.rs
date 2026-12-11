@@ -70,6 +70,8 @@ pub(crate) enum GraphMessage {
     Pan(Vector),
     /// Konec posunu tažením: geometrie se nakreslí znovu pro nový posun.
     PanEnd,
+    /// Skutečná velikost plátna (pro přizpůsobení kamery).
+    CanvasSize(Size),
     /// Přiblížení o násobek kolem bodu plátna.
     Zoom {
         factor: f32,
@@ -211,6 +213,10 @@ pub(crate) struct GraphState {
     layout: Layout,
     pub camera: Camera,
     canvas_size: Size,
+    /// Kamera sleduje celé rozložení, dokud s ní uživatel nepohne (posun, přiblížení, tažení
+    /// uzlu). Jinak by zůstala nastavená podle rozložení po prvních krocích a ustálený graf by byl
+    /// malé klubko uprostřed (#138).
+    follow: bool,
     pub hover: Option<usize>,
     radar_topics: Vec<String>,
     radar_points: Vec<RadarPoint>,
@@ -250,6 +256,7 @@ impl Default for GraphState {
             layout: Layout::new(0, &[]),
             camera: Camera::default(),
             canvas_size: Size::new(800.0, 600.0),
+            follow: true,
             hover: None,
             radar_topics: Vec::new(),
             radar_points: Vec::new(),
@@ -308,6 +315,9 @@ impl GraphState {
     pub fn tick(&mut self) {
         if self.is_animating() {
             self.layout.step();
+            if self.follow {
+                self.camera = Camera::fit(self.layout.positions(), self.canvas_size);
+            }
             self.redraw();
         }
     }
@@ -357,6 +367,7 @@ impl GraphState {
                 self.layout.step();
             }
             self.camera = Camera::fit(self.layout.positions(), self.canvas_size);
+            self.follow = true;
         }
         self.graph = graph;
         self.original = original;
@@ -439,11 +450,19 @@ impl GraphState {
                 self.redraw();
             }
             GraphMessage::Pan(delta) => {
+                self.follow = false;
                 self.camera.pan =
                     Vector::new(self.camera.pan.x + delta.x, self.camera.pan.y + delta.y);
                 // Geometrie se kreslí s okrajem `PAN_MARGIN`; dál se už musí nakreslit znovu.
                 let offset = self.pan_offset();
                 if offset.x.abs() > PAN_MARGIN || offset.y.abs() > PAN_MARGIN {
+                    self.redraw();
+                }
+            }
+            GraphMessage::CanvasSize(size) => {
+                self.canvas_size = size;
+                if self.follow {
+                    self.camera = Camera::fit(self.layout.positions(), size);
                     self.redraw();
                 }
             }
@@ -453,6 +472,7 @@ impl GraphState {
                 }
             }
             GraphMessage::Zoom { factor, at, size } => {
+                self.follow = false;
                 self.canvas_size = size;
                 self.camera.zoom_at(factor, at, size);
                 self.redraw();
@@ -464,6 +484,7 @@ impl GraphState {
                 }
             }
             GraphMessage::DragNode { node, at, size } => {
+                self.follow = false;
                 self.canvas_size = size;
                 let world = self.camera.to_world(at, size);
                 self.layout.pin(node, world);
@@ -497,6 +518,7 @@ impl GraphState {
                     self.layout.step();
                 }
                 self.camera = Camera::fit(self.layout.positions(), self.canvas_size);
+                self.follow = true;
                 self.redraw();
             }
             GraphMessage::Refresh => return GraphEffect::Reload,
@@ -846,6 +868,9 @@ impl canvas::Program<Message> for GraphCanvas<'_> {
         let size = bounds.size();
         let publish = |m: GraphMessage| Some(canvas::Action::publish(Message::Graph(m)));
         let radar = self.state.mode == Mode::Radar;
+        if size != self.state.canvas_size {
+            return publish(GraphMessage::CanvasSize(size));
+        }
         match event {
             canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 let at = cursor.position_in(bounds)?;
@@ -1316,6 +1341,24 @@ mod tests {
             .expect("B");
         let after = state.layout.positions()[b];
         assert!((before[0] - after[0]).abs() < 1.0 || state.is_animating());
+    }
+
+    #[test]
+    fn the_camera_follows_the_layout_until_the_user_moves_it() {
+        let mut state = loaded();
+        let size = Size::new(1000.0, 700.0);
+        state.update(GraphMessage::CanvasSize(size));
+        state.layout.wake();
+        state.tick();
+        assert_eq!(state.camera, Camera::fit(state.layout.positions(), size));
+        state.update(GraphMessage::Pan(Vector::new(5.0, 0.0)));
+        let moved = state.camera;
+        state.layout.wake();
+        state.tick();
+        assert_eq!(state.camera, moved);
+        state.update(GraphMessage::Reset);
+        state.tick();
+        assert_eq!(state.camera, Camera::fit(state.layout.positions(), size));
     }
 
     #[test]
