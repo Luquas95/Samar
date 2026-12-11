@@ -75,10 +75,13 @@ pub fn sample_vault_path() -> Option<PathBuf> {
     Some(data.join("samar").join("ukazka"))
 }
 
+/// Konfigurace ukázkového vaultu: otevře se na přehledu poznámek, ne na prázdném domovském tabu.
+const SAMPLE_CONFIG: (&str, &[u8]) = (".samar/config.toml", b"homepage = \"README\"\n");
+
 /// Rozbalí ukázkový vault vložený v binárce do `target`. Soubory, které už existují
 /// (uživatel je mohl upravit), nechá být. Vrací počet nově zapsaných souborů.
 pub fn install_sample_vault(target: &Path) -> Result<usize, VaultError> {
-    install_files(target, SAMPLE_VAULT)
+    Ok(install_files(target, SAMPLE_VAULT)? + install_files(target, &[SAMPLE_CONFIG])?)
 }
 
 fn install_files(target: &Path, files: &[(&str, &[u8])]) -> Result<usize, VaultError> {
@@ -221,8 +224,11 @@ mod tests {
     fn installs_whole_embedded_sample() {
         let dir = tempfile::tempdir().unwrap();
         let written = install_sample_vault(dir.path()).unwrap();
-        assert_eq!(written, SAMPLE_VAULT.len());
+        assert_eq!(written, SAMPLE_VAULT.len() + 1);
         assert!(dir.path().join("Základy.md").is_file());
+        let vault = crate::Vault::open(dir.path()).unwrap();
+        let config = crate::VaultConfig::load(&vault);
+        assert_eq!(config.homepage_note(&vault).as_deref(), Some("README.md"));
     }
 
     #[test]
