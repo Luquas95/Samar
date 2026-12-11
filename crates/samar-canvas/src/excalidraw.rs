@@ -511,7 +511,6 @@ impl ExcalidrawDoc {
     }
 }
 
-/// Odhad rozměrů textu (Excalidraw si je při otevření přepočítá sám).
 /// Posune začátek (`start`) nebo konec šipky či čáry o `delta`; druhý konec zůstane na místě.
 /// Body jsou relativní k (x, y) = první bod, takže posun začátku = posun počátku a odečtení
 /// posunu od ostatních bodů. Přepočte `width`/`height`.
@@ -562,10 +561,100 @@ fn shift(object: &mut serde_json::Map<String, Value>, delta: [f32; 2]) {
     }
 }
 
+/// Odhad rozměrů textu (Excalidraw si je při otevření přepočítá sám).
 fn text_size(text: &str, font: f32) -> (f32, f32) {
     let lines = text.lines().count().max(1) as f32;
     let widest = text.lines().map(|l| l.chars().count()).max().unwrap_or(1) as f32;
     ((widest * font * 0.6).max(font), lines * font * 1.25)
+}
+
+/// Odsazení textu od okraje kontejneru (`BOUND_TEXT_PADDING` v Excalidraw).
+const TEXT_PADDING: f32 = 5.0;
+
+/// Zalomí text po slovech na šířku `max_width` podle odhadu z [`text_size`]. Slovo delší
+/// než řádek se rozdělí po znacích. Ruční zalomení řádků zůstanou.
+fn wrap_text(text: &str, max_width: f32, font: f32) -> String {
+    let per_line = ((max_width / (font * 0.6)).floor() as usize).max(1);
+    let mut out: Vec<String> = Vec::new();
+    for paragraph in text.split('\n') {
+        let mut line = String::new();
+        for word in paragraph.split(' ') {
+            let mut word: Vec<char> = word.chars().collect();
+            let used = line.chars().count();
+            if used > 0 && used + 1 + word.len() <= per_line {
+                line.push(' ');
+                line.extend(word);
+                continue;
+            }
+            if used > 0 {
+                out.push(std::mem::take(&mut line));
+            }
+            while word.len() > per_line {
+                out.push(word.drain(..per_line).collect());
+            }
+            line.extend(word);
+        }
+        out.push(line);
+    }
+    out.join("\n")
+}
+
+impl ExcalidrawDoc {
+    /// Zalomí text vázaný na kontejner `id` na jeho šířku, vystředí ho a kontejner zvýší,
+    /// když se text nevejde (jako Excalidraw).
+    fn fit_bound_text(&mut self, id: &str) {
+        let Some(container) = self.element(id) else {
+            return;
+        };
+        let kind = string(container, "type").unwrap_or_default().to_owned();
+        let [x, y, w, h] = ["x", "y", "width", "height"].map(|k| number(container, k, 0.0));
+        let Some(text_id) = self
+            .elements()
+            .iter()
+            .find(|e| string(e, "containerId") == Some(id) && !is_deleted(e))
+            .and_then(|e| string(e, "id"))
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        // Vnitřní šířka: elipsa a kosočtverec mají pro text menší obdélník.
+        let inner = match kind.as_str() {
+            "ellipse" => w / std::f32::consts::SQRT_2,
+            "diamond" => w / 2.0,
+            _ => w,
+        };
+        let max_width = (inner - 2.0 * TEXT_PADDING).max(1.0);
+        let Some(element) = self.element_mut(&text_id) else {
+            return;
+        };
+        let font = number(element, "fontSize", DEFAULT_FONT);
+        let original = string(element, "originalText")
+            .or_else(|| string(element, "text"))
+            .unwrap_or_default()
+            .to_owned();
+        let wrapped = wrap_text(&original, max_width, font);
+        let (tw, th) = text_size(&wrapped, font);
+        let tw = tw.min(max_width);
+        let needed = match kind.as_str() {
+            "ellipse" => th * std::f32::consts::SQRT_2,
+            "diamond" => th * 2.0,
+            _ => th,
+        } + 2.0 * TEXT_PADDING;
+        let height = h.max(needed);
+        if let Some(object) = element.as_object_mut() {
+            object.insert("text".into(), json!(wrapped));
+            object.insert("width".into(), json!(tw));
+            object.insert("height".into(), json!(th));
+            object.insert("x".into(), json!(x + w / 2.0 - tw / 2.0));
+            object.insert("y".into(), json!(y + height / 2.0 - th / 2.0));
+        }
+        if height > h {
+            if let Some(object) = self.element_mut(id).and_then(Value::as_object_mut) {
+                object.insert("height".into(), json!(height));
+            }
+            self.follow_resize(id, [x, y, w, h], [x, y, w, height]);
+        }
+    }
 }
 
 impl Drawing for ExcalidrawDoc {
@@ -633,15 +722,8 @@ impl Drawing for ExcalidrawDoc {
             object.insert("height".into(), json!(new[3]));
         }
         self.follow_resize(id, old, new);
-        // Text uvnitř tvaru zůstane uprostřed.
-        let center = [(new[2] - old[2]) / 2.0, (new[3] - old[3]) / 2.0];
-        for element in self.elements_mut().iter_mut() {
-            if string(element, "containerId") == Some(id)
-                && let Some(object) = element.as_object_mut()
-            {
-                shift(object, center);
-            }
-        }
+        // Text uvnitř tvaru se znovu zalomí a zůstane uprostřed.
+        self.fit_bound_text(id);
         true
     }
 
@@ -728,14 +810,10 @@ impl Drawing for ExcalidrawDoc {
                 match bound {
                     Some(text_id) if text.is_empty() => self.delete(&text_id),
                     Some(text_id) => {
-                        let (w, h) = text_size(text, DEFAULT_FONT);
                         if let Some(element) = self.element_mut(&text_id) {
                             apply(element);
-                            if let Some(object) = element.as_object_mut() {
-                                object.insert("x".into(), json!(cx - w / 2.0));
-                                object.insert("y".into(), json!(cy - h / 2.0));
-                            }
                         }
+                        self.fit_bound_text(id);
                         true
                     }
                     None if text.is_empty() => true,
@@ -756,6 +834,7 @@ impl Drawing for ExcalidrawDoc {
                                 list.push(json!({ "type": "text", "id": created_id }));
                             }
                         }
+                        self.fit_bound_text(id);
                         true
                     }
                 }
@@ -1045,10 +1124,43 @@ mod tests {
         assert_eq!(number(arrow, "x", 0.0), 210.0);
         assert_eq!(number(arrow, "y", 0.0), 70.0);
         assert_eq!(arrow["points"][1], json!([-20.0, -25.0]));
-        // Text t1 (30, 35) se posune o polovinu přírůstku (50, 25).
+        // Text „Ahoj“ (odhad 48×25) je uprostřed tvaru 10..210 × 20..120.
         let text = doc.element("t1").expect("t1");
-        assert_eq!(number(text, "x", 0.0), 80.0);
-        assert_eq!(number(text, "y", 0.0), 60.0);
+        assert_eq!(number(text, "x", 0.0), 86.0);
+        assert_eq!(number(text, "y", 0.0), 57.5);
+    }
+
+    #[test]
+    fn wraps_text_by_words_and_splits_long_words() {
+        // Písmo 10 → 6 px na znak, 60 px = 10 znaků na řádek.
+        assert_eq!(
+            wrap_text("jedna dva tři čtyři", 60.0, 10.0),
+            "jedna dva\ntři čtyři"
+        );
+        assert_eq!(
+            wrap_text("abcdefghijklmno", 60.0, 10.0),
+            "abcdefghij\nklmno"
+        );
+        assert_eq!(wrap_text("a\nb", 60.0, 10.0), "a\nb");
+    }
+
+    #[test]
+    fn long_text_in_a_shape_wraps_and_grows_the_shape() {
+        let mut doc = ExcalidrawDoc::parse(&sample_json(), false).expect("platné");
+        // r1 je 100×50, vnitřní šířka 90 px = 7 znaků písma 20.
+        assert!(doc.set_text("r1", "Soubory .md na disku"));
+        let text = doc.element("t1").expect("t1");
+        assert_eq!(string(text, "text"), Some("Soubory\n.md na\ndisku"));
+        assert_eq!(string(text, "originalText"), Some("Soubory .md na disku"));
+        assert!(number(text, "width", 0.0) <= 90.0);
+        // Tři řádky (75 px) + odsazení se do výšky 50 nevejdou, tvar se zvýší na 85.
+        let shape = doc.element("r1").expect("r1");
+        assert_eq!(number(shape, "height", 0.0), 85.0);
+        assert_eq!(number(text, "y", 0.0), 20.0 + 5.0);
+        // Užší tvar text zalomí znovu, z původního textu.
+        assert!(doc.resize("r1", [300.0, 85.0]));
+        let text = doc.element("t1").expect("t1");
+        assert_eq!(string(text, "text"), Some("Soubory .md na disku"));
     }
 
     #[test]
