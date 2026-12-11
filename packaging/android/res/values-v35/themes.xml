@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 15 při targetSdk 35 vynutí edge-to-edge: okno sahá pod stavový řádek i lištu gest
+     a „content rect“, podle kterého Samar odsazuje obsah (#115, #148), pokryje celé okno.
+     Opt-out platí do targetSdk 35; s targetSdk 36 je potřeba odsazení podle WindowInsets. -->
+<resources>
+    <style name="Samar" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+    </style>
+</resources>
