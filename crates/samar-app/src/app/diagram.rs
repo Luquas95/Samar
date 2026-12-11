@@ -45,16 +45,43 @@ pub(crate) fn mermaid_block_at(text: &str, line: usize) -> Option<String> {
         .map(|start| lines[start + 1..].join("\n"))
 }
 
-async fn save(bytes: Vec<u8>, extension: &'static str) -> Result<Option<PathBuf>, String> {
-    let Some(path) = crate::dialogs::save_file(
-        "Exportovat diagram",
-        &format!("diagram.{extension}"),
-        extension,
-    )
-    .await
-    else {
+/// Výchozí název exportu podle poznámky (`Projekty/Plán.md` → `Plán.svg`).
+fn default_name(note: Option<&str>, extension: &str) -> String {
+    let stem = note
+        .and_then(|n| std::path::Path::new(n).file_stem())
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("diagram");
+    format!("{stem}.{extension}")
+}
+
+/// Cesta z dialogu s jednou příponou: některé dialogy (portál) přidají příponu filtru i ke
+/// jménu, které ji už má (`mindmap.svg.svg`, #132), jiné ji nepřidají vůbec.
+fn with_single_extension(path: PathBuf, extension: &str) -> PathBuf {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return path;
+    };
+    let suffix = format!(".{extension}");
+    let lower = name.to_lowercase();
+    if lower.ends_with(&format!("{suffix}{suffix}")) {
+        let trimmed = &name[..name.len() - suffix.len()];
+        return path.with_file_name(trimmed);
+    }
+    if lower.ends_with(&suffix) {
+        return path;
+    }
+    path.with_file_name(format!("{name}{suffix}"))
+}
+
+async fn save(
+    bytes: Vec<u8>,
+    name: String,
+    extension: &'static str,
+) -> Result<Option<PathBuf>, String> {
+    let Some(path) = crate::dialogs::save_file("Exportovat diagram", &name, extension).await else {
         return Ok(None);
     };
+    let path = with_single_extension(path, extension);
     std::fs::write(&path, bytes).map_err(|e| format!("Diagram se nepodařilo uložit: {e}"))?;
     Ok(Some(path))
 }
@@ -90,7 +117,18 @@ impl Samar {
             DiagramFormat::Png => mermaid::render_png(&source, &theme, 2.0),
         };
         match rendered {
-            Ok(bytes) => Task::perform(save(bytes, format.extension()), Message::DiagramExported),
+            Ok(bytes) => {
+                let note = self
+                    .workspace
+                    .as_ref()
+                    .and_then(|ws| ws.note())
+                    .map(|n| n.relative().to_owned());
+                let name = default_name(note.as_deref(), format.extension());
+                Task::perform(
+                    save(bytes, name, format.extension()),
+                    Message::DiagramExported,
+                )
+            }
             Err(error) => {
                 self.notice = Some(error.to_string());
                 Task::none()
@@ -111,6 +149,22 @@ impl Samar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exported_files_get_exactly_one_extension() {
+        let one = |p: &str| with_single_extension(PathBuf::from(p), "svg");
+        assert_eq!(one("/x/mindmap.svg.svg"), PathBuf::from("/x/mindmap.svg"));
+        assert_eq!(one("/x/mindmap.SVG.svg"), PathBuf::from("/x/mindmap.SVG"));
+        assert_eq!(one("/x/mindmap.svg"), PathBuf::from("/x/mindmap.svg"));
+        assert_eq!(one("/x/mindmap"), PathBuf::from("/x/mindmap.svg"));
+        assert_eq!(one("/x/a.png"), PathBuf::from("/x/a.png.svg"));
+    }
+
+    #[test]
+    fn the_default_name_comes_from_the_note() {
+        assert_eq!(default_name(Some("Projekty/Plán.md"), "png"), "Plán.png");
+        assert_eq!(default_name(None, "svg"), "diagram.svg");
+    }
 
     const NOTE: &str =
         "úvod\n```mermaid\nflowchart TD\nA --> B\n```\nkonec\n```rust\nfn x() {}\n```\n";

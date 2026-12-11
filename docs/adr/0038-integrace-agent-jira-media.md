@@ -21,7 +21,7 @@ může být cizí nebo synchronizovaný, jeho `config.toml` proto není důvěry
 
 - **`samar-integrations`** (bez UI): `agent` (šablona příkazu → `Invocation`, `Run` s výstupem sbíraným na pozadí,
   zastavení, čištění odpovědi), `jira` (blok `key`/`jql`/`max`, adresy, parsování, `fetch` s Basic auth),
-  `media` (adresy a parsery TVmaze, iTunes, Steam, zápis poznámky s frontmatterem), společné `http`
+  `media` (adresy a parsery TVmaze, Wikidata, iTunes, Steam, zápis poznámky s frontmatterem), společné `http`
   (jen `https`, limit 2 MB, 15 s, tajné hodnoty se z chyb maskují).
 - **Globální povolení:** příkaz agenta (`agent.command`), přihlášení k Jiře (`jira.url`, `jira.email`,
   `jira.token`) a síť médií (`media-import.network`) se berou **jen z globálního nastavení**; hodnota z `config.toml`
@@ -48,5 +48,8 @@ může být cizí nebo synchronizovaný, jeho `config.toml` proto není důvěry
   `--permission-mode`). Změny vidí watcher jako úpravy z jiného programu.
 - Výstup agenta se ukazuje jako prostý text po dokončení řádků, bez Markdownu a bez proudových událostí agenta.
 - Jira Cloud (API v3, `search/jql`); Jira Server a Data Center nejsou ověřené. Výsledek se neobnovuje sám.
-- Hry ze Steamu nemají rok ani popis; filmy a hudba z iTunes jsou ve výchozím obchodě (bez volby země).
+- Hry ze Steamu nemají rok ani popis; hudba z iTunes je ve výchozím obchodě (bez volby země).
+- *Změněno 2026-12-11 (#146):* iTunes Search přestal vracet filmy (`resultCount: 0` pro každý dotaz). Filmy
+  se hledají ve Wikidatech (dotaz SPARQL na `query.wikidata.org`, fulltext s `haswbstatement:P31=Q11424`):
+  bez klíče, názvy a popisy česky, jinak anglicky, rok premiéry, režisér, žánry a obrázek z Commons.
 - Skutečné spuštění agentů, dotazy na Jiru a internetové služby je třeba ověřit ručně (issue se štítkem `Test`).

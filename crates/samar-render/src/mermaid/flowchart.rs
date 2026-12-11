@@ -80,6 +80,8 @@ struct Graph {
     subs: Vec<Sub>,
     class_defs: HashMap<String, UserStyle>,
     link_styles: Vec<(Option<Vec<usize>>, UserStyle)>,
+    /// První nečitelný zápis; diagram s chybou se nevykreslí a zůstane jako kód (#131).
+    error: Option<String>,
 }
 
 static LINK_PLAIN: LazyLock<Regex> = LazyLock::new(|| {
@@ -385,6 +387,11 @@ impl Graph {
         }
     }
 
+    /// Zapamatuje si první chybu zápisu.
+    fn fail(&mut self, error: String) {
+        self.error.get_or_insert(error);
+    }
+
     /// `A --> B -.-> C & D` a samotné definice uzlů.
     fn chain(&mut self, stmt: &str, current: Option<usize>) {
         let Some((mut prev, mut rest)) = self.parse_group(stmt, current) else {
@@ -401,9 +408,15 @@ impl Graph {
                 _ => trimmed,
             };
             let Some(link) = parse_link(trimmed) else {
+                // Rozbitá spojnice je chyba; jiný nečitelný zbytek (např. neznámý tvar popisku)
+                // se jako dřív přeskočí.
+                if trimmed.starts_with(['-', '=', '.', '~', '<']) {
+                    self.fail(format!("nečitelná spojnice „{trimmed}“"));
+                }
                 return;
             };
             let Some((next, after)) = self.parse_group(link.rest, current) else {
+                self.fail(format!("spojnice bez cílového uzlu v „{}“", stmt.trim()));
                 return;
             };
             for &from in &prev {
@@ -473,6 +486,9 @@ fn parse(source: &Source) -> Result<Graph, MermaidError> {
         for stmt in split_statements(line) {
             graph.statement(stmt, &mut current);
         }
+    }
+    if let Some(error) = graph.error.take() {
+        return Err(MermaidError::Syntax(error));
     }
     if (0..graph.subs.len()).any(|s| depth(&graph, s) >= super::MAX_NESTING) {
         return Err(MermaidError::Syntax(

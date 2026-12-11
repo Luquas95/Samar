@@ -1,6 +1,7 @@
 //! Import filmů, seriálů, hudby a her z veřejných API jako poznámek (Media DB).
 //!
-//! Zdroje bez klíče: TVmaze (seriály), iTunes Search (filmy, hudba) a obchod Steam (hry).
+//! Zdroje bez klíče: TVmaze (seriály), Wikidata (filmy), iTunes Search (hudba) a obchod Steam
+//! (hry). iTunes pro filmy nevrací nic (#146).
 //! Výsledek se zapíše jako poznámka s frontmatterem (typ, název, rok, žánry, odkaz, obálka).
 
 use serde_json::Value;
@@ -71,7 +72,8 @@ pub fn search_url(kind: Kind, query: &str) -> String {
     match kind {
         Kind::Series => format!("https://api.tvmaze.com/search/shows?q={q}"),
         Kind::Movie => format!(
-            "https://itunes.apple.com/search?media=movie&entity=movie&limit={MAX_RESULTS}&term={q}"
+            "https://query.wikidata.org/sparql?format=json&query={}",
+            http::encode(&movie_query(query))
         ),
         Kind::Music => format!(
             "https://itunes.apple.com/search?media=music&entity=album&limit={MAX_RESULTS}&term={q}"
@@ -80,6 +82,44 @@ pub fn search_url(kind: Kind, query: &str) -> String {
             format!("https://store.steampowered.com/api/storesearch/?term={q}&l=czech&cc=CZ")
         }
     }
+}
+
+/// Dotaz SPARQL na filmy (instance Q11424) ve Wikidatech: fulltext Wikidat, rok premiéry, režisér,
+/// žánr a obrázek; názvy česky, jinak anglicky.
+fn movie_query(query: &str) -> String {
+    // Hledaný text jde do řetězce SPARQL: bez uvozovek, zpětných lomítek a konců řádků.
+    let term: String = query
+        .trim()
+        .chars()
+        .map(|c| {
+            if matches!(c, '"' | '\\') || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    format!(
+        r#"SELECT ?item ?itemLabel ?itemDescription (MIN(?date) AS ?released)
+  (SAMPLE(?directorLabel) AS ?director) (GROUP_CONCAT(DISTINCT ?genreLabel; separator="|") AS ?genres)
+  (SAMPLE(?image) AS ?poster) (MIN(?ordinal) AS ?rank) WHERE {{
+  SERVICE wikibase:mwapi {{
+    bd:serviceParam wikibase:api "Search"; wikibase:endpoint "www.wikidata.org";
+      mwapi:srsearch "{term} haswbstatement:P31=Q11424"; mwapi:srlimit "{MAX_RESULTS}".
+    ?item wikibase:apiOutputItem mwapi:title. ?ordinal wikibase:apiOrdinal true.
+  }}
+  OPTIONAL {{ ?item wdt:P577 ?date }}
+  OPTIONAL {{ ?item wdt:P57 ?d. ?d rdfs:label ?directorLabel FILTER(LANG(?directorLabel) = "en") }}
+  OPTIONAL {{ ?item wdt:P136 ?g. ?g rdfs:label ?genreLabel FILTER(LANG(?genreLabel) = "cs") }}
+  OPTIONAL {{ ?item wdt:P18 ?image }}
+  SERVICE wikibase:label {{ bd:serviceParam wikibase:language "cs,en". }}
+}} GROUP BY ?item ?itemLabel ?itemDescription ORDER BY ?rank"#
+    )
+}
+
+/// Hodnota proměnné z výsledku SPARQL.
+fn binding(entry: &Value, key: &str) -> Option<String> {
+    entry.get(key).and_then(|v| text(v, "value"))
 }
 
 /// HTML úryvek → prostý text.
@@ -158,18 +198,45 @@ pub fn parse_results(kind: Kind, body: &str) -> Result<Vec<Item>, String> {
                 });
             }
         }
-        Kind::Movie | Kind::Music => {
+        Kind::Movie => {
+            for entry in value
+                .get("results")
+                .and_then(|r| r.get("bindings"))
+                .and_then(Value::as_array)
+                .ok_or("Odpověď služby nemá očekávaný tvar.")?
+            {
+                let (Some(title), Some(url)) =
+                    (binding(entry, "itemLabel"), binding(entry, "item"))
+                else {
+                    continue;
+                };
+                // Položka bez českého ani anglického názvu má jako název jen své Q-ID.
+                if title.starts_with('Q') && title[1..].chars().all(|c| c.is_ascii_digit()) {
+                    continue;
+                }
+                items.push(Item {
+                    kind,
+                    title,
+                    year: binding(entry, "released").as_deref().and_then(year),
+                    creator: binding(entry, "director"),
+                    summary: binding(entry, "itemDescription").unwrap_or_default(),
+                    genres: binding(entry, "genres")
+                        .map(|g| g.split('|').map(str::to_owned).collect())
+                        .unwrap_or_default(),
+                    url: url.replacen("http://", "https://", 1),
+                    cover: binding(entry, "poster").map(|p| p.replacen("http://", "https://", 1)),
+                });
+            }
+        }
+        Kind::Music => {
             for entry in value
                 .get("results")
                 .and_then(Value::as_array)
                 .ok_or("Odpověď služby nemá očekávaný tvar.")?
             {
-                let title = if kind == Kind::Movie {
-                    text(entry, "trackName")
-                } else {
-                    text(entry, "collectionName")
+                let Some(title) = text(entry, "collectionName") else {
+                    continue;
                 };
-                let Some(title) = title else { continue };
                 items.push(Item {
                     kind,
                     title,
@@ -179,9 +246,7 @@ pub fn parse_results(kind: Kind, body: &str) -> Result<Vec<Item>, String> {
                         .or_else(|| text(entry, "shortDescription"))
                         .unwrap_or_default(),
                     genres: text(entry, "primaryGenreName").into_iter().collect(),
-                    url: text(entry, "trackViewUrl")
-                        .or_else(|| text(entry, "collectionViewUrl"))
-                        .unwrap_or_default(),
+                    url: text(entry, "collectionViewUrl").unwrap_or_default(),
                     cover: text(entry, "artworkUrl100"),
                 });
             }
@@ -320,7 +385,9 @@ mod tests {
             search_url(Kind::Series, " Dark "),
             "https://api.tvmaze.com/search/shows?q=Dark"
         );
-        assert!(search_url(Kind::Movie, "Pán prstenů").contains("term=P%C3%A1n%20prsten%C5%AF"));
+        let movie = search_url(Kind::Movie, "Pán \"prstenů\"");
+        assert!(movie.starts_with("https://query.wikidata.org/sparql?format=json&query="));
+        assert!(movie.contains("P%C3%A1n%20%20prsten%C5%AF%20%20haswbstatement"));
         assert!(search_url(Kind::Music, "a").contains("entity=album"));
         assert!(search_url(Kind::Game, "a&b").contains("term=a%26b"));
         assert!(
@@ -346,13 +413,29 @@ mod tests {
     }
 
     #[test]
-    fn parses_itunes_movies_and_albums() {
-        let movies = r#"{"resultCount":1,"results":[{"trackName":"Matrix","artistName":"Wachowski",
-          "releaseDate":"1999-03-31T08:00:00Z","primaryGenreName":"Sci-Fi","longDescription":"Hacker.",
-          "trackViewUrl":"https://itunes/m","artworkUrl100":"https://a/1.jpg"}]}"#;
-        let item = &parse_results(Kind::Movie, movies).expect("platné")[0];
+    fn parses_wikidata_movies_and_itunes_albums() {
+        let movies = r#"{"head":{},"results":{"bindings":[
+          {"item":{"type":"uri","value":"http://www.wikidata.org/entity/Q83495"},
+           "itemLabel":{"type":"literal","value":"Matrix"},
+           "itemDescription":{"type":"literal","value":"film z roku 1999"},
+           "released":{"type":"literal","value":"1999-03-31T00:00:00Z"},
+           "director":{"type":"literal","value":"Lilly Wachowski"},
+           "genres":{"type":"literal","value":"kyberpunk|akční film"},
+           "poster":{"type":"uri","value":"http://commons.wikimedia.org/wiki/Special:FilePath/M.png"}},
+          {"item":{"type":"uri","value":"http://www.wikidata.org/entity/Q1"},
+           "itemLabel":{"type":"literal","value":"Q1"}}]}}"#;
+        let found = parse_results(Kind::Movie, movies).expect("platné");
+        assert_eq!(found.len(), 1);
+        let item = &found[0];
         assert_eq!((item.title.as_str(), item.year), ("Matrix", Some(1999)));
-        assert_eq!(item.genres, ["Sci-Fi"]);
+        assert_eq!(item.genres, ["kyberpunk", "akční film"]);
+        assert_eq!(item.creator.as_deref(), Some("Lilly Wachowski"));
+        assert_eq!(item.url, "https://www.wikidata.org/entity/Q83495");
+        assert!(
+            item.cover
+                .as_deref()
+                .is_some_and(|c| c.starts_with("https://"))
+        );
         let albums = r#"{"results":[{"collectionName":"Kind of Blue","artistName":"Miles Davis",
           "releaseDate":"1959-08-17T07:00:00Z","collectionViewUrl":"https://itunes/a"},{"x":1}]}"#;
         let album = parse_results(Kind::Music, albums).expect("platné");
