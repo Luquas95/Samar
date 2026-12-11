@@ -9,6 +9,6 @@ app=target/AppDir
 rm -rf "$app"
 install -Dm755 target/dist/samar "$app/usr/bin/samar"
 install -Dm644 packaging/samar.desktop "$app/usr/share/applications/samar.desktop"
-# Ikona: 256×256 PNG z okna aplikace, dokud není vlastní (viz crates/samar-app/src/icon.rs).
+# Ikona: logo 256×256 (assets/logo/export.sh ho kopíruje sem).
 install -Dm644 packaging/appimage/samar.png "$app/usr/share/icons/hicolor/256x256/apps/samar.png"
 "${LINUXDEPLOY:-linuxdeploy}" --appdir "$app" --desktop-file packaging/samar.desktop --output appimage
