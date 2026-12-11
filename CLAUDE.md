@@ -11,6 +11,7 @@ Primárně Linux, později Android. Komunikace, dokumentace, commity i issues js
 - `docs/FEATURES.md`: které funkce nahrazují které pluginy Obsidianu
 - `docs/DESIGN.md`: AMOLED téma (černá `#000000`, zelená `#00aa00`)
 - `docs/GLOSSARY.md`: pojmy. Používej je jednotně v kódu, dokumentaci i issues.
+- `docs/STAV.md`: předávka rozpracované práce (co je hotové, co neověřené, další kroky). Na začátku práce si ji přečti, po dokončení kroku ji aktualizuj.
 - `fixtures/vault/`: testovací vault se všemi podporovanými syntaxemi
 
 ## Příkazy
