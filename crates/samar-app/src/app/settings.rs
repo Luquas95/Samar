@@ -199,6 +199,8 @@ impl Samar {
         self.apply_vault_formatting();
         self.apply_vault_images();
         self.load_doc_options();
+        // Otevřený tab Graf převezme změněné volby hned (#139).
+        self.load_graph_options();
         self.load_keymap();
         self.load_bars();
         self.load_tasks();
@@ -236,8 +238,15 @@ impl Samar {
         let Some(window) = &self.settings else {
             return;
         };
+        // Volby platné jen globálně se zapisují vždy do globálního souboru, ať je zvolený
+        // kterýkoli cíl (do vaultu by se zapsaly zbytečně, ignorují se).
+        let scope = if super::modules::global_only(key) {
+            Scope::Global
+        } else {
+            window.scope
+        };
         let result = self
-            .settings_target(window.scope)
+            .settings_target(scope)
             .and_then(|file| write_value(&file, path, value));
         match result {
             Ok(()) => {
@@ -541,8 +550,14 @@ impl Samar {
             .as_ref()
             .map(|ws| ws.layers().clone())
             .unwrap_or_default();
-        let (value, source) = layers.value(setting);
         let key = setting.key;
+        let global_only = super::modules::global_only(key);
+        // Volba platná jen globálně: hodnota z vaultu se nezobrazí, protože se nepoužije (#136).
+        let (value, source) = if global_only {
+            layers.global_value(setting)
+        } else {
+            layers.value(setting)
+        };
         let field: Element<'a, Message> = match setting.kind {
             Kind::Bool => {
                 let theme = self.theme.clone();
@@ -588,6 +603,8 @@ impl Samar {
             }
         };
         let origin = match source {
+            Source::Default if global_only => "výchozí · jen globální",
+            Source::Global if global_only => "globální · jen globální",
             Source::Default => "výchozí",
             Source::Global => "globální",
             Source::Vault => "vault",
@@ -732,6 +749,51 @@ pub(crate) fn search_id() -> iced::widget::Id {
 mod tests {
     use super::*;
     use crate::app::tests::{app, vault_dir};
+
+    #[test]
+    fn global_only_settings_ignore_the_vault_and_are_written_globally() {
+        // map.network ve vaultu se ignoruje; klik v Nastavení zapíše globální hodnotu (#136).
+        let dir = vault_dir(&[(".samar/config.toml", "[map]\nnetwork = true\n")]);
+        let global = dir.path().join("global.toml");
+        let mut app = app();
+        app.workspace =
+            Some(crate::workspace::Workspace::open_with(dir.path(), Some(global.clone())).unwrap());
+        let _ = app.open_settings();
+        app.settings.as_mut().unwrap().scope = Scope::Vault;
+        let network = super::super::modules::map_network_setting();
+        let layers = app.workspace.as_ref().unwrap().layers().clone();
+        assert_eq!(
+            layers.global_value(&network),
+            (Value::Bool(false), Source::Default)
+        );
+        app.settings_message(SettingsMessage::Set("map.network", Value::Bool(true)));
+        let written = std::fs::read_to_string(&global).unwrap();
+        assert!(written.contains("network = true"), "{written}");
+        let layers = app.workspace.as_ref().unwrap().layers().clone();
+        assert_eq!(
+            layers.global_value(&network),
+            (Value::Bool(true), Source::Global)
+        );
+    }
+
+    #[test]
+    fn graph_settings_reach_the_open_graph_tab() {
+        let dir = vault_dir(&[("a.md", "x")]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        app.open_graph_view();
+        assert!(app.graph.labels);
+        let _ = app.open_settings();
+        app.settings_message(SettingsMessage::Set("graph.labels", Value::Bool(false)));
+        assert!(
+            !app.graph.labels,
+            "otevřený graf převezme volbu hned (#139)"
+        );
+        // Jiná změna nastavení nepřepíše přepínač z lišty grafu.
+        app.graph.labels = true;
+        app.settings_message(SettingsMessage::Set("tasks.done-date", Value::Bool(false)));
+        assert!(app.graph.labels);
+    }
 
     #[test]
     fn settings_are_written_reloaded_and_validated() {

@@ -211,6 +211,8 @@ pub(crate) struct GraphState {
     radar_items: Vec<RadarItem>,
     pub cache: canvas::Cache,
     pub request: (u64, u64),
+    /// Naposledy převzaté volby z nastavení; stejné se znovu neaplikují (přepínače v liště zůstanou).
+    options: Option<GraphOptions>,
 }
 
 impl Default for GraphState {
@@ -245,6 +247,7 @@ impl Default for GraphState {
             radar_items: Vec::new(),
             cache: canvas::Cache::default(),
             request: (0, 0),
+            options: None,
         }
     }
 }
@@ -367,9 +370,12 @@ impl GraphState {
         self.radar_items = items;
     }
 
-    /// Cesta poznámky zobrazeného uzlu.
+    /// Cesta poznámky zobrazeného uzlu; v radaru je `node` index bodu do `radar_items` (#137).
     fn path_of(&self, node: usize) -> Option<&str> {
-        self.graph.nodes.get(node).map(|n| n.path.as_str())
+        match self.mode {
+            Mode::Radar => self.radar_items.get(node).map(|i| i.path.as_str()),
+            _ => self.graph.nodes.get(node).map(|n| n.path.as_str()),
+        }
     }
 
     /// Zpracuje zprávu pohledu. Vrací cestu poznámky, kterou má aplikace otevřít.
@@ -502,6 +508,10 @@ impl GraphState {
 
     /// Převezme volby ze schématu nastavení (velikost uzlů, popisky, skupiny, klíče radaru).
     pub fn apply_options(&mut self, options: &GraphOptions) {
+        if self.options.as_ref() == Some(options) {
+            return;
+        }
+        self.options = Some(options.clone());
         self.group_by = options.group_by;
         self.filter.orphans = options.orphans;
         self.labels = options.labels;
@@ -585,10 +595,23 @@ impl GraphCanvas<'_> {
             .iter()
             .map(|p| camera.to_screen(*p, size))
             .collect();
+        // Co je celé mimo plátno, se netesseluje (přiblížený velký graf, #138).
+        let view = Rectangle::new(
+            Point::new(-20.0, -20.0),
+            Size::new(size.width + 40.0, size.height + 40.0),
+        );
+        let on_screen = |a: Point, c: Point| {
+            let (left, right) = (a.x.min(c.x), a.x.max(c.x));
+            let (top, bottom) = (a.y.min(c.y), a.y.max(c.y));
+            right >= view.x
+                && left <= view.x + view.width
+                && bottom >= view.y
+                && top <= view.y + view.height
+        };
         // Všechny hrany jednou cestou (jedna tesalace), hrany označeného uzlu zvlášť.
         let edges = Path::new(|b| {
             for &(a, c) in &state.graph.edges {
-                if Some(a) != hover && Some(c) != hover {
+                if Some(a) != hover && Some(c) != hover && on_screen(screen[a], screen[c]) {
                     b.move_to(screen[a]);
                     b.line_to(screen[c]);
                 }
@@ -619,7 +642,7 @@ impl GraphCanvas<'_> {
             let color = group_color(group, self.palette.node);
             let path = Path::new(|b| {
                 for (i, point) in screen.iter().enumerate() {
-                    if state.groups[i] == group {
+                    if state.groups[i] == group && view.contains(*point) {
                         let r = (state.radii[i] * camera.zoom.sqrt()).max(2.0);
                         b.circle(*point, r);
                     }
@@ -1281,5 +1304,18 @@ mod tests {
             .find(|p| p.item == a)
             .expect("bod");
         assert_eq!(point.ring, 0);
+    }
+
+    #[test]
+    fn clicking_a_radar_point_opens_its_own_note() {
+        let mut state = loaded();
+        state.update(GraphMessage::Mode(Mode::Radar));
+        // Bod radaru nese index do `radar_items`, ne do uzlů grafu (#137).
+        for (item, entry) in state.radar_items.clone().iter().enumerate() {
+            assert_eq!(
+                state.update(GraphMessage::Open(item)),
+                GraphEffect::Open(entry.path.clone())
+            );
+        }
     }
 }
