@@ -1114,13 +1114,20 @@ fn render_chart(
 }
 
 impl EditorState {
-    /// Šířka textu písmem editoru (změřená, nebo odhad, dokud změřená není).
+    /// Šířka textu písmem editoru. Co ještě změřené není, změří se hned a uloží do cache:
+    /// bloky bez skriptu (`columns`, `timeline`, `statblock`) ani části zalomených řádků
+    /// (`wrap_inlines`) předem změřené nejsou a odhad podle počtu znaků byl širší než text,
+    /// takže před odkazem zůstávala mezera (#133). Je-li zámek písem zrovna obsazený, vrátí odhad.
     pub(super) fn text_width(&self, text: &str, bold: bool) -> f32 {
-        self.text_widths
-            .borrow()
-            .get(&(text.to_owned(), bold))
-            .copied()
-            .unwrap_or_else(|| text.chars().count() as f32 * self.size * 0.55)
+        let key = (text.to_owned(), bold);
+        if let Some(width) = self.text_widths.borrow().get(&key) {
+            return *width;
+        }
+        if self.measure(std::slice::from_ref(&key), false) {
+            self.text_widths.borrow().get(&key).copied().unwrap_or(0.0)
+        } else {
+            text.chars().count() as f32 * self.size * 0.55
+        }
     }
 
     /// Změří texty výstupů skriptů, které ještě změřené nejsou.
@@ -1134,30 +1141,44 @@ impl EditorState {
         wanted.sort();
         wanted.dedup();
         wanted.retain(|key| !self.text_widths.borrow().contains_key(key));
-        if wanted.is_empty() {
-            return;
+        if !wanted.is_empty() {
+            self.measure(&wanted, true);
         }
+    }
+
+    /// Změří `texts` a uloží je do cache. `wait` = čekat na zámek písem; bez něj vrací `false`,
+    /// je-li zámek obsazený (měření z kreslení nesmí čekat na sebe sama).
+    fn measure(&self, texts: &[(String, bool)], wait: bool) -> bool {
+        let lock = font_system();
+        let mut system = if wait {
+            lock.write().expect("zámek písem je otrávený")
+        } else {
+            match lock.try_write() {
+                Ok(system) => system,
+                Err(_) => return false,
+            }
+        };
         let size = self.size;
         let attrs = self.family.attrs();
-        let mut system = font_system().write().expect("zámek písem je otrávený");
         let fs = system.raw();
         let mut widths = self.text_widths.borrow_mut();
-        for (text, bold) in wanted {
-            let attrs: Attrs<'_> = if bold {
+        for (text, bold) in texts {
+            let attrs: Attrs<'_> = if *bold {
                 attrs.clone().weight(Weight::BOLD)
             } else {
                 attrs.clone()
             };
             let mut buffer = Buffer::new(fs, Metrics::new(size, size * LINE_HEIGHT_FACTOR));
             buffer.set_size(fs, None, None);
-            buffer.set_text(fs, &text, &attrs, Shaping::Advanced, None);
+            buffer.set_text(fs, text, &attrs, Shaping::Advanced, None);
             buffer.shape_until_scroll(fs, false);
             let width = buffer
                 .layout_runs()
                 .map(|run| run.line_w)
                 .fold(0.0, f32::max);
-            widths.insert((text, bold), width);
+            widths.insert((text.clone(), *bold), width);
         }
+        true
     }
 
     /// Obrázek grafu dané velikosti (z cache).
