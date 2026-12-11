@@ -552,10 +552,17 @@ fn graph(ctx: &mut ModuleCtx) {
     }
 }
 
-/// Smí se stahovat? Jen když to uživatel zapnul ve svém globálním nastavení; hodnota z `config.toml`
-/// vaultu (který může být cizí nebo synchronizovaný) se ignoruje.
-pub(crate) fn network_allowed(value: &Value, source: samar_core::settings::Source) -> bool {
-    *value == Value::Bool(true) && source == samar_core::settings::Source::Global
+/// Volby, které platí jen z globálního nastavení uživatele: spouštějí programy, povolují síť nebo
+/// nesou přihlášení a šifrování. Hodnota v `config.toml` vaultu (který může být cizí nebo
+/// synchronizovaný) se ignoruje, čtou se přes `Layers::global_value` a Nastavení je zapisuje
+/// vždy do globálního souboru (#136, #143, #144).
+pub(crate) fn global_only(key: &str) -> bool {
+    key.starts_with("sync.")
+        || key.starts_with("jira.")
+        || matches!(
+            key,
+            "map.network" | "media-import.network" | "agent.command" | "agent.trust-vault-config"
+        )
 }
 
 fn map(ctx: &mut ModuleCtx) {
@@ -1552,12 +1559,18 @@ mod tests {
     }
 
     #[test]
-    fn network_for_tiles_is_allowed_only_from_the_global_settings() {
-        use samar_core::settings::Source;
-        let on = Value::Bool(true);
-        assert!(network_allowed(&on, Source::Global));
-        assert!(!network_allowed(&on, Source::Vault));
-        assert!(!network_allowed(&on, Source::Default));
-        assert!(!network_allowed(&Value::Bool(false), Source::Global));
+    fn sensitive_settings_are_global_only() {
+        for setting in sync_settings()
+            .into_iter()
+            .chain(jira_settings())
+            .chain(media_settings())
+            .chain([map_network_setting()])
+        {
+            assert!(global_only(setting.key), "{}", setting.key);
+        }
+        let agent = agent_settings();
+        assert!(!global_only(agent[0].key));
+        assert!(global_only(agent[1].key) && global_only(agent[2].key));
+        assert!(!global_only("graph.labels"));
     }
 }
