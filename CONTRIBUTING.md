@@ -91,6 +91,34 @@ Pasti:
 - `ydotool` potřebuje běžící `ydotoold` a člena skupiny `input`.
 - Obsah editoru je nejspolehlivější ověřit přes Ctrl+A, Ctrl+C a `wl-paste`, nebo v souboru po autosave.
 
+### Izolovaně v headless Swayi
+
+Test ve vlastní instanci Swaye bez obrazovky nezasahuje do plochy uživatele (fokus, myš, klávesy)
+a jde pouštět souběžně s jeho prací:
+
+```sh
+eval "$(tools/gui-test/headless.sh)"        # headless Sway 1600×1000 + virtuální ukazatel $VP
+S=$(mktemp -d); cp -r fixtures/vault $S/vault
+HOME=$S/home XDG_CONFIG_HOME=$S/config XDG_STATE_HOME=$S/state XDG_DATA_HOME=$S/data \
+  XDG_CACHE_HOME=$S/cache target/debug/samar $S/vault/README.md &
+$VP m 800 500 w 80 c          # pohyb a klik (souřadnice výstupu)
+$VP m 800 500 w 80 s 4        # 4 kroky kolečka dolů (záporné nahoru)
+$VP m 400 300 d m 500 350 u   # tažení
+wtype -k Shift_L "text"       # psaní
+grim shot.png                 # screenshot celého výstupu
+swaymsg output HEADLESS-1 resolution 1100x800   # změna velikosti okna
+```
+
+Pasti:
+
+- Headless Sway nemá ukazovací zařízení, proto `swaymsg seat … cursor` ani `ydotool` nefungují
+  (`ydotool` by navíc psal do skutečné session). Na ukazatel je `vptr`.
+- `wtype` při každém spuštění připojí novou klávesnici a první klávesa se může ztratit. Proto
+  začínat neškodnou klávesou (`-k Shift_L`). Zkratky s Ctrl přes `-M ctrl` nejsou spolehlivé,
+  příkazy jdou přes tlačítko „Příkazy“ ve stavovém řádku.
+- Grafika se liší podle rendereru: `ICED_BACKEND=tiny-skia` pro porovnání s wgpu,
+  `SAMAR_MSAA=0|1` přebije automatické vypnutí MSAA na Intel Gen7–8 (#154).
+
 ## Android
 
 Sestavení APK pro `arm64-v8a` (Android 9+, [ADR 0041](docs/adr/0041-android-sestaveni.md)). Potřeba je:
