@@ -614,6 +614,7 @@ impl<Message> EditorWidget<'_, Message> {
                     &source,
                     size,
                     rect + offset,
+                    bounds,
                     &self.colors,
                 ) {
                     renderer.fill_text(
