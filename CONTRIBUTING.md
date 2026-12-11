@@ -107,6 +107,7 @@ $VP m 400 300 d m 500 350 u   # tažení
 wtype -k Shift_L "text"       # psaní
 grim shot.png                 # screenshot celého výstupu
 swaymsg output HEADLESS-1 resolution 1100x800   # změna velikosti okna
+export VP_W=1100 VP_H=800    # …a stejný rozměr pro vptr, jinak klik míří jinam
 ```
 
 Pasti:
@@ -116,6 +117,13 @@ Pasti:
 - `wtype` při každém spuštění připojí novou klávesnici a první klávesa se může ztratit. Proto
   začínat neškodnou klávesou (`-k Shift_L`). Zkratky s Ctrl přes `-M ctrl` nejsou spolehlivé,
   příkazy jdou přes tlačítko „Příkazy“ ve stavovém řádku.
+- Tažení musí být v jednom volání `vptr` (`d … m … u`). Když proces skončí, Sway jeho zařízení
+  zruší a stisknuté tlačítko pustí.
+- Snímky za sekundu: spustit aplikaci s `WAYLAND_DEBUG=1`, táhnout s `VP_GAP=4` (vstup ~250 Hz,
+  výchozí pauza 30 ms by snímky omezila na ~25/s) a spočítat řádky `wl_surface#….commit()` za dobu
+  tažení. Měřit release build.
+- `pkill -f <cesta k binárce>` zabije i shell, který příkaz spouští (cesta je v jeho příkazovém
+  řádku). Aplikaci ukončovat přes `pkill -x samar`.
 - Grafika se liší podle rendereru: `ICED_BACKEND=tiny-skia` pro porovnání s wgpu,
   `SAMAR_MSAA=0|1` přebije automatické vypnutí MSAA na Intel Gen7–8 (#154).
 
