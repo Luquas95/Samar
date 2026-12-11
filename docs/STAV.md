@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-11**, `main` = merge PR #162. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-11**, `main` = merge PR #166. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Hotovo (zmergováno)
 
@@ -18,7 +18,7 @@ Aktuální ke **2026-12-11**, `main` = merge PR #162. Podrobnosti jsou vždy v i
 
 ### Ověření
 
-- **Arch Linux:** sestavení `main` 29d92d7 (s uvítací obrazovkou) proběhlo a je nainstalované (2026-12-10). Uvítací obrazovka byla ručně otestovaná v okně: vytvoření vaultu, nedávné vaulty i ukázkový vault fungují. Issue #105 zatím zůstává otevřené k odškrtnutí.
+- **Arch Linux:** sestavení `main` 29d92d7 (s uvítací obrazovkou) proběhlo a je nainstalované (2026-12-10). Uvítací obrazovka byla ručně otestovaná v okně: vytvoření vaultu, nedávné vaulty i ukázkový vault fungují. Issue #105 je po ručním testu v headless Swayi (#166) uzavřené.
 - **Android:** opravy z #128, #129 a #148 prošly clippy pro `aarch64-linux-android` a testy, ale **na zařízení zatím ověřené nejsou**. Je potřeba zopakovat ruční testy #108–#112 na tabletu.
 
 ## Hotovo v této session (vše zmergované)
@@ -32,13 +32,17 @@ Aktuální ke **2026-12-11**, `main` = merge PR #162. Podrobnosti jsou vždy v i
 | #159 | Šipky Excalidraw jdou s taženým tvarem (`startBinding`/`endBinding`) | #142 |
 | #162 | Opt-out vynuceného edge-to-edge na Androidu 15 (téma `Samar`, `values-v35`), neověřeno na zařízení | #115 |
 | #160 | Texty bloků `columns`/`timeline`/`statblock` se měří (dřív odhad, mezera před odkazem) | #133 |
+| #163 | Graf: posun bez nové tesselace (`Shifted`), kamera sleduje rozložení (konec klubka), CPU na snímek 10,3 → 4,6 ms | #138 |
+| #164 | Předávka, úskalí ručního testu GUI, `VP_GAP` ve `vptr` | |
+| #165 | Šipky a text Excalidraw drží u tvaru i při změně velikosti | #142 |
+| #166 | Screenshoty z ručního testu uvítací obrazovky | #105 |
 
 ## Otevřené PR
 
 | PR | Co | Stav |
 |---|---|---|
 | #161 | Návrh ADR 0042: IME na Androidu (GameActivity + úprava winitu) | **čeká na rozhodnutí uživatele**, nemergovat |
-| #163 | Graf: posun bez nové tesselace (`Shifted`), kamera sleduje rozložení (konec klubka) | ověřeno, čeká na CI |
+| #167 | Zalamování textu uvnitř tvaru v kresbě (tvar se zvýší, po změně velikosti přezalomí) | ověřeno v okně, čeká na CI |
 
 ## Další kroky (v tomto pořadí)
 
@@ -48,7 +52,7 @@ Každý krok je samostatná větev a PR z aktuálního `origin/main`.
 2. **Celé APK přes `build-apk.sh`** zatím neproběhlo: systémové cargo nemá cíl Android a do globálního rustupu se nezasahuje (izolovaný rustup, viz níže). Pak zopakovat ruční testy #108–#112 a ověřit #162.
 3. **Černá obrazovka po vypnutí a zapnutí displeje** (hlášení uživatele). Zatím není jasné, jestli na tabletu, nebo na Archu. Na Archu zkusit s #155. Po upřesnění založit issue.
 4. **#106:** zbývá jen `cargo build --release --timings` před a po na volném stroji.
-5. **Šipky Excalidraw při změně velikosti tvaru** se zatím nepřizpůsobují (#159 řeší jen posun).
+5. **#83 zbývající ruční testy** (komentář z 2026-12-11): plynulost grafu 60 fps ve skutečném okně, zpětné otevření kresby v Excalidraw/Obsidianu, plátno (úryvek, „+ Soubor“, šipky, skupiny), vypnutí modulu Graf, integrace s účty (Jira, sync, média) a Android.
 
 ## Praktické poznámky
 
