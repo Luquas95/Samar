@@ -1,7 +1,7 @@
 //! Kreslení diagramů mermaid nativně přes Iced canvas (ADR 0034): `samar_render::mermaid` dá
 //! scénu (obdélníky, křivky, text…), tady se z ní skládá geometrie. Scéna (rozvržení, drahá
 //! část) se drží v cache. Geometrie se skládá při každém kreslení: geometrie z `canvas::Cache`
-//! zůstávala po rolování kreslená na staré pozici (#130).
+//! zůstávala po rolování kreslená na staré pozici (#130). Každý diagram má vlastní vrstvu.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -238,8 +238,12 @@ pub(super) fn draw_diagram(
     let mut frame = Frame::new(renderer, rect.size());
     draw_scene(&mut frame, &scene, k);
     let geometry = frame.into_geometry();
-    renderer.with_translation(Vector::new(rect.x, rect.y), |renderer| {
-        renderer.draw_geometry(geometry);
+    // Každý diagram ve vlastní vrstvě: když jich bylo ve vrstvě víc, první přišel o tvary a
+    // zůstaly jen popisky (iced_wgpu, dvě skupiny sítí v jedné vrstvě).
+    renderer.with_layer(rect, |renderer| {
+        renderer.with_translation(Vector::new(rect.x, rect.y), |renderer| {
+            renderer.draw_geometry(geometry);
+        });
     });
     true
 }
