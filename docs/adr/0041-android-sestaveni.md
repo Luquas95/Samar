@@ -23,14 +23,15 @@ Android, `trash`, `rfd`, chybějící vstupní bod `android_main` a nemožnost p
   soubor do `.samar/trash/` ve vaultu.
 - **Dialogy.** `rfd` na Androidu nejde přeložit; `dialogs.rs` ho obaluje a na Androidu vrací `None`
   (výběr složky a souboru, export diagramu a import tedy na telefonu zatím nefungují).
-- **QuickJS.** `rquickjs-sys` nemá vazby pro Android a bez `libclang` je nejde vygenerovat. Rozhraní QuickJS na
-  libc nezávisí, proto `~/Documents/CC/bin/android-cargo.sh` zkopíruje vazby `aarch64-unknown-linux-gnu` pod
-  názvem pro Android do `target/android-patch` a připojí je přes `--config patch.crates-io`. Repozitář se
-  nemění; `packaging/android/build-apk.sh` po sestavení vrátí `Cargo.lock`.
+- **QuickJS.** `rquickjs-sys` nemá přibalené vazby pro Android. `samar-script` pro `target_os = "android"`
+  zapíná feature `bindgen` a vazby se vygenerují při sestavení z hlaviček QuickJS. `libclang` i sysroot dodá
+  NDK, nastaví je `packaging/android/android-cargo.sh`. *(Změněno 2026-12-11, #127: původně se kopírovaly
+  vazby `aarch64-unknown-linux-gnu` přes `--config patch.crates-io` skriptem mimo repozitář.)*
 - **Data aplikace.** `android_main` nastaví `HOME` a `XDG_*` na `internal_data_path()` a vault na
   `<data>/vault` (s ukázkovou poznámkou). `Samar::new` bere `SAMAR_VAULT` jako výchozí vault, když není argument.
 - **Sestavení.** `packaging/android/build-apk.sh`: release bez LTO (paměť), `aapt2 link`, nativní knihovna
-  nekomprimovaná, `zipalign`, `apksigner`. Podpis ladicím klíčem `~/.android/debug.keystore` nebo `--key`.
+  nekomprimovaná, `zipalign`, `apksigner`. Podpis ladicím klíčem `~/.android/debug.keystore` nebo `--key`, `--debuggable` pro laditelné APK.
+  Překladač a linker z NDK (r23+, výchozí nejnovější v `$ANDROID_HOME/ndk`) nastaví `android-cargo.sh`.
   Cíl `minSdk 28`, `targetSdk 35`, jen `arm64-v8a`.
 
 ## Důsledky
@@ -43,4 +44,4 @@ Android, `trash`, `rfd`, chybějící vstupní bod `android_main` a nemožnost p
 - **Omezení:** APK má 85 MB (jedna nekomprimovaná nativní knihovna s `wgpu`, QuickJS a SQLite); vault je jen
   v úložišti aplikace (bez SAF a bez dialogů výběru souboru); `agent` a spouštění programů na Androidu nedává smysl
   a zůstává vypnuté nastavením; kontextové menu a lišta nad klávesnicí chybí.
-- **CI:** Android se v CI nesestavuje (potřebuje NDK a ~40 minut); kontrola je ruční přes `android-cargo.sh`.
+- **CI:** Android se v CI nesestavuje (potřebuje NDK a ~40 minut); kontrola je ruční přes `packaging/android/android-cargo.sh`.
