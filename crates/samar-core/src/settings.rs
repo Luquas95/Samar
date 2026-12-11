@@ -176,6 +176,16 @@ impl Layers {
         }
         (setting.default.clone(), Source::Default)
     }
+
+    /// Platná hodnota volby, která smí přijít jen z globálního nastavení uživatele. Hodnota
+    /// v `config.toml` vaultu (cizí nebo synchronizovaný soubor) se úplně ignoruje: nepřepíše
+    /// globální hodnotu ani ji nevrátí na výchozí (#143, #144).
+    pub fn global_value(&self, setting: &Setting) -> (Value, Source) {
+        match lookup(&self.global, setting.key).map(|v| setting.parse(v)) {
+            Some(Ok(value)) => (value, Source::Global),
+            _ => (setting.default.clone(), Source::Default),
+        }
+    }
 }
 
 /// Varování k neplatným hodnotám voleb ze schématu.
@@ -381,6 +391,29 @@ mod tests {
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert_eq!(work.parse_input("30"), Ok(Value::Int(30)));
         assert!(work.parse_input("tři").is_err() && work.parse_input("999").is_err());
+    }
+
+    #[test]
+    fn global_value_ignores_the_vault_layer() {
+        let encrypt = setting("sync.encrypt", Kind::Bool, Value::Bool(false));
+        let url = setting("sync.url", Kind::Text, Value::Text(String::new()));
+        let layers = Layers {
+            global: "[sync]\nencrypt = true\n".parse().unwrap(),
+            vault: "[sync]\nencrypt = false\nurl = \"https://cizi.example\"\n"
+                .parse()
+                .unwrap(),
+        };
+        // Vault globální hodnotu nepřepíše ani nevypne.
+        assert_eq!(layers.value(&encrypt), (Value::Bool(false), Source::Vault));
+        assert_eq!(
+            layers.global_value(&encrypt),
+            (Value::Bool(true), Source::Global)
+        );
+        // Hodnota jen ve vaultu se nepoužije, platí výchozí.
+        assert_eq!(
+            layers.global_value(&url),
+            (Value::Text(String::new()), Source::Default)
+        );
     }
 
     #[test]
