@@ -286,6 +286,76 @@ impl ExcalidrawDoc {
         result
     }
 
+    /// Šipky a čáry připojené k posunutým prvkům (`startBinding`/`endBinding`) posunou připojený
+    /// konec, druhý zůstane na místě. Připojené oběma konci se posunou celé.
+    fn follow_bindings(&mut self, moved: &[String], delta: [f32; 2]) {
+        let is_moved = |element: &Value, key: &str| {
+            element
+                .get(key)
+                .and_then(|b| string(b, "elementId"))
+                .is_some_and(|i| moved.iter().any(|m| m == i))
+        };
+        for element in self.elements_mut().iter_mut() {
+            if is_deleted(element)
+                || string(element, "id").is_some_and(|i| moved.iter().any(|m| m == i))
+            {
+                continue;
+            }
+            let (start, end) = (
+                is_moved(element, "startBinding"),
+                is_moved(element, "endBinding"),
+            );
+            let Some(object) = element.as_object_mut() else {
+                continue;
+            };
+            if start && end {
+                shift(object, delta);
+                continue;
+            }
+            if !start && !end {
+                continue;
+            }
+            let Some(points) = object.get_mut("points").and_then(Value::as_array_mut) else {
+                continue;
+            };
+            let count = points.len();
+            if count < 2 {
+                continue;
+            }
+            // Body jsou relativní k (x, y) = první bod. Posun začátku = posun počátku
+            // a odečtení posunu od ostatních bodů.
+            let moved_points: Vec<usize> = if start {
+                (1..count).collect()
+            } else {
+                vec![count - 1]
+            };
+            let sign = if start { -1.0 } else { 1.0 };
+            for index in moved_points {
+                if let Some(point) = points[index].as_array_mut() {
+                    for (axis, d) in delta.iter().enumerate() {
+                        if let Some(value) = point.get_mut(axis) {
+                            let current = value.as_f64().unwrap_or(0.0);
+                            *value = json!(current + sign * f64::from(*d));
+                        }
+                    }
+                }
+            }
+            let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+            for point in points.iter().filter_map(Value::as_array) {
+                for axis in 0..2 {
+                    let value = point.get(axis).and_then(Value::as_f64).unwrap_or(0.0);
+                    lo[axis] = lo[axis].min(value);
+                    hi[axis] = hi[axis].max(value);
+                }
+            }
+            if start {
+                shift(object, delta);
+            }
+            object.insert("width".into(), json!(hi[0] - lo[0]));
+            object.insert("height".into(), json!(hi[1] - lo[1]));
+        }
+    }
+
     fn shape_of(&self, element: &Value) -> Option<Shape> {
         let id = string(element, "id")?.to_owned();
         let kind = string(element, "type")?;
@@ -433,6 +503,14 @@ impl ExcalidrawDoc {
 }
 
 /// Odhad rozměrů textu (Excalidraw si je při otevření přepočítá sám).
+/// Posune `x` a `y` prvku o `delta`.
+fn shift(object: &mut serde_json::Map<String, Value>, delta: [f32; 2]) {
+    for (key, d) in [("x", delta[0]), ("y", delta[1])] {
+        let current = object.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+        object.insert(key.to_owned(), json!(current + f64::from(d)));
+    }
+}
+
 fn text_size(text: &str, font: f32) -> (f32, f32) {
     let lines = text.lines().count().max(1) as f32;
     let widest = text.lines().map(|l| l.chars().count()).max().unwrap_or(1) as f32;
@@ -470,16 +548,14 @@ impl Drawing for ExcalidrawDoc {
         if ids.is_empty() {
             return false;
         }
-        for target in ids {
-            if let Some(element) = self.element_mut(&target)
+        for target in &ids {
+            if let Some(element) = self.element_mut(target)
                 && let Some(object) = element.as_object_mut()
             {
-                for (key, d) in [("x", delta[0]), ("y", delta[1])] {
-                    let current = object.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-                    object.insert(key.to_owned(), json!(current + f64::from(d)));
-                }
+                shift(object, delta);
             }
         }
+        self.follow_bindings(&ids, delta);
         true
     }
 
@@ -870,8 +946,24 @@ mod tests {
         doc.move_by("r1", [10.0, 0.0]);
         assert_eq!(number(doc.element("r1").expect("r1"), "x", 0.0), 20.0);
         assert_eq!(number(doc.element("t1").expect("t1"), "x", 0.0), 40.0);
-        assert_eq!(number(doc.element("a1").expect("a1"), "x", 0.0), 110.0);
         assert!(!doc.move_by("neexistuje", [1.0, 1.0]));
+    }
+
+    #[test]
+    fn moving_a_shape_drags_the_bound_end_of_arrows() {
+        let mut doc = ExcalidrawDoc::parse(&sample_json(), false).expect("platné");
+        doc.move_by("r1", [10.0, 5.0]);
+        let arrow = doc.element("a1").expect("a1");
+        // Začátek se posunul s obdélníkem, konec zůstal na (190, 45).
+        assert_eq!(number(arrow, "x", 0.0), 120.0);
+        assert_eq!(number(arrow, "y", 0.0), 50.0);
+        assert_eq!(arrow["points"], json!([[0, 0], [70.0, -5.0]]));
+        assert_eq!(number(arrow, "width", 0.0), 70.0);
+        assert_eq!(number(arrow, "height", 0.0), 5.0);
+
+        let mut doc = ExcalidrawDoc::parse(&sample_json(), false).expect("platné");
+        doc.move_by("f1", [10.0, 0.0]);
+        assert_eq!(number(doc.element("a1").expect("a1"), "x", 0.0), 110.0);
     }
 
     #[test]
