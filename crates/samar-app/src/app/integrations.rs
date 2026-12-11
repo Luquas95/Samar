@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use iced::Task;
-use samar_core::settings::{Setting, Source, Value};
+use samar_core::settings::{Setting, Value};
 use samar_integrations::agent::{self, Done, Provider, Run};
 use samar_integrations::jira::{self, Issue, Query};
 use samar_integrations::media::{self, Item, Kind};
@@ -130,10 +130,9 @@ pub(crate) enum IntegrationMessage {
 }
 
 impl Samar {
-    /// Hodnota nastavení, ale jen když pochází z globálního nastavení uživatele.
+    /// Hodnota nastavení jen z globálního nastavení uživatele; volba ve vaultu se ignoruje (#144).
     fn global_value(&self, setting: &Setting) -> Option<Value> {
-        let (value, source) = self.workspace.as_ref()?.layers().value(setting);
-        (source == Source::Global).then_some(value)
+        Some(self.workspace.as_ref()?.layers().global_value(setting).0)
     }
 
     fn global_text(&self, setting: &Setting) -> String {
@@ -624,6 +623,27 @@ mod tests {
         assert!(app.jira_config().is_err());
         assert!(app.jira_view("key: A-1").error.is_some());
         assert!(app.integ.jira.borrow().queue.is_empty());
+    }
+
+    #[test]
+    fn the_vault_cannot_replace_the_global_agent_command() {
+        // Vlastní globální příkaz agenta platí i ve vaultu, který ho „přepisuje“ (#144).
+        let dir = vault_dir(&[(
+            ".samar/config.toml",
+            "[agent]\ncommand = \"cokoli {prompt}\"\ntrust-vault-config = true\n",
+        )]);
+        let global = dir.path().join("global.toml");
+        std::fs::write(&global, "[agent]\ncommand = \"muj-agent {prompt}\"\n").unwrap();
+        let mut app = app();
+        app.workspace =
+            Some(crate::workspace::Workspace::open_with(dir.path(), Some(global)).unwrap());
+        let settings = modules::agent_settings();
+        assert_eq!(app.global_text(&settings[1]), "muj-agent {prompt}");
+        assert_eq!(
+            app.global_value(&settings[2]),
+            Some(Value::Bool(false)),
+            "důvěru si vault sám nezapne"
+        );
     }
 
     #[test]

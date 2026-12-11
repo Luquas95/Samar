@@ -728,6 +728,10 @@ impl Samar {
         if self.agent_running() {
             subscriptions.push(Subscription::run_with(integrations::POLL, ticks));
         }
+        // Synchronizace: převzetí výsledku běhu a spouštění podle intervalu i v nečinnosti.
+        if let Some(interval) = self.sync_tick() {
+            subscriptions.push(Subscription::run_with(interval, ticks));
+        }
         Subscription::batch(subscriptions)
     }
 
@@ -1371,8 +1375,10 @@ impl Samar {
         self.images = Some(workspace.image_loader());
         // Dlaždice map: síť jen s výslovným svolením v nastavení (ADR 0035).
         // Jen z globálního nastavení uživatele: cizí (sdílený) vault si síť nezapne sám.
-        let (value, source) = workspace.layers().value(&modules::map_network_setting());
-        let network = modules::network_allowed(&value, source);
+        let (value, _) = workspace
+            .layers()
+            .global_value(&modules::map_network_setting());
+        let network = value == samar_core::settings::Value::Bool(true);
         crate::editor_view::configure_tiles(crate::editor_view::tiles_dir(), network);
         self.link_preview = workspace.link_preview();
         self.editor.set_images(self.images.clone());
