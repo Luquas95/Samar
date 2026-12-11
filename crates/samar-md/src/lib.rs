@@ -162,6 +162,9 @@ pub fn frontmatter_of(text: &str) -> Option<Frontmatter> {
     frontmatter::split(text).map(|(frontmatter, _)| frontmatter)
 }
 
+/// Jazyky ohrazených bloků, jejichž obsah je text poznámky s odkazy `[[…]]` a tagy.
+pub const LINKED_BLOCKS: &[&str] = &["columns", "map", "timeline"];
+
 /// Rozparsuje poznámku. Nikdy neselže: rozbitý frontmatter se vloží s chybou, zbytek se parsuje dál.
 pub fn parse(text: &str) -> Document {
     let mut doc = Document::default();
@@ -202,6 +205,13 @@ pub fn parse(text: &str) -> Document {
                         doc.links
                             .extend(inline::markdown_link(dest_url, true, range.clone()));
                     }
+                    // Bloky s textem poznámky (sloupce, mapa, časová osa) obsahují běžné odkazy
+                    // a tagy, proto se z hledání nevyřazují (#134).
+                    MdTag::CodeBlock(CodeBlockKind::Fenced(info))
+                        if info
+                            .split_whitespace()
+                            .next()
+                            .is_some_and(|lang| LINKED_BLOCKS.contains(&lang)) => {}
                     MdTag::HtmlBlock | MdTag::CodeBlock(_) => skip.push(range.clone()),
                     _ => {}
                 }

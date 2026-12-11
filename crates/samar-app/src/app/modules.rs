@@ -415,7 +415,7 @@ pub(crate) fn media_settings() -> Vec<Setting> {
         key: "media-import.network",
         section: MEDIA_IMPORT,
         label: "Hledat v internetových službách",
-        description: "Povolí dotazy na TVmaze, iTunes Search a Steam při importu médií. Platí jen v globálním nastavení, ne v config.toml vaultu.",
+        description: "Povolí dotazy na TVmaze, Wikidata, iTunes Search a Steam při importu médií. Platí jen v globálním nastavení, ne v config.toml vaultu.",
         kind: Kind::Bool,
         default: Value::Bool(false),
     }]

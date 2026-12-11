@@ -357,6 +357,11 @@ impl ExcalidrawDoc {
         match kind {
             "text" => {
                 shape.stroke = stroke;
+                // Vázaný text patří ke kontejneru: klik vybere tvar a text se hýbe s ním,
+                // upravuje se dvojklikem na tvar (#142).
+                if string(element, "containerId").is_some_and(|c| !c.is_empty()) {
+                    shape.selectable = false;
+                }
             }
             "freedraw" => {
                 shape.stroke = stroke;
@@ -867,6 +872,17 @@ mod tests {
         assert_eq!(number(doc.element("t1").expect("t1"), "x", 0.0), 40.0);
         assert_eq!(number(doc.element("a1").expect("a1"), "x", 0.0), 110.0);
         assert!(!doc.move_by("neexistuje", [1.0, 1.0]));
+    }
+
+    #[test]
+    fn clicking_bound_text_selects_its_container() {
+        let doc = ExcalidrawDoc::parse(&sample_json(), false).expect("platné");
+        let scene = doc.scene(&|_| None);
+        let text = scene.find("t1").expect("t1");
+        let b = text.bounds();
+        let middle = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+        assert_eq!(scene.hit(middle, 2.0).map(|s| s.id.as_str()), Some("r1"));
+        assert_eq!(doc.text_of("r1").as_deref(), Some("Ahoj"));
     }
 
     #[test]
