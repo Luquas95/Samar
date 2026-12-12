@@ -34,7 +34,10 @@ package() {
   cd Samar
   install -Dm755 target/release/samar "$pkgdir/usr/bin/samar"
   install -Dm644 packaging/samar.desktop "$pkgdir/usr/share/applications/samar.desktop"
-  install -Dm644 packaging/appimage/samar.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/samar.png"
+  for size in 16 32 48 64 128 256 512; do
+    install -Dm644 "assets/logo/png/samar-$size.png" "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/samar.png"
+  done
+  install -Dm644 assets/logo/samar.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/samar.svg"
   install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
   install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
 }
