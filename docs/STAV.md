@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-12**, `main` = merge PR #173. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-12**, `main` = merge PR #177. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Hotovo (zmergováno)
 
@@ -43,6 +43,9 @@ Aktuální ke **2026-12-12**, `main` = merge PR #173. Podrobnosti jsou vždy v i
 | #161 | ADR 0042 přijato: IME na Androidu přes GameActivity a úpravu winitu (varianta 1) | #117 |
 | #172 | Předávka po #161 a #171 | |
 | #173 | `build-apk.sh` respektuje `CARGO_TARGET_DIR` (knihovna, výstup, mezipaměť Maven) | #127 |
+| #175 | Android po testu na tabletu: IME skládá a nabízí návrhy (buffer se nemaže po commitu, úbytek jde jako Backspace), `SamarActivity` (obsah mezi lištami, šipky Gboardu do aplikace), vynechání COLRv1 emoji písma | #117 |
+| #176 | Hledání filmů (Wikidata): časový limit 45 s místo 15 s | #83 |
+| #177 | Paleta: příkaz modulu se řadí před „Modul: zapnout/vypnout …“ | |
 | #171 | IME na Androidu: GameActivity, `vendor/winit` (`Ime::Commit`/`Preedit`), AndroidX z `maven.lock` jako `classes.dex`, okraje relativně k povrchu, Enter/Tab z IME jako klávesy, hesla bez učení klávesnice. **Neověřeno na zařízení.** | #117 (otevřené) |
 
 ## Otevřené PR
@@ -55,11 +58,17 @@ Aktuální ke **2026-12-12**, `main` = merge PR #173. Podrobnosti jsou vždy v i
 
 Každý krok je samostatná větev a PR z aktuálního `origin/main`.
 
-1. **IME na tabletu ověřené** (2026-12-12, Lenovo TB-Q706F, Android 13, Gboard): návrhy a jejich výběr, diakritika z dlouhého stisku, Backspace v bufferu IME i za jeho začátkem, Enter pokračuje seznamem, Tab odsadí, emoji (vykreslí se po vynechání COLRv1 `NotoColorEmoji.ttf`), opětovné vysunutí klávesnice klepnutím, šipky Gboardu posouvají kurzor v editoru, odsazení na šířku i na výšku nad klávesnicí. Neověřené: diktování (jen ikona mikrofonu je aktivní), pole pro heslo (Samar zatím žádné nemá). Zbývá zopakovat ruční testy #108–#112 a ověřit #162. Celé APK: 50 minut poprvé, po změně ve winitu 5 minut (`CARGO_BUILD_JOBS=2`).
-2. **Follow-up #117:** IME nevidí text editoru před místem, kde psaní začalo (buffer se maže při klepnutí do editoru), takže velké písmeno na začátku věty pozná jen v rámci nově psaného textu. Řešení = posílat okolní text editoru do stavu IME.
-3. **Černá obrazovka po vypnutí a zapnutí displeje** (hlášení uživatele). Zatím není jasné, jestli na tabletu, nebo na Archu. Na Archu zkusit s #155. Po upřesnění založit issue.
-4. **#106:** zbývá jen `cargo build --release --timings` před a po na volném stroji.
-5. **#83 zbývající ruční testy** (komentář z 2026-12-11): plynulost grafu 60 fps ve skutečném okně, zpětné otevření kresby v Excalidraw/Obsidianu, integrace s účty (Jira, sync, média) a Android.
+1. **Chyba: tlačítko „Příkazy“ ve stavovém řádku na Androidu neotevře paletu**, když je otevřená poznámka. Na úvodní stránce (Domů) funguje, Ctrl+P funguje vždy, „×“ na záložce i strom fungují. Dočasným logem zpráv v `update` (laditelné APK, `run-as … cat files/dbg.log`) bylo vidět, že při otevřené poznámce klepnutí do aplikace vůbec nedorazilo (žádné `TouchStarted`). Těsně potom se ale tablet odpojil od adb, takže výsledek není jistý. Zopakovat a dohledat. Souřadnice dotyku jsou správné (relativní k povrchu pod stavovým řádkem, měřítko 1,5). Založit issue.
+   **Na tabletu je nainstalované dočasné laditelné APK s tím logem**: před dalším použitím nainstalovat normální build (`packaging/android/build-apk.sh`, `adb install -r --user 0 …`).
+2. **Zbývající ruční testy Androidu na tabletu** (Lenovo TB-Q706F, Android 13). Ověřeno 2026-12-12:
+   - IME (#117, viz #175): návrhy, diakritika, Backspace, Enter/Tab, emoji, šipky, odsazení. Neověřeno: diktování, pole pro heslo.
+   - Text se uloží po přepnutí do jiné aplikace i po zavření z přehledu a studeném startu (#108, #112).
+   - Zbývá: #108 zámek obrazovky, #110 wikilink, šipka nadpisu, druhý prst, #111 velikost lišty a švihy na telefonu, #112 nová poznámka, mazání do `.samar/trash`, přejmenování a přesun, nastavení po restartu. Ověřit #162.
+   **Pravidlo pro tablet uživatele (2026-12-12):** sahat jen na Samar. Neotevírat jiné aplikace (ani systémové Nastavení), nepoužívat přehled aplikací („Vymazat vše“, švihání karet), nezamykat displej tlačítkem napájení a neměnit nastavení systému ani klávesnice. Testy, které to vyžadují (přepnutí do jiné aplikace, zamčení, zavření z přehledu), udělá uživatel nebo je předem výslovně schválí.
+3. **Follow-up #117:** IME nevidí text editoru před místem, kde psaní začalo (buffer se maže při klepnutí do editoru), takže velké písmeno na začátku věty pozná jen v rámci nově psaného textu. Řešení = posílat okolní text editoru do stavu IME.
+4. **Černá obrazovka po vypnutí a zapnutí displeje** (hlášení uživatele). Zatím není jasné, jestli na tabletu, nebo na Archu. Na Archu zkusit s #155. Po upřesnění založit issue.
+5. **#106:** zbývá jen `cargo build --release --timings` před a po na volném stroji.
+6. **#83 zbývající ruční testy:** ověřeno 2026-12-12 `agent.command`, `sync.interval`, šifrování a `allow-http` (lokální WebDAV), import filmů (po #176). Zbývá na uživateli: plynulost grafu 60 fps ve skutečném okně, zpětné otevření kresby v Obsidianu, Jira s účtem, synchronizace na skutečný Nextcloud a přes Tailscale.
 
 ## Praktické poznámky
 
