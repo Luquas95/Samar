@@ -1,68 +1,28 @@
-//! Ikona okna, kreslená v kódu (zelené „S“ v rámečku na černém pozadí), aby nebyl potřeba
-//! obrázkový soubor ani dekodér.
+//! Ikona okna: logo Samaru (kapka nad vlnkami, `assets/logo/`) jako PNG vložené do binárky.
+//! PNG se generuje z SVG skriptem `assets/logo/export.sh`.
 
 use iced::window::{self, Icon};
 
-const SIZE: u32 = 64;
-const SCALE: u32 = 7;
-const BORDER: u32 = 3;
+/// 64 px stačí pro panel i přepínač oken; větší ikony bere spouštěč z `hicolor`.
+const PNG: &[u8] = include_bytes!("../../../assets/logo/png/samar-64.png");
 
-/// Bitmapa písmene S, 5 × 7 bodů.
-const GLYPH: [&str; 7] = [
-    ".####", //
-    "#....", //
-    "#....", //
-    ".###.", //
-    "....#", //
-    "....#", //
-    "####.", //
-];
-
-const BG: [u8; 4] = [0x00, 0x00, 0x00, 0xff];
-const FRAME: [u8; 4] = [0x00, 0x77, 0x00, 0xff];
-const INK: [u8; 4] = [0x00, 0xff, 0x00, 0xff];
-
-fn pixels() -> Vec<u8> {
-    let glyph_w = GLYPH[0].len() as u32 * SCALE;
-    let glyph_h = GLYPH.len() as u32 * SCALE;
-    let (left, top) = ((SIZE - glyph_w) / 2, (SIZE - glyph_h) / 2);
-
-    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let on_frame = x < BORDER || y < BORDER || x >= SIZE - BORDER || y >= SIZE - BORDER;
-            let on_ink = (left..left + glyph_w).contains(&x)
-                && (top..top + glyph_h).contains(&y)
-                && GLYPH[((y - top) / SCALE) as usize].as_bytes()[((x - left) / SCALE) as usize]
-                    == b'#';
-            rgba.extend_from_slice(match (on_ink, on_frame) {
-                (true, _) => &INK,
-                (_, true) => &FRAME,
-                _ => &BG,
-            });
-        }
-    }
-    rgba
+/// RGBA pixely a rozměry ikony.
+fn decode() -> Option<(Vec<u8>, u32, u32)> {
+    let image = ::image::load_from_memory_with_format(PNG, ::image::ImageFormat::Png)
+        .ok()?
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    Some((image.into_raw(), width, height))
 }
 
 pub fn window_icon() -> Option<Icon> {
-    window::icon::from_rgba(pixels(), SIZE, SIZE).ok()
+    let (rgba, width, height) = decode()?;
+    window::icon::from_rgba(rgba, width, height).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Zapíše ikonu zvětšenou na 256 × 256 (pro balíčky): `SAMAR_ICON_OUT=cesta.png cargo test … -- --ignored`.
-    #[test]
-    #[ignore = "píše soubor s ikonou pro balíčky"]
-    fn export_icon_png() {
-        let out = std::env::var("SAMAR_ICON_OUT").expect("nastav SAMAR_ICON_OUT");
-        let small = ::image::RgbaImage::from_raw(SIZE, SIZE, pixels()).expect("ikona");
-        let big =
-            ::image::imageops::resize(&small, 256, 256, ::image::imageops::FilterType::Nearest);
-        big.save(out).expect("zápis");
-    }
 
     #[test]
     fn icon_is_valid_for_the_window_system() {
@@ -70,10 +30,14 @@ mod tests {
     }
 
     #[test]
-    fn icon_has_ink_and_frame() {
-        let rgba = pixels();
-        assert_eq!(rgba.len(), (SIZE * SIZE * 4) as usize);
-        assert_eq!(&rgba[..4], &FRAME);
-        assert!(rgba.chunks(4).any(|px| px == INK));
+    fn icon_is_the_logo_on_a_transparent_background() {
+        let (rgba, width, height) = decode().expect("PNG ikony");
+        assert_eq!((width, height), (64, 64));
+        // Roh je průhledný, uprostřed kapky je neprůhledná modrá.
+        assert_eq!(rgba[3], 0);
+        let center = ((32 * width + 32) * 4) as usize;
+        let [r, g, b, a] = [0, 1, 2, 3].map(|i| rgba[center + i]);
+        assert_eq!(a, 255);
+        assert!(b > r && b > g, "střed kapky má být modrý: {r} {g} {b}");
     }
 }
