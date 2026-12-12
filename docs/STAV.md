@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-12**, `main` = merge PR #171. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-12**, `main` = merge PR #173. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Hotovo (zmergováno)
 
@@ -41,6 +41,8 @@ Aktuální ke **2026-12-12**, `main` = merge PR #171. Podrobnosti jsou vždy v i
 | #169 | Logo kapky nad vlnkami místo ikony „S“: okno, `hicolor` v PKGBUILD, AppImage, adaptivní ikona Androidu, README | #147 |
 | #170 | Předávka po #167–#169 | |
 | #161 | ADR 0042 přijato: IME na Androidu přes GameActivity a úpravu winitu (varianta 1) | #117 |
+| #172 | Předávka po #161 a #171 | |
+| #173 | `build-apk.sh` respektuje `CARGO_TARGET_DIR` (knihovna, výstup, mezipaměť Maven) | #127 |
 | #171 | IME na Androidu: GameActivity, `vendor/winit` (`Ime::Commit`/`Preedit`), AndroidX z `maven.lock` jako `classes.dex`, okraje relativně k povrchu, Enter/Tab z IME jako klávesy, hesla bez učení klávesnice. **Neověřeno na zařízení.** | #117 (otevřené) |
 
 ## Otevřené PR
@@ -53,7 +55,7 @@ Aktuální ke **2026-12-12**, `main` = merge PR #171. Podrobnosti jsou vždy v i
 
 Každý krok je samostatná větev a PR z aktuálního `origin/main`.
 
-1. **Celé APK přes `build-apk.sh`** zatím neproběhlo (release knihovna, na 7 GB RAM a s málo místem na disku). Java a APK část skriptu je ověřená se zástupnou `.so`. Pak na tabletu otestovat #117 podle #171 → „Jak ověřit“ (diakritika, návrhy, Backspace, Enter/Tab, diktování, emoji, odsazení, hesla), zopakovat ruční testy #108–#112 a ověřit #162.
+1. **Celé APK přes `build-apk.sh` proběhlo** (2026-12-12, `main` po #171, 50 minut na 7 GB RAM s `CARGO_BUILD_JOBS=2`): 95 MB, `classes.dex` 2,5 MB, knihovna exportuje `GameActivity_onCreate`, podpis platný. Zbývá na tabletu otestovat #117 podle #171 → „Jak ověřit“ (diakritika, návrhy, Backspace, Enter/Tab, diktování, emoji, odsazení, hesla), zopakovat ruční testy #108–#112 a ověřit #162.
 2. **Follow-up #117:** IME vidí jen rozepsané slovo, takže nefunguje velké písmeno na začátku věty ani náhrada potvrzeného slova návrhem. Řešení = synchronizovat okolní text editoru do stavu IME.
 3. **Černá obrazovka po vypnutí a zapnutí displeje** (hlášení uživatele). Zatím není jasné, jestli na tabletu, nebo na Archu. Na Archu zkusit s #155. Po upřesnění založit issue.
 4. **#106:** zbývá jen `cargo build --release --timings` před a po na volném stroji.
