@@ -69,6 +69,11 @@ impl Touch {
         self.finger.is_some()
     }
 
+    /// Patří prst `id` editoru (začal v něm a ještě se nezvedl)?
+    pub fn tracks(&self, id: u64) -> bool {
+        self.finger.is_some_and(|f| f.id == id)
+    }
+
     /// Kdy se má zavolat [`Touch::tick`], aby se poznal dlouhý stisk.
     pub fn long_press_due(&self) -> Option<Instant> {
         self.finger
@@ -304,5 +309,18 @@ mod tests {
         assert!(touch.cancelled(1));
         assert!(!touch.is_down());
         assert!(!touch.cancelled(1));
+    }
+
+    #[test]
+    fn tracks_only_the_finger_that_started_here() {
+        let t0 = Instant::now();
+        let mut touch = Touch::default();
+        // Prst, který začal mimo editor (stavový řádek), editoru nepatří.
+        assert!(!touch.tracks(7));
+        touch.pressed(1, p(10.0, 10.0), t0);
+        assert!(touch.tracks(1));
+        assert!(!touch.tracks(2));
+        let _ = touch.released(1, p(10.0, 10.0), after(t0, 20));
+        assert!(!touch.tracks(1));
     }
 }
