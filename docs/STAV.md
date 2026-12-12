@@ -55,8 +55,8 @@ Aktuální ke **2026-12-12**, `main` = merge PR #173. Podrobnosti jsou vždy v i
 
 Každý krok je samostatná větev a PR z aktuálního `origin/main`.
 
-1. **Celé APK přes `build-apk.sh` proběhlo** (2026-12-12, `main` po #171, 50 minut na 7 GB RAM s `CARGO_BUILD_JOBS=2`): 95 MB, `classes.dex` 2,5 MB, knihovna exportuje `GameActivity_onCreate`, podpis platný. Zbývá na tabletu otestovat #117 podle #171 → „Jak ověřit“ (diakritika, návrhy, Backspace, Enter/Tab, diktování, emoji, odsazení, hesla), zopakovat ruční testy #108–#112 a ověřit #162.
-2. **Follow-up #117:** IME vidí jen rozepsané slovo, takže nefunguje velké písmeno na začátku věty ani náhrada potvrzeného slova návrhem. Řešení = synchronizovat okolní text editoru do stavu IME.
+1. **IME na tabletu ověřené** (2026-12-12, Lenovo TB-Q706F, Android 13, Gboard): návrhy a jejich výběr, diakritika z dlouhého stisku, Backspace v bufferu IME i za jeho začátkem, Enter pokračuje seznamem, Tab odsadí, emoji (vykreslí se po vynechání COLRv1 `NotoColorEmoji.ttf`), opětovné vysunutí klávesnice klepnutím, šipky Gboardu posouvají kurzor v editoru, odsazení na šířku i na výšku nad klávesnicí. Neověřené: diktování (jen ikona mikrofonu je aktivní), pole pro heslo (Samar zatím žádné nemá). Zbývá zopakovat ruční testy #108–#112 a ověřit #162. Celé APK: 50 minut poprvé, po změně ve winitu 5 minut (`CARGO_BUILD_JOBS=2`).
+2. **Follow-up #117:** IME nevidí text editoru před místem, kde psaní začalo (buffer se maže při klepnutí do editoru), takže velké písmeno na začátku věty pozná jen v rámci nově psaného textu. Řešení = posílat okolní text editoru do stavu IME.
 3. **Černá obrazovka po vypnutí a zapnutí displeje** (hlášení uživatele). Zatím není jasné, jestli na tabletu, nebo na Archu. Na Archu zkusit s #155. Po upřesnění založit issue.
 4. **#106:** zbývá jen `cargo build --release --timings` před a po na volném stroji.
 5. **#83 zbývající ruční testy** (komentář z 2026-12-11): plynulost grafu 60 fps ve skutečném okně, zpětné otevření kresby v Excalidraw/Obsidianu, integrace s účty (Jira, sync, média) a Android.
