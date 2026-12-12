@@ -1,6 +1,6 @@
 # 0042: Android: vstup přes IME (diakritika, návrhy, diktování)
 
-- **Stav:** Navrženo
+- **Stav:** Přijato (2026-12-12)
 - **Datum:** 2026-12-11
 - **Souvisí:** [0039](0039-android-dotyk-a-kompaktni-rozlozeni.md), [0041](0041-android-sestaveni.md), issue #117
 
@@ -48,7 +48,7 @@ Ověřený stav knihoven (zdroje v registru cargo):
 
 ## Rozhodnutí
 
-Navrhuji **variantu 1**: GameActivity a malou úpravu android backendu winitu ve `vendor/winit`
+Volíme **variantu 1**: GameActivity a malou úpravu android backendu winitu ve `vendor/winit`
 (`[patch.crates-io]`). Postup:
 
 1. `build-apk.sh` stáhne (s ověřením SHA-256) AAR `games-activity` 4.4.0 a jeho závislosti z Google Maven,
