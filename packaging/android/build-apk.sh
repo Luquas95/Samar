@@ -79,6 +79,10 @@ done < packaging/android/maven.lock
 find "$out/gen" -name R.java > "$out/r-sources.txt"
 javac --release 8 -nowarn -encoding UTF-8 -cp "$PLATFORM" -d "$out/r-classes" @"$out/r-sources.txt" 2>&1 \
     | { grep -v -e '^warning:' -e '^Note:' -e 'warnings\?$' || true; }
+# Vlastní Java kód (packaging/android/java, aktivita SamarActivity) proti knihovnám a třídám R.
+find packaging/android/java -name '*.java' > "$out/java-sources.txt"
+javac --release 8 -nowarn -encoding UTF-8 -cp "$PLATFORM:$(IFS=:; echo "${jars[*]}")" -sourcepath "$out/gen" \
+    -d "$out/r-classes" @"$out/java-sources.txt" 2>&1 | { grep -v -e '^warning:' -e '^Note:' -e 'warnings\?$' || true; }
 (cd "$out/r-classes" && jar cf ../r.jar .)
 mkdir -p "$out/dex"
 "$BT/d8" --release --min-api 28 --lib "$PLATFORM" --output "$out/dex" "$out/r.jar" "${jars[@]}"
