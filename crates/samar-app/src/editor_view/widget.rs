@@ -268,9 +268,22 @@ impl<Message> EditorWidget<'_, Message> {
     ) -> Vec<Gesture> {
         let local = tree.state.downcast_mut::<Local>();
         let now = std::time::Instant::now();
+        // Editor si nechá jen prst, který začal v jeho ploše. Zvednutí prstu jinde (tlačítko
+        // „Příkazy“ ve stavovém řádku pod editorem) musí dojít k prvkům za ním.
+        let owned = match event {
+            Event::Touch(touch::Event::FingerPressed { position, .. }) => {
+                bounds.contains(*position)
+            }
+            Event::Touch(
+                touch::Event::FingerMoved { id, .. }
+                | touch::Event::FingerLifted { id, .. }
+                | touch::Event::FingerLost { id, .. },
+            ) => local.touch.tracks(id.0),
+            _ => false,
+        };
         let gestures = match event {
             Event::Touch(touch::Event::FingerPressed { id, position }) => {
-                if !bounds.contains(*position) {
+                if !owned {
                     local.focused = false;
                     return Vec::new();
                 }
@@ -303,7 +316,7 @@ impl<Message> EditorWidget<'_, Message> {
         if let Some(due) = local.touch.long_press_due() {
             shell.request_redraw_at(due);
         }
-        if matches!(event, Event::Touch(_)) {
+        if owned {
             shell.capture_event();
         }
         gestures
