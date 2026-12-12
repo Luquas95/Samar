@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-11**, `main` = merge PR #166. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-12**, `main` = merge PR #169. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Hotovo (zmergováno)
 
@@ -36,13 +36,15 @@ Aktuální ke **2026-12-11**, `main` = merge PR #166. Podrobnosti jsou vždy v i
 | #164 | Předávka, úskalí ručního testu GUI, `VP_GAP` ve `vptr` | |
 | #165 | Šipky a text Excalidraw drží u tvaru i při změně velikosti | #142 |
 | #166 | Screenshoty z ručního testu uvítací obrazovky | #105 |
+| #167 | Zalamování textu uvnitř tvaru v kresbě (tvar se zvýší, po změně velikosti přezalomí) | #142 |
+| #168 | Předávka po #163–#167 | |
+| #169 | Logo kapky nad vlnkami místo ikony „S“: okno, `hicolor` v PKGBUILD, AppImage, adaptivní ikona Androidu, README | #147 |
 
 ## Otevřené PR
 
 | PR | Co | Stav |
 |---|---|---|
 | #161 | Návrh ADR 0042: IME na Androidu (GameActivity + úprava winitu) | **čeká na rozhodnutí uživatele**, nemergovat |
-| #167 | Zalamování textu uvnitř tvaru v kresbě (tvar se zvýší, po změně velikosti přezalomí) | ověřeno v okně, čeká na CI |
 
 ## Další kroky (v tomto pořadí)
 
@@ -52,7 +54,7 @@ Každý krok je samostatná větev a PR z aktuálního `origin/main`.
 2. **Celé APK přes `build-apk.sh`** zatím neproběhlo: systémové cargo nemá cíl Android a do globálního rustupu se nezasahuje (izolovaný rustup, viz níže). Pak zopakovat ruční testy #108–#112 a ověřit #162.
 3. **Černá obrazovka po vypnutí a zapnutí displeje** (hlášení uživatele). Zatím není jasné, jestli na tabletu, nebo na Archu. Na Archu zkusit s #155. Po upřesnění založit issue.
 4. **#106:** zbývá jen `cargo build --release --timings` před a po na volném stroji.
-5. **#83 zbývající ruční testy** (komentář z 2026-12-11): plynulost grafu 60 fps ve skutečném okně, zpětné otevření kresby v Excalidraw/Obsidianu, plátno (úryvek, „+ Soubor“, šipky, skupiny), vypnutí modulu Graf, integrace s účty (Jira, sync, média) a Android.
+5. **#83 zbývající ruční testy** (komentář z 2026-12-11): plynulost grafu 60 fps ve skutečném okně, zpětné otevření kresby v Excalidraw/Obsidianu, integrace s účty (Jira, sync, média) a Android.
 
 ## Praktické poznámky
 
@@ -65,3 +67,4 @@ Každý krok je samostatná větev a PR z aktuálního `origin/main`.
   - Android: `clippy --lib -p samar-app` pro cíl `aarch64-linux-android`. Po změně ve `vendor/iced_winit` trvá na slabším stroji přes půl hodiny.
 - **`vendor/iced_winit`** je upravená kopie Iced (ADR 0041). Úpravy jsou označené komentářem `Samar` a většinou jsou za `cfg(target_os = "android")`.
 - **Paměť:** na strojích s 8 GB RAM nespouštět dva buildy Rustu najednou. Jeden build (linker) vezme až 5 GB.
+- **Ikona okna na Waylandu:** winit 0.30 `set_window_icon` ignoruje, ikonu bere kompozitor z `app_id` `samar` → `samar.desktop` → `hicolor`. Ikony se generují z `assets/logo/*.svg` skriptem `assets/logo/export.sh` (resvg, ImageMagick).
