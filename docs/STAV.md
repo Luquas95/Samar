@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-12**, `main` = merge PR #169. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-12**, `main` = merge PR #171. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Hotovo (zmergováno)
 
@@ -39,26 +39,29 @@ Aktuální ke **2026-12-12**, `main` = merge PR #169. Podrobnosti jsou vždy v i
 | #167 | Zalamování textu uvnitř tvaru v kresbě (tvar se zvýší, po změně velikosti přezalomí) | #142 |
 | #168 | Předávka po #163–#167 | |
 | #169 | Logo kapky nad vlnkami místo ikony „S“: okno, `hicolor` v PKGBUILD, AppImage, adaptivní ikona Androidu, README | #147 |
+| #170 | Předávka po #167–#169 | |
+| #161 | ADR 0042 přijato: IME na Androidu přes GameActivity a úpravu winitu (varianta 1) | #117 |
+| #171 | IME na Androidu: GameActivity, `vendor/winit` (`Ime::Commit`/`Preedit`), AndroidX z `maven.lock` jako `classes.dex`, okraje relativně k povrchu, Enter/Tab z IME jako klávesy, hesla bez učení klávesnice. **Neověřeno na zařízení.** | #117 (otevřené) |
 
 ## Otevřené PR
 
 | PR | Co | Stav |
 |---|---|---|
-| #161 | Návrh ADR 0042: IME na Androidu (GameActivity + úprava winitu) | **čeká na rozhodnutí uživatele**, nemergovat |
+| – | žádné | |
 
 ## Další kroky (v tomto pořadí)
 
 Každý krok je samostatná větev a PR z aktuálního `origin/main`.
 
-1. **#117 IME na Androidu:** podle rozhodnutí v #161 implementovat ADR 0042.
-2. **Celé APK přes `build-apk.sh`** zatím neproběhlo: systémové cargo nemá cíl Android a do globálního rustupu se nezasahuje (izolovaný rustup, viz níže). Pak zopakovat ruční testy #108–#112 a ověřit #162.
+1. **Celé APK přes `build-apk.sh`** zatím neproběhlo (release knihovna, na 7 GB RAM a s málo místem na disku). Java a APK část skriptu je ověřená se zástupnou `.so`. Pak na tabletu otestovat #117 podle #171 → „Jak ověřit“ (diakritika, návrhy, Backspace, Enter/Tab, diktování, emoji, odsazení, hesla), zopakovat ruční testy #108–#112 a ověřit #162.
+2. **Follow-up #117:** IME vidí jen rozepsané slovo, takže nefunguje velké písmeno na začátku věty ani náhrada potvrzeného slova návrhem. Řešení = synchronizovat okolní text editoru do stavu IME.
 3. **Černá obrazovka po vypnutí a zapnutí displeje** (hlášení uživatele). Zatím není jasné, jestli na tabletu, nebo na Archu. Na Archu zkusit s #155. Po upřesnění založit issue.
 4. **#106:** zbývá jen `cargo build --release --timings` před a po na volném stroji.
 5. **#83 zbývající ruční testy** (komentář z 2026-12-11): plynulost grafu 60 fps ve skutečném okně, zpětné otevření kresby v Excalidraw/Obsidianu, integrace s účty (Jira, sync, média) a Android.
 
 ## Praktické poznámky
 
-- **Android build bez rustupu v systému:** izolovaný rustup s cílem `aarch64-linux-android` lze mít mimo `~/.rustup` (`RUSTUP_HOME`, `PATH` na jeho `cargo/bin`). Cargo z Archu cíl Android nemá.
+- **Android build bez rustupu v systému:** izolovaný rustup s cílem `aarch64-linux-android` je v `target/android-rustup` (`RUSTUP_HOME=target/android-rustup/rustup`, `PATH` na `target/android-rustup/cargo/bin`). Repo má `rust-toolchain.toml` na `stable`, cíl se proto přidává k `stable`. Cargo z Archu cíl Android nemá. První `clippy` pro Android trvá asi 30 minut.
 - **Ruční test GUI bez rušení uživatele:** `tools/gui-test/headless.sh` (headless Sway + virtuální ukazatel), viz `CONTRIBUTING.md`. Po změně rozlišení výstupu nastavit `VP_W`/`VP_H`, aplikaci ukončovat `pkill -x samar`. Debug build `samar-app` trvá na stroji se 7 GB RAM s `CARGO_BUILD_JOBS=2` desítky minut poprvé a 3–5 minut po změně.
 - **Měření snímků:** release build, `WAYLAND_DEBUG=1`, tažení přes `vptr` s `VP_GAP=4`, počet `wl_surface.commit` (postup v `CONTRIBUTING.md`). Headless Sway má na Haswellu strop ~49 snímků/s, rozdíly proto ukazuje spíš čas CPU procesu. Release build celého workspace trvá na tomto stroji ~85 min, po změně v `samar-app` ~3 min.
 - **CI je rychlejší než lokální build** (cache závislostí), clippy a testy pro PR běží tam.
