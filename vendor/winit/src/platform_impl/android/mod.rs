@@ -38,6 +38,10 @@ pub(crate) use crate::icon::NoIcon as PlatformIcon;
 
 static HAS_FOCUS: AtomicBool = AtomicBool::new(true);
 
+/// Samar (ADR 0042): `set_ime_allowed(true)` vyprázdnil buffer IME, smyčka zapomene, co už editor
+/// z bufferu dostal.
+static IME_RESET: AtomicBool = AtomicBool::new(false);
+
 /// Returns the minimum `Option<Duration>`, taking into account that `None`
 /// equates to an infinite timeout, not a zero timeout (so can't just use
 /// `Option::min`)
@@ -135,6 +139,25 @@ impl RedrawRequester {
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub struct KeyEventExtra {}
 
+/// Samar (ADR 0042): klávesa Backspace pro mazání, které IME provedlo ve svém bufferu. Není
+/// označená jako syntetická, Iced takové události zahazuje.
+fn backspace(state: event::ElementState) -> event::WindowEvent {
+    use crate::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey};
+    event::WindowEvent::KeyboardInput {
+        device_id: event::DeviceId(DeviceId(0)),
+        event: event::KeyEvent {
+            state,
+            physical_key: PhysicalKey::Code(KeyCode::Backspace),
+            logical_key: Key::Named(NamedKey::Backspace),
+            location: KeyLocation::Standard,
+            repeat: false,
+            text: None,
+            platform_specific: KeyEventExtra {},
+        },
+        is_synthetic: false,
+    }
+}
+
 pub struct EventLoop<T: 'static> {
     pub(crate) android_app: AndroidApp,
     window_target: event_loop::ActiveEventLoop,
@@ -151,6 +174,8 @@ pub struct EventLoop<T: 'static> {
     ime_enabled: bool,
     /// Samar (ADR 0042): aplikace zobrazuje neprázdný preedit.
     ime_preedit: bool,
+    /// Samar (ADR 0042): text z bufferu IME mimo skládaný úsek, který už editor dostal.
+    ime_committed: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -202,6 +227,7 @@ impl<T: 'static> EventLoop<T> {
             combining_accent: None,
             ime_enabled: false,
             ime_preedit: false,
+            ime_committed: String::new(),
         })
     }
 
@@ -495,8 +521,7 @@ impl<T: 'static> EventLoop<T> {
         input_status
     }
 
-    /// Samar (ADR 0042): převede stav textu z IME na události `Ime`. V IME zůstane jen skládaný
-    /// úsek, hotový text se odešle jako commit (viz `ime.rs`).
+    /// Samar (ADR 0042): převede stav textu z IME na události `Ime` a mazání (viz `ime.rs`).
     fn handle_text_event<F>(
         &mut self,
         android_app: &AndroidApp,
@@ -505,47 +530,54 @@ impl<T: 'static> EventLoop<T> {
     ) where
         F: FnMut(event::Event<T>, &RootAEL),
     {
-        let update = ime::split(
+        if IME_RESET.swap(false, Ordering::Relaxed) {
+            self.ime_committed.clear();
+        }
+        let update = ime::update(
+            &self.ime_committed,
             &state.text,
             (state.selection.start, state.selection.end),
             state.compose_region.map(|span| (span.start, span.end)),
         );
-        if update.resets_state() {
+        if update.should_reset() {
+            // Restartuje vstup, proto jen u dlouhého bufferu bez rozepsaného slova.
             android_app.set_text_input_state(TextInputState {
-                text: update.preedit.clone(),
-                selection: TextSpan {
-                    start: update.selection_utf16.0,
-                    end: update.selection_utf16.1,
-                },
-                compose_region: (!update.preedit.is_empty())
-                    .then_some(TextSpan { start: 0, end: update.preedit_len_utf16 }),
+                text: String::new(),
+                selection: TextSpan { start: 0, end: 0 },
+                compose_region: None,
             });
+            self.ime_committed.clear();
+        } else {
+            self.ime_committed = update.committed;
         }
 
-        let mut send = |ime: event::Ime, this: &mut Self| {
-            let event = event::Event::WindowEvent {
-                window_id: window::WindowId(WindowId),
-                event: event::WindowEvent::Ime(ime),
-            };
-            callback(event, this.window_target());
+        let window_id = window::WindowId(WindowId);
+        let mut send = |event: event::WindowEvent, this: &mut Self| {
+            callback(event::Event::WindowEvent { window_id, event }, this.window_target());
         };
         if !self.ime_enabled {
             self.ime_enabled = true;
-            send(event::Ime::Enabled, self);
+            send(event::WindowEvent::Ime(event::Ime::Enabled), self);
+        }
+        if (update.delete > 0 || !update.commit.is_empty()) && self.ime_preedit {
+            self.ime_preedit = false;
+            send(event::WindowEvent::Ime(event::Ime::Preedit(String::new(), None)), self);
+        }
+        for _ in 0..update.delete {
+            for state in [event::ElementState::Pressed, event::ElementState::Released] {
+                send(backspace(state), self);
+            }
         }
         if !update.commit.is_empty() {
-            if self.ime_preedit {
-                self.ime_preedit = false;
-                send(event::Ime::Preedit(String::new(), None), self);
-            }
-            send(event::Ime::Commit(update.commit), self);
+            send(event::WindowEvent::Ime(event::Ime::Commit(update.commit)), self);
         }
         if !update.preedit.is_empty() {
             self.ime_preedit = true;
-            send(event::Ime::Preedit(update.preedit, update.preedit_cursor), self);
+            let preedit = event::Ime::Preedit(update.preedit, update.preedit_cursor);
+            send(event::WindowEvent::Ime(preedit), self);
         } else if self.ime_preedit {
             self.ime_preedit = false;
-            send(event::Ime::Preedit(String::new(), None), self);
+            send(event::WindowEvent::Ime(event::Ime::Preedit(String::new(), None)), self);
         }
     }
 
@@ -991,13 +1023,15 @@ impl Window {
 
     pub fn set_ime_allowed(&self, allowed: bool) {
         if allowed {
-            // Samar (ADR 0042): stav IME začíná prázdný (editor vlastní svůj text sám, viz `ime.rs`).
+            // Samar (ADR 0042): stav IME začíná prázdný (editor vlastní svůj text sám, kurzor mohl
+            // být přesunutý klepnutím, viz `ime.rs`).
             self.set_ime_editor_info();
             self.app.set_text_input_state(TextInputState {
                 text: String::new(),
                 selection: TextSpan { start: 0, end: 0 },
                 compose_region: None,
             });
+            IME_RESET.store(true, Ordering::Relaxed);
             self.app.show_soft_input(true);
         } else {
             self.app.hide_soft_input(true);
