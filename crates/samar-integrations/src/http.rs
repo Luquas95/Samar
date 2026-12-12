@@ -5,18 +5,28 @@ use std::time::Duration;
 
 /// Největší přijatá odpověď.
 const MAX_BODY: u64 = 2 * 1024 * 1024;
-const TIMEOUT: Duration = Duration::from_secs(15);
+/// Výchozí časový limit celého dotazu.
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Identifikace aplikace v `User-Agent` (bez osobních údajů).
 pub(crate) const USER_AGENT: &str = concat!("Samar/", env!("CARGO_PKG_VERSION"));
 
 /// Stáhne text z `url` (musí být `https`); `headers` jsou dvojice název–hodnota.
 pub(crate) fn get(url: &str, headers: &[(&str, String)]) -> Result<String, String> {
+    get_with_timeout(url, headers, TIMEOUT)
+}
+
+/// Jako [`get`], jen s vlastním časovým limitem celého dotazu.
+pub(crate) fn get_with_timeout(
+    url: &str,
+    headers: &[(&str, String)],
+    timeout: Duration,
+) -> Result<String, String> {
     if !url.starts_with("https://") {
         return Err("Povolené jsou jen adresy https.".to_owned());
     }
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(TIMEOUT))
+        .timeout_global(Some(timeout))
         .user_agent(USER_AGENT)
         .https_only(true)
         .http_status_as_error(false)

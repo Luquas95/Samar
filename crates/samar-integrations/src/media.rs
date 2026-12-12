@@ -279,6 +279,15 @@ pub fn parse_results(kind: Kind, body: &str) -> Result<Vec<Item>, String> {
     Ok(items)
 }
 
+/// Časový limit hledání. Dotazy na Wikidata (filmy) běžně trvají 2–8 s, občas přes 20 s,
+/// a se společným limitem 15 s pak hledání filmů končilo chybou „timeout“.
+fn timeout(kind: Kind) -> std::time::Duration {
+    match kind {
+        Kind::Movie => std::time::Duration::from_secs(45),
+        _ => http::TIMEOUT,
+    }
+}
+
 /// Vyhledá v API (jen `https`, bez klíče).
 pub fn search(kind: Kind, query: &str) -> Result<Vec<Item>, String> {
     if query.trim().is_empty() {
@@ -286,9 +295,10 @@ pub fn search(kind: Kind, query: &str) -> Result<Vec<Item>, String> {
     }
     parse_results(
         kind,
-        &http::get(
+        &http::get_with_timeout(
             &search_url(kind, query),
             &[("Accept", "application/json".to_owned())],
+            timeout(kind),
         )?,
     )
 }
@@ -385,6 +395,11 @@ mod tests {
             search_url(Kind::Series, " Dark "),
             "https://api.tvmaze.com/search/shows?q=Dark"
         );
+        assert!(
+            timeout(Kind::Movie) > http::TIMEOUT,
+            "Wikidata odpovídají pomaleji"
+        );
+        assert_eq!(timeout(Kind::Series), http::TIMEOUT);
         let movie = search_url(Kind::Movie, "Pán \"prstenů\"");
         assert!(movie.starts_with("https://query.wikidata.org/sparql?format=json&query="));
         assert!(movie.contains("P%C3%A1n%20%20prsten%C5%AF%20%20haswbstatement"));
