@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-12**, `main` = merge PR #177. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-12** (večer), `main` = merge PR #181. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Hotovo (zmergováno)
 
@@ -46,6 +46,8 @@ Aktuální ke **2026-12-12**, `main` = merge PR #177. Podrobnosti jsou vždy v i
 | #175 | Android po testu na tabletu: IME skládá a nabízí návrhy (buffer se nemaže po commitu, úbytek jde jako Backspace), `SamarActivity` (obsah mezi lištami, šipky Gboardu do aplikace), vynechání COLRv1 emoji písma | #117 |
 | #176 | Hledání filmů (Wikidata): časový limit 45 s místo 15 s | #83 |
 | #177 | Paleta: příkaz modulu se řadí před „Modul: zapnout/vypnout …“ | |
+| #180 | Rizika z kontroly repozitáře: akce CI připnuté na SHA, `rusqlite` 0.44 (RUSTSEC-2026-0459), `serde_json` v `samar-slova`, `.env` v `.gitignore`, `.pre-commit-config.yaml` (gitleaks, fmt), licence závislostí v ADR 0008 | |
+| #181 | Editor zachytává jen prst, který začal v jeho ploše: tlačítko „Příkazy“ ve stavovém řádku reaguje i s otevřenou poznámkou. **Neověřeno na zařízení.** | #179 |
 | #171 | IME na Androidu: GameActivity, `vendor/winit` (`Ime::Commit`/`Preedit`), AndroidX z `maven.lock` jako `classes.dex`, okraje relativně k povrchu, Enter/Tab z IME jako klávesy, hesla bez učení klávesnice. **Neověřeno na zařízení.** | #117 (otevřené) |
 
 ## Otevřené PR
@@ -58,8 +60,8 @@ Aktuální ke **2026-12-12**, `main` = merge PR #177. Podrobnosti jsou vždy v i
 
 Každý krok je samostatná větev a PR z aktuálního `origin/main`.
 
-1. **Chyba: tlačítko „Příkazy“ ve stavovém řádku na Androidu neotevře paletu**, když je otevřená poznámka. Na úvodní stránce (Domů) funguje, Ctrl+P funguje vždy, „×“ na záložce i strom fungují. Dočasným logem zpráv v `update` (laditelné APK, `run-as … cat files/dbg.log`) bylo vidět, že při otevřené poznámce klepnutí do aplikace vůbec nedorazilo (žádné `TouchStarted`). Těsně potom se ale tablet odpojil od adb, takže výsledek není jistý. Zopakovat a dohledat. Souřadnice dotyku jsou správné (relativní k povrchu pod stavovým řádkem, měřítko 1,5). Založit issue.
-   **Na tabletu je nainstalované dočasné laditelné APK s tím logem**: před dalším použitím nainstalovat normální build (`packaging/android/build-apk.sh`, `adb install -r --user 0 …`).
+1. **Ověřit #181 na tabletu** (#179): s otevřenou poznámkou klepnout na „Příkazy“ → otevře se paleta. Gesta v editoru (klepnutí, rolování, výběr, švih) musí fungovat dál. Příčina byla v `EditorWidget::touch_gestures`: editor zachytával i `FingerLifted` mimo svou plochu, a tlačítko za ním ve stromu prvků pak zprávu neodeslalo.
+   **Na tabletu je nainstalované dočasné laditelné APK s logem zpráv**: před dalším použitím nainstalovat normální build (`packaging/android/build-apk.sh`, `adb install -r --user 0 …`).
 2. **Zbývající ruční testy Androidu na tabletu** (Lenovo TB-Q706F, Android 13). Ověřeno 2026-12-12:
    - IME (#117, viz #175): návrhy, diakritika, Backspace, Enter/Tab, emoji, šipky, odsazení. Neověřeno: diktování, pole pro heslo.
    - Text se uloží po přepnutí do jiné aplikace i po zavření z přehledu a studeném startu (#108, #112).
@@ -69,6 +71,8 @@ Každý krok je samostatná větev a PR z aktuálního `origin/main`.
 4. **Černá obrazovka po vypnutí a zapnutí displeje** (hlášení uživatele). Zatím není jasné, jestli na tabletu, nebo na Archu. Na Archu zkusit s #155. Po upřesnění založit issue.
 5. **#106:** zbývá jen `cargo build --release --timings` před a po na volném stroji.
 6. **#83 zbývající ruční testy:** ověřeno 2026-12-12 `agent.command`, `sync.interval`, šifrování a `allow-http` (lokální WebDAV), import filmů (po #176). Zbývá na uživateli: plynulost grafu 60 fps ve skutečném okně, zpětné otevření kresby v Obsidianu, Jira s účtem, synchronizace na skutečný Nextcloud a přes Tailscale.
+7. **Zbytek z kontroly repozitáře** (po #180): zranitelné nepřímé závislosti bez kompatibilní opravy (`lru` 0.16 z iced/cryoglyph, `quick-xml` 0.38 z typst/citationberg, `rkyv` 0.7 z mitex) čekají na nové verze iced, typst a mitex. Neudržované crates jsou jen informativní hlášení; `unsafe-libyaml` zůstane přes typst (`hayagriva` → `serde_yaml`), i kdybychom vyměnili `serde_yaml_ng`. Ochrana větve `main` je nastavení GitHubu, rozhodne autor. `new Function` v `prelude.js` je záměr (vzorce vlastností).
+8. **#36:** profilování paměti hotové (PSS v klidu 79 MB s wgpu, 38 MB s tiny-skia, podrobnosti v komentáři #36). Zbývá ověřit sestavení AppImage (`packaging/appimage/build.sh`).
 
 ## Praktické poznámky
 
@@ -82,3 +86,5 @@ Každý krok je samostatná větev a PR z aktuálního `origin/main`.
 - **`vendor/iced_winit`** je upravená kopie Iced (ADR 0041), **`vendor/winit`** kopie winitu s převodem IME na Androidu (ADR 0042). Úpravy jsou označené komentářem `Samar` a většinou jsou za `cfg(target_os = "android")`.
 - **Paměť:** na strojích s 8 GB RAM nespouštět dva buildy Rustu najednou. Jeden build (linker) vezme až 5 GB.
 - **Ikona okna na Waylandu:** winit 0.30 `set_window_icon` ignoruje, ikonu bere kompozitor z `app_id` `samar` → `samar.desktop` → `hicolor`. Ikony se generují z `assets/logo/*.svg` skriptem `assets/logo/export.sh` (resvg, ImageMagick).
+- **Push změn v `.github/workflows/`** potřebuje token s právem `workflow`. Token, který používá `gh`, ho nemá. Autor commitu musí mít adresu noreply z GitHubu, jinak push odmítne ochrana soukromí e-mailu.
+- **Ukončení testované aplikace:** `pkill -x samar` ukončí i nainstalovaný Samar uživatele. Bezpečnější je spustit kopii binárky pod jiným názvem nebo ukončit proces podle PID.
