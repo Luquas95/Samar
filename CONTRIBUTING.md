@@ -135,6 +135,9 @@ Sestavení APK pro `arm64-v8a` (Android 9+, [ADR 0041](docs/adr/0041-android-ses
 - Android SDK v `$ANDROID_HOME` (výchozí `~/Android/Sdk`) s `build-tools` a `platforms;android-35` nebo novější,
 - Android NDK r23 nebo novější. Bez `ANDROID_NDK_HOME` se vezme nejnovější `$ANDROID_HOME/ndk/*`
   (`sdkmanager "ndk;28.2.13676358"`),
+- JDK (`javac`, `jar`), `curl` a `unzip`: GameActivity a její Java knihovny AndroidX ([ADR 0042](docs/adr/0042-android-ime.md))
+  se při prvním sestavení stáhnou podle `packaging/android/maven.lock` do `target/android-maven` (s kontrolou
+  SHA-256) a převedou přes `d8` na `classes.dex`,
 - `python3` (balení APK) a ladicí klíč `~/.android/debug.keystore`. Bez Android Studia ho vytvoří:
   `keytool -genkeypair -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android
   -keypass android -keyalg RSA -validity 10000 -dname "CN=Android Debug,O=Android,C=US"`.

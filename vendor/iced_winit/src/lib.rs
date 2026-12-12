@@ -78,8 +78,9 @@ pub fn set_android_app(app: winit::platform::android::activity::AndroidApp) {
 }
 
 /// Samar (Android): okraje okna mimo volnou plochu v logických bodech (nahoře, vpravo, dole,
-/// vlevo). Nativní okno kreslí i pod stavový řádek, lištu gest a klávesnici (`adjustResize`
-/// mění jen „content rect“ aktivity, ne velikost okna), aplikace se proto odsadí sama.
+/// vlevo). U `NativeActivity` kreslilo nativní okno i pod stavový řádek, lištu gest a klávesnici
+/// a volnou plochu udával jen „content rect“. GameActivity (ADR 0042) má povrch (`SurfaceView`)
+/// přímo ve volné ploše a „content rect“ je jeho poloha v okně, okraje jsou proto obvykle nulové.
 #[cfg(target_os = "android")]
 static ANDROID_INSETS: std::sync::Mutex<[f32; 4]> = std::sync::Mutex::new([0.0; 4]);
 
@@ -102,11 +103,13 @@ fn update_android_insets(size: Size<u32>, scale: f32) -> bool {
     let width = i32::try_from(size.width).unwrap_or(i32::MAX);
     let height = i32::try_from(size.height).unwrap_or(i32::MAX);
     let logical = |px: i32| px.max(0) as f32 / scale;
+    // Content rect je v souřadnicích okna aktivity, povrch začíná v jeho levém horním rohu
+    // (GameActivity). Okraj zbývá jen tam, kde je povrch větší než volná plocha.
     let insets = [
-        logical(rect.top),
-        logical(width - rect.right),
-        logical(height - rect.bottom),
-        logical(rect.left),
+        0.0,
+        logical(width - (rect.right - rect.left)),
+        logical(height - (rect.bottom - rect.top)),
+        0.0,
     ];
     let Ok(mut current) = ANDROID_INSETS.lock() else {
         return false;
