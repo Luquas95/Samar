@@ -15,7 +15,7 @@ samar-core.workspace = true
 samar-md.workspace = true
 thiserror = "2.0.21"
 rayon = "1.12.0"
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 libc = "0.2.191"
 
 [dev-dependencies]

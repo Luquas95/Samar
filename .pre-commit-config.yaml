@@ -1,0 +1,31 @@
+# Kontroly před commitem a pushem (https://pre-commit.com).
+# Zapnutí: `pre-commit install --hook-type pre-commit --hook-type pre-push`.
+# Potřebuje `gitleaks` v PATH. Úplné kontroly (clippy, testy) běží v CI, tady jen rychlé věci.
+repos:
+  - repo: local
+    hooks:
+      # Tajné klíče a tokeny ve staged změnách.
+      - id: gitleaks
+        name: gitleaks (staged změny)
+        entry: gitleaks git --pre-commit --staged --redact --no-banner
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+
+      # Tajné klíče v commitech, které ještě nejsou na serveru.
+      - id: gitleaks-pre-push
+        name: gitleaks (commity k pushi)
+        entry: gitleaks git --redact --no-banner "--log-opts=--branches --not --remotes"
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --all --check
+        language: system
+        types: [rust]
+        pass_filenames: false
+        stages: [pre-commit]

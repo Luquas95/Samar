@@ -16,3 +16,7 @@ fixtures/vault/.samar/
 
 # Sestavení ukázkových rozšíření
 extensions/*/target/
+
+# Lokální proměnné prostředí a tajné klíče (nikdy do repa)
+.env
+.env.*
