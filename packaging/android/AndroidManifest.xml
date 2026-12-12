@@ -15,7 +15,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/Samar">
         <activity
-            android:name="com.google.androidgamesdk.GameActivity"
+            android:name=".SamarActivity"
             android:label="Samar"
             android:exported="true"
             android:windowSoftInputMode="adjustResize"

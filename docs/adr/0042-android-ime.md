@@ -80,6 +80,13 @@ Pokud by se AndroidX ukázal jako příliš velký nebo nepřeložitelný bez Gr
   závislosti na Androidu a testuje se na desktopu (`crates/samar-app/tests/android_ime.rs`).
 - Indexy výběru a skládaného úseku z `GameTextInput` jsou v jednotkách UTF-16 (indexy řetězce v Javě)
   a převádějí se na bajty UTF-8.
+- Buffer IME se po commitu **nemaže**: `InputConnection.setState` v GameTextInput volá `restartInput()`
+  a klávesnice by po každém písmenu začínala znovu (ověřeno na tabletu: Gboard pak posílal každé
+  písmeno jako hotový text bez skládání a návrhů). Smyčka si místo toho pamatuje text mimo skládaný
+  úsek, který editor už dostal, a nový stav s ním porovná: přírůstek je `Ime::Commit`, úbytek (Backspace
+  přes `deleteSurroundingText`, automatická oprava, znovu rozepsané předchozí slovo) je odpovídající
+  počet kláves Backspace. Buffer se vyprázdní jen při novém povolení IME (klepnutí do editoru, kurzor
+  se mohl přesunout) a když přeroste 2000 bajtů bez rozepsaného slova.
 - `set_ime_allowed(true)` nastaví `TYPE_CLASS_TEXT | MULTI_LINE | AUTO_CORRECT`, akci `None`
   a `IME_FLAG_NO_ENTER_ACTION | IME_FLAG_NO_FULLSCREEN` (na šířku bez klávesnice přes celou obrazovku).
   Pole pro heslo (`ImePurpose::Password`) dostane `TYPE_TEXT_VARIATION_PASSWORD | NO_SUGGESTIONS`
@@ -92,9 +99,17 @@ Pokud by se AndroidX ukázal jako příliš velký nebo nepřeložitelný bez Gr
   přilinkuje přes `aapt2` (`--auto-add-overlay`, třídy R přes `--extra-packages`) a vše převede `d8`.
   Manifesty knihoven se neslučují: AppCompat 1.3.1 ani AndroidX Core 1.6.0 nepotřebují vlastní komponenty.
 - Téma `Samar` dědí z `Theme.AppCompat.NoActionBar` s černým pozadím okna.
-- Odsazení (#148): GameActivity má povrch (`SurfaceView`) přímo ve volné ploše a „content rect“ je jeho
-  poloha v okně. `vendor/iced_winit` proto počítá okraje relativně k povrchu (obvykle nulové), jinak by
-  obsah odsadil podruhé o výšku stavového řádku. Klávesnici řeší `adjustResize` změnou velikosti povrchu.
-- Známé omezení: IME vidí jen rozepsané slovo, ne okolní text. Velké písmeno na začátku věty proto
-  klávesnice sama nepozná (`CAP_SENTENCES` by zvětšovalo každé slovo) a náhrada už potvrzeného slova
-  návrhem nefunguje.
+- Aktivita je `SamarActivity` (`packaging/android/java`), podtřída GameActivity, která zapne
+  `WindowCompat.setDecorFitsSystemWindows(window, true)`. Okno GameActivity se jinak kreslí pod stavový
+  řádek i navigační lištu (na tabletu povrch 2560×1600 přes obě lišty). Takto je povrch jen ve volné
+  ploše a `adjustResize` ho zmenší i nad klávesnicí. `build-apk.sh` přeloží Java zdroje proti knihovnám
+  a třídám R a přidá je do `classes.dex`.
+- `SamarActivity.dispatchKeyEvent` posílá navigační klávesy (šipky, Home, End, Page Up/Down) rovnou do
+  `onKeyDown`/`onKeyUp` GameActivity, tedy do aplikace. GameTextInput by jimi posouval kurzor jen ve
+  svém bufferu a šipky Gboardu by v editoru nefungovaly (ověřeno na tabletu).
+- Emoji: Android 13+ má `NotoColorEmoji.ttf` ve formátu COLRv1, který vykreslování textu neumí. Pokud
+  existuje `NotoColorEmojiLegacy.ttf` (bitmapy CBDT, stejná rodina), načte se jen to (`fonts.rs`).
+- Odsazení (#148): „content rect“ GameActivity je poloha povrchu v okně, `vendor/iced_winit` proto
+  počítá okraje relativně k povrchu (při `setDecorFitsSystemWindows(true)` nulové).
+- Známé omezení: IME nevidí text editoru před místem, kde psaní začalo. Velké písmeno na začátku věty
+  klávesnice pozná jen v rámci toho, co se napsalo od posledního klepnutí do editoru.
