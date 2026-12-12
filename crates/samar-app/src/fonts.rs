@@ -23,6 +23,30 @@ pub const BUNDLED: [&[u8]; 4] = [
 #[cfg(target_os = "android")]
 const ANDROID_FONTS: &str = "/system/fonts";
 
+/// Soubory písem v `/system/fonts`, které se mají načíst.
+#[cfg(target_os = "android")]
+fn android_font_files() -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(ANDROID_FONTS) else {
+        return Vec::new();
+    };
+    let names: Vec<String> = entries
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect();
+    names
+        .iter()
+        .filter(|name| !skip_android_font(name, &names))
+        .map(|name| std::path::Path::new(ANDROID_FONTS).join(name))
+        .collect()
+}
+
+/// Vynechat písmo? `NotoColorEmoji.ttf` je od Androidu 13 ve formátu COLRv1, který vykreslování
+/// textu neumí (emoji zůstanou prázdná). `NotoColorEmojiLegacy.ttf` má stejný název rodiny
+/// s bitmapami CBDT, proto se při jeho přítomnosti použije jen ono.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn skip_android_font(name: &str, all: &[String]) -> bool {
+    name == "NotoColorEmoji.ttf" && all.iter().any(|other| other == "NotoColorEmojiLegacy.ttf")
+}
+
 pub fn default_font() -> Font {
     Font::with_name(DEFAULT_FAMILY)
 }
@@ -54,9 +78,9 @@ impl SystemFonts {
         // znaky mimo Liberation Sans (šipky, emoji úkolů) by byly prázdné obdélníky (#121).
         // Písma ze systému se jen namapují, nenačítají se celá do paměti.
         #[cfg(target_os = "android")]
-        {
-            db.load_fonts_dir(ANDROID_FONTS);
-            system.raw().db_mut().load_fonts_dir(ANDROID_FONTS);
+        for path in android_font_files() {
+            let _ = db.load_font_file(&path);
+            let _ = system.raw().db_mut().load_font_file(&path);
         }
         Self { db }
     }
@@ -103,6 +127,22 @@ fn intern(name: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colrv1_emoji_font_is_skipped_when_bitmap_version_exists() {
+        let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        let android13 = names(&[
+            "Roboto-Regular.ttf",
+            "NotoColorEmoji.ttf",
+            "NotoColorEmojiLegacy.ttf",
+        ]);
+        assert!(skip_android_font("NotoColorEmoji.ttf", &android13));
+        assert!(!skip_android_font("NotoColorEmojiLegacy.ttf", &android13));
+        assert!(!skip_android_font("Roboto-Regular.ttf", &android13));
+        // Starší Android má jen bitmapové NotoColorEmoji.ttf, to zůstane.
+        let android12 = names(&["Roboto-Regular.ttf", "NotoColorEmoji.ttf"]);
+        assert!(!skip_android_font("NotoColorEmoji.ttf", &android12));
+    }
 
     #[test]
     fn unknown_font_falls_back_to_bundled_default() {
