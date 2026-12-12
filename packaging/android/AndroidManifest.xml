@@ -9,13 +9,13 @@
     <uses-feature android:name="android.hardware.vulkan.level" android:required="false" />
     <application
         android:label="Samar"
-        android:hasCode="false"
+        android:hasCode="true"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/Samar">
         <activity
-            android:name="android.app.NativeActivity"
+            android:name="com.google.androidgamesdk.GameActivity"
             android:label="Samar"
             android:exported="true"
             android:windowSoftInputMode="adjustResize"

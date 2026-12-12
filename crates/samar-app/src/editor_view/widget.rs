@@ -976,7 +976,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 }
                 input_method::Event::Commit(text) => {
                     local.preedit = None;
-                    publish(shell, Action::Insert(text.clone()));
+                    for action in commit_actions(text) {
+                        publish(shell, action);
+                    }
                 }
             },
             _ => {}
@@ -1154,6 +1156,25 @@ pub fn format_key(
     key.clone()
 }
 
+/// Akce pro hotový text z IME. Nový řádek je `Newline` jako u klávesy Enter (pokračování seznamu)
+/// a samotný tabulátor `Indent` jako klávesa Tab: softwarová klávesnice na Androidu posílá obě
+/// klávesy jako text (ADR 0042).
+fn commit_actions(text: &str) -> Vec<Action> {
+    if text == "\t" {
+        return vec![Action::Indent];
+    }
+    let mut actions = Vec::new();
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            actions.push(Action::Newline);
+        }
+        if !line.is_empty() {
+            actions.push(Action::Insert(line.to_owned()));
+        }
+    }
+    actions
+}
+
 fn key_action(
     key: &Key,
     modifiers: keyboard::Modifiers,
@@ -1290,6 +1311,24 @@ mod tests {
             );
             assert_eq!(inserted(action).as_deref(), Some(text));
         }
+    }
+
+    #[test]
+    fn newline_and_tab_from_input_method_act_like_keys() {
+        let actions = commit_actions("\n");
+        assert!(matches!(actions.as_slice(), [Action::Newline]));
+
+        let actions = commit_actions("slovo\ndalší");
+        assert!(matches!(
+            actions.as_slice(),
+            [Action::Insert(a), Action::Newline, Action::Insert(b)] if a == "slovo" && b == "další"
+        ));
+
+        let actions = commit_actions("\t");
+        assert!(matches!(actions.as_slice(), [Action::Indent]));
+
+        let actions = commit_actions("ž");
+        assert!(matches!(actions.as_slice(), [Action::Insert(text)] if text == "ž"));
     }
 
     #[test]

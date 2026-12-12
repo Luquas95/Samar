@@ -72,3 +72,29 @@ Pokud by se AndroidX ukázal jako příliš velký nebo nepřeložitelný bez Gr
   a stažení artefaktů z Google Maven (jednou, s kontrolou hashů).
 - Odsazení podle „content rect“ (#148) je potřeba přezkoušet, protože AppCompat téma mění dekoraci okna.
   Souvisí to s edge-to-edge u Androidu 15 (`targetSdk 35`).
+
+## Implementace (#117)
+
+- `vendor/winit` je kopie winit 0.30.13 (Apache-2.0, bez příkladů a testů). Změny jsou označené `Samar`
+  v `src/platform_impl/android/mod.rs`. Převod stavu textu je v `src/platform_impl/android/ime.rs` bez
+  závislosti na Androidu a testuje se na desktopu (`crates/samar-app/tests/android_ime.rs`).
+- Indexy výběru a skládaného úseku z `GameTextInput` jsou v jednotkách UTF-16 (indexy řetězce v Javě)
+  a převádějí se na bajty UTF-8.
+- `set_ime_allowed(true)` nastaví `TYPE_CLASS_TEXT | MULTI_LINE | AUTO_CORRECT`, akci `None`
+  a `IME_FLAG_NO_ENTER_ACTION | IME_FLAG_NO_FULLSCREEN` (na šířku bez klávesnice přes celou obrazovku).
+  Pole pro heslo (`ImePurpose::Password`) dostane `TYPE_TEXT_VARIATION_PASSWORD | NO_SUGGESTIONS`
+  a `IME_FLAG_NO_PERSONALIZED_LEARNING`, aby klávesnice tajné údaje nenabízela ani se z nich neučila.
+- Enter ze softwarové klávesnice přijde jako text `"\n"`. Editor ho převede na `Action::Newline`, takže
+  pokračuje seznam stejně jako po hardwarovém Enteru.
+- Java knihovny: GameActivity 4.4.0 a AppCompat 1.3.1 s tranzitivními závislostmi (27 artefaktů,
+  poslední řada AndroidX bez Kotlinu, `classes.dex` 2,5 MB). Verze a SHA-256 jsou v
+  `packaging/android/maven.lock`. `build-apk.sh` je stáhne do `target/android-maven`, zdroje AAR
+  přilinkuje přes `aapt2` (`--auto-add-overlay`, třídy R přes `--extra-packages`) a vše převede `d8`.
+  Manifesty knihoven se neslučují: AppCompat 1.3.1 ani AndroidX Core 1.6.0 nepotřebují vlastní komponenty.
+- Téma `Samar` dědí z `Theme.AppCompat.NoActionBar` s černým pozadím okna.
+- Odsazení (#148): GameActivity má povrch (`SurfaceView`) přímo ve volné ploše a „content rect“ je jeho
+  poloha v okně. `vendor/iced_winit` proto počítá okraje relativně k povrchu (obvykle nulové), jinak by
+  obsah odsadil podruhé o výšku stavového řádku. Klávesnici řeší `adjustResize` změnou velikosti povrchu.
+- Známé omezení: IME vidí jen rozepsané slovo, ne okolní text. Velké písmeno na začátku věty proto
+  klávesnice sama nepozná (`CAP_SENTENCES` by zvětšovalo každé slovo) a náhrada už potvrzeného slova
+  návrhem nefunguje.
