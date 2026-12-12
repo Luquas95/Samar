@@ -395,6 +395,12 @@ struct Entry {
     snippet: String,
 }
 
+/// O kolik se sníží skóre položek „Modul: zapnout/vypnout …“. Jsou kratší než příkaz modulu se
+/// stejným názvem („Import médií: film, seriál…“), a bez penalizace by je hledání názvu modulu
+/// řadilo první, takže Enter modul vypnul místo spuštění příkazu. Hledání „modul vypnout …“
+/// je dál najde první, protože trefí i předponu.
+const MODULE_TOGGLE_PENALTY: i32 = 10;
+
 #[derive(Debug)]
 pub(crate) struct Overlay {
     kind: OverlayKind,
@@ -449,7 +455,14 @@ impl Overlay {
             .candidates
             .iter()
             .filter_map(|entry| {
-                fuzzy_match(&self.query, &entry.label).map(|m| (m.score, entry, m.positions))
+                fuzzy_match(&self.query, &entry.label).map(|m| {
+                    let penalty = if matches!(entry.target, Target::Module(_)) {
+                        MODULE_TOGGLE_PENALTY
+                    } else {
+                        0
+                    };
+                    (m.score - penalty, entry, m.positions)
+                })
             })
             .collect();
         // Řazení je stabilní, takže při stejném skóre zůstává pořadí kandidátů.
@@ -1025,6 +1038,40 @@ mod tests {
         overlay.query = "plan".into();
         overlay.refresh();
         assert_eq!(targets(&overlay), ["Projekty/Plán.md"]);
+    }
+
+    #[test]
+    fn a_module_command_ranks_above_toggling_the_module() {
+        let entry = |label: &str, target: Target| Entry {
+            label: label.to_owned(),
+            target,
+            detail: String::new(),
+            positions: Vec::new(),
+            snippet: String::new(),
+        };
+        let toggle = |enable| {
+            Target::Module(ModuleToggle {
+                id: "media-import",
+                enable,
+            })
+        };
+        let mut overlay = Overlay::new(
+            OverlayKind::Palette,
+            vec![
+                entry("Modul: vypnout Import médií", toggle(false)),
+                entry(
+                    "Import médií: film, seriál, hudba, hra…",
+                    Target::Template("import".into()),
+                ),
+            ],
+        );
+        overlay.query = "Import médií".into();
+        overlay.refresh();
+        assert_eq!(targets(&overlay), ["import", "media-import"]);
+
+        overlay.query = "modul vypnout import".into();
+        overlay.refresh();
+        assert_eq!(targets(&overlay), ["media-import"]);
     }
 
     #[test]
