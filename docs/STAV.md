@@ -65,6 +65,6 @@ Každý krok je samostatná větev a PR z aktuálního `origin/main`.
 - **Kontroly před commitem:**
   - desktop: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`,
   - Android: `clippy --lib -p samar-app` pro cíl `aarch64-linux-android`. Po změně ve `vendor/iced_winit` trvá na slabším stroji přes půl hodiny.
-- **`vendor/iced_winit`** je upravená kopie Iced (ADR 0041). Úpravy jsou označené komentářem `Samar` a většinou jsou za `cfg(target_os = "android")`.
+- **`vendor/iced_winit`** je upravená kopie Iced (ADR 0041), **`vendor/winit`** kopie winitu s převodem IME na Androidu (ADR 0042). Úpravy jsou označené komentářem `Samar` a většinou jsou za `cfg(target_os = "android")`.
 - **Paměť:** na strojích s 8 GB RAM nespouštět dva buildy Rustu najednou. Jeden build (linker) vezme až 5 GB.
 - **Ikona okna na Waylandu:** winit 0.30 `set_window_icon` ignoruje, ikonu bere kompozitor z `app_id` `samar` → `samar.desktop` → `hicolor`. Ikony se generují z `assets/logo/*.svg` skriptem `assets/logo/export.sh` (resvg, ImageMagick).

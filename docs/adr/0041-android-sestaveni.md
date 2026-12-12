@@ -1,6 +1,6 @@
 # 0041: Android: sestavení APK, úpravy závislostí a omezení
 
-- Stav: Přijato
+- Stav: Přijato (aktivitu `NativeActivity` a APK bez Java kódu nahradila GameActivity, [0042](0042-android-ime.md))
 - Datum: 2026-11-28
 - Navazuje na: [0039](0039-android-dotyk-a-kompaktni-rozlozeni.md)
 
