@@ -2,12 +2,12 @@
 # Sestaví podepsané APK Samaru pro aarch64 (Android 9+). Vyžaduje Rust s cílem aarch64-linux-android,
 # Android NDK (r23+), Android SDK (build-tools, platforms) a JDK (javac), viz CONTRIBUTING.md → „Android“,
 # docs/adr/0041-android-sestaveni.md a docs/adr/0042-android-ime.md (GameActivity a její Java knihovny
-# z maven.lock, stažené jednou do target/android-maven).
+# z maven.lock, stažené jednou do $CARGO_TARGET_DIR/android-maven).
 #
 # Použití: packaging/android/build-apk.sh [--debuggable] [--key SOUBOR.jks]
 #   Bez --key se podepíše ladicím klíčem ~/.android/debug.keystore (jen pro vlastní zařízení).
 #   --debuggable  APK s android:debuggable (run-as, čtení vaultu v úložišti aplikace přes adb).
-# Výstup: target/android/samar.apk
+# Výstup: target/android/samar.apk (s CARGO_TARGET_DIR v $CARGO_TARGET_DIR/android/samar.apk)
 # Proměnné: ANDROID_HOME (výchozí ~/Android/Sdk), ANDROID_NDK_HOME (výchozí nejnovější $ANDROID_HOME/ndk/*),
 #           KEY_ALIAS / KEY_PASS (pro --key).
 set -euo pipefail
@@ -37,12 +37,13 @@ LLVM="$(packaging/android/android-cargo.sh --llvm)"
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_DEBUG=false
 packaging/android/android-cargo.sh build --release --lib -p samar-app
 
-out=target/android; rm -rf "$out"; mkdir -p "$out/lib/lib/arm64-v8a"
-cp target/aarch64-linux-android/release/libsamar_app.so "$out/lib/lib/arm64-v8a/"
+target="${CARGO_TARGET_DIR:-target}"
+out="$target/android"; rm -rf "$out"; mkdir -p "$out/lib/lib/arm64-v8a"
+cp "$target/aarch64-linux-android/release/libsamar_app.so" "$out/lib/lib/arm64-v8a/"
 "$LLVM/bin/llvm-strip" "$out/lib/lib/arm64-v8a/libsamar_app.so"
 
 # Java knihovny GameActivity (ADR 0042): stažení podle maven.lock s kontrolou SHA-256.
-cache=target/android-maven; mkdir -p "$cache" "$out/deps" "$out/flat"
+cache="$target/android-maven"; mkdir -p "$cache" "$out/deps" "$out/flat"
 lib_res=(); lib_packages=(); jars=()
 while read -r sha url; do
     case "$sha" in ''|'#'*) continue ;; esac
