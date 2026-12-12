@@ -23,3 +23,19 @@ Varianta 1, podle volby autora.
 - Kód lze volně použít i v uzavřených projektech, stačí zachovat copyright.
 - Kompatibilní se závislostmi z crates.io. Závislosti s copyleft licencí (GPL) je potřeba
   před přidáním posoudit.
+
+## Doplněk 2026-12-12: licence závislostí
+
+Kontrola `cargo metadata` (2026-12-12) našla kromě MIT a Apache-2.0 tyto licence. Všechny jsou
+permisivní, nebo mají permisivní variantu, a s MIT OR Apache-2.0 jsou slučitelné:
+
+- BSD-2-Clause, BSD-3-Clause, ISC, Zlib, 0BSD, BSL-1.0, Unicode-3.0, Unlicense, CC0-1.0, MIT-0,
+  Apache-2.0 WITH LLVM-exception;
+- **CDLA-Permissive-2.0** (`webpki-roots`): licence pro data, tady seznam kořenových certifikátů
+  z Mozilly. Dovoluje užití i šíření bez dalších podmínek kromě zachování textu licence;
+- **MPL-2.0** (`option-ext`): copyleft jen na úrovni souboru. Upravené soubory té knihovny by musely
+  zůstat pod MPL, náš kód ne;
+- dvojí licence s GPL/LGPL (`self_cell`: Apache-2.0 OR GPL-2.0-only, `r-efi`: … OR LGPL) se
+  používají ve variantě Apache-2.0 nebo MIT.
+
+Nová závislost s jinou licencí se posuzuje předem (viz `CLAUDE.md`).

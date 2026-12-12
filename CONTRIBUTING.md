@@ -17,7 +17,15 @@ cargo test --workspace                                   # testy
 ```
 
 Stejné kontroly běží v CI (`.github/workflows/ci.yml`) na každý push do `main` a na každý pull request.
-PR se slučuje jen se zelenou CI.
+PR se slučuje jen se zelenou CI. Akce v CI jsou připnuté na SHA commitu, Dependabot je posouvá.
+
+Volitelně lze zapnout hooky [pre-commit](https://pre-commit.com) (`.pre-commit-config.yaml`):
+před commitem `gitleaks` ve staged změnách a `cargo fmt --check`, před pushem `gitleaks`
+v commitech, které ještě nejsou na serveru. Potřebují `gitleaks` v `PATH`.
+
+```sh
+pre-commit install --hook-type pre-commit --hook-type pre-push
+```
 
 ## Struktura
 
