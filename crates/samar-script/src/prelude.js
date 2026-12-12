@@ -327,6 +327,9 @@
       get: (t, key) => (typeof key === "string" ? t[key] : undefined),
     });
   };
+  // Vzorce vlastností (`formula.*`) jsou výrazy JavaScriptu, překládají se proto přes
+  // `new Function`. Běží uvnitř QuickJS bez modulů `std`/`os`: žádná síť, procesy ani zápis,
+  // jen čtení vaultu přes vlastní funkce (ADR 0006, 0029).
   const compiled = new Map();
   const expr = (code) => {
     let fn = compiled.get(code);
