@@ -340,5 +340,5 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Testy parseru a indexu proti `fixtures/vault/`
 - [x] Benchmarky: start, otevření poznámky, latence psaní, fulltext
 - [ ] Profilování paměti (cíl < 100 MB v klidu): postup v `docs/PERFORMANCE.md`, neměřeno (chybí okno)
-- [ ] Balíček pro Arch (PKGBUILD), AppImage: soubory v `packaging/`, nezkoušeno (chybí `makepkg` a `linuxdeploy`)
+- [x] Balíček pro Arch (PKGBUILD), AppImage: `packaging/`, AppImage sestavuje CI na Ubuntu 22.04 (`.github/workflows/appimage.yml`)
 - [x] Uživatelská dokumentace

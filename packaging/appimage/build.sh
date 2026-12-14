@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# Sestaví AppImage Samaru. NEZKOUŠENO: potřebuje `linuxdeploy` (https://github.com/linuxdeploy/linuxdeploy)
-# v PATH nebo ve proměnné LINUXDEPLOY. Volání z kořene repozitáře:  packaging/appimage/build.sh
-# Výsledek: Samar-x86_64.AppImage v kořeni. Podle CLAUDE.md pouštěj cargo přes cargo-limited.sh.
+# Sestaví AppImage Samaru. Volání z kořene repozitáře:  packaging/appimage/build.sh
+# Potřebuje `linuxdeploy` (https://github.com/linuxdeploy/linuxdeploy) v PATH nebo v proměnné
+# LINUXDEPLOY. Bez FUSE (kontejner, CI) nastav APPIMAGE_EXTRACT_AND_RUN=1.
+# Výsledek: Samar-x86_64.AppImage v kořeni.
+#
+# AppImage poběží jen na systémech s glibc stejnou nebo novější, než má stroj, kde se sestavil
+# (z Archu vyjde GLIBC_2.44). Pro distribuci se proto sestavuje v CI na Ubuntu 22.04
+# (glibc 2.35), workflow `.github/workflows/appimage.yml`.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 cargo build --profile dist --locked -p samar-app
