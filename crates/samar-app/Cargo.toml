@@ -91,6 +91,7 @@ samar-template.workspace = true
 serde_json = "1.0.154"
 samar-theme.workspace = true
 toml = "1.1.8"
+# Stejná verze jako iced_tiny_skia, posouvá se spolu s iced.
 tiny-skia = { version = "0.11.4", default-features = false, features = ["std", "simd"] }
 sha2 = "0.11.3"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
