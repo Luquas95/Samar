@@ -82,7 +82,11 @@ impl Samar {
     fn welcome_view(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
         let size = self.theme.font.size;
+        let logo = iced::widget::canvas(crate::logo::Logo { animate: true })
+            .width(96)
+            .height(96);
         let mut body = column![
+            logo,
             text("Vítej v Samaru")
                 .font(self.ui_font.font)
                 .size(size * 1.8)
