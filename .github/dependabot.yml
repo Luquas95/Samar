@@ -10,6 +10,11 @@ updates:
       time: "06:00"
       timezone: Europe/Prague
     open-pull-requests-limit: 5
+    ignore:
+      # resvg musí mít stejnou verzi jako typst-render (jinak dvě kopie resvg/usvg/fontdb, #158).
+      # Posouvá se spolu s typst; 0.x minor je u resvg změna API.
+      - dependency-name: resvg
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       minor-and-patch:
         update-types: [minor, patch]
