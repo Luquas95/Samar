@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 base64 = "0.23"
-chacha20poly1305 = "0.10"
+chacha20poly1305 = "0.11"
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
