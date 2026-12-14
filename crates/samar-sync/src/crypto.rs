@@ -7,8 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use chacha20poly1305::aead::rand_core::RngCore;
-use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
+use chacha20poly1305::aead::{Aead, Generate, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use sha2::Sha256;
 
@@ -21,6 +20,10 @@ const ROUNDS: u32 = 200_000;
 /// Je obsah zašifrovaný tímto formátem?
 pub fn is_encrypted(data: &[u8]) -> bool {
     data.starts_with(MAGIC)
+}
+
+fn no_random() -> String {
+    "Systém nedal náhodná data pro šifrování.".to_owned()
 }
 
 /// Šifrování s heslem; odvozené klíče se pamatují podle soli.
@@ -41,8 +44,7 @@ impl Cipher {
         if passphrase.chars().count() < 8 {
             return Err("Heslo k šifrování musí mít aspoň 8 znaků.".to_owned());
         }
-        let mut run_salt = [0u8; SALT];
-        OsRng.fill_bytes(&mut run_salt);
+        let run_salt = <[u8; SALT]>::try_generate().map_err(|_| no_random())?;
         Ok(Self {
             passphrase: passphrase.to_owned(),
             run_salt,
@@ -60,14 +62,14 @@ impl Cipher {
             pbkdf2::pbkdf2_hmac::<Sha256>(self.passphrase.as_bytes(), &salt, ROUNDS, &mut key);
             key
         });
-        Ok(*Key::from_slice(bytes))
+        Ok(Key::from(*bytes))
     }
 
     /// Zašifruje `plain`; `aad` (cesta souboru) se připojí k ověření, takže šifrový text nejde
     /// přesunout k jinému souboru.
     pub fn encrypt(&self, aad: &[u8], plain: &[u8]) -> Result<Vec<u8>, String> {
         let cipher = ChaCha20Poly1305::new(&self.key(self.run_salt)?);
-        let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
+        let nonce = Nonce::try_generate().map_err(|_| no_random())?;
         let sealed = cipher
             .encrypt(&nonce, Payload { msg: plain, aad })
             .map_err(|_| "Šifrování selhalo.".to_owned())?;
@@ -88,10 +90,13 @@ impl Cipher {
         }
         let (salt, rest) = rest.split_at(SALT);
         let (nonce, sealed) = rest.split_at(NONCE);
-        let mut salt_array = [0u8; SALT];
-        salt_array.copy_from_slice(salt);
-        ChaCha20Poly1305::new(&self.key(salt_array)?)
-            .decrypt(Nonce::from_slice(nonce), Payload { msg: sealed, aad })
+        let salt: [u8; SALT] = salt
+            .try_into()
+            .map_err(|_| "Zašifrovaný soubor je zkrácený.".to_owned())?;
+        let nonce =
+            Nonce::try_from(nonce).map_err(|_| "Zašifrovaný soubor je zkrácený.".to_owned())?;
+        ChaCha20Poly1305::new(&self.key(salt)?)
+            .decrypt(&nonce, Payload { msg: sealed, aad })
             .map_err(|_| "Dešifrování selhalo (špatné heslo, nebo poškozený soubor).".to_owned())
     }
 }
@@ -99,6 +104,19 @@ impl Cipher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Soubor zašifrovaný se `chacha20poly1305` 0.10 (sůl 7×16, nonce 9×12) musí jít přečíst i po
+    /// aktualizaci knihovny: formát se nesmí změnit.
+    #[test]
+    fn decrypts_files_from_earlier_versions() {
+        use base64::Engine;
+        let old = base64::engine::general_purpose::STANDARD
+            .decode("U0FNQVJFTkMxBwcHBwcHBwcHBwcHBwcHBwkJCQkJCQkJCQkJCevZ9lyhVseGmL43g8qK86zmKX49pKTdoJIxpq7FR+kx")
+            .expect("platné base64");
+        let cipher = Cipher::new("dlouhe-heslo").expect("platné");
+        let plain = cipher.decrypt(b"a.md", &old).expect("dešifrováno");
+        assert_eq!(plain, "Tajná poznámka".as_bytes());
+    }
 
     #[test]
     fn round_trips_and_hides_the_content() {
