@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-12** (večer), `main` = merge PR #181. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-14** (večer), `main` = merge PR #193. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Hotovo (zmergováno)
 
@@ -48,6 +48,11 @@ Aktuální ke **2026-12-12** (večer), `main` = merge PR #181. Podrobnosti jsou 
 | #177 | Paleta: příkaz modulu se řadí před „Modul: zapnout/vypnout …“ | |
 | #180 | Rizika z kontroly repozitáře: akce CI připnuté na SHA, `rusqlite` 0.44 (RUSTSEC-2026-0459), `serde_json` v `samar-slova`, `.env` v `.gitignore`, `.pre-commit-config.yaml` (gitleaks, fmt), licence závislostí v ADR 0008 | |
 | #181 | Editor zachytává jen prst, který začal v jeho ploše: tlačítko „Příkazy“ ve stavovém řádku reaguje i s otevřenou poznámkou. **Neověřeno na zařízení.** | #179 |
+| #182 | Předávka po #180 a #181 | |
+| #183–#186 | Dependabot: skupina minor/patch, `rfd` 0.18, `base64` 0.23, `notify` 9 | |
+| #188 | `resvg` ve verzi typst-render (komentář v `samar-render`) a pravidlo v Dependabotu proti minor/major aktualizacím | #158 |
+| #189 | Workflow AppImage (`.github/workflows/appimage.yml`): sestavení na Ubuntu 22.04 (glibc 2.35), kontrola nejvyšší verze GLIBC, `.desktop` a ikony, artefakt; ověřeno spuštěním v headless Swayi na Archu | #36 |
+| #193 | Animované logo na úvodní obrazovce (iced canvas: kapka dopadne, rozběhnou se vlnky, ~1,6 s, pak statické) | #147 (část) |
 | #171 | IME na Androidu: GameActivity, `vendor/winit` (`Ime::Commit`/`Preedit`), AndroidX z `maven.lock` jako `classes.dex`, okraje relativně k povrchu, Enter/Tab z IME jako klávesy, hesla bez učení klávesnice. **Neověřeno na zařízení.** | #117 (otevřené) |
 
 ## Otevřené PR
@@ -69,15 +74,15 @@ Každý krok je samostatná větev a PR z aktuálního `origin/main`.
    **Pravidlo pro tablet uživatele (2026-12-12):** sahat jen na Samar. Neotevírat jiné aplikace (ani systémové Nastavení), nepoužívat přehled aplikací („Vymazat vše“, švihání karet), nezamykat displej tlačítkem napájení a neměnit nastavení systému ani klávesnice. Testy, které to vyžadují (přepnutí do jiné aplikace, zamčení, zavření z přehledu), udělá uživatel nebo je předem výslovně schválí.
 3. **Follow-up #117:** IME nevidí text editoru před místem, kde psaní začalo (buffer se maže při klepnutí do editoru), takže velké písmeno na začátku věty pozná jen v rámci nově psaného textu. Řešení = posílat okolní text editoru do stavu IME.
 4. **Černá obrazovka po vypnutí a zapnutí displeje** (hlášení uživatele). Zatím není jasné, jestli na tabletu, nebo na Archu. Na Archu zkusit s #155. Po upřesnění založit issue.
-5. **#106:** zbývá jen `cargo build --release --timings` před a po na volném stroji.
+5. **#147:** zbývá ruční kontrola ikony okna a ve spouštěči na ploše s nainstalovaným balíčkem (světlé i tmavé pozadí). Headless Sway ikonu nezobrazuje.
 6. **#83 zbývající ruční testy:** ověřeno 2026-12-12 `agent.command`, `sync.interval`, šifrování a `allow-http` (lokální WebDAV), import filmů (po #176). Zbývá na uživateli: plynulost grafu 60 fps ve skutečném okně, zpětné otevření kresby v Obsidianu, Jira s účtem, synchronizace na skutečný Nextcloud a přes Tailscale.
 7. **Zbytek z kontroly repozitáře** (po #180): zranitelné nepřímé závislosti bez kompatibilní opravy (`lru` 0.16 z iced/cryoglyph, `quick-xml` 0.38 z typst/citationberg, `rkyv` 0.7 z mitex) čekají na nové verze iced, typst a mitex. Neudržované crates jsou jen informativní hlášení; `unsafe-libyaml` zůstane přes typst (`hayagriva` → `serde_yaml`), i kdybychom vyměnili `serde_yaml_ng`. Ochrana větve `main` je nastavení GitHubu, rozhodne autor. `new Function` v `prelude.js` je záměr (vzorce vlastností).
-8. **#36:** profilování paměti hotové (PSS v klidu 79 MB s wgpu, 38 MB s tiny-skia, podrobnosti v komentáři #36). Zbývá ověřit sestavení AppImage (`packaging/appimage/build.sh`).
+8. **#106 uzavřené, AppImage z #36 hotové:** dnešní profil `release` je proti stavu před #107 o 14 % rychlejší (20,5 proti 24 min) a potřebuje o třetinu méně paměti, podrobnosti v #106. AppImage staví workflow z #189.
 
 ## Praktické poznámky
 
 - **Android build bez rustupu v systému:** izolovaný rustup s cílem `aarch64-linux-android` je v `target/android-rustup` (`RUSTUP_HOME=target/android-rustup/rustup`, `PATH` na `target/android-rustup/cargo/bin`). Repo má `rust-toolchain.toml` na `stable`, cíl se proto přidává k `stable`. Cargo z Archu cíl Android nemá. První `clippy` pro Android trvá asi 30 minut.
-- **Ruční test GUI bez rušení uživatele:** `tools/gui-test/headless.sh` (headless Sway + virtuální ukazatel), viz `CONTRIBUTING.md`. Po změně rozlišení výstupu nastavit `VP_W`/`VP_H`, aplikaci ukončovat `pkill -x samar`. Debug build `samar-app` trvá na stroji se 7 GB RAM s `CARGO_BUILD_JOBS=2` desítky minut poprvé a 3–5 minut po změně.
+- **Ruční test GUI bez rušení uživatele:** `tools/gui-test/headless.sh` (headless Sway + virtuální ukazatel), viz `CONTRIBUTING.md`. Po změně rozlišení výstupu nastavit `VP_W`/`VP_H`, aplikaci ukončovat podle PID (ne `pkill -x samar`, viz níže). Kopie debug binárky (1,7 GB) se do `/tmp` nevejde, místo kopie pod jiným názvem použít hardlink v `target/debug/`. Debug build `samar-app` trvá na stroji se 7 GB RAM s `CARGO_BUILD_JOBS=2` desítky minut poprvé a 3–5 minut po změně.
 - **Měření snímků:** release build, `WAYLAND_DEBUG=1`, tažení přes `vptr` s `VP_GAP=4`, počet `wl_surface.commit` (postup v `CONTRIBUTING.md`). Headless Sway má na Haswellu strop ~49 snímků/s, rozdíly proto ukazuje spíš čas CPU procesu. Release build celého workspace trvá na tomto stroji ~85 min, po změně v `samar-app` ~3 min.
 - **CI je rychlejší než lokální build** (cache závislostí), clippy a testy pro PR běží tam.
 - **Kontroly před commitem:**
