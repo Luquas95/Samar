@@ -5641,7 +5641,7 @@ dependencies = [
 name = "samar-canvas"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "flate2",
  "lz-str",
  "roxmltree",
@@ -5698,7 +5698,7 @@ dependencies = [
 name = "samar-integrations"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "serde_json",
  "ureq",
 ]
@@ -5767,7 +5767,7 @@ dependencies = [
 name = "samar-sync"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "chacha20poly1305",
  "pbkdf2",
  "roxmltree",
