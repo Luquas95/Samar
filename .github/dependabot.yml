@@ -15,6 +15,9 @@ updates:
       # Posouvá se spolu s typst; 0.x minor je u resvg změna API.
       - dependency-name: resvg
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # tiny-skia drží verzi iced_tiny_skia (iced 0.14 = tiny-skia 0.11), jinak dvě kopie (#190).
+      - dependency-name: tiny-skia
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       minor-and-patch:
         update-types: [minor, patch]
