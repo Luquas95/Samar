@@ -8,6 +8,7 @@ mod dialogs;
 mod editor_view;
 mod fonts;
 mod icon;
+mod logo;
 mod style;
 mod tabs;
 mod view;
