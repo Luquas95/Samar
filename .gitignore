@@ -20,3 +20,7 @@ extensions/*/target/
 # Lokální proměnné prostředí a tajné klíče (nikdy do repa)
 .env
 .env.*
+
+# Výstup packaging/appimage/build.sh
+/Samar-*.AppImage
+/squashfs-root/

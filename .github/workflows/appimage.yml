@@ -1,0 +1,55 @@
+name: AppImage
+
+# Sestaví AppImage na Ubuntu 22.04: binárka pak potřebuje nejvýš glibc 2.35 a běží i na starších
+# distribucích (z Archu by vyšla GLIBC_2.44). Spouští se ručně, při tagu verze a v PR, které mění
+# balení AppImage.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - packaging/appimage/**
+      - packaging/samar.desktop
+      - .github/workflows/appimage.yml
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # linuxdeploy je AppImage; na runneru není FUSE, rozbalí se a spustí přímo.
+  APPIMAGE_EXTRACT_AND_RUN: "1"
+  LINUXDEPLOY_URL: https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
+  LINUXDEPLOY_SHA256: c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
+
+jobs:
+  appimage:
+    name: AppImage (x86_64)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Uvolnit místo na disku
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - name: linuxdeploy
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/linuxdeploy" "$LINUXDEPLOY_URL"
+          echo "$LINUXDEPLOY_SHA256  $RUNNER_TEMP/linuxdeploy" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/linuxdeploy"
+      - name: Sestavit
+        run: LINUXDEPLOY="$RUNNER_TEMP/linuxdeploy" packaging/appimage/build.sh
+      - name: Ověřit glibc a obsah
+        run: |
+          ./Samar-x86_64.AppImage --appimage-extract >/dev/null
+          need=$(objdump -T squashfs-root/usr/bin/samar | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+          echo "Nejvyšší potřebná glibc: $need"
+          [ "$(printf '%s\nGLIBC_2.35\n' "$need" | sort -V | tail -1)" = GLIBC_2.35 ]
+          test -f squashfs-root/samar.desktop
+          test -f squashfs-root/usr/share/icons/hicolor/256x256/apps/samar.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Samar-x86_64.AppImage
+          path: Samar-x86_64.AppImage
+          if-no-files-found: error
