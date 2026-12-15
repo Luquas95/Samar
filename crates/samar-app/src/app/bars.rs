@@ -194,7 +194,10 @@ impl Samar {
     /// Plovoucí formátovací lišta nad výběrem aktivního editoru (jen při psaní, jeden výběr).
     pub(crate) fn selection_toolbar(&self) -> Option<Element<'_, Message>> {
         let editor = self.editor.editor();
+        // S dotykem ji nahrazuje editační lišta: dotyk na plovoucí lištu by vzal i editor
+        // pod ní a výběr zrušil.
         if !self.bars.selection
+            || self.touch_ui()
             || !self.module_on(super::modules::SELECTION_TOOLBAR)
             || !self.editor.is_editable()
             || self.editor.is_suspended()
