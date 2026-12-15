@@ -21,7 +21,7 @@ use samar_md::{
 
 use super::embeds::{EmbedKey, EmbedStore, Embedded};
 use super::images::{ImageLoader, LoadedImage};
-use super::links::{HoverLink, LinkIndex, LinkRequest, LinkSpan};
+use super::links::{ContextRequest, HoverLink, LinkIndex, LinkRequest, LinkSpan};
 use super::syntax::ScriptResults;
 
 mod script_ui;
@@ -86,6 +86,12 @@ pub enum Action {
     AddCursor(Point),
     /// Klepnutí prstem na vykreslený odkaz v Live Preview: otevře ho (#122).
     FollowLink(Point),
+    /// Pravé tlačítko nebo dlouhý stisk: kontextové menu (#206). `point` je v editoru,
+    /// `window` v okně (tam se menu ukáže).
+    ContextMenu {
+        point: Point,
+        window: Point,
+    },
     /// Ctrl+Alt+šipka: přidá kurzor o řádek výš (`-1`) nebo níž (`1`).
     AddCursorVertical(i8),
     /// Klik na zaškrtávátko úkolu: přepne stav na další (`[ ]` → `[x]` → `[ ]`, `[/]` → `[x]`…),
@@ -366,6 +372,9 @@ pub struct EditorState {
     viewport: Size,
     /// Vodorovná pozice, kterou drží svislý pohyb přes kratší řádky.
     goal_x: Option<f32>,
+    /// Slovo vybrané dvojklikem nebo dlouhým stiskem: tažení po něm ho drží a rozšiřuje výběr
+    /// od jeho okraje (jinak by chvění prstu výběr sbalilo).
+    word_anchor: Option<Range<usize>>,
     /// Nalezené shody (hledání v poznámce) jako rozsahy znaků a ta aktuální.
     highlights: Vec<Range<usize>>,
     current_highlight: Option<usize>,
@@ -381,6 +390,8 @@ pub struct EditorState {
     links: RefCell<Option<LinkIndex>>,
     /// Odkaz, který má aplikace sledovat (klik v režimu čtení, Ctrl+klik).
     link_request: Option<LinkRequest>,
+    /// Kontextové menu, které má aplikace otevřít.
+    context_request: Option<ContextRequest>,
     /// Poslední švihnutí, na které aplikace ještě nereagovala.
     swipe: Option<i8>,
     /// Šipky nahoru a dolů, Enter, Tab a Escape patří otevřené nabídce, ne editoru.
@@ -534,6 +545,7 @@ impl EditorState {
             size,
             viewport,
             goal_x: None,
+            word_anchor: None,
             highlights: Vec::new(),
             current_highlight: None,
             suspended: false,
@@ -543,6 +555,7 @@ impl EditorState {
             styler,
             links: RefCell::new(None),
             link_request: None,
+            context_request: None,
             swipe: None,
             intercepts_keys: false,
             embeds: EmbedStore::default(),
@@ -943,12 +956,14 @@ impl EditorState {
                     return;
                 }
                 let anchor = self.editor.selection().anchor;
+                self.word_anchor = None;
                 match kind {
                     click::Kind::Single if extend => self.editor.set_selection(anchor, index),
                     click::Kind::Single => self.editor.set_selection(index, index),
                     click::Kind::Double => {
                         let range = self.editor.word_range(index);
                         self.editor.set_selection(range.start, range.end);
+                        self.word_anchor = Some(range);
                     }
                     click::Kind::Triple => {
                         let range = self.editor.line_range(index);
@@ -959,8 +974,15 @@ impl EditorState {
             }
             Action::Drag(point) => {
                 let index = self.index_at(point);
-                let anchor = self.editor.selection().anchor;
-                self.editor.set_selection(anchor, index);
+                match self.word_anchor.clone() {
+                    Some(word) if index < word.start => self.editor.set_selection(word.end, index),
+                    Some(word) if index > word.end => self.editor.set_selection(word.start, index),
+                    Some(word) => self.editor.set_selection(word.start, word.end),
+                    None => {
+                        let anchor = self.editor.selection().anchor;
+                        self.editor.set_selection(anchor, index);
+                    }
+                }
                 self.goal_x = None;
                 self.keep_cursor_visible();
             }
@@ -980,6 +1002,20 @@ impl EditorState {
                 }
                 self.editor.add_cursor(index);
                 self.goal_x = None;
+            }
+            Action::ContextMenu { point, window } => {
+                self.suspended = false;
+                let index = self.index_at(point);
+                let selection = self.editor.selection();
+                // Klik mimo výběr přesune kurzor; ve výběru ho nechá (menu pracuje s výběrem).
+                if selection.is_empty() || index < selection.start() || index > selection.end() {
+                    self.editor.set_selection(index, index);
+                    self.goal_x = None;
+                }
+                self.context_request = Some(ContextRequest {
+                    window,
+                    link: self.link_at(index).map(|span| span.link),
+                });
             }
             Action::FollowLink(point) => {
                 if let Some(span) = self.tap_link(point) {
@@ -1640,6 +1676,11 @@ impl EditorState {
     /// Převezme švihnutí prstem, na které má reagovat aplikace.
     pub fn take_swipe(&mut self) -> Option<i8> {
         self.swipe.take()
+    }
+
+    /// Převezme žádost o kontextové menu (pravé tlačítko, dlouhý stisk).
+    pub fn take_context_request(&mut self) -> Option<ContextRequest> {
+        self.context_request.take()
     }
 
     /// Převezme žádost o sledování odkazu, kterou vyvolal klik.
