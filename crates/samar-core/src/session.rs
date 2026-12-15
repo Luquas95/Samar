@@ -1,9 +1,9 @@
 use std::fs;
-use std::io;
 use std::path::PathBuf;
 
 use crate::atomic::write_atomic;
 use crate::error::VaultError;
+use crate::text_format::TextFormat;
 use crate::vault::Vault;
 
 /// Otisk obsahu souboru (FNV-1a, 64 bitů). Slouží jen k porovnání v rámci jednoho běhu.
@@ -57,17 +57,21 @@ pub struct NoteSession {
     path: PathBuf,
     /// Otisk obsahu, který Samar naposledy přečetl nebo zapsal; `None` = soubor ještě nevznikl.
     known: Option<ContentHash>,
+    /// BOM a konce řádků souboru; text v editoru je má vždy normalizované (#212).
+    format: TextFormat,
 }
 
 impl NoteSession {
     /// Otevře poznámku a vrátí její text.
     pub fn open(vault: &Vault, relative: &str) -> Result<(Self, String), VaultError> {
         let path = vault.resolve_note(relative)?;
-        let (text, hash) = read_text(&path)?;
+        let (raw, hash) = read_text(&path)?;
+        let (text, format) = TextFormat::decode(&raw);
         let session = Self {
             relative: relative.to_owned(),
             path,
             known: Some(hash),
+            format,
         };
         Ok((session, text))
     }
@@ -103,8 +107,10 @@ impl NoteSession {
 
     /// Načte text z disku a zahodí lokální změny (volba „načíst z disku“).
     pub fn reload(&mut self) -> Result<String, VaultError> {
-        let (text, hash) = read_text(&self.path)?;
+        let (raw, hash) = read_text(&self.path)?;
+        let (text, format) = TextFormat::decode(&raw);
         self.known = Some(hash);
+        self.format = format;
         Ok(text)
     }
 
@@ -115,9 +121,15 @@ impl NoteSession {
         Ok(())
     }
 
+    /// BOM a konce řádků, které se zachovají při uložení.
+    pub fn format(&self) -> TextFormat {
+        self.format
+    }
+
     fn write(&mut self, text: &str) -> Result<(), SaveError> {
-        write_atomic(&self.path, text.as_bytes()).map_err(|e| VaultError::io(&self.path, e))?;
-        self.known = Some(ContentHash::of(text.as_bytes()));
+        let raw = self.format.encode(text);
+        write_atomic(&self.path, raw.as_bytes()).map_err(|e| VaultError::io(&self.path, e))?;
+        self.known = Some(ContentHash::of(raw.as_bytes()));
         Ok(())
     }
 }
@@ -125,11 +137,11 @@ impl NoteSession {
 fn read_text(path: &std::path::Path) -> Result<(String, ContentHash), VaultError> {
     let bytes = fs::read(path).map_err(|e| VaultError::io(path, e))?;
     let hash = ContentHash::of(&bytes);
-    let text = String::from_utf8(bytes).map_err(|_| {
-        VaultError::io(
-            path,
-            io::Error::new(io::ErrorKind::InvalidData, "soubor není v UTF-8"),
-        )
+    let text = String::from_utf8(bytes).map_err(|_| VaultError::Invalid {
+        path: path.to_owned(),
+        message: "není v kódování UTF-8. Samar umí jen UTF-8, převeď soubor jiným editorem \
+                  (např. `iconv -f cp1250 -t utf-8`)."
+            .to_owned(),
     })?;
     Ok((text, hash))
 }
@@ -265,9 +277,23 @@ mod tests {
             Err(VaultError::OutsideVault(_))
         ));
         fs::write(vault.resolve("bin.md").unwrap(), [0xff, 0xfe, 0x00]).unwrap();
-        assert!(matches!(
-            NoteSession::open(&vault, "bin.md"),
-            Err(VaultError::Io { .. })
-        ));
+        let error = NoteSession::open(&vault, "bin.md").unwrap_err();
+        assert!(matches!(error, VaultError::Invalid { .. }));
+        assert!(error.to_string().contains("UTF-8"), "{error}");
+    }
+
+    #[test]
+    fn crlf_and_bom_are_kept_on_save() {
+        let raw = "\u{feff}# Nadpis\r\n- a\r\n";
+        let (_dir, vault) = vault_with(&[("w.md", raw)]);
+        let (mut session, text) = NoteSession::open(&vault, "w.md").unwrap();
+        assert_eq!(text, "# Nadpis\n- a\n");
+        session.save("# Nadpis\n- a\n- b\n").unwrap();
+        let path = vault.resolve("w.md").unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "\u{feff}# Nadpis\r\n- a\r\n- b\r\n"
+        );
+        assert_eq!(session.check_external(), External::Unchanged);
     }
 }

@@ -431,7 +431,9 @@ impl Workspace {
         if link.file_type().is_symlink() || !real.starts_with(&root) {
             return Err(format!("Šablona „{name}“ vede mimo vault."));
         }
-        std::fs::read_to_string(&real).map_err(|_| missing())
+        std::fs::read_to_string(&real)
+            .map(|raw| samar_core::normalized(&raw))
+            .map_err(|_| missing())
     }
 
     /// Složka šablon na disku, je-li uvnitř vaultu (i po rozbalení symbolických odkazů).
@@ -578,13 +580,16 @@ impl Workspace {
             .vault
             .resolve_note(relative)
             .map_err(|e| e.to_string())?;
-        let content = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        let raw = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        // Úpravy vidí text jako editor (bez BOM, `\n`); soubor si podobu ponechá (#212).
+        let (content, format) = samar_core::TextFormat::decode(&raw);
         let Some(new) = change(&content)? else {
             return Ok(());
         };
         if new == content {
             return Ok(());
         }
+        let new = format.encode(&new);
         samar_core::write_atomic(&file, new.as_bytes()).map_err(|e| e.to_string())?;
         let updated = [relative.to_owned()];
         self.reload_updated(&updated, editor);
