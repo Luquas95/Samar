@@ -618,7 +618,7 @@ impl Samar {
             };
             let colors = self.editor_colors(text, cursor);
             if is_active {
-                let widget = editor_view::editor(editor, colors, Message::Editor);
+                let widget = editor_view::editor(editor, colors, &self.keymap, Message::Editor);
                 // Editor je ve `stack` vždy, i bez vyskakovacího okna: kdyby se kvůli liště nad
                 // výběrem přesunul ve stromu prvků, Iced by mu založil nový stav a rozpracované
                 // tažení výběru by skončilo po prvním pohybu myši.
@@ -629,7 +629,12 @@ impl Samar {
                     .unwrap_or_else(|| Space::new().width(Length::Shrink).into());
                 self.readable(iced::widget::stack![widget, popup].into())
             } else {
-                self.readable(editor_view::editor(editor, colors, Message::OtherEditor))
+                self.readable(editor_view::editor(
+                    editor,
+                    colors,
+                    &self.keymap,
+                    Message::OtherEditor,
+                ))
             }
         };
         let toolbar = if is_active && has_note && self.board_as_markdown() {

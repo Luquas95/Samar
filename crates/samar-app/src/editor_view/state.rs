@@ -445,6 +445,14 @@ pub enum TaskRequest {
     Open { path: String, line: usize },
 }
 
+/// Viditelný (zalomený) úsek řádku: bajty v řádku a zda je první či poslední v odstavci.
+struct VisualRun {
+    start: usize,
+    end: usize,
+    first: bool,
+    last: bool,
+}
+
 /// Stav editoru tabu na pozadí (#211): text s historií undo, výběr a rolování.
 #[derive(Debug)]
 pub struct TabState {
@@ -2547,6 +2555,15 @@ impl EditorState {
         self.styler = styler;
     }
 
+    /// Odroluje tak, aby byl znak `index` vidět; výběr se nemění (hledání při psaní).
+    pub fn reveal(&mut self, index: usize) {
+        let cursor = self.cursor_at(index.min(self.editor.buffer().len_chars()));
+        self.with_buffer(|buffer, fs, _, _| {
+            clamp_scroll_line(buffer);
+            buffer.shape_until_cursor(fs, cursor, false);
+        });
+    }
+
     fn keep_cursor_visible(&mut self) {
         let cursor = self.cursor_at(self.editor.selection().head);
         self.with_buffer(|buffer, fs, _, _| {
@@ -2664,8 +2681,16 @@ impl EditorState {
         let model = match motion {
             Motion::Left => Some(Movement::Left),
             Motion::Right => Some(Movement::Right),
-            Motion::LineStart => Some(Movement::LineStart),
-            Motion::LineEnd => Some(Movement::LineEnd),
+            Motion::LineStart => {
+                self.visual_home(extend);
+                self.keep_cursor_visible();
+                return;
+            }
+            Motion::LineEnd => {
+                self.visual_end(extend);
+                self.keep_cursor_visible();
+                return;
+            }
             Motion::WordLeft => Some(Movement::WordLeft),
             Motion::WordRight => Some(Movement::WordRight),
             Motion::DocStart => Some(Movement::DocStart),
@@ -2680,6 +2705,106 @@ impl EditorState {
             None => self.move_vertically(motion, extend),
         }
         self.keep_cursor_visible();
+    }
+
+    /// Home: začátek viditelného (zalomeného) řádku; na prvním řádku odstavce „chytře“ první
+    /// znak za odsazením, a když tam kurzor už je, úplný začátek řádku (#213).
+    fn visual_home(&mut self, extend: bool) {
+        self.keep_cursor_visible();
+        let head = self.editor.selection().head;
+        let cursor = self.cursor_at(head);
+        let line_start = self.editor.buffer().index(Position {
+            line: cursor.line,
+            column: 0,
+        });
+        let target = match self.visual_bounds(cursor) {
+            Some(run) if !run.first => self.index_of(Cursor::new(cursor.line, run.start)),
+            _ => {
+                let text = self.editor.buffer().line_text(cursor.line);
+                let indent = text.chars().take_while(|c| c.is_whitespace()).count();
+                if head == line_start + indent {
+                    line_start
+                } else {
+                    line_start + indent
+                }
+            }
+        };
+        self.select_to(target, extend);
+    }
+
+    /// End: konec viditelného (zalomeného) řádku, na posledním konec řádku odstavce.
+    fn visual_end(&mut self, extend: bool) {
+        self.keep_cursor_visible();
+        let cursor = self.cursor_at(self.editor.selection().head);
+        match self.visual_bounds(cursor) {
+            Some(run) if !run.last => {
+                let target = self.index_of(Cursor::new(cursor.line, run.end));
+                self.select_to(target, extend);
+            }
+            _ => self.editor.move_cursor(Movement::LineEnd, extend),
+        }
+        self.goal_x = None;
+    }
+
+    fn select_to(&mut self, index: usize, extend: bool) {
+        let anchor = if extend {
+            self.editor.selection().anchor
+        } else {
+            index
+        };
+        self.editor.set_selection(anchor, index);
+        self.goal_x = None;
+    }
+
+    /// Hranice viditelného řádku s kurzorem (bajty v řádku). U zalomeného řádku je konec před
+    /// posledním znakem (mezerou na zlomu), aby kurzor zůstal na tomtéž řádku.
+    fn visual_bounds(&self, cursor: Cursor) -> Option<VisualRun> {
+        let mut runs = self.buffer.layout_runs().peekable();
+        let mut first = true;
+        while let Some(run) = runs.next() {
+            if run.line_i != cursor.line {
+                continue;
+            }
+            let continues = runs.peek().is_some_and(|next| next.line_i == run.line_i);
+            let (Some(head), Some(tail)) = (run.glyphs.first(), run.glyphs.last()) else {
+                return Some(VisualRun {
+                    start: cursor.index,
+                    end: cursor.index,
+                    first,
+                    last: !continues,
+                });
+            };
+            let start = run
+                .glyphs
+                .iter()
+                .map(|g| g.start)
+                .min()
+                .unwrap_or(head.start);
+            let end = run.glyphs.iter().map(|g| g.end).max().unwrap_or(tail.end);
+            let gap_after = continues
+                && runs
+                    .peek()
+                    .and_then(|next| next.glyphs.first())
+                    .is_some_and(|next| next.start > end);
+            let inside = cursor.index >= start
+                && (cursor.index < end || ((!continues || gap_after) && cursor.index <= end));
+            if inside {
+                // Bez mezery na zlomu (dlouhé slovo) by pozice za znakem byla už na dalším řádku.
+                let end = if continues && !gap_after {
+                    run.glyphs.iter().map(|g| g.start).max().unwrap_or(start)
+                } else {
+                    end
+                };
+                return Some(VisualRun {
+                    start,
+                    end,
+                    first,
+                    last: !continues,
+                });
+            }
+            first = false;
+        }
+        None
     }
 
     /// Svislý pohyb po vizuálních řádcích se zachováním vodorovné pozice.
@@ -2698,15 +2823,21 @@ impl EditorState {
             Motion::PageUp => (-page, Movement::DocStart),
             _ => (page, Movement::DocEnd),
         };
-        if matches!(motion, Motion::PageUp | Motion::PageDown) {
+        let target_y = if matches!(motion, Motion::PageUp | Motion::PageDown) {
             self.scroll_by(dy);
-        }
-        let target_y = match motion {
-            Motion::PageUp | Motion::PageDown => top + height * 0.5,
-            _ => top + dy,
+            // Kurzor zůstane na stejném místě obrazovky. Když se text posunul o méně než stránku
+            // (poslední nebo první obrazovka), dojede kurzor zbytek sám (#213).
+            match self.cursor_geometry(self.cursor_at(head)) {
+                Some((_, now, _)) => now + dy + height * 0.5,
+                None => top + height * 0.5,
+            }
+        } else {
+            top + dy
         };
 
-        let hit = (target_y >= 0.0)
+        let page_beyond =
+            matches!(motion, Motion::PageUp | Motion::PageDown) && target_y >= self.viewport.height;
+        let hit = (target_y >= 0.0 && !page_beyond)
             .then(|| self.buffer.hit(goal_x, target_y))
             .flatten();
         match hit {
@@ -2767,8 +2898,15 @@ impl EditorState {
                 return Some((0.0, run.line_top, run.line_height));
             };
             let continues = runs.peek().is_some_and(|next| next.line_i == run.line_i);
+            // Mezera na zlomu nemá glyf: pozice za posledním znakem patří ještě tomuto řádku.
+            let gap_after = continues
+                && runs
+                    .peek()
+                    .and_then(|next| next.glyphs.first())
+                    .is_some_and(|next| next.start > last.end);
             let inside = cursor.index >= first.start
-                && (cursor.index < last.end || (!continues && cursor.index <= last.end));
+                && (cursor.index < last.end
+                    || ((!continues || gap_after) && cursor.index <= last.end));
             // Kurzor na zalomení patří na začátek dalšího vizuálního řádku.
             if !inside {
                 continue;

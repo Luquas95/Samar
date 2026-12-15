@@ -19,6 +19,8 @@ pub(crate) enum Toggle {
     Regex,
     CaseSensitive,
     WholeWord,
+    /// Hledat jen ve výběru, který byl při otevření lišty (#213).
+    InSelection,
 }
 
 /// Stav lišty hledání.
@@ -35,6 +37,10 @@ pub(crate) struct Find {
     pub(crate) error: Option<String>,
     /// Pro kterou verzi textu a poznámku jsou shody spočítané.
     stamp: Option<(u64, bool, Option<String>)>,
+    /// Výběr v editoru při otevření lišty (znaky); nabízí se pro „Ve výběru“.
+    selection: Option<Range<usize>>,
+    /// Hledá se jen v tomto úseku („Ve výběru“).
+    pub(crate) scope: Option<Range<usize>>,
 }
 
 impl Find {
@@ -58,6 +64,10 @@ impl Find {
             }
         };
         self.matches = search.map(|s| s.find_all(text)).unwrap_or_default();
+        if let Some(scope) = &self.scope {
+            self.matches
+                .retain(|range| range.start >= scope.start && range.end <= scope.end);
+        }
         self.current = self
             .matches
             .iter()
@@ -85,8 +95,13 @@ impl Samar {
             .selected_text()
             .filter(|text| !text.is_empty() && !text.contains('\n'));
         let mut find = self.find.take().unwrap_or_default();
+        let selection = self.editor.editor().selection();
+        let range = selection.start()..selection.end();
         if let Some(text) = selected {
             find.query = text;
+        } else if !range.is_empty() {
+            // Víceřádkový výběr se nabídne jako rozsah hledání.
+            find.selection = Some(range);
         }
         find.replace_visible |= replace;
         self.find = Some(find);
@@ -95,19 +110,23 @@ impl Samar {
         operation::focus(input_id())
     }
 
+    /// Zavře lištu; kurzor skončí na aktuální shodě (psaní dotazu výběr nemění).
     pub(super) fn close_find(&mut self) {
-        if self.find.take().is_some() {
+        if self.find.is_some() {
+            self.select_current_match();
+            self.find = None;
             self.editor.set_highlights(Vec::new(), None);
         }
         self.editor.request_focus();
     }
 
+    /// Psaní dotazu shodu jen zvýrazní a odroluje k ní; výběr v editoru zůstane (#213).
     pub(super) fn find_input(&mut self, query: String) {
         if let Some(find) = &mut self.find {
             find.query = query;
         }
         self.refresh_find(true);
-        self.select_current_match();
+        self.reveal_current_match();
     }
 
     pub(super) fn toggle_find(&mut self, toggle: Toggle) {
@@ -116,10 +135,16 @@ impl Samar {
                 Toggle::Regex => find.options.regex = !find.options.regex,
                 Toggle::CaseSensitive => find.options.case_sensitive = !find.options.case_sensitive,
                 Toggle::WholeWord => find.options.whole_word = !find.options.whole_word,
+                Toggle::InSelection => {
+                    find.scope = match find.scope {
+                        Some(_) => None,
+                        None => find.selection.clone(),
+                    };
+                }
             }
         }
         self.refresh_find(true);
-        self.select_current_match();
+        self.reveal_current_match();
     }
 
     /// Přeskočí na další (`delta` 1) nebo předchozí (-1) shodu, dokola.
@@ -142,8 +167,28 @@ impl Samar {
         self.publish_highlights();
     }
 
+    /// V režimu čtení se text nemění; nahrazení to řekne, místo aby tiše nic neudělalo.
+    fn refuse_replace_in_reading(&mut self) -> bool {
+        let reading = self.editor.mode() == samar_core::EditorMode::Reading;
+        if reading {
+            self.notice =
+                Some("V režimu čtení nejde nahrazovat, přepni do úprav (Ctrl+Shift+E).".into());
+        }
+        reading
+    }
+
+    /// Posune rozsah „Ve výběru“ po úpravě, která změnila délku textu o `delta`.
+    fn shift_scope(&mut self, delta: isize) {
+        if let Some(scope) = self.find.as_mut().and_then(|find| find.scope.as_mut()) {
+            scope.end = usize::try_from(scope.end as isize + delta).unwrap_or(scope.start);
+        }
+    }
+
     /// Nahradí aktuální shodu a přeskočí na další.
     pub(super) fn replace_current(&mut self) {
+        if self.refuse_replace_in_reading() {
+            return;
+        }
         let Some(find) = &self.find else {
             return;
         };
@@ -154,13 +199,18 @@ impl Samar {
         let text = self.editor.editor().text();
         let replacement = search.replacement(&text, range.clone(), &find.replacement);
         let resume = range.start + replacement.chars().count();
+        let delta = replacement.chars().count() as isize - range.len() as isize;
         self.editor.replace_range(range, &replacement);
+        self.shift_scope(delta);
         self.touched_by_find();
         self.refresh_find_from(resume);
         self.select_current_match();
     }
 
     pub(super) fn replace_all_matches(&mut self) {
+        if self.refuse_replace_in_reading() {
+            return;
+        }
         let Some(search) = self.find.as_ref().and_then(Find::search) else {
             return;
         };
@@ -169,7 +219,28 @@ impl Samar {
             .as_ref()
             .map(|find| find.replacement.clone())
             .unwrap_or_default();
-        let count = self.editor.replace_all(&search, &template);
+        let scope = self.find.as_ref().and_then(|find| find.scope.clone());
+        let count = match scope {
+            // Jen ve výběru: úsek se nahradí jednou úpravou (jedno undo).
+            Some(scope) => {
+                let part: String = self
+                    .editor
+                    .editor()
+                    .text()
+                    .chars()
+                    .skip(scope.start)
+                    .take(scope.len())
+                    .collect();
+                let (new, count) = search.replace_all(&part, &template);
+                if count > 0 {
+                    let delta = new.chars().count() as isize - part.chars().count() as isize;
+                    self.editor.replace_range(scope, &new);
+                    self.shift_scope(delta);
+                }
+                count
+            }
+            None => self.editor.replace_all(&search, &template),
+        };
         self.touched_by_find();
         self.refresh_find(true);
         if count > 0 {
@@ -251,6 +322,16 @@ impl Samar {
         self.editor.set_highlights(ranges, current);
     }
 
+    fn reveal_current_match(&mut self) {
+        let start = self
+            .find
+            .as_ref()
+            .and_then(|find| find.current.map(|i| find.matches[i].start));
+        if let Some(start) = start {
+            self.editor.reveal(start);
+        }
+    }
+
     fn select_current_match(&mut self) {
         let range = self
             .find
@@ -265,7 +346,7 @@ impl Samar {
 impl Samar {
     /// Lišta hledání nad editorem; `None`, když je zavřená.
     pub(crate) fn find_bar(&self) -> Option<iced::Element<'_, Message>> {
-        use iced::widget::{button, column, container, row, text, text_input};
+        use iced::widget::{Space, button, column, container, row, text, text_input};
         use iced::{Alignment, Length};
 
         let find = self.find.as_ref()?;
@@ -315,6 +396,15 @@ impl Samar {
                 toggle("Aa", find.options.case_sensitive, Toggle::CaseSensitive),
                 toggle("ab", find.options.whole_word, Toggle::WholeWord),
                 toggle(".*", find.options.regex, Toggle::Regex),
+                if find.selection.is_some() {
+                    iced::Element::from(toggle(
+                        "Ve výběru",
+                        find.scope.is_some(),
+                        Toggle::InSelection,
+                    ))
+                } else {
+                    iced::Element::from(Space::new())
+                },
                 action("▲", Message::FindPrevious),
                 action("▼", Message::FindNext),
                 action("×", Message::CloseFind),
