@@ -98,6 +98,9 @@ Pasti:
 - Během drženého tlačítka `cursor set` neposílá `motion`, proto pohyb při tažení přes `ydotool`.
 - `ydotool` potřebuje běžící `ydotoold` a člena skupiny `input`.
 - Obsah editoru je nejspolehlivější ověřit přes Ctrl+A, Ctrl+C a `wl-paste`, nebo v souboru po autosave.
+- Schránka i primární výběr (prostřední tlačítko) potřebují fokus klávesnice. Headless seat
+  klávesnici nemá a `wtype` ji vytvoří jen na dobu svého běhu. Při testu primárního výběru proto
+  nech na pozadí běžet `wtype -s 30000 &`.
 
 ### Izolovaně v headless Swayi
 

@@ -562,3 +562,18 @@ fn undo_and_redo_bring_back_all_cursors() {
     assert!(editor.redo());
     assert_eq!(editor.selections().len(), 3);
 }
+
+#[test]
+fn undo_history_has_a_limit() {
+    let mut editor = Editor::new("");
+    for _ in 0..1100 {
+        editor.insert("ab");
+    }
+    let mut undos = 0;
+    while editor.undo() {
+        undos += 1;
+    }
+    assert_eq!(undos, 1000);
+    // Nejstarší úpravy se zapomněly, text zůstal po nich.
+    assert_eq!(editor.text().len(), 200);
+}
