@@ -62,6 +62,11 @@ pub(crate) struct Group {
     pub extra_after: Vec<Selection>,
 }
 
+/// Nejvýš tolik položek undo; starší se zapomenou (#214).
+const MAX_GROUPS: usize = 1000;
+/// Nejvýš tolik znaků textu (odebraného i vloženého) v historii undo.
+const MAX_CHARS: usize = 8_000_000;
+
 #[derive(Debug, Default)]
 pub(crate) struct History {
     undo: Vec<Group>,
@@ -70,7 +75,44 @@ pub(crate) struct History {
     open: Option<EditKind>,
 }
 
+impl Group {
+    fn chars(&self) -> usize {
+        self.changes
+            .iter()
+            .map(|change| change.removed.len() + change.inserted.len())
+            .sum()
+    }
+}
+
 impl History {
+    /// Zapomene nejstarší položky nad limit počtu a velikosti; poslední zůstane vždy.
+    fn trim(&mut self) {
+        if self.undo.len() > MAX_GROUPS {
+            let extra = self.undo.len() - MAX_GROUPS;
+            self.undo.drain(..extra);
+        }
+        let mut total: usize = self.undo.iter().map(Group::chars).sum();
+        let mut drop = 0;
+        while total > MAX_CHARS && drop + 1 < self.undo.len() {
+            total -= self.undo[drop].chars();
+            drop += 1;
+        }
+        self.undo.drain(..drop);
+    }
+
+    /// Spojí dvě poslední položky undo do jedné (doprovodná úprava, např. přečíslování).
+    pub fn join_last(&mut self) {
+        if self.undo.len() < 2 {
+            return;
+        }
+        if let (Some(last), Some(previous)) = (self.undo.pop(), self.undo.last_mut()) {
+            previous.changes.extend(last.changes);
+            previous.after = last.after;
+            previous.extra_after = last.extra_after;
+        }
+        self.open = None;
+    }
+
     /// Další úprava už se neslučuje s předchozí (pohyb kurzoru, změna výběru…).
     pub fn seal(&mut self) {
         self.open = None;
@@ -96,6 +138,7 @@ impl History {
                 extra_before: Vec::new(),
                 extra_after: Vec::new(),
             });
+            self.trim();
         }
         self.open = Some(kind);
     }
@@ -115,6 +158,7 @@ impl History {
             extra_before,
             extra_after,
         });
+        self.trim();
         self.open = None;
     }
 

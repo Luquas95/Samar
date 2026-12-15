@@ -362,6 +362,15 @@ Naměřené hodnoty a postup měření: [PERFORMANCE.md](PERFORMANCE.md).
   dojedou na konec a začátek. Stisk, který má akci v mapě kláves (`[keys]`), widget nezpracuje
   (`editor_view::editor` dostává `Keymap`), takže vlastní zkratka platí i s fokusem v editoru.
   Ctrl+K (`code-block`) a Ctrl+D (`select-next`) jsou v mapě kláves. Alt+písmeno nic nevloží.
+- **Editační příkazy** (#214, `samar-editor/src/editor/lines.rs`): přesun řádků (Alt+↑/↓),
+  duplikace (Ctrl+Shift+D), smazání (Ctrl+Shift+K), komentář `%% %%` (Ctrl+/), nadpis 1–6
+  (Ctrl+1–6), odrážky, číslování a úkoly, vložení odkazu (Ctrl+Shift+L; adresa ve schránce obalí
+  výběr). Všechny jsou v mapě kláves i v paletě (`palette::EDIT_COMMANDS`) a každý je jedno undo.
+  Enter v číslovaném seznamu přečísluje další položky téže úrovně (`History::join_last` je spojí
+  s Enterem do jednoho undo). Myš: tažení po dvojkliku rozšiřuje výběr po slovech, tažení výběru
+  ho přesune (s Ctrl zkopíruje), vybraný text jde do primárního výběru a prostřední tlačítko ho
+  vloží. Historie undo má limit 1000 položek a 8 milionů znaků; linter mění jen změněný úsek
+  (`EditorState::replace_text`), ne celý dokument.
 - **Zvýraznění** (`samar-md/src/highlight.rs`): zvýrazňuje se po řádcích a mezi řádky se přenáší jen
   stav (frontmatter, blok kódu, matematika, komentář). `Highlighter` si pamatuje stav na konci každého
   řádku a po úpravě přepočítá změněné řádky a dál jen dokud se stav mění. Do sazby se barvy dostanou
