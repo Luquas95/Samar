@@ -1,5 +1,5 @@
-# Dependabot každé pondělí zkontroluje nové verze závislostí; minor a patch chodí v jednom PR,
-# major zvlášť. Bezpečnostní opravy chodí hned, bez ohledu na rozvrh.
+# Aktualizace verzí jsou zatím pozastavené (open-pull-requests-limit: 0): Dependabot nezakládá
+# PR s novými verzemi. Obnovení = vrátit limit na 5. Bezpečnostní upozornění tím nevypínáme.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -9,7 +9,7 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Prague
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     ignore:
       # resvg musí mít stejnou verzi jako typst-render (jinak dvě kopie resvg/usvg/fontdb, #158).
       # Posouvá se spolu s typst; 0.x minor je u resvg změna API.
@@ -29,7 +29,7 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Prague
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     groups:
       minor-and-patch:
         update-types: [minor, patch]
@@ -41,6 +41,7 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Prague
+    open-pull-requests-limit: 0
     groups:
       actions:
         patterns: ["*"]
