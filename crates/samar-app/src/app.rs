@@ -27,6 +27,7 @@ mod daily;
 mod diagram;
 mod docs;
 mod docs_view;
+mod editor_menu;
 mod extensions;
 mod find;
 mod format;
@@ -239,6 +240,9 @@ pub(crate) enum Message {
     Bar(touch_bar::BarAction),
     /// Skryje nebo ukáže levý či pravý panel širokého rozložení.
     ToggleSidePanel(Area),
+    /// Položka kontextového menu editoru.
+    EditorMenu(editor_menu::MenuAction),
+    CloseEditorMenu,
     /// Zaměří pole až v dalším kroku, kdy už je v okně (po zavření palety by se fokus ztratil).
     Focus(iced::widget::Id),
     /// Nabídka doplňování `[[`: posun výběru, potvrzení (Enter, Tab), zavření a klik na návrh.
@@ -456,6 +460,8 @@ pub(crate) struct Samar {
     pub(crate) notice: Option<String>,
     /// Otevřené kontextové menu (cesta položky, `""` = kořen).
     pub(crate) menu: Option<String>,
+    /// Kontextové menu editoru (pravé tlačítko, dlouhý stisk).
+    pub(crate) editor_menu: Option<editor_menu::EditorMenu>,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) prompt_input: String,
     /// Řádek stromu pod ukazatelem.
@@ -587,6 +593,7 @@ impl Samar {
             index_status: IndexStatus::Idle,
             notice: None,
             menu: None,
+            editor_menu: None,
             prompt: None,
             prompt_input: String::new(),
             hover: None,
@@ -777,6 +784,9 @@ impl Samar {
             Message::Editor(action) => {
                 let before = self.editor.editor().revision();
                 let passive = matches!(action, Action::Resize(_) | Action::Scroll(_));
+                if !passive && !matches!(action, Action::Hover(_)) {
+                    self.editor_menu = None;
+                }
                 let keeps_preview = matches!(action, Action::Hover(_) | Action::Resize(_));
                 self.editor.apply(action);
                 match self.editor.take_hover() {
@@ -797,6 +807,9 @@ impl Samar {
                 }
                 if let Some(request) = self.editor.take_link_request() {
                     self.follow_link(request);
+                }
+                if let Some(request) = self.editor.take_context_request() {
+                    self.open_editor_menu(request);
                 }
                 if let Some(request) = self.editor.take_task_request() {
                     self.task_request(request);
@@ -891,6 +904,12 @@ impl Samar {
             }
             Message::Bar(action) => return self.bar_action(action),
             Message::ToggleSidePanel(area) => self.toggle_side_panel(area),
+            Message::EditorMenu(action) => return self.editor_menu_action(action),
+            Message::CloseEditorMenu => {
+                if self.editor_menu.take().is_some() {
+                    self.editor.request_focus();
+                }
+            }
             Message::TouchEnded(point, at) => {
                 match self.mobile.touch_ended(point, at) {
                     mobile::Touch::Swipe(direction)
@@ -1292,6 +1311,9 @@ impl Samar {
             Key::Named(Named::Enter | Named::Tab) if popup && !handled => {
                 Some(Message::CompletionAccept)
             }
+            Key::Named(Named::Escape) if self.editor_menu.is_some() => {
+                Some(Message::CloseEditorMenu)
+            }
             Key::Named(Named::Escape) if self.settings.is_some() && self.overlay.is_none() => {
                 Some(Message::Settings(settings::SettingsMessage::Close))
             }
@@ -1462,6 +1484,7 @@ impl Samar {
             return;
         };
         self.notice = action(workspace, &mut self.editor).err();
+        self.editor_menu = None;
         self.autosave.clear();
         self.close_completion();
         self.request_embeds();
@@ -1520,6 +1543,9 @@ impl Samar {
         } else {
             self.wide_panes()
         };
+        if let Some(menu) = &self.editor_menu {
+            return stack![panes, self.editor_menu_view(menu)].into();
+        }
         if let Some(overlay) = &self.overlay {
             return stack![panes, self.overlay_view(overlay)].into();
         }

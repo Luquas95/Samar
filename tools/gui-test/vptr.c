@@ -1,5 +1,5 @@
 // vptr: virtuální ukazatel pro ruční test GUI v headless Swayi (wlr-virtual-pointer-unstable-v1).
-// Akce po sobě: m X Y (absolutní pohyb), c [n] (n kliků levým), d / u (stisk / puštění levého),
+// Akce po sobě: m X Y (absolutní pohyb), c [n] (n kliků levým), r (klik pravým), d / u (stisk / puštění levého),
 // s N (N kroků kolečka, záporné nahoru), w MS (čekání). Rozměr výstupu VP_W a VP_H (výchozí 1600×1000).
 // Pauza po každé akci VP_GAP ms (výchozí 30; pro měření snímků při tažení např. 4).
 #include <stdio.h>
@@ -36,6 +36,9 @@ int main(int argc, char **argv) {
       for (int k = 0; k < n; k++) { zwlr_virtual_pointer_v1_button(p, ms(), BTN_LEFT, 1); zwlr_virtual_pointer_v1_frame(p);
         wl_display_flush(dp); usleep(40000);
         zwlr_virtual_pointer_v1_button(p, ms(), BTN_LEFT, 0); zwlr_virtual_pointer_v1_frame(p); wl_display_flush(dp); usleep(60000); } }
+    else if (!strcmp(a, "r")) { zwlr_virtual_pointer_v1_button(p, ms(), BTN_RIGHT, 1); zwlr_virtual_pointer_v1_frame(p);
+      wl_display_flush(dp); usleep(40000);
+      zwlr_virtual_pointer_v1_button(p, ms(), BTN_RIGHT, 0); zwlr_virtual_pointer_v1_frame(p); }
     else if (!strcmp(a, "s")) { int n = atoi(argv[++i]); int s = n < 0 ? -1 : 1; n = abs(n);
       for (int k = 0; k < n; k++) { zwlr_virtual_pointer_v1_axis_source(p, 0);
         zwlr_virtual_pointer_v1_axis_discrete(p, ms(), 0, wl_fixed_from_int(15*s), s);
