@@ -2940,4 +2940,27 @@ pub(crate) mod tests {
         app.editor.apply(Action::Undo);
         assert_eq!(app.editor.editor().text(), "jedna\n");
     }
+
+    #[test]
+    fn windows_line_endings_and_bom_are_edited_cleanly_and_kept() {
+        use crate::editor_view::Action;
+        let raw = "\u{feff}# Nadpis\r\n- a\r\n";
+        let dir = vault_dir(&[("w.md", raw)]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        let _ = app.update(Message::OpenNote("w.md".into()));
+        assert_eq!(app.editor.editor().text(), "# Nadpis\n- a\n");
+        // Konec řádku „- a“ a Enter: nová odrážka; Enter na prázdné odrážce seznam ukončí.
+        app.editor.select_range(12..12);
+        app.editor.apply(Action::Newline);
+        app.editor.apply(Action::Newline);
+        assert_eq!(app.editor.editor().text(), "# Nadpis\n- a\n\n");
+        if let Some(workspace) = app.workspace.as_mut() {
+            workspace.save(&app.editor);
+        }
+        assert_eq!(
+            fs::read_to_string(dir.path().join("w.md")).unwrap(),
+            "\u{feff}# Nadpis\r\n- a\r\n\r\n"
+        );
+    }
 }
