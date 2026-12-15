@@ -127,6 +127,8 @@ pub enum Action {
     CollapseCursors,
     /// Posun o počet pixelů, kladné číslo je dolů.
     Scroll(f32),
+    /// Posuvník: začátek viditelné části jako zlomek dokumentu (0 = začátek, 1 = konec).
+    ScrollTo(f32),
     Resize(Size),
 }
 
@@ -868,13 +870,17 @@ impl EditorState {
     }
 
     pub fn apply(&mut self, action: Action) {
-        let resize = matches!(action, Action::Resize(_) | Action::Scroll(_));
+        let resize = matches!(
+            action,
+            Action::Resize(_) | Action::Scroll(_) | Action::ScrollTo(_)
+        );
         if !matches!(
             action,
             Action::Copied(_)
                 | Action::Hover(_)
                 | Action::Resize(_)
                 | Action::Scroll(_)
+                | Action::ScrollTo(_)
                 | Action::Swipe(_)
         ) {
             self.copied = None;
@@ -1087,6 +1093,7 @@ impl EditorState {
             Action::Copied(line) => self.copied = Some(line),
             Action::Swipe(direction) => self.swipe = Some(direction),
             Action::Scroll(pixels) => self.scroll_by(pixels),
+            Action::ScrollTo(fraction) => self.scroll_to(fraction),
             Action::Resize(size) => self.resize(size),
         }
     }
@@ -2542,6 +2549,51 @@ impl EditorState {
     }
 
     /// Je poslední řádek dokumentu celý vidět? Pak už se dál nescrolluje.
+    /// Kolik řádků modelu je vidět (aspoň částečně).
+    fn visible_lines(&self) -> usize {
+        let mut lines: Vec<usize> = self
+            .buffer
+            .layout_runs()
+            .filter(|run| run.line_top < self.viewport.height)
+            .map(|run| run.line_i)
+            .collect();
+        lines.dedup();
+        lines.len().max(1)
+    }
+
+    /// Svislý posuvník: začátek a výška viditelné části jako zlomek dokumentu, počítáno po
+    /// řádcích modelu. `None`, když se celý dokument vejde.
+    pub fn scrollbar(&self) -> Option<(f32, f32)> {
+        let total = self.buffer.lines.len();
+        let scroll = self.buffer.scroll();
+        if scroll.line == 0 && scroll.vertical <= 0.0 && self.at_document_end() {
+            return None;
+        }
+        let total = total.max(1) as f32;
+        let visible = self.visible_lines() as f32;
+        let start = (scroll.line as f32 / total).clamp(0.0, 1.0);
+        let size = (visible / total).clamp(0.0, 1.0 - start);
+        Some((start, size))
+    }
+
+    /// Posuvník: první viditelný řádek podle zlomku; konec dokumentu zůstane dole.
+    fn scroll_to(&mut self, fraction: f32) {
+        let total = self.buffer.lines.len();
+        let visible = self.visible_lines();
+        let last = total
+            .saturating_sub(visible.saturating_sub(1))
+            .saturating_sub(1);
+        let line = ((fraction.clamp(0.0, 1.0) * total as f32) as usize).min(last);
+        self.with_buffer(|buffer, fs, _, _| {
+            let mut scroll = buffer.scroll();
+            scroll.line = line;
+            scroll.vertical = 0.0;
+            buffer.set_scroll(scroll);
+            clamp_scroll_line(buffer);
+            buffer.shape_until_scroll(fs, false);
+        });
+    }
+
     fn at_document_end(&self) -> bool {
         let last_line = self.buffer.lines.len() - 1;
         let mut runs = self.buffer.layout_runs().peekable();
