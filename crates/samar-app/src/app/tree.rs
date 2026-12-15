@@ -94,8 +94,31 @@ impl Samar {
                 | Prompt::Rename { .. }
                 | Prompt::Extract { .. }
         );
+        self.open_prompt(prompt, text_prompt)
+    }
+
+    /// Nová poznámka (`new_note`) nebo složka z lišty, palety nebo zkratky: do složky podle
+    /// `[new-notes]`, ne podle místa ve stromu.
+    pub(super) fn new_entry(&mut self, note: bool) -> Task<Message> {
+        let Some(workspace) = &self.workspace else {
+            return Task::none();
+        };
+        let parent = workspace.new_entry_parent();
+        self.menu = None;
+        self.notice = None;
+        self.prompt_input.clear();
+        let prompt = if note {
+            Prompt::NewNote { parent }
+        } else {
+            Prompt::NewFolder { parent }
+        };
+        self.open_prompt(prompt, true)
+    }
+
+    fn open_prompt(&mut self, prompt: Prompt, text_prompt: bool) -> Task<Message> {
         self.prompt = Some(prompt);
-        self.mobile.reveal_tree();
+        // Dialog je uprostřed okna nad editorem: klávesy patří jemu, ne poznámce pod ním.
+        self.editor.set_suspended(true);
         if text_prompt {
             Task::done(Message::Focus(prompt_id()))
         } else {
@@ -141,6 +164,7 @@ impl Samar {
         match result {
             Ok(open) => {
                 self.notice = None;
+                self.editor.request_focus();
                 if let Some(path) = open {
                     self.open_note(&path);
                     // Nová poznámka dostane šablonu podle složky.

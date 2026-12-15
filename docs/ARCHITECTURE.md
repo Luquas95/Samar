@@ -137,7 +137,8 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
 - **Implementace** ([ADR 0025](adr/0025-schema-nastaveni-vrstvy-a-migrace.md)):
   `samar_core::settings` (schéma `Setting`, vrstvy `Layers`, `write_value`, `validate`,
   `migrate`), okno `app/settings.rs`. Volby jádra: `homepage`, `editor.mode`,
-  `formatting.colored-tags`, `formatting.default-highlight`; volby modulů registruje modul
+  `formatting.colored-tags`, `formatting.default-highlight`, `new-notes.location`,
+  `new-notes.folder`; volby modulů registruje modul
   (`ModuleCtx::setting`): `tasks.*`, `pomodoro.*`, `links.preview-delay`, `folder-notes.*`,
   `templates.*`, `daily-notes.*`, `weekly-notes.*`, `monthly-notes.*`, `linter.*`, `history.*`.
   Okno má přepínač „Ukládat do: vaultu / globálního nastavení“, u každé volby původ hodnoty
@@ -547,6 +548,18 @@ Rozhodnutí v [ADR 0019](adr/0019-vlastnosti-tagy-a-poznamky-slozek.md).
   ukáže jeho poznámky i s podtagy (`Lookup::TaggedFiles`). „Přejmenovat nebo sloučit“ přepíše
   tag ve všech poznámkách (`samar_index::rename_tag`: text i vlastnost `tags`, podtagy s rodičem,
   velikost písmen se nerozlišuje).
+- **Nová poznámka:** „+“ v hlavičce stromu a v liště, Ctrl+N (`new-note`) a paleta; složku
+  zakládá „+▸“ a akce `new-folder` (bez zkratky). Název se zadává v dialogu uprostřed okna
+  (stejně jako přejmenování a potvrzení smazání). Enter z klávesnice Androidu název potvrdí,
+  řídicí znaky v názvu se odmítnou. Kontextové menu stromu zakládá ve složce, na kterou se
+  kliklo, ostatní cesty podle volby:
+
+  ```toml
+  [new-notes]
+  location = "root"              # "root", "current" (složka aktivní poznámky), "folder"
+  folder = "Inbox"               # pro location = "folder"; chybějící složka se založí
+  ```
+
 - **Poznámky složek:** klik na složku otevře `Složka/Složka.md` (nebo `Složka.md` vedle ní), ve
   stromu je poznámka skrytá. Menu složky „Poznámka složky“ ji otevře nebo založí.
 
