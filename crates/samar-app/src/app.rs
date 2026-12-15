@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream, StreamExt};
-use iced::widget::{container, pane_grid, stack};
+use iced::widget::{column, container, pane_grid, stack};
 use iced::{Element, Length, Settings, Size, Subscription, Task, Theme, stream, window};
 use samar_core::{Autosave, EditorMode, Keymap, RecentVaults, VaultEvent};
 use samar_index::{IndexEvent, Indexer, Progress};
@@ -54,6 +54,7 @@ mod task_dialog;
 mod tasks;
 mod templates;
 mod time;
+mod touch_bar;
 pub(crate) mod tree;
 mod views;
 
@@ -233,6 +234,8 @@ pub(crate) enum Message {
     OverlayClose,
     /// Klik do prázdného místa okna, které se nemá zavřít.
     Noop,
+    /// Tlačítko dotykové lišty (#203).
+    Bar(touch_bar::BarAction),
     /// Zaměří pole až v dalším kroku, kdy už je v okně (po zavření palety by se fokus ztratil).
     Focus(iced::widget::Id),
     /// Nabídka doplňování `[[`: posun výběru, potvrzení (Enter, Tab), zavření a klik na návrh.
@@ -879,7 +882,11 @@ impl Samar {
                 self.mobile.resized(size);
             }
             Message::Drawer(side) => self.mobile.drawer = side,
-            Message::TouchStarted(point, at) => self.mobile.touch = Some((point, at)),
+            Message::TouchStarted(point, at) => {
+                self.mobile.touch = Some((point, at));
+                self.mobile.touch_ui = true;
+            }
+            Message::Bar(action) => return self.bar_action(action),
             Message::TouchEnded(point, at) => {
                 match self.mobile.touch_ended(point, at) {
                     mobile::Touch::Swipe(direction)
@@ -1477,20 +1484,30 @@ impl Samar {
             .into()
     }
 
+    /// Široké rozložení: levý panel | editor | pravý panel.
+    fn wide_panes(&self) -> Element<'_, Message> {
+        pane_grid(&self.panes, |_, area, _| {
+            pane_grid::Content::new(self.area_view(*area)).style(|_| style::panel(&self.theme))
+        })
+        .spacing(1)
+        .min_size(MIN_PANEL_WIDTH)
+        .on_resize(SPLIT_GRAB_LEEWAY, Message::Resized)
+        .style(|_| style::splits(&self.theme))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    }
+
     fn screen_view(&self) -> Element<'_, Message> {
         let panes: Element<'_, Message> = if self.mobile.compact() {
             self.compact_view()
+        } else if self.touch_ui() && self.workspace.is_some() {
+            column![self.touch_top_bar(), self.wide_panes()]
+                .push(self.touch_edit_bar())
+                .height(Length::Fill)
+                .into()
         } else {
-            pane_grid(&self.panes, |_, area, _| {
-                pane_grid::Content::new(self.area_view(*area)).style(|_| style::panel(&self.theme))
-            })
-            .spacing(1)
-            .min_size(MIN_PANEL_WIDTH)
-            .on_resize(SPLIT_GRAB_LEEWAY, Message::Resized)
-            .style(|_| style::splits(&self.theme))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+            self.wide_panes()
         };
         if let Some(overlay) = &self.overlay {
             return stack![panes, self.overlay_view(overlay)].into();
