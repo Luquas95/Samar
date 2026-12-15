@@ -22,6 +22,13 @@ pub struct LinkRequest {
     pub new_tab: bool,
 }
 
+/// Žádost editoru o kontextové menu: kde ho ukázat (v okně) a odkaz pod kurzorem, je-li.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContextRequest {
+    pub window: Point,
+    pub link: Option<Link>,
+}
+
 /// Odkaz, nad kterým myš chvíli stojí (pro náhled). `anchor` je bod v editoru.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HoverLink {

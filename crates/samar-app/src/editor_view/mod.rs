@@ -16,7 +16,7 @@ mod widget;
 
 pub use embeds::{EmbedKey, Embedded, display_lines, drop_leading_title};
 pub use images::ImageLoader;
-pub use links::{HoverLink, LinkRequest};
+pub use links::{ContextRequest, HoverLink, LinkRequest};
 pub use state::{Action, EditorState, Motion, ScriptHit, TaskRequest, TaskSettings};
 pub(crate) use syntax::{ScriptResults, ScriptView};
 pub use syntax::{SyntaxColors, TokenColors};

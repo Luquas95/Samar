@@ -227,6 +227,8 @@ struct Local {
     hover: Option<Hover>,
     /// Dotyk prstem (Android).
     touch: Touch,
+    /// Kde dlouhý stisk (a tažení po něm) skončil; po zvednutí prstu tam otevře menu.
+    menu_at: Option<Point>,
 }
 
 #[derive(Debug)]
@@ -251,6 +253,7 @@ impl Default for Local {
             ctrl: false,
             hover: None,
             touch: Touch::default(),
+            menu_at: None,
             focus_epoch: 0,
         }
     }
@@ -388,11 +391,15 @@ impl<Message> EditorWidget<'_, Message> {
                 self.mouse_at(
                     point, true, tree, layout, renderer, clipboard, shell, viewport,
                 );
+                tree.state.downcast_mut::<Local>().menu_at = Some(point);
             }
             Gesture::Select(point) => {
+                tree.state.downcast_mut::<Local>().menu_at = Some(point);
                 shell.publish((self.on_action)(Action::Drag(point)));
             }
             Gesture::SelectEnd => {
+                // Po zvednutí prstu z dlouhého stisku nabídne menu s výběrem (kopírovat…).
+                let menu_at = tree.state.downcast_mut::<Local>().menu_at.take();
                 self.mouse_at(
                     Point::ORIGIN,
                     false,
@@ -403,6 +410,11 @@ impl<Message> EditorWidget<'_, Message> {
                     shell,
                     viewport,
                 );
+                if let Some(point) = menu_at {
+                    let bounds = layout.bounds();
+                    let window = Point::new(point.x + bounds.x, point.y + bounds.y);
+                    shell.publish((self.on_action)(Action::ContextMenu { point, window }));
+                }
             }
             Gesture::Scroll(dy) => shell.publish((self.on_action)(Action::Scroll(-dy))),
             Gesture::Swipe(direction) => shell.publish((self.on_action)(Action::Swipe(direction))),
@@ -813,6 +825,15 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                         purpose: input_method::Purpose::Normal,
                         preedit: local.preedit.as_ref().map(Preedit::as_ref),
                     });
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                if let (Some(point), Some(window)) = (cursor.position_in(bounds), cursor.position())
+                {
+                    local.focused = true;
+                    local.dragging = false;
+                    publish(shell, Action::ContextMenu { point, window });
+                    shell.capture_event();
                 }
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
