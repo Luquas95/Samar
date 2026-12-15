@@ -202,6 +202,52 @@ fn page_down_and_up_move_by_a_screen() {
 }
 
 #[test]
+fn page_down_on_the_last_screen_and_page_up_on_the_first_reach_the_ends() {
+    let mut state = state(&numbered(500));
+    state.apply(Action::Move(Motion::DocEnd, false));
+    state.apply(Action::Move(Motion::Up, false));
+    state.apply(Action::Move(Motion::Up, false));
+    state.apply(Action::Move(Motion::PageDown, false));
+    assert_eq!(
+        state.editor().selection().head,
+        state.editor().buffer().len_chars()
+    );
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::Move(Motion::Down, false));
+    state.apply(Action::Move(Motion::Down, false));
+    state.apply(Action::Move(Motion::PageUp, false));
+    assert_eq!(state.editor().selection().head, 0);
+}
+
+#[test]
+fn home_and_end_follow_the_visual_line_and_home_is_smart() {
+    let long = format!("  {}", "slovo ".repeat(80));
+    let mut state = state(&long);
+    state.apply(Action::Resize(Size::new(300.0, 400.0)));
+    // Konec prvního viditelného řádku, ne celého odstavce.
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::Move(Motion::LineEnd, false));
+    let end = state.editor().selection().head;
+    assert!(end > 2 && end < long.chars().count() - 10, "{end}");
+    // Na druhém viditelném řádku jde Home na jeho začátek.
+    state.apply(Action::Move(Motion::Down, false));
+    state.apply(Action::Move(Motion::LineStart, false));
+    let second = state.editor().selection().head;
+    assert!(second > end && second <= end + 3, "{second} {end}");
+    // Na prvním řádku: první znak za odsazením, pak úplný začátek a zase zpět.
+    state.apply(Action::Move(Motion::Up, false));
+    state.apply(Action::Move(Motion::LineStart, false));
+    assert_eq!(state.editor().selection().head, 2);
+    state.apply(Action::Move(Motion::LineStart, false));
+    assert_eq!(state.editor().selection().head, 0);
+    state.apply(Action::Move(Motion::LineStart, false));
+    assert_eq!(state.editor().selection().head, 2);
+    // Shift+End rozšíří výběr.
+    state.apply(Action::Move(Motion::LineEnd, true));
+    assert_eq!(state.editor().selection().anchor, 2);
+}
+
+#[test]
 fn editing_in_the_middle_keeps_layout_in_sync_with_the_model() {
     let mut state = state(&numbered(50));
     click_at(&mut state, 0.0, 3.0);
@@ -1671,6 +1717,19 @@ fn inline_math_is_drawn_over_its_hidden_source_until_the_cursor_enters_the_line(
     // A po odchodu se vzorce vrátí.
     state.apply(Action::GotoLine(0));
     assert_eq!(inline_maths(&state).len(), 2);
+}
+
+#[test]
+fn dollars_in_table_formulas_and_comments_are_not_math() {
+    let text = "úvod\n\n| a | b |\n| - | - |\n| 1 | 2 |\n<!-- TBLFM: $2=$1*$1 :: @>$2=sum(@2..@-1) -->\n\n%% $x^2$ %% a $y^2$\n";
+    let state = live(text);
+    let drawn = inline_maths(&state);
+    // Jen $y^2$ mimo komentář; vzorce tabulky a komentář zůstanou skryté (#213).
+    assert_eq!(drawn.len(), 1, "{drawn:?}");
+    let Decor::Math { latex, .. } = &drawn[0] else {
+        unreachable!()
+    };
+    assert_eq!(latex, "y^2");
 }
 
 #[test]

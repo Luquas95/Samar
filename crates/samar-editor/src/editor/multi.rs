@@ -240,7 +240,7 @@ impl Editor {
     }
 
     fn apply_edits(&mut self, edits: Vec<(Edit, bool)>) {
-        let before = self.selection;
+        let before = (self.selection, self.extra.clone());
         // Výsledné výběry: začátek úpravy posunutý o změny délky všech předchozích úprav.
         let mut delta: isize = 0;
         let mut after: Vec<(Selection, bool)> = Vec::new();
@@ -278,7 +278,8 @@ impl Editor {
         let merged = self.merged();
         self.set_merged(merged);
         if !changes.is_empty() {
-            self.history.record_group(changes, before, self.selection);
+            self.history
+                .record_group(changes, before, (self.selection, self.extra.clone()));
         }
     }
 
