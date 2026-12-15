@@ -36,7 +36,7 @@ mod graph;
 mod importer;
 mod integrations;
 mod integrations_view;
-mod keys;
+pub(crate) mod keys;
 mod links;
 mod maintenance;
 mod meta;
@@ -1435,6 +1435,9 @@ impl Samar {
                 .then(|| keys::message(action))
                 .flatten()
         });
+        // Úprava textu zkratkou patří editoru jen tehdy, když má vstup (ne pole hledání).
+        let message =
+            message.filter(|m| !(matches!(m, Message::Editor(_)) && self.editor.is_suspended()));
         message.map_or_else(Task::none, |message| self.update(message))
     }
 
@@ -2530,7 +2533,8 @@ pub(crate) mod tests {
         assert_eq!(find_state(&app), (0, None));
         let _ = app.update(Message::FindInput("kůň".into()));
         assert_eq!(find_state(&app), (2, Some(1)));
-        assert_eq!(app.editor.editor().selection().range(), 0..3);
+        // Psaní dotazu výběr v editoru nemění (#213), až Enter nebo F3.
+        assert!(app.editor.editor().selection().range().is_empty());
 
         let _ = app.update(Message::FindNext);
         assert_eq!(find_state(&app).1, Some(2));
@@ -2544,6 +2548,61 @@ pub(crate) mod tests {
         assert_eq!(find_state(&app).0, 1);
         let _ = app.update(Message::CloseFind);
         assert!(app.find.is_none());
+        // Zavření nechá kurzor na aktuální shodě.
+        assert_eq!(app.editor.editor().selection().range(), 0..3);
+    }
+
+    #[test]
+    fn find_in_selection_and_replace_only_there() {
+        let (_dir, mut app) = open_with_note("pes\npes\npes\npes");
+        app.editor.select_range(4..11);
+        let _ = app.update(Message::OpenFind { replace: true });
+        let _ = app.update(Message::FindInput("pes".into()));
+        assert_eq!(find_state(&app).0, 4);
+        let _ = app.update(Message::ToggleFind(find::Toggle::InSelection));
+        assert_eq!(find_state(&app).0, 2);
+        let _ = app.update(Message::ReplacementInput("kočka".into()));
+        let _ = app.update(Message::ReplaceAll);
+        assert_eq!(app.editor.editor().text(), "pes\nkočka\nkočka\npes");
+        app.editor.apply(Action::Undo);
+        assert_eq!(app.editor.editor().text(), "pes\npes\npes\npes");
+    }
+
+    #[test]
+    fn replace_in_reading_mode_says_why_it_does_nothing() {
+        let (_dir, mut app) = open_with_note("pes");
+        let _ = app.update(Message::OpenFind { replace: true });
+        let _ = app.update(Message::FindInput("pes".into()));
+        app.editor.set_mode(EditorMode::Reading);
+        let _ = app.update(Message::ReplaceAll);
+        assert_eq!(app.editor.editor().text(), "pes");
+        assert!(app.notice.as_deref().is_some_and(|n| n.contains("čtení")));
+    }
+
+    #[test]
+    fn a_custom_shortcut_wins_over_the_editor() {
+        let (_dir, mut app) = open_with_note("a");
+        // Ctrl+D je v mapě kláves (vybrat další výskyt), Alt+písmeno nic nevloží.
+        assert_eq!(
+            app.keymap
+                .action(&samar_core::Shortcut::parse("Ctrl+D").unwrap()),
+            Some("select-next")
+        );
+        assert_eq!(
+            app.keymap
+                .action(&samar_core::Shortcut::parse("Ctrl+K").unwrap()),
+            Some("code-block")
+        );
+        let _ = app.update(Message::KeyPressed {
+            key: iced::keyboard::Key::Character("k".into()),
+            modifiers: iced::keyboard::Modifiers::CTRL,
+            handled: false,
+        });
+        assert!(
+            app.editor.editor().text().contains("```"),
+            "{}",
+            app.editor.editor().text()
+        );
     }
 
     #[test]
@@ -2553,8 +2612,9 @@ pub(crate) mod tests {
         let _ = app.update(Message::ToggleFind(find::Toggle::Regex));
         let _ = app.update(Message::FindInput(r"\d+".into()));
         assert_eq!(find_state(&app).0, 2);
+        // Kurzor zůstal na začátku (psaní dotazu výběr nemění), nová číslice je třetí shoda.
         type_text(&mut app, "3");
-        assert_eq!(find_state(&app).0, 2);
+        assert_eq!(find_state(&app).0, 3);
         let _ = app.update(Message::FindInput("(".into()));
         assert!(app.find.as_ref().unwrap().error.is_some());
         assert_eq!(find_state(&app), (0, None));

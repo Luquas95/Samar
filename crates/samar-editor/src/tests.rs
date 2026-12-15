@@ -446,7 +446,8 @@ fn typing_with_several_cursors_edits_all_places_with_one_undo() {
     assert_eq!(editor.text(), "a!\nb!\nc!");
     editor.undo();
     assert_eq!(editor.text(), "a\nb\nc");
-    assert!(!editor.has_multiple_cursors());
+    // Undo vrátí všechny kurzory, ne jen primární (#213).
+    assert_eq!(sel(&editor), [(1, 1), (3, 3), (5, 5)]);
     editor.redo();
     assert_eq!(editor.text(), "a!\nb!\nc!");
 }
@@ -541,4 +542,23 @@ fn set_text_is_one_undo_and_keeps_the_cursor_around_the_change() {
     assert_eq!(editor.text(), "prXvní\nprostřední\nposlední");
     assert!(editor.undo());
     assert_eq!(editor.text(), "první\nprostřední\nposlední");
+}
+
+#[test]
+fn undo_and_redo_bring_back_all_cursors() {
+    let mut editor = Editor::new("a\nb\nc");
+    editor.set_selection(1, 1);
+    editor.add_cursor(3);
+    editor.add_cursor(5);
+    editor.insert("X");
+    assert_eq!(editor.text(), "aX\nbX\ncX");
+    assert_eq!(editor.selections().len(), 3);
+    assert!(editor.undo());
+    assert_eq!(editor.text(), "a\nb\nc");
+    assert_eq!(editor.selections().len(), 3, "{:?}", editor.selections());
+    editor.insert("Y");
+    assert_eq!(editor.text(), "aY\nbY\ncY");
+    assert!(editor.undo());
+    assert!(editor.redo());
+    assert_eq!(editor.selections().len(), 3);
 }

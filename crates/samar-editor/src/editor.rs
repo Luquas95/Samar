@@ -393,8 +393,9 @@ impl Editor {
         for change in group.changes.iter().rev() {
             self.apply(change.at, change.inserted.chars().count(), &change.removed);
         }
-        self.extra.clear();
-        self.selection = clamp(group.before, self.buffer.len_chars());
+        let len = self.buffer.len_chars();
+        self.selection = clamp(group.before, len);
+        self.extra = group.extra_before.iter().map(|s| clamp(*s, len)).collect();
         self.goal_column = None;
         self.history.push_redo(group);
         true
@@ -408,8 +409,9 @@ impl Editor {
         for change in &group.changes {
             self.apply(change.at, change.removed.chars().count(), &change.inserted);
         }
-        self.extra.clear();
-        self.selection = clamp(group.after, self.buffer.len_chars());
+        let len = self.buffer.len_chars();
+        self.selection = clamp(group.after, len);
+        self.extra = group.extra_after.iter().map(|s| clamp(*s, len)).collect();
         self.goal_column = None;
         self.history.push_undo(group);
         true
