@@ -74,6 +74,8 @@ pub(crate) enum Command {
     Replace,
     ToggleMode,
     ToggleReading,
+    ToggleLeftPanel,
+    ToggleRightPanel,
     SplitRight,
     SplitDown,
     FocusOtherGroup,
@@ -116,7 +118,7 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 47] = [
+    pub(crate) const ALL: [Self; 49] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -125,6 +127,8 @@ impl Command {
         Self::Replace,
         Self::ToggleMode,
         Self::ToggleReading,
+        Self::ToggleLeftPanel,
+        Self::ToggleRightPanel,
         Self::SplitRight,
         Self::SplitDown,
         Self::FocusOtherGroup,
@@ -176,6 +180,8 @@ impl Command {
             Self::Replace => "Hledat a nahradit v poznámce",
             Self::ToggleMode => "Přepnout Zdroj a Live Preview",
             Self::ToggleReading => "Přepnout režim čtení",
+            Self::ToggleLeftPanel => "Skrýt nebo ukázat levý panel",
+            Self::ToggleRightPanel => "Skrýt nebo ukázat pravý panel",
             Self::SplitRight => "Rozdělit editor vedle sebe",
             Self::SplitDown => "Rozdělit editor pod sebe",
             Self::FocusOtherGroup => "Přepnout na druhý panel",
@@ -231,6 +237,8 @@ impl Command {
             Self::Replace => "replace",
             Self::ToggleMode => "toggle-mode",
             Self::ToggleReading => "toggle-reading",
+            Self::ToggleLeftPanel => "toggle-left-panel",
+            Self::ToggleRightPanel => "toggle-right-panel",
             Self::SplitRight => "split-right",
             Self::SplitDown => "split-down",
             Self::FocusOtherGroup => "focus-other-group",
@@ -277,6 +285,8 @@ impl Command {
             Self::Replace => Message::OpenFind { replace: true },
             Self::ToggleMode => Message::ToggleEditorMode,
             Self::ToggleReading => Message::ToggleReadingMode,
+            Self::ToggleLeftPanel => Message::ToggleSidePanel(super::Area::LeftPanel),
+            Self::ToggleRightPanel => Message::ToggleSidePanel(super::Area::RightPanel),
             Self::SplitRight => Message::Split(SplitDirection::Right),
             Self::SplitDown => Message::Split(SplitDirection::Down),
             Self::FocusOtherGroup => Message::FocusOtherGroup,

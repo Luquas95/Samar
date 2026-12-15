@@ -102,6 +102,8 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("task-track", ""),
     ("time-view", ""),
     // Bez výchozí zkratky; uživatel je navazuje v `[keys]`, jinak jsou v paletě příkazů.
+    ("toggle-left-panel", "Ctrl+Shift+B"),
+    ("toggle-right-panel", "Ctrl+Shift+R"),
     ("split-right", ""),
     ("split-down", ""),
     ("close-group", ""),
@@ -152,6 +154,8 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "format-highlight" => Message::Format(FormatAction::Wrap(Wrap::Highlight)),
         "format-code" => Message::Format(FormatAction::Wrap(Wrap::Code)),
         "format-link" => Message::Format(FormatAction::Wrap(Wrap::Link)),
+        "toggle-left-panel" => Message::ToggleSidePanel(super::Area::LeftPanel),
+        "toggle-right-panel" => Message::ToggleSidePanel(super::Area::RightPanel),
         "split-right" => Message::Split(SplitDirection::Right),
         "split-down" => Message::Split(SplitDirection::Down),
         "close-group" => Message::CloseGroup,
