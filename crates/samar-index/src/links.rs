@@ -323,7 +323,7 @@ impl Index {
         }
         let mut bytes = Vec::new();
         file.take(MAX_READ).read_to_end(&mut bytes).ok()?;
-        Some(String::from_utf8_lossy(&bytes).into_owned())
+        Some(samar_core::normalized(&String::from_utf8_lossy(&bytes)))
     }
 }
 

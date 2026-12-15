@@ -1,0 +1,2 @@
+# Ukázka souboru z Windows: konce řádků CRLF a BOM se musí zachovat (#212).
+fixtures/vault/Windows.md -text
