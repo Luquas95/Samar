@@ -58,6 +58,19 @@ impl Samar {
     /// Otevře cíl odkazu, na který uživatel kliknul.
     pub(super) fn follow_link(&mut self, request: LinkRequest) {
         let LinkRequest { link, new_tab } = request;
+        // Odkaz mimo vault a soubor, který Samar nezobrazí, otevře systém (#215). Sem se
+        // dostane jen klik nebo příkaz uživatele, nikdy obsah poznámky sám.
+        if samar_md::is_external(&link.target) {
+            self.notice = Some(crate::system::open_url(&link.target).map_or_else(
+                |error| error,
+                |()| format!("Otevřeno v systému: {}", link.target),
+            ));
+            return;
+        }
+        if crate::system::is_foreign_file(&link.target) {
+            self.open_foreign_file(&link.target);
+            return;
+        }
         if link.target.is_empty() {
             // `[[#Nadpis]]`: odkaz v rámci stejné poznámky.
             self.jump_to_fragment(link.heading.as_deref(), link.block.as_deref());
@@ -74,6 +87,23 @@ impl Samar {
         {
             self.notice = Some("Index vaultu neběží, odkaz nejde otevřít.".into());
         }
+    }
+
+    /// Soubor ve vaultu, který Samar nezobrazí (obrázek, archiv, dokument kanceláře…): otevře
+    /// ho výchozí aplikace systému. Spustitelné soubory odmítne.
+    fn open_foreign_file(&mut self, target: &str) {
+        let Some(path) = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.vault().find_file(target))
+        else {
+            self.notice = Some("Cíl odkazu v tomto vaultu neexistuje.".into());
+            return;
+        };
+        self.notice = Some(match crate::system::open_file(&path) {
+            Ok(()) => format!("Otevřeno v systému: {target}"),
+            Err(error) => error,
+        });
     }
 
     /// Poznámky se změnily: obsah embedů se načte znovu, dosavadní zůstává vidět.

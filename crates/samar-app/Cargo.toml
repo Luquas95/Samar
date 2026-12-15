@@ -104,6 +104,8 @@ rfd = "0.18.0"
 [target.'cfg(target_os = "android")'.dependencies]
 iced_winit = "0.14"
 winit = { version = "0.30", default-features = false, features = ["android-game-activity", "rwh_06"] }
+# Otevření odkazu přes Intent (#215); stejná verze, jakou už používá vendor/iced_winit.
+jni = "0.22"
 
 [dev-dependencies]
 iced_test = "0.14"
