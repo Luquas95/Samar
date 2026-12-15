@@ -12,7 +12,7 @@ use super::format::FormatAction;
 use super::modules::ModuleToggle;
 use super::table::TableAction;
 use super::tasks::TaskCommand;
-use super::{MenuItem, Message, Samar};
+use super::{Message, Samar};
 use crate::style;
 use crate::workspace::SplitDirection;
 use samar_core::{DocumentKind, Period};
@@ -237,6 +237,8 @@ impl Command {
             Self::Replace => "replace",
             Self::ToggleMode => "toggle-mode",
             Self::ToggleReading => "toggle-reading",
+            Self::NewNote => "new-note",
+            Self::NewFolder => "new-folder",
             Self::ToggleLeftPanel => "toggle-left-panel",
             Self::ToggleRightPanel => "toggle-right-panel",
             Self::SplitRight => "split-right",
@@ -291,8 +293,8 @@ impl Command {
             Self::SplitDown => Message::Split(SplitDirection::Down),
             Self::FocusOtherGroup => Message::FocusOtherGroup,
             Self::CloseGroup => Message::CloseGroup,
-            Self::NewNote => Message::MenuPick(MenuItem::NewNote, String::new()),
-            Self::NewFolder => Message::MenuPick(MenuItem::NewFolder, String::new()),
+            Self::NewNote => Message::NewEntry(true),
+            Self::NewFolder => Message::NewEntry(false),
             Self::NextTab => Message::CycleTab(1),
             Self::PreviousTab => Message::CycleTab(-1),
             Self::CloseTab => Message::CloseActiveTab,

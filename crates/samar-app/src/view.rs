@@ -237,9 +237,6 @@ impl Samar {
                         .height(Length::Fill)
                         .style(move |_, status| style::scroll(&theme, &base, status)),
                 );
-                if let Some(prompt) = &self.prompt {
-                    body = body.push(self.prompt_view(prompt));
-                }
                 body =
                     body.push(self.link("Otevřít jinou složku…".into(), false, Message::PickVault));
             }
@@ -288,8 +285,27 @@ impl Samar {
             let theme = self.theme.clone();
             move |_, status| style::flat_button(&theme, false, status)
         });
+        let plus = |label: &'static str, note: bool| {
+            button(
+                text(label)
+                    .font(self.ui_font.font)
+                    .size(self.theme.font.size),
+            )
+            .padding(0)
+            .on_press(Message::NewEntry(note))
+            .style({
+                let theme = self.theme.clone();
+                move |_, status| style::flat_button(&theme, false, status)
+            })
+        };
+        let new_note_tip = match self.keymap.shortcut("new-note") {
+            Some(shortcut) => format!("Nová poznámka ({shortcut})"),
+            None => "Nová poznámka".to_owned(),
+        };
         row![
             title,
+            self.with_tip(plus("+", true), new_note_tip),
+            self.with_tip(plus("+▸", false), "Nová složka".to_owned()),
             self.with_tip(
                 sort_button,
                 format!("Řazení stromu: {sort} (klepnutím změnit)")
@@ -407,11 +423,11 @@ impl Samar {
             .into()
     }
 
-    /// Dotaz pod stromem: název, potvrzení smazání, nebo výběr ikony a barvy.
-    fn prompt_view(&self, prompt: &Prompt) -> Element<'_, Message> {
+    /// Dialog uprostřed okna: název, potvrzení smazání, nebo výběr ikony a barvy.
+    pub(crate) fn prompt_view(&self, prompt: &Prompt) -> Element<'_, Message> {
         let colors = &self.theme.colors;
         let size = self.theme.font.size;
-        let mut body = column![].spacing(4);
+        let mut body = column![].spacing(8);
         match prompt {
             Prompt::NewNote { .. }
             | Prompt::NewFolder { .. }
@@ -478,19 +494,11 @@ impl Samar {
                 body = body.push(self.link("Hotovo".into(), true, Message::PromptCancel));
             }
         }
-        let border = style::color(colors.border);
-        container(body)
-            .padding([4, 8])
-            .width(Length::Fill)
-            .style(move |_| container::Style {
-                border: iced::Border {
-                    color: border,
-                    width: 1.0,
-                    radius: 0.0.into(),
-                },
-                ..container::Style::default()
-            })
-            .into()
+        if let Some(notice) = &self.notice {
+            body = body.push(self.label(notice.clone(), colors.warning));
+        }
+        let width = (self.mobile.window.width - 32.0).clamp(240.0, 420.0);
+        self.modal(body, width, Message::PromptCancel)
     }
 
     /// Malé tlačítko s jedním znakem (ikona nebo vzorek barvy).

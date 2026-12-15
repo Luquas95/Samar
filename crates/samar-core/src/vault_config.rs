@@ -626,6 +626,31 @@ pub struct VaultConfig {
     /// Zapnuté a vypnuté moduly: `[modules] tasks = false` (ADR 0009).
     #[serde(default)]
     modules: BTreeMap<String, toml::Value>,
+    /// Kam se zakládají nové poznámky: `[new-notes] location = "root"`, `folder = "Inbox"`.
+    #[serde(default, rename = "new-notes")]
+    new_notes: NewNotesSection,
+}
+
+/// Sekce `[new-notes]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct NewNotesSection {
+    /// `root` (kořen vaultu, výchozí), `current` (složka aktivní poznámky), `folder` (pevná).
+    #[serde(default)]
+    location: Option<String>,
+    /// Složka pro `location = "folder"` (cesta od kořene vaultu).
+    #[serde(default)]
+    folder: Option<String>,
+}
+
+/// Kam se zakládá nová poznámka mimo kontextové menu stromu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NewNoteLocation {
+    /// Kořen vaultu.
+    Root,
+    /// Složka aktivní poznámky.
+    Current,
+    /// Pevná složka (cesta od kořene vaultu, bez lomítek na krajích).
+    Folder(String),
 }
 
 impl VaultConfig {
@@ -690,6 +715,29 @@ impl VaultConfig {
         }
         let millis = self.links.preview_delay.unwrap_or(500).clamp(100, 5000);
         Some(std::time::Duration::from_millis(millis))
+    }
+
+    /// Kam se zakládá nová poznámka (`[new-notes] location`, `folder`). Pevná složka bez
+    /// názvu nebo s `..` znamená kořen.
+    pub fn new_note_location(&self) -> NewNoteLocation {
+        match self.new_notes.location.as_deref().map(str::trim) {
+            Some("current") => NewNoteLocation::Current,
+            Some("folder") => {
+                let folder = self
+                    .new_notes
+                    .folder
+                    .as_deref()
+                    .unwrap_or_default()
+                    .trim()
+                    .trim_matches('/');
+                if folder.is_empty() || folder.split('/').any(|part| part == "..") {
+                    NewNoteLocation::Root
+                } else {
+                    NewNoteLocation::Folder(folder.to_owned())
+                }
+            }
+            _ => NewNoteLocation::Root,
+        }
     }
 
     /// Mají tagy vlastní barvy podle názvu? (`[formatting] colored-tags`, výchozí ano.)
@@ -1229,6 +1277,24 @@ mod tests {
         );
         assert_eq!(overrides.len(), 1);
         assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn new_note_location_defaults_to_the_root() {
+        let parse = |text: &str| -> VaultConfig { toml::from_str(text).expect("platné TOML") };
+        assert_eq!(parse("").new_note_location(), NewNoteLocation::Root);
+        assert_eq!(
+            parse("[new-notes]\nlocation = \"current\"").new_note_location(),
+            NewNoteLocation::Current
+        );
+        assert_eq!(
+            parse("[new-notes]\nlocation = \"folder\"\nfolder = \"/Inbox/\"").new_note_location(),
+            NewNoteLocation::Folder("Inbox".into())
+        );
+        assert_eq!(
+            parse("[new-notes]\nlocation = \"folder\"\nfolder = \"../ven\"").new_note_location(),
+            NewNoteLocation::Root
+        );
     }
 
     #[test]

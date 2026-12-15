@@ -112,14 +112,6 @@ impl Mobile {
         };
     }
 
-    /// Dotaz pod stromem (název nové poznámky, přejmenování, smazání) musí být vidět:
-    /// v kompaktním rozložení je strom v levém šuplíku, tak ho vysune.
-    pub fn reveal_tree(&mut self) {
-        if self.compact() {
-            self.drawer = Some(Side::Left);
-        }
-    }
-
     /// Zařadí dokončený dotyk podle posunu a délky od začátku.
     pub fn touch_ended(&mut self, point: Point, at: Instant) -> Touch {
         let Some((start, since)) = self.touch.take() else {
@@ -408,19 +400,17 @@ mod tests {
     }
 
     #[test]
-    fn a_tree_prompt_from_the_palette_opens_the_drawer() {
+    fn a_name_prompt_from_the_palette_keeps_the_drawer_closed() {
         let dir = vault_dir(&[("a.md", "A")]);
         let mut app = app();
         let _ = app.update(Message::OpenVault(dir.path().to_owned()));
         let _ = app.update(Message::WindowSized(Size::new(400.0, 800.0)));
         let _ = app.update(Message::OpenNote("a.md".into()));
         assert_eq!(app.mobile.drawer, None);
-        let _ = app.update(Message::MenuPick(
-            crate::app::MenuItem::NewNote,
-            String::new(),
-        ));
+        let _ = app.update(Message::NewEntry(true));
+        // Dialog je uprostřed okna, strom kvůli němu vysouvat netřeba.
         assert!(app.prompt.is_some());
-        assert_eq!(app.mobile.drawer, Some(Side::Left));
+        assert_eq!(app.mobile.drawer, None);
     }
 
     #[test]
