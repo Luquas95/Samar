@@ -283,6 +283,21 @@ fn indexes_the_fixture_vault() {
             .any(|b| b.path == "Odkazy.md")
     );
     assert!(index.tasks(false).unwrap().len() >= 25);
+    // Windows.md má BOM a CRLF: frontmatter (tag) i úkol se poznají (#212).
+    assert!(
+        index
+            .tags()
+            .unwrap()
+            .iter()
+            .any(|tag| tag.name == "windows")
+    );
+    assert!(
+        index
+            .tasks(false)
+            .unwrap()
+            .iter()
+            .any(|task| task.path == "Windows.md" && !task.text.contains('\r'))
+    );
 }
 
 fn copy_dir(from: &Path, to: &Path) {

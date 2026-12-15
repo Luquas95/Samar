@@ -352,7 +352,7 @@ fn read_and_parse(root: &Path, relative: &str) -> Option<Parsed> {
     let stamp = stamp_of(&meta)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).ok()?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let text = samar_core::normalized(&String::from_utf8_lossy(&bytes));
     let doc = samar_md::parse(&text);
     let title = doc
         .headings

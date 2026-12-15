@@ -23,6 +23,7 @@ mod property_types;
 mod recent;
 mod session;
 pub mod settings;
+mod text_format;
 mod timelog;
 mod tree;
 mod tree_style;
@@ -45,6 +46,7 @@ pub use path_list::PathList;
 pub use property_types::PropertyTypes;
 pub use recent::RecentVaults;
 pub use session::{Conflict, ContentHash, External, NoteSession, SaveError};
+pub use text_format::{TextFormat, normalized};
 pub use timelog::{
     TIMELOG_FILE, TaskTime, TimeEntry, TimeLog, WeekSummary, format_duration, weekday_index,
 };

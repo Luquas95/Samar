@@ -46,6 +46,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0040](0040-synchronizace-webdav.md) | Synchronizace vaultu přes WebDAV: plán podle hashů, 3-way merge, vlastní klient HTTP, šifrování | Přijato |
 | [0041](0041-android-sestaveni.md) | Android: sestavení APK, úpravy závislostí (Iced, trash, rfd, QuickJS) a omezení | Přijato |
 | [0042](0042-android-ime.md) | Android: vstup přes IME (GameActivity a úprava winitu) | Přijato |
+| [0043](0043-konce-radku-a-bom.md) | Konce řádků CRLF a BOM: normalizace při čtení, zachování při uložení | Přijato |
 
 ## Jak přidat ADR
 
