@@ -153,6 +153,8 @@ pub(crate) enum Message {
     CloseMenu,
     /// Volba z kontextového menu nad položkou `path`.
     MenuPick(MenuItem, String),
+    /// Nová poznámka (`true`) nebo složka do složky podle `[new-notes]`.
+    NewEntry(bool),
     PromptInput(String),
     PromptSubmit,
     PromptCancel,
@@ -443,7 +445,7 @@ pub(crate) struct Samar {
     graph: graph::GraphState,
     docs: docs::DocsState,
     integ: integrations::Integrations,
-    mobile: mobile::Mobile,
+    pub(crate) mobile: mobile::Mobile,
     sync: sync::SyncState,
     /// Stav nástěnek Kanban (zobrazení jako Markdown, tažená karta).
     board: board::BoardState,
@@ -864,14 +866,23 @@ impl Samar {
             }
             Message::ContextMenu(path) => {
                 self.menu = Some(path);
-                self.prompt = None;
+                if self.prompt.take().is_some() {
+                    self.editor.request_focus();
+                }
             }
             Message::CloseMenu => self.menu = None,
             Message::MenuPick(item, path) => return self.menu_pick(item, path),
+            // Enter z klávesnice Androidu nebo vložený text s koncem řádku: název se potvrdí,
+            // znak nového řádku do něj nepatří.
+            Message::PromptInput(text) if text.contains(['\n', '\r']) => {
+                self.prompt_input = text.replace(['\n', '\r'], "");
+                return self.prompt_submit();
+            }
             Message::PromptInput(text) => self.prompt_input = text,
+            Message::NewEntry(note) => return self.new_entry(note),
             Message::PromptSubmit => return self.prompt_submit(),
             Message::PromptCancel => {
-                if matches!(self.prompt.take(), Some(Prompt::Extract { .. })) {
+                if self.prompt.take().is_some() {
                     self.editor.request_focus();
                 }
                 self.prompt_input.clear();
@@ -1222,7 +1233,9 @@ impl Samar {
                 self.workspace = Some(workspace);
                 self.notice = None;
                 self.menu = None;
-                self.prompt = None;
+                if self.prompt.take().is_some() {
+                    self.editor.request_focus();
+                }
                 self.hover = None;
                 self.drag = None;
                 self.apply_vault_editor_mode();
@@ -1319,6 +1332,9 @@ impl Samar {
             }
             Key::Named(Named::Escape) if self.editor_menu.is_some() => {
                 Some(Message::CloseEditorMenu)
+            }
+            Key::Named(Named::Escape) if self.prompt.is_some() && self.overlay.is_none() => {
+                Some(Message::PromptCancel)
             }
             Key::Named(Named::Escape) if self.settings.is_some() && self.overlay.is_none() => {
                 Some(Message::Settings(settings::SettingsMessage::Close))
@@ -1554,6 +1570,9 @@ impl Samar {
         }
         if let Some(overlay) = &self.overlay {
             return stack![panes, self.overlay_view(overlay)].into();
+        }
+        if let Some(prompt) = &self.prompt {
+            return stack![panes, self.prompt_view(prompt)].into();
         }
         if let Some(window) = &self.settings {
             return stack![panes, self.settings_view(window)].into();
@@ -2196,6 +2215,40 @@ pub(crate) mod tests {
         drag(&mut app, "P", "P/Q");
         assert!(dir.path().join("P/Q/a.md").is_file());
         assert!(app.notice.is_some());
+    }
+
+    #[test]
+    fn new_note_goes_where_new_notes_location_says() {
+        let (dir, mut app) = open_vault_with(&[("P/a.md", "x")]);
+        // Výchozí je kořen vaultu, i když je otevřená poznámka v podsložce.
+        click(&mut app, "P/a.md");
+        let _ = app.update(Message::NewEntry(true));
+        let _ = app.update(Message::PromptInput("Kořen".into()));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(dir.path().join("Kořen.md").is_file());
+
+        fs::create_dir_all(dir.path().join(".samar")).unwrap();
+        fs::write(
+            dir.path().join(".samar/config.toml"),
+            "[new-notes]\nlocation = \"folder\"\nfolder = \"Inbox\"\n",
+        )
+        .unwrap();
+        app.workspace.as_mut().unwrap().reload_config();
+        let _ = app.update(Message::NewEntry(true));
+        // Enter z klávesnice Androidu přijde jako konec řádku v textu: potvrdí název.
+        let _ = app.update(Message::PromptInput("Nápad\n".into()));
+        assert!(dir.path().join("Inbox/Nápad.md").is_file());
+        assert!(app.prompt.is_none());
+    }
+
+    #[test]
+    fn names_with_control_characters_are_refused() {
+        let (dir, mut app) = open_vault_with(&[("a.md", "x")]);
+        let _ = app.update(Message::NewEntry(true));
+        let _ = app.update(Message::PromptInput("a\tb".into()));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(app.notice.as_deref().is_some_and(|n| n.contains("řídicí")));
+        assert!(!dir.path().join("a\tb.md").exists());
     }
 
     #[test]
