@@ -445,7 +445,14 @@ pub enum TaskRequest {
     Open { path: String, line: usize },
 }
 
-/// Co si stav editoru přenáší při načtení jiného textu (`replace_text`).
+/// Stav editoru tabu na pozadí (#211): text s historií undo, výběr a rolování.
+#[derive(Debug)]
+pub struct TabState {
+    editor: Editor,
+    scroll: Scroll,
+}
+
+/// Co si stav editoru přenáší při načtení jiného textu (`load_text`).
 struct Carried {
     images: Option<ImageLoader>,
     tasks: Arc<TaskSettings>,
@@ -723,8 +730,8 @@ impl EditorState {
 
     /// Nahradí celý obsah (načtení jiné poznámky nebo změna z disku). Historie undo se zahodí,
     /// kurzor zůstane co nejblíž původní pozici.
-    pub fn replace_text(&mut self, text: &str) {
-        let head = self.editor.selection().head;
+    /// Stav pro jiný text se stejným písmem, režimem a nastavením; kurzor na začátku.
+    fn rebuilt(&self, text: &str) -> Self {
         let mut fresh = Self {
             goal_x: None,
             ..Self::with_family(
@@ -745,8 +752,49 @@ impl EditorState {
         fresh.preview_delay = self.preview_delay;
         fresh.editor.set_indent_spaces(self.editor.indent_spaces());
         fresh.resize(self.viewport);
-        fresh.editor.set_selection(head, head);
-        fresh.keep_cursor_visible();
+        fresh
+    }
+
+    /// Načte jiný dokument: nová historie, kurzor na začátku, rolování nahoře (#211).
+    pub fn load_text(&mut self, text: &str) {
+        *self = self.rebuilt(text);
+    }
+
+    /// Načte změnu téhož dokumentu (soubor se změnil na disku). Změna je jedna vratná úprava,
+    /// historie undo, kurzor i rolování zůstanou.
+    pub fn replace_text(&mut self, text: &str) {
+        let mut editor = std::mem::take(&mut self.editor);
+        editor.set_text(text);
+        editor.drain_line_edits();
+        let scroll = self.buffer.scroll();
+        self.install(editor, scroll);
+    }
+
+    /// Odloží stav editoru tabu, který jde na pozadí; editor pak drží prázdný text.
+    pub fn park(&mut self) -> TabState {
+        let scroll = self.buffer.scroll();
+        let editor = std::mem::take(&mut self.editor);
+        self.load_text("");
+        TabState { editor, scroll }
+    }
+
+    /// Vrátí do editoru odložený stav tabu (text, historii, výběr a rolování).
+    pub fn restore(&mut self, tab: TabState) {
+        let TabState { mut editor, scroll } = tab;
+        editor.drain_line_edits();
+        self.install(editor, scroll);
+    }
+
+    /// Postaví sazbu pro text `editor` a převezme ho i s historií a výběrem.
+    fn install(&mut self, mut editor: Editor, scroll: Scroll) {
+        let mut fresh = self.rebuilt(&editor.text());
+        editor.set_indent_spaces(fresh.editor.indent_spaces());
+        fresh.editor = editor;
+        fresh.with_buffer(|buffer, fs, _, _| {
+            buffer.set_scroll(scroll);
+            clamp_scroll_line(buffer);
+            buffer.shape_until_scroll(fs, false);
+        });
         *self = fresh;
     }
 
