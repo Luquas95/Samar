@@ -2908,6 +2908,7 @@ version = "0.14.1"
 dependencies = [
  "iced_debug",
  "iced_program",
+ "jni",
  "log",
  "mundy",
  "rustc-hash 2.1.4",

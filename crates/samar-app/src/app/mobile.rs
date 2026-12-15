@@ -49,6 +49,8 @@ pub(crate) struct Mobile {
     pub drawer: Option<Side>,
     /// Kde a kdy se prst dotkl obrazovky.
     pub touch: Option<(Point, Instant)>,
+    /// Dotykové lišty (#203): na Androidu od startu, jinde po prvním dotyku.
+    pub touch_ui: bool,
 }
 
 impl Default for Mobile {
@@ -58,6 +60,7 @@ impl Default for Mobile {
             insets: Padding::ZERO,
             drawer: None,
             touch: None,
+            touch_ui: cfg!(target_os = "android"),
         }
     }
 }
@@ -193,7 +196,13 @@ impl Samar {
         )
         .padding([6, 14])
         .width(Length::Fill);
+        let bar: Element<'_, Message> = if self.touch_ui() {
+            self.touch_top_bar()
+        } else {
+            bar.into()
+        };
         let main: Element<'_, Message> = column![bar, self.area_view(Area::Editor)]
+            .push(self.touch_edit_bar())
             .width(Length::Fill)
             .height(Length::Fill)
             .into();
