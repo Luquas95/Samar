@@ -98,6 +98,10 @@ version = "0.30"
 features = ["rwh_06", "android-game-activity"]
 default-features = false
 
+# Samar: schránka na Androidu přes `ClipboardManager` (window_clipboard ji tam nemá).
+[target.'cfg(target_os = "android")'.dependencies.jni]
+version = "0.22"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies.wasm-bindgen-futures]
 version = "0.4"
 
