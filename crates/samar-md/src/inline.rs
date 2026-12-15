@@ -7,7 +7,7 @@ use crate::{BlockId, Document, Link, LinkKind, Tag};
 
 /// Odkaz z události `Link` / `Image`. Vrátí `None` u odkazů mimo vault (`https:`, `mailto:`…).
 pub(crate) fn markdown_link(dest: &str, image: bool, range: Range<usize>) -> Option<Link> {
-    if dest.is_empty() || has_scheme(dest) {
+    if dest.is_empty() || is_external(dest) {
         return None;
     }
     let decoded = percent_decode(dest);
@@ -30,7 +30,9 @@ pub(crate) fn markdown_link(dest: &str, image: bool, range: Range<usize>) -> Opt
     })
 }
 
-fn has_scheme(dest: &str) -> bool {
+/// Míří odkaz mimo vault? Má schéma (`https:`, `mailto:`…); jednopísmenné schéma je disk
+/// Windows (`C:`), to se nepočítá.
+pub fn is_external(dest: &str) -> bool {
     dest.split_once(':').is_some_and(|(scheme, _)| {
         scheme.len() > 1
             && scheme

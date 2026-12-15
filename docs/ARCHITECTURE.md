@@ -371,6 +371,12 @@ Naměřené hodnoty a postup měření: [PERFORMANCE.md](PERFORMANCE.md).
   ho přesune (s Ctrl zkopíruje), vybraný text jde do primárního výběru a prostřední tlačítko ho
   vloží. Historie undo má limit 1000 položek a 8 milionů znaků; linter mění jen změněný úsek
   (`EditorState::replace_text`), ne celý dokument.
+- **Odkazy mimo vault** (#215): `samar_md::Document::urls` drží `[text](https://…)`, `<…>`
+  a e-mailové autolinky (do indexu nejdou). Ctrl+klik (ve čtení klik) je otevře v systému
+  (`system::open_url`: `xdg-open`, na Androidu `Intent.ACTION_VIEW`). Odkaz na soubor, který Samar
+  nezobrazí, otevře výchozí aplikace (`system::open_file`). Povolená jsou jen schémata
+  `http(s)`, `mailto`, `tel`, `sms`, `geo`, `ftp` a pasivní druhy souborů (obrázky, kancelář
+  bez maker, zvuk, video, `zip`), nikdy soubor s právem spuštění. Otevírá se jen na akci uživatele.
 - **Zvýraznění** (`samar-md/src/highlight.rs`): zvýrazňuje se po řádcích a mezi řádky se přenáší jen
   stav (frontmatter, blok kódu, matematika, komentář). `Highlighter` si pamatuje stav na konci každého
   řádku a po úpravě přepočítá změněné řádky a dál jen dokud se stav mění. Do sazby se barvy dostanou
