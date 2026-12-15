@@ -9,6 +9,7 @@ use samar_core::{Conflict, TreeEntry};
 use crate::app::{Area, IndexStatus, MenuItem, Message, Prompt, Samar, tree};
 use crate::editor_view;
 use crate::editor_view::EditorState;
+use crate::icons::{self, Icon};
 use crate::style;
 use crate::tabs::Tabs;
 use crate::workspace::{Problem, Resolution, SplitDirection};
@@ -276,19 +277,23 @@ impl Samar {
             .workspace
             .as_ref()
             .map_or("", |workspace| workspace.sort().label());
+        let sort_button = button(
+            text(sort)
+                .font(self.ui_font.font)
+                .size(self.theme.font.size),
+        )
+        .padding(0)
+        .on_press(Message::CycleSort)
+        .style({
+            let theme = self.theme.clone();
+            move |_, status| style::flat_button(&theme, false, status)
+        });
         row![
             title,
-            button(
-                text(sort)
-                    .font(self.ui_font.font)
-                    .size(self.theme.font.size)
-            )
-            .padding(0)
-            .on_press(Message::CycleSort)
-            .style({
-                let theme = self.theme.clone();
-                move |_, status| style::flat_button(&theme, false, status)
-            })
+            self.with_tip(
+                sort_button,
+                format!("Řazení stromu: {sort} (klepnutím změnit)")
+            ),
         ]
         .spacing(8)
         .into()
@@ -739,24 +744,29 @@ impl Samar {
         let colors = &self.theme.colors;
         let size = self.theme.font.size;
         let font = self.ui_font.font;
-        let history = |label: &'static str, enabled: bool, message: Message| {
+        let history = |icon: Icon, tip: &str, enabled: bool, message: Message| {
             let theme = self.theme.clone();
-            let button = button(text(label).font(font).size(size))
-                .padding([2, 6])
+            let color = style::color(if enabled { colors.fg } else { colors.muted });
+            let button = button(icons::glyph(icon, color, size.round()))
+                .padding([3, 6])
                 .style(move |_, status| style::flat_button(&theme, false, status));
-            if enabled {
+            let button = if enabled {
                 button.on_press(message)
             } else {
-                button.style(move |_, _| button::Style {
-                    text_color: style::color(colors.muted),
-                    ..button::Style::default()
-                })
-            }
+                button.style(move |_, _| button::Style::default())
+            };
+            self.with_tip(button, tip.to_owned())
         };
         let mut bar = row![
-            history("‹", is_active && tabs.can_go_back(), Message::HistoryBack),
             history(
-                "›",
+                Icon::Back,
+                "Zpět v historii (Alt+←)",
+                is_active && tabs.can_go_back(),
+                Message::HistoryBack
+            ),
+            history(
+                Icon::Forward,
+                "Vpřed v historii (Alt+→)",
                 is_active && tabs.can_go_forward(),
                 Message::HistoryForward
             ),
@@ -798,14 +808,19 @@ impl Samar {
                 })
                 .style(move |_, status| style::flat_button(&theme, active, status));
             let theme = self.theme.clone();
-            let close = button(text("×").font(font).size(size))
-                .padding([2, 4])
-                .on_press(if is_active {
-                    Message::CloseTab(index)
-                } else {
-                    Message::OtherCloseTab(index)
-                })
-                .style(move |_, status| style::flat_button(&theme, false, status));
+            let close = button(icons::glyph(
+                Icon::Close,
+                style::color(colors.muted),
+                (size * 0.8).round(),
+            ))
+            .padding([4, 4])
+            .on_press(if is_active {
+                Message::CloseTab(index)
+            } else {
+                Message::OtherCloseTab(index)
+            })
+            .style(move |_, status| style::flat_button(&theme, false, status));
+            let close = self.with_tip(close, "Zavřít tab (Ctrl+W)".to_owned());
             list = list.push(row![open, close].align_y(iced::Alignment::Center));
         }
         let theme = self.theme.clone();
