@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-14** (večer), `main` = merge PR #193. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-15**, `main` = merge PR #199. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Hotovo (zmergováno)
 
@@ -53,6 +53,10 @@ Aktuální ke **2026-12-14** (večer), `main` = merge PR #193. Podrobnosti jsou 
 | #188 | `resvg` ve verzi typst-render (komentář v `samar-render`) a pravidlo v Dependabotu proti minor/major aktualizacím | #158 |
 | #189 | Workflow AppImage (`.github/workflows/appimage.yml`): sestavení na Ubuntu 22.04 (glibc 2.35), kontrola nejvyšší verze GLIBC, `.desktop` a ikony, artefakt; ověřeno spuštěním v headless Swayi na Archu | #36 |
 | #193 | Animované logo na úvodní obrazovce (iced canvas: kapka dopadne, rozběhnou se vlnky, ~1,6 s, pak statické) | #147 (část) |
+| #194 | Předávka po #182–#193 | |
+| #195 | `chacha20poly1305` 0.11 v `samar-sync` (místo Dependabot #191); formát `SAMARENC1` beze změny, test dešifruje soubor ze 0.10. **Zmergováno bez CI** (viz níže), lokálně testy a clippy `samar-sync`. | |
+| #196 | `tiny-skia` drží verzi iced (místo #190), pravidlo v Dependabotu. Bez CI, jen konfigurace. | |
+| #199 | **Aktualizace verzí závislostí pozastavené** (pokyn autora 2026-12-15): `open-pull-requests-limit: 0` u všech ekosystémů; Dependabot PR #192, #197, #198 zavřené. Neposouvat verze, dokud to autor nezruší. | |
 | #171 | IME na Androidu: GameActivity, `vendor/winit` (`Ime::Commit`/`Preedit`), AndroidX z `maven.lock` jako `classes.dex`, okraje relativně k povrchu, Enter/Tab z IME jako klávesy, hesla bez učení klávesnice. **Neověřeno na zařízení.** | #117 (otevřené) |
 
 ## Otevřené PR
@@ -60,6 +64,10 @@ Aktuální ke **2026-12-14** (večer), `main` = merge PR #193. Podrobnosti jsou 
 | PR | Co | Stav |
 |---|---|---|
 | – | žádné | |
+
+## Upozornění
+
+- **GitHub Actions nespouští joby** (od 2026-12-14 večer): „recent account payments have failed or your spending limit needs to be increased“. Vyřeší autor v Billing & plans. Do té doby ověřovat lokálně (fmt, clippy, testy) a po obnovení pustit CI na `main`.
 
 ## Další kroky (v tomto pořadí)
 
@@ -72,7 +80,8 @@ Každý krok je samostatná větev a PR z aktuálního `origin/main`.
    - Text se uloží po přepnutí do jiné aplikace i po zavření z přehledu a studeném startu (#108, #112).
    - Zbývá: #108 zámek obrazovky, #110 wikilink, šipka nadpisu, druhý prst, #111 velikost lišty a švihy na telefonu, #112 nová poznámka, mazání do `.samar/trash`, přejmenování a přesun, nastavení po restartu. Ověřit #162.
    **Pravidlo pro tablet uživatele (2026-12-12):** sahat jen na Samar. Neotevírat jiné aplikace (ani systémové Nastavení), nepoužívat přehled aplikací („Vymazat vše“, švihání karet), nezamykat displej tlačítkem napájení a neměnit nastavení systému ani klávesnice. Testy, které to vyžadují (přepnutí do jiné aplikace, zamčení, zavření z přehledu), udělá uživatel nebo je předem výslovně schválí.
-3. **Follow-up #117:** IME nevidí text editoru před místem, kde psaní začalo (buffer se maže při klepnutí do editoru), takže velké písmeno na začátku věty pozná jen v rámci nově psaného textu. Řešení = posílat okolní text editoru do stavu IME.
+3. **IME na desktopu (#34):** test s fcitx5 v headless Swayi nic nerozhodl, `wtype` mění klávesnice a text-input se nezapne. Ověřit ve skutečném sezení, postup v komentáři v #34.
+   **Follow-up #117:** IME nevidí text editoru před místem, kde psaní začalo (buffer se maže při klepnutí do editoru), takže velké písmeno na začátku věty pozná jen v rámci nově psaného textu. Řešení = posílat okolní text editoru do stavu IME.
 4. **Černá obrazovka po vypnutí a zapnutí displeje** (hlášení uživatele). Zatím není jasné, jestli na tabletu, nebo na Archu. Na Archu zkusit s #155. Po upřesnění založit issue.
 5. **#147:** zbývá ruční kontrola ikony okna a ve spouštěči na ploše s nainstalovaným balíčkem (světlé i tmavé pozadí). Headless Sway ikonu nezobrazuje.
 6. **#83 zbývající ruční testy:** ověřeno 2026-12-12 `agent.command`, `sync.interval`, šifrování a `allow-http` (lokální WebDAV), import filmů (po #176). Zbývá na uživateli: plynulost grafu 60 fps ve skutečném okně, zpětné otevření kresby v Obsidianu, Jira s účtem, synchronizace na skutečný Nextcloud a přes Tailscale.
