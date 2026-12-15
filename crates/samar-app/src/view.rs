@@ -33,7 +33,9 @@ fn note_name(path: &str) -> &str {
 impl Samar {
     pub(crate) fn area_view(&self, area: Area) -> Element<'_, Message> {
         match area {
-            Area::LeftPanel => self.left_panel(),
+            Area::LeftPanel => {
+                crate::pointer::right_press(self.left_panel(), Message::MenuPointer).into()
+            }
             Area::Editor => self.editor_area(),
             Area::RightPanel => self.right_panel(),
         }
@@ -215,9 +217,6 @@ impl Samar {
         match &self.workspace {
             Some(workspace) => {
                 body = body.push(self.tree_header(workspace.vault().name()));
-                if self.menu.as_deref() == Some("") {
-                    body = body.push(self.menu_view(""));
-                }
                 let active = workspace.note().map(|note| note.relative());
                 if !workspace.bookmarks().is_empty() {
                     body = body.push(self.bookmarks_view(workspace.bookmarks()));
@@ -225,9 +224,6 @@ impl Samar {
                 let mut rows = column![];
                 for entry in workspace.rows() {
                     rows = rows.push(self.tree_row(entry, active == Some(entry.path.as_str())));
-                    if self.menu.as_deref() == Some(entry.path.as_str()) {
-                        rows = rows.push(self.menu_view(&entry.path));
-                    }
                 }
                 let theme = self.theme.clone();
                 let base = self.theme();
@@ -373,54 +369,49 @@ impl Samar {
         .into()
     }
 
-    /// Kontextové menu rozbalené pod řádkem, na který se kliklo pravým tlačítkem.
-    fn menu_view(&self, path: &str) -> Element<'_, Message> {
+    /// Kontextové menu stromu, plovoucí u místa pravého kliku.
+    pub(crate) fn tree_menu_view(&self, path: &str) -> Element<'_, Message> {
         let is_dir = path.is_empty()
             || self
                 .workspace
                 .as_ref()
                 .is_some_and(|ws| ws.rows().iter().any(|r| r.path == path && r.is_dir));
-        let items: &[MenuItem] = match (path.is_empty(), is_dir) {
-            (true, _) => &[MenuItem::NewNote, MenuItem::NewFolder],
-            (false, true) => &[
+        let mut items: Vec<MenuItem> = match (path.is_empty(), is_dir) {
+            (true, _) => vec![MenuItem::NewNote, MenuItem::NewFolder],
+            (false, true) => vec![
                 MenuItem::FolderNote,
                 MenuItem::NewNote,
                 MenuItem::NewFolder,
                 MenuItem::Rename,
+                MenuItem::MoveTo,
+                MenuItem::CopyPath,
                 MenuItem::Trash,
                 MenuItem::Style,
             ],
-            (false, false) => &[
+            (false, false) => vec![
                 MenuItem::OpenInNewTab,
                 MenuItem::ToggleBookmark,
                 MenuItem::NewNote,
+                MenuItem::NewFolder,
+                MenuItem::Duplicate,
                 MenuItem::Rename,
+                MenuItem::MoveTo,
+                MenuItem::CopyPath,
                 MenuItem::Trash,
                 MenuItem::Style,
             ],
         };
-        let mut menu = column![].spacing(2);
-        for item in items {
-            menu = menu.push(self.link(
-                item.label().to_owned(),
-                false,
-                Message::MenuPick(*item, path.to_owned()),
+        if crate::system::HAS_FILE_MANAGER {
+            items.push(MenuItem::ShowInFileManager);
+        }
+        let mut menu = column![];
+        for item in &items {
+            menu = menu.push(self.menu_item(
+                item.label(),
+                Some(Message::MenuPick(*item, path.to_owned())),
             ));
         }
-        menu = menu.push(self.link("Zavřít".into(), false, Message::CloseMenu));
-        let border = style::color(self.theme.colors.border);
-        container(menu)
-            .padding([4, 8])
-            .width(Length::Fill)
-            .style(move |_| container::Style {
-                border: iced::Border {
-                    color: border,
-                    width: 1.0,
-                    radius: 0.0.into(),
-                },
-                ..container::Style::default()
-            })
-            .into()
+        self.floating_menu(menu, items.len(), self.menu_at, Message::CloseMenu)
     }
 
     /// Dialog uprostřed okna: název, potvrzení smazání, nebo výběr ikony a barvy.
