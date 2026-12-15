@@ -110,6 +110,7 @@ S=$(mktemp -d); cp -r fixtures/vault $S/vault
 HOME=$S/home XDG_CONFIG_HOME=$S/config XDG_STATE_HOME=$S/state XDG_DATA_HOME=$S/data \
   XDG_CACHE_HOME=$S/cache target/debug/samar $S/vault/README.md &
 $VP m 800 500 w 80 c          # pohyb a klik (souřadnice výstupu)
+$VP m 800 500 w 80 r          # klik pravým tlačítkem
 $VP m 800 500 w 80 s 4        # 4 kroky kolečka dolů (záporné nahoru)
 $VP m 400 300 d m 500 350 u   # tažení
 wtype -k Shift_L "text"       # psaní

@@ -1748,3 +1748,45 @@ fn a_long_note_is_colored_in_batches_and_ends_up_fully_colored() {
     assert_eq!(state.style_at(1400, 0).0, Some((1, 1, 1)));
     assert_eq!(state.style_at(1499, 0).0, Some((1, 1, 1)));
 }
+
+#[test]
+fn the_context_menu_keeps_a_selection_under_the_pointer() {
+    let mut state = state("foo bar\nbaz");
+    let point = Point::new(0.0, 3.0);
+    state.apply(Action::Click {
+        point,
+        kind: click::Kind::Double,
+        extend: false,
+    });
+    assert_eq!(state.selected_text().as_deref(), Some("foo"));
+    state.apply(Action::ContextMenu {
+        point,
+        window: point,
+    });
+    assert_eq!(state.selected_text().as_deref(), Some("foo"));
+    assert!(state.take_context_request().is_some());
+    // Mimo výběr přesune kurzor a výběr zruší.
+    state.apply(Action::ContextMenu {
+        point: Point::new(0.0, 30.0),
+        window: point,
+    });
+    assert_eq!(state.selected_text(), None);
+}
+
+#[test]
+fn dragging_after_a_double_click_keeps_the_word() {
+    let mut state = state("foo bar baz");
+    // Dvojklik na „bar“ (znak 5), pak tažení (chvění prstu) na začátek slova a dál vpravo.
+    let bar = Point::new(5.0 * 8.0 + 2.0, 3.0);
+    state.apply(Action::Click {
+        point: bar,
+        kind: click::Kind::Double,
+        extend: false,
+    });
+    let word = state.selected_text();
+    assert!(word.as_deref().is_some_and(|w| !w.trim().is_empty()));
+    state.apply(Action::Drag(Point::new(4.0 * 8.0, 3.0)));
+    assert_eq!(state.selected_text(), word);
+    state.apply(Action::Drag(Point::new(400.0, 3.0)));
+    assert!(state.selected_text().is_some_and(|t| t.ends_with("baz")));
+}

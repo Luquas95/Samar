@@ -202,6 +202,10 @@ impl Samar {
         content: impl Into<Element<'a, Message>>,
         tip: String,
     ) -> Element<'a, Message> {
+        // Prst nemá „najetí“: nápověda by po klepnutí zůstala viset nad tlačítkem.
+        if self.touch_ui() {
+            return content.into();
+        }
         tooltip(
             content,
             container(
