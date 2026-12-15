@@ -297,7 +297,7 @@ fn note_excerpt(vault: &Vault, path: &str) -> Option<String> {
         return None;
     }
     let absolute = vault.resolve_note(path).ok()?;
-    let text = std::fs::read_to_string(absolute).ok()?;
+    let text = samar_core::normalized(&std::fs::read_to_string(absolute).ok()?);
     let body = match text.strip_prefix("---\n") {
         Some(rest) => rest.split_once("\n---\n").map_or(rest, |(_, body)| body),
         None => &text,
