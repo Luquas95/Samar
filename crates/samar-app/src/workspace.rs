@@ -175,6 +175,9 @@ fn valid_name(name: &str) -> Result<&str, String> {
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
         return Err("Název nesmí být prázdný ani obsahovat lomítko.".into());
     }
+    if name.chars().any(char::is_control) {
+        return Err("Název nesmí obsahovat konec řádku ani jiné řídicí znaky.".into());
+    }
     if name.starts_with('.') {
         return Err("Název nesmí začínat tečkou (skryté položky se nezobrazují).".into());
     }
@@ -834,6 +837,19 @@ impl Workspace {
 
     pub fn note(&self) -> Option<&OpenNote> {
         self.note.as_ref()
+    }
+
+    /// Složka pro novou poznámku nebo složku mimo kontextové menu stromu (`[new-notes]`).
+    pub fn new_entry_parent(&self) -> String {
+        match self.config.new_note_location() {
+            samar_core::NewNoteLocation::Root => String::new(),
+            samar_core::NewNoteLocation::Current => self
+                .note
+                .as_ref()
+                .map(|note| parent_of(note.relative()).to_owned())
+                .unwrap_or_default(),
+            samar_core::NewNoteLocation::Folder(folder) => folder,
+        }
     }
 
     /// Má editor změny, které nejsou na disku?

@@ -48,6 +48,13 @@ const HIGHLIGHTS: &[(&str, &str)] = &[
     ("grey", "Šedá"),
 ];
 
+/// Kam se zakládá nová poznámka (`[new-notes] location`).
+const NEW_NOTE_LOCATIONS: &[(&str, &str)] = &[
+    ("root", "Kořen vaultu"),
+    ("current", "Složka aktivní poznámky"),
+    ("folder", "Pevná složka"),
+];
+
 /// Popisky akcí jádra, které nemají příkaz v paletě.
 const CORE_LABELS: [(&str, &str); 4] = [
     ("command-palette", "Paleta příkazů"),
@@ -74,6 +81,22 @@ pub(crate) fn core_schema() -> Vec<Setting> {
             description: "Režim, ve kterém se poznámky otevírají (pravidla [[editor.rule]] mají přednost).",
             kind: Kind::Choice(MODES),
             default: Value::Text("live-preview".to_owned()),
+        },
+        Setting {
+            key: "new-notes.location",
+            section: "files",
+            label: "Nové poznámky",
+            description: "Kam se zakládá nová poznámka z lišty, palety nebo Ctrl+N. Kontextové menu stromu zakládá vždy ve složce, na kterou se kliklo.",
+            kind: Kind::Choice(NEW_NOTE_LOCATIONS),
+            default: Value::Text("root".to_owned()),
+        },
+        Setting {
+            key: "new-notes.folder",
+            section: "files",
+            label: "Složka nových poznámek",
+            description: "Cesta od kořene vaultu pro volbu „Pevná složka“; chybějící složka se založí.",
+            kind: Kind::Text,
+            default: Value::Text(String::new()),
         },
         Setting {
             key: "formatting.colored-tags",
