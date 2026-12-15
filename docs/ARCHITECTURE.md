@@ -548,6 +548,13 @@ Rozhodnutí v [ADR 0019](adr/0019-vlastnosti-tagy-a-poznamky-slozek.md).
   ukáže jeho poznámky i s podtagy (`Lookup::TaggedFiles`). „Přejmenovat nebo sloučit“ přepíše
   tag ve všech poznámkách (`samar_index::rename_tag`: text i vlastnost `tags`, podtagy s rodičem,
   velikost písmen se nerozlišuje).
+- **Kontextové menu stromu** (pravé tlačítko) je plovoucí u ukazatele (`pointer::right_press`
+  hlásí polohu, `floating_menu` z `app/editor_menu.rs`): otevřít v novém tabu, záložka, nová
+  poznámka a složka, duplikovat (`Název 1.md`, `Vault::copy_file`), přejmenovat, přesunout do…
+  (výběr složky v paletě, `OverlayKind::MoveTarget`), kopírovat cestu, smazat, ikona a barva,
+  ukázat ve správci souborů (jen desktop, `system.rs`). Překryvy se chovají jednotně: menu
+  (stromu i editoru) zavře klik mimo, Escape i otevření palety nebo dialogu; Escape zavře vždy
+  ten nejvrchnější.
 - **Nová poznámka:** „+“ v hlavičce stromu a v liště, Ctrl+N (`new-note`) a paleta; složku
   zakládá „+▸“ a akce `new-folder` (bez zkratky). Název se zadává v dialogu uprostřed okna
   (stejně jako přejmenování a potvrzení smazání). Enter z klávesnice Androidu název potvrdí,

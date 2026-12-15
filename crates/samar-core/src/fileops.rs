@@ -49,6 +49,26 @@ impl Vault {
         fs::rename(&source, &target).map_err(|e| VaultError::io(&source, e))
     }
 
+    /// Zkopíruje soubor (ne složku) na volnou cestu `to`. Chybějící cílové složky se založí.
+    pub fn copy_file(&self, from: &str, to: &str) -> Result<(), VaultError> {
+        let source = self.resolve_inside(from)?;
+        let target = self.resolve_inside(to)?;
+        if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.is_file()) {
+            return Err(VaultError::Missing(from.to_owned()));
+        }
+        self.ensure_free(to)?;
+        create_parent(&target)?;
+        // `create_new` chrání před souborem, který mezitím vznikl.
+        let mut output = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|e| already_exists_or_io(to, &target, e))?;
+        let mut input = fs::File::open(&source).map_err(|e| VaultError::io(&source, e))?;
+        std::io::copy(&mut input, &mut output).map_err(|e| VaultError::io(&target, e))?;
+        Ok(())
+    }
+
     /// Přesune soubor nebo složku do koše systému (XDG Trash), nic nemaže trvale.
     pub fn trash(&self, relative: &str) -> Result<(), VaultError> {
         let path = self.resolve_inside(relative)?;
@@ -135,6 +155,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::open(dir.path()).unwrap();
         (dir, vault)
+    }
+
+    #[test]
+    fn copy_file_makes_a_new_file_and_refuses_existing_ones() {
+        let (dir, vault) = vault();
+        fs::write(dir.path().join("a.md"), "obsah").unwrap();
+        vault.copy_file("a.md", "Kopie/a 1.md").unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Kopie/a 1.md")).unwrap(),
+            "obsah"
+        );
+        assert!(vault.copy_file("a.md", "Kopie/a 1.md").is_err());
+        assert!(vault.copy_file("chybí.md", "b.md").is_err());
     }
 
     #[test]
