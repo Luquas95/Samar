@@ -110,7 +110,7 @@ statblocks = false
 - **Implementace** ([ADR 0024](adr/0024-registr-modulu.md)): `samar_core::{Module, Registry}`,
   vestavěné moduly v `samar-app/src/app/modules.rs`: `word-count` (vzor), `tasks`,
   `task-views`, `time`, `kanban`, `toc`, `outline`, `properties`, `tags`, `tables`,
-  `highlightr`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`,
+  `highlightr`, `toolbar`, `edit-toolbar`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`,
   `templates`, `daily-notes`, `calendar`, `linter`, `history`, `meta-edit`, `note-composer`,
   `importer`, `scripts`, `declarative`, `extensions`, `math`, `mermaid`, `columns`, `timeline`,
   `statblock`, `map`, `graph`.

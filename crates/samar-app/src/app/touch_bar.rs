@@ -11,9 +11,10 @@ use samar_md::Wrap;
 use super::format::FormatAction;
 use super::mobile::Side;
 use super::palette::OverlayKind;
-use super::{MenuItem, Message, Samar, keys};
+use super::{Area, MenuItem, Message, Samar, keys};
 use crate::editor_view::Action;
 use crate::style;
+use crate::workspace::SplitDirection;
 
 /// Nejmenší plocha tlačítka pro prst (Android doporučuje 48 dp).
 pub(crate) const TOUCH_TARGET: f32 = 48.0;
@@ -42,6 +43,15 @@ pub(crate) enum BarAction {
     Paste,
     SelectAll,
     HideKeyboard,
+    // Lišta nástrojů v širokém okně (#205).
+    Settings,
+    Mode(samar_core::EditorMode),
+    SplitRight,
+    SplitDown,
+    CloseGroup,
+    List,
+    Code,
+    Table,
 }
 
 impl BarAction {
@@ -57,6 +67,11 @@ impl BarAction {
                 | Self::Search
                 | Self::Commands
                 | Self::HideKeyboard
+                | Self::Settings
+                | Self::Mode(_)
+                | Self::SplitRight
+                | Self::SplitDown
+                | Self::CloseGroup
         )
     }
 }
@@ -90,8 +105,26 @@ impl Samar {
             self.editor.request_focus();
         }
         let message = match action {
+            BarAction::Tree if !self.mobile.compact() => Message::ToggleSidePanel(Area::LeftPanel),
+            BarAction::Panel if !self.mobile.compact() => {
+                Message::ToggleSidePanel(Area::RightPanel)
+            }
             BarAction::Tree => Message::Drawer(self.toggled_drawer(Side::Left)),
             BarAction::Panel => Message::Drawer(self.toggled_drawer(Side::Right)),
+            BarAction::Settings => Message::OpenSettings,
+            BarAction::Mode(mode) => {
+                self.set_note_mode(mode);
+                return Task::none();
+            }
+            BarAction::SplitRight => Message::Split(SplitDirection::Right),
+            BarAction::SplitDown => Message::Split(SplitDirection::Down),
+            BarAction::CloseGroup => Message::CloseGroup,
+            BarAction::List => return self.toggle_list(),
+            BarAction::Code => Message::Format(FormatAction::Wrap(Wrap::Code)),
+            BarAction::Table => match keys::message("table-insert") {
+                Some(message) => message,
+                None => return Task::none(),
+            },
             BarAction::Back => Message::HistoryBack,
             BarAction::Forward => Message::HistoryForward,
             BarAction::NewNote => Message::MenuPick(MenuItem::NewNote, String::new()),
@@ -104,10 +137,7 @@ impl Samar {
             BarAction::Bold => Message::Format(FormatAction::Wrap(Wrap::Bold)),
             BarAction::Italic => Message::Format(FormatAction::Wrap(Wrap::Italic)),
             BarAction::Link => Message::Format(FormatAction::Wrap(Wrap::Link)),
-            BarAction::Task => match keys::message("task-toggle") {
-                Some(message) => message,
-                None => return Task::none(),
-            },
+            BarAction::Task => return self.task_button(),
             BarAction::Heading => return self.cycle_heading(),
             BarAction::SelectAll => Message::Editor(Action::SelectAll),
             BarAction::Copy | BarAction::Cut => {
@@ -269,12 +299,7 @@ impl Samar {
 
     /// Editační lišta pod editorem; jen když jde psát do otevřené poznámky.
     pub(crate) fn touch_edit_bar(&self) -> Option<Element<'_, Message>> {
-        let open = self.workspace.as_ref().is_some_and(|w| w.note().is_some());
-        if !open
-            || self.overlay.is_some()
-            || !self.editor.is_editable()
-            || self.editor.is_suspended()
-        {
+        if !self.module_on(super::modules::EDIT_TOOLBAR) || !self.can_edit_from_bar() {
             return None;
         }
         let mut bar = row![].spacing(6).align_y(Alignment::Center);
@@ -282,6 +307,12 @@ impl Samar {
             bar = bar.push(self.bar_cell(label, action, false));
         }
         Some(self.bar_frame(bar.wrap().vertical_spacing(0.0).into()))
+    }
+
+    /// Jde psát do otevřené poznámky (a nic ji nepřekrývá)?
+    pub(crate) fn can_edit_from_bar(&self) -> bool {
+        let open = self.workspace.as_ref().is_some_and(|w| w.note().is_some());
+        open && self.overlay.is_none() && self.editor.is_editable() && !self.editor.is_suspended()
     }
 
     fn bar_frame<'a>(&self, content: Element<'a, Message>) -> Element<'a, Message> {
