@@ -32,6 +32,8 @@ pub struct Editor {
     line_edits: Vec<LineEdit>,
     /// Zvyšuje se při každé změně textu (i undo a redo); slouží k poznání neuložených změn.
     revision: u64,
+    /// Kolik mezer vloží Tab; 0 = tabulátor.
+    indent_spaces: usize,
 }
 
 impl Editor {
@@ -44,6 +46,24 @@ impl Editor {
 
     pub fn buffer(&self) -> &Buffer {
         &self.buffer
+    }
+
+    /// Tab vloží `spaces` mezer místo tabulátoru (0 = tabulátor).
+    pub fn set_indent_spaces(&mut self, spaces: usize) {
+        self.indent_spaces = spaces.min(8);
+    }
+
+    pub fn indent_spaces(&self) -> usize {
+        self.indent_spaces
+    }
+
+    /// Text jedné úrovně odsazení.
+    pub(crate) fn indent_unit(&self) -> String {
+        if self.indent_spaces == 0 {
+            "\t".to_owned()
+        } else {
+            " ".repeat(self.indent_spaces)
+        }
     }
 
     pub fn text(&self) -> String {

@@ -19,8 +19,11 @@ use super::modules::ModuleToggle;
 use super::{Message, Samar, keys};
 use crate::style;
 
+/// Předpona voleb, které se zapisují do `theme.toml` místo `config.toml`.
+const THEME_PREFIX: &str = "theme.";
+
 /// Pevné sekce okna (id, název).
-const SECTIONS: [(&str, &str); 7] = [
+const SECTIONS: [(&str, &str); 9] = [
     ("general", "Obecné"),
     ("editor", "Editor"),
     ("appearance", "Vzhled"),
@@ -28,6 +31,37 @@ const SECTIONS: [(&str, &str); 7] = [
     ("modules", "Moduly"),
     ("templates", "Šablony"),
     ("files", "Soubory"),
+    ("lists", "Seznamy"),
+    ("about", "O aplikaci"),
+];
+
+/// Volby se seznamem položek, které se upravují jako TOML: klíč, název a popis s ukázkou.
+pub(crate) const BLOCKS: &[(&str, &str, &str)] = &[
+    (
+        "toolbar.item",
+        "Lišta poznámky",
+        "Tlačítka lišty nad poznámkou, např. [[toolbar.item]] command = \"save\", label = \"Uložit\".",
+    ),
+    (
+        "editor.rule",
+        "Režim editoru podle složky",
+        "Např. [[editor.rule]] folder = \"Deník\", mode = \"reading\".",
+    ),
+    (
+        "templates.rule",
+        "Šablona podle složky",
+        "Např. [[templates.rule]] folder = \"Projekty\", template = \"Projekt\".",
+    ),
+    (
+        "tasks.status",
+        "Vlastní stavy úkolů",
+        "Např. [[tasks.status]] symbol = \"/\", name = \"Rozpracováno\", kind = \"in-progress\".",
+    ),
+    (
+        "extensions",
+        "Oprávnění rozšíření",
+        "Např. [extensions.název] read = true, write = false, network = false.",
+    ),
 ];
 
 const MODES: &[(&str, &str)] = &[
@@ -99,6 +133,100 @@ pub(crate) fn core_schema() -> Vec<Setting> {
             default: Value::Text(String::new()),
         },
         Setting {
+            key: "new-notes.link-format",
+            section: "files",
+            label: "Formát odkazů",
+            description: "Jak Samar vkládá odkaz na poznámku (např. po vyjmutí výběru do nové poznámky).",
+            kind: Kind::Choice(&[
+                ("wiki", "Wikilink [[Název]]"),
+                ("markdown", "Markdown [Název](cesta.md)"),
+            ]),
+            default: Value::Text("wiki".to_owned()),
+        },
+        Setting {
+            key: "editor.indent",
+            section: "editor",
+            label: "Odsazení",
+            description: "Kolik mezer vloží Tab; 0 = tabulátor.",
+            kind: Kind::Int { min: 0, max: 8 },
+            default: Value::Int(0),
+        },
+        Setting {
+            key: "editor.line-width",
+            section: "editor",
+            label: "Šířka řádku",
+            description: "Nejširší řádek textu v pixelech, editor se vycentruje; 0 = celá šířka panelu (méně než 200 také).",
+            kind: Kind::Int { min: 0, max: 4000 },
+            default: Value::Int(0),
+        },
+        Setting {
+            key: "editor.autosave-delay",
+            section: "editor",
+            label: "Automatické uložení",
+            description: "Za kolik milisekund po poslední úpravě se poznámka uloží (200–60000).",
+            kind: Kind::Int {
+                min: 200,
+                max: 60_000,
+            },
+            default: Value::Int(1000),
+        },
+        Setting {
+            key: "theme.preset",
+            section: "appearance",
+            label: "Téma",
+            description: "Výchozí barvy; vlastní barvy níže je přepíšou. Zapisuje se do theme.toml vaultu.",
+            kind: Kind::Choice(samar_theme::PRESETS),
+            default: Value::Text("amoled".to_owned()),
+        },
+        Setting {
+            key: "theme.font.ui",
+            section: "appearance",
+            label: "Písmo rozhraní",
+            description: "Název rodiny písma nainstalované v systému.",
+            kind: Kind::Text,
+            default: Value::Text("Liberation Sans".to_owned()),
+        },
+        Setting {
+            key: "theme.font.editor",
+            section: "appearance",
+            label: "Písmo editoru",
+            description: "Název rodiny písma pro text poznámek.",
+            kind: Kind::Text,
+            default: Value::Text("Liberation Sans".to_owned()),
+        },
+        Setting {
+            key: "theme.font.size",
+            section: "appearance",
+            label: "Velikost písma",
+            description: "Velikost písma rozhraní i editoru v pixelech.",
+            kind: Kind::Int { min: 8, max: 40 },
+            default: Value::Int(13),
+        },
+        Setting {
+            key: "theme.colors.accent",
+            section: "appearance",
+            label: "Barva zvýraznění",
+            description: "Aktivní prvky a nadpisy, zápis #rrggbb (prázdné = podle tématu).",
+            kind: Kind::Text,
+            default: Value::Text(String::new()),
+        },
+        Setting {
+            key: "theme.colors.fg",
+            section: "appearance",
+            label: "Barva textu",
+            description: "Zápis #rrggbb (prázdné = podle tématu).",
+            kind: Kind::Text,
+            default: Value::Text(String::new()),
+        },
+        Setting {
+            key: "theme.colors.bg",
+            section: "appearance",
+            label: "Barva pozadí",
+            description: "Zápis #rrggbb (prázdné = podle tématu).",
+            kind: Kind::Text,
+            default: Value::Text(String::new()),
+        },
+        Setting {
             key: "formatting.colored-tags",
             section: "appearance",
             label: "Barevné tagy",
@@ -140,6 +268,9 @@ pub(crate) enum SettingsMessage {
     Set(&'static str, Value),
     /// Návrat k výchozí hodnotě (odebrání ze souboru).
     Reset(&'static str),
+    /// Úprava textu seznamové volby (`BLOCKS`) a její uložení.
+    BlockEdit(&'static str, iced::widget::text_editor::Action),
+    BlockSave(&'static str),
     KeyDraft(&'static str, String),
     KeyCommit(&'static str),
     KeyReset(&'static str),
@@ -261,6 +392,10 @@ impl Samar {
         let Some(window) = &self.settings else {
             return;
         };
+        if let Some(theme_key) = key.strip_prefix(THEME_PREFIX) {
+            self.write_theme_setting(key, theme_key, value);
+            return;
+        }
         // Volby platné jen globálně se zapisují vždy do globálního souboru, ať je zvolený
         // kterýkoli cíl (do vaultu by se zapsaly zbytečně, ignorují se).
         let scope = if super::modules::global_only(key) {
@@ -287,6 +422,66 @@ impl Samar {
         }
     }
 
+    /// Volba `theme.*` jde do `theme.toml` vaultu, ne do `config.toml`; téma se hned přenačte.
+    fn write_theme_setting(&mut self, key: &'static str, theme_key: &str, value: Option<&Value>) {
+        let checked = match value {
+            Some(Value::Text(color)) if theme_key.starts_with("colors.") => color
+                .trim()
+                .parse::<samar_theme::Rgba>()
+                .map(|_| ())
+                .map_err(|_| format!("„{color}“ není barva ve tvaru #rrggbb.")),
+            _ => Ok(()),
+        };
+        let result = checked.and_then(|()| {
+            self.theme_file()
+                .ok_or_else(|| "Téma jde měnit jen s otevřeným vaultem.".to_owned())
+                .and_then(|file| write_value(&file, theme_key, value).map(|()| file))
+        });
+        match result {
+            Ok(file) => {
+                if let Some(window) = &mut self.settings {
+                    window.errors.remove(key);
+                    window.drafts.remove(key);
+                }
+                let theme = samar_theme::Theme::load_or_default(&file).map_err(|e| e.to_string());
+                self.apply_theme(theme);
+            }
+            Err(error) => {
+                if let Some(window) = &mut self.settings {
+                    window.errors.insert(key, error);
+                }
+            }
+        }
+    }
+
+    /// Soubor tématu, které aplikace používá (`theme.toml` vaultu, nebo z proměnné prostředí).
+    fn theme_file(&self) -> Option<std::path::PathBuf> {
+        self.theme_path.clone().filter(|_| self.workspace.is_some())
+    }
+
+    /// Hodnota volby `theme.*` z `theme.toml` (bez souboru nebo klíče výchozí).
+    fn theme_value(&self, setting: &Setting, theme_key: &str) -> (Value, Source) {
+        let table: Option<toml::Table> = self
+            .theme_file()
+            .and_then(|file| std::fs::read_to_string(file).ok())
+            .and_then(|text| toml::from_str(&text).ok());
+        let found = table
+            .as_ref()
+            .and_then(|table| lookup(table, theme_key))
+            .and_then(|value| {
+                // Velikost písma bývá v souboru desetinné číslo (13.0).
+                let value = match value {
+                    toml::Value::Float(size) => toml::Value::Integer(size.round() as i64),
+                    other => other.clone(),
+                };
+                setting.parse(&value).ok()
+            });
+        match found {
+            Some(value) => (value, Source::Vault),
+            None => (setting.default.clone(), Source::Default),
+        }
+    }
+
     pub(super) fn settings_message(&mut self, message: SettingsMessage) {
         let schema = self.schema();
         let Some(window) = &mut self.settings else {
@@ -300,9 +495,23 @@ impl Samar {
             SettingsMessage::Section(section) => {
                 window.section = section;
                 window.search.clear();
+                if section == "lists" {
+                    self.load_blocks();
+                }
             }
             SettingsMessage::Search(query) => window.search = query,
-            SettingsMessage::Scope(scope) => window.scope = scope,
+            SettingsMessage::Scope(scope) => {
+                window.scope = scope;
+                if window.section == "lists" {
+                    self.load_blocks();
+                }
+            }
+            SettingsMessage::BlockEdit(key, action) => {
+                if let Some(content) = self.settings_blocks.get_mut(key) {
+                    content.perform(action);
+                }
+            }
+            SettingsMessage::BlockSave(key) => self.save_block(key),
             SettingsMessage::Draft(key, value) => {
                 window.drafts.insert(key, value);
             }
@@ -452,13 +661,14 @@ impl Samar {
             match window.section {
                 "keys" => body = body.push(self.keys_editor(window)),
                 "modules" => body = body.push(self.modules_editor()),
+                "lists" => body = body.push(self.blocks_editor(window)),
+                "about" => body = body.push(self.about_view()),
                 section => {
                     let items: Vec<&Setting> =
                         schema.iter().filter(|s| s.section == section).collect();
                     if items.is_empty() {
                         let note = match section {
                             "templates" => "Modul Šablony je vypnutý (sekce Moduly).",
-                            "files" => "Volby souborů mají moduly (např. Poznámky složek).",
                             _ => "Žádné volby.",
                         };
                         body = body.push(self.label(note, colors.muted));
@@ -480,6 +690,20 @@ impl Samar {
             body = body.push(self.label(format!("Nalezeno: {}", found.len()), colors.muted));
             for setting in found {
                 body = body.push(self.setting_row(window, setting));
+            }
+            // Moduly se zapínají v sekci Moduly; hledání je najde také (#205).
+            let modules = self
+                .modules
+                .manifests()
+                .filter(|manifest| {
+                    [manifest.name, manifest.description, manifest.id]
+                        .iter()
+                        .any(|text| text.to_lowercase().contains(&search))
+                })
+                .count();
+            if modules > 0 {
+                body = body.push(self.label(format!("Moduly: {modules}"), colors.accent));
+                body = body.push(self.module_list(&search));
             }
         }
 
@@ -576,7 +800,9 @@ impl Samar {
         let key = setting.key;
         let global_only = super::modules::global_only(key);
         // Volba platná jen globálně: hodnota z vaultu se nezobrazí, protože se nepoužije (#136).
-        let (value, source) = if global_only {
+        let (value, source) = if let Some(theme_key) = key.strip_prefix(THEME_PREFIX) {
+            self.theme_value(setting, theme_key)
+        } else if global_only {
             layers.global_value(setting)
         } else {
             layers.value(setting)
@@ -655,6 +881,135 @@ impl Samar {
         item.into()
     }
 
+    /// Načte text seznamových voleb ze souboru zvoleného cíle (vault, nebo globální).
+    fn load_blocks(&mut self) {
+        let Some(scope) = self.settings.as_ref().map(|window| window.scope) else {
+            return;
+        };
+        let file = self.settings_target(scope);
+        self.settings_blocks.clear();
+        for (key, _, _) in BLOCKS {
+            let text = file
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|file| samar_core::settings::read_block(file, key))
+                .unwrap_or_else(|error| format!("# {error}\n"));
+            self.settings_blocks
+                .insert(key, iced::widget::text_editor::Content::with_text(&text));
+        }
+    }
+
+    /// Zapíše seznamovou volbu `key`; nesmyslné položky ohlásí přenačtení konfigurace.
+    fn save_block(&mut self, key: &'static str) {
+        let Some(scope) = self.settings.as_ref().map(|window| window.scope) else {
+            return;
+        };
+        let text = self
+            .settings_blocks
+            .get(key)
+            .map(iced::widget::text_editor::Content::text)
+            .unwrap_or_default();
+        let result = self
+            .settings_target(scope)
+            .and_then(|file| samar_core::settings::write_block(&file, key, &text));
+        match result {
+            Ok(()) => {
+                if let Some(window) = &mut self.settings {
+                    window.errors.remove(key);
+                }
+                self.reload_config();
+                self.load_blocks();
+            }
+            Err(error) => {
+                if let Some(window) = &mut self.settings {
+                    window.errors.insert(key, error);
+                }
+            }
+        }
+    }
+
+    /// Sekce Seznamy: víceřádková pole s TOML pro volby se seznamem položek.
+    fn blocks_editor<'a>(&'a self, window: &'a SettingsWindow) -> Element<'a, Message> {
+        let colors = &self.theme.colors;
+        let size = self.theme.font.size;
+        let mut body = column![self.label(
+            "Upravuje se TOML v souboru zvoleného cíle. „Uložit“ zkontroluje zápis; chybnou položku nahlásí a vynechá.",
+            colors.muted,
+        )]
+        .spacing(14);
+        for (key, label, description) in BLOCKS {
+            let Some(content) = self.settings_blocks.get(key) else {
+                continue;
+            };
+            let editor = iced::widget::text_editor(content)
+                .font(iced::Font::MONOSPACE)
+                .size(size)
+                .height(Length::Fixed(110.0))
+                .on_action(move |action| {
+                    Message::Settings(SettingsMessage::BlockEdit(key, action))
+                });
+            let mut item = column![
+                self.label(*label, colors.fg),
+                text(format!("{description} · {key}"))
+                    .font(self.ui_font.font)
+                    .size(size * 0.8)
+                    .color(style::color(colors.muted)),
+                editor,
+                self.link_small(
+                    "Uložit",
+                    true,
+                    Message::Settings(SettingsMessage::BlockSave(key))
+                ),
+            ]
+            .spacing(4);
+            if let Some(error) = window.errors.get(key) {
+                item = item.push(self.label(error.clone(), colors.error));
+            }
+            body = body.push(item);
+        }
+        body.into()
+    }
+
+    /// Sekce O aplikaci: verze, licence a cesty ke konfiguraci.
+    fn about_view(&self) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        let mut body = column![
+            self.label(
+                format!("Samar {}", env!("CARGO_PKG_VERSION")),
+                colors.accent
+            ),
+            self.label(
+                "Nativní poznámkový nástroj nad Markdownem. Licence MIT OR Apache-2.0.",
+                colors.fg,
+            ),
+        ]
+        .spacing(6);
+        if let Some(workspace) = &self.workspace {
+            let (global, vault) = workspace.config_files();
+            body = body.push(self.label(
+                format!("Nastavení vaultu: {}", vault.display()),
+                colors.muted,
+            ));
+            if let Some(global) = global {
+                body = body.push(self.label(
+                    format!("Globální nastavení: {}", global.display()),
+                    colors.muted,
+                ));
+            }
+        }
+        if let Some(theme) = &self.theme_path {
+            body = body.push(self.label(format!("Téma: {}", theme.display()), colors.muted));
+        }
+        body = body.push(self.link_small(
+            "Přehled klávesových zkratek",
+            false,
+            Message::Settings(SettingsMessage::Section("keys")),
+        ));
+        body =
+            body.push(self.link_small("Uživatelská příručka (README)", false, Message::OpenHelp));
+        body.into()
+    }
+
     /// Editor zkratek: akce zapnutých modulů a jádra, pole se zkratkou, kolize.
     fn keys_editor<'a>(&'a self, window: &'a SettingsWindow) -> Element<'a, Message> {
         let colors = &self.theme.colors;
@@ -708,13 +1063,23 @@ impl Samar {
     /// Sekce Moduly: přepínač, popis a závislosti každého modulu.
     fn modules_editor(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
-        let size = self.theme.font.size;
-        let mut list = column![self.label(
+        let intro = self.label(
             "Vypnutý modul se neinicializuje: jeho příkazy, panely a bloky zmizí. Vypnutí vypne i moduly, které na něm závisí.",
-            colors.muted
-        )]
-        .spacing(10);
-        for manifest in self.modules.manifests() {
+            colors.muted,
+        );
+        column![intro, self.module_list("")].spacing(10).into()
+    }
+
+    /// Přepínače modulů, jejichž název, popis nebo id obsahuje `search` (malými písmeny).
+    fn module_list(&self, search: &str) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        let size = self.theme.font.size;
+        let mut list = column![].spacing(10);
+        for manifest in self.modules.manifests().filter(|manifest| {
+            [manifest.name, manifest.description, manifest.id]
+                .iter()
+                .any(|text| text.to_lowercase().contains(search))
+        }) {
             let on = self.modules.is_enabled(manifest.id);
             let id = manifest.id;
             let theme = self.theme.clone();
@@ -773,6 +1138,7 @@ pub(crate) fn search_id() -> iced::widget::Id {
 mod tests {
     use super::*;
     use crate::app::tests::{app, vault_dir};
+    use std::fs;
 
     #[test]
     fn global_only_settings_ignore_the_vault_and_are_written_globally() {
@@ -791,7 +1157,7 @@ mod tests {
             (Value::Bool(false), Source::Default)
         );
         app.settings_message(SettingsMessage::Set("map.network", Value::Bool(true)));
-        let written = std::fs::read_to_string(&global).unwrap();
+        let written = fs::read_to_string(&global).unwrap();
         assert!(written.contains("network = true"), "{written}");
         let layers = app.workspace.as_ref().unwrap().layers().clone();
         assert_eq!(
@@ -817,6 +1183,107 @@ mod tests {
         app.graph.labels = true;
         app.settings_message(SettingsMessage::Set("tasks.done-date", Value::Bool(false)));
         assert!(app.graph.labels);
+    }
+
+    #[test]
+    fn appearance_goes_to_the_theme_file_and_applies_at_once() {
+        let dir = vault_dir(&[("a.md", "x")]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        let _ = app.open_settings();
+        let set = |app: &mut Samar, m| app.settings_message(m);
+        set(
+            &mut app,
+            SettingsMessage::Set("theme.preset", Value::Text("light".into())),
+        );
+        assert_eq!(
+            app.theme.colors.bg,
+            samar_theme::Rgba::rgb(0xff, 0xff, 0xff)
+        );
+        set(
+            &mut app,
+            SettingsMessage::Draft("theme.colors.accent", "zelená".into()),
+        );
+        set(&mut app, SettingsMessage::Commit("theme.colors.accent"));
+        assert!(
+            app.settings
+                .as_ref()
+                .unwrap()
+                .errors
+                .contains_key("theme.colors.accent")
+        );
+        set(
+            &mut app,
+            SettingsMessage::Draft("theme.colors.accent", "#123456".into()),
+        );
+        set(&mut app, SettingsMessage::Commit("theme.colors.accent"));
+        assert_eq!(
+            app.theme.colors.accent,
+            samar_theme::Rgba::rgb(0x12, 0x34, 0x56)
+        );
+        set(
+            &mut app,
+            SettingsMessage::Draft("theme.font.size", "16".into()),
+        );
+        set(&mut app, SettingsMessage::Commit("theme.font.size"));
+        assert!((app.theme.font.size - 16.0).abs() < f32::EPSILON);
+        let theme = fs::read_to_string(dir.path().join(".samar/theme.toml")).unwrap();
+        assert!(
+            theme.contains("preset = \"light\"") && theme.contains("#123456"),
+            "{theme}"
+        );
+        // Do config.toml se vzhled nezapisuje.
+        let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap_or_default();
+        assert!(!config.contains("theme"), "{config}");
+    }
+
+    #[test]
+    fn editor_options_and_lists_are_applied() {
+        let dir = vault_dir(&[("a.md", "x")]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        let _ = app.open_settings();
+        let set = |app: &mut Samar, m| app.settings_message(m);
+        set(
+            &mut app,
+            SettingsMessage::Draft("editor.indent", "2".into()),
+        );
+        set(&mut app, SettingsMessage::Commit("editor.indent"));
+        set(
+            &mut app,
+            SettingsMessage::Draft("editor.line-width", "700".into()),
+        );
+        set(&mut app, SettingsMessage::Commit("editor.line-width"));
+        assert_eq!(app.line_width, Some(700.0));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        app.editor.apply(crate::editor_view::Action::Indent);
+        assert!(
+            app.editor.editor().text().starts_with("  "),
+            "{:?}",
+            app.editor.editor().text()
+        );
+
+        set(&mut app, SettingsMessage::Section("lists"));
+        let content = app.settings_blocks.get_mut("editor.rule").unwrap();
+        *content = iced::widget::text_editor::Content::with_text(
+            "[[editor.rule]]\nfolder = \"Deník\"\nmode = \"reading\"\n",
+        );
+        set(&mut app, SettingsMessage::BlockSave("editor.rule"));
+        let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
+        assert!(
+            config.contains("[[editor.rule]]") && config.contains("Deník"),
+            "{config}"
+        );
+        let content = app.settings_blocks.get_mut("editor.rule").unwrap();
+        *content = iced::widget::text_editor::Content::with_text("homepage = \"x\"");
+        set(&mut app, SettingsMessage::BlockSave("editor.rule"));
+        assert!(
+            app.settings
+                .as_ref()
+                .unwrap()
+                .errors
+                .contains_key("editor.rule")
+        );
     }
 
     #[test]
@@ -852,7 +1319,7 @@ mod tests {
                 .errors
                 .contains_key("pomodoro.short-break")
         );
-        let config = std::fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
+        let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
         assert!(
             config.contains("# můj")
                 && config.contains("done-date = false")
@@ -883,7 +1350,7 @@ mod tests {
             SettingsMessage::Module(super::super::modules::TOC, false),
         );
         assert!(!app.module_on(super::super::modules::TOC));
-        std::fs::write(
+        fs::write(
             dir.path().join(".samar/config.toml"),
             "[pomodoro]\nwork = 0\n",
         )
