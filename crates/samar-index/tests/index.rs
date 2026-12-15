@@ -257,7 +257,7 @@ fn indexer_syncs_in_background_and_applies_watcher_events() {
             path: "obrazek.png".into(),
         },
     ]);
-    wait(&rx, |e| matches!(e, IndexEvent::Updated));
+    wait(&rx, |e| matches!(e, IndexEvent::Updated(_)));
     drop(indexer);
 
     let index = Index::open(&vault).unwrap();

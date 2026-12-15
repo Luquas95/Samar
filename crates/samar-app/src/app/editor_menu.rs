@@ -137,6 +137,16 @@ impl Samar {
         action: MenuAction,
         enabled: bool,
     ) -> Element<'a, Message> {
+        self.menu_item(label, enabled.then_some(Message::EditorMenu(action)))
+    }
+
+    /// Položka plovoucího menu; bez zprávy je zašedlá a nejde zvolit.
+    pub(crate) fn menu_item<'a>(
+        &self,
+        label: impl text::IntoFragment<'a>,
+        message: Option<Message>,
+    ) -> Element<'a, Message> {
+        let enabled = message.is_some();
         let theme = self.theme.clone();
         let entry = button(
             text(label)
@@ -155,14 +165,13 @@ impl Samar {
             }
             style
         });
-        if enabled {
-            entry.on_press(Message::EditorMenu(action)).into()
-        } else {
-            entry.into()
+        match message {
+            Some(message) => entry.on_press(message).into(),
+            None => entry.into(),
         }
     }
 
-    fn menu_rule(&self) -> Element<'_, Message> {
+    pub(crate) fn menu_rule(&self) -> Element<'_, Message> {
         let border = style::color(self.theme.colors.border);
         rule::horizontal(1)
             .style(move |_| rule::Style {
@@ -226,10 +235,21 @@ impl Samar {
             count += TABLE_ITEMS.len();
         }
 
+        self.floating_menu(items, count, menu.at, Message::CloseEditorMenu)
+    }
+
+    /// Plovoucí menu u bodu `at` (v okně) nad celým oknem; klik mimo pošle `close`.
+    pub(crate) fn floating_menu<'a>(
+        &'a self,
+        items: iced::widget::Column<'a, Message>,
+        count: usize,
+        at: Point,
+        close: Message,
+    ) -> Element<'a, Message> {
         let window = self.mobile.window;
         let height = (count as f32 * ITEM_HEIGHT + 16.0).min(window.height - 16.0);
-        let x = menu.at.x.min(window.width - MENU_WIDTH - 8.0).max(0.0);
-        let y = menu.at.y.min(window.height - height - 8.0).max(0.0);
+        let x = at.x.min(window.width - MENU_WIDTH - 8.0).max(0.0);
+        let y = at.y.min(window.height - height - 8.0).max(0.0);
         let theme = self.theme.clone();
         let base = self.theme();
         let panel = container(
@@ -264,8 +284,8 @@ impl Samar {
                 .width(Length::Fill)
                 .height(Length::Fill),
         )
-        .on_press(Message::CloseEditorMenu)
-        .on_right_press(Message::CloseEditorMenu)
+        .on_press(close.clone())
+        .on_right_press(close)
         .into()
     }
 }
