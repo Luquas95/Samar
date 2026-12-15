@@ -387,6 +387,12 @@ takže kurzor, výběr, hledání, více kurzorů i undo fungují beze změny. M
   k sazbě. Nový typ bloku = nová varianta `LineBlock` v `samar-md`, výška v `Styler::block_height`
   a kresba v `EditorState::decorations`.
 - **Režim** je vlastnost poznámky, viz [Režim poznámky a Current View](#režim-poznámky-a-current-view).
+- **Stav tabu** (#211): taby panelu sdílí jeden `EditorState`. `Workspace::show` stav odcházející
+  poznámky odloží (`EditorState::park` → `TabState`: `Editor` s historií undo a výběrem, rolování)
+  do `Workspace::tab_states` podle cesty a při návratu ho vrátí (`restore`). Stav se drží jen pro
+  poznámky v některém tabu (`prune_tab_states`). Jiná poznámka bez stavu začne kurzorem na
+  začátku (`load_text`). Změna souboru na disku se načte `replace_text` jako jedna vratná úprava
+  (`Editor::set_text`, mění jen rozdílný úsek), historie i rolování zůstanou.
 
 ### Režim poznámky a Current View
 

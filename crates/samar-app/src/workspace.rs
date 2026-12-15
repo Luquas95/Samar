@@ -1,7 +1,7 @@
 //! Otevřený vault a poznámka v editoru: ukládání, reakce na změny z disku a konflikty.
 //! Logika je tady bez UI, aby šla testovat na skutečných souborech.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use samar_core::{
@@ -11,7 +11,7 @@ use samar_core::{
 };
 use samar_index::rename_with_links;
 
-use crate::editor_view::{EditorState, ImageLoader};
+use crate::editor_view::{EditorState, ImageLoader, TabState};
 use crate::tabs::{Tabs, moved_path};
 
 /// Co brání uložení otevřené poznámky.
@@ -122,6 +122,8 @@ pub struct Workspace {
     /// Taby aktivního panelu; aktivní tab ukazuje na `note`, ostatní jsou uložené a načtou se
     /// při aktivaci.
     tabs: Tabs,
+    /// Stav editoru tabů na pozadí (obou panelů) podle cesty poznámky: kurzor, rolování, undo.
+    tab_states: HashMap<String, TabState>,
     /// Druhý panel, když je editor rozdělený.
     parked: Option<Group>,
     split: SplitDirection,
@@ -212,6 +214,7 @@ impl Workspace {
             note: None,
             tabs: Tabs::default(),
             parked: None,
+            tab_states: HashMap::new(),
             split: SplitDirection::Right,
             active_second: false,
             expanded: HashSet::new(),
@@ -750,7 +753,7 @@ impl Workspace {
         if open_inside {
             // Rozpracovaný text zmizí spolu se souborem, takže se ukládat nemá smysl.
             self.note = None;
-            editor.replace_text("");
+            editor.load_text("");
         }
         active_gone
     }
@@ -831,6 +834,16 @@ impl Workspace {
         editor: &mut EditorState,
     ) {
         self.tabs.rename(from, to);
+        let moved: Vec<(String, String)> = self
+            .tab_states
+            .keys()
+            .filter_map(|path| Some((path.clone(), moved_path(path, from, to)?)))
+            .collect();
+        for (old, new) in moved {
+            if let Some(state) = self.tab_states.remove(&old) {
+                self.tab_states.insert(new, state);
+            }
+        }
         let Some(note) = self.note.as_mut() else {
             return;
         };
@@ -1285,14 +1298,25 @@ impl Workspace {
             return Err("Poznámka je otevřená v druhém panelu.".into());
         }
         if is_view(relative) || samar_core::DocumentKind::of(relative).is_some() {
-            self.note = None;
-            editor.replace_text("");
+            self.park_note(editor);
+            editor.load_text("");
             editor.set_mode(self.config.editor_mode());
+            self.prune_tab_states();
             return Ok(());
         }
         let (session, text) =
             NoteSession::open(&self.vault, relative).map_err(|e| e.to_string())?;
-        editor.replace_text(&text);
+        self.park_note(editor);
+        match self.tab_states.remove(relative) {
+            Some(state) => {
+                editor.restore(state);
+                // Soubor se mohl mezitím změnit mimo Samar: změna je vratná úprava.
+                if editor.editor().text() != text {
+                    editor.replace_text(&text);
+                }
+            }
+            None => editor.load_text(&text),
+        }
         editor.set_mode(self.mode_for(relative, &text));
         self.note = Some(OpenNote {
             session,
@@ -1302,7 +1326,27 @@ impl Workspace {
         self.reveal(relative);
         self.recent.touch(relative, RECENT_LIMIT);
         self.save_lists();
+        self.prune_tab_states();
         Ok(())
+    }
+
+    /// Odloží stav editoru otevřené poznámky (je uložená) a zavře ji v aktivním panelu.
+    fn park_note(&mut self, editor: &mut EditorState) {
+        if let Some(note) = self.note.take() {
+            self.tab_states
+                .insert(note.relative().to_owned(), editor.park());
+        }
+    }
+
+    /// Zapomene stav poznámek, které už nejsou v žádném tabu.
+    fn prune_tab_states(&mut self) {
+        let open: HashSet<&str> = self
+            .tabs
+            .paths()
+            .chain(self.parked.iter().flat_map(|group| group.tabs.paths()))
+            .collect();
+        self.tab_states
+            .retain(|path, _| open.contains(path.as_str()));
     }
 
     /// Otevře poznámku v aktivním tabu (kroky zpět se zapamatují). Je-li už otevřená v jiném
@@ -1375,11 +1419,12 @@ impl Workspace {
                     );
                 }
                 self.note = None;
-                editor.replace_text("");
+                editor.load_text("");
             }
         }
         self.tabs = after;
         self.prune_empty_groups(editor);
+        self.prune_tab_states();
         Ok(())
     }
 

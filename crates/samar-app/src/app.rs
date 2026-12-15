@@ -1271,7 +1271,7 @@ impl Samar {
                 }
                 self.recent.add(&root);
                 self.save_recent();
-                self.editor.replace_text("");
+                self.editor.load_text("");
                 let (tx, rx) = mpsc::unbounded();
                 self.indexer = Some(Indexer::spawn(workspace.vault(), move |event| {
                     // Příjemce zanikl s předchozím vaultem, pak je odeslání zbytečné.
@@ -2895,5 +2895,49 @@ pub(crate) mod tests {
 
         let _ = app.update(Message::MenuPick(MenuItem::FolderNote, "Jiné".into()));
         assert_eq!(app.editor.editor().text(), "# Jiné\n");
+    }
+
+    #[test]
+    fn each_tab_keeps_its_cursor_scroll_and_undo() {
+        use crate::editor_view::Action;
+        let long: String = (0..300).map(|i| format!("řádek {i}\n")).collect();
+        let dir = vault_dir(&[("a.md", &long), ("b.md", "druhá\n")]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        app.editor.apply(Action::Resize(Size::new(600.0, 400.0)));
+        app.editor.select_range(40..40);
+        app.editor.apply(Action::Insert("X".into()));
+        app.editor.apply(Action::ScrollTo(0.5));
+        let scroll = app.editor.scrollbar().unwrap();
+        let _ = app.update(Message::OpenInNewTab("b.md".into()));
+        // Nově otevřená poznámka začíná na začátku, ne na pozici z předchozí poznámky.
+        assert_eq!(app.editor.editor().selection().head, 0);
+        assert_eq!(app.editor.scrollbar().map_or(0.0, |(start, _)| start), 0.0);
+        let _ = app.update(Message::ActivateTab(0));
+        assert_eq!(app.editor.editor().selection().head, 41);
+        let restored = app.editor.scrollbar().unwrap();
+        assert!(
+            (restored.0 - scroll.0).abs() < 0.01,
+            "{restored:?} {scroll:?}"
+        );
+        app.editor.apply(Action::Undo);
+        assert_eq!(app.editor.editor().text(), long);
+    }
+
+    #[test]
+    fn a_change_on_disk_can_be_undone() {
+        use crate::editor_view::Action;
+        let dir = vault_dir(&[("a.md", "jedna\n")]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        fs::write(dir.path().join("a.md"), "jedna\ndva\n").unwrap();
+        if let Some(workspace) = app.workspace.as_mut() {
+            workspace.resolve(Resolution::LoadFromDisk, &mut app.editor);
+        }
+        assert_eq!(app.editor.editor().text(), "jedna\ndva\n");
+        app.editor.apply(Action::Undo);
+        assert_eq!(app.editor.editor().text(), "jedna\n");
     }
 }

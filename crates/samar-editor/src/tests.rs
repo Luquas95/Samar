@@ -523,3 +523,22 @@ fn cut_removes_every_selection_and_returns_their_text() {
     assert_eq!(cut, "jedna\ndva");
     assert_eq!(editor.text(), "  tři");
 }
+
+#[test]
+fn set_text_is_one_undo_and_keeps_the_cursor_around_the_change() {
+    let mut editor = Editor::new("první\nprostřední\nposlední");
+    editor.set_selection(2, 2);
+    editor.insert("X");
+    editor.set_selection(20, 20);
+    editor.set_text("prXvní\nnový řádek\nposlední");
+    assert_eq!(editor.text(), "prXvní\nnový řádek\nposlední");
+    // Kurzor v posledním řádku se posune o rozdíl délky, zůstane ve slově „poslední“.
+    assert_eq!(
+        editor.selection().head,
+        20 + "nový řádek".chars().count() - "prostřední".chars().count()
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.text(), "prXvní\nprostřední\nposlední");
+    assert!(editor.undo());
+    assert_eq!(editor.text(), "první\nprostřední\nposlední");
+}

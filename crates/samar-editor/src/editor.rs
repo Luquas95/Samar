@@ -19,6 +19,12 @@ pub struct LineEdit {
     pub inserted_lines: usize,
 }
 
+/// Úsek změněný [`Editor::replace_changed`]: začátek a délka společného konce.
+struct Changed {
+    start: usize,
+    suffix: usize,
+}
+
 /// Editor jednoho dokumentu: text, výběr a historie změn.
 #[derive(Debug, Default)]
 pub struct Editor {
@@ -310,7 +316,46 @@ impl Editor {
         if count == 0 || new == old {
             return count;
         }
-        let new = normalize_newlines(&new).into_owned();
+        self.replace_changed(&old, &new);
+        count
+    }
+
+    /// Nahradí celý text textem `new` (např. změna souboru na disku) jednou úpravou, takže ji
+    /// jde vrátit a historie zůstane. Kurzor zůstane na své pozici (před změnou), nebo se
+    /// posune o rozdíl délky (za ní).
+    pub fn set_text(&mut self, new: &str) {
+        let old = self.text();
+        let new = normalize_newlines(new).into_owned();
+        if new == old {
+            return;
+        }
+        let selection = self.selection;
+        let old_len = old.chars().count();
+        let changed = self.replace_changed(&old, &new);
+        let new_len = self.buffer.len_chars();
+        let map = |index: usize| {
+            if index <= changed.start {
+                index
+            } else if index >= old_len - changed.suffix {
+                index + new_len - old_len
+            } else {
+                changed.start
+            }
+        };
+        self.extra.clear();
+        self.goal_column = None;
+        self.selection = clamp(
+            Selection {
+                anchor: map(selection.anchor),
+                head: map(selection.head),
+            },
+            new_len,
+        );
+    }
+
+    /// Nahradí jen úsek mezi první a poslední odlišností `old` a `new` (jedno undo).
+    fn replace_changed(&mut self, old: &str, new: &str) -> Changed {
+        let new = normalize_newlines(new).into_owned();
         let prefix = old
             .chars()
             .zip(new.chars())
@@ -332,7 +377,10 @@ impl Editor {
             .take(new_len - prefix - suffix)
             .collect();
         self.replace(prefix..old_len - suffix, &inserted, EditKind::Other);
-        count
+        Changed {
+            start: prefix,
+            suffix,
+        }
     }
 
     // ---- undo / redo ----
