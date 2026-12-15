@@ -37,6 +37,7 @@ pub use highlight::{
     MATH_LANGUAGE, MERMAID_LANGUAGE, MathSpan, NoteEmbed, Segment, State, Style, TagSpan, TaskBox,
     Tint, analyze_line, highlight_line, parse_color,
 };
+pub use inline::is_external;
 pub use kanban::{
     Board, Card, KANBAN_PROPERTY, Lane, add_card, add_lane, is_kanban, move_card, toggle_card,
 };
@@ -75,6 +76,16 @@ pub struct Document {
     pub tasks: Vec<Task>,
     /// Značky `^id` na konci bloků, cíle odkazů `[[poznámka#^id]]`.
     pub block_ids: Vec<BlockId>,
+    /// Odkazy mimo vault (`[text](https://…)`, `<https://…>`, `mailto:`); do indexu nepatří,
+    /// editor je otevře v systému (#215).
+    pub urls: Vec<ExternalLink>,
+}
+
+/// Odkaz mimo vault: adresa a rozsah zápisu v textu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalLink {
+    pub url: String,
+    pub range: Range<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,9 +208,25 @@ pub fn parse(text: &str) -> Document {
                         items.push(task.as_ref().map(|_| doc.tasks.len()));
                         doc.tasks.extend(task);
                     }
-                    MdTag::Link { dest_url, .. } => {
-                        doc.links
-                            .extend(inline::markdown_link(dest_url, false, range.clone()));
+                    MdTag::Link {
+                        dest_url,
+                        link_type,
+                        ..
+                    } => {
+                        if *link_type == pulldown_cmark::LinkType::Email {
+                            doc.urls.push(ExternalLink {
+                                url: format!("mailto:{dest_url}"),
+                                range: range.clone(),
+                            });
+                        } else if is_external(dest_url) {
+                            doc.urls.push(ExternalLink {
+                                url: dest_url.to_string(),
+                                range: range.clone(),
+                            });
+                        } else {
+                            doc.links
+                                .extend(inline::markdown_link(dest_url, false, range.clone()));
+                        }
                     }
                     MdTag::Image { dest_url, .. } => {
                         doc.links
