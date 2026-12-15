@@ -882,7 +882,9 @@ impl Samar {
             Message::TouchStarted(point, at) => self.mobile.touch = Some((point, at)),
             Message::TouchEnded(point, at) => {
                 match self.mobile.touch_ended(point, at) {
-                    mobile::Touch::Swipe(direction) if self.mobile.drawer.is_some() => {
+                    mobile::Touch::Swipe(direction)
+                        if self.mobile.drawer.is_some() || self.swipe_without_editor() =>
+                    {
                         self.mobile.swipe(direction);
                         self.drag = None;
                         return Task::none();
