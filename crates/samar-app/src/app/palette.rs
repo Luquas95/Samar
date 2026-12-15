@@ -357,12 +357,39 @@ pub(super) fn command_label(action: &str) -> Option<String> {
         .find(|c| c.action() == Some(action))
         .map(|c| c.label().to_owned())
         .or_else(|| {
+            EDIT_COMMANDS
+                .iter()
+                .find(|(id, _)| *id == action)
+                .map(|(_, label)| (*label).to_owned())
+        })
+        .or_else(|| {
             FORMAT_COMMANDS
                 .iter()
                 .find(|f| f.shortcut_action() == Some(action))
                 .map(|f| f.label())
         })
 }
+
+/// Editační příkazy (#214): akce mapy kláves a popisek; vykoná je `keys::message`.
+pub(crate) const EDIT_COMMANDS: [(&str, &str); 17] = [
+    ("move-line-up", "Editor: přesunout řádek nahoru"),
+    ("move-line-down", "Editor: přesunout řádek dolů"),
+    ("duplicate-line", "Editor: duplikovat řádek"),
+    ("delete-line", "Editor: smazat řádek"),
+    ("toggle-comment", "Editor: přepnout komentář %% %%"),
+    ("insert-link", "Editor: vložit odkaz [text](url)"),
+    ("heading-1", "Nadpis 1"),
+    ("heading-2", "Nadpis 2"),
+    ("heading-3", "Nadpis 3"),
+    ("heading-4", "Nadpis 4"),
+    ("heading-5", "Nadpis 5"),
+    ("heading-6", "Nadpis 6"),
+    ("heading-remove", "Nadpis: odebrat"),
+    ("list-bullet", "Seznam: odrážky"),
+    ("list-numbered", "Seznam: číslovaný"),
+    ("list-task", "Seznam: úkoly"),
+    ("code-block", "Editor: blok kódu"),
+];
 
 /// Příkazy formátování v paletě: zvýraznění, jeho odstranění a barvy textu.
 const FORMAT_COMMANDS: [FormatAction; 21] = [
@@ -393,6 +420,8 @@ const FORMAT_COMMANDS: [FormatAction; 21] = [
 enum Target {
     Note(String),
     Command(Command),
+    /// Editační příkaz (akce mapy kláves z `EDIT_COMMANDS`).
+    Edit(&'static str),
     /// Zvýraznění nebo barva textu výběru.
     Format(FormatAction),
     /// Příkaz tabulky.
@@ -800,6 +829,17 @@ impl Samar {
                         snippet: String::new(),
                     }
                 }))
+                .chain(EDIT_COMMANDS.iter().map(|(action, label)| Entry {
+                    target: Target::Edit(action),
+                    label: (*label).to_owned(),
+                    detail: self
+                        .keymap
+                        .shortcut(action)
+                        .map(ToString::to_string)
+                        .unwrap_or_default(),
+                    positions: Vec::new(),
+                    snippet: String::new(),
+                }))
                 .chain(FORMAT_COMMANDS.iter().map(|action| {
                     Entry {
                         target: Target::Format(*action),
@@ -842,6 +882,7 @@ impl Samar {
                 _ => self.module_on(super::modules::HIGHLIGHTR),
             },
             Target::Note(_)
+            | Target::Edit(_)
             | Target::Module(_)
             | Target::Emoji(_)
             | Target::Template(_)
@@ -916,6 +957,9 @@ impl Samar {
                 Task::none()
             }
             Some(Target::Command(command)) => self.update(command.message()),
+            Some(Target::Edit(action)) => {
+                super::keys::message(action).map_or_else(Task::none, |message| self.update(message))
+            }
             Some(Target::Format(action)) => self.update(Message::Format(*action)),
             Some(Target::Table(action)) => self.update(Message::Table(*action)),
             Some(Target::Task(command)) => self.update(Message::TaskCommand(*command)),
@@ -1131,6 +1175,7 @@ mod tests {
             .map(|entry| match &entry.target {
                 Target::Note(path) => path.clone(),
                 Target::Command(command) => command.label().to_owned(),
+                Target::Edit(action) => (*action).to_owned(),
                 Target::Format(action) => action.label(),
                 Target::Table(action) => action.label().to_owned(),
                 Target::Task(command) => command.label().to_owned(),

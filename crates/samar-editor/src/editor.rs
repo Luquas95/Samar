@@ -6,6 +6,8 @@ use crate::history::{Change, CharClass, EditKind, History};
 use crate::motion::{self, Movement};
 use crate::selection::Selection;
 
+mod lines;
+pub use lines::{ListKind, looks_like_url};
 mod multi;
 mod smart;
 
