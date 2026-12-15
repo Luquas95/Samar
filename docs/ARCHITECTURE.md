@@ -129,15 +129,22 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
 - **Schéma:** každá volba má klíč, typ, výchozí hodnotu, popis a sekci. Schéma registruje
   jádro i každý modul.
 - **Okno Nastavení** (Ctrl+,): generované ze schématu, s hledáním a okamžitým projevem změn.
-  - Sekce: Obecné, Editor, Vzhled, Zkratky, Moduly, Šablony, Soubory a sekce zapnutých modulů.
+  - Sekce: Obecné, Editor, Vzhled, Zkratky, Moduly, Šablony, Soubory, Seznamy, O aplikaci
+    a sekce zapnutých modulů. Hledání najde volby i moduly.
+  - Vzhled (`theme.preset`, `theme.font.*`, `theme.colors.*`) se zapisuje do `theme.toml`
+    vaultu, ne do `config.toml`; předvolby `samar_theme::PRESETS` (`amoled`, `light`).
+  - Seznamy: volby s polem tabulek (`toolbar.item`, `editor.rule`, `templates.rule`,
+    `tasks.status`, `extensions`) se upravují jako TOML (`settings::read_block`/`write_block`).
+  - O aplikaci: verze, licence, cesty ke konfiguraci a odkaz na příručku (F1 = přehled zkratek).
   - V sekci Moduly je seznam modulů s přepínačem, popisem a závislostmi.
   - V sekci Zkratky je editor s detekcí kolizí.
 - **Zápis:** `toml_edit`, zachová komentáře a pořadí. Ruční úprava souboru se projeví
   živě, neplatná hodnota = varování + výchozí hodnota.
 - **Implementace** ([ADR 0025](adr/0025-schema-nastaveni-vrstvy-a-migrace.md)):
   `samar_core::settings` (schéma `Setting`, vrstvy `Layers`, `write_value`, `validate`,
-  `migrate`), okno `app/settings.rs`. Volby jádra: `homepage`, `editor.mode`,
-  `formatting.colored-tags`, `formatting.default-highlight`, `new-notes.location`,
+  `migrate`), okno `app/settings.rs`. Volby jádra: `homepage`, `editor.mode`, `editor.indent`,
+  `editor.line-width`, `editor.autosave-delay`,
+  `formatting.colored-tags`, `formatting.default-highlight`, `new-notes.location`, `new-notes.link-format`,
   `new-notes.folder`; volby modulů registruje modul
   (`ModuleCtx::setting`): `tasks.*`, `pomodoro.*`, `links.preview-delay`, `folder-notes.*`,
   `templates.*`, `daily-notes.*`, `weekly-notes.*`, `monthly-notes.*`, `linter.*`, `history.*`.

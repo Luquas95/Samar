@@ -132,7 +132,7 @@ impl Editor {
         if selection.is_empty() && prefix.marked && prefix.chars == line_len && column == line_len {
             // Prázdná položka: Enter ji ukončí (odsazenou jen o úroveň vrátí).
             return if prefix.indent > 0 {
-                let removed = outdent_chars(&text);
+                let removed = outdent_chars(&text, self.indent_spaces.max(4));
                 Edit {
                     range: line_start..line_start + removed,
                     text: String::new(),
@@ -156,8 +156,9 @@ impl Editor {
 
     /// Tab: na řádku seznamu nebo při výběru přes víc řádků odsadí řádky, jinak vloží tabulátor.
     pub fn indent(&mut self) {
+        let unit = self.indent_unit();
         if self.has_multiple_cursors() {
-            self.insert("\t");
+            self.insert(&unit);
             return;
         }
         let selection = self.selection;
@@ -165,7 +166,7 @@ impl Editor {
         let last = self.buffer.line_of(selection.end());
         let in_list = parse_prefix(&self.buffer.line_text(first)).marked;
         if first == last && !in_list {
-            self.insert("\t");
+            self.insert(&unit);
             return;
         }
         self.shift_lines(first, last, true);
@@ -186,8 +187,10 @@ impl Editor {
     fn shift_lines(&mut self, first: usize, last: usize, add: bool) {
         let begin = self.buffer.line_start(first);
         let end = self.buffer.line_start(last) + self.buffer.line_len_chars(last);
+        let unit = self.indent_unit();
+        let unit_chars = unit.chars().count();
         let mut out = String::new();
-        // Změna délky každého řádku (+1 přidaný tabulátor, záporně odebraná mezera nebo tabulátor).
+        // Změna délky každého řádku (+ přidané odsazení, záporně odebrané mezery nebo tabulátor).
         let mut deltas: Vec<isize> = Vec::new();
         for line in first..=last {
             let text = self.buffer.line_text(line);
@@ -195,14 +198,14 @@ impl Editor {
                 out.push('\n');
             }
             if add {
-                let tab = usize::from(!text.is_empty());
-                if tab == 1 {
-                    out.push('\t');
+                let added = if text.is_empty() { 0 } else { unit_chars };
+                if added > 0 {
+                    out.push_str(&unit);
                 }
-                deltas.push(tab as isize);
+                deltas.push(added as isize);
                 out.push_str(&text);
             } else {
-                let removed = outdent_chars(&text);
+                let removed = outdent_chars(&text, unit_chars.max(4));
                 deltas.push(-(removed as isize));
                 out.extend(text.chars().skip(removed));
             }
@@ -352,10 +355,10 @@ impl Editor {
 }
 
 /// Kolik znaků odsazení se při zmenšení odebere: jeden tabulátor, nebo nejvýše čtyři mezery.
-fn outdent_chars(line: &str) -> usize {
+fn outdent_chars(line: &str, spaces: usize) -> usize {
     match line.chars().next() {
         Some('\t') => 1,
-        Some(' ') => line.chars().take(4).take_while(|c| *c == ' ').count(),
+        Some(' ') => line.chars().take(spaces).take_while(|c| *c == ' ').count(),
         _ => 0,
     }
 }
@@ -372,6 +375,24 @@ mod tests {
 
     fn end(text: &str) -> Editor {
         editor(text, text.chars().count())
+    }
+
+    #[test]
+    fn tab_inserts_spaces_when_asked() {
+        let mut editor = editor("text", 0);
+        editor.set_indent_spaces(2);
+        editor.indent();
+        assert_eq!(editor.text(), "  text");
+        let mut editor = editor_list();
+        editor.set_indent_spaces(4);
+        editor.indent();
+        assert_eq!(editor.text(), "    - a");
+        editor.outdent();
+        assert_eq!(editor.text(), "- a");
+    }
+
+    fn editor_list() -> Editor {
+        editor("- a", 3)
     }
 
     #[test]

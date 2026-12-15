@@ -118,10 +118,13 @@ pub(crate) enum Command {
     NewExcalidraw,
     NewDrawIo,
     Settings,
+    Shortcuts,
+    UserGuide,
+    About,
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 49] = [
+    pub(crate) const ALL: [Self; 52] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -171,6 +174,9 @@ impl Command {
         Self::NewExcalidraw,
         Self::NewDrawIo,
         Self::Settings,
+        Self::Shortcuts,
+        Self::UserGuide,
+        Self::About,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -224,6 +230,9 @@ impl Command {
             Self::NewExcalidraw => "Nová kresba Excalidraw",
             Self::NewDrawIo => "Nový diagram draw.io",
             Self::Settings => "Nastavení…",
+            Self::Shortcuts => "Nápověda: klávesové zkratky",
+            Self::UserGuide => "Nápověda: uživatelská příručka",
+            Self::About => "O aplikaci",
         }
     }
 
@@ -276,6 +285,9 @@ impl Command {
             Self::NewExcalidraw => "new-excalidraw",
             Self::NewDrawIo => "new-drawio",
             Self::Settings => "settings",
+            Self::Shortcuts => "help-shortcuts",
+            Self::UserGuide => "user-guide",
+            Self::About => "about",
             _ => return None,
         })
     }
@@ -331,6 +343,9 @@ impl Command {
             Self::NewExcalidraw => Message::NewDocument(DocumentKind::Excalidraw),
             Self::NewDrawIo => Message::NewDocument(DocumentKind::DrawIo),
             Self::Settings => Message::OpenSettings,
+            Self::Shortcuts => Message::SettingsSection("keys"),
+            Self::UserGuide => Message::OpenHelp,
+            Self::About => Message::SettingsSection("about"),
         }
     }
 }
