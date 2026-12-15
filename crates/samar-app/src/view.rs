@@ -609,14 +609,15 @@ impl Samar {
             let colors = self.editor_colors(text, cursor);
             if is_active {
                 let widget = editor_view::editor(editor, colors, Message::Editor);
-                match self
+                // Editor je ve `stack` vždy, i bez vyskakovacího okna: kdyby se kvůli liště nad
+                // výběrem přesunul ve stromu prvků, Iced by mu založil nový stav a rozpracované
+                // tažení výběru by skončilo po prvním pohybu myši.
+                let popup = self
                     .completion_popup()
                     .or_else(|| self.preview_popup())
                     .or_else(|| self.selection_toolbar())
-                {
-                    Some(popup) => iced::widget::stack![widget, popup].into(),
-                    None => widget,
-                }
+                    .unwrap_or_else(|| Space::new().width(Length::Shrink).into());
+                iced::widget::stack![widget, popup].into()
             } else {
                 editor_view::editor(editor, colors, Message::OtherEditor)
             }

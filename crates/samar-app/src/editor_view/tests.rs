@@ -1790,3 +1790,22 @@ fn dragging_after_a_double_click_keeps_the_word() {
     state.apply(Action::Drag(Point::new(400.0, 3.0)));
     assert!(state.selected_text().is_some_and(|t| t.ends_with("baz")));
 }
+
+#[test]
+fn the_scrollbar_follows_and_moves_the_view() {
+    assert_eq!(state("krátká poznámka").scrollbar(), None);
+    let text: String = (0..200).map(|i| format!("řádek {i}\n")).collect();
+    let mut state = state(&text);
+    let (start, size) = state.scrollbar().expect("dlouhá poznámka má posuvník");
+    assert_eq!(start, 0.0);
+    assert!(size > 0.0 && size < 0.2, "{size}");
+    state.apply(Action::ScrollTo(0.5));
+    let (start, _) = state.scrollbar().expect("posuvník");
+    assert!((start - 0.5).abs() < 0.02, "{start}");
+    // Až na konec: poslední řádek zůstane dole, ne nahoře nad prázdnou plochou.
+    state.apply(Action::ScrollTo(1.0));
+    let (start, size) = state.scrollbar().expect("posuvník");
+    assert!(start + size > 0.98 && start < 0.99, "{start} {size}");
+    state.apply(Action::ScrollTo(0.0));
+    assert_eq!(state.scrollbar().map(|(start, _)| start), Some(0.0));
+}
