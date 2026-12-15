@@ -109,6 +109,14 @@ impl Mobile {
         };
     }
 
+    /// Dotaz pod stromem (název nové poznámky, přejmenování, smazání) musí být vidět:
+    /// v kompaktním rozložení je strom v levém šuplíku, tak ho vysune.
+    pub fn reveal_tree(&mut self) {
+        if self.compact() {
+            self.drawer = Some(Side::Left);
+        }
+    }
+
     /// Zařadí dokončený dotyk podle posunu a délky od začátku.
     pub fn touch_ended(&mut self, point: Point, at: Instant) -> Touch {
         let Some((start, since)) = self.touch.take() else {
@@ -137,6 +145,26 @@ impl Mobile {
 }
 
 impl Samar {
+    /// Švihnutí, které nepřišlo přes editor: domovská obrazovka a seznamy (úkoly, agent, média)
+    /// editor nemají, takže gesto rozpozná aplikace. Graf, plátna, dokumenty a nástěnky mají
+    /// tažení prstem vlastní, tam švihnutí šuplík neotevírá.
+    pub(super) fn swipe_without_editor(&self) -> bool {
+        let Some(workspace) = &self.workspace else {
+            return false;
+        };
+        if workspace.note().is_some() {
+            return false;
+        }
+        matches!(
+            workspace.tabs().active_path(),
+            None | Some(
+                "" | crate::workspace::TASKS_VIEW
+                    | crate::workspace::AGENT_VIEW
+                    | crate::workspace::MEDIA_VIEW
+            )
+        )
+    }
+
     /// Cesta aktivního tabu (pro poznání, že se přepnula poznámka).
     pub(super) fn active_tab(&self) -> Option<String> {
         self.workspace
@@ -334,6 +362,56 @@ mod tests {
         let _ = app.update(Message::TouchEnded(at, start + Duration::from_millis(800)));
         assert_eq!(app.menu.as_deref(), Some("a.md"));
         assert!(app.drag.is_none());
+    }
+
+    #[test]
+    fn a_swipe_on_the_home_screen_opens_the_drawer() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::WindowSized(Size::new(400.0, 800.0)));
+        let _ = app.update(Message::OpenHome);
+        assert!(app.workspace.as_ref().is_some_and(|w| w.note().is_none()));
+        let start = Instant::now();
+        let _ = app.update(Message::TouchStarted(Point::new(60.0, 300.0), start));
+        let _ = app.update(Message::TouchEnded(
+            Point::new(300.0, 305.0),
+            start + Duration::from_millis(200),
+        ));
+        assert_eq!(app.mobile.drawer, Some(Side::Left));
+    }
+
+    #[test]
+    fn a_swipe_over_the_editor_is_left_to_the_editor() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::WindowSized(Size::new(400.0, 800.0)));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        let start = Instant::now();
+        let _ = app.update(Message::TouchStarted(Point::new(60.0, 300.0), start));
+        let _ = app.update(Message::TouchEnded(
+            Point::new(300.0, 305.0),
+            start + Duration::from_millis(200),
+        ));
+        // Švihnutí v editoru hlásí widget editoru (Action::Swipe), aplikace ho nezdvojí.
+        assert_eq!(app.mobile.drawer, None);
+    }
+
+    #[test]
+    fn a_tree_prompt_from_the_palette_opens_the_drawer() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::WindowSized(Size::new(400.0, 800.0)));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        assert_eq!(app.mobile.drawer, None);
+        let _ = app.update(Message::MenuPick(
+            crate::app::MenuItem::NewNote,
+            String::new(),
+        ));
+        assert!(app.prompt.is_some());
+        assert_eq!(app.mobile.drawer, Some(Side::Left));
     }
 
     #[test]

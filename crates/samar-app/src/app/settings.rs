@@ -622,7 +622,8 @@ impl Samar {
                 .font(self.ui_font.font)
                 .size(size * 0.8)
                 .color(style::color(colors.muted)),
-            controls,
+            // Na úzkém displeji (telefon) se odkaz „Výchozí“ zalomí pod pole, jinak by byl uříznutý.
+            controls.wrap().vertical_spacing(4.0),
         ]
         .spacing(3);
         if let Some(error) = window.errors.get(key) {

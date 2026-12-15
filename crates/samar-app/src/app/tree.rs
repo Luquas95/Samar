@@ -95,6 +95,7 @@ impl Samar {
                 | Prompt::Extract { .. }
         );
         self.prompt = Some(prompt);
+        self.mobile.reveal_tree();
         if text_prompt {
             Task::done(Message::Focus(prompt_id()))
         } else {
