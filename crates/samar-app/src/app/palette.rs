@@ -46,6 +46,8 @@ pub(crate) enum OverlayKind {
     MergeTarget,
     /// Soubor, který se přidá jako karta na plátno.
     CanvasCard,
+    /// Cílová složka pro „Přesunout do…“ v menu stromu.
+    MoveTarget,
 }
 
 impl OverlayKind {
@@ -59,6 +61,7 @@ impl OverlayKind {
             Self::History => "Vybrat verzi k obnovení…",
             Self::MergeTarget => "Sloučit do poznámky…",
             Self::CanvasCard => "Přidat na plátno soubor…",
+            Self::MoveTarget => "Přesunout do složky…",
         }
     }
 }
@@ -390,6 +393,8 @@ enum Target {
     Snapshot(std::path::PathBuf),
     /// Poznámka, do které se otevřená sloučí.
     MergeInto(String),
+    /// Cílová složka přesunu (`""` = kořen vaultu).
+    MoveInto(String),
     /// Soubor, který se přidá na plátno.
     CanvasCard(String),
 }
@@ -425,6 +430,8 @@ pub(crate) struct Overlay {
     search_id: u64,
     /// Fulltext čeká na odpověď indexu.
     waiting: bool,
+    /// První viditelný výsledek (kolečko myši); vybraný řádek zůstává vždy vidět.
+    first: usize,
 }
 
 impl Overlay {
@@ -437,6 +444,7 @@ impl Overlay {
             results: Vec::new(),
             search_id: 0,
             waiting: false,
+            first: 0,
         };
         overlay.refresh();
         overlay
@@ -490,6 +498,10 @@ impl Overlay {
         self.selected = 0;
     }
 
+    pub(super) fn overlay_scroll_rows(&mut self, rows: isize) {
+        self.scroll(rows);
+    }
+
     fn move_selection(&mut self, delta: isize) {
         let len = self.results.len();
         if len == 0 {
@@ -498,6 +510,26 @@ impl Overlay {
         let len = isize::try_from(len).unwrap_or(isize::MAX);
         let current = isize::try_from(self.selected).unwrap_or(0);
         self.selected = usize::try_from((current + delta).rem_euclid(len)).unwrap_or(0);
+        self.first = self.window_start();
+    }
+
+    /// První viditelný řádek: podle posunu kolečkem, ale tak, aby vybraný řádek byl vidět.
+    fn window_start(&self) -> usize {
+        self.first
+            .clamp((self.selected + 1).saturating_sub(VISIBLE), self.selected)
+    }
+
+    /// Posun seznamu kolečkem o `rows` řádků; výběr se posune s ním, aby zůstal vidět.
+    fn scroll(&mut self, rows: isize) {
+        let len = self.results.len();
+        let last_first = len.saturating_sub(VISIBLE);
+        let start = isize::try_from(self.window_start()).unwrap_or(0);
+        let first = usize::try_from((start + rows).max(0))
+            .unwrap_or(0)
+            .min(last_first);
+        self.first = first;
+        let last_visible = (first + VISIBLE).min(len).saturating_sub(1);
+        self.selected = self.selected.clamp(first, last_visible.max(first));
     }
 }
 
@@ -640,6 +672,34 @@ impl Samar {
                     })
                     .collect()
             }
+            OverlayKind::MoveTarget => {
+                let Some(workspace) = &self.workspace else {
+                    return Task::none();
+                };
+                let moving = self.moving.clone().unwrap_or_default();
+                let current = crate::workspace::parent_of(&moving).to_owned();
+                let mut folders = vec![String::new()];
+                folders.extend(workspace.vault().list_folders().unwrap_or_default());
+                folders
+                    .into_iter()
+                    .filter(|folder| {
+                        *folder != current
+                            && *folder != moving
+                            && !folder.starts_with(&format!("{moving}/"))
+                    })
+                    .map(|folder| Entry {
+                        label: if folder.is_empty() {
+                            "/ (kořen vaultu)".to_owned()
+                        } else {
+                            folder.clone()
+                        },
+                        target: Target::MoveInto(folder),
+                        detail: String::new(),
+                        positions: Vec::new(),
+                        snippet: String::new(),
+                    })
+                    .collect()
+            }
             OverlayKind::CanvasCard => {
                 let Some(workspace) = &self.workspace else {
                     return Task::none();
@@ -772,6 +832,7 @@ impl Samar {
             | Target::Template(_)
             | Target::Snapshot(_)
             | Target::MergeInto(_)
+            | Target::MoveInto(_)
             | Target::CanvasCard(_) => true,
         }
     }
@@ -847,6 +908,13 @@ impl Samar {
             Some(Target::Snapshot(file)) => {
                 let file = file.clone();
                 self.restore_snapshot(&file);
+                Task::none()
+            }
+            Some(Target::MoveInto(folder)) => {
+                let folder = folder.clone();
+                if let Some(path) = self.moving.take() {
+                    self.move_to(&path, &folder);
+                }
                 Task::none()
             }
             Some(Target::MergeInto(path)) => {
@@ -950,9 +1018,20 @@ impl Samar {
             };
             list = list.push(container(self.label(message, colors.muted)).padding([2, 8]));
         }
-        let start = (overlay.selected + 1).saturating_sub(VISIBLE);
+        let start = overlay.window_start();
         for (index, entry) in overlay.results.iter().enumerate().skip(start).take(VISIBLE) {
             list = list.push(self.overlay_row(index, entry, index == overlay.selected));
+        }
+        let total = overlay.results.len();
+        if total > VISIBLE {
+            let end = (start + VISIBLE).min(total);
+            list = list.push(
+                container(self.label(
+                    format!("{}–{end} z {total} · kolečkem nebo šipkami dál", start + 1),
+                    colors.muted,
+                ))
+                .padding([2, 8]),
+            );
         }
 
         let border = style::color(colors.border);
@@ -981,16 +1060,36 @@ impl Samar {
             ..container::Style::default()
         });
 
+        let line = self.theme.font.size * 1.6;
         mouse_area(
-            container(mouse_area(panel).on_press(Message::Noop))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .padding([80, 0])
-                .align_x(iced::Alignment::Center),
+            container(
+                mouse_area(panel)
+                    .on_press(Message::Noop)
+                    .on_scroll(move |delta| Message::OverlayScroll(wheel_rows(delta, line))),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([80, 0])
+            .align_x(iced::Alignment::Center),
         )
         .on_press(Message::OverlayClose)
+        // Kolečko mimo paletu nemá rolovat editor pod ní.
+        .on_scroll(|_| Message::Noop)
         .into()
     }
+}
+
+/// Kolik řádků palety posunout za jedno otočení kolečkem (kladné = dolů).
+fn wheel_rows(delta: iced::mouse::ScrollDelta, line: f32) -> isize {
+    let rows = match delta {
+        iced::mouse::ScrollDelta::Lines { y, .. } => -y * 3.0,
+        iced::mouse::ScrollDelta::Pixels { y, .. } => -y / line.max(1.0),
+    };
+    // Dotyková plocha posílá malé kroky; aspoň jeden řádek, ať kolečko vždy něco udělá.
+    if rows.abs() < 1.0 && rows != 0.0 {
+        return if rows > 0.0 { 1 } else { -1 };
+    }
+    rows.round() as isize
 }
 
 #[cfg(test)]
@@ -1024,10 +1123,31 @@ mod tests {
                 Target::Emoji(emoji)
                 | Target::Template(emoji)
                 | Target::MergeInto(emoji)
+                | Target::MoveInto(emoji)
                 | Target::CanvasCard(emoji) => emoji.clone(),
                 Target::Snapshot(file) => file.display().to_string(),
             })
             .collect()
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_list_and_keeps_the_selection_visible() {
+        let paths: Vec<String> = (0..30).map(|i| format!("n{i:02}.md")).collect();
+        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let mut overlay = Overlay::new(OverlayKind::Switcher, notes(&refs));
+        assert_eq!(overlay.window_start(), 0);
+        overlay.scroll(5);
+        assert_eq!(overlay.window_start(), 5);
+        assert_eq!(overlay.selected, 5, "výběr jde s viditelnou částí");
+        overlay.scroll(100);
+        assert_eq!(overlay.window_start(), 30 - VISIBLE);
+        overlay.scroll(-100);
+        assert_eq!(overlay.window_start(), 0);
+        assert!(overlay.selected < VISIBLE);
+        // Šipky pod spodní okraj posunou okno.
+        overlay.selected = VISIBLE - 1;
+        overlay.move_selection(1);
+        assert_eq!(overlay.window_start(), 1);
     }
 
     #[test]

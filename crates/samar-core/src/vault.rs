@@ -185,6 +185,30 @@ impl Vault {
     }
 }
 
+impl Vault {
+    /// Všechny viditelné složky ve vaultu jako relativní cesty, řazené jako poznámky.
+    pub fn list_folders(&self) -> Result<Vec<String>, VaultError> {
+        fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), VaultError> {
+            let entries = fs::read_dir(dir).map_err(|e| VaultError::io(dir, e))?;
+            for entry in entries {
+                let entry = entry.map_err(|e| VaultError::io(dir, e))?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    continue;
+                }
+                let relative = format!("{prefix}{name}");
+                walk(&entry.path(), &format!("{relative}/"), out)?;
+                out.push(relative);
+            }
+            Ok(())
+        }
+        let mut folders = Vec::new();
+        walk(&self.root, "", &mut folders)?;
+        folders.sort_by_cached_key(|path| (path.to_lowercase(), path.clone()));
+        Ok(folders)
+    }
+}
+
 fn collect_notes(dir: &Path, prefix: &str, notes: &mut Vec<String>) -> Result<(), VaultError> {
     collect(dir, prefix, notes, &is_markdown)
 }

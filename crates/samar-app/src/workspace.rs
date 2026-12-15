@@ -687,6 +687,25 @@ impl Workspace {
         Ok(target)
     }
 
+    /// Zkopíruje soubor vedle originálu jako „Název 1.md“ (první volné číslo). Vrací cestu kopie.
+    pub fn duplicate(&mut self, path: &str) -> Result<String, String> {
+        let parent = parent_of(path);
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let (stem, extension) = match name.rsplit_once('.') {
+            Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
+            _ => (name, String::new()),
+        };
+        let copy = (1..1000)
+            .map(|n| join(parent, &format!("{stem} {n}{extension}")))
+            .find(|candidate| !self.vault.root().join(candidate).exists())
+            .ok_or_else(|| format!("Pro kopii „{path}“ není volný název."))?;
+        self.vault
+            .copy_file(path, &copy)
+            .map_err(|e| e.to_string())?;
+        self.reveal(&copy);
+        Ok(copy)
+    }
+
     /// Přesune položku do koše systému. Je-li v ní otevřená poznámka, zavře se její tab.
     pub fn trash_entry(&mut self, path: &str, editor: &mut EditorState) -> Result<(), String> {
         self.trash_with(path, editor, Vault::trash)
