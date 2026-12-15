@@ -44,6 +44,8 @@ pub(crate) const TAGS: &str = "tags";
 pub(crate) const TABLES: &str = "tables";
 pub(crate) const HIGHLIGHTR: &str = "highlightr";
 pub(crate) const SELECTION_TOOLBAR: &str = "selection-toolbar";
+pub(crate) const TOOLBAR: &str = "toolbar";
+pub(crate) const EDIT_TOOLBAR: &str = "edit-toolbar";
 pub(crate) const NOTE_TOOLBAR: &str = "note-toolbar";
 pub(crate) const EMOJI: &str = "emoji";
 pub(crate) const LINK_PREVIEW: &str = "link-preview";
@@ -619,6 +621,9 @@ fn highlightr(ctx: &mut ModuleCtx) {
 
 fn selection_toolbar(_: &mut ModuleCtx) {}
 
+/// Modul bez vlastních voleb a příkazů.
+fn no_settings(_: &mut ModuleCtx) {}
+
 fn note_toolbar(_: &mut ModuleCtx) {}
 
 fn emoji(ctx: &mut ModuleCtx) {
@@ -861,7 +866,7 @@ fn calendar(ctx: &mut ModuleCtx) {
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 42] = [
+    let all: [(bool, Builtin); 44] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -1167,6 +1172,32 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                     &[],
                 ),
                 register: highlightr,
+            },
+        ),
+        (
+            cfg!(feature = "toolbar"),
+            Builtin {
+                manifest: manifest(
+                    TOOLBAR,
+                    "Lišta nástrojů",
+                    "Horní lišta: panely, historie, nová poznámka, hledání, příkazy, režim \
+                     editoru, rozdělení a nastavení.",
+                    &[],
+                ),
+                register: no_settings,
+            },
+        ),
+        (
+            cfg!(feature = "edit-toolbar"),
+            Builtin {
+                manifest: manifest(
+                    EDIT_TOOLBAR,
+                    "Editační lišta",
+                    "Lišta pod editorem: vrátit, znovu, tučně, kurzíva, nadpis, odrážka, úkol, \
+                     odkaz, kód a tabulka (na dotykovém zařízení i schránka).",
+                    &[],
+                ),
+                register: no_settings,
             },
         ),
         (
