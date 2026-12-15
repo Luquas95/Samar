@@ -87,9 +87,8 @@ impl Samar {
             .nth(new_line)
             .map_or(0, |l| l.chars().count());
         let at = line_start_chars(&linted.text, new_line) + column.min(line_len);
-        let total = text.chars().count();
-        self.editor
-            .replace_keeping_selection(0..total, &linted.text);
+        // Jen změněný úsek: historie undo nedrží celé kopie dokumentu (#214).
+        self.editor.replace_text(&linted.text);
         self.editor.select_range(at..at);
         self.touch_autosave();
     }

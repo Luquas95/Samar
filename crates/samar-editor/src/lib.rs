@@ -14,7 +14,7 @@ mod search;
 mod selection;
 
 pub use buffer::{Buffer, Position};
-pub use editor::{Editor, LineEdit};
+pub use editor::{Editor, LineEdit, ListKind, looks_like_url};
 pub use motion::Movement;
 pub use search::{Search, SearchError, SearchOptions};
 pub use selection::Selection;
