@@ -85,6 +85,37 @@ impl Samar {
                 Prompt::Rename { path }
             }
             MenuItem::Trash => Prompt::ConfirmTrash { path },
+            MenuItem::Duplicate => {
+                let Some(workspace) = &mut self.workspace else {
+                    return Task::none();
+                };
+                match workspace.duplicate(&path) {
+                    Ok(copy) if copy.to_lowercase().ends_with(".md") => self.open_note(&copy),
+                    Ok(_) => {}
+                    Err(error) => self.notice = Some(error),
+                }
+                return Task::none();
+            }
+            MenuItem::MoveTo => {
+                self.moving = Some(path);
+                return self.update(Message::OpenOverlay(
+                    super::palette::OverlayKind::MoveTarget,
+                ));
+            }
+            MenuItem::CopyPath => {
+                self.notice = Some(format!("Cesta zkopírována: {path}"));
+                return iced::clipboard::write(path);
+            }
+            MenuItem::ShowInFileManager => {
+                if let Some(workspace) = &self.workspace {
+                    let folder = self.folder_of(&path);
+                    let dir = workspace.vault().root().join(folder);
+                    if let Err(error) = crate::system::open_in_file_manager(&dir) {
+                        self.notice = Some(error);
+                    }
+                }
+                return Task::none();
+            }
             MenuItem::Style => Prompt::Style { path },
         };
         let text_prompt = matches!(
@@ -239,6 +270,15 @@ impl Samar {
             return;
         };
         self.notice = workspace.move_entry(&source, &dir, &mut self.editor).err();
+        self.autosave.clear();
+    }
+
+    /// „Přesunout do…“: přesune `source` do složky `dir` (`""` = kořen).
+    pub(super) fn move_to(&mut self, source: &str, dir: &str) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        self.notice = workspace.move_entry(source, dir, &mut self.editor).err();
         self.autosave.clear();
     }
 }
