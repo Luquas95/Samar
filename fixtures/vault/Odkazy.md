@@ -43,6 +43,12 @@ Obrázek:
 
 ![[samar.svg]]
 
+## Odkazy mimo vault
+
+Ctrl+klik (v režimu čtení klik) otevře výchozí aplikaci systému: [web](https://example.com),
+<https://example.org>, [pošta](mailto:user@user.abc). Obrázek [ukazka.png](Přílohy/ukazka.png)
+otevře prohlížeč obrázků. Odkaz [file:](file:///etc/hostname) Samar neotevře.
+
 ## Nepropojená zmínka
 
 Tady se zmiňuje Matematika, ale bez odkazu (pro panel nepropojených zmínek).

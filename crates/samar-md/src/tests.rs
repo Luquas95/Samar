@@ -60,6 +60,12 @@ fn markdown_links_skip_external_and_decode() {
         ]
     );
     assert_eq!(doc.links[2].heading.as_deref(), Some("H"));
+    let urls: Vec<_> = doc.urls.iter().map(|u| u.url.as_str()).collect();
+    assert_eq!(urls, ["https://x.cz", "mailto:a@b.cz"]);
+    let doc = parse("<https://samar.cz/a> <user@user.abc>");
+    let urls: Vec<_> = doc.urls.iter().map(|u| u.url.as_str()).collect();
+    assert_eq!(urls, ["https://samar.cz/a", "mailto:user@user.abc"]);
+    assert!(doc.links.is_empty());
 }
 
 #[test]

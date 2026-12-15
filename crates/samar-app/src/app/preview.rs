@@ -33,7 +33,8 @@ impl Samar {
         let Some(HoverLink { link, anchor }) = hover else {
             return;
         };
-        if !self.module_on(super::modules::LINK_PREVIEW) {
+        // Odkaz mimo vault náhled nemá (#215).
+        if !self.module_on(super::modules::LINK_PREVIEW) || samar_md::is_external(&link.target) {
             return;
         }
         let from = self
