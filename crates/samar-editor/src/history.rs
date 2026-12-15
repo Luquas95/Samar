@@ -57,6 +57,9 @@ pub(crate) struct Group {
     pub changes: Vec<Change>,
     pub before: Selection,
     pub after: Selection,
+    /// Další kurzory před a po úpravě (více kurzorů), aby je undo a redo vrátily (#213).
+    pub extra_before: Vec<Selection>,
+    pub extra_after: Vec<Selection>,
 }
 
 #[derive(Debug, Default)]
@@ -90,18 +93,27 @@ impl History {
                 changes: vec![change],
                 before,
                 after,
+                extra_before: Vec::new(),
+                extra_after: Vec::new(),
             });
         }
         self.open = Some(kind);
     }
 
     /// Několik změn jako jedna položka undo (úprava na více kurzorech).
-    pub fn record_group(&mut self, changes: Vec<Change>, before: Selection, after: Selection) {
+    pub fn record_group(
+        &mut self,
+        changes: Vec<Change>,
+        (before, extra_before): (Selection, Vec<Selection>),
+        (after, extra_after): (Selection, Vec<Selection>),
+    ) {
         self.redo.clear();
         self.undo.push(Group {
             changes,
             before,
             after,
+            extra_before,
+            extra_after,
         });
         self.open = None;
     }

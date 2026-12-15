@@ -354,13 +354,21 @@ Naměřené hodnoty a postup měření: [PERFORMANCE.md](PERFORMANCE.md).
   `` ` ``, `[[ ]]`).
 - **Hledat a nahradit** (`samar-editor/src/search.rs`, `samar-app/src/app/find.rs`): prostý text nebo
   regulární výraz (crate `regex`, skupiny `$1`), velikost písmen, celá slova. Nahradit vše je jedno undo.
+  Psaní dotazu shodu jen zvýrazní a odroluje k ní (`EditorState::reveal`); výběr přesune Enter, F3
+  nebo zavření lišty. Víceřádkový výběr při otevření lišty nabídne přepínač „Ve výběru“
+  (`Find::scope`). V režimu čtení nahrazení ohlásí, že nejde.
+- **Klávesy v editoru** (#213): Home a End jdou na začátek a konec viditelného (zalomeného) řádku,
+  Home na prvním řádku odstavce nejdřív za odsazení. PageDown a PageUp na okraji dokumentu
+  dojedou na konec a začátek. Stisk, který má akci v mapě kláves (`[keys]`), widget nezpracuje
+  (`editor_view::editor` dostává `Keymap`), takže vlastní zkratka platí i s fokusem v editoru.
+  Ctrl+K (`code-block`) a Ctrl+D (`select-next`) jsou v mapě kláves. Alt+písmeno nic nevloží.
 - **Zvýraznění** (`samar-md/src/highlight.rs`): zvýrazňuje se po řádcích a mezi řádky se přenáší jen
   stav (frontmatter, blok kódu, matematika, komentář). `Highlighter` si pamatuje stav na konci každého
   řádku a po úpravě přepočítá změněné řádky a dál jen dokud se stav mění. Do sazby se barvy dostanou
   jako atributy řádků cosmic-textu (`samar-app/src/editor_view/syntax.rs`).
 - **Více kurzorů** (`samar-editor/src/editor/multi.rs`): Ctrl+klik a Ctrl+Alt+↑/↓ přidávají
   kurzory, Ctrl+D vybírá další výskyt, Escape je sloučí. Psaní, mazání, Enter a vložení platí na
-  všech kurzorech jako jedno undo; po undo zůstane jen primární kurzor.
+  všech kurzorech jako jedno undo; undo i redo vrátí všechny kurzory (`Group::extra_before`/`extra_after`).
 
 ## Live Preview
 

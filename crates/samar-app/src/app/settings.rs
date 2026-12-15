@@ -90,8 +90,10 @@ const NEW_NOTE_LOCATIONS: &[(&str, &str)] = &[
 ];
 
 /// Popisky akcí jádra, které nemají příkaz v paletě.
-const CORE_LABELS: [(&str, &str); 4] = [
+const CORE_LABELS: [(&str, &str); 6] = [
     ("command-palette", "Paleta příkazů"),
+    ("code-block", "Editor: blok kódu"),
+    ("select-next", "Editor: vybrat další výskyt"),
     ("find-next", "Hledat další"),
     ("find-previous", "Hledat předchozí"),
     ("settings", "Nastavení…"),
