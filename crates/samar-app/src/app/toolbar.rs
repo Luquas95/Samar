@@ -1,0 +1,581 @@
+//! Lišta nástrojů a editační lišta v širokém okně (#205): navigace, režim editoru, rozdělení
+//! a panely nahoře, formátování pod editorem. Na dotykovém zařízení mají tlačítka plochu pro
+//! prst ([`TOUCH_TARGET`]), s myší jsou kompaktní a mají nápovědu se zkratkou.
+//!
+//! Obě lišty jsou vypínatelné moduly (ADR 0009): `toolbar` a `edit-toolbar`.
+
+use iced::widget::{Space, button, container, mouse_area, pane_grid, row, text, tooltip};
+use iced::{Alignment, Element, Length, Task};
+use samar_core::EditorMode;
+
+use super::modules::{EDIT_TOOLBAR, TOOLBAR};
+use super::touch_bar::{BarAction, TOUCH_TARGET};
+use super::{Area, EDITOR_RATIO, LEFT_RATIO, Message, Samar};
+use crate::icons::{self, Icon};
+use crate::style;
+
+/// Výška kompaktního tlačítka s myší.
+const DESKTOP_TARGET: f32 = 28.0;
+
+/// Obsah tlačítka: ikona nebo krátký text (písmeno formátu).
+#[derive(Clone, Copy)]
+enum Face {
+    Icon(Icon),
+    Text(&'static str),
+}
+
+/// Tlačítka editační lišty: obsah, akce a popis do nápovědy.
+const EDIT_TOOLS: [(Face, BarAction, &str); 10] = [
+    (Face::Icon(Icon::Undo), BarAction::Undo, "Vrátit"),
+    (Face::Icon(Icon::Redo), BarAction::Redo, "Znovu"),
+    (Face::Text("B"), BarAction::Bold, "Tučně"),
+    (Face::Text("I"), BarAction::Italic, "Kurzíva"),
+    (Face::Text("H"), BarAction::Heading, "Nadpis (další úroveň)"),
+    (Face::Icon(Icon::List), BarAction::List, "Odrážka"),
+    (Face::Icon(Icon::Task), BarAction::Task, "Úkol"),
+    (Face::Icon(Icon::Link), BarAction::Link, "Odkaz [[ ]]"),
+    (Face::Text("</>"), BarAction::Code, "Kód"),
+    (Face::Icon(Icon::Table), BarAction::Table, "Vložit tabulku"),
+];
+
+/// Režimy editoru v přepínači.
+const MODES: [(EditorMode, &str, &str); 3] = [
+    (EditorMode::Source, "Zdroj", "toggle-mode"),
+    (EditorMode::LivePreview, "Live", "toggle-mode"),
+    (EditorMode::Reading, "Čtení", "toggle-reading"),
+];
+
+/// Zkratka, kterou nápověda u akce ukazuje: akce v `[keys]`, nebo pevná zkratka editoru.
+fn shortcut_action(action: BarAction) -> Option<&'static str> {
+    Some(match action {
+        BarAction::Tree => "toggle-left-panel",
+        BarAction::Panel => "toggle-right-panel",
+        BarAction::Back => "history-back",
+        BarAction::Forward => "history-forward",
+        BarAction::Search => "search",
+        BarAction::Commands => "command-palette",
+        BarAction::Settings => "settings",
+        BarAction::SplitRight => "split-right",
+        BarAction::SplitDown => "split-down",
+        BarAction::CloseGroup => "close-group",
+        BarAction::Bold => "format-bold",
+        BarAction::Italic => "format-italic",
+        BarAction::Link => "format-link",
+        BarAction::Code => "format-code",
+        BarAction::Task => "task-toggle",
+        BarAction::Table => "table-insert",
+        _ => return None,
+    })
+}
+
+/// Pevné zkratky editoru (nejsou v `[keys]`).
+fn fixed_shortcut(action: BarAction) -> Option<&'static str> {
+    match action {
+        BarAction::Undo => Some("Ctrl+Z"),
+        BarAction::Redo => Some("Ctrl+Shift+Z"),
+        _ => None,
+    }
+}
+
+impl Samar {
+    /// Je vidět panel `area` v širokém rozložení?
+    pub(crate) fn side_panel_shown(&self, area: Area) -> bool {
+        self.panes.iter().any(|(_, a)| *a == area)
+    }
+
+    /// Skryje nebo znovu ukáže levý či pravý panel.
+    pub(super) fn toggle_side_panel(&mut self, area: Area) {
+        if area == Area::Editor {
+            return;
+        }
+        let shown = self
+            .panes
+            .iter()
+            .find(|(_, a)| **a == area)
+            .map(|(pane, _)| *pane);
+        if let Some(pane) = shown {
+            let _ = self.panes.close(pane);
+            return;
+        }
+        let Some(editor) = self
+            .panes
+            .iter()
+            .find(|(_, a)| **a == Area::Editor)
+            .map(|(pane, _)| *pane)
+        else {
+            return;
+        };
+        let Some((new, split)) = self.panes.split(pane_grid::Axis::Vertical, editor, area) else {
+            return;
+        };
+        if area == Area::LeftPanel {
+            // Nový panel vzniká vpravo od editoru; levý se s ním prohodí.
+            self.panes.swap(new, editor);
+            self.panes.resize(split, LEFT_RATIO);
+        } else {
+            self.panes.resize(split, EDITOR_RATIO);
+        }
+    }
+
+    /// Ukazovat lištu nástrojů v širokém okně?
+    pub(crate) fn toolbar_shown(&self) -> bool {
+        self.workspace.is_some() && self.module_on(TOOLBAR)
+    }
+
+    /// Velikost tlačítka podle vstupu: prst, nebo myš.
+    fn tool_size(&self) -> f32 {
+        if self.touch_ui() {
+            TOUCH_TARGET - 6.0
+        } else {
+            DESKTOP_TARGET
+        }
+    }
+
+    /// Text nápovědy: popis a zkratka, je-li nějaká.
+    fn tool_tip(&self, label: &str, action: BarAction) -> String {
+        let shortcut = shortcut_action(action)
+            .and_then(|id| self.keymap.shortcut(id))
+            .map(ToString::to_string)
+            .or_else(|| fixed_shortcut(action).map(str::to_owned));
+        match shortcut {
+            Some(shortcut) => format!("{label} ({shortcut})"),
+            None => label.to_owned(),
+        }
+    }
+
+    fn tool_button(
+        &self,
+        face: Face,
+        action: BarAction,
+        active: bool,
+        tip: &str,
+    ) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        let side = self.tool_size();
+        let fg = style::color(if active { colors.accent } else { colors.fg });
+        let content: Element<'_, Message> = match face {
+            Face::Icon(icon) => icons::glyph(icon, fg, (side * 0.62).round()),
+            Face::Text(label) => {
+                let mut font = self.ui_font.font;
+                match action {
+                    BarAction::Bold => font.weight = iced::font::Weight::Bold,
+                    BarAction::Italic => font.style = iced::font::Style::Italic,
+                    _ => {}
+                }
+                text(label)
+                    .font(font)
+                    .size(self.theme.font.size)
+                    .color(fg)
+                    .into()
+            }
+        };
+        let cell = container(content)
+            .center_x(Length::Fixed(side.max(side * 0.6 + 10.0)))
+            .center_y(Length::Fixed(side));
+        let theme = self.theme.clone();
+        let pressable: Element<'_, Message> = if self.touch_ui() {
+            // Dotyk: reakce už na položení prstu, editor si fokus nechá (viz touch_bar).
+            mouse_area(cell)
+                .on_press(Message::Bar(action))
+                .interaction(iced::mouse::Interaction::Pointer)
+                .into()
+        } else {
+            button(cell)
+                .padding(0)
+                .on_press(Message::Bar(action))
+                .style(move |_, status| {
+                    let mut style = style::flat_button(&theme, active, status);
+                    if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                        style.background = Some(style::color(theme.colors.selection).into());
+                    }
+                    style.border.radius = 4.0.into();
+                    style
+                })
+                .into()
+        };
+        self.with_tip(pressable, self.tool_tip(tip, action))
+    }
+
+    /// Prvek s nápovědou pod ním (styl lišty nástrojů).
+    pub(crate) fn with_tip<'a>(
+        &'a self,
+        content: impl Into<Element<'a, Message>>,
+        tip: String,
+    ) -> Element<'a, Message> {
+        tooltip(
+            content,
+            container(
+                text(tip)
+                    .font(self.ui_font.font)
+                    .size(self.theme.font.size - 1.0),
+            )
+            .padding([3, 6])
+            .style(|_| tip_style(&self.theme)),
+            tooltip::Position::Bottom,
+        )
+        .gap(4)
+        .into()
+    }
+
+    /// Přepínač režimu editoru: tři segmenty, aktuální zvýrazněný.
+    fn mode_switch(&self) -> Element<'_, Message> {
+        let current = self.editor.mode();
+        let colors = &self.theme.colors;
+        let side = self.tool_size();
+        let mut switch = row![].spacing(0).align_y(Alignment::Center);
+        for (mode, label, action) in MODES {
+            let active = mode == current;
+            let theme = self.theme.clone();
+            let face = container(
+                text(label)
+                    .font(self.ui_font.font)
+                    .size(self.theme.font.size - 1.0)
+                    .color(style::color(if active { colors.bg } else { colors.fg })),
+            )
+            .padding([0, 8])
+            .center_y(Length::Fixed(side));
+            let segment: Element<'_, Message> = if self.touch_ui() {
+                mouse_area(face.style(move |_| segment_style(&theme, active)))
+                    .on_press(Message::Bar(BarAction::Mode(mode)))
+                    .into()
+            } else {
+                button(face.style(move |_| segment_style(&theme, active)))
+                    .padding(0)
+                    .on_press(Message::Bar(BarAction::Mode(mode)))
+                    .style(|_, _| button::Style::default())
+                    .into()
+            };
+            let tip = match self.keymap.shortcut(action) {
+                Some(shortcut) => format!("Režim {label} ({shortcut})"),
+                None => format!("Režim {label}"),
+            };
+            switch = switch.push(self.with_tip(segment, tip));
+        }
+        let border = style::color(colors.border);
+        container(switch)
+            .style(move |_| container::Style {
+                border: iced::Border {
+                    color: border,
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
+    }
+
+    /// Horní lišta v širokém okně.
+    pub(crate) fn toolbar_view(&self) -> Element<'_, Message> {
+        let split = self
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.parked().is_some());
+        let note = self
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.note().is_some());
+        let mut bar = row![
+            self.tool_button(
+                Face::Icon(Icon::PanelLeft),
+                BarAction::Tree,
+                self.side_panel_shown(Area::LeftPanel),
+                "Levý panel",
+            ),
+            self.tool_button(Face::Icon(Icon::Back), BarAction::Back, false, "Zpět"),
+            self.tool_button(
+                Face::Icon(Icon::Forward),
+                BarAction::Forward,
+                false,
+                "Vpřed"
+            ),
+            self.tool_button(
+                Face::Icon(Icon::NewNote),
+                BarAction::NewNote,
+                false,
+                "Nová poznámka",
+            ),
+            self.tool_button(Face::Icon(Icon::Search), BarAction::Search, false, "Hledat"),
+            self.tool_button(
+                Face::Icon(Icon::Commands),
+                BarAction::Commands,
+                false,
+                "Paleta příkazů",
+            ),
+            Space::new().width(Length::Fill),
+        ]
+        .spacing(2)
+        .align_y(Alignment::Center);
+        if note {
+            bar = bar.push(self.mode_switch());
+            bar = bar.push(Space::new().width(8));
+        }
+        bar = bar
+            .push(self.tool_button(
+                Face::Icon(Icon::SplitRight),
+                BarAction::SplitRight,
+                false,
+                "Rozdělit vedle sebe",
+            ))
+            .push(self.tool_button(
+                Face::Icon(Icon::SplitDown),
+                BarAction::SplitDown,
+                false,
+                "Rozdělit pod sebe",
+            ));
+        if split {
+            bar = bar.push(self.tool_button(
+                Face::Icon(Icon::Close),
+                BarAction::CloseGroup,
+                false,
+                "Zavřít panel editoru",
+            ));
+        }
+        bar = bar
+            .push(self.tool_button(
+                Face::Icon(Icon::Settings),
+                BarAction::Settings,
+                false,
+                "Nastavení",
+            ))
+            .push(self.tool_button(
+                Face::Icon(Icon::PanelRight),
+                BarAction::Panel,
+                self.side_panel_shown(Area::RightPanel),
+                "Pravý panel",
+            ));
+        self.toolbar_frame(bar.into())
+    }
+
+    /// Editační lišta pod editorem v širokém okně; jen když jde psát do otevřené poznámky.
+    pub(crate) fn edit_toolbar_view(&self) -> Option<Element<'_, Message>> {
+        if !self.module_on(EDIT_TOOLBAR) || !self.can_edit_from_bar() {
+            return None;
+        }
+        let mut bar = row![].spacing(2).align_y(Alignment::Center);
+        for (face, action, tip) in EDIT_TOOLS {
+            bar = bar.push(self.tool_button(face, action, false, tip));
+        }
+        Some(self.toolbar_frame(bar.wrap().into()))
+    }
+
+    fn toolbar_frame<'a>(&self, content: Element<'a, Message>) -> Element<'a, Message> {
+        let border = style::color(self.theme.colors.border);
+        let background = style::color(self.theme.colors.bg);
+        container(content)
+            .padding([2, 6])
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(background.into()),
+                border: iced::Border {
+                    color: border,
+                    width: 1.0,
+                    radius: 0.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
+    }
+
+    /// Tlačítko Úkol: z řádku, který úkolem není, udělá `- [ ] …`; úkol přepne.
+    pub(super) fn task_button(&mut self) -> Task<Message> {
+        let line = self.editor.cursor_line();
+        if samar_md::task_status_at(&self.editor.line_text(line)).is_some() {
+            return match super::keys::message("task-toggle") {
+                Some(message) => self.update(message),
+                None => Task::none(),
+            };
+        }
+        if !self.editor.is_editable() {
+            return Task::none();
+        }
+        let revision = self.editor.editor().revision();
+        self.editor
+            .replace_line(line, |body| Some(as_task(body)), false, true);
+        if self.editor.editor().revision() != revision {
+            self.touch_autosave();
+        }
+        Task::none()
+    }
+
+    /// Odrážka `- ` na začátku řádku: přidá ji, nebo odebere.
+    pub(super) fn toggle_list(&mut self) -> Task<Message> {
+        use crate::editor_view::{Action, Motion};
+        let editor = self.editor.editor();
+        let line = editor.cursor().line;
+        let Some(current) = editor.text().lines().nth(line).map(str::to_owned) else {
+            return Task::none();
+        };
+        let mut tasks = vec![self.update(Message::Editor(Action::Move(Motion::LineStart, false)))];
+        if current.starts_with("- ") {
+            for _ in 0..2 {
+                tasks.push(self.update(Message::Editor(Action::Move(Motion::Right, true))));
+            }
+            tasks.push(self.update(Message::Editor(Action::DeleteSelection)));
+        } else {
+            tasks.push(self.update(Message::Editor(Action::Insert("- ".into()))));
+        }
+        tasks.push(self.update(Message::Editor(Action::Move(Motion::LineEnd, false))));
+        Task::batch(tasks)
+    }
+}
+
+/// Řádek jako nesplněný úkol: odsazení zůstane, odrážka `-`, `*` nebo `+` se doplní zaškrtávátkem.
+fn as_task(body: &str) -> String {
+    let rest = body.trim_start();
+    let indent = &body[..body.len() - rest.len()];
+    let text = ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|bullet| rest.strip_prefix(bullet))
+        .unwrap_or(rest);
+    format!("{indent}- [ ] {text}")
+}
+
+fn tip_style(theme: &samar_theme::Theme) -> container::Style {
+    container::Style {
+        background: Some(style::color(theme.colors.bg).into()),
+        text_color: Some(style::color(theme.colors.fg)),
+        border: iced::Border {
+            color: style::color(theme.colors.border),
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+fn segment_style(theme: &samar_theme::Theme, active: bool) -> container::Style {
+    container::Style {
+        background: active.then(|| style::color(theme.colors.accent).into()),
+        border: iced::Border {
+            radius: 3.0.into(),
+            ..iced::Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::{app, vault_dir};
+
+    fn with_note(text: &str) -> (tempfile::TempDir, Samar) {
+        let dir = vault_dir(&[("a.md", text)]);
+        let mut app = app();
+        app.mobile.touch_ui = false;
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        (dir, app)
+    }
+
+    fn areas(app: &Samar) -> Vec<Area> {
+        let mut found: Vec<Area> = app.panes.iter().map(|(_, a)| *a).collect();
+        found.sort_by_key(|a| *a as u8);
+        found
+    }
+
+    #[test]
+    fn side_panels_hide_and_come_back_in_place() {
+        let (_dir, mut app) = with_note("A");
+        let _ = app.update(Message::Bar(BarAction::Tree));
+        assert_eq!(areas(&app), [Area::Editor, Area::RightPanel]);
+        let _ = app.update(Message::Bar(BarAction::Panel));
+        assert_eq!(areas(&app), [Area::Editor]);
+        let _ = app.update(Message::Bar(BarAction::Tree));
+        let _ = app.update(Message::Bar(BarAction::Panel));
+        assert_eq!(
+            areas(&app),
+            [Area::LeftPanel, Area::Editor, Area::RightPanel]
+        );
+        // Levý panel je znovu vlevo od editoru, pravý vpravo.
+        let layout = app.panes.layout().clone();
+        let order = leaves(&layout, &app);
+        assert_eq!(order, [Area::LeftPanel, Area::Editor, Area::RightPanel]);
+    }
+
+    fn leaves(node: &pane_grid::Node, app: &Samar) -> Vec<Area> {
+        match node {
+            pane_grid::Node::Pane(pane) => app.panes.get(*pane).copied().into_iter().collect(),
+            pane_grid::Node::Split { a, b, .. } => {
+                let mut out = leaves(a, app);
+                out.extend(leaves(b, app));
+                out
+            }
+        }
+    }
+
+    #[test]
+    fn side_panels_toggle_from_the_palette_actions() {
+        let (_dir, mut app) = with_note("A");
+        let toggle = super::super::keys::message("toggle-right-panel");
+        assert!(toggle.is_some());
+        if let Some(message) = toggle {
+            let _ = app.update(message);
+        }
+        assert!(!app.side_panel_shown(Area::RightPanel));
+    }
+
+    #[test]
+    fn the_mode_switch_sets_the_mode() {
+        let (_dir, mut app) = with_note("A");
+        for mode in [
+            EditorMode::Reading,
+            EditorMode::Source,
+            EditorMode::LivePreview,
+        ] {
+            let _ = app.update(Message::Bar(BarAction::Mode(mode)));
+            assert_eq!(app.editor.mode(), mode);
+        }
+    }
+
+    #[test]
+    fn the_list_button_adds_and_removes_a_bullet() {
+        let (_dir, mut app) = with_note("úkol");
+        let _ = app.update(Message::Bar(BarAction::List));
+        assert_eq!(app.editor.editor().text(), "- úkol");
+        let _ = app.update(Message::Bar(BarAction::List));
+        assert_eq!(app.editor.editor().text(), "úkol");
+    }
+
+    #[test]
+    fn the_task_button_makes_a_task_then_toggles_it() {
+        let (_dir, mut app) = with_note("- radek");
+        let _ = app.update(Message::Bar(BarAction::Task));
+        assert_eq!(app.editor.editor().text(), "- [ ] radek");
+        let _ = app.update(Message::Bar(BarAction::Task));
+        assert!(app.editor.editor().text().starts_with("- [x] radek"));
+        assert_eq!(as_task("  text"), "  - [ ] text");
+        assert_eq!(as_task("* text"), "- [ ] text");
+    }
+
+    #[test]
+    fn tooltips_name_the_shortcut() {
+        let (_dir, app) = with_note("A");
+        assert_eq!(
+            app.tool_tip("Hledat", BarAction::Search),
+            "Hledat (Ctrl+Shift+F)"
+        );
+        assert_eq!(app.tool_tip("Vrátit", BarAction::Undo), "Vrátit (Ctrl+Z)");
+        assert_eq!(
+            app.tool_tip("Nová poznámka", BarAction::NewNote),
+            "Nová poznámka"
+        );
+    }
+
+    #[test]
+    fn the_bars_follow_their_modules() {
+        let (_dir, mut app) = with_note("A");
+        assert!(app.toolbar_shown());
+        assert!(app.edit_toolbar_view().is_some());
+        let _ = app.update(Message::ToggleModule(super::super::modules::ModuleToggle {
+            id: TOOLBAR,
+            enable: false,
+        }));
+        let _ = app.update(Message::ToggleModule(super::super::modules::ModuleToggle {
+            id: EDIT_TOOLBAR,
+            enable: false,
+        }));
+        assert!(!app.toolbar_shown());
+        assert!(app.edit_toolbar_view().is_none());
+    }
+}

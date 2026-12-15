@@ -54,6 +54,7 @@ mod task_dialog;
 mod tasks;
 mod templates;
 mod time;
+mod toolbar;
 mod touch_bar;
 pub(crate) mod tree;
 mod views;
@@ -236,6 +237,8 @@ pub(crate) enum Message {
     Noop,
     /// Tlačítko dotykové lišty (#203).
     Bar(touch_bar::BarAction),
+    /// Skryje nebo ukáže levý či pravý panel širokého rozložení.
+    ToggleSidePanel(Area),
     /// Zaměří pole až v dalším kroku, kdy už je v okně (po zavření palety by se fokus ztratil).
     Focus(iced::widget::Id),
     /// Nabídka doplňování `[[`: posun výběru, potvrzení (Enter, Tab), zavření a klik na návrh.
@@ -887,6 +890,7 @@ impl Samar {
                 self.mobile.touch_ui = true;
             }
             Message::Bar(action) => return self.bar_action(action),
+            Message::ToggleSidePanel(area) => self.toggle_side_panel(area),
             Message::TouchEnded(point, at) => {
                 match self.mobile.touch_ended(point, at) {
                     mobile::Touch::Swipe(direction)
@@ -1501,9 +1505,16 @@ impl Samar {
     fn screen_view(&self) -> Element<'_, Message> {
         let panes: Element<'_, Message> = if self.mobile.compact() {
             self.compact_view()
-        } else if self.touch_ui() && self.workspace.is_some() {
-            column![self.touch_top_bar(), self.wide_panes()]
-                .push(self.touch_edit_bar())
+        } else if self.toolbar_shown() || self.workspace.is_some() {
+            let edit_bar = if self.touch_ui() {
+                self.touch_edit_bar()
+            } else {
+                self.edit_toolbar_view()
+            };
+            column![]
+                .push(self.toolbar_shown().then(|| self.toolbar_view()))
+                .push(self.wide_panes())
+                .push(edit_bar)
                 .height(Length::Fill)
                 .into()
         } else {

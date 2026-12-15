@@ -22,7 +22,7 @@ workspace = true
 # Vestavěné moduly (ADR 0009); bez některého se modul vůbec nezakompiluje do registru.
 default = [
     "word-count", "tasks", "task-views", "time", "kanban", "toc", "outline", "properties",
-    "tags", "tables", "highlightr", "selection-toolbar", "note-toolbar", "emoji",
+    "tags", "tables", "highlightr", "toolbar", "edit-toolbar", "selection-toolbar", "note-toolbar", "emoji",
     "link-preview", "folder-notes", "templates", "daily-notes", "calendar", "linter", "history", "meta-edit",
     "note-composer", "importer", "scripts", "declarative", "extensions", "math", "mermaid",
     "columns", "timeline", "statblock", "map", "graph", "canvas", "excalidraw", "drawio", "reader", "agent", "jira", "media-import", "sync",
@@ -53,6 +53,8 @@ properties = []
 tags = []
 tables = []
 highlightr = []
+toolbar = []
+edit-toolbar = []
 selection-toolbar = []
 note-toolbar = []
 emoji = []
