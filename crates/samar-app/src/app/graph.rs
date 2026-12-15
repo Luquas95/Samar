@@ -1202,11 +1202,20 @@ impl Samar {
             )
             .into()
         };
-        container(column![header, controls, body, self.label(status, colors.muted)].spacing(8))
-            .padding(12)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+        // V úzkém panelu se lišty zalomí po celých prvcích, ne uprostřed popisku.
+        container(
+            column![
+                header.wrap().vertical_spacing(4.0),
+                controls.wrap().vertical_spacing(4.0),
+                body,
+                self.label(status, colors.muted)
+            ]
+            .spacing(8),
+        )
+        .padding(12)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
     }
 }
 

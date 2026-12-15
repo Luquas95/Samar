@@ -14,8 +14,8 @@ pub enum IndexEvent {
     Progress(Progress),
     /// Synchronizace s diskem doběhla.
     Synced(SyncReport),
-    /// Index se po změně souborů aktualizoval.
-    Updated,
+    /// Index se po změně souborů aktualizoval; nese nový počet souborů v indexu.
+    Updated(usize),
     /// Výsledek hledání z [`Indexer::search`]; `id` je číslo, se kterým se hledalo.
     Found {
         id: u64,
@@ -207,7 +207,9 @@ fn run(vault: &Vault, queue: &Receiver<Command>, on_event: &(dyn Fn(IndexEvent) 
                 .sync(vault, &|p| on_event(IndexEvent::Progress(p)))
                 .map(IndexEvent::Synced)
         } else {
-            apply_batch(&mut index, batch).map(|()| IndexEvent::Updated)
+            apply_batch(&mut index, batch)
+                .and_then(|()| index.file_count())
+                .map(IndexEvent::Updated)
         };
         on_event(result.unwrap_or_else(|e| IndexEvent::Failed(e.to_string())));
     }

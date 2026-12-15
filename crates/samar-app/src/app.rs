@@ -150,6 +150,8 @@ pub(crate) enum Message {
     CycleSort,
     /// Pravé tlačítko na položce stromu (`""` = kořen vaultu); otevře kontextové menu.
     ContextMenu(String),
+    /// Poloha pravého kliku ve stromu; přichází před `ContextMenu`.
+    MenuPointer(iced::Point),
     CloseMenu,
     /// Volba z kontextového menu nad položkou `path`.
     MenuPick(MenuItem, String),
@@ -231,6 +233,8 @@ pub(crate) enum Message {
     OverlayInput(String),
     /// Posune výběr ve výsledcích o `delta`.
     OverlayMove(isize),
+    /// Kolečko nad paletou: posun seznamu o řádky.
+    OverlayScroll(isize),
     /// Potvrdí vybraný výsledek (Enter).
     OverlayAccept,
     /// Klik na výsledek s daným pořadím.
@@ -337,6 +341,10 @@ pub(crate) enum MenuItem {
     Style,
     /// Otevře poznámku složky, nebo ji založí.
     FolderNote,
+    Duplicate,
+    MoveTo,
+    CopyPath,
+    ShowInFileManager,
 }
 
 impl MenuItem {
@@ -350,6 +358,10 @@ impl MenuItem {
             Self::Trash => "Smazat (do koše)",
             Self::Style => "Ikona a barva…",
             Self::FolderNote => "Poznámka složky",
+            Self::Duplicate => "Duplikovat",
+            Self::MoveTo => "Přesunout do…",
+            Self::CopyPath => "Kopírovat cestu",
+            Self::ShowInFileManager => "Ukázat ve správci souborů",
         }
     }
 }
@@ -462,6 +474,10 @@ pub(crate) struct Samar {
     pub(crate) notice: Option<String>,
     /// Otevřené kontextové menu (cesta položky, `""` = kořen).
     pub(crate) menu: Option<String>,
+    /// Kde v okně se menu stromu otevře (poloha pravého kliku).
+    pub(crate) menu_at: iced::Point,
+    /// Položka stromu, pro kterou se v paletě vybírá cílová složka („Přesunout do…“).
+    pub(crate) moving: Option<String>,
     /// Kontextové menu editoru (pravé tlačítko, dlouhý stisk).
     pub(crate) editor_menu: Option<editor_menu::EditorMenu>,
     pub(crate) prompt: Option<Prompt>,
@@ -595,6 +611,8 @@ impl Samar {
             index_status: IndexStatus::Idle,
             notice: None,
             menu: None,
+            menu_at: iced::Point::ORIGIN,
+            moving: None,
             editor_menu: None,
             prompt: None,
             prompt_input: String::new(),
@@ -871,6 +889,7 @@ impl Samar {
                 }
             }
             Message::CloseMenu => self.menu = None,
+            Message::MenuPointer(point) => self.menu_at = point,
             Message::MenuPick(item, path) => return self.menu_pick(item, path),
             // Enter z klávesnice Androidu nebo vložený text s koncem řádku: název se potvrdí,
             // znak nového řádku do něj nepatří.
@@ -1056,6 +1075,11 @@ impl Samar {
             Message::OpenOverlay(kind) => return self.open_overlay(kind),
             Message::OverlayInput(query) => self.overlay_input(query),
             Message::OverlayMove(delta) => self.overlay_move(delta),
+            Message::OverlayScroll(rows) => {
+                if let Some(overlay) = &mut self.overlay {
+                    overlay.overlay_scroll_rows(rows);
+                }
+            }
             Message::OverlayAccept => return self.overlay_accept(None),
             Message::OverlayPick(index) => return self.overlay_accept(Some(index)),
             Message::OverlayClose => {
@@ -1285,9 +1309,12 @@ impl Samar {
                 self.refresh_pages();
                 self.refresh_graph_if_open();
             }
-            // Dílčí aktualizace po změně souboru nemění počet ani nezdržuje, jen obnoví embedy
-            // a pravý panel.
-            IndexEvent::Updated => {
+            // Dílčí aktualizace po změně souboru nezdržuje: obnoví počet, embedy a pravý panel.
+            IndexEvent::Updated(files) => {
+                // Po založení nebo smazání poznámky se počet ve stavovém řádku musí změnit.
+                if matches!(self.index_status, IndexStatus::Ready(_)) {
+                    self.index_status = IndexStatus::Ready(files);
+                }
                 self.reload_embeds();
                 self.refresh_panel();
                 self.refresh_tasks();
@@ -1333,6 +1360,7 @@ impl Samar {
             Key::Named(Named::Escape) if self.editor_menu.is_some() => {
                 Some(Message::CloseEditorMenu)
             }
+            Key::Named(Named::Escape) if self.menu.is_some() => Some(Message::CloseMenu),
             Key::Named(Named::Escape) if self.prompt.is_some() && self.overlay.is_none() => {
                 Some(Message::PromptCancel)
             }
@@ -1567,6 +1595,9 @@ impl Samar {
         };
         if let Some(menu) = &self.editor_menu {
             return stack![panes, self.editor_menu_view(menu)].into();
+        }
+        if let Some(path) = &self.menu {
+            return stack![panes, self.tree_menu_view(path)].into();
         }
         if let Some(overlay) = &self.overlay {
             return stack![panes, self.overlay_view(overlay)].into();
@@ -2239,6 +2270,26 @@ pub(crate) mod tests {
         let _ = app.update(Message::PromptInput("Nápad\n".into()));
         assert!(dir.path().join("Inbox/Nápad.md").is_file());
         assert!(app.prompt.is_none());
+    }
+
+    #[test]
+    fn the_tree_menu_duplicates_and_moves_entries() {
+        let (dir, mut app) = open_vault_with(&[("a.md", "obsah"), ("P/b.md", "x")]);
+        let _ = app.update(Message::MenuPointer(iced::Point::new(40.0, 90.0)));
+        let _ = app.update(Message::ContextMenu("a.md".into()));
+        assert_eq!(app.menu_at, iced::Point::new(40.0, 90.0));
+        let _ = app.update(Message::MenuPick(MenuItem::Duplicate, "a.md".into()));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a 1.md")).unwrap(),
+            "obsah"
+        );
+        assert!(app.menu.is_none());
+
+        let _ = app.update(Message::MenuPick(MenuItem::MoveTo, "a 1.md".into()));
+        let _ = app.update(Message::OverlayInput("P".into()));
+        let _ = app.update(Message::OverlayAccept);
+        assert!(dir.path().join("P/a 1.md").is_file());
+        assert!(!dir.path().join("a 1.md").exists());
     }
 
     #[test]

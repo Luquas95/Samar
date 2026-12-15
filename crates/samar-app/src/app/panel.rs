@@ -99,7 +99,17 @@ impl Samar {
                     tabs.push(self.link_small(name, self.panel_tab == tab, Message::PanelTab(tab)));
             }
         }
+        // Tab Úkoly, Graf nebo Domů nejsou poznámka: odkazy, osnova a vlastnosti poslední
+        // otevřené poznámky by tu byly zastaralé.
+        let view_active = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.tabs().active_path())
+            .is_none_or(|path| path.is_empty() || crate::workspace::is_view(path));
         let content = match self.panel_tab {
+            PanelTab::Links | PanelTab::Outline | PanelTab::Properties if view_active => {
+                self.label("Aktivní tab není poznámka.", self.theme.colors.muted)
+            }
             PanelTab::Links => self.links_panel(),
             PanelTab::Outline => self.outline_view(),
             PanelTab::Properties => self.properties_view(),
