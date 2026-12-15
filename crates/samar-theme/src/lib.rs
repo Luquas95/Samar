@@ -157,9 +157,19 @@ impl Theme {
         Self::default()
     }
 
-    /// Načte téma z textu ve formátu `theme.toml`.
+    /// Načte téma z textu ve formátu `theme.toml`. Klíč `preset` (`amoled`, `light`) vybere
+    /// výchozí barvy; hodnoty v souboru je přepíšou.
     pub fn from_toml(source: &str) -> Result<Self, ThemeError> {
-        Ok(toml::from_str(source)?)
+        let mut table: toml::Table = toml::from_str(source)?;
+        let preset = table
+            .remove("preset")
+            .and_then(|value| value.as_str().map(str::to_owned));
+        if let Some(base) = preset.as_deref().and_then(preset_source) {
+            let mut merged: toml::Table = toml::from_str(base)?;
+            merge(&mut merged, table);
+            table = merged;
+        }
+        Ok(toml::Value::Table(table).try_into()?)
     }
 
     /// Načte téma ze souboru; chybějící soubor je chyba (viz [`Theme::load_or_default`]).
@@ -182,6 +192,40 @@ impl Theme {
     }
 }
 
+/// Předvolby tématu pro `preset` v `theme.toml`: hodnota a popisek.
+pub const PRESETS: &[(&str, &str)] = &[("amoled", "AMOLED (černá a zelená)"), ("light", "Světlé")];
+
+/// Barvy předvolby jako text `theme.toml`; `amoled` je výchozí téma, nic nemění.
+fn preset_source(name: &str) -> Option<&'static str> {
+    match name.trim() {
+        "amoled" => Some(""),
+        "light" => Some(
+            "[colors]\n\
+             bg = \"#ffffff\"\n\
+             fg = \"#1f1f1f\"\n\
+             accent = \"#006e00\"\n\
+             border = \"#d4d4d4\"\n\
+             muted = \"#6a6a6a\"\n\
+             warning = \"#8a6200\"\n\
+             error = \"#b00020\"\n\
+             selection = \"#cfe8cf\"\n",
+        ),
+        _ => None,
+    }
+}
+
+/// Vloží `overlay` do `base`; vnořené tabulky se slučují po klíčích.
+fn merge(base: &mut toml::Table, overlay: toml::Table) {
+    for (key, value) in overlay {
+        match (base.get_mut(&key), value) {
+            (Some(toml::Value::Table(inner)), toml::Value::Table(more)) => merge(inner, more),
+            (_, value) => {
+                base.insert(key, value);
+            }
+        }
+    }
+}
+
 /// Výchozí umístění uživatelského tématu: `$XDG_CONFIG_HOME/samar/theme.toml`
 /// (případně `~/.config/samar/theme.toml`). Téma konkrétního vaultu přibude s fází 1.1.
 pub fn default_path() -> Option<PathBuf> {
@@ -195,6 +239,20 @@ pub fn default_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preset_supplies_colors_and_the_file_overrides_them() {
+        let light = Theme::from_toml("preset = \"light\"\n").unwrap();
+        assert_eq!(light.colors.bg, Rgba::rgb(0xff, 0xff, 0xff));
+        let custom =
+            Theme::from_toml("preset = \"light\"\n[colors]\naccent = \"#123456\"\n").unwrap();
+        assert_eq!(custom.colors.accent, Rgba::rgb(0x12, 0x34, 0x56));
+        assert_eq!(custom.colors.bg, Rgba::rgb(0xff, 0xff, 0xff));
+        assert_eq!(
+            Theme::from_toml("preset = \"amoled\"").unwrap(),
+            Theme::amoled()
+        );
+    }
 
     #[test]
     fn default_theme_matches_design_doc() {

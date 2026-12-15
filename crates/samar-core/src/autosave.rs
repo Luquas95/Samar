@@ -16,6 +16,11 @@ impl Autosave {
         }
     }
 
+    /// Změní prodlevu; rozpracované čekání zůstane.
+    pub fn set_delay(&mut self, delay: Duration) {
+        self.delay = delay;
+    }
+
     /// Zaznamená úpravu a odloží uložení.
     pub fn touch(&mut self, now: Instant) {
         self.last_edit = Some(now);

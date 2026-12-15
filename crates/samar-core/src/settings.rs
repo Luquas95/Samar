@@ -234,6 +234,98 @@ pub fn write_value(path: &Path, key: &str, value: Option<&Value>) -> Result<(), 
     })
 }
 
+/// Text volby `key` (tabulka nebo pole tabulek, např. `toolbar.item`) ze souboru `path`
+/// jako samostatný TOML (`[[toolbar.item]]` …); prázdný, když v souboru není.
+pub fn read_block(path: &Path, key: &str) -> Result<String, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    let document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e| format!("{} nejde přečíst: {e}", path.display()))?;
+    let mut item = document.as_item();
+    for part in key.split('.') {
+        match item.get(part) {
+            Some(inner) => item = inner,
+            None => return Ok(String::new()),
+        }
+    }
+    let mut out = toml_edit::DocumentMut::new();
+    insert_path(out.as_table_mut(), key, item.clone())?;
+    Ok(out.to_string())
+}
+
+/// Nahradí volbu `key` v souboru `path` obsahem `block` (TOML, který smí obsahovat jen
+/// `key`); prázdný `block` volbu odebere. Komentáře a ostatní volby souboru zůstanou.
+pub fn write_block(path: &Path, key: &str, block: &str) -> Result<(), String> {
+    let parsed: toml_edit::DocumentMut =
+        block.parse().map_err(|e| format!("Neplatné TOML: {e}"))?;
+    let mut item = parsed.as_item();
+    let parts: Vec<&str> = key.split('.').collect();
+    for (depth, part) in parts.iter().enumerate() {
+        let table = item
+            .as_table_like()
+            .ok_or_else(|| format!("Čekám jen „{key}“."))?;
+        if let Some(other) = table.iter().map(|(name, _)| name).find(|name| name != part) {
+            let prefix = parts[..depth].join(".");
+            let other = if prefix.is_empty() {
+                other.to_owned()
+            } else {
+                format!("{prefix}.{other}")
+            };
+            return Err(format!("Sem patří jen „{key}“, ne „{other}“."));
+        }
+        match table.get(part) {
+            Some(inner) => item = inner,
+            None => {
+                return edit_document(path, |document| remove_path(document.as_table_mut(), key));
+            }
+        }
+    }
+    let item = item.clone();
+    edit_document(path, |document| {
+        insert_path(document.as_table_mut(), key, item)
+    })
+}
+
+fn insert_path(
+    table: &mut toml_edit::Table,
+    key: &str,
+    item: toml_edit::Item,
+) -> Result<(), String> {
+    let mut parts: Vec<&str> = key.split('.').collect();
+    let last = parts.pop().ok_or("prázdný klíč")?;
+    let mut table = table;
+    for part in parts {
+        let entry = table.entry(part).or_insert_with(|| {
+            let mut inner = toml_edit::Table::new();
+            inner.set_implicit(true);
+            toml_edit::Item::Table(inner)
+        });
+        table = entry
+            .as_table_mut()
+            .ok_or_else(|| format!("„{part}“ není tabulka"))?;
+    }
+    table.insert(last, item);
+    Ok(())
+}
+
+fn remove_path(table: &mut toml_edit::Table, key: &str) -> Result<(), String> {
+    let mut parts: Vec<&str> = key.split('.').collect();
+    let last = parts.pop().ok_or("prázdný klíč")?;
+    let mut table = table;
+    for part in parts {
+        match table.get_mut(part).and_then(toml_edit::Item::as_table_mut) {
+            Some(inner) => table = inner,
+            None => return Ok(()),
+        }
+    }
+    table.remove(last);
+    Ok(())
+}
+
 /// Upraví TOML dokument v souboru (chybějící = prázdný) a zapíše ho atomicky.
 fn edit_document(
     path: &Path,
@@ -352,6 +444,35 @@ mod tests {
             kind,
             default,
         }
+    }
+
+    #[test]
+    fn blocks_are_read_and_replaced_without_touching_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        fs::write(
+            &file,
+            "# můj komentář\nhomepage = \"a\"\n\n[[toolbar.item]]\ncommand = \"save\"\n",
+        )
+        .unwrap();
+        let block = read_block(&file, "toolbar.item").unwrap();
+        assert!(
+            block.contains("[[toolbar.item]]") && block.contains("save"),
+            "{block}"
+        );
+        write_block(
+            &file,
+            "toolbar.item",
+            "[[toolbar.item]]\ncommand = \"find\"\n[[toolbar.item]]\ncommand = \"save\"\n",
+        )
+        .unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("# můj komentář") && text.contains("homepage"));
+        assert_eq!(text.matches("[[toolbar.item]]").count(), 2, "{text}");
+        assert!(write_block(&file, "toolbar.item", "homepage = \"b\"").is_err());
+        assert!(write_block(&file, "toolbar.item", "[[toolbar.item").is_err());
+        write_block(&file, "toolbar.item", "").unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("toolbar.item"));
     }
 
     #[test]

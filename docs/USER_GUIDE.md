@@ -87,7 +87,11 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 - Dvě vrstvy: **globální** (`~/.config/samar/config.toml`, platí všude) a **vault** (`.samar/config.toml`).
   Volby, které spouští programy, sahají na síť nebo obsahují hesla, berou jen globální vrstvu.
 - **Zkratky** se mění v sekci `[keys]` (název akce = zkratka, např. `graph-view = "Ctrl+Shift+G"`).
-- **Téma:** AMOLED černá a zelená; vlastní téma v TOML, živý reload.
+- **Téma:** AMOLED černá a zelená nebo Světlé, písma a barvy v sekci Vzhled (zapisuje se do
+  `.samar/theme.toml`); ruční úprava souboru se projeví živě.
+- **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku a zpoždění automatického uložení.
+- **Seznamy** (lišta, pravidla editoru a šablon, stavy úkolů, rozšíření) se upravují jako TOML přímo v okně.
+- **Nápověda:** F1 otevře přehled zkratek; „O aplikaci“ ukáže verzi, licenci a cesty ke konfiguraci.
 
 ## Když něco nefunguje
 

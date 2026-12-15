@@ -369,6 +369,17 @@ impl Samar {
         .into()
     }
 
+    /// Editor omezený na šířku řádku z `[editor] line-width`, vycentrovaný v panelu.
+    fn readable<'a>(&self, editor: Element<'a, Message>) -> Element<'a, Message> {
+        match self.line_width {
+            Some(width) => container(container(editor).max_width(width))
+                .center_x(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+            None => editor,
+        }
+    }
+
     /// Kontextové menu stromu, plovoucí u místa pravého kliku.
     pub(crate) fn tree_menu_view(&self, path: &str) -> Element<'_, Message> {
         let is_dir = path.is_empty()
@@ -616,9 +627,9 @@ impl Samar {
                     .or_else(|| self.preview_popup())
                     .or_else(|| self.selection_toolbar())
                     .unwrap_or_else(|| Space::new().width(Length::Shrink).into());
-                iced::widget::stack![widget, popup].into()
+                self.readable(iced::widget::stack![widget, popup].into())
             } else {
-                editor_view::editor(editor, colors, Message::OtherEditor)
+                self.readable(editor_view::editor(editor, colors, Message::OtherEditor))
             }
         };
         let toolbar = if is_active && has_note && self.board_as_markdown() {
