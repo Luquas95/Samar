@@ -11,7 +11,7 @@ use samar_md::Wrap;
 use super::format::FormatAction;
 use super::mobile::Side;
 use super::palette::OverlayKind;
-use super::{Area, MenuItem, Message, Samar, keys};
+use super::{Area, Message, Samar, keys};
 use crate::editor_view::Action;
 use crate::style;
 use crate::workspace::SplitDirection;
@@ -127,7 +127,7 @@ impl Samar {
             },
             BarAction::Back => Message::HistoryBack,
             BarAction::Forward => Message::HistoryForward,
-            BarAction::NewNote => Message::MenuPick(MenuItem::NewNote, String::new()),
+            BarAction::NewNote => Message::NewEntry(true),
             BarAction::Search => Message::OpenOverlay(OverlayKind::Search),
             BarAction::Commands => Message::OpenOverlay(OverlayKind::Palette),
             BarAction::Undo => Message::Editor(Action::Undo),
