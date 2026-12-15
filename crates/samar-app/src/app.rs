@@ -295,6 +295,8 @@ pub(crate) enum Message {
     SettingsSection(&'static str),
     /// Otevře uživatelskou příručku v prohlížeči.
     OpenHelp,
+    /// Vložit odkaz: přečte schránku (adresa obalí výběr) a pak `Action::InsertLink`.
+    InsertLink,
     /// Zpráva okna Nastavení.
     Settings(settings::SettingsMessage),
     /// Soubor nastavení se změnil na disku (ruční úprava).
@@ -989,6 +991,10 @@ impl Samar {
                 let task = self.open_settings();
                 self.settings_message(settings::SettingsMessage::Section(section));
                 return task;
+            }
+            Message::InsertLink => {
+                return iced::clipboard::read()
+                    .map(|text| Message::Editor(Action::InsertLink(text)));
             }
             Message::OpenHelp => {
                 let guide = format!(

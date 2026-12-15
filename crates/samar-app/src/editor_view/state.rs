@@ -115,6 +115,28 @@ pub enum Action {
     ToggleFold(usize),
     /// Ctrl+K: vloží blok kódu, s výběrem ho obalí.
     CodeBlock,
+    /// Alt+↑ / Alt+↓: přesun řádků výběru (`true` nahoru).
+    MoveLines(bool),
+    DuplicateLines,
+    DeleteLines,
+    /// Přepnutí komentáře `%% %%` na řádcích výběru.
+    ToggleComment,
+    /// Nadpis úrovně 1–6 na řádcích výběru (0 odebere).
+    Heading(usize),
+    /// Přepnutí odrážek, číslování nebo úkolů na řádcích výběru.
+    List(samar_editor::ListKind),
+    /// Vloží odkaz `[text](url)`; `Some` je adresa ze schránky.
+    InsertLink(Option<String>),
+    /// Prostřední tlačítko: vloží primární výběr (Wayland, X11) v bodě.
+    PastePrimary {
+        point: Point,
+        text: String,
+    },
+    /// Puštění přetaženého výběru v bodě: přesun, s Ctrl kopie.
+    DropSelection {
+        point: Point,
+        copy: bool,
+    },
     /// Přesune kurzor na začátek řádku a ukáže ho (osnova, položka obsahu).
     GotoLine(usize),
     /// Widget zkopíroval kód bloku, jehož úvodní ohrada je na řádku `usize`; tlačítko to ukáže.
@@ -1042,9 +1064,16 @@ impl EditorState {
             }
             Action::Drag(point) => {
                 let index = self.index_at(point);
+                // Tažení po dvojkliku rozšiřuje výběr po celých slovech (#214).
                 match self.word_anchor.clone() {
-                    Some(word) if index < word.start => self.editor.set_selection(word.end, index),
-                    Some(word) if index > word.end => self.editor.set_selection(word.start, index),
+                    Some(word) if index < word.start => {
+                        let start = self.editor.word_range(index).start;
+                        self.editor.set_selection(word.end, start);
+                    }
+                    Some(word) if index > word.end => {
+                        let end = self.editor.word_range(index).end;
+                        self.editor.set_selection(word.start, end);
+                    }
                     Some(word) => self.editor.set_selection(word.start, word.end),
                     None => {
                         let anchor = self.editor.selection().anchor;
@@ -1140,6 +1169,33 @@ impl EditorState {
                 self.task_request = Some(TaskRequest::Open { path, line });
             }
             Action::CodeBlock => self.edit(Editor::insert_code_block),
+            Action::MoveLines(up) => self.edit(|editor| editor.move_lines(up)),
+            Action::DuplicateLines => self.edit(Editor::duplicate_lines),
+            Action::DeleteLines => self.edit(Editor::delete_lines),
+            Action::ToggleComment => self.edit(Editor::toggle_comment),
+            Action::Heading(level) => self.edit(|editor| editor.set_heading(level)),
+            Action::List(kind) => self.edit(|editor| editor.toggle_list(kind)),
+            Action::InsertLink(url) => {
+                let url = url.filter(|text| samar_editor::looks_like_url(text));
+                self.edit(|editor| editor.insert_link(url.as_deref()));
+            }
+            Action::PastePrimary { point, text } => {
+                self.suspended = false;
+                let index = self.index_at(point);
+                self.editor.set_selection(index, index);
+                self.apply(Action::Insert(text));
+            }
+            Action::DropSelection { point, copy } => {
+                let index = self.index_at(point);
+                let range = self.editor.selection().range();
+                if index >= range.start && index <= range.end {
+                    // Puštění uvnitř výběru je obyčejný klik.
+                    self.editor.set_selection(index, index);
+                } else {
+                    self.edit(|editor| editor.move_selection_to(index, copy));
+                }
+                self.goal_x = None;
+            }
             Action::GotoLine(line) => {
                 let lines = self.editor.buffer().len_lines();
                 let start = self
@@ -2853,7 +2909,7 @@ impl EditorState {
         self.goal_x = hit.map(|_| goal_x);
     }
 
-    fn index_at(&self, point: Point) -> usize {
+    pub(crate) fn index_at(&self, point: Point) -> usize {
         let x = point.x.clamp(0.0, self.viewport.width);
         let y = point.y.clamp(0.0, self.viewport.height - 1.0);
         match self.buffer.hit(x, y) {
