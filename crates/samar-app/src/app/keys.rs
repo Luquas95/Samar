@@ -15,6 +15,7 @@ use super::format::FormatAction;
 use super::palette::OverlayKind;
 use super::table::TableAction;
 use super::tasks::TaskCommand;
+use crate::editor_view::Action;
 use crate::workspace::SplitDirection;
 use samar_core::Period;
 
@@ -105,6 +106,8 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("help-shortcuts", "F1"),
     ("user-guide", ""),
     ("about", ""),
+    ("code-block", "Ctrl+K"),
+    ("select-next", "Ctrl+D"),
     ("new-note", "Ctrl+N"),
     ("new-folder", ""),
     ("toggle-left-panel", "Ctrl+Shift+B"),
@@ -162,6 +165,8 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "help-shortcuts" => Message::SettingsSection("keys"),
         "user-guide" => Message::OpenHelp,
         "about" => Message::SettingsSection("about"),
+        "code-block" => Message::Editor(Action::CodeBlock),
+        "select-next" => Message::Editor(Action::SelectNext),
         "new-note" => Message::NewEntry(true),
         "new-folder" => Message::NewEntry(false),
         "toggle-left-panel" => Message::ToggleSidePanel(super::Area::LeftPanel),

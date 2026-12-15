@@ -112,14 +112,18 @@ fn draw_task(renderer: &mut iced::Renderer, colors: &Colors, task: &TaskRect, bo
 }
 
 /// Editor textu, který kreslí [`EditorState`] a vstup posílá zpět jako [`Action`].
+/// Widget editoru. Stisk, který má v mapě kláves `keymap` akci, editor nezpracuje a nechá ho
+/// aplikaci, takže zkratka z `[keys]` platí i s fokusem v editoru (#213).
 pub fn editor<'a, Message: 'a>(
     state: &'a EditorState,
     colors: Colors,
+    keymap: &'a samar_core::Keymap,
     on_action: impl Fn(Action) -> Message + 'a,
 ) -> Element<'a, Message> {
     Element::new(EditorWidget {
         state,
         colors,
+        keymap,
         on_action: Box::new(on_action),
     })
 }
@@ -127,6 +131,7 @@ pub fn editor<'a, Message: 'a>(
 struct EditorWidget<'a, Message> {
     state: &'a EditorState,
     colors: Colors,
+    keymap: &'a samar_core::Keymap,
     on_action: Box<dyn Fn(Action) -> Message + 'a>,
 }
 
@@ -1068,6 +1073,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 {
                     return;
                 }
+                if crate::app::keys::shortcut_of(key, *modifiers)
+                    .is_some_and(|shortcut| self.keymap.action(&shortcut).is_some())
+                {
+                    return;
+                }
                 if let Some(action) =
                     key_action(key, *modifiers, text.as_deref(), |action| match action {
                         Shortcut::Copy => {
@@ -1395,14 +1405,21 @@ fn key_action(
             "z" if shift => Some(Action::Redo),
             "z" => Some(Action::Undo),
             "y" => Some(Action::Redo),
-            "d" => Some(Action::SelectNext),
-            "k" if !shift => Some(Action::CodeBlock),
+            // Ctrl+D (další výskyt) a Ctrl+K (blok kódu) jsou v mapě kláves (`app::keys`).
             _ => None,
         };
     }
 
     let text = text?;
     if text.is_empty() || text.chars().any(char::is_control) {
+        return None;
+    }
+    // Alt+písmeno je zkratka, ne psaní. AltGr (české @, €) dává jiný znak než klávesa a projde.
+    if modifiers.alt()
+        && !modifiers.control()
+        && let Key::Character(character) = key
+        && text.to_lowercase() == character.to_lowercase()
+    {
         return None;
     }
     let mut chars = text.chars();
@@ -1516,12 +1533,26 @@ mod tests {
             None,
         );
         assert!(matches!(plain, Some(Action::Move(Motion::Up, false))));
+        // Ctrl+D je v mapě kláves (`app::keys`), widget ho nezpracuje.
         let next = press(
             Key::Character("d".into()),
             keyboard::Modifiers::CTRL,
             Some("d"),
         );
-        assert!(matches!(next, Some(Action::SelectNext)));
+        assert!(next.is_none());
+        // Alt+písmeno nevkládá znak, AltGr (jiný znak než klávesa) ano.
+        let alt = press(
+            Key::Character("x".into()),
+            keyboard::Modifiers::ALT,
+            Some("x"),
+        );
+        assert!(alt.is_none());
+        let altgr = press(
+            Key::Character("v".into()),
+            keyboard::Modifiers::ALT,
+            Some("@"),
+        );
+        assert!(inserted(altgr).as_deref() == Some("@"));
     }
 
     #[test]

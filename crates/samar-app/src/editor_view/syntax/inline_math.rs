@@ -70,7 +70,12 @@ impl Styler {
             && env.blocks.contains(MATH_LANGUAGE)
             && line < buffer.lines.len()
             && self.marks.get(line).is_some_and(|marks| {
-                !marks.math.is_empty() && marks.block.is_none() && marks.table.is_none()
+                // Řádek se vzorci tabulky (`<!-- TBLFM: … $2*$3 -->`) je skrytý, `$` v něm
+                // nejsou matematika (#213).
+                !marks.math.is_empty()
+                    && marks.block.is_none()
+                    && marks.table.is_none()
+                    && !marks.table_formula
             })
     }
 
@@ -100,9 +105,19 @@ impl Styler {
         let had = self.inline_math.remove(&line).is_some();
         let mut spans: Vec<InlineMath> = if self.shows_math(buffer, env, line) {
             let text_height = env.size * LINE_HEIGHT_FACTOR;
-            self.marks[line]
+            let marks = &self.marks[line];
+            // `$` uvnitř komentáře (`%% … %%`, `<!-- … -->`) nejsou matematika.
+            let in_comment = |range: &Range<usize>| {
+                marks.segments.iter().any(|segment| {
+                    segment.style.class == samar_md::Class::Comment
+                        && segment.range.start <= range.start
+                        && range.end <= segment.range.end
+                })
+            };
+            marks
                 .math
                 .iter()
+                .filter(|math| !in_comment(&math.range))
                 .filter_map(|math| {
                     let (width, height) =
                         measure(&math.latex, math_style(false, text_height, [255; 3]))?;
