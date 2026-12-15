@@ -268,7 +268,7 @@ impl Samar {
     }
 
     /// Rámeček dialogu uprostřed okna; klik mimo něj pošle `dismiss`.
-    pub(super) fn modal<'a>(
+    pub(crate) fn modal<'a>(
         &self,
         body: Column<'a, Message>,
         width: f32,

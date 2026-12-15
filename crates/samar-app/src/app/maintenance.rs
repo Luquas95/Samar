@@ -199,7 +199,6 @@ impl Samar {
             .map(|l| samar_core::import::sanitize_name(l.trim_start_matches('#')))
             .unwrap_or_default();
         self.prompt = Some(Prompt::Extract { folder });
-        self.mobile.reveal_tree();
         self.menu = None;
         // Klávesy patří poli s názvem, ne editoru (Enter by přepsal výběr).
         self.editor.set_suspended(true);
