@@ -229,6 +229,10 @@ struct Local {
     touch: Touch,
     /// Kde dlouhý stisk (a tažení po něm) skončil; po zvednutí prstu tam otevře menu.
     menu_at: Option<Point>,
+    /// Tažení jezdce posuvníku: kde v jezdci (px od jeho horního okraje) ho myš drží.
+    thumb_grab: Option<f32>,
+    /// Poslední poloha myši při tažení výběru (v okně): za okrajem editor sám roluje.
+    drag_at: Option<Point>,
 }
 
 #[derive(Debug)]
@@ -254,6 +258,8 @@ impl Default for Local {
             hover: None,
             touch: Touch::default(),
             menu_at: None,
+            thumb_grab: None,
+            drag_at: None,
             focus_epoch: 0,
         }
     }
@@ -422,12 +428,51 @@ impl<Message> EditorWidget<'_, Message> {
     }
 }
 
+/// Šířka posuvníku u pravého okraje editoru.
+const SCROLLBAR_WIDTH: f32 = 8.0;
+/// Nejmenší výška jezdce posuvníku.
+const MIN_THUMB: f32 = 24.0;
+/// Jak často editor roluje, když myš s tlačítkem stojí za jeho okrajem.
+const EDGE_SCROLL_EVERY: std::time::Duration = std::time::Duration::from_millis(30);
+
+/// O kolik pixelů posunout, když tažení výběru vyjelo nad nebo pod editor (0 = uvnitř).
+fn edge_scroll(bounds: Rectangle, at: Point) -> f32 {
+    if at.y < bounds.y {
+        -(bounds.y - at.y).clamp(4.0, 40.0)
+    } else if at.y > bounds.y + bounds.height {
+        (at.y - bounds.y - bounds.height).clamp(4.0, 40.0)
+    } else {
+        0.0
+    }
+}
+
 /// Bod okna vzhledem k levému hornímu rohu prvku.
 fn relative_to(bounds: Rectangle, point: Point) -> Point {
     Point::new(point.x - bounds.x, point.y - bounds.y)
 }
 
 impl<Message> EditorWidget<'_, Message> {
+    /// Dráha a jezdec posuvníku v okně; `None`, když se dokument celý vejde.
+    fn scrollbar_rects(&self, bounds: Rectangle) -> Option<(Rectangle, Rectangle)> {
+        let (start, size) = self.state.scrollbar()?;
+        let track = Rectangle::new(
+            Point::new(bounds.x + bounds.width - SCROLLBAR_WIDTH, bounds.y),
+            Size::new(SCROLLBAR_WIDTH, bounds.height),
+        );
+        let height = (size * track.height).clamp(MIN_THUMB.min(track.height), track.height);
+        let top = (track.y + start * track.height).min(track.y + track.height - height);
+        let thumb = Rectangle::new(
+            Point::new(track.x + 1.0, top),
+            Size::new(SCROLLBAR_WIDTH - 2.0, height),
+        );
+        Some((track, thumb))
+    }
+
+    /// Zlomek dokumentu, kam posuvník míří, když je horní okraj jezdce na `top` (v okně).
+    fn scrollbar_fraction(track: Rectangle, top: f32) -> f32 {
+        ((top - track.y) / track.height).clamp(0.0, 1.0)
+    }
+
     /// Nakreslí jednu dekoraci (panel, text, obrázek…) posunutou o `offset` a oříznutou na `bounds`.
     fn draw_decor(
         &self,
@@ -788,8 +833,53 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
         let publish = |shell: &mut Shell<'_, Message>, action: Action| {
             shell.publish((self.on_action)(action));
         };
+        let bar = self.scrollbar_rects(bounds);
+        let on_bar = bar.filter(|(track, _)| cursor.position().is_some_and(|p| track.contains(p)));
 
         match event {
+            Event::Window(window::Event::RedrawRequested(now))
+                if local.dragging
+                    && local
+                        .drag_at
+                        .is_some_and(|at| edge_scroll(bounds, at) != 0.0) =>
+            {
+                // Tažení výběru za okraj: rolovat a táhnout výběr k okraji, dokud myš stojí venku.
+                if let Some(at) = local.drag_at {
+                    publish(shell, Action::Scroll(edge_scroll(bounds, at)));
+                    let inside = Point::new(
+                        at.x.clamp(bounds.x, bounds.x + bounds.width - 1.0),
+                        at.y.clamp(bounds.y, bounds.y + bounds.height - 1.0),
+                    );
+                    publish(shell, Action::Drag(relative(inside)));
+                }
+                shell.request_redraw_at(*now + EDGE_SCROLL_EVERY);
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if on_bar.is_some() => {
+                if let (Some((track, thumb)), Some(position)) = (on_bar, cursor.position()) {
+                    let grab = if thumb.contains(position) {
+                        position.y - thumb.y
+                    } else {
+                        // Klik do dráhy: jezdec skočí středem pod myš.
+                        let grab = thumb.height / 2.0;
+                        publish(
+                            shell,
+                            Action::ScrollTo(Self::scrollbar_fraction(track, position.y - grab)),
+                        );
+                        grab
+                    };
+                    local.thumb_grab = Some(grab);
+                    shell.capture_event();
+                }
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) if local.thumb_grab.is_some() => {
+                if let (Some(grab), Some((track, _))) = (local.thumb_grab, bar) {
+                    publish(
+                        shell,
+                        Action::ScrollTo(Self::scrollbar_fraction(track, position.y - grab)),
+                    );
+                }
+                shell.capture_event();
+            }
             Event::Window(window::Event::RedrawRequested(now)) => {
                 if let (Some(delay), Some(hover)) = (self.state.preview_delay(), &mut local.hover)
                     && !hover.shown
@@ -902,9 +992,15 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 local.dragging = false;
+                local.thumb_grab = None;
+                local.drag_at = None;
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) if local.dragging => {
+                local.drag_at = Some(*position);
                 publish(shell, Action::Drag(relative(*position)));
+                if edge_scroll(bounds, *position) != 0.0 {
+                    shell.request_redraw();
+                }
                 shell.capture_event();
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
@@ -1021,12 +1117,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
 
     fn draw(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         renderer: &mut iced::Renderer,
         _theme: &Theme,
         _style: &renderer::Style,
         layout: Layout<'_>,
-        _cursor: mouse::Cursor,
+        cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
@@ -1116,6 +1212,25 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                     Background::Color(self.colors.cursor),
                 );
             }
+            if let Some((track, thumb)) = self.scrollbar_rects(bounds) {
+                let active = tree.state.downcast_ref::<Local>().thumb_grab.is_some()
+                    || cursor.position().is_some_and(|p| track.contains(p));
+                renderer.fill_quad(
+                    Quad {
+                        bounds: thumb,
+                        border: iced::Border {
+                            radius: 3.0.into(),
+                            ..iced::Border::default()
+                        },
+                        ..Quad::default()
+                    },
+                    Background::Color(if active {
+                        self.colors.muted
+                    } else {
+                        self.colors.border
+                    }),
+                );
+            }
         });
     }
 
@@ -1139,7 +1254,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 || self.script_hit_at(point).is_some()
                 || (follows_links && self.state.link_at_point(point).is_some())
         });
-        if over_task {
+        let over_bar = self
+            .scrollbar_rects(layout.bounds())
+            .zip(cursor.position())
+            .is_some_and(|((track, _), p)| track.contains(p));
+        if over_bar || tree.state.downcast_ref::<Local>().thumb_grab.is_some() {
+            mouse::Interaction::Idle
+        } else if over_task {
             mouse::Interaction::Pointer
         } else if cursor.is_over(layout.bounds()) {
             mouse::Interaction::Text
