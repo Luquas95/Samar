@@ -600,6 +600,11 @@ impl EditorState {
     }
 
     /// Zapne (nebo vypne) zvýraznění Markdownu s danými barvami.
+    /// Tab vloží `spaces` mezer (0 = tabulátor).
+    pub fn set_indent_spaces(&mut self, spaces: usize) {
+        self.editor.set_indent_spaces(spaces);
+    }
+
     pub fn set_syntax(&mut self, syntax: Option<SyntaxColors>) {
         if self.styler.colors() == syntax {
             return;
@@ -738,6 +743,7 @@ impl EditorState {
             )
         };
         fresh.preview_delay = self.preview_delay;
+        fresh.editor.set_indent_spaces(self.editor.indent_spaces());
         fresh.resize(self.viewport);
         fresh.editor.set_selection(head, head);
         fresh.keep_cursor_visible();

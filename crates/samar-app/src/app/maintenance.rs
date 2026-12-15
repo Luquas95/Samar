@@ -219,9 +219,8 @@ impl Samar {
             content.push('\n');
         }
         workspace.write_note(&path, &content, &mut self.editor)?;
-        let title = path.rsplit('/').next().unwrap_or(&path);
-        let title = title.strip_suffix(".md").unwrap_or(title);
-        self.insert_text(&format!("[[{title}]]"));
+        let markdown = workspace.markdown_links();
+        self.insert_text(&samar_md::note_link(&path, markdown));
         Ok(())
     }
 }
@@ -375,6 +374,24 @@ mod tests {
             "## Detaily\nobsah\n"
         );
         assert_eq!(app.editor.editor().text(), "úvod\n[[Detaily]]konec\n");
+    }
+
+    #[test]
+    fn extracting_with_markdown_links_inserts_a_markdown_link() {
+        let (_dir, mut app) = open(&[
+            ("P/a.md", "úvod\nobsah\n"),
+            (
+                ".samar/config.toml",
+                "[new-notes]\nlink-format = \"markdown\"\n",
+            ),
+        ]);
+        app.open_note("P/a.md");
+        app.editor.select_range(5..10);
+        app.extract_selection("P", "Nová věc").unwrap();
+        assert_eq!(
+            app.editor.editor().text(),
+            "úvod\n[Nová věc](P/Nová%20věc.md)\n"
+        );
     }
 
     #[test]
