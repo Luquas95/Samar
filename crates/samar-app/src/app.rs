@@ -291,6 +291,10 @@ pub(crate) enum Message {
     ToggleModule(modules::ModuleToggle),
     /// Otevře okno Nastavení (Ctrl+,).
     OpenSettings,
+    /// Otevře Nastavení na sekci (nápověda zkratek, O aplikaci).
+    SettingsSection(&'static str),
+    /// Otevře uživatelskou příručku v prohlížeči.
+    OpenHelp,
     /// Zpráva okna Nastavení.
     Settings(settings::SettingsMessage),
     /// Soubor nastavení se změnil na disku (ruční úprava).
@@ -427,7 +431,7 @@ impl Default for Formatting {
 pub(crate) struct Samar {
     panes: pane_grid::State<Area>,
     pub(crate) theme: samar_theme::Theme,
-    theme_path: Option<PathBuf>,
+    pub(super) theme_path: Option<PathBuf>,
     /// Cesta z `SAMAR_THEME`: má přednost před tématem vaultu.
     theme_override: bool,
     /// Poslední chyba při čtení `theme.toml`; platí dál předchozí funkční téma.
@@ -467,6 +471,8 @@ pub(crate) struct Samar {
     modules: samar_core::Registry,
     /// Otevřené okno Nastavení.
     pub(crate) settings: Option<settings::SettingsWindow>,
+    /// Rozepsaný text seznamových voleb v okně Nastavení (sekce Seznamy).
+    pub(crate) settings_blocks: BTreeMap<&'static str, iced::widget::text_editor::Content>,
     /// Globální `config.toml` (`None` v testech, aby nečetly nastavení uživatele).
     global_config: Option<PathBuf>,
     pub(crate) index_status: IndexStatus,
@@ -474,6 +480,8 @@ pub(crate) struct Samar {
     pub(crate) notice: Option<String>,
     /// Otevřené kontextové menu (cesta položky, `""` = kořen).
     pub(crate) menu: Option<String>,
+    /// Nejširší řádek editoru v pixelech (`[editor] line-width`); `None` = celá šířka.
+    pub(crate) line_width: Option<f32>,
     /// Kde v okně se menu stromu otevře (poloha pravého kliku).
     pub(crate) menu_at: iced::Point,
     /// Položka stromu, pro kterou se v paletě vybírá cílová složka („Přesunout do…“).
@@ -607,10 +615,12 @@ impl Samar {
             time: time::TimeState::default(),
             modules: modules::registry(),
             settings: None,
+            settings_blocks: BTreeMap::new(),
             global_config: None,
             index_status: IndexStatus::Idle,
             notice: None,
             menu: None,
+            line_width: None,
             menu_at: iced::Point::ORIGIN,
             moving: None,
             editor_menu: None,
@@ -975,6 +985,20 @@ impl Samar {
             Message::Time(message) => self.time_message(message),
             Message::ToggleModule(toggle) => self.toggle_module(&toggle),
             Message::OpenSettings => return self.open_settings(),
+            Message::SettingsSection(section) => {
+                let task = self.open_settings();
+                self.settings_message(settings::SettingsMessage::Section(section));
+                return task;
+            }
+            Message::OpenHelp => {
+                let guide = format!(
+                    "{}/blob/main/docs/USER_GUIDE.md",
+                    env!("CARGO_PKG_REPOSITORY")
+                );
+                if let Err(error) = crate::system::open_target(&guide) {
+                    self.notice = Some(error);
+                }
+            }
             Message::Settings(message) => self.settings_message(message),
             Message::ConfigChanged => self.reload_config(),
             Message::OpenTimeView => {
@@ -1157,7 +1181,7 @@ impl Samar {
 
     /// Použije téma z načteného `theme.toml`; rozbitý soubor nesmí shodit ani přebarvit aplikaci,
     /// jen se ohlásí a platí dál předchozí téma.
-    fn apply_theme(&mut self, theme: Result<samar_theme::Theme, String>) {
+    pub(super) fn apply_theme(&mut self, theme: Result<samar_theme::Theme, String>) {
         match theme {
             Ok(theme) => {
                 self.ui_font = self.system_fonts.resolve(&theme.font.ui);
@@ -1497,11 +1521,21 @@ impl Samar {
         }
     }
 
-    /// Při otevření vaultu převezme výchozí režim editoru z jeho `config.toml`.
+    /// Při otevření vaultu převezme výchozí režim editoru z jeho `config.toml` a volby
+    /// `[editor]` (odsazení, šířka řádku, prodleva automatického uložení).
     fn apply_vault_editor_mode(&mut self) {
-        if let Some(workspace) = &self.workspace {
-            self.set_editor_mode(workspace.editor_mode());
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let mode = workspace.editor_mode();
+        let (indent, line_width, autosave) = workspace.editor_options();
+        if let Some(editor) = workspace.parked_editor_mut() {
+            editor.set_indent_spaces(indent);
         }
+        self.editor.set_indent_spaces(indent);
+        self.line_width = line_width;
+        self.autosave.set_delay(autosave);
+        self.set_editor_mode(mode);
     }
 
     /// Načte zkratky vaultu; chyby v `[keys]` ohlásí upozorněním a platí výchozí zkratky.

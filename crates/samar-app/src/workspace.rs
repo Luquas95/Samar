@@ -904,6 +904,20 @@ impl Workspace {
         self.config.editor_mode()
     }
 
+    /// Vkládat odkazy na poznámky jako Markdown (`[new-notes] link-format = "markdown"`)?
+    pub fn markdown_links(&self) -> bool {
+        self.config.markdown_links()
+    }
+
+    /// Volby editoru z `[editor]`: mezery na Tab, šířka řádku, prodleva uložení.
+    pub fn editor_options(&self) -> (usize, Option<f32>, std::time::Duration) {
+        (
+            self.config.indent_spaces(),
+            self.config.line_width(),
+            self.config.autosave_delay(),
+        )
+    }
+
     /// Volby formátování z `[formatting]` v `config.toml`.
     pub fn formatting(&self) -> crate::app::Formatting {
         crate::app::Formatting {

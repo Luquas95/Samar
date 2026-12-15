@@ -83,6 +83,18 @@ fn rewrite_one(source: &str, link: &Link, target: &str) -> Option<String> {
     Some(format!("{}{destination}{rest})", &source[..open]))
 }
 
+/// Odkaz na poznámku `path` (cesta od kořene vaultu s `.md`) jako wikilink `[[Název]]`,
+/// nebo s `markdown` jako `[Název](cesta%20s%20mezerami.md)`.
+pub fn note_link(path: &str, markdown: bool) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let title = name.strip_suffix(".md").unwrap_or(name);
+    if markdown {
+        format!("[{title}]({})", encode(path))
+    } else {
+        format!("[[{title}]]")
+    }
+}
+
 fn encode(dest: &str) -> String {
     let mut out = String::with_capacity(dest.len());
     for c in dest.chars() {
@@ -98,6 +110,15 @@ fn encode(dest: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn note_links_follow_the_chosen_format() {
+        assert_eq!(note_link("Projekty/Nová věc.md", false), "[[Nová věc]]");
+        assert_eq!(
+            note_link("Projekty/Nová věc.md", true),
+            "[Nová věc](Projekty/Nová%20věc.md)"
+        );
+    }
+
     use super::*;
 
     fn retarget(text: &str, from: &str, to: &str) -> Option<String> {

@@ -96,6 +96,15 @@ impl ModeRule {
 struct EditorSection {
     #[serde(default)]
     mode: Option<String>,
+    /// Tab vloží tolik mezer (0 = tabulátor).
+    #[serde(default)]
+    indent: Option<i64>,
+    /// Nejširší řádek textu v pixelech (0 = celá šířka panelu).
+    #[serde(default, rename = "line-width")]
+    line_width: Option<i64>,
+    /// Prodleva automatického uložení po poslední úpravě v milisekundách.
+    #[serde(default, rename = "autosave-delay")]
+    autosave_delay: Option<i64>,
     /// Pravidla `[[editor.rule]]`; čtou se po jednom, takže chybné pravidlo nezahodí ostatní.
     #[serde(default)]
     rule: Vec<toml::Value>,
@@ -640,6 +649,9 @@ struct NewNotesSection {
     /// Složka pro `location = "folder"` (cesta od kořene vaultu).
     #[serde(default)]
     folder: Option<String>,
+    /// Tvar odkazu, který Samar vkládá na novou poznámku: `wiki` (výchozí), `markdown`.
+    #[serde(default, rename = "link-format")]
+    link_format: Option<String>,
 }
 
 /// Kam se zakládá nová poznámka mimo kontextové menu stromu.
@@ -707,6 +719,32 @@ impl VaultConfig {
             .unwrap_or_default()
     }
 
+    /// Kolik mezer vloží Tab (`[editor] indent`, 0 = tabulátor, výchozí tabulátor).
+    pub fn indent_spaces(&self) -> usize {
+        self.editor
+            .indent
+            .and_then(|n| usize::try_from(n).ok())
+            .map_or(0, |n| n.min(8))
+    }
+
+    /// Nejširší řádek textu v pixelech (`[editor] line-width`); `None` = celá šířka.
+    pub fn line_width(&self) -> Option<f32> {
+        self.editor
+            .line_width
+            .filter(|width| *width >= 200)
+            .map(|width| width.min(4000) as f32)
+    }
+
+    /// Prodleva automatického uložení (`[editor] autosave-delay`, výchozí 1000 ms).
+    pub fn autosave_delay(&self) -> std::time::Duration {
+        let ms = self
+            .editor
+            .autosave_delay
+            .unwrap_or(1000)
+            .clamp(200, 60_000);
+        std::time::Duration::from_millis(u64::try_from(ms).unwrap_or(1000))
+    }
+
     /// Prodleva před náhledem odkazu po najetí myší; `None`, když je náhled vypnutý
     /// (`[links] preview = false`). Prodleva je nejméně 100 ms a nejvýše 5 s.
     pub fn link_preview(&self) -> Option<std::time::Duration> {
@@ -715,6 +753,11 @@ impl VaultConfig {
         }
         let millis = self.links.preview_delay.unwrap_or(500).clamp(100, 5000);
         Some(std::time::Duration::from_millis(millis))
+    }
+
+    /// Vkládá Samar odkazy na poznámky jako Markdown `[a](a.md)` místo `[[a]]`?
+    pub fn markdown_links(&self) -> bool {
+        self.new_notes.link_format.as_deref().map(str::trim) == Some("markdown")
     }
 
     /// Kam se zakládá nová poznámka (`[new-notes] location`, `folder`). Pevná složka bez

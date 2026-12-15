@@ -47,7 +47,7 @@ pub use properties::{
     rename_property, set_property,
 };
 pub use retag::{rename_tag, renamed_tag};
-pub use rewrite::rewrite_links;
+pub use rewrite::{note_link, rewrite_links};
 pub use stats::{TextStats, selection_stats, text_stats};
 pub use table::{
     Align, Cell, FormulaError, Table, TableEdit, TableLine, TableOp, edit_table, evaluate_formulas,
