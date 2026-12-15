@@ -783,7 +783,10 @@ impl Samar {
             }
             Message::Editor(action) => {
                 let before = self.editor.editor().revision();
-                let passive = matches!(action, Action::Resize(_) | Action::Scroll(_));
+                let passive = matches!(
+                    action,
+                    Action::Resize(_) | Action::Scroll(_) | Action::ScrollTo(_)
+                );
                 if !passive && !matches!(action, Action::Hover(_)) {
                     self.editor_menu = None;
                 }
@@ -1000,7 +1003,10 @@ impl Samar {
             Message::OtherEditor(Action::Hover(_)) => {}
             Message::OtherEditor(action) => {
                 // Změna velikosti a posun kolečkem patří panelu, ne jeho aktivaci.
-                if matches!(action, Action::Resize(_) | Action::Scroll(_)) {
+                if matches!(
+                    action,
+                    Action::Resize(_) | Action::Scroll(_) | Action::ScrollTo(_)
+                ) {
                     if let Some(editor) = self
                         .workspace
                         .as_mut()
