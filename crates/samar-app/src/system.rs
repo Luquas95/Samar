@@ -15,10 +15,11 @@ pub(crate) fn open_in_file_manager(dir: &Path) -> Result<(), String> {
 const ALLOWED_SCHEMES: [&str; 7] = ["http", "https", "mailto", "tel", "sms", "geo", "ftp"];
 
 /// Pasivní druhy souborů, které z odkazu otevře výchozí aplikace; ostatní Samar odmítne.
-const ALLOWED_FILES: [&str; 33] = [
-    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "tif", "tiff", "txt", "csv", "json",
-    "xml", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "mp3", "ogg",
-    "flac", "wav", "m4a", "mp4", "webm", "mkv", "zip",
+/// Chybí formáty s makry (`doc`, `xls`, `ppt`, `*m`) a se skripty (`svg`, `xml`, `html`).
+const ALLOWED_FILES: [&str; 27] = [
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "tif", "tiff", "txt", "csv", "docx",
+    "xlsx", "pptx", "odt", "ods", "odp", "rtf", "mp3", "ogg", "flac", "wav", "m4a", "mp4", "webm",
+    "mkv", "zip",
 ];
 
 /// Otevře adresu z odkazu (`https:`, `mailto:`, `tel:`…) ve výchozí aplikaci systému.
@@ -187,5 +188,8 @@ mod tests {
         let script = dir.path().join("spust.desktop");
         std::fs::write(&script, "[Desktop Entry]").unwrap();
         assert!(open_file(&script).unwrap_err().contains(".desktop"));
+        let macro_doc = dir.path().join("stary.doc");
+        std::fs::write(&macro_doc, "").unwrap();
+        assert!(open_file(&macro_doc).is_err());
     }
 }
