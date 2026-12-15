@@ -10,6 +10,78 @@ pub(crate) fn open_in_file_manager(dir: &Path) -> Result<(), String> {
     open_with_system(dir.as_os_str())
 }
 
+/// Schémata, která Samar z odkazu otevře; ostatní (`file:`, `javascript:`, vlastní obslužné
+/// programy jiných aplikací…) odmítne.
+const ALLOWED_SCHEMES: [&str; 7] = ["http", "https", "mailto", "tel", "sms", "geo", "ftp"];
+
+/// Pasivní druhy souborů, které z odkazu otevře výchozí aplikace; ostatní Samar odmítne.
+const ALLOWED_FILES: [&str; 33] = [
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "tif", "tiff", "txt", "csv", "json",
+    "xml", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "mp3", "ogg",
+    "flac", "wav", "m4a", "mp4", "webm", "mkv", "zip",
+];
+
+/// Otevře adresu z odkazu (`https:`, `mailto:`, `tel:`…) ve výchozí aplikaci systému.
+pub(crate) fn open_url(url: &str) -> Result<(), String> {
+    let url = url.trim();
+    let (scheme, rest) = url.split_once(':').unwrap_or_default();
+    let scheme = scheme.to_ascii_lowercase();
+    if !ALLOWED_SCHEMES.contains(&scheme.as_str()) {
+        return Err(format!("Odkaz se schématem {scheme}: Samar neotevře."));
+    }
+    let web = matches!(scheme.as_str(), "http" | "https" | "ftp");
+    let host = rest
+        .strip_prefix("//")
+        .map(|r| r.split(['/', '?', '#']).next().unwrap_or(""));
+    if (web && host.is_none_or(str::is_empty)) || url.chars().any(char::is_control) {
+        return Err("Adresa odkazu není platná.".into());
+    }
+    #[cfg(target_os = "android")]
+    {
+        android::view(url)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        open_target(url)
+    }
+}
+
+/// Je cíl odkazu soubor, který Samar sám nezobrazí (má příponu, není poznámka ani dokument)?
+pub(crate) fn is_foreign_file(target: &str) -> bool {
+    let Some(extension) = Path::new(target).extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    !extension.eq_ignore_ascii_case("md") && samar_core::DocumentKind::of(target).is_none()
+}
+
+/// Otevře soubor ve výchozí aplikaci: jen pasivní druhy (obrázek, kancelář, zvuk…) a nikdy
+/// soubor s právem spuštění.
+pub(crate) fn open_file(path: &Path) -> Result<(), String> {
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if is_executable(path) {
+        return Err("Spustitelné soubory Samar z odkazu neotevře.".into());
+    }
+    if !ALLOWED_FILES.contains(&extension.as_str()) {
+        return Err(format!("Soubory .{extension} Samar z odkazu neotevře."));
+    }
+    open_with_system(path.as_os_str())
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(_: &Path) -> bool {
+    false
+}
+
 /// Otevře adresu nebo soubor ve výchozí aplikaci systému (prohlížeč u `https://`).
 pub(crate) fn open_target(target: &str) -> Result<(), String> {
     open_with_system(std::ffi::OsStr::new(target))
@@ -33,4 +105,87 @@ fn open_with_system(target: &std::ffi::OsStr) -> Result<(), String> {
         .spawn()
         .map(drop)
         .map_err(|e| format!("Nejde spustit {program}: {e}"))
+}
+
+/// Android: adresa se otevře přes `Intent.ACTION_VIEW` (prohlížeč, pošta, telefon…), bez `unsafe`.
+#[cfg(target_os = "android")]
+mod android {
+    use jni::objects::JValue;
+    use jni::{JavaVM, jni_sig, jni_str};
+
+    /// `Intent.FLAG_ACTIVITY_NEW_TASK`: aktivitu spouští kontext aplikace, ne aktivita.
+    const NEW_TASK: i32 = 0x1000_0000;
+
+    pub(super) fn view(url: &str) -> Result<(), String> {
+        let vm = JavaVM::singleton().map_err(|e| format!("Odkaz nejde otevřít: {e}"))?;
+        vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+            let result = (|| {
+                let app = env
+                    .call_static_method(
+                        jni_str!("android/app/ActivityThread"),
+                        jni_str!("currentApplication"),
+                        jni_sig!("()Landroid/app/Application;"),
+                        &[],
+                    )?
+                    .l()?;
+                let text = env.new_string(url)?;
+                let uri = env
+                    .call_static_method(
+                        jni_str!("android/net/Uri"),
+                        jni_str!("parse"),
+                        jni_sig!("(Ljava/lang/String;)Landroid/net/Uri;"),
+                        &[JValue::from(&text)],
+                    )?
+                    .l()?;
+                let action = env.new_string("android.intent.action.VIEW")?;
+                let intent = env.new_object(
+                    jni_str!("android/content/Intent"),
+                    jni_sig!("(Ljava/lang/String;Landroid/net/Uri;)V"),
+                    &[JValue::from(&action), JValue::from(&uri)],
+                )?;
+                env.call_method(
+                    &intent,
+                    jni_str!("addFlags"),
+                    jni_sig!("(I)Landroid/content/Intent;"),
+                    &[JValue::Int(NEW_TASK)],
+                )?;
+                env.call_method(
+                    &app,
+                    jni_str!("startActivity"),
+                    jni_sig!("(Landroid/content/Intent;)V"),
+                    &[JValue::from(&intent)],
+                )?;
+                Ok(())
+            })();
+            // Např. `ActivityNotFoundException`, když adresu nic neumí otevřít.
+            if env.exception_check() {
+                env.exception_clear();
+            }
+            result
+        })
+        .map_err(|e| format!("Odkaz nejde otevřít: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreign_files_and_refused_links() {
+        assert!(is_foreign_file("Přílohy/tabulka.xlsx"));
+        assert!(is_foreign_file("obr.png"));
+        assert!(!is_foreign_file("Poznámka.md"));
+        assert!(!is_foreign_file("Poznámka"));
+        assert!(!is_foreign_file("Plátno.canvas"));
+        assert!(!is_foreign_file("kniha.pdf"));
+        assert!(open_url("file:///etc/passwd").is_err());
+        assert!(open_url("JavaScript:alert(1)").is_err());
+        assert!(open_url("steam://run/1").is_err());
+        assert!(open_url("https:nic").is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("spust.desktop");
+        std::fs::write(&script, "[Desktop Entry]").unwrap();
+        assert!(open_file(&script).unwrap_err().contains(".desktop"));
+    }
 }

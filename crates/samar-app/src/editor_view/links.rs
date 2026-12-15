@@ -44,7 +44,19 @@ pub(super) struct LinkIndex {
 
 impl LinkIndex {
     pub(super) fn build(text: &str, revision: u64) -> Self {
-        let links = parse(text).links;
+        let doc = parse(text);
+        // Odkazy mimo vault (`https://`, `mailto:`) se otevřou v systému (#215).
+        let urls = doc.urls.into_iter().map(|url| Link {
+            kind: samar_md::LinkKind::Markdown,
+            target: url.url,
+            heading: None,
+            block: None,
+            alias: None,
+            range: url.range,
+        });
+        let mut links = doc.links;
+        links.extend(urls);
+        links.sort_by_key(|link| link.range.start);
         let mut marks: Vec<usize> = links
             .iter()
             .flat_map(|link| [link.range.start, link.range.end])
