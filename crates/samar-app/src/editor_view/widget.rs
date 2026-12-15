@@ -238,6 +238,9 @@ struct Local {
     thumb_grab: Option<f32>,
     /// Poslední poloha myši při tažení výběru (v okně): za okrajem editor sám roluje.
     drag_at: Option<Point>,
+    /// Stisk uvnitř výběru: tažení výběr přesune (#214). `Some` drží bod stisku a zda se už
+    /// myš pohnula.
+    moving: Option<(Point, bool)>,
 }
 
 #[derive(Debug)]
@@ -265,6 +268,7 @@ impl Default for Local {
             menu_at: None,
             thumb_grab: None,
             drag_at: None,
+            moving: None,
             focus_epoch: 0,
         }
     }
@@ -977,6 +981,20 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                         }
                         let click = mouse::Click::new(point, mouse::Button::Left, local.last_click);
                         local.last_click = Some(click);
+                        // Stisk ve výběru: tažení ho přesune, puštění na místě je obyčejný klik.
+                        let selection = self.state.editor().selection().range();
+                        if click.kind() == mouse::click::Kind::Single
+                            && !local.shift
+                            && !local.ctrl
+                            && !selection.is_empty()
+                            && self.state.is_editable()
+                            && selection.contains(&self.state.index_at(point))
+                        {
+                            local.dragging = false;
+                            local.moving = Some((point, false));
+                            shell.capture_event();
+                            return;
+                        }
                         let action = if local.ctrl && click.kind() == mouse::click::Kind::Single {
                             Action::AddCursor(point)
                         } else {
@@ -996,9 +1014,55 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if let Some((start, moved)) = local.moving.take() {
+                    let point = cursor.position_in(bounds).unwrap_or(start);
+                    let action = if moved {
+                        Action::DropSelection {
+                            point,
+                            copy: local.ctrl,
+                        }
+                    } else {
+                        Action::Click {
+                            point,
+                            kind: mouse::click::Kind::Single,
+                            extend: false,
+                        }
+                    };
+                    publish(shell, action);
+                    shell.capture_event();
+                }
+                // Vybraný text jde do primárního výběru (vložení prostředním tlačítkem).
+                if local.dragging {
+                    let range = self.state.editor().selection().range();
+                    if !range.is_empty() {
+                        let text = self.state.editor().buffer().slice(range);
+                        clipboard.write(clipboard::Kind::Primary, text);
+                    }
+                }
                 local.dragging = false;
                 local.thumb_grab = None;
                 local.drag_at = None;
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) if local.moving.is_some() => {
+                if let (Some((start, moved)), Some(point)) =
+                    (&mut local.moving, cursor.position_in(bounds))
+                {
+                    *moved |= start.distance(point) > 4.0;
+                }
+                shell.capture_event();
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) => {
+                if let Some(point) = cursor.position_in(bounds)
+                    && self.state.is_editable()
+                {
+                    local.focused = true;
+                    if let Some(text) = clipboard.read(clipboard::Kind::Primary)
+                        && !text.is_empty()
+                    {
+                        publish(shell, Action::PastePrimary { point, text });
+                    }
+                    shell.capture_event();
+                }
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) if local.dragging => {
                 local.drag_at = Some(*position);

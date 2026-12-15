@@ -116,7 +116,12 @@ impl Editor {
         }
         let edit = self.newline_edit(self.selection);
         let after = Selection::caret(edit.range.start + edit.caret);
+        let new_item = edit.text.starts_with('\n');
         self.replace_with(edit.range, &edit.text, EditKind::Other, after);
+        if new_item {
+            let line = self.buffer.line_of(self.selection.head);
+            self.renumber_after(line);
+        }
     }
 
     /// Úprava, kterou Enter udělá na výběru `selection`.
