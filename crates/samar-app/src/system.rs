@@ -83,6 +83,79 @@ fn is_executable(_: &Path) -> bool {
     false
 }
 
+/// Typy obrázků ze schránky v pořadí, ve kterém se berou.
+const CLIPBOARD_IMAGES: [&str; 6] = [
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+    "image/bmp",
+];
+
+/// Největší obrázek, který se ze schránky vloží.
+const CLIPBOARD_IMAGE_LIMIT: usize = 64 * 1024 * 1024;
+
+/// Program na schránku: název, argumenty pro výpis typů a argumenty pro čtení typu.
+type ClipboardTool = (
+    &'static str,
+    &'static [&'static str],
+    fn(&str) -> Vec<String>,
+);
+
+/// Obrázek ze schránky (typ MIME a data). Schránka Iced umí jen text, proto se čte přes
+/// `wl-paste` (Wayland) nebo `xclip` (X11); blokuje, volá se mimo hlavní vlákno.
+pub(crate) fn clipboard_image() -> Result<(String, Vec<u8>), String> {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let (program, list, read): ClipboardTool = if wayland {
+        ("wl-paste", &["--list-types"], |mime| {
+            vec!["--no-newline".into(), "--type".into(), mime.into()]
+        })
+    } else if cfg!(all(
+        unix,
+        not(target_os = "android"),
+        not(target_os = "macos")
+    )) {
+        (
+            "xclip",
+            &["-selection", "clipboard", "-t", "TARGETS", "-o"],
+            |mime| {
+                ["-selection", "clipboard", "-t", mime, "-o"]
+                    .map(String::from)
+                    .to_vec()
+            },
+        )
+    } else {
+        return Err("Vložení obrázku ze schránky tu zatím není k dispozici.".into());
+    };
+    let run = |args: &[String]| {
+        std::process::Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+    };
+    let types =
+        run(&list.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>()).map_err(|_| {
+            format!("Obrázek ze schránky potřebuje program {program} (wl-clipboard nebo xclip).")
+        })?;
+    let types = String::from_utf8_lossy(&types.stdout);
+    let Some(mime) = CLIPBOARD_IMAGES
+        .into_iter()
+        .find(|mime| types.lines().any(|line| line.trim() == *mime))
+    else {
+        return Err("Ve schránce není text ani obrázek.".into());
+    };
+    let output = run(&read(mime)).map_err(|e| format!("Nejde spustit {program}: {e}"))?;
+    if !output.status.success() || output.stdout.is_empty() {
+        return Err("Obrázek ze schránky se nepodařilo přečíst.".into());
+    }
+    if output.stdout.len() > CLIPBOARD_IMAGE_LIMIT {
+        return Err("Obrázek ve schránce je příliš velký (nad 64 MiB).".into());
+    }
+    Ok((mime.to_owned(), output.stdout))
+}
+
 /// Otevře adresu nebo soubor ve výchozí aplikaci systému (prohlížeč u `https://`).
 pub(crate) fn open_target(target: &str) -> Result<(), String> {
     open_with_system(std::ffi::OsStr::new(target))

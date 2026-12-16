@@ -922,6 +922,12 @@ impl Workspace {
         self.config.editor_mode()
     }
 
+    /// Složka příloh pro aktivní poznámku (cesta od kořene vaultu, `""` = kořen).
+    pub fn attachment_folder(&self) -> String {
+        let note = self.note().map(OpenNote::relative);
+        self.config.attachment_folder(&self.vault, note)
+    }
+
     /// Vkládat odkazy na poznámky jako Markdown (`[new-notes] link-format = "markdown"`)?
     pub fn markdown_links(&self) -> bool {
         self.config.markdown_links()

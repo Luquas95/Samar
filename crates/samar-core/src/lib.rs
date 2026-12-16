@@ -5,6 +5,7 @@
 //! detekci konfliktů a seznam nedávných vaultů.
 
 mod atomic;
+pub mod attachments;
 mod autosave;
 mod document;
 mod emoji;

@@ -32,8 +32,10 @@ pub struct OutgoingLink {
     pub alias: Option<String>,
     /// Bajtová pozice odkazu v textu poznámky.
     pub pos: usize,
-    /// Cesta poznámky, na kterou odkaz míří; `None` u neexistujícího cíle.
+    /// Cesta poznámky nebo přílohy, na kterou odkaz míří; `None` u neexistujícího cíle.
     pub resolved: Option<String>,
+    /// Cíl je příloha (obrázek, PDF…), ne poznámka.
+    pub attachment: bool,
 }
 
 /// Místo v jiné poznámce, kde je název (nebo alias) poznámky napsaný bez odkazu.
@@ -104,9 +106,28 @@ impl Index {
                 alias: row.get(4)?,
                 pos: row.get::<_, i64>(5)?.try_into().unwrap_or(0),
                 resolved: row.get(6)?,
+                attachment: false,
             })
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut links: Vec<OutgoingLink> = rows.collect::<Result<_, _>>()?;
+        // Index zná jen poznámky; cíl s jinou příponou se hledá jako soubor ve vaultu.
+        let vault = samar_core::Vault::open(self.root()).ok();
+        for link in links.iter_mut().filter(|link| link.resolved.is_none()) {
+            let extension = std::path::Path::new(&link.target)
+                .extension()
+                .and_then(|ext| ext.to_str());
+            if extension.is_none_or(|ext| ext.eq_ignore_ascii_case("md")) {
+                continue;
+            }
+            if let Some(found) = vault.as_ref().and_then(|vault| {
+                let found = vault.find_file(&link.target)?;
+                vault.relative(&found)
+            }) {
+                link.resolved = Some(found);
+                link.attachment = true;
+            }
+        }
+        Ok(links)
     }
 
     /// Cesta poznámky, na kterou míří `target` z `[[target]]` (stejná pravidla jako u `links.dst`).

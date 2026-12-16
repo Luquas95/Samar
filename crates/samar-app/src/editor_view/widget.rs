@@ -220,6 +220,8 @@ impl<Message> EditorWidget<'_, Message> {
 /// Stav widgetu, který patří do stromu (ne do modelu): fokus, tažení myší, IME.
 #[derive(Debug)]
 struct Local {
+    /// Poslední viděné [`super::remote::generation`]: změna přepočítá sazbu obrázků.
+    remote_images: usize,
     focused: bool,
     dragging: bool,
     last_click: Option<mouse::Click>,
@@ -257,6 +259,7 @@ impl Default for Local {
     fn default() -> Self {
         // Editor je jediný vstupní prvek, takže píše hned po startu.
         Self {
+            remote_images: super::remote::generation(),
             focused: true,
             dragging: false,
             last_click: None,
@@ -910,8 +913,14 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 if bounds.size() != self.state.viewport() {
                     publish(shell, Action::Resize(bounds.size()));
                 }
-                // Dlaždice map se stahují na pozadí: do dokončení se kreslí znovu.
-                if super::tiles::busy() {
+                // Obrázek z internetu se stáhl: sazba se přepočítá, aby se ukázal.
+                let generation = super::remote::generation();
+                if generation != local.remote_images {
+                    local.remote_images = generation;
+                    publish(shell, Action::RefreshImages);
+                }
+                // Dlaždice map a obrázky se stahují na pozadí: do dokončení se kreslí znovu.
+                if super::tiles::busy() || super::remote::busy() {
                     shell.request_redraw_at(*now + std::time::Duration::from_millis(200));
                 }
                 if local.focused && !self.state.is_suspended() && self.state.is_editable() {
@@ -1051,6 +1060,18 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 }
                 shell.capture_event();
             }
+            Event::Window(window::Event::FileDropped(path)) => {
+                if let Some(point) = cursor.position_in(bounds) {
+                    publish(
+                        shell,
+                        Action::DropFile {
+                            point,
+                            path: path.clone(),
+                        },
+                    );
+                    shell.capture_event();
+                }
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) => {
                 if let Some(point) = cursor.position_in(bounds)
                     && self.state.is_editable()
@@ -1155,9 +1176,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                             clipboard.write(clipboard::Kind::Standard, selected);
                             Some(Action::DeleteSelection)
                         }
-                        Shortcut::Paste => {
-                            clipboard.read(clipboard::Kind::Standard).map(Action::Paste)
-                        }
+                        // Bez textu ve schránce může být obrázek (uloží ho aplikace).
+                        Shortcut::Paste => Some(
+                            clipboard
+                                .read(clipboard::Kind::Standard)
+                                .map_or(Action::PasteImage, Action::Paste),
+                        ),
                         Shortcut::PastePlain => clipboard
                             .read(clipboard::Kind::Standard)
                             .map(Action::Insert),

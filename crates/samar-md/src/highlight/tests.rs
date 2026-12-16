@@ -564,13 +564,22 @@ fn a_line_with_just_an_image_is_recognized_in_both_syntaxes() {
         image("![x](a.png \"titulek\")"),
         Some(("a.png".into(), None, None))
     );
+    // Adresa na internetu (stáhne ji aplikace se svolením), i bez přípony.
+    assert_eq!(
+        image("![x|200](https://example.com/a.png)"),
+        Some(("https://example.com/a.png".into(), Some(200), None))
+    );
+    assert_eq!(
+        image("![](https://example.com/obrazek?id=1)"),
+        Some(("https://example.com/obrazek?id=1".into(), None, None))
+    );
 }
 
 #[test]
 fn other_lines_are_not_image_widgets() {
     assert_eq!(image("![[poznámka]]"), None);
     assert_eq!(image("![[plán.svg]]"), None);
-    assert_eq!(image("![x](https://example.com/a.png)"), None);
+    assert_eq!(image("![x](ftp://example.com/a.png)"), None);
     assert_eq!(image("text ![[a.png]] a dál"), None);
     assert_eq!(image("![[a.png]] ![[b.png]]"), None);
     assert_eq!(image("[[a.png]]"), None);
