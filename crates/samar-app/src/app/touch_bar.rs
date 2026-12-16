@@ -154,7 +154,7 @@ impl Samar {
             BarAction::Paste => {
                 return iced::clipboard::read().map(|contents| match contents {
                     Some(contents) => Message::Editor(Action::Paste(contents)),
-                    None => Message::Noop,
+                    None => Message::Editor(Action::PasteImage),
                 });
             }
             // Klepnutí mimo editor mu už fokus vzalo; klávesnice se schová s ním.

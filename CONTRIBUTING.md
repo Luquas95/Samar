@@ -131,6 +131,14 @@ Pasti:
   příkazy jdou přes tlačítko „Příkazy“ ve stavovém řádku.
 - Tažení musí být v jednom volání `vptr` (`d … m … u`). Když proces skončí, Sway jeho zařízení
   zruší a stisknuté tlačítko pustí.
+- Každé volání `vptr` připojí nový ukazatel a aplikace si ho naváže až za desítky milisekund.
+  Stisk poslaný hned by se ztratil (ve `WAYLAND_DEBUG` je `button` dřív než `get_pointer`), proto
+  začínat čekáním: `$VP w 300 m X Y c`.
+- Přetažení souboru zvenku (#216): `tools/gui-test/dnd-source.py soubor.png &` otevře okno GTK,
+  které soubor nabídne jako `text/uri-list` (`swaymsg '[app_id="test.dndzdroj"] floating enable,
+  move position 1290 760'`). Tažení pak v jednom volání: `$VP w 300 m 1440 860 w 200 d w 150
+  m 1420 850 w 80 … m 600 700 w 300 u` (několik kroků pohybu, ať GTK tažení rozpozná).
+- Obrázek do schránky: `wl-copy --type image/png < obr.png`, pak v editoru Ctrl+V.
 - Snímky za sekundu: spustit aplikaci s `WAYLAND_DEBUG=1`, táhnout s `VP_GAP=4` (vstup ~250 Hz,
   výchozí pauza 30 ms by snímky omezila na ~25/s) a spočítat řádky `wl_surface#….commit()` za dobu
   tažení. Měřit release build.

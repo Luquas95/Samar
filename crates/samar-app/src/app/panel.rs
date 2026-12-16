@@ -169,6 +169,10 @@ impl Samar {
                 label = "(tato poznámka)".to_owned();
             }
             match &link.resolved {
+                Some(path) if link.attachment => {
+                    body =
+                        body.push(self.link(label, false, Message::OpenAttachment(path.clone())));
+                }
                 Some(path) => body = body.push(self.row(label, Some(path.clone()))),
                 None => {
                     body = body.push(self.label(format!("{label} (neexistuje)"), colors.warning))
@@ -264,6 +268,7 @@ mod tests {
             alias: None,
             pos: 0,
             resolved: Some("B.md".into()),
+            attachment: false,
         };
         app.panel_answered(
             Part::Outgoing,

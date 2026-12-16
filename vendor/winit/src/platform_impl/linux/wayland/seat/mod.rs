@@ -202,9 +202,12 @@ impl SeatHandler for WinitState {
     fn new_seat(
         &mut self,
         _connection: &Connection,
-        _queue_handle: &QueueHandle<Self>,
+        queue_handle: &QueueHandle<Self>,
         seat: WlSeat,
     ) {
+        if let Some(dnd) = &mut self.dnd {
+            dnd.add_seat(queue_handle, &seat);
+        }
         self.seats.insert(seat.id(), WinitSeatState::new());
     }
 

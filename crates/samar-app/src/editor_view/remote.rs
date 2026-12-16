@@ -1,0 +1,205 @@
+//! Obrázky z internetu (`![](https://…)`, #216): cache na disku (`$XDG_CACHE_HOME/samar/images`)
+//! a stahování na pozadí.
+//!
+//! Sítě se aplikace dotkne jen se zapnutou globální volbou `images.network` (stejně jako dlaždice
+//! map, ADR 0035); bez ní se ukazují jen obrázky, které už leží v cache. Každá adresa se stahuje
+//! jen jednou, nejvýš [`PARALLEL`] najednou, do [`MAX_BYTES`]; přijme se jen soubor, ve kterém
+//! knihovna `image` pozná obrázek. Dokončené stažení zvýší [`generation`], podle které editor
+//! přepočítá sazbu.
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const PARALLEL: usize = 4;
+const RETRY_AFTER: Duration = Duration::from_secs(60);
+const MAX_BYTES: u64 = 20 * 1024 * 1024;
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+enum Entry {
+    Ready(PathBuf),
+    Loading,
+    Failed(Instant),
+}
+
+struct Store {
+    dir: Mutex<Option<PathBuf>>,
+    network: AtomicBool,
+    entries: Mutex<HashMap<String, Entry>>,
+    inflight: AtomicUsize,
+    generation: AtomicUsize,
+}
+
+fn store() -> &'static Arc<Store> {
+    static STORE: OnceLock<Arc<Store>> = OnceLock::new();
+    STORE.get_or_init(|| {
+        Arc::new(Store {
+            dir: Mutex::new(None),
+            network: AtomicBool::new(false),
+            entries: Mutex::new(HashMap::new()),
+            inflight: AtomicUsize::new(0),
+            generation: AtomicUsize::new(0),
+        })
+    })
+}
+
+/// Je cíl obrázku adresa na internetu?
+pub fn is_remote(target: &str) -> bool {
+    let lower = target.trim_start().to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
+}
+
+/// Cache obrázků ve složce uživatele; v testech žádná.
+pub fn default_dir() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    super::tiles::default_dir().and_then(|tiles| Some(tiles.parent()?.join("images")))
+}
+
+/// Nastaví složku cache a zda se smí stahovat.
+pub fn configure(dir: Option<PathBuf>, network: bool) {
+    let store = store();
+    if let Ok(mut current) = store.dir.lock() {
+        *current = dir;
+    }
+    store.network.store(network, Ordering::Relaxed);
+}
+
+/// Stahuje se něco? Editor se pak překresluje, dokud neskončí.
+pub fn busy() -> bool {
+    store().inflight.load(Ordering::Relaxed) > 0
+}
+
+/// Počet dokončených stažení; změna znamená, že se má sazba přepočítat.
+pub fn generation() -> usize {
+    store().generation.load(Ordering::Relaxed)
+}
+
+/// Název souboru v cache: stabilní FNV-1a hash adresy.
+fn cache_name(url: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in url.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Přípony souborů v cache (podle formátu, který pozná knihovna `image`).
+const EXTENSIONS: [&str; 8] = ["png", "jpg", "gif", "webp", "bmp", "avif", "tiff", "ico"];
+
+/// Soubor adresy v cache (s příponou podle formátu), je-li.
+fn cached(dir: &Path, url: &str) -> Option<PathBuf> {
+    let name = cache_name(url);
+    EXTENSIONS
+        .iter()
+        .map(|ext| dir.join(format!("{name}.{ext}")))
+        .find(|path| path.is_file())
+}
+
+/// Soubor obrázku z adresy, je-li v cache; jinak (se zapnutou sítí) spustí stažení a vrátí `None`.
+pub fn fetch(url: &str) -> Option<PathBuf> {
+    let store = store();
+    let url = url.trim().to_owned();
+    {
+        let mut entries = store.entries.lock().ok()?;
+        match entries.get(&url) {
+            Some(Entry::Ready(path)) => return Some(path.clone()),
+            Some(Entry::Loading) => return None,
+            Some(Entry::Failed(at)) if at.elapsed() < RETRY_AFTER => return None,
+            _ => {}
+        }
+        let dir = store.dir.lock().ok().and_then(|dir| dir.clone())?;
+        if let Some(path) = cached(&dir, &url) {
+            entries.insert(url, Entry::Ready(path.clone()));
+            return Some(path);
+        }
+        if !store.network.load(Ordering::Relaxed)
+            || store.inflight.load(Ordering::Relaxed) >= PARALLEL
+        {
+            return None;
+        }
+        entries.insert(url.clone(), Entry::Loading);
+        store.inflight.fetch_add(1, Ordering::Relaxed);
+    }
+    let worker = Arc::clone(store);
+    let job = url.clone();
+    let spawned = std::thread::Builder::new()
+        .name("samar-image".to_owned())
+        .spawn(move || {
+            let dir = worker.dir.lock().ok().and_then(|dir| dir.clone());
+            let result = dir.and_then(|dir| download(&job, &dir));
+            if let Ok(mut entries) = worker.entries.lock() {
+                let entry = match result {
+                    Some(path) => Entry::Ready(path),
+                    None => Entry::Failed(Instant::now()),
+                };
+                entries.insert(job, entry);
+            }
+            worker.generation.fetch_add(1, Ordering::Relaxed);
+            worker.inflight.fetch_sub(1, Ordering::Relaxed);
+        });
+    if spawned.is_err() {
+        if let Ok(mut entries) = store.entries.lock() {
+            entries.insert(url, Entry::Failed(Instant::now()));
+        }
+        store.inflight.fetch_sub(1, Ordering::Relaxed);
+    }
+    None
+}
+
+fn download(url: &str, dir: &Path) -> Option<PathBuf> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(TIMEOUT))
+        .user_agent(concat!("Samar/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into();
+    let response = agent.get(url).call().ok()?;
+    let mut bytes = Vec::new();
+    response
+        .into_body()
+        .into_reader()
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return None;
+    }
+    let format = ::image::guess_format(&bytes).ok()?;
+    let extension = format.extensions_str().first()?;
+    let extension = EXTENSIONS
+        .iter()
+        .find(|known| *known == extension || (**known == "jpg" && *extension == "jpeg"))?;
+    std::fs::create_dir_all(dir).ok()?;
+    let path = dir.join(format!("{}.{extension}", cache_name(url)));
+    let temp = path.with_extension("part");
+    std::fs::write(&temp, &bytes).ok()?;
+    std::fs::rename(&temp, &path).ok()?;
+    Some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offline_images_come_from_the_cache_only() {
+        assert!(is_remote("https://example.com/a.png"));
+        assert!(is_remote("HTTP://example.com/a.png"));
+        assert!(!is_remote("Přílohy/a.png"));
+        let dir = tempfile::tempdir().expect("složka");
+        configure(Some(dir.path().to_path_buf()), false);
+        let url = "https://example.com/samar-test.png";
+        assert_eq!(fetch(url), None);
+        assert!(!busy(), "bez sítě se nic nestahuje");
+        let cached = dir.path().join(format!("{}.png", cache_name(url)));
+        std::fs::write(&cached, b"x").expect("zápis");
+        assert_eq!(fetch(url), Some(cached));
+        assert_eq!(cache_name(url), cache_name(url));
+        assert_ne!(cache_name(url), cache_name("https://example.com/jiny.png"));
+    }
+}
