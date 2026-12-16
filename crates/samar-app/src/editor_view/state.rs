@@ -455,6 +455,9 @@ pub struct EditorState {
     copied: Option<usize>,
     /// Počet slov a znaků pro revizi textu (stavový řádek se kreslí často).
     stats: RefCell<Option<(u64, samar_md::TextStats)>>,
+    /// Počty slov a znaků po řádcích (`None`: řádek se od posledního počítání změnil), aby
+    /// se po úpravě nepočítal celý dokument znovu (#228).
+    line_stats: RefCell<Vec<Option<samar_md::TextStats>>>,
     /// Vlastnosti frontmatteru pro revizi textu (panel vlastností).
     properties: RefCell<Option<(u64, Option<Vec<samar_md::PropertyEntry>>)>>,
     /// Stavy a dokončování úkolů, úkoly vaultu (bloky `tasks`) a otevřená ID úkolů.
@@ -628,6 +631,7 @@ impl EditorState {
             preview_delay: None,
             hover_change: None,
             stats: RefCell::new(None),
+            line_stats: RefCell::new(Vec::new()),
             properties: RefCell::new(None),
             tasks,
             note_path,
@@ -1440,11 +1444,47 @@ impl EditorState {
         match *cache {
             Some((cached, stats)) if cached == revision => stats,
             _ => {
-                let stats = samar_md::text_stats(&self.editor.text());
+                let stats = self.count_lines();
                 *cache = Some((revision, stats));
                 stats
             }
         }
+    }
+
+    /// Sečte počty po řádcích; znovu počítá jen řádky změněné od minula. Slovo konec řádku
+    /// nepřekročí, takže součet odpovídá [`samar_md::text_stats`] celého textu.
+    fn count_lines(&self) -> samar_md::TextStats {
+        let buffer = self.editor.buffer();
+        let count = buffer.len_lines();
+        let mut lines = self.line_stats.borrow_mut();
+        if lines.len() != count {
+            lines.clear();
+            lines.resize(count, None);
+        }
+        let mut total = samar_md::TextStats::default();
+        for (i, slot) in lines.iter_mut().enumerate().skip(self.body_line()) {
+            let stats =
+                *slot.get_or_insert_with(|| samar_md::selection_stats(&buffer.line_text(i)));
+            total.words += stats.words;
+            total.characters += stats.characters;
+        }
+        total
+    }
+
+    /// Řádek, kde po frontmatteru začíná tělo poznámky (bez uzavřeného frontmatteru 0).
+    fn body_line(&self) -> usize {
+        let buffer = self.editor.buffer();
+        if buffer
+            .line_text(0)
+            .trim_start_matches('\u{feff}')
+            .trim_end()
+            != "---"
+        {
+            return 0;
+        }
+        (1..buffer.len_lines())
+            .find(|&i| matches!(buffer.line_text(i).trim_end(), "---" | "..."))
+            .map_or(0, |i| i + 1)
     }
 
     /// Počet slov a znaků výběru, je-li nějaký.
@@ -1697,6 +1737,21 @@ impl EditorState {
             *cache = Some(LinkIndex::build(&self.editor.text(), revision));
         }
         cache.as_ref()?.at(index).cloned()
+    }
+
+    /// Je pod bodem odkaz? Jen podle odkazů už rozebraných pro tuto revizi: volá se při
+    /// každém překreslení (tvar kurzoru myši) a rozbor celé poznámky po každém stisku by
+    /// psaní ve velké poznámce zpomalil (#228). Po úpravě se odkazy rozeberou znovu až při
+    /// pohybu myši nebo kliku.
+    pub fn has_parsed_link_at_point(&self, point: Point) -> bool {
+        if point.x < 0.0 || point.y < 0.0 || point.x > self.viewport.width {
+            return false;
+        }
+        let index = self.index_at(point);
+        let cache = self.links.borrow();
+        cache
+            .as_ref()
+            .is_some_and(|c| c.revision() == self.editor.revision() && c.at(index).is_some())
     }
 
     /// Odkaz, který klepnutí prstem v bodě otevře: jen v Live Preview a jen vykreslený, tedy
@@ -2850,6 +2905,14 @@ impl EditorState {
         let edits = self.editor.drain_line_edits();
         if edits.is_empty() {
             return;
+        }
+        {
+            let mut stats = self.line_stats.borrow_mut();
+            for edit in &edits {
+                let first = edit.first_line.min(stats.len());
+                let end = (first + edit.removed_lines).min(stats.len());
+                stats.splice(first..end, std::iter::repeat_n(None, edit.inserted_lines));
+            }
         }
         let replacements: Vec<(LineEdit, Vec<String>)> = edits
             .into_iter()
