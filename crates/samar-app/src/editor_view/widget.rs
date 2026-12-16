@@ -508,6 +508,13 @@ impl<Message> EditorWidget<'_, Message> {
                 },
                 Background::Color(self.colors.border),
             ),
+            Decor::Squiggle(rect) => renderer.fill_quad(
+                Quad {
+                    bounds: rect + offset,
+                    ..Quad::default()
+                },
+                Background::Color(self.colors.error),
+            ),
             Decor::Dot(rect) => renderer.fill_quad(
                 Quad {
                     bounds: rect + offset,
@@ -1129,6 +1136,16 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                         }
                     }
                 }
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta })
+                if cursor.is_over(bounds) && local.ctrl && self.state.wheel_zoom() =>
+            {
+                let lines = match delta {
+                    mouse::ScrollDelta::Lines { y, .. } => *y,
+                    mouse::ScrollDelta::Pixels { y, .. } => y / self.state.line_height(),
+                };
+                publish(shell, Action::Zoom(lines.signum()));
+                shell.capture_event();
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
                 let pixels = match delta {
