@@ -48,6 +48,40 @@ pub(crate) fn links(tx: &Transaction) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Vyřeší jen odkazy z poznámky `path` (po úpravě textu, která nezměnila seznam poznámek ani
+/// aliasy). U vaultu s tisíci poznámek je to zlomek práce proti [`links`].
+pub(crate) fn links_from(tx: &Transaction, path: &str) -> rusqlite::Result<()> {
+    let files: Vec<(i64, String)> = tx
+        .prepare_cached("SELECT id, path FROM files")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let aliases: Vec<(i64, String)> = tx
+        .prepare_cached("SELECT file, value FROM props WHERE key IN ('aliases', 'alias')")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let Some(src) = files.iter().find(|(_, p)| p == path).map(|(id, _)| *id) else {
+        return Ok(());
+    };
+    let resolver = Resolver::new(&files, &aliases);
+    let targets: Vec<String> = tx
+        .prepare_cached("SELECT DISTINCT target FROM links WHERE src = ?1 AND target != ''")?
+        .query_map([src], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut update = tx.prepare_cached(
+        "UPDATE links SET dst = ?1 WHERE src = ?2 AND target = ?3 AND dst IS NOT ?1",
+    )?;
+    for target in targets {
+        update.execute(rusqlite::params![
+            resolver.resolve_from(path, &target),
+            src,
+            target
+        ])?;
+    }
+    tx.prepare_cached("UPDATE links SET dst = src WHERE src = ?1 AND target = ''")?
+        .execute([src])?;
+    Ok(())
+}
+
 pub(crate) struct Resolver<'a> {
     /// Cesta bez `.md` malými písmeny → soubor.
     by_path: HashMap<String, i64>,

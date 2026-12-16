@@ -391,7 +391,7 @@ impl GraphState {
                 };
                 RadarItem {
                     path: page.path.clone(),
-                    title: page.title.clone(),
+                    title: note_name(&page.path),
                     topic: property(&self.topic_key)
                         .or_else(|| page.tags.first().cloned())
                         .unwrap_or_default(),
@@ -549,11 +549,8 @@ impl GraphState {
             .iter()
             .map(|page| NoteNode {
                 path: page.path.clone(),
-                title: if page.title.is_empty() {
-                    page.path.trim_end_matches(".md").to_owned()
-                } else {
-                    page.title.clone()
-                },
+                // Uzel se jmenuje jako soubor ve stromu, ne podle prvního nadpisu (#224).
+                title: note_name(&page.path),
                 tags: page.tags.clone(),
             })
             .collect();
@@ -1217,6 +1214,12 @@ impl Samar {
         .height(Length::Fill)
         .into()
     }
+}
+
+/// Název poznámky jako ve stromu: jméno souboru bez `.md`.
+fn note_name(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.strip_suffix(".md").unwrap_or(name).to_owned()
 }
 
 #[cfg(test)]

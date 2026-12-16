@@ -43,6 +43,33 @@ impl SyncReport {
 pub struct Index {
     conn: Connection,
     root: PathBuf,
+    options: IndexOptions,
+}
+
+/// Z poznámky se indexuje nejvýš tolik bajtů; zbytek obří poznámky (export, log) se nečte.
+pub const MAX_NOTE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Co index vynechává: složky `node_modules` kdekoli ve vaultu a složky z `excluded`
+/// (cesty od kořene, např. složka šablon nebo `[index] exclude`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IndexOptions {
+    pub excluded: Vec<String>,
+}
+
+impl IndexOptions {
+    /// Vynechá index poznámku `path` (cesta od kořene vaultu)?
+    pub fn excludes(&self, path: &str) -> bool {
+        let lower = path.to_lowercase();
+        let mut parts = lower.split('/').collect::<Vec<_>>();
+        parts.pop();
+        if parts.contains(&"node_modules") {
+            return true;
+        }
+        self.excluded.iter().any(|folder| {
+            let folder = folder.trim().trim_matches('/').to_lowercase();
+            !folder.is_empty() && lower.starts_with(&format!("{folder}/"))
+        })
+    }
 }
 
 /// Stav souboru na disku, podle kterého se pozná změna.
@@ -93,6 +120,7 @@ impl Index {
         Ok(Self {
             conn,
             root: vault.root().to_owned(),
+            options: IndexOptions::default(),
         })
     }
 
@@ -117,6 +145,7 @@ impl Index {
         Ok(Self {
             conn,
             root: vault.root().to_owned(),
+            options: IndexOptions::default(),
         })
     }
 
@@ -128,6 +157,7 @@ impl Index {
         Ok(Self {
             conn,
             root: root.to_owned(),
+            options: IndexOptions::default(),
         })
     }
 
@@ -138,7 +168,11 @@ impl Index {
         vault: &Vault,
         progress: &(dyn Fn(Progress) + Sync),
     ) -> Result<SyncReport, IndexError> {
-        let notes = vault.list_notes()?;
+        let notes: Vec<String> = vault
+            .list_notes()?
+            .into_iter()
+            .filter(|path| !self.options.excludes(path))
+            .collect();
         let on_disk: Vec<(String, Option<Stamp>)> = notes
             .into_par_iter()
             .map(|path| {
@@ -208,15 +242,22 @@ impl Index {
         let path = self.root.join(relative);
         // Symlinkovaná složka v cestě by vedla ven z vaultu; kořen je kanonický (`Vault::open`).
         let inside = fs::canonicalize(&path).is_ok_and(|p| p.starts_with(&self.root));
-        let parsed = inside
+        let parsed = (inside && !self.options.excludes(relative))
             .then(|| read_and_parse(&self.root, relative))
             .flatten();
         let tx = self.conn.transaction()?;
+        let before = note_shape(&tx, relative)?;
         match &parsed {
             Some(note) => store(&tx, note)?,
             None => delete_file(&tx, relative)?,
         }
-        resolve::links(&tx)?;
+        // Cíle odkazů závisí jen na seznamu poznámek a jejich aliasech. Zůstaly-li stejné, stačí
+        // vyřešit odkazy z této poznámky; jinak se přepočítá všechno.
+        if before.is_some() && before == note_shape(&tx, relative)? {
+            resolve::links_from(&tx, relative)?;
+        } else {
+            resolve::links(&tx)?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -228,6 +269,36 @@ impl Index {
         resolve::links(&tx)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Nastaví, co se vynechává. Další [`Self::sync`] vynechané poznámky z indexu odstraní.
+    pub fn set_options(&mut self, options: IndexOptions) {
+        self.options = options;
+    }
+
+    /// Zahodí celý index a otevře prázdný (příkaz „Sestavit index znovu“); naplní ho až
+    /// další [`Self::sync`].
+    pub fn rebuild(self, vault: &Vault) -> Result<Self, IndexError> {
+        let options = self.options.clone();
+        drop(self);
+        remove_database(&vault.cache_dir().join(DB_FILE));
+        let mut index = Self::open(vault)?;
+        index.options = options;
+        Ok(index)
+    }
+
+    /// Má index nějakou poznámku ve složce `folder` (cesta od kořene)?
+    pub fn has_folder(&self, folder: &str) -> Result<bool, IndexError> {
+        let prefix = format!("{}/", folder.trim_matches('/'));
+        let found: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM files WHERE substr(path, 1, length(?1)) = ?1 LIMIT 1",
+                [&prefix],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
     }
 
     pub fn file_count(&self) -> Result<usize, IndexError> {
@@ -352,11 +423,11 @@ pub(crate) fn open_regular(path: &Path) -> Option<(fs::File, fs::Metadata)> {
 
 /// Přečte a rozparsuje poznámku. Soubor, který zmizel, se přeskočí (řeší to další synchronizace).
 fn read_and_parse(root: &Path, relative: &str) -> Option<Parsed> {
-    let (mut file, meta) = open_regular(&root.join(relative))?;
+    let (file, meta) = open_regular(&root.join(relative))?;
     // Otisk se bere před čtením: změní-li se soubor během něj, příští synchronizace ho přeparsuje.
     let stamp = stamp_of(&meta)?;
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
+    file.take(MAX_NOTE_BYTES).read_to_end(&mut bytes).ok()?;
     let text = samar_core::normalized(&String::from_utf8_lossy(&bytes));
     let doc = samar_md::parse(&text);
     let title = doc
@@ -388,16 +459,65 @@ fn delete_file(tx: &Transaction, path: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Co z poznámky ovlivňuje cíle odkazů ostatních: že existuje, a její aliasy.
+fn note_shape(tx: &Transaction, path: &str) -> rusqlite::Result<Option<Vec<String>>> {
+    let id: Option<i64> = tx
+        .prepare_cached("SELECT id FROM files WHERE path = ?1")?
+        .query_row([path], |row| row.get(0))
+        .optional()?;
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    let mut aliases: Vec<String> = tx
+        .prepare_cached("SELECT value FROM props WHERE file = ?1 AND key IN ('aliases', 'alias')")?
+        .query_map([id], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    aliases.sort();
+    Ok(Some(aliases))
+}
+
 fn store(tx: &Transaction, note: &Parsed) -> rusqlite::Result<()> {
-    delete_file(tx, &note.path)?;
-    tx.prepare_cached("INSERT INTO files (path, mtime_ns, size, title) VALUES (?1, ?2, ?3, ?4)")?
-        .execute(params![
-            note.path,
-            note.stamp.mtime_ns,
-            note.stamp.size,
-            note.title
-        ])?;
-    let id = tx.last_insert_rowid();
+    // Známá poznámka si nechá id: odkazy jiných poznámek na ni (`links.dst`) zůstanou platné
+    // a nemusí se přepočítávat (#224).
+    let existing: Option<i64> = tx
+        .prepare_cached("SELECT id FROM files WHERE path = ?1")?
+        .query_row([&note.path], |row| row.get(0))
+        .optional()?;
+    let id = match existing {
+        Some(id) => {
+            for table in [
+                "DELETE FROM links WHERE src = ?1",
+                "DELETE FROM tags WHERE file = ?1",
+                "DELETE FROM props WHERE file = ?1",
+                "DELETE FROM tasks WHERE file = ?1",
+                "DELETE FROM fts WHERE rowid = ?1",
+            ] {
+                tx.prepare_cached(table)?.execute([id])?;
+            }
+            tx.prepare_cached(
+                "UPDATE files SET mtime_ns = ?2, size = ?3, title = ?4 WHERE id = ?1",
+            )?
+            .execute(params![
+                id,
+                note.stamp.mtime_ns,
+                note.stamp.size,
+                note.title
+            ])?;
+            id
+        }
+        None => {
+            tx.prepare_cached(
+                "INSERT INTO files (path, mtime_ns, size, title) VALUES (?1, ?2, ?3, ?4)",
+            )?
+            .execute(params![
+                note.path,
+                note.stamp.mtime_ns,
+                note.stamp.size,
+                note.title
+            ])?;
+            tx.last_insert_rowid()
+        }
+    };
     tx.prepare_cached("INSERT INTO fts (rowid, title, body) VALUES (?1, ?2, ?3)")?
         .execute(params![id, note.title, note.text])?;
 
