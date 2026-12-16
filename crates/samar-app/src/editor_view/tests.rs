@@ -1970,3 +1970,28 @@ fn misspellings_are_underlined_until_the_word_changes_and_can_be_replaced() {
         .count();
     assert_eq!(squiggles, 0);
 }
+
+#[test]
+fn folding_and_wheel_zoom_survive_loading_another_note() {
+    let mut state = live("# A\ntext\n");
+    state.set_folding(true);
+    state.set_wheel_zoom(false);
+    state.load_text("# B\nobsah\n# C\n");
+    assert!(!state.wheel_zoom());
+    state.apply(Action::FoldAtCursor);
+    assert_eq!(state.fold_state_at_cursor(), Some(true));
+}
+
+#[test]
+fn hidden_list_items_draw_no_bullets() {
+    let mut state = live("- a\n  - b\n  - c\n- d\n");
+    state.set_folding(true);
+    state.apply(Action::FoldAtCursor);
+    state.apply(Action::Move(Motion::DocEnd, false));
+    let dots = state
+        .decorations()
+        .iter()
+        .filter(|decor| matches!(decor, Decor::Dot(_)))
+        .count();
+    assert_eq!(dots, 2, "jen viditelné položky a, d");
+}

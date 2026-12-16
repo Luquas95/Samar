@@ -242,29 +242,71 @@ pub(crate) fn check(
     Ok(parse_output(&output, &lines))
 }
 
-/// Přidá slovo do osobního slovníku (vytvoří ho, chybí-li).
-pub(crate) fn add_to_personal(file: &Path, word: &str) -> std::io::Result<()> {
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent)?;
+/// Osobní slovník vaultu, jen když je to obyčejný soubor uvnitř vaultu (ne symlink): sdílený
+/// vault nesmí podstrčit cestu ven. `None`, když slovník (ani `.samar`) zatím není.
+pub(crate) fn personal_file(vault: &Path) -> Result<Option<PathBuf>, String> {
+    let refused =
+        || "Osobní slovník .samar/slovnik.txt je odkaz mimo vault, nepoužije se.".to_owned();
+    let folder = vault.join(".samar");
+    let file = vault.join(PERSONAL);
+    for path in [&folder, &file] {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() => return Err(refused()),
+            Ok(_) => {}
+            Err(_) => return Ok(None),
+        }
     }
-    let mut existing = std::fs::read_to_string(file).unwrap_or_default();
+    let root = vault.canonicalize().map_err(|error| error.to_string())?;
+    let real = file.canonicalize().map_err(|error| error.to_string())?;
+    if !real.starts_with(&root) || !real.is_file() {
+        return Err(refused());
+    }
+    Ok(Some(file))
+}
+
+/// Přidá slovo do osobního slovníku vaultu (vytvoří ho, chybí-li). Odkazy mimo vault odmítne
+/// a do souboru jen připisuje.
+pub(crate) fn add_to_personal(vault: &Path, word: &str) -> Result<(), String> {
+    use std::fs::OpenOptions;
+    let folder = vault.join(".samar");
+    if std::fs::symlink_metadata(&folder).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err("složka .samar je odkaz mimo vault".to_owned());
+    }
+    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    let file = vault.join(PERSONAL);
+    if std::fs::symlink_metadata(&file).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err("slovník je odkaz mimo vault".to_owned());
+    }
+    let existing = std::fs::read_to_string(&file).unwrap_or_default();
     if existing.lines().any(|line| line.trim() == word) {
         return Ok(());
     }
-    if !existing.is_empty() && !existing.ends_with('\n') {
-        existing.push('\n');
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Odkaz podstrčený mezi kontrolou a zápisem se neotevře.
+        options.custom_flags(libc::O_NOFOLLOW);
     }
-    existing.push_str(word);
-    existing.push('\n');
-    std::fs::write(file, existing)
+    let mut handle = options.open(&file).map_err(|error| error.to_string())?;
+    let mut line = String::new();
+    if !existing.is_empty() && !existing.ends_with('\n') {
+        line.push('\n');
+    }
+    line.push_str(word);
+    line.push('\n');
+    handle
+        .write_all(line.as_bytes())
+        .map_err(|error| error.to_string())
 }
 
 impl Samar {
-    /// Osobní slovník otevřeného vaultu.
-    fn personal_dictionary(&self) -> Option<PathBuf> {
+    /// Kořen otevřeného vaultu.
+    fn vault_root(&self) -> Option<PathBuf> {
         self.workspace
             .as_ref()
-            .map(|workspace| workspace.vault().root().join(PERSONAL))
+            .map(|workspace| workspace.vault().root().to_owned())
     }
 
     /// Po otevření poznámky hned, po úpravě až po uložení (text se přestal měnit) spustí
@@ -324,7 +366,14 @@ impl Samar {
                 }
             })
             .unwrap_or_default();
-        let personal = self.personal_dictionary();
+        let personal = match self.vault_root().map(|root| personal_file(&root)) {
+            Some(Ok(file)) => file,
+            Some(Err(error)) => {
+                self.notice = Some(error);
+                None
+            }
+            None => None,
+        };
         Task::perform(
             async move {
                 let result = check(&text, &languages, personal.as_deref());
@@ -374,10 +423,10 @@ impl Samar {
 
     /// Přidá slovo do osobního slovníku a zkontroluje poznámku znovu.
     pub(super) fn learn_word(&mut self, word: &str) -> Task<Message> {
-        let Some(file) = self.personal_dictionary() else {
+        let Some(root) = self.vault_root() else {
             return Task::none();
         };
-        if let Err(error) = add_to_personal(&file, word) {
+        if let Err(error) = add_to_personal(&root, word) {
             self.notice = Some(format!("Slovo se nepodařilo uložit do slovníku: {error}"));
             return Task::none();
         }
@@ -464,10 +513,31 @@ mod tests {
     #[test]
     fn personal_dictionary_gets_each_word_once() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join(".samar/slovnik.txt");
-        add_to_personal(&file, "Samar").unwrap();
-        add_to_personal(&file, "Samar").unwrap();
-        add_to_personal(&file, "Obsidian").unwrap();
+        assert_eq!(personal_file(dir.path()), Ok(None));
+        add_to_personal(dir.path(), "Samar").unwrap();
+        add_to_personal(dir.path(), "Samar").unwrap();
+        add_to_personal(dir.path(), "Obsidian").unwrap();
+        let file = dir.path().join(PERSONAL);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "Samar\nObsidian\n");
+        assert_eq!(personal_file(dir.path()), Ok(Some(file)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_dictionary_is_neither_read_nor_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("cizi.txt");
+        std::fs::write(&target, "x\n").unwrap();
+        std::fs::create_dir_all(dir.path().join(".samar")).unwrap();
+        std::os::unix::fs::symlink(&target, dir.path().join(PERSONAL)).unwrap();
+        assert!(personal_file(dir.path()).is_err());
+        assert!(add_to_personal(dir.path(), "slovo").is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "x\n");
+
+        let other = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), other.path().join(".samar")).unwrap();
+        assert!(personal_file(other.path()).is_err());
+        assert!(add_to_personal(other.path(), "slovo").is_err());
     }
 }
