@@ -148,9 +148,12 @@ pub fn record(
     Ok(created)
 }
 
-/// Kořen historie vaultu.
-fn root_of(vault: &Vault) -> PathBuf {
-    vault.samar_dir().join("history")
+/// Kořen historie vaultu, jen je-li to skutečná složka uvnitř vaultu (`.samar` ani `history`
+/// nejsou symbolický odkaz). Jinak se historie neprochází ani neuklízí.
+fn root_of(vault: &Vault) -> Option<PathBuf> {
+    inside_samar(vault, ".samar/history")
+        .ok()
+        .filter(|root| fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()))
 }
 
 /// Přesune historii poznámky nebo složky `from` na `to` (po přejmenování či přesunu). Má-li cíl
@@ -202,10 +205,9 @@ pub struct NoteHistory {
 
 /// Všechny historie ve vaultu (symbolické odkazy se nesledují).
 fn all_histories(vault: &Vault) -> Vec<NoteHistory> {
-    let root = root_of(vault);
-    if fs::symlink_metadata(&root).map_or(true, |m| !m.is_dir()) {
+    let Some(root) = root_of(vault) else {
         return Vec::new();
-    }
+    };
     let mut found = Vec::new();
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {
@@ -310,7 +312,9 @@ pub fn prune(vault: &Vault, settings: HistorySettings, now: NaiveDateTime) -> Pr
             total = total.saturating_sub(size);
         }
     }
-    remove_empty_dirs(&root_of(vault));
+    if let Some(root) = root_of(vault) {
+        remove_empty_dirs(&root);
+    }
     report
 }
 
@@ -335,7 +339,9 @@ pub fn forget(vault: &Vault, path: &str) -> Result<(), String> {
         fs::remove_file(&snapshot.file).map_err(|e| format!("{}: {e}", snapshot.file.display()))?;
     }
     let _ = fs::remove_dir(&dir);
-    remove_empty_dirs(&root_of(vault));
+    if let Some(root) = root_of(vault) {
+        remove_empty_dirs(&root);
+    }
     Ok(())
 }
 
@@ -344,7 +350,7 @@ pub fn forget(vault: &Vault, path: &str) -> Result<(), String> {
 pub fn restore_deleted(vault: &Vault, path: &str, snapshot: &Snapshot) -> Result<String, String> {
     let text = snapshot.read()?;
     let target = crate::deleted::free_path(vault, path)?;
-    let file = vault.resolve(&target).map_err(|e| e.to_string())?;
+    let file = crate::deleted::restore_target(vault, &target)?;
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }

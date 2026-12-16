@@ -55,6 +55,7 @@ pub fn restore(vault: &Vault, item: &Trashed) -> Result<String, String> {
         Place::Local(file) => restore_local(vault, file, &item.path),
         #[cfg(not(target_os = "android"))]
         Place::System(entry) => {
+            restore_target(vault, &item.path)?;
             if fs::symlink_metadata(vault.root().join(&item.path)).is_ok() {
                 return Err(format!(
                     "Na místě „{}“ už něco je; přejmenuj to a zkus obnovit znovu.",
@@ -90,8 +91,41 @@ pub fn purge(vault: &Vault, items: &[Trashed]) -> Result<(), String> {
     if !system.is_empty() {
         trash::os_limited::purge_all(system).map_err(|e| e.to_string())?;
     }
-    remove_empty_dirs(&vault.root().join(LOCAL_TRASH));
+    remove_trash_dirs(vault);
     Ok(())
+}
+
+/// Smaže prázdné složky `.samar/trash`, je-li to skutečná složka ve vaultu.
+fn remove_trash_dirs(vault: &Vault) {
+    if let Ok(root) = crate::history::inside_samar(vault, LOCAL_TRASH)
+        && fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir())
+    {
+        remove_empty_dirs(&root);
+    }
+}
+
+/// Cíl obnovení uvnitř vaultu: žádná část cesty není skrytá (`.samar`, `.git`…) a žádná už
+/// existující část není symbolický odkaz, takže zápis ani vytvoření složek nevedou mimo vault.
+pub(crate) fn restore_target(vault: &Vault, relative: &str) -> Result<PathBuf, String> {
+    let refused = || format!("„{relative}“: obnovit jde jen do běžné složky vaultu.");
+    let path = vault.resolve(relative).map_err(|e| e.to_string())?;
+    let inner = path.strip_prefix(vault.root()).map_err(|_| refused())?;
+    if inner
+        .components()
+        .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+    {
+        return Err(refused());
+    }
+    let mut current = vault.root().to_owned();
+    for part in inner.components() {
+        current.push(part);
+        match fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => return Err(refused()),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    Ok(path)
 }
 
 /// Volná cesta pro obnovení `path`: ona sama, jinak „Název 1.md“, „Název 2.md“…
@@ -202,12 +236,12 @@ fn checked_local(vault: &Vault, file: &Path) -> Result<PathBuf, String> {
 fn restore_local(vault: &Vault, file: &Path, original: &str) -> Result<String, String> {
     let file = checked_local(vault, file)?;
     let target = free_path(vault, original)?;
-    let to = vault.resolve(&target).map_err(|e| e.to_string())?;
+    let to = restore_target(vault, &target)?;
     if let Some(parent) = to.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     fs::rename(&file, &to).map_err(|e| format!("{}: {e}", file.display()))?;
-    remove_empty_dirs(&vault.root().join(LOCAL_TRASH));
+    remove_trash_dirs(vault);
     Ok(target)
 }
 
@@ -295,6 +329,46 @@ mod tests {
         assert_eq!(original_name("a/n.md"), "a/n.md");
         assert_eq!(original_name("v1.2"), "v1.2");
         assert_eq!(original_name("verze.2026"), "verze.2026");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_targets_stay_in_ordinary_vault_folders() {
+        let outside = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("Ven")).unwrap();
+        assert!(restore_target(&vault, "Ven/Nová/x.md").is_err());
+        assert!(restore_target(&vault, ".samar/config.toml").is_err());
+        assert!(restore_target(&vault, "A/.git/x.md").is_err());
+        assert!(restore_target(&vault, "A/B/x.md").is_ok());
+        // Smazaná poznámka s historií za symlinkem se neobnoví ven.
+        let history = dir.path().join(".samar/history/Ven/x.md");
+        fs::create_dir_all(&history).unwrap();
+        fs::write(history.join("2026-12-16T08-00-00.md"), "x").unwrap();
+        let orphan = crate::history::orphans(&vault);
+        let version = &orphan[0].versions[0];
+        assert!(crate::history::restore_deleted(&vault, &orphan[0].path, version).is_err());
+        assert!(fs::read_dir(outside.path()).unwrap().next().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_history_folder_is_neither_listed_nor_pruned() {
+        let outside = tempfile::tempdir().unwrap();
+        let note = outside.path().join("a.md");
+        fs::create_dir_all(&note).unwrap();
+        fs::write(note.join("2000-01-01T00-00-00.md"), "starý").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        fs::create_dir_all(dir.path().join(".samar")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join(".samar/history")).unwrap();
+        assert!(crate::history::orphans(&vault).is_empty());
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 16)
+            .and_then(|d| d.and_hms_opt(0, 0, 0))
+            .unwrap();
+        crate::history::prune(&vault, crate::history::HistorySettings::default(), now);
+        assert!(note.join("2000-01-01T00-00-00.md").exists());
     }
 
     #[cfg(unix)]
