@@ -232,6 +232,37 @@ Přejmenování a přesun běží přes `samar_index::rename_with_links`: soubor
 přesunu přestaly mířit na stejný soubor; alias, `#nadpis` a `^blok` zůstávají. Smazání jde do
 koše systému (XDG Trash).
 
+Strom ukazuje i přílohy, které Obsidian zobrazuje (obrázky, zvuk, video:
+`samar_core::attachments::is_attachment`); klik je otevře v systému. Ostatní soubory (`.txt`,
+skryté…) neukazuje. Dotaz na smazání složky je spočítá (`attachments::unlisted_files`) a upozorní,
+že se smažou s ní.
+
+## Přílohy
+
+Obrázek ze schránky a soubor přetažený zvenku (#216, [ADR 0044](adr/0044-prilohy-schranka-a-pretazeni.md))
+ukládá `samar_core::attachments`. Složka příloh je volba `[attachments] folder` (Nastavení →
+Soubory); prázdná převezme `attachmentFolderPath` z `.obsidian/app.json`, jinak `Přílohy`. Tvar je
+Obsidianu: `/` kořen, `./` složka poznámky, `./Obrázky` její podsložka, jiný text cesta od kořene
+(`..` se odmítne). Soubor nikdy nepřepíše existující (`název 1.png`…).
+
+- **Schránka:** Ctrl+V bez textu ve schránce pošle `Action::PasteImage`; aplikace mimo hlavní
+  vlákno přečte obrázek přes `wl-paste` (Wayland) nebo `xclip` (X11) (`system::clipboard_image`,
+  do 64 MiB), uloží ho jako `Obrázek RRRRMMDDHHMMSS.png` a vloží `![[…]]` (s formátem odkazů
+  Markdown `![](cesta)`). Na Androidu zatím ne.
+- **Přetažení:** Wayland backend winitu soubory nepředával; úprava ve `vendor/winit`
+  (`platform_impl/linux/wayland/dnd.rs`) přijme `text/uri-list`, během tažení posílá `CursorMoved`
+  a po puštění `DroppedFile` pro každý místní soubor. Editor puštění nad sebou zachytí
+  (`Action::DropFile`) a vloží odkaz v bodě puštění; soubor, který už ve vaultu je, se nekopíruje.
+  Mimo editor se soubor zkopíruje do složky stromu pod ukazatelem, jinak do kořene vaultu.
+- **Odchozí odkazy:** index zná jen poznámky; `Index::outgoing` u cíle s jinou příponou než `.md`
+  dohledá soubor ve vaultu (`Vault::find_file`) a označí ho `attachment`. Panel ho otevře jako
+  dokument, nebo v systému.
+- **Obrázky z internetu:** `![](https://…)` se pozná jako obrázek i bez přípony. Stahuje se jen se
+  zapnutou globální volbou `images.network` (výchozí vypnuto, jako dlaždice map v ADR 0035):
+  na pozadí, nejvýš 4 najednou, do 20 MiB, jen soubor, který knihovna `image` pozná jako obrázek,
+  do `$XDG_CACHE_HOME/samar/images/<hash>.<přípona>` (`editor_view/remote.rs`). Po stažení editor
+  přepočítá sazbu (`Action::RefreshImages`). Bez volby se ukáže jen to, co už v cache je.
+
 ## Index
 
 `samar-md` rozparsuje poznámku (CommonMark + GFM přes `pulldown-cmark`, wikilinky, embedy, tagy,

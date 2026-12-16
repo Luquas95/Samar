@@ -99,6 +99,18 @@ const CORE_LABELS: [(&str, &str); 5] = [
 ];
 
 /// Volby jádra.
+/// Stahování obrázků z internetu (`![](https://…)`); výchozí vypnuto, jen v globálním nastavení.
+pub(crate) fn images_network_setting() -> Setting {
+    Setting {
+        key: "images.network",
+        section: "files",
+        label: "Stahovat obrázky z internetu",
+        description: "Obrázky s adresou http(s):// se stáhnou do cache a ukážou v poznámce. Platí jen v globálním nastavení, ne v config.toml vaultu. Vypnuto: ukazují se jen už stažené obrázky.",
+        kind: Kind::Bool,
+        default: Value::Bool(false),
+    }
+}
+
 pub(crate) fn core_schema() -> Vec<Setting> {
     vec![
         Setting {
@@ -143,6 +155,15 @@ pub(crate) fn core_schema() -> Vec<Setting> {
                 ("markdown", "Markdown [Název](cesta.md)"),
             ]),
             default: Value::Text("wiki".to_owned()),
+        },
+        images_network_setting(),
+        Setting {
+            key: "attachments.folder",
+            section: "files",
+            label: "Složka příloh",
+            description: "Kam se ukládá obrázek ze schránky a soubor přetažený do poznámky. „/“ = kořen vaultu, „./“ = složka poznámky, „./Obrázky“ = její podsložka, jinak cesta od kořene. Prázdné = podle Obsidianu (.obsidian/app.json), jinak „Přílohy“.",
+            kind: Kind::Text,
+            default: Value::Text(String::new()),
         },
         Setting {
             key: "editor.indent",

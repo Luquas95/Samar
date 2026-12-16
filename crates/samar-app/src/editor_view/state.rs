@@ -132,6 +132,15 @@ pub enum Action {
         point: Point,
         text: String,
     },
+    /// Obrázek z internetu se stáhl: přepočítá sazbu.
+    RefreshImages,
+    /// Vložení bez textu ve schránce: aplikace zkusí obrázek a uloží ho jako přílohu.
+    PasteImage,
+    /// Soubor přetažený zvenku a puštěný v bodě; aplikace ho uloží jako přílohu a vloží odkaz.
+    DropFile {
+        point: Point,
+        path: std::path::PathBuf,
+    },
     /// Puštění přetaženého výběru v bodě: přesun, s Ctrl kopie.
     DropSelection {
         point: Point,
@@ -1185,6 +1194,8 @@ impl EditorState {
                 self.editor.set_selection(index, index);
                 self.apply(Action::Insert(text));
             }
+            // Obstarává aplikace (soubory a schránka), editor sám nic nedělá.
+            Action::PasteImage | Action::DropFile { .. } => {}
             Action::DropSelection { point, copy } => {
                 let index = self.index_at(point);
                 let range = self.editor.selection().range();
@@ -1213,6 +1224,7 @@ impl EditorState {
             Action::Scroll(pixels) => self.scroll_by(pixels),
             Action::ScrollTo(fraction) => self.scroll_to(fraction),
             Action::Resize(size) => self.resize(size),
+            Action::RefreshImages => self.restyle(),
         }
     }
 
