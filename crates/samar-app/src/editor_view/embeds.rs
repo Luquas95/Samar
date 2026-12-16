@@ -2,7 +2,10 @@
 //! index, tady se z něj udělají řádky panelu pod nadpisem poznámky.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
+
+use samar_md::{Class, Highlighter, LineBlock, LineMarks};
 
 /// Embed poznámky, sekce nebo bloku podle zápisu v odkazu.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -68,17 +71,40 @@ pub fn drop_leading_title(lines: &mut Vec<EmbedLine>, title: &str) {
 /// Řádek panelu: text a zda je tučný (nadpis).
 pub type EmbedLine = (String, bool);
 
-/// Řádky panelu pro zdrojový Markdown úryvku: bez značek, zalomené na `columns` znaků,
-/// nejvýš [`MAX_LINES`].
+/// Řádky panelu pro zdrojový Markdown úryvku: rozebrané stejně jako v editoru (bez značek,
+/// které Live Preview skrývá), zalomené na `columns` znaků, nejvýš [`MAX_LINES`]. Nadpisy
+/// (i Setext) a záhlaví tabulek jsou tučně, odrážky a úkoly mají symboly, buňky tabulky
+/// oddělují svislé čáry a obrázek se ukáže jako jeho název.
 pub fn display_lines(text: &str, columns: usize) -> Vec<EmbedLine> {
     let columns = columns.max(12);
+    let source: Vec<&str> = text.lines().collect();
+    let mut marks: Vec<Option<LineMarks>> = vec![None; source.len()];
+    let mut highlighter = Highlighter::default();
+    highlighter.reset(source.len());
+    highlighter.update(
+        0,
+        usize::MAX,
+        |index| source[index].to_owned(),
+        |index, line_marks| marks[index] = Some(line_marks),
+    );
     let mut out: Vec<EmbedLine> = Vec::new();
     let mut previous_blank = true;
-    let mut in_code = false;
-    for raw in text.lines() {
+    for (index, raw) in source.iter().enumerate() {
+        let Some(line_marks) = &marks[index] else {
+            continue;
+        };
         let line = raw.trim_end();
-        if line.trim_start().starts_with("```") {
-            in_code = !in_code;
+        let code = matches!(line_marks.block, Some(LineBlock::Code)) || line_marks.indented_code;
+        if matches!(
+            line_marks.block,
+            Some(
+                LineBlock::FenceOpen
+                    | LineBlock::FenceClose
+                    | LineBlock::FrontmatterStart
+                    | LineBlock::Frontmatter
+                    | LineBlock::FrontmatterEnd
+            )
+        ) {
             continue;
         }
         if line.trim().is_empty() {
@@ -89,16 +115,44 @@ pub fn display_lines(text: &str, columns: usize) -> Vec<EmbedLine> {
             continue;
         }
         previous_blank = false;
-        if line.trim_start().starts_with("![") {
+        let header = line_marks
+            .table
+            .as_ref()
+            .is_some_and(|row| !row.is_delimiter())
+            && marks
+                .get(index + 1)
+                .and_then(Option::as_ref)
+                .and_then(|next| next.table.as_ref())
+                .is_some_and(|row| row.is_delimiter());
+        let (content, bold) = if code {
+            (line.trim_start().to_owned(), false)
+        } else if let Some(image) = &line_marks.image {
+            let name = image.target.rsplit('/').next().unwrap_or(&image.target);
+            (format!("▣ {name}"), false)
+        } else if line_marks.table_formula
+            || line_marks.comment_line
+            || line_marks
+                .table
+                .as_ref()
+                .is_some_and(|row| row.is_delimiter())
+        {
             continue;
-        }
-        let (content, bold) = if in_code {
-            (line.to_owned(), false)
-        } else if let Some(heading) = heading_text(line) {
-            (heading.to_owned(), true)
+        } else if let Some(row) = &line_marks.table {
+            let cells: Vec<String> = row
+                .cells
+                .iter()
+                .map(|cell| rendered(line, line_marks, cell.content.clone()))
+                .collect();
+            (cells.join(" │ "), header)
         } else {
-            (plain(line), false)
+            let shown = rendered(line, line_marks, 0..line.len());
+            if shown.trim().is_empty() {
+                // Podtržení nadpisu Setext, řádek jen se značkami.
+                continue;
+            }
+            (shown, line_marks.heading.is_some())
         };
+        let content = strip_block_id(content.trim_end()).to_owned();
         for wrapped in wrap(&content, columns) {
             out.push((wrapped, bold));
         }
@@ -116,10 +170,46 @@ pub fn display_lines(text: &str, columns: usize) -> Vec<EmbedLine> {
     out
 }
 
-fn heading_text(line: &str) -> Option<&str> {
-    let rest = line.trim_start().trim_start_matches('#');
-    let hashes = line.trim_start().len() - rest.len();
-    ((1..=6).contains(&hashes) && rest.starts_with(' ')).then(|| strip_block_id(rest.trim()))
+/// Text části řádku `range` tak, jak ho ukazuje Live Preview: bez skrytých značek a
+/// komentářů, s tečkou místo odrážky, symbolem místo `[ ]` a pruhem místo `>`.
+fn rendered(line: &str, marks: &LineMarks, range: Range<usize>) -> String {
+    let hidden = |at: usize| {
+        marks.hidden.iter().any(|hidden| hidden.contains(&at))
+            || marks
+                .segments
+                .iter()
+                .any(|segment| segment.style.class == Class::Comment && segment.range.contains(&at))
+    };
+    let mut out = String::new();
+    for (at, c) in line[range.clone()].char_indices() {
+        let at = range.start + at;
+        if marks
+            .bullet
+            .as_ref()
+            .is_some_and(|bullet| bullet.start == at)
+        {
+            out.push('•');
+        } else if let Some(task) = marks.task.as_ref().filter(|task| task.range.contains(&at)) {
+            if at == task.range.start {
+                out.push(if task.status == ' ' { '□' } else { '■' });
+            }
+        } else if !hidden(at) {
+            out.push(c);
+        }
+    }
+    let indent = out.len() - out.trim_start().len();
+    let body = out.trim_start();
+    let indent = if marks.quote > 0 || marks.block.is_some() {
+        0
+    } else {
+        indent.min(8)
+    };
+    let bars = if marks.quote > 0 || matches!(marks.block, Some(LineBlock::CalloutBody)) {
+        "│ ".repeat(usize::from(marks.quote.max(1)))
+    } else {
+        String::new()
+    };
+    format!("{}{bars}{body}", " ".repeat(indent))
 }
 
 fn strip_block_id(text: &str) -> &str {
@@ -127,44 +217,6 @@ fn strip_block_id(text: &str) -> &str {
         Some((head, id)) if id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => head,
         _ => text,
     }
-}
-
-/// Řádek bez značek, které panel nevykresluje: odkazy na jejich text, zvýraznění, `^id`.
-fn plain(line: &str) -> String {
-    let line = strip_block_id(line);
-    let (indent, rest) = {
-        let trimmed = line.trim_start();
-        (line.len() - trimmed.len(), trimmed)
-    };
-    let rest = match rest
-        .strip_prefix("- ")
-        .or_else(|| rest.strip_prefix("* "))
-        .or_else(|| rest.strip_prefix("+ "))
-    {
-        Some(item) => format!("• {item}"),
-        None => rest.to_owned(),
-    };
-    let mut out = String::with_capacity(rest.len());
-    let mut chars = rest.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        if rest[i..].starts_with("[[")
-            && let Some(end) = rest[i + 2..].find("]]")
-        {
-            let inner = &rest[i + 2..i + 2 + end];
-            out.push_str(inner.rsplit_once('|').map_or(inner, |(_, alias)| alias));
-            let skip_to = i + 2 + end + 2;
-            while chars.next_if(|(j, _)| *j < skip_to).is_some() {}
-        } else if rest[i..].starts_with("**")
-            || rest[i..].starts_with("__")
-            || rest[i..].starts_with("==")
-            || rest[i..].starts_with("~~")
-        {
-            chars.next();
-        } else {
-            out.push(c);
-        }
-    }
-    format!("{}{out}", " ".repeat(indent.min(8)))
 }
 
 /// Zalomí text po slovech na nejvýš `columns` znaků; delší slovo se nechá celé.
@@ -210,6 +262,30 @@ mod tests {
                 ),
                 (String::new(), false),
                 ("• položka".to_owned(), false),
+                (String::new(), false),
+                ("▣ obr.png".to_owned(), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn tables_tasks_quotes_and_setext_headings_are_formatted() {
+        let lines = display_lines(
+            "Nadpis\n===\n\n| A | B |\n|---|---|\n| 1 | **2** |\n\n- [ ] úkol\n- [x] hotovo\n\n> citace \\*hvězda\\*\n",
+            80,
+        );
+        assert_eq!(
+            lines,
+            [
+                ("Nadpis".to_owned(), true),
+                (String::new(), false),
+                ("A │ B".to_owned(), true),
+                ("1 │ 2".to_owned(), false),
+                (String::new(), false),
+                ("□ úkol".to_owned(), false),
+                ("■ hotovo".to_owned(), false),
+                (String::new(), false),
+                ("│ citace *hvězda*".to_owned(), false),
             ]
         );
     }

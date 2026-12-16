@@ -795,7 +795,8 @@ fn is_bar(decor: &Decor) -> bool {
 
 #[test]
 fn a_rule_is_drawn_as_a_line_until_the_cursor_enters_it() {
-    let mut state = live("x\n---\ny");
+    // `---` hned pod odstavcem je nadpis Setext, proto `***`.
+    let mut state = live("x\n***\ny");
     assert_eq!(count(&state, is_rule), 1);
     let rule = state
         .decorations()
@@ -999,7 +1000,7 @@ fn switching_back_to_live_preview_collapses_multiline_blocks_completely() {
 
 #[test]
 fn reading_mode_renders_every_line_even_under_the_cursor() {
-    let text = "**tučně** a *kurzíva*\n---\n- [ ] úkol";
+    let text = "**tučně** a *kurzíva*\n***\n- [ ] úkol";
     let mut state = live(text);
     let source = colored(text);
     // Kurzor je na prvním řádku, který se v Live Preview ukáže jako zdroj; čára se kreslí.

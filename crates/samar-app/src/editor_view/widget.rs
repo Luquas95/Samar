@@ -508,6 +508,17 @@ impl<Message> EditorWidget<'_, Message> {
                 },
                 Background::Color(self.colors.border),
             ),
+            Decor::Dot(rect) => renderer.fill_quad(
+                Quad {
+                    bounds: rect + offset,
+                    border: iced::Border {
+                        radius: (rect.width / 2.0).into(),
+                        ..iced::Border::default()
+                    },
+                    ..Quad::default()
+                },
+                Background::Color(self.colors.task),
+            ),
             Decor::Bar(rect, tone) => renderer.fill_quad(
                 Quad {
                     bounds: rect + offset,
