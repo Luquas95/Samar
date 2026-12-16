@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 use iced::advanced::graphics::text::cosmic_text::{
-    Attrs, AttrsList, Buffer, Color as TextColor, Metrics, Style as FontStyle, Weight,
+    Attrs, AttrsList, Buffer, BufferLine, Color as TextColor, Metrics, Style as FontStyle, Weight,
 };
 use iced::{Color, Size};
 use samar_core::EditorMode;
@@ -424,6 +424,12 @@ pub(super) struct Styler {
     active: Vec<RangeInclusive<usize>>,
     /// Hlavičky calloutů, jejichž sbalení se liší od výchozího (klik na hlavičku).
     toggled_folds: BTreeSet<usize>,
+    /// Sbalené nadpisy a položky seznamu (modul Skládání): řádek nadpisu či položky.
+    section_folds: BTreeSet<usize>,
+    /// Řádky skryté sbalením nadpisů a položek (spočtené z `section_folds`).
+    fold_hidden: Vec<RangeInclusive<usize>>,
+    /// Smí se nadpisy a položky skládat (zapnutý modul)?
+    folding: bool,
     /// Hranice sloupců vykreslených tabulek; klíč je řádek záhlaví.
     tables: BTreeMap<usize, TableGeometry>,
     /// Mezery za svislicemi řádků vykreslených tabulek (em); `None` = tabulka se nevejde
@@ -530,6 +536,10 @@ impl Styler {
             .into_iter()
             .filter_map(shift)
             .collect();
+        self.section_folds = std::mem::take(&mut self.section_folds)
+            .into_iter()
+            .filter_map(shift)
+            .collect();
         self.tables = std::mem::take(&mut self.tables)
             .into_iter()
             .filter_map(|(line, geometry)| Some((shift(line)?, geometry)))
@@ -596,7 +606,11 @@ impl Styler {
                 TablePart::Delimiter | TablePart::Formula => None,
             }
         });
-        let collapsed = if conceal {
+        // Řádek uvnitř sbaleného nadpisu nebo položky zmizí v každém režimu.
+        let folded = self.is_fold_hidden(line).then_some(COLLAPSED);
+        let collapsed = if folded.is_some() {
+            folded
+        } else if conceal {
             // Řádek, který je celý komentář, v režimu čtení zmizí.
             let comment = reading
                 .then(|| self.marks.get(line))
@@ -762,6 +776,9 @@ impl Styler {
 
     /// Přepne sbalení calloutu s hlavičkou na řádku `header`; vrací `true`, když se sazba změnila.
     pub fn toggle_fold(&mut self, buffer: &mut Buffer, env: &Env, header: usize) -> bool {
+        if self.section_folds.contains(&header) || self.fold_range_in(buffer, header).is_some() {
+            return self.toggle_section(buffer, env, header);
+        }
         let foldable = matches!(
             self.marks.get(header).and_then(|m| m.block.as_ref()),
             Some(LineBlock::CalloutHeader { fold, .. }) if *fold != Fold::None
@@ -780,6 +797,188 @@ impl Styler {
             }
         }
         true
+    }
+
+    /// Je skládání nadpisů a položek zapnuté?
+    pub fn folding(&self) -> bool {
+        self.folding
+    }
+
+    /// Zapne nebo vypne skládání nadpisů a položek; vypnutí všechno rozbalí.
+    pub fn set_folding(&mut self, buffer: &mut Buffer, env: &Env, on: bool) {
+        self.folding = on;
+        if !on && !self.section_folds.is_empty() {
+            self.set_section_folds(buffer, env, BTreeSet::new());
+        }
+    }
+
+    /// Řádky, které sbalení nadpisu nebo položky na řádku `line` skryje: sekce do dalšího nadpisu
+    /// stejné nebo vyšší úrovně, u položky seznamu víc odsazené řádky pod ní. `None`, když
+    /// řádek nadpisem ani položkou není nebo pod ním nic není.
+    pub fn section_range(&self, line: usize) -> Option<RangeInclusive<usize>> {
+        if !self.folding {
+            return None;
+        }
+        let marks = self.marks.get(line)?;
+        let last = self.marks.len().checked_sub(1)?;
+        if let Some(level) = marks.heading {
+            if marks.setext_underline {
+                return None;
+            }
+            let mut end = line;
+            while end < last
+                && !self.marks[end + 1]
+                    .heading
+                    .is_some_and(|other| other <= level)
+            {
+                end += 1;
+            }
+            // Podtržení vlastního nadpisu Setext se nesbaluje.
+            let start = if self.marks.get(line + 1).is_some_and(|m| m.setext_underline) {
+                line + 2
+            } else {
+                line + 1
+            };
+            return (end >= start).then_some(start..=end);
+        }
+        None
+    }
+
+    /// Rozsah vnořených řádků položky seznamu (podle odsazení v textu řádků).
+    pub fn list_range(&self, lines: &[&str], line: usize) -> Option<RangeInclusive<usize>> {
+        if !self.folding {
+            return None;
+        }
+        let text = lines.get(line)?;
+        if !is_list_item(text) {
+            return None;
+        }
+        let indent = indent_of(text);
+        let mut end = line;
+        let mut probe = line + 1;
+        while let Some(next) = lines.get(probe) {
+            if next.trim().is_empty() {
+                probe += 1;
+                continue;
+            }
+            if indent_of(next) <= indent {
+                break;
+            }
+            end = probe;
+            probe += 1;
+        }
+        (end > line).then_some(line + 1..=end)
+    }
+
+    /// Je řádek sbalený nadpis či položka?
+    pub fn is_section_folded(&self, line: usize) -> bool {
+        self.section_folds.contains(&line)
+    }
+
+    /// Je řádek skrytý sbalením nadpisu nebo položky?
+    pub fn is_fold_hidden(&self, line: usize) -> bool {
+        self.fold_hidden.iter().any(|range| range.contains(&line))
+    }
+
+    /// Sbalí nebo rozbalí nadpis či položku na řádku `line`.
+    fn toggle_section(&mut self, buffer: &mut Buffer, env: &Env, line: usize) -> bool {
+        let mut folds = self.section_folds.clone();
+        if !folds.remove(&line) {
+            if self.fold_range_in(buffer, line).is_none() {
+                return false;
+            }
+            folds.insert(line);
+        }
+        self.set_section_folds(buffer, env, folds);
+        true
+    }
+
+    /// Co sbalit z řádku `line`: řádek sám (nadpis, položka, už sbalený řádek), jinak nejbližší
+    /// nadpis nebo položka nad ním, jejíž sekce řádek obsahuje.
+    pub fn fold_target(&self, buffer: &Buffer, line: usize) -> Option<usize> {
+        if self.section_folds.contains(&line) || self.fold_range_in(buffer, line).is_some() {
+            return Some(line);
+        }
+        (0..line).rev().find(|candidate| {
+            self.fold_range_in(buffer, *candidate)
+                .is_some_and(|range| range.contains(&line))
+        })
+    }
+
+    /// Sbalí všechny nadpisy (`true`), nebo všechno rozbalí.
+    pub fn fold_all(&mut self, buffer: &mut Buffer, env: &Env, fold: bool) -> bool {
+        let folds: BTreeSet<usize> = if fold {
+            (0..self.marks.len())
+                .filter(|line| self.section_range(*line).is_some())
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        if folds == self.section_folds {
+            return false;
+        }
+        self.set_section_folds(buffer, env, folds);
+        true
+    }
+
+    /// Rozsah sbalení nadpisu nebo položky na řádku.
+    fn fold_range_in(&self, buffer: &Buffer, line: usize) -> Option<RangeInclusive<usize>> {
+        self.section_range(line).or_else(|| {
+            let texts: Vec<&str> = buffer.lines.iter().map(BufferLine::text).collect();
+            self.list_range(&texts, line)
+        })
+    }
+
+    /// Nastaví sbalené řádky, přepočítá skryté rozsahy a přestyluje dotčené řádky.
+    fn set_section_folds(&mut self, buffer: &mut Buffer, env: &Env, folds: BTreeSet<usize>) {
+        let before = std::mem::take(&mut self.fold_hidden);
+        self.section_folds = folds;
+        self.refresh_fold_hidden(buffer);
+        let lines: BTreeSet<usize> = before
+            .iter()
+            .chain(self.fold_hidden.iter())
+            .flat_map(Clone::clone)
+            .chain(self.section_folds.iter().copied())
+            .filter(|line| *line < buffer.lines.len())
+            .collect();
+        for line in lines {
+            self.apply(buffer, env, line);
+        }
+    }
+
+    /// Spočte skryté rozsahy ze sbalených řádků; sbalení, které už nemá co skrýt, zahodí.
+    fn refresh_fold_hidden(&mut self, buffer: &Buffer) {
+        let texts: Vec<&str> = buffer.lines.iter().map(BufferLine::text).collect();
+        let folds = std::mem::take(&mut self.section_folds);
+        let mut hidden = Vec::new();
+        for line in folds {
+            let range = self
+                .section_range(line)
+                .or_else(|| self.list_range(&texts, line));
+            // Sbalení, ve kterém je kurzor nebo výběr, neplatí: kurzor do skrytého řádku nesmí.
+            let touches_active = |range: &RangeInclusive<usize>| {
+                self.active
+                    .iter()
+                    .any(|active| active.start() <= range.end() && range.start() <= active.end())
+            };
+            if let Some(range) = range.filter(|range| !touches_active(range)) {
+                hidden.push(range);
+                self.section_folds.insert(line);
+            }
+        }
+        self.fold_hidden = hidden;
+    }
+
+    /// Rozbalí sbalení, ve kterých je kurzor nebo výběr (kurzor do skrytého řádku nesmí).
+    fn unfold_around(&mut self, buffer: &mut Buffer, env: &Env) {
+        let touched = self.fold_hidden.iter().any(|range| {
+            self.active
+                .iter()
+                .any(|active| active.start() <= range.end() && range.start() <= active.end())
+        });
+        if touched {
+            self.set_section_folds(buffer, env, self.section_folds.clone());
+        }
     }
 
     /// Rozbor řádku.
@@ -967,6 +1166,9 @@ impl Styler {
         for (index, marks) in results {
             self.marks[index] = marks;
         }
+        if !self.section_folds.is_empty() {
+            self.refresh_fold_hidden(buffer);
+        }
         // Rozsahy starých vzorců už neplatí; přeměří se po přestylování.
         for index in &changed {
             self.inline_math.remove(index);
@@ -1049,6 +1251,7 @@ impl Styler {
             return false;
         }
         let previous = std::mem::replace(&mut self.active, active);
+        self.unfold_around(buffer, env);
         if self.colors.is_none() || !self.is_rendering() {
             return false;
         }
@@ -1073,4 +1276,22 @@ impl Styler {
         }
         !changed.is_empty()
     }
+}
+
+/// Je řádek položkou seznamu (`-`, `*`, `+`, `1.`, `1)`)?
+fn is_list_item(line: &str) -> bool {
+    let rest = line.trim_start();
+    if let Some(after) = rest.strip_prefix(['-', '*', '+']) {
+        return after.starts_with(' ') || after.is_empty();
+    }
+    let digits = rest.chars().take_while(char::is_ascii_digit).count();
+    digits > 0 && rest[digits..].starts_with(['.', ')']) && rest[digits + 1..].starts_with(' ')
+}
+
+/// Šířka odsazení řádku (tabulátor jako čtyři mezery).
+fn indent_of(line: &str) -> usize {
+    line.chars()
+        .take_while(|c| matches!(c, ' ' | '\t'))
+        .map(|c| if c == '\t' { 4 } else { 1 })
+        .sum()
 }

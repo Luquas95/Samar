@@ -10,6 +10,9 @@ url='https://github.com/Luquas95/Samar'
 license=('MIT' 'Apache-2.0')
 depends=('gcc-libs' 'fontconfig' 'libxkbcommon' 'wayland' 'vulkan-icd-loader')
 makedepends=('cargo' 'git' 'clang')
+optdepends=('wl-clipboard: vložení obrázku ze schránky'
+            'hunspell: kontrola pravopisu (modul spellcheck)'
+            'hunspell-en_us: anglický slovník pro kontrolu pravopisu')
 # Výchozí `debug` přidá do RUSTFLAGS `-C debuginfo=2` pro všech ~850 crates a `lto` přidá LTO
 # pro C kód. Obojí několikanásobně prodlouží sestavení a na 8 GB RAM vede ke swapování (issue #106).
 options=('!debug' '!lto')

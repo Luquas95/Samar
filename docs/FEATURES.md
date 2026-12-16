@@ -19,6 +19,9 @@ má v Samaru vestavěný ekvivalent. Sloupec **Fáze** odkazuje na [ROADMAP.md](
 | Graph | graf odkazů | 7 |
 | Canvas | nekonečné plátno | 8 |
 | Bases | pohledy nad poznámkami (tabulka, karty, kanban, kalendář) | 5 |
+| Kontrola pravopisu (Editor) | modul `spellcheck`: Hunspell ze systému, návrhy v kontextovém menu, `.samar/slovnik.txt` | 2 |
+| Skládání nadpisů a seznamů (Editor) | modul `folding`: Alt+F, `⋯` za sbaleným řádkem, kontextové menu | 2 |
+| Zoom (Ctrl+kolečko, Ctrl+=/-/0) | modul `zoom`: velikost písma editoru | 2 |
 
 ## Komunitní pluginy
 
