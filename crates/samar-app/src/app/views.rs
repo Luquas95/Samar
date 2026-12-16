@@ -203,7 +203,7 @@ impl Samar {
             return;
         };
         self.notice = workspace.open_tasks_view(&mut self.editor).err();
-        self.autosave.clear();
+        self.settle_autosave();
     }
 
     pub(super) fn view_message(&mut self, message: ViewMessage) {

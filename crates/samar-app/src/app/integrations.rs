@@ -164,7 +164,7 @@ impl Samar {
             });
         }
         self.notice = workspace.open_agent_view(&mut self.editor).err();
-        self.autosave.clear();
+        self.settle_autosave();
         self.load_agent_provider();
     }
 
@@ -344,7 +344,7 @@ impl Samar {
             return;
         };
         self.notice = workspace.open_media_view(&mut self.editor).err();
-        self.autosave.clear();
+        self.settle_autosave();
     }
 
     fn media_search(&mut self) -> Task<Message> {
