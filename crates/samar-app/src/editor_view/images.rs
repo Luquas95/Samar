@@ -65,6 +65,16 @@ impl ImageLoader {
 
     /// Obrázek pro cíl, nebo `None`, když soubor chybí nebo není čitelný obrázek.
     pub fn get(&self, target: &str) -> Option<LoadedImage> {
+        // Obrázek z internetu drží vlastní cache (`remote`); dokud se stahuje, nic se nepamatuje.
+        if super::remote::is_remote(target) {
+            let path = super::remote::fetch(target)?;
+            let (width, height) = ::image::image_dimensions(&path).ok()?;
+            return (width > 0 && height > 0).then(|| LoadedImage {
+                handle: Handle::from_path(path),
+                width,
+                height,
+            });
+        }
         let mut cache = self.inner.cache.lock().expect("zámek obrázků je otrávený");
         if let Some(cached) = cache.get(target)
             && (cached.image.is_some() || cached.at.elapsed() < RETRY_AFTER)

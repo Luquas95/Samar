@@ -455,8 +455,17 @@ impl Samar {
                     self.link("Zrušit".into(), false, Message::PromptCancel),
                 ]);
             }
-            Prompt::ConfirmTrash { path } => {
+            Prompt::ConfirmTrash { path, unlisted } => {
                 body = body.push(self.label(format!("Smazat „{path}“ do koše?"), colors.warning));
+                if *unlisted > 0 {
+                    body = body.push(self.label(
+                        format!(
+                            "Složka obsahuje i soubory, které strom neukazuje ({unlisted}); \
+                             smažou se s ní."
+                        ),
+                        colors.warning,
+                    ));
+                }
                 body = body.push(row![
                     self.link("Smazat".into(), true, Message::PromptSubmit),
                     self.link("Zrušit".into(), false, Message::PromptCancel),
