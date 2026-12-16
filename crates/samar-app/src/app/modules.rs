@@ -836,9 +836,17 @@ fn history(ctx: &mut ModuleCtx) {
         key: "history.keep-days",
         section: HISTORY,
         label: "Držet dní",
-        description: "Starší verze se smažou (poslední verze zůstane vždy).",
+        description: "Starší verze se smažou (u existující poznámky zůstane poslední verze vždy, historie smazané poznámky zmizí celá).",
         kind: Kind::Int { min: 1, max: 365 },
         default: Value::Int(7),
+    });
+    ctx.setting(Setting {
+        key: "history.max-mb",
+        section: HISTORY,
+        label: "Strop velikosti (MiB)",
+        description: "Nad ním se mažou nejstarší verze (poslední verze existující poznámky zůstává). 0 = bez stropu. Historie smazaných poznámek zmizí po uplynutí „Držet dní“.",
+        kind: Kind::Int { min: 0, max: 100_000 },
+        default: Value::Int(200),
     });
 }
 

@@ -26,6 +26,7 @@ mod board;
 mod bulk;
 mod completion;
 mod daily;
+mod deleted;
 mod diagram;
 mod docs;
 mod docs_view;
@@ -300,6 +301,9 @@ pub(crate) enum Message {
     /// Vysune šuplík (kompaktní rozložení), `None` ho zavře.
     Drawer(Option<mobile::Side>),
     OpenMediaView,
+    /// Tab „Smazané a historie“.
+    OpenDeletedView,
+    Deleted(deleted::DeletedMessage),
     AgentRewrite,
     JiraRefresh,
     Integration(integrations::IntegrationMessage),
@@ -525,6 +529,7 @@ pub(crate) struct Samar {
     graph: graph::GraphState,
     docs: docs::DocsState,
     integ: integrations::Integrations,
+    deleted: deleted::DeletedState,
     pub(crate) mobile: mobile::Mobile,
     sync: sync::SyncState,
     /// Stav nástěnek Kanban (zobrazení jako Markdown, tažená karta).
@@ -677,6 +682,7 @@ impl Samar {
             graph: graph::GraphState::default(),
             docs: docs::DocsState::default(),
             integ: integrations::Integrations::default(),
+            deleted: deleted::DeletedState::default(),
             mobile: mobile::Mobile::default(),
             sync: sync::SyncState::default(),
             board: board::BoardState::default(),
@@ -1103,6 +1109,8 @@ impl Samar {
                 }
             }
             Message::OpenMediaView => self.open_media_view(),
+            Message::OpenDeletedView => self.open_deleted_view(),
+            Message::Deleted(message) => self.deleted_message(message),
             Message::AgentRewrite => self.agent_rewrite(),
             Message::JiraRefresh => self.jira_refresh(),
             Message::Integration(message) => return self.integration_message(message),
@@ -1414,6 +1422,16 @@ impl Samar {
         match Workspace::open_with(path, self.global_config.clone()) {
             Ok(workspace) => {
                 let root = workspace.vault().root().to_owned();
+                // Úklid historie (staré verze, historie smazaných poznámek, strop velikosti)
+                // na pozadí, aby otevření vaultu nečekalo na procházení disku (#225).
+                let vault = workspace.vault().clone();
+                let settings = workspace.history_settings();
+                let _ = std::thread::Builder::new()
+                    .name("samar-history".into())
+                    .spawn(move || {
+                        let now = chrono::Local::now().naive_local();
+                        samar_core::history::prune(&vault, settings, now);
+                    });
                 if !self.theme_override {
                     let theme_file = workspace.vault().theme_file();
                     self.theme_path = Some(theme_file.clone());
