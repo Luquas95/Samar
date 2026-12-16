@@ -126,8 +126,8 @@ impl Samar {
         if source == target {
             return;
         }
-        if workspace.is_dirty(&self.editor) && workspace.save(&self.editor) == Saved::No {
-            self.notice = Some("Poznámku nejde uložit, vyřeš problém ve stavovém řádku.".into());
+        if let Err(error) = workspace.save_before_bulk(&self.editor) {
+            self.notice = Some(error);
             return;
         }
         let read = |path: &str| -> Result<String, String> {
@@ -162,21 +162,21 @@ impl Samar {
             target_text.push_str(body);
             target_text.push('\n');
         }
-        let result = workspace
-            .write_note(target, &target_text, &mut self.editor)
-            .and_then(|()| {
-                samar_index::retarget_links(workspace.vault(), &source, target)
-                    .map_err(|e| e.to_string())
-            })
-            .and_then(|_| workspace.trash_entry(&source, &mut self.editor));
-        self.autosave.clear();
-        match result {
-            Ok(()) => {
-                self.open_note(target);
-                self.notice = Some(format!("Poznámka „{source}“ sloučena do „{target}“."));
+        let plan = match samar_index::plan_merge(workspace.vault(), &source, target, &target_text) {
+            Ok(plan) => plan,
+            Err(error) => {
+                self.notice = Some(error.to_string());
+                return;
             }
-            Err(error) => self.notice = Some(error),
-        }
+        };
+        self.confirm_bulk(
+            &format!("Sloučit „{source}“ do „{target}“?"),
+            super::bulk::BulkAction::Merge {
+                source,
+                target: target.to_owned(),
+            },
+            plan,
+        );
     }
 
     /// Otevře dotaz na název nové poznámky z výběru (předvyplní první nadpis výběru).
@@ -345,6 +345,13 @@ mod tests {
         assert_eq!(app.overlay_labels(), ["a", "Cíl"]);
         let _ = app.update(Message::OverlayInput("Cíl".into()));
         let _ = app.update(Message::OverlayAccept);
+        // Náhled: nic se ještě nezapsalo.
+        assert!(
+            matches!(&app.prompt, Some(Prompt::ConfirmBulk { lines, .. })
+                if lines.iter().any(|l| l.contains("Cíl.md, a.md")))
+        );
+        assert!(dir.path().join("Zdroj.md").exists());
+        let _ = app.update(Message::PromptSubmit);
         assert_eq!(
             std::fs::read_to_string(dir.path().join("Cíl.md")).unwrap(),
             "---\nx: 2\nstav: nový\n---\nCíl\n\n# Zdroj\ntext\n"
@@ -357,6 +364,20 @@ mod tests {
         assert_eq!(
             app.workspace.as_ref().unwrap().note().unwrap().relative(),
             "Cíl.md"
+        );
+        // Vrácení sloučení: cíl, odkazy i smazaný zdroj.
+        let _ = app.update(Message::UndoBulk);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("Cíl.md")).unwrap(),
+            "---\nx: 2\n---\nCíl\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "[[Zdroj]] a [[Zdroj#Zdroj|z]]"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("Zdroj.md")).unwrap(),
+            "---\nstav: nový\nx: 1\n---\n# Zdroj\ntext\n"
         );
     }
 
