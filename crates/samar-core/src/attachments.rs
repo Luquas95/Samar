@@ -116,7 +116,7 @@ pub fn unique_name(dir: &Path, stem: &str, extension: &str) -> String {
     };
     let mut candidate = name(None);
     let mut number = 1;
-    while dir.join(&candidate).exists() {
+    while fs::symlink_metadata(dir.join(&candidate)).is_ok() {
         candidate = name(Some(number));
         number += 1;
     }
@@ -141,6 +141,37 @@ pub fn image_extension(mime: &str) -> Option<&'static str> {
     }
 }
 
+/// Složka `folder` (cesta od kořene vaultu) připravená k zápisu. Hodnota může pocházet z cizího
+/// vaultu (`config.toml`, `.obsidian/app.json`), proto se odmítne absolutní cesta, `..`, skrytá
+/// složka a složka, která po založení leží mimo vault (symbolický odkaz).
+fn target_dir(vault: &Vault, folder: &str) -> Result<std::path::PathBuf, VaultError> {
+    let outside = || VaultError::OutsideVault(folder.to_owned());
+    let dir = if folder.is_empty() {
+        vault.root().to_path_buf()
+    } else {
+        if folder.split('/').any(|part| part.starts_with('.')) {
+            return Err(outside());
+        }
+        vault.resolve(folder)?
+    };
+    let root =
+        fs::canonicalize(vault.root()).map_err(|error| VaultError::io(vault.root(), error))?;
+    let inside = |path: &Path| fs::canonicalize(path).is_ok_and(|real| real.starts_with(&root));
+    // Nejdřív nejbližší existující předek: založení složky nesmí nic vytvořit mimo vault.
+    let existing = dir
+        .ancestors()
+        .find(|path| path.exists())
+        .unwrap_or(vault.root());
+    if !inside(existing) {
+        return Err(outside());
+    }
+    fs::create_dir_all(&dir).map_err(|error| VaultError::io(&dir, error))?;
+    if !inside(&dir) {
+        return Err(outside());
+    }
+    Ok(dir)
+}
+
 /// Uloží data do složky příloh poznámky a vrátí relativní cestu nového souboru.
 pub fn store_bytes(
     vault: &Vault,
@@ -149,8 +180,7 @@ pub fn store_bytes(
     extension: &str,
     bytes: &[u8],
 ) -> Result<String, VaultError> {
-    let dir = vault.root().join(folder);
-    fs::create_dir_all(&dir).map_err(|error| VaultError::io(&dir, error))?;
+    let dir = target_dir(vault, folder)?;
     let name = unique_name(&dir, stem, extension);
     let target = dir.join(&name);
     crate::write_atomic(&target, bytes).map_err(|error| VaultError::io(&target, error))?;
@@ -166,8 +196,7 @@ pub fn copy_into(vault: &Vault, folder: &str, source: &Path) -> Result<String, V
             std::io::Error::other("lze vložit jen soubor, ne složku"),
         ));
     }
-    let dir = vault.root().join(folder);
-    fs::create_dir_all(&dir).map_err(|error| VaultError::io(&dir, error))?;
+    let dir = target_dir(vault, folder)?;
     let file = Path::new(source.file_name().unwrap_or_default());
     let stem = file
         .file_stem()
@@ -262,6 +291,32 @@ mod tests {
         // Stejný název je teď ve vaultu dvakrát: odkaz potřebuje celou cestu.
         assert_eq!(embed(&vault, &first, false), "![[Přílohy/Obrázek.png]]");
         assert!(copy_into(&vault, "", outside.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attachment_folder_never_leads_outside_the_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("ven")).unwrap();
+        assert!(store_bytes(&vault, "ven", "a", "png", b"x").is_err());
+        assert!(store_bytes(&vault, "ven/hloub", "a", "png", b"x").is_err());
+        assert!(store_bytes(&vault, ".samar", "a", "png", b"x").is_err());
+        assert!(store_bytes(&vault, "/tmp", "a", "png", b"x").is_err());
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+        // Visící symbolický odkaz se nepřepíše: dostane další volný název.
+        fs::create_dir(dir.path().join("Přílohy")).unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("cíl.png"),
+            dir.path().join("Přílohy/a.png"),
+        )
+        .unwrap();
+        assert_eq!(
+            store_bytes(&vault, "Přílohy", "a", "png", b"x").unwrap(),
+            "Přílohy/a 1.png"
+        );
+        assert!(!outside.path().join("cíl.png").exists());
     }
 
     #[test]
