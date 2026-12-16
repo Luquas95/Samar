@@ -5,27 +5,55 @@ use crate::error::VaultError;
 
 const SAMAR_DIR: &str = ".samar";
 
+/// Název složky cache vaultu: název vaultu a otisk jeho cesty (FNV-1a, stálý mezi verzemi),
+/// takže dva vaulty se stejným názvem se nepotkají.
+fn cache_key(root: &Path) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in root.to_string_lossy().bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    let name: String = root
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || "-_".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(40)
+        .collect();
+    format!("{name}-{hash:016x}")
+}
+
 /// Vault: složka s poznámkami. Konfigurace aplikace je ve `.samar/` (viz `docs/ARCHITECTURE.md`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vault {
     root: PathBuf,
+    /// Cache (index, nedávné poznámky) mimo vault, viz [`Vault::with_cache_base`]; `None` =
+    /// `.samar/cache` ve vaultu.
+    cache: Option<PathBuf>,
 }
 
 impl Vault {
     /// Otevře složku jako vault a založí v ní chybějící části `.samar/`
-    /// (`templates/`, `scripts/`, `extensions/`, `cache/`). Existující soubory nemění.
+    /// (`templates/`, `scripts/`, `extensions/`). Složku cache zakládá až index, který ji
+    /// potřebuje. Existující soubory nemění.
     pub fn open(path: &Path) -> Result<Self, VaultError> {
         let root = fs::canonicalize(path).map_err(|e| VaultError::io(path, e))?;
         if !root.is_dir() {
             return Err(VaultError::NotADirectory(root));
         }
-        let vault = Self { root };
+        let vault = Self { root, cache: None };
         for dir in [
             vault.samar_dir(),
             vault.templates_dir(),
             vault.scripts_dir(),
             vault.extensions_dir(),
-            vault.cache_dir(),
         ] {
             fs::create_dir_all(&dir).map_err(|e| VaultError::io(dir, e))?;
         }
@@ -69,7 +97,28 @@ impl Vault {
     }
 
     pub fn cache_dir(&self) -> PathBuf {
+        self.cache
+            .clone()
+            .unwrap_or_else(|| self.legacy_cache_dir())
+    }
+
+    /// Cache ve vaultu (`.samar/cache`): výchozí umístění a stará poloha před ADR 0050.
+    pub fn legacy_cache_dir(&self) -> PathBuf {
         self.samar_dir().join("cache")
+    }
+
+    /// Je cache mimo vault (index se pak nesynchronizuje se složkou vaultu)?
+    pub fn cache_is_external(&self) -> bool {
+        self.cache.is_some()
+    }
+
+    /// Přesune cache do `base/vaults/<název>-<otisk cesty>` (např. `$XDG_CACHE_HOME/samar`),
+    /// aby index nesynchronizoval Syncthing ani Nextcloud spolu s vaultem. Složku založí.
+    pub fn with_cache_base(mut self, base: &Path) -> Result<Self, VaultError> {
+        let dir = base.join("vaults").join(cache_key(&self.root));
+        fs::create_dir_all(&dir).map_err(|e| VaultError::io(&dir, e))?;
+        self.cache = Some(dir);
+        Ok(self)
     }
 
     /// Převede cestu relativní k vaultu (oddělovač `/`) na absolutní.
@@ -258,6 +307,33 @@ mod tests {
     }
 
     #[test]
+    fn the_cache_can_live_outside_the_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        assert_eq!(vault.cache_dir(), vault.samar_dir().join("cache"));
+        assert!(!vault.cache_is_external());
+        let moved = vault.clone().with_cache_base(base.path()).unwrap();
+        assert!(moved.cache_is_external());
+        assert!(moved.cache_dir().starts_with(base.path().join("vaults")));
+        assert!(moved.cache_dir().is_dir());
+        // Stejný vault dá stejnou složku, jiný se stejným názvem jinou.
+        let again = Vault::open(dir.path())
+            .unwrap()
+            .with_cache_base(base.path())
+            .unwrap();
+        assert_eq!(again.cache_dir(), moved.cache_dir());
+        let other_parent = tempfile::tempdir().unwrap();
+        let name = dir.path().file_name().unwrap();
+        fs::create_dir(other_parent.path().join(name)).unwrap();
+        let other = Vault::open(&other_parent.path().join(name))
+            .unwrap()
+            .with_cache_base(base.path())
+            .unwrap();
+        assert_ne!(other.cache_dir(), moved.cache_dir());
+    }
+
+    #[test]
     fn find_file_prefers_exact_path_then_shortest_match_and_skips_hidden() {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::open(dir.path()).unwrap();
@@ -285,9 +361,11 @@ mod tests {
         fs::write(dir.path().join(".samar/config.toml"), "a = 1").unwrap();
 
         let vault = Vault::open(dir.path()).unwrap();
-        for sub in ["templates", "scripts", "extensions", "cache"] {
+        for sub in ["templates", "scripts", "extensions"] {
             assert!(vault.samar_dir().join(sub).is_dir(), "{sub}");
         }
+        // Cache zakládá až index (a aplikace ji drží mimo vault, ADR 0050).
+        assert!(!vault.samar_dir().join("cache").exists());
         assert_eq!(fs::read_to_string(vault.config_file()).unwrap(), "a = 1");
         // Opakované otevření nic nerozbije.
         Vault::open(dir.path()).unwrap();

@@ -8,6 +8,8 @@ use samar_core::{Vault, write_atomic};
 use samar_md::{Link, rewrite_links};
 
 use crate::error::IndexError;
+use samar_core::obsidian::relative_path;
+
 use crate::resolve::Resolver;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -117,10 +119,18 @@ pub fn plan_rename(vault: &Vault, from: &str, to: &str) -> Result<BulkPlan, Inde
             if link.target.is_empty() {
                 return None;
             }
-            let id = old.resolve(&link.target)?;
-            let now = new.resolve(&link.target);
+            let id = old.resolve_from(path, &link.target)?;
+            let now = new.resolve_from(after_path, &link.target);
             if now == Some(id) {
                 return None;
+            }
+            if old.is_relative_form(path, &link.target) {
+                // Relativní odkaz zůstane relativní, jen k nové poloze zdroje i cíle.
+                return Some(relative_form(
+                    &link.target,
+                    after_path,
+                    &new_files[id as usize],
+                ));
             }
             if !moved.contains(&(id as usize)) {
                 ambiguous.push(format!("{after_path}: [[{}]]", link.target));
@@ -299,8 +309,15 @@ fn plan_retarget_with(
             _ => text.as_str(),
         };
         let rewritten = rewrite_links(source, |link: &Link| {
-            (!link.target.is_empty() && resolver.resolve(&link.target) == Some(from_id))
-                .then(|| target.clone())
+            if link.target.is_empty() || resolver.resolve_from(path, &link.target) != Some(from_id)
+            {
+                return None;
+            }
+            Some(if resolver.is_relative_form(path, &link.target) {
+                relative_form(&link.target, path, to)
+            } else {
+                target.clone()
+            })
         })
         .or_else(|| (source != text).then(|| source.to_owned()));
         if let Some(after) = rewritten {
@@ -312,6 +329,23 @@ fn plan_retarget_with(
         }
     }
     Ok(plan)
+}
+
+/// Relativní zápis cíle `destination` (cesta od kořene s příponou) z poznámky `source` ve tvaru
+/// původního odkazu `target`: přípona `.md` a úvodní `./` zůstanou, jen když je měl.
+fn relative_form(target: &str, source: &str, destination: &str) -> String {
+    let target = target.trim();
+    let keep_ext = target.to_lowercase().ends_with(".md");
+    let destination = match destination.strip_suffix(".md") {
+        Some(stem) if !keep_ext => stem,
+        _ => destination,
+    };
+    let relative = relative_path(source, destination);
+    if target.starts_with("./") && !relative.starts_with("../") {
+        format!("./{relative}")
+    } else {
+        relative
+    }
 }
 
 /// Přesměruje odkazy z `from` na `to` ([`plan_retarget`] + [`apply_plan`]).
@@ -380,6 +414,41 @@ mod tests {
         );
         assert_eq!(read(&v, "P/Cíl.md"), "[[Cíl#Část]]");
         assert_eq!(read(&v, "Zdroj.md"), "[[Cíl]]");
+    }
+
+    #[test]
+    fn relative_links_stay_relative_when_the_target_or_the_source_moves() {
+        let (_d, v) = vault(&[
+            ("Projekty/Samar.md", "cíl"),
+            (
+                "Projekty/Plán/a.md",
+                "[s](../Samar.md) [[../Samar]] [d](<../Samar.md#Úvod>)",
+            ),
+            ("Deník/b.md", "[s](../Projekty/Samar.md)"),
+            ("c.md", "[s](./Projekty/Samar.md)"),
+        ]);
+        rename_with_links(&v, "Projekty/Samar.md", "Archiv/Samar.md").unwrap();
+        assert_eq!(
+            read(&v, "Projekty/Plán/a.md"),
+            "[s](../../Archiv/Samar.md) [[../../Archiv/Samar]] [d](<../../Archiv/Samar.md#Úvod>)"
+        );
+        assert_eq!(read(&v, "Deník/b.md"), "[s](../Archiv/Samar.md)");
+        assert_eq!(read(&v, "c.md"), "[s](./Archiv/Samar.md)");
+
+        // Přesune se zdroj: relativní cesta se přepočítá od jeho nové složky.
+        rename_with_links(&v, "Deník/b.md", "b.md").unwrap();
+        assert_eq!(read(&v, "b.md"), "[s](Archiv/Samar.md)");
+    }
+
+    #[test]
+    fn merging_keeps_relative_links_relative() {
+        let (_d, v) = vault(&[
+            ("P/Zdroj.md", "z"),
+            ("Q/Cíl.md", "c"),
+            ("P/a.md", "[z](./Zdroj.md) [[Zdroj]]"),
+        ]);
+        retarget_links(&v, "P/Zdroj.md", "Q/Cíl.md").unwrap();
+        assert_eq!(read(&v, "P/a.md"), "[z](../Q/Cíl.md) [[Cíl]]");
     }
 
     #[test]

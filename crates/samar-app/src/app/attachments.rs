@@ -48,8 +48,7 @@ impl Samar {
         let stem = attachments::pasted_stem(chrono::Local::now().naive_local());
         match attachments::store_bytes(workspace.vault(), &folder, &stem, extension, &bytes) {
             Ok(relative) => {
-                let embed =
-                    attachments::embed(workspace.vault(), &relative, workspace.markdown_links());
+                let embed = workspace.embed(&relative);
                 self.notice = Some(format!("Obrázek uložen: {relative}"));
                 self.update(Message::Editor(Action::Insert(embed)))
             }
@@ -79,7 +78,7 @@ impl Samar {
         };
         match stored {
             Ok(relative) => {
-                let text = attachments::embed(vault, &relative, workspace.markdown_links());
+                let text = workspace.embed(&relative);
                 self.notice = Some(format!("Příloha vložena: {relative}"));
                 self.update(Message::Editor(Action::PastePrimary { point, text }))
             }
