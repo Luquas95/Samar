@@ -452,7 +452,7 @@ pub(crate) fn sync_settings() -> Vec<Setting> {
         text(
             "sync.password",
             "Heslo (u Nextcloudu heslo aplikace)",
-            "Ukládá se jen do globálního config.toml a nevypisuje se. Jen globální nastavení.",
+            "Uloží se do systémové klíčenky (Secret Service), bez ní do globálního config.toml. Pole se nevypisuje. Jen globální nastavení.",
         ),
         Setting {
             key: "sync.allow-http",
@@ -473,7 +473,7 @@ pub(crate) fn sync_settings() -> Vec<Setting> {
         text(
             "sync.passphrase",
             "Heslo k šifrování (aspoň 8 znaků)",
-            "Při ztrátě hesla nejdou soubory na serveru přečíst. Jen globální nastavení.",
+            "Uloží se do systémové klíčenky, bez ní do globálního config.toml. Při ztrátě hesla nejdou soubory na serveru přečíst. Jen globální nastavení.",
         ),
         Setting {
             key: "sync.interval",

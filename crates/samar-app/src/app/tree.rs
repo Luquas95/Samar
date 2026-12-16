@@ -170,6 +170,11 @@ impl Samar {
             return Task::none();
         };
         let name = std::mem::take(&mut self.prompt_input);
+        if let Prompt::ConfirmSync { first, deletes, .. } = prompt {
+            self.editor.request_focus();
+            self.sync_confirm(first, deletes);
+            return Task::none();
+        }
         if let Prompt::Extract { folder } = &prompt {
             match self.extract_selection(folder, &name) {
                 Ok(()) => {
@@ -197,7 +202,7 @@ impl Samar {
             Prompt::ConfirmTrash { path, .. } => {
                 workspace.trash_entry(path, &mut self.editor).map(|()| None)
             }
-            Prompt::Style { .. } | Prompt::Extract { .. } => Ok(None),
+            Prompt::Style { .. } | Prompt::Extract { .. } | Prompt::ConfirmSync { .. } => Ok(None),
         };
         self.autosave.clear();
         match result {
