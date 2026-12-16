@@ -49,6 +49,7 @@ mod modules;
 pub(crate) mod palette;
 mod panel;
 mod preview;
+mod rescue;
 mod scripts;
 mod settings;
 mod shifted;
@@ -97,6 +98,7 @@ fn platform_specific() -> window::settings::PlatformSpecific {
 }
 
 pub fn run() -> iced::Result {
+    rescue::install_panic_hook();
     let mut app = iced::application(Samar::new, Samar::update, Samar::view);
     for bytes in fonts::BUNDLED {
         app = app.font(bytes);
@@ -190,6 +192,10 @@ pub(crate) enum Message {
     /// Uplynul krok kontroly automatického ukládání.
     Tick(Instant),
     CloseRequested,
+    /// SIGTERM, SIGINT nebo SIGHUP: uložit a skončit (#222).
+    Terminate,
+    /// Zahodit záchrannou kopii poznámky (text zůstane v historii verzí).
+    RescueDiscard(String),
     /// Otevře poznámku v novém tabu (prostřední tlačítko, menu stromu).
     OpenInNewTab(String),
     ActivateTab(usize),
@@ -420,6 +426,13 @@ pub(crate) enum Prompt {
     Style {
         path: String,
     },
+    /// Poznámku nejde uložit a okno se zavírá; text je v záchranné kopii.
+    ConfirmClose,
+    /// Po minulém ukončení zůstal neuložený text poznámky `path` (`more` dalších).
+    Rescue {
+        path: String,
+        more: usize,
+    },
     /// Plán první synchronizace, nebo mazání, které čeká na potvrzení (#220).
     ConfirmSync {
         first: bool,
@@ -536,13 +549,13 @@ pub(crate) struct Samar {
     /// Kontextové menu editoru (pravé tlačítko, dlouhý stisk).
     pub(crate) editor_menu: Option<editor_menu::EditorMenu>,
     pub(crate) prompt: Option<Prompt>,
+    /// Záchranné kopie, které už se v tomto vaultu nabídly (obnovené čekají na uložení).
+    rescue_offered: std::collections::BTreeSet<String>,
     pub(crate) prompt_input: String,
     /// Řádek stromu pod ukazatelem.
     pub(crate) hover: Option<String>,
     /// Položka, na které bylo stisknuto tlačítko a ještě nebylo uvolněno.
     pub(crate) drag: Option<String>,
-    /// Zavření okna bylo jednou odmítnuto kvůli neuloženým změnám; podruhé už projde.
-    close_blocked: bool,
     /// Zkratky navigace: výchozí s přepsáním z `[keys]` v `config.toml` otevřeného vaultu.
     pub(crate) keymap: Keymap,
     /// Obsah pravého panelu: zpětné odkazy, zmínky a odchozí odkazy.
@@ -675,10 +688,10 @@ impl Samar {
             moving: None,
             editor_menu: None,
             prompt: None,
+            rescue_offered: std::collections::BTreeSet::new(),
             prompt_input: String::new(),
             hover: None,
             drag: None,
-            close_blocked: false,
             overlay: None,
             task_dialog: None,
             template_dialog: None,
@@ -747,6 +760,8 @@ impl Samar {
     fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
             window::close_requests().map(|_| Message::CloseRequested),
+            #[cfg(unix)]
+            Subscription::run_with((), rescue::signals),
             window::resize_events().map(|(_, size)| Message::WindowSized(size)),
         ];
         if let Some(path) = &self.theme_path {
@@ -803,7 +818,13 @@ impl Samar {
                 _ => None,
             }));
         }
-        if self.autosave.is_pending() {
+        // Tiká i při konfliktu (automatické ukládání stojí), aby se neuložený text průběžně
+        // zapisoval do záchranné kopie (#222).
+        let unsaved = self
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.is_dirty(&self.editor));
+        if self.autosave.is_pending() || unsaved {
             subscriptions.push(Subscription::run_with(AUTOSAVE_POLL, ticks));
         }
         // Ruční úprava config.toml (vaultu i globálního) se projeví hned.
@@ -1116,6 +1137,7 @@ impl Samar {
                     self.autosave.clear();
                     self.save();
                 }
+                self.rescue_tick();
             }
             Message::KeyPressed {
                 key,
@@ -1240,8 +1262,12 @@ impl Samar {
             Message::Daily(message) => return self.daily_message(message),
             Message::SaveNow => self.save_now(),
             Message::FocusLost => {
-                if self.autosave.is_pending() {
-                    self.autosave.clear();
+                // Uloží rozpracovaný text i bez běžícího odpočtu (např. po akci ve stromu).
+                let dirty = self
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|ws| ws.is_dirty(&self.editor) && ws.can_autosave());
+                if dirty || self.autosave.is_pending() {
                     self.save();
                 }
             }
@@ -1269,15 +1295,11 @@ impl Samar {
             }),
             Message::HistoryBack => self.navigate(Workspace::go_back),
             Message::HistoryForward => self.navigate(Workspace::go_forward),
-            Message::CloseRequested => {
-                // Rozpracovaná poznámka se uloží; nepovede-li se to (konflikt), okno zůstane
-                // otevřené a až druhé zavření ho zavře i tak.
-                let saved = self.save() != Saved::No;
-                if saved || self.close_blocked {
-                    return iced::exit();
-                }
-                self.close_blocked = true;
-            }
+            // Rozpracovaná poznámka se uloží; nepovede-li se to (konflikt), text jde do
+            // záchranné kopie a okno se zeptá.
+            Message::CloseRequested => return self.close_requested(),
+            Message::Terminate => return self.terminate(),
+            Message::RescueDiscard(path) => self.discard_rescue(&path),
         }
         Task::none()
     }
@@ -1314,13 +1336,28 @@ impl Samar {
         }
     }
 
+    /// Po akci ve stromu, na panelu nebo v dialogu: běžící odpočet automatického ukládání se
+    /// nezahodí bez uložení (#222), rozpracovaná poznámka se rovnou uloží.
+    pub(super) fn settle_autosave(&mut self) {
+        if self.autosave.is_pending() {
+            self.save();
+        } else {
+            self.autosave.clear();
+        }
+    }
+
     /// Uloží rozpracovanou poznámku (je-li něco k uložení).
     fn save(&mut self) -> Saved {
         self.autosave.clear();
-        match &mut self.workspace {
+        let saved = match &mut self.workspace {
             Some(workspace) => workspace.save(&self.editor),
             None => Saved::Nothing,
+        };
+        // Uložený text nesmí zůstat ve slotu: obsluha signálu by zapsala starou verzi.
+        if saved != Saved::No {
+            rescue::forget_slot();
         }
+        saved
     }
 
     /// Založí (nebo jen otevře neprázdný) vault; nově založený otevře na uvítací poznámce.
@@ -1412,6 +1449,8 @@ impl Samar {
                     all.extend(self.notice.take());
                     self.notice = Some(all.join(" "));
                 }
+                self.rescue_offered.clear();
+                self.offer_rescue();
                 Task::run(rx, Message::Index)
             }
             Err(error) => {
@@ -2038,7 +2077,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn conflict_pauses_autosave_and_close_needs_a_second_request() {
+    fn conflict_pauses_autosave_keeps_a_rescue_copy_and_close_asks() {
         let dir = vault_dir(&[("a.md", "1")]);
         let mut app = app();
         let _ = app.update(Message::OpenVault(dir.path().to_owned()));
@@ -2055,13 +2094,161 @@ pub(crate) mod tests {
             !app.autosave.is_pending(),
             "konflikt nesmí spustit autosave"
         );
+        // Během konfliktu se rozpracovaný text průběžně zapisuje do záchranné kopie.
+        let _ = app.update(Message::Tick(Instant::now()));
+        let vault = app.workspace.as_ref().unwrap().vault().clone();
+        let typed = app.editor.editor().text();
+        assert_eq!(
+            samar_core::rescue::read(&vault, "a.md"),
+            Some(typed.clone())
+        );
+
+        // Zavření se zeptá, druhé zavření text nezahodí.
         let _ = app.update(Message::CloseRequested);
-        assert!(app.close_blocked);
+        assert_eq!(app.prompt, Some(Prompt::ConfirmClose));
+        let _ = app.update(Message::CloseRequested);
+        assert_eq!(app.prompt, Some(Prompt::ConfirmClose));
         assert_eq!(fs::read_to_string(dir.path().join("a.md")).unwrap(), "cizí");
+        let _ = app.update(Message::PromptCancel);
+        assert_eq!(app.prompt, None);
 
         let _ = app.update(Message::Resolve(Resolution::LoadFromDisk));
         assert_eq!(app.editor.editor().text(), "cizí");
         assert!(!app.workspace.as_ref().unwrap().is_dirty(&app.editor));
+    }
+
+    #[test]
+    fn overwriting_the_disk_keeps_the_foreign_version_in_history() {
+        let dir = vault_dir(&[("a.md", "1")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        app.open_note("a.md");
+        type_text(&mut app, "moje ");
+        fs::write(dir.path().join("a.md"), "cizí verze").unwrap();
+        let _ = app.update(Message::VaultEvents(vec![VaultEvent {
+            kind: samar_core::EventKind::Modified,
+            path: "a.md".into(),
+        }]));
+        let _ = app.update(Message::Resolve(Resolution::OverwriteDisk));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            app.editor.editor().text()
+        );
+        let vault = app.workspace.as_ref().unwrap().vault().clone();
+        let versions = samar_core::history::snapshots(&vault, "a.md");
+        assert!(
+            versions.iter().any(|v| v.read().unwrap() == "cizí verze"),
+            "{versions:?}"
+        );
+    }
+
+    #[test]
+    fn a_rescue_copy_is_offered_after_opening_the_vault_and_restored() {
+        let dir = vault_dir(&[("a.md", "na disku"), (".samar/rescue/a.md", "zachráněno")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        assert_eq!(
+            app.prompt,
+            Some(Prompt::Rescue {
+                path: "a.md".into(),
+                more: 0
+            })
+        );
+        let _ = app.update(Message::PromptSubmit);
+        assert_eq!(app.prompt, None, "obnovená kopie se nesmí nabízet znovu");
+        assert_eq!(app.editor.editor().text(), "zachráněno");
+        assert!(app.workspace.as_ref().unwrap().is_dirty(&app.editor));
+        // Po uložení záchranná kopie zmizí.
+        let _ = app.update(Message::SaveNow);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "zachráněno"
+        );
+        assert!(!dir.path().join(".samar/rescue/a.md").exists());
+    }
+
+    #[test]
+    fn a_stale_rescue_copy_equal_to_the_disk_is_dropped_and_a_restore_keeps_the_disk_version() {
+        let dir = vault_dir(&[
+            ("a.md", "stejné"),
+            ("b.md", "na disku"),
+            (".samar/rescue/a.md", "stejné"),
+            (".samar/rescue/b.md", "zachráněno"),
+        ]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        assert!(!dir.path().join(".samar/rescue/a.md").exists());
+        assert_eq!(
+            app.prompt,
+            Some(Prompt::Rescue {
+                path: "b.md".into(),
+                more: 0
+            })
+        );
+        let _ = app.update(Message::PromptSubmit);
+        let vault = app.workspace.as_ref().unwrap().vault().clone();
+        let versions = samar_core::history::snapshots(&vault, "b.md");
+        assert!(versions.iter().any(|v| v.read().unwrap() == "na disku"));
+    }
+
+    #[test]
+    fn a_discarded_rescue_copy_stays_in_history() {
+        let dir = vault_dir(&[("a.md", "na disku"), (".samar/rescue/a.md", "zachráněno")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::RescueDiscard("a.md".into()));
+        assert_eq!(app.prompt, None);
+        assert!(!dir.path().join(".samar/rescue/a.md").exists());
+        let vault = app.workspace.as_ref().unwrap().vault().clone();
+        let versions = samar_core::history::snapshots(&vault, "a.md");
+        assert_eq!(versions[0].read().unwrap(), "zachráněno");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "na disku"
+        );
+    }
+
+    #[test]
+    fn terminating_saves_the_open_note() {
+        let dir = vault_dir(&[("a.md", "")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        app.open_note("a.md");
+        type_text(&mut app, "před SIGTERM");
+        let _ = app.update(Message::Terminate);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "před SIGTERM"
+        );
+    }
+
+    #[test]
+    fn focus_loss_saves_even_without_a_running_countdown() {
+        let dir = vault_dir(&[("a.md", "")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        app.open_note("a.md");
+        type_text(&mut app, "bez odpočtu");
+        app.autosave.clear();
+        let _ = app.update(Message::FocusLost);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "bez odpočtu"
+        );
+    }
+
+    #[test]
+    fn a_tree_action_saves_the_pending_text_instead_of_dropping_the_countdown() {
+        let (dir, mut app) = open_vault_with(&[("a.md", ""), ("b.md", "b"), ("P/c.md", "c")]);
+        app.open_note("a.md");
+        type_text(&mut app, "rozepsáno");
+        assert!(app.autosave.is_pending());
+        drag(&mut app, "b.md", "P");
+        assert!(dir.path().join("P/b.md").is_file());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "rozepsáno"
+        );
     }
 
     #[test]

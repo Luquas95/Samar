@@ -170,6 +170,13 @@ impl Samar {
             return Task::none();
         };
         let name = std::mem::take(&mut self.prompt_input);
+        if matches!(prompt, Prompt::ConfirmClose) {
+            return iced::exit();
+        }
+        if let Prompt::Rescue { path, .. } = &prompt {
+            self.restore_rescue(path);
+            return Task::none();
+        }
         if let Prompt::ConfirmSync { first, deletes, .. } = prompt {
             self.editor.request_focus();
             self.sync_confirm(first, deletes);
@@ -230,9 +237,11 @@ impl Samar {
             | Prompt::Extract { .. }
             | Prompt::ConfirmSync { .. }
             | Prompt::Rename { .. }
-            | Prompt::ConfirmBulk { .. } => Ok(None),
+            | Prompt::ConfirmBulk { .. }
+            | Prompt::ConfirmClose
+            | Prompt::Rescue { .. } => Ok(None),
         };
-        self.autosave.clear();
+        self.settle_autosave();
         match result {
             Ok(open) => {
                 self.notice = None;
@@ -311,7 +320,7 @@ impl Samar {
         if let Err(error) = self.relocate_or_confirm(&source, &target, true) {
             self.notice = Some(error);
         }
-        self.autosave.clear();
+        self.settle_autosave();
     }
 
     /// „Přesunout do…“: přesune `source` do složky `dir` (`""` = kořen).
@@ -320,6 +329,6 @@ impl Samar {
         if let Err(error) = self.relocate_or_confirm(source, &target, true) {
             self.notice = Some(error);
         }
-        self.autosave.clear();
+        self.settle_autosave();
     }
 }

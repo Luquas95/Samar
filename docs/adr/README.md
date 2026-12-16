@@ -52,6 +52,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0046](0046-export-pdf-html-a-tisk.md) | Export poznámky do PDF a HTML přes typst a pulldown-cmark, tisk přes PDF | Přijato |
 | [0047](0047-bezpecnost-synchronizace-a-klicenka.md) | Bezpečnost synchronizace: nečitelné soubory, potvrzení mazání, plán a hesla v klíčence | Přijato |
 | [0048](0048-hromadne-operace-nahled-a-vraceni.md) | Hromadné operace: plán, náhled, atomický zápis a vrácení poslední operace | Přijato |
+| [0049](0049-zachranne-kopie-a-ukonceni.md) | Záchranné kopie neuloženého textu, ukončení signálem a pád | Přijato |
 
 ## Jak přidat ADR
 
