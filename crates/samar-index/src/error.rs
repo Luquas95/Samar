@@ -5,4 +5,6 @@ pub enum IndexError {
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]
     Vault(#[from] samar_core::VaultError),
+    #[error("„{0}“ se mezitím změnila, operace se neprovedla. Zkus to znovu.")]
+    Changed(String),
 }

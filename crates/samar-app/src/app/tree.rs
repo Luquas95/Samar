@@ -189,6 +189,33 @@ impl Samar {
             }
             return Task::none();
         }
+        if let Prompt::ConfirmBulk { action, plan, .. } = prompt {
+            self.run_bulk(action, plan);
+            self.editor.request_focus();
+            return Task::none();
+        }
+        if let Prompt::Rename { path } = &prompt {
+            match crate::workspace::Workspace::rename_target(path, &name) {
+                Ok(target) => match self.relocate_or_confirm(path, &target, false) {
+                    Ok(()) => {
+                        if !matches!(self.prompt, Some(Prompt::ConfirmBulk { .. })) {
+                            self.editor.request_focus();
+                        }
+                    }
+                    Err(error) => {
+                        self.notice = Some(error);
+                        self.prompt_input = name;
+                        self.prompt = Some(prompt);
+                    }
+                },
+                Err(error) => {
+                    self.notice = Some(error);
+                    self.prompt_input = name;
+                    self.prompt = Some(prompt);
+                }
+            }
+            return Task::none();
+        }
         let Some(workspace) = &mut self.workspace else {
             return Task::none();
         };
@@ -196,13 +223,14 @@ impl Samar {
         let result: Result<Option<String>, String> = match &prompt {
             Prompt::NewNote { parent } => workspace.create_note(parent, &name).map(Some),
             Prompt::NewFolder { parent } => workspace.create_folder(parent, &name).map(|_| None),
-            Prompt::Rename { path } => workspace
-                .rename_entry(path, &name, &mut self.editor)
-                .map(|_| None),
             Prompt::ConfirmTrash { path, .. } => {
                 workspace.trash_entry(path, &mut self.editor).map(|()| None)
             }
-            Prompt::Style { .. } | Prompt::Extract { .. } | Prompt::ConfirmSync { .. } => Ok(None),
+            Prompt::Style { .. }
+            | Prompt::Extract { .. }
+            | Prompt::ConfirmSync { .. }
+            | Prompt::Rename { .. }
+            | Prompt::ConfirmBulk { .. } => Ok(None),
         };
         self.autosave.clear();
         match result {
@@ -279,19 +307,19 @@ impl Samar {
         if dir == parent_of(&source) {
             return;
         }
-        let Some(workspace) = &mut self.workspace else {
-            return;
-        };
-        self.notice = workspace.move_entry(&source, &dir, &mut self.editor).err();
+        let target = crate::workspace::Workspace::move_target(&source, &dir);
+        if let Err(error) = self.relocate_or_confirm(&source, &target, true) {
+            self.notice = Some(error);
+        }
         self.autosave.clear();
     }
 
     /// „Přesunout do…“: přesune `source` do složky `dir` (`""` = kořen).
     pub(super) fn move_to(&mut self, source: &str, dir: &str) {
-        let Some(workspace) = &mut self.workspace else {
-            return;
-        };
-        self.notice = workspace.move_entry(source, dir, &mut self.editor).err();
+        let target = crate::workspace::Workspace::move_target(source, dir);
+        if let Err(error) = self.relocate_or_confirm(source, &target, true) {
+            self.notice = Some(error);
+        }
         self.autosave.clear();
     }
 }

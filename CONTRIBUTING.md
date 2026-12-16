@@ -100,6 +100,10 @@ Pasti:
 - `seat … cursor set` bere souřadnice **relativně k výstupu**, ne ke globálnímu rozložení
   z `get_tree`. Od y okna odečti y výstupu (`swaymsg -t get_outputs`).
 - Během drženého tlačítka `cursor set` neposílá `motion`, proto pohyb při tažení přes `ydotool`.
+- `ydotool` jde přes `uinput`, takže zasáhne i skutečnou relaci, ne jen headless Sway. Na
+  testovacím displeji pošli stisk, pohyb i uvolnění z jednoho klienta `zwlr_virtual_pointer_v1`
+  (`motion_absolute` + `button`). Stisk přes `swaymsg` s pohybem z jiného zařízení Iced za
+  tažení nepovažuje.
 - `ydotool` potřebuje běžící `ydotoold` a člena skupiny `input`.
 - Obsah editoru je nejspolehlivější ověřit přes Ctrl+A, Ctrl+C a `wl-paste`, nebo v souboru po autosave.
 - `wtype` posílá s každým spuštěním novou mapu kláves a první klávesa se občas ztratí. Pomůže
