@@ -173,9 +173,17 @@ impl Samar {
         let rescued: Vec<String> = samar_core::rescue::list(vault)
             .into_iter()
             .filter(|path| !offered.contains(path))
+            // Jen kopie poznámek, které jdou bezpečně otevřít (ne symlink, ne skrytá, ne mimo vault).
+            .filter(|path| {
+                let valid = vault.resolve_note(path).is_ok();
+                if !valid {
+                    samar_core::rescue::clear(vault, path);
+                }
+                valid
+            })
             .filter(|path| {
                 let disk = vault
-                    .resolve(path)
+                    .resolve_note(path)
                     .ok()
                     .and_then(|p| std::fs::read_to_string(p).ok());
                 let same = disk.is_some() && disk == samar_core::rescue::read(vault, path);
@@ -207,7 +215,7 @@ impl Samar {
         let exists = self
             .workspace
             .as_ref()
-            .and_then(|ws| ws.vault().resolve(path).ok())
+            .and_then(|ws| ws.vault().resolve_note(path).ok())
             .is_some_and(|p| p.is_file());
         if !exists
             && let Some(workspace) = &self.workspace
@@ -221,7 +229,7 @@ impl Samar {
             && let Some(workspace) = &self.workspace
             && let Some(disk) = workspace
                 .vault()
-                .resolve(path)
+                .resolve_note(path)
                 .ok()
                 .and_then(|p| std::fs::read_to_string(p).ok())
         {
