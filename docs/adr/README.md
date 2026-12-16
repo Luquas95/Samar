@@ -51,6 +51,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0045](0045-pravopis-hunspell-skladani-a-zoom.md) | Kontrola pravopisu přes systémový Hunspell, skládání nadpisů a seznamů, zoom textu | Přijato |
 | [0046](0046-export-pdf-html-a-tisk.md) | Export poznámky do PDF a HTML přes typst a pulldown-cmark, tisk přes PDF | Přijato |
 | [0047](0047-bezpecnost-synchronizace-a-klicenka.md) | Bezpečnost synchronizace: nečitelné soubory, potvrzení mazání, plán a hesla v klíčence | Přijato |
+| [0048](0048-hromadne-operace-nahled-a-vraceni.md) | Hromadné operace: plán, náhled, atomický zápis a vrácení poslední operace | Přijato |
 
 ## Jak přidat ADR
 

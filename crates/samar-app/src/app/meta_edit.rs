@@ -10,7 +10,7 @@ use iced::{Element, Length, Task};
 use super::maintenance::property_value;
 use super::{Message, Samar};
 use crate::style;
-use crate::workspace::{Saved, parent_of};
+use crate::workspace::parent_of;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
@@ -210,11 +210,11 @@ impl Samar {
         let Some(workspace) = &mut self.workspace else {
             return;
         };
-        if workspace.is_dirty(&self.editor) && workspace.save(&self.editor) == Saved::No {
-            self.notice = Some("Poznámku nejde uložit, vyřeš problém ve stavovém řádku.".into());
+        if let Err(error) = workspace.save_before_bulk(&self.editor) {
+            self.notice = Some(error);
             return;
         }
-        let mut changed = 0;
+        let mut plan = samar_index::BulkPlan::default();
         let mut errors = Vec::new();
         for path in &targets {
             let text = match workspace
@@ -250,21 +250,31 @@ impl Samar {
             if new == text {
                 continue;
             }
-            match workspace.write_note(path, &new, &mut self.editor) {
-                Ok(()) => changed += 1,
-                Err(error) => errors.push(format!("{path}: {error}")),
+            plan.changes.push(samar_index::FileChange {
+                path: path.clone(),
+                before: text,
+                after: new,
+            });
+        }
+        if plan.changes.is_empty() {
+            let mut notice = "Vlastnosti: žádná poznámka se nemění.".to_owned();
+            for error in &errors {
+                notice.push(' ');
+                notice.push_str(error);
             }
+            self.notice = Some(notice);
+            return;
         }
-        self.autosave.clear();
-        let mut notice = format!(
-            "Vlastnosti: upraveno {}.",
-            super::bars::plural(changed, "poznámka", "poznámky", "poznámek")
+        if plan.changes.len() == 1 {
+            // Jedna poznámka není hromadná operace, náhled by jen zdržoval.
+            self.run_bulk(super::bulk::BulkAction::Properties { errors }, plan);
+            return;
+        }
+        self.confirm_bulk(
+            "Upravit vlastnosti?",
+            super::bulk::BulkAction::Properties { errors },
+            plan,
         );
-        if !errors.is_empty() {
-            notice.push(' ');
-            notice.push_str(&errors.join(" "));
-        }
-        self.notice = Some(notice);
     }
 
     /// Rámeček dialogu uprostřed okna; klik mimo něj pošle `dismiss`.
@@ -418,6 +428,10 @@ mod tests {
             let _ = app.update(Message::MetaEdit(message));
         }
         let _ = app.update(Message::MetaEdit(MetaEditMessage::Run));
+        // Víc poznámek čeká na potvrzení náhledu.
+        if matches!(app.prompt, Some(crate::app::Prompt::ConfirmBulk { .. })) {
+            let _ = app.update(Message::PromptSubmit);
+        }
     }
 
     #[test]
@@ -477,6 +491,9 @@ mod tests {
         let _ = app.update(Message::MetaEdit(MetaEditMessage::Key("stav".into())));
         let _ = app.update(Message::MetaEdit(MetaEditMessage::Value("fáze".into())));
         let _ = app.update(Message::MetaEdit(MetaEditMessage::Run));
+        // Dvě poznámky: náhled, pak potvrzení.
+        assert_eq!(read("c.md"), "---\ntags: [projekt/web]\nstav: x\n---\n");
+        let _ = app.update(Message::PromptSubmit);
         assert_eq!(read("c.md"), "---\ntags: [projekt/web]\nfáze: x\n---\n");
         assert_eq!(read("d.md"), "---\nstav: y\n---\n");
 

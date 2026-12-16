@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::path::Path;
 
 use samar_core::{Vault, write_atomic};
 use samar_md::{Link, rewrite_links};
@@ -15,10 +16,38 @@ pub struct RenameReport {
     pub updated: Vec<String>,
 }
 
-/// Přejmenuje nebo přesune `from` na `to` (soubor i složku) a přepíše odkazy, které mířily
-/// na přesouvané soubory. Zápis poznámek je atomický. Odkazy se řeší stejnými pravidly jako
+/// Jedna připravená změna souboru v hromadné operaci: obsah před a po.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileChange {
+    /// Cesta souboru po operaci (u přesunu už nová).
+    pub path: String,
+    pub before: String,
+    pub after: String,
+}
+
+/// Připravená hromadná operace: volitelný přesun a přepsané poznámky. Nic se ještě nezapsalo,
+/// takže jde ukázat jako náhled a pak provést přes [`apply_plan`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BulkPlan {
+    /// Přesun `(odkud, kam)`, který proběhne před zápisem poznámek.
+    pub rename: Option<(String, String)>,
+    pub changes: Vec<FileChange>,
+    /// Odkazy na jiné (nepřesouvané) poznámky stejného jména, které by po přesunu tiše začaly
+    /// mířit jinam. Plán je přepíše na plnou cestu původního cíle, aby mířily dál stejně.
+    pub ambiguous: Vec<String>,
+}
+
+impl BulkPlan {
+    /// Cesty přepsaných poznámek.
+    pub fn paths(&self) -> Vec<String> {
+        self.changes.iter().map(|c| c.path.clone()).collect()
+    }
+}
+
+/// Připraví přejmenování nebo přesun `from` na `to` (soubor i složku) s přepisem odkazů, které
+/// mířily na přesouvané soubory. Na disku nic nemění. Odkazy se řeší stejnými pravidly jako
 /// v indexu a přepisují se jen ty, které by po přesunu přestaly mířit na stejný soubor.
-pub fn rename_with_links(vault: &Vault, from: &str, to: &str) -> Result<RenameReport, IndexError> {
+pub fn plan_rename(vault: &Vault, from: &str, to: &str) -> Result<BulkPlan, IndexError> {
     let old_files = vault.list_files()?;
     let from_dir = format!("{}/", from.trim_end_matches('/'));
     let to_dir = to.trim_end_matches('/');
@@ -37,10 +66,12 @@ pub fn rename_with_links(vault: &Vault, from: &str, to: &str) -> Result<RenameRe
     let moved: HashSet<usize> = (0..old_files.len())
         .filter(|&i| old_files[i] != new_files[i])
         .collect();
-
-    vault.rename(from, to)?;
+    let mut plan = BulkPlan {
+        rename: Some((from.to_owned(), to.to_owned())),
+        ..BulkPlan::default()
+    };
     if moved.is_empty() {
-        return Ok(RenameReport::default());
+        return Ok(plan);
     }
 
     let indexed = |files: &[String]| -> Vec<(i64, String)> {
@@ -54,65 +85,187 @@ pub fn rename_with_links(vault: &Vault, from: &str, to: &str) -> Result<RenameRe
     let (old_list, new_list) = (indexed(&old_files), indexed(&new_files));
     let old = Resolver::new(&old_list, &[]);
     let new = Resolver::new(&new_list, &[]);
+    // Nejkratší zápis cíle `id` (podle tvaru původního odkazu), který po přesunu míří na něj.
+    let shortest = |target: &str, id: usize| -> String {
+        let destination = &new_files[id];
+        let keep_ext = target.to_lowercase().ends_with(".md");
+        let full = if keep_ext || !destination.to_lowercase().ends_with(".md") {
+            destination.clone()
+        } else {
+            destination[..destination.len() - 3].to_owned()
+        };
+        let name = full.rsplit('/').next().unwrap_or(&full).to_owned();
+        let candidate = if target.contains('/') { &full } else { &name };
+        if new.resolve(candidate) == Some(id as i64) {
+            candidate.clone()
+        } else {
+            full
+        }
+    };
 
-    let mut report = RenameReport::default();
-    for path in new_files
-        .iter()
-        .filter(|p| p.to_lowercase().ends_with(".md"))
-    {
+    for (index, path) in old_files.iter().enumerate() {
+        if !path.to_lowercase().ends_with(".md") {
+            continue;
+        }
         let absolute = vault.resolve(path)?;
         let Ok(text) = fs::read_to_string(&absolute) else {
             continue;
         };
+        let after_path = &new_files[index];
+        let mut ambiguous = Vec::new();
         let rewritten = rewrite_links(&text, |link: &Link| {
             if link.target.is_empty() {
                 return None;
             }
-            let id = old.resolve(&link.target)? as usize;
-            if !moved.contains(&id) {
+            let id = old.resolve(&link.target)?;
+            let now = new.resolve(&link.target);
+            if now == Some(id) {
                 return None;
             }
-            let id = id as i64;
-            if new.resolve(&link.target) == Some(id) {
-                return None;
+            if !moved.contains(&(id as usize)) {
+                ambiguous.push(format!("{after_path}: [[{}]]", link.target));
             }
-            let destination = &new_files[id as usize];
-            let keep_ext = link.target.to_lowercase().ends_with(".md");
-            let shorten = |p: &str| {
-                if keep_ext || !p.to_lowercase().ends_with(".md") {
-                    p.to_owned()
-                } else {
-                    p[..p.len() - 3].to_owned()
-                }
-            };
-            let full = shorten(destination);
-            let name = full.rsplit('/').next().unwrap_or(&full).to_owned();
-            let candidate = if link.target.contains('/') {
-                &full
-            } else {
-                &name
-            };
-            if new.resolve(candidate) == Some(id) {
-                Some(candidate.clone())
-            } else {
-                Some(full)
-            }
+            Some(shortest(&link.target, id as usize))
         });
-        if let Some(text) = rewritten {
-            write_atomic(&absolute, text.as_bytes()).map_err(|e| samar_core::VaultError::Io {
-                path: absolute.clone(),
-                source: e,
-            })?;
-            report.updated.push(path.clone());
+        plan.ambiguous.extend(ambiguous);
+        if let Some(after) = rewritten {
+            plan.changes.push(FileChange {
+                path: after_path.clone(),
+                before: text,
+                after,
+            });
         }
     }
-    Ok(report)
+    Ok(plan)
 }
 
-/// Přesměruje odkazy, které míří na soubor `from`, na soubor `to` (sloučení poznámek). Odkaz
-/// dostane nejkratší zápis cíle, který se rozpozná na `to`; `#nadpis`, `^blok` a alias zůstanou.
-/// Poznámka `from` se nemění (sloučení ji pak smaže).
-pub fn retarget_links(vault: &Vault, from: &str, to: &str) -> Result<RenameReport, IndexError> {
+/// Přejmenuje nebo přesune `from` na `to` a přepíše odkazy ([`plan_rename`] + [`apply_plan`]).
+pub fn rename_with_links(vault: &Vault, from: &str, to: &str) -> Result<RenameReport, IndexError> {
+    let plan = plan_rename(vault, from, to)?;
+    apply_plan(vault, &plan)
+}
+
+/// Provede připravený plán: nejdřív ověří, že se žádná poznámka mezitím nezměnila, pak přesune
+/// a zapíše (atomicky po souborech). Když zápis selže uprostřed, vrátí už zapsané poznámky
+/// i přesun do původního stavu, takže odkazy nezůstanou přepsané napůl.
+pub fn apply_plan(vault: &Vault, plan: &BulkPlan) -> Result<RenameReport, IndexError> {
+    apply_plan_with(vault, plan, write_atomic)
+}
+
+fn apply_plan_with(
+    vault: &Vault,
+    plan: &BulkPlan,
+    mut write: impl FnMut(&Path, &[u8]) -> std::io::Result<()>,
+) -> Result<RenameReport, IndexError> {
+    // Obsah na disku musí odpovídat plánu (cesty ještě před přesunem).
+    let before_move = |path: &str| unmove(plan.rename.as_ref(), path);
+    for change in &plan.changes {
+        let current = vault
+            .resolve(&before_move(&change.path))
+            .ok()
+            .and_then(|p| fs::read_to_string(p).ok());
+        if current.as_deref() != Some(change.before.as_str()) {
+            return Err(IndexError::Changed(change.path.clone()));
+        }
+    }
+    if let Some((from, to)) = &plan.rename {
+        vault.rename(from, to)?;
+    }
+    let mut written: Vec<&FileChange> = Vec::new();
+    for change in &plan.changes {
+        let absolute = vault.resolve(&change.path)?;
+        if let Err(error) = write(&absolute, change.after.as_bytes()) {
+            for done in written.iter().rev() {
+                if let Ok(path) = vault.resolve(&done.path) {
+                    let _ = write_atomic(&path, done.before.as_bytes());
+                }
+            }
+            if let Some((from, to)) = &plan.rename {
+                let _ = vault.rename(to, from);
+            }
+            return Err(samar_core::VaultError::Io {
+                path: absolute,
+                source: error,
+            }
+            .into());
+        }
+        written.push(change);
+    }
+    Ok(RenameReport {
+        updated: plan.paths(),
+    })
+}
+
+/// Cesta `path` (po přesunu `rename`) před přesunem.
+fn unmove(rename: Option<&(String, String)>, path: &str) -> String {
+    let Some((from, to)) = rename else {
+        return path.to_owned();
+    };
+    let to = to.trim_end_matches('/');
+    if path == to {
+        from.clone()
+    } else if let Some(rest) = path.strip_prefix(&format!("{to}/")) {
+        format!("{}/{rest}", from.trim_end_matches('/'))
+    } else {
+        path.to_owned()
+    }
+}
+
+/// Vrátí provedený plán: poznámky dostanou obsah `before` a přesun se obrátí. Poznámku, která
+/// se od operace změnila, nepřepíše a vrátí ji v seznamu přeskočených.
+pub fn revert_plan(vault: &Vault, plan: &BulkPlan) -> Result<Vec<String>, IndexError> {
+    let mut skipped = Vec::new();
+    // Zpětný plán: přesun obráceně a poznámky pod původními cestami.
+    let mut undo = BulkPlan {
+        rename: plan
+            .rename
+            .as_ref()
+            .map(|(from, to)| (to.clone(), from.clone())),
+        ..BulkPlan::default()
+    };
+    for change in &plan.changes {
+        let current = vault
+            .resolve(&change.path)
+            .ok()
+            .and_then(|p| fs::read_to_string(p).ok());
+        if current.as_deref() == Some(change.after.as_str()) {
+            undo.changes.push(FileChange {
+                path: unmove(plan.rename.as_ref(), &change.path),
+                before: change.after.clone(),
+                after: change.before.clone(),
+            });
+        } else {
+            skipped.push(change.path.clone());
+        }
+    }
+    apply_plan(vault, &undo)?;
+    Ok(skipped)
+}
+
+/// Připraví přesměrování odkazů, které míří na soubor `from`, na soubor `to` (sloučení
+/// poznámek). Odkaz dostane nejkratší zápis cíle, který se rozpozná na `to`; `#nadpis`, `^blok`
+/// a alias zůstanou. Poznámka `from` se nemění (sloučení ji pak smaže).
+pub fn plan_retarget(vault: &Vault, from: &str, to: &str) -> Result<BulkPlan, IndexError> {
+    plan_retarget_with(vault, from, to, None)
+}
+
+/// Připraví sloučení poznámky `from` do `to`: cíl dostane text `merged` (s přesměrovanými
+/// odkazy) a odkazy v ostatních poznámkách se přesměrují z `from` na `to`.
+pub fn plan_merge(
+    vault: &Vault,
+    from: &str,
+    to: &str,
+    merged: &str,
+) -> Result<BulkPlan, IndexError> {
+    plan_retarget_with(vault, from, to, Some(merged))
+}
+
+fn plan_retarget_with(
+    vault: &Vault,
+    from: &str,
+    to: &str,
+    merged: Option<&str>,
+) -> Result<BulkPlan, IndexError> {
     let files = vault.list_files()?;
     let list: Vec<(i64, String)> = files
         .iter()
@@ -122,8 +275,9 @@ pub fn retarget_links(vault: &Vault, from: &str, to: &str) -> Result<RenameRepor
         .collect();
     let resolver = Resolver::new(&list, &[]);
     let id_of = |path: &str| files.iter().position(|p| p == path).map(|i| i as i64);
+    let mut plan = BulkPlan::default();
     let (Some(from_id), Some(to_id)) = (id_of(from), id_of(to)) else {
-        return Ok(RenameReport::default());
+        return Ok(plan);
     };
     let full = to.strip_suffix(".md").unwrap_or(to).to_owned();
     let name = full.rsplit('/').next().unwrap_or(&full).to_owned();
@@ -132,7 +286,6 @@ pub fn retarget_links(vault: &Vault, from: &str, to: &str) -> Result<RenameRepor
     } else {
         full
     };
-    let mut report = RenameReport::default();
     for path in files
         .iter()
         .filter(|p| p.to_lowercase().ends_with(".md") && p.as_str() != from)
@@ -141,39 +294,56 @@ pub fn retarget_links(vault: &Vault, from: &str, to: &str) -> Result<RenameRepor
         let Ok(text) = fs::read_to_string(&absolute) else {
             continue;
         };
-        let rewritten = rewrite_links(&text, |link: &Link| {
+        let source = match merged {
+            Some(merged) if path == to => merged,
+            _ => text.as_str(),
+        };
+        let rewritten = rewrite_links(source, |link: &Link| {
             (!link.target.is_empty() && resolver.resolve(&link.target) == Some(from_id))
                 .then(|| target.clone())
-        });
-        if let Some(text) = rewritten {
-            write_atomic(&absolute, text.as_bytes()).map_err(|e| samar_core::VaultError::Io {
-                path: absolute.clone(),
-                source: e,
-            })?;
-            report.updated.push(path.clone());
+        })
+        .or_else(|| (source != text).then(|| source.to_owned()));
+        if let Some(after) = rewritten {
+            plan.changes.push(FileChange {
+                path: path.clone(),
+                before: text,
+                after,
+            });
         }
     }
-    Ok(report)
+    Ok(plan)
 }
 
-/// Přejmenuje tag `old` (i s podtagy) na `new` ve všech poznámkách vaultu, v textu i ve
-/// frontmatteru (Tag Wrangler). Když `new` už existuje, tagy se sloučí. Zápis je atomický.
-pub fn rename_tag(vault: &Vault, old: &str, new: &str) -> Result<RenameReport, IndexError> {
-    let mut report = RenameReport::default();
+/// Přesměruje odkazy z `from` na `to` ([`plan_retarget`] + [`apply_plan`]).
+pub fn retarget_links(vault: &Vault, from: &str, to: &str) -> Result<RenameReport, IndexError> {
+    let plan = plan_retarget(vault, from, to)?;
+    apply_plan(vault, &plan)
+}
+
+/// Připraví přejmenování tagu `old` (i s podtagy) na `new` ve všech poznámkách vaultu, v textu
+/// i ve frontmatteru (Tag Wrangler). Když `new` už existuje, tagy se sloučí.
+pub fn plan_rename_tag(vault: &Vault, old: &str, new: &str) -> Result<BulkPlan, IndexError> {
+    let mut plan = BulkPlan::default();
     for path in vault.list_notes()? {
         let absolute = vault.resolve(&path)?;
         let Ok(text) = fs::read_to_string(&absolute) else {
             continue;
         };
-        if let Some(text) = samar_md::rename_tag(&text, old, new) {
-            write_atomic(&absolute, text.as_bytes()).map_err(|e| samar_core::VaultError::Io {
-                path: absolute.clone(),
-                source: e,
-            })?;
-            report.updated.push(path);
+        if let Some(after) = samar_md::rename_tag(&text, old, new) {
+            plan.changes.push(FileChange {
+                path,
+                before: text,
+                after,
+            });
         }
     }
-    Ok(report)
+    Ok(plan)
+}
+
+/// Přejmenuje tag ve všech poznámkách ([`plan_rename_tag`] + [`apply_plan`]).
+pub fn rename_tag(vault: &Vault, old: &str, new: &str) -> Result<RenameReport, IndexError> {
+    let plan = plan_rename_tag(vault, old, new)?;
+    apply_plan(vault, &plan)
 }
 
 #[cfg(test)]
@@ -299,5 +469,99 @@ mod tests {
         assert_eq!(read(&vault, "a.md"), "#nové a #nové/pod\n");
         assert!(read(&vault, "Složka/b.md").contains("  - nové\n  - jiné\n"));
         assert_eq!(read(&vault, "c.md"), "#jiné\n");
+    }
+
+    #[test]
+    fn a_failed_write_in_the_middle_restores_notes_and_the_move() {
+        let (_d, v) = vault(&[
+            ("Samar.md", "obsah"),
+            ("a.md", "[[Samar]]"),
+            ("b.md", "[[Samar]] b"),
+            ("c.md", "[[Samar]] c"),
+        ]);
+        let plan = plan_rename(&v, "Samar.md", "Projekt.md").unwrap();
+        assert_eq!(plan.paths(), ["a.md", "b.md", "c.md"]);
+        // Nic se zatím nezapsalo.
+        assert_eq!(read(&v, "a.md"), "[[Samar]]");
+        let mut calls = 0;
+        let result = apply_plan_with(&v, &plan, |path, bytes| {
+            calls += 1;
+            if calls == 2 {
+                return Err(std::io::Error::other("disk plný"));
+            }
+            write_atomic(path, bytes)
+        });
+        assert!(result.is_err());
+        assert_eq!(read(&v, "a.md"), "[[Samar]]");
+        assert_eq!(read(&v, "b.md"), "[[Samar]] b");
+        assert_eq!(read(&v, "Samar.md"), "obsah");
+        assert!(!v.resolve("Projekt.md").unwrap().exists());
+    }
+
+    #[test]
+    fn a_plan_is_refused_when_a_note_changed_since_the_preview() {
+        let (_d, v) = vault(&[("Samar.md", ""), ("a.md", "[[Samar]]")]);
+        let plan = plan_rename(&v, "Samar.md", "Projekt.md").unwrap();
+        fs::write(v.resolve("a.md").unwrap(), "[[Samar]] nové").unwrap();
+        assert!(matches!(
+            apply_plan(&v, &plan),
+            Err(IndexError::Changed(path)) if path == "a.md"
+        ));
+        assert!(v.resolve("Samar.md").unwrap().exists());
+        assert_eq!(read(&v, "a.md"), "[[Samar]] nové");
+    }
+
+    #[test]
+    fn a_move_never_silently_retargets_a_link_to_another_note_of_the_same_name() {
+        let (_d, v) = vault(&[
+            ("Jinde/Samar.md", "původní cíl"),
+            ("Archiv/Samar.md", "přesouvaná"),
+            ("a.md", "[[Jinde/Samar]] a [[Archiv/Samar]]"),
+            ("b.md", "[[Samar]]"),
+        ]);
+        // `[[Samar]]` teď míří na kratší cestu `Jinde/Samar.md`. Po přesunu `Archiv/Samar.md`
+        // do kořene by vyhrála přesná cesta `Samar.md`, odkaz by tiše změnil cíl.
+        let plan = plan_rename(&v, "Archiv/Samar.md", "Samar.md").unwrap();
+        assert_eq!(plan.ambiguous, ["b.md: [[Samar]]"]);
+        apply_plan(&v, &plan).unwrap();
+        assert_eq!(read(&v, "b.md"), "[[Jinde/Samar]]");
+        assert_eq!(read(&v, "a.md"), "[[Jinde/Samar]] a [[Samar]]");
+    }
+
+    #[test]
+    fn an_unambiguous_short_link_is_kept_on_its_target_when_a_namesake_moves_in() {
+        let (_d, v) = vault(&[
+            ("Jinde/Samar.md", "cíl"),
+            ("Archiv/Jiný.md", "přesouvaná"),
+            ("b.md", "[[Samar]]"),
+        ]);
+        // Přejmenování `Archiv/Jiný.md` na `Samar.md` v kořeni: krátký `[[Samar]]` by pak
+        // mířil na kořen.
+        let plan = plan_rename(&v, "Archiv/Jiný.md", "Samar.md").unwrap();
+        assert_eq!(plan.ambiguous, ["b.md: [[Samar]]"]);
+        apply_plan(&v, &plan).unwrap();
+        assert_eq!(read(&v, "b.md"), "[[Jinde/Samar]]");
+    }
+
+    #[test]
+    fn a_bulk_operation_can_be_reverted_and_keeps_later_edits() {
+        let (_d, v) = vault(&[
+            ("P/Samar.md", "obsah"),
+            ("a.md", "[[P/Samar]]"),
+            ("b.md", "[[P/Samar]] b"),
+        ]);
+        let plan = plan_rename(&v, "P", "Q").unwrap();
+        apply_plan(&v, &plan).unwrap();
+        assert_eq!(read(&v, "a.md"), "[[Q/Samar]]");
+        fs::write(v.resolve("b.md").unwrap(), "upraveno potom").unwrap();
+        let skipped = revert_plan(&v, &plan).unwrap();
+        assert_eq!(skipped, ["b.md"]);
+        assert_eq!(read(&v, "a.md"), "[[P/Samar]]");
+        assert_eq!(read(&v, "b.md"), "upraveno potom");
+        assert_eq!(read(&v, "P/Samar.md"), "obsah");
+        assert!(!v.resolve("Q").unwrap().exists());
+
+        let tags = plan_rename_tag(&v, "x", "y").unwrap();
+        assert!(tags.changes.is_empty() && tags.rename.is_none());
     }
 }
