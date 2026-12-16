@@ -51,7 +51,8 @@ pub struct TreeEntry {
 impl Vault {
     /// Plochý seznam řádků stromu v pořadí zobrazení. Obsah složky je v něm jen tehdy, je-li
     /// její cesta v `expanded`. Skryté položky (`.samar`, `.git`…), symlinky a soubory, které
-    /// nejsou poznámky ani dokumenty (plátno, kresby, PDF, EPUB), se vynechají; prázdné složky zůstanou, aby šlo do nich přesouvat.
+    /// nejsou poznámky, dokumenty (plátno, kresby, PDF, EPUB) ani přílohy (obrázky, zvuk, video),
+    /// se vynechají; prázdné složky zůstanou, aby šlo do nich přesouvat.
     pub fn tree(
         &self,
         expanded: &HashSet<String>,
@@ -86,7 +87,9 @@ fn collect(
         };
         let is_dir = kind.is_dir();
         let is_note = kind.is_file() && name.len() > 3 && name.to_lowercase().ends_with(".md");
-        let is_document = kind.is_file() && crate::DocumentKind::of(&name).is_some();
+        let is_document = kind.is_file()
+            && (crate::DocumentKind::of(&name).is_some()
+                || crate::attachments::is_attachment(&name));
         if name.starts_with('.') || !(is_dir || is_note || is_document) {
             continue;
         }
@@ -162,6 +165,7 @@ mod tests {
         }
         vault.create_folder("Prázdná").unwrap();
         fs::write(vault.root().join("text.txt"), "x").unwrap();
+        fs::write(vault.root().join("Projekty/foto.png"), "x").unwrap();
         fs::create_dir(vault.root().join(".git")).unwrap();
         (dir, vault)
     }
@@ -205,6 +209,7 @@ mod tests {
                 "K.epub",
                 "Kniha.pdf",
                 "Kresba.excalidraw.md",
+                "obrázek.svg",
                 "Plán.canvas"
             ]
         );
@@ -229,6 +234,7 @@ mod tests {
                 "Projekty/Hlubší",
                 "Projekty/Hlubší/x.md",
                 "Projekty/Samar.md",
+                "Projekty/foto.png",
                 "Archiv",
                 "b.md",
                 "A.md"

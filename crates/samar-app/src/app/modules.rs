@@ -563,7 +563,11 @@ pub(crate) fn global_only(key: &str) -> bool {
         || key.starts_with("jira.")
         || matches!(
             key,
-            "map.network" | "media-import.network" | "agent.command" | "agent.trust-vault-config"
+            "map.network"
+                | "images.network"
+                | "media-import.network"
+                | "agent.command"
+                | "agent.trust-vault-config"
         )
 }
 
@@ -1595,7 +1599,10 @@ mod tests {
             .into_iter()
             .chain(jira_settings())
             .chain(media_settings())
-            .chain([map_network_setting()])
+            .chain([
+                map_network_setting(),
+                crate::app::settings::images_network_setting(),
+            ])
         {
             assert!(global_only(setting.key), "{}", setting.key);
         }

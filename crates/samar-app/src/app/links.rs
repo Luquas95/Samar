@@ -91,7 +91,7 @@ impl Samar {
 
     /// Soubor ve vaultu, který Samar nezobrazí (obrázek, archiv, dokument kanceláře…): otevře
     /// ho výchozí aplikace systému. Spustitelné soubory odmítne.
-    fn open_foreign_file(&mut self, target: &str) {
+    pub(super) fn open_foreign_file(&mut self, target: &str) {
         let Some(path) = self
             .workspace
             .as_ref()

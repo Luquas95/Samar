@@ -468,6 +468,34 @@ fn outgoing_links_come_with_their_resolved_targets() {
 }
 
 #[test]
+fn outgoing_links_to_attachments_are_resolved_as_files() {
+    let (_dir, vault) = vault();
+    fs::create_dir_all(vault.root().join("Přílohy")).unwrap();
+    fs::write(vault.root().join("Přílohy/logo.svg"), "<svg/>").unwrap();
+    write(
+        &vault,
+        "A.md",
+        "![[logo.svg]] ![x](Přílohy/logo.svg) ![[chybí.png]] [[Nic]]\n",
+    );
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+    let out = index.outgoing("A.md").unwrap();
+    let resolved: Vec<_> = out
+        .iter()
+        .map(|link| (link.resolved.as_deref(), link.attachment))
+        .collect();
+    assert_eq!(
+        resolved,
+        [
+            (Some("Přílohy/logo.svg"), true),
+            (Some("Přílohy/logo.svg"), true),
+            (None, false),
+            (None, false)
+        ]
+    );
+}
+
+#[test]
 fn resolve_link_follows_the_same_rules_as_the_index() {
     let (_dir, _vault, index) = linked_vault();
     assert_eq!(

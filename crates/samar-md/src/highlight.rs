@@ -278,7 +278,8 @@ fn note_embed(line: &str) -> Option<NoteEmbed> {
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
 /// Rozpozná řádek, který je jen obrázek: Obsidianův embed `![[obr.png|300x200]]` nebo
-/// Markdown `![alt|300](cesta/obr.png)`. Vzdálené adresy a jiné přípony se nepoznají.
+/// Markdown `![alt|300](cesta/obr.png)`. Adresa `http(s)://` se pozná bez ohledu na příponu
+/// (stahuje ji aplikace jen se svolením), jiná schémata a jiné přípony ne.
 fn image_embed(line: &str) -> Option<ImageEmbed> {
     let line = line.trim();
     let (target, hint) =
@@ -311,9 +312,12 @@ fn image_embed(line: &str) -> Option<ImageEmbed> {
             )
         };
     let lower = target.to_lowercase();
-    let extension = lower.rsplit_once('.')?.1;
-    if target.contains("://") || !IMAGE_EXTENSIONS.contains(&extension) {
-        return None;
+    let remote = lower.starts_with("https://") || lower.starts_with("http://");
+    if !remote {
+        let extension = lower.rsplit_once('.')?.1;
+        if target.contains("://") || !IMAGE_EXTENSIONS.contains(&extension) {
+            return None;
+        }
     }
     let (width, height) = hint.as_deref().map_or((None, None), image_size);
     Some(ImageEmbed {
