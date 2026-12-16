@@ -195,7 +195,7 @@ impl Samar {
                     .map(|()| Some(format!("Poznámka „{source}“ sloučena do „{target}“.")))
             }
         };
-        self.autosave.clear();
+        self.settle_autosave();
         match result {
             Ok(notice) => {
                 self.notice = notice;
@@ -219,7 +219,7 @@ impl Samar {
             return;
         };
         let result = workspace.undo_bulk(&mut self.editor);
-        self.autosave.clear();
+        self.settle_autosave();
         self.notice = Some(match result {
             Ok(notice) | Err(notice) => notice,
         });
