@@ -30,7 +30,7 @@ nedůvěryhodné vstupy; ztráta dat je horší než nesynchronizace.
 - **Konflikty:** změna na obou stranách: text se sloučí a nahraje; střet (nebo binární soubor, nebo soubor bez základu
   s jiným obsahem) = **vyhrává místní verze a vzdálená se uloží vedle** jako `název (konflikt RRRR-MM-DD HH-MM).přípona`.
   Úprava vítězí nad smazáním na druhé straně. Smazané místní soubory jdou do `.samar/sync-trash/`.
-- **Pojistky:** hromadné mazání (nad 10 souborů a nad polovinou známých) zastaví běh; selhání výpisu serveru zastaví běh
+- **Pojistky:** hromadné mazání (nad 10 souborů a nad polovinou známých) zastaví běh (zpřísněno v [ADR 0047](0047-bezpecnost-synchronizace-a-klicenka.md)); selhání výpisu serveru zastaví běh
   (nikdy se prázdný výpis nebere jako „vše smazáno“); chyby jednotlivých souborů jdou do hlášení a běh pokračuje.
 - **Nedůvěryhodné cesty:** ze serveru se odmítají `..`, absolutní, s `\`, prázdné a řídicí části; skryté (`.trashbin`)
   se přeskakují; zápis nejde přes symbolický odkaz (žádný existující předek ani cíl). Soubory nad 100 MB se přeskakují.

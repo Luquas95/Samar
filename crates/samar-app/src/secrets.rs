@@ -1,0 +1,191 @@
+//! Hesla v systémové klíčence (Secret Service: GNOME Keyring, KeePassXC, KWallet…) přes
+//! `secret-tool` z libsecret (ADR 0047). Heslo jde programu jen přes standardní vstup, nikdy
+//! v argumentech (ty vidí ostatní procesy). Bez klíčenky zůstane heslo v globálním `config.toml`.
+
+use std::io::Write as _;
+use std::process::{Command, Stdio};
+
+/// Volby, které se ukládají do klíčenky místo do `config.toml`.
+pub(crate) const SECRET_KEYS: [&str; 2] = ["sync.password", "sync.passphrase"];
+
+/// Program na klíčenku v testech (`None` = žádný). Testy se nikdy nedotknou skutečné klíčenky.
+#[cfg(test)]
+pub(crate) static TEST_TOOL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn program() -> String {
+    #[cfg(test)]
+    {
+        TEST_TOOL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .unwrap_or_else(|| "/nonexistent/secret-tool".to_owned())
+    }
+    #[cfg(not(test))]
+    {
+        "secret-tool".to_owned()
+    }
+}
+
+/// Patří volba do klíčenky?
+pub(crate) fn is_secret(key: &str) -> bool {
+    SECRET_KEYS.contains(&key)
+}
+
+/// Atributy záznamu v klíčence.
+fn attributes(key: &str) -> [&str; 4] {
+    ["application", "samar", "key", key]
+}
+
+fn unavailable(error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        "Systémová klíčenka není k dispozici (chybí secret-tool z balíčku libsecret).".to_owned()
+    } else {
+        format!("Systémová klíčenka není k dispozici: {error}")
+    }
+}
+
+/// Uloží heslo do klíčenky.
+pub(crate) fn store(key: &str, label: &str, secret: &str) -> Result<(), String> {
+    if cfg!(target_os = "android") {
+        return Err("Klíčenka na Androidu zatím není podporovaná.".to_owned());
+    }
+    let mut child = Command::new(program())
+        .arg("store")
+        .arg(format!("--label=Samar: {label}"))
+        .args(attributes(key))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| unavailable(&e))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(secret.as_bytes())
+            .map_err(|e| format!("Heslo nejde předat klíčence: {e}"))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("Klíčenka neodpověděla: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Klíčenka heslo neuložila: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+/// Heslo z klíčenky (`None`, když tam není).
+pub(crate) fn lookup(key: &str) -> Result<Option<String>, String> {
+    if cfg!(target_os = "android") {
+        return Ok(None);
+    }
+    let output = Command::new(program())
+        .arg("lookup")
+        .args(attributes(key))
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| unavailable(&e))?;
+    if !output.status.success() {
+        // `secret-tool lookup` skončí kódem 1 i tehdy, když záznam neexistuje.
+        let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return if error.is_empty() {
+            Ok(None)
+        } else {
+            Err(format!("Klíčenka heslo nevydala: {error}"))
+        };
+    }
+    let secret = String::from_utf8(output.stdout)
+        .map_err(|_| "Heslo v klíčence není platný text.".to_owned())?;
+    Ok(Some(secret).filter(|s| !s.is_empty()))
+}
+
+/// Smaže heslo z klíčenky (nevadí, když tam nebylo).
+pub(crate) fn clear(key: &str) -> Result<(), String> {
+    if cfg!(target_os = "android") {
+        return Ok(());
+    }
+    Command::new(program())
+        .arg("clear")
+        .args(attributes(key))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(drop)
+        .map_err(|e| unavailable(&e))
+}
+
+#[cfg(all(test, unix))]
+pub(crate) mod tests {
+    use super::*;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    /// Testy, které mění `TEST_TOOL`, běží po jednom.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    /// Falešný `secret-tool` ve složce `dir` (ukládá do souborů a zapisuje si argumenty); platí,
+    /// dokud žije vrácený zámek.
+    pub(crate) fn fake_tool(dir: &std::path::Path) -> MutexGuard<'static, ()> {
+        use std::os::unix::fs::PermissionsExt;
+        let guard = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        let script = dir.join("secret-tool");
+        let store = dir.join("store");
+        std::fs::create_dir_all(&store).expect("složka");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> '{log}'\ncmd=$1; shift\n\
+                 case $cmd in\n store) cat > '{store}'/\"$5\";;\n \
+                 lookup) cat '{store}'/\"$4\" 2>/dev/null || exit 1;;\n \
+                 clear) rm -f '{store}'/\"$4\";;\nesac\n",
+                log = dir.join("args.log").display(),
+                store = store.display(),
+            ),
+        )
+        .expect("skript");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("práva");
+        *TEST_TOOL.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(script.display().to_string());
+        guard
+    }
+
+    /// Vrátí `TEST_TOOL` na „žádný program“.
+    pub(crate) fn no_tool() -> MutexGuard<'static, ()> {
+        let guard = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        *TEST_TOOL.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        guard
+    }
+
+    #[test]
+    fn secrets_round_trip_and_never_appear_in_arguments() {
+        let dir = tempfile::tempdir().expect("složka");
+        let _tool = fake_tool(dir.path());
+        assert_eq!(lookup("sync.password"), Ok(None));
+        store("sync.password", "heslo WebDAV", "tajné-heslo-123").expect("uloženo");
+        assert_eq!(
+            lookup("sync.password"),
+            Ok(Some("tajné-heslo-123".to_owned()))
+        );
+        clear("sync.password").expect("smazáno");
+        assert_eq!(lookup("sync.password"), Ok(None));
+        let args = std::fs::read_to_string(dir.path().join("args.log")).expect("log");
+        assert!(!args.contains("tajné-heslo-123"), "{args}");
+        assert!(
+            args.contains("application samar key sync.password"),
+            "{args}"
+        );
+    }
+
+    #[test]
+    fn a_missing_tool_is_reported() {
+        let _tool = no_tool();
+        let error = store("sync.password", "x", "y").expect_err("chybí");
+        assert!(error.contains("libsecret"), "{error}");
+        assert!(lookup("sync.password").is_err());
+        assert!(is_secret("sync.passphrase") && !is_secret("sync.url"));
+    }
+}

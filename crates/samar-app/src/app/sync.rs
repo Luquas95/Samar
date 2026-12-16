@@ -11,12 +11,14 @@ use std::time::{Duration, Instant};
 use samar_core::settings::{Setting, Value};
 use samar_sync::crypto::Cipher;
 use samar_sync::engine::{self, Options, Report};
+use samar_sync::plan::Action;
 use samar_sync::webdav::WebDav;
 use sha2::{Digest, Sha256};
 
-use super::{Samar, modules};
+use super::{Prompt, Samar, modules};
 
-type Outcome = Arc<Mutex<Option<Result<Report, String>>>>;
+/// Výsledek běhu: byl nanečisto, spustil ho uživatel, a co udělal.
+type Outcome = Arc<Mutex<Option<(bool, bool, Result<Report, String>)>>>;
 
 /// Jak často se během běhu kontroluje, jestli synchronizace skončila.
 const RUNNING_POLL: Duration = Duration::from_millis(500);
@@ -30,6 +32,19 @@ pub(crate) struct SyncState {
     pub last: Option<(String, Result<Report, String>)>,
     /// Kdy se spustí další automatická synchronizace.
     next: Option<Instant>,
+    /// Mazání potvrzená v dialogu; použijí se v dalším běhu.
+    confirmed: Vec<String>,
+    /// Uživatel schválil plán první synchronizace (dál už se jen synchronizuje).
+    first_approved: bool,
+    /// Mazání, která uživatel odmítl: automatický běh se na ně znovu neptá.
+    declined: Vec<String>,
+}
+
+/// Heslo: z globálního `config.toml` (starší nastavení), jinak z klíčenky.
+#[derive(Debug)]
+enum Secret {
+    Plain(String),
+    Keyring(&'static str),
 }
 
 /// Údaje jednoho běhu, přečtené v hlavním vlákně.
@@ -37,10 +52,34 @@ struct Job {
     root: std::path::PathBuf,
     url: String,
     user: String,
-    password: String,
+    password: Secret,
     allow_http: bool,
-    passphrase: Option<String>,
+    passphrase: Option<Secret>,
     skip: Vec<String>,
+    /// Globální `config.toml`: heslo z něj se přesune do klíčenky.
+    global: Option<std::path::PathBuf>,
+    confirmed_deletes: Vec<String>,
+    dry_run: bool,
+}
+
+/// Heslo pro běh. Heslo v `config.toml` se přesune do klíčenky (a ze souboru zmizí), pokud
+/// klíčenka je; bez klíčenky se použije jako dřív.
+fn resolve(secret: &Secret, key: &'static str, global: Option<&std::path::Path>) -> String {
+    match secret {
+        Secret::Plain(text) => {
+            if let Some(file) = global
+                && !text.is_empty()
+                && crate::secrets::store(key, key, text).is_ok()
+            {
+                let _ = samar_core::settings::write_value(file, key, None);
+            }
+            text.clone()
+        }
+        Secret::Keyring(key) => crate::secrets::lookup(key)
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+    }
 }
 
 fn remote_id(url: &str) -> String {
@@ -53,8 +92,14 @@ fn remote_id(url: &str) -> String {
 
 /// Provede synchronizaci (na vlákně pozadí).
 fn run(job: &Job) -> Result<Report, String> {
-    let dav = WebDav::new(&job.url, &job.user, &job.password, job.allow_http)?;
-    let cipher = job.passphrase.as_deref().map(Cipher::new).transpose()?;
+    let global = job.global.as_deref();
+    let password = resolve(&job.password, "sync.password", global);
+    let dav = WebDav::new(&job.url, &job.user, &password, job.allow_http)?;
+    let passphrase = job
+        .passphrase
+        .as_ref()
+        .map(|secret| resolve(secret, "sync.passphrase", global));
+    let cipher = passphrase.as_deref().map(Cipher::new).transpose()?;
     let now = chrono::Local::now().format("%Y-%m-%d %H-%M").to_string();
     engine::sync(
         &job.root,
@@ -64,8 +109,70 @@ fn run(job: &Job) -> Result<Report, String> {
             skip: &job.skip,
             remote_id: &remote_id(&job.url),
             now: &now,
+            confirmed_deletes: &job.confirmed_deletes,
+            dry_run: job.dry_run,
         },
     )
+}
+
+/// Řádky plánu pro dialog: po skupinách, z každé nejvýš pár cest.
+fn plan_lines(report: &Report) -> Vec<String> {
+    const SHOWN: usize = 6;
+    type Belongs = fn(&Action) -> bool;
+    let groups: [(&str, Belongs); 5] = [
+        ("Nahraje se na server", |a| matches!(a, Action::Upload(_))),
+        ("Stáhne se", |a| matches!(a, Action::Download(_))),
+        ("Porovná nebo sloučí se", |a| {
+            matches!(a, Action::Merge(_) | Action::Compare(_))
+        }),
+        ("Smaže se na serveru", |a| {
+            matches!(a, Action::DeleteRemote(_))
+        }),
+        (
+            "Smaže se v zařízení (kopie do .samar/sync-trash)",
+            |a| matches!(a, Action::DeleteLocal(_)),
+        ),
+    ];
+    let mut lines = Vec::new();
+    for (title, belongs) in groups {
+        let paths: Vec<&str> = report
+            .plan
+            .iter()
+            .filter(|a| belongs(a))
+            .map(Action::path)
+            .collect();
+        if paths.is_empty() {
+            continue;
+        }
+        let mut line = format!(
+            "{title} ({}): {}",
+            paths.len(),
+            paths[..paths.len().min(SHOWN)].join(", ")
+        );
+        if paths.len() > SHOWN {
+            line.push_str(&format!(" a dalších {}", paths.len() - SHOWN));
+        }
+        lines.push(line);
+    }
+    if lines.is_empty() {
+        lines.push("Vault i server jsou stejné, nic se nepřenese.".to_owned());
+    }
+    lines
+}
+
+/// Řádky pro dialog s mazáním, které čeká na potvrzení.
+fn delete_lines(deletes: &[String]) -> Vec<String> {
+    const SHOWN: usize = 10;
+    let mut lines = vec![format!(
+        "Synchronizace by smazala {} souborů najednou (na serveru nebo v zařízení). \
+         Častěji je to chyba (odpojený disk, prázdný server) než záměr.",
+        deletes.len()
+    )];
+    lines.push(deletes[..deletes.len().min(SHOWN)].join(", "));
+    if deletes.len() > SHOWN {
+        lines.push(format!("a dalších {}", deletes.len() - SHOWN));
+    }
+    lines
 }
 
 /// Souhrn běhu pro stavový řádek.
@@ -87,6 +194,14 @@ fn summary(report: &Report) -> String {
     } else {
         parts.join(", ")
     };
+    let base = if report.held_deletes.is_empty() {
+        base
+    } else {
+        format!(
+            "{base}, {} smazání čeká na potvrzení",
+            report.held_deletes.len()
+        )
+    };
     if report.errors.is_empty() {
         base
     } else {
@@ -95,6 +210,21 @@ fn summary(report: &Report) -> String {
 }
 
 impl Samar {
+    /// Uživatel v dialogu potvrdil plán nebo mazání: synchronizace proběhne s nimi.
+    pub(super) fn sync_confirm(&mut self, first: bool, deletes: Vec<String>) {
+        if first {
+            self.sync.first_approved = true;
+        }
+        self.sync.declined.clear();
+        self.sync.confirmed = deletes;
+        self.sync_start(true);
+    }
+
+    /// Uživatel dialog zavřel: odmítnutá mazání se automaticky znovu nenabízejí.
+    pub(super) fn sync_decline(&mut self, deletes: Vec<String>) {
+        self.sync.declined = deletes;
+    }
+
     /// Hodnota jen z globálního nastavení; volba ve vaultu se ignoruje (#143).
     fn sync_global(&self, setting: &Setting) -> Option<Value> {
         Some(self.workspace.as_ref()?.layers().global_value(setting).0)
@@ -166,9 +296,29 @@ impl Samar {
             }
             return;
         }
+        let secret = |text: String, key| {
+            if text.is_empty() {
+                Secret::Keyring(key)
+            } else {
+                Secret::Plain(text)
+            }
+        };
+        let password = secret(password, "sync.password");
         let passphrase = self
             .sync_flag(&settings[4])
-            .then(|| self.sync_text(&settings[5]));
+            .then(|| secret(self.sync_text(&settings[5]), "sync.passphrase"));
+        let Some(root) = self
+            .workspace
+            .as_ref()
+            .map(|ws| ws.vault().root().to_owned())
+        else {
+            return;
+        };
+        // První běh s tímto úložištěm jen ukáže plán; automaticky se nespouští vůbec.
+        let dry_run = !self.sync.first_approved && engine::is_first_run(&root, &remote_id(&url));
+        if dry_run && !manual {
+            return;
+        }
         // Rozepsané se nejdřív uloží; co nejde uložit, se synchronizace nedotkne.
         self.save();
         let Some(workspace) = &self.workspace else {
@@ -179,13 +329,16 @@ impl Samar {
             _ => Vec::new(),
         };
         let job = Job {
-            root: workspace.vault().root().to_owned(),
+            root,
             url,
             user,
             password,
             allow_http: self.sync_flag(&settings[3]),
             passphrase,
             skip,
+            global: workspace.config_files().0.map(ToOwned::to_owned),
+            confirmed_deletes: std::mem::take(&mut self.sync.confirmed),
+            dry_run,
         };
         let outcome: Outcome = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&outcome);
@@ -194,7 +347,7 @@ impl Samar {
             .spawn(move || {
                 let result = run(&job);
                 if let Ok(mut slot) = slot.lock() {
-                    *slot = Some(result);
+                    *slot = Some((job.dry_run, manual, result));
                 }
             });
         match spawned {
@@ -209,8 +362,37 @@ impl Samar {
     pub(super) fn sync_poll(&mut self, now: Instant) {
         if let Some(outcome) = &self.sync.running {
             let finished = outcome.lock().ok().and_then(|mut slot| slot.take());
-            if let Some(result) = finished {
+            if let Some((dry_run, manual, result)) = finished {
                 self.sync.running = None;
+                if dry_run {
+                    match result {
+                        Ok(report) => {
+                            self.notice = None;
+                            self.prompt = Some(Prompt::ConfirmSync {
+                                first: true,
+                                lines: plan_lines(&report),
+                                deletes: report.held_deletes,
+                            });
+                        }
+                        Err(error) => {
+                            let at = chrono::Local::now().format("%H:%M").to_string();
+                            self.sync.last = Some((at, Err(error)));
+                        }
+                    }
+                    return;
+                }
+                if let Ok(report) = &result
+                    && !report.held_deletes.is_empty()
+                    && (manual || report.held_deletes != self.sync.declined)
+                    && self.prompt.is_none()
+                {
+                    self.notice = None;
+                    self.prompt = Some(Prompt::ConfirmSync {
+                        first: false,
+                        lines: delete_lines(&report.held_deletes),
+                        deletes: report.held_deletes.clone(),
+                    });
+                }
                 let at = chrono::Local::now().format("%H:%M").to_string();
                 if let Some(workspace) = &mut self.workspace {
                     workspace.refresh_tree();
@@ -250,6 +432,81 @@ mod tests {
     use super::*;
     use crate::app::Message;
     use crate::app::tests::{app, vault_dir};
+
+    #[test]
+    fn plans_and_held_deletions_are_described_for_the_dialog() {
+        let report = Report {
+            plan: (0..8)
+                .map(|i| Action::Upload(format!("n{i}.md")))
+                .chain([
+                    Action::Download("z.md".into()),
+                    Action::DeleteRemote("x.md".into()),
+                ])
+                .collect(),
+            ..Report::default()
+        };
+        let lines = plan_lines(&report);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(
+            lines[0].starts_with("Nahraje se na server (8): n0.md")
+                && lines[0].ends_with("a dalších 2")
+        );
+        assert_eq!(lines[1], "Stáhne se (1): z.md");
+        assert_eq!(lines[2], "Smaže se na serveru (1): x.md");
+        assert_eq!(plan_lines(&Report::default()).len(), 1);
+        let deletes: Vec<String> = (0..12).map(|i| format!("d{i}.md")).collect();
+        let lines = delete_lines(&deletes);
+        assert!(
+            lines[0].contains("12 souborů") && lines[2] == "a dalších 2",
+            "{lines:?}"
+        );
+        let held = Report {
+            held_deletes: deletes,
+            ..Report::default()
+        };
+        assert_eq!(summary(&held), "beze změn, 12 smazání čeká na potvrzení");
+    }
+
+    #[test]
+    fn the_dialog_confirms_or_declines_deletions() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        app.prompt = Some(Prompt::ConfirmSync {
+            first: false,
+            lines: vec!["x".into()],
+            deletes: vec!["b.md".into()],
+        });
+        let _ = app.update(Message::PromptCancel);
+        assert_eq!(app.sync.declined, vec!["b.md".to_owned()]);
+        app.prompt = Some(Prompt::ConfirmSync {
+            first: true,
+            lines: vec!["x".into()],
+            deletes: vec!["b.md".into()],
+        });
+        let _ = app.update(Message::PromptSubmit);
+        assert!(app.prompt.is_none() && app.sync.first_approved);
+        assert!(app.sync.declined.is_empty());
+        // Bez nastavení se nespustí; potvrzení počká na další běh.
+        assert_eq!(app.sync.confirmed, vec!["b.md".to_owned()]);
+    }
+
+    #[test]
+    fn an_automatic_run_never_starts_the_first_sync() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let global = dir.path().join("global.toml");
+        std::fs::write(
+            &global,
+            "[modules]\nsync = true\n[sync]\nurl = \"https://dav.example.com/v\"\ninterval = 1\n",
+        )
+        .unwrap();
+        let mut app = app();
+        app.workspace =
+            Some(crate::workspace::Workspace::open_with(dir.path(), Some(global)).unwrap());
+        app.load_modules();
+        app.sync_start(false);
+        assert!(!app.sync_running(), "první běh jen ručně, s plánem");
+    }
 
     #[test]
     fn summaries_are_short_and_mention_problems() {
