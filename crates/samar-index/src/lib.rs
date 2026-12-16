@@ -14,7 +14,7 @@ mod resolve;
 mod schema;
 
 pub use error::IndexError;
-pub use index::{Index, Progress, SyncReport};
+pub use index::{Index, IndexOptions, MAX_NOTE_BYTES, Progress, SyncReport};
 pub use indexer::{Answer, IndexEvent, Indexer, Lookup};
 pub use links::{BlockSuggestion, Excerpt, Mention, NoteSuggestion, OutgoingLink, Outline};
 pub use query::{Backlink, IndexedTask, PageInfo, SearchHit, TagCount};

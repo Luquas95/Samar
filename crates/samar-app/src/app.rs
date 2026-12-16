@@ -293,6 +293,8 @@ pub(crate) enum Message {
     SyncNow,
     /// „Vrátit poslední hromadnou operaci“.
     UndoBulk,
+    /// Zahodit index a sestavit ho znovu (paleta).
+    RebuildIndex,
     /// Okno změnilo velikost (kompaktní rozložení pro telefony).
     WindowSized(Size),
     /// Vysune šuplík (kompaktní rozložení), `None` ho zavře.
@@ -512,6 +514,8 @@ pub(crate) struct Samar {
     autosave: Autosave,
     /// Index vaultu na pozadí; zahozením se zastaví.
     indexer: Option<Indexer>,
+    /// Volby, se kterými běží indexer (vynechané složky); změna nastavení je pošle znovu.
+    index_options: samar_index::IndexOptions,
     /// Dotazy do indexu čekající na odpověď.
     lookups: links::Lookups,
     /// Úkoly vaultu z indexu (pro závislosti a pohledy).
@@ -666,6 +670,7 @@ impl Samar {
             obsidian_vaults: Vec::new(),
             autosave: Autosave::new(AUTOSAVE_DELAY),
             indexer: None,
+            index_options: samar_index::IndexOptions::default(),
             lookups: links::Lookups::default(),
             tasks: tasks::Tasks::default(),
             views: views::Views::default(),
@@ -1091,6 +1096,12 @@ impl Samar {
             Message::OpenAgentView => self.open_agent_view(),
             Message::SyncNow => self.sync_start(true),
             Message::UndoBulk => self.undo_bulk(),
+            Message::RebuildIndex => {
+                if let Some(indexer) = &self.indexer {
+                    indexer.rebuild();
+                    self.index_status = IndexStatus::Running(None);
+                }
+            }
             Message::OpenMediaView => self.open_media_view(),
             Message::AgentRewrite => self.agent_rewrite(),
             Message::JiraRefresh => self.jira_refresh(),
@@ -1414,10 +1425,16 @@ impl Samar {
                 self.save_recent();
                 self.editor.load_text("");
                 let (tx, rx) = mpsc::unbounded();
-                self.indexer = Some(Indexer::spawn(workspace.vault(), move |event| {
-                    // Příjemce zanikl s předchozím vaultem, pak je odeslání zbytečné.
-                    let _ = tx.unbounded_send(event);
-                }));
+                self.index_options = workspace.index_options();
+                let options = self.index_options.clone();
+                self.indexer = Some(Indexer::spawn_with(
+                    workspace.vault(),
+                    options,
+                    move |event| {
+                        // Příjemce zanikl s předchozím vaultem, pak je odeslání zbytečné.
+                        let _ = tx.unbounded_send(event);
+                    },
+                ));
                 self.index_status = IndexStatus::Running(None);
                 self.workspace = Some(workspace);
                 self.notice = None;
