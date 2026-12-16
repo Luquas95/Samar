@@ -227,10 +227,21 @@ keep-days = 7
 Levý panel ukazuje složky a poznámky z disku (`Vault::tree`): složky nahoře, řazení A–Z / Z–A /
 podle změny, rozbalení drží aplikace. Operace (`Vault::create_note`, `create_folder`, `rename`,
 `trash`) leží v `samar-core`, nepřepisují existující cíl a nepustí cestu přes symlink mimo vault.
-Přejmenování a přesun běží přes `samar_index::rename_with_links`: soubor se přesune a odkazy
-(wikilinky, embedy, Markdown odkazy) se v ostatních poznámkách přepíšou jen tam, kde by po
-přesunu přestaly mířit na stejný soubor; alias, `#nadpis` a `^blok` zůstávají. Smazání jde do
-koše systému (XDG Trash).
+Přejmenování a přesun nejdřív připraví plán (`samar_index::plan_rename`). Odkazy (wikilinky,
+embedy, Markdown odkazy) se v ostatních poznámkách přepíšou jen tam, kde by po přesunu přestaly
+mířit na stejný soubor; alias, `#nadpis` a `^blok` zůstávají. Odkaz na jinou poznámku stejného
+jména, který by po přesunu tiše změnil cíl, dostane cestu původního cíle. Smazání jde do koše
+systému (XDG Trash).
+
+Hromadné operace (přesun s přepisem odkazů, i tažením ve stromu; přejmenování tagu; úprava
+vlastností ve víc poznámkách; sloučení) mají společný průběh (ADR 0048, `app/bulk.rs`):
+
+1. plán `BulkPlan` (přesun + `FileChange { path, before, after }`), na disku se nic nemění;
+2. náhled `Prompt::ConfirmBulk`: kolik a které poznámky se přepíšou;
+3. `samar_index::apply_plan` ověří, že se poznámky od náhledu nezměnily, přesune a zapíše.
+   Při chybě uprostřed vrátí už zapsané poznámky i přesun;
+4. každá přepsaná poznámka dostane verzi v historii a `Workspace` si operaci zapamatuje pro
+   příkaz „Vrátit poslední hromadnou operaci“ (`undo-bulk`, `samar_index::revert_plan`).
 
 Strom ukazuje i přílohy, které Obsidian zobrazuje (obrázky, zvuk, video:
 `samar_core::attachments::is_attachment`); klik je otevře v systému. Ostatní soubory (`.txt`,
