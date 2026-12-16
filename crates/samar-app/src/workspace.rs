@@ -1670,6 +1670,8 @@ impl Workspace {
             Ok(()) => {
                 note.saved_revision = revision;
                 note.problem = None;
+                // Uložený text už záchrannou kopii nepotřebuje.
+                samar_core::rescue::clear(&self.vault, note.relative());
                 if self.history {
                     let recorded = samar_core::history::record(
                         &self.vault,
@@ -1710,16 +1712,66 @@ impl Workspace {
                 Err(error) => note.problem = Some(Problem::Failed(error.to_string())),
             },
             Resolution::OverwriteDisk => {
+                // Cizí verze z disku se před přepsáním uloží do historie, ať jde vrátit.
+                let disk = self
+                    .vault
+                    .resolve(note.relative())
+                    .ok()
+                    .and_then(|path| std::fs::read_to_string(path).ok());
+                if let Some(disk) = disk {
+                    let settings = samar_core::history::HistorySettings {
+                        interval: std::time::Duration::ZERO,
+                        ..self.config.history()
+                    };
+                    let recorded = samar_core::history::record(
+                        &self.vault,
+                        note.relative(),
+                        None,
+                        &disk,
+                        chrono::Local::now().naive_local(),
+                        settings,
+                    );
+                    if let Err(error) = recorded {
+                        note.problem = Some(Problem::Failed(format!(
+                            "Verzi z disku nejde uložit do historie, disk se nepřepsal: {error}"
+                        )));
+                        return;
+                    }
+                }
                 let revision = editor.editor().revision();
                 match note.session.save_overwriting(&editor.editor().text()) {
                     Ok(()) => {
                         note.saved_revision = revision;
                         note.problem = None;
+                        samar_core::rescue::clear(&self.vault, note.relative());
                     }
                     Err(error) => note.problem = Some(Problem::Failed(error.to_string())),
                 }
             }
         }
+    }
+
+    /// Nastavení historie verzí (`[history]`).
+    pub fn history_settings(&self) -> samar_core::history::HistorySettings {
+        self.config.history()
+    }
+
+    /// Soubor záchranné kopie otevřené poznámky (pro obsluhu pádu a signálů).
+    pub fn rescue_file(&self) -> Option<std::path::PathBuf> {
+        let note = self.note.as_ref()?;
+        samar_core::rescue::file_of(&self.vault, note.relative()).ok()
+    }
+
+    /// Zapíše neuložený text otevřené poznámky do záchranné kopie. `false` = nebylo co zapsat.
+    pub fn write_rescue(&self, editor: &EditorState) -> Result<bool, String> {
+        let Some(note) = self.note.as_ref() else {
+            return Ok(false);
+        };
+        if !self.is_dirty(editor) {
+            return Ok(false);
+        }
+        samar_core::rescue::write(&self.vault, note.relative(), &editor.editor().text())?;
+        Ok(true)
     }
 
     /// Zpracuje změny na disku: obnoví seznam poznámek a zkontroluje otevřenou poznámku.

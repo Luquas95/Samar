@@ -22,6 +22,7 @@ pub mod onboarding;
 mod path_list;
 mod property_types;
 mod recent;
+pub mod rescue;
 mod session;
 pub mod settings;
 mod text_format;
