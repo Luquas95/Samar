@@ -57,5 +57,6 @@ opt-level = 2
 [patch.crates-io]
 iced_winit = { path = "vendor/iced_winit" }
 # Kopie winit 0.30.13 (Apache-2.0): android backend převádí text z IME (GameActivity) na
-# `Ime::Commit` a `Ime::Preedit` (`src/platform_impl/android/ime.rs`), ADR 0042.
+# `Ime::Commit` a `Ime::Preedit` (`src/platform_impl/android/ime.rs`), ADR 0042; wayland backend
+# přijímá přetažené soubory (`src/platform_impl/linux/wayland/dnd.rs`), ADR 0044.
 winit = { path = "vendor/winit" }

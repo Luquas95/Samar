@@ -115,6 +115,9 @@ pub struct WinitState {
     /// Whether we have dispatched events to the user thus we want to
     /// send `AboutToWait` and normally wakeup the user.
     pub dispatched_events: bool,
+
+    /// Přetažení souborů do okna (Samar, `dnd.rs`).
+    pub dnd: Option<super::dnd::DndState>,
 }
 
 impl WinitState {
@@ -158,7 +161,15 @@ impl WinitState {
         let shm = Shm::bind(globals, queue_handle).map_err(WaylandError::Bind)?;
         let custom_cursor_pool = Arc::new(Mutex::new(SlotPool::new(2, &shm).unwrap()));
 
+        let mut dnd = super::dnd::DndState::new(globals, queue_handle, &loop_handle);
+        if let Some(dnd) = &mut dnd {
+            for seat in seat_state.seats() {
+                dnd.add_seat(queue_handle, &seat);
+            }
+        }
+
         Ok(Self {
+            dnd,
             registry_state,
             compositor_state: Arc::new(compositor_state),
             subcompositor_state: subcompositor_state.map(Arc::new),

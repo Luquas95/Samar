@@ -20,6 +20,7 @@ use crate::fonts::{self, Resolved, SystemFonts};
 use crate::workspace::{Resolution, Saved, SplitDirection, Workspace};
 use crate::{icon, style};
 
+mod attachments;
 mod bars;
 mod board;
 mod completion;
@@ -297,6 +298,12 @@ pub(crate) enum Message {
     OpenHelp,
     /// Vložit odkaz: přečte schránku (adresa obalí výběr) a pak `Action::InsertLink`.
     InsertLink,
+    /// Obrázek ze schránky (typ MIME a data), nebo důvod, proč se nevložil.
+    PastedImage(Result<(String, Vec<u8>), String>),
+    /// Otevře přílohu z panelu (dokument v Samaru, jiný soubor v systému).
+    OpenAttachment(String),
+    /// Soubor přetažený zvenku a puštěný mimo editor.
+    FileDropped(PathBuf),
     /// Zpráva okna Nastavení.
     Settings(settings::SettingsMessage),
     /// Soubor nastavení se změnil na disku (ruční úprava).
@@ -386,6 +393,8 @@ pub(crate) enum Prompt {
     },
     ConfirmTrash {
         path: String,
+        /// Soubory ve složce, které strom neukazuje (smažou se s ní).
+        unlisted: usize,
     },
     /// Název nové poznámky z výběru (Note composer).
     Extract {
@@ -726,6 +735,12 @@ impl Samar {
                     Some(Message::PointerReleased)
                 }
                 iced::Event::Window(window::Event::Unfocused) => Some(Message::FocusLost),
+                // Puštění do editoru obstará editor sám (zachytí ho).
+                iced::Event::Window(window::Event::FileDropped(path))
+                    if status == iced::event::Status::Ignored =>
+                {
+                    Some(Message::FileDropped(path))
+                }
                 iced::Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => {
                     keys::mouse_button(button)
                 }
@@ -812,6 +827,19 @@ impl Samar {
         match message {
             Message::Resized(pane_grid::ResizeEvent { split, ratio }) => {
                 self.panes.resize(split, ratio);
+            }
+            Message::Editor(Action::PasteImage) => return self.paste_image(),
+            Message::Editor(Action::DropFile { point, path }) => {
+                return self.drop_into_note(point, path);
+            }
+            Message::PastedImage(image) => return self.pasted_image(image),
+            Message::FileDropped(path) => self.drop_into_vault(path),
+            Message::OpenAttachment(path) => {
+                if samar_core::DocumentKind::of(&path).is_some() {
+                    self.open_note(&path);
+                } else {
+                    self.open_foreign_file(&path);
+                }
             }
             Message::Editor(action) => {
                 let before = self.editor.editor().revision();
@@ -1358,6 +1386,11 @@ impl Samar {
     }
 
     pub(super) fn open_note(&mut self, relative: &str) {
+        // Příloha (obrázek, zvuk…) ze stromu nebo panelu se otevře v systému.
+        if crate::system::is_foreign_file(relative) {
+            self.open_foreign_file(relative);
+            return;
+        }
         let Some(workspace) = &mut self.workspace else {
             return;
         };
@@ -1500,6 +1533,13 @@ impl Samar {
             .global_value(&modules::map_network_setting());
         let network = value == samar_core::settings::Value::Bool(true);
         crate::editor_view::configure_tiles(crate::editor_view::tiles_dir(), network);
+        let (value, _) = workspace
+            .layers()
+            .global_value(&settings::images_network_setting());
+        crate::editor_view::configure_remote_images(
+            crate::editor_view::remote_images_dir(),
+            value == samar_core::settings::Value::Bool(true),
+        );
         self.link_preview = workspace.link_preview();
         self.editor.set_images(self.images.clone());
         self.editor.set_preview_delay(self.link_preview);

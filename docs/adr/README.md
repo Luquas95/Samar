@@ -47,6 +47,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0041](0041-android-sestaveni.md) | Android: sestavení APK, úpravy závislostí (Iced, trash, rfd, QuickJS) a omezení | Přijato |
 | [0042](0042-android-ime.md) | Android: vstup přes IME (GameActivity a úprava winitu) | Přijato |
 | [0043](0043-konce-radku-a-bom.md) | Konce řádků CRLF a BOM: normalizace při čtení, zachování při uložení | Přijato |
+| [0044](0044-prilohy-schranka-a-pretazeni.md) | Přílohy: obrázek ze schránky přes `wl-paste`, přetažení souborů úpravou winitu na Waylandu | Navrženo |
 
 ## Jak přidat ADR
 

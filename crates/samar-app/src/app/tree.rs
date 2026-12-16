@@ -36,7 +36,7 @@ impl Samar {
     }
 
     /// Složka, ve které se má založit nová položka „u“ `path`.
-    fn folder_of(&self, path: &str) -> String {
+    pub(super) fn folder_of(&self, path: &str) -> String {
         if self.is_dir(path) {
             path.to_owned()
         } else {
@@ -84,7 +84,15 @@ impl Samar {
                 self.prompt_input = name.strip_suffix(".md").unwrap_or(name).to_owned();
                 Prompt::Rename { path }
             }
-            MenuItem::Trash => Prompt::ConfirmTrash { path },
+            MenuItem::Trash => {
+                let unlisted = self
+                    .workspace
+                    .as_ref()
+                    .filter(|_| self.is_dir(&path))
+                    .and_then(|ws| ws.vault().resolve(&path).ok())
+                    .map_or(0, |dir| samar_core::attachments::unlisted_files(&dir));
+                Prompt::ConfirmTrash { path, unlisted }
+            }
             MenuItem::Duplicate => {
                 let Some(workspace) = &mut self.workspace else {
                     return Task::none();
@@ -186,7 +194,7 @@ impl Samar {
             Prompt::Rename { path } => workspace
                 .rename_entry(path, &name, &mut self.editor)
                 .map(|_| None),
-            Prompt::ConfirmTrash { path } => {
+            Prompt::ConfirmTrash { path, .. } => {
                 workspace.trash_entry(path, &mut self.editor).map(|()| None)
             }
             Prompt::Style { .. } | Prompt::Extract { .. } => Ok(None),

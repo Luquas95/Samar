@@ -638,6 +638,16 @@ pub struct VaultConfig {
     /// Kam se zakládají nové poznámky: `[new-notes] location = "root"`, `folder = "Inbox"`.
     #[serde(default, rename = "new-notes")]
     new_notes: NewNotesSection,
+    /// Přílohy: `[attachments] folder = "Přílohy"` (tvar jako v Obsidianu, viz `attachments`).
+    #[serde(default)]
+    attachments: AttachmentsSection,
+}
+
+/// Sekce `[attachments]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct AttachmentsSection {
+    #[serde(default)]
+    folder: Option<String>,
 }
 
 /// Sekce `[new-notes]`.
@@ -708,6 +718,13 @@ impl VaultConfig {
             .map(|page| page.trim().to_owned())
             .filter(|page| !page.is_empty());
         (config, layers, warnings)
+    }
+
+    /// Složka příloh pro poznámku `note` jako cesta od kořene vaultu: `[attachments] folder`,
+    /// jinak `attachmentFolderPath` z Obsidianu, jinak `Přílohy`.
+    pub fn attachment_folder(&self, vault: &Vault, note: Option<&str>) -> String {
+        let setting = crate::attachments::folder_setting(self.attachments.folder.as_deref(), vault);
+        crate::attachments::resolve_folder(&setting, note)
     }
 
     /// Výchozí režim editoru; chybějící nebo neznámá hodnota dá Live Preview.
