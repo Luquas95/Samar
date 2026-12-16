@@ -386,7 +386,7 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 | obrázky | `image` crate, líné načítání, cache náhledů |
 | `canvas`, `excalidraw`, `drawio` | dokumenty `.canvas`, `.excalidraw(.md)` a `.drawio(.svg)` jako taby: společná scéna kreslená přes Iced canvas, úpravy s ukládáním po každé změně ([ADR 0037](adr/0037-platno-kresby-diagramy-a-ctecka.md)) |
 | `agent`, `jira`, `media-import` | panel AI agenta (podproces s vaultem jako pracovním adresářem), blok `jira`, tab Média; jen s globálním povolením ([ADR 0038](adr/0038-integrace-agent-jira-media.md)) |
-| `sync` | synchronizace vaultu přes WebDAV (Nextcloud) na pozadí; jen s globálním nastavením ([ADR 0040](adr/0040-synchronizace-webdav.md)) |
+| `sync` | synchronizace vaultu přes WebDAV (Nextcloud) na pozadí; jen s globálním nastavením ([ADR 0040](adr/0040-synchronizace-webdav.md)); první běh ukáže plán, víc mazání najednou čeká na potvrzení, hesla v klíčence ([ADR 0047](adr/0047-bezpecnost-synchronizace-a-klicenka.md)) |
 | `reader` | PDF (`hayro`) a EPUB po kapitolách; anotace v poznámce `<soubor>.anotace.md` ([ADR 0037](adr/0037-platno-kresby-diagramy-a-ctecka.md)) |
 
 ## Výkon: cíle

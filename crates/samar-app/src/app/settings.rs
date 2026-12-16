@@ -418,6 +418,33 @@ impl Samar {
             self.write_theme_setting(key, theme_key, value);
             return;
         }
+        // Heslo jde do systémové klíčenky; v config.toml pak nezůstane (ADR 0047).
+        let mut value = value;
+        let mut keyring_note = None;
+        if crate::secrets::is_secret(key) {
+            let label = self
+                .schema()
+                .iter()
+                .find(|s| s.key == key)
+                .map_or(key, |s| s.label);
+            match value {
+                Some(Value::Text(secret)) if !secret.is_empty() => {
+                    match crate::secrets::store(key, label, secret) {
+                        Ok(()) => {
+                            value = None;
+                            keyring_note = Some("Uloženo do systémové klíčenky.".to_owned());
+                        }
+                        Err(error) => {
+                            keyring_note =
+                                Some(format!("{error} Heslo je v globálním config.toml."));
+                        }
+                    }
+                }
+                _ => {
+                    let _ = crate::secrets::clear(key);
+                }
+            }
+        }
         // Volby platné jen globálně se zapisují vždy do globálního souboru, ať je zvolený
         // kterýkoli cíl (do vaultu by se zapsaly zbytečně, ignorují se).
         let scope = if super::modules::global_only(key) {
@@ -435,6 +462,9 @@ impl Samar {
                     window.drafts.remove(key);
                 }
                 self.reload_config();
+                if keyring_note.is_some() {
+                    self.notice = keyring_note;
+                }
             }
             Err(error) => {
                 if let Some(window) = &mut self.settings {
@@ -864,6 +894,7 @@ impl Samar {
                     .cloned()
                     .unwrap_or_else(|| value.as_text());
                 text_input(&setting.default.as_text(), &shown)
+                    .secure(crate::secrets::is_secret(key))
                     .font(self.ui_font.font)
                     .size(size)
                     .padding([3, 6])
@@ -1161,6 +1192,59 @@ mod tests {
     use super::*;
     use crate::app::tests::{app, vault_dir};
     use std::fs;
+
+    #[test]
+    #[cfg(unix)]
+    fn passwords_go_to_the_keyring_and_never_into_config_toml() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let tools = tempfile::tempdir().unwrap();
+        let _tool = crate::secrets::tests::fake_tool(tools.path());
+        let global = dir.path().join("global.toml");
+        let mut app = app();
+        app.workspace =
+            Some(crate::workspace::Workspace::open_with(dir.path(), Some(global.clone())).unwrap());
+        app.load_modules();
+        let _ = app.open_settings();
+        app.settings_message(SettingsMessage::Draft(
+            "sync.password",
+            "tajne-heslo-1".into(),
+        ));
+        app.settings_message(SettingsMessage::Commit("sync.password"));
+        let written = fs::read_to_string(&global).unwrap_or_default();
+        assert!(!written.contains("tajne-heslo-1"), "{written}");
+        assert_eq!(
+            crate::secrets::lookup("sync.password"),
+            Ok(Some("tajne-heslo-1".to_owned()))
+        );
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("klíčenky"))
+        );
+        // Výchozí hodnota heslo smaže i z klíčenky.
+        app.settings_message(SettingsMessage::Reset("sync.password"));
+        assert_eq!(crate::secrets::lookup("sync.password"), Ok(None));
+    }
+
+    #[test]
+    fn without_a_keyring_the_password_stays_in_config_toml_with_a_notice() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let _tool = crate::secrets::tests::no_tool();
+        let global = dir.path().join("global.toml");
+        let mut app = app();
+        app.workspace =
+            Some(crate::workspace::Workspace::open_with(dir.path(), Some(global.clone())).unwrap());
+        app.load_modules();
+        let _ = app.open_settings();
+        app.settings_message(SettingsMessage::Draft("sync.password", "heslo-2".into()));
+        app.settings_message(SettingsMessage::Commit("sync.password"));
+        assert!(fs::read_to_string(&global).unwrap().contains("heslo-2"));
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("config.toml"))
+        );
+    }
 
     #[test]
     fn global_only_settings_ignore_the_vault_and_are_written_globally() {

@@ -417,6 +417,12 @@ pub(crate) enum Prompt {
     Style {
         path: String,
     },
+    /// Plán první synchronizace, nebo mazání, které čeká na potvrzení (#220).
+    ConfirmSync {
+        first: bool,
+        lines: Vec<String>,
+        deletes: Vec<String>,
+    },
 }
 
 /// Co ukazuje stavový řádek o indexu vaultu.
@@ -986,7 +992,10 @@ impl Samar {
             Message::NewEntry(note) => return self.new_entry(note),
             Message::PromptSubmit => return self.prompt_submit(),
             Message::PromptCancel => {
-                if self.prompt.take().is_some() {
+                if let Some(prompt) = self.prompt.take() {
+                    if let Prompt::ConfirmSync { deletes, .. } = prompt {
+                        self.sync_decline(deletes);
+                    }
                     self.editor.request_focus();
                 }
                 self.prompt_input.clear();

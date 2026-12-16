@@ -27,6 +27,10 @@ const TRASH_DIR: &str = "sync-trash";
 pub const MAX_FILE: u64 = 100 * 1024 * 1024;
 /// Největší textový soubor, jehož základ se uchovává pro 3-way merge.
 const MAX_BASE: u64 = 1024 * 1024;
+/// Za kolik dní se smaže kopie v `.samar/sync-trash`.
+pub const TRASH_DAYS: u64 = 30;
+/// Kolik smazání projde bez potvrzení (a zároveň nejvýš čtvrtina známých souborů).
+pub const UNCONFIRMED_DELETES: usize = 3;
 
 /// Údaje o vzdáleném souboru.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +58,10 @@ pub struct Options<'a> {
     pub remote_id: &'a str,
     /// Čas do názvů kopií při konfliktu (např. `2026-11-26 14-05`).
     pub now: &'a str,
+    /// Mazání, která uživatel potvrdil (cesty z [`Report::held_deletes`]).
+    pub confirmed_deletes: &'a [String],
+    /// Jen sestavit plán ([`Report::plan`]): nic se nepřenese, nesmaže ani nezapamatuje.
+    pub dry_run: bool,
 }
 
 /// Co běh udělal.
@@ -67,6 +75,12 @@ pub struct Report {
     /// Vzdálené verze uložené jako kopie vedle místních souborů.
     pub conflicts: Vec<String>,
     pub errors: Vec<String>,
+    /// Plán běhu nanečisto ([`Options::dry_run`]).
+    pub plan: Vec<Action>,
+    /// Smazání, která čekají na potvrzení uživatele (příliš mnoho najednou); neproběhla.
+    pub held_deletes: Vec<String>,
+    /// Kolik starých kopií se smazalo z `.samar/sync-trash`.
+    pub trash_removed: usize,
 }
 
 impl Report {
@@ -166,41 +180,75 @@ fn safe_local(root: &Path, relative: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn scan(
-    root: &Path,
-    dir: &Path,
-    prefix: &str,
-    state: &State,
-    out: &mut BTreeMap<String, (LocalFile, Entry)>,
-    errors: &mut Vec<String>,
-) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
+/// Výsledek čtení vaultu: co se přečetlo a co ne.
+#[derive(Default)]
+struct Scan {
+    files: BTreeMap<String, (LocalFile, Entry)>,
+    /// Cesty, které nejde přečíst (soubor, nebo složka s `/` na konci). Běh se jich nedotkne:
+    /// bez nich by plán soubory viděl jako místně smazané a smazal je na serveru (#220).
+    unreadable: Vec<String>,
+    errors: Vec<String>,
+}
+
+impl Scan {
+    fn skip(&mut self, relative: String, error: String) {
+        self.errors.push(format!(
+            "{relative}: {error} Soubor se tentokrát nesynchronizuje."
+        ));
+        self.unreadable.push(relative);
+    }
+
+    fn excludes(&self, path: &str) -> bool {
+        self.unreadable
+            .iter()
+            .any(|u| path == u || (u.ends_with('/') && path.starts_with(u.as_str())))
+    }
+}
+
+fn scan(dir: &Path, prefix: &str, state: &State, out: &mut Scan) {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            out.skip(
+                prefix.to_owned(),
+                format!("složku nejde přečíst ({error})."),
+            );
+            return;
+        }
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                // Nevíme, který soubor chybí: celá složka zůstane stranou.
+                out.skip(prefix.to_owned(), format!("složku nejde dočíst ({error})."));
+                return;
+            }
+        };
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
             continue;
         }
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
         let relative = format!("{prefix}{name}");
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(error) => {
+                out.skip(relative, format!("nejde zjistit druh ({error})."));
+                continue;
+            }
+        };
         if kind.is_dir() {
-            scan(
-                root,
-                &entry.path(),
-                &format!("{relative}/"),
-                state,
-                out,
-                errors,
-            );
+            scan(&entry.path(), &format!("{relative}/"), state, out);
         } else if kind.is_file() && valid_relative(&relative) {
-            let Ok(meta) = entry.metadata() else { continue };
+            let meta = match entry.metadata() {
+                Ok(meta) => meta,
+                Err(error) => {
+                    out.skip(relative, format!("nejde přečíst ({error})."));
+                    continue;
+                }
+            };
             if meta.len() > MAX_FILE {
-                errors.push(format!(
-                    "{relative}: soubor je větší než 100 MB, přeskočen."
-                ));
+                out.skip(relative, "soubor je větší než 100 MB.".to_owned());
                 continue;
             }
             let mtime = mtime_of(&meta);
@@ -215,12 +263,12 @@ fn scan(
                 None => match fs::read(entry.path()) {
                     Ok(data) => sha(&data),
                     Err(error) => {
-                        errors.push(format!("{relative}: {error}"));
+                        out.skip(relative, format!("nejde přečíst ({error})."));
                         continue;
                     }
                 },
             };
-            out.insert(
+            out.files.insert(
                 relative,
                 (
                     LocalFile { hash: hash.clone() },
@@ -234,7 +282,35 @@ fn scan(
             );
         }
     }
-    let _ = root;
+}
+
+/// Smaže z koše synchronizace kopie starší než `TRASH_DAYS` dní.
+fn clean_trash(root: &Path, now: std::time::SystemTime) -> usize {
+    let Ok(entries) = fs::read_dir(root.join(STATE_DIR).join(TRASH_DIR)) else {
+        return 0;
+    };
+    let max_age = std::time::Duration::from_secs(TRASH_DAYS * 24 * 60 * 60);
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .ok()
+            .filter(|meta| meta.is_file())
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age > max_age);
+        if old && fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Je tohle první synchronizace vaultu s tímto úložištěm (žádný stav z minulých běhů)? Pak má
+/// aplikace nejdřív ukázat plán ([`Options::dry_run`]).
+pub fn is_first_run(root: &Path, remote_id: &str) -> bool {
+    let state = load_state(root);
+    state.remote != remote_id || state.files.is_empty()
 }
 
 struct Run<'a> {
@@ -243,10 +319,22 @@ struct Run<'a> {
     options: &'a Options<'a>,
     state: State,
     remote_files: BTreeMap<String, RemoteMeta>,
+    /// Hashe místních souborů ze začátku běhu.
+    scanned: BTreeMap<String, String>,
     report: Report,
 }
 
 impl Run<'_> {
+    /// Změnil se místní soubor od skenu na začátku běhu (uložení během synchronizace)?
+    fn changed_since_scan(&self, relative: &str, path: &Path) -> bool {
+        match (fs::read(path), self.scanned.get(relative)) {
+            (Ok(data), Some(hash)) => sha(&data) != *hash,
+            (Ok(_), None) => true,
+            (Err(_), Some(_)) => true,
+            (Err(_), None) => false,
+        }
+    }
+
     fn base_path(&self, relative: &str) -> PathBuf {
         self.root.join(STATE_DIR).join(BASE_DIR).join(relative)
     }
@@ -315,6 +403,10 @@ impl Run<'_> {
             .map(|m| m.etag.clone())
             .unwrap_or_default();
         let plain = self.unpack(relative, self.remote.get(relative)?)?;
+        // Místní úprava uložená po skenu se nesmí přepsat: sloučí se, jinak zůstanou obě verze.
+        if path.exists() && self.changed_since_scan(relative, &path) {
+            return self.merge(relative, false);
+        }
         write_atomic(&path, &plain)?;
         self.remember(relative, &plain, etag);
         self.report.downloaded += 1;
@@ -391,6 +483,11 @@ impl Run<'_> {
 
     fn delete_local(&mut self, relative: &str) -> Result<(), String> {
         let path = safe_local(self.root, relative)?;
+        if self.changed_since_scan(relative, &path) {
+            return Err(
+                "soubor se během synchronizace změnil, nesmazán (nahraje se příště).".into(),
+            );
+        }
         let trash = self.root.join(STATE_DIR).join(TRASH_DIR).join(format!(
             "{} {}",
             self.options.now,
@@ -432,8 +529,15 @@ pub fn sync(root: &Path, remote: &dyn Remote, options: &Options<'_>) -> Result<R
         };
     }
     let mut report = Report::default();
-    let mut scanned = BTreeMap::new();
-    scan(root, root, "", &state, &mut scanned, &mut report.errors);
+    let mut scanned = Scan::default();
+    scan(root, "", &state, &mut scanned);
+    if scanned.unreadable.iter().any(String::is_empty) {
+        return Err(format!(
+            "Vault nejde přečíst; synchronizace zastavena. {}",
+            scanned.errors.join(" ")
+        ));
+    }
+    report.errors.append(&mut scanned.errors);
     let remote_files = remote.list()?;
 
     let mut remote_valid = BTreeMap::new();
@@ -458,8 +562,9 @@ pub fn sync(root: &Path, remote: &dyn Remote, options: &Options<'_>) -> Result<R
                 .push(format!("Nebezpečná cesta na serveru odmítnuta: {path}"));
         }
     }
-    let skipped = |p: &str| options.skip.iter().any(|s| s == p);
+    let skipped = |p: &str| options.skip.iter().any(|s| s == p) || scanned.excludes(p);
     let local_map: BTreeMap<String, LocalFile> = scanned
+        .files
         .iter()
         .filter(|(p, _)| !skipped(p))
         .map(|(p, (l, _))| (p.clone(), l.clone()))
@@ -492,20 +597,28 @@ pub fn sync(root: &Path, remote: &dyn Remote, options: &Options<'_>) -> Result<R
         .collect();
     let actions = plan::plan(&local_map, &remote_map, &base_map);
 
-    // Pojistka: hromadné mazání je skoro vždy chyba (odpojený disk, prázdný server).
-    let deletes = actions
+    // Pojistka: hromadné mazání je skoro vždy chyba (odpojený disk, prázdný server). Nad
+    // limitem se maže jen to, co uživatel potvrdil; ostatní čeká a stav souborů zůstane.
+    let deletes: Vec<&str> = actions
         .iter()
         .filter(|a| matches!(a, Action::DeleteLocal(_) | Action::DeleteRemote(_)))
-        .count();
-    if deletes > 10 && deletes * 2 > base_map.len().max(1) {
-        return Err(format!(
-            "Synchronizace by smazala {deletes} ze {} souborů; zastaveno. Zkontroluj úložiště a vault.",
-            base_map.len()
-        ));
+        .map(Action::path)
+        .collect();
+    let hold = deletes.len() > UNCONFIRMED_DELETES || deletes.len() * 4 > base_map.len();
+    let held: Vec<String> = deletes
+        .iter()
+        .filter(|path| hold && !options.confirmed_deletes.iter().any(|c| c == *path))
+        .map(|path| (*path).to_owned())
+        .collect();
+    if options.dry_run {
+        report.plan = actions;
+        report.held_deletes = held;
+        return Ok(report);
     }
+    report.trash_removed = clean_trash(root, std::time::SystemTime::now());
 
     // Místní soubory, které se nemění, si pamatují hash a čas (rychlý běh příště).
-    for (path, (_, entry)) in &scanned {
+    for (path, (_, entry)) in &scanned.files {
         if let Some(known) = state.files.get_mut(path)
             && known.hash == entry.hash
         {
@@ -520,10 +633,19 @@ pub fn sync(root: &Path, remote: &dyn Remote, options: &Options<'_>) -> Result<R
         options,
         state,
         remote_files: remote_valid,
+        scanned: scanned
+            .files
+            .iter()
+            .map(|(path, (local, _))| (path.clone(), local.hash.clone()))
+            .collect(),
         report,
     };
+    run.report.held_deletes = held;
     for action in actions {
         let path = action.path().to_owned();
+        if run.report.held_deletes.contains(&path) {
+            continue;
+        }
         let result = match &action {
             Action::Upload(_) => run.upload(&path),
             Action::Download(_) => run.download(&path),
@@ -563,6 +685,8 @@ mod tests {
         files: Mutex<BTreeMap<String, (Vec<u8>, u64)>>,
         counter: Mutex<u64>,
         fail_list: Mutex<bool>,
+        /// Zavolá se při stahování (např. uživatel uloží poznámku během běhu).
+        on_get: Mutex<Option<Box<dyn Fn() + Send>>>,
     }
 
     impl Fake {
@@ -612,6 +736,9 @@ mod tests {
                 .collect())
         }
         fn get(&self, path: &str) -> Result<Vec<u8>, String> {
+            if let Some(hook) = self.on_get.lock().expect("zámek").as_ref() {
+                hook();
+            }
             self.raw(path).ok_or_else(|| "není".into())
         }
         fn put(&self, path: &str, data: &[u8]) -> Result<String, String> {
@@ -631,6 +758,8 @@ mod tests {
             skip,
             remote_id: "server-A",
             now: "2026-11-26 14-05",
+            confirmed_deletes: &[],
+            dry_run: false,
         }
     }
 
@@ -760,6 +889,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("složka");
         write(dir.path(), "a.md", "A");
         write(dir.path(), "b.md", "B");
+        for i in 0..6 {
+            write(dir.path(), &format!("n{i}.md"), "x");
+        }
         let remote = Fake::default();
         run(dir.path(), &remote);
         fs::remove_file(dir.path().join("a.md")).expect("smazáno");
@@ -882,7 +1014,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_server_or_a_mass_deletion_stops_the_run() {
+    fn a_failing_server_stops_and_a_mass_deletion_waits_for_confirmation() {
         let dir = tempfile::tempdir().expect("složka");
         for i in 0..20 {
             write(dir.path(), &format!("n{i}.md"), "x");
@@ -894,9 +1026,207 @@ mod tests {
         // Prázdný server po předchozí synchronizaci by smazal vše místní: pojistka to zastaví.
         *remote.fail_list.lock().expect("zámek") = false;
         remote.files.lock().expect("zámek").clear();
-        let error = sync(dir.path(), &remote, &options(None, &[])).expect_err("pojistka");
-        assert!(error.contains("zastaveno"));
+        let report = run(dir.path(), &remote);
+        assert_eq!((report.held_deletes.len(), report.deleted_local), (20, 0));
         assert_eq!(read(dir.path(), "n3.md"), "x");
+        // Nic se nezapomnělo: další běh se ptá znovu.
+        assert_eq!(run(dir.path(), &remote).held_deletes.len(), 20);
+        // Uživatel potvrdí jen dvě smazání; ostatní dál čekají.
+        let confirmed = vec!["n1.md".to_owned(), "n2.md".to_owned()];
+        let report = sync(
+            dir.path(),
+            &remote,
+            &Options {
+                confirmed_deletes: &confirmed,
+                ..options(None, &[])
+            },
+        )
+        .expect("synchronizace");
+        assert_eq!((report.deleted_local, report.held_deletes.len()), (2, 18));
+        assert!(!dir.path().join("n1.md").exists() && dir.path().join("n3.md").exists());
+    }
+
+    #[test]
+    fn a_few_deletions_in_a_bigger_vault_need_no_confirmation() {
+        let dir = tempfile::tempdir().expect("složka");
+        for i in 0..12 {
+            write(dir.path(), &format!("n{i}.md"), "x");
+        }
+        let remote = Fake::default();
+        run(dir.path(), &remote);
+        for i in 0..3 {
+            fs::remove_file(dir.path().join(format!("n{i}.md"))).expect("smazáno");
+        }
+        let report = run(dir.path(), &remote);
+        assert_eq!((report.deleted_remote, report.held_deletes.len()), (3, 0));
+        // Čtvrté smazání najednou už čeká na potvrzení.
+        for i in 3..7 {
+            fs::remove_file(dir.path().join(format!("n{i}.md"))).expect("smazáno");
+        }
+        let report = run(dir.path(), &remote);
+        assert_eq!((report.deleted_remote, report.held_deletes.len()), (0, 4));
+        assert!(remote.text("n4.md").is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_files_and_folders_are_never_deleted_on_the_server() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("složka");
+        for i in 0..12 {
+            write(dir.path(), &format!("n{i}.md"), "x");
+        }
+        write(dir.path(), "tajne.md", "T");
+        write(dir.path(), "Archiv/a.md", "A");
+        write(dir.path(), "Archiv/b.md", "B");
+        let remote = Fake::default();
+        run(dir.path(), &remote);
+        let file = dir.path().join("tajne.md");
+        let folder = dir.path().join("Archiv");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).expect("práva");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).expect("práva");
+        if fs::read(&file).is_ok() {
+            // Root čte i bez práv; test by nic neověřil.
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("práva");
+            return;
+        }
+        // Server se mezitím změnil: ani stažení se do nečitelných míst nezapíše.
+        remote.set("Archiv/b.md", b"B2");
+        let report = run(dir.path(), &remote);
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).expect("práva");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("práva");
+        assert_eq!(
+            (report.deleted_remote, report.downloaded, report.uploaded),
+            (0, 0, 0),
+            "{report:?}"
+        );
+        assert!(remote.text("tajne.md").is_some() && remote.text("Archiv/a.md").is_some());
+        assert_eq!(report.errors.len(), 2, "{report:?}");
+        assert!(report.errors.iter().all(|e| e.contains("nesynchronizuje")));
+        // Po opravě práv se vše srovná bez ztráty.
+        let report = run(dir.path(), &remote);
+        assert_eq!(
+            (report.downloaded, report.deleted_remote),
+            (1, 0),
+            "{report:?}"
+        );
+        assert_eq!(read(dir.path(), "Archiv/b.md"), "B2");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_vault_stops_the_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("složka");
+        let vault = dir.path().join("vault");
+        write(&vault, "a.md", "A");
+        let remote = Fake::default();
+        run(&vault, &remote);
+        fs::set_permissions(&vault, fs::Permissions::from_mode(0o000)).expect("práva");
+        let result = sync(&vault, &remote, &options(None, &[]));
+        fs::set_permissions(&vault, fs::Permissions::from_mode(0o755)).expect("práva");
+        if fs::read_dir(&vault).is_ok() && result.is_ok() {
+            return; // root
+        }
+        assert!(result.is_err_and(|e| e.contains("zastavena")));
+        assert!(remote.text("a.md").is_some());
+    }
+
+    #[test]
+    fn a_local_edit_saved_during_the_run_is_not_overwritten() {
+        let dir = tempfile::tempdir().expect("složka");
+        write(dir.path(), "a.md", "jedna\ndva\ntři\n");
+        let remote = Fake::default();
+        run(dir.path(), &remote);
+        remote.set("a.md", "jedna\ndva\nTŘI\n".as_bytes());
+        // Uživatel uloží poznámku mezi skenem a stažením.
+        let path = dir.path().join("a.md");
+        *remote.on_get.lock().expect("zámek") = Some(Box::new(move || {
+            let _ = fs::write(&path, "JEDNA\ndva\ntři\n");
+        }));
+        let report = run(dir.path(), &remote);
+        *remote.on_get.lock().expect("zámek") = None;
+        assert_eq!(report.downloaded, 0, "{report:?}");
+        assert_eq!(read(dir.path(), "a.md"), "JEDNA\ndva\nTŘI\n", "{report:?}");
+        assert_eq!(remote.text("a.md").as_deref(), Some("JEDNA\ndva\nTŘI\n"));
+    }
+
+    #[test]
+    fn a_file_edited_during_the_run_is_not_deleted() {
+        let dir = tempfile::tempdir().expect("složka");
+        for i in 0..12 {
+            write(dir.path(), &format!("n{i}.md"), "x");
+        }
+        let remote = Fake::default();
+        run(dir.path(), &remote);
+        remote.files.lock().expect("zámek").remove("n0.md");
+        // Před smazáním (akce jdou podle cesty) se stáhne jiný soubor; při tom uživatel upraví n0.md.
+        remote.set("a-nova.md", b"novy");
+        let path = dir.path().join("n0.md");
+        *remote.on_get.lock().expect("zámek") = Some(Box::new(move || {
+            let _ = fs::write(&path, "upraveno");
+        }));
+        let report = run(dir.path(), &remote);
+        *remote.on_get.lock().expect("zámek") = None;
+        assert_eq!(report.deleted_local, 0, "{report:?}");
+        assert_eq!(read(dir.path(), "n0.md"), "upraveno");
+        assert_eq!(
+            run(dir.path(), &remote).uploaded,
+            1,
+            "úprava se nahraje příště"
+        );
+    }
+
+    #[test]
+    fn a_dry_run_shows_the_plan_and_changes_nothing() {
+        let dir = tempfile::tempdir().expect("složka");
+        write(dir.path(), "a.md", "A");
+        let remote = Fake::default();
+        remote.set("b.md", b"B");
+        assert!(is_first_run(dir.path(), "server-A"));
+        let report = sync(
+            dir.path(),
+            &remote,
+            &Options {
+                dry_run: true,
+                ..options(None, &[])
+            },
+        )
+        .expect("plán");
+        assert_eq!(
+            report.plan,
+            vec![
+                Action::Upload("a.md".into()),
+                Action::Download("b.md".into())
+            ]
+        );
+        assert_eq!(report.changes(), 0);
+        assert!(remote.text("a.md").is_none() && !dir.path().join("b.md").exists());
+        assert!(
+            is_first_run(dir.path(), "server-A"),
+            "nanečisto se stav nezapíše"
+        );
+        run(dir.path(), &remote);
+        assert!(!is_first_run(dir.path(), "server-A"));
+        assert!(is_first_run(dir.path(), "server-B"));
+    }
+
+    #[test]
+    fn old_copies_in_the_sync_trash_are_removed() {
+        let dir = tempfile::tempdir().expect("složka");
+        write(dir.path(), ".samar/sync-trash/stara.md", "S");
+        write(dir.path(), ".samar/sync-trash/nova.md", "N");
+        let old = std::time::SystemTime::now()
+            - std::time::Duration::from_secs((TRASH_DAYS + 1) * 24 * 60 * 60);
+        fs::File::options()
+            .write(true)
+            .open(dir.path().join(".samar/sync-trash/stara.md"))
+            .and_then(|file| file.set_modified(old))
+            .expect("čas");
+        let report = run(dir.path(), &Fake::default());
+        assert_eq!(report.trash_removed, 1);
+        assert!(!dir.path().join(".samar/sync-trash/stara.md").exists());
+        assert!(dir.path().join(".samar/sync-trash/nova.md").exists());
     }
 
     #[test]
