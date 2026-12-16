@@ -1,6 +1,6 @@
 # 0045: Kontrola pravopisu přes systémový Hunspell, skládání nadpisů a seznamů, zoom textu
 
-- **Stav:** Navrženo
+- **Stav:** Přijato (2026-12-16)
 - **Datum:** 2026-12-16
 - **Souvisí:** [0009](0009-vestavene-moduly.md), [0012](0012-live-preview-atributy-radku.md), issue #218
 

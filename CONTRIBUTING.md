@@ -88,6 +88,7 @@ XDG_CONFIG_HOME=$S/config cargo run --release -p samar-app -- $S/vault/README.md
 | pozice ukazatele, klik | `swaymsg 'seat seat0 cursor set X Y'`, `… cursor press/release button1` |
 | tažení myší | stisk přes `swaymsg`, pohyb přes `ydotool mousemove -x 5 -y 0` |
 | schránka | `wl-copy`, `wl-paste` |
+| kontrola pravopisu | `hunspell` + slovníky `cs_CZ`, `en_US` |
 | screenshot okna | `grim -g "X,Y ŠxV"` (geometrie z `swaymsg -t get_tree`) |
 | události, které aplikace opravdu dostala | `WAYLAND_DEBUG=1` |
 
@@ -98,6 +99,15 @@ Pasti:
 - Během drženého tlačítka `cursor set` neposílá `motion`, proto pohyb při tažení přes `ydotool`.
 - `ydotool` potřebuje běžící `ydotoold` a člena skupiny `input`.
 - Obsah editoru je nejspolehlivější ověřit přes Ctrl+A, Ctrl+C a `wl-paste`, nebo v souboru po autosave.
+- `wtype` posílá s každým spuštěním novou mapu kláves a první klávesa se občas ztratí. Pomůže
+  úvodní pauza: `wtype -s 300 -M ctrl -k equal -m ctrl`.
+- Ctrl+kolečko (zoom textu): drž Ctrl přes `wtype -M ctrl -s 2500 -m ctrl &` a kolečko pošli přes
+  ukazatel (`axis_discrete` v `zwlr_virtual_pointer_v1`).
+- Kontrola pravopisu potřebuje `hunspell` a slovníky. S izolovaným `XDG_DATA_HOME` je Hunspell
+  hledá v `$XDG_DATA_HOME/hunspell` (soubory `cs_CZ.aff`/`.dic`, `en_US.aff`/`.dic`).
+- Neukončený `wl-copy` na testovacím displeji drží nabídku schránky. Klientská knihovna schránky
+  na ní může skončit chybou protokolu (`not a valid new object id … data_offer`), proto ho po
+  testu ukonči.
 - Schránka i primární výběr (prostřední tlačítko) potřebují fokus klávesnice. Headless seat
   klávesnici nemá a `wtype` ji vytvoří jen na dobu svého běhu. Při testu primárního výběru proto
   nech na pozadí běžet `wtype -s 30000 &`.
