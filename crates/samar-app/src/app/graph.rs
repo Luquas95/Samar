@@ -988,7 +988,7 @@ impl Samar {
             self.graph.center = Some(note);
         }
         self.notice = workspace.open_graph_view(&mut self.editor).err();
-        self.autosave.clear();
+        self.settle_autosave();
         self.load_graph_options();
         self.refresh_graph();
     }
