@@ -1995,3 +1995,27 @@ fn hidden_list_items_draw_no_bullets() {
         .count();
     assert_eq!(dots, 2, "jen viditelné položky a, d");
 }
+
+#[test]
+fn word_count_after_edits_matches_counting_the_whole_text() {
+    let mut state = state("---\ntags: a b c\n---\nPrvní řádek textu\n\nDruhý odstavec");
+    let check = |state: &EditorState| {
+        assert_eq!(
+            state.text_stats(),
+            samar_md::text_stats(&state.editor().text()),
+            "{:?}",
+            state.editor().text()
+        );
+    };
+    check(&state);
+    state.apply(Action::Move(Motion::DocEnd, false));
+    type_text(&mut state, " a další slova\nnový řádek");
+    check(&state);
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::Move(Motion::Down, false));
+    type_text(&mut state, "x\n---\n");
+    check(&state);
+    state.apply(Action::Undo);
+    state.apply(Action::Undo);
+    check(&state);
+}
