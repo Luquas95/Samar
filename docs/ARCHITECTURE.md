@@ -220,7 +220,14 @@ Viz [ADR 0028](adr/0028-udrzba-linter-historie-skladani-vlastnosti-import.md).
 - **Linter** (`samar_md::lint`, `app/maintenance.rs`): pravidla `[linter]`, Ctrl+S uloží
   a s `on-save = true` předtím poznámku upraví; automatické ukládání neformátuje.
 - **Historie verzí** (`samar_core::history`): `Workspace::save` ukládá verze do
-  `.samar/history`, příkaz `history-restore` je obnoví.
+  `.samar/history`, příkaz `history-restore` je obnoví. Při přejmenování a přesunu jde historie
+  s poznámkou i složkou (`move_history` v `Workspace::moved_state`). Po otevření vaultu vlákno
+  `samar-history` volá `prune`: verze starší než `keep-days` (u existující poznámky kromě poslední,
+  u smazané všechny) a nejstarší verze nad `[history] max-mb`.
+- **Smazané a historie** (`samar_core::deleted`, `app/deleted.rs`, tab `:smazané`): položky koše
+  systému smazané z vaultu (`trash::os_limited`) a `.samar/trash` (Android), historie smazaných
+  poznámek (`history::orphans`) a verze poslední poznámky s řádkovým rozdílem (`history::diff`).
+  Obnovení na obsazené místo zvolí „Název 1.md“ (u koše systému odmítne).
 - **Skládání poznámek** (`app/maintenance.rs`, `samar_index::retarget_links`): sloučení
   a extrakce výběru.
 - **Úprava vlastností** (`app/meta_edit.rs`): rychlá a hromadná změna frontmatteru.

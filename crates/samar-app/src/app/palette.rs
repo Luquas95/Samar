@@ -107,6 +107,7 @@ pub(crate) enum Command {
     MergeNote,
     UndoBulk,
     RebuildIndex,
+    DeletedView,
     ExtractSelection,
     MetaEdit,
     ImportData,
@@ -131,7 +132,7 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 58] = [
+    pub(crate) const ALL: [Self; 59] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -169,6 +170,7 @@ impl Command {
         Self::MergeNote,
         Self::UndoBulk,
         Self::RebuildIndex,
+        Self::DeletedView,
         Self::ExtractSelection,
         Self::MetaEdit,
         Self::ImportData,
@@ -231,6 +233,7 @@ impl Command {
             Self::MergeNote => "Poznámka: sloučit do jiné…",
             Self::UndoBulk => "Vrátit poslední hromadnou operaci",
             Self::RebuildIndex => "Sestavit index znovu",
+            Self::DeletedView => "Smazané a historie: koš, obnovení, rozdíl verzí",
             Self::ExtractSelection => "Poznámka: extrahovat výběr do nové…",
             Self::MetaEdit => "Vlastnosti: rychlá a hromadná úprava…",
             Self::ImportData => "Import: JSON/CSV do poznámek…",
@@ -292,6 +295,7 @@ impl Command {
             Self::MergeNote => "note-merge",
             Self::UndoBulk => "undo-bulk",
             Self::RebuildIndex => "index-rebuild",
+            Self::DeletedView => "deleted-view",
             Self::ExtractSelection => "note-extract",
             Self::MetaEdit => "meta-edit",
             Self::ImportData => "import-data",
@@ -356,6 +360,7 @@ impl Command {
             Self::MergeNote => Message::OpenOverlay(OverlayKind::MergeTarget),
             Self::UndoBulk => Message::UndoBulk,
             Self::RebuildIndex => Message::RebuildIndex,
+            Self::DeletedView => Message::OpenDeletedView,
             Self::ExtractSelection => Message::ExtractSelection,
             Self::MetaEdit => Message::OpenMetaEdit,
             Self::ImportData => Message::OpenImporter,

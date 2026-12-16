@@ -156,6 +156,7 @@ impl Samar {
                 "" | crate::workspace::TASKS_VIEW
                     | crate::workspace::AGENT_VIEW
                     | crate::workspace::MEDIA_VIEW
+                    | crate::workspace::DELETED_VIEW
             )
         )
     }
