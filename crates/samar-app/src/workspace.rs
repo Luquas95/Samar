@@ -9,7 +9,7 @@ use samar_core::{
     SortMode, TIMELOG_FILE, TimeLog, TreeEntry, TreeStyle, Vault, VaultConfig, VaultError,
     VaultEvent,
 };
-use samar_index::rename_with_links;
+use samar_index::{BulkPlan, apply_plan, plan_rename, plan_rename_tag, revert_plan};
 
 use crate::editor_view::{EditorState, ImageLoader, TabState};
 use crate::tabs::{Tabs, moved_path};
@@ -156,6 +156,18 @@ pub struct Workspace {
     style: TreeStyle,
     /// Typy vlastností frontmatteru (`.samar/types.toml`).
     property_types: samar_core::PropertyTypes,
+    /// Poslední hromadná operace pro „Vrátit poslední hromadnou operaci“.
+    last_bulk: Option<BulkUndo>,
+}
+
+/// Provedená hromadná operace, kterou jde vrátit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkUndo {
+    /// Popis pro oznámení („Přejmenování Samar.md“).
+    pub label: String,
+    pub plan: BulkPlan,
+    /// Poznámky, které operace smazala (sloučení): cesta a obsah.
+    pub removed: Vec<(String, String)>,
 }
 
 /// Rodičovská složka cesty; kořen vaultu je prázdný řetězec.
@@ -200,6 +212,7 @@ impl Workspace {
         let style = TreeStyle::load(&vault);
         let property_types = samar_core::PropertyTypes::load(&vault);
         let mut workspace = Self {
+            last_bulk: None,
             property_types,
             recent: PathList::load(&vault.cache_dir().join(RECENT_FILE)),
             bookmarks: PathList::load(&vault.samar_dir().join(BOOKMARKS_FILE)),
@@ -484,14 +497,14 @@ impl Workspace {
         Ok(path)
     }
 
-    /// Přejmenuje tag `old` (i podtagy) na `new` ve všech poznámkách (při shodě tagy sloučí)
-    /// a otevřené poznámky znovu načte. Vrací počet změněných poznámek.
-    pub fn rename_tag(
+    /// Připraví přejmenování tagu `old` (i podtagy) na `new` ve všech poznámkách (při shodě
+    /// tagy sloučí). Nic nezapíše; provede se přes [`Workspace::apply_bulk`].
+    pub fn plan_rename_tag(
         &mut self,
         old: &str,
         new: &str,
         editor: &mut EditorState,
-    ) -> Result<usize, String> {
+    ) -> Result<BulkPlan, String> {
         let new = new.trim().trim_start_matches('#').trim_matches('/');
         let valid = !new.is_empty()
             && new
@@ -504,16 +517,137 @@ impl Workspace {
                 "„{new}“ není platný tag (písmena, číslice, _, -, / a ne jen číslice)."
             ));
         }
+        self.save_before_bulk(editor)?;
+        plan_rename_tag(&self.vault, old, new).map_err(|e| e.to_string())
+    }
+
+    /// Rozpracovaná poznámka se před hromadným zápisem uloží, jinak by ji zápis přepsal.
+    pub fn save_before_bulk(&mut self, editor: &EditorState) -> Result<(), String> {
         if self.is_dirty(editor) && self.save(editor) == Saved::No {
             return Err(
                 "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
                     .into(),
             );
         }
-        let report = samar_index::rename_tag(&self.vault, old, new).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Provede připravený hromadný plán bez přesunu (tagy, vlastnosti, sloučení): zapíše
+    /// poznámky, otevřené znovu načte, každou zapíše do historie verzí a zapamatuje si operaci
+    /// pro vrácení. `removed` jsou poznámky, které operace potom smaže (jde je vrátit).
+    /// Vrací počet zapsaných poznámek.
+    pub fn apply_bulk(
+        &mut self,
+        label: &str,
+        plan: BulkPlan,
+        removed: Vec<(String, String)>,
+        editor: &mut EditorState,
+    ) -> Result<usize, String> {
+        let report = apply_plan(&self.vault, &plan).map_err(|e| e.to_string())?;
         self.reload_updated(&report.updated, editor);
         self.with_parked(editor, |ws, ed| ws.reload_updated(&report.updated, ed));
-        Ok(report.updated.len())
+        self.record_bulk(&plan);
+        let count = plan.changes.len();
+        self.last_bulk = Some(BulkUndo {
+            label: label.to_owned(),
+            plan,
+            removed,
+        });
+        Ok(count)
+    }
+
+    /// Každá hromadně přepsaná poznámka dostane verzi v historii (stav před i po), bez ohledu
+    /// na interval historie.
+    fn record_bulk(&self, plan: &BulkPlan) {
+        if !self.history {
+            return;
+        }
+        let settings = samar_core::history::HistorySettings {
+            interval: std::time::Duration::ZERO,
+            ..self.config.history()
+        };
+        let now = chrono::Local::now().naive_local();
+        for change in &plan.changes {
+            let latest = samar_core::history::snapshots(&self.vault, &change.path);
+            let has_before = latest
+                .first()
+                .is_some_and(|s| s.read().is_ok_and(|t| t == change.before));
+            // Bez verze stavu před operací ji uloží o sekundu dřív, aby šla vrátit.
+            if !latest.is_empty() && !has_before {
+                let _ = samar_core::history::record(
+                    &self.vault,
+                    &change.path,
+                    None,
+                    &change.before,
+                    now - chrono::TimeDelta::seconds(1),
+                    settings,
+                );
+            }
+            if let Err(error) = samar_core::history::record(
+                &self.vault,
+                &change.path,
+                Some(&change.before),
+                &change.after,
+                now,
+                settings,
+            ) {
+                eprintln!("Historie verzí: {error}");
+            }
+        }
+    }
+
+    /// Popis poslední hromadné operace, kterou jde vrátit.
+    #[cfg(test)]
+    pub fn last_bulk(&self) -> Option<&BulkUndo> {
+        self.last_bulk.as_ref()
+    }
+
+    /// Vrátí poslední hromadnou operaci: přesun obráceně, poznámky do stavu před ní a smazané
+    /// poznámky znovu založí. Poznámku upravenou až po operaci nepřepíše. Vrací oznámení.
+    pub fn undo_bulk(&mut self, editor: &mut EditorState) -> Result<String, String> {
+        let Some(undo) = self.last_bulk.clone() else {
+            return Err("Žádná hromadná operace k vrácení.".into());
+        };
+        self.save_before_bulk(editor)?;
+        for (path, _) in &undo.removed {
+            if self.vault.resolve(path).is_ok_and(|p| p.exists()) {
+                return Err(format!("„{path}“ už zase existuje, operaci nejde vrátit."));
+            }
+        }
+        let skipped = revert_plan(&self.vault, &undo.plan).map_err(|e| e.to_string())?;
+        self.last_bulk = None;
+        let restored: Vec<String> = undo
+            .plan
+            .changes
+            .iter()
+            .map(|c| c.path.clone())
+            .filter(|p| !skipped.contains(p))
+            .collect();
+        if let Some((from, to)) = &undo.plan.rename {
+            // Poznámky jsou zpět pod původními cestami.
+            let restored: Vec<String> = restored
+                .iter()
+                .map(|p| moved_path(p, to, from).unwrap_or_else(|| p.clone()))
+                .collect();
+            self.moved_state(to, from, &restored, editor)?;
+        } else {
+            self.reload_updated(&restored, editor);
+            self.with_parked(editor, |ws, ed| ws.reload_updated(&restored, ed));
+        }
+        for (path, text) in &undo.removed {
+            self.vault.create_note(path).map_err(|e| e.to_string())?;
+            let absolute = self.vault.resolve(path).map_err(|e| e.to_string())?;
+            samar_core::write_atomic(&absolute, text.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        self.refresh_all();
+        let mut notice = format!("Vráceno: {}.", undo.label);
+        if !skipped.is_empty() {
+            notice.push_str(&format!(
+                " Beze změny (upravené až potom): {}.",
+                skipped.join(", ")
+            ));
+        }
+        Ok(notice)
     }
 
     /// Přepne úkol na řádku `line` poznámky `relative` přímo v souboru (klik ve výsledku bloku
@@ -657,7 +791,25 @@ impl Workspace {
         Ok(path)
     }
 
+    /// Cesta po přejmenování `path` na `name` (u poznámky se doplní `.md`).
+    pub fn rename_target(path: &str, name: &str) -> Result<String, String> {
+        let name = valid_name(name)?;
+        let is_note = path.to_lowercase().ends_with(".md");
+        let file = if is_note && !name.to_lowercase().ends_with(".md") {
+            format!("{name}.md")
+        } else {
+            name.to_owned()
+        };
+        Ok(join(parent_of(path), &file))
+    }
+
+    /// Cesta po přesunu `path` do složky `dir`.
+    pub fn move_target(path: &str, dir: &str) -> String {
+        join(dir, path.rsplit('/').next().unwrap_or(path))
+    }
+
     /// Přejmenuje položku (název bez cesty; u poznámky se doplní `.md`). Vrací novou cestu.
+    #[cfg(test)]
     pub fn rename_entry(
         &mut self,
         path: &str,
@@ -679,6 +831,7 @@ impl Workspace {
     }
 
     /// Přesune položku do složky `dir` (prázdný řetězec = kořen). Vrací novou cestu.
+    #[cfg(test)]
     pub fn move_entry(
         &mut self,
         path: &str,
@@ -793,17 +946,57 @@ impl Workspace {
         self.refresh_tree();
     }
 
+    /// Připraví přejmenování nebo přesun `from` na `to` s přepisem odkazů (náhled). Rozpracovaná
+    /// poznámka se nejdřív uloží, protože odkazy se přepisují na disku.
+    pub fn plan_relocate(
+        &mut self,
+        from: &str,
+        to: &str,
+        editor: &EditorState,
+    ) -> Result<BulkPlan, String> {
+        self.save_before_bulk(editor)?;
+        plan_rename(&self.vault, from, to).map_err(|e| e.to_string())
+    }
+
+    /// Provede připravený přesun ([`Workspace::plan_relocate`]): atomicky přesune a přepíše
+    /// odkazy, přenese stav, zapíše historii a zapamatuje si operaci pro vrácení.
+    pub fn apply_relocate(
+        &mut self,
+        plan: BulkPlan,
+        editor: &mut EditorState,
+    ) -> Result<(), String> {
+        let Some((from, to)) = plan.rename.clone() else {
+            return Err("Plán neobsahuje přesun.".into());
+        };
+        let report = apply_plan(&self.vault, &plan).map_err(|e| e.to_string())?;
+        self.record_bulk(&plan);
+        if !plan.changes.is_empty() {
+            self.last_bulk = Some(BulkUndo {
+                label: format!("přesun „{from}“ na „{to}“"),
+                plan,
+                removed: Vec::new(),
+            });
+        }
+        self.moved_state(&from, &to, &report.updated, editor)
+    }
+
     /// Přejmenuje nebo přesune `from` na `to`, opraví odkazy v poznámkách a přenese stav
     /// (otevřená poznámka, rozbalené složky, ikony a barvy).
+    #[cfg(test)]
     fn relocate(&mut self, from: &str, to: &str, editor: &mut EditorState) -> Result<(), String> {
-        // Odkazy se přepisují na disku, takže rozpracovaný text musí být uložený.
-        if self.is_dirty(editor) && self.save(editor) == Saved::No {
-            return Err(
-                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
-                    .into(),
-            );
-        }
-        let report = rename_with_links(&self.vault, from, to).map_err(|e| e.to_string())?;
+        let plan = self.plan_relocate(from, to, editor)?;
+        self.apply_relocate(plan, editor)
+    }
+
+    /// Stav aplikace po přesunu `from` na `to` (už proběhl na disku): seznamy, rozbalené
+    /// složky, styl, taby a znovu načtené přepsané poznámky `updated`.
+    fn moved_state(
+        &mut self,
+        from: &str,
+        to: &str,
+        updated: &[String],
+        editor: &mut EditorState,
+    ) -> Result<(), String> {
         self.recent.move_path(from, to);
         self.bookmarks.move_path(from, to);
         self.save_lists();
@@ -821,16 +1014,14 @@ impl Workspace {
         self.style.move_path(from, to);
         let styled = self.save_style();
 
-        self.relocated_in_group(from, to, &report.updated, editor);
+        self.relocated_in_group(from, to, updated, editor);
         self.with_parked(editor, |ws, ed| {
-            ws.relocated_in_group(from, to, &report.updated, ed);
+            ws.relocated_in_group(from, to, updated, ed);
         });
         self.refresh_all();
         styled
     }
 
-    /// Přenese přejmenování do tabů a otevřené poznámky aktivního panelu; poznámku, které se
-    /// změnily odkazy (`updated`), znovu načte.
     fn relocated_in_group(
         &mut self,
         from: &str,
