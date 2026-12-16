@@ -1,5 +1,5 @@
 //! Linter poznámek (jako plugin Linter): pravidla formátování z `[linter]` v `config.toml`.
-//! Pracuje po řádcích, frontmatter a obsah bloků kódu a matematiky nechává beze změny
+//! Pracuje po řádcích, frontmatter, obsah bloků kódu (i odsazeného) a matematiky nechává beze změny
 //! a pamatuje si, odkud který řádek výsledku pochází (aby kurzor zůstal na svém řádku).
 
 use crate::properties::{PropertyValue, set_property};
@@ -7,7 +7,8 @@ use crate::properties::{PropertyValue, set_property};
 /// Pravidla linteru.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LintRules {
-    /// Odstranit mezery na konci řádků (dvě mezery za textem = zalomení řádku zůstanou).
+    /// Odstranit mezery na konci řádků. Dvě a víc mezer za textem, po kterém na dalším řádku
+    /// pokračuje text, jsou zalomení řádku: zůstanou právě dvě.
     pub trailing_spaces: bool,
     /// Nejvíc tolik prázdných řádků za sebou (`0` = pravidlo vypnuté).
     pub max_blank_lines: usize,
@@ -105,7 +106,11 @@ pub fn lint(text: &str, rules: &LintRules, modified: Option<(&str, &str)>) -> Li
         }
         let mut fixed = (*line).to_owned();
         if rules.trailing_spaces {
-            fixed = trim_trailing(&fixed);
+            // Zalomení má smysl, jen když na dalším řádku pokračuje text.
+            let continues = kinds
+                .get(index + 1)
+                .is_some_and(|next| matches!(next, Kind::Other | Kind::Heading));
+            fixed = trim_trailing(&fixed, continues);
         }
         if let Some(marker) = rules.list_marker {
             fixed = unify_marker(&fixed, marker);
@@ -169,9 +174,43 @@ fn classify(lines: &[&str]) -> Vec<Kind> {
         index = end + 2;
     }
     let mut fence: Option<String> = None;
+    // Odsazený blok kódu (4 mezery nebo tabulátor) začíná po prázdném řádku a nesmí být
+    // pokračováním seznamu; běží, dokud jsou řádky odsazené nebo prázdné.
+    let mut indented_code = false;
+    let mut after_blank = true;
+    let mut in_list = false;
     while index < lines.len() {
         let line = lines[index];
         let trimmed = line.trim_start();
+        let code_indent = line.starts_with('\t') || line.starts_with("    ");
+        if indented_code {
+            if code_indent {
+                kinds.push(Kind::Verbatim);
+                index += 1;
+                continue;
+            }
+            if line.trim().is_empty() {
+                // Prázdný řádek uvnitř bloku: kód pokračuje, je-li další řádek zase odsazený.
+                let next = lines[index + 1..].iter().find(|l| !l.trim().is_empty());
+                if next.is_some_and(|l| l.starts_with('\t') || l.starts_with("    ")) {
+                    kinds.push(Kind::Verbatim);
+                    index += 1;
+                    continue;
+                }
+            }
+            indented_code = false;
+        }
+        if fence.is_none() && code_indent && after_blank && !in_list && !line.trim().is_empty() {
+            indented_code = true;
+            kinds.push(Kind::Verbatim);
+            index += 1;
+            continue;
+        }
+        if fence.is_none() && !line.trim().is_empty() {
+            let indent = line.len() - trimmed.len();
+            in_list = is_list_item(trimmed) || (in_list && indent >= 2);
+        }
+        after_blank = line.trim().is_empty();
         if let Some(open) = &fence {
             kinds.push(Kind::Verbatim);
             if trimmed.starts_with(open.as_str())
@@ -208,18 +247,31 @@ fn classify(lines: &[&str]) -> Vec<Kind> {
     kinds
 }
 
+/// Začíná řádek (bez odsazení) položkou seznamu: `- `, `* `, `+ `, `1. `, `1) `?
+fn is_list_item(trimmed: &str) -> bool {
+    let mut chars = trimmed.chars();
+    match chars.next() {
+        Some('-' | '*' | '+') => matches!(chars.next(), Some(' ' | '\t') | None),
+        Some(c) if c.is_ascii_digit() => {
+            let rest = trimmed.trim_start_matches(|c: char| c.is_ascii_digit());
+            rest.starts_with(". ") || rest.starts_with(") ")
+        }
+        _ => false,
+    }
+}
+
 /// ATX nadpis: 1–6 `#` a mezera (`#tag` je tag, ne nadpis).
 fn is_heading(line: &str) -> bool {
     let hashes = line.chars().take_while(|c| *c == '#').count();
     (1..=6).contains(&hashes) && line[hashes..].starts_with([' ', '\t'])
 }
 
-fn trim_trailing(line: &str) -> String {
+fn trim_trailing(line: &str, continues: bool) -> String {
     let trimmed = line.trim_end();
     let tail = &line[trimmed.len()..];
-    // Dvě mezery za textem jsou v Markdownu zalomení řádku.
-    if tail == "  " && !trimmed.is_empty() {
-        line.to_owned()
+    // Dvě a víc mezer za textem jsou v Markdownu zalomení řádku; zůstanou právě dvě.
+    if continues && tail.len() >= 2 && tail.bytes().all(|b| b == b' ') && !trimmed.is_empty() {
+        format!("{trimmed}  ")
     } else {
         trimmed.to_owned()
     }
@@ -254,8 +306,33 @@ mod tests {
     }
 
     #[test]
+    fn indented_code_is_left_alone() {
+        let rules = LintRules {
+            list_marker: Some('-'),
+            ..LintRules::default()
+        };
+        let text =
+            "Text\n\n    * kód   \n\n    další kód\t\n\nPo kódu  \n* položka\n    pokračování\n";
+        let out = lint(text, &rules, None).text;
+        assert_eq!(
+            out,
+            "Text\n\n    * kód   \n\n    další kód\t\n\nPo kódu  \n- položka\n    pokračování\n"
+        );
+    }
+
+    #[test]
+    fn three_or_more_trailing_spaces_stay_a_line_break() {
+        assert_eq!(run("a   \nb\n"), "a  \nb\n");
+        assert_eq!(run("a  \nb\n"), "a  \nb\n");
+        assert_eq!(run("a \nb\n"), "a\nb\n");
+        // Na konci odstavce a souboru zalomení nic neznamená.
+        assert_eq!(run("a   \n\nb   \n"), "a\n\nb\n");
+        assert_eq!(run("a\t\t\nb\n"), "a\nb\n");
+    }
+
+    #[test]
     fn trailing_spaces_blank_lines_and_final_newline() {
-        assert_eq!(run("a  \nb   \nc\t\n\n\n\nd\n\n\n"), "a  \nb\nc\n\nd\n");
+        assert_eq!(run("a  \nb   \nc\t\n\n\n\nd\n\n\n"), "a  \nb  \nc\n\nd\n");
         assert_eq!(run("a"), "a\n");
         assert_eq!(run(""), "");
         let rules = LintRules {
