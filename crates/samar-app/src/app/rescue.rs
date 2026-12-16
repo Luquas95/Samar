@@ -235,7 +235,7 @@ impl Samar {
         {
             let settings = samar_core::history::HistorySettings {
                 interval: std::time::Duration::ZERO,
-                keep_days: workspace.history_settings().keep_days,
+                ..workspace.history_settings()
             };
             let now = chrono::Local::now().naive_local();
             let _ =
@@ -259,7 +259,7 @@ impl Samar {
             if let Some(text) = samar_core::rescue::read(vault, path) {
                 let settings = samar_core::history::HistorySettings {
                     interval: std::time::Duration::ZERO,
-                    keep_days: workspace.history_settings().keep_days,
+                    ..workspace.history_settings()
                 };
                 let now = chrono::Local::now().naive_local();
                 let _ = samar_core::history::record(vault, path, None, &text, now, settings);
