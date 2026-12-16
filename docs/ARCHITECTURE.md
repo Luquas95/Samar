@@ -113,7 +113,7 @@ statblocks = false
   `highlightr`, `toolbar`, `edit-toolbar`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`,
   `templates`, `daily-notes`, `calendar`, `linter`, `history`, `meta-edit`, `note-composer`,
   `importer`, `scripts`, `declarative`, `extensions`, `math`, `mermaid`, `columns`, `timeline`,
-  `statblock`, `map`, `graph`.
+  `statblock`, `map`, `graph`, `zoom`, `folding`, `spellcheck`.
   Modul registruje (`register`) příkazy, panely, bloky a události; registr skryje příkazy
   a zkratky vypnutých modulů, jejich záložky panelu, a jejich bloky vykreslí jako kód. Za běhu
   se přepíná v paletě („Modul: zapnout/vypnout …“), změna se zapíše do `[modules]`.
@@ -305,6 +305,19 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
 - **IME a klávesnice:** čeština s diakritikou musí fungovat od prvního dne.
 - **Chování:** doplňování `[[`, Tab/Enter v tabulkách, pokračování seznamů, tlačítko
   kopírovat u kódu, Ctrl+K vloží blok kódu, barevné zvýraznění Alt+Shift+1–4.
+- **Zoom, skládání, pravopis** (#218, [ADR 0045](adr/0045-pravopis-hunspell-skladani-a-zoom.md)):
+  - *Zoom* (`app/zoom.rs`): Ctrl+kolečko (`Action::Zoom`), Ctrl+=/Ctrl++, Ctrl+- a Ctrl+0 mění
+    `Samar::zoom`, násobek velikosti písma z tématu pro všechny editory.
+  - *Skládání* (`Styler::section_range`, `list_range`, `section_folds`): nadpis skryje sekci
+    do dalšího nadpisu stejné nebo vyšší úrovně, položka seznamu víc odsazené řádky. Skryté
+    řádky mají výšku `COLLAPSED` ve všech režimech. Za sbaleným řádkem je `⋯` (klik rozbalí).
+    Kurzor ve skrytém řádku sbalení zruší (`unfold_around`). Ovládání: Alt+F (`fold-toggle`),
+    `fold-all`, `unfold-all` a kontextové menu.
+  - *Pravopis* (`app/spell.rs`): `hunspell -a` ze systému s jazyky ze `spellcheck.languages`
+    a osobním slovníkem `.samar/slovnik.txt`. `masked_lines` nahradí kód, odkazy, tagy, značky
+    a bloky mezerami se stejným počtem bajtů. Kontrola běží po otevření poznámky a po uložení.
+    `EditorState::misspellings` kreslí `Decor::Squiggle` jen tam, kde slovo na místě pořád je.
+    Návrhy a „Přidat do slovníku“ jsou v kontextovém menu.
 
 ## Skripty a rozšíření
 

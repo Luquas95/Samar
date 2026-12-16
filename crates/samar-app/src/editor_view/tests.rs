@@ -1869,3 +1869,129 @@ fn the_scrollbar_follows_and_moves_the_view() {
     state.apply(Action::ScrollTo(0.0));
     assert_eq!(state.scrollbar().map(|(start, _)| start), Some(0.0));
 }
+
+#[test]
+fn headings_fold_their_section_and_the_marker_unfolds_it() {
+    let text = "# A\ntext a\n## B\ntext b\n# C\ntext c";
+    let mut state = live(text);
+    state.set_folding(true);
+    state.apply(Action::Move(Motion::DocEnd, false));
+    // Kurzor na prvním řádku (nadpis A), sbalí se jeho sekce až po nadpis C.
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::FoldAtCursor);
+    for line in [1, 2, 3] {
+        assert!(state.layout_line_height(line) < 2.0, "řádek {line}");
+    }
+    assert_eq!(
+        state.layout_line_height(4),
+        state.layout_line_height(4).max(10.0)
+    );
+    assert_eq!(state.fold_state_at_cursor(), Some(true));
+    let marker = state
+        .decorations()
+        .into_iter()
+        .find_map(|decor| match decor {
+            Decor::Label {
+                text,
+                fold: Some(line),
+                ..
+            } if text == "⋯" => Some(line),
+            _ => None,
+        });
+    assert_eq!(marker, Some(0));
+    state.apply(Action::ToggleFold(0));
+    assert!(state.layout_line_height(2) > 2.0);
+}
+
+#[test]
+fn list_items_fold_their_children_and_the_cursor_inside_unfolds() {
+    let text = "- a\n  - a1\n  - a2\n- b";
+    let mut state = live(text);
+    state.set_folding(true);
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::FoldAtCursor);
+    assert!(state.layout_line_height(1) < 2.0);
+    assert!(state.layout_line_height(2) < 2.0);
+    assert!(state.layout_line_height(3) > 2.0);
+    // Šipka dolů sbalené položky přeskočí na další viditelný řádek.
+    state.apply(Action::Move(Motion::Down, false));
+    assert_eq!(state.editor().cursor().line, 3);
+    assert!(state.layout_line_height(1) < 2.0);
+    // Kurzor do skrytého řádku (šipkou doprava z konce položky) sbalení zruší.
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::Move(Motion::LineEnd, false));
+    state.apply(Action::Move(Motion::Right, false));
+    assert_eq!(state.editor().cursor().line, 1);
+    assert!(state.layout_line_height(1) > 2.0);
+}
+
+#[test]
+fn fold_all_and_disabled_folding() {
+    let text = "# A\nx\n# B\ny";
+    let mut state = live(text);
+    state.set_folding(true);
+    state.apply(Action::Move(Motion::DocEnd, false));
+    state.apply(Action::FoldAll(true));
+    assert!(state.layout_line_height(1) < 2.0);
+    // Kurzor na posledním řádku ho rozbalí; sekce A zůstane sbalená.
+    assert!(state.layout_line_height(3) > 2.0);
+    state.apply(Action::FoldAll(false));
+    assert!(state.layout_line_height(1) > 2.0);
+    state.set_folding(false);
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::FoldAtCursor);
+    assert!(state.layout_line_height(1) > 2.0);
+}
+
+#[test]
+fn misspellings_are_underlined_until_the_word_changes_and_can_be_replaced() {
+    let mut state = live("ahoj nejaky text");
+    state.set_misspellings(vec![(0, 5..11, "nejaky".into(), vec!["nějaký".into()])]);
+    let squiggles = || {
+        state
+            .decorations()
+            .iter()
+            .filter(|d| matches!(d, Decor::Squiggle(_)))
+            .count()
+    };
+    assert_eq!(squiggles(), 1);
+    state.apply(Action::Move(Motion::DocStart, false));
+    for _ in 0..7 {
+        state.apply(Action::Move(Motion::Right, false));
+    }
+    let found = state.misspelling_at_cursor().expect("slovo pod kurzorem");
+    assert_eq!(found.2, "nejaky");
+    state.replace_in_line(found.0, found.1, "nějaký");
+    assert_eq!(state.editor().text(), "ahoj nějaký text");
+    let squiggles = state
+        .decorations()
+        .iter()
+        .filter(|d| matches!(d, Decor::Squiggle(_)))
+        .count();
+    assert_eq!(squiggles, 0);
+}
+
+#[test]
+fn folding_and_wheel_zoom_survive_loading_another_note() {
+    let mut state = live("# A\ntext\n");
+    state.set_folding(true);
+    state.set_wheel_zoom(false);
+    state.load_text("# B\nobsah\n# C\n");
+    assert!(!state.wheel_zoom());
+    state.apply(Action::FoldAtCursor);
+    assert_eq!(state.fold_state_at_cursor(), Some(true));
+}
+
+#[test]
+fn hidden_list_items_draw_no_bullets() {
+    let mut state = live("- a\n  - b\n  - c\n- d\n");
+    state.set_folding(true);
+    state.apply(Action::FoldAtCursor);
+    state.apply(Action::Move(Motion::DocEnd, false));
+    let dots = state
+        .decorations()
+        .iter()
+        .filter(|decor| matches!(decor, Decor::Dot(_)))
+        .count();
+    assert_eq!(dots, 2, "jen viditelné položky a, d");
+}

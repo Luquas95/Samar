@@ -371,7 +371,7 @@ pub(super) fn command_label(action: &str) -> Option<String> {
 }
 
 /// Editační příkazy (#214): akce mapy kláves a popisek; vykoná je `keys::message`.
-pub(crate) const EDIT_COMMANDS: [(&str, &str); 17] = [
+pub(crate) const EDIT_COMMANDS: [(&str, &str); 23] = [
     ("move-line-up", "Editor: přesunout řádek nahoru"),
     ("move-line-down", "Editor: přesunout řádek dolů"),
     ("duplicate-line", "Editor: duplikovat řádek"),
@@ -389,6 +389,15 @@ pub(crate) const EDIT_COMMANDS: [(&str, &str); 17] = [
     ("list-numbered", "Seznam: číslovaný"),
     ("list-task", "Seznam: úkoly"),
     ("code-block", "Editor: blok kódu"),
+    (
+        "fold-toggle",
+        "Skládání: sbalit nebo rozbalit nadpis či položku",
+    ),
+    ("fold-all", "Skládání: sbalit všechny nadpisy"),
+    ("unfold-all", "Skládání: rozbalit vše"),
+    ("zoom-in", "Zoom: zvětšit text"),
+    ("zoom-out", "Zoom: zmenšit text"),
+    ("zoom-reset", "Zoom: výchozí velikost"),
 ];
 
 /// Příkazy formátování v paletě: zvýraznění, jeho odstranění a barvy textu.
@@ -877,12 +886,13 @@ impl Samar {
                 .shortcut_action()
                 .is_none_or(|a| self.action_enabled(a)),
             Target::Task(command) => self.action_enabled(command.shortcut_action()),
+            // Skládání a zoom patří modulům; ostatní editační příkazy jsou v jádru.
+            Target::Edit(action) => self.action_enabled(action),
             Target::Format(action) => match action {
                 FormatAction::Wrap(_) => true,
                 _ => self.module_on(super::modules::HIGHLIGHTR),
             },
             Target::Note(_)
-            | Target::Edit(_)
             | Target::Module(_)
             | Target::Emoji(_)
             | Target::Template(_)
