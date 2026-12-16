@@ -3452,4 +3452,85 @@ pub(crate) mod tests {
             "\u{feff}# Nadpis\r\n- a\r\n\r\n"
         );
     }
+
+    /// Měření práce na stisk klávesy a snímek (#228). Spuštění v release:
+    /// `cargo test --release -p samar-app -- --ignored --nocapture typing_frame_cost`.
+    #[test]
+    #[ignore = "měření výkonu, ne test"]
+    fn typing_frame_cost() {
+        use crate::editor_view::Motion;
+        use iced::Point;
+        use std::time::Instant;
+        let lines: String = (0..10_000)
+            .map(|i| match i % 10 {
+                0 => format!("## Nadpis {i}\n"),
+                3 => format!("- [ ] úkol {i} [[Odkaz {i}]] #tag\n"),
+                5 => format!("Odstavec **tučně** a [odkaz](https://example.com/{i}) a `kód`.\n"),
+                _ => format!("Běžný řádek textu číslo {i} s několika slovy navíc.\n"),
+            })
+            .collect();
+        let paragraph = "slovo [[Odkaz]] **tučně** ".repeat(800);
+        for (name, text) in [
+            ("10 000 řádků", lines),
+            ("odstavec 20 000 znaků", paragraph),
+        ] {
+            let (_dir, mut app) = open_vault_with(&[("a.md", &text)]);
+            app.open_note("a.md");
+            let _ = app.update(Message::Editor(Action::Resize(Size::new(800.0, 900.0))));
+            while app.editor.highlight_step() {}
+            let _ = app.update(Message::Editor(Action::Move(Motion::DocEnd, false)));
+            let n = 50u32;
+            let time = |label: &str, app: &mut Samar, f: &mut dyn FnMut(&mut Samar)| {
+                let start = Instant::now();
+                for _ in 0..n {
+                    f(app);
+                }
+                println!(
+                    "{name}: {label}: {:.3} ms",
+                    start.elapsed().as_secs_f64() * 1000.0 / f64::from(n)
+                );
+            };
+            time("stisk (update)", &mut app, &mut |app| {
+                let _ = app.update(Message::Editor(Action::Insert("x".into())));
+            });
+            time("stisk + počet slov", &mut app, &mut |app| {
+                let _ = app.update(Message::Editor(Action::Insert("x".into())));
+                let _ = app.word_count_text();
+            });
+            time("osnova", &mut app, &mut |app| {
+                let _ = app.editor.outline();
+            });
+            time("dekorace", &mut app, &mut |app| {
+                let _ = app.editor.decorations();
+            });
+            time("stisk + tvar kurzoru nad odkazem", &mut app, &mut |app| {
+                let _ = app.update(Message::Editor(Action::Insert("x".into())));
+                let _ = app
+                    .editor
+                    .has_parsed_link_at_point(Point::new(100.0, 100.0));
+            });
+            time("stisk + pohyb myši nad odkazem", &mut app, &mut |app| {
+                let _ = app.update(Message::Editor(Action::Insert("x".into())));
+                let _ = app.editor.link_at_point(Point::new(100.0, 100.0));
+            });
+            time("pohyb kurzoru", &mut app, &mut |app| {
+                let _ = app.update(Message::Editor(Action::Move(Motion::Left, false)));
+            });
+            let _ = app.update(Message::OpenFind { replace: false });
+            let _ = app.update(Message::FindInput("slovo".into()));
+            time("stisk s otevřeným hledáním", &mut app, &mut |app| {
+                let _ = app.update(Message::Editor(Action::Insert("x".into())));
+            });
+            app.close_find();
+            time("snímek (view + sazba + kreslení)", &mut app, &mut |app| {
+                let _ = app.update(Message::Editor(Action::Insert("x".into())));
+                let mut ui = iced_test::Simulator::with_size(
+                    Settings::default(),
+                    Size::new(1280.0, 900.0),
+                    app.view(),
+                );
+                let _ = ui.snapshot(&app.theme());
+            });
+        }
+    }
 }
