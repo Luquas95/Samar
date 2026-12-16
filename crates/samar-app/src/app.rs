@@ -2191,6 +2191,21 @@ pub(crate) mod tests {
         assert!(versions.iter().any(|v| v.read().unwrap() == "na disku"));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_rescue_copy_for_a_symlinked_note_is_ignored() {
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("tajne.md"), "mimo vault").unwrap();
+        let dir = vault_dir(&[(".samar/rescue/odkaz.md", "x")]);
+        std::os::unix::fs::symlink(outside.path().join("tajne.md"), dir.path().join("odkaz.md"))
+            .unwrap();
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        assert_eq!(app.prompt, None);
+        assert!(!dir.path().join(".samar/rescue/odkaz.md").exists());
+        assert!(!dir.path().join(".samar/history").exists());
+    }
+
     #[test]
     fn a_discarded_rescue_copy_stays_in_history() {
         let dir = vault_dir(&[("a.md", "na disku"), (".samar/rescue/a.md", "zachráněno")]);
