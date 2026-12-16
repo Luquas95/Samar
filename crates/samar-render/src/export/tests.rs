@@ -141,3 +141,51 @@ fn task_lists_have_checkboxes_instead_of_bullets() {
     assert_eq!(source.matches("#list(marker: [], ").count(), 2, "{source}");
     assert_eq!(source.matches("#list(").count(), 3, "{source}");
 }
+
+#[test]
+fn html_from_the_note_and_unsafe_links_never_become_markup() {
+    let note = "<script>alert(1)</script>\n\nText <img src=x onerror=alert(1)> a<br>b\n\n\
+                [zlo](javascript:alert(1)) [web](https://example.com) [kotva](#a) \
+                [data](data:text/html,x)\n\n```mermaid\ngraph LR\n  A[\"<script>x</script>\"] --> B\n```\n";
+    let html = to_html_fragment(note, &no_images);
+    assert!(!html.contains("<script"), "{html}");
+    assert!(!html.contains("<img src=x"), "{html}");
+    assert!(
+        html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+        "{html}"
+    );
+    assert!(html.contains("a<br>b"), "{html}");
+    assert!(
+        !html.contains("href=\"javascript:") && !html.contains("href=\"data:"),
+        "{html}"
+    );
+    assert!(html.contains("href=\"https://example.com\"") && html.contains("href=\"#a\""));
+    let (source, _) = to_typst(note, "T", &no_images);
+    assert!(
+        !source.contains("#link(\"javascript:")
+            && source.contains("#link(\"https://example.com\")")
+    );
+}
+
+#[test]
+fn only_safe_link_schemes_pass() {
+    for ok in [
+        "https://a.cz",
+        "mailto:a@b.cz",
+        "#kotva",
+        "Složka/a.md",
+        "a.md?x=1:2",
+    ] {
+        assert!(safe_link(ok), "{ok}");
+    }
+    for bad in [
+        "javascript:alert(1)",
+        " JavaScript:x",
+        "data:text/html,x",
+        "file:///etc/passwd",
+        "vbscript:x",
+        "obsidian://open",
+    ] {
+        assert!(!safe_link(bad), "{bad}");
+    }
+}

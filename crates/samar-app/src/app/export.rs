@@ -71,6 +71,28 @@ pub(crate) enum Exported {
     Cancelled,
 }
 
+/// Uloží PDF k tisku do nového souboru jen pro uživatele: ve složce běhu (`XDG_RUNTIME_DIR`,
+/// práva 0700), jinak v dočasné složce. Soubor vzniká výhradně (`O_EXCL`, práva 0600), takže
+/// cizí soubor ani symbolický odkaz se stejným názvem nic nepřepíše.
+fn print_file(name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    use std::io::Write as _;
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_dir())
+        .unwrap_or_else(std::env::temp_dir);
+    let stem = std::path::Path::new(name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("poznamka");
+    let mut file = tempfile::Builder::new()
+        .prefix(&format!("{stem}-tisk-"))
+        .suffix(".pdf")
+        .tempfile_in(dir)?;
+    file.write_all(bytes)?;
+    let (_, path) = file.keep().map_err(|e| e.error)?;
+    Ok(path)
+}
+
 async fn run(
     kind: NoteExport,
     text: String,
@@ -102,10 +124,7 @@ async fn run(
             Ok(Exported::Copied)
         }
         NoteExport::Print => {
-            let dir = std::env::temp_dir().join("samar-tisk");
-            std::fs::create_dir_all(&dir).map_err(|e| format!("Tisk: {e}"))?;
-            let path = dir.join(name);
-            std::fs::write(&path, bytes).map_err(|e| format!("Tisk: {e}"))?;
+            let path = print_file(&name, &bytes).map_err(|e| format!("Tisk: {e}"))?;
             crate::system::open_generated(&path)?;
             Ok(Exported::Printing(path))
         }
@@ -184,6 +203,29 @@ mod tests {
         assert!(vault_image(&vault, "/etc/hostname").is_none());
         assert!(vault_image(&vault, "https://example.com/a.png").is_none());
         assert!(vault_image(&vault, "Přílohy/chybi.png").is_none());
+    }
+
+    #[test]
+    fn print_files_are_new_private_files() {
+        let first = print_file("Plán.pdf", b"%PDF-1").unwrap();
+        let second = print_file("Plán.pdf", b"%PDF-2").unwrap();
+        assert_ne!(first, second, "každý tisk má vlastní soubor");
+        assert_eq!(std::fs::read(&first).unwrap(), b"%PDF-1");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&first).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "jen pro vlastníka");
+        }
+        assert!(
+            first
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("Plán-tisk-")
+        );
+        let _ = std::fs::remove_file(first);
+        let _ = std::fs::remove_file(second);
     }
 
     #[test]

@@ -8,8 +8,8 @@ use std::fmt::Write as _;
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Tag, TagEnd};
 
 use super::{
-    Images, callout_at, callout_color, callout_default_title, embed_width, events, paper_theme,
-    prepare,
+    Images, allowed_html, callout_at, callout_color, callout_default_title, embed_width, events,
+    paper_theme, prepare, safe_link,
 };
 use crate::math::{self, MathStyle};
 use crate::mermaid;
@@ -152,9 +152,17 @@ impl<'i> Mapper<'i> {
                         "<span class=\"internal-link\">",
                     )));
                 }
+                // Odkaz s nebezpečným schématem (`javascript:`…) zůstane jen textem.
+                Event::Start(Tag::Link { dest_url, .. }) if !safe_link(dest_url) => {
+                    self.links.push(true);
+                    out.push(Event::InlineHtml(CowStr::Borrowed("<span class=\"link\">")));
+                }
                 Event::Start(Tag::Link { .. }) => {
                     self.links.push(false);
                     out.push(events[i].clone());
+                }
+                Event::Html(html) | Event::InlineHtml(html) if !allowed_html(html) => {
+                    out.push(Event::Text(html.clone()));
                 }
                 Event::End(TagEnd::Link) => {
                     if self.links.pop() == Some(true) {
