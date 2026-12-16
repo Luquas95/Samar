@@ -67,13 +67,17 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
   - `tree.toml`: ikony a barvy souborů a složek ve stromu (viz [ADR 0011](adr/0011-ikony-a-barvy-ve-stromu.md))
   - `bookmarks.toml`: záložky (seznam cest poznámek), vzniká při první záložce
   - `history/`: verze poznámek (`history/<cesta poznámky>/<čas>.md`), smazatelné kdykoli
+  - `rescue/`: záchranné kopie neuloženého textu (`rescue/<cesta poznámky>`), po obnově zmizí
   - `cache/index.sqlite`: index, smazatelný kdykoli
   - `cache/recent.toml`: nedávno otevřené poznámky, smazatelné kdykoli
 - **Nedávné vaulty** jsou stav UI mimo vault: `~/.local/state/samar/recent-vaults.toml`
   (`$XDG_STATE_HOME`), nejvýše 10 položek.
 - **Zápis souborů** je atomický (dočasný soubor ve stejné složce + `rename`). Samar nikdy nepřepíše
   soubor, který se na disku změnil od posledního načtení nebo uložení; nabídne načtení z disku
-  nebo přepsání.
+  nebo přepsání. Přepsání nejdřív uloží verzi z disku do historie verzí.
+- **Záchranné kopie** (`.samar/rescue/<cesta>`, `samar_core::rescue`, ADR 0049) drží neuložený
+  text při konfliktu, při zavření okna bez uložení, při SIGTERM/SIGINT/SIGHUP (`signal-hook`)
+  a při pádu (panic hook). Po otevření vaultu je aplikace nabídne k obnově, po uložení se smažou.
 - **Poznámka** = `.md` soubor s volitelným YAML frontmatterem.
 - **Úkol** = řádek `- [ ]` / `- [x]` s volitelnými metadaty v textu
   (datum, opakování, priorita). Syntaxe je kompatibilní s pluginem Tasks (📅 🔁 ⏫ …).

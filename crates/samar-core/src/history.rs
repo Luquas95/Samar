@@ -48,9 +48,13 @@ impl Snapshot {
 /// Složka s historií poznámky `relative`. Žádná už existující část cesty nesmí být symbolický
 /// odkaz, aby zápis ani mazání nevedly mimo vault.
 fn dir_of(vault: &Vault, relative: &str) -> Result<PathBuf, String> {
-    let dir = vault
-        .resolve(&format!(".samar/history/{relative}"))
-        .map_err(|e| e.to_string())?;
+    inside_samar(vault, &format!(".samar/history/{relative}"))
+}
+
+/// Cesta `relative` uvnitř vaultu (pod `.samar/`), v jejíž existující části není symbolický
+/// odkaz.
+pub(crate) fn inside_samar(vault: &Vault, relative: &str) -> Result<PathBuf, String> {
+    let dir = vault.resolve(relative).map_err(|e| e.to_string())?;
     let mut path = vault.root().to_owned();
     for part in dir.strip_prefix(vault.root()).map_err(|e| e.to_string())? {
         path.push(part);

@@ -455,6 +455,39 @@ impl Samar {
                     self.link("Zrušit".into(), false, Message::PromptCancel),
                 ]);
             }
+            Prompt::ConfirmClose => {
+                body = body.push(self.label(
+                    "Poznámku nejde uložit (konflikt s diskem nebo chyba zápisu).",
+                    colors.warning,
+                ));
+                body = body.push(self.label(
+                    "Neuložený text je v záchranné kopii v .samar/rescue/ a po dalším \
+                     spuštění ho Samar nabídne k obnově.",
+                    colors.fg,
+                ));
+                body = body.push(row![
+                    self.link("Zavřít".into(), true, Message::PromptSubmit),
+                    self.link("Zpět k poznámce".into(), false, Message::PromptCancel),
+                ]);
+            }
+            Prompt::Rescue { path, more } => {
+                body = body.push(self.label("Obnovit neuložený text?", colors.muted));
+                let mut line =
+                    format!("Při minulém ukončení zůstal neuložený text poznámky „{path}“.");
+                if *more > 0 {
+                    line.push_str(&format!(" Dalších záchranných kopií: {more}."));
+                }
+                body = body.push(self.label(line, colors.fg));
+                body = body.push(row![
+                    self.link("Obnovit".into(), true, Message::PromptSubmit),
+                    self.link(
+                        "Zahodit (zůstane v historii)".into(),
+                        false,
+                        Message::RescueDiscard(path.clone())
+                    ),
+                    self.link("Později".into(), false, Message::PromptCancel),
+                ]);
+            }
             Prompt::ConfirmSync {
                 first,
                 lines,
