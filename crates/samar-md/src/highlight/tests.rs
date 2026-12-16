@@ -104,7 +104,11 @@ fn code_wikilinks_links_tags_highlight_strike_comment() {
         class_of("a %%skryto%% b", "%%skryto%%"),
         Some(Class::Comment)
     );
-    assert!(spans("číslo #123 a url https://x.cz/#kotva").is_empty());
+    assert!(
+        spans("číslo #123 a url https://x.cz/#kotva")
+            .iter()
+            .all(|(t, c, ..)| *c == Class::Link && t == "https://x.cz/#kotva")
+    );
     assert!(spans("x#y").is_empty());
 }
 
@@ -142,7 +146,12 @@ fn lists_tasks_quotes_and_rules() {
 
 #[test]
 fn escapes_and_prices_are_left_alone() {
-    assert!(spans(r"\*ne kurzíva\*").is_empty());
+    assert!(
+        spans(r"\*ne kurzíva\*")
+            .iter()
+            .all(|(t, c, ..)| t == "\\" && *c == Class::Marker)
+    );
+    assert_eq!(hidden(r"\*ne kurzíva\*"), vec!["\\", "\\"]);
     assert!(spans("Cena 5 $ a 10 $").is_empty());
     assert_eq!(
         class_of("vzorec $E=mc^2$ tady", "$E=mc^2$"),
@@ -935,4 +944,169 @@ fn a_step_that_stops_midway_invalidates_the_next_computed_line() {
         h.step(7, |i| edited[i].clone(), |i, m| got[i] = m);
     }
     assert_eq!(got, all_at_once(&edited));
+}
+
+/// Rozbor celého textu přes `Highlighter` (s pohledem na další řádek kvůli Setext).
+fn analyze_all(text: &str) -> Vec<LineMarks> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut highlighter = Highlighter::default();
+    highlighter.reset(lines.len());
+    let mut out: Vec<Option<LineMarks>> = vec![None; lines.len()];
+    highlighter.update(
+        0,
+        usize::MAX,
+        |i| lines[i].to_owned(),
+        |i, marks| out[i] = Some(marks),
+    );
+    out.into_iter().map(|m| m.expect("každý řádek")).collect()
+}
+
+#[test]
+fn bullets_are_marked_but_task_bullets_are_not() {
+    let line = "- položka";
+    assert_eq!(marks(line).bullet, Some(0..1));
+    assert_eq!(marks("  * hvězdička").bullet, Some(2..3));
+    assert_eq!(marks("+ plus").bullet, Some(0..1));
+    assert_eq!(marks("1. číslo").bullet, None);
+    assert_eq!(marks("- [ ] úkol").bullet, None);
+}
+
+#[test]
+fn plain_quotes_hide_markers_and_keep_depth() {
+    let m = marks("> > vnořená");
+    assert_eq!(m.quote, 2);
+    assert_eq!(hidden("> > vnořená"), vec![">", ">"]);
+    assert_eq!(marks("> [!note] T").quote, 0);
+    assert_eq!(marks("text").quote, 0);
+}
+
+#[test]
+fn setext_headings_use_the_next_line() {
+    let all = analyze_all("Nadpis\n===\n\nDruhý\n---\n\n- seznam\n---\n");
+    assert_eq!(all[0].heading, Some(1));
+    assert_eq!(all[1].hidden, vec![0..3]);
+    assert!(all[1].setext_underline);
+    assert_eq!(all[3].heading, Some(2));
+    assert_eq!(all[4].hidden, vec![0..3]);
+    // Pod položkou seznamu je `---` čára, ne nadpis.
+    assert_eq!(all[6].heading, None);
+    assert_eq!(all[7].block, Some(LineBlock::Rule));
+}
+
+#[test]
+fn setext_heading_follows_an_edit_of_the_underline() {
+    let mut lines = ["Nadpis".to_owned(), "text".to_owned()];
+    let mut highlighter = Highlighter::default();
+    highlighter.reset(2);
+    let mut out: Vec<Option<LineMarks>> = vec![None; 2];
+    highlighter.update(0, usize::MAX, |i| lines[i].clone(), |i, m| out[i] = Some(m));
+    assert_eq!(out[0].as_ref().and_then(|m| m.heading), None);
+    lines[1] = "===".to_owned();
+    highlighter.update(1, 1, |i| lines[i].clone(), |i, m| out[i] = Some(m));
+    assert_eq!(out[0].as_ref().and_then(|m| m.heading), Some(1));
+}
+
+#[test]
+fn indented_code_needs_a_blank_line_and_not_a_list() {
+    let all = analyze_all("text\n    ne kód\n\n    kód\n\tkód2\n\n- položka\n\n    pokračování\n");
+    assert!(!all[1].indented_code);
+    assert!(all[3].indented_code);
+    assert!(all[4].indented_code);
+    assert!(!all[8].indented_code);
+    let first = analyze_all("    kód na začátku\n");
+    assert!(first[0].indented_code);
+}
+
+#[test]
+fn autolinks_and_bare_urls() {
+    assert_eq!(
+        class_of("viz <https://example.org> tu", "https://example.org"),
+        Some(Class::Link)
+    );
+    assert_eq!(hidden("viz <https://example.org> tu"), vec!["<", ">"]);
+    assert_eq!(
+        class_of("<user@user.abc>", "user@user.abc"),
+        Some(Class::Link)
+    );
+    assert_eq!(
+        class_of("jdi na www.example.org.", "www.example.org"),
+        Some(Class::Link)
+    );
+    assert_eq!(
+        class_of("(viz https://a.cz/x)", "https://a.cz/x"),
+        Some(Class::Link)
+    );
+    assert_eq!(
+        class_of(
+            "https://cs.wikipedia.org/wiki/Rust_(jazyk) ok",
+            "https://cs.wikipedia.org/wiki/Rust_(jazyk)"
+        ),
+        Some(Class::Link)
+    );
+    assert!(spans("a <b> c").is_empty());
+}
+
+#[test]
+fn reference_links_and_definitions() {
+    let line = "viz [dokumentace][doc] a [tohle][]";
+    assert_eq!(class_of(line, "[dokumentace"), Some(Class::Link));
+    assert_eq!(hidden(line), vec!["[", "][doc]", "[", "][]"]);
+    let def = "[doc]: https://example.org \"Titulek\"";
+    assert_eq!(class_of(def, "[doc]:"), Some(Class::Marker));
+    assert_eq!(class_of(def, "https://example.org"), Some(Class::Link));
+    assert!(!marks(def).paragraph);
+    assert!(
+        marks("[^1]: poznámka")
+            .footnotes
+            .iter()
+            .any(|f| f.id == "1")
+    );
+}
+
+#[test]
+fn link_destinations_with_parentheses() {
+    let line = "[Rust](https://cs.wikipedia.org/wiki/Rust_(jazyk)) dál";
+    assert_eq!(
+        hidden(line),
+        vec!["[", "](https://cs.wikipedia.org/wiki/Rust_(jazyk))"]
+    );
+    let angle = "[a](<moje poznámka.md>) b";
+    assert_eq!(hidden(angle), vec!["[", "](<moje poznámka.md>)"]);
+}
+
+#[test]
+fn simple_html_formatting_tags() {
+    let line = "a <b>tučně</b> <em>kurzívou</em> <kbd>Ctrl</kbd> <s>pryč</s><br>";
+    let s = spans(line);
+    assert!(s.iter().any(|(t, _, bold, _)| t == "tučně" && *bold));
+    assert!(s.iter().any(|(t, _, _, italic)| t == "kurzívou" && *italic));
+    assert_eq!(class_of(line, "Ctrl"), Some(Class::Code));
+    assert_eq!(class_of(line, "pryč"), Some(Class::Strike));
+    assert_eq!(
+        hidden(line),
+        vec![
+            "<b>", "</b>", "<em>", "</em>", "<kbd>", "</kbd>", "<s>", "</s>"
+        ]
+    );
+    assert!(spans("<div>blok</div>").is_empty());
+}
+
+#[test]
+fn live_preview_fixture_renders_new_constructs() {
+    let text = include_str!("../../../../fixtures/vault/Live Preview.md");
+    let lines: Vec<&str> = text.lines().collect();
+    let all = analyze_all(text);
+    let at = |needle: &str| {
+        lines
+            .iter()
+            .position(|line| line.starts_with(needle))
+            .expect("řádek je v ukázce")
+    };
+    assert!(all[at("- Odrážka")].bullet.is_some());
+    assert_eq!(all[at("> > Vnořená")].quote, 2);
+    assert_eq!(all[at("Setext nadpis první")].heading, Some(1));
+    assert_eq!(all[at("Setext nadpis druhé")].heading, Some(2));
+    assert!(all[at("    fn odsazeny")].indented_code);
+    assert!(!all[at("[docs]:")].paragraph);
+    assert!(!all[at("Escapované")].hidden.is_empty());
 }

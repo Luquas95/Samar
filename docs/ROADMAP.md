@@ -117,7 +117,8 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [ ] Callouty `> [!note]`, sbalitelné
 
 ### 2.3 Režim čtení
-- [x] Plně vykreslený dokument
+- [x] Plně vykreslený dokument: Live Preview bez kurzoru a bez rozbalování do zdroje (stejná sazba,
+  žádný zvláštní renderer HTML; co neumí Live Preview, neumí ani čtení)
 - [x] Výchozí režim podle složky, vzoru nebo frontmatteru (Current View)
 
 ### 2.4 Odkazy
