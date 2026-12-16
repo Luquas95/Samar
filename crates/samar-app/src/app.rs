@@ -29,6 +29,7 @@ mod diagram;
 mod docs;
 mod docs_view;
 mod editor_menu;
+mod export;
 mod extensions;
 mod find;
 mod format;
@@ -340,6 +341,9 @@ pub(crate) enum Message {
     ExportDiagram(diagram::DiagramFormat),
     /// Diagram se uložil (cesta), uložení se zrušilo (`None`), nebo selhalo.
     DiagramExported(Result<Option<PathBuf>, String>),
+    /// Export aktivní poznámky do PDF/HTML, do schránky nebo k tisku (modul `export`).
+    ExportNote(export::NoteExport),
+    NoteExported(Result<export::Exported, String>),
     /// Extrahovat výběr do nové poznámky (dotaz na název).
     ExtractSelection,
     /// Dialog rychlé a hromadné úpravy vlastností.
@@ -1224,6 +1228,8 @@ impl Samar {
             Message::LintNote => self.lint_note(),
             Message::ExportDiagram(format) => return self.export_diagram(format),
             Message::DiagramExported(result) => self.diagram_exported(result),
+            Message::ExportNote(kind) => return self.export_note(kind),
+            Message::NoteExported(result) => self.note_exported(result),
             Message::ExtractSelection => return self.start_extract(),
             Message::OpenMetaEdit => return self.open_meta_edit(),
             Message::MetaEdit(message) => self.meta_edit_message(message),
