@@ -1112,6 +1112,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 shell.capture_event();
             }
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+                // Tvar kurzoru nad odkazem bere odkazy jen z rozboru pro tuto revizi; po
+                // úpravě je rozebere až pohyb myši (#228).
+                if self.state.mode() == EditorMode::Reading || local.ctrl {
+                    let _ = cursor
+                        .position_in(bounds)
+                        .and_then(|point| self.state.link_at_point(point));
+                }
                 if let Some(delay) = self.state.preview_delay() {
                     let point = cursor.position_in(bounds);
                     let span = point.and_then(|point| self.state.link_at_point(point));
@@ -1158,6 +1165,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                 local.shift = modifiers.shift();
                 local.ctrl = modifiers.control();
+                if local.ctrl {
+                    let _ = cursor
+                        .position_in(bounds)
+                        .and_then(|point| self.state.link_at_point(point));
+                }
             }
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key,
@@ -1378,7 +1390,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 || self.toc_at(point).is_some()
                 || self.query_task_at(point).is_some()
                 || self.script_hit_at(point).is_some()
-                || (follows_links && self.state.link_at_point(point).is_some())
+                || (follows_links && self.state.has_parsed_link_at_point(point))
         });
         let over_bar = self
             .scrollbar_rects(layout.bounds())
