@@ -18,7 +18,7 @@ use typst_layout::PagedDocument;
 
 /// Úvod zdroje: definice pomocných funkcí, které očekává výstup `mitex` (v balíčku `mitex` pro
 /// typst jsou, v crate ne).
-const PRELUDE: &str = r#"
+pub(crate) const PRELUDE: &str = r#"
 #let mitexdisplay(body) = math.display(body)
 #let mitexsqrt(..args) = {
   let a = args.pos()
@@ -142,7 +142,7 @@ pub fn latex_to_typst(latex: &str) -> Result<String, MathError> {
 
 /// `aligned(…)` z `mitex` není funkce typstu: zarovnání `&` a zalomení `\` řeší až rovnice,
 /// proto se obal odstraní (závorky se hledají s ohledem na vnoření a escapované `\(`).
-fn unwrap_aligned(typst: &str) -> String {
+pub(crate) fn unwrap_aligned(typst: &str) -> String {
     let trimmed = typst.trim();
     let Some(rest) = trimmed.strip_prefix("aligned(") else {
         return typst.to_owned();
@@ -245,6 +245,30 @@ pub fn render_math(latex: &str, style: MathStyle, scale: f32) -> Result<MathImag
         height: pixmap.height(),
         rgba: unpremultiply(pixmap.data()),
     })
+}
+
+/// Vysází vzorec a vrátí PNG s rozměry v bodech (pro export do HTML).
+pub fn render_math_png(
+    latex: &str,
+    style: MathStyle,
+    scale: f32,
+) -> Result<(Vec<u8>, f32, f32), MathError> {
+    let doc = compile(latex, style)?;
+    let page = doc
+        .pages()
+        .first()
+        .ok_or_else(|| MathError("prázdný dokument".to_owned()))?;
+    let scale = scale.max(0.5);
+    let options = typst_render::RenderOptions {
+        pixel_per_pt: typst::utils::Scalar::new(f64::from(scale)),
+        ..Default::default()
+    };
+    let pixmap = typst_render::render(page, &options);
+    let png = pixmap
+        .encode_png()
+        .map_err(|error| MathError(error.to_string()))?;
+    let size = page.frame.size();
+    Ok((png, size.x.to_pt() as f32, size.y.to_pt() as f32))
 }
 
 /// tiny-skia drží předmultiplikované barvy, obrázek v aplikaci čeká nepředmultiplikované.

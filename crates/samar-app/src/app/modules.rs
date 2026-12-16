@@ -64,6 +64,7 @@ pub(crate) const EXTENSIONS: &str = "extensions";
 pub(crate) const ZOOM: &str = "zoom";
 pub(crate) const FOLDING: &str = "folding";
 pub(crate) const SPELLCHECK: &str = "spellcheck";
+pub(crate) const EXPORT: &str = "export";
 
 /// Panely pravého panelu, které patří modulům.
 pub(crate) const PANEL_OUTLINE: &str = "outline";
@@ -877,6 +878,13 @@ fn zoom(ctx: &mut ModuleCtx) {
     ctx.command("zoom-reset", "Zoom: výchozí velikost", "Ctrl+0");
 }
 
+fn export(ctx: &mut ModuleCtx) {
+    ctx.command("export-pdf", "Export: poznámka do PDF…", "");
+    ctx.command("export-html", "Export: poznámka do HTML…", "");
+    ctx.command("copy-html", "Export: kopírovat poznámku jako HTML", "");
+    ctx.command("print-note", "Tisk: vytisknout poznámku…", "");
+}
+
 fn folding(ctx: &mut ModuleCtx) {
     ctx.command(
         "fold-toggle",
@@ -906,7 +914,7 @@ fn spellcheck(ctx: &mut ModuleCtx) {
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 47] = [
+    let all: [(bool, Builtin); 48] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -1466,6 +1474,18 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                     &[],
                 ),
                 register: spellcheck,
+            },
+        ),
+        (
+            cfg!(feature = "export"),
+            Builtin {
+                manifest: manifest(
+                    EXPORT,
+                    "Export a tisk",
+                    "Export poznámky do PDF a HTML, kopírování jako HTML a tisk přes PDF.",
+                    &[],
+                ),
+                register: export,
             },
         ),
     ];
