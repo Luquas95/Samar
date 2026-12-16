@@ -339,7 +339,7 @@ impl<'i, 'e> Writer<'i, 'e> {
                 } else {
                     dest_url.to_string()
                 };
-                if url.starts_with('#') || url.is_empty() {
+                if url.starts_with('#') || url.is_empty() || !super::safe_link(&url) {
                     self.open("#text(fill: rgb(\"#1a5fb4\"))[", "]");
                 } else {
                     self.open(&format!("#link({})[", string(&url)), "]");

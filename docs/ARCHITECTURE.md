@@ -325,7 +325,8 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
     (`system::copy_html`).
   - *PDF* (`to_pdf`, `to_typst`): události se převedou na zdroj typstu (text jen v literálech
     `#"…"`), obrázky a diagramy jsou virtuální soubory, výstup dá `typst-pdf`.
-  - *Tisk*: PDF v dočasné složce otevře systémový prohlížeč PDF.
+  - *Tisk*: PDF v novém souboru jen pro uživatele (`XDG_RUNTIME_DIR`) otevře systémový prohlížeč PDF.
+  - HTML z poznámky (kromě `<br>`) a odkazy s jiným schématem než http(s)/mailto/tel/ftp jsou v exportu jen text.
 
 ## Skripty a rozšíření
 
