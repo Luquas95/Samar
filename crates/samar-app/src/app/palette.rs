@@ -105,6 +105,7 @@ pub(crate) enum Command {
     CopyHtml,
     PrintNote,
     MergeNote,
+    UndoBulk,
     ExtractSelection,
     MetaEdit,
     ImportData,
@@ -129,7 +130,7 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 56] = [
+    pub(crate) const ALL: [Self; 57] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -165,6 +166,7 @@ impl Command {
         Self::CopyHtml,
         Self::PrintNote,
         Self::MergeNote,
+        Self::UndoBulk,
         Self::ExtractSelection,
         Self::MetaEdit,
         Self::ImportData,
@@ -225,6 +227,7 @@ impl Command {
             Self::CopyHtml => "Export: kopírovat poznámku jako HTML",
             Self::PrintNote => "Tisk: vytisknout poznámku…",
             Self::MergeNote => "Poznámka: sloučit do jiné…",
+            Self::UndoBulk => "Vrátit poslední hromadnou operaci",
             Self::ExtractSelection => "Poznámka: extrahovat výběr do nové…",
             Self::MetaEdit => "Vlastnosti: rychlá a hromadná úprava…",
             Self::ImportData => "Import: JSON/CSV do poznámek…",
@@ -284,6 +287,7 @@ impl Command {
             Self::CopyHtml => "copy-html",
             Self::PrintNote => "print-note",
             Self::MergeNote => "note-merge",
+            Self::UndoBulk => "undo-bulk",
             Self::ExtractSelection => "note-extract",
             Self::MetaEdit => "meta-edit",
             Self::ImportData => "import-data",
@@ -346,6 +350,7 @@ impl Command {
             Self::CopyHtml => Message::ExportNote(NoteExport::CopyHtml),
             Self::PrintNote => Message::ExportNote(NoteExport::Print),
             Self::MergeNote => Message::OpenOverlay(OverlayKind::MergeTarget),
+            Self::UndoBulk => Message::UndoBulk,
             Self::ExtractSelection => Message::ExtractSelection,
             Self::MetaEdit => Message::OpenMetaEdit,
             Self::ImportData => Message::OpenImporter,

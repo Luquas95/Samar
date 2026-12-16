@@ -23,6 +23,7 @@ use crate::{icon, style};
 mod attachments;
 mod bars;
 mod board;
+mod bulk;
 mod completion;
 mod daily;
 mod diagram;
@@ -284,6 +285,8 @@ pub(crate) enum Message {
     OpenAgentView,
     /// Synchronizovat vault přes WebDAV teď.
     SyncNow,
+    /// „Vrátit poslední hromadnou operaci“.
+    UndoBulk,
     /// Okno změnilo velikost (kompaktní rozložení pro telefony).
     WindowSized(Size),
     /// Vysune šuplík (kompaktní rozložení), `None` ho zavře.
@@ -422,6 +425,13 @@ pub(crate) enum Prompt {
         first: bool,
         lines: Vec<String>,
         deletes: Vec<String>,
+    },
+    /// Náhled hromadné operace s potvrzením (ADR 0048).
+    ConfirmBulk {
+        title: String,
+        lines: Vec<String>,
+        action: bulk::BulkAction,
+        plan: samar_index::BulkPlan,
     },
 }
 
@@ -1059,6 +1069,7 @@ impl Samar {
             }
             Message::OpenAgentView => self.open_agent_view(),
             Message::SyncNow => self.sync_start(true),
+            Message::UndoBulk => self.undo_bulk(),
             Message::OpenMediaView => self.open_media_view(),
             Message::AgentRewrite => self.agent_rewrite(),
             Message::JiraRefresh => self.jira_refresh(),
@@ -2387,12 +2398,67 @@ pub(crate) mod tests {
             "viz [[Cíl/b]]"
         );
 
+        // Přesun, který přepisuje odkaz v jiné poznámce, čeká na potvrzení.
         drag(&mut app, "Cíl/b.md", "Jiná");
+        assert!(
+            matches!(&app.prompt, Some(Prompt::ConfirmBulk { lines, .. })
+                if lines.iter().any(|l| l == "a.md"))
+        );
+        assert!(dir.path().join("Cíl/b.md").is_file());
+        let _ = app.update(Message::PromptSubmit);
         assert_eq!(
             fs::read_to_string(dir.path().join("a.md")).unwrap(),
             "viz [[Jiná/b]]"
         );
-        assert_eq!(app.notice, None);
+        assert!(dir.path().join("Jiná/b.md").is_file());
+
+        // Zrušení náhledu nic nezmění, vrácení obrátí přesun i odkaz.
+        drag(&mut app, "Jiná/b.md", "");
+        let _ = app.update(Message::PromptCancel);
+        assert!(dir.path().join("Jiná/b.md").is_file());
+        let _ = app.update(Message::UndoBulk);
+        assert!(dir.path().join("Cíl/b.md").is_file());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a.md")).unwrap(),
+            "viz [[Cíl/b]]"
+        );
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.starts_with("Vráceno"))
+        );
+    }
+
+    #[test]
+    fn a_bulk_rewrite_leaves_a_version_in_history_for_every_note() {
+        let (dir, mut app) = open_vault_with(&[
+            ("Samar.md", "x"),
+            ("a.md", "[[Samar]]"),
+            ("b.md", "[[Samar]] b"),
+        ]);
+        app.workspace.as_mut().unwrap().set_history(true);
+        let _ = app.update(Message::MenuPick(MenuItem::Rename, "Samar.md".into()));
+        let _ = app.update(Message::PromptInput("Projekt".into()));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(matches!(app.prompt, Some(Prompt::ConfirmBulk { .. })));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(dir.path().join("Projekt.md").is_file());
+        let vault = app.workspace.as_ref().unwrap().vault().clone();
+        for (path, before, after) in [
+            ("a.md", "[[Samar]]", "[[Projekt]]"),
+            ("b.md", "[[Samar]] b", "[[Projekt]] b"),
+        ] {
+            let versions = samar_core::history::snapshots(&vault, path);
+            let texts: Vec<String> = versions.iter().map(|v| v.read().unwrap()).collect();
+            assert_eq!(texts, [after, before], "{path}");
+        }
+        assert!(app.workspace.as_ref().unwrap().last_bulk().is_some());
+        // Přejmenování bez odkazů jinde proběhne hned, bez náhledu.
+        let _ = app.update(Message::MenuPick(MenuItem::Rename, "a.md".into()));
+        let _ = app.update(Message::PromptInput("c".into()));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(app.prompt.is_none());
+        assert!(dir.path().join("c.md").is_file());
     }
 
     #[test]
@@ -3023,6 +3089,13 @@ pub(crate) mod tests {
         meta(&mut app, meta::MetaMessage::RenameStart);
         meta(&mut app, meta::MetaMessage::RenameInput("#nové".into()));
         meta(&mut app, meta::MetaMessage::RenameSubmit);
+        // Náhled ukáže obě poznámky a zatím nic nezapíše.
+        assert!(
+            matches!(&app.prompt, Some(Prompt::ConfirmBulk { lines, .. })
+                if lines.iter().any(|l| l == "a.md, b.md"))
+        );
+        assert_eq!(app.editor.editor().text(), "#staré text");
+        let _ = app.update(Message::PromptSubmit);
         assert_eq!(app.editor.editor().text(), "#nové text");
         assert!(
             fs::read_to_string(dir.path().join("b.md"))

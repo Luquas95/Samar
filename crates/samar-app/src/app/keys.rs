@@ -225,6 +225,7 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "graph-view" => Message::OpenGraphView,
         "agent-view" => Message::OpenAgentView,
         "sync-now" => Message::SyncNow,
+        "undo-bulk" => Message::UndoBulk,
         "ai-rewrite" => Message::AgentRewrite,
         "jira-refresh" => Message::JiraRefresh,
         "media-import" => Message::OpenMediaView,

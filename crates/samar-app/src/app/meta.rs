@@ -79,7 +79,7 @@ pub(crate) struct Meta {
     files: Vec<String>,
     files_request: u64,
     /// Nový název vybraného tagu, když se přejmenovává.
-    renaming: Option<String>,
+    pub(super) renaming: Option<String>,
 }
 
 /// Uzel stromu tagů: celé jméno, poslední část, počet poznámek a zda má podtagy.
@@ -306,27 +306,24 @@ impl Samar {
         let Some(workspace) = &mut self.workspace else {
             return;
         };
-        match workspace.rename_tag(&old, &new, &mut self.editor) {
-            Ok(count) => {
+        match workspace.plan_rename_tag(&old, &new, &mut self.editor) {
+            Ok(plan) => {
                 let new = new.trim().trim_start_matches('#').to_owned();
                 let merged = self
                     .meta
                     .tags
                     .iter()
                     .any(|tag| tag.name.eq_ignore_ascii_case(&new));
-                self.notice = Some(format!(
-                    "Tag #{old} {} #{new} v {}.",
-                    if merged {
-                        "sloučen s"
-                    } else {
-                        "přejmenován na"
-                    },
-                    super::bars::plural(count, "poznámce", "poznámkách", "poznámkách")
-                ));
-                self.meta.renaming = None;
-                self.meta.selected = Some(new);
-                self.autosave.clear();
-                self.refresh_tags();
+                let title = if merged {
+                    format!("Sloučit tag #{old} s #{new}?")
+                } else {
+                    format!("Přejmenovat tag #{old} na #{new}?")
+                };
+                self.confirm_bulk(
+                    &title,
+                    super::bulk::BulkAction::RenameTag { old, new },
+                    plan,
+                );
             }
             Err(error) => self.notice = Some(error),
         }

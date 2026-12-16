@@ -498,6 +498,16 @@ impl Samar {
                     self.link("Zrušit".into(), false, Message::PromptCancel),
                 ]);
             }
+            Prompt::ConfirmBulk { title, lines, .. } => {
+                body = body.push(self.label(title.clone(), colors.muted));
+                for line in lines {
+                    body = body.push(self.label(line.clone(), colors.fg));
+                }
+                body = body.push(row![
+                    self.link("Provést".into(), true, Message::PromptSubmit),
+                    self.link("Zrušit".into(), false, Message::PromptCancel),
+                ]);
+            }
             Prompt::Style { path } => {
                 body = body.push(self.label("Ikona", colors.muted));
                 let mut icons = row![].spacing(6);
