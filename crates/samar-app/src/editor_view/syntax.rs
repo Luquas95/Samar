@@ -386,6 +386,11 @@ fn attrs_list(
             let clear = with_metrics(plain()).color(TextColor::rgba(0, 0, 0, 0));
             list.add_span(task.range.clone(), &clear);
         }
+        // Odrážka seznamu: místo `-`, `*`, `+` se kreslí tečka (viz `Decor::Dot`).
+        if let Some(bullet) = &marks.bullet {
+            let clear = with_metrics(plain()).color(TextColor::rgba(0, 0, 0, 0));
+            list.add_span(bullet.clone(), &clear);
+        }
         for range in &marks.hidden {
             let hidden = family
                 .attrs()
@@ -604,7 +609,13 @@ impl Styler {
                 TablePart::Formula => Some(COLLAPSED),
                 TablePart::Header | TablePart::Body => None,
             });
+            let underline = self
+                .marks
+                .get(line)
+                .is_some_and(|marks| marks.setext_underline)
+                .then_some(COLLAPSED);
             comment
+                .or(underline)
                 .or(table_line)
                 .or_else(|| {
                     self.image(line, env)
