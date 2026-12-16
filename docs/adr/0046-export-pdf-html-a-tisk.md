@@ -44,9 +44,14 @@ Možnosti:
    - Obrázky hledá aplikace stejně jako editor (`Vault::find_file`, jen uvnitř vaultu). Obrázky
      z internetu se nestahují a zůstane jen jejich název.
    - Fonty jsou vestavěné (`typst-assets`), papír A4.
-4. **Tisk** vytvoří PDF v dočasné složce a otevře ho v systémovém prohlížeči PDF, odkud jde
+4. **HTML z poznámky** se do exportu nepřenese: kromě `<br>` se vypíše jako text, takže
+   `<script>` ani atributy `on…` v exportovaném souboru ani ve schránce nic nespustí. Odkazy
+   zůstanou odkazy jen s kotvou, relativní cestou nebo schématem `http`, `https`, `mailto`,
+   `tel` a `ftp`; `javascript:`, `data:`, `file:` a vlastní schémata jsou jen text (v HTML i PDF).
+5. **Tisk** vytvoří PDF v novém souboru jen pro uživatele (`XDG_RUNTIME_DIR`, jinak dočasná
+   složka; vzniká výhradně s právy 0600) a otevře ho v systémovém prohlížeči PDF, odkud jde
    vytisknout. Samar nemá vlastní tiskový dialog a neposílá nic na tiskárnu bez potvrzení.
-5. Všechno je modul `export` (Cargo feature `export`). Příkazy jsou `export-pdf`, `export-html`,
+6. Všechno je modul `export` (Cargo feature `export`). Příkazy jsou `export-pdf`, `export-html`,
    `copy-html` a `print-note`, v paletě i v mapě kláves, bez výchozí zkratky (Ctrl+P je paleta).
 
 ## Důsledky

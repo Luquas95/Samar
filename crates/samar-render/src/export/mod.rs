@@ -74,6 +74,32 @@ const CALLOUT_END: char = '\u{E001}';
 const MARK_OPEN: &str = "<mark class=\"samar-mark\">";
 const MARK_CLOSE: &str = "</mark>";
 
+/// Smí se odkaz s touto adresou dostat do exportu jako odkaz? Jen kotva, relativní cesta
+/// a bezpečná schémata; `javascript:`, `data:`, `file:` a vlastní obslužné programy zůstanou textem.
+pub(crate) fn safe_link(url: &str) -> bool {
+    let url = url.trim();
+    if url.chars().any(char::is_control) {
+        return false;
+    }
+    match url.split_once(':') {
+        Some((scheme, _)) if !scheme.contains(['/', '?', '#']) => matches!(
+            scheme.to_ascii_lowercase().as_str(),
+            "http" | "https" | "mailto" | "tel" | "ftp"
+        ),
+        _ => true,
+    }
+}
+
+/// Převezme export HTML z poznámky? Jen zalomení řádku a vlastní značky zvýraznění; ostatní
+/// (`<script>`, `<iframe>`, atributy `on…`) se vypíše jako text.
+pub(crate) fn allowed_html(html: &str) -> bool {
+    matches!(
+        html.trim().to_ascii_lowercase().as_str(),
+        "<br>" | "<br/>" | "<br />"
+    ) || html == MARK_OPEN
+        || html == MARK_CLOSE
+}
+
 /// Text poznámky připravený k rozboru: bez komentářů `%% %%` a s označenými hlavičkami
 /// calloutů (`> [!tip] Titulek` → `> \u{E000}tip\u{E001}Titulek` a prázdný řádek citace, aby
 /// titulek byl samostatný odstavec). Bloky kódu zůstanou beze změny.
