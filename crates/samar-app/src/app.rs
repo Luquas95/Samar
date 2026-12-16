@@ -855,7 +855,14 @@ impl Samar {
             Message::SpellFix(line, range, with) => {
                 self.editor_menu = None;
                 self.editor.request_focus();
+                let before = self.editor.editor().revision();
                 self.replace_misspelling(line, range, &with);
+                // Oprava z menu je úprava jako psaní: uloží ji autosave.
+                if self.editor.editor().revision() != before
+                    && self.workspace.as_ref().is_some_and(Workspace::can_autosave)
+                {
+                    self.autosave.touch(Instant::now());
+                }
             }
             Message::LearnWord(word) => {
                 self.editor_menu = None;
@@ -1959,6 +1966,20 @@ pub(crate) mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "Příliš žluťoučký kůň");
         assert!(!app.autosave.is_pending());
         assert!(!app.title().ends_with('*'));
+    }
+
+    #[test]
+    fn a_spelling_fix_from_the_menu_is_autosaved() {
+        let dir = vault_dir(&[("a.md", "Je to chiba.")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        app.open_note("a.md");
+        let file = dir.path().join("a.md");
+
+        let _ = app.update(Message::SpellFix(0, 6..11, "chyba".to_owned()));
+        assert!(app.autosave.is_pending());
+        let _ = app.update(Message::Tick(Instant::now() + Duration::from_secs(2)));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "Je to chyba.");
     }
 
     #[test]

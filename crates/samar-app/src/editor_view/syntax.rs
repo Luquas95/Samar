@@ -799,6 +799,11 @@ impl Styler {
         true
     }
 
+    /// Je skládání nadpisů a položek zapnuté?
+    pub fn folding(&self) -> bool {
+        self.folding
+    }
+
     /// Zapne nebo vypne skládání nadpisů a položek; vypnutí všechno rozbalí.
     pub fn set_folding(&mut self, buffer: &mut Buffer, env: &Env, on: bool) {
         self.folding = on;

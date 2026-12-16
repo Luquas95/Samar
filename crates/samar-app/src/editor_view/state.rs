@@ -807,7 +807,12 @@ impl EditorState {
         };
         fresh.preview_delay = self.preview_delay;
         fresh.editor.set_indent_spaces(self.editor.indent_spaces());
+        // Volby modulů (skládání, zoom kolečkem) platí i pro další načtený dokument.
+        fresh.wheel_zoom = self.wheel_zoom;
         fresh.resize(self.viewport);
+        if self.styler.folding() {
+            fresh.set_folding(true);
+        }
         fresh
     }
 
@@ -2358,7 +2363,9 @@ impl EditorState {
                 _ => flush_bar(&mut bar, &mut out),
             }
 
+            // Sbalený (skrytý) řádek nemá odrážku ani pruh citace.
             if self.styler.rendered(line)
+                && run.line_height >= 2.0
                 && let Some(marks) = self.styler.marks(line)
             {
                 self.line_marks_decorations(&run, marks, &mut code_panel, &mut out);
