@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 use iced::advanced::graphics::text::cosmic_text::{
@@ -113,6 +113,12 @@ pub enum Action {
     Script(ScriptHit),
     /// Klik na hlavičku calloutu: sbalí nebo rozbalí ho. `line` je řádek hlavičky.
     ToggleFold(usize),
+    /// Sbalí nebo rozbalí nadpis či položku na řádku kurzoru (jinak sekci, ve které kurzor je).
+    FoldAtCursor,
+    /// Sbalí všechny nadpisy (`true`), nebo všechno rozbalí.
+    FoldAll(bool),
+    /// Ctrl+kolečko: kladné zvětší text, záporné zmenší (obslouží aplikace).
+    Zoom(f32),
     /// Ctrl+K: vloží blok kódu, s výběrem ho obalí.
     CodeBlock,
     /// Alt+↑ / Alt+↓: přesun řádků výběru (`true` nahoru).
@@ -185,6 +191,8 @@ pub enum Decor {
     Grid(Rectangle),
     Panel(Rectangle),
     Bar(Rectangle, Tone),
+    /// Podtržení neznámého slova (kontrola pravopisu).
+    Squiggle(Rectangle),
     Label {
         rect: Rectangle,
         text: String,
@@ -400,6 +408,11 @@ impl FamilySpec {
 /// změněné řádky podle [`LineEdit`], takže psaní nezávisí na délce dokumentu.
 #[derive(Debug)]
 pub struct EditorState {
+    /// Ctrl+kolečko mění zoom (modul Zoom textu), jinak posouvá.
+    wheel_zoom: bool,
+    /// Neznámá slova z kontroly pravopisu: řádek, bajty, slovo, návrhy. Po úpravě textu se
+    /// kreslí jen ta, jejichž slovo na místě pořád je.
+    misspellings: Vec<(usize, Range<usize>, String, Vec<String>)>,
     editor: Editor,
     buffer: Arc<Buffer>,
     family: FamilySpec,
@@ -589,6 +602,8 @@ impl EditorState {
         }
 
         let mut state = Self {
+            misspellings: Vec::new(),
+            wheel_zoom: true,
             editor,
             buffer: Arc::new(buffer),
             family,
@@ -792,7 +807,12 @@ impl EditorState {
         };
         fresh.preview_delay = self.preview_delay;
         fresh.editor.set_indent_spaces(self.editor.indent_spaces());
+        // Volby modulů (skládání, zoom kolečkem) platí i pro další načtený dokument.
+        fresh.wheel_zoom = self.wheel_zoom;
         fresh.resize(self.viewport);
+        if self.styler.folding() {
+            fresh.set_folding(true);
+        }
         fresh
     }
 
@@ -1154,6 +1174,18 @@ impl EditorState {
                 });
                 self.styler = styler;
             }
+            Action::FoldAtCursor => self.fold_at_cursor(),
+            Action::FoldAll(fold) => {
+                let mut styler = std::mem::take(&mut self.styler);
+                let env = self.env();
+                self.with_buffer(|buffer, fs, _, _| {
+                    if styler.fold_all(buffer, &env, fold) {
+                        styler.align_tables(buffer, fs, &env);
+                        buffer.shape_until_scroll(fs, false);
+                    }
+                });
+                self.styler = styler;
+            }
             Action::ToggleTask(index) => {
                 let today = chrono::Local::now().date_naive();
                 self.toggle_task(index, today);
@@ -1197,7 +1229,7 @@ impl EditorState {
                 self.apply(Action::Insert(text));
             }
             // Obstarává aplikace (soubory a schránka), editor sám nic nedělá.
-            Action::PasteImage | Action::DropFile { .. } => {}
+            Action::PasteImage | Action::DropFile { .. } | Action::Zoom(_) => {}
             Action::DropSelection { point, copy } => {
                 let index = self.index_at(point);
                 let range = self.editor.selection().range();
@@ -1333,6 +1365,46 @@ impl EditorState {
             editor.replace_range(end..end, &inserted);
             editor.set_selection(caret, caret);
         });
+    }
+
+    /// Sbalí nebo rozbalí nadpis či položku u kurzoru; kurzor ze sbalené sekce přejde na její
+    /// nadpis.
+    fn fold_at_cursor(&mut self) {
+        let line = self.cursor_line();
+        let Some(target) = self.styler.fold_target(&self.buffer, line) else {
+            return;
+        };
+        if target != line {
+            let index = self.index_of(Cursor::new(target, 0));
+            self.select_range(index..index);
+        }
+        self.apply(Action::ToggleFold(target));
+    }
+
+    /// Má Ctrl+kolečko měnit zoom (modul Zoom textu), nebo posouvat?
+    pub fn set_wheel_zoom(&mut self, on: bool) {
+        self.wheel_zoom = on;
+    }
+
+    pub fn wheel_zoom(&self) -> bool {
+        self.wheel_zoom
+    }
+
+    /// Jde u kurzoru něco sbalit? `Some(true)`, když je to už sbalené.
+    pub fn fold_state_at_cursor(&self) -> Option<bool> {
+        let target = self.styler.fold_target(&self.buffer, self.cursor_line())?;
+        Some(self.styler.is_section_folded(target))
+    }
+
+    /// Zapne nebo vypne skládání nadpisů a položek (modul Skládání).
+    pub fn set_folding(&mut self, on: bool) {
+        let mut styler = std::mem::take(&mut self.styler);
+        let env = self.env();
+        self.with_buffer(|buffer, fs, _, _| {
+            styler.set_folding(buffer, &env, on);
+            buffer.shape_until_scroll(fs, false);
+        });
+        self.styler = styler;
     }
 
     /// Řádek primárního kurzoru.
@@ -2036,6 +2108,113 @@ impl EditorState {
 
     /// Dekorace vykreslených bloků na viditelných řádcích (čára, orámování kódu, pruh a popisky
     /// calloutů, shrnutí frontmatteru).
+    /// Neznámé slovo na místě, kde ho kontrola našla (po úpravě se už posunuté slovo nekreslí).
+    fn live_misspelling(
+        &self,
+        index: usize,
+    ) -> Option<&(usize, Range<usize>, String, Vec<String>)> {
+        let entry = self.misspellings.get(index)?;
+        let (line, range, word, _) = entry;
+        let text = self.editor.buffer().line_text(*line);
+        (text.get(range.clone()) == Some(word.as_str())).then_some(entry)
+    }
+
+    /// Podtržení neznámých slov ve viditelných řádcích.
+    fn spelling_decorations(&self, out: &mut Vec<Decor>) {
+        if self.misspellings.is_empty() {
+            return;
+        }
+        let mut by_line: BTreeMap<usize, Vec<Range<usize>>> = BTreeMap::new();
+        for index in 0..self.misspellings.len() {
+            if let Some((line, range, ..)) = self.live_misspelling(index) {
+                by_line.entry(*line).or_default().push(range.clone());
+            }
+        }
+        for run in self.buffer.layout_runs() {
+            let Some(ranges) = by_line.get(&run.line_i) else {
+                continue;
+            };
+            if run.line_height < 2.0 {
+                continue;
+            }
+            for range in ranges {
+                let glyphs = || {
+                    run.glyphs
+                        .iter()
+                        .filter(|g| g.start >= range.start && g.end <= range.end)
+                };
+                let (Some(left), Some(right)) = (
+                    glyphs().map(|g| g.x).reduce(f32::min),
+                    glyphs().map(|g| g.x + g.w).reduce(f32::max),
+                ) else {
+                    continue;
+                };
+                let y = run.line_top + run.line_height - self.size * 0.2;
+                out.push(Decor::Squiggle(Rectangle::new(
+                    Point::new(left, y),
+                    Size::new(right - left, 1.5),
+                )));
+            }
+        }
+    }
+
+    /// Výsledek kontroly pravopisu.
+    pub fn set_misspellings(&mut self, found: Vec<(usize, Range<usize>, String, Vec<String>)>) {
+        self.misspellings = found;
+    }
+
+    pub fn has_misspellings(&self) -> bool {
+        !self.misspellings.is_empty()
+    }
+
+    /// Neznámé slovo pod kurzorem: řádek, bajty, slovo a návrhy.
+    pub fn misspelling_at_cursor(&self) -> Option<(usize, Range<usize>, String, Vec<String>)> {
+        let cursor = self.editor.cursor();
+        let text = self.editor.buffer().line_text(cursor.line);
+        let byte: usize = text.chars().take(cursor.column).map(char::len_utf8).sum();
+        (0..self.misspellings.len())
+            .filter_map(|index| self.live_misspelling(index))
+            .find(|(line, range, ..)| {
+                *line == cursor.line && range.start <= byte && byte <= range.end
+            })
+            .cloned()
+    }
+
+    /// Nahradí bajty `range` řádku `line` textem `with` (jedna vratná úprava).
+    pub fn replace_in_line(&mut self, line: usize, range: Range<usize>, with: &str) {
+        let start = self.index_of(Cursor::new(line, range.start));
+        let end = self.index_of(Cursor::new(line, range.end));
+        let caret = start + with.chars().count();
+        let with = with.to_owned();
+        self.edit(|editor| {
+            editor.replace_range(start..end, &with);
+            editor.set_selection(caret, caret);
+        });
+    }
+
+    /// Za sbaleným nadpisem nebo položkou je `⋯`; klik na něj sbalení zruší.
+    fn fold_decorations(&self, out: &mut Vec<Decor>) {
+        let mut ends: BTreeMap<usize, (f32, f32, f32)> = BTreeMap::new();
+        for run in self.buffer.layout_runs() {
+            if self.styler.is_section_folded(run.line_i) {
+                ends.insert(run.line_i, (run.line_w, run.line_top, run.line_height));
+            }
+        }
+        for (line, (x, top, height)) in ends {
+            let width = self.size * 2.0;
+            out.push(Decor::Label {
+                rect: Rectangle::new(
+                    Point::new(x + self.size * 0.5, top),
+                    Size::new(width, height),
+                ),
+                text: "⋯".to_owned(),
+                tone: Tone::Accent,
+                bold: true,
+                fold: Some(line),
+            });
+        }
+    }
+
     /// Dekorace z rozboru jednoho vykresleného řádku: tečka odrážky, pruhy citace a panel
     /// odsazeného kódu (rozšíří rozestavěný `panel`, nebo ho uzavře).
     fn line_marks_decorations(
@@ -2184,7 +2363,9 @@ impl EditorState {
                 _ => flush_bar(&mut bar, &mut out),
             }
 
+            // Sbalený (skrytý) řádek nemá odrážku ani pruh citace.
             if self.styler.rendered(line)
+                && run.line_height >= 2.0
                 && let Some(marks) = self.styler.marks(line)
             {
                 self.line_marks_decorations(&run, marks, &mut code_panel, &mut out);
@@ -2320,6 +2501,8 @@ impl EditorState {
         flush_panel(&mut panel, &mut out);
         flush_bar(&mut bar, &mut out);
         flush_code(&mut code_panel, &mut out);
+        self.fold_decorations(&mut out);
+        self.spelling_decorations(&mut out);
         self.table_decorations(&mut out);
         self.inline_math_decorations(&mut out);
         out

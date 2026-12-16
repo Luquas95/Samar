@@ -5608,6 +5608,7 @@ dependencies = [
  "iced_winit",
  "image",
  "jni",
+ "libc",
  "rfd",
  "samar-canvas",
  "samar-core",
