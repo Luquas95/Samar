@@ -46,7 +46,7 @@ pub(crate) fn mermaid_block_at(text: &str, line: usize) -> Option<String> {
 }
 
 /// Výchozí název exportu podle poznámky (`Projekty/Plán.md` → `Plán.svg`).
-fn default_name(note: Option<&str>, extension: &str) -> String {
+pub(super) fn default_name(note: Option<&str>, extension: &str) -> String {
     let stem = note
         .and_then(|n| std::path::Path::new(n).file_stem())
         .and_then(|s| s.to_str())
@@ -57,7 +57,7 @@ fn default_name(note: Option<&str>, extension: &str) -> String {
 
 /// Cesta z dialogu s jednou příponou: některé dialogy (portál) přidají příponu filtru i ke
 /// jménu, které ji už má (`mindmap.svg.svg`, #132), jiné ji nepřidají vůbec.
-fn with_single_extension(path: PathBuf, extension: &str) -> PathBuf {
+pub(super) fn with_single_extension(path: PathBuf, extension: &str) -> PathBuf {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return path;
     };

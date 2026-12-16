@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 mitex = "0.2.4"
+# Export poznámky do HTML (ADR 0046); stejná verze jako v samar-md.
+pulldown-cmark = { version = "0.13.5", default-features = false, features = ["html"] }
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 # Stejná verze jako typst-render (#158), posouvá se spolu s typst.
 resvg = { version = "0.47", default-features = false, features = ["text", "raster-images"] }
@@ -20,4 +22,6 @@ ttf-parser = "0.25"
 typst = "0.15.1"
 typst-assets = { version = "0.15.1", features = ["fonts"] }
 typst-layout = "0.15.1"
+# Export poznámky do PDF (ADR 0046), stejná verze jako typst.
+typst-pdf = "0.15.1"
 typst-render = "0.15.1"
