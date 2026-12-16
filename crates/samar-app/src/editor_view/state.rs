@@ -3,8 +3,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 use iced::advanced::graphics::text::cosmic_text::{
-    Attrs, AttrsList, Buffer, BufferLine, Cursor, Family, FontSystem, LineEnding, Metrics, Scroll,
-    Shaping, Wrap,
+    Attrs, AttrsList, Buffer, BufferLine, Cursor, Family, FontSystem, LayoutRun, LineEnding,
+    Metrics, Scroll, Shaping, Wrap,
 };
 use iced::advanced::graphics::text::font_system;
 use iced::advanced::mouse::click;
@@ -15,8 +15,8 @@ use samar_core::EditorMode;
 use samar_editor::{Editor, LineEdit, Movement, Position, Search};
 use samar_index::IndexedTask;
 use samar_md::{
-    FootnoteKind, FormulaError, LineBlock, NewInstance, StatusKind, TableOp, TaskStatuses,
-    ToggleOptions,
+    FootnoteKind, FormulaError, LineBlock, LineMarks, NewInstance, StatusKind, TableOp,
+    TaskStatuses, ToggleOptions,
 };
 
 use super::embeds::{EmbedKey, EmbedStore, Embedded};
@@ -179,6 +179,8 @@ pub enum Tone {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Decor {
     Rule(Rectangle),
+    /// Tečka odrážky seznamu (kruh vepsaný do obdélníku).
+    Dot(Rectangle),
     /// Čára mřížky tabulky (barva rámečků).
     Grid(Rectangle),
     Panel(Rectangle),
@@ -2034,6 +2036,59 @@ impl EditorState {
 
     /// Dekorace vykreslených bloků na viditelných řádcích (čára, orámování kódu, pruh a popisky
     /// calloutů, shrnutí frontmatteru).
+    /// Dekorace z rozboru jednoho vykresleného řádku: tečka odrážky, pruhy citace a panel
+    /// odsazeného kódu (rozšíří rozestavěný `panel`, nebo ho uzavře).
+    fn line_marks_decorations(
+        &self,
+        run: &LayoutRun,
+        marks: &LineMarks,
+        panel: &mut Option<(f32, f32)>,
+        out: &mut Vec<Decor>,
+    ) {
+        let (top, bottom) = (run.line_top, run.line_top + run.line_height);
+        if marks.indented_code {
+            match panel {
+                Some((_, end)) => *end = bottom,
+                None => *panel = Some((top, bottom)),
+            }
+        } else if let Some((panel_top, panel_bottom)) = panel.take() {
+            out.push(Decor::Panel(Rectangle::new(
+                Point::new(0.5, panel_top),
+                Size::new(self.viewport.width - 1.0, panel_bottom - panel_top),
+            )));
+        }
+        let glyph_x = |at: usize| {
+            run.glyphs
+                .iter()
+                .find(|glyph| glyph.start == at)
+                .map(|glyph| (glyph.x, glyph.w))
+        };
+        if let Some(bullet) = &marks.bullet
+            && let Some((x, w)) = glyph_x(bullet.start)
+        {
+            let side = (self.size * 0.32).max(3.0);
+            out.push(Decor::Dot(Rectangle::new(
+                Point::new(x + (w - side) / 2.0, top + (run.line_height - side) / 2.0),
+                Size::new(side, side),
+            )));
+        }
+        if marks.quote > 0 {
+            let text = run.text;
+            for (index, _) in text
+                .char_indices()
+                .take_while(|(_, c)| matches!(c, '>' | ' ' | '\t'))
+                .filter(|(_, c)| *c == '>')
+            {
+                if let Some((x, _)) = glyph_x(index) {
+                    out.push(Decor::Bar(
+                        Rectangle::new(Point::new(x, top), Size::new(CALLOUT_BAR, bottom - top)),
+                        Tone::Muted,
+                    ));
+                }
+            }
+        }
+    }
+
     pub fn decorations(&self) -> Vec<Decor> {
         let width = self.viewport.width;
         let mut out = Vec::new();
@@ -2055,6 +2110,16 @@ impl EditorState {
                     Rectangle::new(Point::new(0.0, top), Size::new(CALLOUT_BAR, bottom - top)),
                     tone,
                 ));
+            }
+        };
+        // Rozestavěný panel odsazeného kódu: horní a dolní okraj.
+        let mut code_panel: Option<(f32, f32)> = None;
+        let flush_code = |panel: &mut Option<(f32, f32)>, out: &mut Vec<Decor>| {
+            if let Some((top, bottom)) = panel.take() {
+                out.push(Decor::Panel(Rectangle::new(
+                    Point::new(0.5, top),
+                    Size::new(width - 1.0, bottom - top),
+                )));
             }
         };
         let text_height = self.size * LINE_HEIGHT_FACTOR;
@@ -2117,6 +2182,14 @@ impl EditorState {
                     }
                 },
                 _ => flush_bar(&mut bar, &mut out),
+            }
+
+            if self.styler.rendered(line)
+                && let Some(marks) = self.styler.marks(line)
+            {
+                self.line_marks_decorations(&run, marks, &mut code_panel, &mut out);
+            } else {
+                flush_code(&mut code_panel, &mut out);
             }
 
             if let Some(view) = embed_env
@@ -2246,6 +2319,7 @@ impl EditorState {
         }
         flush_panel(&mut panel, &mut out);
         flush_bar(&mut bar, &mut out);
+        flush_code(&mut code_panel, &mut out);
         self.table_decorations(&mut out);
         self.inline_math_decorations(&mut out);
         out

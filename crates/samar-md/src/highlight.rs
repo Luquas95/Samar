@@ -131,6 +131,20 @@ pub enum State {
     Comment,
     /// Callout: další řádky uvozené `>` do něj patří.
     Callout,
+    /// Za prázdným řádkem mimo seznam: odsazený řádek (4 mezery, tabulátor) tu začne blok kódu.
+    AfterBlank,
+    /// Odsazený blok kódu.
+    Indented,
+    /// Uvnitř seznamu (položka, pokračování, prázdný řádek mezi položkami): odsazený řádek
+    /// tu kódem není.
+    List,
+}
+
+impl State {
+    /// Běžný tok textu (mimo bloky kódu, frontmatter, komentář a callout).
+    fn is_flow(&self) -> bool {
+        matches!(self, Self::Normal | Self::AfterBlank | Self::List)
+    }
 }
 
 /// Výsledek rozboru řádku: barvy a to, co Live Preview mimo řádek s kurzorem skryje.
@@ -168,6 +182,16 @@ pub struct LineMarks {
     pub table: Option<TableLine>,
     /// Řádek se vzorci tabulky `<!-- TBLFM: … -->`.
     pub table_formula: bool,
+    /// Odrážka `-`, `*`, `+` položky seznamu (ne úkolu); Live Preview ji kreslí jako tečku.
+    pub bullet: Option<Range<usize>>,
+    /// Hloubka citace `>` (0 mimo citaci); Live Preview značky skryje a kreslí pruhy.
+    pub quote: u8,
+    /// Řádek odsazeného bloku kódu.
+    pub indented_code: bool,
+    /// Obyčejný odstavcový text: pod ním může být podtržení nadpisu (`===`, `---`).
+    pub paragraph: bool,
+    /// Podtržení nadpisu Setext; Live Preview řádek sbalí.
+    pub setext_underline: bool,
 }
 
 /// Jazyk, pod kterým se vykresluje blok matematiky `$$…$$` (i ohrada ` ```math `).
@@ -428,29 +452,23 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
                 State::Comment
             }
         },
-        State::Normal => {
-            let next = normal_line(line, first, &mut paint);
-            if next == State::Normal && paint.block.is_none() && paint.heading.is_none() {
-                table = table_line(line);
+        State::Normal | State::AfterBlank | State::List | State::Indented
+            if matches!(state, State::AfterBlank | State::Indented)
+                || (first && state == State::Normal) =>
+        {
+            if indent_width(line) >= 4 && !line.trim().is_empty() {
+                paint.all(Class::Code);
+                paint.indented_code = true;
+                State::Indented
+            } else {
+                flow_line(line, first, &state, &mut paint, &mut table)
             }
-            if let Some(row) = &table {
-                if row.is_delimiter() {
-                    paint.all(Class::Marker);
-                } else {
-                    let plain: Vec<usize> = row
-                        .pipes
-                        .iter()
-                        .copied()
-                        .filter(|pipe| paint.is_plain(*pipe))
-                        .collect();
-                    for pipe in plain {
-                        paint.range(pipe..pipe + 1, Style::of(Class::Marker));
-                    }
-                }
-            }
-            next
+        }
+        State::Normal | State::AfterBlank | State::List | State::Indented => {
+            flow_line(line, first, &state, &mut paint, &mut table)
         }
         State::Callout if line.trim_start().starts_with('>') => {
+            paint.in_callout = true;
             let next = normal_line(line, false, &mut paint);
             // Značka `>` se v Live Preview skryje; mezera za ní zůstane jako odsazení od pruhu.
             let indent = line.len() - line.trim_start().len();
@@ -466,7 +484,7 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
     };
     let mut marks = paint.finish();
     marks.table = table;
-    if state == State::Normal && formula_line(line).is_some() {
+    if state.is_flow() && formula_line(line).is_some() {
         marks.table_formula = true;
         marks.segments = vec![Segment {
             range: 0..line.len(),
@@ -476,7 +494,20 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
     if state == State::Comment && line.trim().is_empty() {
         marks.comment_line = true;
     }
-    if state == State::Normal {
+    marks.paragraph = state.is_flow()
+        && next.is_flow()
+        && !line.trim().is_empty()
+        && indent_width(line) < 4
+        && marks.block.is_none()
+        && marks.heading.is_none()
+        && marks.task.is_none()
+        && marks.bullet.is_none()
+        && !matches!(next, State::List)
+        && marks.quote == 0
+        && marks.table.is_none()
+        && !marks.table_formula
+        && !is_reference_definition(line);
+    if state.is_flow() && next != State::Indented {
         marks.image = image_embed(line);
         marks.note_embed = note_embed(line);
         if marks.block == Some(LineBlock::FenceOpen) {
@@ -488,7 +519,135 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
             };
         }
     }
+    if marks.image.is_some() || marks.note_embed.is_some() {
+        marks.paragraph = false;
+    }
     (marks, next)
+}
+
+/// Řádek v běžném toku textu: rozbor, tabulka a stav pro další řádek (prázdný řádek, seznam).
+fn flow_line(
+    line: &str,
+    first: bool,
+    state: &State,
+    paint: &mut Paint,
+    table: &mut Option<TableLine>,
+) -> State {
+    let next = normal_line(line, first, paint);
+    if next == State::Normal && paint.block.is_none() && paint.heading.is_none() {
+        *table = table_line(line);
+    }
+    if let Some(row) = table.as_ref() {
+        if row.is_delimiter() {
+            paint.all(Class::Marker);
+        } else {
+            let plain: Vec<usize> = row
+                .pipes
+                .iter()
+                .copied()
+                .filter(|pipe| paint.is_plain(*pipe))
+                .collect();
+            for pipe in plain {
+                paint.range(pipe..pipe + 1, Style::of(Class::Marker));
+            }
+        }
+    }
+    if next != State::Normal {
+        return next;
+    }
+    let blank = line.trim().is_empty();
+    let in_list = matches!(state, State::List);
+    if paint.list || (in_list && (blank || line.starts_with([' ', '\t']))) {
+        State::List
+    } else if blank {
+        State::AfterBlank
+    } else {
+        State::Normal
+    }
+}
+
+/// Šířka odsazení řádku (tabulátor do další čtyřky).
+fn indent_width(line: &str) -> usize {
+    let mut width = 0;
+    for c in line.chars() {
+        match c {
+            ' ' => width += 1,
+            '\t' => width += 4 - width % 4,
+            _ => break,
+        }
+    }
+    width
+}
+
+/// Definice odkazu `[název]: adresa` (ne poznámka pod čarou `[^1]:`).
+fn is_reference_definition(line: &str) -> bool {
+    reference_definition(line).is_some()
+}
+
+/// Rozsah štítku včetně `]:` a adresy u definice odkazu `[název]: adresa "titulek"`.
+fn reference_definition(line: &str) -> Option<(Range<usize>, Range<usize>)> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    if indent > 3 || !line[indent..].starts_with('[') || line[indent..].starts_with("[^") {
+        return None;
+    }
+    let close = line[indent..].find("]:")? + indent;
+    let label = &line[indent + 1..close];
+    if label.trim().is_empty() || label.contains(['[', ']']) {
+        return None;
+    }
+    let rest = &line[close + 2..];
+    let url_start = close + 2 + (rest.len() - rest.trim_start().len());
+    let url = line[url_start..].split_whitespace().next()?;
+    Some((indent..close + 2, url_start..url_start + url.len()))
+}
+
+/// Podtržení nadpisu Setext: `===` dá úroveň 1, `---` úroveň 2 (odsazení nejvýš 3 mezery).
+pub fn setext_underline(line: &str) -> Option<u8> {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return None;
+    }
+    let trimmed = trimmed.trim_end();
+    let first = trimmed.chars().next()?;
+    let level = match first {
+        '=' => 1,
+        '-' => 2,
+        _ => return None,
+    };
+    trimmed.chars().all(|c| c == first).then_some(level)
+}
+
+/// Rozbor odstavcového řádku jako nadpisu Setext dané úrovně.
+fn setext_heading(line: &str, level: u8) -> LineMarks {
+    let mut paint = Paint::new(line);
+    let indent = line.len() - line.trim_start().len();
+    let base = Style {
+        class: Class::Heading,
+        bold: true,
+        italic: false,
+    };
+    paint.heading = Some(level);
+    paint.range(indent..line.len(), base);
+    paint.inline(indent, base);
+    paint.finish()
+}
+
+/// Odstavcový řádek, pod kterým je podtržení, se ukáže jako nadpis; jinak beze změny.
+fn setext_or(line: &str, marks: LineMarks, next: Option<&str>) -> LineMarks {
+    match next.and_then(setext_underline) {
+        Some(level) if marks.paragraph => setext_heading(line, level),
+        _ => marks,
+    }
+}
+
+/// Rozbor podtržení nadpisu Setext: značka, kterou Live Preview skryje.
+fn setext_rule(line: &str) -> LineMarks {
+    let mut paint = Paint::new(line);
+    paint.all(Class::Marker);
+    paint.hide(0..line.len());
+    let mut marks = paint.finish();
+    marks.setext_underline = true;
+    marks
 }
 
 /// Běžný řádek mimo speciální bloky; vrací stav pro další řádek.
@@ -551,6 +710,17 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
         }
         start = i;
         base = Style::of(Class::Quote);
+        let callout = line[start..].starts_with("[!") && line[start..].contains(']');
+        if !callout && !paint.in_callout {
+            // Citace: značky `>` se skryjí a místo nich se kreslí pruhy; mezery za nimi
+            // zůstanou jako odsazení od pruhu.
+            for (offset, c) in line[indent..start].char_indices() {
+                if c == '>' {
+                    paint.hide(indent + offset..indent + offset + 1);
+                }
+            }
+            paint.quote = u8::try_from(depth).unwrap_or(u8::MAX);
+        }
         if line[start..].starts_with("[!")
             && let Some(close) = line[start..].find(']')
         {
@@ -575,6 +745,13 @@ fn normal_line(line: &str, first: bool, paint: &mut Paint) -> State {
                 paint.range(i..i + 1, Style::of(Class::Marker));
             }
         }
+        return State::Normal;
+    }
+    // Definice odkazu `[název]: adresa`: štítek jako značka, adresa jako odkaz.
+    if let Some((label, url)) = reference_definition(line) {
+        paint.range(label, Style::of(Class::Marker));
+        paint.range(url.clone(), Style::of(Class::Link));
+        paint.range(url.end..line.len(), Style::of(Class::Marker));
         return State::Normal;
     }
     // Definice poznámky pod čarou `[^1]:`.
@@ -669,6 +846,10 @@ fn list_marker(line: &str, start: usize, paint: &mut Paint) -> usize {
         return start;
     };
     paint.range(start..start + width, Style::of(Class::Marker));
+    paint.list = true;
+    if bullet {
+        paint.bullet = Some(start..start + 1);
+    }
     let mut end = start + width + 1;
     let mut chars = line[end..].chars();
     if chars.next() == Some('[')
@@ -684,6 +865,7 @@ fn list_marker(line: &str, start: usize, paint: &mut Paint) -> usize {
             range: end..end + width,
             status,
         });
+        paint.bullet = None;
         end += width;
     }
     end
@@ -769,6 +951,13 @@ struct Paint<'a> {
     tags: Vec<TagSpan>,
     footnotes: Vec<FootnoteSpan>,
     math: Vec<MathSpan>,
+    /// Řádek je položka seznamu.
+    list: bool,
+    bullet: Option<Range<usize>>,
+    quote: u8,
+    indented_code: bool,
+    /// Řádek těla calloutu: `>` patří calloutu, ne citaci.
+    in_callout: bool,
 }
 
 impl<'a> Paint<'a> {
@@ -786,6 +975,11 @@ impl<'a> Paint<'a> {
             tags: Vec::new(),
             footnotes: Vec::new(),
             math: Vec::new(),
+            list: false,
+            bullet: None,
+            quote: 0,
+            indented_code: false,
+            in_callout: false,
         }
     }
 
@@ -830,7 +1024,19 @@ impl<'a> Paint<'a> {
         while i < to {
             let c = bytes[i];
             match c {
-                b'\\' => i += 2,
+                b'\\' => {
+                    // `\*` ukáže jen `*`: zpětné lomítko před interpunkcí se skryje.
+                    if bytes.get(i + 1).is_some_and(u8::is_ascii_punctuation) {
+                        self.range(i..i + 1, Style::of(Class::Marker));
+                        self.hide(i..i + 1);
+                    }
+                    i += 2;
+                }
+                b'h' | b'H' | b'w' | b'W' if self.bare_url(i, to) > i => {
+                    let end = self.bare_url(i, to);
+                    self.range(i..end, Style::of(Class::Link));
+                    i = end;
+                }
                 b'`' => {
                     let run = bytes[i..to].iter().take_while(|b| **b == b'`').count();
                     let fence = "`".repeat(run);
@@ -864,6 +1070,15 @@ impl<'a> Paint<'a> {
                 }
                 b'[' if line[i..to].starts_with("[^") => i = self.footnote(i, to, base),
                 b'^' if line[i..to].starts_with("^[") => i = self.inline_footnote(i, to),
+                b'<' if self.autolink(i, to) > i => {
+                    let end = self.autolink(i, to);
+                    self.range(i..end, Style::of(Class::Link));
+                    self.range(i..i + 1, Style::of(Class::Marker));
+                    self.range(end - 1..end, Style::of(Class::Marker));
+                    self.hide(i..i + 1);
+                    self.hide(end - 1..end);
+                    i = end;
+                }
                 b'<' => i = self.html_span(i, to, base),
                 b'[' | b'!' => i = self.link(i, to, base),
                 b'=' if line[i..to].starts_with("==") => {
@@ -932,10 +1147,29 @@ impl<'a> Paint<'a> {
         if !line[bracket..to].starts_with('[') {
             return i + 1;
         }
-        // `[text](cíl)`
+        // `[text][štítek]` a `[text][]`: odkaz přes definici `[štítek]: adresa`.
+        if let Some(close) = line[bracket + 1..to].find("][") {
+            let text_end = bracket + 1 + close;
+            let text = &line[bracket + 1..text_end];
+            if let Some(label) = line[text_end + 2..to].find(']')
+                && !text.contains(['[', ']'])
+                && !line[text_end + 2..text_end + 2 + label].contains('[')
+            {
+                let end = text_end + 2 + label + 1;
+                self.range(i..end, Style::of(Class::Link));
+                self.range(text_end..end, Style::of(Class::Marker));
+                if bracket == i {
+                    self.hide(i..i + 1);
+                    self.hide(text_end..end);
+                }
+                self.scan(bracket + 1, text_end, Style::of(Class::Link));
+                return end;
+            }
+        }
+        // `[text](cíl)`; závorky v adrese se párují (`…/Rust_(jazyk))`), `<…>` smí mít mezery.
         if let Some(close) = line[bracket + 1..to].find("](") {
             let text_end = bracket + 1 + close;
-            if let Some(paren) = line[text_end + 2..to].find(')') {
+            if let Some(paren) = destination_end(&line[text_end + 2..to]) {
                 let end = text_end + 2 + paren + 1;
                 self.range(i..end, Style::of(Class::Link));
                 self.range(text_end..end, Style::of(Class::Marker));
@@ -949,6 +1183,76 @@ impl<'a> Paint<'a> {
             }
         }
         i + 1
+    }
+
+    /// Konec autolinku `<https://…>` nebo `<adresa@domena.cz>` začínajícího na `i`, jinak `i`.
+    fn autolink(&self, i: usize, to: usize) -> usize {
+        let line = self.line;
+        let Some(close) = line[i + 1..to].find('>') else {
+            return i;
+        };
+        let inner = &line[i + 1..i + 1 + close];
+        if inner.is_empty() || inner.contains(|c: char| c.is_whitespace() || c == '<') {
+            return i;
+        }
+        let scheme = inner.split_once(':').map(|(scheme, _)| scheme);
+        let uri = scheme.is_some_and(|scheme| {
+            (2..=32).contains(&scheme.len())
+                && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+        });
+        let email = !uri
+            && inner.split_once('@').is_some_and(|(user, domain)| {
+                !user.is_empty() && domain.contains('.') && !domain.starts_with('.')
+            });
+        if uri || email { i + 1 + close + 1 } else { i }
+    }
+
+    /// Konec holé adresy `https://…`, `http://…` nebo `www.…` začínající na `i`, jinak `i`.
+    /// Interpunkce na konci a nepárová `)` do adresy nepatří.
+    fn bare_url(&self, i: usize, to: usize) -> usize {
+        let line = self.line;
+        let rest = &line[i..to];
+        let lower = rest.get(..8).unwrap_or(rest).to_ascii_lowercase();
+        let prefix = ["https://", "http://", "www."]
+            .into_iter()
+            .find(|prefix| lower.starts_with(prefix));
+        let Some(prefix) = prefix else {
+            return i;
+        };
+        if line[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '/' | '.' | '@' | '<' | '(' | '['))
+        {
+            return i;
+        }
+        let mut end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`'))
+            .unwrap_or(rest.len());
+        loop {
+            let url = &rest[..end];
+            let last = url.chars().next_back();
+            let unbalanced =
+                last == Some(')') && url.matches('(').count() < url.matches(')').count();
+            if last.is_some_and(|c| {
+                matches!(
+                    c,
+                    '.' | ',' | ':' | ';' | '!' | '?' | '\'' | '*' | '_' | '~'
+                )
+            }) || unbalanced
+            {
+                end -= 1;
+            } else {
+                break;
+            }
+        }
+        if end <= prefix.len() {
+            return i;
+        }
+        i + end
     }
 
     /// Dvojice `open`…`open` (zvýraznění, přeškrtnutí).
@@ -1043,7 +1347,36 @@ impl<'a> Paint<'a> {
             return i + 1;
         };
         let open_end = i + open_len + 1;
-        let Some((name, color)) = html_open_tag(&line[i..open_end]) else {
+        let tag = &line[i..open_end];
+        if matches!(
+            tag.to_ascii_lowercase().as_str(),
+            "<br>" | "<br/>" | "<br />"
+        ) {
+            // Zlom řádku se neskrývá, jen ztlumí: bez něj by se slova slila.
+            self.range(i..open_end, Style::of(Class::Marker));
+            return open_end;
+        }
+        if let Some((name, style)) = html_format_tag(tag, base) {
+            let closing = format!("</{name}>");
+            let lower = line[open_end..to].to_ascii_lowercase();
+            let Some(found) = lower.find(&closing) else {
+                return i + 1;
+            };
+            let close_start = open_end + found;
+            let end = close_start + closing.len();
+            self.range(i..open_end, Style::of(Class::Marker));
+            self.range(close_start..end, Style::of(Class::Marker));
+            self.hide(i..open_end);
+            self.hide(close_start..end);
+            self.range(open_end..close_start, style);
+            if style.class == Class::Code {
+                self.code[open_end..close_start].fill(true);
+            } else {
+                self.scan(open_end, close_start, style);
+            }
+            return end;
+        }
+        let Some((name, color)) = html_open_tag(tag) else {
             return i + 1;
         };
         let closing = format!("</{name}>");
@@ -1203,8 +1536,70 @@ impl<'a> Paint<'a> {
             comment_line,
             table: None,
             table_formula: false,
+            bullet: self.bullet,
+            quote: self.quote,
+            indented_code: self.indented_code,
+            paragraph: false,
+            setext_underline: false,
         }
     }
+}
+
+/// Konec adresy odkazu za `](`: pozice závorky `)`, která ji uzavírá (závorky uvnitř se
+/// párují, `<…>` smí obsahovat mezery a závorky).
+fn destination_end(rest: &str) -> Option<usize> {
+    if let Some(inner) = rest.strip_prefix('<') {
+        let close = inner.find('>')? + 1;
+        return rest[close + 1..].find(')').map(|paren| close + 1 + paren);
+    }
+    let mut depth = 0usize;
+    let mut escaped = false;
+    for (index, c) in rest.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(index),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Jednoduchá HTML značka bez barvy: `b`/`strong`, `i`/`em`, `s`/`del`/`strike`, `code`/`kbd`.
+/// Vrací název (malými písmeny, pro koncovou značku) a styl obsahu. Atributy se ignorují.
+fn html_format_tag(tag: &str, base: Style) -> Option<(&'static str, Style)> {
+    let inner = tag.strip_prefix('<')?.strip_suffix('>')?.trim();
+    let name = inner
+        .split(char::is_whitespace)
+        .next()?
+        .to_ascii_lowercase();
+    let (name, style) = match name.as_str() {
+        "b" => ("b", Style { bold: true, ..base }),
+        "strong" => ("strong", Style { bold: true, ..base }),
+        "i" => (
+            "i",
+            Style {
+                italic: true,
+                ..base
+            },
+        ),
+        "em" => (
+            "em",
+            Style {
+                italic: true,
+                ..base
+            },
+        ),
+        "s" => ("s", Style::of(Class::Strike)),
+        "del" => ("del", Style::of(Class::Strike)),
+        "strike" => ("strike", Style::of(Class::Strike)),
+        "code" => ("code", Style::of(Class::Code)),
+        "kbd" => ("kbd", Style::of(Class::Code)),
+        _ => return None,
+    };
+    Some((name, style))
 }
 
 /// Otevírací HTML značka formátování: název (`mark`, `span`, `font`) a její barva. `mark` bere
@@ -1406,17 +1801,47 @@ impl Highlighter {
         let region_end = from.saturating_add(count);
         let mut index = from;
         let mut done = 0;
+        let start_of = |ends: &[Option<State>], index: usize| {
+            if index == 0 {
+                State::Normal
+            } else {
+                ends[index - 1].clone().unwrap_or_default()
+            }
+        };
+        // Nadpis Setext závisí na dalším řádku: řádek před oblastí se rozebere znovu, aby
+        // přidané nebo smazané podtržení změnilo i jeho.
+        let mut previous: Option<LineMarks> = None;
+        if from > 0 && from <= self.ends.len() && self.ends[from - 1].is_some() {
+            let text = line(from - 1);
+            let (marks, _) = analyze_line(&text, start_of(&self.ends, from - 1), from == 1);
+            if marks.paragraph && from < self.ends.len() {
+                let next = line(from);
+                emit(from - 1, setext_or(&text, marks.clone(), Some(&next)));
+            }
+            previous = Some(marks);
+        }
         while index < self.ends.len() {
             if lazy && index >= region_end && self.ends[index].is_none() {
                 break;
             }
-            let start = if index == 0 {
-                State::Normal
+            let start = start_of(&self.ends, index);
+            let text = line(index);
+            let (marks, end) = analyze_line(&text, start, index == 0);
+            let underline = previous.as_ref().is_some_and(|p| p.paragraph)
+                && setext_underline(&text).is_some()
+                && end.is_flow();
+            let next_text = (index + 1 < self.ends.len()).then(|| line(index + 1));
+            let shown = if underline {
+                setext_rule(&text)
             } else {
-                self.ends[index - 1].clone().unwrap_or_default()
+                setext_or(&text, marks.clone(), next_text.as_deref())
             };
-            let (marks, end) = analyze_line(&line(index), start, index == 0);
-            emit(index, marks);
+            let mut raw = marks;
+            if underline {
+                raw.paragraph = false;
+            }
+            previous = Some(raw);
+            emit(index, shown);
             done += 1;
             let changed = self.ends[index].as_ref() != Some(&end);
             self.ends[index] = Some(end);
