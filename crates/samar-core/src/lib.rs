@@ -18,6 +18,7 @@ pub mod history;
 pub mod import;
 mod keymap;
 mod module;
+pub mod obsidian;
 pub mod onboarding;
 mod path_list;
 mod property_types;

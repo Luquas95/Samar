@@ -57,10 +57,7 @@ pub fn unlisted_files(dir: &Path) -> usize {
 
 /// Složka příloh z `.obsidian/app.json` (`attachmentFolderPath`), je-li.
 pub fn obsidian_folder(vault: &Vault) -> Option<String> {
-    let text = fs::read_to_string(vault.root().join(".obsidian/app.json")).ok()?;
-    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let folder = json.get("attachmentFolderPath")?.as_str()?.trim();
-    (!folder.is_empty()).then(|| folder.to_owned())
+    crate::obsidian::read(vault).attachment_folder
 }
 
 /// Nastavení složky: volba Samaru, jinak Obsidian, jinak [`DEFAULT_FOLDER`].
@@ -209,23 +206,27 @@ pub fn copy_into(vault: &Vault, folder: &str, source: &Path) -> Result<String, V
     Ok(join(folder, &name))
 }
 
-/// Vložení přílohy do poznámky: `![[název]]` (název stačí, je-li ve vaultu jediný, jinak celá
-/// cesta), nebo Markdown `![](cesta)` s mezerami jako `%20`. Obrázky a ostatní soubory se vkládají
-/// stejně (`![[plán.pdf]]` Samar i Obsidian zobrazí jako přílohu).
-pub fn embed(vault: &Vault, relative: &str, markdown: bool) -> String {
-    if markdown {
-        return format!("![]({})", relative.replace(' ', "%20"));
+/// Vložení přílohy `relative` do poznámky `from`: `![[cíl]]`, nebo Markdown `![](cíl)`
+/// s mezerami jako `%20`. Cíl má tvar podle `style.path` (výchozí: název, je-li ve vaultu
+/// jediný, jinak celá cesta). Obrázky a ostatní soubory se vkládají stejně (`![[plán.pdf]]`
+/// Samar i Obsidian zobrazí jako přílohu).
+pub fn embed(
+    vault: &Vault,
+    relative: &str,
+    from: Option<&str>,
+    style: crate::obsidian::LinkStyle,
+) -> String {
+    if style.markdown {
+        // Markdown odkaz nese cestu, aby fungoval i v jiných editorech: „nejkratší“ = od kořene.
+        let mode = match style.path {
+            crate::obsidian::LinkPath::Shortest => crate::obsidian::LinkPath::Absolute,
+            mode => mode,
+        };
+        let target = crate::obsidian::link_target(vault, from, relative, mode);
+        return format!("![]({})", target.replace(' ', "%20"));
     }
-    let name = relative.rsplit('/').next().unwrap_or(relative);
-    let unique = vault
-        .find_file(name)
-        .and_then(|found| vault.relative(&found))
-        .is_some_and(|found| found == relative);
-    if unique {
-        format!("![[{name}]]")
-    } else {
-        format!("![[{relative}]]")
-    }
+    let target = crate::obsidian::link_target(vault, from, relative, style.path);
+    format!("![[{target}]]")
 }
 
 fn join(folder: &str, name: &str) -> String {
@@ -239,6 +240,17 @@ fn join(folder: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wiki() -> crate::obsidian::LinkStyle {
+        crate::obsidian::LinkStyle::default()
+    }
+
+    fn md() -> crate::obsidian::LinkStyle {
+        crate::obsidian::LinkStyle {
+            markdown: true,
+            ..Default::default()
+        }
+    }
 
     #[test]
     fn folder_follows_obsidian_conventions() {
@@ -280,8 +292,11 @@ mod tests {
         assert_eq!(first, "Přílohy/Obrázek.png");
         assert_eq!(second, "Přílohy/Obrázek 1.png");
         assert_eq!(fs::read(dir.path().join(&first)).unwrap(), b"a");
-        assert_eq!(embed(&vault, &first, false), "![[Obrázek.png]]");
-        assert_eq!(embed(&vault, &second, true), "![](Přílohy/Obrázek%201.png)");
+        assert_eq!(embed(&vault, &first, None, wiki()), "![[Obrázek.png]]");
+        assert_eq!(
+            embed(&vault, &second, None, md()),
+            "![](Přílohy/Obrázek%201.png)"
+        );
 
         let outside = tempfile::tempdir().unwrap();
         let source = outside.path().join("Obrázek.png");
@@ -289,7 +304,10 @@ mod tests {
         let copied = copy_into(&vault, "", &source).unwrap();
         assert_eq!(copied, "Obrázek.png");
         // Stejný název je teď ve vaultu dvakrát: odkaz potřebuje celou cestu.
-        assert_eq!(embed(&vault, &first, false), "![[Přílohy/Obrázek.png]]");
+        assert_eq!(
+            embed(&vault, &first, None, wiki()),
+            "![[Přílohy/Obrázek.png]]"
+        );
         assert!(copy_into(&vault, "", outside.path()).is_err());
     }
 

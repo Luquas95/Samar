@@ -662,6 +662,9 @@ struct NewNotesSection {
     /// Tvar odkazu, který Samar vkládá na novou poznámku: `wiki` (výchozí), `markdown`.
     #[serde(default, rename = "link-format")]
     link_format: Option<String>,
+    /// Tvar cesty ve vkládaném odkazu: `shortest` (výchozí), `relative`, `absolute`.
+    #[serde(default, rename = "link-path")]
+    link_path: Option<String>,
 }
 
 /// Kam se zakládá nová poznámka mimo kontextové menu stromu.
@@ -777,27 +780,49 @@ impl VaultConfig {
         self.new_notes.link_format.as_deref().map(str::trim) == Some("markdown")
     }
 
+    /// Tvar vkládaných odkazů: `[new-notes] link-format` a `link-path`; co Samar nemá
+    /// nastavené, převezme z `.obsidian/app.json` (`useMarkdownLinks`, `newLinkFormat`).
+    pub fn link_style(&self, vault: &Vault) -> crate::obsidian::LinkStyle {
+        let format = self.new_notes.link_format.as_deref().map(str::trim);
+        let path = self
+            .new_notes
+            .link_path
+            .as_deref()
+            .and_then(crate::obsidian::LinkPath::parse);
+        let obsidian = (format.is_none() || path.is_none()).then(|| crate::obsidian::read(vault));
+        let markdown = match format {
+            Some(format) => format == "markdown",
+            None => obsidian
+                .as_ref()
+                .and_then(|o| o.markdown_links)
+                .unwrap_or(false),
+        };
+        let path = path
+            .or_else(|| obsidian.as_ref().and_then(|o| o.link_path))
+            .unwrap_or_default();
+        crate::obsidian::LinkStyle { markdown, path }
+    }
+
     /// Kam se zakládá nová poznámka (`[new-notes] location`, `folder`). Pevná složka bez
     /// názvu nebo s `..` znamená kořen.
     pub fn new_note_location(&self) -> NewNoteLocation {
-        match self.new_notes.location.as_deref().map(str::trim) {
-            Some("current") => NewNoteLocation::Current,
-            Some("folder") => {
-                let folder = self
-                    .new_notes
-                    .folder
-                    .as_deref()
-                    .unwrap_or_default()
-                    .trim()
-                    .trim_matches('/');
-                if folder.is_empty() || folder.split('/').any(|part| part == "..") {
-                    NewNoteLocation::Root
-                } else {
-                    NewNoteLocation::Folder(folder.to_owned())
-                }
-            }
-            _ => NewNoteLocation::Root,
+        location_from(
+            self.new_notes.location.as_deref(),
+            self.new_notes.folder.as_deref(),
+        )
+    }
+
+    /// Jako [`Self::new_note_location`]; bez `[new-notes] location` platí `newFileLocation`
+    /// a `newFileFolderPath` z `.obsidian/app.json`.
+    pub fn new_note_location_in(&self, vault: &Vault) -> NewNoteLocation {
+        if self.new_notes.location.is_some() {
+            return self.new_note_location();
         }
+        let obsidian = crate::obsidian::read(vault);
+        location_from(
+            obsidian.new_file_location.as_deref(),
+            obsidian.new_file_folder.as_deref(),
+        )
     }
 
     /// Mají tagy vlastní barvy podle názvu? (`[formatting] colored-tags`, výchozí ano.)
@@ -1065,6 +1090,22 @@ impl VaultConfig {
             .ok()
             .filter(|path| path.is_file())
             .map(|_| relative)
+    }
+}
+
+/// Umístění nové poznámky z hodnot `location` a `folder` (Samar i Obsidian je mají stejné).
+fn location_from(location: Option<&str>, folder: Option<&str>) -> NewNoteLocation {
+    match location.map(str::trim) {
+        Some("current") => NewNoteLocation::Current,
+        Some("folder") => {
+            let folder = folder.unwrap_or_default().trim().trim_matches('/');
+            if folder.is_empty() || folder.split('/').any(|part| part == "..") {
+                NewNoteLocation::Root
+            } else {
+                NewNoteLocation::Folder(folder.to_owned())
+            }
+        }
+        _ => NewNoteLocation::Root,
     }
 }
 
@@ -1337,6 +1378,35 @@ mod tests {
         );
         assert_eq!(overrides.len(), 1);
         assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn obsidian_settings_fill_in_what_samar_does_not_set() {
+        let parse = |text: &str| -> VaultConfig { toml::from_str(text).expect("platné TOML") };
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".obsidian")).unwrap();
+        fs::write(
+            dir.path().join(".obsidian/app.json"),
+            r#"{"newFileLocation":"folder","newFileFolderPath":"Inbox/","useMarkdownLinks":true,"newLinkFormat":"relative"}"#,
+        )
+        .unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let style = parse("").link_style(&vault);
+        assert!(style.markdown);
+        assert_eq!(style.path, crate::obsidian::LinkPath::Relative);
+        assert_eq!(
+            parse("").new_note_location_in(&vault),
+            NewNoteLocation::Folder("Inbox".into())
+        );
+        // Vlastní volby Samaru mají přednost.
+        let own = parse(
+            "[new-notes]\nlocation = \"root\"\nlink-format = \"wiki\"\nlink-path = \"absolute\"",
+        );
+        assert_eq!(own.new_note_location_in(&vault), NewNoteLocation::Root);
+        let style = own.link_style(&vault);
+        assert!(!style.markdown);
+        assert_eq!(style.path, crate::obsidian::LinkPath::Absolute);
+        assert!(!dir.path().join(".obsidian/workspace.json").exists());
     }
 
     #[test]
