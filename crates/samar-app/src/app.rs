@@ -50,6 +50,7 @@ mod preview;
 mod scripts;
 mod settings;
 mod shifted;
+mod spell;
 mod sync;
 mod table;
 mod task_dialog;
@@ -60,6 +61,7 @@ mod toolbar;
 mod touch_bar;
 pub(crate) mod tree;
 mod views;
+mod zoom;
 
 const TITLE: &str = "Samar";
 /// Proměnná prostředí s cestou k vlastnímu `theme.toml` (jinak `~/.config/samar/theme.toml`).
@@ -128,6 +130,14 @@ pub(crate) enum Area {
 pub(crate) enum Message {
     Resized(pane_grid::ResizeEvent),
     Editor(Action),
+    /// Zoom textu editoru: `1` zvětší, `-1` zmenší, `0` vrátí výchozí velikost.
+    Zoom(i8),
+    /// Výsledek kontroly pravopisu na pozadí.
+    Spelled(spell::SpellResult),
+    /// Nahradí neznámé slovo (řádek, bajty) návrhem.
+    SpellFix(usize, std::ops::Range<usize>, String),
+    /// Přidá slovo do osobního slovníku vaultu.
+    LearnWord(String),
     /// Soubor tématu se změnil; chyba je text, aby zprávu šlo klonovat.
     ThemeReloaded(Result<samar_theme::Theme, String>),
     /// Otevře dialog pro výběr složky vaultu.
@@ -451,6 +461,12 @@ pub(crate) struct Samar {
     pub(crate) ui_font: Resolved,
     pub(crate) editor_font: Resolved,
     pub(crate) editor: EditorState,
+    /// Násobek velikosti písma editoru z tématu (modul Zoom textu).
+    zoom: f32,
+    /// Poznámka a revize textu, které se naposledy kontrolovaly na pravopis.
+    spell_checked: Option<(String, u64)>,
+    /// Poslední chyba kontroly pravopisu (ohlásí se jednou).
+    spell_error: Option<String>,
     /// Výchozí režim editoru z `config.toml` vaultu (pro prázdné panely).
     editor_mode: EditorMode,
     /// Hledání obrázků ve vaultu; ukazuje je každý editor.
@@ -607,6 +623,9 @@ impl Samar {
             editor_font,
             editor,
             editor_mode: EditorMode::default(),
+            zoom: 1.0,
+            spell_checked: None,
+            spell_error: None,
             images: None,
             workspace: None,
             recent: RecentVaults::default(),
@@ -809,7 +828,8 @@ impl Samar {
         // Dokument aktivního tabu se načte (a PDF vykreslí) hned po přepnutí.
         let docs = self.sync_docs();
         let jira = self.drain_jira();
-        let task = Task::batch([task, docs, jira]);
+        let spelling = self.sync_spelling();
+        let task = Task::batch([task, docs, jira, spelling]);
         // Po každé změně textu, poznámky nebo panelu se přepočítají shody hledání.
         self.sync_find();
         // Nové bloky `samar-js` se spočítají (hotové výsledky jsou v paměti).
@@ -829,6 +849,20 @@ impl Samar {
                 self.panes.resize(split, ratio);
             }
             Message::Editor(Action::PasteImage) => return self.paste_image(),
+            Message::Editor(Action::Zoom(delta)) => self.zoom_by_wheel(delta),
+            Message::Zoom(step) => self.zoom_step(step),
+            Message::Spelled(result) => self.spelled(result),
+            Message::SpellFix(line, range, with) => {
+                self.editor_menu = None;
+                self.editor.request_focus();
+                self.replace_misspelling(line, range, &with);
+            }
+            Message::LearnWord(word) => {
+                self.editor_menu = None;
+                self.editor.request_focus();
+                self.spell_checked = None;
+                return self.learn_word(&word);
+            }
             Message::Editor(Action::DropFile { point, path }) => {
                 return self.drop_into_note(point, path);
             }
@@ -1077,7 +1111,9 @@ impl Samar {
             Message::OpenNote(path) => self.open_note(&path),
             Message::OpenHome => self.navigate(Workspace::open_home),
             Message::Split(direction) => {
-                let mut fresh = EditorState::new("", self.editor_font.font, self.theme.font.size);
+                let mut fresh = EditorState::new("", self.editor_font.font, self.editor_size());
+                fresh.set_folding(self.module_on(modules::FOLDING));
+                fresh.set_wheel_zoom(self.module_on(modules::ZOOM));
                 fresh.set_syntax(Some(style::syntax_colors(&self.theme, &self.formatting)));
                 fresh.set_mode(self.editor_mode);
                 fresh.set_images(self.images.clone());
@@ -1220,13 +1256,14 @@ impl Samar {
             Ok(theme) => {
                 self.ui_font = self.system_fonts.resolve(&theme.font.ui);
                 self.editor_font = self.system_fonts.resolve(&theme.font.editor);
-                self.editor.set_font(self.editor_font.font, theme.font.size);
+                let size = theme.font.size * self.zoom;
+                self.editor.set_font(self.editor_font.font, size);
                 if let Some(editor) = self
                     .workspace
                     .as_mut()
                     .and_then(Workspace::parked_editor_mut)
                 {
-                    editor.set_font(self.editor_font.font, theme.font.size);
+                    editor.set_font(self.editor_font.font, size);
                 }
                 self.theme = theme;
                 self.theme_error = None;

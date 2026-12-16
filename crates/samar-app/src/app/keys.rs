@@ -131,6 +131,12 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("split-right", ""),
     ("split-down", ""),
     ("close-group", ""),
+    ("zoom-in", "Ctrl+="),
+    ("zoom-out", "Ctrl+-"),
+    ("zoom-reset", "Ctrl+0"),
+    ("fold-toggle", "Alt+F"),
+    ("fold-all", ""),
+    ("unfold-all", ""),
 ];
 
 /// Zpráva, kterou akce provede.
@@ -217,6 +223,12 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "new-excalidraw" => Message::NewDocument(DocumentKind::Excalidraw),
         "new-drawio" => Message::NewDocument(DocumentKind::DrawIo),
         "time-view" => Message::OpenTimeView,
+        "zoom-in" => Message::Zoom(1),
+        "zoom-out" => Message::Zoom(-1),
+        "zoom-reset" => Message::Zoom(0),
+        "fold-toggle" => Message::Editor(Action::FoldAtCursor),
+        "fold-all" => Message::Editor(Action::FoldAll(true)),
+        "unfold-all" => Message::Editor(Action::FoldAll(false)),
         task if task.starts_with("task-") => {
             Message::TaskCommand(TaskCommand::from_shortcut_action(task)?)
         }
@@ -229,7 +241,14 @@ pub(crate) fn message(action: &str) -> Option<Message> {
 
 /// Stisk klávesy jako zkratka; `None` pro klávesy, které zkratkou být nemohou.
 pub(crate) fn shortcut_of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
+    let mut shift = modifiers.shift();
     let name = match key {
+        // Ctrl++ (Shift+= na většině rozložení) je totéž jako Ctrl+=: `+` v zápisu zkratky
+        // odděluje klávesy, takže se jinak zapsat nedá.
+        Key::Character(character) if character.as_str() == "+" => {
+            shift = false;
+            "=".to_owned()
+        }
         Key::Character(character) => character.to_lowercase(),
         Key::Named(named) => match named {
             Named::Tab => "tab",
@@ -264,7 +283,7 @@ pub(crate) fn shortcut_of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
     };
     Some(Shortcut {
         ctrl: modifiers.command(),
-        shift: modifiers.shift(),
+        shift,
         alt: modifiers.alt(),
         key: name,
     })
