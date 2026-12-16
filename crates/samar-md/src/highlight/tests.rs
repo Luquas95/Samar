@@ -1110,3 +1110,22 @@ fn live_preview_fixture_renders_new_constructs() {
     assert!(!all[at("[docs]:")].paragraph);
     assert!(!all[at("Escapované")].hidden.is_empty());
 }
+
+#[test]
+fn templater_commands_look_like_code_and_dataview_blocks_carry_a_note() {
+    assert_eq!(
+        class_of(
+            "Dnes <% tp.date.now(\"YYYY-MM-DD\") %> hotovo",
+            "<% tp.date.now(\"YYYY-MM-DD\") %>"
+        ),
+        Some(Class::Code)
+    );
+    // Bez uzavírací `%>` to není příkaz Templateru.
+    assert_ne!(class_of("a <% b", "<% b"), Some(Class::Code));
+    assert_eq!(
+        foreign_block_note("dataview"),
+        Some("dotaz Dataview, Samar ho nevykonává")
+    );
+    assert!(foreign_block_note("DataviewJS").is_some());
+    assert_eq!(foreign_block_note("rust"), None);
+}

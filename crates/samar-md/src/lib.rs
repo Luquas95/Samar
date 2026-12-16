@@ -35,7 +35,7 @@ pub use frontmatter::{Frontmatter, Property};
 pub use highlight::{
     Class, Fill, Fold, FootnoteKind, FootnoteSpan, Highlighter, ImageEmbed, LineBlock, LineMarks,
     MATH_LANGUAGE, MERMAID_LANGUAGE, MathSpan, NoteEmbed, Segment, State, Style, TagSpan, TaskBox,
-    Tint, analyze_line, highlight_line, parse_color,
+    Tint, analyze_line, foreign_block_note, highlight_line, parse_color,
 };
 pub use inline::is_external;
 pub use kanban::{
@@ -48,7 +48,7 @@ pub use properties::{
     rename_property, set_property,
 };
 pub use retag::{rename_tag, renamed_tag};
-pub use rewrite::{note_link, rewrite_links};
+pub use rewrite::{note_link, note_link_to, rewrite_links};
 pub use stats::{TextStats, selection_stats, text_stats};
 pub use table::{
     Align, Cell, FormulaError, Table, TableEdit, TableLine, TableOp, edit_table, evaluate_formulas,

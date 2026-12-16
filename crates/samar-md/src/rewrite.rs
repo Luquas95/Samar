@@ -95,6 +95,18 @@ pub fn note_link(path: &str, markdown: bool) -> String {
     }
 }
 
+/// Odkaz na poznámku s cílem `target` (cesta s `.md` už ve zvoleném tvaru: název, relativní
+/// nebo od kořene): wikilink `[[cíl]]` bez přípony, nebo Markdown `[Název](cíl%20s%20mezerami.md)`.
+pub fn note_link_to(target: &str, markdown: bool) -> String {
+    let name = target.rsplit('/').next().unwrap_or(target);
+    let title = name.strip_suffix(".md").unwrap_or(name);
+    if markdown {
+        format!("[{title}]({})", encode(target))
+    } else {
+        format!("[[{}]]", target.strip_suffix(".md").unwrap_or(target))
+    }
+}
+
 fn encode(dest: &str) -> String {
     let mut out = String::with_capacity(dest.len());
     for c in dest.chars() {

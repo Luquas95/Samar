@@ -53,6 +53,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0047](0047-bezpecnost-synchronizace-a-klicenka.md) | Bezpečnost synchronizace: nečitelné soubory, potvrzení mazání, plán a hesla v klíčence | Přijato |
 | [0048](0048-hromadne-operace-nahled-a-vraceni.md) | Hromadné operace: plán, náhled, atomický zápis a vrácení poslední operace | Přijato |
 | [0049](0049-zachranne-kopie-a-ukonceni.md) | Záchranné kopie neuloženého textu, ukončení signálem a pád | Přijato |
+| [0050](0050-kompatibilita-s-obsidianem-a-cache-mimo-vault.md) | Kompatibilita s vaultem z Obsidianu a cache mimo vault | Přijato |
 
 ## Jak přidat ADR
 

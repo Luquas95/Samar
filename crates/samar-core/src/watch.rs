@@ -237,6 +237,7 @@ mod tests {
     #[test]
     fn ignores_hidden_files_and_samar_dir() {
         let rig = rig();
+        fs::create_dir_all(rig.vault.cache_dir()).unwrap();
         fs::write(rig.vault.cache_dir().join("index.sqlite"), "x").unwrap();
         fs::write(rig.vault.root().join(".skryté.md"), "x").unwrap();
         fs::write(rig.vault.resolve("viditelná.md").unwrap(), "x").unwrap();

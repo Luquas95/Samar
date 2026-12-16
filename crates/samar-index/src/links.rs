@@ -132,9 +132,19 @@ impl Index {
 
     /// Cesta poznámky, na kterou míří `target` z `[[target]]` (stejná pravidla jako u `links.dst`).
     pub fn resolve_link(&self, target: &str) -> Result<Option<String>, IndexError> {
+        self.resolve_link_from("", target)
+    }
+
+    /// Jako [`Self::resolve_link`], ale z poznámky `from`: relativní cesta (`../x.md`) se bere
+    /// od její složky.
+    pub fn resolve_link_from(
+        &self,
+        from: &str,
+        target: &str,
+    ) -> Result<Option<String>, IndexError> {
         let (files, aliases) = self.names()?;
         let resolver = Resolver::new(&files, &aliases);
-        Ok(resolver.resolve(target).and_then(|id| {
+        Ok(resolver.resolve_from(from, target).and_then(|id| {
             files
                 .iter()
                 .find(|(file, _)| *file == id)
@@ -280,7 +290,7 @@ impl Index {
         let path = if target.is_empty() {
             Some(from.to_owned())
         } else {
-            self.resolve_link(target)?
+            self.resolve_link_from(from, target)?
         };
         path.map_or_else(|| Ok(Outline::default()), |path| self.outline(&path))
     }
@@ -297,7 +307,7 @@ impl Index {
         let path = if target.is_empty() {
             from.to_owned()
         } else {
-            match self.resolve_link(target)? {
+            match self.resolve_link_from(from, target)? {
                 Some(path) => path,
                 None => return Ok(None),
             }

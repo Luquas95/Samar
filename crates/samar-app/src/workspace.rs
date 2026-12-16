@@ -129,7 +129,7 @@ pub struct Workspace {
     split: SplitDirection,
     /// Je aktivní panel ten druhý v pořadí (vpravo, dole)?
     active_second: bool,
-    /// Nedávno otevřené poznámky, nejnovější první (jen cache, `.samar/cache/recent.toml`).
+    /// Nedávno otevřené poznámky, nejnovější první (jen cache, `recent.toml` v cache vaultu).
     recent: PathList,
     /// Záložky (`.samar/bookmarks.toml`).
     bookmarks: PathList,
@@ -198,6 +198,48 @@ fn valid_name(name: &str) -> Result<&str, String> {
     Ok(name)
 }
 
+/// Kam patří cache vaultů (index, nedávné poznámky): `$XDG_CACHE_HOME/samar`, jinak
+/// `~/.cache/samar` (ADR 0050). Testy aplikace nechávají cache ve vaultu.
+fn index_cache_base() -> Option<std::path::PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    std::env::var_os("XDG_CACHE_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".cache")))
+        .map(|base| base.join("samar"))
+}
+
+/// Po přesunu cache mimo vault: převezme nedávné poznámky ze staré `.samar/cache` a smaže tam
+/// index, aby ho synchronizace nenosila mezi zařízeními. Jen soubory Samaru, nic jiného.
+fn move_legacy_cache(vault: &Vault) {
+    let legacy = vault.legacy_cache_dir();
+    let symlink =
+        |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    if symlink(&legacy) || !legacy.is_dir() {
+        return;
+    }
+    let old_recent = legacy.join(RECENT_FILE);
+    let new_recent = vault.cache_dir().join(RECENT_FILE);
+    if old_recent.is_file() && !symlink(&old_recent) && !new_recent.exists() {
+        let _ = std::fs::copy(&old_recent, &new_recent);
+    }
+    for name in [
+        RECENT_FILE,
+        "index.sqlite",
+        "index.sqlite-wal",
+        "index.sqlite-shm",
+    ] {
+        let file = legacy.join(name);
+        if file.is_file() && !symlink(&file) {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+    // Prázdná složka zmizí; cizí soubory v ní zůstanou.
+    let _ = std::fs::remove_dir(&legacy);
+}
+
 impl Workspace {
     #[cfg(test)]
     pub fn open(path: &Path) -> Result<Self, VaultError> {
@@ -206,7 +248,11 @@ impl Workspace {
 
     /// Otevře vault s globální konfigurací `global` (vault má přednost).
     pub fn open_with(path: &Path, global: Option<std::path::PathBuf>) -> Result<Self, VaultError> {
-        let vault = Vault::open(path)?;
+        let mut vault = Vault::open(path)?;
+        if let Some(base) = index_cache_base() {
+            vault = vault.with_cache_base(&base)?;
+            move_legacy_cache(&vault);
+        }
         let (config, layers, config_warnings) =
             VaultConfig::load_layered(global.as_deref(), &vault);
         let style = TreeStyle::load(&vault);
@@ -1069,7 +1115,7 @@ impl Workspace {
 
     /// Složka pro novou poznámku nebo složku mimo kontextové menu stromu (`[new-notes]`).
     pub fn new_entry_parent(&self) -> String {
-        match self.config.new_note_location() {
+        match self.config.new_note_location_in(&self.vault) {
             samar_core::NewNoteLocation::Root => String::new(),
             samar_core::NewNoteLocation::Current => self
                 .note
@@ -1119,9 +1165,30 @@ impl Workspace {
         self.config.attachment_folder(&self.vault, note)
     }
 
-    /// Vkládat odkazy na poznámky jako Markdown (`[new-notes] link-format = "markdown"`)?
-    pub fn markdown_links(&self) -> bool {
-        self.config.markdown_links()
+    /// Tvar vkládaných odkazů (`[new-notes] link-format`, `link-path`, jinak podle Obsidianu).
+    pub fn link_style(&self) -> samar_core::obsidian::LinkStyle {
+        self.config.link_style(&self.vault)
+    }
+
+    /// Odkaz na poznámku `path` z aktivní poznámky ve tvaru podle [`Self::link_style`].
+    pub fn note_link(&self, path: &str) -> String {
+        let style = self.link_style();
+        let from = self.note.as_ref().map(OpenNote::relative);
+        let mode = match style.path {
+            // Markdown odkaz nese cestu, aby fungoval i v jiných editorech.
+            samar_core::obsidian::LinkPath::Shortest if style.markdown => {
+                samar_core::obsidian::LinkPath::Absolute
+            }
+            mode => mode,
+        };
+        let target = samar_core::obsidian::link_target(&self.vault, from, path, mode);
+        samar_md::note_link_to(&target, style.markdown)
+    }
+
+    /// Vložení přílohy `relative` do aktivní poznámky (viz `attachments::embed`).
+    pub fn embed(&self, relative: &str) -> String {
+        let from = self.note.as_ref().map(OpenNote::relative);
+        samar_core::attachments::embed(&self.vault, relative, from, self.link_style())
     }
 
     /// Volby editoru z `[editor]`: mezery na Tab, šířka řádku, prodleva uložení.
@@ -1228,7 +1295,11 @@ impl Workspace {
     /// Nedávné soubory jsou jen pomůcka (cache), selhání zápisu se proto neohlašuje; záložky
     /// se po změně uloží znovu a jejich chyba se ohlásí při změně z UI.
     fn save_lists(&self) {
-        let _ = self.recent.save(&self.vault.cache_dir().join(RECENT_FILE));
+        let dir = self.vault.cache_dir();
+        if !dir.starts_with(self.vault.root()) || !dir.is_symlink() {
+            let _ = std::fs::create_dir_all(&dir);
+        }
+        let _ = self.recent.save(&dir.join(RECENT_FILE));
         // Prázdné záložky nezakládají soubor ve vaultu.
         let bookmarks = self.vault.samar_dir().join(BOOKMARKS_FILE);
         if !self.bookmarks.paths().is_empty() || bookmarks.exists() {
@@ -1915,6 +1986,26 @@ mod tests {
             kind,
             path: path.into(),
         }
+    }
+
+    #[test]
+    fn the_old_in_vault_cache_is_moved_out_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join(".samar/cache");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join(RECENT_FILE), "paths = [\"a.md\"]\n").unwrap();
+        fs::write(legacy.join("index.sqlite"), "x").unwrap();
+        let vault = Vault::open(dir.path())
+            .unwrap()
+            .with_cache_base(base.path())
+            .unwrap();
+        move_legacy_cache(&vault);
+        assert!(!legacy.exists());
+        assert_eq!(
+            fs::read_to_string(vault.cache_dir().join(RECENT_FILE)).unwrap(),
+            "paths = [\"a.md\"]\n"
+        );
     }
 
     #[test]
