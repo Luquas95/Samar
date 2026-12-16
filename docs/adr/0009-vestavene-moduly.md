@@ -35,3 +35,20 @@ Varianta 4.
 - Moduly mezi sebou komunikují jen přes definované rozhraní, ne přímými závislostmi.
 - Rozdíl proti pluginům: moduly jsou součástí kódu Samaru, žádný cizí kód s plným přístupem.
   Cizí kód smí jen jako Wasm rozšíření v sandboxu (viz [0006](0006-quickjs-a-wasm.md)).
+
+## Doplněk (2026-12-16): co patří do jádra
+
+Revize 23 (#227) prošla funkce, které nejsou moduly. Do jádra patří navigace ve vaultu,
+proto se nevypínají:
+
+- **strom souborů** včetně ikon a barev souborů a složek (`.samar/tree.toml`): bez
+  nastavených ikon a barev se nic navíc nevykresluje;
+- **záložky** a **nedávné soubory**: seznamy cest ve stavu vaultu, bez vlastní inicializace;
+- **domovský tab**: náhradní obsah prázdného editoru;
+- **fulltext**: běží nad indexem, který je jádro (ADR 0004), a je hlavní cestou k poznámkám.
+
+Kritérium: modulem je funkce, která něco přidává do poznámek nebo editoru (bloky, panely,
+lišty, příkazy) nebo stojí čas či paměť při startu. Funkce, bez kterých nejde ve vaultu
+najít a otevřít poznámku, jsou jádro. Volby, které jsou seznamy tabulek (vlastní stavy úkolů
+`[[tasks.status]]`, položky lišty `[[toolbar.item]]`, pravidla šablon a režimů), zůstávají
+v `config.toml`; Nastavení je zatím neumí upravovat a popis sekce na ně odkazuje.
