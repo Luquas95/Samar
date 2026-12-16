@@ -217,7 +217,9 @@ fn move_legacy_cache(vault: &Vault) {
     let legacy = vault.legacy_cache_dir();
     let symlink =
         |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
-    if symlink(&legacy) || !legacy.is_dir() {
+    // Jen skutečná složka uvnitř vaultu: `.samar` ani `cache` za symlinkem nikam jinam nevedou.
+    let inside = std::fs::canonicalize(&legacy).is_ok_and(|real| real.starts_with(vault.root()));
+    if symlink(&legacy) || !legacy.is_dir() || !inside {
         return;
     }
     let old_recent = legacy.join(RECENT_FILE);
@@ -1986,6 +1988,23 @@ mod tests {
             kind,
             path: path.into(),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_samar_folder_is_not_cleaned_up() {
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir_all(outside.path().join("cache")).unwrap();
+        fs::write(outside.path().join("cache/index.sqlite"), "cizí").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join(".samar")).unwrap();
+        let base = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path())
+            .unwrap()
+            .with_cache_base(base.path())
+            .unwrap();
+        move_legacy_cache(&vault);
+        assert!(outside.path().join("cache/index.sqlite").exists());
     }
 
     #[test]
