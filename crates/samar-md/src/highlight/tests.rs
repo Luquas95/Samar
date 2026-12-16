@@ -1085,7 +1085,7 @@ fn simple_html_formatting_tags() {
     assert_eq!(
         hidden(line),
         vec![
-            "<b>", "</b>", "<em>", "</em>", "<kbd>", "</kbd>", "<s>", "</s><br>"
+            "<b>", "</b>", "<em>", "</em>", "<kbd>", "</kbd>", "<s>", "</s>"
         ]
     );
     assert!(spans("<div>blok</div>").is_empty());
