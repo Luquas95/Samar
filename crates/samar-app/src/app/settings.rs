@@ -170,6 +170,14 @@ pub(crate) fn core_schema() -> Vec<Setting> {
         },
         images_network_setting(),
         Setting {
+            key: "index.exclude",
+            section: "files",
+            label: "Vynechat z indexu",
+            description: "Složky (cesty od kořene, oddělené čárkou), které se neindexují: nejsou v hledání, grafu ani Úkolech. Složka šablon a node_modules se vynechávají vždy.",
+            kind: Kind::Text,
+            default: Value::Text(String::new()),
+        },
+        Setting {
             key: "attachments.folder",
             section: "files",
             label: "Složka příloh",
@@ -380,6 +388,13 @@ impl Samar {
             return;
         };
         workspace.reload_config();
+        let options = workspace.index_options();
+        if options != self.index_options {
+            if let Some(indexer) = &self.indexer {
+                indexer.configure(options.clone());
+            }
+            self.index_options = options;
+        }
         let warnings = self.config_warnings();
         self.notice = None;
         self.load_modules();
