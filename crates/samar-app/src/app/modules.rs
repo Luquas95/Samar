@@ -636,6 +636,14 @@ fn note_toolbar(_: &mut ModuleCtx) {}
 
 fn emoji(ctx: &mut ModuleCtx) {
     ctx.command("insert-emoji", "Vložit emoji…", "Ctrl+Shift+J");
+    ctx.setting(Setting {
+        key: "formatting.emoji-completion",
+        section: EMOJI,
+        label: "Doplňovat po dvojtečce",
+        description: "Po napsání dvojtečky a části názvu nabídnout emoji (:smile → 😄).",
+        kind: Kind::Bool,
+        default: Value::Bool(true),
+    });
 }
 
 fn link_preview(ctx: &mut ModuleCtx) {
@@ -771,7 +779,7 @@ fn linter(ctx: &mut ModuleCtx) {
         (
             "linter.trailing-spaces",
             "Mezery na konci řádků",
-            "Odstranit mezery na konci řádků (dvě mezery = zalomení zůstanou).",
+            "Odstranit mezery na konci řádků; dvě a víc mezer před dalším řádkem textu jsou zalomení a zkrátí se na dvě. Odsazený kód zůstane.",
             true,
         ),
         (
@@ -941,7 +949,7 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                 manifest: manifest(
                     TASKS,
                     "Úkoly",
-                    "Stavy, opakování, dialog úkolu, odložení, priorita a blok tasks s dotazem.",
+                    "Stavy, opakování, dialog úkolu, odložení, priorita a blok tasks s dotazem. Vlastní stavy: [[tasks.status]] v config.toml.",
                     &[],
                 ),
                 register: tasks,
@@ -1322,7 +1330,7 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                 manifest: manifest(
                     TEMPLATES,
                     "Šablony",
-                    "Šablony v .samar/templates: proměnné, otázky, JS, šablona podle složky.",
+                    "Šablony v .samar/templates: proměnné, otázky, JS. Šablona podle složky: [[templates.rule]] v config.toml.",
                     &[],
                 ),
                 register: templates,
