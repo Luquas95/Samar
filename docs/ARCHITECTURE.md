@@ -409,8 +409,10 @@ Naměřené hodnoty a postup měření: [PERFORMANCE.md](PERFORMANCE.md).
   `http(s)`, `mailto`, `tel`, `sms`, `geo`, `ftp` a pasivní druhy souborů (obrázky, kancelář
   bez maker, zvuk, video, `zip`), nikdy soubor s právem spuštění. Otevírá se jen na akci uživatele.
 - **Zvýraznění** (`samar-md/src/highlight.rs`): zvýrazňuje se po řádcích a mezi řádky se přenáší jen
-  stav (frontmatter, blok kódu, matematika, komentář). `Highlighter` si pamatuje stav na konci každého
-  řádku a po úpravě přepočítá změněné řádky a dál jen dokud se stav mění. Do sazby se barvy dostanou
+  stav (frontmatter, blok kódu, matematika, komentář, callout, seznam, prázdný řádek a odsazený
+  kód). `Highlighter` si pamatuje stav na konci každého řádku a po úpravě přepočítá změněné řádky
+  a dál jen dokud se stav mění. Nadpis Setext (`===`, `---` pod odstavcem) závisí na dalším
+  řádku: `Highlighter::run` nahlédne o řádek dopředu a řádek před změněnou oblastí vydá znovu. Do sazby se barvy dostanou
   jako atributy řádků cosmic-textu (`samar-app/src/editor_view/syntax.rs`).
 - **Více kurzorů** (`samar-editor/src/editor/multi.rs`): Ctrl+klik a Ctrl+Alt+↑/↓ přidávají
   kurzory, Ctrl+D vybírá další výskyt, Escape je sloučí. Psaní, mazání, Enter a vložení platí na
@@ -427,6 +429,16 @@ takže kurzor, výběr, hledání, více kurzorů i undo fungují beze změny. M
   skrytý úsek má písmo o velikosti 0,01 a průhlednou barvu, nadpisy větší písmo. Řádky
   s kurzorem nebo výběrem (a celé bloky, v nichž kurzor je) ukazují zdroj; při změně se přesází
   jen tyto řádky.
+- **Seznamy, citace, odsazený kód** (#217): odrážka `-`, `*`, `+` je průhledná a widget místo ní
+  kreslí tečku (`LineMarks::bullet`, `Decor::Dot`). Citace skryje každé `>` a na jeho místě kreslí
+  pruh (`LineMarks::quote`), mezery za `>` zůstanou jako odsazení. Odsazený kód (4 mezery nebo
+  tabulátor za prázdným řádkem, ne uvnitř seznamu) má panel jako blok kódu.
+- **Inline prvky**: autolinky `<https://…>` a `<e-mail>` (skryjí se `<>`), holé adresy `https://`
+  a `www.` (bez koncové interpunkce a nepárové `)`), odkazy přes definici `[text][štítek]` a `[text][]`,
+  definice `[štítek]: adresa`, závorky v adrese `[a](…_(x))` a `<adresa s mezerami>`. Zpětné lomítko
+  před interpunkcí se skryje. HTML na jednom řádku: `mark`, `span`, `font` s barvou, `b`/`strong`,
+  `i`/`em`, `s`/`del`/`strike`, `code`/`kbd` a ztlumené `<br>`; ostatní HTML (`div`, `details`,
+  `table`, bloky přes víc řádků) zůstává zdrojem.
 - **Zaškrtávátka úkolů**: odrážka se skryje, widget nakreslí čtvereček přes průhledný `[ ]`.
   Klik přepíše znak jako jedno undo a kurzor nepřesune.
 - **Obrázky**: řádek, který je jen obrázek (`![[obr.png|300]]`, `![alt](cesta)`), se vykreslí na
@@ -476,7 +488,9 @@ Režim (`EditorMode`: `Source`, `LivePreview`, `Reading`) se nastaví při zobra
 **Čtení** používá stejnou sazbu a widgety jako Live Preview. `Styler::is_active` v něm nikdy
 nevrací pravdu (žádný řádek neukáže zdroj), `EditorState::edit` zahazuje úpravy a nahrazování,
 kurzor se nekreslí a IME se nezapíná. Výběr, kopírování, posun, sbalení calloutů a zaškrtnutí
-úkolu fungují dál. Nový typ bloku se pro čtení nepíše zvlášť.
+úkolu fungují dál. Nový typ bloku se pro čtení nepíše zvlášť. Rozhodnutí (#217): čtení zůstává
+„Live Preview bez kurzoru a bez rozbalování“, žádný samostatný renderer HTML. Co neumí Live
+Preview, neumí ani čtení.
 
 ## Odkazy
 
@@ -494,7 +508,11 @@ Rozhodnutí v [ADR 0014](adr/0014-odkazy-dotazy-na-pozadi-a-popupy.md).
   dopíše jen když chybí. Šipky nahoru a dolů, Enter nebo Tab a Escape ovládají nabídku, dokud je vidět.
 - **Embedy:** `![[obrázek.png]]` je obrázek (viz Live Preview); `![[Poznámka]]`,
   `![[Poznámka#Nadpis]]` a `![[Poznámka#^blok]]` samostatně na řádku jsou panel s titulkem a
-  začátkem obsahu (`editor_view/embeds.rs`). Kurzor na řádku ukáže zdroj.
+  začátkem obsahu (`editor_view/embeds.rs`). Obsah se rozebere stejným `Highlighter`em jako
+  editor: skryté značky zmizí, nadpisy (i Setext) a záhlaví tabulky jsou tučně, buňky odděluje
+  `│`, úkoly mají `□`/`■`, odrážky `•`, citace pruh a obrázek se ukáže názvem. Inline barvy,
+  kurzíva a obrázky uvnitř panelu se nekreslí (panel je text s tučnými řádky). Kurzor na řádku
+  ukáže zdroj.
 - **Náhled po najetí** (`app/preview.rs`): po prodlevě nad odkazem se pod ním ukáže začátek cíle.
   Zapíná se v `config.toml` (výchozí zapnuto, prodleva 500 ms):
 
