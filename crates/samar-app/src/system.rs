@@ -156,6 +156,55 @@ pub(crate) fn clipboard_image() -> Result<(String, Vec<u8>), String> {
     Ok((mime.to_owned(), output.stdout))
 }
 
+/// Vloží HTML do schránky jako `text/html` (e-mail, kancelářský dokument). Schránka Iced umí
+/// jen text, proto přes `wl-copy` (Wayland) nebo `xclip` (X11); blokuje, volá se mimo hlavní vlákno.
+pub(crate) fn copy_html(html: &str) -> Result<(), String> {
+    use std::io::Write as _;
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let (program, args): (&str, &[&str]) = if wayland {
+        ("wl-copy", &["--type", "text/html"])
+    } else if cfg!(all(
+        unix,
+        not(target_os = "android"),
+        not(target_os = "macos")
+    )) {
+        (
+            "xclip",
+            &["-selection", "clipboard", "-t", "text/html", "-i"],
+        )
+    } else {
+        return Err("Kopírování jako HTML tu zatím není k dispozici.".into());
+    };
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| {
+            format!("Kopírování jako HTML potřebuje program {program} (wl-clipboard nebo xclip).")
+        })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(html.as_bytes())
+            .map_err(|e| format!("Nejde zapsat do {program}: {e}"))?;
+    }
+    // `wl-copy` po přečtení vstupu přejde do pozadí a nadřazený proces skončí.
+    let status = child
+        .wait()
+        .map_err(|e| format!("{program} neskončil: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{program} skončil chybou."))
+    }
+}
+
+/// Otevře soubor, který Samar sám vytvořil (PDF k tisku), ve výchozí aplikaci.
+pub(crate) fn open_generated(path: &Path) -> Result<(), String> {
+    open_with_system(path.as_os_str())
+}
+
 /// Otevře adresu nebo soubor ve výchozí aplikaci systému (prohlížeč u `https://`).
 pub(crate) fn open_target(target: &str) -> Result<(), String> {
     open_with_system(std::ffi::OsStr::new(target))

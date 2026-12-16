@@ -8,6 +8,7 @@ use samar_index::SearchHit;
 
 use super::daily::DailyMessage;
 use super::diagram::DiagramFormat;
+use super::export::NoteExport;
 use super::format::FormatAction;
 use super::modules::ModuleToggle;
 use super::table::TableAction;
@@ -99,6 +100,10 @@ pub(crate) enum Command {
     HistoryRestore,
     ExportDiagramSvg,
     ExportDiagramPng,
+    ExportPdf,
+    ExportHtml,
+    CopyHtml,
+    PrintNote,
     MergeNote,
     ExtractSelection,
     MetaEdit,
@@ -124,7 +129,7 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 52] = [
+    pub(crate) const ALL: [Self; 56] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -155,6 +160,10 @@ impl Command {
         Self::HistoryRestore,
         Self::ExportDiagramSvg,
         Self::ExportDiagramPng,
+        Self::ExportPdf,
+        Self::ExportHtml,
+        Self::CopyHtml,
+        Self::PrintNote,
         Self::MergeNote,
         Self::ExtractSelection,
         Self::MetaEdit,
@@ -211,6 +220,10 @@ impl Command {
             Self::HistoryRestore => "Historie verzí: obnovit…",
             Self::ExportDiagramSvg => "Mermaid: exportovat diagram pod kurzorem do SVG…",
             Self::ExportDiagramPng => "Mermaid: exportovat diagram pod kurzorem do PNG…",
+            Self::ExportPdf => "Export: poznámka do PDF…",
+            Self::ExportHtml => "Export: poznámka do HTML…",
+            Self::CopyHtml => "Export: kopírovat poznámku jako HTML",
+            Self::PrintNote => "Tisk: vytisknout poznámku…",
             Self::MergeNote => "Poznámka: sloučit do jiné…",
             Self::ExtractSelection => "Poznámka: extrahovat výběr do nové…",
             Self::MetaEdit => "Vlastnosti: rychlá a hromadná úprava…",
@@ -266,6 +279,10 @@ impl Command {
             Self::HistoryRestore => "history-restore",
             Self::ExportDiagramSvg => "mermaid-export-svg",
             Self::ExportDiagramPng => "mermaid-export-png",
+            Self::ExportPdf => "export-pdf",
+            Self::ExportHtml => "export-html",
+            Self::CopyHtml => "copy-html",
+            Self::PrintNote => "print-note",
             Self::MergeNote => "note-merge",
             Self::ExtractSelection => "note-extract",
             Self::MetaEdit => "meta-edit",
@@ -324,6 +341,10 @@ impl Command {
             Self::HistoryRestore => Message::OpenOverlay(OverlayKind::History),
             Self::ExportDiagramSvg => Message::ExportDiagram(DiagramFormat::Svg),
             Self::ExportDiagramPng => Message::ExportDiagram(DiagramFormat::Png),
+            Self::ExportPdf => Message::ExportNote(NoteExport::Pdf),
+            Self::ExportHtml => Message::ExportNote(NoteExport::Html),
+            Self::CopyHtml => Message::ExportNote(NoteExport::CopyHtml),
+            Self::PrintNote => Message::ExportNote(NoteExport::Print),
             Self::MergeNote => Message::OpenOverlay(OverlayKind::MergeTarget),
             Self::ExtractSelection => Message::ExtractSelection,
             Self::MetaEdit => Message::OpenMetaEdit,

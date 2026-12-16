@@ -113,7 +113,7 @@ statblocks = false
   `highlightr`, `toolbar`, `edit-toolbar`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`,
   `templates`, `daily-notes`, `calendar`, `linter`, `history`, `meta-edit`, `note-composer`,
   `importer`, `scripts`, `declarative`, `extensions`, `math`, `mermaid`, `columns`, `timeline`,
-  `statblock`, `map`, `graph`, `zoom`, `folding`, `spellcheck`.
+  `statblock`, `map`, `graph`, `zoom`, `folding`, `spellcheck`, `export`.
   Modul registruje (`register`) příkazy, panely, bloky a události; registr skryje příkazy
   a zkratky vypnutých modulů, jejich záložky panelu, a jejich bloky vykreslí jako kód. Za běhu
   se přepíná v paletě („Modul: zapnout/vypnout …“), změna se zapíše do `[modules]`.
@@ -318,6 +318,15 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
     a bloky mezerami se stejným počtem bajtů. Kontrola běží po otevření poznámky a po uložení.
     `EditorState::misspellings` kreslí `Decor::Squiggle` jen tam, kde slovo na místě pořád je.
     Návrhy a „Přidat do slovníku“ jsou v kontextovém menu.
+- **Export a tisk** (#219, [ADR 0046](adr/0046-export-pdf-html-a-tisk.md), `samar-render::export`,
+  `app/export.rs`): komentáře se odstraní, callouty označí a `pulldown-cmark` dá události.
+  - *HTML* (`to_html_document`, `to_html_fragment`) přes `pulldown_cmark::html`: obrázky jsou
+    `data:` URI, mermaid vložené SVG, vzorce PNG. Fragment jde do schránky jako `text/html`
+    (`system::copy_html`).
+  - *PDF* (`to_pdf`, `to_typst`): události se převedou na zdroj typstu (text jen v literálech
+    `#"…"`), obrázky a diagramy jsou virtuální soubory, výstup dá `typst-pdf`.
+  - *Tisk*: PDF v novém souboru jen pro uživatele (`XDG_RUNTIME_DIR`) otevře systémový prohlížeč PDF.
+  - HTML z poznámky (kromě `<br>`) a odkazy s jiným schématem než http(s)/mailto/tel/ftp jsou v exportu jen text.
 
 ## Skripty a rozšíření
 

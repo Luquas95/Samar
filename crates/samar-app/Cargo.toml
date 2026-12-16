@@ -26,7 +26,7 @@ default = [
     "link-preview", "folder-notes", "templates", "daily-notes", "calendar", "linter", "history", "meta-edit",
     "note-composer", "importer", "scripts", "declarative", "extensions", "math", "mermaid",
     "columns", "timeline", "statblock", "map", "graph", "canvas", "excalidraw", "drawio", "reader", "agent", "jira", "media-import", "sync",
-    "zoom", "folding", "spellcheck",
+    "zoom", "folding", "spellcheck", "export",
 ]
 word-count = []
 tasks = []
@@ -75,6 +75,7 @@ extensions = ["scripts"]
 zoom = []
 folding = []
 spellcheck = []
+export = []
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
@@ -105,6 +106,7 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rfd = "0.18.0"
+tempfile = "3.27.0"
 
 [target.'cfg(target_os = "android")'.dependencies]
 iced_winit = "0.14"
@@ -114,4 +116,3 @@ jni = "0.22"
 
 [dev-dependencies]
 iced_test = "0.14"
-tempfile = "3.27.0"
