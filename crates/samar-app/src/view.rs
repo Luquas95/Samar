@@ -455,6 +455,33 @@ impl Samar {
                     self.link("Zrušit".into(), false, Message::PromptCancel),
                 ]);
             }
+            Prompt::ConfirmSync {
+                first,
+                lines,
+                deletes,
+            } => {
+                let title = if *first {
+                    "Plán první synchronizace s tímto úložištěm"
+                } else {
+                    "Potvrdit mazání při synchronizaci"
+                };
+                body = body.push(self.label(title, colors.fg));
+                for line in lines {
+                    let color = if *first { colors.muted } else { colors.warning };
+                    body = body.push(self.label(line.clone(), color));
+                }
+                let confirm = if *first {
+                    "Synchronizovat"
+                } else if deletes.is_empty() {
+                    "OK"
+                } else {
+                    "Smazat a synchronizovat"
+                };
+                body = body.push(row![
+                    self.link(confirm.into(), true, Message::PromptSubmit),
+                    self.link("Zrušit".into(), false, Message::PromptCancel),
+                ]);
+            }
             Prompt::ConfirmTrash { path, unlisted } => {
                 body = body.push(self.label(format!("Smazat „{path}“ do koše?"), colors.warning));
                 if *unlisted > 0 {

@@ -89,6 +89,9 @@ XDG_CONFIG_HOME=$S/config cargo run --release -p samar-app -- $S/vault/README.md
 | tažení myší | stisk přes `swaymsg`, pohyb přes `ydotool mousemove -x 5 -y 0` |
 | schránka | `wl-copy`, `wl-paste` |
 | kontrola pravopisu | `hunspell` + slovníky `cs_CZ`, `en_US` |
+| klíčenka (hesla synchronizace) | `secret-tool` (libsecret) + `gnome-keyring-daemon` na izolované sběrnici |
+| server pro synchronizaci | `docker run -p 127.0.0.1:8099:80 nextcloud` (WebDAV na `/remote.php/dav/files/<uživatel>/…`) |
+| dialog pro uložení (portál) | `dbus-run-session` (izolovaná sběrnice, portál GTK se spustí sám) |
 | screenshot okna | `grim -g "X,Y ŠxV"` (geometrie z `swaymsg -t get_tree`) |
 | události, které aplikace opravdu dostala | `WAYLAND_DEBUG=1` |
 
@@ -105,6 +108,12 @@ Pasti:
   ukazatel (`axis_discrete` v `zwlr_virtual_pointer_v1`).
 - Kontrola pravopisu potřebuje `hunspell` a slovníky. S izolovaným `XDG_DATA_HOME` je Hunspell
   hledá v `$XDG_DATA_HOME/hunspell` (soubory `cs_CZ.aff`/`.dic`, `en_US.aff`/`.dic`).
+- Aplikaci spouštěj v `dbus-run-session`. Jinak dialogy pro uložení (portál) i klíčenka jdou na
+  skutečnou relaci uživatele. Klíčenku pro test odemkni na izolované sběrnici:
+  `printf heslo | gnome-keyring-daemon --unlock --components=secrets --daemonize`, pak
+  `exec samar`. Adresu sběrnice pro `secret-tool lookup` najdeš v `/proc/<PID>/environ`.
+- Dialog pro uložení otevírá aktuální složku procesu. Kvůli screenshotům spouštěj aplikaci
+  z neutrální složky (např. výstupní ve scratchpadu), ne z repozitáře.
 - Neukončený `wl-copy` na testovacím displeji drží nabídku schránky. Klientská knihovna schránky
   na ní může skončit chybou protokolu (`not a valid new object id … data_offer`), proto ho po
   testu ukonči.

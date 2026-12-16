@@ -11,6 +11,7 @@ mod icon;
 mod icons;
 mod logo;
 mod pointer;
+mod secrets;
 mod style;
 mod system;
 mod tabs;
