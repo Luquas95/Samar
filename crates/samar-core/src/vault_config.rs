@@ -185,6 +185,8 @@ struct HistorySection {
     interval: Option<i64>,
     #[serde(default, rename = "keep-days")]
     keep_days: Option<i64>,
+    #[serde(default, rename = "max-mb")]
+    max_mb: Option<i64>,
 }
 
 /// Období periodické poznámky.
@@ -1007,13 +1009,16 @@ impl VaultConfig {
         }
     }
 
-    /// Nastavení historie verzí (`[history] interval` v minutách 1–1440, `keep-days` 1–365).
+    /// Nastavení historie verzí (`[history] interval` v minutách 1–1440, `keep-days` 1–365,
+    /// `max-mb` strop velikosti, 0 = bez stropu).
     pub fn history(&self) -> crate::history::HistorySettings {
         let minutes = self.history.interval.unwrap_or(5).clamp(1, 1440);
         crate::history::HistorySettings {
             interval: std::time::Duration::from_secs(u64::try_from(minutes).unwrap_or(5) * 60),
             keep_days: u32::try_from(self.history.keep_days.unwrap_or(7).clamp(1, 365))
                 .unwrap_or(7),
+            max_mb: u32::try_from(self.history.max_mb.unwrap_or(200).clamp(0, 100_000))
+                .unwrap_or(200),
         }
     }
 

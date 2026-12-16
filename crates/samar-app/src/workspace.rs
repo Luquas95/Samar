@@ -49,12 +49,14 @@ pub const TASKS_VIEW: &str = ":úkoly";
 pub const GRAPH_VIEW: &str = ":graf";
 pub const AGENT_VIEW: &str = ":agent";
 pub const MEDIA_VIEW: &str = ":média";
+/// Pseudo-cesta tabu „Smazané a historie“.
+pub const DELETED_VIEW: &str = ":smazané";
 
 /// Je cesta tabu pohled aplikace (domů, úkoly, graf, agent, média), ne soubor?
 pub fn is_view(path: &str) -> bool {
     matches!(
         path,
-        HOME | TASKS_VIEW | GRAPH_VIEW | AGENT_VIEW | MEDIA_VIEW
+        HOME | TASKS_VIEW | GRAPH_VIEW | AGENT_VIEW | MEDIA_VIEW | DELETED_VIEW
     )
 }
 
@@ -1061,13 +1063,15 @@ impl Workspace {
             .collect();
         self.style.move_path(from, to);
         let styled = self.save_style();
+        // Historie verzí jde s poznámkou (i s celou složkou), jinak by se po přejmenování ztratila.
+        let history = samar_core::history::move_history(&self.vault, from, to);
 
         self.relocated_in_group(from, to, updated, editor);
         self.with_parked(editor, |ws, ed| {
             ws.relocated_in_group(from, to, updated, ed);
         });
         self.refresh_all();
-        styled
+        styled.and(history)
     }
 
     fn relocated_in_group(
@@ -1403,6 +1407,16 @@ impl Workspace {
         }
         self.show(AGENT_VIEW, editor)?;
         self.tabs.open_new(AGENT_VIEW);
+        Ok(())
+    }
+
+    /// Otevře tab „Smazané a historie“ (nebo se na něj přepne).
+    pub fn open_deleted_view(&mut self, editor: &mut EditorState) -> Result<(), String> {
+        if let Some(index) = self.tabs.index_of(DELETED_VIEW) {
+            return self.activate_tab(index, editor);
+        }
+        self.show(DELETED_VIEW, editor)?;
+        self.tabs.open_new(DELETED_VIEW);
         Ok(())
     }
 
@@ -2154,6 +2168,31 @@ mod tests {
         ws.apply_events(&[event(EventKind::Created, "a.md")], &mut editor);
         assert_eq!(notes(&mut ws), ["a.md"]);
         assert_eq!(ws.note().unwrap().problem(), None);
+    }
+
+    #[test]
+    fn history_follows_renamed_and_moved_notes() {
+        let (_dir, mut ws, mut editor) = setup(&[("a.md", "1"), ("P/b.md", "2")]);
+        let now = chrono::Local::now().naive_local();
+        let settings = samar_core::history::HistorySettings::default();
+        for (path, text) in [("a.md", "1"), ("P/b.md", "2")] {
+            samar_core::history::record(ws.vault(), path, None, text, now, settings).unwrap();
+        }
+        let renamed = ws.rename_entry("a.md", "Nová", &mut editor).unwrap();
+        assert_eq!(renamed, "Nová.md");
+        assert!(samar_core::history::snapshots(ws.vault(), "a.md").is_empty());
+        assert_eq!(
+            samar_core::history::snapshots(ws.vault(), "Nová.md").len(),
+            1
+        );
+        // Přesun celé složky vezme historii jejích poznámek.
+        ws.move_entry("P", "Archiv", &mut editor).unwrap();
+        assert_eq!(
+            samar_core::history::snapshots(ws.vault(), "Archiv/P/b.md")[0]
+                .read()
+                .unwrap(),
+            "2"
+        );
     }
 
     #[test]
