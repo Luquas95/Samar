@@ -53,8 +53,8 @@ pub enum Lookup {
         heading: Option<String>,
         block: Option<String>,
     },
-    /// Cesta poznámky, na kterou míří cíl odkazu.
-    Resolve(String),
+    /// Cesta poznámky, na kterou míří cíl odkazu z poznámky `from` (relativní cesty od její složky).
+    Resolve { from: String, target: String },
     /// Všechny tagy s počtem poznámek (panel tagů).
     Tags,
     /// Poznámky s tagem nebo jeho podtagem.
@@ -244,7 +244,9 @@ fn answer(index: &Index, lookup: &Lookup) -> Result<Answer, crate::IndexError> {
             heading,
             block,
         } => Answer::Excerpt(index.excerpt(from, target, heading.as_deref(), block.as_deref())?),
-        Lookup::Resolve(target) => Answer::Resolved(index.resolve_link(target)?),
+        Lookup::Resolve { from, target } => {
+            Answer::Resolved(index.resolve_link_from(from, target)?)
+        }
         Lookup::Tags => Answer::Tags(index.tags()?),
         Lookup::TaggedFiles(tag) => Answer::Files(index.files_with_tag_tree(tag)?),
         Lookup::Tasks => Answer::Tasks(index.tasks(false)?),

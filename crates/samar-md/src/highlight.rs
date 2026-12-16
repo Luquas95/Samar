@@ -197,6 +197,15 @@ pub struct LineMarks {
 /// Jazyk, pod kterým se vykresluje blok matematiky `$$…$$` (i ohrada ` ```math `).
 pub const MATH_LANGUAGE: &str = "math";
 
+/// Poznámka k bloku pluginu Obsidianu, který Samar nevykonává a ukáže jako kód
+/// (` ```dataview `, ` ```dataviewjs `). Ostatní jazyky dají `None`.
+pub fn foreign_block_note(language: &str) -> Option<&'static str> {
+    match language.trim().to_ascii_lowercase().as_str() {
+        "dataview" | "dataviewjs" => Some("dotaz Dataview, Samar ho nevykonává"),
+        _ => None,
+    }
+}
+
 /// Jazyk ohrady, kterou aplikace vykresluje jako diagram mermaid.
 pub const MERMAID_LANGUAGE: &str = "mermaid";
 
@@ -1070,6 +1079,13 @@ impl<'a> Paint<'a> {
                 }
                 b'[' if line[i..to].starts_with("[^") => i = self.footnote(i, to, base),
                 b'^' if line[i..to].starts_with("^[") => i = self.inline_footnote(i, to),
+                b'<' if line[i..to].starts_with("<%") && line[i + 2..to].contains("%>") => {
+                    // Příkaz Templateru `<% tp.date.now() %>`: Samar ho nevykonává, ukáže ho jako kód.
+                    let end = i + 2 + line[i + 2..to].find("%>").unwrap_or_default() + 2;
+                    self.range(i..end, Style::of(Class::Code));
+                    self.code[i..end].fill(true);
+                    i = end;
+                }
                 b'<' if self.autolink(i, to) > i => {
                     let end = self.autolink(i, to);
                     self.range(i..end, Style::of(Class::Link));

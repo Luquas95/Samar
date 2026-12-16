@@ -68,8 +68,24 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
   - `bookmarks.toml`: záložky (seznam cest poznámek), vzniká při první záložce
   - `history/`: verze poznámek (`history/<cesta poznámky>/<čas>.md`), smazatelné kdykoli
   - `rescue/`: záchranné kopie neuloženého textu (`rescue/<cesta poznámky>`), po obnově zmizí
-  - `cache/index.sqlite`: index, smazatelný kdykoli
-  - `cache/recent.toml`: nedávno otevřené poznámky, smazatelné kdykoli
+- **Cache vaultu** leží mimo vault, aby ji Syncthing, Nextcloud ani jiná synchronizace složky
+  nenosila mezi zařízeními ([ADR 0050](adr/0050-kompatibilita-s-obsidianem-a-cache-mimo-vault.md)):
+  `$XDG_CACHE_HOME/samar/vaults/<název>-<otisk cesty>/` (jinak `~/.cache/samar/…`).
+  - `index.sqlite`: index, smazatelný kdykoli
+  - `recent.toml`: nedávno otevřené poznámky, smazatelné kdykoli
+  - Stará `.samar/cache/` ve vaultu se při otevření vyprázdní (nedávné poznámky se převezmou).
+    Knihovny bez aplikace (`Vault::open`) i testy drží cache dál ve `.samar/cache/`.
+- **Co ve `.samar/` synchronizovat:** konfiguraci, šablony, skripty, záložky a `timelog.toml`
+  ano. `history/` a `rescue/` jsou místní zálohy a ze synchronizace jdou vynechat: v Syncthingu
+  řádky `.samar/history` a `.samar/rescue` v `.stignore`, v klientu Nextcloudu stejné vzory
+  v „Ignorované soubory“. Vestavěná synchronizace Samaru `.samar/` vynechává celou.
+- **Vault z Obsidianu:** `.obsidian/app.json` se jen čte, nikdy nezapisuje
+  (`samar_core::obsidian`): složka příloh (`attachmentFolderPath`), umístění nových poznámek
+  (`newFileLocation`, `newFileFolderPath`) a tvar nových odkazů (`useMarkdownLinks`,
+  `newLinkFormat`). Vlastní volby `[attachments]` a `[new-notes]` mají přednost.
+  Relativní odkazy (`[x](../složka/x.md)`, `[[../x]]`) se berou od složky poznámky a při přesunu
+  zůstanou relativní. Bloky `dataview`/`dataviewjs` a příkazy Templateru `<% … %>` Samar
+  nevykonává a ukáže je jako kód.
 - **Nedávné vaulty** jsou stav UI mimo vault: `~/.local/state/samar/recent-vaults.toml`
   (`$XDG_STATE_HOME`), nejvýše 10 položek.
 - **Zápis souborů** je atomický (dočasný soubor ve stejné složce + `rename`). Samar nikdy nepřepíše
@@ -282,7 +298,7 @@ Obsidianu: `/` kořen, `./` složka poznámky, `./Obrázky` její podsložka, ji
 
 `samar-md` rozparsuje poznámku (CommonMark + GFM přes `pulldown-cmark`, wikilinky, embedy, tagy,
 ID bloků, úkoly s metadaty a frontmatter; všechno s bajtovými pozicemi). `samar-index` z toho
-plní SQLite v `.samar/cache/index.sqlite`.
+plní SQLite v cache vaultu (`index.sqlite`, viz výše).
 
 1. Při startu se index otevře a porovnají se `mtime` a velikost souborů.
 2. Přeparsují se jen změněné soubory, paralelně (rayon), a zapíšou se jednou transakcí.

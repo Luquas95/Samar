@@ -81,10 +81,17 @@ impl Samar {
             heading: link.heading,
             block: link.block,
         };
-        if self
-            .ask_index(Lookup::Resolve(link.target), pending)
-            .is_none()
-        {
+        let from = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.note())
+            .map(|note| note.relative().to_owned())
+            .unwrap_or_default();
+        let lookup = Lookup::Resolve {
+            from,
+            target: link.target,
+        };
+        if self.ask_index(lookup, pending).is_none() {
             self.notice = Some("Index vaultu neběží, odkaz nejde otevřít.".into());
         }
     }
