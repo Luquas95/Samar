@@ -304,7 +304,11 @@ plní SQLite v cache vaultu (`index.sqlite`, viz výše).
 2. Přeparsují se jen změněné soubory, paralelně (rayon), a zapíšou se jednou transakcí.
 3. Běží to na vlastním vlákně (`Indexer`), takže UI neblokuje; průběh je ve stavovém řádku.
 4. Za běhu watcher (`notify`) posílá změny indexeru, takže úpravy z jiných programů se projeví hned.
-5. Index s jinou verzí schématu nebo poškozený se zahodí a sestaví znovu (je to jen cache).
+   Událost složky (přejmenování, přesun, smazání) spustí úplné porovnání, protože poznámky v ní
+   vlastní událost nemají.
+5. Index vynechává složky `node_modules`, složku šablon a `[index] exclude`; z poznámky čte nejvýš
+   8 MiB (`MAX_NOTE_BYTES`). Příkaz palety „Sestavit index znovu“ index zahodí a sestaví od nuly.
+6. Index s jinou verzí schématu nebo poškozený se zahodí a sestaví znovu (je to jen cache).
 
 Tabulky: `files` (cesta, mtime, velikost, název), `links (src, dst, kind, target, heading, block,
 alias, pos)`, `tags`, `props (file, key, value)`, `tasks` (stav, termíny, priorita, opakování…)
@@ -312,6 +316,9 @@ a `fts` (FTS5, `unicode61 remove_diacritics 2`, takže „kun“ najde „kůň�
 
 Cíl odkazu (`links.dst`) se rozpoznává po každé změně: přesná cesta bez `.md`, jinak krátký název
 (při shodě vyhrává nejkratší cesta), nakonec alias z frontmatteru. Neexistující cíl má `dst = NULL`.
+Upravená poznámka si nechává `files.id`; nezměnil-li se seznam poznámek ani její aliasy, vyřeší se
+jen odkazy z ní (`resolve::links_from`), jinak všechny. U 5000 poznámek je úprava jedné ~17 ms
+místo ~640 ms (ladicí sestavení, `measure_single_update_in_a_large_vault`).
 
 Cíl: **studený start pod 300 ms** u vaultu s ~1000 poznámkami. Měří ho
 `cargo bench -p samar-index`: otevření a kontrola nezměněných 1000 poznámek trvá ~3,5 ms,

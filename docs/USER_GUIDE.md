@@ -102,6 +102,10 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 
 ## Když něco nefunguje
 
-- Index poznámek je jen cache: smaž `~/.cache/samar/vaults/<název vaultu>-…/` a Samar ho sestaví znovu.
+- Index poznámek je jen cache: příkaz palety „Sestavit index znovu“ ho zahodí a sestaví od nuly
+  (stejně jako smazání `~/.cache/samar/vaults/<název vaultu>-…/`).
+- Index vynechává složku šablon, složky `node_modules` a složky z volby „Vynechat z indexu“
+  (Nastavení → Soubory, v `config.toml` `[index] exclude = "Export, Archiv/Staré"`). Z obří poznámky čte
+  prvních 8 MiB. Graf pojmenovává uzly názvem souboru jako strom.
 - Poznámka se neuloží: stavový řádek ukáže důvod (konflikt s diskem, práva).
 - Hlášení a nápady: issues na GitHubu (`Luquas95/Samar`).

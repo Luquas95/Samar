@@ -8,7 +8,9 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use samar_core::{EventKind, Vault, VaultEvent};
-use samar_index::{Answer, Index, IndexEvent, Indexer, Lookup, Progress, SyncReport};
+use samar_index::{
+    Answer, Index, IndexEvent, IndexOptions, Indexer, Lookup, MAX_NOTE_BYTES, Progress, SyncReport,
+};
 
 fn write(vault: &Vault, relative: &str, text: &str) {
     let path = vault.root().join(relative);
@@ -784,4 +786,173 @@ fn concurrent_connections_wait_instead_of_failing_with_busy() {
     for worker in workers {
         worker.join().unwrap();
     }
+}
+
+fn wait_for(rx: &mpsc::Receiver<IndexEvent>, wanted: fn(&IndexEvent) -> bool) -> IndexEvent {
+    loop {
+        let event = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("událost indexu");
+        assert!(!matches!(event, IndexEvent::Failed(_)), "{event:?}");
+        if wanted(&event) {
+            return event;
+        }
+    }
+}
+
+fn spawn(vault: &Vault, options: IndexOptions) -> (Indexer, mpsc::Receiver<IndexEvent>) {
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let indexer = Indexer::spawn_with(vault, options, move |event| {
+        let _ = tx.lock().unwrap().send(event);
+    });
+    wait_for(&rx, |e| matches!(e, IndexEvent::Synced(_)));
+    (indexer, rx)
+}
+
+fn paths(vault: &Vault) -> Vec<String> {
+    let index = Index::open(vault).unwrap();
+    let mut paths: Vec<String> = index.pages().unwrap().into_iter().map(|p| p.path).collect();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn renaming_or_removing_a_folder_updates_the_index() {
+    let (_dir, vault) = vault();
+    write(&vault, "Projekty/a.md", "[[b]]");
+    write(&vault, "Projekty/Pod/b.md", "b");
+    write(&vault, "c.md", "[[a]]");
+    let (indexer, rx) = spawn(&vault, IndexOptions::default());
+
+    fs::rename(vault.root().join("Projekty"), vault.root().join("Archiv")).unwrap();
+    indexer.apply(&[VaultEvent {
+        kind: EventKind::Renamed {
+            from: "Projekty".into(),
+        },
+        path: "Archiv".into(),
+    }]);
+    wait_for(&rx, |e| matches!(e, IndexEvent::Synced(_)));
+    assert_eq!(paths(&vault), ["Archiv/Pod/b.md", "Archiv/a.md", "c.md"]);
+
+    fs::remove_dir_all(vault.root().join("Archiv")).unwrap();
+    indexer.apply(&[VaultEvent {
+        kind: EventKind::Removed,
+        path: "Archiv".into(),
+    }]);
+    wait_for(&rx, |e| matches!(e, IndexEvent::Synced(_)));
+    assert_eq!(paths(&vault), ["c.md"]);
+}
+
+#[test]
+fn excluded_folders_and_node_modules_are_not_indexed() {
+    let (_dir, vault) = vault();
+    write(&vault, "a.md", "- [ ] úkol");
+    write(&vault, "Šablony/Den.md", "# {{title}}\n- [ ] ze šablony");
+    write(&vault, "web/node_modules/pkg/README.md", "balík");
+    write(&vault, "node_modules.md", "poznámka se jménem složky");
+    let options = IndexOptions {
+        excluded: vec!["Šablony".into()],
+    };
+    let (indexer, rx) = spawn(&vault, options);
+    assert_eq!(paths(&vault), ["a.md", "node_modules.md"]);
+    assert_eq!(Index::open(&vault).unwrap().tasks(false).unwrap().len(), 1);
+
+    // Změna voleb: šablony se zase indexují.
+    indexer.configure(IndexOptions::default());
+    wait_for(&rx, |e| matches!(e, IndexEvent::Synced(_)));
+    assert_eq!(paths(&vault), ["a.md", "node_modules.md", "Šablony/Den.md"]);
+}
+
+#[test]
+fn rebuild_starts_from_an_empty_index() {
+    let (_dir, vault) = vault();
+    write(&vault, "a.md", "a");
+    let (indexer, rx) = spawn(&vault, IndexOptions::default());
+    indexer.rebuild();
+    let synced = wait_for(&rx, |e| matches!(e, IndexEvent::Synced(_)));
+    assert_eq!(
+        synced,
+        IndexEvent::Synced(SyncReport {
+            added: 1,
+            ..SyncReport::default()
+        })
+    );
+}
+
+#[test]
+fn huge_notes_are_read_only_up_to_the_limit() {
+    let (_dir, vault) = vault();
+    let mut text = "# Obří\n[[začátek]]\n".to_owned();
+    text.push_str(&"x".repeat(usize::try_from(MAX_NOTE_BYTES).unwrap()));
+    text.push_str("\n[[konec]]\n");
+    write(&vault, "obr.md", &text);
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+    let targets: Vec<String> = index
+        .outgoing("obr.md")
+        .unwrap()
+        .into_iter()
+        .map(|l| l.target)
+        .collect();
+    assert_eq!(targets, ["začátek"]);
+}
+
+#[test]
+fn editing_a_note_keeps_links_to_it_and_resolves_its_own() {
+    let (_dir, vault) = vault();
+    write(&vault, "a.md", "[[b]]");
+    write(&vault, "b.md", "b");
+    write(&vault, "c.md", "c");
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+    // Úprava b (bez změny seznamu poznámek): odkaz z a na b zůstane vyřešený.
+    write(&vault, "b.md", "jiný text [[c]]");
+    index.update_file("b.md").unwrap();
+    assert_eq!(index.backlinks("b.md").unwrap()[0].path, "a.md");
+    assert_eq!(index.backlinks("c.md").unwrap()[0].path, "b.md");
+    // Nový alias mění cíle i u ostatních: přepočítá se všechno.
+    write(&vault, "d.md", "[[Céčko]]");
+    index.update_file("d.md").unwrap();
+    write(&vault, "c.md", "---\naliases: [Céčko]\n---\nc");
+    index.update_file("c.md").unwrap();
+    assert!(
+        index
+            .backlinks("c.md")
+            .unwrap()
+            .iter()
+            .any(|b| b.path == "d.md")
+    );
+}
+
+/// Měření pro #224: úprava jedné poznámky ve vaultu s 5000 poznámkami.
+/// `cargo test -p samar-index --release --test index -- --ignored --nocapture measure`
+#[test]
+#[ignore = "měření, ne test"]
+fn measure_single_update_in_a_large_vault() {
+    let (_dir, vault) = vault();
+    for i in 0..5000 {
+        write(
+            &vault,
+            &format!("p{}/n{i}.md", i % 50),
+            &format!(
+                "# N{i}\n[[n{}]] [[n{}]] [[p{}/n{}]] #tag{}\n- [ ] úkol",
+                (i + 1) % 5000,
+                (i * 7) % 5000,
+                i % 50,
+                (i + 3) % 5000,
+                i % 20
+            ),
+        );
+    }
+    let mut index = Index::open(&vault).unwrap();
+    let start = std::time::Instant::now();
+    sync(&mut index, &vault);
+    println!("úplná synchronizace: {:?}", start.elapsed());
+    let start = std::time::Instant::now();
+    for round in 0..20 {
+        write(&vault, "p0/n0.md", &format!("# N0\n[[n1]] změna {round}"));
+        index.update_file("p0/n0.md").unwrap();
+    }
+    println!("úprava jedné poznámky: {:?} průměrně", start.elapsed() / 20);
 }

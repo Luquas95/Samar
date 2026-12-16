@@ -641,6 +641,16 @@ pub struct VaultConfig {
     /// Přílohy: `[attachments] folder = "Přílohy"` (tvar jako v Obsidianu, viz `attachments`).
     #[serde(default)]
     attachments: AttachmentsSection,
+    /// Index: `[index] exclude = "Archiv/Staré, Export"` (složky oddělené čárkou; pole se přijme také).
+    #[serde(default)]
+    index: IndexSection,
+}
+
+/// Sekce `[index]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct IndexSection {
+    #[serde(default)]
+    exclude: Option<toml::Value>,
 }
 
 /// Sekce `[attachments]`.
@@ -1028,6 +1038,27 @@ impl VaultConfig {
     }
 
     /// Složka šablon od kořene vaultu (`[templates] folder`, výchozí `.samar/templates`).
+    /// Složky, které index vynechává: vlastní složka šablon (jejich `{{title}}` a úkoly nemají
+    /// být v grafu ani v Úkolech) a `[index] exclude`. `node_modules` vynechává index vždy.
+    pub fn index_excluded(&self) -> Vec<String> {
+        let mut folders = vec![self.templates_folder()];
+        let listed: Vec<String> = match &self.index.exclude {
+            Some(toml::Value::String(text)) => text.split(',').map(str::to_owned).collect(),
+            Some(toml::Value::Array(items)) => items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect(),
+            _ => Vec::new(),
+        };
+        for folder in listed {
+            let folder = folder.trim().trim_matches('/').to_owned();
+            if !folder.is_empty() && !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+        folders
+    }
+
     pub fn templates_folder(&self) -> String {
         self.templates
             .folder
@@ -1378,6 +1409,17 @@ mod tests {
         );
         assert_eq!(overrides.len(), 1);
         assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn index_excludes_templates_and_listed_folders() {
+        let parse = |text: &str| -> VaultConfig { toml::from_str(text).expect("platné TOML") };
+        assert_eq!(VaultConfig::default().index_excluded(), [TEMPLATES_FOLDER]);
+        let config =
+            parse("[templates]\nfolder = \"Šablony\"\n[index]\nexclude = [\"Export/\", \" \"]");
+        assert_eq!(config.index_excluded(), ["Šablony", "Export"]);
+        let config = parse("[index]\nexclude = \"A, B/C\"");
+        assert_eq!(config.index_excluded(), [TEMPLATES_FOLDER, "A", "B/C"]);
     }
 
     #[test]
