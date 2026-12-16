@@ -7,6 +7,7 @@
 mod atomic;
 pub mod attachments;
 mod autosave;
+pub mod deleted;
 mod document;
 mod emoji;
 mod error;

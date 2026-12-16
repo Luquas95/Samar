@@ -678,6 +678,11 @@ impl Samar {
             self.media_view()
         } else if !has_note
             && self.workspace.is_some()
+            && tabs.active_path() == Some(crate::workspace::DELETED_VIEW)
+        {
+            self.deleted_view()
+        } else if !has_note
+            && self.workspace.is_some()
             && let Some(path) = tabs
                 .active_path()
                 .filter(|p| samar_core::DocumentKind::of(p).is_some())
@@ -882,6 +887,8 @@ impl Samar {
                 "Agent"
             } else if path == crate::workspace::MEDIA_VIEW {
                 "Média"
+            } else if path == crate::workspace::DELETED_VIEW {
+                "Smazané"
             } else {
                 let name = path.rsplit('/').next().unwrap_or(path);
                 // `.md` se neukazuje ani u kresby Excalidraw; ostatní dokumenty mají příponu.

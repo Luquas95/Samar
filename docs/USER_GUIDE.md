@@ -49,6 +49,11 @@ odkazy `[x](../složka/x.md)` fungují a přesun je opraví. Bloky Dataview a p�
   a Tagy jsou v pravém panelu.
 - **Šablony**, **denní, týdenní a měsíční poznámky**, linter, historie verzí, sloučení a extrakce poznámek:
   v paletě příkazů.
+- **Smazané a historie** (paleta): co je v koši z tohoto vaultu (na Androidu `.samar/trash`) jde
+  obnovit nebo smazat natrvalo, „Vysypat…“ po potvrzení smaže vše. Smazanou poznámku jde obnovit
+  i z historie verzí a u verzí poznámky ukázat rozdíl proti aktuálnímu textu. Historie jde
+  s poznámkou při přejmenování; historie smazaných poznámek zmizí po „Držet dní“, celá historie
+  má strop velikosti (Nastavení → Historie verzí).
 
 ## Úkoly
 
