@@ -282,6 +282,21 @@ fn indexes_the_fixture_vault() {
             .iter()
             .any(|b| b.path == "Odkazy.md")
     );
+    // Relativní odkaz `../Projekty/Samar.md` z Obsidian/Kompatibilita.md (#223).
+    assert!(
+        index
+            .backlinks("Projekty/Samar.md")
+            .unwrap()
+            .iter()
+            .any(|b| b.path == "Obsidian/Kompatibilita.md")
+    );
+    assert!(
+        index
+            .backlinks("Archiv/Stará poznámka.md")
+            .unwrap()
+            .iter()
+            .any(|b| b.path == "Obsidian/Kompatibilita.md")
+    );
     assert!(index.tasks(false).unwrap().len() >= 25);
     // Windows.md má BOM a CRLF: frontmatter (tag) i úkol se poznají (#212).
     assert!(
@@ -510,6 +525,36 @@ fn resolve_link_follows_the_same_rules_as_the_index() {
 }
 
 #[test]
+fn relative_markdown_links_resolve_from_the_source_folder() {
+    let (_dir, vault) = vault();
+    write(&vault, "Projekty/Samar.md", "cíl");
+    write(&vault, "Archiv/Samar.md", "jiný");
+    write(
+        &vault,
+        "Projekty/Plán/a.md",
+        "[s](../Samar.md) [b](../../Archiv/Samar.md)",
+    );
+    write(&vault, "Deník/b.md", "[s](../Projekty/Samar.md)");
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+    let back: Vec<String> = index
+        .backlinks("Projekty/Samar.md")
+        .unwrap()
+        .into_iter()
+        .map(|b| b.path)
+        .collect();
+    assert_eq!(back, ["Deník/b.md", "Projekty/Plán/a.md"]);
+    assert_eq!(index.backlinks("Archiv/Samar.md").unwrap().len(), 1);
+    assert_eq!(
+        index
+            .resolve_link_from("Projekty/Plán/a.md", "../Samar.md")
+            .unwrap()
+            .as_deref(),
+        Some("Projekty/Samar.md")
+    );
+}
+
+#[test]
 fn unlinked_mentions_skip_linking_notes_links_and_longer_words() {
     let (_dir, _vault, index) = linked_vault();
     let mentions = index.unlinked_mentions("Samar.md", 50).unwrap();
@@ -607,7 +652,13 @@ fn indexer_answers_lookups_in_order() {
             break;
         }
     }
-    indexer.lookup(1, Lookup::Resolve("B".into()));
+    indexer.lookup(
+        1,
+        Lookup::Resolve {
+            from: String::new(),
+            target: "B".into(),
+        },
+    );
     indexer.lookup(2, Lookup::Backlinks("b.md".into()));
     indexer.lookup(3, Lookup::Outgoing("a.md".into()));
     let mut answers = Vec::new();

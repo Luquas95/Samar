@@ -218,8 +218,8 @@ impl Samar {
             content.push('\n');
         }
         workspace.write_note(&path, &content, &mut self.editor)?;
-        let markdown = workspace.markdown_links();
-        self.insert_text(&samar_md::note_link(&path, markdown));
+        let link = workspace.note_link(&path);
+        self.insert_text(&link);
         Ok(())
     }
 }

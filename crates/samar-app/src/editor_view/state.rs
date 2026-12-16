@@ -2426,6 +2426,11 @@ impl EditorState {
                         .marks(line)
                         .and_then(|marks| marks.code_language.clone())
                     {
+                        // Bloky pluginů Obsidianu zůstanou kódem: Samar je nevykonává (#223).
+                        let language = match samar_md::foreign_block_note(&language) {
+                            Some(note) => format!("{language} · {note}"),
+                            None => language,
+                        };
                         out.push(Decor::Label {
                             rect: Rectangle::new(
                                 Point::new(inset, top),
