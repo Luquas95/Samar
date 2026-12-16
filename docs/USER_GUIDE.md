@@ -20,7 +20,14 @@ Bez otevřeného vaultu ukáže Samar uvítací obrazovku:
 - **Vaulty z Obsidianu** (z `~/.config/obsidian/obsidian.json`, i Flatpak) a **nedávné** vaulty
   jdou otevřít jedním klikem.
 
-Složka `.samar/` ve vaultu drží jen cache (index) a nastavení vaultu; smazat ji jde kdykoli.
+Složka `.samar/` ve vaultu drží nastavení vaultu, šablony, historii verzí a záchranné kopie.
+Index je mimo vault (`~/.cache/samar/vaults/`), takže ho synchronizace složky nepřenáší.
+Ze Syncthingu nebo Nextcloudu jde vynechat ještě `.samar/history` a `.samar/rescue`.
+
+Vault z Obsidianu se otevře beze změny. Ze souboru `.obsidian/app.json` se převezme složka příloh,
+umístění nových poznámek a tvar nových odkazů (Nastavení → Soubory má přednost). Relativní
+odkazy `[x](../složka/x.md)` fungují a přesun je opraví. Bloky Dataview a příkazy Templateru
+`<% … %>` Samar nevykonává, ukáže je jako kód.
 
 ## Základy
 
@@ -95,6 +102,6 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 
 ## Když něco nefunguje
 
-- Index poznámek je jen cache: smaž `.samar/cache/` a Samar ho sestaví znovu.
+- Index poznámek je jen cache: smaž `~/.cache/samar/vaults/<název vaultu>-…/` a Samar ho sestaví znovu.
 - Poznámka se neuloží: stavový řádek ukáže důvod (konflikt s diskem, práva).
 - Hlášení a nápady: issues na GitHubu (`Luquas95/Samar`).

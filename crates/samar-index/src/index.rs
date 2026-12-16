@@ -37,7 +37,7 @@ impl SyncReport {
     }
 }
 
-/// SQLite index vaultu (`.samar/cache/index.sqlite`). Je to jen cache: při nesouladu
+/// SQLite index vaultu (`index.sqlite` v cache vaultu, viz `Vault::cache_dir`). Je to jen cache: při nesouladu
 /// verze nebo poškození se soubor zahodí a sestaví znovu.
 #[derive(Debug)]
 pub struct Index {
@@ -64,10 +64,14 @@ impl Index {
     /// Otevře index vaultu; chybějící nebo nepoužitelný založí znovu.
     pub fn open(vault: &Vault) -> Result<Self, IndexError> {
         let db = vault.cache_dir().join(DB_FILE);
+        // Složka cache vzniká až tady (symbolický odkaz na jejím místě zachytí kontrola níž).
+        let _ = fs::create_dir_all(vault.cache_dir());
         // Symbolický odkaz na místě databáze, jejích souborů `-wal` / `-shm` nebo celé složky
         // cache (např. z cizího vaultu) by nasměroval zápis mimo vault.
-        let cache_outside =
-            fs::canonicalize(vault.cache_dir()).map_or(true, |dir| !dir.starts_with(vault.root()));
+        // Cache mimo vault (ADR 0050) je složka uživatele, ne obsah vaultu: kontrola neplatí.
+        let cache_outside = !vault.cache_is_external()
+            && fs::canonicalize(vault.cache_dir())
+                .map_or(true, |dir| !dir.starts_with(vault.root()));
         if cache_outside {
             return Err(IndexError::Sqlite(rusqlite::Error::InvalidPath(
                 vault.cache_dir(),
@@ -96,9 +100,10 @@ impl Index {
     /// Chybějící nebo jinou verzi nezakládá, vrátí chybu.
     pub fn open_read_only(vault: &Vault) -> Result<Self, IndexError> {
         let db = vault.cache_dir().join(DB_FILE);
-        let inside = fs::canonicalize(&db).is_ok_and(|real| {
-            fs::canonicalize(vault.root()).is_ok_and(|root| real.starts_with(root))
-        });
+        let inside = vault.cache_is_external() && db.is_file()
+            || fs::canonicalize(&db).is_ok_and(|real| {
+                fs::canonicalize(vault.root()).is_ok_and(|root| real.starts_with(root))
+            });
         if !inside {
             return Err(IndexError::Sqlite(rusqlite::Error::InvalidPath(db)));
         }
