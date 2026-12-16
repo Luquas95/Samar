@@ -1168,6 +1168,13 @@ impl Workspace {
     }
 
     /// Tvar vkládaných odkazů (`[new-notes] link-format`, `link-path`, jinak podle Obsidianu).
+    /// Co index vynechává (složka šablon, `[index] exclude`).
+    pub fn index_options(&self) -> samar_index::IndexOptions {
+        samar_index::IndexOptions {
+            excluded: self.config.index_excluded(),
+        }
+    }
+
     pub fn link_style(&self) -> samar_core::obsidian::LinkStyle {
         self.config.link_style(&self.vault)
     }

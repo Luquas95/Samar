@@ -90,6 +90,13 @@ enum Command {
         lookup: Lookup,
     },
     Sync,
+    /// Nové volby (vynechané složky) a následná synchronizace.
+    Configure(crate::IndexOptions),
+    /// Zahodit index a sestavit ho znovu.
+    Rebuild,
+    /// Změnila se cesta, která není poznámka (složka): má-li v ní index poznámky, nebo je to
+    /// teď složka, proběhne úplná synchronizace.
+    Folder(String),
     Update(String),
     Remove(String),
     Search {
@@ -108,6 +115,15 @@ pub struct Indexer {
 
 impl Indexer {
     pub fn spawn(vault: &Vault, on_event: impl Fn(IndexEvent) + Send + Sync + 'static) -> Self {
+        Self::spawn_with(vault, crate::IndexOptions::default(), on_event)
+    }
+
+    /// Jako [`Self::spawn`], s volbami (vynechané složky) platnými už od první synchronizace.
+    pub fn spawn_with(
+        vault: &Vault,
+        options: crate::IndexOptions,
+        on_event: impl Fn(IndexEvent) + Send + Sync + 'static,
+    ) -> Self {
         let (commands, queue) = mpsc::channel();
         let vault = vault.clone();
         // Chybu při zakládání vlákna nahlásit nejde jinak než tichým nefunkčním indexem;
@@ -116,8 +132,18 @@ impl Indexer {
             .name("samar-index".into())
             .spawn(move || run(&vault, &queue, &on_event));
         let indexer = Self { commands };
-        indexer.send(Command::Sync);
+        indexer.send(Command::Configure(options));
         indexer
+    }
+
+    /// Změní volby a znovu porovná vault (vynechané poznámky z indexu zmizí, ostatní přibudou).
+    pub fn configure(&self, options: crate::IndexOptions) {
+        self.send(Command::Configure(options));
+    }
+
+    /// Zahodí index a sestaví ho znovu od začátku.
+    pub fn rebuild(&self) {
+        self.send(Command::Rebuild);
     }
 
     /// Znovu porovná všechny soubory s indexem.
@@ -143,7 +169,19 @@ impl Indexer {
 
     /// Přeindexuje podle změn zachycených watcherem. Jiné než `.md` soubory se ignorují.
     pub fn apply(&self, events: &[VaultEvent]) {
-        for event in events.iter().filter(|e| is_note(&e.path)) {
+        for event in events {
+            if !is_note(&event.path) {
+                // Přejmenovaná, přesunutá nebo smazaná složka: poznámky v ní událost nemají.
+                if may_be_folder(&event.path) {
+                    self.send(Command::Folder(event.path.clone()));
+                }
+                if let EventKind::Renamed { from } = &event.kind
+                    && may_be_folder(from)
+                {
+                    self.send(Command::Folder(from.clone()));
+                }
+                continue;
+            }
             match &event.kind {
                 EventKind::Created | EventKind::Modified => {
                     self.send(Command::Update(event.path.clone()));
@@ -160,6 +198,34 @@ impl Indexer {
     fn send(&self, command: Command) {
         // Vlákno může být pryč (index se nepodařilo otevřít); pak není komu příkaz doručit.
         let _ = self.commands.send(command);
+    }
+}
+
+/// Může cesta být složka? Soubor s jinou příponou (obrázek, PDF) poznámky neobsahuje.
+fn may_be_folder(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    match name.rsplit_once('.') {
+        None => true,
+        // Složka s tečkou v názvu („v1.2“) se pozná podle toho, co index ví (`Index::has_folder`).
+        Some((_, ext)) => !matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "png"
+                | "jpg"
+                | "jpeg"
+                | "gif"
+                | "webp"
+                | "svg"
+                | "pdf"
+                | "canvas"
+                | "json"
+                | "toml"
+                | "txt"
+                | "csv"
+                | "epub"
+                | "mp3"
+                | "mp4"
+                | "excalidraw"
+        ),
     }
 }
 
@@ -202,7 +268,36 @@ fn run(vault: &Vault, queue: &Receiver<Command>, on_event: &(dyn Fn(IndexEvent) 
         if batch.is_empty() {
             continue;
         }
-        let result = if batch.iter().any(|c| matches!(c, Command::Sync)) {
+        let mut full = false;
+        for command in &batch {
+            match command {
+                Command::Configure(options) => {
+                    index.set_options(options.clone());
+                    full = true;
+                }
+                Command::Folder(path) => {
+                    full |=
+                        vault.root().join(path).is_dir() || index.has_folder(path).unwrap_or(true);
+                }
+                Command::Sync => full = true,
+                _ => {}
+            }
+        }
+        if batch.iter().any(|c| matches!(c, Command::Rebuild)) {
+            index = match index.rebuild(vault) {
+                Ok(index) => index,
+                Err(error) => {
+                    on_event(IndexEvent::Failed(error.to_string()));
+                    return;
+                }
+            };
+            full = true;
+        }
+        batch.retain(|c| matches!(c, Command::Update(_) | Command::Remove(_)));
+        if !full && batch.is_empty() {
+            continue;
+        }
+        let result = if full {
             index
                 .sync(vault, &|p| on_event(IndexEvent::Progress(p)))
                 .map(IndexEvent::Synced)
@@ -220,7 +315,12 @@ fn apply_batch(index: &mut Index, batch: Vec<Command>) -> Result<(), crate::Inde
         match command {
             Command::Update(path) => index.update_file(&path)?,
             Command::Remove(path) => index.remove_file(&path)?,
-            Command::Sync | Command::Search { .. } | Command::Lookup { .. } => {}
+            Command::Sync
+            | Command::Configure(_)
+            | Command::Rebuild
+            | Command::Folder(_)
+            | Command::Search { .. }
+            | Command::Lookup { .. } => {}
         }
     }
     Ok(())
