@@ -26,6 +26,7 @@ default = [
     "link-preview", "folder-notes", "templates", "daily-notes", "calendar", "linter", "history", "meta-edit",
     "note-composer", "importer", "scripts", "declarative", "extensions", "math", "mermaid",
     "columns", "timeline", "statblock", "map", "graph", "canvas", "excalidraw", "drawio", "reader", "agent", "jira", "media-import", "sync",
+    "zoom", "folding", "spellcheck",
 ]
 word-count = []
 tasks = []
@@ -71,6 +72,9 @@ importer = []
 scripts = []
 declarative = ["scripts"]
 extensions = ["scripts"]
+zoom = []
+folding = []
+spellcheck = []
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }

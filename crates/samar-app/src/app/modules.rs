@@ -61,6 +61,9 @@ pub(crate) const IMPORTER: &str = "importer";
 pub(crate) const SCRIPTS: &str = "scripts";
 pub(crate) const DECLARATIVE: &str = "declarative";
 pub(crate) const EXTENSIONS: &str = "extensions";
+pub(crate) const ZOOM: &str = "zoom";
+pub(crate) const FOLDING: &str = "folding";
+pub(crate) const SPELLCHECK: &str = "spellcheck";
 
 /// Panely pravého panelu, které patří modulům.
 pub(crate) const PANEL_OUTLINE: &str = "outline";
@@ -868,9 +871,42 @@ fn calendar(ctx: &mut ModuleCtx) {
     ctx.panel(PANEL_CALENDAR);
 }
 
+fn zoom(ctx: &mut ModuleCtx) {
+    ctx.command("zoom-in", "Zoom: zvětšit text", "Ctrl+=");
+    ctx.command("zoom-out", "Zoom: zmenšit text", "Ctrl+-");
+    ctx.command("zoom-reset", "Zoom: výchozí velikost", "Ctrl+0");
+}
+
+fn folding(ctx: &mut ModuleCtx) {
+    ctx.command(
+        "fold-toggle",
+        "Sbalit nebo rozbalit nadpis či položku",
+        "Alt+F",
+    );
+    ctx.command("fold-all", "Sbalit všechny nadpisy", "");
+    ctx.command("unfold-all", "Rozbalit vše", "");
+}
+
+/// Jazyky kontroly pravopisu.
+pub(crate) fn spell_languages_setting() -> Setting {
+    Setting {
+        key: "spellcheck.languages",
+        section: SPELLCHECK,
+        label: "Jazyky",
+        description: "Slovníky Hunspellu oddělené čárkou (např. cs_CZ, en_US). Slovo je správně, \
+                      když ho zná kterýkoli z nich.",
+        kind: Kind::Text,
+        default: Value::Text("cs_CZ, en_US".to_owned()),
+    }
+}
+
+fn spellcheck(ctx: &mut ModuleCtx) {
+    ctx.setting(spell_languages_setting());
+}
+
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 44] = [
+    let all: [(bool, Builtin); 47] = [
         (
             cfg!(feature = "word-count"),
             Builtin {
@@ -1396,6 +1432,42 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                 register: extensions,
             },
         ),
+        (
+            cfg!(feature = "zoom"),
+            Builtin {
+                manifest: manifest(
+                    ZOOM,
+                    "Zoom textu",
+                    "Velikost písma editoru: Ctrl+kolečko, Ctrl+=, Ctrl+- a Ctrl+0.",
+                    &[],
+                ),
+                register: zoom,
+            },
+        ),
+        (
+            cfg!(feature = "folding"),
+            Builtin {
+                manifest: manifest(
+                    FOLDING,
+                    "Skládání",
+                    "Sbalení nadpisu s jeho sekcí a položky seznamu s vnořenými položkami.",
+                    &[],
+                ),
+                register: folding,
+            },
+        ),
+        (
+            cfg!(feature = "spellcheck"),
+            Builtin {
+                manifest: manifest(
+                    SPELLCHECK,
+                    "Kontrola pravopisu",
+                    "Podtržení neznámých slov a návrhy v kontextovém menu (Hunspell v systému).",
+                    &[],
+                ),
+                register: spellcheck,
+            },
+        ),
     ];
     all.into_iter()
         .filter(|(compiled, _)| *compiled)
@@ -1439,13 +1511,22 @@ impl Samar {
     /// Promítne zapnuté moduly do editorů (vykreslované bloky) a pravého panelu.
     fn apply_modules(&mut self) {
         let blocks = self.modules.blocks();
+        let folding = self.module_on(FOLDING);
+        let zoom = self.module_on(ZOOM);
         self.editor.set_blocks(blocks.clone());
+        self.editor.set_folding(folding);
+        self.editor.set_wheel_zoom(zoom);
         if let Some(editor) = self
             .workspace
             .as_mut()
             .and_then(crate::workspace::Workspace::parked_editor_mut)
         {
             editor.set_blocks(blocks);
+            editor.set_folding(folding);
+            editor.set_wheel_zoom(zoom);
+        }
+        if !zoom && (self.zoom - 1.0).abs() > f32::EPSILON {
+            self.set_zoom(1.0);
         }
         let history = self.module_on(HISTORY);
         if let Some(workspace) = &mut self.workspace {

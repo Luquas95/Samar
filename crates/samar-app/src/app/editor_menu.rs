@@ -29,6 +29,10 @@ pub(crate) struct EditorMenu {
     pub task: bool,
     pub table: bool,
     pub selection: bool,
+    /// Nadpis nebo položka u kurzoru jde sbalit (`Some(false)`) nebo je sbalená (`Some(true)`).
+    pub fold: Option<bool>,
+    /// Neznámé slovo pod kurzorem: řádek, bajty, slovo a návrhy.
+    pub spelling: Option<(usize, std::ops::Range<usize>, String, Vec<String>)>,
 }
 
 /// Položka menu.
@@ -46,6 +50,7 @@ pub(crate) enum MenuAction {
     EditTask,
     ToggleTask,
     Table(TableAction),
+    Fold,
 }
 
 /// Akce tabulky v menu (ostatní jsou v paletě).
@@ -88,6 +93,14 @@ impl Samar {
             task,
             table: self.editor.in_table(),
             selection: self.editor.editor().selected_text().is_some(),
+            fold: self
+                .module_on(super::modules::FOLDING)
+                .then(|| self.editor.fold_state_at_cursor())
+                .flatten(),
+            spelling: self
+                .module_on(super::modules::SPELLCHECK)
+                .then(|| self.editor.misspelling_at_cursor())
+                .flatten(),
         });
     }
 
@@ -126,6 +139,7 @@ impl Samar {
             MenuAction::EditTask => Message::TaskCommand(TaskCommand::Dialog),
             MenuAction::ToggleTask => Message::TaskCommand(TaskCommand::Toggle),
             MenuAction::Table(table) => Message::Table(table),
+            MenuAction::Fold => Message::Editor(Action::FoldAtCursor),
         };
         self.update(message)
     }
@@ -186,14 +200,38 @@ impl Samar {
     /// Vrstva s menu přes celé okno.
     pub(crate) fn editor_menu_view<'a>(&'a self, menu: &'a EditorMenu) -> Element<'a, Message> {
         let editable = self.editor.is_editable();
-        let mut items = column![
+        let mut items = column![];
+        let mut count = 0;
+        if let Some((line, range, word, suggestions)) = &menu.spelling
+            && editable
+        {
+            if suggestions.is_empty() {
+                items = items.push(self.menu_item("Žádné návrhy", None));
+                count += 1;
+            }
+            for suggestion in suggestions {
+                items = items.push(self.menu_item(
+                    suggestion.as_str(),
+                    Some(Message::SpellFix(*line, range.clone(), suggestion.clone())),
+                ));
+                count += 1;
+            }
+            items = items
+                .push(self.menu_item(
+                    format!("Přidat „{word}“ do slovníku"),
+                    Some(Message::LearnWord(word.clone())),
+                ))
+                .push(self.menu_rule());
+            count += 1;
+        }
+        let mut items = items.extend([
             self.menu_entry("Vyjmout", MenuAction::Cut, editable && menu.selection),
             self.menu_entry("Kopírovat", MenuAction::Copy, menu.selection),
             self.menu_entry("Vložit", MenuAction::Paste, editable),
             self.menu_entry("Vložit jako prostý text", MenuAction::PastePlain, editable),
             self.menu_entry("Vybrat vše", MenuAction::SelectAll, true),
-        ];
-        let mut count = 5;
+        ]);
+        count += 5;
         if editable {
             items = items.push(self.menu_rule());
             for (label, wrap) in [
@@ -222,6 +260,18 @@ impl Samar {
                 .push(self.menu_entry("Upravit úkol…", MenuAction::EditTask, true))
                 .push(self.menu_entry("Přepnout stav úkolu", MenuAction::ToggleTask, true));
             count += 2;
+        }
+        if let Some(folded) = menu.fold {
+            let label = if folded {
+                "Rozbalit"
+            } else {
+                "Sbalit nadpis nebo položku"
+            };
+            items =
+                items
+                    .push(self.menu_rule())
+                    .push(self.menu_entry(label, MenuAction::Fold, true));
+            count += 1;
         }
         if menu.table && editable {
             items = items.push(self.menu_rule());
