@@ -107,7 +107,7 @@ impl Index {
         if database_files(&db).any(|f| fs::symlink_metadata(f).is_ok_and(|m| m.is_symlink())) {
             remove_database(&db);
         }
-        let conn = match open_connection(&db) {
+        let conn = match open_retrying_busy(&db) {
             Ok(conn) => conn,
             // Databázi drží jiné spojení: nemazat ji pod ním, ať se zápis zopakuje později.
             Err(error) if is_busy(&error) => return Err(error.into()),
@@ -340,6 +340,23 @@ fn is_busy(error: &rusqlite::Error) -> bool {
         rusqlite::Error::SqliteFailure(e, _)
             if matches!(e.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
     )
+}
+
+/// [`open_connection`], které při „database is locked“ chvíli zkouší znovu. SQLite v některých
+/// chvílích (obnova WAL po zavření jiného spojení, změna režimu žurnálu) vrátí `SQLITE_BUSY`
+/// hned, bez čekání podle `busy_timeout`.
+fn open_retrying_busy(db: &Path) -> rusqlite::Result<Connection> {
+    const ATTEMPTS: u32 = 50;
+    let mut attempt = 1;
+    loop {
+        match open_connection(db) {
+            Err(error) if is_busy(&error) && attempt < ATTEMPTS => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            result => return result,
+        }
+    }
 }
 
 fn open_connection(db: &Path) -> rusqlite::Result<Connection> {
