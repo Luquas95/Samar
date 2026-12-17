@@ -36,12 +36,12 @@ Aktuální ke **2026-12-17**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 | Větev | Co | Stav |
 |---|---|---|
 | `opravy-po-revizi` | opravy chyb z auditu a soulad dokumentace s kódem, podrobně v oddílu [Větev `opravy-po-revizi`](#větev-opravy-po-revizi) | rozpracováno, nic z větve zatím nebylo přeloženo ani otestováno |
-| `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků | rozpracováno, nic z toho zatím neplatí |
+| `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | napsané ve větvi, postavené na `opravy-po-revizi`; zatím nepřeložené a neotestované |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | implementace začíná |
 
 ## Větev `opravy-po-revizi`
 
-Necommitnuté změny v pracovním stromu. **Nic z nich zatím nebylo přeloženo ani otestováno**
+Změny jsou ve dvou commitech větve. **Nic z nich zatím nebylo přeloženo ani otestováno**
 (`cargo fmt`, `clippy`, `test` ani CI neproběhly), ruční test GUI také ne.
 
 Opraveno ve větvi (označeno *[opraveno ve větvi]* i v oddílech níže):
@@ -67,6 +67,20 @@ Zbývá (drobnosti):
 - ruční test GUI (CONTRIBUTING.md → „Ruční test GUI“) dialogu vypnutí modulu, vypnutých tabulek
   a osy grafu ve světlém i tmavém tématu zatím neproběhl;
 - přeložit, projít `fmt`, `clippy` a testy, pak teprve commit a PR.
+
+## Větev `desktop-mezery-editoru`
+
+Stojí na `opravy-po-revizi` (na ní pak stojí `issue-34-android-kotlin`), slučuje se v tomto pořadí.
+**Nic z ní zatím nebylo přeloženo ani otestováno** (`cargo fmt`, `clippy`, `test`, CI ani ruční
+test GUI). Napsané ve větvi:
+
+- rozdělení poznámky podle nadpisů zvolené úrovně nebo v místě kurzoru („Poznámka: rozdělit…“,
+  modul Note composer, `samar_md::split_parts`), jako hromadná operace s náhledem a vrácením;
+- hledat a nahradit ve vaultu (`Ctrl+Shift+H`, `app/vault_replace.rs`) s náhledem a vrácením;
+- čísla řádků (volba `editor.line-numbers`, `editor_view/gutter.rs`);
+- zoom se ukládá do stavu okna (`samar_core::UiState`, `ui-state.toml` ve `$XDG_STATE_HOME/samar`);
+- export vyhodnotí vlastní bloky a embedy poznámek jako v Live Preview; bloky vypnutých modulů
+  zůstanou zdrojem s upozorněním, blok `jira` se nestahuje.
 
 ## Otevřené issues
 
@@ -147,7 +161,8 @@ Výkonnostní cíle z ARCHITECTURE žádný test v CI nehlídá; benchmarky se p
 ## Další kroky
 
 1. Dokončit větev `opravy-po-revizi` (#269 a opravy z auditu) a ověřit #269 na tabletu.
-2. Dokončit `desktop-mezery-editoru`; teprve po merge doplnit funkce do dokumentace jako hotové.
+2. Přeložit a otestovat `desktop-mezery-editoru` (stojí na `opravy-po-revizi`) včetně ručního testu
+   GUI nových funkcí.
 3. Pokračovat ve verzi pro Android v Kotlinu (#34, ADR 0051).
 4. Zbývající ruční testy: #83 (Jira se skutečným účtem, kresba v Obsidianu), #147 (ikona na ploše),
    #203 a #111 na telefonu, IME na desktopu s fcitx5 ve skutečném sezení (#34).

@@ -255,8 +255,10 @@ Modul Export a tisk, příkazy v paletě:
 - „Tisk: vytisknout poznámku…“ připraví PDF a otevře ho v systémovém prohlížeči PDF, tiskne se
   z něj. Vlastní tiskový dialog Samar nemá.
 
-Z vlastních bloků se do exportu vykreslí jen diagramy Mermaid a vzorce. Bloky `tasks`, `query`,
-`dataview`, `samar-js`, `toc`, `columns` a další vyjdou jako kód. Komentáře `%% %%` se vynechají.
+Diagramy Mermaid a vzorce se vykreslí. Vlastní bloky (`tasks`, `query`, `dataview`, `samar-js`,
+`toc`, `columns` a další) a embedy poznámek `![[Poznámka]]` vyjdou jako jejich výsledek, stejně jako
+v Live Preview. Blok vypnutého modulu nebo blok bez výsledku zůstane v exportu zdrojem
+s upozorněním; blok `jira` použije jen už stažený výsledek. Komentáře `%% %%` se vynechají.
 
 ## Integrace
 
