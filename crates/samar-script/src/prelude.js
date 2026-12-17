@@ -353,18 +353,42 @@
 
   // Rozsah výrazu: vlastnosti poznámky jménem, `file`, `note`, `formula`, `this`, funkce DQL;
   // neznámé jméno, které není globální, je `undefined` (ne chyba).
-  const scopeOf = (p, formula) => {
+  const scopeProxy = (target) =>
+    new Proxy(target, {
+      has: (t, key) => typeof key === "string" && (key in t || !(key in globalThis)),
+      get: (t, key) => (typeof key === "string" ? t[key] : undefined),
+    });
+  // `extra`: hodnoty z FLATTEN (`tags`, `file.tags` …), které v řádku nahradí vlastnost.
+  const scopeOf = (p, formula, extra) => {
     const target = Object.assign(Object.create(null), dql, p.props, {
       file: fileOf(p),
       note: p.props,
       formula,
       this: globalThis.here ? fileOf(globalThis.here) : null,
     });
-    return new Proxy(target, {
-      has: (t, key) => typeof key === "string" && (key in t || !(key in globalThis)),
-      get: (t, key) => (typeof key === "string" ? t[key] : undefined),
-    });
+    for (const [name, value] of Object.entries(extra || {})) {
+      if (name.startsWith("file.")) {
+        target.file = Object.freeze({ ...target.file, [name.slice(5)]: value });
+      } else {
+        target[name] = value;
+      }
+    }
+    return scopeProxy(target);
   };
+  // Pole, ze kterého jde vybrat vlastnost všech prvků naráz (`rows.file.link`), jako v Dataview.
+  const swizzle = (items) =>
+    new Proxy(items, {
+      get: (t, key) => {
+        // Vnitřní klíče (`__link`) nejsou vlastnosti prvků: pole se nesmí tvářit jako odkaz.
+        if (typeof key !== "string" || key in t || key.startsWith("__")) return t[key];
+        return swizzle(
+          t.flatMap((item) => {
+            const v = item === null || item === undefined ? undefined : item[key];
+            return Array.isArray(v) ? Array.from(v) : [v];
+          }),
+        );
+      },
+    });
   // Vzorce vlastností (`formula.*`) jsou výrazy JavaScriptu, překládají se proto přes
   // `new Function`. Běží uvnitř QuickJS bez modulů `std`/`os`: žádná síť, procesy ani zápis,
   // jen čtení vaultu přes vlastní funkce (ADR 0006, 0029).
@@ -379,16 +403,22 @@
   };
   const cell = (value) => {
     if (value === undefined || value === null) return "";
+    if (Array.isArray(value)) {
+      const items = Array.from(value).filter((v) => v !== undefined && v !== null);
+      // Odkazy zůstanou klikací: buňka je pak řada částí oddělených čárkou.
+      if (items.some((v) => v && v.__link)) {
+        return items.flatMap((v, i) => [...(i ? [", "] : []), v && v.__link ? v : cell(v)]);
+      }
+      return items.map((v) => (v instanceof Date ? dateText(v) : show(v))).join(", ");
+    }
     if (value && value.__link) return value;
     if (value instanceof Date) return dateText(value);
-    if (Array.isArray(value)) {
-      return value.map((v) => (v instanceof Date ? dateText(v) : show(v))).join(", ");
-    }
     if (typeof value === "boolean") return value ? "ano" : "ne";
     return show(value);
   };
   const plain = (value) => {
     const c = cell(value);
+    if (Array.isArray(c)) return c.map((part) => (part && part.__link ? part.label : part)).join("");
     return c && c.__link ? c.label : c;
   };
   const compare = (a, b) => {
@@ -431,42 +461,95 @@
     String(name).replace(/^(note|formula)\./, "");
   const nothing = () => ui.text("Žádné poznámky.");
 
+  // Klíč, podle kterého GROUP BY pozná stejné hodnoty (data podle času, odkazy podle cíle).
+  const groupId = (key) => {
+    if (key instanceof Date) return `d${key.getTime()}`;
+    if (key && key.__link) return `l${key.target}`;
+    if (Array.isArray(key)) return `a${JSON.stringify(Array.from(key).map(groupId))}`;
+    return `${typeof key}:${String(key)}`;
+  };
+
   globalThis.__query = (spec) => {
     const from = spec.from ? expr(spec.from) : null;
-    const wheres = spec.where.map(expr);
-    const scope = (p) => scopeOf(p, {});
-    let rows = pages.filter((p) => {
-      const s = scope(p);
-      return (!from || from(s)) && wheres.every((w) => w(s));
-    });
-    rows = sortRows(rows, spec.sort, scope);
-    if (spec.limit !== null) rows = rows.slice(0, spec.limit);
+    // Řádek je poznámka (`page` s hodnotami z FLATTEN v `extra`), nebo po GROUP BY skupina
+    // (`group`: `key` a `rows`, z nichž jde vybírat jako `rows.file.link`).
+    const make = (row) => {
+      if (!row.group) return scopeOf(row.page, {}, row.extra);
+      const target = Object.assign(Object.create(null), dql, {
+        key: row.group.key,
+        rows: swizzle(row.group.rows.map(scope)),
+      });
+      if (row.group.name) target[row.group.name] = row.group.key;
+      Object.assign(target, row.extra);
+      return scopeProxy(target);
+    };
+    const scope = (row) => row.scope || (row.scope = make(row));
+    let rows = pages.map((page) => ({ page, extra: {} })).filter((row) => !from || from(scope(row)));
+    let grouped = null;
+    for (const step of spec.steps) {
+      if (step.op === "where") {
+        const test = expr(step.expr);
+        rows = rows.filter((row) => test(scope(row)));
+      } else if (step.op === "sort") {
+        rows = sortRows(rows, step.sort, scope);
+      } else if (step.op === "limit") {
+        rows = rows.slice(0, step.limit);
+      } else if (step.op === "flatten") {
+        // Pole dá řádek pro každý prvek, jiná hodnota řádek ponechá.
+        const get = expr(step.expr);
+        rows = rows.flatMap((row) => {
+          const value = get(scope(row));
+          const items = Array.isArray(value) ? Array.from(value) : [value];
+          return items.map((item) => ({ ...row, extra: { ...row.extra, [step.name]: item }, scope: null }));
+        });
+      } else if (step.op === "group") {
+        const get = expr(step.expr);
+        const groups = new Map();
+        for (const row of rows) {
+          const key = get(scope(row));
+          const id = groupId(key);
+          if (!groups.has(id)) groups.set(id, { key, rows: [] });
+          groups.get(id).rows.push(row);
+        }
+        rows = [...groups.values()]
+          .sort((a, b) => compare(a.key, b.key))
+          .map((group) => ({ group: { ...group, name: step.name }, extra: {} }));
+        grouped = step;
+      }
+    }
+    if (!rows.length) return nothing();
     const fields = spec.fields.map((f) => ({ name: f.name, get: expr(f.expr) }));
-    const values = (p) => {
-      const s = scope(p);
+    const values = (row) => {
+      const s = scope(row);
       return fields.map((f) => cell(f.get(s)));
     };
-    if (!rows.length) return nothing();
+    const parts = (value) => (Array.isArray(value) ? value : [value]);
+    const id = (row) => {
+      if (!row.group) return ui.link(row.page);
+      const c = cell(row.group.key);
+      return c === "" ? "—" : c;
+    };
+    const names = fields.map((f) => f.name);
     if (spec.kind === "table" && spec.withoutId) {
-      ui.table(fields.map((f) => f.name), rows.map(values));
+      ui.table(names, rows.map(values));
     } else if (spec.kind === "table") {
-      ui.table(["Poznámka", ...fields.map((f) => f.name)], rows.map((p) => [ui.link(p), ...values(p)]));
+      ui.table([grouped ? grouped.label : "Poznámka", ...names], rows.map((row) => [id(row), ...values(row)]));
     } else if (spec.withoutId) {
-      ui.list(rows.map((p) => values(p).flatMap((v, i) => (i === 0 ? [v] : [", ", v]))));
+      ui.list(rows.map((row) => values(row).flatMap((v, i) => (i === 0 ? parts(v) : [", ", ...parts(v)]))));
     } else if (spec.kind === "cards") {
       ui.grid(
-        rows.map((p) => ({
-          title: ui.link(p),
-          body: fields.map((f, i) => `${f.name}: ${plain(values(p)[i])}`),
+        rows.map((row) => ({
+          title: row.group ? plain(row.group.key) || "—" : ui.link(row.page),
+          body: fields.map((f, i) => `${f.name}: ${plain(values(row)[i])}`),
         })),
         { columns: 3 },
       );
     } else {
       ui.list(
-        rows.map((p) => {
-          const parts = [ui.link(p)];
-          values(p).forEach((v, i) => parts.push(i === 0 ? " – " : ", ", v));
-          return parts;
+        rows.map((row) => {
+          const out = [...parts(id(row))];
+          values(row).forEach((v, i) => out.push(i === 0 ? " – " : ", ", ...parts(v)));
+          return out;
         }),
       );
     }

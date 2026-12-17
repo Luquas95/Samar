@@ -14,7 +14,7 @@ revize celé aplikace po prvním skutečném používání.
   z kontroly #225).
 - **Vyřazeno z milníku:** #231 (týdenní test nad kopií vaultu) na pokyn autora.
 - **Podle potřeby později:** #235 krok 2 (vlastní sazba pro jednu tabulku nebo blok kódu, posun po
-  blocích); `GROUP BY`, `FLATTEN` a další funkce `dv.*` pro bloky Dataview (ADR 0052).
+  blocích); další funkce `dv.*` pro bloky Dataview (ADR 0052), `GROUP BY` a `FLATTEN` už umí.
 - **CI** na GitHubu znovu běží; každý PR se slučuje až po zeleném CI na posledním commitu.
 - **Aktualizace verzí** závislostí jsou dál pozastavené (#199) a verze aplikace se nemění.
 
