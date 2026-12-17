@@ -105,7 +105,7 @@ pub(crate) fn images_network_setting() -> Setting {
         key: "images.network",
         section: "files",
         label: "Stahovat obrázky z internetu",
-        description: "Obrázky s adresou http(s):// se stáhnou do cache a ukážou v poznámce. Platí jen v globálním nastavení, ne v config.toml vaultu. Vypnuto: ukazují se jen už stažené obrázky.",
+        description: "Obrázky s adresou http(s):// se stáhnou do cache a ukážou v poznámce. Platí jen v globálním nastavení, ne v config.toml vaultu. Vypnuto: ukazují se jen už stažené obrázky. Adresy v místní síti (localhost, 192.168.…, 10.…) se nestahují nikdy.",
         kind: Kind::Bool,
         default: Value::Bool(false),
     }
