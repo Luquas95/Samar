@@ -69,5 +69,5 @@ Jednotné pojmy pro kód, dokumentaci i issues. V kódu se používá anglický 
 |---|---|---|
 | plugin | modul / rozšíření | Samar pluginy záměrně nemá (ADR 0009). |
 | soubor (pro `.md`) | poznámka | „Soubor“ jen tam, kde jde o souborový systém. |
-| dokument | poznámka | |
+| dokument (pro `.md`) | poznámka | „Dokument“ jen pro PDF, EPUB, kresby a plátna (fáze 8, `app/docs.rs`). |
 | složka vaultu (pro `.samar/`) | konfigurace vaultu | |
