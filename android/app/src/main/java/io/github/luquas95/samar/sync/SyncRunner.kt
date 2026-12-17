@@ -128,8 +128,13 @@ class SyncRunner(
             updateState { stateAfter(it, record) }
             val report = record.report
             if (report != null && changedLocalFiles(report)) {
-                // Index otevřeného vaultu se srovná hned; chyba indexu synchronizaci nezmaří.
-                runCatching { afterSync(config.vaultRoot) }
+                // Index otevřeného vaultu se srovná hned; chyba indexu synchronizaci nezmaří
+                // (zrušení korutiny se ale šíří dál, proto jen SamarException).
+                try {
+                    afterSync(config.vaultRoot)
+                } catch (ignored: SamarException) {
+                    // Index se srovná při příštím návratu do aplikace (`syncIndex` v onResume).
+                }
             }
             return record
         } finally {

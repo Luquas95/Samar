@@ -1,6 +1,7 @@
 package io.github.luquas95.samar
 
 import android.app.Application
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import io.github.luquas95.samar.core.VaultManager
@@ -22,7 +23,15 @@ class SamarApplication : Application() {
         super.onCreate()
         // Periodická synchronizace podle uloženého nastavení (WorkManager). Chyba plánování
         // (Keystore, WorkManager) nesmí shodit start aplikace; obrazovka Synchronizace ji ukáže.
-        runCatching { SyncServices.get(this).reschedule() }
+        try {
+            SyncServices.get(this).reschedule()
+        } catch (error: Exception) {
+            Log.w(TAG, "Periodickou synchronizaci nejde naplánovat", error)
+        }
+    }
+
+    private companion object {
+        const val TAG = "Samar"
     }
 }
 
