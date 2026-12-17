@@ -1,0 +1,177 @@
+package io.github.luquas95.samar.core
+
+/**
+ * Nativní funkce jádra v Rustu (`libsamar_ffi.so`, crate `crates/samar-ffi`).
+ *
+ * Přesný kontrakt je v `android/FFI.md`; jména, parametry a pořadí tu musí sedět s exporty
+ * v `crates/samar-ffi/src/exports.rs` (`Java_io_github_luquas95_samar_core_SamarCore_<jméno>`).
+ *
+ * Pravidla:
+ * - Funkce **blokují** volající vlákno. Obrazovky je nevolají přímo, ale přes [VaultRepository]
+ *   a [CoreTools] (korutiny na `Dispatchers.IO` / `Dispatchers.Default`).
+ * - Výsledek je JSON (`String`) podle `FFI.md`, PNG (`ByteArray`), handle (`Long`) nebo nic.
+ * - Chyba = výjimka [SamarException] (kód + český text). Při selhání samotného JNI může přijít
+ *   `RuntimeException`; obálky ji převedou na [SamarException] s kódem [ErrorCode.INTERNAL].
+ * - Pozice v textu jsou v jednotkách UTF-16 (indexy `String` v Kotlinu), řádky od 0.
+ * - Data a časy posílá Kotlin (`YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS`), jádro hodiny nečte.
+ */
+object SamarCore {
+    /** Verze kontraktu, se kterou je tento soubor napsaný; musí se rovnat `version().contract`. */
+    const val CONTRACT_VERSION = 1
+
+    init {
+        System.loadLibrary("samar_ffi")
+    }
+
+    // --- Vault a index ---------------------------------------------------------------------
+
+    /** `{"contract":1,"core":"0.1.0"}` → [VersionInfo]. */
+    @JvmStatic external fun version(): String
+
+    /** Otevře vault ve složce [root]; index v [cacheDir], globální nastavení v souboru [globalConfig]. Vrací handle. */
+    @JvmStatic external fun openVault(root: String, cacheDir: String, globalConfig: String): Long
+
+    /** Zavře vault (neznámý handle nevadí). */
+    @JvmStatic external fun closeVault(handle: Long)
+
+    /** → [VaultInfo]. */
+    @JvmStatic external fun vaultInfo(handle: Long): String
+
+    /** Srovná index s diskem ([rebuild] = sestavit znovu) → [IndexReport]. Dlouhé. */
+    @JvmStatic external fun syncIndex(handle: Long, rebuild: Boolean): String
+
+    /** [expandedJson] = JSON pole rozbalených složek, [sort] = `name-asc` | `name-desc` | `modified` → `List<TreeEntry>`. */
+    @JvmStatic external fun tree(handle: Long, expandedJson: String, sort: String): String
+
+    /** → `List<String>` všech složek. */
+    @JvmStatic external fun listFolders(handle: Long): String
+
+    // --- Poznámky a soubory ----------------------------------------------------------------
+
+    /** → [NoteContent]. */
+    @JvmStatic external fun readNote(handle: Long, path: String): String
+
+    /** → [SaveResult] (konflikt není výjimka). */
+    @JvmStatic external fun saveNote(handle: Long, path: String, text: String, overwrite: Boolean): String
+
+    /** → JSON řetězec `"unchanged"` | `"modified"` | `"deleted"` ([ExternalState]). */
+    @JvmStatic external fun checkExternal(handle: Long, path: String): String
+
+    /** → [CreatedNote]. */
+    @JvmStatic external fun createNote(handle: Long, path: String): String
+
+    @JvmStatic external fun createFolder(handle: Long, path: String)
+
+    /** → [RenamePlan]. Na disku nic nemění. */
+    @JvmStatic external fun planRename(handle: Long, from: String, to: String): String
+
+    /** → [RenameResult]. */
+    @JvmStatic external fun renameEntry(handle: Long, from: String, to: String, updateLinks: Boolean): String
+
+    @JvmStatic external fun trashEntry(handle: Long, path: String)
+
+    // --- Hledání ---------------------------------------------------------------------------
+
+    /** → `List<SwitchHit>`. */
+    @JvmStatic external fun quickSwitch(handle: Long, query: String, limit: Int): String
+
+    /** → `List<SearchHit>`. */
+    @JvmStatic external fun search(handle: Long, query: String, limit: Int): String
+
+    // --- Editor ----------------------------------------------------------------------------
+
+    /** → [HighlightResult]. Bez vaultu. */
+    @JvmStatic external fun highlight(text: String): String
+
+    /** → [Completion] nebo `null`. Bez vaultu. */
+    @JvmStatic external fun completionAt(text: String, cursor: Int): String
+
+    /** → `List<LinkSuggestion>`. */
+    @JvmStatic external fun suggestLinks(handle: Long, query: String, limit: Int): String
+
+    /** → `List<TagCount>`. */
+    @JvmStatic external fun suggestTags(handle: Long, query: String, limit: Int): String
+
+    /** → [LinkTarget] nebo `null`. */
+    @JvmStatic external fun linkAt(handle: Long, path: String, text: String, cursor: Int): String
+
+    // --- Odkazy, tagy, vlastnosti -----------------------------------------------------------
+
+    /** → `List<Backlink>`. */
+    @JvmStatic external fun backlinks(handle: Long, path: String): String
+
+    /** → `List<OutgoingLink>`. */
+    @JvmStatic external fun outgoingLinks(handle: Long, path: String): String
+
+    /** → `List<TagCount>`. */
+    @JvmStatic external fun tags(handle: Long): String
+
+    /** → `List<String>`. */
+    @JvmStatic external fun notesWithTag(handle: Long, tag: String): String
+
+    /** → [PropertiesResult]. Bez vaultu. */
+    @JvmStatic external fun properties(text: String): String
+
+    /** [input] `null` = odebrat → [TextEdit] nebo `null`. Bez vaultu. */
+    @JvmStatic external fun setProperty(text: String, key: String, kind: String, input: String?): String
+
+    // --- Úkoly -----------------------------------------------------------------------------
+
+    /** → [TextEdit] nebo `null` (na řádku není úkol). */
+    @JvmStatic external fun toggleTask(handle: Long, text: String, line: Int, today: String): String
+
+    @JvmStatic external fun toggleTaskInFile(handle: Long, path: String, line: Int, expectedText: String, today: String)
+
+    /** → [TaskQueryResult]. */
+    @JvmStatic external fun runTaskQuery(handle: Long, source: String, notePath: String?, today: String): String
+
+    // --- Denní poznámky a šablony -----------------------------------------------------------
+
+    /** [period] = `day` | `week` | `month` → [PeriodicNote]. */
+    @JvmStatic external fun periodicNote(handle: Long, period: String, date: String): String
+
+    /** [month] = `YYYY-MM` → [CalendarMonth]. */
+    @JvmStatic external fun periodicMonth(handle: Long, month: String): String
+
+    /** → `List<String>`. */
+    @JvmStatic external fun listTemplates(handle: Long): String
+
+    /** → `List<TemplateQuestion>`. */
+    @JvmStatic external fun templateQuestions(handle: Long, name: String): String
+
+    /** [answersJson] = JSON objekt klíč → odpověď → [RenderedTemplate]. */
+    @JvmStatic external fun renderTemplate(
+        handle: Long,
+        name: String,
+        notePath: String,
+        now: String,
+        answersJson: String,
+    ): String
+
+    // --- Nastavení -------------------------------------------------------------------------
+
+    /** [scope] = `vault` | `global` | `merged` → JSON objekt (TOML jako JSON). */
+    @JvmStatic external fun readConfig(handle: Long, scope: String): String
+
+    /** [scope] = `vault` | `global`, [valueJson] = `true` | `5` | `"text"` | `null` → `List<String>` varování. */
+    @JvmStatic external fun writeSetting(handle: Long, scope: String, key: String, valueJson: String): String
+
+    // --- Synchronizace ----------------------------------------------------------------------
+
+    /** [requestJson] = [SyncRequest] → [SyncReport]. Bez handle, dlouhé (síť). */
+    @JvmStatic external fun syncRun(vaultRoot: String, requestJson: String): String
+
+    // --- Vykreslení ------------------------------------------------------------------------
+
+    /** PNG diagramu Mermaid. */
+    @JvmStatic external fun renderMermaid(source: String, dark: Boolean, scale: Float): ByteArray
+
+    /** PNG vzorce LaTeX; [colorArgb] = `Color.toArgb()`. */
+    @JvmStatic external fun renderMath(
+        latex: String,
+        display: Boolean,
+        fontSize: Float,
+        colorArgb: Int,
+        scale: Float,
+    ): ByteArray
+}

@@ -1,0 +1,33 @@
+[package]
+name = "samar-ffi"
+description = "Rozhraní jádra pro Android (ADR 0051): hrubé API přes JNI nad vaultem, indexem, úkoly, šablonami, synchronizací a vykreslením diagramů. Bez UI, bez Icedu."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+# `cdylib` = `libsamar_ffi.so` pro Android (cargo-ndk), `rlib` = testy a `cargo clippy` na desktopu.
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["alloc"] }
+# Stejná verze jako v Cargo.lock (ADR 0051: ruční vazby přes `jni`, ne UniFFI).
+jni = "0.22.4"
+samar-core.workspace = true
+samar-index.workspace = true
+samar-md.workspace = true
+samar-query.workspace = true
+samar-render.workspace = true
+samar-sync.workspace = true
+samar-template.workspace = true
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "1.1.8"
+
+[dev-dependencies]
+tempfile = "3.27.0"

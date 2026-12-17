@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tmavé téma okna: AMOLED černá (docs/DESIGN.md). -->
+<resources>
+    <style name="Theme.Samar" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

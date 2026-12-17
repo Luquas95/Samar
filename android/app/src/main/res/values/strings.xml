@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sdílené texty (správce sdílených souborů). Texty obrazovek jsou ve strings_<balík>.xml;
+     názvy začínají předponou balíku (vault_, editor_, search_, tasks_, settings_). -->
+<resources>
+    <string name="app_name">Samar</string>
+    <string name="placeholder_screen">%1$s: připravuje se</string>
+
+    <string name="action_ok">OK</string>
+    <string name="action_cancel">Zrušit</string>
+    <string name="action_retry">Zkusit znovu</string>
+    <string name="action_back">Zpět</string>
+    <string name="action_close">Zavřít</string>
+    <string name="action_save">Uložit</string>
+    <string name="action_delete">Smazat</string>
+
+    <string name="error_title">Chyba</string>
+    <string name="error_hint_permission">Povolte aplikaci v nastavení systému „Přístup ke všem souborům“.</string>
+    <string name="error_hint_not_implemented">Tato funkce v jádru zatím není hotová.</string>
+    <string name="error_hint_changed">Soubor se mezitím změnil. Obnovte a zkuste to znovu.</string>
+    <string name="error_hint_vault_closed">Vault byl zavřen. Otevřete ho znovu.</string>
+</resources>

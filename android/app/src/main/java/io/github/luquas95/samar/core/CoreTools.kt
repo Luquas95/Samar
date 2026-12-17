@@ -1,0 +1,56 @@
+package io.github.luquas95.samar.core
+
+import kotlinx.coroutines.Dispatchers
+
+/**
+ * Funkce jádra, které nepotřebují otevřený vault: zvýraznění, doplňování, vlastnosti,
+ * vykreslení obrázků a synchronizace. Výpočetní běží na `Dispatchers.Default`, práce se sítí
+ * a soubory na `Dispatchers.IO`.
+ */
+object CoreTools {
+    /** Ověří, že knihovna jádra odpovídá kontraktu ([SamarCore.CONTRACT_VERSION]). */
+    suspend fun version(): VersionInfo =
+        coreCall(Dispatchers.IO) {
+            val info = decode<VersionInfo>(SamarCore.version())
+            if (info.contract != SamarCore.CONTRACT_VERSION) {
+                throw SamarException(
+                    ErrorCode.INTERNAL,
+                    "Knihovna jádra má kontrakt ${info.contract}, aplikace čeká ${SamarCore.CONTRACT_VERSION}.",
+                )
+            }
+            info
+        }
+
+    suspend fun highlight(text: String): HighlightResult =
+        coreCall(Dispatchers.Default) { decode(SamarCore.highlight(text)) }
+
+    /** Co se doplňuje u kurzoru ([cursor] v UTF-16); `null` = nic. */
+    suspend fun completionAt(text: String, cursor: Int): Completion? =
+        coreCall(Dispatchers.Default) { decode(SamarCore.completionAt(text, cursor)) }
+
+    suspend fun properties(text: String): PropertiesResult =
+        coreCall(Dispatchers.Default) { decode(SamarCore.properties(text)) }
+
+    /** Nastaví vlastnost ([input] podle typu; seznam oddělený čárkou), `null` ji odebere. */
+    suspend fun setProperty(text: String, key: String, kind: PropertyKind, input: String?): TextEdit? =
+        coreCall(Dispatchers.Default) { decode(SamarCore.setProperty(text, key, kind.wire, input)) }
+
+    /** PNG diagramu Mermaid; [scale] = `LocalDensity.current.density`. */
+    suspend fun renderMermaid(source: String, dark: Boolean, scale: Float): ByteArray =
+        coreCall(Dispatchers.Default) { SamarCore.renderMermaid(source, dark, scale) }
+
+    /** PNG vzorce; [fontSize] v bodech, [colorArgb] = `Color.toArgb()`. */
+    suspend fun renderMath(
+        latex: String,
+        display: Boolean,
+        fontSize: Float,
+        colorArgb: Int,
+        scale: Float,
+    ): ByteArray = coreCall(Dispatchers.Default) { SamarCore.renderMath(latex, display, fontSize, colorArgb, scale) }
+
+    /** Synchronizace složky vaultu [vaultRoot] (WorkManager; nepotřebuje otevřený vault). */
+    suspend fun syncRun(vaultRoot: String, request: SyncRequest): SyncReport =
+        coreCall(Dispatchers.IO) {
+            decode(SamarCore.syncRun(vaultRoot, CoreJson.encodeToString(SyncRequest.serializer(), request)))
+        }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Balík A (ui/vault): výběr vaultu, oprávnění, strom souborů, příchozí intenty. -->
+<resources>
+    <string name="vault_title_picker">Vault</string>
+    <string name="vault_title_files">Soubory</string>
+</resources>
