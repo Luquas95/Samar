@@ -13,9 +13,9 @@
 | Rozšíření | Wasm Component Model (wasmtime; bez záložního interpretu) | sandbox, libovolný jazyk, typové API přes WIT |
 | Mermaid | vlastní nativní renderer v Rustu | žádná závislost na prohlížeči |
 | Matematika | sazba z projektu typst | nativní náhrada KaTeXu |
-| Funkce | vestavěné, vypínatelné moduly | rychlost závisí jen na zapnutých funkcích |
+| Funkce | vestavěné, vypínatelné moduly | vypnutý modul se nevykresluje a nespouští |
 | Nastavení | `config.toml` + okno Nastavení generované ze schématu | verzovatelné i pohodlné |
-| Platformy | 1. Linux, 2. Android | |
+| Platformy | 1. Linux, 2. Android | Android dnes v Icedu, nová verze v Kotlinu rozpracovaná ([ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md), viz [Android](#android)) |
 | Synchronizace | WebDAV (Nextcloud), [ADR 0040](adr/0040-synchronizace-webdav.md) | |
 
 Zdůvodnění jednotlivých rozhodnutí je v [ADR](adr/README.md).
@@ -25,19 +25,21 @@ Zdůvodnění jednotlivých rozhodnutí je v [ADR](adr/README.md).
 ```
 samar/
 ├─ crates/
-│  ├─ samar-core     # vault, souborové operace, watcher (notify), frontmatter,
-│  │                 #   konfigurace a její schéma, registr modulů
+│  ├─ samar-core     # vault, souborové operace, watcher (notify), konfigurace a její schéma,
+│  │                 #   registr modulů, historie verzí, záchranné kopie, přílohy, import
 │  ├─ samar-md       # parser: CommonMark + GFM + rozšíření (wikilinky, ==highlight==, callouty,
-│  │                 #   footnotes, tagy, úkoly, embedy), AST s pozicemi pro editor
+│  │                 #   footnotes, tagy, úkoly, embedy), frontmatter, zvýraznění řádků pro editor
 │  ├─ samar-index    # SQLite: soubory, odkazy, backlinky, tagy, úkoly, frontmatter, FTS5 fulltext
-│  ├─ samar-query    # dotazovací jazyk nad indexem (úkoly, tabulky, pohledy)
-│  ├─ samar-editor   # buffer (ropey), undo/redo, kurzory, IME, Live Preview dekorace
+│  ├─ samar-query    # dotazy na úkoly v jazyce pluginu Tasks (blok tasks, pohledy na úkoly)
+│  ├─ samar-editor   # model editoru: buffer (ropey), undo/redo, kurzory, chytré psaní, hledání
+│  │                 #   (IME, sazba a dekorace Live Preview jsou v samar-app/src/editor_view)
 │  ├─ samar-graph    # graf odkazů: model, filtry, silové rozložení, radar (bez UI)
 │  ├─ samar-sync     # synchronizace přes WebDAV: plán, 3-way merge, šifrování, klient HTTP (bez UI)
 │  ├─ samar-integrations # AI agent jako podproces, Jira, import médií z veřejných API (bez UI)
 │  ├─ samar-canvas   # plátno (JSON Canvas), Excalidraw a draw.io jako scéna s úpravami (bez UI)
 │  ├─ samar-reader   # čtečka PDF (hayro) a EPUB, anotace v Markdownu (bez UI)
-│  ├─ samar-render   # nativní renderery bloků: mermaid, math, tabulky, timeline, statblock…
+│  ├─ samar-render   # mermaid, matematika, mapa, export PDF/HTML (tabulky a columns/timeline/
+│  │                 #   statblock kreslí samar-app, resp. uzly ze samar-script)
 │  ├─ samar-script   # QuickJS runtime + Wasm host, společné API pro skripty
 │  ├─ samar-template # šablony: proměnné, prompty, JS v šabloně
 │  ├─ samar-theme    # načítání tématu (TOML), živý reload
@@ -51,13 +53,11 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
 ## Datový model
 
 - **Vault** = složka na disku. Konfigurace aplikace je ve `vault/.samar/`:
-  - `config.toml`: výchozí režim editoru (`[editor] mode = "live-preview"`, `"source"` nebo `"reading"`) a pravidla `[[editor.rule]]`,
-    zkratky (`[keys]`, např. `quick-switcher = "Alt+O"`, prázdný text akci odpojí;
-    akce: `quick-switcher`, `command-palette`, `search`, `home`, `close-tab`, `next-tab`,
-    `previous-tab`, `history-back`, `history-forward`, `focus-other-group` (F6), `split-right`, `split-down`,
-    `close-group`, `settings` (Ctrl+,), `tasks-view` (Ctrl+Shift+U), `time-view`, `task-track`, `template-insert`, `daily-note`, `weekly-note`, `monthly-note`, `save` (Ctrl+S), `lint-note`, `history-restore`, `note-merge`, `note-extract`, `meta-edit`, `import-data`, `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`,
-    `task-postpone-week`, `task-priority-up`, `task-priority-down`, `toggle-mode` (Ctrl+E), `find` (Ctrl+F), `replace` (Ctrl+H), `find-next` (F3), `find-previous` (Shift+F3), `toggle-reading` (Ctrl+Shift+E); `split-right`, `split-down` a
-    `close-group` jsou bez výchozí zkratky, dostupné v paletě příkazů), `homepage`
+  - `config.toml`: volby vaultu (viz [Nastavení](#nastavení)), zapnutí modulů `[modules]`,
+    pravidla `[[editor.rule]]`, `[[templates.rule]]`, `[[toolbar.item]]`, `[[tasks.status]]`
+    a zkratky `[keys]` (název akce = zkratka, např. `quick-switcher = "Alt+O"`, prázdný text
+    akci odpojí). Úplný seznam akcí a výchozích zkratek je `DEFAULTS` v `samar-app/src/app/keys.rs`;
+    v okně Nastavení → Zkratky jde měnit každá z nich.
   - `theme.toml`: barvy a fonty (viz [DESIGN.md](DESIGN.md))
   - `templates/`: šablony (složku mění `[templates] folder`, viz [Šablony](#šablony))
   - `scripts/`: sdílené JS moduly pro bloky v poznámkách
@@ -66,8 +66,14 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
   - `types.toml`: typy vlastností frontmatteru pro celý vault (viz [ADR 0019](adr/0019-vlastnosti-tagy-a-poznamky-slozek.md))
   - `tree.toml`: ikony a barvy souborů a složek ve stromu (viz [ADR 0011](adr/0011-ikony-a-barvy-ve-stromu.md))
   - `bookmarks.toml`: záložky (seznam cest poznámek), vzniká při první záložce
+  - `slovnik.txt`: osobní slovník kontroly pravopisu (slovo na řádek), vzniká přidáním slova
   - `history/`: verze poznámek (`history/<cesta poznámky>/<čas>.md`), smazatelné kdykoli
   - `rescue/`: záchranné kopie neuloženého textu (`rescue/<cesta poznámky>`), po obnově zmizí
+  - `trash/`: smazané soubory **jen na Androidu**, který koš systému nemá (`Vault::trash`);
+    na desktopu jde smazání do koše systému (XDG Trash)
+  - `sync-state.json`, `sync-base/`, `sync-trash/`: stav vestavěné synchronizace
+    (`samar-sync/src/engine.rs`): poslední známý stav souborů, základ pro 3-way merge a místní
+    soubory, které synchronizace smazala (mažou se po 30 dnech). Vznikají jen se zapnutou synchronizací.
 - **Cache vaultu** leží mimo vault, aby ji Syncthing, Nextcloud ani jiná synchronizace složky
   nenosila mezi zařízeními ([ADR 0050](adr/0050-kompatibilita-s-obsidianem-a-cache-mimo-vault.md)):
   `$XDG_CACHE_HOME/samar/vaults/<název>-<otisk cesty>/` (jinak `~/.cache/samar/…`).
@@ -75,10 +81,13 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
   - `recent.toml`: nedávno otevřené poznámky, smazatelné kdykoli
   - Stará `.samar/cache/` ve vaultu se při otevření vyprázdní (nedávné poznámky se převezmou).
     Knihovny bez aplikace (`Vault::open`) i testy drží cache dál ve `.samar/cache/`.
-- **Co ve `.samar/` synchronizovat:** konfiguraci, šablony, skripty, záložky a `timelog.toml`
-  ano. `history/` a `rescue/` jsou místní zálohy a ze synchronizace jdou vynechat: v Syncthingu
-  řádky `.samar/history` a `.samar/rescue` v `.stignore`, v klientu Nextcloudu stejné vzory
-  v „Ignorované soubory“. Vestavěná synchronizace Samaru `.samar/` vynechává celou.
+- **Co ve `.samar/` synchronizovat:** konfiguraci, šablony, skripty, záložky, `slovnik.txt`
+  a `timelog.toml` ano. `history/`, `rescue/` a `trash/` jsou místní zálohy a ze synchronizace jdou
+  vynechat. `sync-state.json`, `sync-base/` a `sync-trash/` patří k jednomu zařízení a jinou
+  synchronizací (Syncthing, klient Nextcloudu) se přenášet nemají: stav z jiného zařízení by
+  vestavěné synchronizaci podvrhl, co už na serveru je. V Syncthingu je vynech v `.stignore`,
+  v klientu Nextcloudu v „Ignorované soubory“. Vestavěná synchronizace Samaru `.samar/`
+  vynechává celou.
 - **Vault z Obsidianu:** `.obsidian/app.json` se jen čte, nikdy nezapisuje
   (`samar_core::obsidian`): složka příloh (`attachmentFolderPath`), umístění nových poznámek
   (`newFileLocation`, `newFileFolderPath`) a tvar nových odkazů (`useMarkdownLinks`,
@@ -101,20 +110,42 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
 
 ## Moduly
 
-Viz [ADR 0009](adr/0009-vestavene-moduly.md). Jádro (vault, index, editor, navigace, nastavení)
-je vždy zapnuté. Všechno ostatní je modul.
+Viz [ADR 0009](adr/0009-vestavene-moduly.md) a [ADR 0024](adr/0024-registr-modulu.md). Jádro
+(vault, index, editor, navigace, nastavení) je vždy zapnuté. Vypínatelné funkce jsou moduly.
+
+### Jak modulový systém skutečně funguje
 
 ```rust
 pub trait Module {
     fn manifest(&self) -> &Manifest;              // id, název, popis, závislosti, výchozí stav
-    fn register(&self, ctx: &mut ModuleCtx);      // příkazy, zkratky, panely, bloky, události
+    fn register(&self, ctx: &mut ModuleCtx);      // příkazy, volby, panely, bloky, události
     fn init(&mut self) {}                         // volá se jen u zapnutého modulu
     fn shutdown(&mut self) {}
 }
 ```
 
-V `ModuleCtx` modul registruje příkazy, zkratky, panely, typy bloků (renderery),
-pohledy a reakce na události (otevření a uložení souboru, změna indexu).
+- Trait `samar_core::Module` má dnes jedinou implementaci, `Builtin` (`samar-core/src/module.rs`):
+  manifest a čistá funkce `register`. `init` a `shutdown` jsou prázdné, žádný modul nemá vlastní
+  stav ani inicializaci.
+- `register` popíše, co modul přidává (`ModuleCtx`): příkazy s výchozí zkratkou, volby Nastavení,
+  záložky pravého panelu, jazyky bloků a události (`ModuleEvent`). Registr ji volá i u vypnutého
+  modulu, aby věděl, komu příkaz, volba nebo blok patří.
+- **Vypnutí** znamená kontroly v `samar-app`: registr skryje příkazy a zkratky vypnutého modulu
+  a jeho záložky panelu a jeho bloky se vykreslí jako kód; ostatní prvky (stavový řádek, lišty,
+  náhledy, pohledy, podtržení pravopisu…) hlídá `Samar::module_on(id)` v místě, kde se funkce
+  ukazuje nebo spouští. Kód modulu je v binárce vždy. Moduly nemají vlastní rozhraní pro
+  komunikaci; aplikace se registru ptá, co je zapnuté.
+- **Cargo features** (`--no-default-features --features tasks,mermaid`): každý modul má feature
+  se stejným jménem (výchozí jsou všechny). Vypnutá feature modul jen vyřadí z registru
+  (`cfg!(feature = …)` v `modules::builtin`); kód funkce se zkompiluje stejně.
+- **Zapnutí a vypnutí za běhu** bez restartu: v paletě („Modul: zapnout/vypnout …“) nebo
+  v Nastavení → Moduly; změna se zapíše do `[modules]` v `config.toml`. Zapnutí zapne i moduly,
+  na kterých modul závisí. Vypnutí modulu, na kterém závisí jiný zapnutý modul, si vyžádá
+  potvrzení v dialogu a po potvrzení vypne i závislé moduly.
+- **Bez modulu** (jádro, nejdou vypnout): strom souborů včetně ikon a barev, záložky, nedávné
+  soubory, domovský tab, fulltext, koš a pohled „Smazané a historie“, záchranné kopie, přílohy
+  (schránka, přetažení), obrázky z internetu (`images.network`), hromadné operace a jejich
+  vrácení, lišta nad klávesnicí na dotykových zařízeních. Viz doplněk ADR 0009.
 
 ```toml
 # config.toml
@@ -122,24 +153,69 @@ pohledy a reakce na události (otevření a uložení souboru, změna indexu).
 tasks = true
 kanban = true
 mermaid = true
-excalidraw = false   # vypnuto: neinicializuje se, bloky se zobrazí jako kód
-statblocks = false
+excalidraw = false   # vypnuto: tab kresby ukáže hlášení místo kresby
+statblock = false    # vypnuto: blok ```statblock se zobrazí jako kód
 ```
 
-- Zapnutí a vypnutí za běhu bez restartu. Závislosti se kontrolují: vypnutí modulu,
-  na kterém závisí jiný zapnutý, si vyžádá potvrzení.
-- **Implementace** ([ADR 0024](adr/0024-registr-modulu.md)): `samar_core::{Module, Registry}`,
-  vestavěné moduly v `samar-app/src/app/modules.rs`: `word-count` (vzor), `tasks`,
-  `task-views`, `time`, `kanban`, `toc`, `outline`, `properties`, `tags`, `tables`,
-  `highlightr`, `toolbar`, `edit-toolbar`, `selection-toolbar`, `note-toolbar`, `emoji`, `link-preview`, `folder-notes`,
-  `templates`, `daily-notes`, `calendar`, `linter`, `history`, `meta-edit`, `note-composer`,
-  `importer`, `scripts`, `declarative`, `extensions`, `math`, `mermaid`, `columns`, `timeline`,
-  `statblock`, `map`, `graph`, `zoom`, `folding`, `spellcheck`, `export`.
-  Modul registruje (`register`) příkazy, panely, bloky a události; registr skryje příkazy
-  a zkratky vypnutých modulů, jejich záložky panelu, a jejich bloky vykreslí jako kód. Za běhu
-  se přepíná v paletě („Modul: zapnout/vypnout …“), změna se zapíše do `[modules]`.
-- Cargo features (`--no-default-features --features tasks,mermaid`) umožní moduly vynechat při kompilaci.
-- Moduly komunikují jen přes `ModuleCtx` a události, nikdy přímým voláním jiného modulu.
+### Seznam modulů
+
+Podle registru `builtin()` v `samar-app/src/app/modules.rs` (48 modulů, všechny výchozí zapnuté).
+Sloupec „Volby“ jsou klíče v `config.toml`; volby označené † platí jen z globálního nastavení
+(`modules::global_only`, viz [Nastavení](#nastavení)).
+
+| Id | Název | Závisí na | Příkazy (výchozí zkratka) | Bloky, panely | Volby |
+|---|---|---|---|---|---|
+| `word-count` | Počet slov | | | stavový řádek | |
+| `tasks` | Úkoly | | `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`, `task-postpone-week`, `task-priority-up`, `task-priority-down` | blok `tasks` | `tasks.done-date`, `tasks.cancelled-date`, `tasks.recurrence-position`; seznam `[[tasks.status]]` |
+| `task-views` | Pohledy na úkoly | `tasks` | `tasks-view` (Ctrl+Shift+U) | tab Úkoly | |
+| `time` | Čas | `tasks`, `task-views` | `time-view`, `task-track` | pohled Čas | `pomodoro.work`, `pomodoro.short-break`, `pomodoro.long-break`, `pomodoro.long-break-every` |
+| `kanban` | Nástěnka Kanban | | | nástěnka z poznámky s `kanban-plugin` | |
+| `toc` | Obsah | | | blok `toc` | |
+| `math` | Matematika | | | `$…$`, `$$…$$` | |
+| `mermaid` | Mermaid | | `mermaid-export-svg`, `mermaid-export-png` | blok `mermaid` | |
+| `columns` | Sloupce | | | blok `columns` | |
+| `timeline` | Časová osa | | | blok `timeline` | |
+| `statblock` | Statblock | | | blok `statblock` | |
+| `map` | Mapa | `scripts` | | blok `map` | `map.network` † |
+| `sync` | Synchronizace | | `sync-now` | stav ve stavovém řádku | `sync.url` †, `sync.user` †, `sync.password` †, `sync.allow-http` †, `sync.encrypt` †, `sync.passphrase` †, `sync.interval` † |
+| `agent` | AI agent | | `agent-view`, `ai-rewrite` | panel AI agent | `agent.provider`, `agent.command` †, `agent.trust-vault-config` † |
+| `jira` | Jira | `scripts` | `jira-refresh` | blok `jira` | `jira.url` †, `jira.email` †, `jira.token` † |
+| `media-import` | Import médií | | `media-import` | tab Média | `media-import.network` † |
+| `canvas` | Plátno | | `new-canvas` | dokument `.canvas` | `canvas.snap` |
+| `excalidraw` | Excalidraw | | `new-excalidraw` | dokument `.excalidraw(.md)` | `excalidraw.snap` |
+| `drawio` | draw.io | | `new-drawio` | dokument `.drawio(.svg)` | `drawio.snap` |
+| `reader` | Čtečka | | | dokument `.pdf`, `.epub` | `reader.font-size`, `reader.pdf-invert` |
+| `graph` | Graf | | `graph-view` (Ctrl+Shift+G) | tab Graf | `graph.group-by`, `graph.orphans`, `graph.labels`, `graph.local-depth`, `graph.node-size`, `graph.radar-topic`, `graph.radar-priority` |
+| `outline` | Osnova | | | záložka Osnova | |
+| `properties` | Vlastnosti | | | záložka Vlastnosti | |
+| `tags` | Tagy | | | záložka Tagy | |
+| `tables` | Tabulky | | 17 příkazů `table-*` (viz [Tabulky](#tabulky)) | mřížka tabulky v Live Preview, Tab/Enter v tabulce, převod tabulky ze schránky | |
+| `highlightr` | Barevné zvýraznění | | `highlight-1` až `highlight-4` (Alt+Shift+1–4), `highlight-remove` (Alt+Shift+-) | | |
+| `toolbar` | Lišta nástrojů | | | horní lišta | |
+| `edit-toolbar` | Editační lišta | | | lišta pod editorem | |
+| `selection-toolbar` | Lišta nad výběrem | | | plovoucí lišta | |
+| `note-toolbar` | Lišta poznámky | | | lišta nad editorem | seznam `[[toolbar.item]]` |
+| `emoji` | Emoji | | `insert-emoji` (Ctrl+Shift+J) | | `formatting.emoji-completion` |
+| `link-preview` | Náhled odkazu | | | náhled po najetí myší | `links.preview-delay` |
+| `folder-notes` | Poznámky složek | | | | `folder-notes.location`, `folder-notes.hide` |
+| `templates` | Šablony | | `template-insert` | | `templates.folder`, `templates.default`; seznam `[[templates.rule]]` |
+| `daily-notes` | Denní poznámky | | `daily-note`, `weekly-note`, `monthly-note` | | `daily-notes.*`, `weekly-notes.*`, `monthly-notes.*` (`folder`, `format`, `template`) |
+| `calendar` | Kalendář | `daily-notes` | | záložka Kalendář | |
+| `linter` | Linter | | `lint-note` | | `linter.on-save`, `linter.trailing-spaces`, `linter.max-blank-lines`, `linter.heading-blank-lines`, `linter.list-marker`, `linter.final-newline`, `linter.modified-property` |
+| `history` | Historie verzí | | `history-restore` | | `history.interval`, `history.keep-days`, `history.max-mb` |
+| `meta-edit` | Úprava vlastností | | `meta-edit` | | |
+| `note-composer` | Skládání poznámek | | `note-merge`, `note-extract` | | |
+| `importer` | Import JSON/CSV | | `import-data` | | |
+| `scripts` | Skripty | | | blok `samar-js` | |
+| `declarative` | Deklarativní bloky | `scripts` | | bloky `query`, `base`, `progress`, `heatmap`, `button`, `dataview`, `dataviewjs` | |
+| `extensions` | Rozšíření | `scripts` | | bloky Wasm rozšíření | seznam `[extensions.název]` (oprávnění †) |
+| `zoom` | Zoom textu | | `zoom-in` (Ctrl+=), `zoom-out` (Ctrl+-), `zoom-reset` (Ctrl+0) | | |
+| `folding` | Skládání | | `fold-toggle` (Alt+F), `fold-all`, `unfold-all` | | |
+| `spellcheck` | Kontrola pravopisu | | | | `spellcheck.languages` |
+| `export` | Export a tisk | | `export-pdf`, `export-html`, `copy-html`, `print-note` | | |
+
+Oprávnění rozšíření (`read`, `write`, `network` se `sha256` souboru) v `[extensions.název]` platí
+jen z globálního `config.toml`; `enabled = false` jde nastavit i ve vaultu (ADR 0032).
 
 ## Nastavení
 
@@ -155,7 +231,8 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
   - Vzhled (`theme.preset`, `theme.font.*`, `theme.colors.*`) se zapisuje do `theme.toml`
     vaultu, ne do `config.toml`; předvolby `samar_theme::PRESETS` (`amoled`, `light`).
   - Seznamy: volby s polem tabulek (`toolbar.item`, `editor.rule`, `templates.rule`,
-    `tasks.status`, `extensions`) se upravují jako TOML (`settings::read_block`/`write_block`).
+    `tasks.status`, `extensions`) se upravují jako TOML v okně
+    (`samar_core::settings::read_block`/`write_block`).
   - O aplikaci: verze, licence, cesty ke konfiguraci a odkaz na příručku (F1 = přehled zkratek).
   - V sekci Moduly je seznam modulů s přepínačem, popisem a závislostmi.
   - V sekci Zkratky je editor s detekcí kolizí.
@@ -163,15 +240,25 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
   živě, neplatná hodnota = varování + výchozí hodnota.
 - **Implementace** ([ADR 0025](adr/0025-schema-nastaveni-vrstvy-a-migrace.md)):
   `samar_core::settings` (schéma `Setting`, vrstvy `Layers`, `write_value`, `validate`,
-  `migrate`), okno `app/settings.rs`. Volby jádra: `homepage`, `editor.mode`, `editor.indent`,
-  `editor.line-width`, `editor.wrap`, `editor.autosave-delay`,
-  `formatting.colored-tags`, `formatting.default-highlight`, `new-notes.location`, `new-notes.link-format`,
-  `new-notes.folder`; volby modulů registruje modul
-  (`ModuleCtx::setting`): `tasks.*`, `pomodoro.*`, `links.preview-delay`, `folder-notes.*`,
-  `templates.*`, `daily-notes.*`, `weekly-notes.*`, `monthly-notes.*`, `linter.*`, `history.*`.
-  Okno má přepínač „Ukládat do: vaultu / globálního nastavení“, u každé volby původ hodnoty
-  a „Výchozí“. Soubory sleduje `samar_core::watch_files`. Migrace převádí dřívější volby
-  funkcí, které se staly moduly, do `[modules]`.
+  `migrate`), okno `app/settings.rs`. Okno má přepínač „Ukládat do: vaultu / globálního
+  nastavení“, u každé volby původ hodnoty a „Výchozí“. Soubory sleduje `samar_core::watch_files`.
+- **Volby jádra** (`app/settings.rs`, sekce v závorce): `homepage` (Obecné); `editor.mode`,
+  `editor.indent`, `editor.line-width`, `editor.wrap`, `editor.autosave-delay` (Editor);
+  `theme.preset`, `theme.font.ui`, `theme.font.editor`, `theme.font.size`, `theme.colors.accent`,
+  `theme.colors.fg`, `theme.colors.bg`, `formatting.colored-tags`, `formatting.default-highlight`
+  (Vzhled); `new-notes.location`, `new-notes.folder`, `new-notes.link-format`,
+  `new-notes.link-path`, `index.exclude`, `attachments.folder`, `images.network` † (Soubory).
+- **Volby modulů** registruje modul (`ModuleCtx::setting`), úplný seznam je v tabulce
+  [Seznam modulů](#seznam-modulů). Sekce modulu se v okně ukáže jen u zapnutého modulu.
+- **Jen globální** (†, `modules::global_only`): `sync.*`, `jira.*`, `map.network`,
+  `images.network`, `media-import.network`, `agent.command`, `agent.trust-vault-config`. Spouštějí
+  programy, povolují síť nebo nesou přihlášení; hodnota z `config.toml` vaultu se ignoruje
+  a Nastavení je zapisuje vždy do globálního souboru.
+- **Migrace** převádí dřívější klíče funkcí, které se staly moduly, do `[modules]`:
+  `status.word-count` → `modules.word-count`, `toolbar.selection` → `modules.selection-toolbar`,
+  `links.preview` → `modules.link-preview`, `folder-notes.enabled` → `modules.folder-notes`.
+  `formatting.emoji-completion` je samostatná platná volba modulu Emoji (jen doplňování po `:`)
+  a migrace ji nemění.
 
 ## Šablony
 
@@ -346,8 +433,8 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
 - **Režimy:**
   - *Zdroj*: čistý Markdown se zvýrazněním syntaxe.
   - *Live Preview* (výchozí, Ctrl+E přepíná): syntaxe se skrývá mimo řádek s kurzorem
-    (`**tučné**` → **tučné**), bloky (obrázky, čára, kód, frontmatter, callouty a později tabulky,
-    mermaid, math, JS bloky) se vykreslí na místě a na klik se rozbalí do zdroje.
+    (`**tučné**` → **tučné**), bloky (obrázky, čára, kód, frontmatter, callouty, tabulky,
+    mermaid, matematika, bloky skriptů a další bloky modulů) se vykreslí na místě a na klik se rozbalí do zdroje.
     Viz [Live Preview](#live-preview) a [ADR 0012](adr/0012-live-preview-atributy-radku.md).
   - *Čtení*: plně vykreslený dokument jen pro čtení (jako Live Preview, ale nic se nerozbaluje do
     zdroje a nejde psát). Viz [Režim poznámky](#režim-poznámky-a-current-view) a
@@ -359,18 +446,22 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
   (`EditorState::scroll_bands`) s vlastním posunem (`Action::ScrollBlock`, kurzor ho táhne za
   sebou). Widget kreslí sazbu po pásech s ořezem a obdélníky v pásu přenese přes
   `EditorState::place`; body z myši posune zpět `content()`. Bez zalamování se posouvá celý editor.
-- **IME a klávesnice:** čeština s diakritikou musí fungovat od prvního dne.
+- **IME a klávesnice:** události `InputMethod` (preedit, potvrzení, pozice okna kandidátů)
+  zpracovává widget editoru v `samar-app/src/editor_view`. Na Androidu přicházejí přes
+  GameActivity a upravený winit (ADR 0042); preedit tam v editoru zatím vidět není (#109).
 - **Chování:** doplňování `[[`, Tab/Enter v tabulkách, pokračování seznamů, tlačítko
   kopírovat u kódu, Ctrl+K vloží blok kódu, barevné zvýraznění Alt+Shift+1–4.
 - **Zoom, skládání, pravopis** (#218, [ADR 0045](adr/0045-pravopis-hunspell-skladani-a-zoom.md)):
   - *Zoom* (`app/zoom.rs`): Ctrl+kolečko (`Action::Zoom`), Ctrl+=/Ctrl++, Ctrl+- a Ctrl+0 mění
-    `Samar::zoom`, násobek velikosti písma z tématu pro všechny editory.
-  - *Skládání* (`Styler::section_range`, `list_range`, `section_folds`): nadpis skryje sekci
+    `Samar::zoom`, násobek velikosti písma z tématu pro všechny editory. Zoom se neukládá,
+    platí do konce běhu aplikace.
+  - *Skládání* (`Styler::section_range`, `list_range`, sbalené řádky v poli `section_folds`): nadpis skryje sekci
     do dalšího nadpisu stejné nebo vyšší úrovně, položka seznamu víc odsazené řádky. Skryté
     řádky mají výšku `COLLAPSED` ve všech režimech. Za sbaleným řádkem je `⋯` (klik rozbalí).
     Kurzor ve skrytém řádku sbalení zruší (`unfold_around`). Ovládání: Alt+F (`fold-toggle`),
-    `fold-all`, `unfold-all` a kontextové menu.
-  - *Pravopis* (`app/spell.rs`): `hunspell -a` ze systému s jazyky ze `spellcheck.languages`
+    `fold-all`, `unfold-all` a kontextové menu. Šipka u nadpisu v okraji editoru není.
+  - *Pravopis* (`app/spell.rs`): externí program `hunspell -a` a slovníky ze systému (bez nich
+    kontrola neběží a Samar to ohlásí) s jazyky ze `spellcheck.languages`
     a osobním slovníkem `.samar/slovnik.txt`. `masked_lines` nahradí kód, odkazy, tagy, značky
     a bloky mezerami se stejným počtem bajtů. Kontrola běží po otevření poznámky a po uložení.
     `EditorState::misspellings` kreslí `Decor::Squiggle` jen tam, kde slovo na místě pořád je.
@@ -382,7 +473,13 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
     (`system::copy_html`).
   - *PDF* (`to_pdf`, `to_typst`): události se převedou na zdroj typstu (text jen v literálech
     `#"…"`), obrázky a diagramy jsou virtuální soubory, výstup dá `typst-pdf`.
-  - *Tisk*: PDF v novém souboru jen pro uživatele (`XDG_RUNTIME_DIR`) otevře systémový prohlížeč PDF.
+  - *Tisk*: PDF v novém souboru jen pro uživatele (`XDG_RUNTIME_DIR`) otevře systémový prohlížeč
+    PDF (`xdg-open`); tiskne se z něj. Vlastní tiskový dialog Samar nemá.
+  - Z vlastních bloků se do exportu vykreslí jen `mermaid` (a vzorce `$…$`, `$$…$$`). Bloky
+    `tasks`, `query`, `base`, `dataview`, `samar-js`, `toc`, `columns`, `timeline`, `statblock`,
+    `map` a další vyjdou jako blok kódu se zdrojem.
+  - Na Androidu export, tisk ani kopírování jako HTML nefungují (dialog uložení ani `xdg-open` tam
+    nejsou).
   - HTML z poznámky (kromě `<br>`) a odkazy s jiným schématem než http(s)/mailto/tel/ftp jsou v exportu jen text.
 
 ## Skripty a rozšíření
@@ -406,7 +503,9 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 - **UI prvky** ([ADR 0030](adr/0030-ui-prvky-skriptu.md)): `ui.text`, `ui.header`, `ui.list`,
   `ui.table`, `ui.card`, `ui.grid`, `ui.link`, `ui.progress`, `ui.heatmap`, `ui.chart`
   (bar/line/pie), `ui.input` a `ui.button` (obsluha s `open()`, `setState()`, `run()`). Editor
-  je kreslí dekoracemi (`editor_view/state/script_ui.rs`), grafy přes tiny-skia.
+  je kreslí dekoracemi (`editor_view/state/script_ui.rs`), grafy přes tiny-skia. Osu
+  sloupcového a čárového grafu (spodní řádek) nekreslí obrázek, ale dekorace tlumeným tónem
+  tématu (`Tone::Muted`), takže sedí ke každému tématu.
 - **Deklarativní bloky** ([ADR 0031](adr/0031-deklarativni-bloky.md)): `query` (Dataview DQL:
   TABLE/LIST/CARDS, FROM a kroky WHERE, SORT, GROUP BY, FLATTEN, LIMIT v pořadí zápisu), `base` (Obsidian Bases: filtry, vzorce, pohledy),
   `progress`, `heatmap`, `button`; `samar_script::compile` je přeloží na JS a běží jako `samar-js`.
@@ -417,9 +516,12 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 
 ### Wasm rozšíření
 
-- Rozhraní je popsané ve WIT (`samar:api`), stejné API jako pro JS.
+- Rozhraní je popsané ve WIT (`samar:api`); je užší než API bloků `samar-js`.
 - Napsat se dá v čemkoli, co umí Component Model (Rust, Go, AssemblyScript, JS přes componentize-js).
-- Hodí se na výkonnější věci: vlastní renderery bloků, importéry, integrace (Jira…).
+- Dnešní WIT umí jen jedno: rozšíření vykresluje vlastní typy bloků (`blocks.languages`,
+  `blocks.render`) a s oprávněním `read` čte poznámky, s `write` je zapisuje (`host.pages`, `read-note`,
+  `write-note`). Oprávnění `network` existuje, ale žádná funkce hostitele síť zatím nenabízí. Importéry nebo integrace (např. Jira)
+  jako rozšíření nejsou; Jira je vestavěný modul.
 - Moduly se kompilují dopředu a ukládají do cache, takže start zůstává rychlý.
 - **Implementace** ([ADR 0032](adr/0032-wasm-rozsireni.md)): WIT `crates/samar-script/wit/samar-api.wit`,
   host `samar_script::Extensions` (wasmtime 51, WASI p2 bez souborů, palivo a limity paměti),
@@ -446,9 +548,42 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
 | `sync` | synchronizace vaultu přes WebDAV (Nextcloud) na pozadí; jen s globálním nastavením ([ADR 0040](adr/0040-synchronizace-webdav.md)); první běh ukáže plán, víc mazání najednou čeká na potvrzení, hesla v klíčence ([ADR 0047](adr/0047-bezpecnost-synchronizace-a-klicenka.md)) |
 | `reader` | PDF (`hayro`) a EPUB po kapitolách; anotace v poznámce `<soubor>.anotace.md` ([ADR 0037](adr/0037-platno-kresby-diagramy-a-ctecka.md)) |
 
+## Android
+
+**Dnes na `main`** ([ADR 0039](adr/0039-android-dotyk-a-kompaktni-rozlozeni.md),
+[0041](adr/0041-android-sestaveni.md), [0042](adr/0042-android-ime.md)): stejná aplikace
+`samar-app` v Icedu jako na desktopu, sestavená jako `cdylib` s `android_main`
+(`samar-app/src/lib.rs`) a spuštěná v `GameActivity` (`SamarActivity`, Java knihovny AndroidX
+podle `packaging/android/maven.lock`). APK staví `packaging/android/build-apk.sh`, CI ho nestaví.
+Úpravy Icedu a winitu jsou ve `vendor/iced_winit` a `vendor/winit`.
+
+- Vault je jen v soukromém úložišti aplikace (`<data aplikace>/vault`, `SAMAR_VAULT`); výběr
+  složky, SAF, dialogy uložení a otevření souboru (`dialogs.rs`) na Androidu nejsou.
+- Kompaktní rozložení pod 720 bodů (šuplíky, `app/mobile.rs`), dotyková gesta
+  (`editor_view/touch.rs`), horní lišta a pevná editační lišta nad klávesnicí se 14 tlačítky
+  (`app/touch_bar.rs`), schránka přes `ClipboardManager` (`vendor/iced_winit/src/clipboard.rs`).
+- Nefunguje: export, tisk a kopírování jako HTML, import JSON/CSV, vložení obrázku ze schránky,
+  přetažení souboru, klíčenka (hesla synchronizace zůstávají v `config.toml` aplikace), koš
+  systému (smazání jde do `.samar/trash`).
+- Tato verze dostává jen opravy.
+
+**Směr** ([ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md), stav: **rozpracováno**
+ve větvi `issue-34-android-kotlin`, na `main` zatím nic): nová aplikace v Kotlinu (Jetpack
+Compose) v `android/`, která volá jádro v Rustu přes jednu knihovnu `samar-ffi` (`cdylib`, vazby
+přes crate `jni`, složitější data jako JSON). Vystaví se `samar-core`, `samar-md`, `samar-index`,
+`samar-query`, `samar-template`, `samar-sync` a PNG diagramů a vzorců ze `samar-render`; `samar-app`
+(Iced) ani `samar-editor` ne. Editor je nativní zdrojový režim se zvýrazněním ze `samar-md`,
+bez Live Preview. Vault přes přímé cesty s `MANAGE_EXTERNAL_STORAGE`. Plátno, kresby, graf, čtečka,
+skripty, rozšíření, AI agent a Jira na mobilu nebudou. Po vydání verze v Kotlinu se odstraní
+`packaging/android/` v dnešní podobě, `android_main` a kopie ve `vendor/` (kromě úpravy winitu pro
+přetažení na Waylandu, ADR 0044).
+
 ## Výkon: cíle
 
-Naměřené hodnoty a postup měření: [PERFORMANCE.md](PERFORMANCE.md).
+Naměřené hodnoty a postup měření: [PERFORMANCE.md](PERFORMANCE.md). Cíle nehlídá žádný test
+ani CI; ověřují se ručně benchmarky (`cargo bench`) a měřením v okně. Známé odchylky (#228):
+první pohyb myši po úpravě v poznámce s 10 000 řádky ~217 ms, stisk v odstavci s 20 000 znaky
+~16 ms, paměť v klidu 96–100 MB.
 
 - Studený start: < 300 ms
 - Otevření poznámky: < 16 ms (1 snímek)
@@ -483,7 +618,7 @@ Naměřené hodnoty a postup měření: [PERFORMANCE.md](PERFORMANCE.md).
   (`EditorState::replace_text`), ne celý dokument.
 - **Odkazy mimo vault** (#215): `samar_md::Document::urls` drží `[text](https://…)`, `<…>`
   a e-mailové autolinky (do indexu nejdou). Ctrl+klik (ve čtení klik) je otevře v systému
-  (`system::open_url`: `xdg-open`, na Androidu `Intent.ACTION_VIEW`). Odkaz na soubor, který Samar
+  (`system::open_url`: `xdg-open`, na Androidu `Intent.ACTION_VIEW`, tam ověřené jen překladem). Odkaz na soubor, který Samar
   nezobrazí, otevře výchozí aplikace (`system::open_file`). Povolená jsou jen schémata
   `http(s)`, `mailto`, `tel`, `sms`, `geo`, `ftp` a pasivní druhy souborů (obrázky, kancelář
   bez maker, zvuk, video, `zip`), nikdy soubor s právem spuštění. Otevírá se jen na akci uživatele.
@@ -592,12 +727,14 @@ Rozhodnutí v [ADR 0014](adr/0014-odkazy-dotazy-na-pozadi-a-popupy.md).
   `│`, úkoly mají `□`/`■`, odrážky `•`, citace pruh a obrázek se ukáže názvem. Inline barvy,
   kurzíva a obrázky uvnitř panelu se nekreslí (panel je text s tučnými řádky). Kurzor na řádku
   ukáže zdroj.
-- **Náhled po najetí** (`app/preview.rs`): po prodlevě nad odkazem se pod ním ukáže začátek cíle.
-  Zapíná se v `config.toml` (výchozí zapnuto, prodleva 500 ms):
+- **Náhled po najetí** (`app/preview.rs`, modul `link-preview`): po prodlevě nad odkazem se pod
+  ním ukáže začátek cíle (výchozí zapnuto, prodleva 500 ms):
 
   ```toml
+  [modules]
+  link-preview = true
+
   [links]
-  preview = true
   preview-delay = 500          # ms, 100 až 5000
   ```
 
@@ -635,8 +772,9 @@ Rozhodnutí v [ADR 0017](adr/0017-tabulky-v-sazbe-a-advanced-tables.md).
 - **Vykreslení** (`samar-app/src/editor_view/syntax/tables.rs`): v Live Preview a ve čtení jsou
   svislice průhledné, mezery kolem obsahu buněk mají nulovou šířku a každá svislice dostane mezeru
   (`letter_spacing`) do začátku další buňky podle změřených šířek sloupců a zarovnání. Záhlaví je
-  tučné, oddělovač je čára, vzorce zmizí; rámeček a mřížku kreslí widget (`Decor::Grid`). Tabulka
-  širší než editor zůstane nezarovnaná. Kurzor v tabulce ukáže zdroj neproporcionálním písmem.
+  tučné, oddělovač je čára, vzorce zmizí; rámeček a mřížku kreslí widget (`Decor::Grid`). Řádky
+  tabulky se nezalamují a tabulka širší než editor se posouvá do strany (ADR 0053). Kurzor
+  v tabulce ukáže zdroj neproporcionálním písmem.
 - **Úpravy** (`samar_md::edit_table`): Tab a Shift+Tab přecházejí mezi buňkami (na konci přibude
   řádek), Enter do dalšího řádku (na prázdném posledním tabulku opustí). Každý přechod tabulku
   zarovná. Příkazy palety „Tabulka: …“: vložit novou, zarovnat, přidat/smazat/posunout řádek
@@ -650,6 +788,12 @@ Rozhodnutí v [ADR 0017](adr/0017-tabulky-v-sazbe-a-advanced-tables.md).
   `+ - * / ^`, funkce `sum`, `mean`, `min`, `max`, `count`, `abs`, `round`, `floor`, `ceil`.
 - **Schránka:** Ctrl+V s tabulkou z tabulkového procesoru (řádky s tabulátory) vloží Markdown
   tabulku (`samar_md::table_from_clipboard`), Ctrl+Shift+V vloží text beze změny.
+- **Vypnutý modul `tables`** (`EditorState::set_tables`, `Styler::tables_off`): řádky se
+  svislicemi jsou prostý text. Žádná mřížka ani zarovnání, oddělovač je obyčejný řádek, Tab
+  a Enter odsadí a zalomí jako mimo tabulku, Ctrl+V vloží řádky s tabulátory beze změny, příkazy
+  palety a tlačítko lišty „Vložit tabulku“ nic nedělají (`Samar::table_action`), matematika
+  `$…$` se v takových řádcích vykreslí. Výjimka: náhled embedu poznámky (`editor_view/embeds.rs`)
+  dál ukazuje řádky tabulky s buňkami oddělenými „│“.
 
 ## Lišty a panely
 
@@ -688,15 +832,14 @@ Rozhodnutí v [ADR 0018](adr/0018-listy-osnova-a-obsah.md).
   výběru.
 
   ```toml
-  [toolbar]
-  selection = true               # plovoucí lišta nad výběrem
+  [modules]
+  selection-toolbar = true       # plovoucí lišta nad výběrem
+  note-toolbar = true            # lišta poznámky z [[toolbar.item]]
+  word-count = true              # počet slov a znaků ve stavovém řádku
 
   [[toolbar.item]]
   label = "Úkol"
   insert = "- [ ] "
-
-  [status]
-  word-count = true              # počet slov a znaků ve stavovém řádku
   ```
 
 ## Metadata a tagy
@@ -735,8 +878,10 @@ Rozhodnutí v [ADR 0019](adr/0019-vlastnosti-tagy-a-poznamky-slozek.md).
   stromu je poznámka skrytá. Menu složky „Poznámka složky“ ji otevře nebo založí.
 
   ```toml
+  [modules]
+  folder-notes = true
+
   [folder-notes]
-  enabled = true
   location = "inside"            # "inside" = Složka/Složka.md, "outside" = Složka.md
   hide = true                    # skrýt poznámku složky ve stromu
   ```
@@ -832,5 +977,5 @@ Rozhodnutí v [ADR 0015](adr/0015-formatovani-html-znacky-barvy-tagu-a-emoji.md)
   [formatting]
   colored-tags = true            # každý tag má vlastní barvu
   default-highlight = "yellow"   # barva ==zvýraznění== z [highlight] v theme.toml
-  emoji-completion = true        # nabídka emoji po ":"
+  emoji-completion = true        # nabídka emoji po ":" (modul Emoji zůstává zapnutý i při false)
   ```

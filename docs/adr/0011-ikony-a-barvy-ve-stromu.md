@@ -39,3 +39,10 @@ Varianta 3.
 - Až vznikne systém nastavení a moduly, ikony a barvy se přesunou do vypínatelného modulu
   se sekcí v Nastavení; formát souboru zůstane.
 - Barvy ve stromu jsou pevné hodnoty, nereagují na změnu motivu.
+
+## Doplněk 2026-12-17
+
+Ikony a barvy ve stromu se do vypínatelného modulu nepřesunuly. Podle doplňku
+[ADR 0009](0009-vestavene-moduly.md) (2026-12-16) patří strom včetně ikon a barev do jádra;
+bez nastavených ikon a barev se nic navíc nekreslí. Formát `.samar/tree.toml` zůstal. Úprava je
+v kontextovém menu stromu („Ikona a barva…“).

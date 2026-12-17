@@ -51,3 +51,12 @@ Android, `trash`, `rfd`, chybějící vstupní bod `android_main` a nemožnost p
 Spuštění na zařízení je mezitím ověřené: na tabletu (Android 13) i na telefonu, viz PR #175, #201 a #204
 a screenshoty `screenshots/android-*.png` a `screenshots/tablet-*.png`. Kontextové menu a lišta nad
 klávesnicí přibyly v #204. Omezení vaultu (jen úložiště aplikace, bez SAF) platí dál.
+
+## Doplněk 2026-12-17: dnešní podoba sestavení
+
+Text rozhodnutí popisuje původní stav s `NativeActivity` a APK bez Java kódu. Dnes platí:
+manifest (`packaging/android/AndroidManifest.xml`) má `android:hasCode="true"` a aktivitu
+`SamarActivity` odvozenou z `GameActivity`; Java knihovny AndroidX se stahují podle
+`packaging/android/maven.lock` a převádějí na `classes.dex` ([ADR 0042](0042-android-ime.md)).
+Sestavení bylo mezi PR #248 a #268 rozbité (`tempfile` jen pro desktop), CI Android dál nestaví.
+Po vydání aplikace v Kotlinu ([ADR 0051](0051-android-kotlin-nad-jadrem-v-rustu.md)) tuto ADR nahradí.

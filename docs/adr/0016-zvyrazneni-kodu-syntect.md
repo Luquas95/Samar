@@ -64,3 +64,9 @@ poznámce zpomalilo. Architektura (`docs/ARCHITECTURE.md`) nechávala volbu mezi
   jdou doplnit vlastním lexerem po vzoru `code/config.rs`.
 - Tlačítko „kopírovat“ zvětšuje úvodní ohradu na výšku řádku, takže šipka dolů nad blokem teď
   nejdřív zastaví na ní (a ukáže zdroj bloku), místo aby ji přeskočila.
+
+## Doplněk 2026-12-17
+
+Ctrl+K už není pevná zkratka: je to akce `code-block` v mapě kláves (`DEFAULTS`
+v `samar-app/src/app/keys.rs`), jde přepsat v `[keys]` a platí i s fokusem v editoru (#213).
+Totéž platí pro ostatní editační příkazy (#214).
