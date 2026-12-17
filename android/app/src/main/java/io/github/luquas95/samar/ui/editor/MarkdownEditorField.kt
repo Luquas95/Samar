@@ -1,0 +1,362 @@
+package io.github.luquas95.samar.ui.editor
+
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import io.github.luquas95.samar.R
+import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+
+/** Reakce pole na klepnutí a pohyb (implementuje ViewModel editoru). */
+internal class EditorFieldActions(
+    val onToggleTask: (offset: Int) -> Unit,
+    val onOpenLink: (offset: Int) -> Unit,
+    val onOpenTag: (name: String) -> Unit,
+    val onToggleTaskAtCursor: () -> Unit,
+    val onOpenLinkAtCursor: () -> Unit,
+    val onJumpConsumed: () -> Unit,
+    val onAnchorChanged: (offset: Int) -> Unit,
+)
+
+/** Poměr výšky řádku k velikosti písma (Liberation Sans); upřesní se měřením rozložení. */
+private const val DEFAULT_LINE_RATIO = 1.15f
+
+/** Nejširší text editoru na tabletu (čitelnost); okraje zůstanou prázdné. */
+private val MAX_TEXT_WIDTH = 760.dp
+
+/** Souřadnice sloupce s posunem a textového pole (pro převod pozic textu na posun). */
+private class FieldGeometry {
+    var column: LayoutCoordinates? = null
+    var field: LayoutCoordinates? = null
+
+    /** Horní okraj pole v obsahu posuvného sloupce (nezávisí na posunu). */
+    fun fieldTop(): Float {
+        val c = column ?: return 0f
+        val f = field ?: return 0f
+        if (!c.isAttached || !f.isAttached) return 0f
+        return c.localPositionOf(f, Offset.Zero).y
+    }
+}
+
+/** Je rozložení [layout] z textu, ke kterému patří [plan] (stejný počet vložených znaků)? */
+private fun matches(layout: TextLayoutResult, plan: RenderPlan): Boolean =
+    layout.layoutInput.text.length == plan.textLength + PreviewOffsets.INSERT_LENGTH * plan.slots.size
+
+/** Obdélník úseku [start]..[end] poznámky ve vykresleném textu. */
+private fun boxOf(layout: TextLayoutResult, plan: RenderPlan, start: Int, end: Int): Rect? {
+    val s = plan.offsets.toTransformedStart(start)
+    val e = plan.offsets.toTransformedEnd(end)
+    val length = layout.layoutInput.text.length
+    if (e <= s || e > length) return null
+    val first = layout.getBoundingBox(s)
+    val last = layout.getBoundingBox(e - 1)
+    return Rect(min(first.left, last.left), min(first.top, last.top), max(first.right, last.right), max(first.bottom, last.bottom))
+}
+
+/**
+ * Textové pole editoru: nativní vstup, výběr a schránka systému ([BasicTextField] s
+ * [TextFieldState]), zvýraznění a náhledy z [plan], klepnutí na zaškrtávátko, odkaz a tag,
+ * posun na kurzor, na řádek ([jumpTo]) a obnovení posunu po otočení ([restoreAnchor]).
+ * [header] (panel vlastností) se posouvá spolu s textem.
+ */
+@Composable
+internal fun MarkdownEditorField(
+    state: TextFieldState,
+    plan: State<RenderPlan>,
+    heights: SnapshotStateMap<String, Int>,
+    vaultRoot: String?,
+    scrollState: ScrollState,
+    jumpTo: Int?,
+    restoreAnchor: Int?,
+    indentSpaces: () -> Int,
+    focusRequester: FocusRequester,
+    actions: EditorFieldActions,
+    modifier: Modifier = Modifier,
+    header: @Composable ColumnScope.() -> Unit = {},
+) {
+    val palette = LocalSamarPalette.current
+    val density = LocalDensity.current
+    val styles = remember(palette) { MarkdownSpanStyles(palette) }
+    val ratio: MutableFloatState = remember { mutableFloatStateOf(DEFAULT_LINE_RATIO) }
+    val marginPx = with(density) { 8.dp.toPx() }
+    val output =
+        remember(styles, density) {
+            MarkdownOutputTransformation(plan, styles) { heightPx ->
+                val px = (heightPx + marginPx) / ratio.floatValue
+                SpanStyle(fontSize = with(density) { px.toSp() })
+            }
+        }
+    val currentIndent = rememberUpdatedState(indentSpaces)
+    val input = remember { ListContinuationTransformation { currentIndent.value() } }
+    val currentActions by rememberUpdatedState(actions)
+
+    val layoutGetter = remember { mutableStateOf<(() -> TextLayoutResult?)?>(null) }
+    fun layout(): TextLayoutResult? = layoutGetter.value?.invoke()
+
+    val geometry = remember { FieldGeometry() }
+    var viewport by remember { mutableIntStateOf(0) }
+    var focused by remember { mutableStateOf(false) }
+    val touchSlopPx = with(density) { 12.dp.toPx() }
+    val cursorMarginPx = with(density) { 48.dp.toPx() }
+
+    fun handleTap(position: Offset, before: TextRange) {
+        val result = layout() ?: return
+        val current = plan.value
+        if (!matches(result, current)) return
+        val offset = current.offsets.toOriginal(result.getOffsetForPosition(position)).coerceIn(0, current.textLength)
+        val task =
+            current.tasks.firstOrNull { task ->
+                abs(task.start - offset) < 64 && boxOf(result, current, task.start, task.end)?.inflate(touchSlopPx)?.contains(position) == true
+            }
+        if (task != null) {
+            currentActions.onToggleTask(task.start)
+            return
+        }
+        // Odkaz a tag se otevřou prvním klepnutím; když už v nich kurzor je, klepnutí jen edituje.
+        val link = current.linkAt(offset)
+        if (link != null && before.min !in link.start..link.end) {
+            currentActions.onOpenLink(offset)
+            return
+        }
+        val tag = current.tagAt(offset)
+        if (tag != null && before.min !in tag.start..tag.end) currentActions.onOpenTag(tag.name)
+    }
+
+    /** Posune obsah tak, aby pozice [offset] poznámky byla v [fraction] výšky okna. */
+    suspend fun scrollToOffset(offset: Int, fraction: Float) {
+        val result = layout() ?: return
+        val current = plan.value
+        if (!matches(result, current)) return
+        val t = current.offsets.toTransformedEnd(offset.coerceIn(0, current.textLength)).coerceIn(0, result.layoutInput.text.length)
+        val top = geometry.fieldTop() + result.getLineTop(result.getLineForOffset(t))
+        val target = (top - viewport * fraction).roundToInt().coerceIn(0, scrollState.maxValue)
+        scrollState.scrollTo(target)
+    }
+
+    /** Čeká, než rozložení odpovídá aktuálnímu plánu. */
+    suspend fun awaitLayout() {
+        snapshotFlow { layout()?.takeIf { matches(it, plan.value) } }.filterNotNull().first()
+        withFrameNanos { }
+    }
+
+    // Skok na řádek (z hledání, odkazu, Route.Editor.line).
+    LaunchedEffect(jumpTo) {
+        val target = jumpTo ?: return@LaunchedEffect
+        awaitLayout()
+        scrollToOffset(target, 0.3f)
+        currentActions.onJumpConsumed()
+    }
+
+    // Obnovení posunu po otočení nebo obnovení procesu, pak průběžné pamatování horního řádku.
+    LaunchedEffect(Unit) {
+        if (restoreAnchor != null && jumpTo == null) {
+            awaitLayout()
+            scrollToOffset(restoreAnchor, 0f)
+        }
+        snapshotFlow { scrollState.value }.collectLatest { scroll ->
+            delay(300)
+            val result = layout() ?: return@collectLatest
+            val current = plan.value
+            if (!matches(result, current)) return@collectLatest
+            val y = (scroll - geometry.fieldTop()).coerceAtLeast(0f)
+            val transformed = result.getOffsetForPosition(Offset(0f, y))
+            currentActions.onAnchorChanged(lineStartAt(state.text.toString(), current.offsets.toOriginal(transformed)))
+        }
+    }
+
+    // Kurzor zůstane vidět při psaní a po otevření klávesnice (menší okno).
+    LaunchedEffect(state) {
+        snapshotFlow { Triple(state.selection, state.text.length, viewport) }.collectLatest {
+            if (!focused || viewport == 0) return@collectLatest
+            withFrameNanos { }
+            val result = layout() ?: return@collectLatest
+            val current = plan.value
+            if (!matches(result, current)) return@collectLatest
+            val cursor = current.offsets.toTransformedEnd(state.selection.end.coerceIn(0, current.textLength))
+            if (cursor > result.layoutInput.text.length) return@collectLatest
+            val rect = result.getCursorRect(cursor)
+            val top = geometry.fieldTop() + rect.top
+            val bottom = geometry.fieldTop() + rect.bottom
+            val scroll = scrollState.value
+            when {
+                bottom + cursorMarginPx > scroll + viewport ->
+                    scrollState.scrollTo((bottom + cursorMarginPx - viewport).roundToInt().coerceIn(0, scrollState.maxValue))
+                top - cursorMarginPx < scroll && top >= 0 ->
+                    scrollState.scrollTo((top - cursorMarginPx).roundToInt().coerceIn(0, scrollState.maxValue))
+            }
+        }
+    }
+
+    val toggleLabel = stringResource(R.string.editor_a11y_toggle_task)
+    val linkLabel = stringResource(R.string.editor_a11y_open_link)
+    val textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.fg, lineHeight = TextUnit.Unspecified)
+
+    Box(modifier = modifier.fillMaxSize().onSizeChanged { viewport = it.height }) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .onPlaced { geometry.column = it },
+        ) {
+            header()
+            Box(
+                modifier =
+                    Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .widthIn(max = MAX_TEXT_WIDTH)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                BasicTextField(
+                    state = state,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .onPlaced { geometry.field = it }
+                            .focusRequester(focusRequester)
+                            .onFocusChanged { focused = it.isFocused }
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                    val before = state.selection
+                                    val up = waitForUpOrCancellation(pass = PointerEventPass.Initial) ?: return@awaitEachGesture
+                                    if (up.uptimeMillis - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) {
+                                        return@awaitEachGesture
+                                    }
+                                    if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                        return@awaitEachGesture
+                                    }
+                                    handleTap(up.position, before)
+                                }
+                            }.semantics {
+                                customActions =
+                                    listOf(
+                                        CustomAccessibilityAction(toggleLabel) {
+                                            currentActions.onToggleTaskAtCursor()
+                                            true
+                                        },
+                                        CustomAccessibilityAction(linkLabel) {
+                                            currentActions.onOpenLinkAtCursor()
+                                            true
+                                        },
+                                    )
+                            },
+                    inputTransformation = input,
+                    textStyle = textStyle,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    lineLimits = TextFieldLineLimits.MultiLine(),
+                    onTextLayout = { getResult -> layoutGetter.value = getResult },
+                    cursorBrush = SolidColor(palette.accent),
+                    outputTransformation = output,
+                )
+                PreviewOverlay(plan.value, layout(), heights, ratio, vaultRoot, marginPx)
+            }
+            // Místo pod textem, aby šel poslední řádek posunout výš než ke spodnímu okraji.
+            Spacer(Modifier.height(with(density) { (viewport / 3).toDp() }))
+        }
+    }
+}
+
+/** Náhledy nad místy vloženými do výstupu pole; jejich změřená výška se vrací do [heights]. */
+@Composable
+private fun PreviewOverlay(
+    plan: RenderPlan,
+    layout: TextLayoutResult?,
+    heights: SnapshotStateMap<String, Int>,
+    ratio: MutableFloatState,
+    vaultRoot: String?,
+    marginPx: Float,
+) {
+    if (layout == null || plan.slots.isEmpty() || !matches(layout, plan)) return
+    val textLength = layout.layoutInput.text.length
+    plan.slots.forEachIndexed { index, slot ->
+        val at = plan.offsets.placeholderOffset(index)
+        if (at >= textLength) return@forEachIndexed
+        val line = layout.getLineForOffset(at)
+        val top = layout.getLineTop(line)
+        val lineHeight = layout.getLineBottom(line) - top
+        key(slot.key) {
+            // Upřesní poměr výšky řádku k písmu, aby místo sedělo na výšku náhledu.
+            LaunchedEffect(lineHeight, slot.heightPx) {
+                val fontPx = (slot.heightPx + marginPx) / ratio.floatValue
+                if (fontPx > 0f && slot.heightPx > 0) {
+                    val measured = lineHeight / fontPx
+                    if (measured > 0.5f && measured < 3f && abs(measured - ratio.floatValue) > 0.02f) ratio.floatValue = measured
+                }
+            }
+            PreviewSlotContent(
+                slot = slot,
+                vaultRoot = vaultRoot,
+                modifier =
+                    Modifier
+                        .offset { IntOffset(0, top.roundToInt()) }
+                        .onSizeChanged { size -> if (heights[slot.key] != size.height) heights[slot.key] = size.height },
+            )
+        }
+    }
+}

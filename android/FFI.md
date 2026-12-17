@@ -146,8 +146,10 @@ Výjimku je potřeba zapsat jako **dodatek k ADR 0051** (úkol R7 v `PLAN.md`). 
 
 Celkem **41 funkcí**. Sloupec „Stav“ říká, jak daleko je tělo v Rustu:
 
-- **hotové**: tělo je napsané včetně testů v Rustu, ale zatím se nesestavovalo;
-- **ne**: tělo vrací chybu `not_implemented` (úkoly R1–R3).
+- **hotové**: tělo je napsané včetně testů v Rustu, ale zatím se nesestavovalo.
+
+Žádná funkce už nevrací `not_implemented` (úkoly R1–R3 hotové 2026-12-17). Kód chyby
+v kontraktu zůstává pro budoucí rozpracované funkce.
 
 Signatury jsou v Kotlinu a v `exports.rs` hotové pro všechny funkce.
 
@@ -170,7 +172,7 @@ Signatury jsou v Kotlinu a v `exports.rs` hotové pro všechny funkce.
 | 15 | `trashEntry` | ano | – | hotové |
 | 16 | `quickSwitch` | ano | `SwitchHit[]` | hotové |
 | 17 | `search` | ano | `SearchHit[]` | hotové |
-| 18 | `highlight` | – | `HighlightResult` | hotové (bez bloků `$$`) |
+| 18 | `highlight` | – | `HighlightResult` | hotové |
 | 19 | `completionAt` | – | `Completion?` | hotové |
 | 20 | `suggestLinks` | ano | `LinkSuggestion[]` | hotové |
 | 21 | `suggestTags` | ano | `TagCount[]` | hotové |
@@ -184,14 +186,14 @@ Signatury jsou v Kotlinu a v `exports.rs` hotové pro všechny funkce.
 | 29 | `toggleTask` | ano | `TextEdit?` | hotové |
 | 30 | `toggleTaskInFile` | ano | – | hotové |
 | 31 | `runTaskQuery` | ano | `TaskQueryResult` | hotové |
-| 32 | `periodicNote` | ano | `PeriodicNote` | **ne** (R1) |
-| 33 | `periodicMonth` | ano | `CalendarMonth` | **ne** (R1) |
-| 34 | `listTemplates` | ano | `string[]` | **ne** (R2) |
-| 35 | `templateQuestions` | ano | `TemplateQuestion[]` | **ne** (R2) |
-| 36 | `renderTemplate` | ano | `RenderedTemplate` | **ne** (R2) |
+| 32 | `periodicNote` | ano | `PeriodicNote` | hotové |
+| 33 | `periodicMonth` | ano | `CalendarMonth` | hotové |
+| 34 | `listTemplates` | ano | `string[]` | hotové |
+| 35 | `templateQuestions` | ano | `TemplateQuestion[]` | hotové |
+| 36 | `renderTemplate` | ano | `RenderedTemplate` | hotové |
 | 37 | `readConfig` | ano | objekt | hotové |
 | 38 | `writeSetting` | ano | `string[]` | hotové |
-| 39 | `syncRun` | – (cesta) | `SyncReport` | **ne** (R3) |
+| 39 | `syncRun` | – (cesta) | `SyncReport` | hotové |
 | 40 | `renderMermaid` | – | PNG | hotové |
 | 41 | `renderMath` | – | PNG | hotové |
 
@@ -452,8 +454,9 @@ textu (UTF-16), ne v řádku.
   `fence-open`, `code`, `fence-close`, `frontmatter-start`, `frontmatter`, `frontmatter-end`,
   `callout-header` nebo `callout-body`. `callout` je typ calloutu (`note`, `warning`…).
 - `blocks`: bloky k vykreslení jako obrázek (`kind` = `mermaid` nebo `math`, řádky včetně
-  ohrad, `source` bez ohrad). Zatím jen ohrazené bloky ```` ```mermaid ```` a ```` ```math ````.
-  Bloky `$$…$$` doplní úkol R5.
+  ohrad, `source` bez ohrad). Ohrazené bloky ```` ```mermaid ````, ```` ```math ```` a bloky
+  matematiky `$$` (řádek `$$`, obsah, řádek `$$`; řádek `$$` má v `lines` `block: "fence-open"`
+  a `codeLanguage: "math"`, jako na desktopu). Neuzavřený blok na konci textu se nehlásí.
 
 Rust: `editor::highlight`. Jádro: `samar_md::analyze_line` (stav mezi řádky `State`, tokeny
 kódu `Token`/`Class`). Chyby: žádné.
@@ -632,7 +635,7 @@ Chyby: `invalid_argument` (datum), `index`.
 
 ### Denní poznámky a šablony
 
-#### 32. `periodicNote(handle, period, date): String` → `PeriodicNote` (stav: ne, R1)
+#### 32. `periodicNote(handle, period, date): String` → `PeriodicNote`
 
 Cesta poznámky období `period` (`day`, `week`, `month`), do kterého patří `date`, podle
 nastavení `[daily]`. Vrátí, zda poznámka existuje, a jaká šablona k ní patří. Neexistující
@@ -642,10 +645,11 @@ poznámku aplikace založí (`createNote`) a vyplní (`renderTemplate`).
 {"path":"Deník/2026-12-17.md","exists":false,"template":"Den"}
 ```
 
-Jádro (po R1): `Period::start`, `periodic_path`, `VaultConfig::daily`. Chyby:
-`invalid_argument`.
+Rust: `templates::periodic_note`. Jádro: `samar_core::Period::start`,
+`samar_template::periodic_path`, `VaultConfig::periodic` (sekce `[daily-notes]`, `[weekly-notes]`,
+`[monthly-notes]`). Chyby: `invalid_argument` (období, datum).
 
-#### 33. `periodicMonth(handle, month): String` → `CalendarMonth` (stav: ne, R1)
+#### 33. `periodicMonth(handle, month): String` → `CalendarMonth`
 
 Pro kalendář měsíce `YYYY-MM`: dny s denní poznámkou, pondělí týdnů s týdenní poznámkou a zda
 existuje měsíční poznámka.
@@ -654,12 +658,18 @@ existuje měsíční poznámka.
 {"days":["2026-12-01","2026-12-17"],"weeks":["2026-11-30","2026-12-14"],"month":true}
 ```
 
-#### 34. `listTemplates(handle): String` → `string[]` (stav: ne, R2)
+Dny a týdny se berou z mřížky kalendáře jako na desktopu: 6 týdnů od pondělí týdne s prvním
+dnem měsíce, takže `days` může obsahovat i okrajové dny sousedního měsíce. Vzestupně.
+
+Rust: `templates::periodic_month`. Chyby: `invalid_argument` (měsíc není `YYYY-MM`).
+
+#### 34. `listTemplates(handle): String` → `string[]`
 
 Jména šablon ze složky šablon (`[templates] folder`), bez `.md`, abecedně:
-`["Den","Projekt","Schůzka"]`. Jádro (po R2): `template_names`.
+`["Den","Projekt","Schůzka"]`. Šablony v podsložkách mají cestu (`práce/Projekt`). Symbolické
+odkazy se přeskakují. Rust: `templates::list_templates`. Jádro: `samar_core::template_names`.
 
-#### 35. `templateQuestions(handle, name): String` → `TemplateQuestion[]` (stav: ne, R2)
+#### 35. `templateQuestions(handle, name): String` → `TemplateQuestion[]`
 
 Otázky šablony (`tp.system.prompt`, `tp.system.suggester`), které musí aplikace položit před
 vyplněním. Bez otázek vrátí `[]`.
@@ -669,9 +679,14 @@ vyplněním. Bez otázek vrátí `[]`.
  {"type":"select","key":"stav","label":"Stav","options":["nový","běží","hotovo"]}]
 ```
 
-Jádro: `read_template` (po R2), `samar_template::questions`. Chyby: `not_found`, `template`.
+U `select` je `key` celý obsah značky (`nový|běží|hotovo`) a `label` je „Vyber“ jako na
+desktopu (značka nemá vlastní text otázky).
 
-#### 36. `renderTemplate(handle, name, notePath, now, answersJson): String` → `RenderedTemplate` (stav: ne, R2)
+Rust: `templates::template_questions`. Jádro: `samar_core::read_template`,
+`samar_template::questions`, `Question::key`. Chyby: `not_found` (šablona neexistuje),
+`template` (symbolický odkaz, vede mimo vault), `outside_vault`.
+
+#### 36. `renderTemplate(handle, name, notePath, now, answersJson): String` → `RenderedTemplate`
 
 Vyplní šablonu `name` pro poznámku `notePath`. `answersJson` je objekt klíč → odpověď
 (`{"stav":"běží"}`), `now` je místní čas. `cursor` říká, kam postavit kurzor (`tp.file.cursor`,
@@ -684,8 +699,12 @@ i tak).
 
 Vložení do poznámky dělá editor: vloží `text` na kurzor, nebo do prázdné nové poznámky.
 
-Jádro: `samar_template::render` (`Context { path, now }`). Chyby: `not_found`, `template`,
-`invalid_argument` (čas).
+Chybějící odpověď dá prázdný text, u `select` první možnost. Skripty `{{js: … }}` běží
+v QuickJS (feature `js` crate `samar-ffi`, výchozí). Sestavení bez ní dá u každého skriptu
+chybu v `errors`.
+
+Rust: `templates::render_template`. Jádro: `samar_template::render` (`Context { path, now }`).
+Chyby: `not_found`, `template`, `invalid_argument` (čas, JSON odpovědí).
 
 ### Nastavení
 
@@ -720,7 +739,7 @@ Rust: `settings::write_setting`, `VaultState::reload_config`. Jádro:
 
 ### Synchronizace
 
-#### 39. `syncRun(vaultRoot, requestJson): String` → `SyncReport` (stav: ne, R3)
+#### 39. `syncRun(vaultRoot, requestJson): String` → `SyncReport`
 
 Synchronizace složky `vaultRoot` s WebDAV. Nepotřebuje handle, takže ji může pustit
 WorkManager i bez otevřeného vaultu. Blokuje (síť), běží v `CoroutineWorker`. Po běhu má
@@ -765,10 +784,16 @@ Požadavek (`SyncRequest`). Hesla bere Kotlin z Keystore, URL a uživatele z nas
 `plan[].action`: `upload`, `download`, `delete-local`, `delete-remote`, `merge`, `compare`,
 `forget`.
 
-Jádro (po R3): `samar_sync::WebDav::new`, `Cipher::new`, `engine::is_first_run`,
+`firstRun` je `true`, dokud s tímto úložištěm neproběhla synchronizace (i u běhu, který
+plán potvrdil). `dryRun` ve výsledku je `true` při `dryRun` v požadavku nebo u prvního běhu
+bez `firstApproved`.
+
+Rust: `sync::run`. Jádro: `samar_sync::WebDav::new`, `Cipher::new`,
+`engine::remote_id` (společné s desktopem), `engine::is_first_run`,
 `engine::sync(root, &remote, &Options { cipher, skip, remote_id, now, confirmed_deletes,
-dry_run })`, `remote_id` (přesun ze `samar-app`). Chyby: `sync` (síť, přihlášení, špatné heslo
-šifrování), `invalid_argument` (JSON, `http://` bez `allowHttp`), `not_found`.
+dry_run })`. Chyby: `sync` (síť, přihlášení, špatné heslo šifrování), `invalid_argument` (JSON,
+`http://` bez `allowHttp`, chybí uživatel nebo heslo, prázdná cesta), `not_found` (složka
+vaultu neexistuje).
 
 ### Vykreslení
 

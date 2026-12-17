@@ -123,6 +123,27 @@ mod tests {
     }
 
     #[test]
+    fn vault_info_lists_task_statuses_like_the_desktop() {
+        let vault = TestVault::new(&[(
+            ".samar/config.toml",
+            "[[tasks.status]]\nsymbol = \"~\"\nname = \"Čeká\"\nkind = \"in-progress\"\n\n\
+             [[tasks.status]]\nsymbol = \"!\"\nkind = \"nesmysl\"\n",
+        )]);
+        let info = info(&vault.state).expect("informace");
+        let custom = info
+            .task_statuses
+            .iter()
+            .find(|status| status.symbol == "~")
+            .expect("vlastní stav");
+        assert_eq!(
+            (custom.name.as_str(), custom.kind.as_str(), custom.next.as_str()),
+            ("Čeká", "in-progress", "x")
+        );
+        assert!(info.task_statuses.iter().any(|s| s.symbol == "x" && s.kind == "done"));
+        assert!(info.warnings.iter().any(|w| w.contains("nesmysl")), "{:?}", info.warnings);
+    }
+
+    #[test]
     fn the_index_syncs_with_the_disk() {
         let vault = TestVault::new(&[("a.md", "# A #tag"), ("b.md", "[[a]]")]);
         let report = sync_index(&vault.state, false).expect("index");

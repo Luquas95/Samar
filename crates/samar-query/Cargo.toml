@@ -12,9 +12,10 @@ workspace = true
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["alloc"] }
+# Volby úkolů vaultu (`TaskOptions`) pro `tasks::vault_statuses`.
+samar-core.workspace = true
 samar-index.workspace = true
 samar-md.workspace = true
 
 [dev-dependencies]
-samar-core.workspace = true
 tempfile = "3.27.0"

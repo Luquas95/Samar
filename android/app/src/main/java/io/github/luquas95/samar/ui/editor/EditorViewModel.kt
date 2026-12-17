@@ -1,0 +1,849 @@
+package io.github.luquas95.samar.ui.editor
+
+import androidx.annotation.StringRes
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.text.TextRange
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.luquas95.samar.R
+import io.github.luquas95.samar.core.Completion
+import io.github.luquas95.samar.core.CompletionKind
+import io.github.luquas95.samar.core.CoreDates
+import io.github.luquas95.samar.core.ErrorCode
+import io.github.luquas95.samar.core.ExternalState
+import io.github.luquas95.samar.core.PropertiesResult
+import io.github.luquas95.samar.core.PropertyKind
+import io.github.luquas95.samar.core.SamarException
+import io.github.luquas95.samar.core.VaultRepository
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Fáze otevírání poznámky. */
+enum class EditorPhase {
+    /** Vault ještě není otevřený (např. po obnovení procesu, než ho balík Vault otevře). */
+    WAITING_VAULT,
+    LOADING,
+    READY,
+    FAILED,
+}
+
+/** Stav ukládání pro titulek. */
+enum class SaveStatus {
+    SAVED,
+    UNSAVED,
+    SAVING,
+}
+
+/** Návrh doplňování: [label] k zobrazení, [value] k vložení. */
+data class SuggestionItem(val label: String, val detail: String?, val value: String, val closing: CompletionClosing)
+
+data class CompletionUi(val completion: Completion, val items: List<SuggestionItem>)
+
+/** Údaje panelu informací, které se načítají z indexu (`null` = načítá se nebo chyba). */
+data class NoteInfo(val backlinks: Int? = null, val outgoing: Int? = null)
+
+/** Hledání v poznámce; [current] = index vybraného výskytu (-1 = žádný). */
+data class FindState(
+    val open: Boolean = false,
+    val query: String = "",
+    val replacement: String = "",
+    val options: FindOptions = FindOptions(),
+    val replaceOpen: Boolean = false,
+    val current: Int = -1,
+)
+
+data class EditorUiState(
+    val phase: EditorPhase = EditorPhase.WAITING_VAULT,
+    val loadError: SamarException? = null,
+    val save: SaveStatus = SaveStatus.SAVED,
+    /** Konflikt uložení nebo cizí změna při návratu (MODIFIED / DELETED), čeká na rozhodnutí. */
+    val conflict: ExternalState? = null,
+    val completion: CompletionUi? = null,
+    val properties: PropertiesResult? = null,
+    val propertiesExpanded: Boolean = false,
+    val infoOpen: Boolean = false,
+    val info: NoteInfo = NoteInfo(),
+    /** Cesta neexistující poznámky z odkazu, kterou nabídnout k založení. */
+    val pendingCreate: String? = null,
+    /** Pozice v textu, na kterou se má obsah posunout (jednorázově, potvrzuje [EditorViewModel.consumeJump]). */
+    val jump: Int? = null,
+)
+
+/** Jednorázové události pro obrazovku (navigace, prohlížeč, hlášky). */
+sealed interface EditorEvent {
+    data class OpenNote(val path: String, val line: Int?) : EditorEvent
+
+    data class OpenUrl(val url: String) : EditorEvent
+
+    data class OpenTag(val tag: String) : EditorEvent
+
+    data object Close : EditorEvent
+
+    data class Message(@StringRes val text: Int, val args: List<Any> = emptyList()) : EditorEvent
+
+    data class Error(val error: SamarException) : EditorEvent
+}
+
+/** Úklid po zavření editoru (poslední uložení) běží mimo životnost ViewModelu. */
+internal object EditorPersistence {
+    val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+}
+
+/**
+ * Stav editoru poznámky [path]. Text drží [textState] (stav pole Compose, včetně historie
+ * Zpět/Znovu a stavu IME); musí být synchronní, proto není ve `StateFlow` (doporučení Compose
+ * pro textová pole). Ostatní stav obrazovky je v [ui]. Zvýraznění ([highlight]) a hledání
+ * ([find]) jsou stav Compose, protože z nich výstup pole počítá styly ve stejném snímku jako text.
+ */
+class EditorViewModel(
+    private val vaults: StateFlow<VaultRepository?>,
+    val path: String,
+    initialLine: Int?,
+    private val handle: SavedStateHandle,
+) : ViewModel() {
+    val textState = TextFieldState()
+
+    var highlight by mutableStateOf<HighlightSnapshot?>(null)
+        private set
+
+    var find by mutableStateOf(FindState())
+        private set
+
+    /** `[editor] indent` (0 = tabulátor). */
+    var indentSpaces by mutableIntStateOf(0)
+        private set
+
+    var vaultRoot by mutableStateOf<String?>(null)
+        private set
+
+    private val state = MutableStateFlow(EditorUiState())
+    val ui: StateFlow<EditorUiState> = state.asStateFlow()
+
+    private val eventChannel = Channel<EditorEvent>(Channel.BUFFERED)
+    val events: Flow<EditorEvent> = eventChannel.receiveAsFlow()
+
+    private var backend: EditorBackend? = null
+    private var controller: SaveController? = null
+    private var loaded = false
+    private var discarded = false
+
+    // Výběr a horní řádek z minula (obnovení procesu); čte se před prvním zápisem do handle.
+    private val restoredSelection: TextRange? =
+        handle.get<Int>(KEY_SELECTION_START)?.let { start -> TextRange(start, handle.get<Int>(KEY_SELECTION_END) ?: start) }
+    private var pendingLine: Int? = if (restoredSelection == null) initialLine else null
+
+    private var autosaveJob: Job? = null
+    private var completionJob: Job? = null
+    private val highlightRequests = Channel<Unit>(Channel.CONFLATED)
+    private val embedCache = HashMap<String, String?>()
+    private val noteTextCache = HashMap<String, String>()
+
+    init {
+        viewModelScope.launch { vaults.collect { onVault(it) } }
+        viewModelScope.launch { snapshotFlow { textState.text.toString() }.collect { onTextChanged(it) } }
+        viewModelScope.launch {
+            snapshotFlow { textState.selection }.collect { selection ->
+                if (!loaded) return@collect
+                handle[KEY_SELECTION_START] = selection.start
+                handle[KEY_SELECTION_END] = selection.end
+                scheduleCompletion()
+            }
+        }
+        viewModelScope.launch { highlightWorker() }
+    }
+
+    private val currentText: String get() = textState.text.toString()
+
+    // --- Načtení a vault -------------------------------------------------------------------------
+
+    private suspend fun onVault(repository: VaultRepository?) {
+        if (repository == null) {
+            if (controller == null) state.update { it.copy(phase = EditorPhase.WAITING_VAULT) }
+            return
+        }
+        val newBackend = VaultEditorBackend(repository)
+        backend = newBackend
+        vaultRoot = repository.root
+        embedCache.clear()
+        indentSpaces = newBackend.indentSpaces()
+        val existing = controller
+        if (existing != null) {
+            // Vault otevřený znovu (nový handle): sezení poznámky založí jádro při uložení samo.
+            existing.files = newBackend
+            if (!loaded) load(existing)
+            return
+        }
+        val created = SaveController(newBackend, path)
+        controller = created
+        load(created)
+    }
+
+    private suspend fun load(saver: SaveController) {
+        state.update { it.copy(phase = EditorPhase.LOADING, loadError = null) }
+        try {
+            val note = saver.load()
+            val text = note.text
+            val line = pendingLine
+            val selection =
+                restoredSelection?.let { TextRange(it.start.coerceIn(0, text.length), it.end.coerceIn(0, text.length)) }
+                    ?: line?.let { TextRange(lineStartOfIndex(text, it)) }
+                    ?: TextRange(0)
+            textState.edit {
+                replace(0, length, text)
+                this.selection = selection
+            }
+            textState.undoState.clearHistory()
+            loaded = true
+            pendingLine = null
+            state.update {
+                it.copy(
+                    phase = EditorPhase.READY,
+                    save = SaveStatus.SAVED,
+                    jump = if (line != null) selection.start else it.jump,
+                )
+            }
+            requestHighlight()
+        } catch (error: SamarException) {
+            state.update { it.copy(phase = EditorPhase.FAILED, loadError = error) }
+        }
+    }
+
+    /** Zkusit načíst znovu po chybě. */
+    fun retryLoad() {
+        val saver = controller ?: return
+        viewModelScope.launch { load(saver) }
+    }
+
+    // --- Změny textu a ukládání ------------------------------------------------------------------
+
+    private fun onTextChanged(text: String) {
+        if (!loaded) return
+        val saver = controller ?: return
+        requestHighlight()
+        val dirty = saver.isDirty(text)
+        state.update {
+            it.copy(save = if (!dirty) SaveStatus.SAVED else if (it.save == SaveStatus.SAVING) SaveStatus.SAVING else SaveStatus.UNSAVED)
+        }
+        if (dirty) scheduleAutosave()
+        scheduleCompletion()
+    }
+
+    private fun scheduleAutosave() {
+        autosaveJob?.cancel()
+        autosaveJob =
+            viewModelScope.launch {
+                delay(AUTOSAVE_DELAY_MS)
+                save()
+            }
+    }
+
+    /** Uloží, pokud je co; při konfliktu čeká na rozhodnutí uživatele (kromě [overwrite]). */
+    private suspend fun save(overwrite: Boolean = false) {
+        val saver = controller ?: return
+        if (!loaded || discarded) return
+        if (state.value.conflict != null && !overwrite) return
+        val text = currentText
+        if (!overwrite && !saver.isDirty(text)) return
+        state.update { it.copy(save = SaveStatus.SAVING) }
+        val outcome = withContext(NonCancellable) { saver.save(text, overwrite) }
+        val dirtyNow = saver.isDirty(currentText)
+        when (outcome) {
+            SaveOutcome.Saved, SaveOutcome.Unchanged ->
+                state.update { it.copy(save = if (dirtyNow) SaveStatus.UNSAVED else SaveStatus.SAVED, conflict = null) }
+            is SaveOutcome.Conflict -> state.update { it.copy(save = SaveStatus.UNSAVED, conflict = outcome.state) }
+            is SaveOutcome.Failed -> {
+                state.update { it.copy(save = SaveStatus.UNSAVED) }
+                eventChannel.trySend(EditorEvent.Error(outcome.error))
+            }
+        }
+        if (dirtyNow && outcome !is SaveOutcome.Conflict && outcome !is SaveOutcome.Failed) scheduleAutosave()
+    }
+
+    /** Uložit hned (při odchodu do pozadí, před navigací, z nabídky). */
+    fun flush() {
+        autosaveJob?.cancel()
+        val saver = controller ?: return
+        if (!loaded || !saver.isDirty(currentText)) return
+        viewModelScope.launch { save() }
+    }
+
+    override fun onCleared() {
+        val saver = controller ?: return
+        if (!loaded || discarded) return
+        val text = currentText
+        if (!saver.isDirty(text)) return
+        val conflict = state.value.conflict
+        EditorPersistence.scope.launch {
+            val outcome = if (conflict == null) saver.save(text) else SaveOutcome.Conflict(conflict)
+            if (outcome is SaveOutcome.Conflict || outcome is SaveOutcome.Failed) {
+                // Dialog už nejde ukázat: text se uloží jako kopie vedle poznámky, nic se neztratí.
+                saver.saveConflictCopy(text, CoreDates.syncStamp())
+            }
+        }
+    }
+
+    // --- Konflikt a cizí změny -------------------------------------------------------------------
+
+    /** Konflikt: přepsat soubor textem editoru. */
+    fun overwrite() {
+        state.update { it.copy(conflict = null) }
+        viewModelScope.launch { save(overwrite = true) }
+    }
+
+    /** Konflikt: načíst verzi z disku (jako úprava, takže jde vrátit tlačítkem Zpět). */
+    fun reloadFromDisk() {
+        val saver = controller ?: return
+        viewModelScope.launch {
+            try {
+                val note = saver.load()
+                replaceText(note.text)
+                state.update { it.copy(conflict = null, save = SaveStatus.SAVED) }
+                requestHighlight()
+            } catch (error: SamarException) {
+                eventChannel.trySend(EditorEvent.Error(error))
+            }
+        }
+    }
+
+    /** Konflikt se smazaným souborem: zavřít editor bez uložení. */
+    fun closeWithoutSaving() {
+        discarded = true
+        autosaveJob?.cancel()
+        state.update { it.copy(conflict = null) }
+        eventChannel.trySend(EditorEvent.Close)
+    }
+
+    /** Návrat do aplikace: změnil poznámku jiný program (synchronizace, správce souborů)? */
+    fun onResume() {
+        val saver = controller ?: return
+        if (!loaded || discarded) return
+        embedCache.clear()
+        noteTextCache.clear()
+        viewModelScope.launch {
+            if (state.value.conflict != null) return@launch
+            val external =
+                try {
+                    saver.checkExternal()
+                } catch (error: SamarException) {
+                    return@launch
+                }
+            when (external) {
+                ExternalState.MODIFIED ->
+                    if (saver.isDirty(currentText)) {
+                        state.update { it.copy(conflict = ExternalState.MODIFIED) }
+                    } else {
+                        try {
+                            replaceText(saver.load().text)
+                            eventChannel.trySend(EditorEvent.Message(R.string.editor_reloaded_external))
+                        } catch (error: SamarException) {
+                            eventChannel.trySend(EditorEvent.Error(error))
+                        }
+                    }
+                ExternalState.DELETED -> state.update { it.copy(conflict = ExternalState.DELETED) }
+                ExternalState.UNCHANGED, ExternalState.UNKNOWN -> requestHighlight()
+            }
+        }
+    }
+
+    /** Nahradí text novou verzí jen v místě rozdílu (kurzor a historie zůstanou rozumné). */
+    private fun replaceText(newText: String) {
+        val old = currentText
+        val delta = diffTexts(old, newText) ?: return
+        textState.edit { replace(delta.start, delta.oldEnd, newText.substring(delta.start, delta.newEnd)) }
+    }
+
+    // --- Zvýraznění ------------------------------------------------------------------------------
+
+    private fun requestHighlight() {
+        highlightRequests.trySend(Unit)
+    }
+
+    /** Zvýraznění s debounce; při nepřetržitém psaní nejpozději po [HIGHLIGHT_MAX_WAIT_MS]. */
+    private suspend fun highlightWorker() {
+        for (request in highlightRequests) {
+            var waited = 0L
+            do {
+                delay(HIGHLIGHT_DEBOUNCE_MS)
+                waited += HIGHLIGHT_DEBOUNCE_MS
+            } while (highlightRequests.tryReceive().isSuccess && waited < HIGHLIGHT_MAX_WAIT_MS)
+            runHighlight()
+        }
+    }
+
+    private suspend fun runHighlight() {
+        val core = backend ?: return
+        if (!loaded) return
+        val text = currentText
+        try {
+            val result = core.highlight(text)
+            val embeds = resolveEmbeds(core, text)
+            highlight = HighlightSnapshot.from(text, result, embeds)
+        } catch (error: SamarException) {
+            // Bez zvýraznění jde psát dál; chyba jádra se ukáže jen jednou při prvním selhání.
+            if (highlight == null) eventChannel.trySend(EditorEvent.Error(error))
+        }
+        try {
+            val properties = core.properties(text)
+            state.update { it.copy(properties = properties) }
+        } catch (error: SamarException) {
+            state.update { it.copy(properties = null) }
+        }
+    }
+
+    /** Cesty vložených obrázků přes `linkAt` (s pamětí podle cíle odkazu). */
+    private suspend fun resolveEmbeds(core: EditorBackend, text: String): List<EmbedRun> =
+        embedCandidates(text).take(MAX_EMBEDS).mapNotNull { candidate ->
+            val resolved =
+                if (embedCache.containsKey(candidate.target)) {
+                    embedCache[candidate.target]
+                } else {
+                    val cursor = text.indexOf(candidate.target, candidate.start).takeIf { it >= 0 } ?: (candidate.start + 1)
+                    val value =
+                        try {
+                            core.linkAt(path, text, cursor)?.resolved
+                        } catch (error: SamarException) {
+                            null
+                        }
+                    embedCache[candidate.target] = value
+                    value
+                }
+            resolved?.takeIf { isImagePath(it) }?.let { EmbedRun(candidate.start, candidate.end, it) }
+        }
+
+    // --- Úpravy ----------------------------------------------------------------------------------
+
+    /** Použije úpravu jako jeden krok historie (Zpět ji vrátí celou). */
+    private fun applyChange(change: TextChange) {
+        textState.edit {
+            if (!change.fits(length)) return@edit
+            replace(change.start, change.end, change.text)
+            selection = TextRange(change.selectionStart.coerceIn(0, length), change.selectionEnd.coerceIn(0, length))
+        }
+    }
+
+    /** Stejná úprava, ale výběr zůstane, kde byl (posunutý přes úpravu). */
+    private fun applyKeepingSelection(change: TextChange) {
+        val selection = textState.selection
+        applyChange(change.copy(selectionStart = change.mapOffset(selection.start), selectionEnd = change.mapOffset(selection.end)))
+    }
+
+    /** Tlačítko lišty. [tableHeader] = popisek sloupce nové tabulky. */
+    fun onTool(tool: EditorTool, tableHeader: String) {
+        if (!loaded) return
+        when (tool) {
+            EditorTool.UNDO -> if (textState.undoState.canUndo) textState.undoState.undo()
+            EditorTool.REDO -> if (textState.undoState.canRedo) textState.undoState.redo()
+            else -> {
+                val selection = textState.selection
+                applyTool(tool, currentText, selection.start, selection.end, indentSpaces, tableHeader)?.let(::applyChange)
+            }
+        }
+    }
+
+    /** Vloží výsledek šablony na kurzor ([cursor] = pozice v [text], `null` = za konec). */
+    fun insertTemplate(text: String, cursor: Int?) {
+        if (!loaded) return
+        val selection = textState.selection
+        val start = selection.min
+        applyChange(TextChange(start, selection.max, text, start + (cursor?.coerceIn(0, text.length) ?: text.length)))
+    }
+
+    // --- Úkoly, odkazy, tagy ---------------------------------------------------------------------
+
+    /** Přepne úkol na řádku pozice [offset] podle nastavení vaultu (datum dokončení, opakování). */
+    fun toggleTaskAt(offset: Int) {
+        val core = backend ?: return
+        if (!loaded) return
+        viewModelScope.launch {
+            val text = currentText
+            val edit =
+                try {
+                    core.toggleTask(text, lineIndexAt(text, offset))
+                } catch (error: SamarException) {
+                    eventChannel.trySend(EditorEvent.Error(error))
+                    return@launch
+                } ?: return@launch
+            if (currentText != text) return@launch
+            applyKeepingSelection(edit.toChange())
+        }
+    }
+
+    fun toggleTaskAtCursor() = toggleTaskAt(textState.selection.start)
+
+    fun openLinkAtCursor() = openLinkAt(textState.selection.start)
+
+    /** Klepnutí na odkaz: poznámka → editor, web → prohlížeč, neexistující cíl → nabídka založení. */
+    fun openLinkAt(offset: Int) {
+        val core = backend ?: return
+        if (!loaded) return
+        viewModelScope.launch {
+            val text = currentText
+            val target =
+                try {
+                    core.linkAt(path, text, offset)
+                } catch (error: SamarException) {
+                    eventChannel.trySend(EditorEvent.Error(error))
+                    return@launch
+                } ?: return@launch
+            val resolved = target.resolved
+            when {
+                target.external -> eventChannel.trySend(EditorEvent.OpenUrl(target.target))
+                resolved == null -> state.update { it.copy(pendingCreate = newNotePath(target.target, path)) }
+                resolved == path -> {
+                    // Odkaz na nadpis nebo blok v téže poznámce: jen posun.
+                    val line = targetLine(text, target.heading, target.block) ?: return@launch
+                    val start = lineStartOfIndex(text, line)
+                    textState.edit { selection = TextRange(start) }
+                    state.update { it.copy(jump = start) }
+                }
+                resolved.endsWith(".md", ignoreCase = true) -> {
+                    flush()
+                    val line = if (target.heading != null || target.block != null) {
+                        readVaultFile(resolved)?.let { targetLine(it, target.heading, target.block) }
+                    } else {
+                        null
+                    }
+                    eventChannel.trySend(EditorEvent.OpenNote(resolved, line))
+                }
+                else -> eventChannel.trySend(EditorEvent.Message(R.string.editor_attachment, listOf(resolved)))
+            }
+        }
+    }
+
+    private fun targetLine(text: String, heading: String?, block: String?): Int? =
+        when {
+            block != null -> findBlockLine(text, block)
+            heading != null -> findHeadingLine(text, heading)
+            else -> null
+        }
+
+    /**
+     * Text jiné poznámky přímo ze souboru (nadpisy pro doplňování a skok na nadpis). Nečte se přes
+     * `readNote`, aby jádro nepřepsalo sezení té poznámky, kdyby byla otevřená v jiném editoru.
+     */
+    private suspend fun readVaultFile(relative: String): String? {
+        val root = vaultRoot ?: return null
+        noteTextCache[relative]?.let { return it }
+        val text =
+            withContext(Dispatchers.IO) {
+                try {
+                    File(root, relative).takeIf { it.isFile }?.readText()
+                } catch (error: IOException) {
+                    null
+                } catch (error: SecurityException) {
+                    null
+                }
+            }
+        if (text != null) noteTextCache[relative] = text
+        return text
+    }
+
+    fun openTag(name: String) {
+        eventChannel.trySend(EditorEvent.OpenTag(name))
+    }
+
+    /** Založit poznámku z odkazu (s šablonou podle pravidel vaultu) a otevřít ji. */
+    fun confirmCreate() {
+        val target = state.value.pendingCreate ?: return
+        val core = backend ?: return
+        state.update { it.copy(pendingCreate = null) }
+        viewModelScope.launch {
+            try {
+                val created = core.createNote(target)
+                val template = created.template
+                if (template != null) {
+                    try {
+                        val rendered = core.renderTemplate(template, created.path)
+                        core.saveNote(created.path, rendered.text, false)
+                    } catch (error: SamarException) {
+                        // Šablona je doplněk (může být nehotová v jádru): poznámka zůstane prázdná.
+                    }
+                }
+                flush()
+                eventChannel.trySend(EditorEvent.OpenNote(created.path, null))
+            } catch (error: SamarException) {
+                if (error.code == ErrorCode.ALREADY_EXISTS) {
+                    eventChannel.trySend(EditorEvent.OpenNote(target, null))
+                } else {
+                    eventChannel.trySend(EditorEvent.Error(error))
+                }
+            }
+        }
+    }
+
+    fun dismissCreate() {
+        state.update { it.copy(pendingCreate = null) }
+    }
+
+    // --- Doplňování ------------------------------------------------------------------------------
+
+    private fun scheduleCompletion() {
+        completionJob?.cancel()
+        completionJob =
+            viewModelScope.launch {
+                delay(COMPLETION_DELAY_MS)
+                computeCompletion()
+            }
+    }
+
+    private suspend fun computeCompletion() {
+        val core = backend ?: return
+        val selection = textState.selection
+        if (!loaded || !selection.collapsed) {
+            state.update { it.copy(completion = null) }
+            return
+        }
+        val text = currentText
+        val completion =
+            try {
+                core.completionAt(text, selection.start)
+            } catch (error: SamarException) {
+                null
+            }
+        if (completion == null) {
+            state.update { it.copy(completion = null) }
+            return
+        }
+        val items =
+            try {
+                suggestionsFor(core, completion, text)
+            } catch (error: SamarException) {
+                emptyList()
+            }
+        if (textState.selection != selection || textState.text.length != text.length) return
+        state.update { it.copy(completion = if (items.isEmpty()) null else CompletionUi(completion, items)) }
+    }
+
+    private suspend fun suggestionsFor(core: EditorBackend, completion: Completion, text: String): List<SuggestionItem> =
+        when (completion.kind) {
+            CompletionKind.NOTE ->
+                core.suggestLinks(completion.query, MAX_SUGGESTIONS).map { s ->
+                    SuggestionItem(
+                        label = s.alias ?: s.title,
+                        detail = s.path,
+                        value = if (s.alias != null) "${s.link}|${s.alias}" else s.link,
+                        closing = CompletionClosing.LINK,
+                    )
+                }
+            CompletionKind.TAG ->
+                core.suggestTags(completion.query, MAX_SUGGESTIONS).map {
+                    SuggestionItem(label = "#${it.name}", detail = it.files.toString(), value = it.name, closing = CompletionClosing.TAG)
+                }
+            CompletionKind.HEADING ->
+                headingsIn(noteTextFor(core, completion.note, text))
+                    .filter { it.contains(completion.query, ignoreCase = true) }
+                    .distinct()
+                    .take(MAX_SUGGESTIONS)
+                    .map { SuggestionItem(label = it, detail = null, value = it, closing = CompletionClosing.LINK) }
+            CompletionKind.BLOCK ->
+                blockIdsIn(noteTextFor(core, completion.note, text))
+                    .filter { it.startsWith(completion.query, ignoreCase = true) }
+                    .distinct()
+                    .take(MAX_SUGGESTIONS)
+                    .map { SuggestionItem(label = "^$it", detail = null, value = it, closing = CompletionClosing.LINK) }
+            CompletionKind.UNKNOWN -> emptyList()
+        }
+
+    /** Text cílové poznámky doplňování nadpisu nebo bloku (prázdné jméno = tato poznámka). */
+    private suspend fun noteTextFor(core: EditorBackend, note: String, current: String): String {
+        if (note.isBlank() || note.equals(noteTitle(path), ignoreCase = true)) return current
+        val suggestions = core.suggestLinks(note, 5)
+        val target =
+            suggestions.firstOrNull { it.link.equals(note, ignoreCase = true) || it.title.equals(note, ignoreCase = true) }
+                ?: suggestions.firstOrNull()
+                ?: return ""
+        if (target.path == path) return current
+        return readVaultFile(target.path).orEmpty()
+    }
+
+    fun applySuggestion(item: SuggestionItem) {
+        val completion = state.value.completion?.completion ?: return
+        applyChange(completionChange(currentText, completion.replaceStart, completion.replaceEnd, item.value, item.closing))
+        state.update { it.copy(completion = null) }
+    }
+
+    fun dismissCompletion() {
+        completionJob?.cancel()
+        state.update { it.copy(completion = null) }
+    }
+
+    // --- Vlastnosti a informace ------------------------------------------------------------------
+
+    /** Nastaví vlastnost frontmatteru; [input] `null` ji odebere. Kurzor zůstane, kde byl. */
+    fun setProperty(key: String, kind: PropertyKind, input: String?) {
+        val core = backend ?: return
+        if (!loaded || key.isBlank()) return
+        viewModelScope.launch {
+            val text = currentText
+            val edit =
+                try {
+                    core.setProperty(text, key.trim(), kind, input)
+                } catch (error: SamarException) {
+                    eventChannel.trySend(EditorEvent.Error(error))
+                    return@launch
+                } ?: return@launch
+            if (currentText != text) return@launch
+            applyKeepingSelection(edit.toChange())
+            requestHighlight()
+        }
+    }
+
+    fun togglePropertiesExpanded() {
+        state.update { it.copy(propertiesExpanded = !it.propertiesExpanded) }
+    }
+
+    fun openInfo() {
+        state.update { it.copy(infoOpen = true, info = NoteInfo()) }
+        val core = backend ?: return
+        viewModelScope.launch {
+            val backlinks =
+                try {
+                    core.backlinks(path).size
+                } catch (error: SamarException) {
+                    null
+                }
+            val outgoing =
+                try {
+                    core.outgoingLinks(path).size
+                } catch (error: SamarException) {
+                    null
+                }
+            state.update { it.copy(info = NoteInfo(backlinks, outgoing)) }
+        }
+    }
+
+    fun closeInfo() {
+        state.update { it.copy(infoOpen = false) }
+    }
+
+    // --- Hledání v poznámce ----------------------------------------------------------------------
+
+    private fun currentMatches(): List<MatchRun> = findMatches(currentText, find.query, find.options)
+
+    fun openFind() {
+        find = find.copy(open = true)
+    }
+
+    fun closeFind() {
+        find = find.copy(open = false, current = -1)
+    }
+
+    fun setFindQuery(query: String) {
+        find = find.copy(query = query, current = -1)
+        val matches = currentMatches()
+        val index = nextMatchIndex(matches, textState.selection.min)
+        if (index >= 0) {
+            find = find.copy(current = index)
+            state.update { it.copy(jump = matches[index].start) }
+        }
+    }
+
+    fun setReplacement(replacement: String) {
+        find = find.copy(replacement = replacement)
+    }
+
+    fun toggleCaseSensitive() {
+        find = find.copy(options = find.options.copy(caseSensitive = !find.options.caseSensitive), current = -1)
+    }
+
+    fun toggleWholeWord() {
+        find = find.copy(options = find.options.copy(wholeWord = !find.options.wholeWord), current = -1)
+    }
+
+    fun toggleReplace() {
+        find = find.copy(replaceOpen = !find.replaceOpen)
+    }
+
+    private fun selectMatch(matches: List<MatchRun>, index: Int) {
+        if (index !in matches.indices) return
+        find = find.copy(current = index)
+        val match = matches[index]
+        textState.edit { selection = TextRange(match.start, match.end) }
+        state.update { it.copy(jump = match.start) }
+    }
+
+    fun findNext() {
+        val matches = currentMatches()
+        if (matches.isEmpty()) return
+        val current = find.current
+        val index = if (current in matches.indices) (current + 1) % matches.size else nextMatchIndex(matches, textState.selection.min)
+        selectMatch(matches, index)
+    }
+
+    fun findPrevious() {
+        val matches = currentMatches()
+        if (matches.isEmpty()) return
+        val current = find.current
+        val index =
+            if (current in matches.indices) (current - 1 + matches.size) % matches.size else previousMatchIndex(matches, textState.selection.min)
+        selectMatch(matches, index)
+    }
+
+    fun replaceCurrent() {
+        val matches = currentMatches()
+        val match = matches.getOrNull(find.current)
+        if (match == null) {
+            findNext()
+            return
+        }
+        val replacement = find.replacement
+        applyChange(replaceMatch(match, replacement))
+        val after = currentMatches()
+        val next = after.indexOfFirst { it.start >= match.start + replacement.length }
+        if (next >= 0) selectMatch(after, next) else find = find.copy(current = -1)
+    }
+
+    fun replaceAll() {
+        val matches = currentMatches()
+        val change = replaceAllMatches(currentText, matches, find.replacement) ?: return
+        applyChange(change)
+        find = find.copy(current = -1)
+        eventChannel.trySend(EditorEvent.Message(R.string.editor_replaced_count, listOf(matches.size)))
+    }
+
+    // --- Posun -----------------------------------------------------------------------------------
+
+    fun consumeJump() {
+        state.update { it.copy(jump = null) }
+    }
+
+    /** Horní řádek okna (pozice začátku řádku) pro obnovení posunu. */
+    fun anchor(): Int? = handle.get<Int>(KEY_ANCHOR)
+
+    fun rememberAnchor(offset: Int) {
+        handle[KEY_ANCHOR] = offset
+    }
+
+    private companion object {
+        const val KEY_SELECTION_START = "editor_selection_start"
+        const val KEY_SELECTION_END = "editor_selection_end"
+        const val KEY_ANCHOR = "editor_anchor"
+        const val AUTOSAVE_DELAY_MS = 1_500L
+        const val HIGHLIGHT_DEBOUNCE_MS = 150L
+        const val HIGHLIGHT_MAX_WAIT_MS = 600L
+        const val COMPLETION_DELAY_MS = 120L
+        const val MAX_SUGGESTIONS = 20
+        const val MAX_EMBEDS = 50
+    }
+}

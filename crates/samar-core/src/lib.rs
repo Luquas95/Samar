@@ -27,6 +27,7 @@ mod recent;
 pub mod rescue;
 mod session;
 pub mod settings;
+mod templates;
 mod text_format;
 mod timelog;
 mod tree;
@@ -50,6 +51,7 @@ pub use path_list::PathList;
 pub use property_types::PropertyTypes;
 pub use recent::{RecentVaults, UiState};
 pub use session::{Conflict, ContentHash, External, NoteSession, SaveError};
+pub use templates::{TemplateError, read_template, template_names};
 pub use text_format::{TextFormat, normalized};
 pub use timelog::{
     TIMELOG_FILE, TaskTime, TimeEntry, TimeLog, WeekSummary, format_duration, weekday_index,

@@ -1,0 +1,191 @@
+package io.github.luquas95.samar.ui.search
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.luquas95.samar.core.SamarException
+import io.github.luquas95.samar.core.SearchHit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Stav fulltextového hledání. */
+data class SearchState(
+    val query: String = "",
+    val loading: Boolean = false,
+    /** `null` = zatím se nehledalo (prázdný nebo krátký dotaz). */
+    val hits: List<SearchHit>? = null,
+    val history: List<String> = emptyList(),
+    val error: LoadError? = null,
+    /** Poznámka se chystá otevřít (dohledává se řádek úryvku). */
+    val opening: Boolean = false,
+    val open: OpenRequest? = null,
+) {
+    val tooShort: Boolean get() = query.isNotBlank() && query.trim().length < SearchController.MIN_LENGTH
+
+    val showsHistory: Boolean get() = query.isBlank()
+}
+
+/**
+ * Logika fulltextu: dotaz jde jádru po [debounceMillis] od posledního znaku, nový zruší
+ * předchozí. Při otevření výsledku dohledá řádek úryvku, aby editor skočil na místo shody.
+ */
+class SearchController(
+    private val scope: CoroutineScope,
+    private val source: () -> SearchSource?,
+    private val history: HistoryStore,
+    initialQuery: String = "",
+    private val debounceMillis: Long = DEBOUNCE_MILLIS,
+    private val limit: Int = LIMIT,
+) {
+    private val runner = LatestRunner(scope)
+    private var openJob: Job? = null
+    private val mutableState = MutableStateFlow(SearchState(query = initialQuery))
+
+    val state: StateFlow<SearchState> = mutableState.asStateFlow()
+
+    init {
+        loadHistory()
+        submit(initialQuery, immediate = true)
+    }
+
+    fun onQueryChange(query: String) {
+        if (query == mutableState.value.query) return
+        mutableState.update { it.copy(query = query) }
+        submit(query, immediate = false)
+    }
+
+    /** Potvrzení dotazu (klávesa Hledat): hledá hned a zapíše dotaz do historie. */
+    fun onSubmit() {
+        val query = mutableState.value.query
+        rememberQuery(query)
+        submit(query, immediate = true)
+    }
+
+    fun refresh() = submit(mutableState.value.query, immediate = true)
+
+    /** Klepnutí na dotaz z historie. */
+    fun useHistory(query: String) {
+        mutableState.update { it.copy(query = query) }
+        rememberQuery(query)
+        submit(query, immediate = true)
+    }
+
+    fun removeHistory(query: String) {
+        val vault = source() ?: return
+        val updated = history.recentQueries(vault.root).filter { it != query }
+        history.saveRecentQueries(vault.root, updated)
+        mutableState.update { it.copy(history = updated) }
+    }
+
+    fun clearHistory() {
+        val vault = source() ?: return
+        history.saveRecentQueries(vault.root, emptyList())
+        mutableState.update { it.copy(history = emptyList()) }
+    }
+
+    /** Otevře výsledek: zapíše dotaz do historie a dohledá řádek úryvku. */
+    fun open(hit: SearchHit) {
+        rememberQuery(mutableState.value.query)
+        openJob?.cancel()
+        mutableState.update { it.copy(opening = true) }
+        openJob =
+            scope.launch {
+                val text = source()?.readFileText(hit.path)
+                val line = text?.let { lineOfSnippet(it, hit.snippet) }
+                mutableState.update { it.copy(opening = false, open = OpenRequest(hit.path, line)) }
+            }
+    }
+
+    /** Obrazovka provedla [SearchState.open]. */
+    fun onOpened() {
+        mutableState.update { it.copy(open = null) }
+    }
+
+    private fun rememberQuery(query: String) {
+        if (query.trim().length < MIN_LENGTH) return
+        val vault = source() ?: return
+        val updated = RecentList.pushQuery(history.recentQueries(vault.root), query)
+        history.saveRecentQueries(vault.root, updated)
+        mutableState.update { it.copy(history = updated) }
+    }
+
+    private fun loadHistory() {
+        val vault = source() ?: return
+        mutableState.update { it.copy(history = history.recentQueries(vault.root)) }
+    }
+
+    private fun submit(query: String, immediate: Boolean) {
+        if (query.trim().length < MIN_LENGTH) {
+            runner.cancel()
+            mutableState.update { it.copy(loading = false, hits = null, error = null) }
+            return
+        }
+        mutableState.update { it.copy(loading = true) }
+        runner.launchLatest(if (immediate) 0 else debounceMillis) {
+            val vault = source()
+            if (vault == null) {
+                finish(query) { it.copy(loading = false, hits = null, error = LoadError.NoVault) }
+                return@launchLatest
+            }
+            try {
+                val hits = vault.search(query.trim(), limit)
+                finish(query) { it.copy(loading = false, hits = hits, error = null) }
+            } catch (error: SamarException) {
+                finish(query) { it.copy(loading = false, hits = null, error = LoadError.Core(error)) }
+            }
+        }
+    }
+
+    private inline fun finish(query: String, change: (SearchState) -> SearchState) {
+        mutableState.update { if (it.query == query) change(it) else it }
+    }
+
+    companion object {
+        const val DEBOUNCE_MILLIS = 250L
+        const val LIMIT = 100
+        const val MIN_LENGTH = 2
+    }
+}
+
+/** ViewModel hledání; dotaz přežije i ukončení procesu ([SavedStateHandle]). */
+class SearchViewModel(
+    source: () -> SearchSource?,
+    history: HistoryStore,
+    private val saved: SavedStateHandle,
+) : ViewModel() {
+    private val controller =
+        SearchController(viewModelScope, source, history, saved.get<String>(KEY_QUERY).orEmpty())
+
+    val state: StateFlow<SearchState> = controller.state
+
+    fun onQueryChange(query: String) {
+        saved[KEY_QUERY] = query
+        controller.onQueryChange(query)
+    }
+
+    fun onSubmit() = controller.onSubmit()
+
+    fun refresh() = controller.refresh()
+
+    fun useHistory(query: String) {
+        saved[KEY_QUERY] = query
+        controller.useHistory(query)
+    }
+
+    fun removeHistory(query: String) = controller.removeHistory(query)
+
+    fun clearHistory() = controller.clearHistory()
+
+    fun open(hit: SearchHit) = controller.open(hit)
+
+    fun onOpened() = controller.onOpened()
+
+    private companion object {
+        const val KEY_QUERY = "query"
+    }
+}
