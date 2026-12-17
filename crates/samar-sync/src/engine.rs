@@ -1068,6 +1068,16 @@ mod tests {
         assert!(remote.text("n4.md").is_some());
     }
 
+    /// Root čte i soubory a složky bez práv, takže test nečitelných míst pod ním nic neověří.
+    /// Takový test se viditelně přeskočí (hláška na stderr, `cargo test -- --nocapture`), aby
+    /// nevypadal jako ověřený.
+    #[cfg(unix)]
+    fn skip_as_root(test: &str) {
+        eprintln!(
+            "PŘESKOČENO {test}: práva se neuplatňují (běh pod rootem), nečitelnost nejde ověřit."
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn unreadable_files_and_folders_are_never_deleted_on_the_server() {
@@ -1086,8 +1096,9 @@ mod tests {
         fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).expect("práva");
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).expect("práva");
         if fs::read(&file).is_ok() {
-            // Root čte i bez práv; test by nic neověřil.
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).expect("práva");
             fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("práva");
+            skip_as_root("unreadable_files_and_folders_are_never_deleted_on_the_server");
             return;
         }
         // Server se mezitím změnil: ani stažení se do nečitelných míst nezapíše.
@@ -1123,10 +1134,14 @@ mod tests {
         let remote = Fake::default();
         run(&vault, &remote);
         fs::set_permissions(&vault, fs::Permissions::from_mode(0o000)).expect("práva");
+        // Zjistit před obnovou práv: jinak by šla složka přečíst vždy a selhání synchronizace
+        // bez chyby by se schovalo za „root“.
+        let enforced = fs::read_dir(&vault).is_err();
         let result = sync(&vault, &remote, &options(None, &[]));
         fs::set_permissions(&vault, fs::Permissions::from_mode(0o755)).expect("práva");
-        if fs::read_dir(&vault).is_ok() && result.is_ok() {
-            return; // root
+        if !enforced {
+            skip_as_root("an_unreadable_vault_stops_the_run");
+            return;
         }
         assert!(result.is_err_and(|e| e.contains("zastavena")));
         assert!(remote.text("a.md").is_some());

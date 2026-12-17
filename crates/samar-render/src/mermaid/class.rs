@@ -3,14 +3,12 @@
 
 use std::sync::LazyLock;
 
-use regex::Regex;
-
 use super::edges::{self, End};
 use super::layout::{self, Config, Dir, LayoutEdge, LayoutNode};
 use super::source::Source;
 use super::svg::{Anchor, Canvas, Head, Outline, Pt, Style};
 use super::text;
-use super::{Diagram, MermaidError, Theme, finish};
+use super::{Diagram, MermaidError, Pattern, Theme, finish};
 
 #[derive(Debug, Clone, Default)]
 struct Class {
@@ -40,14 +38,12 @@ struct Model {
     relations: Vec<Relation>,
 }
 
-static RELATION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static RELATION: LazyLock<Pattern> = LazyLock::new(|| {
+    Pattern::new(
         r#"^(?P<a>[^\s"]+?)\s*(?:"(?P<ca>[^"]*)"\s*)?(?P<rel>(?:<\|\||<\||\*|o|<)?(?:--|\.\.)(?:\|>|\*|o|>)?)\s*(?:"(?P<cb>[^"]*)"\s*)?(?P<b>[^\s:]+)(?:\s*:\s*(?P<label>.*))?$"#,
     )
-    .expect("platný regulární výraz")
 });
-static GENERIC: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"~([^~]*)~").expect("platný regulární výraz"));
+static GENERIC: LazyLock<Pattern> = LazyLock::new(|| Pattern::new(r"~([^~]*)~"));
 
 fn generics(text: &str) -> String {
     GENERIC.replace_all(text, "<$1>").into_owned()

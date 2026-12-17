@@ -454,6 +454,12 @@ pub(crate) enum Prompt {
         action: bulk::BulkAction,
         plan: samar_index::BulkPlan,
     },
+    /// Vypnutí modulu `id`, na kterém závisí jiné zapnuté moduly: vypnou se s ním (ADR 0009).
+    ConfirmModuleOff {
+        id: &'static str,
+        name: String,
+        dependents: Vec<String>,
+    },
 }
 
 /// Co ukazuje stavový řádek o indexu vaultu.
@@ -1044,7 +1050,10 @@ impl Samar {
                     if let Prompt::ConfirmSync { deletes, .. } = prompt {
                         self.sync_decline(deletes);
                     }
-                    self.editor.request_focus();
+                    // Pod dialogem může být Nastavení (vypnutí modulu): klávesy pak patří jemu.
+                    if self.settings.is_none() {
+                        self.editor.request_focus();
+                    }
                 }
                 self.prompt_input.clear();
             }
@@ -1192,6 +1201,7 @@ impl Samar {
                 let mut fresh = EditorState::new("", self.editor_font.font, self.editor_size());
                 fresh.set_folding(self.module_on(modules::FOLDING));
                 fresh.set_wheel_zoom(self.module_on(modules::ZOOM));
+                fresh.set_tables(self.module_on(modules::TABLES));
                 fresh.set_wrap(self.editor.wraps());
                 fresh.set_syntax(Some(style::syntax_colors(&self.theme, &self.formatting)));
                 fresh.set_mode(self.editor_mode);

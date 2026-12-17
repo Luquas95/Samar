@@ -112,18 +112,21 @@ impl Samar {
                 true,
             ));
         }
-        body = body.push(self.welcome_action(
-            "Vytvořit vault jinde…",
-            "Vyber prázdnou složku, Samar do ní přidá uvítací poznámku.".into(),
-            Message::PickNewVault,
-            false,
-        ));
-        body = body.push(self.welcome_action(
-            "Otevřít existující složku…",
-            "Složka s poznámkami .md, například vault z Obsidianu.".into(),
-            Message::PickVault,
-            false,
-        ));
+        // Výběr složky dialogem na Androidu není (`dialogs::pick_folder` vrací `None`).
+        if crate::dialogs::HAS_FOLDER_PICKER {
+            body = body.push(self.welcome_action(
+                "Vytvořit vault jinde…",
+                "Vyber prázdnou složku, Samar do ní přidá uvítací poznámku.".into(),
+                Message::PickNewVault,
+                false,
+            ));
+            body = body.push(self.welcome_action(
+                "Otevřít existující složku…",
+                "Složka s poznámkami .md, například vault z Obsidianu.".into(),
+                Message::PickVault,
+                false,
+            ));
+        }
         if let Some(path) = samar_core::onboarding::sample_vault_path() {
             body = body.push(self.welcome_action(
                 "Prohlédnout ukázkový vault",
@@ -233,12 +236,19 @@ impl Samar {
                         .height(Length::Fill)
                         .style(move |_, status| style::scroll(&theme, &base, status)),
                 );
-                body =
-                    body.push(self.link("Otevřít jinou složku…".into(), false, Message::PickVault));
+                if crate::dialogs::HAS_FOLDER_PICKER {
+                    body = body.push(self.link(
+                        "Otevřít jinou složku…".into(),
+                        false,
+                        Message::PickVault,
+                    ));
+                }
             }
             None => {
                 body = body.push(self.label("Žádný vault", colors.muted));
-                body = body.push(self.link("Otevřít složku…".into(), true, Message::PickVault));
+                if crate::dialogs::HAS_FOLDER_PICKER {
+                    body = body.push(self.link("Otevřít složku…".into(), true, Message::PickVault));
+                }
                 if !self.recent.paths().is_empty() {
                     body = body.push(self.label("Nedávné", colors.muted));
                     for path in self.recent.paths() {
@@ -528,6 +538,20 @@ impl Samar {
                 }
                 body = body.push(row![
                     self.link("Smazat".into(), true, Message::PromptSubmit),
+                    self.link("Zrušit".into(), false, Message::PromptCancel),
+                ]);
+            }
+            Prompt::ConfirmModuleOff { name, dependents, .. } => {
+                body = body.push(self.label(format!("Vypnout modul „{name}“?"), colors.fg));
+                body = body.push(self.label(
+                    format!(
+                        "Závisí na něm a vypnou se s ním: {}.",
+                        dependents.join(", ")
+                    ),
+                    colors.warning,
+                ));
+                body = body.push(row![
+                    self.link("Vypnout".into(), true, Message::PromptSubmit),
                     self.link("Zrušit".into(), false, Message::PromptCancel),
                 ]);
             }

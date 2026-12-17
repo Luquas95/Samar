@@ -4,13 +4,11 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use regex::Regex;
-
 use super::layout::{self, Config, Dir, LayoutEdge, LayoutNode};
 use super::source::{Source, UserStyle, comma_list};
 use super::svg::{Anchor, Canvas, Head, Outline, Pt, Rgb, Style, exit_point};
 use super::text;
-use super::{Diagram, MermaidError, Theme, finish};
+use super::{Diagram, MermaidError, Pattern, Theme, finish};
 
 /// Tvar uzlu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,19 +82,15 @@ struct Graph {
     error: Option<String>,
 }
 
-static LINK_PLAIN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^([<xo])?(?:(-{2,})([>xo])?|(={2,})([>xo])?|(-\.+-)(>)?|(~~~))")
-        .expect("platný regulární výraz")
+static LINK_PLAIN: LazyLock<Pattern> = LazyLock::new(|| {
+    Pattern::new(r"^([<xo])?(?:(-{2,})([>xo])?|(={2,})([>xo])?|(-\.+-)(>)?|(~~~))")
 });
-static LINK_TEXT_NORMAL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^([<xo])?--\s+(.+?)\s+(-{2,})([>xo])?").expect("platný regulární výraz")
-});
-static LINK_TEXT_THICK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^([<xo])?==\s+(.+?)\s+(={2,})([>xo])?").expect("platný regulární výraz")
-});
-static LINK_TEXT_DOTTED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^([<xo])?-\.\s+(.+?)\s+(\.+-)(>)?").expect("platný regulární výraz")
-});
+static LINK_TEXT_NORMAL: LazyLock<Pattern> =
+    LazyLock::new(|| Pattern::new(r"^([<xo])?--\s+(.+?)\s+(-{2,})([>xo])?"));
+static LINK_TEXT_THICK: LazyLock<Pattern> =
+    LazyLock::new(|| Pattern::new(r"^([<xo])?==\s+(.+?)\s+(={2,})([>xo])?"));
+static LINK_TEXT_DOTTED: LazyLock<Pattern> =
+    LazyLock::new(|| Pattern::new(r"^([<xo])?-\.\s+(.+?)\s+(\.+-)(>)?"));
 
 fn head_of(mark: Option<&str>) -> Head {
     match mark {
@@ -117,7 +111,7 @@ struct ParsedLink<'a> {
 }
 
 fn parse_link(input: &str) -> Option<ParsedLink<'_>> {
-    let text_forms: [(&LazyLock<Regex>, Line); 3] = [
+    let text_forms: [(&LazyLock<Pattern>, Line); 3] = [
         (&LINK_TEXT_NORMAL, Line::Normal),
         (&LINK_TEXT_THICK, Line::Thick),
         (&LINK_TEXT_DOTTED, Line::Dotted),

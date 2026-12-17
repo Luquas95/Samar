@@ -217,14 +217,7 @@ impl ExcalidrawDoc {
     }
 
     fn elements_mut(&mut self) -> &mut Vec<Value> {
-        let object = self.root.as_object_mut().expect("kořen je objekt");
-        let entry = object
-            .entry("elements".to_owned())
-            .or_insert_with(|| json!([]));
-        if !entry.is_array() {
-            *entry = json!([]);
-        }
-        entry.as_array_mut().expect("pole")
+        crate::drawing::json_array(&mut self.root, "elements")
     }
 
     /// Počet živých (nesmazaných) prvků.
@@ -487,26 +480,28 @@ impl ExcalidrawDoc {
     fn text_element(x: f32, y: f32, text: &str, container: Option<&str>) -> Value {
         let (w, h) = text_size(text, DEFAULT_FONT);
         let mut element = Self::base("text", x, y, w, h);
-        let object = element.as_object_mut().expect("objekt");
-        object.insert("text".into(), json!(text));
-        object.insert("originalText".into(), json!(text));
-        object.insert("fontSize".into(), json!(DEFAULT_FONT));
-        object.insert("fontFamily".into(), json!(5));
-        object.insert(
-            "textAlign".into(),
-            json!(if container.is_some() {
-                "center"
-            } else {
-                "left"
-            }),
-        );
-        object.insert(
-            "verticalAlign".into(),
-            json!(if container.is_some() { "middle" } else { "top" }),
-        );
-        object.insert("containerId".into(), json!(container));
-        object.insert("autoResize".into(), json!(true));
-        object.insert("lineHeight".into(), json!(1.25));
+        // `base` vrací vždy objekt.
+        if let Some(object) = element.as_object_mut() {
+            object.insert("text".into(), json!(text));
+            object.insert("originalText".into(), json!(text));
+            object.insert("fontSize".into(), json!(DEFAULT_FONT));
+            object.insert("fontFamily".into(), json!(5));
+            object.insert(
+                "textAlign".into(),
+                json!(if container.is_some() {
+                    "center"
+                } else {
+                    "left"
+                }),
+            );
+            object.insert(
+                "verticalAlign".into(),
+                json!(if container.is_some() { "middle" } else { "top" }),
+            );
+            object.insert("containerId".into(), json!(container));
+            object.insert("autoResize".into(), json!(true));
+            object.insert("lineHeight".into(), json!(1.25));
+        }
         element
     }
 }

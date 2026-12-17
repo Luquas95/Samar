@@ -482,7 +482,17 @@ impl DrawIoDoc {
         let xml = "<mxfile><diagram id=\"1\" name=\"Stránka 1\"><mxGraphModel>\
                    <root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"/></root>\
                    </mxGraphModel></diagram></mxfile>";
-        let (inner, cells) = parse_model(xml).expect("vestavěný diagram");
+        // Pevný text se přečte vždy (hlídají to testy); kdyby ne, zbude holý model bez buněk
+        // místo paniky.
+        let (inner, cells) = parse_model(xml).unwrap_or_else(|_| {
+            let inner = Inner {
+                before: String::new(),
+                after: String::new(),
+                diagram: None,
+                model: Attrs::new(),
+            };
+            (inner, Vec::new())
+        });
         Self {
             outer: if svg {
                 Outer::Svg {

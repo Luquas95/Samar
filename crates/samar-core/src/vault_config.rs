@@ -1532,6 +1532,28 @@ mod tests {
     }
 
     #[test]
+    fn switching_off_emoji_completion_keeps_the_emoji_module_and_the_option() {
+        let (_dir, vault) = vault_with("[formatting]\nemoji-completion = false\n");
+        let (config, layers, warnings) = VaultConfig::load_layered(None, &vault);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(!config.emoji_completion());
+        assert!(config.module_flag("emoji"));
+        assert_eq!(config.modules().0.get("emoji"), None);
+        assert_eq!(
+            crate::settings::lookup(&layers.vault, "formatting.emoji-completion"),
+            Some(&toml::Value::Boolean(false))
+        );
+        let text = fs::read_to_string(vault.config_file()).unwrap();
+        assert_eq!(text, "[formatting]\nemoji-completion = false\n");
+
+        // Starší verze už volbu přepsala na vypnutý modul: tak to zůstane.
+        let (_dir, vault) = vault_with("[modules]\nemoji = false\n");
+        let config = VaultConfig::load(&vault);
+        assert!(!config.module_flag("emoji"));
+        assert!(!config.emoji_completion());
+    }
+
+    #[test]
     fn task_options_defaults_custom_statuses_and_warnings() {
         let (_dir, vault) = vault_with("");
         let (options, warnings) = VaultConfig::load(&vault).task_options();

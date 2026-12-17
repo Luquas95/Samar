@@ -23,6 +23,7 @@ mod svg;
 mod text;
 mod timeline;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -336,6 +337,28 @@ fn unpremultiply(data: &[u8]) -> Vec<u8> {
             }
         })
         .collect()
+}
+
+/// Regulární výraz ze vzoru známého při překladu. Neplatný vzor (chyba v kódu, hlídají ji testy
+/// parserů) nic nenajde a nic nenahradí, místo aby aplikace spadla.
+#[derive(Debug)]
+pub(crate) struct Pattern(Option<regex::Regex>);
+
+impl Pattern {
+    pub(crate) fn new(pattern: &str) -> Self {
+        Self(regex::Regex::new(pattern).ok())
+    }
+
+    pub(crate) fn captures<'t>(&self, text: &'t str) -> Option<regex::Captures<'t>> {
+        self.0.as_ref()?.captures(text)
+    }
+
+    pub(crate) fn replace_all<'t>(&self, text: &'t str, with: &str) -> Cow<'t, str> {
+        match &self.0 {
+            Some(re) => re.replace_all(text, with),
+            None => Cow::Borrowed(text),
+        }
+    }
 }
 
 /// Dokončení SVG z plátna: rozměr podle ohraničení obsahu plus okraj.

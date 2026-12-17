@@ -1549,9 +1549,11 @@ impl Samar {
         let blocks = self.modules.blocks();
         let folding = self.module_on(FOLDING);
         let zoom = self.module_on(ZOOM);
+        let tables = self.module_on(TABLES);
         self.editor.set_blocks(blocks.clone());
         self.editor.set_folding(folding);
         self.editor.set_wheel_zoom(zoom);
+        self.editor.set_tables(tables);
         if let Some(editor) = self
             .workspace
             .as_mut()
@@ -1560,6 +1562,7 @@ impl Samar {
             editor.set_blocks(blocks);
             editor.set_folding(folding);
             editor.set_wheel_zoom(zoom);
+            editor.set_tables(tables);
         }
         if !zoom && (self.zoom - 1.0).abs() > f32::EPSILON {
             self.set_zoom(1.0);
@@ -1577,14 +1580,40 @@ impl Samar {
     }
 
     /// Zapne nebo vypne modul za běhu a zapíše to do `[modules]` v `config.toml`. Vypnutí modulu,
-    /// na kterém závisí jiné, vypne i je (paleta to říká v popisku příkazu).
+    /// na kterém závisí jiné zapnuté moduly, nejdřív potvrdí dialog; po potvrzení vypne i je
+    /// ([`Self::confirm_module_off`]).
     pub(super) fn toggle_module(&mut self, toggle: &ModuleToggle) {
-        let changed = match self.modules.set_enabled(toggle.id, toggle.enable, true) {
-            Toggle::Done(changed) => changed,
-            Toggle::NeedsConfirmation(_) | Toggle::Unknown => return,
-        };
+        match self.modules.set_enabled(toggle.id, toggle.enable, false) {
+            Toggle::Done(changed) => self.modules_changed(&changed),
+            Toggle::NeedsConfirmation(dependents) => {
+                let name = |id: &str| {
+                    self.modules
+                        .manifest(id)
+                        .map_or_else(|| id.to_owned(), |m| m.name.to_owned())
+                };
+                let prompt = super::Prompt::ConfirmModuleOff {
+                    id: toggle.id,
+                    name: name(toggle.id),
+                    dependents: dependents.into_iter().map(name).collect(),
+                };
+                self.prompt = Some(prompt);
+                self.editor.set_suspended(true);
+            }
+            Toggle::Unknown => {}
+        }
+    }
+
+    /// Potvrzené vypnutí modulu `id` i se zapnutými moduly, které na něm závisí.
+    pub(super) fn confirm_module_off(&mut self, id: &str) {
+        if let Toggle::Done(changed) = self.modules.set_enabled(id, false, true) {
+            self.modules_changed(&changed);
+        }
+    }
+
+    /// Zapíše změněné moduly do `config.toml` a promítne je do aplikace.
+    fn modules_changed(&mut self, changed: &[&'static str]) {
         if let Some(workspace) = &self.workspace {
-            for id in &changed {
+            for id in changed {
                 let on = self.modules.is_enabled(id);
                 if let Err(error) = samar_core::write_module(workspace.vault(), id, on) {
                     self.notice = Some(error);
@@ -1687,15 +1716,35 @@ mod tests {
             "{labels:?}"
         );
         toggle(&mut app, TASKS, false);
+        let confirm = crate::app::Prompt::ConfirmModuleOff {
+            id: TASKS,
+            name: "Úkoly".into(),
+            dependents: vec!["Pohledy na úkoly".into(), "Čas".into()],
+        };
+        assert_eq!(app.prompt.as_ref(), Some(&confirm));
+        assert!(app.module_on(TASKS) && app.module_on(TASK_VIEWS) && app.module_on(TIME));
+        let config_file = dir.path().join(".samar/config.toml");
+        let config = std::fs::read_to_string(&config_file).unwrap_or_default();
+        assert!(!config.contains("tasks = false"), "{config}");
+        // Zrušení nechá vše zapnuté, potvrzení vypne i závislé moduly.
+        let _ = app.update(Message::PromptCancel);
+        assert!(app.prompt.is_none());
+        assert!(app.module_on(TASKS) && app.module_on(TASK_VIEWS) && app.module_on(TIME));
+        toggle(&mut app, TASKS, false);
+        assert_eq!(app.prompt.as_ref(), Some(&confirm));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(app.prompt.is_none());
         assert!(!app.module_on(TASKS) && !app.module_on(TASK_VIEWS) && !app.module_on(TIME));
         assert!(!app.action_enabled("task-edit") && !app.action_enabled("tasks-view"));
-        let config = std::fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
+        let config = std::fs::read_to_string(&config_file).unwrap();
         assert!(
             config.contains("tasks = false") && config.contains("time = false"),
             "{config}"
         );
 
+        // Modul, na kterém nic nezávisí, se vypne hned, bez dotazu.
         toggle(&mut app, WORD_COUNT, false);
+        assert!(app.prompt.is_none());
         assert_eq!(app.word_count_text(), None);
         app.panel_tab = PanelTab::Tags;
         toggle(&mut app, TAGS, false);
@@ -1708,6 +1757,24 @@ mod tests {
         assert!(!again.module_on(TASKS) && !again.module_on(WORD_COUNT));
         toggle(&mut again, TIME, true);
         assert!(again.module_on(TASKS) && again.module_on(TASK_VIEWS) && again.module_on(TIME));
+    }
+
+    #[test]
+    fn disabling_tables_leaves_tables_as_text() {
+        let dir = vault_dir(&[("a.md", "| a | b |\n| --- | --- |\n| 1 | 2 |\n")]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        app.open_note("a.md");
+        assert!(app.editor.in_table());
+        toggle(&mut app, TABLES, false);
+        assert!(app.prompt.is_none());
+        assert!(!app.editor.in_table());
+        // Ani tlačítko lišty „Vložit tabulku“ nic nevloží.
+        let text = app.editor.editor().text();
+        let _ = app.update(Message::Table(crate::app::table::TableAction::Insert));
+        assert_eq!(app.editor.editor().text(), text);
+        toggle(&mut app, TABLES, true);
+        assert!(app.editor.in_table());
     }
 
     #[test]
