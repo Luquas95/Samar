@@ -3,7 +3,7 @@
 use chrono::NaiveDate;
 use samar_core::{TaskOptions, TextFormat};
 use samar_md::{NewInstance, StatusKind, TaskStatus, TaskStatuses, ToggleOptions};
-use samar_query::tasks::{Context, TaskQuery, task_line};
+use samar_query::tasks::{Context, TaskQuery, task_line, vault_statuses};
 
 use crate::dto::{
     TaskDto, TaskGroupDto, TaskQueryResult, TaskStatusDto, TextEditDto,
@@ -12,22 +12,10 @@ use crate::error::{ErrorCode, FfiError, FfiResult};
 use crate::handle::{VaultState, lock};
 use crate::text::{line_range, parse_date, utf16_at};
 
-/// Stavy vaultu: výchozí sada doplněná o `[[tasks.status]]` (stejně jako desktop,
-/// `samar-app/src/app/tasks.rs`). Neznámý druh se přeskočí s varováním.
+/// Stavy vaultu: výchozí sada doplněná o `[[tasks.status]]`. Stejná funkce jako na desktopu
+/// (`samar_query::tasks::vault_statuses`); neznámý druh se přeskočí s varováním.
 pub(crate) fn statuses_of(options: &TaskOptions, warnings: &mut Vec<String>) -> TaskStatuses {
-    let custom: Vec<TaskStatus> = options
-        .statuses
-        .iter()
-        .filter_map(|def| {
-            let Some(kind) = StatusKind::parse(&def.kind) else {
-                warnings.push(format!("Úkoly: neznámý druh stavu „{}“.", def.kind));
-                return None;
-            };
-            let next = def.next.unwrap_or(if kind.is_closed() { ' ' } else { 'x' });
-            Some(TaskStatus::new(def.symbol, &def.name, kind, next))
-        })
-        .collect();
-    TaskStatuses::with(custom)
+    vault_statuses(options, warnings)
 }
 
 pub(crate) fn kind_name(kind: StatusKind) -> &'static str {

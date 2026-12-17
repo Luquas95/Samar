@@ -1,7 +1,176 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Balík D (ui/tasks): úkoly, kalendář a periodické poznámky, šablony. -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="cs">
     <string name="tasks_title">Úkoly</string>
     <string name="tasks_title_calendar">Kalendář</string>
     <string name="tasks_title_template">Vložit šablonu</string>
+
+    <!-- Společné -->
+    <string name="tasks_no_vault">Není otevřený žádný vault.</string>
+    <string name="tasks_not_ready">Zatím není hotové</string>
+    <string name="tasks_refresh">Obnovit</string>
+    <string name="tasks_open_note">otevřít poznámku</string>
+
+    <!-- Úkoly: pohledy, hledání, seskupení -->
+    <string name="tasks_view_label">Pohled</string>
+    <string name="tasks_preset_today">Dnes</string>
+    <string name="tasks_preset_upcoming">Nadcházející</string>
+    <string name="tasks_preset_no_date">Bez data</string>
+    <string name="tasks_preset_all_open">Vše nehotové</string>
+    <string name="tasks_preset_custom">Vlastní dotaz</string>
+    <string name="tasks_search_label">Hledat v úkolech</string>
+    <string name="tasks_search_placeholder">text nebo #tag</string>
+    <string name="tasks_search_clear">Vymazat hledání</string>
+    <string name="tasks_group_label">Seskupit</string>
+    <string name="tasks_group_none">Neseskupovat</string>
+    <string name="tasks_group_filename">Podle poznámky</string>
+    <string name="tasks_group_folder">Podle složky</string>
+    <string name="tasks_group_due">Podle termínu</string>
+    <string name="tasks_group_priority">Podle priority</string>
+    <string name="tasks_group_status">Podle stavu</string>
+    <string name="tasks_group_unnamed">Ostatní</string>
+    <string name="tasks_custom_label">Dotaz tasks</string>
+    <string name="tasks_custom_help">Jeden pokyn na řádek, např. not done, due before tomorrow, sort by priority.</string>
+    <string name="tasks_custom_run">Spustit dotaz</string>
+    <string name="tasks_query_errors">Chyby v dotazu</string>
+    <string name="tasks_query_explain">Vysvětlení dotazu</string>
+
+    <!-- Úkoly: prázdné stavy -->
+    <string name="tasks_empty">Žádné úkoly neodpovídají.</string>
+    <string name="tasks_empty_today">Na dnešek nic nezbývá.</string>
+    <string name="tasks_empty_upcoming">Žádné naplánované úkoly.</string>
+    <string name="tasks_empty_no_date">Všechny nehotové úkoly mají datum.</string>
+    <string name="tasks_empty_search">Hledanému textu žádný úkol neodpovídá.</string>
+
+    <!-- Úkol -->
+    <string name="tasks_toggle_description">Přepnout úkol %1$s</string>
+    <string name="tasks_meta_due">Termín %1$s</string>
+    <string name="tasks_meta_scheduled">Plán %1$s</string>
+    <string name="tasks_meta_start">Začátek %1$s</string>
+    <string name="tasks_meta_done">Hotovo %1$s</string>
+    <string name="tasks_meta_priority">Priorita %1$s</string>
+    <string name="tasks_meta_recurring">Opakuje se %1$s</string>
+    <string name="tasks_date_today">dnes</string>
+    <string name="tasks_date_tomorrow">zítra</string>
+    <string name="tasks_date_yesterday">včera</string>
+    <string name="tasks_priority_highest">nejvyšší</string>
+    <string name="tasks_priority_high">vysoká</string>
+    <string name="tasks_priority_medium">střední</string>
+    <string name="tasks_priority_low">nízká</string>
+    <string name="tasks_priority_lowest">nejnižší</string>
+    <string name="tasks_status_todo">nehotový</string>
+    <string name="tasks_status_in_progress">rozpracovaný</string>
+    <string name="tasks_status_done">hotový</string>
+    <string name="tasks_status_cancelled">zrušený</string>
+    <string name="tasks_status_non_task">není úkol</string>
+
+    <plurals name="tasks_count">
+        <item quantity="one">%d úkol</item>
+        <item quantity="few">%d úkoly</item>
+        <item quantity="many">%d úkolu</item>
+        <item quantity="other">%d úkolů</item>
+    </plurals>
+    <plurals name="tasks_total">
+        <item quantity="one">Celkem %d úkol</item>
+        <item quantity="few">Celkem %d úkoly</item>
+        <item quantity="many">Celkem %d úkolu</item>
+        <item quantity="other">Celkem %d úkolů</item>
+    </plurals>
+    <plurals name="tasks_open_count">
+        <item quantity="one">%d nehotový úkol</item>
+        <item quantity="few">%d nehotové úkoly</item>
+        <item quantity="many">%d nehotového úkolu</item>
+        <item quantity="other">%d nehotových úkolů</item>
+    </plurals>
+    <plurals name="tasks_closed_count">
+        <item quantity="one">%d hotový úkol</item>
+        <item quantity="few">%d hotové úkoly</item>
+        <item quantity="many">%d hotového úkolu</item>
+        <item quantity="other">%d hotových úkolů</item>
+    </plurals>
+
+    <!-- Kalendář -->
+    <string name="tasks_calendar_go_today">Dnes</string>
+    <string name="tasks_calendar_today_note">Dnešní poznámka</string>
+    <string name="tasks_calendar_this_week">Tento týden</string>
+    <string name="tasks_calendar_this_month">Tento měsíc</string>
+    <string name="tasks_calendar_previous_month">Předchozí měsíc</string>
+    <string name="tasks_calendar_next_month">Další měsíc</string>
+    <string name="tasks_calendar_open_month_note">otevřít měsíční poznámku</string>
+    <string name="tasks_calendar_open_week_note">otevřít týdenní poznámku</string>
+    <string name="tasks_calendar_week_short">Týd.</string>
+    <string name="tasks_calendar_week_with_note">Týden %1$d, týdenní poznámka existuje</string>
+    <string name="tasks_calendar_week_without_note">Týden %1$d, bez týdenní poznámky</string>
+    <string name="tasks_calendar_note_exists">poznámka existuje</string>
+    <string name="tasks_calendar_note_missing">bez poznámky</string>
+    <string name="tasks_calendar_legend_note">poznámka</string>
+    <string name="tasks_calendar_legend_open">nehotové úkoly</string>
+    <string name="tasks_calendar_legend_closed">jen hotové úkoly</string>
+    <string name="tasks_calendar_marks_error">Poznámky v kalendáři nejde vyznačit</string>
+    <string name="tasks_calendar_tasks_error">Úkoly nejde načíst</string>
+    <string name="tasks_calendar_open_day_note">Otevřít denní poznámku</string>
+    <string name="tasks_calendar_create_day_note">Založit denní poznámku</string>
+    <string name="tasks_calendar_no_tasks">Na tento den nejsou žádné úkoly.</string>
+    <string name="tasks_calendar_create">Založit</string>
+    <string name="tasks_calendar_open_note">Otevřít poznámku</string>
+    <string name="tasks_calendar_open_empty">Otevřít prázdnou</string>
+
+    <string-array name="tasks_weekdays_short">
+        <item>Po</item>
+        <item>Út</item>
+        <item>St</item>
+        <item>Čt</item>
+        <item>Pá</item>
+        <item>So</item>
+        <item>Ne</item>
+    </string-array>
+    <string-array name="tasks_weekdays_full">
+        <item>pondělí</item>
+        <item>úterý</item>
+        <item>středa</item>
+        <item>čtvrtek</item>
+        <item>pátek</item>
+        <item>sobota</item>
+        <item>neděle</item>
+    </string-array>
+    <string-array name="tasks_months">
+        <item>leden</item>
+        <item>únor</item>
+        <item>březen</item>
+        <item>duben</item>
+        <item>květen</item>
+        <item>červen</item>
+        <item>červenec</item>
+        <item>srpen</item>
+        <item>září</item>
+        <item>říjen</item>
+        <item>listopad</item>
+        <item>prosinec</item>
+    </string-array>
+    <string-array name="tasks_months_genitive">
+        <item>ledna</item>
+        <item>února</item>
+        <item>března</item>
+        <item>dubna</item>
+        <item>května</item>
+        <item>června</item>
+        <item>července</item>
+        <item>srpna</item>
+        <item>září</item>
+        <item>října</item>
+        <item>listopadu</item>
+        <item>prosince</item>
+    </string-array>
+
+    <!-- Šablony -->
+    <string name="tasks_template_filter">Hledat šablonu</string>
+    <string name="tasks_template_empty">Ve složce šablon nejsou žádné šablony. Složku určuje nastavení templates.folder.</string>
+    <string name="tasks_template_no_match">Hledanému textu žádná šablona neodpovídá.</string>
+    <string name="tasks_template_choose">vložit šablonu</string>
+    <string name="tasks_template_questions_title">Šablona %1$s</string>
+    <string name="tasks_template_no_options">Otázka nemá žádné možnosti.</string>
+    <string name="tasks_template_insert">Vložit</string>
+    <string name="tasks_template_insert_anyway">Vložit i tak</string>
+    <string name="tasks_template_warnings_title">Chyby v šabloně %1$s</string>
+    <string name="tasks_template_warnings_text">Šablona se vyplnila, ale některé výrazy selhaly:</string>
 </resources>

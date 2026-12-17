@@ -3,4 +3,216 @@
 <resources>
     <string name="settings_title">Nastavení</string>
     <string name="settings_title_sync">Synchronizace</string>
+    <string name="settings_loading">Načítá se…</string>
+
+    <!-- Oddíly -->
+    <string name="settings_section_appearance">Vzhled</string>
+    <string name="settings_section_vault">Vault</string>
+    <string name="settings_section_editor">Editor</string>
+    <string name="settings_section_files">Soubory</string>
+    <string name="settings_section_tasks">Úkoly</string>
+    <string name="settings_section_periodic">Denní, týdenní a měsíční poznámky</string>
+    <string name="settings_section_templates">Šablony</string>
+    <string name="settings_section_about">O aplikaci</string>
+
+    <!-- Téma -->
+    <string name="settings_theme_system">Podle systému</string>
+    <string name="settings_theme_dark">AMOLED (tmavé)</string>
+    <string name="settings_theme_light">Světlé</string>
+
+    <!-- Obecné prvky voleb -->
+    <string name="settings_scope_vault">Uloží se do vaultu (platí na všech zařízeních)</string>
+    <string name="settings_scope_device">Jen v tomto zařízení</string>
+    <string name="settings_overridden_by_vault">Nastavení vaultu tuto volbu přepisuje.</string>
+    <string name="settings_reset_default">Vrátit výchozí</string>
+    <string name="settings_error_range">Zadejte celé číslo od %1$d do %2$d.</string>
+    <string name="settings_warnings">Varování nastavení</string>
+
+    <!-- Vault -->
+    <string name="settings_vault_none">Není otevřený žádný vault. Volby vaultu se ukážou po jeho otevření.</string>
+    <string name="settings_index_rebuild">Sestavit index znovu</string>
+    <string name="settings_index_rebuild_desc">Index se zahodí a sestaví znovu ze souborů. Pomůže, když hledání nebo úkoly nesedí se soubory.</string>
+    <string name="settings_index_rebuilding">Index se sestavuje…</string>
+    <string name="settings_index_rebuilt">Index je sestavený (souborů: %1$d).</string>
+    <string name="settings_vault_switch">Přepnout vault</string>
+    <string name="settings_vault_switch_desc">Zavřít tento vault a vybrat jiný</string>
+    <string name="settings_vault_switch_confirm">Vault se zavře a otevře se výběr vaultu. Rozepsané poznámky se ukládají průběžně.</string>
+    <string name="settings_vault_switch_action">Přepnout</string>
+
+    <!-- Editor -->
+    <string name="settings_editor_autosave">Automatické uložení (ms)</string>
+    <string name="settings_editor_autosave_desc">Za kolik milisekund po poslední úpravě se poznámka uloží (200–60000).</string>
+    <string name="settings_editor_indent">Odsazení</string>
+    <string name="settings_editor_indent_desc">Kolik mezer vloží odsazení; 0 = tabulátor.</string>
+    <string name="settings_editor_wrap">Zalamování řádků</string>
+    <string name="settings_editor_wrap_desc">Dlouhé řádky, tabulky a bloky kódu se zalomí do šířky editoru.</string>
+
+    <!-- Soubory -->
+    <string name="settings_files_homepage">Domovská poznámka</string>
+    <string name="settings_files_homepage_desc">Poznámka otevřená při startu (cesta od kořene vaultu, .md lze vynechat).</string>
+    <string name="settings_files_location">Nové poznámky</string>
+    <string name="settings_files_location_desc">Kam se zakládá nová poznámka.</string>
+    <string name="settings_files_location_root">Kořen vaultu</string>
+    <string name="settings_files_location_current">Složka aktivní poznámky</string>
+    <string name="settings_files_location_folder">Pevná složka</string>
+    <string name="settings_files_folder">Složka nových poznámek</string>
+    <string name="settings_files_folder_desc">Cesta od kořene vaultu pro volbu „Pevná složka“; chybějící složka se založí.</string>
+    <string name="settings_files_attachments">Složka příloh</string>
+    <string name="settings_files_attachments_desc">„/“ = kořen vaultu, „./“ = složka poznámky, „./Obrázky“ = její podsložka, jinak cesta od kořene. Prázdné = podle Obsidianu, jinak „Přílohy“.</string>
+    <string name="settings_files_exclude">Vynechat z indexu</string>
+    <string name="settings_files_exclude_desc">Složky (cesty od kořene, oddělené čárkou), které se neindexují: nejsou v hledání ani v úkolech.</string>
+
+    <!-- Úkoly -->
+    <string name="settings_tasks_done_date">Datum dokončení</string>
+    <string name="settings_tasks_done_date_desc">Při dokončení úkolu doplnit ✅ s dnešním datem.</string>
+    <string name="settings_tasks_cancelled_date">Datum zrušení</string>
+    <string name="settings_tasks_cancelled_date_desc">Při zrušení úkolu doplnit ❌ s dnešním datem.</string>
+    <string name="settings_tasks_recurrence">Nová instance opakovaného úkolu</string>
+    <string name="settings_tasks_recurrence_desc">Kam vložit novou instanci po dokončení opakovaného úkolu.</string>
+    <string name="settings_tasks_recurrence_above">Nad dokončený</string>
+    <string name="settings_tasks_recurrence_below">Pod dokončený</string>
+
+    <!-- Periodické poznámky -->
+    <string name="settings_daily_folder">Denní: složka</string>
+    <string name="settings_daily_folder_desc">Složka denních poznámek od kořene vaultu (prázdné = kořen).</string>
+    <string name="settings_daily_format">Denní: formát názvu</string>
+    <string name="settings_daily_format_desc">Datum ve formátu moment.js, např. YYYY-MM-DD nebo YYYY/MM/YYYY-MM-DD.</string>
+    <string name="settings_daily_template">Denní: šablona</string>
+    <string name="settings_daily_template_desc">Šablona nové denní poznámky (prázdné = bez šablony).</string>
+    <string name="settings_weekly_folder">Týdenní: složka</string>
+    <string name="settings_weekly_folder_desc">Složka týdenních poznámek od kořene vaultu (prázdné = kořen).</string>
+    <string name="settings_weekly_format">Týdenní: formát názvu</string>
+    <string name="settings_weekly_format_desc">Pondělí týdne ve formátu moment.js, např. GGGG-[W]WW.</string>
+    <string name="settings_weekly_template">Týdenní: šablona</string>
+    <string name="settings_weekly_template_desc">Šablona nové týdenní poznámky (prázdné = bez šablony).</string>
+    <string name="settings_monthly_folder">Měsíční: složka</string>
+    <string name="settings_monthly_folder_desc">Složka měsíčních poznámek od kořene vaultu (prázdné = kořen).</string>
+    <string name="settings_monthly_format">Měsíční: formát názvu</string>
+    <string name="settings_monthly_format_desc">První den měsíce ve formátu moment.js, např. YYYY-MM.</string>
+    <string name="settings_monthly_template">Měsíční: šablona</string>
+    <string name="settings_monthly_template_desc">Šablona nové měsíční poznámky (prázdné = bez šablony).</string>
+
+    <!-- Šablony -->
+    <string name="settings_templates_folder">Složka šablon</string>
+    <string name="settings_templates_folder_desc">Složka se šablonami od kořene vaultu.</string>
+    <string name="settings_templates_default">Výchozí šablona</string>
+    <string name="settings_templates_default_desc">Šablona nové poznámky, na kterou neplatí žádné pravidlo šablon (prázdné = žádná).</string>
+
+    <!-- O aplikaci -->
+    <string name="settings_about_version">Verze aplikace</string>
+    <string name="settings_about_unknown">neznámá</string>
+    <string name="settings_about_core">Jádro</string>
+    <string name="settings_about_core_value">%1$s (kontrakt %2$d)</string>
+    <string name="settings_about_licenses">Licence</string>
+    <string name="settings_about_licenses_desc">Samar a knihovny, ze kterých se skládá</string>
+    <string name="settings_about_font_license">Licence písma Liberation Sans</string>
+    <string name="settings_about_license_missing">Text licence chybí v balíčku aplikace.</string>
+    <string name="settings_license_samar">Samar</string>
+    <string name="settings_license_samar_text">MIT nebo Apache-2.0, podle vaší volby</string>
+    <string name="settings_license_core">Jádro v Rustu a jeho knihovny</string>
+    <string name="settings_license_core_text">MIT nebo Apache-2.0 a licence s nimi slučitelné</string>
+    <string name="settings_license_androidx">AndroidX, Jetpack Compose, Material 3, WorkManager</string>
+    <string name="settings_license_kotlin">Kotlin, kotlinx.coroutines, kotlinx.serialization</string>
+    <string name="settings_license_apache">Apache-2.0</string>
+    <string name="settings_license_font">Písmo Liberation Sans</string>
+    <string name="settings_license_font_text">SIL Open Font License 1.1</string>
+
+    <!-- Vstup do synchronizace z Nastavení -->
+    <string name="settings_sync_open">Synchronizace WebDAV</string>
+    <string name="settings_sync_desc">Adresa serveru, přihlášení, běh na pozadí</string>
+
+    <!-- Synchronizace: stav -->
+    <string name="settings_sync_section_status">Stav</string>
+    <string name="settings_sync_now">Synchronizovat teď</string>
+    <string name="settings_sync_status_running">Synchronizace probíhá…</string>
+    <string name="settings_sync_status_waiting">Čeká na připojení k síti…</string>
+    <string name="settings_sync_status_never">Synchronizace ještě neproběhla.</string>
+    <string name="settings_sync_status_done_at">Naposledy %1$s</string>
+    <string name="settings_sync_status_failed_at">Selhala %1$s</string>
+    <string name="settings_sync_status_plan">První synchronizace čeká na potvrzení plánu.</string>
+    <string name="settings_sync_status_held">Hromadné mazání čeká na potvrzení.</string>
+    <string name="settings_sync_status_not_configured">Synchronizace není úplně nastavená.</string>
+    <string name="settings_sync_background_on">Na pozadí každých %1$s, při jakémkoli připojení.</string>
+    <string name="settings_sync_background_on_wifi">Na pozadí každých %1$s, jen přes Wi-Fi.</string>
+    <string name="settings_sync_background_off">Na pozadí se nesynchronizuje, jen tlačítkem.</string>
+    <string name="settings_sync_summary_none">Beze změn: vault i server jsou stejné.</string>
+    <string name="settings_sync_summary_uploaded">Nahráno: %1$d</string>
+    <string name="settings_sync_summary_downloaded">Staženo: %1$d</string>
+    <string name="settings_sync_summary_merged">Sloučeno: %1$d</string>
+    <string name="settings_sync_summary_deleted">Smazáno: %1$d</string>
+    <string name="settings_sync_summary_conflicts">Konflikty: %1$d</string>
+    <string name="settings_sync_summary_errors">Chyby: %1$d</string>
+    <string name="settings_sync_summary_trash">Vysypáno z koše: %1$d</string>
+    <string name="settings_sync_conflicts_title">Konflikty</string>
+    <string name="settings_sync_conflicts_desc">Soubor se změnil na obou stranách. Druhá verze je uložená jako kopie vedle něj; porovnejte je a kopii smažte.</string>
+    <string name="settings_sync_errors_title">Chyby</string>
+    <string name="settings_sync_more">a dalších %1$d</string>
+
+    <!-- Synchronizace: plán první synchronizace a mazání -->
+    <string name="settings_sync_plan_title">Plán první synchronizace</string>
+    <string name="settings_sync_plan_desc">S tímto serverem se vault ještě nesynchronizoval. Zkontrolujte, co se stane, a potvrďte to.</string>
+    <string name="settings_sync_plan_empty">Vault i server jsou stejné, nic se nepřenese.</string>
+    <string name="settings_sync_plan_upload">Nahraje se na server (%1$d)</string>
+    <string name="settings_sync_plan_download">Stáhne se do zařízení (%1$d)</string>
+    <string name="settings_sync_plan_merge">Porovná nebo sloučí se (%1$d)</string>
+    <string name="settings_sync_plan_delete_remote">Smaže se na serveru (%1$d)</string>
+    <string name="settings_sync_plan_delete_local">Smaže se v zařízení, kopie do .samar/sync-trash (%1$d)</string>
+    <string name="settings_sync_plan_other">Ostatní (%1$d)</string>
+    <string name="settings_sync_plan_approve">Potvrdit a synchronizovat</string>
+    <string name="settings_sync_deletes_title">Mazání čeká na potvrzení</string>
+    <string name="settings_sync_deletes_desc">Synchronizace by smazala %1$d souborů najednou (na serveru nebo v zařízení). Častěji je to chyba (prázdný server, jiná složka) než záměr.</string>
+    <string name="settings_sync_deletes_confirm">Smazat</string>
+    <string name="settings_sync_deletes_keep">Ponechat soubory</string>
+
+    <!-- Synchronizace: nastavení -->
+    <string name="settings_sync_section_vault">Vault</string>
+    <string name="settings_sync_vault">Synchronizovaný vault</string>
+    <string name="settings_sync_vault_none">Žádný. Otevřete vault, který se má synchronizovat.</string>
+    <string name="settings_sync_vault_other">Synchronizace je nastavená pro jiný vault (%1$s). Uložením se přepne na otevřený vault.</string>
+    <string name="settings_sync_section_server">Server WebDAV</string>
+    <string name="settings_sync_url">Adresa WebDAV</string>
+    <string name="settings_sync_url_hint">https://dav.example.ts.net/projekty/</string>
+    <string name="settings_sync_url_desc">Složka na serveru, do které se vault synchronizuje.</string>
+    <string name="settings_sync_user">Uživatel</string>
+    <string name="settings_sync_user_hint">user@user.abc</string>
+    <string name="settings_sync_password">Heslo</string>
+    <string name="settings_sync_password_desc">U Nextcloudu heslo aplikace. Heslo se uloží zašifrované klíčem v úložišti klíčů Androidu, nikdy do config.toml.</string>
+    <string name="settings_sync_allow_http">Povolit nešifrované http://</string>
+    <string name="settings_sync_allow_http_desc">Jen pro server v důvěryhodné síti (např. Tailscale). Heslo i soubory pak jdou bez TLS.</string>
+    <string name="settings_sync_section_encryption">Šifrování</string>
+    <string name="settings_sync_encrypt">Šifrovat obsah souborů</string>
+    <string name="settings_sync_encrypt_desc">Obsah se před nahráním zašifruje heslem šifrování; názvy souborů zůstanou vidět. Všechna zařízení musí mít stejné heslo. Při jeho ztrátě nejdou soubory na serveru přečíst.</string>
+    <string name="settings_sync_passphrase">Heslo šifrování (aspoň 8 znaků)</string>
+    <string name="settings_sync_section_background">Na pozadí</string>
+    <string name="settings_sync_interval">Automaticky</string>
+    <string name="settings_sync_interval_off">Jen ručně</string>
+    <string name="settings_sync_interval_minutes">%1$d min</string>
+    <string name="settings_sync_interval_hours">%1$d h</string>
+    <string name="settings_sync_wifi_only">Jen přes Wi-Fi</string>
+    <string name="settings_sync_wifi_only_desc">Na pozadí jen v neměřené síti. Tlačítko „Synchronizovat teď“ funguje vždy.</string>
+    <string name="settings_sync_secret_stored">Uloženo, nové heslo ho nahradí</string>
+    <string name="settings_sync_secret_empty">Není uložené</string>
+    <string name="settings_sync_secret_show">Ukázat</string>
+    <string name="settings_sync_secret_hide">Skrýt</string>
+    <string name="settings_sync_secret_forget">Odebrat uložené heslo</string>
+    <string name="settings_sync_saved">Nastavení synchronizace je uložené.</string>
+    <string name="settings_sync_saved_warnings">Uloženo, ale nastavení hlásí: %1$s</string>
+    <string name="settings_sync_save_failed">Nepodařilo se uložit: %1$s</string>
+
+    <!-- Synchronizace: chybějící nastavení -->
+    <string name="settings_sync_problem_no_vault">Není vybraný vault.</string>
+    <string name="settings_sync_problem_no_url">Chybí adresa WebDAV.</string>
+    <string name="settings_sync_problem_bad_url">Adresa musí začínat https:// (nebo http:// s povolením níže).</string>
+    <string name="settings_sync_problem_http">Adresa začíná http://, ale nešifrované spojení není povolené.</string>
+    <string name="settings_sync_problem_no_user">Chybí uživatel.</string>
+    <string name="settings_sync_problem_no_password">Chybí heslo.</string>
+    <string name="settings_sync_problem_no_passphrase">Šifrování je zapnuté, ale chybí heslo šifrování.</string>
+    <string name="settings_sync_problem_short_passphrase">Heslo šifrování musí mít aspoň 8 znaků.</string>
+
+    <!-- Vykreslení obrázků (ui/render) -->
+    <string name="settings_render_mermaid">Diagram Mermaid: %1$s</string>
+    <string name="settings_render_math">Vzorec: %1$s</string>
+    <string name="settings_render_zoom">zvětšit</string>
+    <string name="settings_render_loading">Vykresluje se…</string>
+    <string name="settings_render_failed">Obrázek se nepodařilo vykreslit.</string>
 </resources>

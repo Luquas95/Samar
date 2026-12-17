@@ -1,8 +1,114 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Balík C (ui/search): rychlé přepínání, hledání, odkazy, tagy. -->
+<!-- Balík C (ui/search): rychlé přepínání, hledání, odkazy, tagy, vlastnosti. -->
 <resources>
     <string name="search_title_quick_switch">Rychlé přepínání</string>
     <string name="search_title_search">Hledání</string>
     <string name="search_title_links">Odkazy</string>
     <string name="search_title_tags">Tagy</string>
+
+    <!-- Společné -->
+    <string name="search_loading">Načítá se</string>
+    <string name="search_error_no_vault">Není otevřený žádný vault.</string>
+    <string name="search_error_conflict">Poznámku mezitím změnil jiný program. Načtěte ji znovu a zkuste to ještě jednou.</string>
+    <string name="search_action_clear_query">Smazat dotaz</string>
+    <string name="search_action_refresh">Obnovit</string>
+    <string name="search_action_open_note">Otevřít poznámku</string>
+    <string name="search_action_open_line">Otevřít na řádku %1$d</string>
+    <string name="search_action_open_web">Otevřít v prohlížeči</string>
+    <string name="search_action_create">Založit</string>
+    <string name="search_line">Řádek %1$d</string>
+    <string name="search_line_with_target">Řádek %1$d · %2$s</string>
+    <plurals name="search_result_count">
+        <item quantity="one">%1$d výsledek</item>
+        <item quantity="few">%1$d výsledky</item>
+        <item quantity="many">%1$d výsledku</item>
+        <item quantity="other">%1$d výsledků</item>
+    </plurals>
+    <plurals name="search_note_count">
+        <item quantity="one">%1$d poznámka</item>
+        <item quantity="few">%1$d poznámky</item>
+        <item quantity="many">%1$d poznámky</item>
+        <item quantity="other">%1$d poznámek</item>
+    </plurals>
+
+    <!-- Rychlé přepínání -->
+    <string name="search_quick_switch_placeholder">Název nebo cesta poznámky</string>
+    <string name="search_quick_switch_recent">Naposledy otevřené</string>
+    <string name="search_quick_switch_no_recent">Zatím žádné nedávné poznámky</string>
+    <string name="search_quick_switch_no_recent_detail">Začněte psát název poznámky. Otevřené poznámky se tu pak objeví.</string>
+    <string name="search_quick_switch_no_results">Žádná poznámka neodpovídá „%1$s“.</string>
+    <string name="search_action_clear_recent">Vymazat</string>
+    <string name="search_action_remove_recent">Odebrat %1$s z nedávných</string>
+
+    <!-- Hledání -->
+    <string name="search_search_placeholder">Hledat v textu poznámek</string>
+    <string name="search_search_empty">Hledání v celém vaultu</string>
+    <string name="search_search_empty_detail">Hledá se v názvech i textu, bez ohledu na diakritiku a velikost písmen.</string>
+    <string name="search_search_history">Poslední hledání</string>
+    <string name="search_search_too_short">Napište aspoň %1$d znaky.</string>
+    <string name="search_search_no_results">Nic nenalezeno pro „%1$s“.</string>
+    <string name="search_search_no_results_detail">Zkuste jiné nebo kratší slovo.</string>
+    <string name="search_action_clear_history">Vymazat</string>
+    <string name="search_action_use_query">Hledat znovu</string>
+    <string name="search_action_remove_query">Odebrat hledání %1$s</string>
+
+    <!-- Odkazy -->
+    <string name="search_links_title">Odkazy: %1$s</string>
+    <string name="search_links_backlinks">Zpětné</string>
+    <string name="search_links_outgoing">Odchozí</string>
+    <string name="search_links_properties">Vlastnosti</string>
+    <string name="search_links_tab_count">%1$s (%2$d)</string>
+    <string name="search_links_no_backlinks">Na poznámku nic neodkazuje.</string>
+    <string name="search_links_no_backlinks_detail">Zpětné odkazy se objeví, jakmile jiná poznámka odkáže sem.</string>
+    <string name="search_links_no_outgoing">Poznámka nemá žádné odkazy.</string>
+    <string name="search_links_no_outgoing_detail">Odkazy se píšou jako [[Název poznámky]].</string>
+    <string name="search_links_section_notes">Poznámky</string>
+    <string name="search_links_section_missing">Neexistující cíle</string>
+    <string name="search_links_section_attachments">Přílohy</string>
+    <string name="search_links_section_external">Web</string>
+    <string name="search_links_embed">Vložené</string>
+    <string name="search_links_missing_note">Poznámka neexistuje, klepnutím ji založíte</string>
+    <string name="search_links_missing_attachment">Příloha neexistuje</string>
+    <string name="search_links_create_title">Založit poznámku?</string>
+    <string name="search_links_create_text">Poznámka %1$s zatím neexistuje. Založit ji a otevřít?</string>
+
+    <!-- Vlastnosti -->
+    <string name="search_property_none">Poznámka nemá žádné vlastnosti.</string>
+    <string name="search_property_add">Přidat vlastnost</string>
+    <string name="search_property_edit">Upravit vlastnost %1$s</string>
+    <string name="search_property_remove">Odebrat vlastnost</string>
+    <string name="search_property_key">Název</string>
+    <string name="search_property_key_exists">Vlastnost s tímto názvem už existuje.</string>
+    <string name="search_property_key_invalid">Název nesmí obsahovat dvojtečku.</string>
+    <string name="search_property_kind">Typ</string>
+    <string name="search_property_kind_text">Text</string>
+    <string name="search_property_kind_number">Číslo</string>
+    <string name="search_property_kind_date">Datum</string>
+    <string name="search_property_kind_list">Seznam</string>
+    <string name="search_property_kind_checkbox">Zaškrtávátko</string>
+    <string name="search_property_value">Hodnota</string>
+    <string name="search_property_empty_value">(prázdné)</string>
+    <string name="search_property_list_hint">Položky oddělte čárkou.</string>
+    <string name="search_property_date_placeholder">RRRR-MM-DD</string>
+    <string name="search_property_today">Dnes</string>
+    <string name="search_property_checked">zaškrtnuto</string>
+    <string name="search_property_unchecked">nezaškrtnuto</string>
+    <string name="search_property_invalid">Vlastnosti nejde upravit</string>
+    <string name="search_property_invalid_detail">Frontmatter poznámky obsahuje chybu YAML. Opravte ho v editoru.</string>
+    <string name="search_property_save_failed">Vlastnost se neuložila</string>
+
+    <!-- Tagy -->
+    <string name="search_tags_filter">Filtrovat tagy</string>
+    <string name="search_tags_none">Ve vaultu nejsou žádné tagy.</string>
+    <string name="search_tags_none_detail">Tag se píše jako #projekt nebo do vlastnosti tags.</string>
+    <string name="search_tags_no_match">Žádný tag neodpovídá „%1$s“.</string>
+    <string name="search_tags_pick">Vyberte tag vlevo.</string>
+    <string name="search_tags_notes_with">Poznámky s #%1$s</string>
+    <string name="search_tags_no_notes">Žádná poznámka nemá tag #%1$s.</string>
+    <string name="search_tags_all">Všechny tagy</string>
+    <string name="search_tags_expanded">rozbaleno</string>
+    <string name="search_tags_collapsed">sbaleno</string>
+    <string name="search_action_show_tag">Ukázat poznámky s tagem %1$s</string>
+    <string name="search_action_expand_tag">Rozbalit %1$s</string>
+    <string name="search_action_collapse_tag">Sbalit %1$s</string>
 </resources>

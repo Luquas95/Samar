@@ -3,4 +3,153 @@
 <resources>
     <string name="vault_title_picker">Vault</string>
     <string name="vault_title_files">Soubory</string>
+
+    <!-- Oprávnění -->
+    <string name="vault_permission_title">Samar potřebuje přístup k souborům</string>
+    <string name="vault_permission_text">Poznámky jsou obyčejné soubory .md ve sdíleném úložišti, aby je mohly číst i jiné aplikace a synchronizace. Povolte proto v nastavení systému volbu „Přístup ke všem souborům“ (Povolit přístup ke správě všech souborů).</string>
+    <string name="vault_permission_text_legacy">Poznámky jsou obyčejné soubory .md ve sdíleném úložišti, aby je mohly číst i jiné aplikace a synchronizace. Povolte proto aplikaci přístup k souborům.</string>
+    <string name="vault_permission_grant">Udělit oprávnění</string>
+    <string name="vault_permission_denied">Oprávnění zatím není udělené. Bez něj Samar vault neotevře.</string>
+    <string name="vault_permission_app_settings">Otevřít nastavení aplikace</string>
+
+    <!-- Výběr vaultu -->
+    <string name="vault_picker_recent">Naposledy otevřené</string>
+    <string name="vault_picker_browse">Procházet úložiště</string>
+    <string name="vault_picker_recent_empty">Zatím žádný vault</string>
+    <string name="vault_picker_recent_empty_text">Vault je složka s poznámkami. Vyberte existující složku, nebo založte novou.</string>
+    <string name="vault_picker_unavailable">Složka nenalezena</string>
+    <string name="vault_picker_remove_recent">Odebrat %1$s ze seznamu</string>
+    <string name="vault_picker_open_label">otevřít vault</string>
+    <string name="vault_picker_enter_label">otevřít složku</string>
+    <string name="vault_picker_up">Nadřazená složka</string>
+    <string name="vault_picker_storage">Úložiště</string>
+    <string name="vault_picker_no_subfolders">Složka nemá žádné podsložky</string>
+    <string name="vault_picker_choose_folder">Vyberte složku vaultu</string>
+    <string name="vault_picker_open_here">Otevřít „%1$s“ jako vault</string>
+    <string name="vault_picker_looks_like_vault">Vypadá jako vault</string>
+    <string name="vault_picker_opening">Otevírám vault %1$s…</string>
+    <string name="vault_picker_root_not_allowed">Celé úložiště nejde otevřít jako vault. Vyberte v něm složku.</string>
+    <string name="vault_picker_create_and_open">Založit a otevřít jako vault</string>
+    <string name="vault_picker_create_only">Jen založit složku</string>
+    <string name="vault_loading_folders">Načítám složky…</string>
+
+    <!-- Strom -->
+    <string name="vault_loading_tree">Načítám vault…</string>
+    <string name="vault_tree_error">Strom souborů nejde načíst</string>
+    <string name="vault_tree_empty">Vault je prázdný</string>
+    <string name="vault_tree_empty_text">Založte první poznámku, nebo stáhněte poznámky synchronizací.</string>
+    <string name="vault_state_expanded">rozbaleno</string>
+    <string name="vault_state_collapsed">sbaleno</string>
+    <string name="vault_click_expand">rozbalit</string>
+    <string name="vault_click_collapse">sbalit</string>
+    <string name="vault_click_open">otevřít</string>
+    <string name="vault_click_open_external">otevřít v jiné aplikaci</string>
+    <string name="vault_long_click_menu">nabídka akcí</string>
+    <string name="vault_kind_folder">Složka</string>
+    <string name="vault_kind_note">Poznámka</string>
+    <string name="vault_kind_document">Dokument</string>
+    <string name="vault_kind_attachment">Příloha</string>
+    <string name="vault_folder_root">Kořen vaultu</string>
+    <string name="vault_warnings_show">zobrazit varování</string>
+    <string name="vault_warnings_title">Varování nastavení</string>
+    <plurals name="vault_warnings_banner">
+        <item quantity="one">Nastavení vaultu má %d varování</item>
+        <item quantity="few">Nastavení vaultu má %d varování</item>
+        <item quantity="many">Nastavení vaultu má %d varování</item>
+        <item quantity="other">Nastavení vaultu má %d varování</item>
+    </plurals>
+
+    <!-- Panel a nabídka -->
+    <string name="vault_nav_search">Hledat</string>
+    <string name="vault_nav_quick_switch">Rychlé otevření poznámky</string>
+    <string name="vault_nav_tasks">Úkoly</string>
+    <string name="vault_nav_calendar">Kalendář</string>
+    <string name="vault_nav_tags">Tagy</string>
+    <string name="vault_nav_settings">Nastavení</string>
+    <string name="vault_menu_more">Další možnosti</string>
+    <string name="vault_action_new_note">Nová poznámka</string>
+    <string name="vault_action_new_folder">Nová složka</string>
+    <string name="vault_action_new_note_here">Nová poznámka ve složce</string>
+    <string name="vault_action_new_folder_here">Nová podsložka</string>
+    <string name="vault_action_open">Otevřít</string>
+    <string name="vault_action_open_external">Otevřít v jiné aplikaci</string>
+    <string name="vault_action_links">Odkazy</string>
+    <string name="vault_action_rename">Přejmenovat</string>
+    <string name="vault_action_move">Přesunout</string>
+    <string name="vault_action_trash">Smazat do koše</string>
+    <string name="vault_action_create">Vytvořit</string>
+    <string name="vault_action_sort">Řazení</string>
+    <string name="vault_action_collapse_all">Sbalit vše</string>
+    <string name="vault_action_refresh">Obnovit</string>
+    <string name="vault_action_rebuild_index">Sestavit index znovu</string>
+    <string name="vault_action_close_vault">Zavřít vault</string>
+    <string name="vault_sort_name_asc">Podle jména (A–Z)</string>
+    <string name="vault_sort_name_desc">Podle jména (Z–A)</string>
+    <string name="vault_sort_modified">Podle poslední změny</string>
+    <string name="vault_open_with">Otevřít v aplikaci</string>
+    <string name="vault_open_external_failed">Soubor nejde otevřít: žádná aplikace ho neumí zobrazit.</string>
+
+    <!-- Dialogy -->
+    <string name="vault_dialog_in_folder">Ve složce: %1$s</string>
+    <string name="vault_field_note_name">Jméno poznámky</string>
+    <string name="vault_field_folder_name">Jméno složky</string>
+    <string name="vault_field_name">Jméno</string>
+    <string name="vault_move_title">Přesunout „%1$s“</string>
+    <string name="vault_move_no_targets">Není kam přesunout: vault nemá jinou složku.</string>
+    <string name="vault_confirm_rename_title">Přejmenovat a přepsat odkazy?</string>
+    <string name="vault_confirm_move_title">Přesunout a přepsat odkazy?</string>
+    <string name="vault_confirm_rename_paths">%1$s → %2$s</string>
+    <plurals name="vault_confirm_rename_changes">
+        <item quantity="one">Odkazy se změní v %d poznámce:</item>
+        <item quantity="few">Odkazy se změní ve %d poznámkách:</item>
+        <item quantity="many">Odkazy se změní v %d poznámky:</item>
+        <item quantity="other">Odkazy se změní v %d poznámkách:</item>
+    </plurals>
+    <string name="vault_confirm_rename_ambiguous">Tyto odkazy by po změně mohly vést jinam (stejné jméno je i jinde):</string>
+    <string name="vault_confirm_rename_update_links">Přepsat odkazy v ostatních poznámkách</string>
+    <plurals name="vault_more_items">
+        <item quantity="one">… a %d další</item>
+        <item quantity="few">… a %d další</item>
+        <item quantity="many">… a %d dalších</item>
+        <item quantity="other">… a %d dalších</item>
+    </plurals>
+    <string name="vault_trash_title">Smazat do koše?</string>
+    <string name="vault_trash_text">„%1$s“ se přesune do koše vaultu (.samar/trash), odkud jde vrátit.</string>
+    <string name="vault_trash_folder_text">Složka „%1$s“ se přesune do koše vaultu (.samar/trash) včetně celého obsahu. Odtud jde vrátit.</string>
+    <string name="vault_rebuild_text">Index (cache pro hledání, odkazy a úkoly) se zahodí a sestaví znovu z poznámek. U velkého vaultu to chvíli trvá. Poznámky se nemění.</string>
+    <string name="vault_rebuild_confirm">Sestavit</string>
+    <string name="vault_import_title">Uložit do vaultu</string>
+    <string name="vault_import_folder">Složka</string>
+    <string name="vault_import_confirm">Uložit a otevřít</string>
+    <string name="vault_share_title">Sdílený text</string>
+    <string name="vault_share_new_note">Uložit jako novou poznámku</string>
+    <string name="vault_share_append_daily">Připojit k dnešní denní poznámce</string>
+
+    <!-- Kontrola jmen a chyby -->
+    <string name="vault_name_empty">Zadejte jméno.</string>
+    <string name="vault_name_reserved">Jména „.“ a „..“ nejde použít.</string>
+    <string name="vault_name_hidden">Jméno nesmí začínat tečkou (skrytý soubor).</string>
+    <string name="vault_name_forbidden">Jméno nesmí obsahovat znaky / \\ : * ? \" &lt; &gt; |</string>
+    <string name="vault_name_too_long">Jméno je příliš dlouhé.</string>
+    <string name="vault_name_exists">Položka s tímto jménem už existuje. Navrhuji jiné jméno.</string>
+    <string name="vault_folder_not_found">Složka neexistuje.</string>
+    <string name="vault_folder_not_readable">Složku nejde přečíst. Zkontrolujte oprávnění „Přístup ke všem souborům“.</string>
+    <string name="vault_folder_exists">Složka s tímto jménem už existuje.</string>
+    <string name="vault_folder_create_failed">Složku se nepodařilo založit.</string>
+    <string name="vault_import_unreadable">Soubor se nepodařilo přečíst.</string>
+    <string name="vault_import_not_text">Soubor není text v UTF-8, do vaultu ho nejde uložit jako poznámku.</string>
+    <string name="vault_import_too_large">Soubor je příliš velký (víc než 10 MB).</string>
+    <string name="vault_save_conflict">Soubor mezitím změnil jiný program. Otevřete ho a zkuste to znovu.</string>
+    <string name="vault_template_failed">Šablonu se nepodařilo použít: %1$s</string>
+    <string name="vault_error_with_hint">%1$s %2$s</string>
+
+    <!-- Oznámení -->
+    <string name="vault_trashed">„%1$s“ je v koši.</string>
+    <string name="vault_index_rebuilt">Index je sestavený znovu.</string>
+    <plurals name="vault_links_updated">
+        <item quantity="one">Odkazy přepsány v %d poznámce.</item>
+        <item quantity="few">Odkazy přepsány ve %d poznámkách.</item>
+        <item quantity="many">Odkazy přepsány v %d poznámky.</item>
+        <item quantity="other">Odkazy přepsány v %d poznámkách.</item>
+    </plurals>
 </resources>

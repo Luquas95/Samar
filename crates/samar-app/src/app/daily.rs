@@ -38,25 +38,14 @@ pub(crate) struct Calendar {
     month_note: bool,
 }
 
-/// První den období, do kterého patří `date` (týden začíná pondělím).
+/// První den období, do kterého patří `date` (týden začíná pondělím); `Period::start`.
 pub(crate) fn period_start(period: Period, date: NaiveDate) -> NaiveDate {
-    match period {
-        Period::Day => date,
-        Period::Week => date.week(Weekday::Mon).first_day(),
-        Period::Month => date.with_day(1).unwrap_or(date),
-    }
+    period.start(date)
 }
 
-/// Cesta poznámky období od kořene vaultu (`Denní/2026-11-12.md`).
+/// Cesta poznámky období od kořene vaultu (`Denní/2026-11-12.md`); `samar_template::periodic_path`.
 pub(crate) fn periodic_path(notes: &PeriodicNotes, period: Period, date: NaiveDate) -> String {
-    let start = period_start(period, date).and_time(NaiveTime::MIN);
-    let name = samar_template::format_date(start, &notes.format);
-    let name = name.trim_matches('/');
-    if notes.folder.is_empty() {
-        format!("{name}.md")
-    } else {
-        format!("{}/{name}.md", notes.folder)
-    }
+    samar_template::periodic_path(notes, period, date)
 }
 
 fn today() -> NaiveDate {
@@ -306,38 +295,6 @@ mod tests {
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
-    }
-
-    #[test]
-    fn paths_use_the_period_start_and_format() {
-        let notes = |folder: &str, format: &str| PeriodicNotes {
-            folder: folder.into(),
-            format: format.into(),
-            template: None,
-        };
-        let day = date(2026, 11, 12);
-        assert_eq!(
-            periodic_path(&notes("", "YYYY-MM-DD"), Period::Day, day),
-            "2026-11-12.md"
-        );
-        assert_eq!(
-            periodic_path(&notes("Deník", "YYYY/MM/D. M."), Period::Day, day),
-            "Deník/2026/11/12. 11..md"
-        );
-        assert_eq!(
-            periodic_path(&notes("Týdny", "GGGG-[W]WW"), Period::Week, day),
-            "Týdny/2026-W46.md"
-        );
-        assert_eq!(period_start(Period::Week, day), date(2026, 11, 9));
-        assert_eq!(
-            periodic_path(&notes("", "YYYY-MM"), Period::Month, day),
-            "2026-11.md"
-        );
-        // Týden přes přelom roku patří do ISO roku pondělí.
-        assert_eq!(
-            periodic_path(&notes("", "GGGG-[W]WW"), Period::Week, date(2027, 1, 3)),
-            "2026-W53.md"
-        );
     }
 
     #[test]

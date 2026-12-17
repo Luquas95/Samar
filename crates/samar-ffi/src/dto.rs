@@ -427,7 +427,7 @@ pub struct TaskQueryResult {
 pub struct PeriodicNoteDto {
     pub path: String,
     pub exists: bool,
-    /// Šablona z `[daily-notes] template` apod.
+    /// Šablona z `[daily-notes] template` (`[weekly-notes]`, `[monthly-notes]`), je-li.
     pub template: Option<String>,
 }
 
@@ -435,9 +435,10 @@ pub struct PeriodicNoteDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarMonthDto {
-    /// Dny měsíce (`YYYY-MM-DD`), které mají denní poznámku.
+    /// Dny mřížky měsíce (`YYYY-MM-DD`; 6 týdnů od pondělí, tedy i okrajové dny sousedních
+    /// měsíců), které mají denní poznámku. Vzestupně.
     pub days: Vec<String>,
-    /// Pondělí týdnů (z mřížky měsíce), které mají týdenní poznámku.
+    /// Pondělí týdnů z mřížky měsíce, které mají týdenní poznámku.
     pub weeks: Vec<String>,
     /// Má měsíc měsíční poznámku?
     pub month: bool,
@@ -452,7 +453,7 @@ pub struct TemplateQuestionDto {
     pub kind: String,
     /// Klíč odpovědi v `answersJson` funkce `renderTemplate()`.
     pub key: String,
-    /// Otázka k zobrazení.
+    /// Otázka k zobrazení (u `select` je „Vyber“ jako na desktopu).
     pub label: String,
     pub options: Vec<String>,
 }

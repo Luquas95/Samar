@@ -62,7 +62,7 @@ fn block_name(block: &LineBlock) -> &'static str {
     }
 }
 
-/// Rozpracovaný blok k vykreslení (ohrada ```` ```mermaid ```` nebo ```` ```math ````).
+/// Rozpracovaný blok k vykreslení (ohrada ```` ```mermaid ````, ```` ```math ```` nebo `$$`).
 struct OpenBlock {
     kind: &'static str,
     start_line: usize,
@@ -72,8 +72,10 @@ struct OpenBlock {
 /// `highlight()`: celý text po řádcích (`samar_md::analyze_line`, stav se přenáší mezi řádky).
 /// Pozice jsou v UTF-16 v celém textu.
 ///
-/// Bloky matematiky `$$…$$` (bez ohrady ```` ```math ````) zatím do `blocks` nepatří, viz
-/// `android/PLAN.md` (balík R).
+/// Bloky k vykreslení (`blocks`) jsou ohrady ```` ```mermaid ````, ```` ```math ```` a bloky
+/// matematiky `$$` na samostatných řádcích: jádro hlásí řádek `$$` jako úvodní ohradu jazyka
+/// `math` (`samar_md::MATH_LANGUAGE`, ADR 0033) a druhý `$$` jako závěrečnou, stejně jako na
+/// desktopu. Neuzavřený blok na konci textu se nehlásí.
 pub fn highlight(text: &str) -> HighlightResult {
     let mut out = HighlightResult::default();
     let mut state = State::Normal;
@@ -326,6 +328,27 @@ mod tests {
         assert_eq!(block.kind, "mermaid");
         assert_eq!((block.start_line, block.end_line), (1, 4));
         assert_eq!(block.source, "graph TD\nA-->B");
+    }
+
+    #[test]
+    fn display_math_blocks_become_render_blocks() {
+        let text = "úvod\n$$\n\\frac{a}{b}\n+ c\n$$\n```math\nx^2\n```\n$$\nneuzavřený";
+        let result = highlight(text);
+        let blocks: Vec<(&str, usize, usize, &str)> = result
+            .blocks
+            .iter()
+            .map(|b| (b.kind.as_str(), b.start_line, b.end_line, b.source.as_str()))
+            .collect();
+        assert_eq!(
+            blocks,
+            [
+                ("math", 1, 4, "\\frac{a}{b}\n+ c"),
+                ("math", 5, 7, "x^2"),
+            ]
+        );
+        let open = result.lines.iter().find(|l| l.line == 1).expect("ohrada");
+        assert_eq!(open.block.as_deref(), Some("fence-open"));
+        assert_eq!(open.code_language.as_deref(), Some("math"));
     }
 
     #[test]

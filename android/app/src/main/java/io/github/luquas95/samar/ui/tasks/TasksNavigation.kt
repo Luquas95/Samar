@@ -3,9 +3,7 @@ package io.github.luquas95.samar.ui.tasks
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
-import androidx.compose.ui.res.stringResource
-import io.github.luquas95.samar.R
-import io.github.luquas95.samar.ui.common.PlaceholderScreen
+import androidx.navigation.toRoute
 import io.github.luquas95.samar.ui.navigation.Route
 
 /**
@@ -13,7 +11,48 @@ import io.github.luquas95.samar.ui.navigation.Route
  * této funkce a soubory ve svém adresáři. Parametry cíle: `entry.toRoute<Route.X>()`.
  */
 fun NavGraphBuilder.tasksGraph(navController: NavHostController) {
-    composable<Route.Tasks> { PlaceholderScreen(stringResource(R.string.tasks_title)) }
-    composable<Route.Calendar> { PlaceholderScreen(stringResource(R.string.tasks_title_calendar)) }
-    composable<Route.InsertTemplate> { PlaceholderScreen(stringResource(R.string.tasks_title_template)) }
+    val openNote: (String, Int?) -> Unit = { path, line -> navController.navigate(Route.Editor(path, line)) }
+
+    composable<Route.Tasks> {
+        TasksScreen(
+            onBack = { navController.navigateUp() },
+            onOpenNote = openNote,
+            onOpenCalendar = {
+                // Z Úkolů do Kalendáře a zpět bez hromadění obrazovek v zásobníku.
+                if (!navController.popBackStack(Route.Calendar, inclusive = false)) {
+                    navController.navigate(Route.Calendar) { launchSingleTop = true }
+                }
+            },
+        )
+    }
+    composable<Route.Calendar> {
+        CalendarScreen(
+            onBack = { navController.navigateUp() },
+            onOpenNote = openNote,
+            onOpenTasks = {
+                if (!navController.popBackStack(Route.Tasks, inclusive = false)) {
+                    navController.navigate(Route.Tasks) { launchSingleTop = true }
+                }
+            },
+        )
+    }
+    composable<Route.InsertTemplate> { entry ->
+        val route = entry.toRoute<Route.InsertTemplate>()
+        InsertTemplateScreen(
+            notePath = route.path,
+            onBack = { navController.navigateUp() },
+            onDeliver = { text, cursor ->
+                // Dohoda s balíkem B: editor si text vyzvedne ze svého savedStateHandle.
+                navController.previousBackStackEntry?.savedStateHandle?.let { handle ->
+                    handle[InsertTemplateViewModel.TEMPLATE_TEXT] = text
+                    if (cursor != null) {
+                        handle[InsertTemplateViewModel.TEMPLATE_CURSOR] = cursor
+                    } else {
+                        handle.remove<Int>(InsertTemplateViewModel.TEMPLATE_CURSOR)
+                    }
+                }
+                navController.popBackStack()
+            },
+        )
+    }
 }
