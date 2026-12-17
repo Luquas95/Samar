@@ -1,7 +1,7 @@
 # Samar
 
 Nativní Markdown poznámkový nástroj v Rustu (Iced), alternativa k Obsidianu bez pluginů.
-Primárně Linux, později Android. Komunikace, dokumentace, commity i issues jsou **česky**.
+Primárně Linux. Android dnes běží jako zkušební verze v Icedu (jen opravy); nová aplikace v Kotlinu nad jádrem v Rustu je rozpracovaná (ADR 0051). Komunikace, dokumentace, commity i issues jsou **česky**.
 
 ## Kde co najít
 
@@ -29,9 +29,15 @@ Před každým commitem musí projít fmt, clippy i testy. Stejné kontroly bě�
 
 - Na Iced smí záviset **jen** `samar-app`. Ostatní crates jsou čistá logika bez UI.
 - Zdrojem pravdy jsou `.md` soubory. SQLite index je jen cache a musí jít smazat a znovu sestavit (ADR 0004).
-- Každá funkce mimo jádro je **vypínatelný modul** se sekcí v Nastavení (ADR 0009). Vypnutý modul se neinicializuje.
+- Každá funkce mimo jádro je **vypínatelný modul** (registr v `samar-app/src/app/modules.rs`) a jeho volby mají sekci v Nastavení (ADR 0009, 0024). Vypnutý modul se nevykresluje a nespouští: hlídá to `module_on` v místě, kde se funkce ukazuje. Co je jádro, říká doplněk ADR 0009.
 - Nastavení = schéma voleb + `config.toml`. Nová volba vzniká záznamem ve schématu, UI se generuje (ADR 0010).
-- Žádný `unsafe`, žádný `unwrap()` mimo testy (workspace lints).
+- Žádný `unsafe`, žádný `unwrap()` ani `expect()` mimo testy. Hlídají to workspace lints:
+  `unsafe_code = "deny"` s jedinou povolenou výjimkou (`android_main` v `samar-app/src/lib.rs`,
+  nastavení proměnných prostředí na Androidu), `clippy::unwrap_used` a `clippy::expect_used`
+  = `"warn"` (v CI chyba díky `-D warnings`, v testech povolené přes `clippy.toml`; integrační
+  testy, benchmarky a ukázky je povolují atributem `#![allow]`). Zámky se zotavují z otrávení
+  (`unwrap_or_else(PoisonError::into_inner)`), regulární výrazy v mermaidu jdou přes `Pattern`.
+  Kopie ve `vendor/` pravidla workspace nemají.
 - Zásadní rozhodnutí (technologie, datový formát, veřejné API, licence) = nové ADR v `docs/adr/`.
 - Nová syntaxe = ukázka ve `fixtures/vault/` + test.
 - Závislosti: jen licence kompatibilní s MIT OR Apache-2.0. GPL a podobné předem konzultovat.

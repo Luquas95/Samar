@@ -1,6 +1,6 @@
 # 0039: Android: dotykové ovládání editoru a kompaktní rozložení; stav sestavení pro telefon
 
-- **Stav:** Přijato (sestavení APK zatím ne, viz Důsledky)
+- **Stav:** Přijato (sestavení APK zatím ne, viz Důsledky; vyřešilo [0041](0041-android-sestaveni.md), viz doplněk)
 - **Datum:** 2026-11-26
 
 ## Kontext
@@ -36,3 +36,12 @@ desktopu, část (sestavení, podpis, úložiště, klávesnice) potřebuje zař
   - Ověření dotyku, klávesnice a gest na skutečném telefonu (issue se štítkem `Test`).
 - Návrh dalšího postupu: nejdřív oddělit `samar-script` (QuickJS) a Wasm za funkce, které Android vypne, nebo dodat
   vazby `rquickjs`; pak `cdylib` s `android_main` (winit `android-native-activity`) a sestavení přes `cargo-ndk`.
+
+## Doplněk 2026-12-17
+
+Sestavení pro Android dnes funguje: [ADR 0041](0041-android-sestaveni.md) vyřešilo vazby QuickJS,
+`trash`, `rfd` a `android_main`, [ADR 0042](0042-android-ime.md) přešlo z `NativeActivity` na
+`GameActivity` kvůli IME. APK je ověřené na tabletu i telefonu; kontextové menu a lišta nad
+klávesnicí přibyly v #204. Vault je dál jen v úložišti aplikace (bez SAF). Další směr Androidu je
+aplikace v Kotlinu nad jádrem v Rustu ([ADR 0051](0051-android-kotlin-nad-jadrem-v-rustu.md),
+rozpracováno); tato verze dostává jen opravy.

@@ -29,3 +29,11 @@ Varianta 4.
 - Skripty nemají DOM, vrací popis UI (`ui.table`, `ui.progress`…), který Samar vykreslí nativně.
 - Sandbox: bez sítě a disku mimo vault, limity času a paměti, oprávnění rozšíření v konfiguraci.
 - Existující `dataviewjs` bloky nejsou přímo kompatibilní.
+
+## Doplněk 2026-12-17
+
+Záložní interpret `wasmi` Samar nepoužívá: rozšíření běží jen ve wasmtime
+(`samar_script::Extensions`, [ADR 0032](0032-wasm-rozsireni.md)). `wasmi` je v `Cargo.lock` jen
+jako nepřímá závislost typstu. Bloky `dataviewjs` se od [ADR 0052](0052-bloky-dataview-a-templater.md)
+vykonávají přes vrstvu `dv.*` (část funkcí), takže věta o nekompatibilitě platí jen pro
+nepodporované funkce.

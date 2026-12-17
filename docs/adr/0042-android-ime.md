@@ -113,3 +113,11 @@ Pokud by se AndroidX ukázal jako příliš velký nebo nepřeložitelný bez Gr
   počítá okraje relativně k povrchu (při `setDecorFitsSystemWindows(true)` nulové).
 - Známé omezení: IME nevidí text editoru před místem, kde psaní začalo. Velké písmeno na začátku věty
   klávesnice pozná jen v rámci toho, co se napsalo od posledního klepnutí do editoru.
+
+## Doplněk 2026-12-17
+
+- `packaging/android/maven.lock` má dnes **28** artefaktů, ne 27.
+- Ruční test #109 (2026-12-17) ukázal, že rozepsané slovo (preedit) v editoru vidět není, i když
+  klávesnice nabízí návrhy. Diktování zůstává neověřené (#117).
+- Po vydání aplikace v Kotlinu ([ADR 0051](0051-android-kotlin-nad-jadrem-v-rustu.md)) tuto ADR
+  nahradí nativní IME Androidu.

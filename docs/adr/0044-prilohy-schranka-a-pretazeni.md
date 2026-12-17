@@ -1,6 +1,6 @@
 # 0044: Přílohy: obrázek ze schránky přes `wl-paste`, přetažení souborů úpravou winitu na Waylandu
 
-- **Stav:** Navrženo
+- **Stav:** Přijato (2026-12-17)
 - **Datum:** 2026-12-16
 - **Souvisí:** [0035](0035-bloky-sloupce-osa-statblock-a-mapy.md), [0042](0042-android-ime.md), issue #216
 
@@ -43,3 +43,10 @@ a pošle se `DroppedFile` pro každý místní soubor (`file://` s prázdným ho
 - Při povýšení winitu je potřeba úpravu přenést (nebo zahodit, až ji winit bude mít sám).
 - Obrázky z internetu se stahují jen s výslovnou globální volbou `images.network` (jako dlaždice
   map, ADR 0035).
+
+## Doplněk 2026-12-17
+
+Rozhodnutí je implementované (#216, PR #245), proto stav **Přijato**: čtení obrázku ze schránky
+`system::clipboard_image` v `samar-app/src/system.rs`, ukládání v `samar_core::attachments`,
+přetažení v `vendor/winit/src/platform_impl/linux/wayland/dnd.rs`. Na Androidu vložení obrázku
+ani přetažení dál není.

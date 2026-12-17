@@ -14,7 +14,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0008](0008-licence.md) | Licence MIT OR Apache-2.0 | Přijato |
 | [0009](0009-vestavene-moduly.md) | Vestavěné vypínatelné moduly místo pluginů | Přijato |
 | [0010](0010-nastaveni.md) | Nastavení: `config.toml` + generovaný panel | Přijato |
-| [0011](0011-ikony-a-barvy-ve-stromu.md) | Ikony a barvy ve stromu v `.samar/tree.toml` | Přijato |
+| [0011](0011-ikony-a-barvy-ve-stromu.md) | Ikony a barvy ve stromu souborů v `.samar/tree.toml` | Přijato |
 | [0012](0012-live-preview-atributy-radku.md) | Live Preview skrývá syntaxi atributy řádku v jedné sazbě | Přijato |
 | [0013](0013-rezim-poznamky-cteni-a-current-view.md) | Režim je vlastnost poznámky; čtení je Live Preview bez zdroje a bez psaní | Přijato |
 | [0014](0014-odkazy-dotazy-na-pozadi-a-popupy.md) | Odkazy se rozpoznávají v indexu na pozadí, nabídky a náhledy jsou popupy přes editor | Přijato |
@@ -38,20 +38,20 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0032](0032-wasm-rozsireni.md) | Wasm rozšíření: komponenty podle WIT `samar:api` ve wasmtime, oprávnění v `config.toml`, bloky vracejí uzly jako `samar-js` | Přijato |
 | [0033](0033-matematika-typst-a-mitex.md) | Matematika: LaTeX se převádí `mitex` na typst, sází ho `typst` a vykreslí se do obrázku | Přijato |
 | [0034](0034-mermaid-scena-a-iced-canvas.md) | Mermaid: vlastní parser a layout, scéna kreslená přes Iced canvas, export SVG a PNG | Přijato |
-| [0035](0035-bloky-sloupce-osa-statblock-a-mapy.md) | Bloky `columns`, `timeline`, `statblock` a `map`; dlaždice OSM jen se svolením | Přijato |
-| [0036](0036-graf-odkazu-a-radar.md) | Graf odkazů a radar: crate `samar-graph`, silové rozložení s mřížkou, kreslení přes canvas | Přijato |
+| [0035](0035-bloky-sloupce-osa-statblock-a-mapy.md) | Bloky `columns`, `timeline`, `statblock` a `map`; dlaždice OSM jen se svolením a přes `ureq` | Přijato |
+| [0036](0036-graf-odkazu-a-radar.md) | Graf odkazů a radar: čistá crate `samar-graph`, silové rozložení s mřížkou, kreslení přes Iced canvas | Přijato |
 | [0037](0037-platno-kresby-diagramy-a-ctecka.md) | Plátno, kresby a diagramy jako dokumenty ve vaultu; čtečka PDF a EPUB s anotacemi v Markdownu | Přijato |
 | [0038](0038-integrace-agent-jira-media.md) | Integrace: AI agent jako podproces, blok Jira a import médií, vše jen s globálním povolením | Přijato |
-| [0039](0039-android-dotyk-a-kompaktni-rozlozeni.md) | Android: dotykové ovládání editoru a kompaktní rozložení; stav sestavení pro telefon | Přijato |
+| [0039](0039-android-dotyk-a-kompaktni-rozlozeni.md) | Android: dotykové ovládání editoru a kompaktní rozložení; stav sestavení pro telefon | Přijato (sestavení APK tehdy ne; vyřešilo 0041, viz doplněk) |
 | [0040](0040-synchronizace-webdav.md) | Synchronizace vaultu přes WebDAV: plán podle hashů, 3-way merge, vlastní klient HTTP, šifrování | Přijato |
-| [0041](0041-android-sestaveni.md) | Android: sestavení APK, úpravy závislostí (Iced, trash, rfd, QuickJS) a omezení | Přijato |
-| [0042](0042-android-ime.md) | Android: vstup přes IME (GameActivity a úprava winitu) | Přijato |
+| [0041](0041-android-sestaveni.md) | Android: sestavení APK, úpravy závislostí a omezení | Přijato (`NativeActivity` nahradila GameActivity podle 0042; po vydání verze v Kotlinu ji nahradí 0051) |
+| [0042](0042-android-ime.md) | Android: vstup přes IME (diakritika, návrhy, diktování) | Přijato (po vydání verze v Kotlinu ji nahradí 0051) |
 | [0043](0043-konce-radku-a-bom.md) | Konce řádků CRLF a BOM: normalizace při čtení, zachování při uložení | Přijato |
-| [0044](0044-prilohy-schranka-a-pretazeni.md) | Přílohy: obrázek ze schránky přes `wl-paste`, přetažení souborů úpravou winitu na Waylandu | Navrženo |
+| [0044](0044-prilohy-schranka-a-pretazeni.md) | Přílohy: obrázek ze schránky přes `wl-paste`, přetažení souborů úpravou winitu na Waylandu | Přijato |
 | [0045](0045-pravopis-hunspell-skladani-a-zoom.md) | Kontrola pravopisu přes systémový Hunspell, skládání nadpisů a seznamů, zoom textu | Přijato |
 | [0046](0046-export-pdf-html-a-tisk.md) | Export poznámky do PDF a HTML přes typst a pulldown-cmark, tisk přes PDF | Přijato |
 | [0047](0047-bezpecnost-synchronizace-a-klicenka.md) | Bezpečnost synchronizace: nečitelné soubory, potvrzení mazání, plán a hesla v klíčence | Přijato |
-| [0048](0048-hromadne-operace-nahled-a-vraceni.md) | Hromadné operace: plán, náhled, atomický zápis a vrácení poslední operace | Přijato |
+| [0048](0048-hromadne-operace-nahled-a-vraceni.md) | Hromadné operace: plán, náhled, atomický zápis a vrácení | Přijato |
 | [0049](0049-zachranne-kopie-a-ukonceni.md) | Záchranné kopie neuloženého textu, ukončení signálem a pád | Přijato |
 | [0050](0050-kompatibilita-s-obsidianem-a-cache-mimo-vault.md) | Kompatibilita s vaultem z Obsidianu a cache mimo vault | Přijato |
 | [0051](0051-android-kotlin-nad-jadrem-v-rustu.md) | Android: rozhraní v Kotlinu nad jádrem v Rustu | Přijato |
@@ -66,4 +66,5 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 4. Po schválení změň stav na **Přijato**.
 
 Přijaté ADR se nepřepisují. Když se rozhodnutí změní, vznikne nové ADR a staré dostane stav
-**Nahrazeno [NNNN]**.
+**Nahrazeno [NNNN]**. Když se změní jen detail (cesta, počet, název) nebo rozhodnutí předběhl
+kód, dostane ADR na konci datovaný oddíl **Doplněk RRRR-MM-DD** s tím, co dnes platí.

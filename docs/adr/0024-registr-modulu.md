@@ -49,3 +49,12 @@ emoji, náhled odkazů, poznámky složek), které dosud vypnout nešly.
   feature-gated části kódu, až bude potřeba.
 - Nová funkce = záznam v `modules.rs` a kontrola `module_on` tam, kde se ukazuje.
 - Volby modulů v okně Nastavení přijdou s issue 1.6 (schéma voleb).
+
+## Doplněk 2026-12-17
+
+- Vypnutí modulu, na kterém závisí jiný zapnutý modul, si v paletě i v Nastavení → Moduly vyžádá
+  potvrzení v dialogu (`Registry::set_enabled` vrací `Toggle::NeedsConfirmation`); po potvrzení
+  vypne i závislé moduly, zrušení nic nezmění.
+- Volby modulů v okně Nastavení jsou hotové (`ModuleCtx::setting`, ADR 0025). Registr má dnes
+  48 modulů, seznam je v [ARCHITECTURE.md](../ARCHITECTURE.md#seznam-modulů).
+- `init` a `shutdown` jsou u `Builtin` prázdné; žádný modul zatím vlastní inicializaci nemá.

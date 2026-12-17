@@ -52,3 +52,30 @@ lišty, příkazy) nebo stojí čas či paměť při startu. Funkce, bez kterýc
 najít a otevřít poznámku, jsou jádro. Volby, které jsou seznamy tabulek (vlastní stavy úkolů
 `[[tasks.status]]`, položky lišty `[[toolbar.item]]`, pravidla šablon a režimů), zůstávají
 v `config.toml`; Nastavení je zatím neumí upravovat a popis sekce na ně odkazuje.
+
+## Doplněk 2026-12-17
+
+Co dnes platí v kódu:
+
+- **Nastavení seznamy umí:** sekce Seznamy upravuje `[[toolbar.item]]`, `[[editor.rule]]`,
+  `[[templates.rule]]`, `[[tasks.status]]` a `[extensions]` jako TOML přímo v okně
+  (`samar-app/src/app/settings.rs`, `samar_core::settings::read_block`/`write_block`). Poslední věta
+  doplňku z 2026-12-16 už neplatí.
+- **„Vypnutý modul se neinicializuje“** platí jen formálně: `Module::init` a `shutdown` jsou
+  u jediné implementace `Builtin` prázdné. Vypnutí jsou kontroly `Samar::module_on` v `samar-app`
+  a filtr registru (příkazy, zkratky, panely, bloky jako kód). Kód modulu je v binárce vždy.
+- **Cargo features** modul jen vyřadí z registru (`cfg!(feature = …)`), kód se zkompiluje stejně;
+  lehčí binárku pro Android tím nedostaneme.
+- **„Moduly komunikují jen přes definované rozhraní“:** moduly nemají vlastní kód, který by spolu
+  mohl mluvit; aplikace se registru ptá, co je zapnuté. Události (`ModuleEvent`) se registrují,
+  používá se jen `IndexUpdated`.
+- **Potvrzení vypnutí:** vypnutí modulu, na kterém závisí jiný zapnutý, si v paletě i v Nastavení
+  vyžádá potvrzení a pak vypne i závislé moduly.
+- **Vypnutý modul Tabulky** dělá z tabulek prostý text (bez mřížky, bez Tab/Enter mezi buňkami
+  a bez převodu vložené tabulky ze schránky). Výjimkou je náhled embedu poznámky, který řádky
+  tabulky dál ukazuje s buňkami oddělenými „│“.
+- Do jádra (bez modulu) patří navíc: koš a pohled „Smazané a historie“, záchranné kopie, přílohy
+  (schránka, přetažení), obrázky z internetu (`images.network`), hromadné operace a jejich
+  vrácení, lišta nad klávesnicí na dotykových zařízeních.
+- Seznam 48 modulů je v `builtin()` v `samar-app/src/app/modules.rs` a v
+  [ARCHITECTURE.md](../ARCHITECTURE.md#seznam-modulů).

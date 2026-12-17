@@ -24,3 +24,12 @@ Varianta 3. Index leží ve `vault/.samar/cache/index.sqlite` a dá se kdykoli s
 - Změny z jiných programů zachytí watcher a index se aktualizuje.
 - Indexace musí být inkrementální (mtime + velikost), aby start zůstal rychlý.
 - Data, která nejsou v souborech (např. stav UI), nesmí být nenahraditelná.
+
+## Doplněk 2026-12-17
+
+Index už neleží ve `vault/.samar/cache/`, ale mimo vault v
+`$XDG_CACHE_HOME/samar/vaults/<název>-<otisk cesty>/index.sqlite`, aby ho synchronizace složky
+nepřenášela ([ADR 0050](0050-kompatibilita-s-obsidianem-a-cache-mimo-vault.md),
+`Vault::with_cache_base` v `samar-core/src/vault.rs`). Stará `.samar/cache/` se při otevření
+vyprázdní. Knihovny bez aplikace (`Vault::open`) a testy drží cache dál ve `.samar/cache/`.
+Zásada „soubory jsou zdroj pravdy, index jde smazat“ platí beze změny.

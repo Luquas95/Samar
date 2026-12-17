@@ -1,25 +1,27 @@
 # Glosář
 
-Jednotné pojmy pro kód, dokumentaci i issues. V kódu se používá anglický ekvivalent ze sloupce **Kód**.
+Jednotné pojmy pro kód, dokumentaci i issues. Sloupec **Kód** uvádí anglický název, kterým se
+pojem v kódu označuje: typ, varianta výčtu, modul nebo funkce (`code` = identifikátor existuje).
+Kde pojem v kódu vlastní typ nemá, je u něj kurzívou *doporučený název* pro nový kód.
 
 ## Obsah
 
 | Pojem | Kód | Význam |
 |---|---|---|
 | **Vault** | `Vault` | Složka na disku s poznámkami. Jedna instance Samaru pracuje s jedním vaultem. |
-| **Poznámka** | `Note` | Jeden `.md` soubor ve vaultu. |
-| **Příloha** | `Attachment` | Soubor ve vaultu, který není poznámka (obrázek, PDF, `.excalidraw`…). |
+| **Poznámka** | *note* | Jeden `.md` soubor ve vaultu. |
+| **Příloha** | `attachments` (modul `samar_core::attachments`) | Soubor ve vaultu, který není poznámka (obrázek, PDF, `.excalidraw`…). |
 | **Frontmatter** | `Frontmatter` | YAML hlavička poznámky mezi `---`. |
 | **Vlastnost** | `Property` | Jeden klíč a hodnota ve frontmatteru. |
 | **Tag** | `Tag` | `#tag` v textu nebo položka `tags` ve frontmatteru. Může být vnořený (`#a/b`). |
 | **Odkaz** | `Link` | Wikilink `[[…]]` nebo Markdown odkaz na poznámku či přílohu. |
-| **Embed** | `Embed` | Vložení obsahu jiné poznámky, sekce, bloku nebo přílohy: `![[…]]`. |
+| **Embed** | `LinkKind::Embed` | Vložení obsahu jiné poznámky, sekce, bloku nebo přílohy: `![[…]]`. |
 | **Backlink** | `Backlink` | Odkaz z jiné poznámky na aktuální poznámku. |
-| **Nepropojená zmínka** | `UnlinkedMention` | Výskyt názvu poznámky v textu bez odkazu. |
-| **Sekce** | `Section` | Část poznámky od nadpisu po další nadpis stejné nebo vyšší úrovně. |
+| **Nepropojená zmínka** | `unlinked_mentions` (`samar-index`) | Výskyt názvu poznámky v textu bez odkazu. |
+| **Sekce** | `section_range` | Část poznámky od nadpisu po další nadpis stejné nebo vyšší úrovně. |
 | **Blok** | `Block` | Strukturní prvek dokumentu: odstavec, seznam, citace, tabulka, blok kódu… |
 | **ID bloku** | `BlockId` | Značka `^id` na konci bloku, cíl odkazu `[[poznámka#^id]]`. |
-| **Blok kódu** | `CodeBlock` | Ohraničený blok ` ``` `. Podle jazyka ho může vykreslit renderer. |
+| **Blok kódu** | `BlockKind::CodeBlock` | Ohraničený blok ` ``` `. Podle jazyka ho může vykreslit renderer. |
 | **Úkol** | `Task` | Položka seznamu se zaškrtávacím políčkem `- [ ]`. |
 | **Stav úkolu** | `TaskStatus` | Znak v závorkách (`[ ]`, `[x]`, `[/]`…) s druhem (`StatusKind`) a stavem po kliknutí. |
 | **Opakování** | `Recurrence` | Pravidlo `🔁 every …`; po dokončení vznikne nová instance úkolu. |
@@ -30,27 +32,27 @@ Jednotné pojmy pro kód, dokumentaci i issues. V kódu se používá anglický 
 | **Nástěnka** | `Board` | Poznámka ve formátu pluginu Kanban (`kanban-plugin`): sloupce `##` s kartami `- [ ]`. |
 | **Pomodoro** | `Pomodoro` | Časovač práce a přestávek (fáze Práce, krátká a dlouhá přestávka). |
 | **Záznam času** | `TimeLog` | Změřený čas u úkolů v `.samar/timelog.toml` (poznámka, úkol, od–do). |
-| **Šablona** | `Template` | Poznámka v `.samar/templates/`, ze které vzniká nová poznámka. |
-| **Denní poznámka** | `DailyNote` | Poznámka vázaná na datum, vytvořená ze šablony. |
-| **Folder note** | `FolderNote` | Poznámka popisující složku, otevře se klikem na složku. |
+| **Šablona** | `samar-template` | Poznámka v `.samar/templates/`, ze které vzniká nová poznámka. |
+| **Denní poznámka** | `Period`, `PeriodicNotes` | Poznámka vázaná na datum (den, týden, měsíc), vytvořená ze šablony. |
+| **Folder note** | modul `folder-notes` | Poznámka popisující složku, otevře se klikem na složku. |
 
 ## Aplikace
 
 | Pojem | Kód | Význam |
 |---|---|---|
-| **Jádro** | `core` | Funkce, které nejdou vypnout: vault, index, editor, navigace, nastavení. |
+| **Jádro** | *core* | Funkce, které nejdou vypnout: vault, index, editor, navigace, nastavení, strom, záložky, koš, přílohy, záchranné kopie (doplněk ADR 0009). |
 | **Modul** | `Module` | Vestavěná vypínatelná funkce mimo jádro (úkoly, mermaid, kanban…). Viz ADR 0009. |
 | **Manifest** | `Manifest` | Popis modulu: id, název, závislosti, výchozí stav. |
 | **Registr modulů** | `Registry` | Vestavěné moduly, které jsou zapnuté, a co zaregistrovaly (příkazy, panely, bloky, události). |
-| **Rozšíření** | `Extension` | Wasm komponenta od uživatele nebo třetí strany, běží v sandboxu. Není to modul. |
-| **Skript** | `Script` | JS kód v bloku ` ```samar-js ` nebo v šabloně, běží v QuickJS. |
-| **Renderer** | `Renderer` | Kód, který vykreslí blok kódu daného jazyka (mermaid, math…) nativně. |
-| **Pohled** | `View` | Zobrazení dat z indexu: seznam, tabulka, kanban, kalendář, graf. |
+| **Rozšíření** | `Extensions` (hostitel v `samar-script`) | Wasm komponenta od uživatele nebo třetí strany, běží v sandboxu. Není to modul. |
+| **Skript** | `samar-script`, `run_block` | JS kód v bloku ` ```samar-js ` nebo v šabloně, běží v QuickJS. |
+| **Renderer** | `samar-render`, `Decor` | Kód, který vykreslí blok kódu daného jazyka (mermaid, math…) nativně. Společný typ „Renderer“ v kódu není. |
+| **Pohled** | `ViewKind` (úkoly) | Zobrazení dat z indexu: seznam, tabulka, kanban, kalendář, graf. |
 | **Panel** | `Panel` | Boční část okna (strom souborů, backlinky, osnova…). |
 | **Příkaz** | `Command` | Akce spustitelná z palety příkazů nebo zkratkou. |
 | **Index** | `Index` | SQLite cache metadat a fulltextu. Dá se kdykoli smazat (ADR 0004). |
-| **Nastavení** | `Settings` | Hodnoty voleb z `config.toml` (globální + vault). |
-| **Schéma nastavení** | `SettingsSchema` | Definice voleb (typ, výchozí hodnota, popis), ze které se generuje okno Nastavení. |
+| **Nastavení** | `Layers` | Hodnoty voleb z `config.toml` (globální + vault). |
+| **Schéma nastavení** | `Setting` (seznam voleb) | Definice voleb (typ, výchozí hodnota, popis), ze které se generuje okno Nastavení. |
 | **Téma** | `Theme` | Barvy a fonty z `theme.toml`. |
 
 ## Režimy editoru
@@ -61,7 +63,7 @@ Jednotné pojmy pro kód, dokumentaci i issues. V kódu se používá anglický 
 | **Live Preview** | `LivePreview` | Syntaxe skrytá mimo řádek s kurzorem, bloky vykreslené na místě. |
 | **Čtení** | `Reading` | Plně vykreslený dokument, bez editace. |
 | **Blok** | `LineBlock` | Víceřádkový nebo řádkový prvek, který Live Preview vykresluje na místě (čára, blok kódu, frontmatter, callout). Kurzor kdekoli v bloku ho rozbalí do zdroje. |
-| **Callout** | `Callout` | Citace `> [!typ]` s titulkem a volitelným sbalením (`-` sbalený, `+` rozbalený). |
+| **Callout** | `LineBlock::CalloutHeader`, `CalloutBody` | Citace `> [!typ]` s titulkem a volitelným sbalením (`-` sbalený, `+` rozbalený). |
 
 ## Nepoužívat
 
