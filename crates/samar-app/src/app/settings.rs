@@ -202,6 +202,14 @@ pub(crate) fn core_schema() -> Vec<Setting> {
             default: Value::Int(0),
         },
         Setting {
+            key: "editor.wrap",
+            section: "editor",
+            label: "Zalamování řádků",
+            description: "Dlouhé řádky, tabulky a bloky kódu se zalomí do šířky editoru. Vypnuté = řádky se nezalamují a editor roluje i do strany (Shift+kolečko, touchpad, posuvník dole).",
+            kind: Kind::Bool,
+            default: Value::Bool(true),
+        },
+        Setting {
             key: "editor.autosave-delay",
             section: "editor",
             label: "Automatické uložení",
@@ -1388,6 +1396,14 @@ mod tests {
         );
         set(&mut app, SettingsMessage::Commit("editor.line-width"));
         assert_eq!(app.line_width, Some(700.0));
+        assert!(app.editor.wraps());
+        set(
+            &mut app,
+            SettingsMessage::Set("editor.wrap", Value::Bool(false)),
+        );
+        assert!(!app.editor.wraps());
+        let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
+        assert!(config.contains("wrap = false"), "{config}");
         let _ = app.update(Message::OpenNote("a.md".into()));
         app.editor.apply(crate::editor_view::Action::Indent);
         assert!(
