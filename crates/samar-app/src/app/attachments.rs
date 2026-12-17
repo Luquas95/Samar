@@ -16,6 +16,10 @@ use crate::editor_view::Action;
 impl Samar {
     /// Ctrl+V bez textu ve schránce: přečte obrázek (mimo hlavní vlákno).
     pub(super) fn paste_image(&mut self) -> Task<Message> {
+        // Android obrázek ze schránky číst neumí; vložení textu tu nesmí hlásit chybu obrázku.
+        if cfg!(target_os = "android") {
+            return Task::none();
+        }
         if !self.editor.is_editable() || self.workspace.as_ref().and_then(|ws| ws.note()).is_none()
         {
             return Task::none();
