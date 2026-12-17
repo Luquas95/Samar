@@ -152,6 +152,31 @@ class FakeVault(override val root: String = "/storage/emulated/0/projekty") : Va
         call("renderTemplate")
         return RenderedTemplate(templates[name].orEmpty())
     }
+
+    /** Výsledek `homepage()` (jádro vrací jen existující poznámku). */
+    var homepagePath: String? = null
+
+    /** `[new-notes] location`: `root`, `current` nebo `folder` s [newNotesFolder] (jako jádro). */
+    var newNotesLocation = "root"
+    var newNotesFolder = ""
+
+    /** Aktivní poznámky, se kterými se volalo `newNoteFolder`. */
+    val newNoteCurrents = mutableListOf<String?>()
+
+    override suspend fun homepage(): String? {
+        call("homepage")
+        return homepagePath
+    }
+
+    override suspend fun newNoteFolder(current: String?): String {
+        call("newNoteFolder")
+        newNoteCurrents += current
+        return when (newNotesLocation) {
+            "current" -> current?.let(VaultPaths::parentOf).orEmpty()
+            "folder" -> newNotesFolder
+            else -> ""
+        }
+    }
 }
 
 class FakeSession(initial: VaultFiles? = null) : VaultSession {

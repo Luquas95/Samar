@@ -144,7 +144,7 @@ Výjimku je potřeba zapsat jako **dodatek k ADR 0051** (úkol R7 v `PLAN.md`). 
 
 ## Funkce
 
-Celkem **41 funkcí**. Sloupec „Stav“ říká, jak daleko je tělo v Rustu:
+Celkem **44 funkcí**. Sloupec „Stav“ říká, jak daleko je tělo v Rustu:
 
 - **hotové**: tělo je napsané včetně testů v Rustu, ale zatím se nesestavovalo.
 
@@ -196,6 +196,12 @@ Signatury jsou v Kotlinu a v `exports.rs` hotové pro všechny funkce.
 | 39 | `syncRun` | – (cesta) | `SyncReport` | hotové |
 | 40 | `renderMermaid` | – | PNG | hotové |
 | 41 | `renderMath` | – | PNG | hotové |
+| 42 | `editorOptions` | ano | `EditorOptions` | hotové |
+| 43 | `homepage` | ano | `string \| null` | hotové |
+| 44 | `newNoteFolder` | ano | `string` | hotové |
+
+Funkce 42–44 přibyly později (popis v oddílu Nastavení); přidání funkcí kontrakt neruší,
+verze zůstává 1 (knihovna a aplikace se vždy dodávají spolu v jednom APK).
 
 V popisech níže je „Rust“ funkce v `crates/samar-ffi/src/api/` a „jádro“ funkce v ostatních
 crates, které tělo volá.
@@ -708,8 +714,9 @@ Chyby: `not_found`, `template`, `invalid_argument` (čas, JSON odpovědí).
 
 ### Nastavení
 
-Schéma voleb pro mobil (které volby, popisky, typy) je v Kotlinu (balík E). Jádro jen čte
-a zapisuje syrové klíče `config.toml` a hlídá platnost, stejně jako desktop (ADR 0010, 0025).
+Schéma voleb pro mobil (které volby, popisky, typy) je v Kotlinu (balík E). Jádro čte
+a zapisuje syrové klíče `config.toml` a hlídá platnost, stejně jako desktop (ADR 0010, 0025);
+význam voleb, které aplikace používá, vyhodnocuje samo (funkce 42–44).
 
 #### 37. `readConfig(handle, scope): String` → objekt
 
@@ -736,6 +743,40 @@ Hesla synchronizace se sem **nezapisují**, drží je Kotlin v Android Keystore 
 Rust: `settings::write_setting`, `VaultState::reload_config`. Jádro:
 `samar_core::settings::write_value`. Chyby: `invalid_argument` (vrstva `merged`, typ hodnoty),
 `config`, `io`.
+
+Následující tři funkce vyhodnocují volby stejně jako desktop (`samar_core::VaultConfig`), aby
+Kotlin neopakoval meze, výchozí hodnoty ani převzetí nastavení z Obsidianu. Čtou sloučené
+nastavení (vault má přednost před globální vrstvou), po `writeSetting` platí hned.
+
+#### 42. `editorOptions(handle): String` → `EditorOptions`
+
+```json
+{"indent":0,"wrap":true,"autosaveDelayMs":1000}
+```
+
+`indent` = `[editor] indent` (0–8, 0 = tabulátor), `wrap` = `[editor] wrap` (výchozí `true`),
+`autosaveDelayMs` = `[editor] autosave-delay` ořezané na 200–60000 ms (výchozí 1000).
+
+Rust: `settings::editor_options`. Jádro: `VaultConfig::indent_spaces`, `wrap_lines`,
+`autosave_delay`. Chyby: `invalid_handle`.
+
+#### 43. `homepage(handle): String` → `string | null`
+
+Domovská poznámka (`homepage`, `.md` se doplní), jen když ten soubor ve vaultu existuje; jinak
+`null`. Kotlin ji otevře jednou po otevření vaultu (strom souborů), stejně jako desktop.
+
+Rust: `settings::homepage`. Jádro: `VaultConfig::homepage_note`. Chyby: `invalid_handle`.
+
+#### 44. `newNoteFolder(handle, current: String?): String` → `string`
+
+Složka (cesta od kořene, `""` = kořen) pro novou poznámku nebo složku založenou z tlačítka či
+nabídky, ne z nabídky konkrétní složky stromu. Podle `[new-notes] location`: `root` → `""`,
+`current` → složka poznámky `current` (bez ní kořen), `folder` → `[new-notes] folder` (prázdná
+nebo s `..` = kořen). Bez `location` platí `newFileLocation`/`newFileFolderPath`
+z `.obsidian/app.json`. Chybějící složku založí až `createNote`/`createFolder`.
+
+Rust: `settings::new_note_folder`. Jádro: `VaultConfig::new_note_location_in`. Chyby:
+`invalid_handle`.
 
 ### Synchronizace
 
@@ -819,7 +860,7 @@ color }`. Chyby: `render`, `invalid_argument`.
 
 | Soubor | Obsah |
 |---|---|
-| `core/SamarCore.kt` | 41× `@JvmStatic external fun`, `CONTRACT_VERSION`, `System.loadLibrary` |
+| `core/SamarCore.kt` | 44× `@JvmStatic external fun`, `CONTRACT_VERSION`, `System.loadLibrary` |
 | `core/Models.kt` | datové třídy pro všechny tvary JSON (`@Serializable`) |
 | `core/SamarException.kt` | `SamarException`, `ErrorCode` |
 | `core/CoreJson.kt` | instance `Json`, `CoreDates` (formáty dat) |

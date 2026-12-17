@@ -85,6 +85,13 @@ enum class ExternalState {
 @Serializable
 data class SaveResult(val saved: Boolean, val conflict: ExternalState? = null)
 
+/**
+ * Volby editoru ze sloučeného nastavení (`editorOptions`), už ořezané do mezí:
+ * [indent] 0–8 (0 = tabulátor), [autosaveDelayMs] 200–60000.
+ */
+@Serializable
+data class EditorOptions(val indent: Int = 0, val wrap: Boolean = true, val autosaveDelayMs: Long = 1000)
+
 /** Nová poznámka a šablona, která k ní patří podle pravidel vaultu (Kotlin ji může vyplnit). */
 @Serializable
 data class CreatedNote(val path: String, val template: String? = null)

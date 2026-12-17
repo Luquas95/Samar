@@ -109,6 +109,18 @@ pub struct CreatedNote {
     pub template: Option<String>,
 }
 
+/// `editorOptions()`: volby editoru ze sloučeného nastavení, už ořezané do platných mezí.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorOptions {
+    /// Mezer na jedno odsazení (`[editor] indent`, 0–8), 0 = tabulátor.
+    pub indent: usize,
+    /// Zalamovat dlouhé řádky (`[editor] wrap`, výchozí ano).
+    pub wrap: bool,
+    /// Prodleva automatického uložení v ms (`[editor] autosave-delay`, 200–60000, výchozí 1000).
+    pub autosave_delay_ms: u64,
+}
+
 /// `planRename()`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

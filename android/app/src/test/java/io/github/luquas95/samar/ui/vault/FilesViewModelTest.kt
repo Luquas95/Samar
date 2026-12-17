@@ -46,7 +46,11 @@ class FilesViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel() = FilesViewModel(session, history, importer) { now }
+    private var activeNote: String? = null
+    private var incoming = false
+
+    private fun viewModel() =
+        FilesViewModel(session, history, importer, activeNote = { activeNote }, hasIncoming = { incoming }) { now }
 
     private fun FilesViewModel.entry(path: String): TreeEntry = uiState.value.entries.first { it.path == path }
 
@@ -144,6 +148,83 @@ class FilesViewModelTest {
             val dialog = model.uiState.value.dialog as FilesDialog.Name
             assertEquals("denik 2", dialog.name)
             assertEquals(UiMessage.Res(R.string.vault_name_exists), dialog.error)
+        }
+
+    @Test
+    fun newNoteFromButtonGoesWhereSettingsSay() =
+        runTest {
+            vault.newNotesLocation = "folder"
+            vault.newNotesFolder = "Projekty"
+            val model = viewModel()
+            model.showNewNote()
+            assertEquals(FilesDialog.Name(NameAction.NEW_NOTE, "Projekty"), model.uiState.value.dialog)
+            model.onNameChange("Plán")
+            model.confirmName()
+            assertTrue("Projekty/Plán.md" in vault.files)
+            // Nová složka z nabídky jde na stejné místo (jako desktop).
+            model.showNewFolder()
+            assertEquals(FilesDialog.Name(NameAction.NEW_FOLDER, "Projekty"), model.uiState.value.dialog)
+        }
+
+    @Test
+    fun newNoteUsesTheFolderOfTheActiveNote() =
+        runTest {
+            vault.newNotesLocation = "current"
+            activeNote = "Projekty/Úvod.md"
+            val model = viewModel()
+            model.showNewNote()
+            assertEquals(listOf<String?>("Projekty/Úvod.md"), vault.newNoteCurrents)
+            assertEquals(FilesDialog.Name(NameAction.NEW_NOTE, "Projekty"), model.uiState.value.dialog)
+        }
+
+    @Test
+    fun folderMenuIgnoresNewNoteLocation() =
+        runTest {
+            vault.newNotesLocation = "folder"
+            vault.newNotesFolder = "Projekty"
+            val model = viewModel()
+            model.showNewNote("Prázdná")
+            assertEquals(FilesDialog.Name(NameAction.NEW_NOTE, "Prázdná"), model.uiState.value.dialog)
+            assertFalse("newNoteFolder" in vault.calls)
+        }
+
+    @Test
+    fun newNoteFallsBackToRootWhenCoreFails() =
+        runTest {
+            vault.failures["newNoteFolder"] = SamarException(ErrorCode.CONFIG, "Rozbité nastavení.")
+            val model = viewModel()
+            model.showNewNote()
+            assertEquals(FilesDialog.Name(NameAction.NEW_NOTE, ""), model.uiState.value.dialog)
+        }
+
+    @Test
+    fun homepageOpensOnceAfterTheVaultOpens() =
+        runTest {
+            vault.homepagePath = "Projekty/Úvod.md"
+            val model = viewModel()
+            assertEquals(FilesTarget.OpenNote("Projekty/Úvod.md"), model.uiState.value.target)
+            model.navigated()
+            // Nová obrazovka stromu nad stejným otevřeným vaultem domovskou poznámku znovu neotevře.
+            val again = viewModel()
+            assertNull(again.uiState.value.target)
+        }
+
+    @Test
+    fun noHomepageKeepsTheTree() =
+        runTest {
+            val model = viewModel()
+            assertNull(model.uiState.value.target)
+            assertTrue("homepage" in vault.calls)
+        }
+
+    @Test
+    fun incomingIntentWinsOverHomepage() =
+        runTest {
+            vault.homepagePath = "denik.md"
+            incoming = true
+            val model = viewModel()
+            assertNull(model.uiState.value.target)
+            assertFalse("homepage" in vault.calls)
         }
 
     @Test

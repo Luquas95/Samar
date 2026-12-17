@@ -45,13 +45,13 @@
     <string name="settings_editor_indent">Odsazení</string>
     <string name="settings_editor_indent_desc">Kolik mezer vloží odsazení; 0 = tabulátor.</string>
     <string name="settings_editor_wrap">Zalamování řádků</string>
-    <string name="settings_editor_wrap_desc">Dlouhé řádky, tabulky a bloky kódu se zalomí do šířky editoru.</string>
+    <string name="settings_editor_wrap_desc">Dlouhé řádky, tabulky a bloky kódu se zalomí do šířky editoru. Vypnuté = řádky se nezalamují a text se posouvá i do strany.</string>
 
     <!-- Soubory -->
     <string name="settings_files_homepage">Domovská poznámka</string>
-    <string name="settings_files_homepage_desc">Poznámka otevřená při startu (cesta od kořene vaultu, .md lze vynechat).</string>
+    <string name="settings_files_homepage_desc">Poznámka otevřená po otevření vaultu (cesta od kořene vaultu, .md lze vynechat). Neexistující poznámka se přeskočí.</string>
     <string name="settings_files_location">Nové poznámky</string>
-    <string name="settings_files_location_desc">Kam se zakládá nová poznámka.</string>
+    <string name="settings_files_location_desc">Kam se zakládá nová poznámka nebo složka z tlačítka a nabídky. Nabídka složky ve stromu zakládá vždy v ní. Aktivní poznámka = naposledy otevřená. Nenastavené = podle Obsidianu (.obsidian/app.json), jinak kořen.</string>
     <string name="settings_files_location_root">Kořen vaultu</string>
     <string name="settings_files_location_current">Složka aktivní poznámky</string>
     <string name="settings_files_location_folder">Pevná složka</string>

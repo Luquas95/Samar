@@ -54,6 +54,12 @@ interface VaultFiles {
 
     /** Vyplní šablonu bez otázek (odpovědi prázdné). */
     suspend fun renderTemplate(name: String, notePath: String, now: LocalDateTime): RenderedTemplate
+
+    /** Domovská poznámka (`homepage`), jen když existuje; `null` = žádná. */
+    suspend fun homepage(): String?
+
+    /** Složka pro novou poznámku podle `[new-notes] location`; [current] = aktivní poznámka. */
+    suspend fun newNoteFolder(current: String?): String
 }
 
 /** Otevřený vault aplikace (obálka nad [VaultManager]). */
@@ -106,6 +112,10 @@ internal data class RepositoryVaultFiles(private val repository: VaultRepository
 
     override suspend fun renderTemplate(name: String, notePath: String, now: LocalDateTime): RenderedTemplate =
         repository.renderTemplate(name, notePath, emptyMap(), now)
+
+    override suspend fun homepage(): String? = repository.homepage()
+
+    override suspend fun newNoteFolder(current: String?): String = repository.newNoteFolder(current)
 }
 
 /** [VaultSession] nad [VaultManager] ze `SamarApplication`. */

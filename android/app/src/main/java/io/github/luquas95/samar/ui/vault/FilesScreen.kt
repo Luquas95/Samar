@@ -98,6 +98,7 @@ import io.github.luquas95.samar.core.TreeSort
 import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.ui.common.openExternally
 import io.github.luquas95.samar.ui.navigation.Route
+import io.github.luquas95.samar.ui.search.PrefsHistoryStore
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 
 /** Položka panelu s cestou k obrazovkám ostatních balíků. */
@@ -132,7 +133,14 @@ fun FilesScreen(
             factory =
                 viewModelFactory {
                     initializer {
-                        FilesViewModel(ManagerVaultSession(app.vaultManager), PrefsVaultHistory(app), ResolverImporter(app))
+                        FilesViewModel(
+                            session = ManagerVaultSession(app.vaultManager),
+                            history = PrefsVaultHistory(app),
+                            importer = ResolverImporter(app),
+                            // Aktivní poznámka = naposledy otevřená v editoru (ui/search, rychlé přepínání).
+                            activeNote = { root -> PrefsHistoryStore(app).recentNotes(root).firstOrNull() },
+                            hasIncoming = { IncomingIntents.pending.value != null },
+                        )
                     }
                 },
         )

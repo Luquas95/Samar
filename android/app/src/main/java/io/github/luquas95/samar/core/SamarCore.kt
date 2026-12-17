@@ -156,6 +156,15 @@ object SamarCore {
     /** [scope] = `vault` | `global`, [valueJson] = `true` | `5` | `"text"` | `null` → `List<String>` varování. */
     @JvmStatic external fun writeSetting(handle: Long, scope: String, key: String, valueJson: String): String
 
+    /** → [EditorOptions] (odsazení, zalamování, prodleva uložení; meze jako na desktopu). */
+    @JvmStatic external fun editorOptions(handle: Long): String
+
+    /** → `String?` (JSON): domovská poznámka, jen když existuje; jinak `null`. */
+    @JvmStatic external fun homepage(handle: Long): String
+
+    /** [current] = aktivní poznámka nebo `null` → `String` (JSON): složka pro novou poznámku, `""` = kořen. */
+    @JvmStatic external fun newNoteFolder(handle: Long, current: String?): String
+
     // --- Synchronizace ----------------------------------------------------------------------
 
     /** [requestJson] = [SyncRequest] → [SyncReport]. Bez handle, dlouhé (síť). */

@@ -2,9 +2,9 @@ package io.github.luquas95.samar.ui.editor
 
 import io.github.luquas95.samar.core.Backlink
 import io.github.luquas95.samar.core.Completion
-import io.github.luquas95.samar.core.ConfigScope
 import io.github.luquas95.samar.core.CoreTools
 import io.github.luquas95.samar.core.CreatedNote
+import io.github.luquas95.samar.core.EditorOptions
 import io.github.luquas95.samar.core.ExternalState
 import io.github.luquas95.samar.core.HighlightResult
 import io.github.luquas95.samar.core.LinkSuggestion
@@ -19,9 +19,6 @@ import io.github.luquas95.samar.core.SaveResult
 import io.github.luquas95.samar.core.TagCount
 import io.github.luquas95.samar.core.TextEdit
 import io.github.luquas95.samar.core.VaultRepository
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.intOrNull
 
 /** Čtení a ukládání poznámky (oddělené kvůli testům [SaveController] s falešnou implementací). */
 interface NoteFiles {
@@ -53,8 +50,8 @@ interface EditorBackend : NoteFiles {
 
     suspend fun outgoingLinks(path: String): List<OutgoingLink>
 
-    /** `[editor] indent` z nastavení vaultu (0 = tabulátor). */
-    suspend fun indentSpaces(): Int
+    /** Volby editoru (`[editor] indent`, `wrap`, `autosave-delay`) ze sloučeného nastavení. */
+    suspend fun editorOptions(): EditorOptions
 
     suspend fun highlight(text: String): HighlightResult
 
@@ -93,13 +90,12 @@ class VaultEditorBackend(private val vault: VaultRepository) : EditorBackend {
 
     override suspend fun outgoingLinks(path: String): List<OutgoingLink> = vault.outgoingLinks(path)
 
-    override suspend fun indentSpaces(): Int =
+    override suspend fun editorOptions(): EditorOptions =
         try {
-            val editor = vault.readConfig(ConfigScope.MERGED)["editor"] as? JsonObject
-            ((editor?.get("indent") as? JsonPrimitive)?.intOrNull ?: 0).coerceIn(0, 8)
+            vault.editorOptions()
         } catch (error: SamarException) {
-            // Chybějící nebo nečitelné nastavení: výchozí odsazení tabulátorem.
-            0
+            // Vault zavřený nebo nečitelné nastavení: výchozí hodnoty (jako desktop bez config.toml).
+            EditorOptions()
         }
 
     override suspend fun highlight(text: String): HighlightResult = CoreTools.highlight(text)
