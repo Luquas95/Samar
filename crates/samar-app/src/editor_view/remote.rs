@@ -9,11 +9,13 @@
 //!
 //! Cizí vault nesmí přes obrázek posílat požadavky do místní sítě: stahuje se jen z adres, které
 //! vedou do veřejného internetu (ne `localhost`, soukromé rozsahy, link-local, CGNAT, ULA), a
-//! přesměrování se nenásledují, protože by mohla vést jinam než ověřená adresa.
+//! přesměrování se nenásledují, protože by mohla vést jinam než ověřená adresa. Adresy kontroluje
+//! přímo resolver, přes který se ureq připojuje ([`PublicResolver`]): kontrola a spojení tak vidí
+//! tytéž adresy a změna odpovědi DNS mezi nimi (DNS rebinding) nepomůže.
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::net::{IpAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -176,17 +178,20 @@ fn is_public(ip: IpAddr) -> bool {
                 || a >= 240)
         }
         IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_public(IpAddr::V4(v4));
+            let s = v6.segments();
+            // 6to4 2002::/16 nese adresu IPv4 v dalších 32 bitech: platí její kontrola.
+            if s[0] == 0x2002 {
+                let [a, b] = s[1].to_be_bytes();
+                let [c, d] = s[2].to_be_bytes();
+                return is_public(IpAddr::V4(Ipv4Addr::new(a, b, c, d)));
             }
-            let first = v6.segments()[0];
-            !(v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                // ULA fc00::/7, link-local fe80::/10, dokumentace 2001:db8::/32.
-                || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80
-                || (first == 0x2001 && v6.segments()[1] == 0x0db8))
+            // Jen globální unicast 2000::/3. Mimo něj leží smyčka, ::/96, mapované IPv4 ::ffff:0:0/96,
+            // NAT64 64:ff9b::/96, ULA, link-local, site-local i multicast.
+            (s[0] & 0xe000) == 0x2000
+                // 2001::/23 (Teredo, ORCHID, benchmark…) a dokumentace 2001:db8::/32.
+                && !(s[0] == 0x2001 && (s[1] < 0x0200 || s[1] == 0x0db8))
+                // dokumentace 3fff::/20.
+                && !(s[0] == 0x3fff && s[1] < 0x1000)
         }
     }
 }
@@ -218,17 +223,43 @@ fn allowed(url: &str) -> bool {
     !addresses.is_empty() && addresses.iter().all(|address| is_public(address.ip()))
 }
 
+/// Resolver, který vrátí adresy hostitele jen tehdy, když jsou všechny veřejné. ureq se připojí
+/// právě na ně, takže mezi kontrolou a spojením nejde podvrhnout jinou odpověď DNS.
+#[derive(Debug, Default)]
+struct PublicResolver(ureq::unversioned::resolver::DefaultResolver);
+
+impl ureq::unversioned::resolver::Resolver for PublicResolver {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let addresses = self.0.resolve(uri, config, timeout)?;
+        if addresses.iter().all(|address| is_public(address.ip())) {
+            Ok(addresses)
+        } else {
+            Err(ureq::Error::HostNotFound)
+        }
+    }
+}
+
 fn download(url: &str, dir: &Path) -> Option<PathBuf> {
     if !allowed(url) {
         return None;
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
-        // Přesměrování by mohlo vést do místní sítě mimo kontrolu `allowed`.
+        // Přesměrování by mohlo vést mimo ověřenou adresu; proxy by resolver obešla.
         .max_redirects(0)
+        .proxy(None)
         .user_agent(concat!("Samar/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into();
+        .build();
+    let agent = ureq::Agent::with_parts(
+        config,
+        ureq::unversioned::transport::DefaultConnector::new(),
+        PublicResolver::default(),
+    );
     let response = agent.get(url).call().ok()?;
     let mut bytes = Vec::new();
     response
@@ -290,6 +321,11 @@ mod tests {
             "http://[fd00::1]/a.png",
             "http://[fe80::1]/a.png",
             "http://[::ffff:192.168.0.1]/a.png",
+            "http://[64:ff9b::a00:1]/a.png",
+            "http://[2002:c0a8:101::1]/a.png",
+            "http://[::192.168.0.1]/a.png",
+            "http://[fec0::1]/a.png",
+            "http://[2001::1]/a.png",
             "nesmysl",
         ] {
             assert!(!allowed(url), "{url}");
@@ -298,5 +334,28 @@ mod tests {
             assert!(is_public(ip.parse().unwrap()), "{ip}");
         }
         assert!(allowed("https://1.1.1.1/a.png"));
+    }
+
+    #[test]
+    fn the_resolver_used_for_the_connection_rejects_local_addresses() {
+        use ureq::unversioned::resolver::Resolver;
+        let config = ureq::Agent::config_builder().build();
+        let resolve = |url: &str| {
+            let uri: ureq::http::Uri = url.parse().expect("adresa");
+            PublicResolver::default().resolve(
+                &uri,
+                &config,
+                ureq::unversioned::transport::NextTimeout {
+                    after: ureq::unversioned::transport::time::Duration::NotHappening,
+                    reason: ureq::Timeout::Resolve,
+                    per_read: None,
+                    per_write: None,
+                },
+            )
+        };
+        assert!(resolve("http://127.0.0.1/a.png").is_err());
+        assert!(resolve("http://[::1]/a.png").is_err());
+        assert!(resolve("http://192.168.1.1:8080/a.png").is_err());
+        assert!(resolve("https://1.1.1.1/a.png").is_ok());
     }
 }
