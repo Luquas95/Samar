@@ -13,8 +13,10 @@ revize celé aplikace po prvním skutečném používání.
   obrázky z internetu jen z veřejných adres, ověřené v resolveru spojení a bez přesměrování (nález
   z kontroly #225).
 - **Vyřazeno z milníku:** #231 (týdenní test nad kopií vaultu) na pokyn autora.
-- **Podle potřeby později:** #235 krok 2 (vlastní sazba pro jednu tabulku nebo blok kódu, posun po
-  blocích); další funkce `dv.*` pro bloky Dataview (ADR 0052), `GROUP BY` a `FLATTEN` už umí.
+- **Po milníku:** `GROUP BY` a `FLATTEN` v dotazech Dataview (PR #266); #235 krok 2: široké tabulky
+  a bloky kódu se při zalamování posouvají do strany každý zvlášť (ADR 0053). Tažení prstem do
+  strany na Androidu pás zatím neposouvá.
+- **Podle potřeby později:** další funkce `dv.*` pro bloky Dataview (ADR 0052).
 - **CI** na GitHubu znovu běží; každý PR se slučuje až po zeleném CI na posledním commitu.
 - **Aktualizace verzí** závislostí jsou dál pozastavené (#199) a verze aplikace se nemění.
 

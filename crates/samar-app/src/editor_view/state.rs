@@ -166,6 +166,11 @@ pub enum Action {
     Scroll(f32),
     /// Vodorovný posun o počet pixelů (jen bez zalamování řádků), kladné číslo je doprava.
     ScrollHorizontal(f32),
+    /// Vodorovný posun jedné tabulky nebo bloku kódu na výšce `y` (při zalamování, ADR 0053).
+    ScrollBlock {
+        y: f32,
+        pixels: f32,
+    },
     /// Posuvník: začátek viditelné části jako zlomek dokumentu (0 = začátek, 1 = konec).
     ScrollTo(f32),
     Resize(Size),
@@ -414,6 +419,8 @@ pub struct EditorState {
     wheel_zoom: bool,
     /// Zalamují se dlouhé řádky (`[editor] wrap`)? Bez zalamování se roluje i vodorovně.
     wrap: bool,
+    /// Vodorovný posun jednotlivých tabulek a bloků kódu při zalamování (ADR 0053).
+    bands: BlockScroll,
     /// Neznámá slova z kontroly pravopisu: řádek, bajty, slovo, návrhy. Po úpravě textu se
     /// kreslí jen ta, jejichž slovo na místě pořád je.
     misspellings: Vec<(usize, Range<usize>, String, Vec<String>)>,
@@ -604,6 +611,7 @@ impl EditorState {
                 blocks: blocks.clone(),
                 scripts: scripts.clone(),
                 extensions: extensions.clone(),
+                scroll_blocks: true,
             };
             styler.rehighlight_lazy(&mut buffer, &env, 0, super::syntax::FIRST_WINDOW);
             styler.align_tables(&mut buffer, fs, &env);
@@ -614,6 +622,7 @@ impl EditorState {
             misspellings: Vec::new(),
             wheel_zoom: true,
             wrap: true,
+            bands: BlockScroll::default(),
             editor,
             buffer: Arc::new(buffer),
             family,
@@ -723,6 +732,7 @@ impl EditorState {
             blocks: self.blocks.clone(),
             scripts: self.scripts.clone(),
             extensions: self.extensions.clone(),
+            scroll_blocks: self.wrap,
         }
     }
 
@@ -744,6 +754,7 @@ impl EditorState {
             styler.align_tables(buffer, fs, &env);
         });
         self.styler = styler;
+        self.relayout_blocks();
         self.refresh_look();
         more
     }
@@ -758,6 +769,7 @@ impl EditorState {
             buffer.shape_until_scroll(fs, false);
         });
         self.styler = styler;
+        self.relayout_blocks();
         self.refresh_look();
         self.keep_cursor_visible();
     }
@@ -792,6 +804,7 @@ impl EditorState {
             changed
         });
         self.styler = styler;
+        self.relayout_blocks();
         changed
     }
 
@@ -1004,6 +1017,7 @@ impl EditorState {
             Action::Resize(_)
                 | Action::Scroll(_)
                 | Action::ScrollHorizontal(_)
+                | Action::ScrollBlock { .. }
                 | Action::ScrollTo(_)
         );
         if !matches!(
@@ -1013,6 +1027,7 @@ impl EditorState {
                 | Action::Resize(_)
                 | Action::Scroll(_)
                 | Action::ScrollHorizontal(_)
+                | Action::ScrollBlock { .. }
                 | Action::ScrollTo(_)
                 | Action::Swipe(_)
         ) {
@@ -1191,6 +1206,7 @@ impl EditorState {
                     }
                 });
                 self.styler = styler;
+                self.relayout_blocks();
             }
             Action::FoldAtCursor => self.fold_at_cursor(),
             Action::FoldAll(fold) => {
@@ -1203,6 +1219,7 @@ impl EditorState {
                     }
                 });
                 self.styler = styler;
+                self.relayout_blocks();
             }
             Action::ToggleTask(index) => {
                 let today = chrono::Local::now().date_naive();
@@ -1275,6 +1292,7 @@ impl EditorState {
             Action::Swipe(direction) => self.swipe = Some(direction),
             Action::Scroll(pixels) => self.scroll_by(pixels),
             Action::ScrollHorizontal(pixels) => self.scroll_horizontally(pixels),
+            Action::ScrollBlock { y, pixels } => self.scroll_block(y, pixels),
             Action::ScrollTo(fraction) => self.scroll_to(fraction),
             Action::Resize(size) => self.resize(size),
             Action::RefreshImages => self.restyle(),
@@ -1416,13 +1434,22 @@ impl EditorState {
             return;
         }
         self.wrap = on;
+        self.bands = BlockScroll::default();
+        let mut styler = std::mem::take(&mut self.styler);
+        let env = self.env();
         self.with_buffer(|buffer, fs, _, _| {
             buffer.set_wrap(fs, if on { Wrap::WordOrGlyph } else { Wrap::None });
             let mut scroll = buffer.scroll();
             scroll.horizontal = 0.0;
             buffer.set_scroll(scroll);
+            // Široká tabulka se při zalamování zarovná a posouvá, bez něj se zarovná jen,
+            // když se vejde: zarovnání se přepočítá.
+            styler.refresh_images(buffer, &env);
+            styler.align_tables(buffer, fs, &env);
             buffer.shape_until_scroll(fs, false);
         });
+        self.styler = styler;
+        self.relayout_blocks();
         self.keep_cursor_visible();
     }
 
@@ -1502,6 +1529,7 @@ impl EditorState {
             buffer.shape_until_scroll(fs, false);
         });
         self.styler = styler;
+        self.relayout_blocks();
     }
 
     /// Řádek primárního kurzoru.
@@ -1954,6 +1982,7 @@ impl EditorState {
             }
         });
         self.styler = styler;
+        self.relayout_blocks();
     }
 
     /// Zdroje bloků `samar-js` v poznámce (bez opakování), aby je aplikace spočítala.
@@ -2079,6 +2108,15 @@ impl EditorState {
     #[cfg(test)]
     pub fn layout_line_count(&self) -> usize {
         self.buffer.lines.len()
+    }
+
+    /// Počet vizuálních řádků, na které se řádek dokumentu zalomil (pro testy zalamování).
+    #[cfg(test)]
+    pub fn visual_rows(&self, line: usize) -> usize {
+        self.buffer
+            .layout_runs()
+            .filter(|run| run.line_i == line)
+            .count()
     }
 
     /// Součet šířek všech vizuálních řádků jednoho řádku dokumentu (pro testy skrývání).
@@ -2994,7 +3032,21 @@ impl EditorState {
     ) -> R {
         let mut system = font_system().write().expect("zámek písem je otrávený");
         let buffer = Arc::make_mut(&mut self.buffer);
-        f(buffer, system.raw(), self.family, self.size)
+        let out = f(buffer, system.raw(), self.family, self.size);
+        unwrap_blocks(
+            buffer,
+            system.raw(),
+            &self.styler,
+            self.wrap,
+            self.viewport.width,
+        );
+        out
+    }
+
+    /// Znovu rozloží viditelné řádky tabulek a kódu bez zalamování (ADR 0053). Volá se po
+    /// úpravách, při kterých byl Styler vypůjčený a `with_buffer` ho neviděl.
+    fn relayout_blocks(&mut self) {
+        self.with_buffer(|_, _, _, _| {});
     }
 
     /// Úprava textu; v režimu čtení se zahazuje.
@@ -3058,6 +3110,7 @@ impl EditorState {
             styler.align_tables(buffer, fs, &env);
         });
         self.styler = styler;
+        self.relayout_blocks();
     }
 
     /// Odroluje tak, aby byl znak `index` vidět; výběr se nemění (hledání při psaní).
@@ -3075,6 +3128,154 @@ impl EditorState {
             clamp_scroll_line(buffer);
             buffer.shape_until_cursor(fs, cursor, false);
         });
+        self.follow_cursor_in_band();
+    }
+
+    /// Kurzor v posouvané tabulce nebo bloku kódu: pás se posune, aby byl kurzor vidět.
+    fn follow_cursor_in_band(&mut self) {
+        if !self.wrap {
+            return;
+        }
+        let Some(key) = self.styler.scroll_block(self.editor.cursor().line) else {
+            return;
+        };
+        let cursor = self.cursor_at(self.editor.selection().head);
+        let Some((x, _, _)) = self.cursor_geometry(cursor) else {
+            return;
+        };
+        let width = self.viewport.width;
+        let Some(band) = self.scroll_bands().into_iter().find(|band| band.key == key) else {
+            self.bands.shift.remove(&key);
+            return;
+        };
+        let mut shift = band.shift;
+        if x - shift < band.left {
+            shift = x - band.left - CURSOR_MARGIN;
+        } else if x - shift > width - CURSOR_MARGIN {
+            shift = x - width + CURSOR_MARGIN;
+        }
+        self.bands
+            .shift
+            .insert(key, shift.clamp(0.0, band.max_shift(width)));
+    }
+
+    /// Pásy viditelných tabulek a bloků kódu, které se při zalamování nevejdou do šířky
+    /// editoru a posouvají se vodorovně každý zvlášť (ADR 0053). Souřadnice jsou jako u sazby.
+    pub fn scroll_bands(&self) -> Vec<Band> {
+        if !self.wrap || self.styler.is_empty() {
+            return Vec::new();
+        }
+        let mut out: Vec<Band> = Vec::new();
+        let mut previous = None;
+        for run in self.buffer.layout_runs() {
+            if previous == Some(run.line_i) || run.line_height < 2.0 {
+                continue;
+            }
+            previous = Some(run.line_i);
+            let Some(key) = self.styler.scroll_block(run.line_i) else {
+                continue;
+            };
+            let left = run.glyphs.first().map(|glyph| glyph.x.max(0.0));
+            let (top, bottom) = (run.line_top, run.line_top + run.line_height);
+            match out.last_mut() {
+                // Řádky bloku jdou za sebou; mezi nimi může být jen skrytý řádek (oddělovač
+                // tabulky), proto stačí stejný blok.
+                Some(band) if band.key == key => {
+                    band.bottom = bottom;
+                    band.width = band.width.max(run.line_w);
+                    if let Some(left) = left {
+                        band.left = band.left.min(left);
+                    }
+                }
+                _ => out.push(Band {
+                    key,
+                    top,
+                    bottom,
+                    left: left.unwrap_or(f32::MAX),
+                    width: run.line_w,
+                    shift: 0.0,
+                }),
+            }
+        }
+        let width = self.viewport.width;
+        out.retain(|band| band.width > width + 0.5);
+        for band in &mut out {
+            if band.left == f32::MAX {
+                band.left = 0.0;
+            }
+            band.shift = self
+                .bands
+                .shift
+                .get(&band.key)
+                .copied()
+                .unwrap_or(0.0)
+                .clamp(0.0, band.max_shift(width));
+        }
+        out
+    }
+
+    /// Posun pásu na výšce `y` (0, když tam žádný posouvaný pás není).
+    pub fn band_shift_at(&self, y: f32) -> f32 {
+        self.scroll_bands()
+            .iter()
+            .find(|band| band.contains_y(y))
+            .map_or(0.0, |band| band.shift)
+    }
+
+    /// Je na výšce `y` tabulka nebo blok kódu, který se dá posunout do strany?
+    pub fn scroll_band_at(&self, y: f32) -> bool {
+        self.scroll_bands().iter().any(|band| band.contains_y(y))
+    }
+
+    fn scroll_block(&mut self, y: f32, pixels: f32) {
+        let width = self.viewport.width;
+        if let Some(band) = self
+            .scroll_bands()
+            .into_iter()
+            .find(|band| band.contains_y(y))
+        {
+            let target = (band.shift + pixels).clamp(0.0, band.max_shift(width));
+            self.bands.shift.insert(band.key, target);
+        }
+    }
+
+    /// Obdélník v souřadnicích sazby přenese do posunutého pásu, kterému patří (podle středu),
+    /// a ořízne ho na viditelnou šířku pásu. Plochy přes celou šířku editoru (panel kódu) se
+    /// neposouvají. `None`: obdélník je celý mimo viditelnou část pásu.
+    pub fn place(&self, bands: &[Band], rect: Rectangle) -> Option<Rectangle> {
+        let center = rect.y + rect.height / 2.0;
+        let Some(band) = bands
+            .iter()
+            .find(|band| band.shift > 0.0 && band.contains_y(center))
+        else {
+            return Some(rect);
+        };
+        if rect.x <= 1.0 && rect.width >= self.viewport.width - 2.0 {
+            return Some(rect);
+        }
+        let left = (rect.x - band.shift).max(band.left);
+        let right = (rect.x - band.shift + rect.width).min(self.viewport.width);
+        (right > left).then(|| {
+            Rectangle::new(
+                Point::new(left, rect.y),
+                Size::new(right - left, rect.height),
+            )
+        })
+    }
+
+    /// Dekorace přenesená do posunutého pásu ([`Self::place`]).
+    pub fn place_decor(&self, bands: &[Band], decor: Decor) -> Option<Decor> {
+        if bands.iter().all(|band| band.shift <= 0.0) {
+            return Some(decor);
+        }
+        Some(match decor {
+            Decor::Grid(rect) => Decor::Grid(self.place(bands, rect)?),
+            Decor::Panel(rect) => Decor::Panel(self.place(bands, rect)?),
+            Decor::Rule(rect) => Decor::Rule(self.place(bands, rect)?),
+            Decor::Squiggle(rect) => Decor::Squiggle(self.place(bands, rect)?),
+            Decor::Dot(rect) => Decor::Dot(self.place(bands, rect)?),
+            other => other,
+        })
     }
 
     fn resize(&mut self, size: Size) {
@@ -3096,6 +3297,7 @@ impl EditorState {
             buffer.shape_until_scroll(fs, false);
         });
         self.styler = styler;
+        self.relayout_blocks();
         self.keep_cursor_visible();
     }
 
@@ -3359,7 +3561,9 @@ impl EditorState {
     }
 
     pub(crate) fn index_at(&self, point: Point) -> usize {
-        let x = point.x.clamp(0.0, self.viewport.width);
+        // Bod je v souřadnicích sazby: v posunutém pásu (nebo bez zalamování) může ležet
+        // za pravým okrajem editoru.
+        let x = point.x.max(0.0);
         let y = point.y.clamp(0.0, self.viewport.height - 1.0);
         match self.buffer.hit(x, y) {
             Some(cursor) => self.index_of(cursor),
@@ -3424,6 +3628,83 @@ impl EditorState {
             return Some((x, run.line_top, run.line_height));
         }
         None
+    }
+}
+
+/// Vodorovné posuny tabulek a bloků kódu podle prvního řádku bloku (ADR 0053).
+#[derive(Debug, Clone, Default)]
+struct BlockScroll {
+    shift: HashMap<usize, f32>,
+}
+
+/// Pás tabulky nebo bloku kódu, který se nevejde do šířky editoru (ADR 0053).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Band {
+    /// První řádek bloku.
+    pub key: usize,
+    pub top: f32,
+    pub bottom: f32,
+    /// Kde v řádcích bloku začíná text; posunutý obsah se vlevo ořízne tady.
+    pub left: f32,
+    /// Šířka nejdelšího řádku bloku.
+    pub width: f32,
+    /// O kolik pixelů je pás posunutý doleva.
+    pub shift: f32,
+}
+
+impl Band {
+    pub fn contains_y(&self, y: f32) -> bool {
+        y >= self.top && y < self.bottom
+    }
+
+    /// Největší posun: konec nejdelšího řádku kousek od pravého okraje editoru.
+    pub fn max_shift(&self, width: f32) -> f32 {
+        (self.width - width + CURSOR_MARGIN).max(0.0)
+    }
+}
+
+/// Viditelné řádky tabulek a kódu rozloží bez zalamování a řádky, které do bloku už nepatří,
+/// zalomí znovu (ADR 0053). Volá se po každé úpravě sazby.
+fn unwrap_blocks(
+    buffer: &mut Buffer,
+    fs: &mut FontSystem,
+    styler: &Styler,
+    wrap: bool,
+    width: f32,
+) {
+    if !wrap || styler.is_empty() {
+        return;
+    }
+    let mut rewrapped: HashSet<usize> = HashSet::new();
+    for _ in 0..3 {
+        let mut lines: Vec<(usize, bool)> = Vec::new();
+        for run in buffer.layout_runs() {
+            if lines.last().is_some_and(|(line, _)| *line == run.line_i) {
+                continue;
+            }
+            lines.push((run.line_i, run.line_height < 2.0));
+        }
+        let mut changed = false;
+        for (line, hidden) in lines {
+            let Some(layout) = buffer.lines.get(line).and_then(|l| l.layout_opt()) else {
+                continue;
+            };
+            let block = !hidden && styler.scroll_block(line).is_some();
+            if block && layout.len() > 1 {
+                super::syntax::unwrapped_layout(buffer, fs, line);
+                changed = true;
+            } else if !block
+                && layout.iter().any(|row| row.w > width + 1.0)
+                && rewrapped.insert(line)
+            {
+                buffer.lines[line].reset_layout();
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+        buffer.shape_until_scroll(fs, false);
     }
 }
 

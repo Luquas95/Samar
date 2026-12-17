@@ -9,7 +9,7 @@
 
 use std::ops::{Range, RangeInclusive};
 
-use iced::advanced::graphics::text::cosmic_text::{Buffer, FontSystem};
+use iced::advanced::graphics::text::cosmic_text::{Buffer, FontSystem, LayoutLine, Wrap};
 use samar_md::{Align, TableLine};
 
 use super::{Env, Styler};
@@ -175,7 +175,7 @@ impl Styler {
             let Some(row) = self.table_row(line).cloned() else {
                 continue;
             };
-            let Some(cells) = measure(buffer, fs, line, &row) else {
+            let Some(cells) = measure(buffer, fs, line, &row, env.scroll_blocks) else {
                 fits = false;
                 break;
             };
@@ -194,8 +194,8 @@ impl Styler {
             borders.push(last + width + 2.0 * pad);
         }
         let total = borders.last().copied().unwrap_or(0.0);
-        if !fits || total > env.view.width - 2.0 {
-            // Nevejde se: svislice zůstanou vidět a nic se nezarovná.
+        if !fits || (!env.scroll_blocks && total > env.view.width - 2.0) {
+            // Nevejde se (a nedá se posouvat): svislice zůstanou vidět a nic se nezarovná.
             for line in &rows {
                 self.spacing.insert(*line, None);
                 self.apply(buffer, env, *line);
@@ -246,8 +246,14 @@ fn measure(
     fs: &mut FontSystem,
     line: usize,
     row: &TableLine,
+    unwrapped: bool,
 ) -> Option<Vec<(f32, f32)>> {
-    let layout = buffer.line_layout(fs, line)?;
+    // Posouvaná tabulka se měří bez zalamování, jak se pak i vysází (ADR 0053).
+    let layout = if unwrapped {
+        unwrapped_layout(buffer, fs, line)?
+    } else {
+        buffer.line_layout(fs, line)?
+    };
     if layout.len() != 1 {
         return None;
     }
@@ -279,4 +285,20 @@ fn measure(
             })
             .collect(),
     )
+}
+
+/// Rozloží řádek bez omezení šířky a bez zalamování. Rozložení zůstane v mezipaměti řádku,
+/// dokud se řádek nezmění nebo se nezmění šířka sazby (ADR 0053).
+pub(crate) fn unwrapped_layout<'a>(
+    buffer: &'a mut Buffer,
+    fs: &mut FontSystem,
+    line: usize,
+) -> Option<&'a [LayoutLine]> {
+    let size = buffer.metrics().font_size;
+    let tab = buffer.tab_width();
+    let line = buffer.lines.get_mut(line)?;
+    if line.layout_opt().is_some_and(|layout| layout.len() > 1) {
+        line.reset_layout();
+    }
+    Some(line.layout(fs, size, None, Wrap::None, None, tab))
 }
