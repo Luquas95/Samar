@@ -313,10 +313,48 @@
       },
       hasProperty: (key) => Object.prototype.hasOwnProperty.call(p.props, key),
     });
-  // Rozsah výrazu: vlastnosti poznámky jménem, `file`, `note`, `formula`, `this`; neznámé jméno,
-  // které není globální, je `undefined` (ne chyba).
+  // Funkce Dataview DQL, které jdou použít ve výrazech (`WHERE contains(file.tags, "#x")`).
+  const untag = (v) => (typeof v === "string" ? v.replace(/^#/, "") : v);
+  const toDate = (value) => {
+    if (value instanceof Date) return value;
+    const text = String(value).trim().toLowerCase();
+    const now = new Date();
+    if (text === "now") return now;
+    if (text === "today") return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (text === "yesterday") return new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    if (text === "tomorrow") return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(text);
+    return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null;
+  };
+  const dql = Object.freeze({
+    contains: (haystack, needle) => {
+      if (Array.isArray(haystack)) {
+        return haystack.some((v) => v === needle || untag(v) === untag(needle) || (v && v.target === needle));
+      }
+      if (haystack && typeof haystack === "object") return Object.prototype.hasOwnProperty.call(haystack, needle);
+      return String(haystack ?? "").includes(String(needle));
+    },
+    icontains: (haystack, needle) => {
+      const n = String(untag(needle)).toLowerCase();
+      if (Array.isArray(haystack)) return haystack.some((v) => String(untag(v)).toLowerCase().includes(n));
+      return String(haystack ?? "").toLowerCase().includes(n);
+    },
+    length: (v) => (v === undefined || v === null ? 0 : Array.isArray(v) || typeof v === "string" ? v.length : Object.keys(v).length),
+    lower: (v) => String(v ?? "").toLowerCase(),
+    upper: (v) => String(v ?? "").toUpperCase(),
+    startswith: (v, prefix) => String(v ?? "").startsWith(String(prefix)),
+    endswith: (v, suffix) => String(v ?? "").endsWith(String(suffix)),
+    date: toDate,
+    default: (v, fallback) => (v === undefined || v === null || v === "" ? fallback : v),
+    choice: (condition, a, b) => (condition ? a : b),
+    today: "today",
+    now: "now",
+  });
+
+  // Rozsah výrazu: vlastnosti poznámky jménem, `file`, `note`, `formula`, `this`, funkce DQL;
+  // neznámé jméno, které není globální, je `undefined` (ne chyba).
   const scopeOf = (p, formula) => {
-    const target = Object.assign(Object.create(null), p.props, {
+    const target = Object.assign(Object.create(null), dql, p.props, {
       file: fileOf(p),
       note: p.props,
       formula,
@@ -409,8 +447,12 @@
       return fields.map((f) => cell(f.get(s)));
     };
     if (!rows.length) return nothing();
-    if (spec.kind === "table") {
+    if (spec.kind === "table" && spec.withoutId) {
+      ui.table(fields.map((f) => f.name), rows.map(values));
+    } else if (spec.kind === "table") {
       ui.table(["Poznámka", ...fields.map((f) => f.name)], rows.map((p) => [ui.link(p), ...values(p)]));
+    } else if (spec.withoutId) {
+      ui.list(rows.map((p) => values(p).flatMap((v, i) => (i === 0 ? [v] : [", ", v]))));
     } else if (spec.kind === "cards") {
       ui.grid(
         rows.map((p) => ({
@@ -570,6 +612,169 @@
           ? { template: target }
           : { open: target !== undefined ? target : spec.link };
     ui.button(spec.label || "Tlačítko", handler);
+  };
+
+  // ---- Vrstva Dataview `dv.*` pro bloky `dataviewjs` (ADR 0052) ----
+  // Jen funkce, které skutečné vaulty používají; jiné `dv.x` skončí chybou „nepodporováno“
+  // a blok ukáže chybu místo výstupu.
+  globalThis.__dv = () => {
+    const dvPage = (p) => {
+      const file = Object.freeze({
+        name: p.name,
+        path: p.path,
+        folder: p.folder,
+        ext: "md",
+        link: ui.link(p),
+        tags: p.tags.map((t) => `#${t}`),
+        etags: p.tags.map((t) => `#${t}`),
+        mtime: new Date(p.mtime),
+        size: p.size,
+      });
+      return Object.freeze({ ...p.props, file });
+    };
+    class DataArray extends Array {
+      where(fn) {
+        return DataArray.from(Array.from(this).filter(fn));
+      }
+      filter(fn) {
+        return this.where(fn);
+      }
+      map(fn) {
+        return DataArray.from(Array.from(this).map(fn));
+      }
+      sort(key, direction) {
+        const get = typeof key === "function" ? key : (x) => x;
+        const desc = String(direction || "asc").toLowerCase() === "desc";
+        // Kopie je obyčejné pole: `slice` by přes species vrátil DataArray s tímto `sort`.
+        const copy = Array.from(this);
+        copy.sort((a, b) => {
+          const c = compare(get(a), get(b));
+          return desc ? -c : c;
+        });
+        return DataArray.from(copy);
+      }
+      limit(n) {
+        return DataArray.from(Array.from(this).slice(0, n));
+      }
+      groupBy(key) {
+        const groups = new Map();
+        for (const row of this) {
+          const k = key(row);
+          const name = plain(k);
+          if (!groups.has(name)) groups.set(name, { key: k, rows: [] });
+          groups.get(name).rows.push(row);
+        }
+        return DataArray.from([...groups.values()].map((g) => ({ key: g.key, rows: DataArray.from(g.rows) })));
+      }
+      first() {
+        return this[0];
+      }
+      last() {
+        return this[this.length - 1];
+      }
+      array() {
+        return Array.from(this);
+      }
+      values() {
+        return Array.from(this);
+      }
+    }
+    // Pole se plní po prvcích (`new DataArray(3)` by bylo prázdné pole délky 3). Neznámá
+    // vlastnost pole se vezme z každého prvku jako v Dataview: `dv.pages().file.name`.
+    DataArray.from = (items) => {
+      const out = new DataArray();
+      for (const item of items) out.push(item);
+      return new Proxy(out, {
+        get: (target, key, receiver) => {
+          if (typeof key !== "string" || key in target) return Reflect.get(target, key, receiver);
+          const values = [];
+          for (const item of target) {
+            const value = item === null || item === undefined ? undefined : item[key];
+            if (Array.isArray(value)) values.push(...value);
+            else if (value !== undefined) values.push(value);
+          }
+          return DataArray.from(values);
+        },
+      });
+    };
+    // Zdroj `dv.pages`: `"složka"`, `#tag`, `-` neguje, `and`/`or`, závorky (jako FROM).
+    const fromSource = (source) => {
+      const text = String(source ?? "").trim();
+      if (!text) return () => true;
+      const code = (text.match(/-?"[^"]*"|-?#[^\s()]+|[()]|\S+/g) || [])
+        .map((token) => {
+          const lower = token.toLowerCase();
+          if (lower === "and") return "&&";
+          if (lower === "or") return "||";
+          if (token === "(" || token === ")") return token;
+          const negate = token.startsWith("-") ? "!" : "";
+          const body = negate ? token.slice(1) : token;
+          if (body.startsWith("#")) return `${negate}f.hasTag(${JSON.stringify(body.slice(1))})`;
+          if (body.startsWith('"')) return `${negate}f.inFolder(${JSON.stringify(body.slice(1, -1))})`;
+          throw new Error(`dv.pages: zdroj „${token}“ neumím (jen "složka", #tag, and/or)`);
+        })
+        .join(" ");
+      const fn = new Function("f", `return (${code});`);
+      return (p) => fn(fileOf(p));
+    };
+    const toText = (value) => {
+      if (value && value.file && value.file.link) return value.file.link;
+      return cell(value);
+    };
+    const container = {
+      createEl(tag, options) {
+        element(tag, options && options.text);
+        return container;
+      },
+      createDiv(options) {
+        return container.createEl("div", options);
+      },
+      createSpan(options) {
+        return container.createEl("span", options);
+      },
+      appendChild() {
+        return container;
+      },
+      addClass() {},
+      empty() {},
+    };
+    const element = (tag, text) => {
+      const level = /^h([1-6])$/i.exec(String(tag));
+      if (text === undefined || text === null || text === "") return;
+      if (level) ui.header(plain(text), Number(level[1]));
+      else ui.text(toText(text));
+    };
+    const api = {
+      current: () => (globalThis.here ? dvPage(globalThis.here) : null),
+      pages: (source) => DataArray.from(pages.filter(fromSource(source)).map(dvPage)),
+      page: (target) => {
+        const p = globalThis.vault.page(String(target && target.target ? target.target : target));
+        return p ? dvPage(p) : null;
+      },
+      array: (items) => DataArray.from(Array.isArray(items) ? items : [items]),
+      el: (tag, text) => {
+        element(tag, text);
+        return container;
+      },
+      header: (level, text) => ui.header(plain(text), level),
+      paragraph: (text) => ui.text(toText(text)),
+      span: (text) => ui.text(toText(text)),
+      list: (items) => ui.list(Array.from(items || []).map(toText)),
+      table: (headers, rows) =>
+        ui.table(
+          Array.from(headers || []).map(String),
+          Array.from(rows || []).map((row) => Array.from(row || []).map(toText)),
+        ),
+      fileLink: (path, embed, display) => ui.link(String(path), display),
+      date: toDate,
+      container,
+    };
+    globalThis.dv = new Proxy(Object.freeze(api), {
+      get: (t, key) => {
+        if (typeof key !== "string" || key in t) return t[key];
+        throw new Error(`dv.${key} Samar nepodporuje (podporované: ${Object.keys(t).join(", ")})`);
+      },
+    });
   };
 
   const log = (...parts) => ui.text(...parts);
