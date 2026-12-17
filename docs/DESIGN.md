@@ -23,6 +23,11 @@ Pravidla:
 
 - **Žádné šedé plochy.** Panely se odlišují čarou, ne barvou pozadí, protože na OLED tak zůstávají
   pixely vypnuté.
+- **Výjimka: obsah dokumentů.** Stránky PDF a kresby Excalidraw a draw.io mají své pozadí (obvykle bílé),
+  protože je součástí obsahu: kresba s černými tahy by na černém pozadí zmizela a soubor musí v Obsidianu
+  i jinde vypadat stejně. Bílá je jen plocha stránky nebo kresby, okolí, lišty a panely zůstávají černé.
+  Nová kresba Excalidraw vzniká s bílým pozadím jako v Obsidianu; plátna `.canvas` a diagramy Mermaid
+  používají pozadí tématu.
 - Nadpisy, tučné písmo a odkazy se liší jasem a řezem zelené, ne jinými barvami.
 - Zvýraznění syntaxe ve zdrojovém režimu používá jen barvy z tabulky: značky (`#`, `**`, `-`, `>`), citace,
   komentáře a frontmatter jsou `muted`, nadpisy, odkazy a poznámky pod čarou `accent` (nadpisy tučně),

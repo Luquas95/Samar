@@ -45,3 +45,9 @@ Android, `trash`, `rfd`, chybějící vstupní bod `android_main` a nemožnost p
   v úložišti aplikace (bez SAF a bez dialogů výběru souboru); `agent` a spouštění programů na Androidu nedává smysl
   a zůstává vypnuté nastavením; kontextové menu a lišta nad klávesnicí chybí.
 - **CI:** Android se v CI nesestavuje (potřebuje NDK a ~40 minut); kontrola je ruční přes `packaging/android/android-cargo.sh`.
+
+## Doplněk (2026-12-17)
+
+Spuštění na zařízení je mezitím ověřené: na tabletu (Android 13) i na telefonu, viz PR #175, #201 a #204
+a screenshoty `screenshots/android-*.png` a `screenshots/tablet-*.png`. Kontextové menu a lišta nad
+klávesnicí přibyly v #204. Omezení vaultu (jen úložiště aplikace, bez SAF) platí dál.

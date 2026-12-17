@@ -2,7 +2,7 @@
 
 # Samar
 
-Nativní Markdown poznámkový nástroj pro Linux (později Android), napsaný v Rustu.
+Nativní Markdown poznámkový nástroj pro Linux a Android (Android ve zkušebním stavu), napsaný v Rustu.
 Alternativa k Obsidianu, Joplinu, Notesnooku, Notionu nebo Evernote, která **nemá pluginy**:
 všechno potřebné je vestavěné, rychlé a laděné do jednoho vzhledu.
 

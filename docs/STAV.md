@@ -1,9 +1,22 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-15**, `main` = merge PR #199. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-17**, `main` = merge PR #256. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
-## Hotovo (zmergováno)
+## Teď: milník Revize
+
+Probíhá milník [Revize](https://github.com/Luquas95/Samar/milestone/13) (#205–#232): revize celé
+aplikace po prvním skutečném používání. Issues se zpracovávají po pořadí, každé ve vlastní větvi a PR.
+
+- **Hotovo:** #205–#225, #227, #228 (zmergováno).
+- **Čeká na rozhodnutí autora:**
+  - #226 (Dataview a Templater): spočítáno, co vault používá, návrh v komentáři, ADR po rozhodnutí;
+  - #227 (linter): bod s novými pravidly, autorovo nastavení Linteru nemá zapnutá žádná.
+- **Zbývá:** #229 (tento soulad dokumentace), #230 (testy UI), #231 (týdenní test autora), #232 (návrh Android v Kotlinu), #235.
+- **CI** na GitHubu znovu běží; každý PR se slučuje až po zeleném CI na posledním commitu.
+- **Aktualizace verzí** závislostí jsou dál pozastavené (#199) a verze aplikace se nemění.
+
+## Starší historie (před milníkem Revize)
 
 | PR | Co | Issues |
 |---|---|---|
@@ -67,7 +80,7 @@ Aktuální ke **2026-12-15**, `main` = merge PR #199. Podrobnosti jsou vždy v i
 
 ## Upozornění
 
-- **GitHub Actions nespouští joby** (od 2026-12-14 večer): „recent account payments have failed or your spending limit needs to be increased“. Vyřeší autor v Billing & plans. Do té doby ověřovat lokálně (fmt, clippy, testy) a po obnovení pustit CI na `main`.
+- **GitHub Actions** mezi 2026-12-14 a obnovením neběžely (platba účtu); od té doby CI běží. PR #195 a #196 jsou zmergované bez CI.
 
 ## Další kroky (v tomto pořadí)
 
