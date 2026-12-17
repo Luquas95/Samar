@@ -436,7 +436,7 @@ impl Samar {
     }
 
     /// Dialog uprostřed okna: název, potvrzení smazání, nebo výběr ikony a barvy.
-    pub(crate) fn prompt_view(&self, prompt: &Prompt) -> Element<'_, Message> {
+    pub(crate) fn prompt_view<'a>(&'a self, prompt: &'a Prompt) -> Element<'a, Message> {
         let colors = &self.theme.colors;
         let size = self.theme.font.size;
         let mut body = column![].spacing(8);
