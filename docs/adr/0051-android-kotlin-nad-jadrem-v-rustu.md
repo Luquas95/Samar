@@ -1,0 +1,132 @@
+# 0051: Android: rozhraní v Kotlinu nad jádrem v Rustu
+
+- **Stav:** Navrženo
+- **Datum:** 2026-12-17
+- **Nahrazuje (po přijetí):** [0041](0041-android-sestaveni.md), [0042](0042-android-ime.md)
+- **Souvisí:** [0039](0039-android-dotyk-a-kompaktni-rozlozeni.md), [0004](0004-soubory-jako-zdroj-pravdy.md),
+  issue #232, milník Revize
+
+## Kontext
+
+Dnešní Android je stejná aplikace v Rustu a Icedu jako na desktopu, spuštěná v `GameActivity` (ADR 0041,
+0042). Funguje: na tabletu i telefonu jde psát česky, klepat, vybírat a švihat. Každá z těch věcí se
+ale musela dodělat ručně, protože Iced na Androidu nemá nic z toho, co systém dává nativním aplikacím
+zadarmo:
+
+- **Klávesnice a IME.** Skládání, návrhy a diktování vyžadovaly úpravu `winit` (ADR 0042). Zbývá okolní text
+  pro IME (velké písmeno na začátku věty), hesla a diktování (#117).
+- **Výběr textu, schránka, kontextové menu, okraje a lišty systému** se dělají vlastním kódem
+  (`vendor/iced_winit`, #148, #203). Nativní úchyty výběru, lupa a systémová lišta akcí chybí.
+- **Úložiště.** Vault je jen v soukromém úložišti aplikace. Složku sdílenou s Obsidianem (Syncthing,
+  Nextcloud) otevřít nejde, protože to vyžaduje Storage Access Framework (SAF) s výběrem složky
+  v systémovém dialogu a přístupem přes `ContentResolver`. Iced k tomu nemá API.
+- **Údržba.** Projekt drží upravené kopie `winit` a `iced_winit` ve `vendor/`. Každá aktualizace Icedu je
+  ruční přenos úprav, proto jsou aktualizace závislostí pozastavené (#199).
+- **Velikost a start.** APK má 85 MB (wgpu, QuickJS, SQLite v jedné knihovně) a celé rozhraní se kreslí přes GPU.
+
+Autor schválil směr: rozhraní v Kotlinu, jádro v Rustu. Čistý přepis do Kotlinu se nezvažuje, logika
+parseru, indexu, dotazů a synchronizace by pak existovala dvakrát a rozcházela by se.
+
+## Varianty
+
+1. **Ponechat Iced v GameActivity.** Žádná nová práce na rozhraní, desktop a Android sdílí všechno.
+   SAF, nativní výběr textu a IME by ale dál vznikaly ručně, a to ve forku `winit`. Aktualizace Icedu
+   by zůstaly blokované.
+2. **Kotlin (Jetpack Compose) nad jádrem v Rustu.** Rozhraní, editor, úložiště a klávesnice jsou
+   nativní Android. Rust dodá logiku přes FFI. Rozhraní existuje dvakrát (Iced na desktopu, Compose na
+   Androidu), jádro jednou.
+3. **Čistý Kotlin.** Zamítnuto autorem (duplicitní logika, viz výše).
+4. **Webové rozhraní (WebView) nad Rustem.** V rozporu se zásadou „žádný Electron ani WebView“ (README, ADR 0002).
+
+## Rozhodnutí (návrh)
+
+Varianta 2. Desktop zůstává v Icedu beze změny. Android dostane novou aplikaci v Kotlinu (Compose)
+v `android/`, která volá jádro v Rustu přes jednu knihovnu `samar-ffi` (`cdylib`).
+
+### Rozsah mobilní verze
+
+| Ano | Jak |
+|---|---|
+| Strom vaultu, rychlé přepínání, fulltext | Compose; data ze `samar-index` |
+| Editor Markdownu se zvýrazněním syntaxe | nativní `EditText` / `BasicTextField` se spany ze zvýrazňovače `samar-md` (zdrojový režim) |
+| Úkoly: zaškrtnutí, seznam, dotazy `tasks` | úkoly ze `samar-md`, dotazy ze `samar-query` |
+| Denní poznámky a šablony | `samar-template`; výpočet cesty denní poznámky se přesune z `samar-app` do jádra |
+| Synchronizace WebDAV | `samar-sync` na pozadí (WorkManager) |
+| Odkazy, backlinky, tagy, vlastnosti | `samar-index` |
+| Diagramy Mermaid, matematika | obrázek PNG vykreslený Rustem (`samar-render`), zobrazený jako bitmapa |
+
+**Vynechá se:** Live Preview (skrývání syntaxe na místě), plátno, kresby Excalidraw a draw.io, graf,
+radar, čtečka PDF a EPUB, skripty `samar-js` a rozšíření Wasm, AI agent, Jira. Bloky, které mobil
+neumí, zůstanou vidět jako kód, stejně jako u vypnutého modulu (ADR 0009).
+
+### Rozhraní mezi Kotlinem a Rustem
+
+- **Hrubé API, ne objektový strom.** Kotlin volá málo funkcí s jednoduchými daty (řetězce, čísla,
+  seznamy záznamů): `openVault(rootFd/uri)`, `search(query)`, `tree()`, `highlight(text) -> spans`,
+  `toggleTask(text, line)`, `renderTemplate(...)`, `runTaskQuery(...)`, `sync()`, `renderDiagram(source)`.
+  Stav (index, vault) drží Rust za neprůhledným handle.
+- **Nástroj:** návrh je **UniFFI** (generuje Kotlin z popisu v Rustu, typy, chyby a asynchronní volání).
+  **UniFFI má licenci MPL-2.0**, mimo pravidlo „jen MIT nebo Apache-2.0“ v `CLAUDE.md`, a potřebuje
+  souhlas autora. MPL-2.0 je copyleft po souborech: upravené soubory UniFFI by musely zůstat pod MPL,
+  vlastní kód ne. Bez souhlasu použít **crate `jni`** (MIT OR Apache-2.0, už je v `Cargo.lock` jako
+  závislost Android buildu). Hlavičky a převod typů se pak píšou ručně, je to víc kódu, ale bez nové licence.
+- **Vystavené crates:** `samar-core`, `samar-md`, `samar-index`, `samar-query`, `samar-template`,
+  `samar-sync`, `samar-render` (jen PNG diagramů a vzorců). **Nevystaví se:** `samar-app`
+  (Iced), `samar-editor` (editor na Androidu je nativní), `samar-script`, `samar-canvas`, `samar-graph`,
+  `samar-reader`, `samar-integrations`.
+- Na Iced dál smí záviset jen `samar-app` (pravidlo architektury), takže `samar-ffi` Iced nepotáhne
+  a APK bude výrazně menší.
+
+### Úložiště přes SAF
+
+- Uživatel vybere složku dialogem `ACTION_OPEN_DOCUMENT_TREE` a aplikace si podrží oprávnění
+  (`takePersistableUriPermission`). Tak jde otevřít tatáž složka, kterou používá Obsidian nebo Syncthing.
+- Jádro dnes pracuje s cestami (`std::fs`). Pro SAF jsou dvě cesty, rozhodne se prototypem:
+  1. **Přímé cesty:** Kotlin převede strom na skutečnou cestu (u sdíleného úložiště
+     `/storage/emulated/0/...` s oprávněním `MANAGE_EXTERNAL_STORAGE`). Je to jednoduché, ale Google Play
+     oprávnění u poznámkových aplikací omezuje.
+  2. **Rozhraní úložiště v jádru:** `samar-core` dostane trait pro čtení, zápis, výpis a přejmenování
+     souborů. Desktop ho implementuje přes `std::fs`, Android přes callback do Kotlinu
+     (`DocumentsContract`). Je to čistší a funguje bez zvláštních oprávnění, ale znamená to
+     zásah do `Vault`, autosave, watcheru a atomického zápisu (temp + rename přes SAF neexistuje).
+- Index (SQLite) zůstává v soukromém úložišti aplikace (cache mimo vault, ADR 0050).
+
+### Současná verze v GameActivity
+
+- Do vydání Kotlin verze zůstává jen s opravami (žádné nové funkce), jak říká issue #232.
+- Po vydání se odstraní: `packaging/android/` v dnešní podobě, `cdylib` a `android_main` v `samar-app`,
+  závislost `android-activity` a obě kopie ve `vendor/` (`winit`, `iced_winit`). Úprava `winit`
+  pro přetahování souborů na Waylandu (ADR 0044) je ale desktopová. Buď se předá do upstreamu, nebo
+  zůstane jako menší kopie. Po odstranění kopií Icedu jde zrušit pozastavení aktualizací (#199).
+
+### Otevřené issues fáze 10
+
+| Issue | Návrh |
+|---|---|
+| #34 Fáze 10: Android | nechat otevřené jako souhrnné, popis přepsat podle tohoto ADR |
+| #109 Test: psaní na softwarové klávesnici | uzavřít jako nahrazené (nativní IME v Kotlinu) |
+| #110 Test: dotykové ovládání editoru | uzavřít jako nahrazené |
+| #111 Test: kompaktní rozložení a šuplíky | uzavřít jako nahrazené |
+| #117 Klávesnice bez IME | uzavřít jako nahrazené (zbytek se týká jen GameActivity) |
+| #202 Ztracené klepnutí po Esc v paletě | opravit, pokud vadí v současné verzi, jinak uzavřít jako nahrazené |
+
+Uzavírat se budou až po přijetí tohoto ADR.
+
+## Důsledky
+
+- Rozhraní pro Android vzniká znovu v Kotlinu, rozhraní na desktopu se nemění. Funkce, které chceme na
+  obou platformách, se v rozhraní píšou dvakrát; logika jen jednou v Rustu.
+- Editor na Androidu je zdrojový režim se zvýrazněním. Live Preview na mobilu nebude, režim čtení
+  může později vzniknout jako vykreslení do nativních prvků.
+- Do projektu přibude Gradle a Kotlin (`android/`) a sestavení Rustu pro Android přes `cargo-ndk`
+  místo vlastního `build-apk.sh`. CI může Android sestavovat (dnes ne, ADR 0041).
+- Zmizí kopie `winit` a `iced_winit` a s nimi hlavní důvod zamrzlých aktualizací.
+- Rizika: dvojí rozhraní zvyšuje práci na funkcích; SAF zpomaluje práci se soubory (každý přístup
+  jde přes `ContentResolver`), proto index a hledání musí zůstat v SQLite, ne nad soubory.
+
+## Otevřené otázky pro autora
+
+1. Souhlas s **MPL-2.0 (UniFFI)**, nebo ruční vazby přes `jni` (MIT/Apache)?
+2. SAF: **přímé cesty s `MANAGE_EXTERNAL_STORAGE`** (rychlé, horší pro Google Play), nebo **rozhraní
+   úložiště v jádru** (čistší, větší zásah)?
+3. Potvrdit rozsah mobilní verze a vynechané funkce (tabulka výše).

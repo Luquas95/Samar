@@ -321,6 +321,9 @@ otevření upravené kresby v Obsidianu ověřeno není.
 
 ## Fáze 10: Android
 
+Navržený nový směr: rozhraní v Kotlinu nad jádrem v Rustu ([ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md),
+čeká na rozhodnutí autora). Do té doby současná verze v GameActivity dostává jen opravy.
+
 - [x] Build Iced aplikace pro Android (aarch64), podepsané APK, spuštění ověřené na tabletu i telefonu (ADR 0041)
 - [ ] Přístup k vaultu (úložiště aplikace / SAF): vault v úložišti aplikace funguje, SAF chybí
 - [x] Mobilní layout: šuplík se stromem, jeden panel
