@@ -21,7 +21,7 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 | Page preview | modul `link-preview`: náhled odkazu po najetí myší, prodleva `links.preview-delay` | **náhrada** (jen s myší, na dotyku ne) |
 | Bookmarks | záložky | **základ**: jen soubory, bez skupin, nadpisů a uložených hledání |
 | Templates, Daily notes | šablony (viz níže), denní poznámky | **náhrada** |
-| Note composer | modul `note-composer`: sloučit poznámku do jiné, extrahovat výběr do nové | **základ**: rozdělení poznámky podle nadpisů chybí |
+| Note composer | modul `note-composer`: sloučit poznámku do jiné, extrahovat výběr do nové, rozdělit poznámku podle nadpisů nebo v místě kurzoru | **náhrada** |
 | File recovery | lokální historie verzí souborů | **náhrada** |
 | Graph | graf odkazů | **náhrada** |
 | Canvas | nekonečné plátno | **základ**: karty souborů jen úryvek, nejde měnit barvy karet |

@@ -204,7 +204,7 @@ Sloupec „Volby“ jsou klíče v `config.toml`; volby označené † platí je
 | `linter` | Linter | | `lint-note` | | `linter.on-save`, `linter.trailing-spaces`, `linter.max-blank-lines`, `linter.heading-blank-lines`, `linter.list-marker`, `linter.final-newline`, `linter.modified-property` |
 | `history` | Historie verzí | | `history-restore` | | `history.interval`, `history.keep-days`, `history.max-mb` |
 | `meta-edit` | Úprava vlastností | | `meta-edit` | | |
-| `note-composer` | Skládání poznámek | | `note-merge`, `note-extract` | | |
+| `note-composer` | Skládání poznámek | | `note-merge`, `note-extract`, `note-split` | | |
 | `importer` | Import JSON/CSV | | `import-data` | | |
 | `scripts` | Skripty | | | blok `samar-js` | |
 | `declarative` | Deklarativní bloky | `scripts` | | bloky `query`, `base`, `progress`, `heatmap`, `button`, `dataview`, `dataviewjs` | |
@@ -486,9 +486,8 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
     `#"…"`), obrázky a diagramy jsou virtuální soubory, výstup dá `typst-pdf`.
   - *Tisk*: PDF v novém souboru jen pro uživatele (`XDG_RUNTIME_DIR`) otevře systémový prohlížeč
     PDF (`xdg-open`); tiskne se z něj. Vlastní tiskový dialog Samar nemá.
-  - Z vlastních bloků se do exportu vykreslí jen `mermaid` (a vzorce `$…$`, `$$…$$`). Bloky
-    `tasks`, `query`, `base`, `dataview`, `samar-js`, `toc`, `columns`, `timeline`, `statblock`,
-    `map` a další vyjdou jako blok kódu se zdrojem.
+  - `mermaid` a vzorce (`$…$`, `$$…$$`) vykreslí export sám; ostatní vlastní bloky dodá aplikace
+    jako Markdown výsledku (viz *Vlastní bloky a embedy* níže).
   - Na Androidu export, tisk ani kopírování jako HTML nefungují (dialog uložení ani `xdg-open` tam
     nejsou).
   - HTML z poznámky (kromě `<br>`) a odkazy s jiným schématem než http(s)/mailto/tel/ftp jsou v exportu jen text.
@@ -620,7 +619,8 @@ první pohyb myši po úpravě v poznámce s 10 000 řádky ~217 ms, stisk v ods
   regulární výraz (crate `regex`, skupiny `$1`), velikost písmen, celá slova. Nahradit vše je jedno undo.
   Psaní dotazu shodu jen zvýrazní a odroluje k ní (`EditorState::reveal`); výběr přesune Enter, F3
   nebo zavření lišty. Víceřádkový výběr při otevření lišty nabídne přepínač „Ve výběru“
-  (`Find::scope`). V režimu čtení nahrazení ohlásí, že nejde.
+  (`Find::scope`). V režimu čtení nahrazení ohlásí, že nejde. Napříč vaultem nahrazuje
+  `app/vault_replace.rs` (`vault-replace`, Ctrl+Shift+H) jako hromadná operace s náhledem.
 - **Klávesy v editoru** (#213): Home a End jdou na začátek a konec viditelného (zalomeného) řádku,
   Home na prvním řádku odstavce nejdřív za odsazení. PageDown a PageUp na okraji dokumentu
   dojedou na konec a začátek. Stisk, který má akci v mapě kláves (`[keys]`), widget nezpracuje
