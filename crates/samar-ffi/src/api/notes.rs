@@ -125,7 +125,12 @@ pub fn plan_rename(state: &VaultState, from: &str, to: &str) -> FfiResult<Rename
 
 /// `renameEntry()`: přejmenuje nebo přesune soubor či složku; s `update_links` přepíše odkazy.
 /// Otevřené poznámky se přesunou s ním; poznámky v `updated` musí Kotlin načíst znovu.
-pub fn rename(state: &VaultState, from: &str, to: &str, update_links: bool) -> FfiResult<RenameResult> {
+pub fn rename(
+    state: &VaultState,
+    from: &str,
+    to: &str,
+    update_links: bool,
+) -> FfiResult<RenameResult> {
     let updated = if update_links {
         samar_index::rename_with_links(&state.vault, from, to)?.updated
     } else {
@@ -171,7 +176,10 @@ mod tests {
         let saved = save(&vault.state, "a.md", "druhá", false).expect("uložení");
         assert!(saved.saved);
         vault.write("a.md", "cizí změna");
-        assert_eq!(check_external(&vault.state, "a.md").as_deref(), Ok("modified"));
+        assert_eq!(
+            check_external(&vault.state, "a.md").as_deref(),
+            Ok("modified")
+        );
         let blocked = save(&vault.state, "a.md", "třetí", false).expect("konflikt");
         assert_eq!(blocked.conflict.as_deref(), Some("modified"));
         let forced = save(&vault.state, "a.md", "třetí", true).expect("přepsání");
@@ -195,7 +203,11 @@ mod tests {
         assert_eq!(plan.changed_notes, ["b.md"]);
         let result = rename(&vault.state, "a.md", "Složka/c.md", true).expect("přesun");
         assert_eq!(result.updated, ["b.md"]);
-        assert!(save(&vault.state, "Složka/c.md", "nové", false).expect("uložení").saved);
+        assert!(
+            save(&vault.state, "Složka/c.md", "nové", false)
+                .expect("uložení")
+                .saved
+        );
         assert_eq!(moved_path("X/y.md", "X", "Z"), Some("Z/y.md".to_owned()));
         assert_eq!(moved_path("Xy.md", "X", "Z"), None);
     }

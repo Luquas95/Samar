@@ -100,7 +100,10 @@ pub fn line_range(text: &str, line: usize) -> Option<std::ops::Range<usize>> {
 /// Číslo řádku (od 0) bajtové pozice `byte`.
 pub fn line_of(text: &str, byte: usize) -> usize {
     let end = byte.min(text.len());
-    text.as_bytes()[..end].iter().filter(|b| **b == b'\n').count()
+    text.as_bytes()[..end]
+        .iter()
+        .filter(|b| **b == b'\n')
+        .count()
 }
 
 #[cfg(test)]

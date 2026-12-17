@@ -10,7 +10,9 @@ fn check_scale(scale: f32) -> FfiResult<f32> {
     if scale.is_finite() && scale > 0.0 && scale <= 8.0 {
         Ok(scale)
     } else {
-        Err(FfiError::invalid(format!("Neplatné měřítko {scale} (0–8).")))
+        Err(FfiError::invalid(format!(
+            "Neplatné měřítko {scale} (0–8)."
+        )))
     }
 }
 
@@ -44,15 +46,24 @@ fn light_theme() -> Theme {
 pub fn mermaid(source: &str, dark: bool, scale: f32) -> FfiResult<Vec<u8>> {
     let scale = check_scale(scale)?;
     let theme = if dark { Theme::amoled() } else { light_theme() };
-    render_png(source, &theme, scale).map_err(|error| FfiError::new(ErrorCode::Render, error.to_string()))
+    render_png(source, &theme, scale)
+        .map_err(|error| FfiError::new(ErrorCode::Render, error.to_string()))
 }
 
 /// `renderMath()`: PNG vzorce. `color` je ARGB z Kotlinu (`Color.toArgb()`), průhlednost se
 /// ignoruje; pozadí je průhledné.
-pub fn math(latex: &str, display: bool, font_size: f32, color: i32, scale: f32) -> FfiResult<Vec<u8>> {
+pub fn math(
+    latex: &str,
+    display: bool,
+    font_size: f32,
+    color: i32,
+    scale: f32,
+) -> FfiResult<Vec<u8>> {
     let scale = check_scale(scale)?;
     if !(font_size.is_finite() && font_size > 0.0 && font_size <= 200.0) {
-        return Err(FfiError::invalid(format!("Neplatná velikost písma {font_size}.")));
+        return Err(FfiError::invalid(format!(
+            "Neplatná velikost písma {font_size}."
+        )));
     }
     let [_, r, g, b] = color.to_be_bytes();
     let style = MathStyle {
@@ -75,7 +86,11 @@ mod tests {
     fn diagrams_and_formulas_render_to_png() {
         let png = mermaid("graph TD\nA-->B", true, 1.0).expect("diagram");
         assert!(png.starts_with(PNG));
-        assert!(mermaid("graph TD\nA-->B", false, 1.0).expect("světlý").starts_with(PNG));
+        assert!(
+            mermaid("graph TD\nA-->B", false, 1.0)
+                .expect("světlý")
+                .starts_with(PNG)
+        );
         let formula = math("x^2", false, 16.0, 0xFF00AA00_u32 as i32, 1.0).expect("vzorec");
         assert!(formula.starts_with(PNG));
         assert!(mermaid("graph TD\nA-->B", true, 0.0).is_err());

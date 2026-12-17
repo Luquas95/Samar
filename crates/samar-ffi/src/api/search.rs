@@ -74,7 +74,11 @@ mod tests {
         assert_eq!(hits[0].path, "Projekty/Úvod.md");
         assert_eq!(hits[0].title, "Úvod");
         assert_eq!(hits[0].positions, [9, 10, 11, 12]);
-        assert!(quick_switch(&vault.state, " ", 10).expect("prázdný").is_empty());
+        assert!(
+            quick_switch(&vault.state, " ", 10)
+                .expect("prázdný")
+                .is_empty()
+        );
     }
 
     #[test]
