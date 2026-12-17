@@ -5804,8 +5804,10 @@ name = "samar-query"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "samar-core",
  "samar-index",
  "samar-md",
+ "tempfile",
 ]
 
 [[package]]
