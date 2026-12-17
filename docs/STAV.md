@@ -1,18 +1,28 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-17**, `main` = merge PR #256. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-17**, `main` = merge PR #259. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Teď: milník Revize
 
 Probíhá milník [Revize](https://github.com/Luquas95/Samar/milestone/13) (#205–#232): revize celé
 aplikace po prvním skutečném používání. Issues se zpracovávají po pořadí, každé ve vlastní větvi a PR.
 
-- **Hotovo:** #205–#225, #227, #228 (zmergováno).
+- **Hotovo:** #205–#225, #227–#230 (zmergováno). Navíc #258: opakované otevření indexu při zamčené
+  databázi (občasné selhání CI na `main`).
 - **Čeká na rozhodnutí autora:**
   - #226 (Dataview a Templater): spočítáno, co vault používá, návrh v komentáři, ADR po rozhodnutí;
   - #227 (linter): bod s novými pravidly, autorovo nastavení Linteru nemá zapnutá žádná.
-- **Zbývá:** #229 (tento soulad dokumentace), #230 (testy UI), #231 (týdenní test autora), #232 (návrh Android v Kotlinu), #235.
+  - #232: návrh ADR 0051 (Android v Kotlinu nad Rustem) v PR #260, nemergovat. Otevřené otázky:
+    licence UniFFI (MPL-2.0) nebo `jni`, cesta k SAF a rozsah mobilní verze;
+  - #235: postup vodorovného rolování (návrh v komentáři: nejdřív volba „Zalamování řádků“).
+- **Na autorovi:** #231, týdenní test nad kopií vaultu. Postup je v komentáři issue, binárka
+  `target/release/samar` je sestavená z `main`.
+- **K prověření:**
+  - `editor_view/remote.rs`: se zapnutou globální volbou `images.network` stahuje obrázky z libovolné
+    adresy v poznámce, i z místní sítě a `localhost` (cizí vault tak může vyvolat požadavky do LAN).
+    Nalezeno při bezpečnostní kontrole #225, není to změna z milníku;
+  - testovací kontejner `samar-nc-test` (Nextcloud) zůstal v Dockeru ve stavu „Stopping“.
 - **CI** na GitHubu znovu běží; každý PR se slučuje až po zeleném CI na posledním commitu.
 - **Aktualizace verzí** závislostí jsou dál pozastavené (#199) a verze aplikace se nemění.
 
