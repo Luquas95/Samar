@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Balík D (ui/tasks): úkoly, kalendář a periodické poznámky, šablony. -->
+<resources>
+    <string name="tasks_title">Úkoly</string>
+    <string name="tasks_title_calendar">Kalendář</string>
+    <string name="tasks_title_template">Vložit šablonu</string>
+</resources>
