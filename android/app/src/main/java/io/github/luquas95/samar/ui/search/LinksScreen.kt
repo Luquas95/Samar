@@ -304,8 +304,13 @@ private fun OutgoingList(
         }
         outgoingSection("attachments", attachmentsTitle, sections.attachments, onClick = null)
         outgoingSection("external", externalTitle, sections.external) { item ->
-            // Žádný prohlížeč nebo neplatná adresa: odkaz se jen neotevře.
-            runCatching { uriHandler.openUri(item.link.target) }
+            // Žádný prohlížeč nebo neplatná adresa (AndroidUriHandler hlásí obojí jako
+            // IllegalArgumentException): odkaz se jen neotevře.
+            try {
+                uriHandler.openUri(item.link.target)
+            } catch (ignored: IllegalArgumentException) {
+                // Nic k otevření.
+            }
         }
     }
 }

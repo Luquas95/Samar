@@ -304,7 +304,7 @@ private fun PropertyDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                if (isNew) stringResource(R.string.search_property_add) else stringResource(R.string.search_property_edit, property?.key.orEmpty()),
+                if (isNew) stringResource(R.string.search_property_add) else stringResource(R.string.search_property_edit, property.key),
             )
         },
         text = {

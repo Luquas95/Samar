@@ -3,7 +3,6 @@
 <resources>
     <string name="search_title_quick_switch">Rychlé přepínání</string>
     <string name="search_title_search">Hledání</string>
-    <string name="search_title_links">Odkazy</string>
     <string name="search_title_tags">Tagy</string>
 
     <!-- Společné -->

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Balík B (ui/editor): editor poznámky, panel nástrojů, doplňování, vlastnosti. -->
 <resources>
-    <string name="editor_title">Editor</string>
 
     <!-- Stav -->
     <string name="editor_waiting_vault">Čeká se na otevření vaultu…</string>
