@@ -9,15 +9,13 @@ Probíhá milník [Revize](https://github.com/Luquas95/Samar/milestone/13) (#205
 aplikace po prvním skutečném používání. Issues se zpracovávají po pořadí, každé ve vlastní větvi a PR.
 
 - **Hotovo:** #205–#230, #232 (ADR 0051 přijaté: `jni`, přímé cesty, rozsah mobilu), #235 krok 1
-  (zmergováno). Navíc #258: opakované otevření indexu při zamčené databázi (občasné selhání CI na `main`).
+  (zmergováno). Navíc #258: opakované otevření indexu při zamčené databázi (občasné selhání CI na `main`);
+  obrázky z internetu jen z veřejných adres, bez přesměrování (nález z kontroly #225).
 - **Podle potřeby později:** #235 krok 2 (vlastní sazba pro jednu tabulku nebo blok kódu, posun po
   blocích); `GROUP BY`, `FLATTEN` a další funkce `dv.*` pro bloky Dataview (ADR 0052).
 - **Na autorovi:** #231, týdenní test nad kopií vaultu. Postup je v komentáři issue, binárka
   `target/release/samar` je sestavená z `main`.
 - **K prověření:**
-  - `editor_view/remote.rs`: se zapnutou globální volbou `images.network` stahuje obrázky z libovolné
-    adresy v poznámce, i z místní sítě a `localhost` (cizí vault tak může vyvolat požadavky do LAN).
-    Nalezeno při bezpečnostní kontrole #225, není to změna z milníku;
   - testovací kontejner `samar-nc-test` (Nextcloud) zůstal v Dockeru ve stavu „Stopping“.
 - **CI** na GitHubu znovu běží; každý PR se slučuje až po zeleném CI na posledním commitu.
 - **Aktualizace verzí** závislostí jsou dál pozastavené (#199) a verze aplikace se nemění.

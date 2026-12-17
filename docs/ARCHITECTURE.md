@@ -301,6 +301,9 @@ Obsidianu: `/` kořen, `./` složka poznámky, `./Obrázky` její podsložka, ji
   na pozadí, nejvýš 4 najednou, do 20 MiB, jen soubor, který knihovna `image` pozná jako obrázek,
   do `$XDG_CACHE_HOME/samar/images/<hash>.<přípona>` (`editor_view/remote.rs`). Po stažení editor
   přepočítá sazbu (`Action::RefreshImages`). Bez volby se ukáže jen to, co už v cache je.
+  Stahuje se jen z veřejných adres: hostitel se přeloží a žádná jeho adresa nesmí být
+  `localhost`, soukromý rozsah, link-local, CGNAT ani ULA; přesměrování se nenásledují. Cizí vault
+  tak přes obrázek nepošle požadavek do místní sítě.
 
 ## Index
 
