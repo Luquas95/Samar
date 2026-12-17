@@ -17,7 +17,9 @@ android {
     // nainstalovat přes starou (podpis ladicím klíčem je u obou stejný).
     namespace = "io.github.luquas95.samar"
     compileSdk {
-        version = release(libs.versions.compileSdk.get().toInt())
+        version = release(libs.versions.compileSdk.get().toInt()) {
+            minorApiLevel = libs.versions.compileSdkMinor.get().toInt()
+        }
     }
 
     defaultConfig {

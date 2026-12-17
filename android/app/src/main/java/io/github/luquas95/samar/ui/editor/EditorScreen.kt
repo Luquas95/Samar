@@ -54,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -98,6 +99,8 @@ private fun errorText(context: android.content.Context, error: SamarException): 
 internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigationActions) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    // Texty zpráv bere sběr událostí níže; po změně konfigurace (jazyk) vezme aktuální zdroje.
+    val resources by rememberUpdatedState(LocalResources.current)
     val uriHandler = LocalUriHandler.current
     val snackbar = remember { SnackbarHostState() }
     val focusRequester = remember { FocusRequester() }
@@ -141,19 +144,19 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
                 is EditorEvent.OpenNote -> currentNavigation.openNote(event.path, event.line)
                 is EditorEvent.OpenTag -> currentNavigation.openTag(event.tag)
                 is EditorEvent.OpenAttachment ->
-                    if (!openExternally(context, event.absolutePath, context.getString(R.string.editor_open_with))) {
-                        snackbar.showSnackbar(context.getString(R.string.editor_attachment, event.path))
+                    if (!openExternally(context, event.absolutePath, resources.getString(R.string.editor_open_with))) {
+                        snackbar.showSnackbar(resources.getString(R.string.editor_attachment, event.path))
                     }
                 is EditorEvent.OpenUrl ->
                     try {
                         uriHandler.openUri(event.url)
                     } catch (error: ActivityNotFoundException) {
-                        snackbar.showSnackbar(context.getString(R.string.editor_link_failed))
+                        snackbar.showSnackbar(resources.getString(R.string.editor_link_failed))
                     } catch (error: IllegalArgumentException) {
-                        snackbar.showSnackbar(context.getString(R.string.editor_link_failed))
+                        snackbar.showSnackbar(resources.getString(R.string.editor_link_failed))
                     }
                 EditorEvent.Close -> currentNavigation.back()
-                is EditorEvent.Message -> snackbar.showSnackbar(context.getString(event.text, *event.args.toTypedArray()))
+                is EditorEvent.Message -> snackbar.showSnackbar(resources.getString(event.text, *event.args.toTypedArray()))
                 is EditorEvent.Error -> snackbar.showSnackbar(errorText(context, event.error))
             }
         }

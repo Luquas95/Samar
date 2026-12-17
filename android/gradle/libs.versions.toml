@@ -1,7 +1,9 @@
 # Verze jsou ty, které už má sestavovací stroj v mezipaměti Gradle (bez stahování).
 # Všechny knihovny mají licenci Apache-2.0.
 [versions]
-compileSdk = "36"
+# AndroidX (navigation 2.10, compose foundation 1.13) vyžaduje kompilaci proti API 37.1.
+compileSdk = "37"
+compileSdkMinor = "1"
 targetSdk = "36"
 minSdk = "26"
 agp = "9.5.3"

@@ -14,6 +14,24 @@ import io.github.luquas95.samar.core.SearchHit
 import io.github.luquas95.samar.core.SwitchHit
 import io.github.luquas95.samar.core.TagCount
 import io.github.luquas95.samar.core.TextEdit
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+
+/** Virtuální čas, za který doběhne každá práce kontrolérů (prodlevy hledání jsou pod sekundu). */
+private const val SETTLE_MILLIS = 60_000L
+
+/**
+ * Nechá doběhnout korutiny kontrolérů spuštěné v `backgroundScope`. `advanceUntilIdle()` to
+ * neumí: skončí, jakmile nezbývá žádná úloha v popředí, a úlohy na pozadí přeskočí. Posun
+ * virtuálního času spustí všechny úlohy, které mezitím přijdou na řadu, i ty na pozadí.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+fun TestScope.settle() {
+    advanceTimeBy(SETTLE_MILLIS)
+    runCurrent()
+}
 
 /** Falešný vault v paměti; zaznamenává volání a umí hlásit chyby. */
 class FakeSearchSource(override val root: String = "/vault") : SearchSource {
