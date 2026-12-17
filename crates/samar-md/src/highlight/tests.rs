@@ -1124,7 +1124,7 @@ fn templater_commands_look_like_code_and_dataview_blocks_carry_a_note() {
     assert_ne!(class_of("a <% b", "<% b"), Some(Class::Code));
     assert_eq!(
         foreign_block_note("dataview"),
-        Some("dotaz Dataview, Samar ho nevykonává")
+        Some("dotaz Dataview, výsledek s modulem Deklarativní bloky")
     );
     assert!(foreign_block_note("DataviewJS").is_some());
     assert_eq!(foreign_block_note("rust"), None);

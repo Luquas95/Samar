@@ -44,7 +44,8 @@ Vault z Obsidianu se v Samaru otevřel, ale:
      Samar nevykonává;
    - `<% … %>` z Templateru se zvýrazní jako kód.
 
-   Podporu obou řeší návrh #226.
+   Podporu obou řeší návrh #226. **Doplněk:** bloky Dataview se od ADR 0052 vykreslují,
+   Templater zůstává nepodporovaný.
 5. Dokumentace (ARCHITECTURE) uvádí vzory pro vyloučení `.samar/history` a `.samar/rescue` ze
    Syncthingu a Nextcloudu. Konfigurace a šablony se synchronizují dál.
 

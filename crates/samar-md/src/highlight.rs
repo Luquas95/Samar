@@ -197,11 +197,12 @@ pub struct LineMarks {
 /// Jazyk, pod kterým se vykresluje blok matematiky `$$…$$` (i ohrada ` ```math `).
 pub const MATH_LANGUAGE: &str = "math";
 
-/// Poznámka k bloku pluginu Obsidianu, který Samar nevykonává a ukáže jako kód
-/// (` ```dataview `, ` ```dataviewjs `). Ostatní jazyky dají `None`.
+/// Poznámka k bloku pluginu Obsidianu, když se ukazuje jako kód (` ```dataview `,
+/// ` ```dataviewjs `): výsledek ukáže Live Preview se zapnutým modulem Deklarativní bloky
+/// (ADR 0052). Ostatní jazyky dají `None`.
 pub fn foreign_block_note(language: &str) -> Option<&'static str> {
     match language.trim().to_ascii_lowercase().as_str() {
-        "dataview" | "dataviewjs" => Some("dotaz Dataview, Samar ho nevykonává"),
+        "dataview" | "dataviewjs" => Some("dotaz Dataview, výsledek s modulem Deklarativní bloky"),
         _ => None,
     }
 }
