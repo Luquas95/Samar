@@ -104,13 +104,15 @@ tiny-skia = { version = "0.11.4", default-features = false, features = ["std", "
 sha2 = "0.11.3"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
+# Soukromý soubor k tisku (export), i na Androidu.
+tempfile = "3.27.0"
+
 [target.'cfg(unix)'.dependencies]
 # Uložení rozpracované poznámky při SIGTERM, SIGINT a SIGHUP (#222).
 signal-hook = "0.3"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rfd = "0.18.0"
-tempfile = "3.27.0"
 
 [target.'cfg(target_os = "android")'.dependencies]
 iced_winit = "0.14"
