@@ -53,10 +53,13 @@ codegen-units = 1
 opt-level = 2
 
 # Iced 0.14 nepředává winitu `AndroidApp`, bez něhož se na Androidu nevytvoří smyčka událostí.
-# Kopie iced_winit 0.14.1 (MIT) s jedinou změnou v `src/lib.rs` (`set_android_app`), ADR 0041.
+# Kopie iced_winit 0.14.1 (MIT) s úpravami pro Android (ADR 0041, 0042): `src/lib.rs` (`set_android_app`,
+# start a obnovení, klávesy a dotyky, odsazení `android_insets`, písma), `src/window.rs`,
+# `src/clipboard.rs` (schránka přes Javu) a `Cargo.toml`. Upravená místa jsou označená komentářem `Samar`.
 [patch.crates-io]
 iced_winit = { path = "vendor/iced_winit" }
 # Kopie winit 0.30.13 (Apache-2.0): android backend převádí text z IME (GameActivity) na
-# `Ime::Commit` a `Ime::Preedit` (`src/platform_impl/android/ime.rs`), ADR 0042; wayland backend
-# přijímá přetažené soubory (`src/platform_impl/linux/wayland/dnd.rs`), ADR 0044.
+# `Ime::Commit` a `Ime::Preedit` (`src/platform_impl/android/ime.rs`, `android/mod.rs`), ADR 0042;
+# wayland backend přijímá přetažené soubory (nový `src/platform_impl/linux/wayland/dnd.rs`, úpravy
+# v `wayland/state.rs`, `wayland/mod.rs` a `wayland/seat/mod.rs`), ADR 0044.
 winit = { path = "vendor/winit" }

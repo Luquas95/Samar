@@ -8,9 +8,9 @@
 | UI | Iced (+ cosmic-text pro sazbu textu) | čistý Rust, GPU, plná kontrola nad editorem, cesta na Android |
 | Úložiště | `.md` + YAML frontmatter na disku | soubory jsou zdroj pravdy, čitelné jakýmkoli nástrojem |
 | Index | SQLite + FTS5 (cache, kdykoli smazatelná) | okamžitý start bez reparsování vaultu |
-| Editor | vlastní (rope + inkrementální parser + vlastní layout) | nativní Live Preview neexistuje jako hotová komponenta |
+| Editor | vlastní (rope + inkrementální zvýraznění po řádcích + vlastní layout) | nativní Live Preview neexistuje jako hotová komponenta |
 | Skripty v poznámkách | QuickJS (`rquickjs`) | malý (~1 MB), okamžitý start, JS přímo v poznámce |
-| Rozšíření | Wasm Component Model (wasmtime; wasmi jako fallback) | sandbox, libovolný jazyk, typové API přes WIT |
+| Rozšíření | Wasm Component Model (wasmtime; bez záložního interpretu) | sandbox, libovolný jazyk, typové API přes WIT |
 | Mermaid | vlastní nativní renderer v Rustu | žádná závislost na prohlížeči |
 | Matematika | sazba z projektu typst | nativní náhrada KaTeXu |
 | Funkce | vestavěné, vypínatelné moduly | rychlost závisí jen na zapnutých funkcích |
@@ -336,7 +336,9 @@ s 10 změněnými ~60 ms, sestavení od nuly ~410 ms (na pozadí).
 Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
 
 - **Buffer:** `ropey` (rope), operace jako transakce, undo/redo strom.
-- **Parsing:** inkrementální, přeparsuje se jen změněný blok.
+- **Parsing:** zvýraznění je inkrementální po řádcích: přepočítá se od změněného řádku, dokud se stav
+  na konci řádku mění (bloky kódu, frontmatter). Úplný rozbor poznámky (`samar_md::parse`: odkazy,
+  úkoly, nadpisy) běží nad celým textem, pro index na pozadí a líně pro odkazy pod myší.
 - **Režimy:**
   - *Zdroj*: čistý Markdown se zvýrazněním syntaxe.
   - *Live Preview* (výchozí, Ctrl+E přepíná): syntaxe se skrývá mimo řádek s kurzorem
