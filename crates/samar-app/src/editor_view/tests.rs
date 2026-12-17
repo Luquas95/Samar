@@ -128,6 +128,75 @@ fn long_lines_wrap_and_vertical_motion_follows_visual_lines() {
 }
 
 #[test]
+fn without_wrapping_long_lines_scroll_horizontally_and_keep_the_cursor_visible() {
+    let text = format!("{}\nkrátký", "slovo ".repeat(40));
+    let mut state = state(&text);
+    state.set_wrap(false);
+    assert!(!state.wraps());
+    assert_eq!(state.horizontal_scroll(), 0.0);
+    let (start, size) = state
+        .horizontal_scrollbar()
+        .expect("dlouhý řádek se nevejde, má být vodorovný posuvník");
+    assert_eq!(start, 0.0);
+    assert!(size < 1.0, "{size}");
+
+    // Řádek se nezalomil: Down jde na další logický řádek, ne na druhý vizuální.
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::Move(Motion::Down, false));
+    assert_eq!(state.editor().cursor().line, 1);
+
+    // Konec dlouhého řádku: obsah se posune tak, aby byl kurzor vidět.
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::Move(Motion::LineEnd, false));
+    let cursor = state.cursor_rect().expect("kurzor");
+    let shift = state.horizontal_scroll();
+    assert!(cursor.x > 400.0, "{cursor:?}");
+    assert!(shift > 0.0);
+    assert!(
+        cursor.x - shift <= 400.0,
+        "kurzor mimo: {cursor:?}, posun {shift}"
+    );
+
+    // Kolečko doleva až na začátek, doprava nejvýš ke konci nejdelšího řádku.
+    state.apply(Action::ScrollHorizontal(-100_000.0));
+    assert_eq!(state.horizontal_scroll(), 0.0);
+    state.apply(Action::ScrollHorizontal(100_000.0));
+    let max = state.horizontal_scroll();
+    assert!(max > 0.0 && max <= cursor.x, "{max} vs {cursor:?}");
+
+    // Klik v posunutém obsahu (widget přičte posun) trefí znak daleko v řádku.
+    state.apply(Action::ScrollHorizontal(-100_000.0));
+    state.apply(Action::ScrollHorizontal(300.0));
+    let shift = state.horizontal_scroll();
+    click_at(&mut state, shift + 5.0, 3.0);
+    assert_eq!(state.editor().cursor().line, 0);
+    assert!(
+        state.editor().cursor().column > 20,
+        "{:?}",
+        state.editor().cursor()
+    );
+
+    // Zpět se zalamováním: žádný vodorovný posun a řádek má zase víc vizuálních řádků.
+    state.set_wrap(true);
+    assert_eq!(state.horizontal_scroll(), 0.0);
+    assert!(state.horizontal_scrollbar().is_none());
+    state.apply(Action::ScrollHorizontal(50.0));
+    assert_eq!(state.horizontal_scroll(), 0.0);
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::Move(Motion::Down, false));
+    assert_eq!(state.editor().cursor().line, 0);
+}
+
+#[test]
+fn wrapping_setting_survives_loading_another_note() {
+    let mut state = state("a");
+    state.set_wrap(false);
+    state.load_text(&"slovo ".repeat(40));
+    assert!(!state.wraps());
+    assert!(state.horizontal_scrollbar().is_some());
+}
+
+#[test]
 fn vertical_motion_keeps_horizontal_position_over_short_line() {
     let mut state = state("dlouhý řádek\nkrátký\ndlouhý řádek");
     click_at(&mut state, 100.0, 3.0);

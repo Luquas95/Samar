@@ -164,6 +164,8 @@ pub enum Action {
     CollapseCursors,
     /// Posun o počet pixelů, kladné číslo je dolů.
     Scroll(f32),
+    /// Vodorovný posun o počet pixelů (jen bez zalamování řádků), kladné číslo je doprava.
+    ScrollHorizontal(f32),
     /// Posuvník: začátek viditelné části jako zlomek dokumentu (0 = začátek, 1 = konec).
     ScrollTo(f32),
     Resize(Size),
@@ -410,6 +412,8 @@ impl FamilySpec {
 pub struct EditorState {
     /// Ctrl+kolečko mění zoom (modul Zoom textu), jinak posouvá.
     wheel_zoom: bool,
+    /// Zalamují se dlouhé řádky (`[editor] wrap`)? Bez zalamování se roluje i vodorovně.
+    wrap: bool,
     /// Neznámá slova z kontroly pravopisu: řádek, bajty, slovo, návrhy. Po úpravě textu se
     /// kreslí jen ta, jejichž slovo na místě pořád je.
     misspellings: Vec<(usize, Range<usize>, String, Vec<String>)>,
@@ -607,6 +611,7 @@ impl EditorState {
         let mut state = Self {
             misspellings: Vec::new(),
             wheel_zoom: true,
+            wrap: true,
             editor,
             buffer: Arc::new(buffer),
             family,
@@ -813,6 +818,9 @@ impl EditorState {
         fresh.editor.set_indent_spaces(self.editor.indent_spaces());
         // Volby modulů (skládání, zoom kolečkem) platí i pro další načtený dokument.
         fresh.wheel_zoom = self.wheel_zoom;
+        if !self.wrap {
+            fresh.set_wrap(false);
+        }
         fresh.resize(self.viewport);
         if self.styler.folding() {
             fresh.set_folding(true);
@@ -991,7 +999,10 @@ impl EditorState {
     pub fn apply(&mut self, action: Action) {
         let resize = matches!(
             action,
-            Action::Resize(_) | Action::Scroll(_) | Action::ScrollTo(_)
+            Action::Resize(_)
+                | Action::Scroll(_)
+                | Action::ScrollHorizontal(_)
+                | Action::ScrollTo(_)
         );
         if !matches!(
             action,
@@ -999,6 +1010,7 @@ impl EditorState {
                 | Action::Hover(_)
                 | Action::Resize(_)
                 | Action::Scroll(_)
+                | Action::ScrollHorizontal(_)
                 | Action::ScrollTo(_)
                 | Action::Swipe(_)
         ) {
@@ -1260,6 +1272,7 @@ impl EditorState {
             Action::Copied(line) => self.copied = Some(line),
             Action::Swipe(direction) => self.swipe = Some(direction),
             Action::Scroll(pixels) => self.scroll_by(pixels),
+            Action::ScrollHorizontal(pixels) => self.scroll_horizontally(pixels),
             Action::ScrollTo(fraction) => self.scroll_to(fraction),
             Action::Resize(size) => self.resize(size),
             Action::RefreshImages => self.restyle(),
@@ -1392,6 +1405,84 @@ impl EditorState {
 
     pub fn wheel_zoom(&self) -> bool {
         self.wheel_zoom
+    }
+
+    /// Zapne nebo vypne zalamování dlouhých řádků. Bez zalamování je celá sazba
+    /// `Wrap::None` a editor roluje i vodorovně (Shift+kolečko, touchpad, posuvník dole).
+    pub fn set_wrap(&mut self, on: bool) {
+        if self.wrap == on {
+            return;
+        }
+        self.wrap = on;
+        self.with_buffer(|buffer, fs, _, _| {
+            buffer.set_wrap(fs, if on { Wrap::WordOrGlyph } else { Wrap::None });
+            let mut scroll = buffer.scroll();
+            scroll.horizontal = 0.0;
+            buffer.set_scroll(scroll);
+            buffer.shape_until_scroll(fs, false);
+        });
+        self.keep_cursor_visible();
+    }
+
+    pub fn wraps(&self) -> bool {
+        self.wrap
+    }
+
+    /// O kolik pixelů je obsah posunutý doleva; při zalamování vždy 0.
+    pub fn horizontal_scroll(&self) -> f32 {
+        if self.wrap {
+            0.0
+        } else {
+            self.buffer.scroll().horizontal.max(0.0)
+        }
+    }
+
+    /// Šířka nejdelšího viditelného řádku v pixelech.
+    fn content_width(&self) -> f32 {
+        self.buffer
+            .layout_runs()
+            .filter(|run| run.line_top < self.viewport.height)
+            .map(|run| run.line_w)
+            .fold(0.0, f32::max)
+    }
+
+    /// Vodorovný posuvník: začátek a šířka viditelné části jako zlomek nejdelšího viditelného
+    /// řádku. `None` při zalamování nebo když se vše vejde.
+    pub fn horizontal_scrollbar(&self) -> Option<(f32, f32)> {
+        if self.wrap {
+            return None;
+        }
+        let width = self.content_width();
+        let shift = self.horizontal_scroll();
+        if width <= self.viewport.width && shift <= 0.0 {
+            return None;
+        }
+        let total = width.max(shift + self.viewport.width).max(1.0);
+        let start = (shift / total).clamp(0.0, 1.0);
+        let size = (self.viewport.width / total).clamp(0.0, 1.0 - start);
+        Some((start, size))
+    }
+
+    /// Posune obsah vodorovně, nejvýš tak, aby konec nejdelšího viditelného řádku byl u okraje.
+    fn scroll_horizontally(&mut self, pixels: f32) {
+        if self.wrap {
+            return;
+        }
+        let max = (self.content_width() - self.viewport.width + CURSOR_MARGIN).max(0.0);
+        self.with_buffer(|buffer, _, _, _| {
+            let mut scroll = buffer.scroll();
+            // Doprava nejvýš k `max`; když už je posun dál (kurzor na konci dlouhého řádku),
+            // doprava se nepokračuje, doleva ano.
+            let target = if pixels > 0.0 {
+                (scroll.horizontal + pixels).min(max.max(scroll.horizontal))
+            } else {
+                (scroll.horizontal + pixels).max(0.0)
+            };
+            if (target - scroll.horizontal).abs() > f32::EPSILON {
+                scroll.horizontal = target;
+                buffer.set_scroll(scroll);
+            }
+        });
     }
 
     /// Jde u kurzoru něco sbalit? `Some(true)`, když je to už sbalené.
@@ -2323,7 +2414,26 @@ impl EditorState {
         }
     }
 
+    /// Dekorace v souřadnicích obsahu. Bez zalamování se panely a čáry přes celou šířku a
+    /// tlačítko Kopírovat drží v zorném poli: posunou se o vodorovný posun, takže pod
+    /// posunutým textem zůstanou celé.
     pub fn decorations(&self) -> Vec<Decor> {
+        let mut out = self.block_decorations();
+        let shift = self.horizontal_scroll();
+        if shift > 0.0 {
+            let full = |rect: &Rectangle| rect.x <= 1.0 && rect.width >= self.viewport.width - 2.0;
+            for decor in &mut out {
+                match decor {
+                    Decor::Panel(rect) | Decor::Rule(rect) if full(rect) => rect.x += shift,
+                    Decor::Copy { rect, .. } => rect.x += shift,
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
+    fn block_decorations(&self) -> Vec<Decor> {
         let width = self.viewport.width;
         let mut out = Vec::new();
         let embed_env = self.styler.has_embeds().then(|| self.env());
@@ -3329,6 +3439,9 @@ fn line(text: String, family: FamilySpec) -> BufferLine {
 }
 
 /// Po mazání může `scroll.line` ukazovat za konec dokumentu.
+/// Rezerva za koncem řádku při vodorovném posunu, aby byl vidět kurzor na konci.
+const CURSOR_MARGIN: f32 = 16.0;
+
 fn clamp_scroll_line(buffer: &mut Buffer) {
     let mut scroll = buffer.scroll();
     let last = buffer.lines.len().saturating_sub(1);
