@@ -9,6 +9,7 @@ import io.github.luquas95.samar.core.RenamePlan
 import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.core.TreeEntry
 import io.github.luquas95.samar.core.TreeSort
+import io.github.luquas95.samar.ui.common.createNoteWithTemplate
 import java.time.LocalDateTime
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -375,8 +376,14 @@ class FilesViewModel(
     private fun createNote(dialog: FilesDialog.Name, path: String) {
         operation { current ->
             try {
-                val created = current.createNote(path)
-                applyTemplate(current, created.path, created.template)
+                val created =
+                    createNoteWithTemplate(
+                        path = path,
+                        create = { current.createNote(it) },
+                        render = { template, notePath -> current.renderTemplate(template, notePath, clock()) },
+                        save = { notePath, text -> current.saveNote(notePath, text, overwrite = false) },
+                    )
+                created.templateProblem?.let { notify(UiMessage.Res(R.string.vault_template_failed, listOf(it))) }
                 expandTo(current, created.path)
                 state.update { it.copy(dialog = null, target = FilesTarget.OpenNote(created.path)) }
                 reloadTree()
@@ -411,22 +418,6 @@ class FilesViewModel(
             updateDialog<FilesDialog.Name> { it.copy(name = suggestion, error = UiMessage.Res(R.string.vault_name_exists)) }
         } else {
             updateDialog<FilesDialog.Name> { it.copy(error = UiMessage.of(error)) }
-        }
-    }
-
-    /** Vyplní šablonu nové poznámky; nedokončené šablony v jádru (not_implemented) se přeskočí. */
-    private suspend fun applyTemplate(current: VaultFiles, path: String, template: String?) {
-        if (template == null) return
-        try {
-            val rendered = current.renderTemplate(template, path, clock())
-            if (rendered.text.isNotEmpty()) current.saveNote(path, rendered.text, overwrite = false)
-            if (rendered.errors.isNotEmpty()) {
-                notify(UiMessage.Res(R.string.vault_template_failed, listOf(rendered.errors.joinToString("; "))))
-            }
-        } catch (error: SamarException) {
-            if (error.code != ErrorCode.NOT_IMPLEMENTED) {
-                notify(UiMessage.Res(R.string.vault_template_failed, listOf(error.message.orEmpty())))
-            }
         }
     }
 

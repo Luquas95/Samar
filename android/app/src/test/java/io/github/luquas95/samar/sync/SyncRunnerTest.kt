@@ -6,6 +6,7 @@ import io.github.luquas95.samar.core.SyncReport
 import io.github.luquas95.samar.core.SyncRequest
 import java.time.LocalDateTime
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -47,6 +48,7 @@ internal class FakeStateStorage(var state: SyncState = SyncState()) : SyncStateS
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SyncRunnerTest {
     private val config =
         SyncConfig(

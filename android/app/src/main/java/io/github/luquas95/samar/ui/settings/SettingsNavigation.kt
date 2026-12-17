@@ -6,7 +6,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.ui.navigation.Route
-import io.github.luquas95.samar.ui.vault.PrefsVaultHistory
+import io.github.luquas95.samar.ui.vault.forgetLastVault
 import kotlinx.coroutines.launch
 
 /**
@@ -25,7 +25,7 @@ fun NavGraphBuilder.settingsGraph(navController: NavHostController) {
                 // „Zavřít vault“ ve stromu (balík A) se zapomene poslední vault, jinak by ho výběr
                 // vaultu hned znovu otevřel.
                 scope.launch {
-                    PrefsVaultHistory(app).last = null
+                    forgetLastVault(app)
                     app.vaultManager.close()
                     navController.navigate(Route.VaultPicker) {
                         popUpTo(navController.graph.id) { inclusive = true }

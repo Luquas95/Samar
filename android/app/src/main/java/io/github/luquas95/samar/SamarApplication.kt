@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import io.github.luquas95.samar.core.VaultManager
+import io.github.luquas95.samar.sync.SyncServices
 import io.github.luquas95.samar.ui.theme.ThemeModeStore
 
 /**
@@ -16,6 +17,13 @@ class SamarApplication : Application() {
 
     /** Volba tématu (mění balík Nastavení). */
     val themeStore: ThemeModeStore by lazy { ThemeModeStore(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        // Periodická synchronizace podle uloženého nastavení (WorkManager). Chyba plánování
+        // (Keystore, WorkManager) nesmí shodit start aplikace; obrazovka Synchronizace ji ukáže.
+        runCatching { SyncServices.get(this).reschedule() }
+    }
 }
 
 /** Kontejner služeb z Compose. */

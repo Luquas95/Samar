@@ -3,10 +3,41 @@
 Základ je hotový:
 
 - kontrakt `android/FFI.md` (41 funkcí);
-- crate `crates/samar-ffi`: infrastruktura a 35 těl, 6 těl vrací `not_implemented`;
+- crate `crates/samar-ffi`: infrastruktura a všech 41 těl;
 - obálky v Kotlinu (`core/`);
 - kostra Gradle;
-- téma, navigace a prázdné obrazovky.
+- téma, navigace a obrazovky balíků A–E.
+
+## Stav (2026-12-17)
+
+| Balík | Stav |
+|---|---|
+| R (Rust) | R1–R6 napsané, žádné tělo nevrací `not_implemented`; nesestavováno (R0, R8 čekají) |
+| A (ui/vault) | napsaný, nesestavovaný |
+| B (ui/editor) | napsaný, nesestavovaný |
+| C (ui/search) | napsaný, nesestavovaný |
+| D (ui/tasks) | napsaný, nesestavovaný |
+| E (ui/settings, ui/render, sync) | napsaný, nesestavovaný |
+| Koordinace | dohody mezi balíky zapracované (viz níže), kontrola překladu čtením hotová |
+
+Zapracované dohody mezi balíky (sdílené soubory):
+
+- `FileProvider` `${applicationId}.files` (`res/xml/vault_file_paths.xml`); otevření přílohy
+  v jiné aplikaci je jedna funkce `ui/common/ExternalFiles.kt` pro strom i editor.
+- Výsledky mezi obrazovkami mají společné klíče `ui/navigation/NavResults.kt`
+  (`TEMPLATE_TEXT`, `TEMPLATE_CURSOR`: Vložit šablonu → editor; `NOTE_CHANGED`: Odkazy →
+  editor, ten poznámku načte znovu). Zapisuje se do `previousBackStackEntry`, čte z vlastního
+  `entry.savedStateHandle`.
+- Nová poznámka se šablonou vaultu: jedna funkce `ui/common/NewNotes.kt`
+  (`createNoteWithTemplate`) pro strom, odkaz v editoru i Odkazy.
+- `MainActivity`: příchozí intent mimo strom vrátí navigaci na `Route.Files`.
+- `SamarApplication.onCreate` naplánuje synchronizaci (`SyncServices.reschedule`).
+- Editor zapisuje otevřenou poznámku mezi nedávné (`ui/search/recordRecentNote`).
+- Nastavení zapomíná poslední vault přes `ui/vault/forgetLastVault`.
+- `PlaceholderScreen` je smazaný.
+
+Další krok: první sestavení (`./gradlew assembleDebug -Psamar.skipCargo=true`,
+`testDebugUnitTest`), pak R0 a R8 a ruční test na zařízení. Návod je v `README.md`.
 
 Práce se dělí na **balík R** (Rust) a **balíky A–E** (Kotlin). Balíky vlastní **disjunktní
 soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.
@@ -27,7 +58,8 @@ soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.
 | `MainActivity.kt`, `SamarApplication.kt`, `IncomingIntent.kt` | aktivita, služby, příchozí intenty |
 | `ui/navigation/Routes.kt` | všechny cíle navigace |
 | `ui/theme/*` | barvy, téma, písmo, `ThemeModeStore` |
-| `ui/common/*` | `PlaceholderScreen`, `hintOf` (chybové rady) |
+| `ui/common/*` | `hintOf` (chybové rady), `openExternally`, `createNoteWithTemplate` |
+| `ui/navigation/NavResults.kt` | klíče výsledků mezi obrazovkami |
 | `res/values/strings.xml`, `themes.xml`, `colors.xml`, `AndroidManifest.xml` | sdílené zdroje |
 | `build.gradle.kts`, `app/build.gradle.kts`, `gradle/libs.versions.toml` | sestavení a závislosti |
 
@@ -35,7 +67,7 @@ soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.
 
 - Každý balík má svou funkci `NavGraphBuilder.<x>Graph(navController)` v souboru
   `ui/<x>/<X>Navigation.kt`. Funkce jsou už zaregistrované v `MainActivity`.
-- Balík mění jen tělo své funkce: nahradí `PlaceholderScreen` svými obrazovkami.
+- Balík mění jen tělo své funkce.
 - Na cizí obrazovku se jde přes `navController.navigate(Route.X(...))`. Parametry se čtou
   přes `entry.toRoute<Route.X>()`.
 

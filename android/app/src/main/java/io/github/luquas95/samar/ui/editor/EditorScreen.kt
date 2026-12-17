@@ -68,6 +68,7 @@ import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.ExternalState
 import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.ui.common.hintOf
+import io.github.luquas95.samar.ui.common.openExternally
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 
 /** Šířka okna, od které je panel informací vedle textu (tablet), ne v listu. */
@@ -139,6 +140,10 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
             when (event) {
                 is EditorEvent.OpenNote -> currentNavigation.openNote(event.path, event.line)
                 is EditorEvent.OpenTag -> currentNavigation.openTag(event.tag)
+                is EditorEvent.OpenAttachment ->
+                    if (!openExternally(context, event.absolutePath, context.getString(R.string.editor_open_with))) {
+                        snackbar.showSnackbar(context.getString(R.string.editor_attachment, event.path))
+                    }
                 is EditorEvent.OpenUrl ->
                     try {
                         uriHandler.openUri(event.url)

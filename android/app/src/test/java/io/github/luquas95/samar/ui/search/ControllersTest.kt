@@ -4,6 +4,7 @@ import io.github.luquas95.samar.core.Backlink
 import io.github.luquas95.samar.core.ErrorCode
 import io.github.luquas95.samar.core.OutgoingLink
 import io.github.luquas95.samar.core.PropertyKind
+import io.github.luquas95.samar.core.RenderedTemplate
 import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.core.SaveResult
 import io.github.luquas95.samar.core.SearchHit
@@ -223,6 +224,18 @@ class LinksControllerTest {
             controller.createMissing("Nová")
             advanceUntilIdle()
             assertEquals(listOf("Nová.md"), source.created)
+            assertEquals(OpenRequest("Nová.md"), controller.state.value.open)
+        }
+
+    @Test
+    fun missingNoteGetsTemplateOfVault() =
+        runTest {
+            source.templateFor = { "Šablona" }
+            source.renderedTemplate = { name, path -> RenderedTemplate(text = "# $path z $name\n") }
+            val controller = LinksController(backgroundScope, { source }, "Úvod.md")
+            controller.createMissing("Nová")
+            advanceUntilIdle()
+            assertEquals("# Nová.md z Šablona\n", source.files["Nová.md"])
             assertEquals(OpenRequest("Nová.md"), controller.state.value.open)
         }
 

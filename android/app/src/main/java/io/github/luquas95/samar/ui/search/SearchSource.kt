@@ -6,6 +6,7 @@ import io.github.luquas95.samar.core.CreatedNote
 import io.github.luquas95.samar.core.OutgoingLink
 import io.github.luquas95.samar.core.PropertiesResult
 import io.github.luquas95.samar.core.PropertyKind
+import io.github.luquas95.samar.core.RenderedTemplate
 import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.core.SaveResult
 import io.github.luquas95.samar.core.SearchHit
@@ -46,6 +47,9 @@ interface SearchSource {
 
     suspend fun createNote(path: String): CreatedNote
 
+    /** Vyplní šablonu [name] pro novou poznámku [notePath] (bez otázek, odpovědi prázdné). */
+    suspend fun renderTemplate(name: String, notePath: String): RenderedTemplate
+
     suspend fun properties(text: String): PropertiesResult
 
     suspend fun setProperty(text: String, key: String, kind: PropertyKind, input: String?): TextEdit?
@@ -81,6 +85,9 @@ class VaultSearchSource(private val vault: VaultRepository) : SearchSource {
     override suspend fun saveNote(path: String, text: String): SaveResult = vault.saveNote(path, text, overwrite = false)
 
     override suspend fun createNote(path: String): CreatedNote = vault.createNote(path)
+
+    override suspend fun renderTemplate(name: String, notePath: String): RenderedTemplate =
+        vault.renderTemplate(name, notePath)
 
     override suspend fun properties(text: String): PropertiesResult = CoreTools.properties(text)
 

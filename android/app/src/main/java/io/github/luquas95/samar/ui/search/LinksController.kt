@@ -6,6 +6,7 @@ import io.github.luquas95.samar.core.Backlink
 import io.github.luquas95.samar.core.ErrorCode
 import io.github.luquas95.samar.core.OutgoingLink
 import io.github.luquas95.samar.core.SamarException
+import io.github.luquas95.samar.ui.common.createNoteWithTemplate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -166,7 +167,15 @@ class LinksController(
                 return@launch
             }
             try {
-                val created = vault.createNote(notePath)
+                // Stejně jako strom (ui/vault): šablona podle pravidel vaultu. Chyba šablony
+                // poznámku nezruší, zůstane prázdná.
+                val created =
+                    createNoteWithTemplate(
+                        path = notePath,
+                        create = { vault.createNote(it) },
+                        render = { template, newPath -> vault.renderTemplate(template, newPath) },
+                        save = { newPath, text -> vault.saveNote(newPath, text) },
+                    )
                 mutableState.update { it.copy(creating = false, open = OpenRequest(created.path)) }
             } catch (error: SamarException) {
                 if (error.code == ErrorCode.ALREADY_EXISTS) {
