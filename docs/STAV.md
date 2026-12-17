@@ -8,15 +8,10 @@ Aktuální ke **2026-12-17**, `main` = merge PR #259. Podrobnosti jsou vždy v i
 Probíhá milník [Revize](https://github.com/Luquas95/Samar/milestone/13) (#205–#232): revize celé
 aplikace po prvním skutečném používání. Issues se zpracovávají po pořadí, každé ve vlastní větvi a PR.
 
-- **Hotovo:** #205–#225, #227–#230, #235 krok 1 (zmergováno). Navíc #258: opakované otevření indexu při zamčené
-  databázi (občasné selhání CI na `main`).
-- **Čeká na rozhodnutí autora:**
-  - #226 (Dataview a Templater): spočítáno, co vault používá, návrh v komentáři, ADR po rozhodnutí;
-  - #227 (linter): bod s novými pravidly, autorovo nastavení Linteru nemá zapnutá žádná.
-  - #232: návrh ADR 0051 (Android v Kotlinu nad Rustem) v PR #260, nemergovat. Otevřené otázky:
-    licence UniFFI (MPL-2.0) nebo `jni`, cesta k SAF a rozsah mobilní verze;
-  - #235 krok 2 (vlastní sazba pro jednu tabulku nebo blok kódu, posun po blocích) jen podle potřeby;
-    krok 1 (volba „Zalamování řádků“ a vodorovné rolování celého editoru) je hotový.
+- **Hotovo:** #205–#230, #232 (ADR 0051 přijaté: `jni`, přímé cesty, rozsah mobilu), #235 krok 1
+  (zmergováno). Navíc #258: opakované otevření indexu při zamčené databázi (občasné selhání CI na `main`).
+- **Podle potřeby později:** #235 krok 2 (vlastní sazba pro jednu tabulku nebo blok kódu, posun po
+  blocích); `GROUP BY`, `FLATTEN` a další funkce `dv.*` pro bloky Dataview (ADR 0052).
 - **Na autorovi:** #231, týdenní test nad kopií vaultu. Postup je v komentáři issue, binárka
   `target/release/samar` je sestavená z `main`.
 - **K prověření:**
