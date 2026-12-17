@@ -6,7 +6,9 @@ Nativní Markdown poznámkový nástroj pro Linux a Android (Android ve zkušebn
 Alternativa k Obsidianu, Joplinu, Notesnooku, Notionu nebo Evernote, která **nemá pluginy**:
 všechno potřebné je vestavěné, rychlé a laděné do jednoho vzhledu.
 
-- **Nativní:** Rust + [Iced](https://iced.rs), žádný Electron ani WebView
+- **Nativní:** Rust + [Iced](https://iced.rs), žádný Electron ani WebView. Android dostane
+  vlastní rozhraní v Kotlinu nad stejným jádrem v Rustu ([ADR 0051](docs/adr/0051-android-kotlin-nad-jadrem-v-rustu.md));
+  do té doby běží zkušební verze v Icedu
 - **Data jsou čisté soubory:** `.md` + YAML frontmatter na disku, žádná databáze jako zdroj pravdy
 - **AMOLED:** černé pozadí `#000000`, zelený text `#00aa00`
 - **Skriptovatelné:** JS bloky přímo v poznámkách (QuickJS), větší rozšíření jako Wasm komponenty
