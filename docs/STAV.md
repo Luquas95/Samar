@@ -5,18 +5,16 @@ Aktuální ke **2026-12-17**, `main` = merge PR #259. Podrobnosti jsou vždy v i
 
 ## Teď: milník Revize
 
-Probíhá milník [Revize](https://github.com/Luquas95/Samar/milestone/13) (#205–#232): revize celé
-aplikace po prvním skutečném používání. Issues se zpracovávají po pořadí, každé ve vlastní větvi a PR.
+Milník [Revize](https://github.com/Luquas95/Samar/milestone/13) (#205–#235) nemá otevřené issues:
+revize celé aplikace po prvním skutečném používání.
 
 - **Hotovo:** #205–#230, #232 (ADR 0051 přijaté: `jni`, přímé cesty, rozsah mobilu), #235 krok 1
   (zmergováno). Navíc #258: opakované otevření indexu při zamčené databázi (občasné selhání CI na `main`);
-  obrázky z internetu jen z veřejných adres, bez přesměrování (nález z kontroly #225).
+  obrázky z internetu jen z veřejných adres, ověřené v resolveru spojení a bez přesměrování (nález
+  z kontroly #225).
+- **Vyřazeno z milníku:** #231 (týdenní test nad kopií vaultu) na pokyn autora.
 - **Podle potřeby později:** #235 krok 2 (vlastní sazba pro jednu tabulku nebo blok kódu, posun po
   blocích); `GROUP BY`, `FLATTEN` a další funkce `dv.*` pro bloky Dataview (ADR 0052).
-- **Na autorovi:** #231, týdenní test nad kopií vaultu. Postup je v komentáři issue, binárka
-  `target/release/samar` je sestavená z `main`.
-- **K prověření:**
-  - testovací kontejner `samar-nc-test` (Nextcloud) zůstal v Dockeru ve stavu „Stopping“.
 - **CI** na GitHubu znovu běží; každý PR se slučuje až po zeleném CI na posledním commitu.
 - **Aktualizace verzí** závislostí jsou dál pozastavené (#199) a verze aplikace se nemění.
 
