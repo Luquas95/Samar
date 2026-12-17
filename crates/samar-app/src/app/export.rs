@@ -217,7 +217,13 @@ impl Samar {
             }
             Special::Embed { .. } => None,
         };
-        export::expand_blocks(text, &extra, &mut expand)
+        // Vypnutý modul Tabulky nechá tabulky poznámky textem jako v editoru; tabulky ve výstupu
+        // bloků (skripty, Dataview) kreslí bloky samy, ty zůstanou.
+        if self.module_on(super::modules::TABLES) {
+            export::expand_blocks(text, &extra, &mut expand)
+        } else {
+            export::expand_blocks(&export::tables_as_text(text), &extra, &mut expand)
+        }
     }
 
     /// Markdown výsledku vlastního bloku, jehož modul je zapnutý (ověří `expand_for_export`);
@@ -594,6 +600,29 @@ mod tests {
         assert!(out.contains("$$\nx^2\n$$"), "{out}");
         let html = export::to_html_fragment(&out, &|_: &str| -> Option<Image> { None });
         assert!(html.contains("<blockquote>") && html.contains("Obsah části."), "{html}");
+    }
+
+    #[test]
+    fn disabled_tables_module_leaves_note_tables_as_text_in_export() {
+        use crate::app::modules::{ModuleToggle, TABLES};
+        let dir = crate::app::tests::vault_dir(&[("A.md", "# A\n")]);
+        let mut app = crate::app::tests::app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let text = "| a | b |\n| --- | --- |\n| 1 | 2 |\n\n\
+```timeline\n- [2024-01-02] Start\n```\n";
+        let no_images = |_: &str| -> Option<Image> { None };
+        let html = |out: &str| export::to_html_fragment(out, &no_images);
+        assert!(html(&app.export_text("A.md", text)).contains("<table"));
+        let _ = app.update(Message::ToggleModule(ModuleToggle {
+            id: TABLES,
+            enable: false,
+        }));
+        assert!(app.prompt.is_none(), "na tabulkách nic nezávisí");
+        let out = app.export_text("A.md", text);
+        assert!(!html(&out).contains("<table"), "{out}");
+        assert!(out.contains("| a | b |"), "{out}");
+        // Bloky se vyhodnotí dál.
+        assert!(out.contains("**2024-01-02** Start"), "{out}");
     }
 
     /// Vypnutý modul je pojistka: export jeho bloky nevyhodnotí (ani v embedu), skript se

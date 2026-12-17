@@ -124,6 +124,83 @@ pub fn expand_blocks(text: &str, extra: &[&str], expand: Expand<'_>) -> String {
     out
 }
 
+/// Tabulky poznámky jako prostý text, jak je ukazuje editor s vypnutým modulem Tabulky:
+/// svislice v oddělovacím řádku (`| --- | :-: |`) dostanou zpětné lomítko, takže z řádků tabulka
+/// nevznikne, a řádky bývalé tabulky se zalomí každý zvlášť (tvrdé zalomení). Bloky kódu
+/// a vlastní bloky zůstanou beze změny; tabulky ve výstupu vlastních bloků (`expand_blocks`)
+/// se tím nemění.
+pub fn tables_as_text(text: &str) -> String {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut plain = vec![false; lines.len()];
+    let mut code: Option<String> = None;
+    for (index, line) in lines.iter().enumerate() {
+        let body = line.trim_end_matches(['\n', '\r']);
+        if let Some(open) = &code {
+            if is_closing(body, open) {
+                code = None;
+            }
+            continue;
+        }
+        if let Some(marker) = fence_marker(body) {
+            code = Some(marker);
+            continue;
+        }
+        let Some(header) = index.checked_sub(1).and_then(|i| lines.get(i)) else {
+            continue;
+        };
+        if plain[index] || !is_delimiter_row(body) || !is_table_row(header) {
+            continue;
+        }
+        plain[index - 1] = true;
+        plain[index] = true;
+        for (next, row) in lines.iter().enumerate().skip(index + 1) {
+            let row_body = row.trim_end_matches(['\n', '\r']);
+            if !is_table_row(row_body) || fence_marker(row_body).is_some() {
+                break;
+            }
+            plain[next] = true;
+        }
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    for (index, line) in lines.iter().enumerate() {
+        if !plain[index] {
+            out.push_str(line);
+            continue;
+        }
+        let body = line.trim_end_matches(['\n', '\r']);
+        let ending = &line[body.len()..];
+        if is_delimiter_row(body) {
+            out.push_str(&body.replace('|', "\\|"));
+        } else {
+            out.push_str(body);
+        }
+        // Další řádek téže bývalé tabulky začne na novém řádku i v exportu.
+        if plain.get(index + 1) == Some(&true) && !body.ends_with('\\') {
+            out.push('\\');
+        }
+        out.push_str(ending);
+    }
+    out
+}
+
+/// Řádek, který může patřit tabulce: neprázdný a se svislicí.
+fn is_table_row(line: &str) -> bool {
+    !line.trim().is_empty() && line.contains('|')
+}
+
+/// Oddělovací řádek tabulky (`| --- | :-: |`), i v citaci nebo calloutu (`> |---|`).
+fn is_delimiter_row(line: &str) -> bool {
+    let cells = line
+        .trim_start()
+        .trim_start_matches(['>', ' ', '\t'])
+        .trim_end();
+    cells.contains('|')
+        && cells.contains('-')
+        && cells
+            .chars()
+            .all(|c| matches!(c, '|' | ':' | '-' | ' ' | '\t'))
+}
+
 /// Ohrada bloku kódu na začátku řádku (```` ``` ```` nebo `~~~`, i delší); `None` jinde.
 fn fence_marker(line: &str) -> Option<String> {
     let trimmed = line.trim_start();

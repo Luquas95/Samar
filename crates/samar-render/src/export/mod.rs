@@ -16,7 +16,7 @@ use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd};
 
 use crate::mermaid;
 
-pub use blocks::{CUSTOM_BLOCKS, Expand, Special, expand_blocks, quoted};
+pub use blocks::{CUSTOM_BLOCKS, Expand, Special, expand_blocks, quoted, tables_as_text};
 pub use html::{to_html_document, to_html_fragment};
 pub use pdf::{to_pdf, to_typst};
 
