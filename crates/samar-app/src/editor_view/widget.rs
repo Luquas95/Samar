@@ -453,6 +453,8 @@ impl<Message> EditorWidget<'_, Message> {
 const SCROLLBAR_WIDTH: f32 = 8.0;
 /// Nejmenší výška jezdce posuvníku.
 const MIN_THUMB: f32 = 24.0;
+/// Výška ukazatele polohy posouvané tabulky nebo bloku kódu (ADR 0053).
+const BAND_THUMB: f32 = 3.0;
 /// Jak často editor roluje, když myš s tlačítkem stojí za jeho okrajem.
 const EDGE_SCROLL_EVERY: std::time::Duration = std::time::Duration::from_millis(30);
 
@@ -473,9 +475,13 @@ fn relative_to(bounds: Rectangle, point: Point) -> Point {
 }
 
 impl<Message> EditorWidget<'_, Message> {
-    /// Bod vzhledem k prvku převedený na souřadnice obsahu (přičte vodorovný posun).
+    /// Bod vzhledem k prvku převedený na souřadnice obsahu (přičte vodorovný posun editoru
+    /// a posun tabulky nebo bloku kódu pod bodem, ADR 0053).
     fn content(&self, point: Point) -> Point {
-        Point::new(point.x + self.state.horizontal_scroll(), point.y)
+        Point::new(
+            point.x + self.state.horizontal_scroll() + self.state.band_shift_at(point.y),
+            point.y,
+        )
     }
 
     /// Dráha a jezdec vodorovného posuvníku u spodního okraje; `None` při zalamování
@@ -892,11 +898,23 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
         let bounds = layout.bounds();
         // Body pro stav editoru jsou v souřadnicích obsahu: bez zalamování se přičte vodorovný posun.
         let shift = self.state.horizontal_scroll();
-        let relative = |point: Point| Point::new(point.x - bounds.x + shift, point.y - bounds.y);
+        // Souřadnice obsahu: přičte vodorovný posun editoru a posun tabulky nebo bloku kódu
+        // pod bodem (ADR 0053), viz `content`.
+        let bands = self.state.scroll_bands();
+        let band_shift = |y: f32| {
+            bands
+                .iter()
+                .find(|band| band.contains_y(y))
+                .map_or(0.0, |band| band.shift)
+        };
+        let relative = |point: Point| {
+            let y = point.y - bounds.y;
+            Point::new(point.x - bounds.x + shift + band_shift(y), y)
+        };
         let content_in = |cursor: mouse::Cursor| {
             cursor
                 .position_in(bounds)
-                .map(|point| Point::new(point.x + shift, point.y))
+                .map(|point| Point::new(point.x + shift + band_shift(point.y), point.y))
         };
         let publish = |shell: &mut Shell<'_, Message>, action: Action| {
             shell.publish((self.on_action)(action));
@@ -988,7 +1006,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                             shell,
                             Action::Hover(Some(HoverLink {
                                 link: hover.link.clone(),
-                                anchor: Point::new(hover.point.x - shift, hover.point.y),
+                                anchor: Point::new(
+                                    hover.point.x - shift - band_shift(hover.point.y),
+                                    hover.point.y,
+                                ),
                             })),
                         );
                     } else {
@@ -1012,7 +1033,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                     let rect = self.state.cursor_rect().unwrap_or_default();
                     shell.request_input_method(&InputMethod::Enabled {
                         cursor: Rectangle::new(
-                            Point::new(bounds.x + rect.x - shift, bounds.y + rect.y),
+                            Point::new(
+                                bounds.x + rect.x - shift - band_shift(rect.y),
+                                bounds.y + rect.y,
+                            ),
                             Size::new(1.0, rect.height.max(self.state.line_height())),
                         ),
                         purpose: input_method::Purpose::Normal,
@@ -1224,13 +1248,23 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                     mouse::ScrollDelta::Lines { x, y } => (-x * line * 3.0, -y * line * 3.0),
                     mouse::ScrollDelta::Pixels { x, y } => (-x, -y),
                 };
-                // Bez zalamování: Shift+kolečko a vodorovný pohyb touchpadu rolují do strany.
-                let (dx, dy) = if !self.state.wraps() && local.shift && dx == 0.0 {
+                // Při zalamování posouvá Shift+kolečko a vodorovný pohyb touchpadu jen tabulku
+                // nebo blok kódu pod ukazatelem (ADR 0053), bez zalamování celý editor.
+                let band_y = cursor
+                    .position()
+                    .map(|position| relative_to(bounds, position).y)
+                    .filter(|y| self.state.wraps() && self.state.scroll_band_at(*y));
+                let sideways = !self.state.wraps() || band_y.is_some();
+                let (dx, dy) = if sideways && local.shift && dx == 0.0 {
                     (dy, 0.0)
                 } else {
                     (dx, dy)
                 };
-                if !self.state.wraps() && dx != 0.0 {
+                if let Some(y) = band_y {
+                    if dx != 0.0 {
+                        publish(shell, Action::ScrollBlock { y, pixels: dx });
+                    }
+                } else if !self.state.wraps() && dx != 0.0 {
                     publish(shell, Action::ScrollHorizontal(dx));
                 }
                 if dy != 0.0 {
@@ -1341,8 +1375,16 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
         // Bez zalamování je obsah posunutý doleva o vodorovný posun; posuvníky ne.
         let shift = self.state.horizontal_scroll();
         let origin = iced::Vector::new(bounds.x - shift, bounds.y);
+        // Tabulky a bloky kódu posunuté každý zvlášť (ADR 0053): obdélníky se do nich přenesou.
+        let bands = self.state.scroll_bands();
+        let place = |rect: Rectangle| self.state.place(&bands, rect);
         renderer.with_layer(bounds, |renderer| {
-            for (rect, current) in self.state.highlight_rects() {
+            for (rect, current) in self
+                .state
+                .highlight_rects()
+                .into_iter()
+                .filter_map(|(rect, current)| Some((place(rect)?, current)))
+            {
                 renderer.fill_quad(
                     Quad {
                         bounds: rect + origin,
@@ -1355,7 +1397,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                     }),
                 );
             }
-            for (rect, color) in self.state.fill_rects() {
+            for (rect, color) in self
+                .state
+                .fill_rects()
+                .into_iter()
+                .filter_map(|(rect, color)| Some((place(rect)?, color)))
+            {
                 renderer.fill_quad(
                     Quad {
                         bounds: rect + origin,
@@ -1368,7 +1415,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                     Background::Color(color),
                 );
             }
-            for rect in self.state.selection_rects() {
+            for rect in self.state.selection_rects().into_iter().filter_map(place) {
                 renderer.fill_quad(
                     Quad {
                         bounds: rect + origin,
@@ -1377,17 +1424,56 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                     Background::Color(self.colors.selection),
                 );
             }
-            renderer.fill_raw(Raw {
-                buffer: self.state.raw_buffer(),
-                position: Point::new(bounds.x - shift, bounds.y),
-                color: self.colors.text,
-                clip_bounds: bounds,
-            });
+            // Text mimo posunuté pásy se kreslí s ořezem na úseky mezi nimi, každý posunutý pás
+            // z téže sazby znovu, posunutý o svůj posun a oříznutý na sebe.
+            let text = |renderer: &mut iced::Renderer, dx: f32, clip: Rectangle| {
+                if let Some(clip) = clip.intersection(&bounds) {
+                    renderer.fill_raw(Raw {
+                        buffer: self.state.raw_buffer(),
+                        position: Point::new(bounds.x - shift - dx, bounds.y),
+                        color: self.colors.text,
+                        clip_bounds: clip,
+                    });
+                }
+            };
+            let mut top = 0.0;
+            for band in bands.iter().filter(|band| band.shift > 0.0) {
+                text(
+                    renderer,
+                    0.0,
+                    Rectangle::new(
+                        Point::new(bounds.x, bounds.y + top),
+                        Size::new(bounds.width, band.top - top),
+                    ),
+                );
+                text(
+                    renderer,
+                    band.shift,
+                    Rectangle::new(
+                        Point::new(bounds.x + band.left, bounds.y + band.top),
+                        Size::new(bounds.width - band.left, band.bottom - band.top),
+                    ),
+                );
+                top = band.bottom;
+            }
+            text(
+                renderer,
+                0.0,
+                Rectangle::new(
+                    Point::new(bounds.x, bounds.y + top),
+                    Size::new(bounds.width, (bounds.height - top).max(0.0)),
+                ),
+            );
             let offset = origin;
             // Dekorace po předělu `Decor::Layer` jdou do vlastní vrstvy: kreslí se až nad obrázky
             // (dlaždice mapy), které Iced jinak kreslí nad obdélníky téže vrstvy (#135).
             let mut parts: Vec<Vec<Decor>> = vec![Vec::new()];
-            for decor in self.state.decorations() {
+            for decor in self
+                .state
+                .decorations()
+                .into_iter()
+                .filter_map(|decor| self.state.place_decor(&bands, decor))
+            {
                 match decor {
                     Decor::Layer => parts.push(Vec::new()),
                     decor => {
@@ -1414,13 +1500,34 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
             for task in self.state.task_boxes() {
                 draw_task(renderer, &self.colors, &task, origin);
             }
-            for rect in self.state.cursor_rects() {
+            for rect in self.state.cursor_rects().into_iter().filter_map(place) {
                 renderer.fill_quad(
                     Quad {
                         bounds: rect + origin,
                         ..Quad::default()
                     },
                     Background::Color(self.colors.cursor),
+                );
+            }
+            // Pás, který se nevejde: tenký ukazatel polohy u spodního okraje.
+            for band in &bands {
+                let track = band.width.max(1.0);
+                let visible = bounds.width - band.left;
+                let length = (visible * visible / track).max(MIN_THUMB.min(visible));
+                let start = band.left + band.shift / track * visible;
+                renderer.fill_quad(
+                    Quad {
+                        bounds: Rectangle::new(
+                            Point::new(bounds.x + start, bounds.y + band.bottom - BAND_THUMB),
+                            Size::new(length.min(bounds.width - start), BAND_THUMB),
+                        ),
+                        border: iced::Border {
+                            radius: (BAND_THUMB / 2.0).into(),
+                            ..iced::Border::default()
+                        },
+                        ..Quad::default()
+                    },
+                    Background::Color(self.colors.border),
                 );
             }
             if let Some((_, thumb)) = self.horizontal_scrollbar_rects(bounds) {
@@ -1469,9 +1576,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
         // Odkaz se otevírá prostým klikem v režimu čtení, jinak Ctrl+klikem.
         let follows_links =
             self.state.mode() == EditorMode::Reading || tree.state.downcast_ref::<Local>().ctrl;
-        let shift = self.state.horizontal_scroll();
         let over_task = cursor.position_in(layout.bounds()).is_some_and(|point| {
-            let point = Point::new(point.x + shift, point.y);
+            let point = self.content(point);
             self.task_at(point).is_some()
                 || self.fold_at(point).is_some()
                 || self.copy_at(point).is_some()

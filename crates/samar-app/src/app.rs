@@ -943,6 +943,7 @@ impl Samar {
                     Action::Resize(_)
                         | Action::Scroll(_)
                         | Action::ScrollHorizontal(_)
+                        | Action::ScrollBlock { .. }
                         | Action::ScrollTo(_)
                 );
                 if !passive && !matches!(action, Action::Hover(_)) {
@@ -1210,6 +1211,7 @@ impl Samar {
                     Action::Resize(_)
                         | Action::Scroll(_)
                         | Action::ScrollHorizontal(_)
+                        | Action::ScrollBlock { .. }
                         | Action::ScrollTo(_)
                 ) {
                     if let Some(editor) = self

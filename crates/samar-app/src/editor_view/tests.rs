@@ -188,6 +188,76 @@ fn without_wrapping_long_lines_scroll_horizontally_and_keep_the_cursor_visible()
 }
 
 #[test]
+fn wide_tables_and_code_scroll_sideways_on_their_own_while_text_wraps() {
+    let long = "slovo".repeat(20);
+    let text = format!(
+        "{}\n| A | B |\n| --- | --- |\n| {long} | x |\n\n```\n{long}\n```\nkonec",
+        "text ".repeat(30)
+    );
+    let mut state = live(&text);
+    assert!(state.wraps());
+    // Běžný text se zalamuje, řádky tabulky a kódu ne.
+    assert!(state.visual_rows(0) > 1);
+    assert_eq!(state.visual_rows(3), 1);
+    assert_eq!(state.visual_rows(6), 1);
+    // Široká tabulka se i tak zarovná a nakreslí mřížku.
+    assert!(table_lines(&state) > 0);
+
+    let bands = state.scroll_bands();
+    assert_eq!(bands.len(), 2, "{bands:?}");
+    let (table, code) = (bands[0], bands[1]);
+    assert_eq!(table.key, 1);
+    assert_eq!(code.key, 6);
+    assert!(table.width > 400.0 && code.width > 400.0, "{bands:?}");
+    assert_eq!(table.shift, 0.0);
+
+    // Kolečko nad tabulkou posune jen tabulku, nejvýš ke konci nejdelšího řádku.
+    let y = (table.top + table.bottom) / 2.0;
+    state.apply(Action::ScrollBlock { y, pixels: 100.0 });
+    let bands = state.scroll_bands();
+    assert_eq!(bands[0].shift, 100.0);
+    assert_eq!(bands[1].shift, 0.0);
+    assert_eq!(state.band_shift_at(y), 100.0);
+    state.apply(Action::ScrollBlock { y, pixels: 1.0e6 });
+    let max = state.scroll_bands()[0].shift;
+    assert!(max > 100.0 && max < table.width, "{max}");
+    state.apply(Action::ScrollBlock { y, pixels: -1.0e6 });
+    assert_eq!(state.scroll_bands()[0].shift, 0.0);
+
+    // Obdélník v posunutém pásu se posune a ořízne, mimo pás zůstane.
+    state.apply(Action::ScrollBlock { y, pixels: 50.0 });
+    let bands = state.scroll_bands();
+    let inside = Rectangle::new(Point::new(80.0, table.top), Size::new(20.0, 10.0));
+    assert_eq!(
+        state.place(&bands, inside),
+        Some(Rectangle::new(
+            Point::new(30.0, table.top),
+            Size::new(20.0, 10.0)
+        ))
+    );
+    let hidden = Rectangle::new(Point::new(10.0, table.top), Size::new(20.0, 10.0));
+    assert_eq!(state.place(&bands, hidden), None);
+    let above = Rectangle::new(Point::new(80.0, 0.0), Size::new(20.0, 10.0));
+    assert_eq!(state.place(&bands, above), Some(above));
+
+    // Konec dlouhého řádku kódu: pás kódu se posune, aby byl kurzor vidět.
+    let code_end = text.find("\n```\nkonec").expect("konec kódu");
+    state.select_range(text[..code_end].chars().count()..text[..code_end].chars().count());
+    state.apply(Action::Move(Motion::LineEnd, false));
+    let code = state.scroll_bands()[1];
+    let cursor = state.cursor_rect().expect("kurzor");
+    assert!(code.shift > 0.0, "{code:?}");
+    assert!(cursor.x - code.shift <= 400.0, "{cursor:?} {code:?}");
+
+    // Bez zalamování se pásy nepoužijí, posouvá se celý editor.
+    state.set_wrap(false);
+    assert!(state.scroll_bands().is_empty());
+    state.set_wrap(true);
+    assert_eq!(state.visual_rows(3), 1);
+    assert!(state.visual_rows(0) > 1);
+}
+
+#[test]
 fn wrapping_setting_survives_loading_another_note() {
     let mut state = state("a");
     state.set_wrap(false);
