@@ -401,13 +401,14 @@ fn dataview(source: &str) -> Result<Value, CompileError> {
                 (None, '(' | '[') => depth += 1,
                 (None, ')' | ']') => depth -= 1,
                 (None, _) if depth == 0 && previous_space && at > start => {
-                    let word: String = line[at..]
-                        .chars()
-                        .take_while(|c| c.is_alphabetic())
-                        .collect::<String>()
-                        .to_lowercase();
-                    let after = line[at + word.len()..].chars().next();
-                    if DQL_CLAUSES.contains(&word.as_str()) && after.is_none_or(char::is_whitespace)
+                    // Délka se měří na původním textu: `to_lowercase` může počet bajtů změnit.
+                    let rest = &line[at..];
+                    let raw = &rest[..rest
+                        .find(|c: char| !c.is_alphabetic())
+                        .unwrap_or(rest.len())];
+                    let after = rest[raw.len()..].chars().next();
+                    if DQL_CLAUSES.contains(&raw.to_lowercase().as_str())
+                        && after.is_none_or(char::is_whitespace)
                     {
                         clauses.push((index + 1, line[start..at].trim().to_owned()));
                         start = at;
