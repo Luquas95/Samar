@@ -32,8 +32,14 @@ Zvažované cesty: jednorázový převodník do bloků Samaru, vrstva kompatibil
    - Ve výrazech jsou funkce DQL `contains`, `icontains`, `length`, `lower`, `upper`,
      `startswith`, `endswith`, `date` (`today`, `now`, `yesterday`, `tomorrow`, `RRRR-MM-DD`),
      `default` a `choice` (platí i pro `query`).
-   - `GROUP BY`, `FLATTEN`, `TASK`, `CALENDAR` a `FROM [[odkaz]]` skončí chybou s vysvětlením;
-     blok pak ukáže chybu místo výsledku.
+   - `WHERE`, `SORT`, `GROUP BY`, `FLATTEN` a `LIMIT` se vykonají v pořadí zápisu, jako
+     v Dataview. Po `GROUP BY výraz [AS jméno]` je řádkem skupina s `key` (a `jméno`) a `rows`;
+     z `rows` jde vybírat naráz (`rows.file.link`, `length(rows)`). Skupiny jsou seřazené podle
+     klíče, tabulka má místo sloupce „Poznámka“ sloupec skupiny. `FLATTEN výraz [AS jméno]` dá
+     z pole řádek pro každý prvek; bez `AS` hodnota nahradí samotný výraz (`FLATTEN file.tags`).
+     (Doplněno 2026-12-17: původně skončily chybou, vaulty je nepoužívaly.)
+   - `TASK`, `CALENDAR` a `FROM [[odkaz]]` skončí chybou s vysvětlením; blok pak ukáže chybu
+     místo výsledku.
 2. **` ```dataviewjs ` běží jako `samar-js`** (QuickJS, stejné meze času, paměti a žádná síť
    ani zápis, ADR 0029). Před skriptem `__dv()` připraví globální `dv`, tenkou vrstvu nad API
    skriptů:
