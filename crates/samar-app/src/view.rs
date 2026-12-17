@@ -541,7 +541,9 @@ impl Samar {
                     self.link("Zrušit".into(), false, Message::PromptCancel),
                 ]);
             }
-            Prompt::ConfirmModuleOff { name, dependents, .. } => {
+            Prompt::ConfirmModuleOff {
+                name, dependents, ..
+            } => {
                 body = body.push(self.label(format!("Vypnout modul „{name}“?"), colors.fg));
                 body = body.push(self.label(
                     format!(
