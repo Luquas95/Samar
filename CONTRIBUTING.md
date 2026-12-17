@@ -44,6 +44,10 @@ Základní pravidla:
 2. Pro každé issue vlastní větev: `issue-<číslo>-<krátký-popis>`, např. `issue-1-workspace`.
 3. Commity v češtině, první řádek stručně v rozkazovacím způsobu („Přidej parser wikilinků“).
 4. Pull request do `main` s `Closes #<číslo>` v popisu, s milníkem a štítky.
+5. Bod v [ROADMAP](docs/ROADMAP.md) nebo v checklistu issue se odškrtává **až s důkazem** v PR:
+   test, měření (číslo a postup v [PERFORMANCE.md](docs/PERFORMANCE.md)) nebo screenshot
+   z okna. Co ověřené není (chybí zařízení, účet, skutečná data), zůstává neodškrtnuté, nebo se
+   u bodu výslovně napíše, co ověřeno není.
 
 Pojmy používej podle [glosáře](docs/GLOSSARY.md).
 
@@ -125,6 +129,21 @@ Pasti:
   klávesnici nemá a `wtype` ji vytvoří jen na dobu svého běhu. Při testu primárního výběru proto
   nech na pozadí běžet `wtype -s 30000 &`.
 
+### Kouřový test
+
+`tools/gui-test/smoke.sh` otevře v headless Swayi postupně každou poznámku z kopie `fixtures/vault`
+(aplikace dostane poznámku jako argument), uloží screenshot a ověří, že aplikace běží a v logu
+není panic. HOME a XDG_* jsou v dočasné složce.
+
+```sh
+cargo build -p samar-app                     # nebo SAMAR_BIN=target/release/samar
+eval "$(tools/gui-test/headless.sh)"
+tools/gui-test/smoke.sh /tmp/smoke           # SMOKE_FILTER='^Mermaid' jen vybrané poznámky
+```
+
+Testy základních toků přes rozhraní (strom, editor, taby, dialogy, paleta, Nastavení) jsou
+v `crates/samar-app/src/app/ui_flows.rs`: `iced_test::Simulator` kliká nad skutečným `view()`.
+
 ### Izolovaně v headless Swayi
 
 Test ve vlastní instanci Swaye bez obrazovky nezasahuje do plochy uživatele (fokus, myš, klávesy)
@@ -166,7 +185,8 @@ Pasti:
   výchozí pauza 30 ms by snímky omezila na ~25/s) a spočítat řádky `wl_surface#….commit()` za dobu
   tažení. Měřit release build.
 - `pkill -f <cesta k binárce>` zabije i shell, který příkaz spouští (cesta je v jeho příkazovém
-  řádku). Aplikaci ukončovat přes `pkill -x samar`.
+  řádku), a `pkill -x samar` i nainstalovaný Samar uživatele. Aplikaci ukončovat podle PID
+  (`$!` po spuštění na pozadí).
 - Grafika se liší podle rendereru: `ICED_BACKEND=tiny-skia` pro porovnání s wgpu,
   `SAMAR_MSAA=0|1` přebije automatické vypnutí MSAA na Intel Gen7–8 (#154).
 
