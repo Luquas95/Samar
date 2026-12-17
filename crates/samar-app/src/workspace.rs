@@ -1213,6 +1213,11 @@ impl Workspace {
         )
     }
 
+    /// Zalamují se v editoru dlouhé řádky (`[editor] wrap`)?
+    pub fn wrap_lines(&self) -> bool {
+        self.config.wrap_lines()
+    }
+
     /// Volby formátování z `[formatting]` v `config.toml`.
     pub fn formatting(&self) -> crate::app::Formatting {
         crate::app::Formatting {
