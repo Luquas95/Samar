@@ -223,3 +223,21 @@ fn custom_blocks_and_note_embeds_are_replaced_by_the_callers_markdown() {
     let html = to_html_fragment(&out, &no_images);
     assert!(html.contains("<blockquote>"), "{html}");
 }
+
+#[test]
+fn tables_stay_text_when_the_tables_module_is_off() {
+    let text = "Úvod\n\n| A | B |\n|:-|-:|\n| 1 | 2 |\n\nDál\n\n> | C |\n> | --- |\n\n\
+```\n| x |\n| - |\n```\n";
+    let out = tables_as_text(text);
+    assert_eq!(
+        out,
+        "Úvod\n\n| A | B |\\\n\\|:-\\|-:\\|\\\n| 1 | 2 |\n\nDál\n\n> | C |\\\n> \\| --- \\|\n\n\
+```\n| x |\n| - |\n```\n",
+        "kód zůstane beze změny"
+    );
+    let html = to_html_fragment(&out, &no_images);
+    assert!(!html.contains("<table"), "{html}");
+    assert!(html.contains("| A | B |<br />"), "{html}");
+    // Se zapnutým modulem (bez převodu) je to tabulka.
+    assert!(to_html_fragment(text, &no_images).contains("<table"));
+}

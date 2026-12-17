@@ -80,7 +80,8 @@ test GUI). Napsané ve větvi:
 - čísla řádků (volba `editor.line-numbers`, `editor_view/gutter.rs`);
 - zoom se ukládá do stavu okna (`samar_core::UiState`, `ui-state.toml` ve `$XDG_STATE_HOME/samar`);
 - export vyhodnotí vlastní bloky a embedy poznámek jako v Live Preview; bloky vypnutých modulů
-  zůstanou zdrojem s upozorněním, blok `jira` se nestahuje.
+  zůstanou zdrojem s upozorněním, blok `jira` se nestahuje; s vypnutým modulem `tables` zůstanou
+  tabulky poznámky i v exportu textem (`export::tables_as_text`).
 
 ## Otevřené issues
 

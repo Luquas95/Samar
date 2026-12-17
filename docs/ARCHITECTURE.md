@@ -499,6 +499,9 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
     (stejná kontrola jako v editoru, `Registry::blocks()` a jazyky rozšíření při zapnutém modulu
     `extensions`), jinak zůstane zdroj s upozorněním (i v embedech). Skripty běží se stejnými
     limity jako v editoru; blok `jira` použije jen už stažený výsledek, export nic nestahuje.
+    S vypnutým modulem `tables` nechá `export::tables_as_text` tabulky poznámky (i v embedech)
+    textem jako editor: oddělovací řádek dostane escapované svislice, řádky tvrdé zalomení.
+    Tabulky ve výstupu bloků (skripty, Dataview) zůstanou tabulkami.
 
 ## Skripty a rozšíření
 

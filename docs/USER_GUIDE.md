@@ -258,7 +258,8 @@ Modul Export a tisk, příkazy v paletě:
 Diagramy Mermaid a vzorce se vykreslí. Vlastní bloky (`tasks`, `query`, `dataview`, `samar-js`,
 `toc`, `columns` a další) a embedy poznámek `![[Poznámka]]` vyjdou jako jejich výsledek, stejně jako
 v Live Preview. Blok vypnutého modulu nebo blok bez výsledku zůstane v exportu zdrojem
-s upozorněním; blok `jira` použije jen už stažený výsledek. Komentáře `%% %%` se vynechají.
+s upozorněním; blok `jira` použije jen už stažený výsledek. S vypnutým modulem Tabulky zůstanou
+tabulky poznámky i v exportu textem. Komentáře `%% %%` se vynechají.
 
 ## Integrace
 
