@@ -901,6 +901,111 @@ ui.button("Denní", { command: "daily-note", set: { n: 0 } });
         );
     }
 
+    fn list_items(out: &BlockOutput) -> Vec<String> {
+        let node = out.nodes.iter().find(|n| matches!(n, Node::List { .. }));
+        let Some(Node::List { items, .. }) = node else {
+            panic!("{out:?}");
+        };
+        items
+            .iter()
+            .map(|item| item.iter().map(Inline::label).collect())
+            .collect()
+    }
+
+    fn run_language(language: &str, source: &str) -> BlockOutput {
+        let script = crate::compile(language, source).unwrap();
+        run(&script)
+    }
+
+    #[test]
+    fn dataview_queries_run_as_query_blocks() {
+        // Klauzule za sebou na jednom řádku, jako je píše Dataview.
+        let out = run_language(
+            "dataview",
+            "LIST FROM \"Projekty\" WHERE stav != \"hotovo\" SORT file.name",
+        );
+        assert_eq!(out.error, None, "{out:?}");
+        assert_eq!(list_items(&out), ["B"]);
+
+        let out = run_language(
+            "dataview",
+            "TABLE WITHOUT ID file.link AS \"Projekt\", stav AS \"Stav\"\nFROM #projekt\nSORT file.name DESC\nLIMIT 5",
+        );
+        assert_eq!(out.error, None, "{out:?}");
+        let (headers, rows) = table(&out);
+        assert_eq!(headers, ["Projekt", "Stav"]);
+        assert_eq!(rows, [["B", "běží"], ["A", "hotovo"]]);
+
+        // Funkce DQL ve WHERE a tagy s mřížkou.
+        let out = run_language(
+            "dataview",
+            "LIST WITHOUT ID file.name\nWHERE contains(file.tags, \"#stav/hotovo\") and length(stav) > 0",
+        );
+        assert_eq!(out.error, None, "{out:?}");
+        assert_eq!(list_items(&out), ["A"]);
+        let out = run_language("dataview", "LIST\nFROM \"\"\nWHERE icontains(stav, \"BĚ\")");
+        assert_eq!(list_items(&out), ["B"]);
+    }
+
+    #[test]
+    fn unsupported_dataview_clauses_explain_themselves() {
+        for (source, needle, line) in [
+            ("TASK FROM #projekt", "tasks", 1),
+            ("LIST\nFROM #a\nGROUP BY stav", "GROUP BY", 3),
+            ("TABLE x FLATTEN y", "FLATTEN", 1),
+            ("LIST FROM [[C]]", "odkazy", 1),
+        ] {
+            let error = crate::compile("dataview", source).unwrap_err();
+            assert!(error.message.contains(needle), "{source}: {error:?}");
+            assert_eq!(error.line, Some(line), "{source}");
+        }
+        // Chyba v pozdější klauzule ukáže řádek bloku, ne řádek přeloženého dotazu.
+        let error = crate::compile("dataview", "LIST\n\nFROM Projekty").unwrap_err();
+        assert_eq!(error.line, Some(3));
+    }
+
+    #[test]
+    fn dataviewjs_runs_over_the_dv_layer() {
+        let out = run_language(
+            "dataviewjs",
+            r##"
+const projekty = dv.pages('"Projekty" and #projekt').where(p => p.stav).sort(p => p.file.name, "desc");
+dv.header(2, "Projekty");
+dv.table(["Projekt", "Stav"], projekty.map(p => [p.file.link, p.stav]));
+dv.list(dv.pages("-#projekt").file.name);
+dv.el("h3", "Tato poznámka: " + dv.current().file.name);
+dv.paragraph(dv.fileLink("Projekty/A.md", false, "Áčko"));
+dv.container.createEl("p", { text: "z kontejneru" });
+"##,
+        );
+        assert_eq!(out.error, None, "{out:?}");
+        assert_eq!(
+            out.nodes[0],
+            Node::Header {
+                level: 2,
+                text: "Projekty".into()
+            }
+        );
+        let (headers, rows) = table(&out);
+        assert_eq!(headers, ["Projekt", "Stav"]);
+        assert_eq!(rows, [["B", "běží"], ["A", "hotovo"]]);
+        assert_eq!(list_items(&out), ["C"]);
+        assert!(out.nodes.contains(&Node::Header {
+            level: 3,
+            text: "Tato poznámka: C".into()
+        }));
+        assert_eq!(texts(&out), ["Áčko", "z kontejneru"]);
+
+        // Funkce, kterou Samar nemá, skončí srozumitelnou chybou.
+        let out = run_language("dataviewjs", "dv.taskList(dv.pages().file.tasks);");
+        let error = out.error.expect("chyba");
+        assert!(error.message.contains("dv.taskList"), "{error:?}");
+        assert!(error.message.contains("nepodporuje"), "{error:?}");
+        // Neznámý zdroj dv.pages.
+        let out = run_language("dataviewjs", "dv.pages('[[C]]');");
+        assert!(out.error.unwrap().message.contains("zdroj"));
+    }
+
     #[test]
     fn limits_open_and_sandbox() {
         let out = run_block(

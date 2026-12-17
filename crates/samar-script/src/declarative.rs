@@ -1,7 +1,9 @@
 //! Deklarativní bloky (ADR 0031): `query` (podmnožina Dataview DQL), `progress`, `heatmap`,
 //! `button` a `base` (podmnožina Obsidian Bases) se přeloží na JS nad pomocnými funkcemi
 //! z prelude (`__query`, `__base`, `__progress`, `__heatmap`, `__button`) a běží stejně jako
-//! blok `samar-js`. Výrazy (`where`, `sort`, vzorce, filtry) jsou JS-like: `file.name`,
+//! blok `samar-js`. Bloky Dataview z Obsidianu (ADR 0052) se čtou bez přepisování souboru:
+//! `dataview` je tentýž dotaz jako `query` (klauzule smí být i na jednom řádku, `WITHOUT ID`)
+//! a `dataviewjs` je skript nad vrstvou `dv.*` z prelude (`__dv`). Výrazy (`where`, `sort`, vzorce, filtry) jsou JS-like: `file.name`,
 //! vlastnosti frontmatteru jménem nebo `note.klíč`, `and`/`or`/`not` a `=` jako porovnání.
 
 use std::collections::BTreeMap;
@@ -9,7 +11,15 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 /// Jazyky deklarativních bloků.
-pub const DECLARATIVE: [&str; 5] = ["query", "progress", "heatmap", "button", "base"];
+pub const DECLARATIVE: [&str; 7] = [
+    "query",
+    "progress",
+    "heatmap",
+    "button",
+    "base",
+    "dataview",
+    "dataviewjs",
+];
 
 /// Jazyk bloku mapy (vlastní modul `map`, ne `declarative`).
 pub const MAP_LANGUAGE: &str = "map";
@@ -32,6 +42,9 @@ fn error(line: Option<usize>, message: impl Into<String>) -> CompileError {
 pub fn compile(language: &str, source: &str) -> Result<String, CompileError> {
     let spec = match language {
         "query" => ("__query", query(source)?),
+        "dataview" => ("__query", dataview(source)?),
+        // Skript Dataview běží jako `samar-js`; `__dv()` před ním připraví `dv`.
+        "dataviewjs" => return Ok(format!("__dv();\n{source}\n")),
         "progress" => (
             "__progress",
             Value::Object(pairs(source)?.into_iter().collect()),
@@ -296,24 +309,61 @@ fn field(text: &str) -> Result<Value, String> {
     Ok(json!({ "expr": expression(expr.trim())?, "name": name }))
 }
 
-/// Zdroj FROM: `"složka"`, `#tag`, `-` neguje, spojení `and`/`or`.
+/// Slova zdroje FROM: text v uvozovkách (i s mezerami) je jedno slovo, závorky samostatně.
+fn source_tokens(text: &str) -> Result<Vec<String>, String> {
+    let mut tokens = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        if c.is_whitespace() {
+            chars.next();
+        } else if c == '(' || c == ')' {
+            tokens.push(c.to_string());
+            chars.next();
+        } else {
+            let mut token = String::new();
+            let mut quoted = false;
+            while let Some(&c) = chars.peek() {
+                if c == '"' {
+                    quoted = !quoted;
+                } else if !quoted && (c.is_whitespace() || c == '(' || c == ')') {
+                    break;
+                }
+                token.push(c);
+                chars.next();
+            }
+            if quoted {
+                return Err("FROM: neukončená složka v uvozovkách".to_owned());
+            }
+            tokens.push(token);
+        }
+    }
+    Ok(tokens)
+}
+
+/// Zdroj FROM: `"složka"` (i s mezerami, `""` = celý vault), `#tag`, `-` neguje, spojení
+/// `and`/`or`, závorky.
 fn sources(text: &str) -> Result<String, String> {
     let mut out = String::new();
-    for token in text.split_whitespace() {
+    for token in source_tokens(text)? {
         let lower = token.to_lowercase();
         match lower.as_str() {
             "and" => out.push_str(" && "),
             "or" => out.push_str(" || "),
+            "(" | ")" => out.push_str(&token),
             _ => {
                 let (negate, token) = match token.strip_prefix('-') {
                     Some(rest) => ("!", rest),
-                    None => ("", token),
+                    None => ("", token.as_str()),
                 };
                 if let Some(tag) = token.strip_prefix('#') {
                     out.push_str(&format!("{negate}file.hasTag({})", json!(tag)));
                 } else if token.starts_with('"') {
                     let folder = token.trim_matches('"');
                     out.push_str(&format!("{negate}file.inFolder({})", json!(folder)));
+                } else if token.starts_with("[[") {
+                    return Err(format!(
+                        "FROM: odkazy na poznámku ({token}) zatím nejsou podporované, použij \"složku\" nebo #tag"
+                    ));
                 } else {
                     return Err(format!("FROM: čekám \"složku\" nebo #tag, je „{token}“"));
                 }
@@ -321,6 +371,75 @@ fn sources(text: &str) -> Result<String, String> {
         }
     }
     Ok(out)
+}
+
+/// Klíčová slova, kterými v DQL začíná klauzule.
+const DQL_CLAUSES: [&str; 10] = [
+    "table", "list", "task", "calendar", "from", "where", "sort", "limit", "group", "flatten",
+];
+
+/// Blok `dataview` (DQL z Obsidianu): klauzule se rozdělí na řádky (DQL je smí psát i za
+/// sebou na jednom řádku) a přeloží jako `query`. `TASK`, `CALENDAR`, `GROUP BY` a `FLATTEN`
+/// Samar nemá: chyba to řekne a blok se ukáže jako kód.
+fn dataview(source: &str) -> Result<Value, CompileError> {
+    // (řádek bloku od 1, text klauzule)
+    let mut clauses: Vec<(usize, String)> = Vec::new();
+    for (index, raw) in source.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        let mut quote: Option<char> = None;
+        let mut depth = 0i32;
+        let mut start = 0;
+        let mut previous_space = true;
+        for (at, c) in line.char_indices() {
+            match (quote, c) {
+                (Some(q), _) if c == q => quote = None,
+                (Some(_), _) => {}
+                (None, '"' | '\'') => quote = Some(c),
+                (None, '(' | '[') => depth += 1,
+                (None, ')' | ']') => depth -= 1,
+                (None, _) if depth == 0 && previous_space && at > start => {
+                    let word: String = line[at..]
+                        .chars()
+                        .take_while(|c| c.is_alphabetic())
+                        .collect::<String>()
+                        .to_lowercase();
+                    let after = line[at + word.len()..].chars().next();
+                    if DQL_CLAUSES.contains(&word.as_str()) && after.is_none_or(char::is_whitespace)
+                    {
+                        clauses.push((index + 1, line[start..at].trim().to_owned()));
+                        start = at;
+                    }
+                }
+                _ => {}
+            }
+            previous_space = quote.is_none() && c.is_whitespace();
+        }
+        clauses.push((index + 1, line[start..].trim().to_owned()));
+    }
+    for (at, clause) in &clauses {
+        let lower = clause.to_lowercase();
+        let word = lower.split_whitespace().next().unwrap_or("");
+        let unsupported = match word {
+            "task" => Some("TASK: úkoly ukáže blok ```tasks"),
+            "calendar" => Some("CALENDAR Samar nemá"),
+            "group" => Some("GROUP BY Samar zatím nemá"),
+            "flatten" => Some("FLATTEN Samar zatím nemá"),
+            _ => None,
+        };
+        if let Some(message) = unsupported {
+            return Err(error(Some(*at), message));
+        }
+    }
+    let text: Vec<&str> = clauses.iter().map(|(_, clause)| clause.as_str()).collect();
+    query(&text.join("\n")).map_err(|mut e| {
+        e.line = e
+            .line
+            .and_then(|line| clauses.get(line.wrapping_sub(1)).map(|(at, _)| *at));
+        e
+    })
 }
 
 /// Dotaz `query`: `TABLE|LIST|CARDS pole…`, `FROM`, `WHERE`, `SORT`, `LIMIT` (každá klauzule
@@ -332,6 +451,7 @@ fn query(source: &str) -> Result<Value, CompileError> {
     let mut filters = Vec::new();
     let mut sort = Vec::new();
     let mut limit = Value::Null;
+    let mut without_id = false;
     for (index, raw) in source.lines().enumerate() {
         let line = raw.trim();
         let at = Some(index + 1);
@@ -343,6 +463,14 @@ fn query(source: &str) -> Result<Value, CompileError> {
         match word.to_lowercase().as_str() {
             "table" | "list" | "cards" if kind.is_none() => {
                 kind = Some(word.to_lowercase());
+                // `WITHOUT ID` z DQL: bez sloupce s odkazem na poznámku.
+                let rest = match rest.get(..10) {
+                    Some(head) if head.eq_ignore_ascii_case("without id") => {
+                        without_id = true;
+                        rest[10..].trim()
+                    }
+                    _ => rest,
+                };
                 for part in split_top(rest) {
                     fields.push(field(&part).map_err(|m| error(at, m))?);
                 }
@@ -389,6 +517,7 @@ fn query(source: &str) -> Result<Value, CompileError> {
         "where": filters,
         "sort": sort,
         "limit": limit,
+        "withoutId": without_id,
     }))
 }
 

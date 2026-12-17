@@ -84,7 +84,8 @@ testovatelná bez UI a přenositelná (Android, případně web přes Wasm).
   (`newFileLocation`, `newFileFolderPath`) a tvar nových odkazů (`useMarkdownLinks`,
   `newLinkFormat`). Vlastní volby `[attachments]` a `[new-notes]` mají přednost.
   Relativní odkazy (`[x](../složka/x.md)`, `[[../x]]`) se berou od složky poznámky a při přesunu
-  zůstanou relativní. Bloky `dataview`/`dataviewjs` a příkazy Templateru `<% … %>` Samar
+  zůstanou relativní. Bloky `dataview` (DQL jako `query`) a `dataviewjs` (vrstva `dv.*` nad
+  `samar-js`) se vykreslí bez přepsání souboru (ADR 0052); příkazy Templateru `<% … %>` Samar
   nevykonává a ukáže je jako kód.
 - **Nedávné vaulty** jsou stav UI mimo vault: `~/.local/state/samar/recent-vaults.toml`
   (`$XDG_STATE_HOME`), nejvýše 10 položek.
