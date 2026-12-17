@@ -959,6 +959,8 @@ ui.button("Denní", { command: "daily-note", set: { n: 0 } });
             assert!(error.message.contains(needle), "{source}: {error:?}");
             assert_eq!(error.line, Some(line), "{source}");
         }
+        // Slova, která po převodu na malá písmena změní délku v bajtech, nesmí shodit rozbor.
+        let _ = crate::compile("dataview", "LIST İİİİ WHERE İ = 1 and Ⱥx = 2");
         // Chyba v pozdější klauzule ukáže řádek bloku, ne řádek přeloženého dotazu.
         let error = crate::compile("dataview", "LIST\n\nFROM Projekty").unwrap_err();
         assert_eq!(error.line, Some(3));
