@@ -653,6 +653,16 @@ mod tests {
             id: SCRIPTS,
             enable: false,
         }));
+        // Na skriptech závisí další moduly: vypnutí se potvrzuje.
+        assert!(
+            matches!(
+                app.prompt,
+                Some(crate::app::Prompt::ConfirmModuleOff { .. })
+            ),
+            "vypnutí čeká na potvrzení"
+        );
+        let _ = app.update(Message::PromptSubmit);
+        assert!(app.prompt.is_none(), "vypnutí potvrzeno");
         app.scripts.runs.set(0);
         let out = app.export_text("A.md", text);
         assert_eq!(app.scripts.runs.get(), 0, "žádný běh skriptu: {out}");
@@ -680,6 +690,16 @@ mod tests {
             id: TASKS,
             enable: false,
         }));
+        // Na úkolech také závisí další moduly: vypnutí se potvrzuje.
+        assert!(
+            matches!(
+                app.prompt,
+                Some(crate::app::Prompt::ConfirmModuleOff { .. })
+            ),
+            "vypnutí úkolů čeká na potvrzení"
+        );
+        let _ = app.update(Message::PromptSubmit);
+        assert!(app.prompt.is_none(), "vypnutí úkolů potvrzeno");
         let out = app.export_text("A.md", text);
         assert!(out.contains("> **Blok `tasks`:**"), "upozornění: {out}");
         assert!(out.contains("```tasks\nnot done\n```"), "zdroj: {out}");
