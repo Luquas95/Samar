@@ -265,6 +265,7 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
                                     jumpTo = ui.jump,
                                     restoreAnchor = restoreAnchor,
                                     indentSpaces = { viewModel.indentSpaces },
+                                    wrapLines = viewModel.wrapLines,
                                     focusRequester = focusRequester,
                                     actions = actions,
                                     header = {

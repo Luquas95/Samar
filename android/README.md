@@ -102,7 +102,7 @@ $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D --defined
     build/apk-lib/lib/arm64-v8a/libsamar_ffi.so | grep -c ' T Java_io_github_luquas95_samar_core_SamarCore_'
 ```
 
-Číslo musí odpovídat počtu `external fun` v `core/SamarCore.kt` (teď 41).
+Číslo musí odpovídat počtu `external fun` v `core/SamarCore.kt` (teď 44).
 
 ## Testy
 

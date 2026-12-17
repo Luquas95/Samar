@@ -2,8 +2,8 @@
 
 Základ je hotový:
 
-- kontrakt `android/FFI.md` (41 funkcí);
-- crate `crates/samar-ffi`: infrastruktura a všech 41 těl;
+- kontrakt `android/FFI.md` (44 funkcí);
+- crate `crates/samar-ffi`: infrastruktura a všech 44 těl;
 - obálky v Kotlinu (`core/`);
 - kostra Gradle;
 - téma, navigace a obrazovky balíků A–E.
@@ -12,7 +12,7 @@ Základ je hotový:
 
 | Balík | Stav |
 |---|---|
-| R (Rust) | R1–R6 hotové, žádné tělo nevrací `not_implemented`; R0 hotové (fmt, clippy, testy na x86_64), R8 hotové (`cargo ndk` pro arm64-v8a, 41 exportů JNI v knihovně) |
+| R (Rust) | R1–R6 hotové, žádné tělo nevrací `not_implemented`; R0 hotové (fmt, clippy, testy na x86_64), R8 hotové (`cargo ndk` pro arm64-v8a, 41 exportů JNI v knihovně; exporty 42–44 `editorOptions`, `homepage`, `newNoteFolder` zatím nepřeložené) |
 | A (ui/vault) | přeložený, testy JVM prošly, na zařízení neověřený |
 | B (ui/editor) | přeložený, testy JVM prošly, na zařízení neověřený |
 | C (ui/search) | přeložený, testy JVM prošly, na zařízení neověřený |

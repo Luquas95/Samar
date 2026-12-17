@@ -4,7 +4,9 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -59,6 +62,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
@@ -87,6 +91,9 @@ private const val DEFAULT_LINE_RATIO = 1.15f
 
 /** Nejširší text editoru na tabletu (čitelnost); okraje zůstanou prázdné. */
 private val MAX_TEXT_WIDTH = 760.dp
+
+/** Vodorovný okraj textu v poli. */
+private val FIELD_PADDING_H = 16.dp
 
 /** Souřadnice sloupce s posunem a textového pole (pro převod pozic textu na posun). */
 private class FieldGeometry {
@@ -121,7 +128,8 @@ private fun boxOf(layout: TextLayoutResult, plan: RenderPlan, start: Int, end: I
  * Textové pole editoru: nativní vstup, výběr a schránka systému ([BasicTextField] s
  * [TextFieldState]), zvýraznění a náhledy z [plan], klepnutí na zaškrtávátko, odkaz a tag,
  * posun na kurzor, na řádek ([jumpTo]) a obnovení posunu po otočení ([restoreAnchor]).
- * [header] (panel vlastností) se posouvá spolu s textem.
+ * [header] (panel vlastností) se posouvá spolu s textem. [wrapLines] = `[editor] wrap`: bez
+ * zalamování se dlouhé řádky nezalomí a text se posouvá i do strany (jako desktop).
  */
 @Composable
 internal fun MarkdownEditorField(
@@ -133,6 +141,7 @@ internal fun MarkdownEditorField(
     jumpTo: Int?,
     restoreAnchor: Int?,
     indentSpaces: () -> Int,
+    wrapLines: Boolean,
     focusRequester: FocusRequester,
     actions: EditorFieldActions,
     modifier: Modifier = Modifier,
@@ -254,6 +263,7 @@ internal fun MarkdownEditorField(
     val toggleLabel = stringResource(R.string.editor_a11y_toggle_task)
     val linkLabel = stringResource(R.string.editor_a11y_open_link)
     val textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.fg, lineHeight = TextUnit.Unspecified)
+    val horizontalScroll = rememberScrollState()
 
     Box(modifier = modifier.fillMaxSize().onSizeChanged { viewport = it.height }) {
         Column(
@@ -264,57 +274,69 @@ internal fun MarkdownEditorField(
                     .onPlaced { geometry.column = it },
         ) {
             header()
-            Box(
+            BoxWithConstraints(
                 modifier =
                     Modifier
                         .align(Alignment.CenterHorizontally)
                         .widthIn(max = MAX_TEXT_WIDTH)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .fillMaxWidth(),
             ) {
-                BasicTextField(
-                    state = state,
+                // Bez zalamování dostane pole neomezenou šířku (řádky se nezalomí) a celý blok
+                // i s náhledy se posouvá do strany; nejméně je ale široké jako okno.
+                val textWidth = (maxWidth - FIELD_PADDING_H * 2).coerceAtLeast(0.dp)
+                Box(
                     modifier =
                         Modifier
-                            .fillMaxWidth()
-                            .onPlaced { geometry.field = it }
-                            .focusRequester(focusRequester)
-                            .onFocusChanged { focused = it.isFocused }
-                            .pointerInput(Unit) {
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                    val before = state.selection
-                                    val up = waitForUpOrCancellation(pass = PointerEventPass.Initial) ?: return@awaitEachGesture
-                                    if (up.uptimeMillis - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) {
-                                        return@awaitEachGesture
+                            .then(if (wrapLines) Modifier.fillMaxWidth() else Modifier.horizontalScroll(horizontalScroll))
+                            .padding(horizontal = FIELD_PADDING_H, vertical = 12.dp),
+                ) {
+                    BasicTextField(
+                        state = state,
+                        modifier =
+                            Modifier
+                                .then(if (wrapLines) Modifier.fillMaxWidth() else Modifier.widthIn(min = textWidth))
+                                .onPlaced { geometry.field = it }
+                                .focusRequester(focusRequester)
+                                .onFocusChanged { focused = it.isFocused }
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        val before = state.selection
+                                        val up = waitForUpOrCancellation(pass = PointerEventPass.Initial) ?: return@awaitEachGesture
+                                        if (up.uptimeMillis - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) {
+                                            return@awaitEachGesture
+                                        }
+                                        if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                            return@awaitEachGesture
+                                        }
+                                        handleTap(up.position, before)
                                     }
-                                    if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                                        return@awaitEachGesture
-                                    }
-                                    handleTap(up.position, before)
-                                }
-                            }.semantics {
-                                customActions =
-                                    listOf(
-                                        CustomAccessibilityAction(toggleLabel) {
-                                            currentActions.onToggleTaskAtCursor()
-                                            true
-                                        },
-                                        CustomAccessibilityAction(linkLabel) {
-                                            currentActions.onOpenLinkAtCursor()
-                                            true
-                                        },
-                                    )
-                            },
-                    inputTransformation = input,
-                    textStyle = textStyle,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    lineLimits = TextFieldLineLimits.MultiLine(),
-                    onTextLayout = { getResult -> layoutGetter.value = getResult },
-                    cursorBrush = SolidColor(palette.accent),
-                    outputTransformation = output,
-                )
-                PreviewOverlay(plan.value, layout(), heights, ratio, vaultRoot, marginPx)
+                                }.semantics {
+                                    customActions =
+                                        listOf(
+                                            CustomAccessibilityAction(toggleLabel) {
+                                                currentActions.onToggleTaskAtCursor()
+                                                true
+                                            },
+                                            CustomAccessibilityAction(linkLabel) {
+                                                currentActions.onOpenLinkAtCursor()
+                                                true
+                                            },
+                                        )
+                                },
+                        inputTransformation = input,
+                        textStyle = textStyle,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        lineLimits = TextFieldLineLimits.MultiLine(),
+                        onTextLayout = { getResult -> layoutGetter.value = getResult },
+                        cursorBrush = SolidColor(palette.accent),
+                        outputTransformation = output,
+                    )
+                    // Náhledy (obrázky, diagramy) zůstanou široké nejvýš jako okno, i když pole ne.
+                    Box(Modifier.widthIn(max = textWidth)) {
+                        PreviewOverlay(plan.value, layout(), heights, ratio, vaultRoot, marginPx)
+                    }
+                }
             }
             // Místo pod textem, aby šel poslední řádek posunout výš než ke spodnímu okraji.
             Spacer(Modifier.height(with(density) { (viewport / 3).toDp() }))

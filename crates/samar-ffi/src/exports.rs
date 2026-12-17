@@ -599,6 +599,47 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_writeSetting
 
 #[allow(unsafe_code, non_snake_case)]
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_editorOptions<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) -> JString<'local> {
+    bridge::json(&mut env, |_env| {
+        Ok(api::settings::editor_options(&*handle::get(handle)?))
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_homepage<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) -> JString<'local> {
+    bridge::json(&mut env, |_env| {
+        Ok(api::settings::homepage(&*handle::get(handle)?))
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_newNoteFolder<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    current: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let current = bridge::opt_string(env, &current)?;
+        Ok(api::settings::new_note_folder(
+            &*handle::get(handle)?,
+            current.as_deref(),
+        ))
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_syncRun<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,

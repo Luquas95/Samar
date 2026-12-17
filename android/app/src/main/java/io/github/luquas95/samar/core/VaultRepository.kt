@@ -161,12 +161,28 @@ class VaultRepository private constructor(
         return io { decode(SamarCore.writeSetting(handle, scope.wire, key, json)) }
     }
 
+    /** Odsazení, zalamování a prodleva automatického uložení (jádro hlídá meze a výchozí hodnoty). */
+    suspend fun editorOptions(): EditorOptions = io { decode(SamarCore.editorOptions(handle)) }
+
+    /** Domovská poznámka (`homepage`), jen když existuje; `null` = žádná. */
+    suspend fun homepage(): String? = io { decode<String?>(SamarCore.homepage(handle)) }
+
+    /**
+     * Složka pro novou poznámku nebo složku mimo kontextové menu stromu (`[new-notes] location`):
+     * `""` = kořen. [current] = aktivní poznámka (pro volbu „Složka aktivní poznámky“).
+     */
+    suspend fun newNoteFolder(current: String?): String = io { decode(SamarCore.newNoteFolder(handle, current)) }
+
     // --- Životní cyklus --------------------------------------------------------------------
 
     /** Zavře vault v jádru. Opakované zavření nevadí. */
     override fun close() {
         if (closed.compareAndSet(false, true)) {
-            runCatching { SamarCore.closeVault(handle) }
+            try {
+                SamarCore.closeVault(handle)
+            } catch (ignored: SamarException) {
+                // Zavření neznámého handle jádro nehlásí; jiná chyba zavření nemá co zachránit.
+            }
         }
     }
 

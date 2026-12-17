@@ -114,14 +114,35 @@ data class FilesUiState(
 }
 
 /**
+ * Domovská poznámka (`homepage`) se otevře jednou po otevření vaultu, jako na desktopu, ne při
+ * každém novém ViewModelu stromu (návrat z výběru vaultu, nová instance obrazovky).
+ */
+internal object HomepageGate {
+    private var shownFor: VaultFiles? = null
+
+    /** `true` jen poprvé pro daný otevřený vault ([VaultFiles] se porovnávají podle repozitáře). */
+    @Synchronized
+    fun claim(vault: VaultFiles): Boolean {
+        if (shownFor == vault) return false
+        shownFor = vault
+        return true
+    }
+}
+
+/**
  * Strom souborů otevřeného vaultu a operace s ním. Rozbalené složky a řazení ukládá do
  * [VaultHistory], takže přežijí restart. Když vault zmizí (konec procesu), zkusí otevřít
  * naposledy použitý; jinak pošle obrazovku na výběr vaultu.
+ *
+ * [activeNote] = naposledy otevřená poznámka vaultu (pro `[new-notes] location = "current"`),
+ * [hasIncoming] = čeká příchozí intent (pak se domovská poznámka neotevře, má přednost intent).
  */
 class FilesViewModel(
     private val session: VaultSession,
     private val history: VaultHistory,
     private val importer: ContentImporter,
+    private val activeNote: (root: String) -> String? = { null },
+    private val hasIncoming: () -> Boolean = { false },
     private val clock: () -> LocalDateTime = LocalDateTime::now,
 ) : ViewModel() {
     private val state = MutableStateFlow(FilesUiState(sort = history.sort))
@@ -178,6 +199,23 @@ class FilesViewModel(
         }
         loadInfo(current)
         reloadTree()
+        openHomepage(current)
+    }
+
+    /** Po otevření vaultu otevře domovskou poznámku, je-li nastavená a existuje (jako desktop). */
+    private fun openHomepage(current: VaultFiles) {
+        if (!HomepageGate.claim(current) || hasIncoming()) return
+        viewModelScope.launch {
+            val page =
+                try {
+                    current.homepage()
+                } catch (error: SamarException) {
+                    // Bez domovské poznámky zůstane strom; chybu nastavení ukážou varování vaultu.
+                    null
+                }
+            if (page == null || vault != current || hasIncoming()) return@launch
+            state.update { if (it.target == null) it.copy(target = FilesTarget.OpenNote(page)) else it }
+        }
     }
 
     private fun loadInfo(current: VaultFiles) {
@@ -330,12 +368,35 @@ class FilesViewModel(
         state.update { it.copy(dialog = null) }
     }
 
-    fun showNewNote(parent: String = "") {
-        state.update { it.copy(dialog = FilesDialog.Name(NameAction.NEW_NOTE, parent)) }
+    /**
+     * Nová poznámka v [parent] (kontextové menu složky). Bez [parent] (tlačítko, nabídka) do složky
+     * podle `[new-notes] location`, stejně jako lišta a Ctrl+N na desktopu.
+     */
+    fun showNewNote(parent: String? = null) {
+        showName(NameAction.NEW_NOTE, parent)
     }
 
-    fun showNewFolder(parent: String = "") {
-        state.update { it.copy(dialog = FilesDialog.Name(NameAction.NEW_FOLDER, parent)) }
+    /** Nová složka; bez [parent] jako [showNewNote]. */
+    fun showNewFolder(parent: String? = null) {
+        showName(NameAction.NEW_FOLDER, parent)
+    }
+
+    private fun showName(action: NameAction, parent: String?) {
+        if (parent != null) {
+            state.update { it.copy(dialog = FilesDialog.Name(action, parent)) }
+            return
+        }
+        val current = vault ?: return
+        viewModelScope.launch {
+            val folder =
+                try {
+                    current.newNoteFolder(activeNote(current.root))
+                } catch (error: SamarException) {
+                    // Nastavení nejde vyhodnotit: kořen vaultu (výchozí hodnota volby).
+                    ""
+                }
+            if (vault == current) state.update { it.copy(dialog = FilesDialog.Name(action, folder)) }
+        }
     }
 
     fun showRename(entry: TreeEntry) {

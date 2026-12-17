@@ -3,7 +3,6 @@ package io.github.luquas95.samar.ui.editor
 import androidx.annotation.StringRes
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -15,6 +14,7 @@ import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.Completion
 import io.github.luquas95.samar.core.CompletionKind
 import io.github.luquas95.samar.core.CoreDates
+import io.github.luquas95.samar.core.EditorOptions
 import io.github.luquas95.samar.core.ErrorCode
 import io.github.luquas95.samar.core.ExternalState
 import io.github.luquas95.samar.core.PropertiesResult
@@ -134,9 +134,18 @@ class EditorViewModel(
     var find by mutableStateOf(FindState())
         private set
 
-    /** `[editor] indent` (0 = tabulátor). */
-    var indentSpaces by mutableIntStateOf(0)
+    /**
+     * Volby editoru z nastavení (`[editor] indent`, `wrap`, `autosave-delay`). Načtou se při
+     * otevření vaultu a znovu při návratu na obrazovku (např. z Nastavení).
+     */
+    var options by mutableStateOf(EditorOptions())
         private set
+
+    /** `[editor] indent` (0 = tabulátor). */
+    val indentSpaces: Int get() = options.indent
+
+    /** `[editor] wrap`: zalamovat dlouhé řádky (jinak se pole posouvá i do strany). */
+    val wrapLines: Boolean get() = options.wrap
 
     var vaultRoot by mutableStateOf<String?>(null)
         private set
@@ -190,7 +199,7 @@ class EditorViewModel(
         backend = newBackend
         vaultRoot = repository.root
         embedCache.clear()
-        indentSpaces = newBackend.indentSpaces()
+        options = newBackend.editorOptions()
         val existing = controller
         if (existing != null) {
             // Vault otevřený znovu (nový handle): sezení poznámky založí jádro při uložení samo.
@@ -257,7 +266,7 @@ class EditorViewModel(
         autosaveJob?.cancel()
         autosaveJob =
             viewModelScope.launch {
-                delay(AUTOSAVE_DELAY_MS)
+                delay(options.autosaveDelayMs)
                 save()
             }
     }
@@ -340,6 +349,8 @@ class EditorViewModel(
 
     /** Návrat do aplikace: změnil poznámku jiný program (synchronizace, správce souborů)? */
     fun onResume() {
+        // Nastavení se mohlo změnit (obrazovka Nastavení je nad editorem v zásobníku navigace).
+        backend?.let { core -> viewModelScope.launch { options = core.editorOptions() } }
         val saver = controller ?: return
         if (!loaded || discarded) return
         embedCache.clear()
@@ -842,7 +853,6 @@ class EditorViewModel(
         const val KEY_SELECTION_START = "editor_selection_start"
         const val KEY_SELECTION_END = "editor_selection_end"
         const val KEY_ANCHOR = "editor_anchor"
-        const val AUTOSAVE_DELAY_MS = 1_500L
         const val HIGHLIGHT_DEBOUNCE_MS = 150L
         const val HIGHLIGHT_MAX_WAIT_MS = 600L
         const val COMPLETION_DELAY_MS = 120L
