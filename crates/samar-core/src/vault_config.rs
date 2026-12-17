@@ -105,6 +105,9 @@ struct EditorSection {
     /// Prodleva automatického uložení po poslední úpravě v milisekundách.
     #[serde(default, rename = "autosave-delay")]
     autosave_delay: Option<i64>,
+    /// Zalamovat dlouhé řádky (výchozí ano); bez zalamování editor roluje i vodorovně.
+    #[serde(default)]
+    wrap: Option<bool>,
     /// Pravidla `[[editor.rule]]`; čtou se po jednom, takže chybné pravidlo nezahodí ostatní.
     #[serde(default)]
     rule: Vec<toml::Value>,
@@ -765,6 +768,11 @@ impl VaultConfig {
             .line_width
             .filter(|width| *width >= 200)
             .map(|width| width.min(4000) as f32)
+    }
+
+    /// Zalamují se dlouhé řádky (`[editor] wrap`, výchozí ano)?
+    pub fn wrap_lines(&self) -> bool {
+        self.editor.wrap.unwrap_or(true)
     }
 
     /// Prodleva automatického uložení (`[editor] autosave-delay`, výchozí 1000 ms).

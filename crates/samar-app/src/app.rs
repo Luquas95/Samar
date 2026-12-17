@@ -940,7 +940,10 @@ impl Samar {
                 let before = self.editor.editor().revision();
                 let passive = matches!(
                     action,
-                    Action::Resize(_) | Action::Scroll(_) | Action::ScrollTo(_)
+                    Action::Resize(_)
+                        | Action::Scroll(_)
+                        | Action::ScrollHorizontal(_)
+                        | Action::ScrollTo(_)
                 );
                 if !passive && !matches!(action, Action::Hover(_)) {
                     self.editor_menu = None;
@@ -1188,6 +1191,7 @@ impl Samar {
                 let mut fresh = EditorState::new("", self.editor_font.font, self.editor_size());
                 fresh.set_folding(self.module_on(modules::FOLDING));
                 fresh.set_wheel_zoom(self.module_on(modules::ZOOM));
+                fresh.set_wrap(self.editor.wraps());
                 fresh.set_syntax(Some(style::syntax_colors(&self.theme, &self.formatting)));
                 fresh.set_mode(self.editor_mode);
                 fresh.set_images(self.images.clone());
@@ -1203,7 +1207,10 @@ impl Samar {
                 // Změna velikosti a posun kolečkem patří panelu, ne jeho aktivaci.
                 if matches!(
                     action,
-                    Action::Resize(_) | Action::Scroll(_) | Action::ScrollTo(_)
+                    Action::Resize(_)
+                        | Action::Scroll(_)
+                        | Action::ScrollHorizontal(_)
+                        | Action::ScrollTo(_)
                 ) {
                     if let Some(editor) = self
                         .workspace
@@ -1724,10 +1731,13 @@ impl Samar {
         };
         let mode = workspace.editor_mode();
         let (indent, line_width, autosave) = workspace.editor_options();
+        let wrap = workspace.wrap_lines();
         if let Some(editor) = workspace.parked_editor_mut() {
             editor.set_indent_spaces(indent);
+            editor.set_wrap(wrap);
         }
         self.editor.set_indent_spaces(indent);
+        self.editor.set_wrap(wrap);
         self.line_width = line_width;
         self.autosave.set_delay(autosave);
         self.set_editor_mode(mode);
