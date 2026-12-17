@@ -496,6 +496,10 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
     `tasks`, `toc`, `query`, `base`, `dataview`, `columns`, `timeline`, `statblock`… a embedy
     `![[Poznámka]]` Markdownem výsledku (`Samar::export_text`: dotaz na úkoly, uzly skriptu,
     citace s úryvkem). Blok bez výsledku má v exportu upozornění a zdroj.
+    Export neumí víc než Live Preview: blok se vyhodnotí, jen když ho vykresluje zapnutý modul
+    (stejná kontrola jako v editoru, `Registry::blocks()` a jazyky rozšíření při zapnutém modulu
+    `extensions`), jinak zůstane zdroj s upozorněním (i v embedech). Skripty běží se stejnými
+    limity jako v editoru; blok `jira` použije jen už stažený výsledek, export nic nestahuje.
 
 ## Skripty a rozšíření
 
