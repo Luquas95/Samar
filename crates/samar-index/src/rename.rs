@@ -37,6 +37,9 @@ pub struct BulkPlan {
     /// Odkazy na jiné (nepřesouvané) poznámky stejného jména, které by po přesunu tiše začaly
     /// mířit jinam. Plán je přepíše na plnou cestu původního cíle, aby mířily dál stejně.
     pub ambiguous: Vec<String>,
+    /// Nové poznámky (cesta, obsah), které operace založí (rozdělení poznámky). Před operací
+    /// nesmí existovat; vrácení je smaže, pokud se mezitím nezměnily.
+    pub created: Vec<(String, String)>,
 }
 
 impl BulkPlan {
@@ -178,21 +181,52 @@ fn apply_plan_with(
             return Err(IndexError::Changed(change.path.clone()));
         }
     }
+    for (path, _) in &plan.created {
+        if vault.resolve(path)?.exists() {
+            return Err(samar_core::VaultError::AlreadyExists(path.clone()).into());
+        }
+    }
     if let Some((from, to)) = &plan.rename {
         vault.rename(from, to)?;
+    }
+    // Při chybě uprostřed vrátí zapsané poznámky, smaže založené a obrátí přesun.
+    let rollback = |written: &[&FileChange], created: &[&str]| {
+        for done in written.iter().rev() {
+            if let Ok(path) = vault.resolve(&done.path) {
+                let _ = write_atomic(&path, done.before.as_bytes());
+            }
+        }
+        for path in created {
+            if let Ok(path) = vault.resolve(path) {
+                let _ = fs::remove_file(path);
+            }
+        }
+        if let Some((from, to)) = &plan.rename {
+            let _ = vault.rename(to, from);
+        }
+    };
+    let mut created: Vec<&str> = Vec::new();
+    for (path, text) in &plan.created {
+        if let Err(error) = vault.create_note(path) {
+            rollback(&[], &created);
+            return Err(error.into());
+        }
+        created.push(path);
+        let absolute = vault.resolve(path)?;
+        if let Err(error) = write(&absolute, text.as_bytes()) {
+            rollback(&[], &created);
+            return Err(samar_core::VaultError::Io {
+                path: absolute,
+                source: error,
+            }
+            .into());
+        }
     }
     let mut written: Vec<&FileChange> = Vec::new();
     for change in &plan.changes {
         let absolute = vault.resolve(&change.path)?;
         if let Err(error) = write(&absolute, change.after.as_bytes()) {
-            for done in written.iter().rev() {
-                if let Ok(path) = vault.resolve(&done.path) {
-                    let _ = write_atomic(&path, done.before.as_bytes());
-                }
-            }
-            if let Some((from, to)) = &plan.rename {
-                let _ = vault.rename(to, from);
-            }
+            rollback(&written, &created);
             return Err(samar_core::VaultError::Io {
                 path: absolute,
                 source: error,
@@ -221,8 +255,9 @@ fn unmove(rename: Option<&(String, String)>, path: &str) -> String {
     }
 }
 
-/// Vrátí provedený plán: poznámky dostanou obsah `before` a přesun se obrátí. Poznámku, která
-/// se od operace změnila, nepřepíše a vrátí ji v seznamu přeskočených.
+/// Vrátí provedený plán: poznámky dostanou obsah `before`, přesun se obrátí a založené poznámky
+/// se smažou. Poznámku, která se od operace změnila, nepřepíše ani nesmaže a vrátí ji v seznamu
+/// přeskočených.
 pub fn revert_plan(vault: &Vault, plan: &BulkPlan) -> Result<Vec<String>, IndexError> {
     let mut skipped = Vec::new();
     // Zpětný plán: přesun obráceně a poznámky pod původními cestami.
@@ -249,6 +284,17 @@ pub fn revert_plan(vault: &Vault, plan: &BulkPlan) -> Result<Vec<String>, IndexE
         }
     }
     apply_plan(vault, &undo)?;
+    for (path, text) in &plan.created {
+        let absolute = vault.resolve(path)?;
+        if fs::read_to_string(&absolute).ok().as_deref() == Some(text.as_str()) {
+            fs::remove_file(&absolute).map_err(|source| samar_core::VaultError::Io {
+                path: absolute.clone(),
+                source,
+            })?;
+        } else {
+            skipped.push(path.clone());
+        }
+    }
     Ok(skipped)
 }
 
@@ -364,6 +410,30 @@ pub fn plan_rename_tag(vault: &Vault, old: &str, new: &str) -> Result<BulkPlan, 
             continue;
         };
         if let Some(after) = samar_md::rename_tag(&text, old, new) {
+            plan.changes.push(FileChange {
+                path,
+                before: text,
+                after,
+            });
+        }
+    }
+    Ok(plan)
+}
+
+/// Připraví úpravu všech poznámek vaultu funkcí `edit(cesta, text)`: `Some(nový text)` poznámku
+/// přepíše, `None` ji nechá (nahrazení napříč vaultem). Nic nezapíše; poznámky, které nejdou
+/// přečíst, přeskočí.
+pub fn plan_edit_notes(
+    vault: &Vault,
+    mut edit: impl FnMut(&str, &str) -> Option<String>,
+) -> Result<BulkPlan, IndexError> {
+    let mut plan = BulkPlan::default();
+    for path in vault.list_notes()? {
+        let absolute = vault.resolve(&path)?;
+        let Ok(text) = fs::read_to_string(&absolute) else {
+            continue;
+        };
+        if let Some(after) = edit(&path, &text).filter(|after| *after != text) {
             plan.changes.push(FileChange {
                 path,
                 before: text,
@@ -632,5 +702,75 @@ mod tests {
 
         let tags = plan_rename_tag(&v, "x", "y").unwrap();
         assert!(tags.changes.is_empty() && tags.rename.is_none());
+    }
+
+    #[test]
+    fn created_notes_are_written_with_the_plan_and_removed_by_the_revert() {
+        let (_d, v) = vault(&[("P/a.md", "## A\nobsah\n## B\ndruhá\n")]);
+        let plan = BulkPlan {
+            changes: vec![FileChange {
+                path: "P/a.md".into(),
+                before: "## A\nobsah\n## B\ndruhá\n".into(),
+                after: "[[A]]\n[[B]]\n".into(),
+            }],
+            created: vec![
+                ("P/A.md".into(), "## A\nobsah\n".into()),
+                ("P/B.md".into(), "## B\ndruhá\n".into()),
+            ],
+            ..BulkPlan::default()
+        };
+        apply_plan(&v, &plan).unwrap();
+        assert_eq!(read(&v, "P/A.md"), "## A\nobsah\n");
+        assert_eq!(read(&v, "P/a.md"), "[[A]]\n[[B]]\n");
+        // Existující cíl plán odmítne a nic nezmění.
+        let taken = BulkPlan {
+            created: vec![("P/A.md".into(), "jiný".into())],
+            ..BulkPlan::default()
+        };
+        assert!(matches!(
+            apply_plan(&v, &taken),
+            Err(IndexError::Vault(samar_core::VaultError::AlreadyExists(path))) if path == "P/A.md"
+        ));
+        assert_eq!(read(&v, "P/A.md"), "## A\nobsah\n");
+
+        fs::write(v.resolve("P/B.md").unwrap(), "upraveno potom").unwrap();
+        let skipped = revert_plan(&v, &plan).unwrap();
+        assert_eq!(skipped, ["P/B.md"]);
+        assert_eq!(read(&v, "P/a.md"), "## A\nobsah\n## B\ndruhá\n");
+        assert!(!v.resolve("P/A.md").unwrap().exists());
+        assert_eq!(read(&v, "P/B.md"), "upraveno potom");
+    }
+
+    #[test]
+    fn a_failed_write_removes_the_created_notes() {
+        let (_d, v) = vault(&[("a.md", "x")]);
+        let plan = BulkPlan {
+            changes: vec![FileChange {
+                path: "a.md".into(),
+                before: "x".into(),
+                after: "[[Nová]]\n".into(),
+            }],
+            created: vec![("Nová.md".into(), "x\n".into())],
+            ..BulkPlan::default()
+        };
+        let mut calls = 0;
+        let result = apply_plan_with(&v, &plan, |path, bytes| {
+            calls += 1;
+            if calls == 2 {
+                return Err(std::io::Error::other("disk plný"));
+            }
+            write_atomic(path, bytes)
+        });
+        assert!(result.is_err());
+        assert!(!v.resolve("Nová.md").unwrap().exists());
+        assert_eq!(read(&v, "a.md"), "x");
+    }
+
+    #[test]
+    fn editing_all_notes_plans_only_the_changed_ones() {
+        let (_d, v) = vault(&[("a.md", "kočka"), ("b.md", "pes"), ("c.txt", "kočka")]);
+        let plan = plan_edit_notes(&v, |_, text| Some(text.replace("kočka", "kocour"))).unwrap();
+        assert_eq!(plan.paths(), ["a.md"]);
+        assert_eq!(plan.changes[0].after, "kocour");
     }
 }

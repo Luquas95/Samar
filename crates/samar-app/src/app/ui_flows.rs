@@ -202,3 +202,21 @@ fn quick_switcher_finds_a_note_by_name_and_opens_it() {
     click(&mut app, "Recepty/");
     assert_eq!(app.editor.editor().text(), "bramborová\n");
 }
+
+#[test]
+fn the_line_numbers_setting_adds_a_gutter_and_is_written_to_config() {
+    let (dir, mut app) = open_vault_and_note(&[("a.md", "první\ndruhý\n")], "a");
+    assert!(!app.line_numbers);
+    let _ = app.update(Message::OpenSettings);
+    let _ = app.update(Message::Settings(super::settings::SettingsMessage::Set(
+        "editor.line-numbers",
+        samar_core::settings::Value::Bool(true),
+    )));
+    assert!(app.line_numbers);
+    let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
+    assert!(config.contains("line-numbers = true"), "{config}");
+    // Rozhraní s čísly řádků se postaví a psaní do editoru dál funguje.
+    let _ = app.update(Message::Settings(super::settings::SettingsMessage::Close));
+    type_into_editor(&mut app, Point::new(700.0, 120.0), "x");
+    assert!(app.editor.editor().text().contains('x'));
+}

@@ -506,6 +506,15 @@ impl Samar {
         .spacing(8);
         self.modal(body, 460.0, msg(ScriptMessage::Cancel))
     }
+
+    /// Výstup bloku (klíč „jazyk\nzdroj“) pro export: uložený výsledek, jinak blok spustí
+    /// znovu (bez uložení a bez akcí).
+    pub(super) fn script_output(&self, note: &str, key: &str) -> ScriptView {
+        match self.scripts.results.get(&(note.to_owned(), key.to_owned())) {
+            Some(view) => view.clone(),
+            None => self.run_script(note, key, None).0,
+        }
+    }
 }
 
 #[cfg(test)]

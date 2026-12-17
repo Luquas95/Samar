@@ -78,8 +78,9 @@ ukáže je jako kód.
   přepíná `Ctrl+E`; **režim čtení** `Ctrl+Shift+E`. Výchozí režim podle složky nebo vzoru:
   `[[editor.rule]]` v `config.toml`, pro jednu poznámku vlastnost `samar-mode` ve frontmatteru.
 - **Hledat v poznámce** `Ctrl+F`, další a předchozí shoda `F3` a `Shift+F3`, **nahradit** `Ctrl+H`
-  (i regulárním výrazem, s víceřádkovým výběrem i jen ve výběru). Nahrazuje se jen v otevřené
-  poznámce.
+  (i regulárním výrazem, s víceřádkovým výběrem i jen ve výběru). **Nahradit ve vaultu**
+  `Ctrl+Shift+H` (i odkaz v hledání v poznámkách): náhled dotčených poznámek, potvrzení a vrácení
+  příkazem „Vrátit poslední hromadnou operaci“.
 - Poznámka se ukládá sama (`Ctrl+S` uloží hned); změnu z jiného programu Samar zachytí, a při
   souběžné úpravě nabídne volbu. Neuložený text z pádu nebo ukončení se nabídne k obnově po
   otevření vaultu (záchranné kopie).
@@ -89,7 +90,8 @@ ukáže je jako kód.
 - Složky nahoře; „Změnit řazení stromu“ (paleta) přepíná A–Z, Z–A a podle změny.
 - Přesun tažením ve stromu nebo „Přesunout do…“ přepíše odkazy v ostatních poznámkách. Před
   přepsáním víc poznámek ukáže náhled. „Vrátit poslední hromadnou operaci“ (paleta) vrátí poslední
-  přesun, přejmenování tagu, hromadnou úpravu vlastností nebo sloučení.
+  přesun, přejmenování tagu, hromadnou úpravu vlastností, sloučení, rozdělení poznámky nebo
+  nahrazení ve vaultu.
 - Strom ukazuje i obrázky, zvuk a video; klik je otevře v systému.
 - **Ikony a barvy** souborů a složek: „Ikona a barva…“ v kontextovém menu (`.samar/tree.toml`).
 - **Poznámky složek** (modul): klik na složku otevře `Složka/Složka.md` (nebo `Složka.md` vedle ní,
@@ -146,8 +148,8 @@ ukáže je jako kód.
   s vnořenými položkami (paleta „Skládání: sbalit nebo rozbalit nadpis či položku“, kontextové
   menu). „Skládání: sbalit všechny nadpisy“ a „Skládání: rozbalit vše“ jsou v paletě. Za sbaleným
   řádkem je `⋯`, klik na něj rozbalí. Šipka u nadpisu v okraji není.
-- **Zoom textu** (modul): `Ctrl+kolečko`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0`. Zoom se neukládá, po
-  restartu je zase výchozí velikost.
+- **Zoom textu** (modul): `Ctrl+kolečko`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0`. Velikost zůstane i po
+  restartu.
 - **Kontrola pravopisu** (modul): neznámá slova jsou podtržená, návrhy a „Přidat do slovníku“
   jsou v kontextovém menu. Potřebuje nainstalovaný program `hunspell` a slovníky (např. balíčky
   `hunspell-cs`, `hunspell-en_us`); jazyky v Nastavení → Kontrola pravopisu (výchozí
@@ -234,7 +236,9 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
   historie smazaných poznámek zmizí po „Držet dní“.
 - **Skládání poznámek:** „Poznámka: sloučit do jiné…“ připojí otevřenou poznámku na konec jiné
   a přesměruje na ni odkazy; „Poznámka: extrahovat výběr do nové…“ udělá z výběru novou poznámku
-  a nahradí ho odkazem. Rozdělení poznámky zatím není.
+  a nahradí ho odkazem. „Poznámka: rozdělit podle nadpisů nebo v místě kurzoru…“ rozdělí otevřenou
+  poznámku podle nadpisů zvolené úrovně nebo v místě kurzoru; části se přesunou do nových poznámek
+  a v původní zůstanou odkazy na ně.
 - **Vlastnosti:** „Vlastnosti: rychlá a hromadná úprava…“ nastaví, přejmenuje nebo odebere
   vlastnost v otevřené poznámce, ve složce, u poznámek s tagem nebo v celém vaultu.
 - **Import:** „Import: JSON/CSV do poznámek…“ udělá z každého záznamu poznámku; šablona dostane
@@ -289,7 +293,8 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
   pohyb na touchpadu nebo posuvník u spodního okraje; kurzor se drží v zorném poli. Se zapnutým
   zalamováním se nezalamují jen tabulky a bloky kódu: širší než editor se posouvají do strany
   každý zvlášť (Shift+kolečko nebo vodorovný pohyb touchpadu nad nimi, tenký ukazatel polohy dole),
-  ostatní text se zalamuje dál. Čísla řádků editor nemá.
+  ostatní text se zalamuje dál. **Čísla řádků** vlevo od textu zapne Nastavení → Editor → Čísla
+  řádků (ve zdroji i v Live Preview, ne v režimu čtení).
 - **Seznamy** (lišta poznámky, pravidla editoru a šablon, stavy úkolů, rozšíření) se upravují jako
   TOML přímo v okně.
 - **Soubory:** umístění nových poznámek, tvar a cesta odkazů (wikilink / Markdown), složka příloh,

@@ -2294,6 +2294,33 @@ impl EditorState {
         }
     }
 
+    /// Čísla řádků pro sloupec vedle editoru (`editor.line-numbers`): pro viditelné řádky číslo
+    /// od jedné a svislý střed jeho prvního vykresleného řádku vůči widgetu; k tomu počet všech
+    /// řádků. Zalomený řádek má číslo jen u první části, skryté řádky (sbalené, oddělovač
+    /// tabulky) žádné. Vodorovný posun ani posun širokých bloků svislou polohu nemění.
+    pub fn line_numbers(&self) -> (Vec<(usize, f32)>, usize) {
+        let normal = self.line_height();
+        let mut rows = Vec::new();
+        let mut previous = None;
+        for run in self.buffer.layout_runs() {
+            if previous == Some(run.line_i) {
+                continue;
+            }
+            previous = Some(run.line_i);
+            if run.line_height < 2.0 {
+                continue;
+            }
+            // Řádek s obrázkem nebo vykresleným blokem je vysoký; číslo patří k jeho začátku.
+            let height = if run.line_height > normal * 2.5 {
+                normal
+            } else {
+                run.line_height
+            };
+            rows.push((run.line_i + 1, run.line_top + height / 2.0));
+        }
+        (rows, self.buffer.lines.len())
+    }
+
     /// Shrnutí frontmatteru do jednoho řádku: názvy jeho vlastností.
     fn frontmatter_summary(&self, end: usize) -> String {
         let keys: Vec<String> = (1..end)

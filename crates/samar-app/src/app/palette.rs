@@ -49,6 +49,8 @@ pub(crate) enum OverlayKind {
     CanvasCard,
     /// Cílová složka pro „Přesunout do…“ v menu stromu.
     MoveTarget,
+    /// Způsob rozdělení otevřené poznámky (Note composer).
+    SplitNote,
 }
 
 impl OverlayKind {
@@ -63,6 +65,7 @@ impl OverlayKind {
             Self::MergeTarget => "Sloučit do poznámky…",
             Self::CanvasCard => "Přidat na plátno soubor…",
             Self::MoveTarget => "Přesunout do složky…",
+            Self::SplitNote => "Rozdělit poznámku…",
         }
     }
 }
@@ -129,10 +132,12 @@ pub(crate) enum Command {
     Shortcuts,
     UserGuide,
     About,
+    SplitNote,
+    ReplaceInVault,
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 59] = [
+    pub(crate) const ALL: [Self; 61] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -192,6 +197,8 @@ impl Command {
         Self::Shortcuts,
         Self::UserGuide,
         Self::About,
+        Self::SplitNote,
+        Self::ReplaceInVault,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -255,6 +262,8 @@ impl Command {
             Self::Shortcuts => "Nápověda: klávesové zkratky",
             Self::UserGuide => "Nápověda: uživatelská příručka",
             Self::About => "O aplikaci",
+            Self::SplitNote => "Poznámka: rozdělit podle nadpisů nebo v místě kurzoru…",
+            Self::ReplaceInVault => "Hledat a nahradit ve vaultu…",
         }
     }
 
@@ -317,6 +326,8 @@ impl Command {
             Self::Shortcuts => "help-shortcuts",
             Self::UserGuide => "user-guide",
             Self::About => "about",
+            Self::SplitNote => "note-split",
+            Self::ReplaceInVault => "vault-replace",
             _ => return None,
         })
     }
@@ -382,6 +393,8 @@ impl Command {
             Self::Shortcuts => Message::SettingsSection("keys"),
             Self::UserGuide => Message::OpenHelp,
             Self::About => Message::SettingsSection("about"),
+            Self::SplitNote => Message::OpenOverlay(OverlayKind::SplitNote),
+            Self::ReplaceInVault => Message::OpenVaultReplace(None),
         }
     }
 }
@@ -486,6 +499,8 @@ enum Target {
     MoveInto(String),
     /// Soubor, který se přidá na plátno.
     CanvasCard(String),
+    /// Způsob rozdělení otevřené poznámky.
+    Split(samar_md::SplitAt),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -815,6 +830,30 @@ impl Samar {
                     })
                     .collect()
             }
+            OverlayKind::SplitNote => {
+                if self.workspace.as_ref().is_none_or(|ws| ws.note().is_none()) {
+                    return Task::none();
+                }
+                let choices = self.split_choices();
+                if choices.is_empty() {
+                    self.notice = Some(
+                        "Poznámka nemá nadpisy ani text za kurzorem, podle kterých by šla \
+                         rozdělit."
+                            .into(),
+                    );
+                    return Task::none();
+                }
+                choices
+                    .into_iter()
+                    .map(|(label, at)| Entry {
+                        label,
+                        target: Target::Split(at),
+                        detail: String::new(),
+                        positions: Vec::new(),
+                        snippet: String::new(),
+                    })
+                    .collect()
+            }
             OverlayKind::Template => {
                 let Some(workspace) = &self.workspace else {
                     return Task::none();
@@ -937,7 +976,8 @@ impl Samar {
             | Target::Snapshot(_)
             | Target::MergeInto(_)
             | Target::MoveInto(_)
-            | Target::CanvasCard(_) => true,
+            | Target::CanvasCard(_)
+            | Target::Split(_) => true,
         }
     }
 
@@ -1032,6 +1072,10 @@ impl Samar {
             Some(Target::CanvasCard(path)) => {
                 let path = path.clone();
                 self.update(Message::Doc(super::docs::DocMessage::AddFile(path)))
+            }
+            Some(Target::Split(at)) => {
+                self.split_note(*at);
+                Task::none()
             }
             Some(Target::Template(name)) => {
                 let name = name.clone();
@@ -1141,6 +1185,21 @@ impl Samar {
             );
         }
 
+        // Z fulltextu jde rovnou nahradit dotaz ve všech poznámkách.
+        let replace: Element<'a, Message> = if overlay.kind == OverlayKind::Search {
+            let shortcut = self
+                .keymap
+                .shortcut("vault-replace")
+                .map(|s| format!(" ({s})"))
+                .unwrap_or_default();
+            self.link(
+                format!("Nahradit ve vaultu…{shortcut}"),
+                false,
+                Message::OpenVaultReplace(Some(overlay.query.clone())),
+            )
+        } else {
+            Space::new().into()
+        };
         let border = style::color(colors.border);
         let background = style::color(colors.bg);
         let panel = container(
@@ -1151,6 +1210,7 @@ impl Samar {
                     .size(size)
                     .on_input(Message::OverlayInput)
                     .on_submit(Message::OverlayAccept),
+                replace,
                 list,
             ]
             .spacing(8),
@@ -1234,6 +1294,7 @@ mod tests {
                 | Target::MoveInto(emoji)
                 | Target::CanvasCard(emoji) => emoji.clone(),
                 Target::Snapshot(file) => file.display().to_string(),
+                Target::Split(at) => format!("{at:?}"),
             })
             .collect()
     }
