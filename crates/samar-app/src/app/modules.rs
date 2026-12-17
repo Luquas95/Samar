@@ -1438,7 +1438,7 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                 manifest: manifest(
                     DECLARATIVE,
                     "Deklarativní bloky",
-                    "Bloky query, base, progress, heatmap a button bez psaní JS.",
+                    "Bloky query, base, progress, heatmap a button bez psaní JS; čte i bloky dataview a dataviewjs z Obsidianu.",
                     &[SCRIPTS],
                 ),
                 register: declarative,

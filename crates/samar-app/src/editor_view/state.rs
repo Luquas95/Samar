@@ -538,6 +538,8 @@ impl Default for Carried {
                 "heatmap",
                 "button",
                 "base",
+                "dataview",
+                "dataviewjs",
                 "math",
                 "mermaid",
                 "columns",
@@ -2591,7 +2593,7 @@ impl EditorState {
                         .marks(line)
                         .and_then(|marks| marks.code_language.clone())
                     {
-                        // Bloky pluginů Obsidianu zůstanou kódem: Samar je nevykonává (#223).
+                        // Blok pluginu Obsidianu ukázaný jako kód (zdroj, vypnutý modul) nese poznámku (#223).
                         let language = match samar_md::foreign_block_note(&language) {
                             Some(note) => format!("{language} · {note}"),
                             None => language,
