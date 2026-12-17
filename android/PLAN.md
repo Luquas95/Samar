@@ -12,12 +12,12 @@ Základ je hotový:
 
 | Balík | Stav |
 |---|---|
-| R (Rust) | R1–R6 napsané, žádné tělo nevrací `not_implemented`; nesestavováno (R0, R8 čekají) |
-| A (ui/vault) | napsaný, nesestavovaný |
-| B (ui/editor) | napsaný, nesestavovaný |
-| C (ui/search) | napsaný, nesestavovaný |
-| D (ui/tasks) | napsaný, nesestavovaný |
-| E (ui/settings, ui/render, sync) | napsaný, nesestavovaný |
+| R (Rust) | R1–R6 hotové, žádné tělo nevrací `not_implemented`; R0 hotové (fmt, clippy, testy na x86_64), R8 hotové (`cargo ndk` pro arm64-v8a, 41 exportů JNI v knihovně) |
+| A (ui/vault) | přeložený, testy JVM prošly, na zařízení neověřený |
+| B (ui/editor) | přeložený, testy JVM prošly, na zařízení neověřený |
+| C (ui/search) | přeložený, testy JVM prošly, na zařízení neověřený |
+| D (ui/tasks) | přeložený, testy JVM prošly, na zařízení neověřený |
+| E (ui/settings, ui/render, sync) | přeložený, testy JVM prošly, na zařízení neověřený |
 | Koordinace | dohody mezi balíky zapracované (viz níže), kontrola překladu čtením hotová |
 
 Zapracované dohody mezi balíky (sdílené soubory):
@@ -36,8 +36,9 @@ Zapracované dohody mezi balíky (sdílené soubory):
 - Nastavení zapomíná poslední vault přes `ui/vault/forgetLastVault`.
 - `PlaceholderScreen` je smazaný.
 
-Další krok: první sestavení (`./gradlew assembleDebug -Psamar.skipCargo=true`,
-`testDebugUnitTest`), pak R0 a R8 a ruční test na zařízení. Návod je v `README.md`.
+První sestavení proběhlo 2026-12-17: `./gradlew assembleDebug testDebugUnitTest lintDebug`
+projde (279 testů, lint bez chyb). Další krok: ruční test ladicího APK na zařízení. Návod je
+v `README.md`.
 
 Práce se dělí na **balík R** (Rust) a **balíky A–E** (Kotlin). Balíky vlastní **disjunktní
 soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.
@@ -351,7 +352,7 @@ Hotovo, když:
 - D potřebuje R1 a R2. E (synchronizace) potřebuje R3.
 - B používá komponenty z E. Do jejich dokončení ukazují zdroj jako text.
 
-## Rizika překladu (zatím nic nesestavováno)
+## Rizika překladu (historické, před prvním sestavením 2026-12-17)
 
 Rust (`crates/samar-ffi`), řeší R0:
 
