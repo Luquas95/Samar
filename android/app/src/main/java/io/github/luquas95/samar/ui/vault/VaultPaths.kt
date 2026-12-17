@@ -143,7 +143,7 @@ object VaultPaths {
     }
 
     /** Text bez BOM a s konci řádků `\n`. */
-    fun normalizeText(text: String): String = text.removePrefix("﻿").replace("\r\n", "\n").replace('\r', '\n')
+    fun normalizeText(text: String): String = text.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
 
     /**
      * Návrh jména poznámky (bez `.md`) ze sdíleného textu: předmět, jinak první neprázdný řádek

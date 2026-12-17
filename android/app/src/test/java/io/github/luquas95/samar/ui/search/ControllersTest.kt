@@ -13,7 +13,6 @@ import io.github.luquas95.samar.core.TagCount
 import io.github.luquas95.samar.core.TextEdit
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -55,7 +54,7 @@ class QuickSwitchControllerTest {
             source.files["c.md"] = ""
             history.notes[source.root] = listOf("c.md", "smazaná.md", "a.md")
             val controller = QuickSwitchController(backgroundScope, { source }, history)
-            advanceUntilIdle()
+            settle()
             assertEquals(listOf("c.md", "a.md"), controller.state.value.recent)
             // Smazaná poznámka zmizí i z uložené historie.
             assertEquals(listOf("c.md", "a.md"), history.notes[source.root])
@@ -70,7 +69,7 @@ class QuickSwitchControllerTest {
             controller.onQueryChange("abc")
             advanceTimeBy(10)
             controller.onQueryChange("")
-            advanceUntilIdle()
+            settle()
             assertTrue(source.switchQueries.isEmpty())
             assertFalse(controller.state.value.loading)
         }
@@ -93,15 +92,15 @@ class QuickSwitchControllerTest {
         runTest {
             source.failures["quickSwitch"] = SamarException(ErrorCode.INDEX, "Index je poškozený.")
             val controller = QuickSwitchController(backgroundScope, { source }, history, initialQuery = "x")
-            advanceUntilIdle()
+            settle()
             val error = controller.state.value.error
             assertTrue(error is LoadError.Core && error.error.code == ErrorCode.INDEX)
             controller.refresh()
-            advanceUntilIdle()
+            settle()
             assertNull(controller.state.value.error)
 
             val noVault = QuickSwitchController(backgroundScope, { null }, history, initialQuery = "x")
-            advanceUntilIdle()
+            settle()
             assertEquals(LoadError.NoVault, noVault.state.value.error)
         }
 }
@@ -116,7 +115,7 @@ class SearchControllerTest {
         runTest {
             val controller = SearchController(backgroundScope, { source }, history)
             controller.onQueryChange("a")
-            advanceUntilIdle()
+            settle()
             assertTrue(source.searchQueries.isEmpty())
             assertTrue(controller.state.value.tooShort)
             assertNull(controller.state.value.hits)
@@ -170,9 +169,9 @@ class SearchControllerTest {
         runTest {
             source.files["denik.md"] = "# Deník\n\nschůzka k projektu v pátek\n"
             val controller = SearchController(backgroundScope, { source }, history, initialQuery = "projekt")
-            advanceUntilIdle()
+            settle()
             controller.open(SearchHit("denik.md", "denik", "… schůzka k [projektu] v pátek …"))
-            advanceUntilIdle()
+            settle()
             assertEquals(OpenRequest("denik.md", 2), controller.state.value.open)
             assertEquals(listOf("projekt"), history.queries[source.root])
             controller.onOpened()
@@ -184,7 +183,7 @@ class SearchControllerTest {
         runTest {
             source.failures["search"] = SamarException(ErrorCode.INDEX, "Chyba indexu.")
             val controller = SearchController(backgroundScope, { source }, history, initialQuery = "slovo")
-            advanceUntilIdle()
+            settle()
             assertTrue(controller.state.value.error is LoadError.Core)
             assertFalse(controller.state.value.loading)
         }
@@ -200,7 +199,7 @@ class LinksControllerTest {
             source.backlinks = listOf(Backlink("a.md", "wiki", 1, "Viz [[Úvod]]."))
             source.outgoing = listOf(OutgoingLink(kind = "wiki", target = "Nová"))
             val controller = LinksController(backgroundScope, { source }, "Úvod.md")
-            advanceUntilIdle()
+            settle()
             val state = controller.state.value
             assertEquals(1, state.backlinkCount)
             assertEquals(1, state.outgoingCount)
@@ -212,7 +211,7 @@ class LinksControllerTest {
         runTest {
             source.failures["backlinks"] = SamarException(ErrorCode.INDEX, "Chyba.")
             val controller = LinksController(backgroundScope, { source }, "Úvod.md")
-            advanceUntilIdle()
+            settle()
             assertTrue(controller.state.value.backlinks is Load.Failed)
             assertTrue(controller.state.value.outgoing is Load.Ready)
         }
@@ -222,7 +221,7 @@ class LinksControllerTest {
         runTest {
             val controller = LinksController(backgroundScope, { source }, "Úvod.md")
             controller.createMissing("Nová")
-            advanceUntilIdle()
+            settle()
             assertEquals(listOf("Nová.md"), source.created)
             assertEquals(OpenRequest("Nová.md"), controller.state.value.open)
         }
@@ -234,7 +233,7 @@ class LinksControllerTest {
             source.renderedTemplate = { name, path -> RenderedTemplate(text = "# $path z $name\n") }
             val controller = LinksController(backgroundScope, { source }, "Úvod.md")
             controller.createMissing("Nová")
-            advanceUntilIdle()
+            settle()
             assertEquals("# Nová.md z Šablona\n", source.files["Nová.md"])
             assertEquals(OpenRequest("Nová.md"), controller.state.value.open)
         }
@@ -245,7 +244,7 @@ class LinksControllerTest {
             source.files["Nová.md"] = "text"
             val controller = LinksController(backgroundScope, { source }, "Úvod.md")
             controller.createMissing("Nová")
-            advanceUntilIdle()
+            settle()
             assertTrue(source.created.isEmpty())
             assertEquals(OpenRequest("Nová.md"), controller.state.value.open)
             assertNull(controller.state.value.createError)
@@ -255,7 +254,7 @@ class LinksControllerTest {
     fun noVaultIsReported() =
         runTest {
             val controller = LinksController(backgroundScope, { null }, "Úvod.md")
-            advanceUntilIdle()
+            settle()
             assertEquals(Load.Failed(LoadError.NoVault), controller.state.value.backlinks)
         }
 }
@@ -272,7 +271,7 @@ class PropertiesControllerTest {
         runTest {
             source.files["a.md"] = "---\ntitle: Úvod\n---\nText"
             val controller = PropertiesController(backgroundScope, { source }, "a.md")
-            advanceUntilIdle()
+            settle()
             val view = controller.state.value.load.valueOrNull
             assertEquals(listOf("title"), view?.result?.entries?.map { it.key })
             assertEquals("title: Úvod", view?.frontmatter)
@@ -284,11 +283,11 @@ class PropertiesControllerTest {
             source.files["a.md"] = "Text"
             source.edit = { _, key, _, input -> TextEdit(0, 0, "---\n$key: $input\n---\n", 0, 0) }
             val controller = PropertiesController(backgroundScope, { source }, "a.md")
-            advanceUntilIdle()
+            settle()
             // Editor mezitím poznámku změnil: úprava se použije na nový text.
             source.files["a.md"] = "Nový text"
             controller.set("stav", PropertyKind.UNKNOWN, "hotovo")
-            advanceUntilIdle()
+            settle()
             assertEquals("---\nstav: hotovo\n---\nNový text", source.files["a.md"])
             val state = controller.state.value
             assertEquals(1, state.revision)
@@ -303,9 +302,9 @@ class PropertiesControllerTest {
             source.edit = { _, _, _, _ -> TextEdit(0, 0, "x", 0, 0) }
             source.saveResult = SaveResult(saved = false)
             val controller = PropertiesController(backgroundScope, { source }, "a.md")
-            advanceUntilIdle()
+            settle()
             controller.set("a", PropertyKind.TEXT, "1")
-            advanceUntilIdle()
+            settle()
             assertEquals(LoadError.Conflict, controller.state.value.saveError)
             assertEquals(0, controller.state.value.revision)
             controller.dismissSaveError()
@@ -318,9 +317,9 @@ class PropertiesControllerTest {
             source.files["a.md"] = "Text"
             source.failures["setProperty"] = SamarException(ErrorCode.INVALID_ARGUMENT, "„abc“ není číslo.")
             val controller = PropertiesController(backgroundScope, { source }, "a.md")
-            advanceUntilIdle()
+            settle()
             controller.set("n", PropertyKind.NUMBER, "abc")
-            advanceUntilIdle()
+            settle()
             assertTrue(controller.state.value.saveError is LoadError.Core)
             assertTrue(source.saved.isEmpty())
         }
@@ -330,9 +329,9 @@ class PropertiesControllerTest {
         runTest {
             source.files["a.md"] = "Text"
             val controller = PropertiesController(backgroundScope, { source }, "a.md")
-            advanceUntilIdle()
+            settle()
             controller.remove("neexistuje")
-            advanceUntilIdle()
+            settle()
             assertTrue(source.saved.isEmpty())
             assertEquals(0, controller.state.value.revision)
         }
@@ -341,7 +340,7 @@ class PropertiesControllerTest {
     fun missingNoteFailsLoading() =
         runTest {
             val controller = PropertiesController(backgroundScope, { source }, "chybí.md")
-            advanceUntilIdle()
+            settle()
             val load = controller.state.value.load
             assertTrue(load is Load.Failed && (load.error as LoadError.Core).error.code == ErrorCode.NOT_FOUND)
         }
@@ -359,12 +358,12 @@ class TagsControllerTest {
     fun loadsTreeAndSelectsTag() =
         runTest {
             val controller = TagsController(backgroundScope, { source })
-            advanceUntilIdle()
+            settle()
             assertEquals(listOf("deník", "projekt"), controller.state.value.rows.map { it.name })
             controller.toggle("projekt")
             assertEquals(listOf("deník", "projekt", "projekt/samar"), controller.state.value.rows.map { it.name })
             controller.select("projekt")
-            advanceUntilIdle()
+            settle()
             assertEquals(listOf("A.md", "b.md"), controller.state.value.notes.valueOrNull)
             controller.clearSelection()
             assertNull(controller.state.value.selected)
@@ -374,7 +373,7 @@ class TagsControllerTest {
     fun initialTagOpensNotesAndExpandsAncestors() =
         runTest {
             val controller = TagsController(backgroundScope, { source }, initialTag = "#projekt/samar")
-            advanceUntilIdle()
+            settle()
             val state = controller.state.value
             assertEquals("projekt/samar", state.selected)
             assertTrue("projekt" in state.expanded)
@@ -387,7 +386,7 @@ class TagsControllerTest {
         runTest {
             val persisted = mutableListOf<TagsState>()
             val controller = TagsController(backgroundScope, { source }, onPersist = { persisted += it })
-            advanceUntilIdle()
+            settle()
             controller.setFilter("sam")
             assertEquals(listOf("projekt/samar"), controller.state.value.rows.map { it.name })
             assertEquals("sam", persisted.last().filter)
@@ -398,10 +397,10 @@ class TagsControllerTest {
         runTest {
             source.failures["tags"] = SamarException(ErrorCode.INDEX, "Chyba.")
             val controller = TagsController(backgroundScope, { source })
-            advanceUntilIdle()
+            settle()
             assertTrue(controller.state.value.tags is Load.Failed)
             controller.refresh()
-            advanceUntilIdle()
+            settle()
             assertTrue(controller.state.value.tags is Load.Ready)
         }
 }

@@ -133,7 +133,7 @@ fun applyEdit(text: String, edit: TextEdit): String {
 
 /** Obsah frontmatteru YAML (bez ohraničení `---`), `null` = poznámka ho nemá. */
 fun frontmatterOf(text: String): String? {
-    val body = text.removePrefix("﻿")
+    val body = text.removePrefix("\uFEFF")
     val lines = body.split('\n')
     if (lines.isEmpty() || lines[0].trimEnd('\r') != "---") return null
     val end = (1 until lines.size).firstOrNull { lines[it].trimEnd('\r').let { line -> line == "---" || line == "..." } }
