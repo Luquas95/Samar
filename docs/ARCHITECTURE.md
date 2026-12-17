@@ -43,7 +43,9 @@ samar/
 │  ├─ samar-script   # QuickJS runtime + Wasm host, společné API pro skripty
 │  ├─ samar-template # šablony: proměnné, prompty, JS v šabloně
 │  ├─ samar-theme    # načítání tématu (TOML), živý reload
+│  ├─ samar-ffi      # jádro pro Android v Kotlinu: libsamar_ffi.so, exporty JNI, JSON (bez UI)
 │  └─ samar-app      # Iced aplikace: okna, panely, příkazy, zkratky
+├─ android/          # aplikace pro Android v Kotlinu (Jetpack Compose, Gradle) nad samar-ffi
 └─ docs/
 ```
 

@@ -38,7 +38,7 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 | `opravy-po-revizi` | opravy chyb z auditu a soulad dokumentace s kódem, podrobně v oddílu [Větev `opravy-po-revizi`](#větev-opravy-po-revizi) | přeloženo; `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
-| `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | implementace začíná |
+| `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | kód napsaný a poprvé sestavený (APK, testy JVM, lint), na zařízení neověřený; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
 
 ## Větev `issue-270-linter-podle-markdownlint`
 
@@ -131,6 +131,33 @@ Neověřeno: export do PDF a tisk, odkaz „Nahradit ve vaultu…“ z hledání
 Známá drobnost: poznámka zadaná argumentem z podsložky vaultu bez `.samar` otevře podsložku jako
 vault.
 
+## Větev `issue-34-android-kotlin`
+
+Nová aplikace v Kotlinu (`android/`) nad jádrem `crates/samar-ffi` (ADR 0051). Stojí na
+`desktop-mezery-editoru` (ta na `opravy-po-revizi`).
+
+Přeloženo a prošlo (2026-12-17, x86_64 Linux, JDK 17, NDK r28c, cargo-ndk 4.1):
+
+- `samar-ffi` pro `aarch64-linux-android` přes `cargo ndk` (úloha Gradle `cargoNdk`);
+  `fmt`, `clippy` a testy crate na x86_64.
+- `./gradlew assembleDebug`: ladicí APK kolem 70 MB, obsahuje `lib/arm64-v8a/libsamar_ffi.so`.
+  Knihovna exportuje 41 symbolů `Java_io_github_luquas95_samar_core_SamarCore_*`, přesně podle
+  41 `external fun` v `SamarCore.kt` (jména i typy parametrů sedí s `exports.rs`).
+- `./gradlew testDebugUnitTest`: 279 testů na JVM (27 tříd), všechny prošly.
+- `./gradlew lintDebug`: bez chyb, 33 varování (hlavně `UseKtx`, deprecace Compose,
+  `PluralsCandidate`, `targetSdk` 36 místo 37).
+
+Opravy při prvním sestavení: `compileSdk` 37.1 (AndroidX navigation 2.10 a Compose foundation
+1.13 ho vyžadují), testy kontrolérů hledání nečekaly na korutiny v `backgroundScope`
+(`advanceUntilIdle` je přeskočí), dva doslovné znaky BOM v řetězcích, texty zpráv editoru
+z `LocalResources` místo `LocalContext`.
+
+**Neověřeno:** aplikace se nespustila na zařízení ani v emulátoru. Nic z rozhraní (výběr vaultu,
+oprávnění, editor, hledání, úkoly, kalendář, nastavení, synchronizace) ani volání jádra přes JNI
+za běhu (načtení knihovny, výjimky `SamarException`, handle vaultu) neprošlo skutečným během.
+Testy Kotlinu používají falešné implementace jádra, knihovnu Rustu nevolají. Varianta pro
+emulátor (`-Psamar.abis=x86_64`) se nesestavovala.
+
 ## Otevřené issues
 
 | Issue | Co přesně zbývá |
@@ -213,7 +240,8 @@ Výkonnostní cíle z ARCHITECTURE žádný test v CI nehlídá; benchmarky se p
    na tabletu.
 2. Na desktopové větvi ručně ověřit export do PDF a tisk a odkaz „Nahradit ve vaultu…“ z hledání
    v poznámce.
-3. Pokračovat ve verzi pro Android v Kotlinu (#34, ADR 0051).
+3. Verze pro Android v Kotlinu (#34, ADR 0051): nainstalovat ladicí APK na zařízení a projít
+   všechny obrazovky (oddíl [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin)).
 4. Zbývající ruční testy: #83 (Jira se skutečným účtem, kresba v Obsidianu), #147 (ikona na ploše),
    #203 a #111 na telefonu, IME na desktopu s fcitx5 ve skutečném sezení (#34).
 5. #231 dělá autor.
@@ -226,7 +254,11 @@ Výkonnostní cíle z ARCHITECTURE žádný test v CI nehlídá; benchmarky se p
 - **Android build bez rustupu v systému:** izolovaný rustup s cílem `aarch64-linux-android`
   v `target/android-rustup` (`RUSTUP_HOME=target/android-rustup/rustup`, `PATH` na
   `target/android-rustup/cargo/bin`). Repo má `rust-toolchain.toml` na `stable`, cíl se přidává
-  k `stable`. První `clippy` pro Android trvá na slabším stroji kolem 30 minut.
+  k `stable`. První `clippy` pro Android trvá na slabším stroji kolem 30 minut. Do stejného
+  `CARGO_HOME` patří `cargo install cargo-ndk --locked` (aplikace v Kotlinu). Gradle potřebuje
+  JDK 17 (`JAVA_HOME`) a platformu android-37.1; postup v `android/README.md`. Když je `/tmp`
+  malý, dočasné soubory Gradle a Kotlinu jdou jinam přes
+  `JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=…` a `TMPDIR`.
 - **Ruční test GUI bez rušení uživatele:** `tools/gui-test/headless.sh` (headless Sway + virtuální
   ukazatel), postup v `CONTRIBUTING.md`. Aplikaci ukončovat podle PID, ne `pkill -x samar`
   (ukončil by i nainstalovaný Samar).

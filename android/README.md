@@ -6,8 +6,9 @@ vykreslení diagramů) je v Rustu v knihovně `libsamar_ffi.so` (crate `crates/s
 Kontrakt mezi Kotlinem a Rustem je v [`FFI.md`](FFI.md), rozdělení práce a stav v
 [`PLAN.md`](PLAN.md).
 
-> Stav: kód je napsaný, ale **zatím se nesestavoval ani nezkoušel na zařízení**. Návod níže
-> popisuje zamýšlený postup.
+> Stav: aplikace se sestavuje (`assembleDebug`, `testDebugUnitTest` a `lintDebug` projdou),
+> ale **na zařízení ani v emulátoru se zatím nezkoušela**. Funkce popsané níže jsou podle kódu,
+> ne podle ověření na Androidu.
 
 ## Co aplikace umí
 
@@ -50,38 +51,64 @@ Bloky, které mobil neumí, zůstanou vidět jako kód. Šablony se skripty `{{j
 
 Potřeba:
 
-- JDK 17 nebo novější, Android SDK (platforma 36) a NDK (proměnná `ANDROID_NDK_HOME` nebo
-  `ndk/` v Android SDK, cesta k SDK v `local.properties` nebo `ANDROID_HOME`);
-- Rust s cíli pro Android a `cargo-ndk`:
+- **JDK 17** (`JAVA_HOME`). Gradle wrapper (Gradle 9.9) je v repozitáři (`./gradlew`).
+- **Android SDK** (`ANDROID_HOME` nebo `sdk.dir` v `local.properties`) s platformou
+  **android-37.1** (`compileSdk` 37.1, vyžadují ho AndroidX navigation 2.10 a Compose foundation
+  1.13; `targetSdk` zůstává 36) a **NDK** (ověřeno s r28c; `ANDROID_NDK_HOME`, jinak `ndk/`
+  v SDK).
+- **Rust** podle `rust-toolchain.toml` (stable) s cílem pro Android a **cargo-ndk** (ověřeno 4.1):
 
 ```sh
 rustup target add aarch64-linux-android        # telefony a tablety (výchozí)
 rustup target add x86_64-linux-android         # jen pro emulátor
-cargo install cargo-ndk
+cargo install cargo-ndk --locked
 ```
+
+`cargo` s cargo-ndk musí být v `PATH` procesu Gradle (úloha `cargoNdk` volá `cargo ndk`).
 
 Sestavení ladicí verze (v adresáři `android/`):
 
 ```sh
-./gradlew assembleDebug
+./gradlew --no-daemon assembleDebug
 ```
 
-Před překladem Kotlinu spustí úloha `cargoNdk` příkaz
-`cargo ndk -t arm64-v8a --platform 26 -o app/src/main/jniLibs build --release -p samar-ffi`
-v kořeni repozitáře. Volby:
+Před překladem Kotlinu spustí úloha `cargoNdk` (závislost `preBuild`) v kořeni repozitáře:
+
+```sh
+cargo ndk -t arm64-v8a --platform 26 -o android/app/src/main/jniLibs build --release -p samar-ffi
+```
+
+Stejný příkaz jde pustit i ručně a pak sestavit s `-Psamar.skipCargo=true`. První sestavení
+jádra pro Android trvá na slabším stroji kolem 20 minut, další jen kontrolu. Volby:
 
 - `-Psamar.abis=arm64-v8a,x86_64`: architektury jádra (výchozí jen `arm64-v8a`);
 - `-Psamar.skipCargo=true`: přeskočit sestavení Rustu, když už knihovny v
   `app/src/main/jniLibs/` jsou (nebo při práci jen na Kotlinu; bez knihovny aplikace nespadne,
   volání jádra ohlásí „Knihovna jádra chybí“).
 
-Výsledek: `app/build/outputs/apk/debug/app-debug.apk`. Balíček je
-`io.github.luquas95.samar` (stejný jako dosavadní verze v GameActivity), verze 0.1.0.
+Výsledek: `app/build/outputs/apk/debug/app-debug.apk` (kolem 70 MB; knihovna jádra
+`lib/arm64-v8a/libsamar_ffi.so` má i po odstranění symbolů kolem 54 MB, hlavně kvůli sazbě
+matematiky a písmům). Balíček je `io.github.luquas95.samar` (stejný jako dosavadní verze
+v GameActivity), verze 0.1.0.
+
+Na stroji s málo pamětí (8 GB) nepouštět sestavení Rustu a Gradle současně. Limity Gradle
+a Kotlin daemonu jsou v `gradle.properties`, sestavení Rustu omezí `CARGO_BUILD_JOBS=2`.
+
+Kontrola, že knihovna exportuje všechny nativní metody `SamarCore`:
+
+```sh
+unzip -o app/build/outputs/apk/debug/app-debug.apk 'lib/*' -d build/apk-lib
+$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D --defined-only \
+    build/apk-lib/lib/arm64-v8a/libsamar_ffi.so | grep -c ' T Java_io_github_luquas95_samar_core_SamarCore_'
+```
+
+Číslo musí odpovídat počtu `external fun` v `core/SamarCore.kt` (teď 41).
 
 ## Testy
 
 ```sh
 ./gradlew testDebugUnitTest -Psamar.skipCargo=true   # testy Kotlinu na JVM (bez zařízení)
+./gradlew lintDebug -Psamar.skipCargo=true           # Android lint
 cargo test -p samar-ffi                              # testy jádra pro Android (v kořeni repozitáře)
 ```
 
