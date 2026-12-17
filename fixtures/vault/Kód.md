@@ -8,6 +8,12 @@ sudo pacman -Syu
 cargo build --release && ./target/release/samar
 ```
 
+Dlouhý řádek kódu se při zalamování nezalomí, blok se posouvá do strany sám:
+
+```rust
+let vysledek = poznamky.iter().filter(|p| p.tagy.contains("projekt")).map(|p| (p.nazev.clone(), p.upraveno, p.velikost)).collect::<Vec<_>>();
+```
+
 ```yaml
 klic: hodnota
 seznam:

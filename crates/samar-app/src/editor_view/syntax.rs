@@ -34,6 +34,7 @@ pub(crate) use script_block::{
     diagram_theme, header_height, math_style, node_height, script_width, timeline_row,
     wrap_inlines,
 };
+pub(crate) use tables::unwrapped_layout;
 pub(super) use tables::{TableGeometry, TablePart};
 pub(super) use task_query::{QueryRow, TaskBlock};
 pub(super) use toc::Toc;
@@ -231,6 +232,9 @@ pub(super) struct Env {
     pub scripts: std::sync::Arc<ScriptResults>,
     /// Jazyky bloků, které vykreslují načtená Wasm rozšíření.
     pub extensions: std::sync::Arc<BTreeSet<String>>,
+    /// Řádky tabulek a kódu se nezalamují a posouvají se po pásech (zalamování zapnuté,
+    /// ADR 0053): tabulka se zarovná, i když je širší než editor.
+    pub scroll_blocks: bool,
 }
 
 /// Panel vykresleného embedu poznámky: titulek a řádky obsahu.
@@ -984,6 +988,34 @@ impl Styler {
     /// Rozbor řádku.
     pub fn marks(&self, line: usize) -> Option<&LineMarks> {
         self.marks.get(line)
+    }
+
+    /// Styler zatím nemá žádné řádky (vypůjčený přes `mem::take`).
+    pub(crate) fn is_empty(&self) -> bool {
+        self.marks.is_empty()
+    }
+
+    /// Blok, který se při zalamování posouvá vodorovně jako celek (ADR 0053): první řádek
+    /// tabulky, do které `line` patří, nebo první řádek kódu v ohrazeném bloku.
+    pub(crate) fn scroll_block(&self, line: usize) -> Option<usize> {
+        if let Some((header, _)) = self.table_part(line) {
+            return Some(header);
+        }
+        let code = |index: usize| {
+            matches!(
+                self.marks.get(index).and_then(|marks| marks.block.as_ref()),
+                Some(LineBlock::Code)
+            )
+        };
+        // Blok vykreslený místo kódu (obsah, úkoly, skript) se neposouvá.
+        if !code(line) || self.in_rendered_block(line) {
+            return None;
+        }
+        let mut start = line;
+        while start > 0 && code(start - 1) {
+            start -= 1;
+        }
+        Some(start)
     }
 
     /// Řádek je vykreslený (Live Preview a v něm není kurzor), takže bloky kreslí widget.

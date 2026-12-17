@@ -130,7 +130,10 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 - **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku, zalamování řádků a zpoždění
   automatického uložení. Po vypnutí **Zalamování řádků** (`[editor] wrap = false`) zůstanou dlouhé
   řádky, tabulky a bloky kódu na jednom řádku a editor roluje do strany: Shift+kolečko, vodorovný
-  pohyb na touchpadu nebo posuvník u spodního okraje; kurzor se drží v zorném poli.
+  pohyb na touchpadu nebo posuvník u spodního okraje; kurzor se drží v zorném poli. Se zapnutým
+  zalamováním se nezalamují jen tabulky a bloky kódu: širší než editor se posouvají do strany
+  každý zvlášť (Shift+kolečko nebo vodorovný pohyb touchpadu nad nimi, tenký ukazatel polohy dole),
+  ostatní text se zalamuje dál.
 - **Seznamy** (lišta, pravidla editoru a šablon, stavy úkolů, rozšíření) se upravují jako TOML přímo v okně.
 - **Vzhled, Editor a Soubory** v Nastavení: písmo a velikost UI i editoru, barvy a téma, šířka řádku,
   odsazení, interval ukládání, umístění nových poznámek a tvar odkazů (wikilink / Markdown).
