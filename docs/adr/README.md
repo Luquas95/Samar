@@ -54,6 +54,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0048](0048-hromadne-operace-nahled-a-vraceni.md) | Hromadné operace: plán, náhled, atomický zápis a vrácení poslední operace | Přijato |
 | [0049](0049-zachranne-kopie-a-ukonceni.md) | Záchranné kopie neuloženého textu, ukončení signálem a pád | Přijato |
 | [0050](0050-kompatibilita-s-obsidianem-a-cache-mimo-vault.md) | Kompatibilita s vaultem z Obsidianu a cache mimo vault | Přijato |
+| [0051](0051-android-kotlin-nad-jadrem-v-rustu.md) | Android: rozhraní v Kotlinu nad jádrem v Rustu | Přijato |
 
 ## Jak přidat ADR
 
