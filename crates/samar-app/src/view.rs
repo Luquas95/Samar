@@ -738,10 +738,9 @@ impl Samar {
                     .or_else(|| self.preview_popup())
                     .or_else(|| self.selection_toolbar())
                     .unwrap_or_else(|| Space::new().width(Length::Shrink).into());
-                self.readable(self.with_line_numbers(
-                    editor,
-                    iced::widget::stack![widget, popup].into(),
-                ))
+                self.readable(
+                    self.with_line_numbers(editor, iced::widget::stack![widget, popup].into()),
+                )
             } else {
                 self.readable(self.with_line_numbers(
                     editor,

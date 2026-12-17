@@ -198,7 +198,9 @@ fn custom_blocks_and_note_embeds_are_replaced_by_the_callers_markdown() {
     let mut expand = |special: Special<'_>| {
         seen.push(format!("{special:?}"));
         match special {
-            Special::Block { language: "toc", .. } => Some("- A".to_owned()),
+            Special::Block {
+                language: "toc", ..
+            } => Some("- A".to_owned()),
             Special::Embed { target } => Some(quoted(target, "obsah")),
             _ => None,
         }

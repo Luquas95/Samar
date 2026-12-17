@@ -122,11 +122,7 @@ mod tests {
         assert_eq!(headings, [Some("Jedna"), Some("Dva"), Some("Tři")]);
         assert_eq!(
             contents(NOTE, &parts),
-            [
-                "## Jedna\nprvní\n",
-                "## Dva\n```\n# kód\n```\n",
-                "## Tři\n",
-            ]
+            ["## Jedna\nprvní\n", "## Dva\n```\n# kód\n```\n", "## Tři\n",]
         );
         let links = ["[[Jedna]]".to_owned(), "[[Dva]]".into(), "[[Tři]]".into()];
         assert_eq!(

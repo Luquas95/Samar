@@ -512,8 +512,7 @@ mod tests {
 
     #[test]
     fn splitting_by_headings_creates_linked_notes_and_can_be_undone() {
-        let original =
-            "---\nx: 1\n---\núvod\n## Jedna\nprvní\n\n## Dva\ndruhý\n# Konec\nzávěr\n";
+        let original = "---\nx: 1\n---\núvod\n## Jedna\nprvní\n\n## Dva\ndruhý\n# Konec\nzávěr\n";
         let (dir, mut app) = open(&[("P/a.md", original), ("P/Jedna.md", "jiná\n")]);
         app.open_note("P/a.md");
         let _ = app.update(Message::OpenOverlay(OverlayKind::SplitNote));

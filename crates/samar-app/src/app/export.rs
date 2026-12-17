@@ -228,13 +228,7 @@ impl Samar {
 
     /// Markdown výsledku vlastního bloku, jehož modul je zapnutý (ověří `expand_for_export`);
     /// `None` = export ukáže upozornění a zdroj.
-    fn export_block(
-        &self,
-        note: &str,
-        text: &str,
-        language: &str,
-        source: &str,
-    ) -> Option<String> {
+    fn export_block(&self, note: &str, text: &str, language: &str, source: &str) -> Option<String> {
         match language {
             "math" => Some(format!("$$\n{}\n$$", source.trim())),
             "toc" => Some(toc_markdown(text, source)),
@@ -321,13 +315,7 @@ impl Samar {
     }
 
     /// Obsah embedu `![[cíl#nadpis]]` jako citace s titulkem; `None`, když poznámka chybí.
-    fn export_embed(
-        &self,
-        note: &str,
-        text: &str,
-        target: &str,
-        depth: usize,
-    ) -> Option<String> {
+    fn export_embed(&self, note: &str, text: &str, target: &str, depth: usize) -> Option<String> {
         let workspace = self.workspace.as_ref()?;
         let (file, fragment) = match target.split_once('#') {
             Some((file, fragment)) => (file.trim(), Some(fragment.trim())),
@@ -381,7 +369,9 @@ fn toc_markdown(text: &str, source: &str) -> String {
     }
     for item in items {
         // Číslo z `nestedOrderedList` je součást textu, ne číslovaný seznam Markdownu.
-        let text = item.text.replacen(". ", "\\. ", usize::from(options.ordered));
+        let text = item
+            .text
+            .replacen(". ", "\\. ", usize::from(options.ordered));
         out.push_str(&format!("{}- {text}\n", "  ".repeat(item.depth)));
     }
     out
@@ -594,12 +584,21 @@ mod tests {
         assert!(out.contains("\n- B\n"), "obsah: {out}");
         assert!(!out.contains("minLevel"), "{out}");
         assert!(out.contains("**2024-01-02** Start"), "osa: {out}");
-        assert!(out.contains("> **Jiná › Část**\n>\n> ## Část\n>\n> Obsah části."), "{out}");
+        assert!(
+            out.contains("> **Jiná › Část**\n>\n> ## Část\n>\n> Obsah části."),
+            "{out}"
+        );
         assert!(!out.contains("nic"), "jen sekce: {out}");
-        assert!(out.contains("```neznámý\nx\n```"), "jiný kód zůstane: {out}");
+        assert!(
+            out.contains("```neznámý\nx\n```"),
+            "jiný kód zůstane: {out}"
+        );
         assert!(out.contains("$$\nx^2\n$$"), "{out}");
         let html = export::to_html_fragment(&out, &|_: &str| -> Option<Image> { None });
-        assert!(html.contains("<blockquote>") && html.contains("Obsah části."), "{html}");
+        assert!(
+            html.contains("<blockquote>") && html.contains("Obsah části."),
+            "{html}"
+        );
     }
 
     #[test]
@@ -657,13 +656,22 @@ mod tests {
         app.scripts.runs.set(0);
         let out = app.export_text("A.md", text);
         assert_eq!(app.scripts.runs.get(), 0, "žádný běh skriptu: {out}");
-        assert!(!out.contains("\nběží\n") && !out.contains("> vnořený"), "{out}");
+        assert!(
+            !out.contains("\nběží\n") && !out.contains("> vnořený"),
+            "{out}"
+        );
         assert!(
             out.contains("> **Blok `samar-js`:** výsledek se v exportu nevykreslil"),
             "upozornění: {out}"
         );
-        assert!(out.contains("```samar-js\nui.text('běží')\n```"), "zdroj: {out}");
-        assert!(out.contains("```dataviewjs\ndv.paragraph('dv')\n```"), "zdroj: {out}");
+        assert!(
+            out.contains("```samar-js\nui.text('běží')\n```"),
+            "zdroj: {out}"
+        );
+        assert!(
+            out.contains("```dataviewjs\ndv.paragraph('dv')\n```"),
+            "zdroj: {out}"
+        );
         assert!(out.contains("> ```samar-js"), "zdroj v embedu: {out}");
         assert!(out.contains("úkol"), "úkoly mají vlastní modul: {out}");
 
@@ -698,7 +706,10 @@ mod tests {
         ];
         let out = nodes_markdown(&nodes);
         assert!(out.contains("## Stav\n"), "{out}");
-        assert!(out.contains("| A | B |\n| --- | --- |\n| 1\\|2 |  |\n"), "{out}");
+        assert!(
+            out.contains("| A | B |\n| --- | --- |\n| 1\\|2 |  |\n"),
+            "{out}"
+        );
         assert!(out.contains("Hotovo: 50 %"), "{out}");
     }
 
