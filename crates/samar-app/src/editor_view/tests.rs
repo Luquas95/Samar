@@ -2216,7 +2216,11 @@ fn line_numbers_skip_wrapped_rows_and_folded_lines_and_ignore_horizontal_scroll(
     let (rows, total) = doc.line_numbers();
     assert_eq!(total, 5);
     let numbers: Vec<usize> = rows.iter().map(|(n, _)| *n).collect();
-    assert_eq!(numbers, [1, 2, 3, 4, 5], "zalomený řádek má jen jedno číslo");
+    assert_eq!(
+        numbers,
+        [1, 2, 3, 4, 5],
+        "zalomený řádek má jen jedno číslo"
+    );
     assert!(rows.windows(2).all(|pair| pair[0].1 < pair[1].1));
     // Zalomený řádek 2 zabírá víc místa: číslo 3 je níž než o jeden řádek pod číslem 2.
     assert!(rows[2].1 - rows[1].1 > doc.line_height() * 1.5);

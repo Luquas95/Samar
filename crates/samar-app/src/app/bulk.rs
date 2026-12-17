@@ -50,7 +50,12 @@ pub(crate) fn preview_lines(plan: &BulkPlan) -> Vec<String> {
     if !plan.created.is_empty() {
         lines.push(format!(
             "Vznikne {}:",
-            plural(plan.created.len(), "nová poznámka", "nové poznámky", "nových poznámek")
+            plural(
+                plan.created.len(),
+                "nová poznámka",
+                "nové poznámky",
+                "nových poznámek"
+            )
         ));
         let mut listed = plan
             .created

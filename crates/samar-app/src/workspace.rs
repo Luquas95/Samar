@@ -575,7 +575,8 @@ impl Workspace {
     /// poznámky obou panelů, aby zápis ani následné načtení z disku nepřišly o neuložený text.
     pub fn save_all_before_bulk(&mut self, editor: &mut EditorState) -> Result<(), String> {
         self.save_for_switch(editor)?;
-        self.with_parked(editor, |ws, ed| ws.save_for_switch(ed)).unwrap_or(Ok(()))
+        self.with_parked(editor, |ws, ed| ws.save_for_switch(ed))
+            .unwrap_or(Ok(()))
     }
 
     /// Volná cesta pro novou poznámku `name` ve složce `parent`: je-li název obsazený na disku

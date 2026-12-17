@@ -41,7 +41,11 @@ impl Samar {
             return Task::none();
         }
         let query = query
-            .or_else(|| self.editor.selected_text().filter(|text| !text.contains('\n')))
+            .or_else(|| {
+                self.editor
+                    .selected_text()
+                    .filter(|text| !text.contains('\n'))
+            })
             .unwrap_or_default();
         self.overlay = None;
         self.menu = None;
@@ -74,7 +78,9 @@ impl Samar {
             }
             VaultReplaceMessage::Toggle(Toggle::InSelection) => {}
         }
-        state.error = Search::new(&state.query, state.options).err().map(|error| error.to_string());
+        state.error = Search::new(&state.query, state.options)
+            .err()
+            .map(|error| error.to_string());
     }
 
     /// Dialog zůstane otevřený s chybou.
@@ -226,7 +232,9 @@ mod tests {
         let _ = app.update(Message::Editor(Action::Insert("kočka ".into())));
 
         let _ = app.update(Message::OpenVaultReplace(Some("kočk(a)".into())));
-        let _ = app.update(Message::VaultReplace(VaultReplaceMessage::Toggle(Toggle::Regex)));
+        let _ = app.update(Message::VaultReplace(VaultReplaceMessage::Toggle(
+            Toggle::Regex,
+        )));
         let _ = app.update(Message::VaultReplace(VaultReplaceMessage::Toggle(
             Toggle::CaseSensitive,
         )));
@@ -244,10 +252,7 @@ mod tests {
         assert_eq!(read(&dir, "a.md"), "kočka kočka a Kočka\n");
         let _ = app.update(Message::PromptSubmit);
         assert_eq!(read(&dir, "a.md"), "kocour(a) kocour(a) a Kočka\n");
-        assert_eq!(
-            read(&dir, "P/b.md"),
-            "\u{feff}jedna kocour(a)\r\ndruhá\r\n"
-        );
+        assert_eq!(read(&dir, "P/b.md"), "\u{feff}jedna kocour(a)\r\ndruhá\r\n");
         assert_eq!(read(&dir, "c.md"), "pes\n");
         // Otevřená poznámka je srovnaná s diskem.
         assert_eq!(app.editor.editor().text(), "kocour(a) kocour(a) a Kočka\n");
@@ -264,13 +269,19 @@ mod tests {
         let mut app = app();
         let _ = app.open_vault(dir.path());
         let _ = app.update(Message::OpenVaultReplace(None));
-        let _ = app.update(Message::VaultReplace(VaultReplaceMessage::Toggle(Toggle::Regex)));
-        let _ = app.update(Message::VaultReplace(VaultReplaceMessage::Query("(".into())));
+        let _ = app.update(Message::VaultReplace(VaultReplaceMessage::Toggle(
+            Toggle::Regex,
+        )));
+        let _ = app.update(Message::VaultReplace(VaultReplaceMessage::Query(
+            "(".into(),
+        )));
         assert!(matches!(
             &app.prompt,
             Some(Prompt::VaultReplace(VaultReplace { error: Some(_), .. }))
         ));
-        let _ = app.update(Message::VaultReplace(VaultReplaceMessage::Query("nic".into())));
+        let _ = app.update(Message::VaultReplace(VaultReplaceMessage::Query(
+            "nic".into(),
+        )));
         let _ = app.update(Message::PromptSubmit);
         assert!(matches!(
             &app.prompt,
