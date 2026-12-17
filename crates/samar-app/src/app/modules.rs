@@ -865,6 +865,11 @@ fn meta_edit(ctx: &mut ModuleCtx) {
 fn note_composer(ctx: &mut ModuleCtx) {
     ctx.command("note-merge", "Poznámka: sloučit do jiné…", "");
     ctx.command("note-extract", "Poznámka: extrahovat výběr do nové…", "");
+    ctx.command(
+        "note-split",
+        "Poznámka: rozdělit podle nadpisů nebo v místě kurzoru…",
+        "",
+    );
 }
 
 fn importer(ctx: &mut ModuleCtx) {
@@ -1402,7 +1407,7 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                 manifest: manifest(
                     NOTE_COMPOSER,
                     "Skládání poznámek",
-                    "Sloučit poznámky, extrahovat výběr do nové (Note composer).",
+                    "Sloučit poznámky, extrahovat výběr, rozdělit poznámku (Note composer).",
                     &[],
                 ),
                 register: note_composer,

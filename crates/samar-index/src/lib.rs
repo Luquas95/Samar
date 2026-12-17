@@ -19,6 +19,6 @@ pub use indexer::{Answer, IndexEvent, Indexer, Lookup};
 pub use links::{BlockSuggestion, Excerpt, Mention, NoteSuggestion, OutgoingLink, Outline};
 pub use query::{Backlink, IndexedTask, PageInfo, SearchHit, TagCount};
 pub use rename::{
-    BulkPlan, FileChange, RenameReport, apply_plan, plan_merge, plan_rename, plan_rename_tag,
-    plan_retarget, rename_tag, rename_with_links, retarget_links, revert_plan,
+    BulkPlan, FileChange, RenameReport, apply_plan, plan_edit_notes, plan_merge, plan_rename,
+    plan_rename_tag, plan_retarget, rename_tag, rename_with_links, retarget_links, revert_plan,
 };

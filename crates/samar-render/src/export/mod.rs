@@ -3,8 +3,10 @@
 //! Obě cesty začínají stejně: z textu poznámky se odstraní komentáře `%% %%`, hlavičky calloutů
 //! se označí a `pulldown-cmark` z toho udělá proud událostí. HTML vzniká z událostí přes
 //! `pulldown_cmark::html`, PDF přes zdroj typstu, který se vysází stejně jako vzorce (`math`).
-//! Obrázky dodává volající (z vaultu), diagramy mermaid a vzorce se vykreslí tady.
+//! Obrázky dodává volající (z vaultu), diagramy mermaid a vzorce se vykreslí tady. Vlastní bloky
+//! a embedy poznámek nahradí volající předem Markdownem výsledku ([`expand_blocks`]).
 
+mod blocks;
 mod html;
 mod pdf;
 
@@ -14,6 +16,7 @@ use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd};
 
 use crate::mermaid;
 
+pub use blocks::{CUSTOM_BLOCKS, Expand, Special, expand_blocks, quoted};
 pub use html::{to_html_document, to_html_fragment};
 pub use pdf::{to_pdf, to_typst};
 

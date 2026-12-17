@@ -48,7 +48,7 @@ pub use module::{
 };
 pub use path_list::PathList;
 pub use property_types::PropertyTypes;
-pub use recent::RecentVaults;
+pub use recent::{RecentVaults, UiState};
 pub use session::{Conflict, ContentHash, External, NoteSession, SaveError};
 pub use text_format::{TextFormat, normalized};
 pub use timelog::{

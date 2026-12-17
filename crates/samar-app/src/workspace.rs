@@ -571,6 +571,44 @@ impl Workspace {
         plan_rename_tag(&self.vault, old, new).map_err(|e| e.to_string())
     }
 
+    /// Před hromadným zápisem do mnoha poznámek (nahrazení ve vaultu) uloží rozpracované
+    /// poznámky obou panelů, aby zápis ani následné načtení z disku nepřišly o neuložený text.
+    pub fn save_all_before_bulk(&mut self, editor: &mut EditorState) -> Result<(), String> {
+        self.save_for_switch(editor)?;
+        self.with_parked(editor, |ws, ed| ws.save_for_switch(ed)).unwrap_or(Ok(()))
+    }
+
+    /// Volná cesta pro novou poznámku `name` ve složce `parent`: je-li název obsazený na disku
+    /// nebo v `taken` (cesty, které vzniknou ve stejné operaci), dostane číslo („Název 2“).
+    pub fn free_note_path(&self, parent: &str, name: &str, taken: &[String]) -> String {
+        let free = |path: &String| {
+            !taken.iter().any(|t| t.eq_ignore_ascii_case(path))
+                && !self.vault.resolve(path).is_ok_and(|p| p.exists())
+        };
+        let first = join(parent, &format!("{name}.md"));
+        if free(&first) {
+            return first;
+        }
+        (2..10_000)
+            .map(|n| join(parent, &format!("{name} {n}.md")))
+            .find(free)
+            .unwrap_or(first)
+    }
+
+    /// Odkaz z aktivní poznámky na poznámku `path`, která teprve vznikne (rozdělení). Nejkratší
+    /// zápis počítá s tím, že soubor zatím na disku není: stačí název, nemá-li ho žádný jiný.
+    pub fn new_note_link(&self, path: &str) -> String {
+        let style = self.link_style();
+        let name = path.rsplit('/').next().unwrap_or(path);
+        if !style.markdown
+            && style.path == samar_core::obsidian::LinkPath::Shortest
+            && self.vault.find_file(name).is_none()
+        {
+            return samar_md::note_link_to(name, false);
+        }
+        self.note_link(path)
+    }
+
     /// Rozpracovaná poznámka se před hromadným zápisem uloží, jinak by ji zápis přepsal.
     pub fn save_before_bulk(&mut self, editor: &EditorState) -> Result<(), String> {
         if self.is_dirty(editor) && self.save(editor) == Saved::No {
@@ -597,6 +635,9 @@ impl Workspace {
         self.reload_updated(&report.updated, editor);
         self.with_parked(editor, |ws, ed| ws.reload_updated(&report.updated, ed));
         self.record_bulk(&plan);
+        if !plan.created.is_empty() {
+            self.refresh_all();
+        }
         let count = plan.changes.len();
         self.last_bulk = Some(BulkUndo {
             label: label.to_owned(),
@@ -666,6 +707,12 @@ impl Workspace {
         }
         let skipped = revert_plan(&self.vault, &undo.plan).map_err(|e| e.to_string())?;
         self.last_bulk = None;
+        // Smazané založené poznámky (rozdělení) zmizí i z tabů, nedávných a záložek.
+        for (path, _) in &undo.plan.created {
+            if !skipped.contains(path) {
+                self.forget_removed(path, editor)?;
+            }
+        }
         let restored: Vec<String> = undo
             .plan
             .changes
@@ -947,6 +994,23 @@ impl Workspace {
         self.style.remove_path(path);
         self.save_style()?;
         self.refresh_all();
+        shown
+    }
+
+    /// Zavře taby poznámky `path`, která už na disku není (vrácené rozdělení), v obou panelech
+    /// a zapomene ji v nedávných a záložkách.
+    fn forget_removed(&mut self, path: &str, editor: &mut EditorState) -> Result<(), String> {
+        let active_gone = self.detach(path, editor);
+        let parked_gone = self.with_parked(editor, |ws, ed| ws.detach(path, ed));
+        self.recent.remove_path(path);
+        self.bookmarks.remove_path(path);
+        self.save_lists();
+        let mut shown = self.show_after_removal(active_gone, editor);
+        if parked_gone == Some(true) {
+            let parked = self.with_parked(editor, |ws, ed| ws.show_after_removal(true, ed));
+            shown = shown.and(parked.unwrap_or(Ok(())));
+        }
+        self.prune_empty_groups(editor);
         shown
     }
 

@@ -208,6 +208,10 @@ impl Samar {
             }
             return Task::none();
         }
+        if let Prompt::VaultReplace(state) = prompt {
+            self.vault_replace_preview(state);
+            return Task::none();
+        }
         if let Prompt::Rename { path } = &prompt {
             match crate::workspace::Workspace::rename_target(path, &name) {
                 Ok(target) => match self.relocate_or_confirm(path, &target, false) {
@@ -246,6 +250,7 @@ impl Samar {
             | Prompt::Rename { .. }
             | Prompt::ConfirmBulk { .. }
             | Prompt::ConfirmModuleOff { .. }
+            | Prompt::VaultReplace(_)
             | Prompt::ConfirmClose
             | Prompt::Rescue { .. } => Ok(None),
         };

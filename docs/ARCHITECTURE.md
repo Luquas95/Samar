@@ -243,7 +243,8 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
   `migrate`), okno `app/settings.rs`. Okno má přepínač „Ukládat do: vaultu / globálního
   nastavení“, u každé volby původ hodnoty a „Výchozí“. Soubory sleduje `samar_core::watch_files`.
 - **Volby jádra** (`app/settings.rs`, sekce v závorce): `homepage` (Obecné); `editor.mode`,
-  `editor.indent`, `editor.line-width`, `editor.wrap`, `editor.autosave-delay` (Editor);
+  `editor.indent`, `editor.line-width`, `editor.wrap`, `editor.line-numbers`,
+  `editor.autosave-delay` (Editor);
   `theme.preset`, `theme.font.ui`, `theme.font.editor`, `theme.font.size`, `theme.colors.accent`,
   `theme.colors.fg`, `theme.colors.bg`, `formatting.colored-tags`, `formatting.default-highlight`
   (Vzhled); `new-notes.location`, `new-notes.folder`, `new-notes.link-format`,
@@ -349,14 +350,22 @@ jména, který by po přesunu tiše změnil cíl, dostane cestu původního cíl
 systému (XDG Trash).
 
 Hromadné operace (přesun s přepisem odkazů, i tažením ve stromu; přejmenování tagu; úprava
-vlastností ve víc poznámkách; sloučení) mají společný průběh (ADR 0048, `app/bulk.rs`):
+vlastností ve víc poznámkách; sloučení; rozdělení poznámky; nahrazení ve vaultu) mají společný
+průběh (ADR 0048, `app/bulk.rs`):
 
-1. plán `BulkPlan` (přesun + `FileChange { path, before, after }`), na disku se nic nemění;
+1. plán `BulkPlan` (přesun + `FileChange { path, before, after }` + nové poznámky `created`),
+   na disku se nic nemění;
 2. náhled `Prompt::ConfirmBulk`: kolik a které poznámky se přepíšou;
 3. `samar_index::apply_plan` ověří, že se poznámky od náhledu nezměnily, přesune a zapíše.
    Při chybě uprostřed vrátí už zapsané poznámky i přesun;
 4. každá přepsaná poznámka dostane verzi v historii a `Workspace` si operaci zapamatuje pro
    příkaz „Vrátit poslední hromadnou operaci“ (`undo-bulk`, `samar_index::revert_plan`).
+   Vrácení smaže i nové poznámky z plánu, pokud se od té doby nezměnily.
+
+*Rozdělení poznámky* (`app/maintenance.rs`, čistá logika `samar_md::split_parts`): podle nadpisů
+zvolené úrovně nebo v místě kurzoru; části se přesunou do nových poznámek a na jejich místě
+zůstanou odkazy. *Nahrazení ve vaultu* (`app/vault_replace.rs`): `samar_editor::Search` jako
+v poznámce, plán přes `samar_index::plan_edit_notes`; otevřené i zaparkované taby se nejdřív uloží.
 
 Strom ukazuje i přílohy, které Obsidian zobrazuje (obrázky, zvuk, video:
 `samar_core::attachments::is_attachment`); klik je otevře v systému. Ostatní soubory (`.txt`,
@@ -453,8 +462,10 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
   kopírovat u kódu, Ctrl+K vloží blok kódu, barevné zvýraznění Alt+Shift+1–4.
 - **Zoom, skládání, pravopis** (#218, [ADR 0045](adr/0045-pravopis-hunspell-skladani-a-zoom.md)):
   - *Zoom* (`app/zoom.rs`): Ctrl+kolečko (`Action::Zoom`), Ctrl+=/Ctrl++, Ctrl+- a Ctrl+0 mění
-    `Samar::zoom`, násobek velikosti písma z tématu pro všechny editory. Zoom se neukládá,
-    platí do konce běhu aplikace.
+    `Samar::zoom`, násobek velikosti písma z tématu pro všechny editory. Zoom je stav okna,
+    ne nastavení: ukládá se do `~/.local/state/samar/ui-state.toml` (`samar_core::UiState`).
+  - *Čísla řádků* (`editor_view/gutter.rs`, volba `editor.line-numbers`): canvas vlevo od editoru
+    z `EditorState::line_numbers` (první vizuální řádek každého řádku, sbalené řádky přeskočí).
   - *Skládání* (`Styler::section_range`, `list_range`, sbalené řádky v poli `section_folds`): nadpis skryje sekci
     do dalšího nadpisu stejné nebo vyšší úrovně, položka seznamu víc odsazené řádky. Skryté
     řádky mají výšku `COLLAPSED` ve všech režimech. Za sbaleným řádkem je `⋯` (klik rozbalí).
@@ -481,6 +492,10 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
   - Na Androidu export, tisk ani kopírování jako HTML nefungují (dialog uložení ani `xdg-open` tam
     nejsou).
   - HTML z poznámky (kromě `<br>`) a odkazy s jiným schématem než http(s)/mailto/tel/ftp jsou v exportu jen text.
+  - *Vlastní bloky a embedy* (`export::expand_blocks`): aplikace před exportem nahradí bloky
+    `tasks`, `toc`, `query`, `base`, `dataview`, `columns`, `timeline`, `statblock`… a embedy
+    `![[Poznámka]]` Markdownem výsledku (`Samar::export_text`: dotaz na úkoly, uzly skriptu,
+    citace s úryvkem). Blok bez výsledku má v exportu upozornění a zdroj.
 
 ## Skripty a rozšíření
 

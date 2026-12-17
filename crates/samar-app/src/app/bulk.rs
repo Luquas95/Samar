@@ -30,6 +30,15 @@ pub(crate) enum BulkAction {
         source: String,
         target: String,
     },
+    /// Rozdělení poznámky `source` na nové poznámky (`plan.created`) s odkazy v původní.
+    Split {
+        source: String,
+    },
+    /// Nahrazení `query` ve všech poznámkách vaultu; `occurrences` je počet výskytů z náhledu.
+    Replace {
+        query: String,
+        occurrences: usize,
+    },
 }
 
 /// Řádky náhledu: kolik a které poznámky se přepíšou, a na co si dát pozor.
@@ -37,6 +46,23 @@ pub(crate) fn preview_lines(plan: &BulkPlan) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some((from, to)) = &plan.rename {
         lines.push(format!("„{from}“ → „{to}“"));
+    }
+    if !plan.created.is_empty() {
+        lines.push(format!(
+            "Vznikne {}:",
+            plural(plan.created.len(), "nová poznámka", "nové poznámky", "nových poznámek")
+        ));
+        let mut listed = plan
+            .created
+            .iter()
+            .take(LISTED)
+            .map(|(path, _)| path.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if plan.created.len() > LISTED {
+            listed.push_str(&format!(" a {} dalších", plan.created.len() - LISTED));
+        }
+        lines.push(listed);
     }
     let count = plan.changes.len();
     if count > 0 {
@@ -111,12 +137,24 @@ impl Samar {
 
     /// Otevře náhled hromadné operace. Prázdný plán jen oznámí, že není co měnit.
     pub(super) fn confirm_bulk(&mut self, title: &str, action: BulkAction, plan: BulkPlan) {
-        if plan.changes.is_empty() && plan.rename.is_none() {
+        self.confirm_bulk_with(title, Vec::new(), action, plan);
+    }
+
+    /// [`Samar::confirm_bulk`] s úvodními řádky náhledu (např. počet výskytů).
+    pub(super) fn confirm_bulk_with(
+        &mut self,
+        title: &str,
+        intro: Vec<String>,
+        action: BulkAction,
+        plan: BulkPlan,
+    ) {
+        if plan.changes.is_empty() && plan.rename.is_none() && plan.created.is_empty() {
             self.notice = Some("Žádná poznámka se nemění.".into());
             return;
         }
         self.notice = None;
-        let lines = preview_lines(&plan);
+        let mut lines = intro;
+        lines.extend(preview_lines(&plan));
         let _ = self.open_bulk_prompt(Prompt::ConfirmBulk {
             title: title.to_owned(),
             lines,
@@ -193,6 +231,30 @@ impl Samar {
                     .apply_bulk(&label, plan, removed, &mut self.editor)
                     .and_then(|_| workspace.trash_entry(source, &mut self.editor))
                     .map(|()| Some(format!("Poznámka „{source}“ sloučena do „{target}“.")))
+            }
+            BulkAction::Split { source } => {
+                let parts = plan.created.len();
+                let label = format!("rozdělení „{source}“");
+                workspace
+                    .apply_bulk(&label, plan, Vec::new(), &mut self.editor)
+                    .map(|_| {
+                        Some(format!(
+                            "Poznámka rozdělena: {}.",
+                            plural(parts, "nová poznámka", "nové poznámky", "nových poznámek")
+                        ))
+                    })
+            }
+            BulkAction::Replace { query, occurrences } => {
+                let label = format!("nahrazení „{query}“ ve vaultu");
+                workspace
+                    .apply_bulk(&label, plan, Vec::new(), &mut self.editor)
+                    .map(|count| {
+                        Some(format!(
+                            "Nahrazeno: {} v {}.",
+                            plural(*occurrences, "výskyt", "výskyty", "výskytů"),
+                            plural(count, "poznámce", "poznámkách", "poznámkách")
+                        ))
+                    })
             }
         };
         self.settle_autosave();

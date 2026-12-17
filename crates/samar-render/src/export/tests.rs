@@ -189,3 +189,37 @@ fn only_safe_link_schemes_pass() {
         assert!(!safe_link(bad), "{bad}");
     }
 }
+
+#[test]
+fn custom_blocks_and_note_embeds_are_replaced_by_the_callers_markdown() {
+    let text = "# A\n\n```toc\nminLevel: 2\n```\n\n```rust\n```tasks\n```\n\n![[Jiná#Část|x]]\n\
+![[obr.png]]\n\n```query\nnic\n```\n";
+    let mut seen = Vec::new();
+    let mut expand = |special: Special<'_>| {
+        seen.push(format!("{special:?}"));
+        match special {
+            Special::Block { language: "toc", .. } => Some("- A".to_owned()),
+            Special::Embed { target } => Some(quoted(target, "obsah")),
+            _ => None,
+        }
+    };
+    let out = expand_blocks(text, &[], &mut expand);
+    assert_eq!(
+        seen,
+        [
+            "Block { language: \"toc\", source: \"minLevel: 2\\n\" }",
+            "Embed { target: \"Jiná#Část\" }",
+            "Block { language: \"query\", source: \"nic\\n\" }",
+        ],
+        "kód v bloku rust a obrázek zůstanou"
+    );
+    assert!(out.contains("\n- A\n"), "{out}");
+    assert!(out.contains("```rust\n```tasks\n```\n"), "{out}");
+    assert!(out.contains("> **Jiná#Část**\n>\n> obsah\n"), "{out}");
+    assert!(out.contains("![[obr.png]]"), "{out}");
+    // Co volající nedodá, má upozornění a zdroj.
+    assert!(out.contains("**Blok `query`:**"), "{out}");
+    assert!(out.contains("```query\nnic\n```\n"), "{out}");
+    let html = to_html_fragment(&out, &no_images);
+    assert!(html.contains("<blockquote>"), "{html}");
+}
