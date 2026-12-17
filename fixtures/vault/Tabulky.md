@@ -28,7 +28,8 @@ Vzorce (Advanced Tables): příkaz „Tabulka: přepočítat vzorce“ přepíš
 | Součet  |      |      |     80 |
 <!-- TBLFM: @2$4..@>$4=$2*$3 :: @>$4=sum(@2..@-1) -->
 
-Tabulka širší než editor (zkuste úzké okno) zůstane nezarovnaná a svislice budou vidět:
+Tabulka širší než editor (zkuste úzké okno) se nezalomí: zarovná se a posouvá do strany sama
+(Shift+kolečko nebo vodorovný pohyb touchpadu nad ní). Bez zalamování řádků posouvá celý editor:
 
 | a | b | c | d |
 |---|---|---|---|

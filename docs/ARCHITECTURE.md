@@ -353,6 +353,12 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
     zdroje a nejde psát). Viz [Režim poznámky](#režim-poznámky-a-current-view) a
     [ADR 0013](adr/0013-rezim-poznamky-cteni-a-current-view.md).
 - **Sazba:** cosmic-text (shaping, bidi, fallback fontů, emoji).
+- **Široké tabulky a kód** ([ADR 0053](adr/0053-vodorovny-posun-tabulek-a-kodu.md)): při
+  zalamování se řádky tabulek a ohrazených bloků kódu nezalamují (`unwrap_blocks` po každé úpravě
+  sazby v `EditorState::with_buffer`, `Styler::scroll_block`). Blok, který se nevejde, je pás
+  (`EditorState::scroll_bands`) s vlastním posunem (`Action::ScrollBlock`, kurzor ho táhne za
+  sebou). Widget kreslí sazbu po pásech s ořezem a obdélníky v pásu přenese přes
+  `EditorState::place`; body z myši posune zpět `content()`. Bez zalamování se posouvá celý editor.
 - **IME a klávesnice:** čeština s diakritikou musí fungovat od prvního dne.
 - **Chování:** doplňování `[[`, Tab/Enter v tabulkách, pokračování seznamů, tlačítko
   kopírovat u kódu, Ctrl+K vloží blok kódu, barevné zvýraznění Alt+Shift+1–4.
