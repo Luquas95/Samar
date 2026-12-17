@@ -1,8 +1,8 @@
 # 0051: Android: rozhraní v Kotlinu nad jádrem v Rustu
 
-- **Stav:** Navrženo
+- **Stav:** Přijato (2026-12-17)
 - **Datum:** 2026-12-17
-- **Nahrazuje (po přijetí):** [0041](0041-android-sestaveni.md), [0042](0042-android-ime.md)
+- **Nahradí (po vydání verze v Kotlinu):** [0041](0041-android-sestaveni.md), [0042](0042-android-ime.md)
 - **Souvisí:** [0039](0039-android-dotyk-a-kompaktni-rozlozeni.md), [0004](0004-soubory-jako-zdroj-pravdy.md),
   issue #232, milník Revize
 
@@ -38,7 +38,7 @@ parseru, indexu, dotazů a synchronizace by pak existovala dvakrát a rozcházel
 3. **Čistý Kotlin.** Zamítnuto autorem (duplicitní logika, viz výše).
 4. **Webové rozhraní (WebView) nad Rustem.** V rozporu se zásadou „žádný Electron ani WebView“ (README, ADR 0002).
 
-## Rozhodnutí (návrh)
+## Rozhodnutí
 
 Varianta 2. Desktop zůstává v Icedu beze změny. Android dostane novou aplikaci v Kotlinu (Compose)
 v `android/`, která volá jádro v Rustu přes jednu knihovnu `samar-ffi` (`cdylib`).
@@ -65,11 +65,11 @@ neumí, zůstanou vidět jako kód, stejně jako u vypnutého modulu (ADR 0009).
   seznamy záznamů): `openVault(rootFd/uri)`, `search(query)`, `tree()`, `highlight(text) -> spans`,
   `toggleTask(text, line)`, `renderTemplate(...)`, `runTaskQuery(...)`, `sync()`, `renderDiagram(source)`.
   Stav (index, vault) drží Rust za neprůhledným handle.
-- **Nástroj:** návrh je **UniFFI** (generuje Kotlin z popisu v Rustu, typy, chyby a asynchronní volání).
-  **UniFFI má licenci MPL-2.0**, mimo pravidlo „jen MIT nebo Apache-2.0“ v `CLAUDE.md`, a potřebuje
-  souhlas autora. MPL-2.0 je copyleft po souborech: upravené soubory UniFFI by musely zůstat pod MPL,
-  vlastní kód ne. Bez souhlasu použít **crate `jni`** (MIT OR Apache-2.0, už je v `Cargo.lock` jako
-  závislost Android buildu). Hlavičky a převod typů se pak píšou ručně, je to víc kódu, ale bez nové licence.
+- **Nástroj: crate `jni`** (MIT OR Apache-2.0, už je v `Cargo.lock` jako závislost Android
+  buildu). Hlavičky a převod typů se píšou ručně. API je hrubé (desítka funkcí), takže ruční
+  vazby jsou malé. **UniFFI se nepoužije:** má licenci MPL-2.0 (copyleft po souborech), mimo
+  pravidlo „jen MIT nebo Apache-2.0“ v `CLAUDE.md`. Složitější data jdou přes hranici jako JSON
+  (`serde_json`), aby se převody typů nepsaly pro každý záznam zvlášť.
 - **Vystavené crates:** `samar-core`, `samar-md`, `samar-index`, `samar-query`, `samar-template`,
   `samar-sync`, `samar-render` (jen PNG diagramů a vzorců). **Nevystaví se:** `samar-app`
   (Iced), `samar-editor` (editor na Androidu je nativní), `samar-script`, `samar-canvas`, `samar-graph`,
@@ -81,14 +81,19 @@ neumí, zůstanou vidět jako kód, stejně jako u vypnutého modulu (ADR 0009).
 
 - Uživatel vybere složku dialogem `ACTION_OPEN_DOCUMENT_TREE` a aplikace si podrží oprávnění
   (`takePersistableUriPermission`). Tak jde otevřít tatáž složka, kterou používá Obsidian nebo Syncthing.
-- Jádro dnes pracuje s cestami (`std::fs`). Pro SAF jsou dvě cesty, rozhodne se prototypem:
-  1. **Přímé cesty:** Kotlin převede strom na skutečnou cestu (u sdíleného úložiště
+- Jádro dnes pracuje s cestami (`std::fs`). Pro SAF jsou dvě cesty:
+  1. **Přímé cesty (zvoleno pro první verzi):** Kotlin převede strom na skutečnou cestu (u sdíleného úložiště
      `/storage/emulated/0/...` s oprávněním `MANAGE_EXTERNAL_STORAGE`). Je to jednoduché, ale Google Play
      oprávnění u poznámkových aplikací omezuje.
-  2. **Rozhraní úložiště v jádru:** `samar-core` dostane trait pro čtení, zápis, výpis a přejmenování
+  2. **Rozhraní úložiště v jádru (později, až bude potřeba):** `samar-core` dostane trait pro čtení, zápis, výpis a přejmenování
      souborů. Desktop ho implementuje přes `std::fs`, Android přes callback do Kotlinu
      (`DocumentsContract`). Je to čistší a funguje bez zvláštních oprávnění, ale znamená to
      zásah do `Vault`, autosave, watcheru a atomického zápisu (temp + rename přes SAF neexistuje).
+- **Volba:** první verze použije přímé cesty s `MANAGE_EXTERNAL_STORAGE`. Aplikace se instaluje
+  z APK (ne přes Google Play), takže omezení Play neplatí, a jádro zůstane beze změny (`Vault`,
+  autosave, watcher i atomický zápis fungují jako na desktopu). Rozhraní úložiště v jádru přijde
+  na řadu, až bude potřeba vydání v Google Play nebo vault mimo sdílené úložiště (např. jen
+  v poskytovateli dokumentů cloudu); pak s vlastním ADR.
 - Index (SQLite) zůstává v soukromém úložišti aplikace (cache mimo vault, ADR 0050).
 
 ### Současná verze v GameActivity
@@ -110,7 +115,7 @@ neumí, zůstanou vidět jako kód, stejně jako u vypnutého modulu (ADR 0009).
 | #117 Klávesnice bez IME | uzavřít jako nahrazené (zbytek se týká jen GameActivity) |
 | #202 Ztracené klepnutí po Esc v paletě | opravit, pokud vadí v současné verzi, jinak uzavřít jako nahrazené |
 
-Uzavírat se budou až po přijetí tohoto ADR.
+Uzavřou se, až Kotlin verze nahradí současnou (do té doby platí pro GameActivity).
 
 ## Důsledky
 
@@ -124,9 +129,9 @@ Uzavírat se budou až po přijetí tohoto ADR.
 - Rizika: dvojí rozhraní zvyšuje práci na funkcích; SAF zpomaluje práci se soubory (každý přístup
   jde přes `ContentResolver`), proto index a hledání musí zůstat v SQLite, ne nad soubory.
 
-## Otevřené otázky pro autora
+## Rozhodnuté otázky
 
-1. Souhlas s **MPL-2.0 (UniFFI)**, nebo ruční vazby přes `jni` (MIT/Apache)?
-2. SAF: **přímé cesty s `MANAGE_EXTERNAL_STORAGE`** (rychlé, horší pro Google Play), nebo **rozhraní
-   úložiště v jádru** (čistší, větší zásah)?
-3. Potvrdit rozsah mobilní verze a vynechané funkce (tabulka výše).
+1. Vazby: **`jni`** (MIT/Apache), ne UniFFI (MPL-2.0).
+2. Úložiště: **přímé cesty s `MANAGE_EXTERNAL_STORAGE`** pro první verzi; rozhraní úložiště
+   v jádru až s potřebou Google Play.
+3. Rozsah mobilní verze podle tabulky výše; vynechané funkce zůstanou na Androidu kódem.
