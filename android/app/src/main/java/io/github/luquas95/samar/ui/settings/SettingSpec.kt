@@ -204,7 +204,7 @@ fun valueOf(spec: SettingSpec, merged: JsonObject): SettingValue {
     val raw = lookup(merged, spec.key) as? JsonPrimitive
     return when (spec.kind) {
         SettingKind.Bool -> SettingValue.Bool(raw?.booleanOrNull ?: spec.default.booleanOrNull ?: false)
-        is SettingKind.Int -> SettingValue.Int(raw?.takeUnless { it.isString }?.longOrNull ?: spec.default.longOrNull ?: 0)
+        is SettingKind.Int -> SettingValue.Int(raw?.takeUnless { it.isString }?.longOrNull ?: spec.default.longOrNull ?: 0L)
         SettingKind.Text -> SettingValue.Text(raw?.takeIf { it.isString }?.content ?: spec.default.content)
         is SettingKind.Choice -> {
             val stored = raw?.takeIf { it.isString }?.content

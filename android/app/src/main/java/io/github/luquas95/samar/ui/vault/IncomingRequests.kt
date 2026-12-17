@@ -1,13 +1,8 @@
 package io.github.luquas95.samar.ui.vault
 
-import android.content.ActivityNotFoundException
 import android.content.ContentResolver
-import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
-import android.webkit.MimeTypeMap
-import androidx.core.content.FileProvider
 import io.github.luquas95.samar.IncomingIntent
 import java.io.File
 import java.io.IOException
@@ -44,32 +39,3 @@ private fun canonical(path: String): String =
     } catch (error: IOException) {
         path
     }
-
-/** Autorita FileProvideru pro otevření příloh v jiné aplikaci (viz požadavek na manifest). */
-internal fun filesAuthority(context: Context): String = "${context.packageName}.files"
-
-/**
- * Otevře soubor [absolutePath] v jiné aplikaci (přílohy, dokumenty). Vrátí false, když to nejde
- * (chybí FileProvider, žádná aplikace soubor neumí).
- */
-internal fun openExternally(context: Context, absolutePath: String, chooserTitle: String): Boolean {
-    val file = File(absolutePath)
-    val uri =
-        try {
-            FileProvider.getUriForFile(context, filesAuthority(context), file)
-        } catch (error: IllegalArgumentException) {
-            return false
-        }
-    val extension = file.extension.lowercase()
-    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "*/*"
-    val view =
-        Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, mime)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    return try {
-        context.startActivity(Intent.createChooser(view, chooserTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        true
-    } catch (error: ActivityNotFoundException) {
-        false
-    }
-}

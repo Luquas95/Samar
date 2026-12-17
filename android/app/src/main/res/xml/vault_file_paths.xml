@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cesty, které smí FileProvider (`${applicationId}.files`) sdílet s jinými aplikacemi: přílohy
+     vaultu ve sdíleném úložišti (ui/common/ExternalFiles.kt). Vault mimo hlavní úložiště (karta SD)
+     se takto sdílet nedá; openExternally pak vrátí false a aplikace to ohlásí. -->
+<paths>
+    <external-path name="storage" path="." />
+</paths>

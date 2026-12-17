@@ -400,7 +400,7 @@ class CalendarViewModel(
         private fun parseMonth(text: String): YearMonth? =
             try {
                 YearMonth.parse(text)
-            } catch (_: DateTimeParseException) {
+            } catch (error: DateTimeParseException) {
                 null
             }
 

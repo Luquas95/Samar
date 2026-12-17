@@ -4,6 +4,7 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
+import io.github.luquas95.samar.ui.navigation.NavResults
 import io.github.luquas95.samar.ui.navigation.Route
 
 /**
@@ -44,11 +45,11 @@ fun NavGraphBuilder.tasksGraph(navController: NavHostController) {
             onDeliver = { text, cursor ->
                 // Dohoda s balíkem B: editor si text vyzvedne ze svého savedStateHandle.
                 navController.previousBackStackEntry?.savedStateHandle?.let { handle ->
-                    handle[InsertTemplateViewModel.TEMPLATE_TEXT] = text
+                    handle[NavResults.TEMPLATE_TEXT] = text
                     if (cursor != null) {
-                        handle[InsertTemplateViewModel.TEMPLATE_CURSOR] = cursor
+                        handle[NavResults.TEMPLATE_CURSOR] = cursor
                     } else {
-                        handle.remove<Int>(InsertTemplateViewModel.TEMPLATE_CURSOR)
+                        handle.remove<Int>(NavResults.TEMPLATE_CURSOR)
                     }
                 }
                 navController.popBackStack()

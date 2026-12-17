@@ -96,6 +96,7 @@ import io.github.luquas95.samar.core.EntryKind
 import io.github.luquas95.samar.core.TreeEntry
 import io.github.luquas95.samar.core.TreeSort
 import io.github.luquas95.samar.samarApp
+import io.github.luquas95.samar.ui.common.openExternally
 import io.github.luquas95.samar.ui.navigation.Route
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 

@@ -7,6 +7,7 @@ import io.github.luquas95.samar.core.OutgoingLink
 import io.github.luquas95.samar.core.PropertiesResult
 import io.github.luquas95.samar.core.Property
 import io.github.luquas95.samar.core.PropertyKind
+import io.github.luquas95.samar.core.RenderedTemplate
 import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.core.SaveResult
 import io.github.luquas95.samar.core.SearchHit
@@ -92,7 +93,16 @@ class FakeSearchSource(override val root: String = "/vault") : SearchSource {
         if (path in files) throw SamarException(ErrorCode.ALREADY_EXISTS, "Poznámka $path už existuje.")
         files[path] = ""
         created += path
-        return CreatedNote(path)
+        return CreatedNote(path, templateFor(path))
+    }
+
+    /** Šablona, kterou [createNote] přiřadí nové poznámce, a její vyplněný text. */
+    var templateFor: (String) -> String? = { null }
+    var renderedTemplate: (String, String) -> RenderedTemplate = { _, _ -> RenderedTemplate(text = "") }
+
+    override suspend fun renderTemplate(name: String, notePath: String): RenderedTemplate {
+        check("renderTemplate")
+        return renderedTemplate(name, notePath)
     }
 
     override suspend fun properties(text: String): PropertiesResult = properties.invoke(text)

@@ -3,7 +3,6 @@
      názvy začínají předponou balíku (vault_, editor_, search_, tasks_, settings_). -->
 <resources>
     <string name="app_name">Samar</string>
-    <string name="placeholder_screen">%1$s: připravuje se</string>
 
     <string name="action_ok">OK</string>
     <string name="action_cancel">Zrušit</string>

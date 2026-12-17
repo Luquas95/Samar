@@ -8,13 +8,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import io.github.luquas95.samar.SamarApplication
 import io.github.luquas95.samar.samarApp
+import io.github.luquas95.samar.ui.navigation.NavResults
 import io.github.luquas95.samar.ui.navigation.Route
-
-/**
- * Klíč výsledku v `savedStateHandle` předchozího cíle: obrazovka Odkazy změnila vlastnosti
- * poznámky (hodnota = cesta). Editor ji má po návratu načíst znovu.
- */
-const val NOTE_CHANGED_KEY = "note_changed"
 
 /**
  * Cíle balíku C (android/PLAN.md). Registrované v MainActivity; balík mění jen tělo
@@ -62,7 +57,7 @@ fun NavGraphBuilder.searchGraph(navController: NavHostController) {
             properties = properties,
             onOpen = { request -> openEditor(app, navController, request) },
             onPropertiesChanged = { path ->
-                navController.previousBackStackEntry?.savedStateHandle?.set(NOTE_CHANGED_KEY, path)
+                navController.previousBackStackEntry?.savedStateHandle?.set(NavResults.NOTE_CHANGED, path)
             },
             onBack = { navController.popBackStack() },
         )

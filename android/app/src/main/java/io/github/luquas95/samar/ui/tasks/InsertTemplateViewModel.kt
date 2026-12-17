@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.luquas95.samar.SamarApplication
 import io.github.luquas95.samar.core.RenderedTemplate
 import io.github.luquas95.samar.core.SamarException
+import io.github.luquas95.samar.ui.navigation.NavResults
 import java.time.LocalDateTime
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -59,7 +60,7 @@ sealed interface InsertTemplateEvent {
 /**
  * ViewModel vložení šablony do poznámky [notePath]: seznam šablon, otázky šablony,
  * vyplnění (`renderTemplate`). Výsledek předá obrazovce událostí [InsertTemplateEvent.Deliver],
- * ta ho vrátí editoru přes `savedStateHandle` (klíče [TEMPLATE_TEXT], [TEMPLATE_CURSOR]).
+ * ta ho vrátí editoru přes `savedStateHandle` (klíče [NavResults.TEMPLATE_TEXT], [NavResults.TEMPLATE_CURSOR]).
  */
 class InsertTemplateViewModel(
     private val savedState: SavedStateHandle,
@@ -188,12 +189,6 @@ class InsertTemplateViewModel(
     }
 
     companion object {
-        /** Klíč `savedStateHandle` předchozí obrazovky (editor) s vyplněným textem (`String`). */
-        const val TEMPLATE_TEXT = "template_text"
-
-        /** Klíč s pozicí kurzoru v textu (`Int`, UTF-16); chybí = kurzor na konec vloženého textu. */
-        const val TEMPLATE_CURSOR = "template_cursor"
-
         private const val KEY_FILTER = "template_filter"
 
         fun factory(app: SamarApplication, notePath: String): ViewModelProvider.Factory =

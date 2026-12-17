@@ -47,6 +47,12 @@ android {
     buildFeatures {
         compose = true
     }
+
+    testOptions {
+        // Testy na JVM bez zařízení: třídy Androidu z android.jar (např. uvnitř SavedStateHandle)
+        // vrátí výchozí hodnotu místo výjimky „Method … not mocked“. Testovaná logika Android nevolá.
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 tasks.withType<KotlinCompile>().configureEach {
@@ -72,7 +78,9 @@ val cargoNdk = tasks.register<Exec>("cargoNdk") {
     inputs.file(File(repositoryRoot, "Cargo.lock"))
     inputs.property("abis", rustAbis)
     outputs.dir(jniLibsDir)
-    onlyIf { !providers.gradleProperty("samar.skipCargo").map(String::toBoolean).getOrElse(false) }
+    // Provider se vyhodnotí až při běhu; uzávěr drží jen jeho, ne skript (konfigurační cache).
+    val skipCargo = providers.gradleProperty("samar.skipCargo").map(String::toBoolean).orElse(false)
+    onlyIf { !skipCargo.get() }
 }
 
 tasks.named("preBuild") {

@@ -3,6 +3,7 @@ package io.github.luquas95.samar.ui.editor
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -11,11 +12,9 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import io.github.luquas95.samar.samarApp
+import io.github.luquas95.samar.ui.navigation.NavResults
 import io.github.luquas95.samar.ui.navigation.Route
-
-/** Klíče výsledku z obrazovky Vložit šablonu (balík D zapisuje do `previousBackStackEntry`). */
-internal const val TEMPLATE_TEXT_KEY = "template_text"
-internal const val TEMPLATE_CURSOR_KEY = "template_cursor"
+import io.github.luquas95.samar.ui.search.recordRecentNote
 
 /**
  * Cíle balíku B (android/PLAN.md). Registrované v MainActivity; balík mění jen tělo
@@ -37,15 +36,33 @@ fun NavGraphBuilder.editorGraph(navController: NavHostController) {
 
         // Výsledek obrazovky Vložit šablonu: vložit na kurzor, až je poznámka načtená.
         val results = entry.savedStateHandle
-        val templateText by results.getStateFlow<String?>(TEMPLATE_TEXT_KEY, null).collectAsStateWithLifecycle()
+        val templateText by results.getStateFlow<String?>(NavResults.TEMPLATE_TEXT, null).collectAsStateWithLifecycle()
         val ui by viewModel.ui.collectAsStateWithLifecycle()
         LaunchedEffect(templateText, ui.phase) {
             val text = templateText ?: return@LaunchedEffect
             if (ui.phase != EditorPhase.READY) return@LaunchedEffect
-            val cursor = results.get<Int>(TEMPLATE_CURSOR_KEY)
-            results.remove<String>(TEMPLATE_TEXT_KEY)
-            results.remove<Int>(TEMPLATE_CURSOR_KEY)
+            val cursor = results.get<Int>(NavResults.TEMPLATE_CURSOR)
+            // Null místo remove(): sledovaný StateFlow z getStateFlow se tím vynuluje, remove() by ho nechal se starou hodnotou.
+            results.set<String?>(NavResults.TEMPLATE_TEXT, null)
+            results.remove<Int>(NavResults.TEMPLATE_CURSOR)
             viewModel.insertTemplate(text, cursor)
+        }
+
+        // Obrazovka Odkazy změnila vlastnosti této poznámky: načíst ji znovu, jinak by editor
+        // změnu přepsal svým starším textem.
+        val changedNote by results.getStateFlow<String?>(NavResults.NOTE_CHANGED, null).collectAsStateWithLifecycle()
+        LaunchedEffect(changedNote, ui.phase) {
+            val changed = changedNote ?: return@LaunchedEffect
+            if (ui.phase != EditorPhase.READY) return@LaunchedEffect
+            results.set<String?>(NavResults.NOTE_CHANGED, null)
+            if (changed == route.path) viewModel.reloadFromDisk()
+        }
+
+        // Mezi naposledy otevřené poznámky (rychlé přepínání, ui/search).
+        val context = LocalContext.current
+        val vaultRoot = viewModel.vaultRoot
+        LaunchedEffect(vaultRoot, route.path) {
+            if (vaultRoot != null) recordRecentNote(context, vaultRoot, route.path)
         }
 
         val navigation =

@@ -50,7 +50,9 @@
     <string name="editor_completion_description">Návrhy doplnění</string>
     <string name="editor_preview_description">Náhled: %1$s</string>
     <string name="editor_image_failed">Obrázek %1$s nejde načíst.</string>
-    <string name="editor_attachment">Příloha %1$s se v editoru jen zobrazuje.</string>
+    <string name="editor_attachment">Přílohu %1$s nejde otevřít: žádná aplikace ji neumí zobrazit.</string>
+    <string name="editor_open_with">Otevřít v aplikaci</string>
+    <string name="editor_template_failed">Šablonu se nepodařilo použít: %1$s</string>
     <string name="editor_link_failed">Odkaz nejde otevřít.</string>
     <string name="editor_create_title">Poznámka neexistuje</string>
     <string name="editor_create_text">Poznámka „%1$s“ neexistuje. Založit ji?</string>

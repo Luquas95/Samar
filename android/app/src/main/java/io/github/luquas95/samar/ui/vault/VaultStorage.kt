@@ -47,6 +47,14 @@ interface VaultHistory {
     }
 }
 
+/**
+ * Zapomene naposledy otevřený vault, aby ho výběr vaultu při příštím zobrazení hned znovu
+ * neotevřel. Pro jiné balíky (Nastavení → Přepnout vault); strom to dělá sám při zavření vaultu.
+ */
+fun forgetLastVault(context: Context) {
+    PrefsVaultHistory(context).last = null
+}
+
 /** [VaultHistory] v SharedPreferences `vaults`. */
 internal class PrefsVaultHistory(context: Context) : VaultHistory {
     private val prefs: SharedPreferences =

@@ -21,6 +21,7 @@ import io.github.luquas95.samar.core.PropertiesResult
 import io.github.luquas95.samar.core.PropertyKind
 import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.core.VaultRepository
+import io.github.luquas95.samar.ui.common.createNoteWithTemplate
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -97,6 +98,9 @@ sealed interface EditorEvent {
     data class OpenUrl(val url: String) : EditorEvent
 
     data class OpenTag(val tag: String) : EditorEvent
+
+    /** Příloha (ne poznámka): otevřít v jiné aplikaci; [absolutePath] na disku, [path] ve vaultu. */
+    data class OpenAttachment(val absolutePath: String, val path: String) : EditorEvent
 
     data object Close : EditorEvent
 
@@ -526,7 +530,7 @@ class EditorViewModel(
                     }
                     eventChannel.trySend(EditorEvent.OpenNote(resolved, line))
                 }
-                else -> eventChannel.trySend(EditorEvent.Message(R.string.editor_attachment, listOf(resolved)))
+                else -> eventChannel.trySend(EditorEvent.OpenAttachment(File(core.root, resolved).path, resolved))
             }
         }
     }
@@ -570,16 +574,15 @@ class EditorViewModel(
         state.update { it.copy(pendingCreate = null) }
         viewModelScope.launch {
             try {
-                val created = core.createNote(target)
-                val template = created.template
-                if (template != null) {
-                    try {
-                        val rendered = core.renderTemplate(template, created.path)
-                        core.saveNote(created.path, rendered.text, false)
-                    } catch (error: SamarException) {
-                        // Šablona je doplněk (může být nehotová v jádru): poznámka zůstane prázdná.
-                    }
-                }
+                val created =
+                    createNoteWithTemplate(
+                        path = target,
+                        create = { core.createNote(it) },
+                        render = { template, notePath -> core.renderTemplate(template, notePath) },
+                        save = { notePath, text -> core.saveNote(notePath, text, false) },
+                    )
+                // Šablona je doplněk: při chybě zůstane poznámka prázdná a chyba se jen ohlásí.
+                created.templateProblem?.let { eventChannel.trySend(EditorEvent.Message(R.string.editor_template_failed, listOf(it))) }
                 flush()
                 eventChannel.trySend(EditorEvent.OpenNote(created.path, null))
             } catch (error: SamarException) {
