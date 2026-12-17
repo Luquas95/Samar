@@ -352,7 +352,10 @@ mod tests {
         assert!(text.contains(code), "{text}");
         assert!(out.contains(code), "{out}");
         // Odrážky mimo kód se sjednotí.
-        assert!(out.contains("-   Linter:") && !out.contains("*   Linter:"), "{out}");
+        assert!(
+            out.contains("-   Linter:") && !out.contains("*   Linter:"),
+            "{out}"
+        );
     }
 
     #[test]
