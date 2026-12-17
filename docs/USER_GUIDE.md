@@ -31,9 +31,30 @@ odkazy `[x](../složka/x.md)` fungují a přesun je opraví. Bloky Dataview a p�
 
 ## Základy
 
+- **Horní lišta:** levý panel, zpět a vpřed, nová poznámka, hledání, příkazy, přepínač režimu
+  (Zdroj / Live / Čtení, aktivní je zvýrazněný), rozdělení editoru, pravý panel a nastavení. Každé
+  tlačítko má nápovědu se zkratkou.
+- **Editační lišta** pod editorem: vrátit, znovu, tučně, kurzíva, nadpis, odrážka, úkol, odkaz, kód
+  a tabulka. Obě lišty i plovoucí lišta nad výběrem jdou vypnout v Nastavení → Moduly.
+- **Panely:** levý `Ctrl+Shift+B`, pravý `Ctrl+Shift+R`; rozdělení vpravo a dolů a zavření panelu
+  jsou v liště a v paletě.
+- **Nová poznámka** `Ctrl+N` nebo „+“ v hlavičce stromu: název se zadá v dialogu uprostřed okna
+  (stejně přejmenování a potvrzení smazání). Kam se zakládá (kořen, složka aktivní poznámky, pevná
+  složka), určuje Nastavení → Soubory.
+- **Kontextové menu** pravým tlačítkem:
+  - v editoru: schránka, „vložit jako prostý text“, vybrat vše, formátování;
+  - na odkazu: otevřít, otevřít v novém tabu, kopírovat cíl;
+  - na úkolu: upravit a přepnout stav;
+  - v tabulce: řádky a sloupce;
+  - ve stromu: nová poznámka a složka, přejmenovat, duplikovat, přesunout do…, kopírovat cestu,
+    ukázat ve správci souborů, smazat.
+
+  Menu zavře klik mimo nebo `Esc`.
+- **Posuvník** vpravo v editoru jde táhnout i kliknout do dráhy; při tažení výběru k okraji se roluje.
 - **Příkazová paleta** `Ctrl+P`: všechny příkazy, i ty bez zkratky. **Otevřít poznámku** `Ctrl+O`,
   **hledat v poznámkách** `Ctrl+Shift+F`, **nastavení** `Ctrl+,`.
-- **Taby** (`Ctrl+Tab`, `Ctrl+W`), **zpět a vpřed** v historii (`Alt+←`, `Alt+→`), **druhý panel** (`F6`).
+- **Taby** (`Ctrl+Tab`, `Ctrl+W`, domovský tab `Ctrl+T`), **zpět a vpřed** v historii (`Alt+←`, `Alt+→`,
+  boční tlačítka myši), **druhý panel** (`F6`). Každý tab si pamatuje kurzor, rolování a historii úprav.
 - **Režimy editoru:** Live Preview (formátování se ukáže, značky zmizí mimo kurzor) a zdrojový režim,
   přepíná `Ctrl+E`; **režim čtení** `Ctrl+Shift+E`.
 - **Hledat v poznámce** `Ctrl+F`, **nahradit** `Ctrl+H` (včetně regulárních výrazů).
@@ -103,7 +124,10 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
   `.samar/theme.toml`); ruční úprava souboru se projeví živě.
 - **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku a zpoždění automatického uložení.
 - **Seznamy** (lišta, pravidla editoru a šablon, stavy úkolů, rozšíření) se upravují jako TOML přímo v okně.
-- **Nápověda:** F1 otevře přehled zkratek; „O aplikaci“ ukáže verzi, licenci a cesty ke konfiguraci.
+- **Vzhled, Editor a Soubory** v Nastavení: písmo a velikost UI i editoru, barvy a téma, šířka řádku,
+  odsazení, interval ukládání, umístění nových poznámek a tvar odkazů (wikilink / Markdown).
+- **Nápověda:** F1 otevře přehled zkratek, příkaz „Nápověda: uživatelská příručka“ tento text; „O aplikaci“ ukáže
+  verzi, licenci a cesty ke konfiguraci.
 
 ## Když něco nefunguje
 
