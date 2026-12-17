@@ -6,9 +6,9 @@ v režimu `--quick` (criterion), jeden stroj (7,6 GB RAM); čísla jsou orienta�
 | Cíl | Požadavek | Naměřeno | Stav |
 |---|---|---|---|
 | Studený start indexu (1000 poznámek) | < 300 ms | 4,4 ms (nezměněno), 52 ms (10 změn), 367 ms (sestavení od nuly, na pozadí) | splněno |
-| Psaní (10 000 řádků) | < 8 ms | 1,1 µs (znak + drain), 1,2 µs (psaní + undo) | splněno |
+| Psaní (10 000 řádků) | < 8 ms | rope: 1,1 µs (znak + drain); v aplikaci (update + stavový řádek + tvar kurzoru, bez kreslení): ~1–2 ms, viz [Psaní v aplikaci](#psaní-v-aplikaci-včetně-sazby-228); odstavec o 20 000 znacích ~16 ms | splněno pro běžné řádky, dlouhý odstavec ne |
 | Fulltext (1000 poznámek) | < 50 ms | 1,8–2,9 ms (včetně překlepu) | splněno |
-| Otevření poznámky (jeden snímek) | < 16 ms | 200 řádků: parse 0,47 ms + zvýraznění 3,1 ms | splněno pro běžnou poznámku |
+| Otevření poznámky (jeden snímek) | < 16 ms | 200 řádků: parse 0,47 ms + zvýraznění 3,1 ms; sazba a kreslení v okně neměřeny | logika splněna, celý snímek neověřen |
 | Otevření poznámky 10 000 řádků | < 16 ms | první okno zvýraznění (400 řádků) 5,1 ms; zbytek po dávkách mimo první snímek; (celé zvýraznění najednou 140 ms, parse celé poznámky 326 ms) | splněno pro zvýraznění; parse běží mimo otevření editoru (index) |
 | Paměť v klidu | < 100 MB | release, testovací vault (38 poznámek), okno 1600×1000: 96 MB s domovským tabem, 100 MB po otevření a úpravě poznámky (z toho ~27 MB vlastní paměti, zbytek namapované knihovny a ovladač GPU); měřeno 2026-12-17 | na hraně |
 

@@ -9,27 +9,27 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 ## Fáze 0: Základy projektu
 
 ### 0.1 Repozitář a nástroje
-- [ ] Cargo workspace s crates `samar-core`, `samar-md`, `samar-index`, `samar-query`, `samar-editor`, `samar-render`, `samar-script`, `samar-template`, `samar-theme`, `samar-app`
-- [ ] `rust-toolchain.toml` (stable), `rustfmt.toml`, `clippy.toml`
-- [ ] GitHub Actions: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`
-- [ ] Licence, `.gitignore`, `CONTRIBUTING.md`
-- [ ] Testovací vault `fixtures/vault/` (ukázky všech podporovaných syntaxí)
+- [x] Cargo workspace s crates `samar-core`, `samar-md`, `samar-index`, `samar-query`, `samar-editor`, `samar-render`, `samar-script`, `samar-template`, `samar-theme`, `samar-app`
+- [x] `rust-toolchain.toml` (stable), `rustfmt.toml`, `clippy.toml`
+- [x] GitHub Actions: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`
+- [x] Licence, `.gitignore`, `CONTRIBUTING.md`
+- [x] Testovací vault `fixtures/vault/` (ukázky všech podporovaných syntaxí)
 
 ### 0.2 Okno a téma
-- [ ] Iced aplikace: prázdné okno, titulek, ikona
-- [ ] `samar-theme`: načtení `theme.toml`, výchozí AMOLED téma
-- [ ] Živý reload tématu po uložení souboru
-- [ ] Vestavěný font Liberation Sans jako výchozí, vlastní font z `theme.toml` + fallback
-- [ ] Základní layout: levý panel | editor | pravý panel, měnitelná šířka
+- [x] Iced aplikace: prázdné okno, titulek, ikona
+- [x] `samar-theme`: načtení `theme.toml`, výchozí AMOLED téma
+- [x] Živý reload tématu po uložení souboru
+- [x] Vestavěný font Liberation Sans jako výchozí, vlastní font z `theme.toml` + fallback
+- [x] Základní layout: levý panel | editor | pravý panel, měnitelná šířka
 
 ### 0.3 Prototyp editoru
-- [ ] Rope buffer (`ropey`), vkládání a mazání textu
-- [ ] Kurzor, pohyb šipkami, Home/End, Ctrl+šipky po slovech
-- [ ] Výběr myší i klávesnicí, kopírovat/vyjmout/vložit (Wayland clipboard)
-- [ ] Undo/redo se slučováním souvislých úprav
-- [ ] Česká diakritika přes rozložení `cz (qwerty)`, včetně mrtvých kláves ´ a ˇ
-- [ ] Sazba přes cosmic-text, zalamování řádků, scroll
-- [ ] Benchmark: psaní v souboru s 10 000 řádky
+- [x] Rope buffer (`ropey`), vkládání a mazání textu
+- [x] Kurzor, pohyb šipkami, Home/End, Ctrl+šipky po slovech
+- [x] Výběr myší i klávesnicí, kopírovat/vyjmout/vložit (Wayland clipboard)
+- [x] Undo/redo se slučováním souvislých úprav
+- [x] Česká diakritika přes rozložení `cz (qwerty)`, včetně mrtvých kláves ´ a ˇ
+- [x] Sazba přes cosmic-text, zalamování řádků, scroll
+- [x] Benchmark: psaní v souboru s 10 000 řádky
 
 **Hotovo, když** okno s černo-zeleným tématem jde otevřít, dá se v něm psát česky a undo funguje.
 
@@ -38,41 +38,41 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 ## Fáze 1: Vault a navigace
 
 ### 1.1 Vault
-- [ ] Otevření složky jako vaultu, seznam nedávných vaultů
-- [ ] `.samar/` konfigurace: `config.toml`, `theme.toml`, `templates/`, `scripts/`, `extensions/`, `cache/`
-- [ ] Čtení a zápis `.md`, atomický zápis (temp soubor + rename)
-- [ ] Autosave s debounce
-- [ ] Watcher (`notify`): změny z jiných programů, přejmenování, mazání
-- [ ] Detekce konfliktu: soubor změněn na disku i v editoru
+- [x] Otevření složky jako vaultu, seznam nedávných vaultů
+- [x] `.samar/` konfigurace: `config.toml`, `theme.toml`, `templates/`, `scripts/`, `extensions/`, `cache/`
+- [x] Čtení a zápis `.md`, atomický zápis (temp soubor + rename)
+- [x] Autosave s debounce
+- [x] Watcher (`notify`): změny z jiných programů, přejmenování, mazání
+- [x] Detekce konfliktu: soubor změněn na disku i v editoru
 
 ### 1.2 Index
-- [ ] `samar-md`: parser CommonMark + GFM s pozicemi
-- [ ] Rozšíření parseru: wikilinky `[[ ]]`, embedy `![[ ]]`, tagy `#tag/vnořený`, frontmatter
-- [ ] SQLite schéma: `files`, `links`, `tags`, `props`, `tasks`, `fts`
-- [ ] Inkrementální indexace (mtime + velikost), paralelně (rayon)
-- [ ] Index na pozadí bez blokování UI, průběh ve stavovém řádku
-- [ ] Benchmark: studený start < 300 ms u 1000 poznámek
+- [x] `samar-md`: parser CommonMark + GFM s pozicemi
+- [x] Rozšíření parseru: wikilinky `[[ ]]`, embedy `![[ ]]`, tagy `#tag/vnořený`, frontmatter
+- [x] SQLite schéma: `files`, `links`, `tags`, `props`, `tasks`, `fts`
+- [x] Inkrementální indexace (mtime + velikost), paralelně (rayon)
+- [x] Index na pozadí bez blokování UI, průběh ve stavovém řádku
+- [x] Benchmark: studený start < 300 ms u 1000 poznámek
 
 ### 1.3 Strom souborů
-- [ ] Strom složek a souborů, rozbalování, řazení
-- [ ] Vytvořit, přejmenovat, smazat (do koše), přesunout
-- [ ] Drag & drop ve stromu
-- [ ] Při přejmenování nebo přesunu se aktualizují odkazy ve všech poznámkách
-- [ ] Ikony souborů a složek (Iconize)
-- [ ] Barvy souborů a složek (File Color)
-- [ ] Kontextové menu
+- [x] Strom složek a souborů, rozbalování, řazení
+- [x] Vytvořit, přejmenovat, smazat (do koše), přesunout
+- [x] Drag & drop ve stromu
+- [x] Při přejmenování nebo přesunu se aktualizují odkazy ve všech poznámkách
+- [x] Ikony souborů a složek (Iconize)
+- [x] Barvy souborů a složek (File Color)
+- [x] Kontextové menu
 
 ### 1.4 Navigace
-- [ ] Taby, pracovní historie zpět/vpřed (myš button8/9)
-- [ ] Rozdělení editoru (split vertikálně i horizontálně)
-- [ ] Quick switcher (Ctrl+O), fuzzy hledání
-- [ ] Paleta příkazů (Ctrl+P)
-- [ ] Fulltext (Ctrl+Shift+F): tolerance překlepů, náhled výsledků, zvýraznění shody (Omnisearch)
-- [ ] Domovská záložka s vyhledáváním (Home tab)
-- [ ] Homepage při startu
-- [ ] Nedávné soubory
-- [ ] Záložky
-- [ ] Klávesové zkratky konfigurovatelné v `config.toml`
+- [x] Taby, pracovní historie zpět/vpřed (myš button8/9)
+- [x] Rozdělení editoru (split vertikálně i horizontálně)
+- [x] Quick switcher (Ctrl+O), fuzzy hledání
+- [x] Paleta příkazů (Ctrl+P)
+- [x] Fulltext (Ctrl+Shift+F): tolerance překlepů, náhled výsledků, zvýraznění shody (Omnisearch)
+- [x] Domovská záložka s vyhledáváním (Home tab)
+- [x] Homepage při startu
+- [x] Nedávné soubory
+- [x] Záložky
+- [x] Klávesové zkratky konfigurovatelné v `config.toml`
 
 ### 1.5 Moduly
 - [x] Trait `Module`, `Manifest` (id, název, popis, závislosti, výchozí stav), `ModuleCtx`
@@ -102,19 +102,19 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 ## Fáze 2: Editor
 
 ### 2.1 Zdrojový režim
-- [ ] Zvýraznění Markdown syntaxe
-- [ ] Inkrementální parsing jen změněného bloku
-- [ ] Pokračování seznamů a citací na Enter, odsazení Tab/Shift+Tab
-- [ ] Párování závorek a uvozovek, obalení výběru (`**`, `==`, `` ` ``)
-- [ ] Hledat a nahradit v poznámce (regex)
-- [ ] Více kurzorů
+- [x] Zvýraznění Markdown syntaxe
+- [x] Inkrementální zvýraznění: přepočítá se od změněného řádku, dokud se stav na konci řádku mění
+- [x] Pokračování seznamů a citací na Enter, odsazení Tab/Shift+Tab
+- [x] Párování závorek a uvozovek, obalení výběru (`**`, `==`, `` ` ``)
+- [x] Hledat a nahradit v poznámce (regex)
+- [x] Více kurzorů
 
 ### 2.2 Live Preview
-- [ ] Skrývání syntaxe mimo řádek s kurzorem (tučné, kurzíva, odkazy, nadpisy)
-- [ ] Inline obrázky
-- [ ] Blokové widgety na místě, na klik se rozbalí do zdroje
-- [ ] Zaškrtávací políčka úkolů klikatelná
-- [ ] Callouty `> [!note]`, sbalitelné
+- [x] Skrývání syntaxe mimo řádek s kurzorem (tučné, kurzíva, odkazy, nadpisy)
+- [x] Inline obrázky
+- [x] Blokové widgety na místě, na klik se rozbalí do zdroje
+- [x] Zaškrtávací políčka úkolů klikatelná
+- [x] Callouty `> [!note]`, sbalitelné
 
 ### 2.3 Režim čtení
 - [x] Plně vykreslený dokument: Live Preview bez kurzoru a bez rozbalování do zdroje (stejná sazba,
@@ -162,6 +162,7 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Folder notes: klik na složku otevře její poznámku (Folder Note)
 
 **Hotovo, když** se dá Samar používat na každodenní psaní místo Obsidianu (bez úkolů, skriptů a diagramů).
+Zatím nesplněno: ověří se týdenním používáním v milníku Revize (#231).
 
 ---
 
@@ -279,6 +280,8 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Interaktivní mapy s vlastním obrázkem jako podkladem (Leaflet)
 
 **Hotovo, když** se všech 306 mermaid bloků z vaultu vykreslí nativně.
+Ověřeno jen na 16 ukázkových blocích ve `fixtures/vault/Mermaid.md` (testy); 306 bloků ze skutečného
+vaultu v repozitáři nejsou a jejich vykreslení ověřeno není.
 
 ---
 
@@ -289,6 +292,8 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Radar: poznámky podle témat a priority (Radar)
 
 **Hotovo, když** graf vaultu je plynulý (60 fps) i při 1000 uzlech.
+Ověřen jen jeden krok rozvržení pro 1000 uzlů pod 16 ms (test v `samar-graph`); plynulost kreslení
+ve skutečném okně změřena není.
 
 ---
 
@@ -300,6 +305,8 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] PDF a EPUB čtečka s anotacemi uloženými v Markdownu (Annotator)
 
 **Hotovo, když** se 8 existujících Excalidraw kreseb otevře a dá se v nich kreslit.
+Ověřeno testem `samar-canvas/tests/fixtures.rs` (8 kreseb se otevře, kreslí a znovu načte); zpětné
+otevření upravené kresby v Obsidianu ověřeno není.
 
 ---
 
@@ -314,18 +321,20 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 
 ## Fáze 10: Android
 
-- [x] Build Iced aplikace pro Android (aarch64), podepsané APK (sestavení a podpis ověřeny, spuštění na telefonu ne; ADR 0041)
-- [ ] Přístup k vaultu (úložiště aplikace / SAF)
+- [x] Build Iced aplikace pro Android (aarch64), podepsané APK, spuštění ověřené na tabletu i telefonu (ADR 0041)
+- [ ] Přístup k vaultu (úložiště aplikace / SAF): vault v úložišti aplikace funguje, SAF chybí
 - [x] Mobilní layout: šuplík se stromem, jeden panel
-- [ ] Dotykový editor: výběr textu, kontextové menu, lišta nad klávesnicí
-- [ ] IME: softwarová klávesnice, preedit, našeptávač (na desktopu ověřit i s fcitx5)
+- [x] Dotykový editor: výběr textu, kontextové menu, lišta nad klávesnicí (#203)
+- [ ] IME: softwarová klávesnice, preedit, našeptávač (na Androidu hotové, ADR 0042; na desktopu
+  ověřit s fcitx5, #34)
 - [x] Gesta (swipe mezi panely)
 
 ---
 
 ## Fáze 11: Synchronizace
 
-- [x] WebDAV klient (Nextcloud na Xia přes Tailscale) (Remotely Save)
+- [x] WebDAV klient (Remotely Save); testy běží proti lokálnímu serveru, se skutečným Nextcloudem
+  ověřeno není
 - [x] Inkrementální sync podle hashů a mtime
 - [x] Řešení konfliktů (3-way merge textu, jinak kopie souboru)
 - [x] Sync na pozadí, stav v UI
@@ -340,6 +349,6 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 
 - [x] Testy parseru a indexu proti `fixtures/vault/`
 - [x] Benchmarky: start, otevření poznámky, latence psaní, fulltext
-- [ ] Profilování paměti (cíl < 100 MB v klidu): postup v `docs/PERFORMANCE.md`, neměřeno (chybí okno)
+- [x] Profilování paměti (cíl < 100 MB v klidu): release v okně 96–100 MB, na hraně cíle (`docs/PERFORMANCE.md`)
 - [x] Balíček pro Arch (PKGBUILD), AppImage: `packaging/`, AppImage sestavuje CI na Ubuntu 22.04 (`.github/workflows/appimage.yml`)
 - [x] Uživatelská dokumentace
