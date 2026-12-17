@@ -14,7 +14,8 @@ Odkazy zapsané relativně k poznámce se rozpoznají a při přesunu souboru z�
 
 ## Bloky pluginů
 
-Dotazy Dataview Samar nevykonává. Zůstanou kódem s poznámkou u názvu jazyka:
+Bloky Dataview se vykreslí beze změny souboru (modul Deklarativní bloky). Dotaz DQL běží jako
+blok `query`, klauzule smí být i za sebou na jednom řádku:
 
 ```dataview
 TABLE file.mtime AS "Změněno"
@@ -22,8 +23,23 @@ FROM "Projekty"
 SORT file.mtime DESC
 ```
 
+```dataview
+LIST WITHOUT ID file.name FROM #projekt WHERE contains(file.tags, "#stav/aktivni") LIMIT 5
+```
+
+Skript `dataviewjs` má funkce `dv.pages`, `dv.current`, `dv.header`, `dv.list`, `dv.table`, `dv.el`,
+`dv.fileLink` a `dv.container`:
+
 ```dataviewjs
+dv.header(3, "Projekty")
 dv.list(dv.pages("#projekt").file.name)
+dv.table(["Poznámka", "Priorita"], dv.pages('"Projekty"').sort(p => p.file.name).map(p => [p.file.link, p.priority]))
+```
+
+Co Samar nemá, ohlásí v bloku chybou (`GROUP BY`, `FLATTEN`, `TASK`, jiné `dv.*`):
+
+```dataview
+TABLE stav FROM "Projekty" GROUP BY stav
 ```
 
 Příkazy Templateru se ukážou jako kód: <% tp.date.now("YYYY-MM-DD") %>. Vlastní šablony Samaru

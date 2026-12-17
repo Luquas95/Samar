@@ -26,7 +26,11 @@ Ze Syncthingu nebo Nextcloudu jde vynechat ještě `.samar/history` a `.samar/re
 
 Vault z Obsidianu se otevře beze změny. Ze souboru `.obsidian/app.json` se převezme složka příloh,
 umístění nových poznámek a tvar nových odkazů (Nastavení → Soubory má přednost). Relativní
-odkazy `[x](../složka/x.md)` fungují a přesun je opraví. Bloky Dataview a příkazy Templateru
+odkazy `[x](../složka/x.md)` fungují a přesun je opraví. Bloky Dataview se vykreslí bez přepsání
+souboru (modul Deklarativní bloky): ` ```dataview ` umí `TABLE`/`LIST` (i `WITHOUT ID`), `FROM`,
+`WHERE`, `SORT` a `LIMIT`, ` ```dataviewjs ` funkce `dv.pages`, `dv.current`, `dv.page`, `dv.el`,
+`dv.header`, `dv.paragraph`, `dv.list`, `dv.table`, `dv.fileLink` a `dv.container`. Co Samar
+nemá (`GROUP BY`, `FLATTEN`, `TASK`, jiné `dv.*`), ohlásí v bloku chybou. Příkazy Templateru
 `<% … %>` Samar nevykonává, ukáže je jako kód.
 
 ## Základy
