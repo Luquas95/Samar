@@ -163,7 +163,7 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
 - **Implementace** ([ADR 0025](adr/0025-schema-nastaveni-vrstvy-a-migrace.md)):
   `samar_core::settings` (schéma `Setting`, vrstvy `Layers`, `write_value`, `validate`,
   `migrate`), okno `app/settings.rs`. Volby jádra: `homepage`, `editor.mode`, `editor.indent`,
-  `editor.line-width`, `editor.autosave-delay`,
+  `editor.line-width`, `editor.wrap`, `editor.autosave-delay`,
   `formatting.colored-tags`, `formatting.default-highlight`, `new-notes.location`, `new-notes.link-format`,
   `new-notes.folder`; volby modulů registruje modul
   (`ModuleCtx::setting`): `tasks.*`, `pomodoro.*`, `links.preview-delay`, `folder-notes.*`,

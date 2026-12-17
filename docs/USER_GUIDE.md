@@ -122,7 +122,10 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 - **Zkratky** se mění v sekci `[keys]` (název akce = zkratka, např. `graph-view = "Ctrl+Shift+G"`).
 - **Téma:** AMOLED černá a zelená nebo Světlé, písma a barvy v sekci Vzhled (zapisuje se do
   `.samar/theme.toml`); ruční úprava souboru se projeví živě.
-- **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku a zpoždění automatického uložení.
+- **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku, zalamování řádků a zpoždění
+  automatického uložení. Po vypnutí **Zalamování řádků** (`[editor] wrap = false`) zůstanou dlouhé
+  řádky, tabulky a bloky kódu na jednom řádku a editor roluje do strany: Shift+kolečko, vodorovný
+  pohyb na touchpadu nebo posuvník u spodního okraje; kurzor se drží v zorném poli.
 - **Seznamy** (lišta, pravidla editoru a šablon, stavy úkolů, rozšíření) se upravují jako TOML přímo v okně.
 - **Vzhled, Editor a Soubory** v Nastavení: písmo a velikost UI i editoru, barvy a téma, šířka řádku,
   odsazení, interval ukládání, umístění nových poznámek a tvar odkazů (wikilink / Markdown).
