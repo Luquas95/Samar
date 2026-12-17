@@ -136,11 +136,23 @@ mod tests {
             .find(|status| status.symbol == "~")
             .expect("vlastní stav");
         assert_eq!(
-            (custom.name.as_str(), custom.kind.as_str(), custom.next.as_str()),
+            (
+                custom.name.as_str(),
+                custom.kind.as_str(),
+                custom.next.as_str()
+            ),
             ("Čeká", "in-progress", "x")
         );
-        assert!(info.task_statuses.iter().any(|s| s.symbol == "x" && s.kind == "done"));
-        assert!(info.warnings.iter().any(|w| w.contains("nesmysl")), "{:?}", info.warnings);
+        assert!(
+            info.task_statuses
+                .iter()
+                .any(|s| s.symbol == "x" && s.kind == "done")
+        );
+        assert!(
+            info.warnings.iter().any(|w| w.contains("nesmysl")),
+            "{:?}",
+            info.warnings
+        );
     }
 
     #[test]

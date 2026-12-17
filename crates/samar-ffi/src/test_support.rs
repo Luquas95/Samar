@@ -47,6 +47,8 @@ impl TestVault {
 
 impl std::fmt::Debug for TestVault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TestVault").field("root", &self.root).finish()
+        f.debug_struct("TestVault")
+            .field("root", &self.root)
+            .finish()
     }
 }

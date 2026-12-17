@@ -63,7 +63,8 @@ pub fn write_setting(
         return Err(FfiError::invalid("Chybí klíč volby."));
     }
     let value = value_of(value)?;
-    write_value(&path, key, value.as_ref()).map_err(|error| FfiError::new(ErrorCode::Config, error))?;
+    write_value(&path, key, value.as_ref())
+        .map_err(|error| FfiError::new(ErrorCode::Config, error))?;
     Ok(state.reload_config())
 }
 
@@ -79,10 +80,18 @@ mod tests {
         write_setting(&vault.state, "vault", "tasks.done-date", &value).expect("zápis");
         let config = read_config(&vault.state, "vault").expect("čtení");
         assert_eq!(config["tasks"]["done-date"], serde_json::json!(false));
-        write_setting(&vault.state, "global", "sync.url", &serde_json::json!("https://x.example"))
-            .expect("globální");
+        write_setting(
+            &vault.state,
+            "global",
+            "sync.url",
+            &serde_json::json!("https://x.example"),
+        )
+        .expect("globální");
         let merged = read_config(&vault.state, "merged").expect("sloučené");
-        assert_eq!(merged["sync"]["url"], serde_json::json!("https://x.example"));
+        assert_eq!(
+            merged["sync"]["url"],
+            serde_json::json!("https://x.example")
+        );
         assert!(write_setting(&vault.state, "jinde", "a", &value).is_err());
         assert!(value_of(&serde_json::json!([1])).is_err());
     }

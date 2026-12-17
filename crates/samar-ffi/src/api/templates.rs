@@ -200,7 +200,11 @@ mod tests {
         assert!(!day.exists);
         assert_eq!(day.template.as_deref(), Some("Den"));
         vault.write("Deník/2026-12-17.md", "");
-        assert!(periodic_note(&vault.state, "day", "2026-12-17").expect("den").exists);
+        assert!(
+            periodic_note(&vault.state, "day", "2026-12-17")
+                .expect("den")
+                .exists
+        );
 
         let week = periodic_note(&vault.state, "week", "2026-12-17").expect("týden");
         assert_eq!(week.path, "2026-W51.md");

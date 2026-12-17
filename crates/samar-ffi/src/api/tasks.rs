@@ -5,9 +5,7 @@ use samar_core::{TaskOptions, TextFormat};
 use samar_md::{NewInstance, StatusKind, TaskStatus, TaskStatuses, ToggleOptions};
 use samar_query::tasks::{Context, TaskQuery, task_line, vault_statuses};
 
-use crate::dto::{
-    TaskDto, TaskGroupDto, TaskQueryResult, TaskStatusDto, TextEditDto,
-};
+use crate::dto::{TaskDto, TaskGroupDto, TaskQueryResult, TaskStatusDto, TextEditDto};
 use crate::error::{ErrorCode, FfiError, FfiResult};
 use crate::handle::{VaultState, lock};
 use crate::text::{line_range, parse_date, utf16_at};
@@ -56,7 +54,12 @@ fn settings(state: &VaultState, today: NaiveDate) -> (TaskStatuses, ToggleOption
 
 /// `toggleTask()`: přepne úkol na řádku `line` textu z editoru (další stav podle vaultu,
 /// datum dokončení, nová instance opakovaného úkolu). `None` = na řádku není úkol.
-pub fn toggle_task(state: &VaultState, text: &str, line: usize, today: &str) -> FfiResult<Option<TextEditDto>> {
+pub fn toggle_task(
+    state: &VaultState,
+    text: &str,
+    line: usize,
+    today: &str,
+) -> FfiResult<Option<TextEditDto>> {
     let (statuses, options) = settings(state, parse_date(today)?);
     let Some(range) = line_range(text, line) else {
         return Ok(None);
@@ -120,7 +123,12 @@ pub fn toggle_task_in_file(
 
 /// `runTaskQuery()`: dotaz `tasks` (jazyk pluginu Tasks) nad úkoly z indexu. `note` = poznámka
 /// s blokem (pro `{{query.file.path}}`), u obrazovky Úkoly `null`.
-pub fn run_query(state: &VaultState, source: &str, note: Option<&str>, today: &str) -> FfiResult<TaskQueryResult> {
+pub fn run_query(
+    state: &VaultState,
+    source: &str,
+    note: Option<&str>,
+    today: &str,
+) -> FfiResult<TaskQueryResult> {
     let today = parse_date(today)?;
     let (statuses, _) = settings(state, today);
     let tasks = lock(&state.index).tasks(false)?;
@@ -195,7 +203,11 @@ mod tests {
         assert_eq!((edit.start, edit.end), (5, 23));
         assert!(edit.text.starts_with("- [x] koupit mléko"));
         assert!(edit.text.contains("2026-12-17"));
-        assert!(toggle_task(&vault.state, text, 0, "2026-12-17").expect("bez úkolu").is_none());
+        assert!(
+            toggle_task(&vault.state, text, 0, "2026-12-17")
+                .expect("bez úkolu")
+                .is_none()
+        );
 
         toggle_task_in_file(&vault.state, "a.md", 1, "koupit mléko", "2026-12-17").expect("soubor");
         assert!(vault.read("a.md").contains("- [x] koupit mléko"));
@@ -210,8 +222,13 @@ mod tests {
             ("b.md", "- [ ] druhý\n"),
         ]);
         crate::api::vault::sync_index(&vault.state, false).expect("index");
-        let result = run_query(&vault.state, "not done\ngroup by filename", None, "2026-12-17")
-            .expect("dotaz");
+        let result = run_query(
+            &vault.state,
+            "not done\ngroup by filename",
+            None,
+            "2026-12-17",
+        )
+        .expect("dotaz");
         assert_eq!(result.total, 2);
         assert_eq!(result.groups.len(), 2);
         assert!(result.errors.is_empty());

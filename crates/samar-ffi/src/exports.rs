@@ -23,9 +23,7 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_version<'loc
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
 ) -> JString<'local> {
-    bridge::json(&mut env, |_env| {
-        Ok(api::vault::version())
-    })
+    bridge::json(&mut env, |_env| Ok(api::vault::version()))
 }
 
 #[allow(unsafe_code, non_snake_case)]
@@ -65,9 +63,7 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_vaultInfo<'l
     _class: JClass<'local>,
     handle: jlong,
 ) -> JString<'local> {
-    bridge::json(&mut env, |_env| {
-        api::vault::info(&*handle::get(handle)?)
-    })
+    bridge::json(&mut env, |_env| api::vault::info(&*handle::get(handle)?))
 }
 
 #[allow(unsafe_code, non_snake_case)]
@@ -376,9 +372,7 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_tags<'local>
     _class: JClass<'local>,
     handle: jlong,
 ) -> JString<'local> {
-    bridge::json(&mut env, |_env| {
-        api::links::tags(&*handle::get(handle)?)
-    })
+    bridge::json(&mut env, |_env| api::links::tags(&*handle::get(handle)?))
 }
 
 #[allow(unsafe_code, non_snake_case)]
@@ -479,7 +473,12 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_runTaskQuery
         let source = bridge::string(env, &source)?;
         let note_path = bridge::opt_string(env, &note_path)?;
         let today = bridge::string(env, &today)?;
-        api::tasks::run_query(&*handle::get(handle)?, &source, note_path.as_deref(), &today)
+        api::tasks::run_query(
+            &*handle::get(handle)?,
+            &source,
+            note_path.as_deref(),
+            &today,
+        )
     })
 }
 
@@ -554,8 +553,15 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_renderTempla
         let name = bridge::string(env, &name)?;
         let note_path = bridge::string(env, &note_path)?;
         let now = bridge::string(env, &now)?;
-        let answers_json: std::collections::BTreeMap<String, String> = bridge::from_json(env, &answers_json)?;
-        api::templates::render_template(&*handle::get(handle)?, &name, &note_path, &now, answers_json)
+        let answers_json: std::collections::BTreeMap<String, String> =
+            bridge::from_json(env, &answers_json)?;
+        api::templates::render_template(
+            &*handle::get(handle)?,
+            &name,
+            &note_path,
+            &now,
+            answers_json,
+        )
     })
 }
 

@@ -283,14 +283,22 @@ pub(crate) fn edit_dto(old: &str, edit: &samar_md::TextEdit) -> TextEditDto {
 
 /// `setProperty()`: nastaví vlastnost (`input` = text pole podle typu `kind`; u seznamu položky
 /// oddělené čárkou), `input == null` vlastnost odebere. `None` = beze změny.
-pub fn set_property(text: &str, key: &str, kind: &str, input: Option<&str>) -> FfiResult<Option<TextEditDto>> {
+pub fn set_property(
+    text: &str,
+    key: &str,
+    kind: &str,
+    input: Option<&str>,
+) -> FfiResult<Option<TextEditDto>> {
     let Some(input) = input else {
         return Ok(samar_md::remove_property(text, key).map(|edit| edit_dto(text, &edit)));
     };
     let kind = PropertyKind::parse(kind)
         .ok_or_else(|| FfiError::invalid(format!("Neznámý typ vlastnosti „{kind}“.")))?;
     let value = PropertyValue::from_input(kind, input).ok_or_else(|| {
-        FfiError::invalid(format!("„{input}“ není platná hodnota typu {}.", kind.as_str()))
+        FfiError::invalid(format!(
+            "„{input}“ není platná hodnota typu {}.",
+            kind.as_str()
+        ))
     })?;
     let edit = samar_md::set_property(text, key, &value);
     Ok(Some(edit_dto(text, &edit)))
@@ -341,10 +349,7 @@ mod tests {
             .collect();
         assert_eq!(
             blocks,
-            [
-                ("math", 1, 4, "\\frac{a}{b}\n+ c"),
-                ("math", 5, 7, "x^2"),
-            ]
+            [("math", 1, 4, "\\frac{a}{b}\n+ c"), ("math", 5, 7, "x^2"),]
         );
         let open = result.lines.iter().find(|l| l.line == 1).expect("ohrada");
         assert_eq!(open.block.as_deref(), Some("fence-open"));

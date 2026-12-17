@@ -63,8 +63,8 @@ impl VaultState {
         if root.trim().is_empty() {
             return Err(FfiError::invalid("Chybí cesta k vaultu."));
         }
-        let vault =
-            Vault::open(std::path::Path::new(root))?.with_cache_base(std::path::Path::new(cache_base))?;
+        let vault = Vault::open(std::path::Path::new(root))?
+            .with_cache_base(std::path::Path::new(cache_base))?;
         let global_config = PathBuf::from(global_config);
         let loaded = LoadedConfig::load(&vault, &global_config);
         let mut index = Index::open(&vault)?;

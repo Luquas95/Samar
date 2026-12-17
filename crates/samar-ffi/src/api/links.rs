@@ -18,7 +18,11 @@ fn kind_name(kind: &LinkKind) -> &'static str {
 }
 
 /// `suggestLinks()`: cíle pro `[[dotaz` (poznámky a aliasy), nejlepší první.
-pub fn suggest_links(state: &VaultState, query: &str, limit: usize) -> FfiResult<Vec<LinkSuggestion>> {
+pub fn suggest_links(
+    state: &VaultState,
+    query: &str,
+    limit: usize,
+) -> FfiResult<Vec<LinkSuggestion>> {
     let found = lock(&state.index).suggest_notes(query, limit)?;
     Ok(found
         .into_iter()
@@ -40,10 +44,12 @@ pub fn suggest_tags(state: &VaultState, query: &str, limit: usize) -> FfiResult<
         tags.truncate(limit);
         return Ok(tags.into_iter().map(tag_dto).collect());
     }
-    Ok(samar_core::rank(query, tags, |tag| tag.name.as_str(), limit)
-        .into_iter()
-        .map(|(tag, _)| tag_dto(tag))
-        .collect())
+    Ok(
+        samar_core::rank(query, tags, |tag| tag.name.as_str(), limit)
+            .into_iter()
+            .map(|(tag, _)| tag_dto(tag))
+            .collect(),
+    )
 }
 
 fn tag_dto(tag: samar_index::TagCount) -> TagCountDto {
@@ -55,7 +61,11 @@ fn tag_dto(tag: samar_index::TagCount) -> TagCountDto {
 
 /// `tags()`: všechny tagy s počtem poznámek, abecedně.
 pub fn tags(state: &VaultState) -> FfiResult<Vec<TagCountDto>> {
-    Ok(lock(&state.index).tags()?.into_iter().map(tag_dto).collect())
+    Ok(lock(&state.index)
+        .tags()?
+        .into_iter()
+        .map(tag_dto)
+        .collect())
 }
 
 /// `notesWithTag()`: poznámky s tagem nebo jeho podtagem.
@@ -111,7 +121,12 @@ pub fn outgoing(state: &VaultState, path: &str) -> FfiResult<Vec<OutgoingLinkDto
 }
 
 /// `linkAt()`: odkaz pod kurzorem (`cursor` v UTF-16) v textu poznámky `path` a kam vede.
-pub fn link_at(state: &VaultState, path: &str, text: &str, cursor: usize) -> FfiResult<Option<LinkTarget>> {
+pub fn link_at(
+    state: &VaultState,
+    path: &str,
+    text: &str,
+    cursor: usize,
+) -> FfiResult<Option<LinkTarget>> {
     let document = samar_md::parse(text);
     let Some(link) = samar_md::link_at(&document, byte_at(text, cursor)) else {
         return Ok(None);
@@ -158,10 +173,17 @@ mod tests {
             .expect("pod kurzorem");
         assert_eq!(target.resolved.as_deref(), Some("a.md"));
         assert_eq!((target.start, target.end), (9, 14));
-        assert!(link_at(&vault.state, "b.md", text, 1).expect("bez odkazu").is_none());
+        assert!(
+            link_at(&vault.state, "b.md", text, 1)
+                .expect("bez odkazu")
+                .is_none()
+        );
 
         let tags = suggest_tags(&vault.state, "proj", 5).expect("tagy");
         assert_eq!(tags[0].name, "projekt");
-        assert_eq!(notes_with_tag(&vault.state, "projekt").expect("poznámky"), ["a.md"]);
+        assert_eq!(
+            notes_with_tag(&vault.state, "projekt").expect("poznámky"),
+            ["a.md"]
+        );
     }
 }
