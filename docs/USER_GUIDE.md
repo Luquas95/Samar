@@ -28,9 +28,10 @@ Vault z Obsidianu se otevře beze změny. Ze souboru `.obsidian/app.json` se př
 umístění nových poznámek a tvar nových odkazů (Nastavení → Soubory má přednost). Relativní
 odkazy `[x](../složka/x.md)` fungují a přesun je opraví. Bloky Dataview se vykreslí bez přepsání
 souboru (modul Deklarativní bloky): ` ```dataview ` umí `TABLE`/`LIST` (i `WITHOUT ID`), `FROM`,
-`WHERE`, `SORT` a `LIMIT`, ` ```dataviewjs ` funkce `dv.pages`, `dv.current`, `dv.page`, `dv.el`,
+`WHERE`, `SORT`, `GROUP BY` (s `key` a `rows`, např. `rows.file.link`), `FLATTEN` a `LIMIT`
+v pořadí zápisu, ` ```dataviewjs ` funkce `dv.pages`, `dv.current`, `dv.page`, `dv.el`,
 `dv.header`, `dv.paragraph`, `dv.list`, `dv.table`, `dv.fileLink` a `dv.container`. Co Samar
-nemá (`GROUP BY`, `FLATTEN`, `TASK`, jiné `dv.*`), ohlásí v bloku chybou. Příkazy Templateru
+nemá (`TASK`, `CALENDAR`, jiné `dv.*`), ohlásí v bloku chybou. Příkazy Templateru
 `<% … %>` Samar nevykonává, ukáže je jako kód.
 
 ## Základy

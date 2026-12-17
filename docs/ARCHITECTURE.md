@@ -402,7 +402,7 @@ ui.table(["Poznámka", "Stav"], pages.map(p => [ui.link(p), p.tag("stav/")]));
   (bar/line/pie), `ui.input` a `ui.button` (obsluha s `open()`, `setState()`, `run()`). Editor
   je kreslí dekoracemi (`editor_view/state/script_ui.rs`), grafy přes tiny-skia.
 - **Deklarativní bloky** ([ADR 0031](adr/0031-deklarativni-bloky.md)): `query` (Dataview DQL:
-  TABLE/LIST/CARDS, FROM, WHERE, SORT, LIMIT), `base` (Obsidian Bases: filtry, vzorce, pohledy),
+  TABLE/LIST/CARDS, FROM a kroky WHERE, SORT, GROUP BY, FLATTEN, LIMIT v pořadí zápisu), `base` (Obsidian Bases: filtry, vzorce, pohledy),
   `progress`, `heatmap`, `button`; `samar_script::compile` je přeloží na JS a běží jako `samar-js`.
 - Skript **nemá DOM**. Vrací popis UI (`ui.table`, `ui.list`, `ui.progress`, `ui.grid`,
   `ui.chart`, `ui.heatmap`, `ui.input`…), který Samar nativně vykreslí.
