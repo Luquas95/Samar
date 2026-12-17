@@ -379,8 +379,8 @@ const DQL_CLAUSES: [&str; 10] = [
 ];
 
 /// Blok `dataview` (DQL z Obsidianu): klauzule se rozdělí na řádky (DQL je smí psát i za
-/// sebou na jednom řádku) a přeloží jako `query`. `TASK`, `CALENDAR`, `GROUP BY` a `FLATTEN`
-/// Samar nemá: chyba to řekne a blok se ukáže jako kód.
+/// sebou na jednom řádku) a přeloží jako `query`. `TASK` a `CALENDAR` Samar nemá: chyba to
+/// řekne a blok se ukáže jako kód.
 fn dataview(source: &str) -> Result<Value, CompileError> {
     // (řádek bloku od 1, text klauzule)
     let mut clauses: Vec<(usize, String)> = Vec::new();
@@ -426,8 +426,6 @@ fn dataview(source: &str) -> Result<Value, CompileError> {
         let unsupported = match word {
             "task" => Some("TASK: úkoly ukáže blok ```tasks"),
             "calendar" => Some("CALENDAR Samar nemá"),
-            "group" => Some("GROUP BY Samar zatím nemá"),
-            "flatten" => Some("FLATTEN Samar zatím nemá"),
             _ => None,
         };
         if let Some(message) = unsupported {
@@ -443,15 +441,29 @@ fn dataview(source: &str) -> Result<Value, CompileError> {
     })
 }
 
-/// Dotaz `query`: `TABLE|LIST|CARDS pole…`, `FROM`, `WHERE`, `SORT`, `LIMIT` (každá klauzule
-/// na vlastním řádku nebo za sebou; velikost písmen klíčových slov nehraje roli).
+/// `výraz [AS jméno]` z `GROUP BY` a `FLATTEN`: jméno musí být identifikátor.
+fn named(text: &str) -> Result<(String, Option<String>), String> {
+    let lower = text.to_lowercase();
+    if let Some(at) = lower.rfind(" as ") {
+        let name = text[at + 4..].trim();
+        if !name.is_empty()
+            && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+            && !name.starts_with(|c: char| c.is_ascii_digit())
+        {
+            return Ok((expression(text[..at].trim())?, Some(name.to_owned())));
+        }
+    }
+    Ok((expression(text.trim())?, None))
+}
+
+/// Dotaz `query`: `TABLE|LIST|CARDS pole…`, `FROM` a kroky `WHERE`, `SORT`, `GROUP BY`,
+/// `FLATTEN`, `LIMIT` (každá klauzule na vlastním řádku nebo za sebou; velikost písmen klíčových
+/// slov nehraje roli). Kroky se vykonají v pořadí zápisu, jako v Dataview.
 fn query(source: &str) -> Result<Value, CompileError> {
     let mut kind = None;
     let mut fields = Vec::new();
     let mut from = String::new();
-    let mut filters = Vec::new();
-    let mut sort = Vec::new();
-    let mut limit = Value::Null;
+    let mut steps = Vec::new();
     let mut without_id = false;
     for (index, raw) in source.lines().enumerate() {
         let line = raw.trim();
@@ -477,8 +489,32 @@ fn query(source: &str) -> Result<Value, CompileError> {
                 }
             }
             "from" => from = sources(rest).map_err(|m| error(at, m))?,
-            "where" => filters.push(expression(rest).map_err(|m| error(at, m))?),
+            "where" => {
+                let expr = expression(rest).map_err(|m| error(at, m))?;
+                steps.push(json!({ "op": "where", "expr": expr }));
+            }
+            "group" => {
+                let by = rest
+                    .get(..2)
+                    .filter(|head| head.eq_ignore_ascii_case("by"))
+                    .map(|_| rest[2..].trim())
+                    .filter(|by| !by.is_empty())
+                    .ok_or_else(|| error(at, "GROUP BY: chybí výraz, podle kterého seskupit"))?;
+                let (expr, name) = named(by).map_err(|m| error(at, m))?;
+                // Nadpis sloupce skupiny: jméno z AS, jinak výraz, jak ho autor napsal.
+                let label = name.clone().unwrap_or_else(|| by.to_owned());
+                steps.push(json!({ "op": "group", "expr": expr, "name": name, "label": label }));
+            }
+            "flatten" => {
+                if rest.is_empty() {
+                    return Err(error(at, "FLATTEN: chybí výraz"));
+                }
+                let (expr, name) = named(rest).map_err(|m| error(at, m))?;
+                let name = name.unwrap_or_else(|| rest.trim().to_owned());
+                steps.push(json!({ "op": "flatten", "expr": expr, "name": name }));
+            }
             "sort" => {
+                let mut keys = Vec::new();
                 for part in split_top(rest) {
                     let lower = part.to_lowercase();
                     let (expr, desc) = if let Some(e) = lower.strip_suffix(" desc") {
@@ -489,20 +525,21 @@ fn query(source: &str) -> Result<Value, CompileError> {
                         (part.as_str(), false)
                     };
                     let expr = expression(expr.trim()).map_err(|m| error(at, m))?;
-                    sort.push(json!({ "expr": expr, "desc": desc }));
+                    keys.push(json!({ "expr": expr, "desc": desc }));
                 }
+                steps.push(json!({ "op": "sort", "sort": keys }));
             }
             "limit" => {
                 let n: u64 = rest
                     .parse()
                     .map_err(|_| error(at, format!("LIMIT: „{rest}“ není číslo")))?;
-                limit = json!(n);
+                steps.push(json!({ "op": "limit", "limit": n }));
             }
             other => {
                 return Err(error(
                     at,
                     format!(
-                        "neznámá klauzule „{other}“ (TABLE, LIST, CARDS, FROM, WHERE, SORT, LIMIT)"
+                        "neznámá klauzule „{other}“ (TABLE, LIST, CARDS, FROM, WHERE, SORT, GROUP BY, FLATTEN, LIMIT)"
                     ),
                 ));
             }
@@ -515,9 +552,7 @@ fn query(source: &str) -> Result<Value, CompileError> {
         "kind": kind,
         "fields": fields,
         "from": from,
-        "where": filters,
-        "sort": sort,
-        "limit": limit,
+        "steps": steps,
         "withoutId": without_id,
     }))
 }
@@ -656,12 +691,14 @@ mod tests {
         let error = compile("query", "table a\nlimit x").unwrap_err();
         assert_eq!(error.line, Some(2));
         assert!(compile("query", "from \"a\"").is_err());
+        assert!(compile("query", "table a\ngroup by b").is_ok());
         assert!(
-            compile("query", "table a\ngroup by b")
+            compile("query", "table a\ngroup b")
                 .unwrap_err()
                 .message
-                .contains("group")
+                .contains("GROUP BY")
         );
+        assert!(compile("query", "table a\nflatten").is_err());
     }
 
     #[test]
