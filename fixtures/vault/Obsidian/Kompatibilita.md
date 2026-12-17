@@ -36,10 +36,27 @@ dv.list(dv.pages("#projekt").file.name)
 dv.table(["Poznámka", "Priorita"], dv.pages('"Projekty"').sort(p => p.file.name).map(p => [p.file.link, p.priority]))
 ```
 
-Co Samar nemá, ohlásí v bloku chybou (`GROUP BY`, `FLATTEN`, `TASK`, jiné `dv.*`):
+`GROUP BY` seskupí poznámky; skupina má `key` a `rows`:
 
 ```dataview
-TABLE stav FROM "Projekty" GROUP BY stav
+TABLE length(rows) AS "Počet", rows.file.link AS "Poznámky"
+FROM #projekt OR "Projekty"
+GROUP BY file.folder AS Složka
+```
+
+`FLATTEN` dá řádek pro každou hodnotu pole:
+
+```dataview
+TABLE WITHOUT ID file.link AS "Poznámka", t AS "Tag"
+FROM #projekt
+FLATTEN file.tags AS t
+SORT t
+```
+
+Co Samar nemá, ohlásí v bloku chybou (`TASK`, `CALENDAR`, jiné `dv.*`):
+
+```dataview
+CALENDAR file.mtime FROM "Projekty"
 ```
 
 Příkazy Templateru se ukážou jako kód: <% tp.date.now("YYYY-MM-DD") %>. Vlastní šablony Samaru

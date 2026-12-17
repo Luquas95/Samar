@@ -48,4 +48,4 @@ Issue 5.3 chce bloky bez psaní JS: `query` (tabulka, seznam, karty nad indexem 
 
 - Výrazy umí víc než DQL (jakýkoli JS výraz), ale chyba v nich je chyba JS.
 - Soubory `.base` se zatím neotevírají; pohled se píše do bloku ` ```base ` v poznámce.
-- DQL bez `GROUP BY`, `FLATTEN` a `TASK` (úkoly mají blok `tasks`, ADR 0021).
+- DQL bez `TASK` (úkoly mají blok `tasks`, ADR 0021). `GROUP BY` a `FLATTEN` přibyly s ADR 0052.

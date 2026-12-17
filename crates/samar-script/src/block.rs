@@ -951,8 +951,8 @@ ui.button("Denní", { command: "daily-note", set: { n: 0 } });
     fn unsupported_dataview_clauses_explain_themselves() {
         for (source, needle, line) in [
             ("TASK FROM #projekt", "tasks", 1),
-            ("LIST\nFROM #a\nGROUP BY stav", "GROUP BY", 3),
-            ("TABLE x FLATTEN y", "FLATTEN", 1),
+            ("LIST\nFROM #a\nGROUP stav", "GROUP BY", 3),
+            ("TABLE x FLATTEN", "FLATTEN", 1),
             ("LIST FROM [[C]]", "odkazy", 1),
         ] {
             let error = crate::compile("dataview", source).unwrap_err();
@@ -964,6 +964,65 @@ ui.button("Denní", { command: "daily-note", set: { n: 0 } });
         // Chyba v pozdější klauzule ukáže řádek bloku, ne řádek přeloženého dotazu.
         let error = crate::compile("dataview", "LIST\n\nFROM Projekty").unwrap_err();
         assert_eq!(error.line, Some(3));
+    }
+
+    #[test]
+    fn dataview_groups_and_flattens_in_written_order() {
+        // GROUP BY: sloupec skupiny, `rows.file.link` jako odkazy, skupiny seřazené podle klíče.
+        let out = run_language(
+            "dataview",
+            "TABLE rows.file.link AS \"Poznámky\" FROM #projekt GROUP BY stav",
+        );
+        assert_eq!(out.error, None, "{out:?}");
+        let (headers, rows) = table(&out);
+        assert_eq!(headers, ["stav", "Poznámky"]);
+        assert_eq!(rows, [["běží", "B"], ["hotovo", "A"]]);
+
+        let out = run_language(
+            "dataview",
+            "TABLE length(rows) AS \"Počet\"\nGROUP BY length(file.tags) > 0 AS projektove",
+        );
+        assert_eq!(out.error, None, "{out:?}");
+        let (headers, rows) = table(&out);
+        assert_eq!(headers, ["projektove", "Počet"]);
+        assert_eq!(rows, [["ne", "1"], ["ano", "2"]]);
+
+        // Více odkazů v buňce zůstane oddělených čárkou.
+        let out = run_language(
+            "dataview",
+            "TABLE rows.file.link AS \"Poznámky\" GROUP BY file.folder",
+        );
+        let (_, rows) = table(&out);
+        assert_eq!(rows, [["Projekty", "A, B"], ["—", "C"]]);
+
+        // FLATTEN: řádek pro každý tag, další klauzule vidí jednotlivou hodnotu.
+        let out = run_language(
+            "dataview",
+            "LIST WITHOUT ID file.name + \": \" + file.tags FROM #projekt FLATTEN file.tags SORT file.tags",
+        );
+        assert_eq!(out.error, None, "{out:?}");
+        assert_eq!(
+            list_items(&out),
+            [
+                "A: projekt",
+                "B: projekt",
+                "A: stav/hotovo",
+                "B: stav/rozpracováno"
+            ]
+        );
+        let out = run_language(
+            "dataview",
+            "LIST WITHOUT ID t FROM #projekt FLATTEN file.tags AS t WHERE startswith(t, \"stav/\")",
+        );
+        assert_eq!(list_items(&out), ["stav/hotovo", "stav/rozpracováno"]);
+
+        // Kroky po GROUP BY běží nad skupinami; prázdný klíč je poslední.
+        let out = run_language(
+            "dataview",
+            "LIST rows.file.name GROUP BY stav WHERE length(rows) = 1 LIMIT 2",
+        );
+        assert_eq!(out.error, None, "{out:?}");
+        assert_eq!(list_items(&out), ["běží – B", "hotovo – A"]);
     }
 
     #[test]
