@@ -192,14 +192,26 @@ impl Samar {
     }
 
     fn expand_for_export(&self, note: &str, text: &str, depth: usize) -> String {
+        // Stejná kontrola jako v editoru (`Env::blocks` a `Env::extensions`): blok se vyhodnotí,
+        // jen když ho vykresluje zapnutý modul. Vypnutý modul je pojistka uživatele (třeba proti
+        // skriptům z cizího vaultu), takže blok zůstane jako upozornění a zdroj.
+        let blocks = self.modules.blocks();
+        let extensions_on = self.module_on(super::modules::EXTENSIONS);
         let extra: Vec<&str> = self
             .extensions
             .languages
             .iter()
+            .filter(|_| extensions_on)
             .map(String::as_str)
             .collect();
         let mut expand = |special: Special<'_>| match special {
-            Special::Block { language, source } => self.export_block(note, text, language, source),
+            Special::Block { language, source } => {
+                if blocks.contains(language) || extra.contains(&language) {
+                    self.export_block(note, text, language, source)
+                } else {
+                    None
+                }
+            }
             Special::Embed { target } if depth < EMBED_DEPTH => {
                 self.export_embed(note, text, target, depth)
             }
@@ -208,7 +220,8 @@ impl Samar {
         export::expand_blocks(text, &extra, &mut expand)
     }
 
-    /// Markdown výsledku vlastního bloku; `None` = export ukáže upozornění a zdroj.
+    /// Markdown výsledku vlastního bloku, jehož modul je zapnutý (ověří `expand_for_export`);
+    /// `None` = export ukáže upozornění a zdroj.
     fn export_block(
         &self,
         note: &str,
@@ -581,6 +594,60 @@ mod tests {
         assert!(out.contains("$$\nx^2\n$$"), "{out}");
         let html = export::to_html_fragment(&out, &|_: &str| -> Option<Image> { None });
         assert!(html.contains("<blockquote>") && html.contains("Obsah části."), "{html}");
+    }
+
+    /// Vypnutý modul je pojistka: export jeho bloky nevyhodnotí (ani v embedu), skript se
+    /// vůbec nespustí a v exportu zůstane zdroj s upozorněním.
+    #[test]
+    fn blocks_of_disabled_modules_are_not_evaluated_in_export() {
+        use crate::app::modules::{ModuleToggle, SCRIPTS, TASKS};
+        let dir = crate::app::tests::vault_dir(&[
+            ("A.md", "# A\n"),
+            ("B.md", "```samar-js\nui.text('vnořený')\n```\n"),
+        ]);
+        let mut app = crate::app::tests::app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let text = "# A\n\n```samar-js\nui.text('běží')\n```\n\n\
+```dataviewjs\ndv.paragraph('dv')\n```\n\n![[B]]\n\n```tasks\nnot done\n```\n";
+
+        // Zapnuté moduly: bloky se vyhodnotí jako dřív.
+        app.scripts.runs.set(0);
+        let out = app.export_text("A.md", text);
+        assert!(app.scripts.runs.get() > 0, "skripty běžely");
+        assert!(out.contains("\nběží\n"), "výstup skriptu: {out}");
+        assert!(out.contains("> vnořený"), "skript v embedu: {out}");
+        assert!(out.contains("úkol"), "počet úkolů: {out}");
+        assert!(!out.contains("Blok `samar-js`"), "{out}");
+        assert!(!out.contains("Blok `tasks`"), "{out}");
+
+        // Vypnuté Skripty (a s nimi závislé Deklarativní bloky): nic se nespustí.
+        let _ = app.update(Message::ToggleModule(ModuleToggle {
+            id: SCRIPTS,
+            enable: false,
+        }));
+        app.scripts.runs.set(0);
+        let out = app.export_text("A.md", text);
+        assert_eq!(app.scripts.runs.get(), 0, "žádný běh skriptu: {out}");
+        assert!(!out.contains("\nběží\n") && !out.contains("> vnořený"), "{out}");
+        assert!(
+            out.contains("> **Blok `samar-js`:** výsledek se v exportu nevykreslil"),
+            "upozornění: {out}"
+        );
+        assert!(out.contains("```samar-js\nui.text('běží')\n```"), "zdroj: {out}");
+        assert!(out.contains("```dataviewjs\ndv.paragraph('dv')\n```"), "zdroj: {out}");
+        assert!(out.contains("> ```samar-js"), "zdroj v embedu: {out}");
+        assert!(out.contains("úkol"), "úkoly mají vlastní modul: {out}");
+
+        // Vypnuté Úkoly: blok `tasks` zůstane jako zdroj s upozorněním.
+        let _ = app.update(Message::ToggleModule(ModuleToggle {
+            id: TASKS,
+            enable: false,
+        }));
+        let out = app.export_text("A.md", text);
+        assert!(out.contains("> **Blok `tasks`:**"), "upozornění: {out}");
+        assert!(out.contains("```tasks\nnot done\n```"), "zdroj: {out}");
+        assert!(!out.contains("úkol"), "dotaz neproběhl: {out}");
+        assert_eq!(app.scripts.runs.get(), 0);
     }
 
     #[test]
