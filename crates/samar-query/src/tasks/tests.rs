@@ -292,3 +292,93 @@ fn fixture_queries_parse_without_errors() {
     }
     assert!(blocks >= 7);
 }
+
+/// Kopie `fixtures/vault` do dočasné složky (index si zakládá cache, fixtury se nesmí měnit).
+fn fixture_vault() -> tempfile::TempDir {
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).expect("složka");
+        for entry in std::fs::read_dir(from).expect("fixtury") {
+            let entry = entry.expect("položka");
+            let target = to.join(entry.file_name());
+            if entry.file_type().expect("typ").is_dir() {
+                copy(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).expect("kopie");
+            }
+        }
+    }
+    let dir = tempfile::tempdir().expect("dočasná složka");
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vault");
+    copy(&fixtures, dir.path());
+    dir
+}
+
+/// Bloky `tasks` z poznámky: (text dotazu).
+fn task_blocks(text: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut source: Option<String> = None;
+    for line in text.lines() {
+        match (&mut source, line.trim()) {
+            (None, "```tasks") => source = Some(String::new()),
+            (Some(_), "```") => blocks.extend(source.take()),
+            (Some(query), line) => {
+                query.push_str(line);
+                query.push('\n');
+            }
+            (None, _) => {}
+        }
+    }
+    blocks
+}
+
+/// Dotazy z fixtur běží nad úkoly z indexu fixtur a výsledek odpovídá tomu, co dotaz říká.
+#[test]
+fn fixture_queries_return_matching_tasks_from_the_indexed_fixture_vault() {
+    let dir = fixture_vault();
+    let vault = samar_core::Vault::open(dir.path()).expect("vault");
+    let mut index = samar_index::Index::open(&vault).expect("index");
+    index.sync(&vault, &|_| {}).expect("indexace");
+    let tasks = index.tasks(false).expect("úkoly");
+    assert!(
+        tasks.iter().any(|t| t.path == "Úkoly.md") && tasks.iter().any(|t| t.status == 'x'),
+        "fixtury mají otevřené i hotové úkoly"
+    );
+
+    let statuses = TaskStatuses::default();
+    let file = "Dotazy na úkoly.md";
+    let context = Context {
+        today: today(),
+        file: Some(file),
+        statuses: &statuses,
+    };
+    let text = std::fs::read_to_string(dir.path().join(file)).expect("fixtura");
+    let blocks = task_blocks(&text);
+    assert!(blocks.len() >= 6, "{}", blocks.len());
+    for source in &blocks {
+        let query = TaskQuery::parse(source, &context);
+        assert!(query.errors.is_empty(), "{source}: {:?}", query.errors);
+        let result = query.run(&tasks, &context);
+        let found: Vec<&IndexedTask> = result
+            .groups
+            .iter()
+            .flat_map(|g| g.tasks.iter().map(|&i| &tasks[i]))
+            .collect();
+        assert_eq!(found.len(), result.total, "{source}");
+        let first = source.lines().next().unwrap_or_default();
+        if first == "not done" {
+            assert!(found.iter().all(|t| t.status != 'x'), "{source}");
+        }
+        if first == "done" {
+            assert!(found.iter().all(|t| t.status == 'x'), "{source}");
+        }
+        if source.contains("has due date") {
+            assert!(found.iter().all(|t| t.due.is_some()), "{source}");
+        }
+        if source.contains("path includes {{query.file.path}}") {
+            assert!(found.iter().all(|t| t.path == file), "{source}");
+        }
+        if source.contains("limit 10") {
+            assert!(found.len() <= 10, "{source}");
+        }
+    }
+}
