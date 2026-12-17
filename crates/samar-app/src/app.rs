@@ -64,6 +64,8 @@ mod time;
 mod toolbar;
 mod touch_bar;
 pub(crate) mod tree;
+#[cfg(test)]
+mod ui_flows;
 mod views;
 mod zoom;
 
