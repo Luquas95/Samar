@@ -56,6 +56,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0050](0050-kompatibilita-s-obsidianem-a-cache-mimo-vault.md) | Kompatibilita s vaultem z Obsidianu a cache mimo vault | Přijato |
 | [0051](0051-android-kotlin-nad-jadrem-v-rustu.md) | Android: rozhraní v Kotlinu nad jádrem v Rustu | Přijato |
 | [0052](0052-bloky-dataview-a-templater.md) | Bloky Dataview z Obsidianu a Templater | Přijato |
+| [0053](0053-vodorovny-posun-tabulek-a-kodu.md) | Vodorovný posun jednotlivých tabulek a bloků kódu | Přijato |
 
 ## Jak přidat ADR
 
