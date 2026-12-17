@@ -1025,6 +1025,85 @@ ui.button("Denní", { command: "daily-note", set: { n: 0 } });
         assert_eq!(list_items(&out), ["běží – B", "hotovo – A"]);
     }
 
+    /// Bloky `dataview` a `dataviewjs` z fixtury vaultu z Obsidianu se přeloží a spustí.
+    #[test]
+    fn dataview_blocks_of_the_fixture_vault_run() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/vault/Obsidian/Kompatibilita.md"
+        );
+        let text = std::fs::read_to_string(path).expect("fixture");
+        let mut blocks: Vec<(String, String)> = Vec::new();
+        let mut current: Option<(String, String)> = None;
+        for line in text.lines() {
+            match (&mut current, line) {
+                (None, "```dataview" | "```dataviewjs") => {
+                    current = Some((line[3..].to_owned(), String::new()));
+                }
+                (Some(_), "```") => blocks.extend(current.take()),
+                (Some((_, body)), l) => {
+                    body.push_str(l);
+                    body.push('\n');
+                }
+                (None, _) => {}
+            }
+        }
+        let languages: Vec<&str> = blocks.iter().map(|(l, _)| l.as_str()).collect();
+        let expected = [
+            "dataview",
+            "dataview",
+            "dataviewjs",
+            "dataview",
+            "dataview",
+            "dataview",
+        ];
+        assert_eq!(languages, expected);
+        let mut outputs = Vec::new();
+        for (language, source) in &blocks {
+            match crate::compile(language, source) {
+                Ok(script) => {
+                    let out = run(&script);
+                    assert_eq!(out.error, None, "{source}: {out:?}");
+                    outputs.push(out);
+                }
+                // Co Samar nemá, ohlásí chybou (blok CALENDAR).
+                Err(error) => {
+                    assert!(source.starts_with("CALENDAR"), "{source}: {error:?}");
+                    assert!(error.message.contains("CALENDAR"), "{error:?}");
+                }
+            }
+        }
+        assert_eq!(outputs.len(), 5);
+        // TABLE … FROM "Projekty": obě poznámky složky.
+        let (headers, rows) = table(&outputs[0]);
+        assert_eq!(headers.last().map(String::as_str), Some("Změněno"));
+        assert_eq!(rows.len(), 2);
+        // dataviewjs: nadpis, seznam a tabulka.
+        assert!(outputs[2].nodes.contains(&Node::Header {
+            level: 3,
+            text: "Projekty".into()
+        }));
+        assert_eq!(list_items(&outputs[2]), ["A", "B"]);
+        let (headers, rows) = table(&outputs[2]);
+        assert_eq!(headers, ["Poznámka", "Priorita"]);
+        assert_eq!(rows.len(), 2);
+        // GROUP BY se jménem skupiny.
+        let (headers, rows) = table(&outputs[3]);
+        assert_eq!(headers, ["Složka", "Počet", "Poznámky"]);
+        assert_eq!(rows, [["Projekty", "2", "A, B"]]);
+        // FLATTEN: řádek pro každý tag, seřazeno podle tagu.
+        let (headers, rows) = table(&outputs[4]);
+        assert_eq!(headers, ["Poznámka", "Tag"]);
+        let tags: Vec<String> = rows.iter().map(|row| row.join(": ")).collect();
+        let expected = [
+            "A: projekt",
+            "B: projekt",
+            "A: stav/hotovo",
+            "B: stav/rozpracováno",
+        ];
+        assert_eq!(tags, expected);
+    }
+
     #[test]
     fn dataviewjs_runs_over_the_dv_layer() {
         let out = run_language(

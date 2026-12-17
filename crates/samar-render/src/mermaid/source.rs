@@ -3,11 +3,10 @@
 
 use std::sync::LazyLock;
 
-use regex::Regex;
 use serde_json::Value;
 
-use super::Theme;
 use super::svg::Rgb;
+use super::{Pattern, Theme};
 
 /// Předzpracovaný zdroj diagramu.
 #[derive(Debug, Clone)]
@@ -22,10 +21,8 @@ pub(crate) struct Source {
     pub title: Option<String>,
 }
 
-static INIT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?s)%%\{\s*(?:init|initialize)\s*:\s*(\{.*?\})\s*\}%%")
-        .expect("platný regulární výraz")
-});
+static INIT: LazyLock<Pattern> =
+    LazyLock::new(|| Pattern::new(r"(?s)%%\{\s*(?:init|initialize)\s*:\s*(\{.*?\})\s*\}%%"));
 
 fn parse_json(text: &str) -> Option<Value> {
     serde_json::from_str(text)

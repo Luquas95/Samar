@@ -5,12 +5,10 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use regex::Regex;
-
 use super::source::Source;
 use super::svg::{Anchor, Canvas, Head, Pt, Rgb, Style};
 use super::text;
-use super::{Diagram, MermaidError, Theme, finish};
+use super::{Diagram, MermaidError, Pattern, Theme, finish};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -82,18 +80,15 @@ struct Model {
     edges: Vec<Edge>,
 }
 
-static DECL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static DECL: LazyLock<Pattern> = LazyLock::new(|| {
+    Pattern::new(
         r"^(group|service)\s+([\w-]+)(?:\(([^)]*)\))?(?:\[([^\]]*)\])?(?:\s+in\s+([\w-]+))?$",
     )
-    .expect("platný regulární výraz")
 });
-static JUNCTION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^junction\s+([\w-]+)(?:\s+in\s+([\w-]+))?$").expect("platný regulární výraz")
-});
-static EDGE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^([\w-]+)(\{group\})?:([LRTB])\s*(<)?--(>)?\s*([LRTB]):([\w-]+)(\{group\})?$")
-        .expect("platný regulární výraz")
+static JUNCTION: LazyLock<Pattern> =
+    LazyLock::new(|| Pattern::new(r"^junction\s+([\w-]+)(?:\s+in\s+([\w-]+))?$"));
+static EDGE: LazyLock<Pattern> = LazyLock::new(|| {
+    Pattern::new(r"^([\w-]+)(\{group\})?:([LRTB])\s*(<)?--(>)?\s*([LRTB]):([\w-]+)(\{group\})?$")
 });
 
 fn parse(source: &Source) -> Result<Model, MermaidError> {

@@ -3,12 +3,10 @@
 
 use std::sync::LazyLock;
 
-use regex::Regex;
-
 use super::source::Source;
 use super::svg::{Anchor, Canvas, Head, Pt, Style};
 use super::text;
-use super::{Diagram, MermaidError, Theme, finish};
+use super::{Diagram, MermaidError, Pattern, Theme, finish};
 
 #[derive(Debug, Clone)]
 struct Participant {
@@ -60,16 +58,13 @@ struct Parsed {
     title: Option<String>,
 }
 
-static MESSAGE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static MESSAGE: LazyLock<Pattern> = LazyLock::new(|| {
+    Pattern::new(
         r"^(.+?)\s*(<<-->>|<<->>|-->>|->>|--x|-x|--\)|-\)|-->|->)\s*([+-])?\s*(.+?)\s*:\s*(.*)$",
     )
-    .expect("platný regulární výraz")
 });
-static NOTE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^note\s+(over|left of|right of)\s+(.+?)\s*:\s*(.*)$")
-        .expect("platný regulární výraz")
-});
+static NOTE: LazyLock<Pattern> =
+    LazyLock::new(|| Pattern::new(r"(?i)^note\s+(over|left of|right of)\s+(.+?)\s*:\s*(.*)$"));
 
 impl Parsed {
     fn index(&mut self, id: &str) -> usize {

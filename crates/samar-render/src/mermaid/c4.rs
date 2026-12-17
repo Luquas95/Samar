@@ -6,12 +6,10 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use regex::Regex;
-
 use super::source::{Source, parse_color};
 use super::svg::{Anchor, Canvas, Outline, Pt, Rgb, Style, exit_point};
 use super::text;
-use super::{Diagram, MermaidError, Theme, finish};
+use super::{Diagram, MermaidError, Pattern, Theme, finish};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
@@ -76,8 +74,7 @@ struct Model {
     boundaries_in_row: usize,
 }
 
-static CALL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\w+)\s*\((.*)\)\s*(\{)?\s*$").expect("platný regulární výraz"));
+static CALL: LazyLock<Pattern> = LazyLock::new(|| Pattern::new(r"^(\w+)\s*\((.*)\)\s*(\{)?\s*$"));
 
 /// Argumenty volání: pozicové a pojmenované (`$bgColor="red"`); uvozovky se odstraní.
 fn arguments(inner: &str) -> (Vec<String>, HashMap<String, String>) {

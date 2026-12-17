@@ -34,11 +34,18 @@ pub(crate) struct TableGeometry {
 }
 
 impl Styler {
+    /// Řádek tabulky; s vypnutým modulem Tabulky žádný (řádek je prostý text).
     fn table_row(&self, line: usize) -> Option<&TableLine> {
+        if self.tables_off {
+            return None;
+        }
         self.marks.get(line)?.table.as_ref()
     }
 
     fn is_formula(&self, line: usize) -> bool {
+        if self.tables_off {
+            return false;
+        }
         self.marks
             .get(line)
             .is_some_and(|marks| marks.table_formula)

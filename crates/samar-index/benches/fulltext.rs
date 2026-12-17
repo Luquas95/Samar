@@ -1,5 +1,6 @@
 //! Fulltext nad 1000 poznámkami (cíl: pod 50 ms, viz `docs/ARCHITECTURE.md`).
 //! Spuštění: `cargo bench -p samar-index --bench fulltext`.
+#![allow(clippy::expect_used, reason = "benchmark")]
 
 use std::fs;
 use std::hint::black_box;

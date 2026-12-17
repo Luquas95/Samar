@@ -98,9 +98,10 @@ impl TableAction {
 }
 
 impl Samar {
-    /// Provede příkaz tabulky v aktivním editoru.
+    /// Provede příkaz tabulky v aktivním editoru. S vypnutým modulem Tabulky nic (ani tlačítko
+    /// lišty „Vložit tabulku“).
     pub(super) fn table_action(&mut self, action: TableAction) {
-        if !self.editor.is_editable() {
+        if !self.editor.is_editable() || !self.module_on(super::modules::TABLES) {
             return;
         }
         let revision = self.editor.editor().revision();

@@ -353,13 +353,17 @@ fn edit_document(
 
 /// Přejmenované volby: starý klíč → nový. Při načtení se starý klíč přepíše na nový (pokud nový
 /// ještě není nastavený) a odebere se.
-const MIGRATIONS: [(&str, &str); 5] = [
+///
+/// Platná volba schématu sem nesmí: migrace běží při každém načtení, takže by ji uživateli
+/// pokaždé smazala. Proto tu není `formatting.emoji-completion` („Doplňovat po dvojtečce“ v modulu
+/// Emoji). Kdo ji dřív měl vypnutou, tomu ji starší verze přepsala na `modules.emoji = false`;
+/// to zůstává, jak je.
+const MIGRATIONS: [(&str, &str); 4] = [
     // Funkce se staly moduly (ADR 0024).
     ("status.word-count", "modules.word-count"),
     ("toolbar.selection", "modules.selection-toolbar"),
     ("links.preview", "modules.link-preview"),
     ("folder-notes.enabled", "modules.folder-notes"),
-    ("formatting.emoji-completion", "modules.emoji"),
 ];
 
 /// Převede staré klíče v souboru na nové (komentáře zůstanou). Vrací popis provedených změn;
@@ -594,5 +598,21 @@ mod tests {
         // Komentář vyprázdněné tabulky `[status]` přešel na další tabulku.
         assert!(text.starts_with("# hlavička\n# moje\n[links]"), "{text}");
         assert!(migrate(&path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn migration_keeps_the_emoji_completion_option() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let text = "[formatting]\nemoji-completion = false\n";
+        fs::write(&path, text).unwrap();
+        assert!(migrate(&path).unwrap().is_empty());
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        let table = read_table(&path).unwrap();
+        assert_eq!(
+            lookup(&table, "formatting.emoji-completion"),
+            Some(&toml::Value::Boolean(false))
+        );
+        assert_eq!(lookup(&table, "modules.emoji"), None);
     }
 }

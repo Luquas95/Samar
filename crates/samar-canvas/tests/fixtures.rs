@@ -2,6 +2,7 @@
 //!
 //! Soubory vznikly testem `regenerate_fixtures` (`cargo test -p samar-canvas --test fixtures --
 //! --ignored`), ruční úpravy se tak neztratí jen když se generátor nespustí.
+#![allow(clippy::expect_used, reason = "testy")]
 
 use std::fs;
 use std::path::{Path, PathBuf};
