@@ -469,7 +469,13 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
 - **Buffer:** `ropey` (rope), operace jako transakce, undo/redo strom.
 - **Parsing:** zvýraznění je inkrementální po řádcích: přepočítá se od změněného řádku, dokud se stav
   na konci řádku mění (bloky kódu, frontmatter). Úplný rozbor poznámky (`samar_md::parse`: odkazy,
-  úkoly, nadpisy) běží nad celým textem, pro index na pozadí a líně pro odkazy pod myší.
+  úkoly, nadpisy) běží nad celým textem pro index na pozadí. Odkazy pod myší a kliknutím
+  (`editor_view/links.rs`, `LinkIndex`) se rozebírají po úsecích: text se rozdělí na bloky,
+  které začínají řádkem bez odsazení za prázdným řádkem nebo nadpisem `#` (ne uvnitř
+  frontmatteru, ohrazeného kódu, HTML typu `<!--`/`<pre>` a komentáře `%%`), a rozebere se jen
+  úsek pod myší. Po úpravě se rozbor úseků se stejným textem převezme; definice odkazů
+  `[štítek]: cíl` z celé poznámky se připojí za každý úsek, takže výsledek je stejný jako při
+  rozboru celé poznámky (test nad `fixtures/vault/`, #272).
 - **Režimy:**
   - *Zdroj*: čistý Markdown se zvýrazněním syntaxe.
   - *Live Preview* (výchozí, Ctrl+E přepíná): syntaxe se skrývá mimo řádek s kurzorem
@@ -479,7 +485,11 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
   - *Čtení*: plně vykreslený dokument jen pro čtení (jako Live Preview, ale nic se nerozbaluje do
     zdroje a nejde psát). Viz [Režim poznámky](#režim-poznámky-a-current-view) a
     [ADR 0013](adr/0013-rezim-poznamky-cteni-a-current-view.md).
-- **Sazba:** cosmic-text (shaping, bidi, fallback fontů, emoji).
+- **Sazba:** cosmic-text (shaping, bidi, fallback fontů, emoji). Zapnutá je jeho cache tvarů
+  slov (`shape-run-cache`, přímá závislost `cosmic-text` v `samar-app` jen kvůli této volbě):
+  po úpravě dlouhého řádku se znovu tvarují jen změněná slova. Cache se uklízí po každém
+  průchodu sazbou (`EditorState::with_buffer`, `SHAPE_CACHE_AGES`). Úprava uvnitř řádku
+  přepíše řádek sazby na místě (`BufferLine::set_text`), takže zůstanou jeho alokace (#272).
 - **Široké tabulky a kód** ([ADR 0053](adr/0053-vodorovny-posun-tabulek-a-kodu.md)): při
   zalamování se řádky tabulek a ohrazených bloků kódu nezalamují (`unwrap_blocks` po každé úpravě
   sazby v `EditorState::with_buffer`, `Styler::scroll_block`). Blok, který se nevejde, je pás
@@ -632,10 +642,10 @@ přetažení na Waylandu, ADR 0044).
 
 ## Výkon: cíle
 
-Naměřené hodnoty a postup měření: [PERFORMANCE.md](PERFORMANCE.md). Cíle nehlídá žádný test
-ani CI; ověřují se ručně benchmarky (`cargo bench`) a měřením v okně. Známé odchylky (#228):
-první pohyb myši po úpravě v poznámce s 10 000 řádky ~217 ms, stisk v odstavci s 20 000 znaky
-~16 ms, paměť v klidu 96–100 MB.
+Naměřené hodnoty a postup měření: [PERFORMANCE.md](PERFORMANCE.md). Cíl psaní hlídá ignorovaný
+benchmark `typing_frame_cost` s prahem (cíl × rezerva), který se spouští ručně v release; do CI
+nepatří (šum na sdílených strojích). Ostatní cíle se ověřují ručně benchmarky (`cargo bench`)
+a měřením v okně. Známé odchylky a jejich stav po #272 jsou v PERFORMANCE.md.
 
 - Studený start: < 300 ms
 - Otevření poznámky: < 16 ms (1 snímek)

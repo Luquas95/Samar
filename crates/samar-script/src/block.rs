@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
@@ -393,8 +394,12 @@ pub fn run_block(
     };
     runtime.set_memory_limit(limits.memory);
     runtime.set_max_stack_size(1024 * 1024);
-    let deadline = Instant::now() + limits.time;
-    runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() > deadline)));
+    // Konec limitu se nastaví až před spuštěním bloku (viz níže); do té doby se nepřerušuje.
+    let start: Arc<OnceLock<Instant>> = Arc::new(OnceLock::new());
+    let limit = start.clone();
+    runtime.set_interrupt_handler(Some(Box::new(move || {
+        limit.get().is_some_and(|deadline| Instant::now() > *deadline)
+    })));
     runtime.set_loader(ScriptsResolver, ScriptsLoader(host.clone()));
     let Ok(context) = Context::full(&runtime) else {
         return fail("QuickJS nejde spustit".to_owned());
@@ -432,6 +437,11 @@ pub fn run_block(
         if let Err(caught) = ctx.eval::<(), _>(PRELUDE).catch(&ctx) {
             return fail(format!("prelude: {caught}"));
         }
+        // Časový limit platí pro skript bloku, ne pro přípravu prostředí (prelude je náš kód
+        // s pevnou délkou). Kdyby se počítala i příprava, na vytíženém stroji by krátký limit
+        // mohl vypršet už v ní a chyba by nebyla „běžel déle“ (#272).
+        let deadline = Instant::now() + limits.time;
+        let _ = start.set(deadline);
         let result = Module::evaluate(ctx.clone(), BLOCK_MODULE, source)
             .and_then(|promise| promise.finish::<()>())
             .catch(&ctx);
@@ -541,8 +551,18 @@ mod tests {
         }
     }
 
+    /// Spustí blok s velkorysým časovým limitem: krátké skripty testů nesmí selhat jen proto,
+    /// že je stroj vytížený. Samotný limit hlídá `limits_open_and_sandbox` (#272).
     fn run(source: &str) -> BlockOutput {
-        run_block(source, &input(), Rc::new(TestHost), Limits::default())
+        run_block(
+            source,
+            &input(),
+            Rc::new(TestHost),
+            Limits {
+                time: Duration::from_secs(60),
+                ..Limits::default()
+            },
+        )
     }
 
     fn texts(output: &BlockOutput) -> Vec<String> {
@@ -1157,7 +1177,11 @@ dv.container.createEl("p", { text: "z kontejneru" });
                 ..Limits::default()
             },
         );
-        assert!(out.error.unwrap().message.contains("déle"));
+        // Nekonečná smyčka se přeruší vždy (limit běží až od spuštění bloku, ne od přípravy
+        // prostředí), takže výsledek nezávisí na vytížení stroje.
+        let error = out.error.unwrap();
+        assert_eq!(error.message, "skript běžel déle než 50 ms");
+        assert_eq!(error.line, None);
         let out = run("open('Projekty/A.md'); open(vault.page('B'));");
         assert_eq!(
             out.actions,
