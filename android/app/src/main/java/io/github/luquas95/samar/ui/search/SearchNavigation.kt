@@ -1,15 +1,21 @@
 package io.github.luquas95.samar.ui.search
 
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
+import io.github.luquas95.samar.R
 import io.github.luquas95.samar.SamarApplication
+import io.github.luquas95.samar.core.ModuleIds
 import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.ui.navigation.NavResults
 import io.github.luquas95.samar.ui.navigation.Route
+import io.github.luquas95.samar.ui.settings.ModuleOffScreen
 
 /**
  * Cíle balíku C (android/PLAN.md). Registrované v MainActivity; balík mění jen tělo
@@ -66,6 +72,15 @@ fun NavGraphBuilder.searchGraph(navController: NavHostController) {
     composable<Route.Tags> { entry ->
         val route = entry.toRoute<Route.Tags>()
         val app = samarApp()
+        val modules by app.vaultManager.modules.collectAsStateWithLifecycle()
+        if (!ModuleIds.on(modules, ModuleIds.TAGS)) {
+            ModuleOffScreen(
+                title = stringResource(R.string.search_module_tags),
+                moduleName = stringResource(R.string.search_module_tags),
+                onBack = { navController.popBackStack() },
+            )
+            return@composable
+        }
         val viewModel =
             viewModel { TagsViewModel(app.vaultManager.searchSource(), route.tag, createSavedStateHandle()) }
         TagsScreen(

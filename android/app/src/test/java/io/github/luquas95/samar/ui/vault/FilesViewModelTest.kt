@@ -49,6 +49,7 @@ class FilesViewModelTest {
 
     private var activeNote: String? = null
     private var incoming = false
+    private val lastNotes = FakeLastNotes()
 
     private fun viewModel(saved: SavedStateHandle = SavedStateHandle()) =
         FilesViewModel(
@@ -58,6 +59,11 @@ class FilesViewModelTest {
             activeNote = { activeNote },
             hasIncoming = { incoming },
             saved = saved,
+            lastNotes = lastNotes,
+            fileExists = { root, path ->
+                val current = session.currentNow() as? FakeVault
+                current != null && current.root == root && current.files.containsKey(path)
+            },
         ) { now }
 
     private fun FilesViewModel.entry(path: String): TreeEntry = uiState.value.entries.first { it.path == path }
@@ -250,6 +256,45 @@ class FilesViewModelTest {
             val model = viewModel()
             assertNull(model.uiState.value.target)
             assertTrue("homepage" in vault.calls)
+        }
+
+    @Test
+    fun withoutHomepageTheLastNoteOpens() =
+        runTest {
+            lastNotes.put(vault.root, io.github.luquas95.samar.ui.common.LastNote("Projekty/Úvod.md", 3, 3, 0))
+            val model = viewModel()
+            assertEquals(FilesTarget.OpenNote("Projekty/Úvod.md"), model.uiState.value.target)
+        }
+
+    @Test
+    fun homepageWinsOverTheLastNote() =
+        runTest {
+            vault.homepagePath = "denik.md"
+            lastNotes.put(vault.root, io.github.luquas95.samar.ui.common.LastNote("Projekty/Úvod.md"))
+            val model = viewModel()
+            assertEquals(FilesTarget.OpenNote("denik.md"), model.uiState.value.target)
+        }
+
+    @Test
+    fun missingLastNoteIsForgotten() =
+        runTest {
+            lastNotes.put(vault.root, io.github.luquas95.samar.ui.common.LastNote("Smazaná.md"))
+            val model = viewModel()
+            assertNull(model.uiState.value.target)
+            assertNull(lastNotes.get(vault.root))
+        }
+
+    @Test
+    fun restoredProcessDoesNotOpenTheLastNote() =
+        runTest {
+            lastNotes.put(vault.root, io.github.luquas95.samar.ui.common.LastNote("denik.md"))
+            val saved = SavedStateHandle()
+            viewModel(saved).navigated()
+            val restored = SavedStateHandle(saved.keys().associateWith { saved.get<Any>(it) })
+            val reopened = FakeVault(vault.root)
+            reopened.addNote("denik.md", "# Deník\n")
+            session = FakeSession(reopened)
+            assertNull(viewModel(restored).uiState.value.target)
         }
 
     @Test
@@ -471,6 +516,21 @@ class FilesViewModelTest {
             assertEquals("Koupit chleba", dialog.name)
             model.confirmImportAsNote()
             assertEquals("Koupit chleba\na mléko", vault.files["Koupit chleba.md"])
+        }
+
+    @Test
+    fun sharedTextDefaultsToTheNewNotesFolder() =
+        runTest {
+            vault.newNotesLocation = "folder"
+            vault.newNotesFolder = "Inbox"
+            val model = viewModel()
+            model.handleIncoming(IncomingRequest.ShareText("Nápad", subject = null))
+            val dialog = model.uiState.value.dialog as FilesDialog.ShareText
+            assertEquals("Inbox", dialog.folder)
+            assertTrue("Inbox" in dialog.folders)
+            model.confirmImportAsNote()
+            assertEquals("Nápad", vault.files["Inbox/Nápad.md"])
+            assertTrue("Inbox" in vault.folders)
         }
 
     @Test

@@ -285,7 +285,9 @@ private fun TaskMeta(task: Task, today: LocalDate, closed: Boolean, showPath: Bo
     task.start?.let { parts += stringResource(R.string.tasks_meta_start, friendlyDate(it, today)) to false }
     task.done?.let { parts += stringResource(R.string.tasks_meta_done, friendlyDate(it, today)) to false }
     priorityName(task.priority)?.let { parts += stringResource(R.string.tasks_meta_priority, it) to false }
-    if (task.recurrence != null) parts += stringResource(R.string.tasks_meta_recurring, task.recurrence) to false
+    // Opakování: český popis z jádra (`recurrenceText`), jinak surové pravidlo.
+    val recurrence = task.recurrenceText ?: task.recurrence
+    if (recurrence != null) parts += stringResource(R.string.tasks_meta_recurring, recurrence) to false
     if (parts.isNotEmpty()) {
         // Jeden text místo řady prvků: na úzkém displeji se zalomí a čtečka ho přečte najednou.
         val alertColor = palette.error

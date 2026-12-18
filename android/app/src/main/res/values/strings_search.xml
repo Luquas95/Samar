@@ -56,6 +56,9 @@
     <string name="search_links_backlinks">Zpětné</string>
     <string name="search_links_outgoing">Odchozí</string>
     <string name="search_links_properties">Vlastnosti</string>
+    <string name="search_links_mentions">Zmínky</string>
+    <string name="search_links_no_mentions">Nepropojené zmínky nejsou.</string>
+    <string name="search_links_no_mentions_detail">Zde se ukážou poznámky, které název této poznámky píšou bez odkazu.</string>
     <string name="search_links_tab_count">%1$s (%2$d)</string>
     <string name="search_links_no_backlinks">Na poznámku nic neodkazuje.</string>
     <string name="search_links_no_backlinks_detail">Zpětné odkazy se objeví, jakmile jiná poznámka odkáže sem.</string>
@@ -110,4 +113,5 @@
     <string name="search_action_show_tag">Ukázat poznámky s tagem %1$s</string>
     <string name="search_action_expand_tag">Rozbalit %1$s</string>
     <string name="search_action_collapse_tag">Sbalit %1$s</string>
+    <string name="search_module_tags">Tagy</string>
 </resources>

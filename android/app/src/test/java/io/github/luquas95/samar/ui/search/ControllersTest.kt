@@ -2,6 +2,7 @@ package io.github.luquas95.samar.ui.search
 
 import io.github.luquas95.samar.core.Backlink
 import io.github.luquas95.samar.core.ErrorCode
+import io.github.luquas95.samar.core.Mention
 import io.github.luquas95.samar.core.OutgoingLink
 import io.github.luquas95.samar.core.PropertyKind
 import io.github.luquas95.samar.core.RenderedTemplate
@@ -256,6 +257,43 @@ class LinksControllerTest {
             val controller = LinksController(backgroundScope, { null }, "Úvod.md")
             settle()
             assertEquals(Load.Failed(LoadError.NoVault), controller.state.value.backlinks)
+            assertEquals(Load.Failed(LoadError.NoVault), controller.state.value.mentions)
+        }
+
+    @Test
+    fun loadsUnlinkedMentionsGroupedByNote() =
+        runTest {
+            source.mentions =
+                listOf(
+                    Mention("b.md", 7, "Úvod později"),
+                    Mention("a.md", 2, "Viz Úvod."),
+                    Mention("b.md", 1, "Úvod dřív"),
+                )
+            val controller = LinksController(backgroundScope, { source }, "Úvod.md")
+            settle()
+            val groups = controller.state.value.mentions.valueOrNull.orEmpty()
+            assertEquals(listOf("a.md", "b.md"), groups.map { it.path })
+            assertEquals(listOf(1, 7), groups[1].mentions.map { it.line })
+            assertEquals(3, controller.state.value.mentionCount)
+        }
+
+    @Test
+    fun noMentionsIsAnEmptyList() =
+        runTest {
+            val controller = LinksController(backgroundScope, { source }, "Úvod.md")
+            settle()
+            assertEquals(Load.Ready(emptyList<MentionGroup>()), controller.state.value.mentions)
+        }
+
+    @Test
+    fun mentionsFailureKeepsTheOtherLists() =
+        runTest {
+            source.failures["unlinkedMentions"] = SamarException(ErrorCode.INDEX, "Chyba.")
+            val controller = LinksController(backgroundScope, { source }, "Úvod.md")
+            settle()
+            assertTrue(controller.state.value.mentions is Load.Failed)
+            assertTrue(controller.state.value.backlinks is Load.Ready)
+            assertTrue(controller.state.value.outgoing is Load.Ready)
         }
 }
 

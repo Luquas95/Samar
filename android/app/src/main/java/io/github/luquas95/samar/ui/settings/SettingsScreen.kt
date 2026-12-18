@@ -50,6 +50,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.luquas95.samar.R
+import io.github.luquas95.samar.core.ModuleIds
 import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.sync.RecordKind
 import io.github.luquas95.samar.sync.SyncServices
@@ -62,6 +63,7 @@ import kotlinx.coroutines.flow.map
 fun SettingsRoute(
     onBack: () -> Unit,
     onOpenSync: () -> Unit,
+    onOpenModules: () -> Unit,
     onSwitchVault: () -> Unit,
 ) {
     val app = samarApp()
@@ -76,6 +78,7 @@ fun SettingsRoute(
         )
     val state by viewModel.state.collectAsStateWithLifecycle()
     val theme by app.themeStore.mode.collectAsStateWithLifecycle()
+    val modules by app.vaultManager.modules.collectAsStateWithLifecycle()
     SettingsScreen(
         state = state,
         theme = theme,
@@ -88,6 +91,8 @@ fun SettingsRoute(
         onBack = onBack,
         onOpenSync = onOpenSync,
         onSwitchVault = onSwitchVault,
+        onOpenModules = onOpenModules,
+        enabledModules = modules,
     )
 }
 
@@ -105,6 +110,9 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenSync: () -> Unit,
     onSwitchVault: () -> Unit,
+    onOpenModules: () -> Unit = {},
+    /** Zapnuté moduly vaultu ([io.github.luquas95.samar.core.VaultManager.modules]), `null` = nenačteno. */
+    enabledModules: Set<String>? = null,
 ) {
     val snackbar = remember { SnackbarHostState() }
     val writeError = state.writeError?.let { errorText(it) }
@@ -168,7 +176,35 @@ fun SettingsScreen(
                         }
                     }
                 }
-                item(key = "sync") { Column { SyncEntry(onOpenSync) } }
+                if (state.hasVault) {
+                    item(key = "modules") {
+                        Column {
+                            SectionHeader(stringResource(R.string.settings_modules_title))
+                            ClickRow(
+                                title = stringResource(R.string.settings_modules_open),
+                                subtitle =
+                                    enabledModules?.let { stringResource(R.string.settings_modules_enabled_count, it.size) }
+                                        ?: stringResource(R.string.settings_modules_desc),
+                                onClick = onOpenModules,
+                            )
+                        }
+                    }
+                }
+                item(key = "sync") {
+                    Column {
+                        if (ModuleIds.on(enabledModules, ModuleIds.SYNC)) {
+                            SyncEntry(onOpenSync)
+                        } else {
+                            SectionHeader(stringResource(R.string.settings_title_sync))
+                            Text(
+                                text = stringResource(R.string.settings_sync_module_off),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
                 item(key = "about") { Column { AboutSection() } }
             }
         }

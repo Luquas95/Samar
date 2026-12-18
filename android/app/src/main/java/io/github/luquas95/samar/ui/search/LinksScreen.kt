@@ -38,10 +38,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.Backlink
+import io.github.luquas95.samar.core.Mention
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 
 /** Karty obrazovky Odkazy (na úzkém displeji). */
-private enum class LinksTab { BACKLINKS, OUTGOING, PROPERTIES }
+private enum class LinksTab { BACKLINKS, MENTIONS, OUTGOING, PROPERTIES }
 
 /**
  * Odkazy poznámky: zpětné odkazy, odchozí odkazy a vlastnosti. Na telefonu jako karty, na
@@ -87,6 +88,9 @@ internal fun LinksScreen(
             val backlinksPane: @Composable (Modifier) -> Unit = { modifier ->
                 BacklinksPane(state, onOpen = onOpen, onRetry = links::refresh, modifier = modifier)
             }
+            val mentionsPane: @Composable (Modifier) -> Unit = { modifier ->
+                MentionsPane(state, onOpen = onOpen, onRetry = links::refresh, modifier = modifier)
+            }
             val outgoingPane: @Composable (Modifier) -> Unit = { modifier ->
                 OutgoingPane(
                     state = state,
@@ -109,7 +113,10 @@ internal fun LinksScreen(
             if (maxWidth >= ThreePaneWidth) {
                 val border = LocalSamarPalette.current.border
                 Row(modifier = Modifier.fillMaxSize()) {
-                    PaneColumn(stringResource(R.string.search_links_backlinks), Modifier.weight(1f)) { backlinksPane(it) }
+                    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        PaneColumn(stringResource(R.string.search_links_backlinks), Modifier.weight(1f)) { backlinksPane(it) }
+                        PaneColumn(stringResource(R.string.search_links_mentions), Modifier.weight(1f)) { mentionsPane(it) }
+                    }
                     VerticalDivider(color = border)
                     PaneColumn(stringResource(R.string.search_links_outgoing), Modifier.weight(1f)) { outgoingPane(it) }
                     VerticalDivider(color = border)
@@ -122,6 +129,7 @@ internal fun LinksScreen(
                             val label =
                                 when (entry) {
                                     LinksTab.BACKLINKS -> tabLabel(R.string.search_links_backlinks, state.backlinkCount)
+                                    LinksTab.MENTIONS -> tabLabel(R.string.search_links_mentions, state.mentionCount)
                                     LinksTab.OUTGOING -> tabLabel(R.string.search_links_outgoing, state.outgoingCount)
                                     LinksTab.PROPERTIES -> stringResource(R.string.search_links_properties)
                                 }
@@ -135,6 +143,7 @@ internal fun LinksScreen(
                     val content = Modifier.fillMaxSize()
                     when (LinksTab.entries[tab]) {
                         LinksTab.BACKLINKS -> backlinksPane(content)
+                        LinksTab.MENTIONS -> mentionsPane(content)
                         LinksTab.OUTGOING -> outgoingPane(content)
                         LinksTab.PROPERTIES -> propertiesPane(content)
                     }
@@ -247,6 +256,59 @@ private fun BacklinkRow(link: Backlink, onClick: () -> Unit) {
         headlineContent = {
             Text(
                 text = link.snippet.trim(),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        modifier = Modifier.clickable(onClickLabel = label, role = Role.Button, onClick = onClick),
+    )
+}
+
+/** Nepropojené zmínky: poznámky, které název této poznámky píšou bez odkazu. */
+@Composable
+private fun MentionsPane(
+    state: LinksState,
+    onOpen: (OpenRequest) -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier,
+) {
+    when (val load = state.mentions) {
+        Load.Loading -> LoadingState(modifier)
+        is Load.Failed -> ErrorState(load.error, onRetry, modifier)
+        is Load.Ready ->
+            if (load.value.isEmpty()) {
+                MessageState(
+                    text = stringResource(R.string.search_links_no_mentions),
+                    detail = stringResource(R.string.search_links_no_mentions_detail),
+                    modifier = modifier,
+                )
+            } else {
+                LazyColumn(state = rememberLazyListState(), modifier = modifier) {
+                    load.value.forEach { group ->
+                        item(key = "mnote:${group.path}") {
+                            NoteRow(path = group.path, onClick = { onOpen(OpenRequest(group.path)) })
+                        }
+                        itemsIndexed(group.mentions, key = { index, _ -> "mention:${group.path}:$index" }) { _, mention ->
+                            MentionRow(mention, onClick = { onOpen(OpenRequest(mention.path, mention.line)) })
+                        }
+                        item(key = "mdivider:${group.path}") { RowDivider() }
+                    }
+                }
+            }
+    }
+}
+
+@Composable
+private fun MentionRow(mention: Mention, onClick: () -> Unit) {
+    val label = stringResource(R.string.search_action_open_line, mention.line + 1)
+    ListItem(
+        overlineContent = {
+            Text(text = stringResource(R.string.search_line, mention.line + 1), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        headlineContent = {
+            Text(
+                text = mention.snippet.trim(),
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,

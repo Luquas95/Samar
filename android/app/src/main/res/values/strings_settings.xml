@@ -215,4 +215,21 @@
     <string name="settings_render_zoom">zvětšit</string>
     <string name="settings_render_loading">Vykresluje se…</string>
     <string name="settings_render_failed">Obrázek se nepodařilo vykreslit.</string>
+
+    <!-- Moduly (ADR 0009) -->
+    <string name="settings_modules_title">Moduly</string>
+    <string name="settings_modules_open">Zapnout a vypnout moduly</string>
+    <string name="settings_modules_desc">Funkce mimo jádro, které jde vypnout. Nastavení platí pro celý vault.</string>
+    <string name="settings_modules_enabled_count">Zapnuto: %1$d</string>
+    <string name="settings_modules_intro">Vypnutý modul se nevykresluje ani nenabízí. Volba se ukládá do nastavení vaultu (.samar/config.toml), takže platí i na desktopu.</string>
+    <string name="settings_modules_android">V aplikaci pro Android</string>
+    <string name="settings_modules_desktop">Jen na desktopu</string>
+    <string name="settings_modules_desktop_desc">Tyto funkce aplikace pro Android nemá. Přepnutí se projeví na desktopu se stejným vaultem.</string>
+    <string name="settings_modules_depends">Potřebuje: %1$s</string>
+    <string name="settings_modules_confirm_title">Vypnout modul %1$s?</string>
+    <string name="settings_modules_confirm_text">Vypnou se i moduly, které na něm závisí: %1$s.</string>
+    <string name="settings_modules_confirm_action">Vypnout</string>
+    <string name="settings_module_off">Modul %1$s je vypnutý.</string>
+    <string name="settings_module_off_hint">Zapnout ho jde v Nastavení → Moduly.</string>
+    <string name="settings_sync_module_off">Modul Synchronizace je vypnutý. Zapnout ho jde v Nastavení → Moduly.</string>
 </resources>

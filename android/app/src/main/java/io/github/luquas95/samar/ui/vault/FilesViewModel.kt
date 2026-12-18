@@ -10,8 +10,11 @@ import io.github.luquas95.samar.core.RenamePlan
 import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.core.TreeEntry
 import io.github.luquas95.samar.core.TreeSort
+import io.github.luquas95.samar.ui.common.LastNoteStore
 import io.github.luquas95.samar.ui.common.createNoteWithTemplate
+import java.io.File
 import java.time.LocalDateTime
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Co přišlo z jiné aplikace, převedené na data bez Androidu (viz `IncomingRequests.kt`). */
 sealed interface IncomingRequest {
@@ -152,6 +156,16 @@ class FilesViewModel(
     private val activeNote: (root: String) -> String? = { null },
     private val hasIncoming: () -> Boolean = { false },
     private val saved: SavedStateHandle,
+    private val lastNotes: LastNoteStore? = null,
+    private val fileExists: suspend (root: String, path: String) -> Boolean = { root, path ->
+        withContext(Dispatchers.IO) {
+            try {
+                File(root, path).isFile
+            } catch (error: SecurityException) {
+                false
+            }
+        }
+    },
     private val clock: () -> LocalDateTime = LocalDateTime::now,
 ) : ViewModel() {
     private val state = MutableStateFlow(FilesUiState(sort = history.sort))
@@ -211,7 +225,11 @@ class FilesViewModel(
         openHomepage(current)
     }
 
-    /** Po otevření vaultu otevře domovskou poznámku, je-li nastavená a existuje (jako desktop). */
+    /**
+     * Po otevření vaultu otevře domovskou poznámku, je-li nastavená a existuje (jako desktop).
+     * Bez ní otevře naposledy otevřenou poznámku ([LastNoteStore], přežije ukončení procesu);
+     * pozici v ní obnoví editor. Neexistující poslední poznámku zapomene.
+     */
     private fun openHomepage(current: VaultFiles) {
         val claimed = HomepageGate.claim(current)
         // Obnovená obrazovka (konec procesu) už o tomto vaultu rozhodla: vault se neotevřel znovu.
@@ -226,9 +244,21 @@ class FilesViewModel(
                     // Bez domovské poznámky zůstane strom; chybu nastavení ukážou varování vaultu.
                     null
                 }
-            if (page == null || vault != current || hasIncoming()) return@launch
-            state.update { if (it.target == null) it.copy(target = FilesTarget.OpenNote(page)) else it }
+            if (vault != current || hasIncoming()) return@launch
+            val target = page ?: lastNoteOf(current) ?: return@launch
+            if (vault != current || hasIncoming()) return@launch
+            state.update { if (it.target == null) it.copy(target = FilesTarget.OpenNote(target)) else it }
         }
+    }
+
+    /** Poslední poznámka vaultu, jen když soubor ještě existuje (jinak se zapomene). */
+    private suspend fun lastNoteOf(current: VaultFiles): String? {
+        val store = lastNotes ?: return null
+        val last = store.get(current.root) ?: return null
+        if (!VaultPaths.isNoteName(last.path)) return null
+        if (fileExists(current.root, last.path)) return last.path
+        store.clear(current.root)
+        return null
     }
 
     private fun loadInfo(current: VaultFiles) {
@@ -622,7 +652,7 @@ class FilesViewModel(
             is IncomingRequest.ShareText -> {
                 val name = VaultPaths.suggestNoteName(request.subject, request.text)
                 state.update { it.copy(dialog = FilesDialog.ShareText(text = request.text, name = name)) }
-                loadFolders(current)
+                loadFolders(current, defaultFolder = true)
             }
         }
     }
@@ -633,30 +663,47 @@ class FilesViewModel(
                 val file = importer.read(source)
                 val name = file.name?.let(VaultPaths::stemOf) ?: VaultPaths.suggestNoteName(null, file.text)
                 state.update { it.copy(dialog = FilesDialog.Import(text = file.text, name = name)) }
-                loadFolders(current)
+                loadFolders(current, defaultFolder = true)
             } catch (error: ImportException) {
                 notify(UiMessage.Res(error.problem.messageRes()))
             }
         }
     }
 
-    private fun loadFolders(current: VaultFiles) {
+    /**
+     * Načte složky pro dialog Import nebo ShareText. S [defaultFolder] nastaví výchozí cíl podle
+     * `[new-notes] location` (jako nová poznámka z tlačítka); chybějící složka se nabídne taky
+     * a založí se při uložení.
+     */
+    private fun loadFolders(current: VaultFiles, defaultFolder: Boolean = false) {
         viewModelScope.launch {
+            val preferred =
+                if (defaultFolder) {
+                    try {
+                        current.newNoteFolder(activeNote(current.root))
+                    } catch (error: SamarException) {
+                        ""
+                    }
+                } else {
+                    null
+                }
             try {
-                val folders = listOf("") + current.listFolders()
+                val listed = listOf("") + current.listFolders()
+                val folders = if (preferred != null && preferred !in listed) listed + preferred else listed
                 state.update { s ->
                     when (val dialog = s.dialog) {
-                        is FilesDialog.Import -> s.copy(dialog = dialog.copy(folders = folders))
-                        is FilesDialog.ShareText -> s.copy(dialog = dialog.copy(folders = folders))
+                        is FilesDialog.Import -> s.copy(dialog = dialog.copy(folders = folders, folder = preferred ?: dialog.folder))
+                        is FilesDialog.ShareText -> s.copy(dialog = dialog.copy(folders = folders, folder = preferred ?: dialog.folder))
                         else -> s
                     }
                 }
             } catch (error: SamarException) {
                 // Bez seznamu složek jde poznámka uložit do kořene vaultu.
+                val folders = if (preferred.isNullOrEmpty()) listOf("") else listOf("", preferred)
                 state.update { s ->
                     when (val dialog = s.dialog) {
-                        is FilesDialog.Import -> s.copy(dialog = dialog.copy(folders = listOf("")))
-                        is FilesDialog.ShareText -> s.copy(dialog = dialog.copy(folders = listOf("")))
+                        is FilesDialog.Import -> s.copy(dialog = dialog.copy(folders = folders, folder = preferred ?: dialog.folder))
+                        is FilesDialog.ShareText -> s.copy(dialog = dialog.copy(folders = folders, folder = preferred ?: dialog.folder))
                         else -> s
                     }
                 }
@@ -700,6 +747,8 @@ class FilesViewModel(
         val path = VaultPaths.join(folder, VaultPaths.noteFileName(name))
         operation { current ->
             try {
+                // Výchozí složka podle `[new-notes]` ještě nemusí existovat.
+                if (folder.isNotEmpty()) ensureFolder(current, folder)
                 val created = current.createNote(path)
                 val result = current.saveNote(created.path, VaultPaths.normalizeText(text), overwrite = false)
                 if (!result.saved) {

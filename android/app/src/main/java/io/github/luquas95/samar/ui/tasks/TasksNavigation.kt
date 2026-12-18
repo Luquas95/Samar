@@ -1,11 +1,18 @@
 package io.github.luquas95.samar.ui.tasks
 
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
+import io.github.luquas95.samar.R
+import io.github.luquas95.samar.core.ModuleIds
+import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.ui.navigation.NavResults
 import io.github.luquas95.samar.ui.navigation.Route
+import io.github.luquas95.samar.ui.settings.ModuleOffScreen
 
 /**
  * Cíle balíku D (android/PLAN.md). Registrované v MainActivity; balík mění jen tělo
@@ -15,6 +22,21 @@ fun NavGraphBuilder.tasksGraph(navController: NavHostController) {
     val openNote: (String, Int?) -> Unit = { path, line -> navController.navigate(Route.Editor(path, line)) }
 
     composable<Route.Tasks> {
+        val modules by samarApp().vaultManager.modules.collectAsStateWithLifecycle()
+        val off =
+            when {
+                !ModuleIds.on(modules, ModuleIds.TASKS) -> R.string.tasks_module_tasks
+                !ModuleIds.on(modules, ModuleIds.TASK_VIEWS) -> R.string.tasks_module_task_views
+                else -> null
+            }
+        if (off != null) {
+            ModuleOffScreen(
+                title = stringResource(R.string.tasks_module_tasks),
+                moduleName = stringResource(off),
+                onBack = { navController.navigateUp() },
+            )
+            return@composable
+        }
         TasksScreen(
             onBack = { navController.navigateUp() },
             onOpenNote = openNote,
@@ -27,6 +49,15 @@ fun NavGraphBuilder.tasksGraph(navController: NavHostController) {
         )
     }
     composable<Route.Calendar> {
+        val modules by samarApp().vaultManager.modules.collectAsStateWithLifecycle()
+        if (!ModuleIds.on(modules, ModuleIds.CALENDAR)) {
+            ModuleOffScreen(
+                title = stringResource(R.string.tasks_module_calendar),
+                moduleName = stringResource(R.string.tasks_module_calendar),
+                onBack = { navController.navigateUp() },
+            )
+            return@composable
+        }
         CalendarScreen(
             onBack = { navController.navigateUp() },
             onOpenNote = openNote,

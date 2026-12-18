@@ -40,6 +40,7 @@ class FakeSearchSource(override val root: String = "/vault") : SearchSource {
     var searchHits: (String) -> List<SearchHit> = { emptyList() }
     var backlinks: List<Backlink> = emptyList()
     var outgoing: List<OutgoingLink> = emptyList()
+    var mentions: List<io.github.luquas95.samar.core.Mention> = emptyList()
     var tags: List<TagCount> = emptyList()
     var notesByTag: Map<String, List<String>> = emptyMap()
     var properties: (String) -> PropertiesResult = { PropertiesResult(valid = true) }
@@ -79,6 +80,11 @@ class FakeSearchSource(override val root: String = "/vault") : SearchSource {
     override suspend fun outgoingLinks(path: String): List<OutgoingLink> {
         check("outgoingLinks")
         return outgoing
+    }
+
+    override suspend fun unlinkedMentions(path: String): List<io.github.luquas95.samar.core.Mention> {
+        check("unlinkedMentions")
+        return mentions
     }
 
     override suspend fun tags(): List<TagCount> {

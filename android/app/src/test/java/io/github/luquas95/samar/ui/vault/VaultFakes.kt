@@ -256,3 +256,18 @@ class FakeImporter : ContentImporter {
     override suspend fun read(source: ImportSource): ImportedFile =
         sources[source] ?: throw ImportException(ImportProblem.UNREADABLE)
 }
+
+/** Poslední poznámka v paměti (místo SharedPreferences). */
+class FakeLastNotes : io.github.luquas95.samar.ui.common.LastNoteStore {
+    val notes = mutableMapOf<String, io.github.luquas95.samar.ui.common.LastNote>()
+
+    override fun get(root: String): io.github.luquas95.samar.ui.common.LastNote? = notes[root]
+
+    override fun put(root: String, note: io.github.luquas95.samar.ui.common.LastNote) {
+        notes[root] = note
+    }
+
+    override fun clear(root: String) {
+        notes.remove(root)
+    }
+}
