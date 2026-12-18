@@ -17,7 +17,10 @@ use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd};
 use crate::mermaid;
 
 pub use blocks::{CUSTOM_BLOCKS, Expand, Special, expand_blocks, quoted, tables_as_text};
-pub use html::{to_html_document, to_html_fragment};
+pub use html::{
+    CodeHighlight, LINE_MARK_END, LINE_MARK_START, Reading, to_html_document, to_html_fragment,
+    to_reading_html,
+};
 pub use pdf::{to_pdf, to_typst};
 
 /// Obrázek z vaultu pro export.
