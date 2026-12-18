@@ -2,8 +2,8 @@
 
 Základ je hotový:
 
-- kontrakt `android/FFI.md` (44 funkcí);
-- crate `crates/samar-ffi`: infrastruktura a všech 44 těl;
+- kontrakt `android/FFI.md` (61 funkcí; 45–61 zatím nesestavené);
+- crate `crates/samar-ffi`: infrastruktura a všech 61 těl;
 - obálky v Kotlinu (`core/`);
 - kostra Gradle;
 - téma, navigace a obrazovky balíků A–E.
@@ -79,6 +79,52 @@ na jednom řádku je spodek druhého mírně oříznutý.
 
 Práce se dělí na **balík R** (Rust) a **balíky A–E** (Kotlin). Balíky vlastní **disjunktní
 soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.
+
+## Funkce desktopu × Android
+
+Stav kódu na větvi k 2026-12-18. **Hotovo** = funkce je v aplikaci pro Android; u položek
+označených * je kód napsaný v dávce 2026-12-18 a do prvního sestavení a testu na telefonu je
+neověřený. **Částečně** = jen část funkce desktopu. **Chybí** = na Androidu není, s důvodem.
+Vypnutý modul (Nastavení → Moduly*) se na Androidu nevykresluje ani nenabízí.
+
+| Funkce desktopu (modul) | Android | Poznámka |
+|---|---|---|
+| Strom souborů, nová poznámka/složka, přejmenování s odkazy, přesun, koš | hotovo | |
+| Koš: seznam, obnova, smazání natrvalo | hotovo* | jen `.samar/trash`, koš systému Android nemá |
+| Historie verzí (`history`): seznam, náhled, rozdíl, obnova, historie smazaných | hotovo* | verze se zapisuje po uložení z aplikace |
+| Editor Live Preview: zvýraznění, nadpisy (i Setext*), seznamy, úkoly, odkazy, obrázky | hotovo | Setext doplněn* |
+| Callouty v editoru | částečně* | pruh, podklad a barevný titulek podle typu; bez sbalování a ikon |
+| Režim čtení (přepínač zdroj/čtení) | hotovo* | WebView s HTML z jádra; klikací úkoly, odkazy, wikilinky, tagy |
+| Osnova (`outline`) se skokem na nadpis | hotovo* | v editoru i ve čtení |
+| Obsah (`toc`) | částečně | blok se vykreslí ve čtení*, v editoru zůstává zdroj |
+| Vzorce (`math`), diagramy (`mermaid`) | hotovo | dva řádkové vzorce na řádku vedle sebe* |
+| Tabulky (`tables`) | částečně | zvýraznění a vložení tabulky; bez editoru buněk a vzorců TBLFM |
+| Vlastnosti (`properties`) | hotovo | |
+| Tagy (`tags`): přehled a poznámky s tagem | hotovo | |
+| Zpětné odkazy, odchozí odkazy, nepropojené zmínky | hotovo | zmínky* |
+| Rychlé přepínání, fulltext | hotovo | |
+| Paleta příkazů | hotovo* | jen příkazy, které Android má |
+| Úkoly (`tasks`, `task-views`): přepnutí, dotazy, pohledy | hotovo | opakování česky* |
+| Denní a periodické poznámky (`daily-notes`), kalendář (`calendar`) | hotovo | |
+| Šablony (`templates`) včetně otázek a `{{js:}}` | hotovo | |
+| Vložení obrázku nebo přílohy | hotovo* | ze systémového výběru souborů; vložení ze schránky chybí |
+| Export a sdílení (`export`): text, HTML, PDF | hotovo* | sdílení přes systém; tisk chybí |
+| Synchronizace (`sync`) | hotovo | proti skutečnému serveru na telefonu neověřené |
+| Nastavení podle schématu, moduly | hotovo | moduly* |
+| Domovská poznámka, poslední poznámka po spuštění | hotovo | poslední poznámka a pozice* |
+| Lišta úprav (`edit-toolbar`) | hotovo | |
+| Počet slov (`word-count`) | hotovo | v informacích o poznámce |
+| Zvýrazňovač (`highlightr`) | částečně | zvýraznění `==…==` a barvy; bez palety barev |
+| Náhled odkazu (`link-preview`) | chybí | na dotykovém displeji není najetí myší; nahrazuje ho otevření odkazu |
+| Plátno (`canvas`), Excalidraw, draw.io | chybí | vlastní kreslicí plochy, velký samostatný úkol |
+| Mapa (`map`), časová osa, sloupce, statblock, Kanban | chybí | bloky vyžadují vlastní vykreslení nebo skripty; v režimu čtení se ukáže upozornění se zdrojem |
+| Graf (`graph`) | chybí | vyžaduje vlastní vykreslení grafu a gesta |
+| Skripty, deklarativní bloky, rozšíření, Jira | chybí | běh skriptů s UI na Androidu není navržený |
+| Agent (`agent`) | chybí | integrace s nástroji desktopu |
+| Import médií, importer | chybí | importy z jiných aplikací jsou navázané na desktop |
+| Čtečka (`reader`) | chybí | samostatný prohlížeč dokumentů |
+| Linter, úpravy metadat, skladatel poznámek, poznámky složek | chybí | nízká priorita, každá je samostatná obrazovka |
+| Lupa, sbalování, kontrola pravopisu, výběrová a poznámková lišta, emoji | chybí | na Androidu je řeší systém (gesta, klávesnice) nebo nejsou potřeba |
 
 ## Pravidla pro všechny balíky
 
