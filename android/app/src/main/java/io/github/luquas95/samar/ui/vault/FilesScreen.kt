@@ -87,6 +87,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -140,6 +141,7 @@ fun FilesScreen(
                             // Aktivní poznámka = naposledy otevřená v editoru (ui/search, rychlé přepínání).
                             activeNote = { root -> PrefsHistoryStore(app).recentNotes(root).firstOrNull() },
                             hasIncoming = { IncomingIntents.pending.value != null },
+                            saved = createSavedStateHandle(),
                         )
                     }
                 },

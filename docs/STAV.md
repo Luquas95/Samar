@@ -136,25 +136,33 @@ vault.
 Nová aplikace v Kotlinu (`android/`) nad jádrem `crates/samar-ffi` (ADR 0051). Stojí na
 `desktop-mezery-editoru` (ta na `opravy-po-revizi`).
 
-Přeloženo a prošlo (2026-12-17, x86_64 Linux, JDK 17, NDK r28c, cargo-ndk 4.1):
+Přeloženo a prošlo (naposledy 2026-12-18 se všemi commity větve včetně exportů 42–44 a voleb
+nastavení; x86_64 Linux, JDK 17, NDK r28c, cargo-ndk 4.1):
 
+- celý workspace Rustu: `cargo fmt --check`, `clippy --all-targets -D warnings` a
+  `cargo test --workspace` (1303 testů prošlo, 11 ignorovaných);
 - `samar-ffi` pro `aarch64-linux-android` přes `cargo ndk` (úloha Gradle `cargoNdk`);
-  `fmt`, `clippy` a testy crate na x86_64.
-- `./gradlew assembleDebug`: ladicí APK kolem 70 MB, obsahuje `lib/arm64-v8a/libsamar_ffi.so`.
-  Knihovna exportuje 41 symbolů `Java_io_github_luquas95_samar_core_SamarCore_*`, přesně podle
-  41 `external fun` v `SamarCore.kt` (jména i typy parametrů sedí s `exports.rs`).
-- `./gradlew testDebugUnitTest`: 279 testů na JVM (27 tříd), všechny prošly.
-- `./gradlew lintDebug`: bez chyb, 33 varování (hlavně `UseKtx`, deprecace Compose,
-  `PluralsCandidate`, `targetSdk` 36 místo 37).
+- `./gradlew assembleDebug`: ladicí APK kolem 125 MB, obsahuje `lib/arm64-v8a/libsamar_ffi.so`.
+  Knihovna exportuje 44 symbolů `Java_io_github_luquas95_samar_core_SamarCore_*`, přesně podle
+  44 `external fun` v `SamarCore.kt` (jména i typy parametrů sedí s `exports.rs`).
+- `./gradlew testDebugUnitTest`: 290 testů na JVM (28 tříd), všechny prošly.
+- `./gradlew lintDebug`: bez chyb, 31 varování (hlavně `UseKtx`, `PluralsCandidate`,
+  `targetSdk` 36 místo 37); deprecace Compose hlásí překladač Kotlinu.
+
+Domovská poznámka (`homepage`) se otevře jen při skutečném otevření vaultu: strom si v uloženém
+stavu (`SavedStateHandle`) pamatuje vault, pro který už rozhodl, takže když Android obnoví proces
+se zásobníkem s editorem nahoře, návrat na strom ji neotevře (test
+`restoredProcessDoesNotOpenTheHomepageAgain`; na zařízení neověřeno).
 
 Opravy při prvním sestavení: `compileSdk` 37.1 (AndroidX navigation 2.10 a Compose foundation
 1.13 ho vyžadují), testy kontrolérů hledání nečekaly na korutiny v `backgroundScope`
 (`advanceUntilIdle` je přeskočí), dva doslovné znaky BOM v řetězcích, texty zpráv editoru
 z `LocalResources` místo `LocalContext`.
 
-**Neověřeno:** aplikace se nespustila na zařízení ani v emulátoru. Nic z rozhraní (výběr vaultu,
-oprávnění, editor, hledání, úkoly, kalendář, nastavení, synchronizace) ani volání jádra přes JNI
-za běhu (načtení knihovny, výjimky `SamarException`, handle vaultu) neprošlo skutečným během.
+**Neověřeno na zařízení:** aplikace se nespustila na zařízení ani v emulátoru. Neověřené je
+načtení knihovny (`System.loadLibrary`), volání jádra přes JNI za běhu (výjimky `SamarException`,
+handle vaultu), oprávnění k úložišti („Přístup ke všem souborům“) a všechny obrazovky (výběr
+vaultu, strom, editor, hledání, úkoly, kalendář, nastavení, synchronizace).
 Testy Kotlinu používají falešné implementace jádra, knihovnu Rustu nevolají. Varianta pro
 emulátor (`-Psamar.abis=x86_64`) se nesestavovala.
 

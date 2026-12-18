@@ -1076,7 +1076,7 @@ Rozhodnutí v [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) (včetn�
 2026-12-17). Nahradí dnešní Android v Icedu (`packaging/android/`, ADR 0041, 0042).
 
 - **`crates/samar-ffi`:** knihovna `libsamar_ffi.so` (`cdylib`) pro aplikaci v Kotlinu. Hrubé API
-  přes JNI (crate `jni`): 41 funkcí s řetězci a čísly, složitější výsledky jako JSON. Nezávisí na
+  přes JNI (crate `jni`): 44 funkcí s řetězci a čísly, složitější výsledky jako JSON. Nezávisí na
   Icedu ani na `samar-app`, jen na crates jádra (`samar-core`, `samar-md`, `samar-index`,
   `samar-query`, `samar-template`, `samar-sync`, `samar-render`).
   - `exports.rs`: exporty `Java_io_github_luquas95_samar_core_SamarCore_*`, jediné místo

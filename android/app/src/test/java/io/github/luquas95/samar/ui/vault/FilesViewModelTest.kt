@@ -1,5 +1,6 @@
 package io.github.luquas95.samar.ui.vault
 
+import androidx.lifecycle.SavedStateHandle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.EntryKind
 import io.github.luquas95.samar.core.ErrorCode
@@ -49,8 +50,15 @@ class FilesViewModelTest {
     private var activeNote: String? = null
     private var incoming = false
 
-    private fun viewModel() =
-        FilesViewModel(session, history, importer, activeNote = { activeNote }, hasIncoming = { incoming }) { now }
+    private fun viewModel(saved: SavedStateHandle = SavedStateHandle()) =
+        FilesViewModel(
+            session,
+            history,
+            importer,
+            activeNote = { activeNote },
+            hasIncoming = { incoming },
+            saved = saved,
+        ) { now }
 
     private fun FilesViewModel.entry(path: String): TreeEntry = uiState.value.entries.first { it.path == path }
 
@@ -207,6 +215,33 @@ class FilesViewModelTest {
             // Nová obrazovka stromu nad stejným otevřeným vaultem domovskou poznámku znovu neotevře.
             val again = viewModel()
             assertNull(again.uiState.value.target)
+        }
+
+    @Test
+    fun restoredProcessDoesNotOpenTheHomepageAgain() =
+        runTest {
+            vault.homepagePath = "Projekty/Úvod.md"
+            val saved = SavedStateHandle()
+            val model = viewModel(saved)
+            assertEquals(FilesTarget.OpenNote("Projekty/Úvod.md"), model.uiState.value.target)
+            model.navigated()
+            // Konec procesu: Android vrátí zásobník s editorem nahoře a uložený stav stromu. Vault
+            // se v novém procesu otevře znovu (nový objekt, brána začíná nanovo), strom vznikne
+            // až po návratu z editoru a domovskou poznámku otevřít nesmí.
+            val restored = SavedStateHandle(saved.keys().associateWith { saved.get<Any>(it) })
+            val reopened = FakeVault(vault.root)
+            reopened.addNote("Projekty/Úvod.md", "# Úvod\n")
+            reopened.homepagePath = "Projekty/Úvod.md"
+            session = FakeSession(reopened)
+            val again = viewModel(restored)
+            assertFalse(again.uiState.value.loading)
+            assertNull(again.uiState.value.target)
+            // Jiný vault otevřený na téže obrazovce domovskou poznámku otevře.
+            val other = FakeVault("/storage/emulated/0/jiny")
+            other.homepagePath = "denik.md"
+            other.addNote("denik.md", "# Deník\n")
+            session = FakeSession(other)
+            assertEquals(FilesTarget.OpenNote("denik.md"), viewModel(restored).uiState.value.target)
         }
 
     @Test

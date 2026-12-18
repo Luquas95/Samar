@@ -1,5 +1,6 @@
 package io.github.luquas95.samar.ui.vault
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.luquas95.samar.R
@@ -115,8 +116,12 @@ data class FilesUiState(
 
 /**
  * Domovská poznámka (`homepage`) se otevře jednou po otevření vaultu, jako na desktopu, ne při
- * každém novém ViewModelu stromu (návrat z výběru vaultu, nová instance obrazovky).
+ * každém novém ViewModelu stromu (návrat z výběru vaultu, nová instance obrazovky). Po obnovení
+ * procesu brána začíná znovu; tehdy rozhoduje uložený stav obrazovky ([FilesViewModel]).
  */
+/** Klíč uloženého stavu: kořen vaultu, pro který už se o domovské poznámce rozhodlo. */
+internal const val HOMEPAGE_ROOT_KEY = "homepageRoot"
+
 internal object HomepageGate {
     private var shownFor: VaultFiles? = null
 
@@ -136,6 +141,9 @@ internal object HomepageGate {
  *
  * [activeNote] = naposledy otevřená poznámka vaultu (pro `[new-notes] location = "current"`),
  * [hasIncoming] = čeká příchozí intent (pak se domovská poznámka neotevře, má přednost intent).
+ * [saved] = uložený stav obrazovky; pamatuje si vault, pro který už se o domovské poznámce
+ * rozhodlo, takže ji neotevře obnovení procesu (Android vrátí zásobník s editorem nahoře a strom
+ * vznikne až po návratu z editoru).
  */
 class FilesViewModel(
     private val session: VaultSession,
@@ -143,6 +151,7 @@ class FilesViewModel(
     private val importer: ContentImporter,
     private val activeNote: (root: String) -> String? = { null },
     private val hasIncoming: () -> Boolean = { false },
+    private val saved: SavedStateHandle,
     private val clock: () -> LocalDateTime = LocalDateTime::now,
 ) : ViewModel() {
     private val state = MutableStateFlow(FilesUiState(sort = history.sort))
@@ -204,7 +213,11 @@ class FilesViewModel(
 
     /** Po otevření vaultu otevře domovskou poznámku, je-li nastavená a existuje (jako desktop). */
     private fun openHomepage(current: VaultFiles) {
-        if (!HomepageGate.claim(current) || hasIncoming()) return
+        val claimed = HomepageGate.claim(current)
+        // Obnovená obrazovka (konec procesu) už o tomto vaultu rozhodla: vault se neotevřel znovu.
+        val restored = saved.get<String>(HOMEPAGE_ROOT_KEY) == current.root
+        saved[HOMEPAGE_ROOT_KEY] = current.root
+        if (!claimed || restored || hasIncoming()) return
         viewModelScope.launch {
             val page =
                 try {

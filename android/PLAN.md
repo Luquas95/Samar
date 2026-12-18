@@ -8,11 +8,11 @@ Základ je hotový:
 - kostra Gradle;
 - téma, navigace a obrazovky balíků A–E.
 
-## Stav (2026-12-17)
+## Stav (2026-12-18)
 
 | Balík | Stav |
 |---|---|
-| R (Rust) | R1–R6 hotové, žádné tělo nevrací `not_implemented`; R0 hotové (fmt, clippy, testy na x86_64), R8 hotové (`cargo ndk` pro arm64-v8a, 41 exportů JNI v knihovně; exporty 42–44 `editorOptions`, `homepage`, `newNoteFolder` zatím nepřeložené) |
+| R (Rust) | R1–R6 hotové, žádné tělo nevrací `not_implemented`; R0 hotové (fmt, clippy, testy na x86_64), R8 hotové (`cargo ndk` pro arm64-v8a, 44 exportů JNI v knihovně včetně 42–44 `editorOptions`, `homepage`, `newNoteFolder`) |
 | A (ui/vault) | přeložený, testy JVM prošly, na zařízení neověřený |
 | B (ui/editor) | přeložený, testy JVM prošly, na zařízení neověřený |
 | C (ui/search) | přeložený, testy JVM prošly, na zařízení neověřený |
@@ -36,8 +36,8 @@ Zapracované dohody mezi balíky (sdílené soubory):
 - Nastavení zapomíná poslední vault přes `ui/vault/forgetLastVault`.
 - `PlaceholderScreen` je smazaný.
 
-První sestavení proběhlo 2026-12-17: `./gradlew assembleDebug testDebugUnitTest lintDebug`
-projde (279 testů, lint bez chyb). Další krok: ruční test ladicího APK na zařízení. Návod je
+První sestavení proběhlo 2026-12-17, poslední 2026-12-18 (se všemi 44 exporty):
+`./gradlew assembleDebug testDebugUnitTest lintDebug` projde (290 testů, lint bez chyb). Další krok: ruční test ladicího APK na zařízení. Návod je
 v `README.md`.
 
 Práce se dělí na **balík R** (Rust) a **balíky A–E** (Kotlin). Balíky vlastní **disjunktní
