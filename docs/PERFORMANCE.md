@@ -67,11 +67,92 @@ Rozdíly pod 1 ms jsou šum měření (stroj byl vytížený jinými procesy).
   pamatují počty po řádcích a přepočítají se jen změněné řádky.
 - **Změřeno, bez úprav:** osnova, dekorace v `mouse_interaction`, hledání po úpravě, průchody řádky
   po zvýraznění a pohyb kurzoru v dlouhém odstavci jsou pod 2 ms na stisk.
-- **Známé limity:** první pohyb myši po úpravě v poznámce s 10 000 řádky stojí jeden rozbor
-  (~217 ms, u běžné poznámky o 200 řádcích jednotky ms). Stisk v odstavci o 20 000 znacích stojí
+- **Známé limity (řeší #272, viz níže):** první pohyb myši po úpravě v poznámce s 10 000 řádky
+  stojí jeden rozbor (~217 ms, u běžné poznámky o 200 řádcích jednotky ms). Stisk v odstavci o 20 000 znacích stojí
   ~16 ms, skoro celé jde na novou sazbu toho jednoho řádku v cosmic-text. Snímek v Simulatoru
   kreslí softwarově (tiny-skia); v okně kreslí GPU, takže číslo je horní odhad, ne cena snímku.
 
+
+## První pohyb myši a dlouhý odstavec (#272)
+
+Čísla „po“ se doplní po měření (release, stejný benchmark `typing_frame_cost`).
+
+### Pohyb myši po úpravě (10 000 řádků, ~217 ms)
+
+- **Příčina:** `EditorState::link_at` po každé změně revize zavolal `LinkIndex::build` nad celým
+  textem: `editor.text()` (celá poznámka jako `String`) a `samar_md::parse`, tedy úplný rozbor
+  CommonMarku včetně úkolů, nadpisů, tagů a ID bloků, jen aby našel odkaz pod myší. Rozbor
+  celé poznámky s 10 000 řádky stojí přes 200 ms (viz tabulka nahoře, parse 326 ms).
+- **Oprava:** odkazy se rozebírají po úsecích (`editor_view/links.rs`). Rozdělení textu na úseky
+  je jeden lineární průchod řádky bez rozboru Markdownu; rozebere se jen úsek pod myší a po
+  úpravě se rozbor úseků se stejným textem převezme. Úsek začíná řádkem bez odsazení za
+  prázdným řádkem nebo nadpisem `#` mimo frontmatter, ohrazený kód, HTML, které prázdný řádek
+  neukončí, a komentář `%%`; definice odkazů z celé poznámky se připojí za každý úsek. Test
+  porovná výsledek s rozborem celé poznámky nad celým `fixtures/vault/` a nad ukázkami hraničních
+  případů (`chunks_match_whole_note_parse_for_fixture_vault`,
+  `chunks_give_the_same_links_as_parsing_the_whole_note`).
+- **Co zůstává:** po úpravě se pořád jednou zkopíruje celý text a rozdělí na úseky (lineárně,
+  řádově jednotky ms u 10 000 řádků). Odstavec bez prázdných řádků a nadpisů je jeden úsek,
+  takže myš nad upraveným dlouhým odstavcem stojí rozbor celého odstavce (krok „stisk + odkaz
+  v upraveném úseku“). Známé teoretické rozdíly proti rozboru celé poznámky: `%%` uvnitř
+  inline kódu nebo odsazeného bloku kódu, který otevře komentář přes hranici úseku, a ohrazený
+  blok uvnitř položky seznamu ukončený koncem seznamu bez závěrečné ohrady.
+
+### Stisk v odstavci s 20 000 znaky (~16 ms, cíl 8 ms)
+
+- **Cesta stisku:** `EditorState::sync_lines` nahradí řádek sazby, `Styler::rehighlight_lazy`
+  přepočítá zvýraznění řádku a nastaví mu atributy (`BufferLine::set_attrs_list`), pak
+  `keep_cursor_visible` zavolá `Buffer::shape_until_cursor`. Tvar řádku cosmic-text drží
+  v cache celého řádku (`BufferLine::shape_opt`); jiný text nebo atributy ji zahodí, takže se
+  řádek tvaruje jednou za stisk, ne opakovaně.
+- **Příčina:** cosmic-text 0.15 neumí přetvarovat jen část řádku. `ShapeLine::build` projde celý
+  řádek: `unicode_bidi::BidiInfo::new` nad celým textem, dělení na slova (`unicode-linebreak`)
+  a pro každé slovo tvarování přes harfrust s hledáním náhradního písma (`shape_run`). Cena je
+  lineární v délce řádku, u 20 000 znaků (~3 200 slov) to je většina z ~16 ms. Pak
+  `ShapeLine::layout_to_buffer` znovu zalomí celý odstavec (také lineárně, ale levněji).
+- **Úprava:** zapnutá volba `shape-run-cache` cosmic-textu (stejná verze, žádný nový balík):
+  tvar slova se pamatuje podle textu a atributů, takže po stisku se znovu tvaruje jen psané
+  slovo; bidi, dělení na slova a rozvržení zůstávají lineární. Cache se uklízí po každém
+  průchodu sazbou (`SHAPE_CACHE_AGES` = 32). Úprava uvnitř řádku navíc přepíše řádek sazby na
+  místě (`BufferLine::set_text`) místo nového řádku, takže tvar a rozvržení znovu použijí
+  své alokace.
+- **Měření rozpadu:** benchmark vypíše pro řádek s kurzorem zvlášť „tvar bez cache slov“,
+  „tvar s cache slov“ a „rozvržení (layout)“. Rozdíl mezi prvními dvěma je to, co cache ušetří;
+  zbytek do „stisk (update)“ je zvýraznění řádku, model a rozvržení. Další zrychlení by
+  potřebovalo přírůstkové tvarování v cosmic-text (zásah do knihovny, ne do `vendor/`).
+
+| Krok | 10 000 řádků před | po | odstavec před | po |
+|---|---|---|---|---|
+| stisk (update) | 0,73 ms | doplní se po měření | 15,8 ms | doplní se po měření |
+| stisk + pohyb myši (rozbor odkazů) | 217 ms | doplní se po měření | 24,0 ms | doplní se po měření |
+| stisk + odkaz v upraveném úseku | (nový krok) | doplní se po měření | (nový krok) | doplní se po měření |
+| sazba řádku: tvar bez / s cache slov, rozvržení | (nový krok) | doplní se po měření | (nový krok) | doplní se po měření |
+
+### Hlídání cíle
+
+Benchmark `typing_frame_cost` v release selže, když průměr některého hlídaného kroku (stisk,
+počet slov, osnova, dekorace, tvar kurzoru, pohyb myši, pohyb kurzoru, hledání) překročí cíl
+psaní krát rezervu na šum. Snímek v Simulatoru (softwarové kreslení) a rozpad sazby se jen
+vypisují. V ladicím sestavení se jen měří.
+
+```sh
+cargo test --release -p samar-app typing_frame_cost -- --ignored --nocapture
+SAMAR_PERF_TARGET_MS=8 SAMAR_PERF_MARGIN=1.5 cargo test --release -p samar-app typing_frame_cost -- --ignored --nocapture
+SAMAR_PERF_MARGIN=inf cargo test --release -p samar-app typing_frame_cost -- --ignored --nocapture  # jen měření
+```
+
+Výchozí práh je 8 ms × 1,5 = 12 ms. Do CI se nepřidává: na sdílených strojích je šum měření
+větší než rezerva. Spouští se ručně před změnami editoru a sazby a po nich, na stroji bez jiné
+zátěže.
+
+### Nestabilní test skriptů
+
+`samar-script` `block::tests::limits_open_and_sandbox` jednou selhal na zatíženém stroji:
+časový limit 50 ms se počítal od vytvoření prostředí QuickJS, takže mohl vypršet už při
+spouštění vlastního prelude a chyba pak nebyla „běžel déle“. Limit teď běží až od spuštění
+bloku (`run_block`, `OnceLock` s koncem limitu), nekonečná smyčka se přeruší vždy a test
+kontroluje přesnou hlášku i to, že chyba nemá řádek. Ostatní testy bloků mají limit 60 s, aby
+krátký skript na vytíženém stroji neselhal na čase.
 
 ## Paměť
 

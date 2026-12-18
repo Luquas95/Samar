@@ -1912,24 +1912,32 @@ impl EditorState {
         let revision = self.editor.revision();
         let mut cache = self.links.borrow_mut();
         if cache.as_ref().is_none_or(|c| c.revision() != revision) {
-            *cache = Some(LinkIndex::build(&self.editor.text(), revision));
+            // Rozbor nezměněných úseků se převezme; rozebere se jen úsek pod `index` (#272).
+            let previous = cache.take();
+            *cache = Some(LinkIndex::build(self.editor.text(), revision, previous));
         }
-        cache.as_ref()?.at(index).cloned()
+        cache.as_mut()?.at(index)
+    }
+
+    /// Sazba cosmic-text (pro měření v benchmarku `typing_frame_cost`).
+    #[cfg(test)]
+    pub(crate) fn text_layout(&self) -> &Buffer {
+        &self.buffer
     }
 
     /// Je pod bodem odkaz? Jen podle odkazů už rozebraných pro tuto revizi: volá se při
-    /// každém překreslení (tvar kurzoru myši) a rozbor celé poznámky po každém stisku by
-    /// psaní ve velké poznámce zpomalil (#228). Po úpravě se odkazy rozeberou znovu až při
-    /// pohybu myši nebo kliku.
+    /// každém překreslení (tvar kurzoru myši) a ani rozdělení textu na úseky po každém stisku
+    /// nemá psaní zdržovat (#228). Po úpravě se odkazy rozeberou znovu až při pohybu myši
+    /// nebo kliku.
     pub fn has_parsed_link_at_point(&self, point: Point) -> bool {
         if point.x < 0.0 || point.y < 0.0 || point.x > self.viewport.width {
             return false;
         }
         let index = self.index_at(point);
         let cache = self.links.borrow();
-        cache
-            .as_ref()
-            .is_some_and(|c| c.revision() == self.editor.revision() && c.at(index).is_some())
+        cache.as_ref().is_some_and(|c| {
+            c.revision() == self.editor.revision() && c.parsed_at(index) == Some(true)
+        })
     }
 
     /// Odkaz, který klepnutí prstem v bodě otevře: jen v Live Preview a jen vykreslený, tedy
@@ -3132,6 +3140,9 @@ impl EditorState {
             self.wrap,
             self.viewport.width,
         );
+        // Cache tvarů slov (`shape-run-cache`) by bez úklidu jen rostla: zůstanou slova
+        // použitá v posledních několika průchodech (psaný řádek), ostatní se zahodí.
+        system.raw().shape_run_cache.trim(SHAPE_CACHE_AGES);
         out
     }
 
@@ -3186,9 +3197,17 @@ impl EditorState {
                 let first = edit.first_line.min(buffer.lines.len());
                 let end = (first + edit.removed_lines).min(buffer.lines.len());
                 let inserted = texts.len();
-                buffer
-                    .lines
-                    .splice(first..end, texts.into_iter().map(|text| line(text, family)));
+                if end - first == inserted {
+                    // Stejný počet řádků (psaní uvnitř řádku): řádek sazby se přepíše na místě,
+                    // takže si nechá alokace tvaru a rozvržení pro novou sazbu (#272).
+                    for (slot, text) in buffer.lines[first..end].iter_mut().zip(texts) {
+                        slot.set_text(text, LineEnding::None, AttrsList::new(&family.attrs()));
+                    }
+                } else {
+                    buffer
+                        .lines
+                        .splice(first..end, texts.into_iter().map(|text| line(text, family)));
+                }
                 if buffer.lines.is_empty() {
                     buffer.lines.push(line(String::new(), family));
                 }
@@ -3820,6 +3839,11 @@ fn line(text: String, family: FamilySpec) -> BufferLine {
 /// Po mazání může `scroll.line` ukazovat za konec dokumentu.
 /// Rezerva za koncem řádku při vodorovném posunu, aby byl vidět kurzor na konci.
 const CURSOR_MARGIN: f32 = 16.0;
+
+/// Kolik průchodů sazbou (`with_buffer`) přežije tvar slova v cache cosmic-text, když se
+/// nepoužije. Jeden stisk klávesy jich udělá několik; slova psaného řádku se použijí při
+/// každém, takže zůstanou (#272).
+const SHAPE_CACHE_AGES: u64 = 32;
 
 fn clamp_scroll_line(buffer: &mut Buffer) {
     let mut scroll = buffer.scroll();
