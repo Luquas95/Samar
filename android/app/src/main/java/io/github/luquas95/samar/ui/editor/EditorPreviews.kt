@@ -4,8 +4,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,18 +37,44 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/**
+ * Skupiny náhledů jednoho místa: souvislé řádkové vzorce jsou jedna skupina (kreslí se vedle sebe,
+ * místo je pak nižší a nic se neořízne), ostatní náhledy každý zvlášť pod sebou.
+ */
+internal fun previewGroups(items: List<PreviewItem>): List<List<PreviewItem>> {
+    val groups = ArrayList<MutableList<PreviewItem>>()
+    for (item in items) {
+        val inline = item is PreviewItem.Formula && !item.display
+        val last = groups.lastOrNull()
+        val lastInline = last?.firstOrNull()?.let { it is PreviewItem.Formula && !it.display } == true
+        if (inline && lastInline) last.add(item) else groups.add(mutableListOf(item))
+    }
+    return groups
+}
+
 /** Náhledy pod jedním řádkem (diagramy, vzorce, obrázky), nad místem vloženým ve výstupu pole. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PreviewSlotContent(slot: PreviewSlot, vaultRoot: String?, modifier: Modifier = Modifier) {
     Column(modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        for (item in slot.items) {
-            PreviewItemView(item, vaultRoot)
+        for (group in previewGroups(slot.items)) {
+            if (group.size > 1) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    for (item in group) PreviewItemView(item, vaultRoot, fill = false)
+                }
+            } else {
+                PreviewItemView(group.first(), vaultRoot)
+            }
         }
     }
 }
 
 @Composable
-private fun PreviewItemView(item: PreviewItem, vaultRoot: String?) {
+private fun PreviewItemView(item: PreviewItem, vaultRoot: String?, fill: Boolean = true) {
     val description =
         stringResource(
             R.string.editor_preview_description,
@@ -55,7 +84,7 @@ private fun PreviewItemView(item: PreviewItem, vaultRoot: String?) {
                 is PreviewItem.Picture -> item.path
             },
         )
-    val modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).semantics { contentDescription = description }
+    val modifier = Modifier.then(if (fill) Modifier.fillMaxWidth() else Modifier).padding(vertical = 2.dp).semantics { contentDescription = description }
     when (item) {
         is PreviewItem.Diagram -> MermaidImage(source = item.source, modifier = modifier)
         is PreviewItem.Formula -> MathImage(latex = item.latex, display = item.display, modifier = modifier)

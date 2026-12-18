@@ -17,11 +17,16 @@ import io.github.luquas95.samar.core.CoreDates
 import io.github.luquas95.samar.core.EditorOptions
 import io.github.luquas95.samar.core.ErrorCode
 import io.github.luquas95.samar.core.ExternalState
+import io.github.luquas95.samar.core.LinkTarget
+import io.github.luquas95.samar.core.NoteHeading
 import io.github.luquas95.samar.core.PropertiesResult
 import io.github.luquas95.samar.core.PropertyKind
 import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.core.VaultRepository
+import io.github.luquas95.samar.ui.common.LastNote
+import io.github.luquas95.samar.ui.common.LastNoteStore
 import io.github.luquas95.samar.ui.common.createNoteWithTemplate
+import io.github.luquas95.samar.ui.reading.ReadingAction
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -89,6 +94,15 @@ data class EditorUiState(
     val pendingCreate: String? = null,
     /** Pozice v textu, na kterou se má obsah posunout (jednorázově, potvrzuje [EditorViewModel.consumeJump]). */
     val jump: Int? = null,
+    /** Režim čtení (vykreslená poznámka místo zdroje). */
+    val reading: Boolean = false,
+    /** HTML režimu čtení; `null` = vykresluje se. */
+    val readingHtml: String? = null,
+    /** Řádek, na který se má čtení posunout (jednorázově, [EditorViewModel.consumeReadingScroll]). */
+    val readingLine: Int? = null,
+    val outlineOpen: Boolean = false,
+    /** Nadpisy osnovy; `null` = načítají se. */
+    val outline: List<NoteHeading>? = null,
 )
 
 /** Jednorázové události pro obrazovku (navigace, prohlížeč, hlášky). */
@@ -103,6 +117,15 @@ sealed interface EditorEvent {
     data class OpenAttachment(val absolutePath: String, val path: String) : EditorEvent
 
     data object Close : EditorEvent
+
+    /** Sdílet text poznámky ([subject] = název). */
+    data class ShareText(val text: String, val subject: String) : EditorEvent
+
+    /** Sdílet hotový soubor exportu ([file] v `cacheDir/shared/`). */
+    data class ShareFile(val file: File, val mime: String) : EditorEvent
+
+    /** Otevřít systémový výběr souboru pro vložení přílohy. */
+    data object PickAttachment : EditorEvent
 
     data class Message(@StringRes val text: Int, val args: List<Any> = emptyList()) : EditorEvent
 
@@ -125,6 +148,8 @@ class EditorViewModel(
     val path: String,
     initialLine: Int?,
     private val handle: SavedStateHandle,
+    /** Naposledy otevřená poznámka vaultu a pozice v ní (přežije konec procesu); `null` = nepamatovat. */
+    private val lastNotes: LastNoteStore? = null,
 ) : ViewModel() {
     val textState = TextFieldState()
 
@@ -150,7 +175,7 @@ class EditorViewModel(
     var vaultRoot by mutableStateOf<String?>(null)
         private set
 
-    private val state = MutableStateFlow(EditorUiState())
+    private val state = MutableStateFlow(EditorUiState(reading = handle.get<Boolean>(KEY_READING) == true))
     val ui: StateFlow<EditorUiState> = state.asStateFlow()
 
     private val eventChannel = Channel<EditorEvent>(Channel.BUFFERED)
@@ -169,6 +194,11 @@ class EditorViewModel(
     private var autosaveJob: Job? = null
     private var completionJob: Job? = null
     private val highlightRequests = Channel<Unit>(Channel.CONFLATED)
+    private var lastNoteJob: Job? = null
+    private var readingJob: Job? = null
+
+    /** Téma pro HTML čtení (tmavé, barva textu); nastavuje obrazovka. */
+    private var readingTheme: Pair<Boolean, Int>? = null
     private val embedCache = HashMap<String, String?>()
     private val noteTextCache = HashMap<String, String>()
 
@@ -181,6 +211,7 @@ class EditorViewModel(
                 handle[KEY_SELECTION_START] = selection.start
                 handle[KEY_SELECTION_END] = selection.end
                 scheduleCompletion()
+                scheduleLastNote()
             }
         }
         viewModelScope.launch { highlightWorker() }
@@ -208,6 +239,8 @@ class EditorViewModel(
             return
         }
         val created = SaveController(newBackend, path)
+        // Po každém uložení verze do historie (jádro hlídá modul `history` a interval).
+        created.onSaved = { previous, text -> backend?.recordVersion(path, previous, text) }
         controller = created
         load(created)
     }
@@ -218,9 +251,19 @@ class EditorViewModel(
             val note = saver.load()
             val text = note.text
             val line = pendingLine
+            // Bez uložené pozice obrazovky a bez cílového řádku: pozice z minulého otevření
+            // (naposledy otevřená poznámka vaultu, přežije i konec procesu).
+            val last =
+                if (restoredSelection == null && line == null) {
+                    vaultRoot?.let { root -> lastNotePosition(lastNotes?.get(root), path, text.length) }
+                } else {
+                    null
+                }
+            if (last?.anchor != null && handle.get<Int>(KEY_ANCHOR) == null) handle[KEY_ANCHOR] = last.anchor
             val selection =
                 restoredSelection?.let { TextRange(it.start.coerceIn(0, text.length), it.end.coerceIn(0, text.length)) }
                     ?: line?.let { TextRange(lineStartOfIndex(text, it)) }
+                    ?: last?.let { TextRange(it.selectionStart, it.selectionEnd) }
                     ?: TextRange(0)
             textState.edit {
                 replace(0, length, text)
@@ -237,6 +280,7 @@ class EditorViewModel(
                 )
             }
             requestHighlight()
+            if (state.value.reading) renderReading()
         } catch (error: SamarException) {
             state.update { it.copy(phase = EditorPhase.FAILED, loadError = error) }
         }
@@ -260,6 +304,7 @@ class EditorViewModel(
         }
         if (dirty) scheduleAutosave()
         scheduleCompletion()
+        if (state.value.reading) renderReading(debounce = true)
     }
 
     private fun scheduleAutosave() {
@@ -295,6 +340,7 @@ class EditorViewModel(
 
     /** Uložit hned (při odchodu do pozadí, před navigací, z nabídky). */
     fun flush() {
+        writeLastNote()
         autosaveJob?.cancel()
         val saver = controller ?: return
         if (!loaded || !saver.isDirty(currentText)) return
@@ -521,28 +567,51 @@ class EditorViewModel(
                     eventChannel.trySend(EditorEvent.Error(error))
                     return@launch
                 } ?: return@launch
-            val resolved = target.resolved
-            when {
-                target.external -> eventChannel.trySend(EditorEvent.OpenUrl(target.target))
-                resolved == null -> state.update { it.copy(pendingCreate = newNotePath(target.target, path)) }
-                resolved == path -> {
-                    // Odkaz na nadpis nebo blok v téže poznámce: jen posun.
-                    val line = targetLine(text, target.heading, target.block) ?: return@launch
-                    val start = lineStartOfIndex(text, line)
-                    textState.edit { selection = TextRange(start) }
-                    state.update { it.copy(jump = start) }
-                }
-                resolved.endsWith(".md", ignoreCase = true) -> {
-                    flush()
-                    val line = if (target.heading != null || target.block != null) {
-                        readVaultFile(resolved)?.let { targetLine(it, target.heading, target.block) }
-                    } else {
-                        null
-                    }
-                    eventChannel.trySend(EditorEvent.OpenNote(resolved, line))
-                }
-                else -> eventChannel.trySend(EditorEvent.OpenAttachment(File(core.root, resolved).path, resolved))
+            openTarget(core, target)
+        }
+    }
+
+    /**
+     * Odkaz z režimu čtení: [source] je odkaz jako Markdown (`[[cíl]]` nebo `[x](cíl)`), [offset]
+     * pozice uvnitř; cíl vyřeší jádro stejně jako klepnutí na odkaz v textu.
+     */
+    private fun openLinkSource(source: String, offset: Int) {
+        val core = backend ?: return
+        if (!loaded) return
+        viewModelScope.launch {
+            val target =
+                try {
+                    core.linkAt(path, source, offset)
+                } catch (error: SamarException) {
+                    eventChannel.trySend(EditorEvent.Error(error))
+                    return@launch
+                } ?: return@launch
+            openTarget(core, target)
+        }
+    }
+
+    /** Otevře vyřešený odkaz: poznámka → editor, web → prohlížeč, neexistující → nabídka založení. */
+    private suspend fun openTarget(core: EditorBackend, target: LinkTarget) {
+        val text = currentText
+        val resolved = target.resolved
+        when {
+            target.external -> eventChannel.trySend(EditorEvent.OpenUrl(target.target))
+            resolved == null -> state.update { it.copy(pendingCreate = newNotePath(target.target, path)) }
+            resolved == path -> {
+                // Odkaz na nadpis nebo blok v téže poznámce: jen posun.
+                val line = targetLine(text, target.heading, target.block) ?: return
+                goToLine(line)
             }
+            resolved.endsWith(".md", ignoreCase = true) -> {
+                flush()
+                val line = if (target.heading != null || target.block != null) {
+                    readVaultFile(resolved)?.let { targetLine(it, target.heading, target.block) }
+                } else {
+                    null
+                }
+                eventChannel.trySend(EditorEvent.OpenNote(resolved, line))
+            }
+            else -> eventChannel.trySend(EditorEvent.OpenAttachment(File(core.root, resolved).path, resolved))
         }
     }
 
@@ -847,12 +916,225 @@ class EditorViewModel(
 
     fun rememberAnchor(offset: Int) {
         handle[KEY_ANCHOR] = offset
+        scheduleLastNote()
+    }
+
+    // --- Poslední poznámka -----------------------------------------------------------------------
+
+    private fun scheduleLastNote() {
+        if (lastNotes == null || !loaded) return
+        lastNoteJob?.cancel()
+        lastNoteJob =
+            viewModelScope.launch {
+                delay(LAST_NOTE_DELAY_MS)
+                writeLastNote()
+            }
+    }
+
+    /** Zapíše tuto poznámku a pozici jako naposledy otevřenou (při odchodu do pozadí vždy). */
+    fun writeLastNote() {
+        val store = lastNotes ?: return
+        val root = vaultRoot ?: return
+        if (!loaded || discarded) return
+        val selection = textState.selection
+        store.put(root, LastNote(path, selection.start, selection.end, handle.get<Int>(KEY_ANCHOR)))
+    }
+
+    // --- Osnova ----------------------------------------------------------------------------------
+
+    fun openOutline() {
+        val core = backend ?: return
+        state.update { it.copy(outlineOpen = true, outline = null) }
+        viewModelScope.launch {
+            val headings =
+                try {
+                    core.headings(currentText)
+                } catch (error: SamarException) {
+                    eventChannel.trySend(EditorEvent.Error(error))
+                    emptyList()
+                }
+            state.update { it.copy(outline = headings) }
+        }
+    }
+
+    fun closeOutline() {
+        state.update { it.copy(outlineOpen = false) }
+    }
+
+    /** Skok na řádek [line] (osnova, odkaz na nadpis): ve čtení posun stránky, ve zdroji kurzor. */
+    fun goToLine(line: Int) {
+        state.update { it.copy(outlineOpen = false) }
+        if (state.value.reading) {
+            state.update { it.copy(readingLine = line) }
+            return
+        }
+        val start = lineStartOfIndex(currentText, line)
+        textState.edit { selection = TextRange(start) }
+        state.update { it.copy(jump = start) }
+    }
+
+    // --- Režim čtení -----------------------------------------------------------------------------
+
+    /** Téma pro HTML čtení; změna tématu vykreslí čtení znovu. */
+    fun setReadingTheme(dark: Boolean, colorArgb: Int) {
+        val theme = dark to colorArgb
+        if (readingTheme == theme) return
+        readingTheme = theme
+        if (state.value.reading) renderReading()
+    }
+
+    /** Přepne zdroj ↔ čtení. Před čtením se poznámka uloží. */
+    fun toggleReading() {
+        val on = !state.value.reading
+        handle[KEY_READING] = on
+        state.update { it.copy(reading = on, completion = null, readingHtml = if (on) it.readingHtml else null) }
+        if (on) {
+            flush()
+            renderReading()
+        }
+    }
+
+    private fun renderReading(debounce: Boolean = false) {
+        val core = backend ?: return
+        if (!loaded) return
+        val (dark, color) = readingTheme ?: (true to DEFAULT_READING_COLOR)
+        readingJob?.cancel()
+        readingJob =
+            viewModelScope.launch {
+                if (debounce) delay(HIGHLIGHT_DEBOUNCE_MS)
+                try {
+                    val html = core.readingHtml(path, currentText, dark, color)
+                    state.update { if (it.reading) it.copy(readingHtml = html.html) else it }
+                } catch (error: SamarException) {
+                    // Čtení nejde vykreslit: zpět na zdroj, chyba v hlášce.
+                    handle[KEY_READING] = false
+                    state.update { it.copy(reading = false, readingHtml = null) }
+                    eventChannel.trySend(EditorEvent.Error(error))
+                }
+            }
+    }
+
+    fun consumeReadingScroll() {
+        state.update { it.copy(readingLine = null) }
+    }
+
+    /** Klepnutí v režimu čtení (odkaz, tag, zaškrtávátko). */
+    fun onReadingAction(action: ReadingAction) {
+        when (action) {
+            is ReadingAction.WikiLink -> openLinkSource("[[${action.target}]]", 2)
+            is ReadingAction.MarkdownLink -> openLinkSource("[x](${action.target})", 1)
+            is ReadingAction.Tag -> openTag(action.tag)
+            is ReadingAction.External -> eventChannel.trySend(EditorEvent.OpenUrl(action.url))
+            is ReadingAction.ToggleTask -> toggleTaskLine(action.line)
+        }
+    }
+
+    /** Přepne úkol na řádku [line] a hned uloží (režim čtení). */
+    private fun toggleTaskLine(line: Int) {
+        val core = backend ?: return
+        if (!loaded) return
+        viewModelScope.launch {
+            val text = currentText
+            val edit =
+                try {
+                    core.toggleTask(text, line)
+                } catch (error: SamarException) {
+                    eventChannel.trySend(EditorEvent.Error(error))
+                    return@launch
+                } ?: return@launch
+            if (currentText != text) return@launch
+            applyKeepingSelection(edit.toChange())
+            flush()
+        }
+    }
+
+    // --- Historie verzí, export, přílohy ---------------------------------------------------------
+
+    /** Obnoví verzi z historie jako jednu úpravu (jde vrátit tlačítkem Zpět). */
+    fun restoreVersion(text: String) {
+        if (!loaded) return
+        restoreChange(currentText, text)?.let(::applyChange)
+        eventChannel.trySend(EditorEvent.Message(R.string.editor_version_restored))
+    }
+
+    fun shareText() {
+        if (!loaded) return
+        eventChannel.trySend(EditorEvent.ShareText(currentText, noteTitle(path)))
+    }
+
+    /** Export do HTML nebo PDF ([command] EXPORT_HTML / EXPORT_PDF) do složky [dir], pak sdílení. */
+    fun export(command: EditorCommand, dir: File) {
+        val core = backend ?: return
+        if (!loaded) return
+        val text = currentText
+        flush()
+        eventChannel.trySend(EditorEvent.Message(R.string.editor_export_running))
+        viewModelScope.launch {
+            try {
+                val (file, mime) =
+                    when (command) {
+                        EditorCommand.EXPORT_PDF -> {
+                            val bytes = core.exportPdf(path, text)
+                            val file = File(dir, exportFileName(path, "pdf"))
+                            withContext(Dispatchers.IO) { file.writeBytes(bytes) }
+                            file to "application/pdf"
+                        }
+                        else -> {
+                            val html = core.exportHtml(path, text)
+                            val file = File(dir, exportFileName(path, "html"))
+                            withContext(Dispatchers.IO) { file.writeText(html) }
+                            file to "text/html"
+                        }
+                    }
+                eventChannel.trySend(EditorEvent.ShareFile(file, mime))
+            } catch (error: SamarException) {
+                eventChannel.trySend(EditorEvent.Error(error))
+            } catch (error: IOException) {
+                eventChannel.trySend(EditorEvent.Message(R.string.editor_export_failed))
+            }
+        }
+    }
+
+    fun pickAttachment() {
+        if (!loaded) return
+        eventChannel.trySend(EditorEvent.PickAttachment)
+    }
+
+    /**
+     * Vloží přílohu z dočasné kopie [source] (jméno [name]) do složky příloh a embed na kurzor.
+     * Dočasná kopie se pak smaže.
+     */
+    fun insertAttachment(source: File, name: String) {
+        val core = backend ?: return
+        viewModelScope.launch {
+            try {
+                if (!loaded) return@launch
+                val stored = core.importAttachment(path, source, name)
+                val selection = textState.selection
+                applyChange(embedInsertion(currentText, selection.min, selection.max, stored.embed))
+                eventChannel.trySend(EditorEvent.Message(R.string.editor_attachment_inserted, listOf(stored.path)))
+            } catch (error: SamarException) {
+                eventChannel.trySend(EditorEvent.Error(error))
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) { source.delete() }
+            }
+        }
+    }
+
+    /** Výběr souboru nebo jeho kopie selhaly. */
+    fun attachmentFailed() {
+        eventChannel.trySend(EditorEvent.Message(R.string.editor_attachment_failed))
     }
 
     private companion object {
         const val KEY_SELECTION_START = "editor_selection_start"
         const val KEY_SELECTION_END = "editor_selection_end"
         const val KEY_ANCHOR = "editor_anchor"
+        const val KEY_READING = "editor_reading"
+        const val LAST_NOTE_DELAY_MS = 500L
+
+        /** Barva textu čtení, než obrazovka dodá téma (zelená AMOLED). */
+        const val DEFAULT_READING_COLOR = 0xFF00AA00.toInt()
         const val HIGHLIGHT_DEBOUNCE_MS = 150L
         const val HIGHLIGHT_MAX_WAIT_MS = 600L
         const val COMPLETION_DELAY_MS = 120L

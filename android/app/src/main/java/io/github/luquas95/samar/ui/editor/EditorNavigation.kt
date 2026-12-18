@@ -2,7 +2,9 @@ package io.github.luquas95.samar.ui.editor
 
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
@@ -12,6 +14,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import io.github.luquas95.samar.samarApp
+import io.github.luquas95.samar.ui.common.PrefsLastNoteStore
 import io.github.luquas95.samar.ui.navigation.NavResults
 import io.github.luquas95.samar.ui.navigation.Route
 import io.github.luquas95.samar.ui.search.recordRecentNote
@@ -31,6 +34,7 @@ fun NavGraphBuilder.editorGraph(navController: NavHostController) {
                     path = route.path,
                     initialLine = route.line,
                     handle = createSavedStateHandle(),
+                    lastNotes = PrefsLastNoteStore(app),
                 )
             }
 
@@ -58,6 +62,25 @@ fun NavGraphBuilder.editorGraph(navController: NavHostController) {
             if (changed == route.path) viewModel.reloadFromDisk()
         }
 
+        // Historie verzí vrátila text verze k obnovení: jedna úprava (jde vrátit Zpět).
+        val restoreText by results.getStateFlow<String?>(NavResults.RESTORE_VERSION, null).collectAsStateWithLifecycle()
+        LaunchedEffect(restoreText, ui.phase) {
+            val text = restoreText ?: return@LaunchedEffect
+            if (ui.phase != EditorPhase.READY) return@LaunchedEffect
+            results.set<String?>(NavResults.RESTORE_VERSION, null)
+            viewModel.restoreVersion(text)
+        }
+
+        // Paleta příkazů vrátila příkaz poznámky (EditorCommand.wire).
+        val paletteAction by results.getStateFlow<String?>(NavResults.PALETTE_ACTION, null).collectAsStateWithLifecycle()
+        var pendingCommand by remember { mutableStateOf<EditorCommand?>(null) }
+        LaunchedEffect(paletteAction, ui.phase) {
+            val wire = paletteAction ?: return@LaunchedEffect
+            if (ui.phase != EditorPhase.READY) return@LaunchedEffect
+            results.set<String?>(NavResults.PALETTE_ACTION, null)
+            pendingCommand = EditorCommand.of(wire)
+        }
+
         // Mezi naposledy otevřené poznámky (rychlé přepínání, ui/search).
         val context = LocalContext.current
         val vaultRoot = viewModel.vaultRoot
@@ -73,8 +96,15 @@ fun NavGraphBuilder.editorGraph(navController: NavHostController) {
                     openTag = { tag -> navController.navigate(Route.Tags(tag)) },
                     openLinks = { path -> navController.navigate(Route.Links(path)) },
                     insertTemplate = { path -> navController.navigate(Route.InsertTemplate(path)) },
+                    openHistory = { path -> navController.navigate(Route.History(path)) },
+                    openPalette = { path -> navController.navigate(Route.Palette(path)) },
                 )
             }
-        EditorScreen(viewModel = viewModel, navigation = navigation)
+        EditorScreen(
+            viewModel = viewModel,
+            navigation = navigation,
+            command = pendingCommand,
+            onCommandConsumed = { pendingCommand = null },
+        )
     }
 }

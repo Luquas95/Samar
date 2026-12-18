@@ -62,6 +62,12 @@ data class BlockRun(val start: Int, val end: Int, val kind: String, val source: 
 /** Vložený obrázek `![[obr.png]]`; [path] = cesta ve vaultu. */
 data class EmbedRun(val start: Int, val end: Int, val path: String)
 
+/**
+ * Callout `> [!druh] Titulek`: od začátku řádku hlavičky do konce posledního řádku těla;
+ * [headerEnd] = konec řádku hlavičky, [kind] = druh malými písmeny (`note`, `warning`…).
+ */
+data class CalloutRun(val start: Int, val end: Int, val headerEnd: Int, val kind: String)
+
 /** Výskyt při hledání v poznámce. */
 data class MatchRun(val start: Int, val end: Int)
 
@@ -104,6 +110,7 @@ class HighlightSnapshot(
     val tasks: List<TaskRun>,
     val blocks: List<BlockRun>,
     val embeds: List<EmbedRun>,
+    val callouts: List<CalloutRun> = emptyList(),
 ) {
     companion object {
         /** Převede [result] z `highlight([text])`; neplatné rozsahy zahodí. */
@@ -128,6 +135,7 @@ class HighlightSnapshot(
                 val task = info.task
                 if (task != null && valid(task.start, task.end)) tasks += TaskRun(task.start, task.end, task.checked)
             }
+            val callouts = calloutsOf(result, ::lineStart, ::lineEnd)
             val blocks =
                 result.blocks.mapNotNull { block ->
                     if (block.startLine !in starts.indices || block.endLine < block.startLine) return@mapNotNull null
@@ -152,10 +160,52 @@ class HighlightSnapshot(
                 tasks = tasks,
                 blocks = blocks,
                 embeds = embeds.filter { valid(it.start, it.end) },
+                callouts = callouts,
             )
         }
     }
 }
+
+/**
+ * Callouty z řádkových údajů zvýraznění: řádek `callout-header` s druhem a po něm souvislé řádky
+ * `callout-body`. [lineStart]/[lineEnd] převádějí číslo řádku na pozice v textu.
+ */
+fun calloutsOf(result: HighlightResult, lineStart: (Int) -> Int, lineEnd: (Int) -> Int): List<CalloutRun> {
+    val lines = result.lines.sortedBy { it.line }
+    val out = ArrayList<CalloutRun>()
+    var index = 0
+    while (index < lines.size) {
+        val info = lines[index]
+        if (info.block != "callout-header") {
+            index++
+            continue
+        }
+        val kind = (info.callout ?: "note").lowercase()
+        var last = info.line
+        var next = index + 1
+        while (next < lines.size && lines[next].line == last + 1 && lines[next].block == "callout-body") {
+            last = lines[next].line
+            next++
+        }
+        val start = lineStart(info.line)
+        val end = lineEnd(last)
+        val headerEnd = lineEnd(info.line)
+        if (end >= start && headerEnd >= start) out += CalloutRun(start, end, headerEnd, kind)
+        index = next
+    }
+    return out
+}
+
+/** Barva calloutu podle druhu, stejně jako desktop (`callout_tone` v `samar-app`). */
+enum class CalloutTone { ACCENT, WARNING, ERROR, MUTED }
+
+fun calloutTone(kind: String): CalloutTone =
+    when (kind.lowercase()) {
+        "warning", "caution", "attention" -> CalloutTone.WARNING
+        "danger", "error", "bug", "failure", "fail", "missing" -> CalloutTone.ERROR
+        "quote", "cite" -> CalloutTone.MUTED
+        else -> CalloutTone.ACCENT
+    }
 
 // --- Náhledy -------------------------------------------------------------------------------------
 
@@ -253,6 +303,7 @@ data class RenderPlan(
     val matches: List<MatchRun> = emptyList(),
     val currentMatch: Int = -1,
     val slots: List<PreviewSlot> = emptyList(),
+    val callouts: List<CalloutRun> = emptyList(),
 ) {
     val offsets: PreviewOffsets by lazy { PreviewOffsets(slots.map { it.anchor }.toIntArray()) }
 
@@ -280,6 +331,8 @@ fun buildRenderPlan(
     matches: List<MatchRun> = emptyList(),
     currentMatch: Int = -1,
     previews: Boolean = true,
+    diagrams: Boolean = true,
+    formulas: Boolean = true,
 ): RenderPlan {
     if (snapshot == null) return RenderPlan(textLength = text.length, matches = matches, currentMatch = currentMatch)
     val delta = diffTexts(snapshot.text, text)
@@ -297,6 +350,18 @@ fun buildRenderPlan(
     val headings = snapshot.headings.shift({ it.start }, { it.end }) { r, s, e -> r.copy(start = s, end = e) }
     val tasks = snapshot.tasks.shift({ it.start }, { it.end }) { r, s, e -> r.copy(start = s, end = e) }
     val embeds = snapshot.embeds.shift({ it.start }, { it.end }) { r, s, e -> r.copy(start = s, end = e) }
+    // Callout se posouvá jako celek; úprava uvnitř ho natáhne nebo zkrátí (hlavička zůstane).
+    val callouts =
+        if (delta == null) {
+            snapshot.callouts
+        } else {
+            snapshot.callouts.mapNotNull { c ->
+                val s = delta.mapStart(c.start)
+                val e = delta.mapEnd(c.end)
+                val h = delta.mapEnd(c.headerEnd).coerceIn(s, maxOf(s, e))
+                if (e >= s) c.copy(start = s, end = e, headerEnd = h) else null
+            }
+        }
     // Blok bez obsahu (prázdný řádek) má nulovou délku; posouvá se jako celek.
     val blocks =
         if (delta == null) {
@@ -309,7 +374,9 @@ fun buildRenderPlan(
             }
         }
 
-    val slots = if (previews) previewSlots(text, blocks, math, embeds, selStart, selEnd, heights, defaultHeightPx) else emptyList()
+    val shownBlocks = blocks.filter { if (it.kind == "math") formulas else diagrams }
+    val shownMath = if (formulas) math else emptyList()
+    val slots = if (previews) previewSlots(text, shownBlocks, shownMath, embeds, selStart, selEnd, heights, defaultHeightPx) else emptyList()
     return RenderPlan(
         textLength = text.length,
         styles = styles,
@@ -324,6 +391,7 @@ fun buildRenderPlan(
         matches = matches,
         currentMatch = currentMatch,
         slots = slots,
+        callouts = callouts,
     )
 }
 

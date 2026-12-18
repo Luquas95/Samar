@@ -21,6 +21,28 @@
     <string name="editor_menu_properties">Vlastnosti</string>
     <string name="editor_menu_save">Uložit teď</string>
     <string name="editor_menu_reload">Načíst znovu z disku</string>
+    <string name="editor_menu_palette">Paleta příkazů</string>
+    <string name="editor_menu_outline">Osnova</string>
+    <string name="editor_menu_reading">Režim čtení</string>
+    <string name="editor_menu_edit">Upravit</string>
+    <string name="editor_menu_history">Historie verzí</string>
+    <string name="editor_menu_attachment">Vložit přílohu</string>
+    <string name="editor_menu_share_text">Sdílet text</string>
+    <string name="editor_menu_export_html">Exportovat a sdílet HTML</string>
+    <string name="editor_menu_export_pdf">Exportovat a sdílet PDF</string>
+
+    <!-- Osnova, čtení, historie, sdílení, přílohy -->
+    <string name="editor_outline_title">Osnova</string>
+    <string name="editor_outline_empty">Poznámka nemá nadpisy.</string>
+    <string name="editor_outline_item">Nadpis úrovně %1$d: %2$s</string>
+    <string name="editor_reading_loading">Vykresluje se…</string>
+    <string name="editor_version_restored">Verze obnovena. Vrátit jde tlačítkem Zpět.</string>
+    <string name="editor_share_title">Sdílet poznámku</string>
+    <string name="editor_share_failed">Žádná aplikace neumí sdílení přijmout.</string>
+    <string name="editor_export_running">Exportuje se…</string>
+    <string name="editor_export_failed">Export nejde uložit.</string>
+    <string name="editor_attachment_inserted">Příloha uložena: %1$s</string>
+    <string name="editor_attachment_failed">Soubor nejde načíst.</string>
 
     <!-- Lišta nástrojů -->
     <string name="editor_toolbar_description">Formátování</string>

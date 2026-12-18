@@ -30,6 +30,13 @@ class SaveController(files: NoteFiles, val path: String) {
     @Volatile
     var files: NoteFiles = files
 
+    /**
+     * Po úspěšném uložení: [previous] = text na disku před ním (`null` při přepsání cizí změny),
+     * [text] = uložený text. Editor tu ukládá verzi do historie; chyba uložení neruší.
+     */
+    @Volatile
+    var onSaved: (suspend (previous: String?, text: String) -> Unit)? = null
+
     /** Text, který je podle posledního čtení nebo uložení na disku; `null` = ještě nenačteno. */
     @Volatile
     var savedText: String? = null
@@ -53,10 +60,16 @@ class SaveController(files: NoteFiles, val path: String) {
     suspend fun save(text: String, overwrite: Boolean = false): SaveOutcome =
         mutex.withLock {
             if (!overwrite && savedText == text) return@withLock SaveOutcome.Unchanged
+            val previous = if (overwrite) null else savedText
             try {
                 val result = files.saveNote(path, text, overwrite)
                 if (result.saved) {
                     savedText = text
+                    try {
+                        onSaved?.invoke(previous, text)
+                    } catch (error: SamarException) {
+                        // Historie verzí je jen pojistka.
+                    }
                     SaveOutcome.Saved
                 } else {
                     val state = if (result.conflict == ExternalState.DELETED) ExternalState.DELETED else ExternalState.MODIFIED
