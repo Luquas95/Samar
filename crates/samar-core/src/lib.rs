@@ -45,7 +45,8 @@ pub use file_watch::{FileWatcher, watch_files};
 pub use fuzzy::{Match, fold_text, fuzzy_match, rank};
 pub use keymap::{Keymap, Shortcut};
 pub use module::{
-    Builtin, CommandSpec, Manifest, Module, ModuleCtx, ModuleEvent, Registry, Toggle,
+    BUILTIN as BUILTIN_MODULES, Builtin, CommandSpec, Manifest, Module, ModuleCtx, ModuleEvent,
+    Registry, Toggle, builtin_manifest, ids as module_ids, manifest_registry,
 };
 pub use path_list::PathList;
 pub use property_types::PropertyTypes;
