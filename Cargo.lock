@@ -5688,6 +5688,7 @@ name = "samar-app"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "cosmic-text",
  "fontdb 0.24.0",
  "iced",
  "iced_test",

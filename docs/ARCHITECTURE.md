@@ -201,7 +201,7 @@ Sloupec „Volby“ jsou klíče v `config.toml`; volby označené † platí je
 | `templates` | Šablony | | `template-insert` | | `templates.folder`, `templates.default`; seznam `[[templates.rule]]` |
 | `daily-notes` | Denní poznámky | | `daily-note`, `weekly-note`, `monthly-note` | | `daily-notes.*`, `weekly-notes.*`, `monthly-notes.*` (`folder`, `format`, `template`) |
 | `calendar` | Kalendář | `daily-notes` | | záložka Kalendář | |
-| `linter` | Linter | | `lint-note` | | `linter.on-save`, `linter.trailing-spaces`, `linter.max-blank-lines`, `linter.heading-blank-lines`, `linter.list-marker`, `linter.final-newline`, `linter.modified-property` |
+| `linter` | Linter | | `lint-note` | | `linter.on-save`, `linter.modified-property` a jedna volba na pravidlo markdownlint (`samar_md::RULES`, např. `linter.trailing-spaces`, `linter.list-marker`) |
 | `history` | Historie verzí | | `history-restore` | | `history.interval`, `history.keep-days`, `history.max-mb` |
 | `meta-edit` | Úprava vlastností | | `meta-edit` | | |
 | `note-composer` | Skládání poznámek | | `note-merge`, `note-extract`, `note-split` | | |
@@ -306,8 +306,16 @@ template = "denní"        # šablona ze složky šablon
 
 Viz [ADR 0028](adr/0028-udrzba-linter-historie-skladani-vlastnosti-import.md).
 
-- **Linter** (`samar_md::lint`, `app/maintenance.rs`): pravidla `[linter]`, Ctrl+S uloží
-  a s `on-save = true` předtím poznámku upraví; automatické ukládání neformátuje.
+- **Linter** (`samar_md::lint`, `app/maintenance.rs`, [ADR 0054](adr/0054-linter-podle-markdownlint.md)):
+  pravidla markdownlint s automatickou opravou a jejich výchozími hodnotami; Ctrl+S uloží
+  a s `on-save = true` předtím poznámku upraví, automatické ukládání neformátuje. Tabulka
+  `samar_md::RULES` (kód, klíč, popis, výchozí hodnota) je zdrojem schématu Nastavení
+  i `LintRules::from_settings`. `lint/scan.rs` rozebere text stejným parserem jako zobrazení
+  (`pulldown-cmark`): bloky, seznamy, nadpisy, citace a chráněné úseky (frontmatter, kód, HTML,
+  matematika, `%%…%%`, wikilinky). Pravidla (`lint/blocks.rs`, `lint/spans.rs`) vrací úpravy
+  po řádcích; `lint/edit.rs` je provede, jen když se nezmění otisk významu (události parseru
+  bez mezer a bez rozdílu těsného a volného seznamu; nevyhovující úpravy vyřadí půlením),
+  a skládá mapu řádků pro kurzor. Pravidla se opakují, dokud se text mění (nejvýš 5 průchodů).
 - **Historie verzí** (`samar_core::history`): `Workspace::save` ukládá verze do
   `.samar/history`, příkaz `history-restore` je obnoví. Při přejmenování a přesunu jde historie
   s poznámkou i složkou (`move_history` v `Workspace::moved_state`). Po otevření vaultu vlákno
@@ -326,12 +334,35 @@ Viz [ADR 0028](adr/0028-udrzba-linter-historie-skladani-vlastnosti-import.md).
 ```toml
 [linter]
 on-save = false               # upravit při Ctrl+S
-trailing-spaces = true
-max-blank-lines = 1           # 0 = bez omezení
-heading-blank-lines = true
-list-marker = ""              # "-", "*" nebo "+"
-final-newline = true
 modified-property = ""        # např. "upraveno"
+# Pravidla markdownlint, výchozí hodnoty jako v markdownlint (ADR 0054), kromě MD018, MD020
+# a MD037 (vypnuté: v Obsidianu by se z textu stal nadpis nebo tučné písmo). Kresby Excalidraw
+# a nástěnky Kanban (`samar_md::is_plugin_data`, přípona `.excalidraw.md`) linter nemění.
+list-marker = "consistent"    # MD004: "consistent", "-", "*", "+", "sublist", "" = neměnit
+list-indent = true            # MD005
+ul-indent = 2                 # MD007, 0 = neměnit
+trailing-spaces = true        # MD009 (zalomení = dvě mezery zůstane)
+hard-tabs = true              # MD010 (mimo kód)
+max-blank-lines = 1           # MD012, 0 = bez omezení
+heading-missing-space = false # MD018 (jen ##…, #tag zůstane)
+heading-multiple-space = true # MD019
+closed-heading-missing-space = false  # MD020
+closed-heading-multiple-space = true  # MD021
+heading-blank-lines = true    # MD022
+heading-start-left = true     # MD023
+blockquote-space = true       # MD027
+ordered-prefix = "one_or_ordered"     # MD029: "one", "ordered", "zero", "" = neměnit
+list-marker-space = true      # MD030
+fence-blank-lines = true      # MD031
+list-blank-lines = true       # MD032
+bare-urls = true              # MD034
+emphasis-space = false        # MD037
+code-space = true             # MD038
+link-space = true             # MD039
+final-newline = true          # MD047
+emphasis-style = "consistent" # MD049: "asterisk", "underscore", "" = neměnit
+strong-style = "consistent"   # MD050
+table-blank-lines = true      # MD058
 
 [history]
 interval = 5                  # minuty mezi verzemi
@@ -438,7 +469,13 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
 - **Buffer:** `ropey` (rope), operace jako transakce, undo/redo strom.
 - **Parsing:** zvýraznění je inkrementální po řádcích: přepočítá se od změněného řádku, dokud se stav
   na konci řádku mění (bloky kódu, frontmatter). Úplný rozbor poznámky (`samar_md::parse`: odkazy,
-  úkoly, nadpisy) běží nad celým textem, pro index na pozadí a líně pro odkazy pod myší.
+  úkoly, nadpisy) běží nad celým textem pro index na pozadí. Odkazy pod myší a kliknutím
+  (`editor_view/links.rs`, `LinkIndex`) se rozebírají po úsecích: text se rozdělí na bloky,
+  které začínají řádkem bez odsazení za prázdným řádkem nebo nadpisem `#` (ne uvnitř
+  frontmatteru, ohrazeného kódu, HTML typu `<!--`/`<pre>` a komentáře `%%`), a rozebere se jen
+  úsek pod myší. Po úpravě se rozbor úseků se stejným textem převezme; definice odkazů
+  `[štítek]: cíl` z celé poznámky se připojí za každý úsek, takže výsledek je stejný jako při
+  rozboru celé poznámky (test nad `fixtures/vault/`, #272).
 - **Režimy:**
   - *Zdroj*: čistý Markdown se zvýrazněním syntaxe.
   - *Live Preview* (výchozí, Ctrl+E přepíná): syntaxe se skrývá mimo řádek s kurzorem
@@ -448,7 +485,11 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
   - *Čtení*: plně vykreslený dokument jen pro čtení (jako Live Preview, ale nic se nerozbaluje do
     zdroje a nejde psát). Viz [Režim poznámky](#režim-poznámky-a-current-view) a
     [ADR 0013](adr/0013-rezim-poznamky-cteni-a-current-view.md).
-- **Sazba:** cosmic-text (shaping, bidi, fallback fontů, emoji).
+- **Sazba:** cosmic-text (shaping, bidi, fallback fontů, emoji). Zapnutá je jeho cache tvarů
+  slov (`shape-run-cache`, přímá závislost `cosmic-text` v `samar-app` jen kvůli této volbě):
+  po úpravě dlouhého řádku se znovu tvarují jen změněná slova. Cache se uklízí po každém
+  průchodu sazbou (`EditorState::with_buffer`, `SHAPE_CACHE_AGES`). Úprava uvnitř řádku
+  přepíše řádek sazby na místě (`BufferLine::set_text`), takže zůstanou jeho alokace (#272).
 - **Široké tabulky a kód** ([ADR 0053](adr/0053-vodorovny-posun-tabulek-a-kodu.md)): při
   zalamování se řádky tabulek a ohrazených bloků kódu nezalamují (`unwrap_blocks` po každé úpravě
   sazby v `EditorState::with_buffer`, `Styler::scroll_block`). Blok, který se nevejde, je pás
@@ -601,10 +642,10 @@ přetažení na Waylandu, ADR 0044).
 
 ## Výkon: cíle
 
-Naměřené hodnoty a postup měření: [PERFORMANCE.md](PERFORMANCE.md). Cíle nehlídá žádný test
-ani CI; ověřují se ručně benchmarky (`cargo bench`) a měřením v okně. Známé odchylky (#228):
-první pohyb myši po úpravě v poznámce s 10 000 řádky ~217 ms, stisk v odstavci s 20 000 znaky
-~16 ms, paměť v klidu 96–100 MB.
+Naměřené hodnoty a postup měření: [PERFORMANCE.md](PERFORMANCE.md). Cíl psaní hlídá ignorovaný
+benchmark `typing_frame_cost` s prahem (cíl × rezerva), který se spouští ručně v release; do CI
+nepatří (šum na sdílených strojích). Ostatní cíle se ověřují ručně benchmarky (`cargo bench`)
+a měřením v okně. Známé odchylky a jejich stav po #272 jsou v PERFORMANCE.md.
 
 - Studený start: < 300 ms
 - Otevření poznámky: < 16 ms (1 snímek)
@@ -743,12 +784,36 @@ Rozhodnutí v [ADR 0014](adr/0014-odkazy-dotazy-na-pozadi-a-popupy.md).
   po `#^` bloků s ID (`Index::outline_of`). Alias se vloží jako `[[poznámka|alias]]`; `]]` se
   dopíše jen když chybí. Šipky nahoru a dolů, Enter nebo Tab a Escape ovládají nabídku, dokud je vidět.
 - **Embedy:** `![[obrázek.png]]` je obrázek (viz Live Preview); `![[Poznámka]]`,
-  `![[Poznámka#Nadpis]]` a `![[Poznámka#^blok]]` samostatně na řádku jsou panel s titulkem a
-  začátkem obsahu (`editor_view/embeds.rs`). Obsah se rozebere stejným `Highlighter`em jako
-  editor: skryté značky zmizí, nadpisy (i Setext) a záhlaví tabulky jsou tučně, buňky odděluje
-  `│`, úkoly mají `□`/`■`, odrážky `•`, citace pruh a obrázek se ukáže názvem. Inline barvy,
-  kurzíva a obrázky uvnitř panelu se nekreslí (panel je text s tučnými řádky). Kurzor na řádku
-  ukáže zdroj.
+  `![[Poznámka#Nadpis]]` a `![[Poznámka#^blok]]` samostatně na řádku jsou panel s titulkem
+  a vysázeným obsahem (#271). Obsah z indexu (`Lookup::Excerpt`) sází **vnořený `EditorState`
+  v režimu čtení** (`editor_view/state/embed_preview.rs`), tedy stejná cesta jako Live Preview:
+  `Styler` (kurzíva, tučné, zvýraznění, barvy, kód, skryté značky), dekorace (odrážky, citace,
+  callouty, bloky kódu), obrázky, zaškrtávátka úkolů a mřížka tabulek. Widget ho nakreslí do
+  plochy `Decor::Embed` pod titulkem (`EditorWidget::draw_embedded`), oříznuté na panel;
+  výška řádku s embedem je titulek + výška vysázeného obsahu (`EmbedBody::Preview`), nejvýš
+  20 řádků textu, delší obsah končí „…“. Frontmatter a úvodní nadpis shodný s titulkem se
+  vynechají (`embeds::preview_source`), sází se nejvýš 200 řádků zdroje.
+  - Klik na odkaz nebo wikilink uvnitř panelu ho otevře (`EditorState::embed_link_at`, i ve
+    vnořeném embedu), Ctrl+klik v novém tabu; nad odkazem je kurzor ruka. Cíl se hledá od
+    **vložené** poznámky (`LinkRequest::source` = její cesta z odpovědi indexu,
+    `Embedded::path`), `[[#Nadpis]]` v panelu otevře vloženou poznámku.
+  - Embedy uvnitř náhledu se načtou stejně: `wanted_embeds` vrací dotazy `EmbedQuery` (zápis
+    embedu a poznámka, ve které je), aplikace je hledá od té poznámky a `set_embed` obsah rozdá
+    do náhledů. Vnoření má limit `embeds::MAX_DEPTH` (3 úrovně náhledů, hlubší embed je text jako
+    dřív, `embeds::display_lines`). Cyklus (A → B → A, stejná sekce znovu) pozná
+    `embeds::is_cycle` podle řetězu **cest** poznámek ve vaultu a sekcí, až když index řekne,
+    kterou poznámku embed vkládá; stejný název v jiné složce cyklus není. Cyklický embed se
+    nesází ani dál nenačítá a panel ukáže varování.
+  - Náhled se staví jen při změně obsahu (porovnání s uloženým), šířky editoru, barev, písma,
+    obrázků nebo modulů (`rebuild_embed_previews`, `resize_embed_previews`); překreslení, pohyb
+    myši ani psaní mimo embed ho nesázejí znovu. Obnovení embedů po změně poznámek
+    (`refresh_embeds`) se zeptá indexu znovu, ale stejný obsah náhled nepřestaví.
+  - Náhled bere zapnuté moduly editoru (jazyky vykreslovaných bloků, vypnutý modul `tables`).
+    Bloky, jejichž výsledek počítá aplikace jen pro otevřenou poznámku (`samar-js`, `query`,
+    `dataview`, `base`, mapy…), zůstanou v náhledu kódem. Úkoly v náhledu jdou jen vidět,
+    zaškrtnutí se nepřenáší do vložené poznámky.
+  - Kurzor na řádku embedu ukáže zdroj. Náhled odkazu po najetí (`app/preview.rs`) dál
+    používá textové řádky `embeds::display_lines`.
 - **Náhled po najetí** (`app/preview.rs`, modul `link-preview`): po prodlevě nad odkazem se pod
   ním ukáže začátek cíle (výchozí zapnuto, prodleva 500 ms):
 
@@ -814,8 +879,9 @@ Rozhodnutí v [ADR 0017](adr/0017-tabulky-v-sazbe-a-advanced-tables.md).
   svislicemi jsou prostý text. Žádná mřížka ani zarovnání, oddělovač je obyčejný řádek, Tab
   a Enter odsadí a zalomí jako mimo tabulku, Ctrl+V vloží řádky s tabulátory beze změny, příkazy
   palety a tlačítko lišty „Vložit tabulku“ nic nedělají (`Samar::table_action`), matematika
-  `$…$` se v takových řádcích vykreslí. Výjimka: náhled embedu poznámky (`editor_view/embeds.rs`)
-  dál ukazuje řádky tabulky s buňkami oddělenými „│“.
+  `$…$` se v takových řádcích vykreslí. Stejně tak v náhledu embedu poznámky (vnořený editor
+  přebírá `set_tables`); jen textový náhled odkazu po najetí (`embeds::display_lines`) dál
+  ukazuje řádky tabulky s buňkami oddělenými „│“.
 
 ## Lišty a panely
 

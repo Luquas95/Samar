@@ -1325,7 +1325,7 @@ impl Samar {
                     self.save();
                 }
             }
-            Message::LintNote => self.lint_note(),
+            Message::LintNote => self.lint_note_command(),
             Message::ExportDiagram(format) => return self.export_diagram(format),
             Message::DiagramExported(result) => self.diagram_exported(result),
             Message::ExportNote(kind) => return self.export_note(kind),
@@ -3495,14 +3495,30 @@ pub(crate) mod tests {
         );
     }
 
-    /// Měření práce na stisk klávesy a snímek (#228). Spuštění v release:
+    /// Měření práce na stisk klávesy a snímek (#228) s hlídáním cíle (#272). Spuštění
+    /// v release (v ladicím sestavení se jen měří):
     /// `cargo test --release -p samar-app -- --ignored --nocapture typing_frame_cost`.
+    ///
+    /// Kroky označené jako hlídané selžou, když průměr překročí cíl stisku klávesy (8 ms,
+    /// `SAMAR_PERF_TARGET_MS`) krát rezervu na šum měření (1,5, `SAMAR_PERF_MARGIN`;
+    /// `SAMAR_PERF_MARGIN=inf` jen měří). Do CI nepatří: sdílené stroje měří s velkým šumem.
     #[test]
     #[ignore = "měření výkonu, ne test"]
     fn typing_frame_cost() {
         use crate::editor_view::Motion;
         use iced::Point;
+        use iced::advanced::graphics::text::font_system;
         use std::time::Instant;
+        let env = |name: &str, default: f64| {
+            std::env::var(name)
+                .ok()
+                .and_then(|value| value.trim().parse::<f64>().ok())
+                .unwrap_or(default)
+        };
+        let target = env("SAMAR_PERF_TARGET_MS", 8.0);
+        let margin = env("SAMAR_PERF_MARGIN", 1.5);
+        let limit = target * margin;
+        let mut over: Vec<String> = Vec::new();
         let lines: String = (0..10_000)
             .map(|i| match i % 10 {
                 0 => format!("## Nadpis {i}\n"),
@@ -3522,57 +3538,146 @@ pub(crate) mod tests {
             while app.editor.highlight_step() {}
             let _ = app.update(Message::Editor(Action::Move(Motion::DocEnd, false)));
             let n = 50u32;
-            let time = |label: &str, app: &mut Samar, f: &mut dyn FnMut(&mut Samar)| {
-                let start = Instant::now();
-                for _ in 0..n {
-                    f(app);
-                }
-                println!(
-                    "{name}: {label}: {:.3} ms",
-                    start.elapsed().as_secs_f64() * 1000.0 / f64::from(n)
-                );
-            };
-            time("stisk (update)", &mut app, &mut |app| {
+            // Stisk v odstavci o 20 000 znacích se nehlídá: každý stisk v cosmic-text 0.15 znovu
+            // tvaruje celý řádek (`ShapeLine::build`: bidi a tvar každého slova, i s cache slov)
+            // a rozvrhne ho. Naměřeno 2026-12-18 (release): tvar 9,2 ms s cache slov (10,3 ms
+            // bez ní) + rozvržení 1,6 ms, celý stisk 16–23 ms. Bez zásahu do cosmic-text se do
+            // cíle nevejde; jen se vypíše (PERFORMANCE.md, #272).
+            let long_line = text.lines().any(|line| line.len() > 10_000);
+            // `guarded`: krok, který proběhne při stisku klávesy nebo pohybu myši a musí se
+            // vejít do cíle; ostatní se jen vypíšou.
+            let mut time =
+                |label: &str, guarded: bool, app: &mut Samar, f: &mut dyn FnMut(&mut Samar)| {
+                    let start = Instant::now();
+                    for _ in 0..n {
+                        f(app);
+                    }
+                    let ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
+                    let typing = label.starts_with("stisk");
+                    let guarded = guarded && !(long_line && typing);
+                    let note = if guarded { "" } else { " (nehlídá se)" };
+                    println!("{name}: {label}: {ms:.3} ms{note}");
+                    if guarded && ms > limit {
+                        over.push(format!("{name}: {label}: {ms:.3} ms > {limit:.1} ms"));
+                    }
+                };
+            time("stisk (update)", true, &mut app, &mut |app| {
                 let _ = app.update(Message::Editor(Action::Insert("x".into())));
             });
-            time("stisk + počet slov", &mut app, &mut |app| {
+            time("stisk + počet slov", true, &mut app, &mut |app| {
                 let _ = app.update(Message::Editor(Action::Insert("x".into())));
                 let _ = app.word_count_text();
             });
-            time("osnova", &mut app, &mut |app| {
+            time("osnova", true, &mut app, &mut |app| {
                 let _ = app.editor.outline();
             });
-            time("dekorace", &mut app, &mut |app| {
+            time("dekorace", true, &mut app, &mut |app| {
                 let _ = app.editor.decorations();
             });
-            time("stisk + tvar kurzoru nad odkazem", &mut app, &mut |app| {
-                let _ = app.update(Message::Editor(Action::Insert("x".into())));
-                let _ = app
-                    .editor
-                    .has_parsed_link_at_point(Point::new(100.0, 100.0));
-            });
-            time("stisk + pohyb myši nad odkazem", &mut app, &mut |app| {
-                let _ = app.update(Message::Editor(Action::Insert("x".into())));
-                let _ = app.editor.link_at_point(Point::new(100.0, 100.0));
-            });
-            time("pohyb kurzoru", &mut app, &mut |app| {
+            time(
+                "stisk + tvar kurzoru nad odkazem",
+                true,
+                &mut app,
+                &mut |app| {
+                    let _ = app.update(Message::Editor(Action::Insert("x".into())));
+                    let _ = app
+                        .editor
+                        .has_parsed_link_at_point(Point::new(100.0, 100.0));
+                },
+            );
+            time(
+                "stisk + pohyb myši nad odkazem",
+                true,
+                &mut app,
+                &mut |app| {
+                    let _ = app.update(Message::Editor(Action::Insert("x".into())));
+                    let _ = app.editor.link_at_point(Point::new(100.0, 100.0));
+                },
+            );
+            // Myš nad právě upraveným místem: jeho úsek se musí rozebrat znovu (#272).
+            time(
+                "stisk + odkaz v upraveném úseku",
+                true,
+                &mut app,
+                &mut |app| {
+                    let _ = app.update(Message::Editor(Action::Insert("x".into())));
+                    let head = app.editor.editor().selection().head;
+                    let _ = app.editor.link_at(head);
+                },
+            );
+            time("pohyb kurzoru", true, &mut app, &mut |app| {
                 let _ = app.update(Message::Editor(Action::Move(Motion::Left, false)));
             });
             let _ = app.update(Message::OpenFind { replace: false });
             let _ = app.update(Message::FindInput("slovo".into()));
-            time("stisk s otevřeným hledáním", &mut app, &mut |app| {
-                let _ = app.update(Message::Editor(Action::Insert("x".into())));
-            });
+            time(
+                "stisk s otevřeným hledáním",
+                true,
+                &mut app,
+                &mut |app| {
+                    let _ = app.update(Message::Editor(Action::Insert("x".into())));
+                },
+            );
             app.close_find();
-            time("snímek (view + sazba + kreslení)", &mut app, &mut |app| {
-                let _ = app.update(Message::Editor(Action::Insert("x".into())));
-                let mut ui = iced_test::Simulator::with_size(
-                    Settings::default(),
-                    Size::new(1280.0, 900.0),
-                    app.view(),
-                );
-                let _ = ui.snapshot(&app.theme());
+            // Softwarové kreslení (tiny-skia) je horní odhad, v okně kreslí GPU: nehlídá se.
+            time(
+                "snímek (view + sazba + kreslení)",
+                false,
+                &mut app,
+                &mut |app| {
+                    let _ = app.update(Message::Editor(Action::Insert("x".into())));
+                    let mut ui = iced_test::Simulator::with_size(
+                        Settings::default(),
+                        Size::new(1280.0, 900.0),
+                        app.view(),
+                    );
+                    let _ = ui.snapshot(&app.theme());
+                },
+            );
+            // Rozpad sazby řádku s kurzorem v cosmic-text (#272): tvar bez cache slov, tvar
+            // s cache slov (jako po stisku: slova kromě psaného už jsou v cache) a rozvržení.
+            let buffer = app.editor.text_layout();
+            let row = app.editor.editor().cursor().line;
+            let mut line = buffer.lines[row].clone();
+            let font_size = buffer.metrics().font_size;
+            let (width, _) = buffer.size();
+            let (wrap, mono, tab) = (buffer.wrap(), buffer.monospace_width(), buffer.tab_width());
+            let mut system = font_system()
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let fs = system.raw();
+            let part = |label: &str, f: &mut dyn FnMut()| {
+                let start = Instant::now();
+                for _ in 0..n {
+                    f();
+                }
+                let ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
+                println!("{name}: sazba řádku {row}: {label}: {ms:.3} ms");
+            };
+            part("tvar bez cache slov", &mut || {
+                // Dva úklidy s nulovým stářím cache vyprázdní.
+                fs.shape_run_cache.trim(0);
+                fs.shape_run_cache.trim(0);
+                line.reset_shaping();
+                let _ = line.shape(fs, tab);
+            });
+            part("tvar s cache slov", &mut || {
+                line.reset_shaping();
+                let _ = line.shape(fs, tab);
+            });
+            part("rozvržení (layout)", &mut || {
+                line.reset_layout();
+                let _ = line.layout(fs, font_size, width, wrap, mono, tab);
             });
         }
+        if cfg!(debug_assertions) {
+            println!("ladicí sestavení: práh {limit:.1} ms se nekontroluje (spusť s --release)");
+            return;
+        }
+        assert!(
+            over.is_empty(),
+            "kroky nad prahem (cíl {target} ms × rezerva {margin}):\n{}",
+            over.join("\n")
+        );
     }
 }

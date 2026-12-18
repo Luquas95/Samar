@@ -7,6 +7,7 @@ pro testy parseru, indexu a rendererů a jako ruční testovací vault pro aplik
 |---|---|
 | [[Základy]] | CommonMark: nadpisy, zvýraznění, seznamy, citace, odkazy, obrázky, inline HTML |
 | [[Odkazy]] | wikilinky, aliasy, odkazy na nadpisy a bloky, embedy |
+| [[Embedy]] | embedy poznámek, sekcí a bloků s plnou sazbou, vnořené a cyklické |
 | [[Formátování]] | `==zvýraznění==` a barvy, footnotes, komentáře, callouty, tagy |
 | [[Úkoly]] | úkoly `- [ ]` se syntaxí Tasks |
 | [[Tabulky]] | GFM tabulky a zarovnání |

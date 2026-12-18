@@ -37,7 +37,43 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 |---|---|---|
 | `opravy-po-revizi` | opravy chyb z auditu a soulad dokumentace s kódem, podrobně v oddílu [Větev `opravy-po-revizi`](#větev-opravy-po-revizi) | přeloženo; `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
+| `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | implementace začíná |
+
+## Větev `issue-270-linter-podle-markdownlint`
+
+- Linter (`samar_md::lint`, nově složka `lint/`) má 25 pravidel markdownlint s automatickou
+  opravou a výchozími hodnotami markdownlint (ADR 0054): MD004, MD005, MD007, MD009, MD010,
+  MD012, MD018–MD023, MD027, MD029–MD032, MD034, MD037–MD039, MD047, MD049, MD050, MD058.
+  Tabulka `samar_md::RULES` generuje volby v Nastavení → Linter (kód v popisu).
+- Každá úprava se ověří parserem (otisk událostí); co by změnilo význam, se nepoužije. Pravidla
+  se opakují do ustálení (nejvýš 5 průchodů).
+- Staré klíče `[linter]` platí dál; změna výchozího chování: `list-marker` je `consistent`
+  (dřív neměnit), za frontmatterem se před nadpis nevkládá prázdný řádek, nová pravidla jsou
+  zapnutá.
+- Testy: každé pravidlo, syntaxe Obsidianu beze změny, idempotence a zachování nadpisů, odkazů,
+  tagů, úkolů a ID bloků nad celým `fixtures/vault/`, ukázka v `fixtures/vault/Údržba.md`.
+- Kresby Excalidraw a nástěnky Kanban (`excalidraw-plugin`, `kanban-plugin` ve frontmatteru,
+  přípona `.excalidraw.md`) linter nemění (`samar_md::is_plugin_data`). MD018, MD020 a MD037 jsou
+  ve výchozím stavu vypnuté (v Obsidianu by z textu udělaly nadpis nebo tučné písmo), doplněk
+  ADR 0054.
+- **#271:** obsah embedu sází vnořený `EditorState` v režimu čtení
+  (`editor_view/state/embed_preview.rs`, `Decor::Embed`), limit 3 úrovní, cyklus s varováním,
+  ukázka `fixtures/vault/Embedy.md`. Omezení: nejvýš 20 řádků, úkoly v náhledu nejdou zaškrtnout,
+  počítané bloky (`samar-js`, `query`, `dataview`…) zůstanou kódem. Cyklus se pozná podle cesty
+  poznámky ve vaultu, odkazy a embedy v panelu se hledají od vložené poznámky.
+- **#272:** odkazy pod myší se rozebírají po úsecích (`editor_view/links.rs`), cache tvarů slov
+  cosmic-text (`shape-run-cache`), práh v `typing_frame_cost`, limit bloku `samar-script` až od
+  spuštění skriptu. Myš po úpravě v 10 000 řádcích 217 → 6,7 ms; stisk v odstavci s 20 000 znaky
+  zůstává ~23 ms (přetvarování celého řádku v cosmic-text), kroky psaní na řádcích nad 10 000 bajtů
+  se proto nehlídají (čísla a důvod v `PERFORMANCE.md`).
+- Ruční test (headless Sway, kopie vaultu v izolovaném HOME): Nastavení → Linter s kódy, Údržba
+  před a po Ctrl+S (kurzor zůstal na řádku), kresba a nástěnka beze změny i příkazem, embedy
+  s formátováním, obrázkem, tabulkou a varováním cyklu, klik na odkaz v embedu, psaní a myš ve
+  velké poznámce. Nalezeno a opraveno: zaškrtávátko prvního úkolu u levého okraje panelu embedu
+  se nekreslilo (`draw_embedded`), oprava v okně znovu neověřená.
+- **Zbývá:** paměť velké poznámky (#272) se neřešila; v levém seznamu sekcí Nastavení není
+  Linter vidět (seznam končí u Emoji), volby se najdou hledáním. MD060 (zarovnání tabulek) není.
 
 ## Větev `opravy-po-revizi`
 

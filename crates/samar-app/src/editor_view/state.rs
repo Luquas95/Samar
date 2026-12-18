@@ -19,11 +19,12 @@ use samar_md::{
     TaskStatuses, ToggleOptions,
 };
 
-use super::embeds::{EmbedKey, EmbedStore, Embedded};
+use super::embeds::{EmbedBody, EmbedKey, EmbedStore};
 use super::images::{ImageLoader, LoadedImage};
 use super::links::{ContextRequest, HoverLink, LinkIndex, LinkRequest, LinkSpan};
 use super::syntax::ScriptResults;
 
+mod embed_preview;
 mod script_ui;
 
 use super::syntax::{EMBED_INSET, EMBED_PAD, Env, QueryRow, Styler, SyntaxColors, TablePart};
@@ -285,6 +286,12 @@ pub enum Decor {
         rect: Rectangle,
         hit: ScriptHit,
     },
+    /// Plocha vysázeného obsahu embedu poznámky: widget do ní nakreslí náhled `key`
+    /// ([`EditorState::embed_preview`]) oříznutý na `rect` (#271).
+    Embed {
+        rect: Rectangle,
+        key: EmbedKey,
+    },
 }
 
 /// Barva pruhu a titulku calloutu podle typu.
@@ -458,6 +465,15 @@ pub struct EditorState {
     /// Obsah embedů poznámek a ty, na které se už ptalo.
     embeds: EmbedStore,
     embeds_requested: HashSet<EmbedKey>,
+    /// Vysázené náhledy embedů (vnořené editory v režimu čtení, #271) a jak se kreslí obsah
+    /// každého embedu; viz `embed_preview`.
+    embed_previews: HashMap<EmbedKey, embed_preview::EmbedPreview>,
+    embed_bodies: Arc<HashMap<EmbedKey, EmbedBody>>,
+    /// Řetěz embedů, ve kterém tento stav je (náhled embedu); prázdný u editoru poznámky.
+    embed_chain: Arc<Vec<super::embeds::ChainLink>>,
+    /// Cíl odkazu poznámky, kterou náhled ukazuje; embed s prázdným cílem (`![[#Nadpis]]`)
+    /// v ní míří sem. U editoru poznámky prázdný (řeší ho aplikace podle otevřené poznámky).
+    embed_owner: String,
     /// Prodleva před náhledem odkazu po najetí; `None` = náhled je vypnutý.
     preview_delay: Option<std::time::Duration>,
     /// Poslední změna hoveru, kterou si aplikace ještě nepřevzala.
@@ -608,6 +624,7 @@ impl EditorState {
                 images: images.clone(),
                 view: viewport,
                 embeds: EmbedStore::default(),
+                embed_bodies: Arc::default(),
                 tasks: tasks.clone(),
                 note: note_path.clone(),
                 blocks: blocks.clone(),
@@ -646,6 +663,10 @@ impl EditorState {
             intercepts_keys: false,
             embeds: EmbedStore::default(),
             embeds_requested: HashSet::new(),
+            embed_previews: HashMap::new(),
+            embed_bodies: Arc::default(),
+            embed_chain: Arc::default(),
+            embed_owner: String::new(),
             preview_delay: None,
             hover_change: None,
             stats: RefCell::new(None),
@@ -695,6 +716,7 @@ impl EditorState {
             return;
         }
         self.styler.set_colors(syntax);
+        self.rebuild_embed_previews();
         self.restyle();
     }
 
@@ -719,6 +741,7 @@ impl EditorState {
     /// Nastaví hledání obrázků (po otevření vaultu); bez něj se obrázky nevykreslují.
     pub fn set_images(&mut self, images: Option<ImageLoader>) {
         self.images = images;
+        self.rebuild_embed_previews();
         self.restyle();
     }
 
@@ -729,6 +752,7 @@ impl EditorState {
             images: self.images.clone(),
             view: self.viewport,
             embeds: self.embeds.clone(),
+            embed_bodies: self.embed_bodies.clone(),
             tasks: self.tasks.clone(),
             note: self.note_path.clone(),
             blocks: self.blocks.clone(),
@@ -1013,6 +1037,7 @@ impl EditorState {
         });
         self.text_widths.borrow_mut().clear();
         self.measure_script_texts();
+        self.rebuild_embed_previews();
         self.restyle();
     }
 
@@ -1094,6 +1119,18 @@ impl EditorState {
                 extend,
             } => {
                 self.suspended = false;
+                // Odkaz ve vysázeném embedu se otevře prostým klikem v každém režimu (#271).
+                if kind == click::Kind::Single
+                    && !extend
+                    && let Some((span, source)) = self.embed_link_at(point)
+                {
+                    self.link_request = Some(LinkRequest {
+                        link: span.link,
+                        new_tab: false,
+                        source,
+                    });
+                    return;
+                }
                 let index = self.index_at(point);
                 // V režimu čtení se odkazy otvírají prostým klikem.
                 if self.mode() == EditorMode::Reading
@@ -1111,6 +1148,7 @@ impl EditorState {
                     self.link_request = Some(LinkRequest {
                         link: span.link,
                         new_tab: false,
+                        source: String::new(),
                     });
                     return;
                 }
@@ -1155,6 +1193,14 @@ impl EditorState {
             Action::Hover(hover) => self.hover_change = Some(hover),
             Action::AddCursor(point) => {
                 self.suspended = false;
+                if let Some((span, source)) = self.embed_link_at(point) {
+                    self.link_request = Some(LinkRequest {
+                        link: span.link,
+                        new_tab: true,
+                        source,
+                    });
+                    return;
+                }
                 let index = self.index_at(point);
                 if self.jump_to_footnote(index) {
                     return;
@@ -1163,6 +1209,7 @@ impl EditorState {
                     self.link_request = Some(LinkRequest {
                         link: span.link,
                         new_tab: true,
+                        source: String::new(),
                     });
                     return;
                 }
@@ -1184,10 +1231,11 @@ impl EditorState {
                 });
             }
             Action::FollowLink(point) => {
-                if let Some(span) = self.tap_link(point) {
+                if let Some((span, source)) = self.tap_link(point) {
                     self.link_request = Some(LinkRequest {
                         link: span.link,
                         new_tab: false,
+                        source,
                     });
                 }
             }
@@ -1532,6 +1580,7 @@ impl EditorState {
             return;
         }
         self.styler.set_tables(on);
+        self.rebuild_embed_previews();
         self.restyle();
     }
 
@@ -1871,30 +1920,39 @@ impl EditorState {
         let revision = self.editor.revision();
         let mut cache = self.links.borrow_mut();
         if cache.as_ref().is_none_or(|c| c.revision() != revision) {
-            *cache = Some(LinkIndex::build(&self.editor.text(), revision));
+            // Rozbor nezměněných úseků se převezme; rozebere se jen úsek pod `index` (#272).
+            let previous = cache.take();
+            *cache = Some(LinkIndex::build(self.editor.text(), revision, previous));
         }
-        cache.as_ref()?.at(index).cloned()
+        cache.as_mut()?.at(index)
+    }
+
+    /// Sazba cosmic-text (pro měření v benchmarku `typing_frame_cost`).
+    #[cfg(test)]
+    pub(crate) fn text_layout(&self) -> &Buffer {
+        &self.buffer
     }
 
     /// Je pod bodem odkaz? Jen podle odkazů už rozebraných pro tuto revizi: volá se při
-    /// každém překreslení (tvar kurzoru myši) a rozbor celé poznámky po každém stisku by
-    /// psaní ve velké poznámce zpomalil (#228). Po úpravě se odkazy rozeberou znovu až při
-    /// pohybu myši nebo kliku.
+    /// každém překreslení (tvar kurzoru myši) a ani rozdělení textu na úseky po každém stisku
+    /// nemá psaní zdržovat (#228). Po úpravě se odkazy rozeberou znovu až při pohybu myši
+    /// nebo kliku.
     pub fn has_parsed_link_at_point(&self, point: Point) -> bool {
         if point.x < 0.0 || point.y < 0.0 || point.x > self.viewport.width {
             return false;
         }
         let index = self.index_at(point);
         let cache = self.links.borrow();
-        cache
-            .as_ref()
-            .is_some_and(|c| c.revision() == self.editor.revision() && c.at(index).is_some())
+        cache.as_ref().is_some_and(|c| {
+            c.revision() == self.editor.revision() && c.parsed_at(index) == Some(true)
+        })
     }
 
     /// Odkaz, který klepnutí prstem v bodě otevře: jen v Live Preview a jen vykreslený, tedy
     /// mimo řádek s kurzorem (tam je vidět zdroj a klepnutí do něj patří úpravám). V režimu
     /// čtení odkazy otvírá už obyčejný klik.
-    pub fn tap_link(&self, point: Point) -> Option<LinkSpan> {
+    /// Vrací i poznámku, ve které odkaz je (prázdná = otevřená, jinak embed).
+    pub fn tap_link(&self, point: Point) -> Option<(LinkSpan, String)> {
         if self.mode() != EditorMode::LivePreview
             || point.x < 0.0
             || point.y < 0.0
@@ -1902,12 +1960,15 @@ impl EditorState {
         {
             return None;
         }
+        if let Some(found) = self.embed_link_at(point) {
+            return Some(found);
+        }
         let index = self.index_at(point);
         let line = self.editor.buffer().position(index).line;
         if line == self.editor.cursor().line {
             return None;
         }
-        self.link_at(index)
+        self.link_at(index).map(|span| (span, String::new()))
     }
 
     /// Odkaz pod bodem (relativním k widgetu).
@@ -1916,33 +1977,6 @@ impl EditorState {
             return None;
         }
         self.link_at(self.index_at(point))
-    }
-
-    /// Embedy poznámek, na jejichž obsah se ještě nikdo nezeptal. Volající je načte z indexu
-    /// a výsledek vrátí přes [`Self::set_embed`].
-    pub fn wanted_embeds(&mut self) -> Vec<EmbedKey> {
-        let fresh: Vec<EmbedKey> = self
-            .styler
-            .note_embeds()
-            .filter(|key| !self.embeds_requested.contains(key))
-            .collect();
-        self.embeds_requested.extend(fresh.iter().cloned());
-        fresh
-    }
-
-    /// Obsah embedu z indexu (`None`: cíl neexistuje). Řádky s embedem se znovu rozvrhnou.
-    pub fn set_embed(&mut self, key: EmbedKey, embedded: Option<Embedded>) {
-        if self.embeds.get(&key) == Some(&embedded) {
-            return;
-        }
-        Arc::make_mut(&mut self.embeds).insert(key, embedded);
-        self.restyle();
-    }
-
-    /// Při příští kontrole se obsah všech embedů načte znovu (poznámky se změnily); dosavadní
-    /// obsah zůstává vidět, dokud nepřijde nový.
-    pub fn refresh_embeds(&mut self) {
-        self.embeds_requested.clear();
     }
 
     /// Nabídka doplňování je otevřená: editor nechá její klávesy aplikaci.
@@ -1970,6 +2004,7 @@ impl EditorState {
             return;
         }
         self.blocks = Arc::new(blocks);
+        self.rebuild_embed_previews();
         self.restyle();
     }
 
@@ -2116,7 +2151,7 @@ impl EditorState {
         let attrs = self.buffer.lines[line].attrs_list().get_span(byte);
         (
             attrs.color_opt.map(|c| (c.r(), c.g(), c.b())),
-            attrs.weight == iced::advanced::graphics::text::cosmic_text::Weight::BOLD,
+            attrs.weight == cosmic_text::Weight::BOLD,
         )
     }
 
@@ -2657,6 +2692,30 @@ impl EditorState {
                 for (index, (text, bold)) in view.lines.iter().enumerate() {
                     out.push(label(index + 1, text.clone(), Tone::Muted, *bold));
                 }
+                // Vysázený obsah pod titulkem a řádky (#271), pod zkráceným obsahem „…“.
+                if let Some((height, truncated)) = view.body {
+                    let body_top =
+                        top + EMBED_PAD / 2.0 + (1 + view.lines.len()) as f32 * text_height;
+                    out.push(Decor::Embed {
+                        rect: Rectangle::new(
+                            Point::new(EMBED_INSET, body_top),
+                            Size::new(self.embed_preview_width(), height),
+                        ),
+                        key: view.key.clone(),
+                    });
+                    if truncated {
+                        out.push(Decor::Label {
+                            rect: Rectangle::new(
+                                Point::new(EMBED_INSET, body_top + height),
+                                Size::new(width - EMBED_INSET, text_height),
+                            ),
+                            text: "…".to_owned(),
+                            tone: Tone::Muted,
+                            bold: false,
+                            fold: None,
+                        });
+                    }
+                }
             }
 
             match block {
@@ -3090,6 +3149,9 @@ impl EditorState {
             self.wrap,
             self.viewport.width,
         );
+        // Cache tvarů slov (`shape-run-cache`) by bez úklidu jen rostla: zůstanou slova
+        // použitá v posledních několika průchodech (psaný řádek), ostatní se zahodí.
+        system.raw().shape_run_cache.trim(SHAPE_CACHE_AGES);
         out
     }
 
@@ -3144,9 +3206,17 @@ impl EditorState {
                 let first = edit.first_line.min(buffer.lines.len());
                 let end = (first + edit.removed_lines).min(buffer.lines.len());
                 let inserted = texts.len();
-                buffer
-                    .lines
-                    .splice(first..end, texts.into_iter().map(|text| line(text, family)));
+                if end - first == inserted {
+                    // Stejný počet řádků (psaní uvnitř řádku): řádek sazby se přepíše na místě,
+                    // takže si nechá alokace tvaru a rozvržení pro novou sazbu (#272).
+                    for (slot, text) in buffer.lines[first..end].iter_mut().zip(texts) {
+                        slot.set_text(text, LineEnding::None, AttrsList::new(&family.attrs()));
+                    }
+                } else {
+                    buffer
+                        .lines
+                        .splice(first..end, texts.into_iter().map(|text| line(text, family)));
+                }
                 if buffer.lines.is_empty() {
                     buffer.lines.push(line(String::new(), family));
                 }
@@ -3334,6 +3404,10 @@ impl EditorState {
         }
         let width_changed = (size.width - self.viewport.width).abs() > f32::EPSILON;
         self.viewport = size;
+        // Náhledy embedů mají šířku editoru; jejich výška mění výšku řádků s embedem (#271).
+        if width_changed {
+            self.resize_embed_previews();
+        }
         let mut styler = std::mem::take(&mut self.styler);
         let env = self.env();
         self.with_buffer(|buffer, fs, _, _| {
@@ -3774,6 +3848,11 @@ fn line(text: String, family: FamilySpec) -> BufferLine {
 /// Po mazání může `scroll.line` ukazovat za konec dokumentu.
 /// Rezerva za koncem řádku při vodorovném posunu, aby byl vidět kurzor na konci.
 const CURSOR_MARGIN: f32 = 16.0;
+
+/// Kolik průchodů sazbou (`with_buffer`) přežije tvar slova v cache cosmic-text, když se
+/// nepoužije. Jeden stisk klávesy jich udělá několik; slova psaného řádku se použijí při
+/// každém, takže zůstanou (#272).
+const SHAPE_CACHE_AGES: u64 = 32;
 
 fn clamp_scroll_line(buffer: &mut Buffer) {
     let mut scroll = buffer.scroll();

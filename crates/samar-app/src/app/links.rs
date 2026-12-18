@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use samar_index::{Answer, Lookup};
 
 use super::Samar;
-use crate::editor_view::{EmbedKey, Embedded, LinkRequest};
+use crate::editor_view::{EmbedQuery, Embedded, LinkRequest};
 
 /// Na co se čeká z indexu.
 #[derive(Debug)]
@@ -20,7 +20,7 @@ pub(super) enum Pending {
     /// Nabídka doplňování `[[`.
     Complete,
     /// Obsah embedu poznámky v editoru.
-    Embed(EmbedKey),
+    Embed(EmbedQuery),
     /// Obsah náhledu odkazu po najetí myší.
     Preview,
     /// Jedna část pravého panelu s odkazy.
@@ -57,7 +57,11 @@ impl Samar {
 
     /// Otevře cíl odkazu, na který uživatel kliknul.
     pub(super) fn follow_link(&mut self, request: LinkRequest) {
-        let LinkRequest { link, new_tab } = request;
+        let LinkRequest {
+            link,
+            new_tab,
+            source,
+        } = request;
         // Odkaz mimo vault a soubor, který Samar nezobrazí, otevře systém (#215). Sem se
         // dostane jen klik nebo příkaz uživatele, nikdy obsah poznámky sám.
         if samar_md::is_external(&link.target) {
@@ -72,7 +76,14 @@ impl Samar {
             return;
         }
         if link.target.is_empty() {
-            // `[[#Nadpis]]`: odkaz v rámci stejné poznámky.
+            // `[[#Nadpis]]`: odkaz v rámci stejné poznámky; v panelu embedu v rámci vložené.
+            if !source.is_empty() {
+                if new_tab {
+                    self.open_note_in_new_tab(&source);
+                } else {
+                    self.open_note(&source);
+                }
+            }
             self.jump_to_fragment(link.heading.as_deref(), link.block.as_deref());
             return;
         }
@@ -81,12 +92,12 @@ impl Samar {
             heading: link.heading,
             block: link.block,
         };
-        let from = self
-            .workspace
-            .as_ref()
-            .and_then(|ws| ws.note())
-            .map(|note| note.relative().to_owned())
-            .unwrap_or_default();
+        // Odkaz v panelu embedu se hledá od vložené poznámky.
+        let from = if source.is_empty() {
+            self.open_note_path()
+        } else {
+            source
+        };
         let lookup = Lookup::Resolve {
             from,
             target: link.target,
@@ -121,21 +132,31 @@ impl Samar {
 
     /// Zeptá se indexu na obsah embedů poznámek, které editor ještě nezná.
     pub(super) fn request_embeds(&mut self) {
-        let from = self
-            .workspace
+        let open = self.open_note_path();
+        for query in self.editor.wanted_embeds() {
+            // Embed uvnitř vložené poznámky se hledá od ní (#271).
+            let from = if query.from.is_empty() {
+                open.clone()
+            } else {
+                query.from.clone()
+            };
+            let lookup = Lookup::Excerpt {
+                from,
+                target: query.key.target.clone(),
+                heading: query.key.heading.clone(),
+                block: query.key.block.clone(),
+            };
+            self.ask_index(lookup, Pending::Embed(query));
+        }
+    }
+
+    /// Cesta otevřené poznámky ve vaultu (prázdná bez poznámky).
+    fn open_note_path(&self) -> String {
+        self.workspace
             .as_ref()
             .and_then(|ws| ws.note())
             .map(|note| note.relative().to_owned())
-            .unwrap_or_default();
-        for key in self.editor.wanted_embeds() {
-            let lookup = Lookup::Excerpt {
-                from: from.clone(),
-                target: key.target.clone(),
-                heading: key.heading.clone(),
-                block: key.block.clone(),
-            };
-            self.ask_index(lookup, Pending::Embed(key));
-        }
+            .unwrap_or_default()
     }
 
     /// Zpracuje odpověď indexu, která patří některému z čekajících dotazů.
@@ -158,16 +179,19 @@ impl Samar {
             Pending::Tasks => return self.tasks_answered(id, answer),
             Pending::Pages => return self.pages_answered(id, answer),
             Pending::GraphPages | Pending::GraphLinks => return self.graph_answered(id, answer),
-            Pending::Embed(key) => {
+            Pending::Embed(query) => {
                 if let Answer::Excerpt(excerpt) = answer {
                     self.editor.set_embed(
-                        key,
+                        query,
                         excerpt.map(|e| Embedded {
+                            path: e.path,
                             title: e.title,
                             text: e.text,
                             fragment_missing: e.fragment_missing,
                         }),
                     );
+                    // Náhled embedu může obsahovat další embedy (#271): načtou se hned.
+                    self.request_embeds();
                 }
                 return;
             }
