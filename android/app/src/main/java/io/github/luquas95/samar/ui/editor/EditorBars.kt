@@ -85,6 +85,8 @@ internal fun EditorToolbar(
     canRedo: Boolean,
     onTool: (EditorTool) -> Unit,
     modifier: Modifier = Modifier,
+    /** Nástroje vypnutých modulů (úkoly, tabulky, vzorce, zvýraznění); nevykreslují se. */
+    hidden: Set<EditorTool> = emptySet(),
 ) {
     val palette = LocalSamarPalette.current
     val toolbarDescription = stringResource(R.string.editor_toolbar_description)
@@ -99,6 +101,7 @@ internal fun EditorToolbar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (spec in TOOLS) {
+                if (spec.tool in hidden) continue
                 val enabled =
                     when (spec.tool) {
                         EditorTool.UNDO -> canUndo

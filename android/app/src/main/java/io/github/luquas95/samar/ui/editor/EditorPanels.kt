@@ -242,6 +242,8 @@ internal fun NoteInfoContent(
     info: NoteInfo,
     onOpenLinks: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Počty slov a znaků (modul `word-count`); vypnutý modul je skryje. */
+    showCounts: Boolean = true,
 ) {
     val palette = LocalSamarPalette.current
     val loading = stringResource(R.string.editor_info_loading)
@@ -253,11 +255,13 @@ internal fun NoteInfoContent(
             modifier = Modifier.semantics { heading() },
         )
         InfoRow(stringResource(R.string.editor_info_path), path)
-        InfoRow(stringResource(R.string.editor_info_words), stats.words.toString())
-        InfoRow(stringResource(R.string.editor_info_chars), stats.characters.toString())
-        InfoRow(stringResource(R.string.editor_info_chars_no_spaces), stats.charactersNoSpaces.toString())
-        InfoRow(stringResource(R.string.editor_info_lines), stats.lines.toString())
-        InfoRow(stringResource(R.string.editor_info_reading), stringResource(R.string.editor_info_reading_value, stats.readingMinutes))
+        if (showCounts) {
+            InfoRow(stringResource(R.string.editor_info_words), stats.words.toString())
+            InfoRow(stringResource(R.string.editor_info_chars), stats.characters.toString())
+            InfoRow(stringResource(R.string.editor_info_chars_no_spaces), stats.charactersNoSpaces.toString())
+            InfoRow(stringResource(R.string.editor_info_lines), stats.lines.toString())
+            InfoRow(stringResource(R.string.editor_info_reading), stringResource(R.string.editor_info_reading_value, stats.readingMinutes))
+        }
         InfoRow(stringResource(R.string.editor_info_headings), stats.headings.toString())
         if (stats.tasksTotal > 0) {
             InfoRow(

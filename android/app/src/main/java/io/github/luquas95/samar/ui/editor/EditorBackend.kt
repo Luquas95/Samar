@@ -10,15 +10,19 @@ import io.github.luquas95.samar.core.HighlightResult
 import io.github.luquas95.samar.core.LinkSuggestion
 import io.github.luquas95.samar.core.LinkTarget
 import io.github.luquas95.samar.core.NoteContent
+import io.github.luquas95.samar.core.NoteHeading
 import io.github.luquas95.samar.core.OutgoingLink
 import io.github.luquas95.samar.core.PropertiesResult
 import io.github.luquas95.samar.core.PropertyKind
+import io.github.luquas95.samar.core.ReadingHtml
 import io.github.luquas95.samar.core.RenderedTemplate
 import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.core.SaveResult
+import io.github.luquas95.samar.core.StoredAttachment
 import io.github.luquas95.samar.core.TagCount
 import io.github.luquas95.samar.core.TextEdit
 import io.github.luquas95.samar.core.VaultRepository
+import java.io.File
 
 /** Čtení a ukládání poznámky (oddělené kvůli testům [SaveController] s falešnou implementací). */
 interface NoteFiles {
@@ -60,6 +64,21 @@ interface EditorBackend : NoteFiles {
     suspend fun properties(text: String): PropertiesResult
 
     suspend fun setProperty(text: String, key: String, kind: PropertyKind, input: String?): TextEdit?
+
+    /** Nadpisy pro osnovu. */
+    suspend fun headings(text: String): List<NoteHeading>
+
+    /** Poznámka jako HTML pro režim čtení. */
+    suspend fun readingHtml(path: String, text: String, dark: Boolean, colorArgb: Int): ReadingHtml
+
+    /** Verze do historie po uložení (modul `history`); `false` = nevznikla nebo chyba. */
+    suspend fun recordVersion(path: String, previous: String?, text: String): Boolean
+
+    suspend fun exportHtml(path: String, text: String): String
+
+    suspend fun exportPdf(path: String, text: String): ByteArray
+
+    suspend fun importAttachment(notePath: String, source: File, fileName: String): StoredAttachment
 }
 
 /** [EditorBackend] nad otevřeným vaultem. */
@@ -106,4 +125,24 @@ class VaultEditorBackend(private val vault: VaultRepository) : EditorBackend {
 
     override suspend fun setProperty(text: String, key: String, kind: PropertyKind, input: String?): TextEdit? =
         CoreTools.setProperty(text, key, kind, input)
+
+    override suspend fun headings(text: String): List<NoteHeading> = CoreTools.headings(text)
+
+    override suspend fun readingHtml(path: String, text: String, dark: Boolean, colorArgb: Int): ReadingHtml =
+        vault.readingHtml(path, text, dark, colorArgb)
+
+    override suspend fun recordVersion(path: String, previous: String?, text: String): Boolean =
+        try {
+            vault.recordVersion(path, previous, text)
+        } catch (error: SamarException) {
+            // Historie je pojistka: chyba (plný disk, vypnutý modul) uložení poznámky neruší.
+            false
+        }
+
+    override suspend fun exportHtml(path: String, text: String): String = vault.exportHtml(path, text)
+
+    override suspend fun exportPdf(path: String, text: String): ByteArray = vault.exportPdf(path, text)
+
+    override suspend fun importAttachment(notePath: String, source: File, fileName: String): StoredAttachment =
+        vault.importAttachment(notePath, source, fileName)
 }

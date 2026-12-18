@@ -1,7 +1,13 @@
 package io.github.luquas95.samar.ui.editor
 
 import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,10 +19,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -47,18 +57,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,10 +83,21 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.ExternalState
+import io.github.luquas95.samar.core.ModuleIds
+import io.github.luquas95.samar.core.NoteHeading
 import io.github.luquas95.samar.core.SamarException
+import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.ui.common.hintOf
 import io.github.luquas95.samar.ui.common.openExternally
+import io.github.luquas95.samar.ui.common.shareFile
+import io.github.luquas95.samar.ui.common.sharedCacheDir
+import io.github.luquas95.samar.ui.reading.ReadingView
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Šířka okna, od které je panel informací vedle textu (tablet), ne v listu. */
 private val WIDE_LAYOUT = 840.dp
@@ -83,7 +109,100 @@ internal class EditorNavigationActions(
     val openTag: (tag: String) -> Unit,
     val openLinks: (path: String) -> Unit,
     val insertTemplate: (path: String) -> Unit,
+    val openHistory: (path: String) -> Unit = {},
+    val openPalette: (path: String) -> Unit = {},
 )
+
+/** Zapnuté funkce editoru podle modulů vaultu (ADR 0009); vypnutý modul se nevykresluje. */
+internal data class EditorFeatures(
+    val tasks: Boolean = true,
+    val math: Boolean = true,
+    val mermaid: Boolean = true,
+    val outline: Boolean = true,
+    val properties: Boolean = true,
+    val tables: Boolean = true,
+    val highlight: Boolean = true,
+    val toolbar: Boolean = true,
+    val wordCount: Boolean = true,
+    val templates: Boolean = true,
+    val history: Boolean = true,
+    val export: Boolean = true,
+) {
+    /** Nástroje lišty, které patří vypnutým modulům. */
+    val hiddenTools: Set<EditorTool>
+        get() =
+            buildSet {
+                if (!tasks) add(EditorTool.TASK)
+                if (!tables) add(EditorTool.TABLE)
+                if (!math) add(EditorTool.MATH)
+                if (!highlight) add(EditorTool.HIGHLIGHT)
+            }
+
+    /** Je příkaz palety dostupný? */
+    fun allows(command: EditorCommand): Boolean =
+        when (command) {
+            EditorCommand.OUTLINE -> outline
+            EditorCommand.HISTORY -> history
+            EditorCommand.TEMPLATE -> templates
+            EditorCommand.PROPERTIES -> properties
+            EditorCommand.EXPORT_HTML, EditorCommand.EXPORT_PDF -> export
+            else -> true
+        }
+
+    companion object {
+        fun of(enabled: Set<String>?): EditorFeatures {
+            fun on(id: String) = ModuleIds.on(enabled, id)
+            return EditorFeatures(
+                tasks = on(ModuleIds.TASKS),
+                math = on(ModuleIds.MATH),
+                mermaid = on(ModuleIds.MERMAID),
+                outline = on(ModuleIds.OUTLINE),
+                properties = on(ModuleIds.PROPERTIES),
+                tables = on(ModuleIds.TABLES),
+                highlight = on(ModuleIds.HIGHLIGHTR),
+                toolbar = on(ModuleIds.EDIT_TOOLBAR),
+                wordCount = on(ModuleIds.WORD_COUNT),
+                templates = on(ModuleIds.TEMPLATES),
+                history = on(ModuleIds.HISTORY),
+                export = on(ModuleIds.EXPORT),
+            )
+        }
+    }
+}
+
+/** Jméno souboru z výběru dokumentu ([OpenableColumns.DISPLAY_NAME]), jinak poslední část adresy. */
+private fun displayName(context: android.content.Context, uri: Uri): String {
+    val fromProvider =
+        try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        } catch (error: SecurityException) {
+            null
+        } catch (error: IllegalArgumentException) {
+            null
+        }
+    return fromProvider?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "priloha"
+}
+
+/** Zkopíruje vybraný dokument do dočasného souboru (jádro čte jen cesty). `null` = nejde číst. */
+private fun copyToCache(context: android.content.Context, uri: Uri): File? =
+    try {
+        val dir = File(context.cacheDir, "attachments").apply { mkdirs() }
+        val target = File.createTempFile("import", ".bin", dir)
+        val input = context.contentResolver.openInputStream(uri)
+        if (input == null) {
+            target.delete()
+            null
+        } else {
+            input.use { source -> target.outputStream().use { source.copyTo(it) } }
+            target
+        }
+    } catch (error: IOException) {
+        null
+    } catch (error: SecurityException) {
+        null
+    }
 
 /** Text chyby jádra s radou ([hintOf]). */
 private fun errorText(context: android.content.Context, error: SamarException): String {
@@ -97,8 +216,16 @@ private fun errorText(context: android.content.Context, error: SamarException): 
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigationActions) {
+internal fun EditorScreen(
+    viewModel: EditorViewModel,
+    navigation: EditorNavigationActions,
+    command: EditorCommand? = null,
+    onCommandConsumed: () -> Unit = {},
+) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
+    val enabledModules by samarApp().vaultManager.modules.collectAsStateWithLifecycle()
+    val features = remember(enabledModules) { EditorFeatures.of(enabledModules) }
+    val scope = rememberCoroutineScope()
     val context = LocalContext.current
     // Texty zpráv bere sběr událostí níže; po změně konfigurace (jazyk) vezme aktuální zdroje.
     val resources by rememberUpdatedState(LocalResources.current)
@@ -112,6 +239,57 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
     val tableHeader = stringResource(R.string.editor_table_header)
     val currentNavigation by rememberUpdatedState(navigation)
     var menuOpen by remember { mutableStateOf(false) }
+    // Stav Compose, aby se plán přepočítal po zapnutí/vypnutí modulu.
+    var currentFeatures by remember { mutableStateOf(EditorFeatures()) }
+    LaunchedEffect(features) { currentFeatures = features }
+
+    // Téma HTML čtení podle palety (AMOLED černá = tmavé).
+    val palette = LocalSamarPalette.current
+    LaunchedEffect(palette) { viewModel.setReadingTheme(palette.isDark, palette.fg.toArgb()) }
+
+    // Výběr přílohy: kopie do mezipaměti mimo hlavní vlákno, pak jádro uloží do složky příloh.
+    val attachmentPicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            scope.launch {
+                val picked =
+                    withContext(Dispatchers.IO) {
+                        copyToCache(context, uri)?.let { it to displayName(context, uri) }
+                    }
+                if (picked == null) viewModel.attachmentFailed() else viewModel.insertAttachment(picked.first, picked.second)
+            }
+        }
+
+    fun runCommand(cmd: EditorCommand) {
+        if (!features.allows(cmd)) return
+        when (cmd) {
+            EditorCommand.OUTLINE -> viewModel.openOutline()
+            EditorCommand.READING -> viewModel.toggleReading()
+            EditorCommand.HISTORY -> {
+                viewModel.flush()
+                currentNavigation.openHistory(viewModel.path)
+            }
+            EditorCommand.LINKS -> {
+                viewModel.flush()
+                currentNavigation.openLinks(viewModel.path)
+            }
+            EditorCommand.TEMPLATE -> {
+                viewModel.flush()
+                currentNavigation.insertTemplate(viewModel.path)
+            }
+            EditorCommand.FIND -> if (!ui.reading) viewModel.openFind()
+            EditorCommand.PROPERTIES -> viewModel.togglePropertiesExpanded()
+            EditorCommand.INFO -> viewModel.openInfo()
+            EditorCommand.EXPORT_HTML, EditorCommand.EXPORT_PDF -> viewModel.export(cmd, sharedCacheDir(context))
+            EditorCommand.SHARE_TEXT -> viewModel.shareText()
+            EditorCommand.ATTACHMENT -> viewModel.pickAttachment()
+        }
+    }
+    LaunchedEffect(command) {
+        val cmd = command ?: return@LaunchedEffect
+        onCommandConsumed()
+        runCommand(cmd)
+    }
 
     // Plán vykreslení: počítá se ze stavu textu, výběru, zvýraznění, hledání a výšek náhledů.
     val plan =
@@ -130,6 +308,8 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
                     defaultHeightPx = defaultPreviewHeight,
                     matches = matches,
                     currentMatch = if (find.current in matches.indices) find.current else -1,
+                    diagrams = currentFeatures.mermaid,
+                    formulas = currentFeatures.math,
                 )
             }
         }
@@ -157,6 +337,29 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
                         snackbar.showSnackbar(resources.getString(R.string.editor_link_failed))
                     }
                 EditorEvent.Close -> currentNavigation.back()
+                is EditorEvent.ShareText -> {
+                    val send =
+                        Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, event.text)
+                            putExtra(Intent.EXTRA_SUBJECT, event.subject)
+                        }
+                    try {
+                        context.startActivity(Intent.createChooser(send, resources.getString(R.string.editor_share_title)))
+                    } catch (error: ActivityNotFoundException) {
+                        snackbar.showSnackbar(resources.getString(R.string.editor_share_failed))
+                    }
+                }
+                is EditorEvent.ShareFile ->
+                    if (!shareFile(context, event.file, event.mime, resources.getString(R.string.editor_share_title))) {
+                        snackbar.showSnackbar(resources.getString(R.string.editor_share_failed))
+                    }
+                EditorEvent.PickAttachment ->
+                    try {
+                        attachmentPicker.launch(arrayOf("*/*"))
+                    } catch (error: ActivityNotFoundException) {
+                        snackbar.showSnackbar(resources.getString(R.string.editor_attachment_failed))
+                    }
                 is EditorEvent.Message -> snackbar.showSnackbar(resources.getString(event.text, *event.args.toTypedArray()))
                 is EditorEvent.Error -> snackbar.showSnackbar(errorText(context, event.error))
             }
@@ -179,10 +382,11 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
         currentNavigation.back()
     }
 
+    BackHandler(enabled = ui.reading && !viewModel.find.open && ui.completion == null && !ui.outlineOpen) { viewModel.toggleReading() }
     BackHandler(enabled = viewModel.find.open || ui.completion != null) {
         if (ui.completion != null) viewModel.dismissCompletion() else viewModel.closeFind()
     }
-    BackHandler(enabled = !viewModel.find.open && ui.completion == null) { leave() }
+    BackHandler(enabled = !ui.reading && !viewModel.find.open && ui.completion == null) { leave() }
 
     val actions =
         remember(viewModel) {
@@ -208,6 +412,14 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
                     title = noteTitle(viewModel.path),
                     save = ui.save,
                     conflict = ui.conflict != null,
+                    reading = ui.reading,
+                    features = features,
+                    onReading = viewModel::toggleReading,
+                    onCommand = ::runCommand,
+                    onPalette = {
+                        viewModel.flush()
+                        currentNavigation.openPalette(viewModel.path)
+                    },
                     menuOpen = menuOpen,
                     onMenu = { menuOpen = it },
                     onBack = ::leave,
@@ -228,7 +440,7 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
             },
         ) { padding ->
             Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-                if (viewModel.find.open) {
+                if (viewModel.find.open && !ui.reading) {
                     val matchCount = plan.value.matches.size
                     FindReplaceBar(
                         find = viewModel.find,
@@ -256,6 +468,21 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
                                     onRetry = viewModel::retryLoad,
                                     onBack = ::leave,
                                 )
+                            EditorPhase.READY if ui.reading -> {
+                                val html = ui.readingHtml
+                                if (html == null) {
+                                    CenteredMessage(stringResource(R.string.editor_reading_loading), progress = true)
+                                } else {
+                                    ReadingView(
+                                        html = html,
+                                        scrollToLine = ui.readingLine,
+                                        onScrollConsumed = viewModel::consumeReadingScroll,
+                                        onAction = viewModel::onReadingAction,
+                                        modifier = Modifier.fillMaxSize(),
+                                        baseUrl = viewModel.vaultRoot?.let { File(it).toURI().toString() },
+                                    )
+                                }
+                            }
                             EditorPhase.READY ->
                                 MarkdownEditorField(
                                     state = viewModel.textState,
@@ -269,8 +496,9 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
                                     wrapLines = viewModel.wrapLines,
                                     focusRequester = focusRequester,
                                     actions = actions,
+                                    tasksEnabled = features.tasks,
                                     header = {
-                                        PropertiesPanel(
+                                        if (features.properties) PropertiesPanel(
                                             properties = ui.properties,
                                             expanded = ui.propertiesExpanded,
                                             onToggle = viewModel::togglePropertiesExpanded,
@@ -286,18 +514,22 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
                             path = viewModel.path,
                             stats = noteStatsOf(plan.value, viewModel),
                             info = ui.info,
+                            showCounts = features.wordCount,
                             onOpenLinks = { currentNavigation.openLinks(viewModel.path) },
                             modifier = Modifier.width(320.dp).fillMaxHeight(),
                         )
                     }
                 }
-                if (ui.phase == EditorPhase.READY) {
+                if (ui.phase == EditorPhase.READY && !ui.reading) {
                     ui.completion?.let { completion -> CompletionStrip(completion, onPick = viewModel::applySuggestion) }
-                    EditorToolbar(
-                        canUndo = viewModel.textState.undoState.canUndo,
-                        canRedo = viewModel.textState.undoState.canRedo,
-                        onTool = { viewModel.onTool(it, tableHeader) },
-                    )
+                    if (features.toolbar) {
+                        EditorToolbar(
+                            canUndo = viewModel.textState.undoState.canUndo,
+                            canRedo = viewModel.textState.undoState.canRedo,
+                            onTool = { viewModel.onTool(it, tableHeader) },
+                            hidden = features.hiddenTools,
+                        )
+                    }
                 }
             }
         }
@@ -310,6 +542,7 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
                     path = viewModel.path,
                     stats = noteStatsOf(plan.value, viewModel),
                     info = ui.info,
+                    showCounts = features.wordCount,
                     onOpenLinks = {
                         viewModel.closeInfo()
                         currentNavigation.openLinks(viewModel.path)
@@ -317,6 +550,17 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
                     modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
                 )
             }
+        }
+    }
+
+    if (ui.outlineOpen) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(onDismissRequest = viewModel::closeOutline, sheetState = sheetState) {
+            OutlineContent(
+                headings = ui.outline,
+                onPick = { viewModel.goToLine(it.line) },
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+            )
         }
     }
 
@@ -346,6 +590,11 @@ private fun EditorTopBar(
     title: String,
     save: SaveStatus,
     conflict: Boolean,
+    reading: Boolean,
+    features: EditorFeatures,
+    onReading: () -> Unit,
+    onCommand: (EditorCommand) -> Unit,
+    onPalette: () -> Unit,
     menuOpen: Boolean,
     onMenu: (Boolean) -> Unit,
     onBack: () -> Unit,
@@ -386,8 +635,23 @@ private fun EditorTopBar(
                 }
             },
             actions = {
-                IconButton(onClick = onFind) {
-                    Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.editor_menu_find))
+                // Přepínač úpravy ↔ čtení: ve čtení tužka (zpět k úpravám), v úpravách oko (číst).
+                IconButton(onClick = onReading) {
+                    if (reading) {
+                        Icon(Icons.Filled.Create, contentDescription = stringResource(R.string.editor_menu_edit))
+                    } else {
+                        val description = stringResource(R.string.editor_menu_reading)
+                        Text(
+                            text = "👁",
+                            modifier = Modifier.semantics { contentDescription = description },
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                }
+                if (!reading) {
+                    IconButton(onClick = onFind) {
+                        Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.editor_menu_find))
+                    }
                 }
                 IconButton(onClick = onInfo) {
                     Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.editor_menu_info))
@@ -397,17 +661,57 @@ private fun EditorTopBar(
                         Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.editor_menu_more))
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenu(false) }) {
+                        MenuItem(R.string.editor_menu_palette) {
+                            onMenu(false)
+                            onPalette()
+                        }
+                        if (features.outline) {
+                            MenuItem(R.string.editor_menu_outline) {
+                                onMenu(false)
+                                onCommand(EditorCommand.OUTLINE)
+                            }
+                        }
                         MenuItem(R.string.editor_menu_links) {
                             onMenu(false)
                             onLinks()
                         }
-                        MenuItem(R.string.editor_menu_template) {
-                            onMenu(false)
-                            onTemplate()
+                        if (features.history) {
+                            MenuItem(R.string.editor_menu_history) {
+                                onMenu(false)
+                                onCommand(EditorCommand.HISTORY)
+                            }
                         }
-                        MenuItem(R.string.editor_menu_properties) {
+                        if (features.templates && !reading) {
+                            MenuItem(R.string.editor_menu_template) {
+                                onMenu(false)
+                                onTemplate()
+                            }
+                        }
+                        if (!reading) {
+                            MenuItem(R.string.editor_menu_attachment) {
+                                onMenu(false)
+                                onCommand(EditorCommand.ATTACHMENT)
+                            }
+                        }
+                        if (features.properties && !reading) {
+                            MenuItem(R.string.editor_menu_properties) {
+                                onMenu(false)
+                                onProperties()
+                            }
+                        }
+                        MenuItem(R.string.editor_menu_share_text) {
                             onMenu(false)
-                            onProperties()
+                            onCommand(EditorCommand.SHARE_TEXT)
+                        }
+                        if (features.export) {
+                            MenuItem(R.string.editor_menu_export_html) {
+                                onMenu(false)
+                                onCommand(EditorCommand.EXPORT_HTML)
+                            }
+                            MenuItem(R.string.editor_menu_export_pdf) {
+                                onMenu(false)
+                                onCommand(EditorCommand.EXPORT_PDF)
+                            }
                         }
                         MenuItem(R.string.editor_menu_save) {
                             onMenu(false)
@@ -494,5 +798,49 @@ private fun ConflictDialog(
                 confirmButton = { TextButton(onClick = onOverwrite) { Text(stringResource(R.string.editor_conflict_save_again)) } },
                 dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.editor_conflict_close)) } },
             )
+    }
+}
+
+/** Osnova poznámky: nadpisy odsazené podle úrovně, klepnutí skočí na řádek. */
+@Composable
+private fun OutlineContent(headings: List<NoteHeading>?, onPick: (NoteHeading) -> Unit, modifier: Modifier = Modifier) {
+    val palette = LocalSamarPalette.current
+    Column(modifier = modifier.padding(bottom = 16.dp)) {
+        Text(
+            text = stringResource(R.string.editor_outline_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = palette.accent,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() },
+        )
+        when {
+            headings == null -> CircularProgressIndicator(color = palette.accent, modifier = Modifier.padding(16.dp))
+            headings.isEmpty() ->
+                Text(
+                    text = stringResource(R.string.editor_outline_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.muted,
+                    modifier = Modifier.padding(16.dp),
+                )
+            else ->
+                LazyColumn {
+                    items(headings, key = { it.line }) { heading ->
+                        val description = stringResource(R.string.editor_outline_item, heading.level, heading.text)
+                        Text(
+                            text = heading.text,
+                            style = if (heading.level <= 1) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyLarge,
+                            color = palette.fg,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .sizeIn(minHeight = 48.dp)
+                                    .clickable(role = Role.Button, onClick = { onPick(heading) })
+                                    .semantics { contentDescription = description }
+                                    .padding(start = (16 + 16 * (heading.level - 1).coerceIn(0, 5)).dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                        )
+                    }
+                }
+        }
     }
 }

@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -39,11 +40,13 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -51,6 +54,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -73,6 +78,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /** Reakce pole na klepnutí a pohyb (implementuje ViewModel editoru). */
 internal class EditorFieldActions(
@@ -101,10 +107,25 @@ internal class SlotRatios {
     private val ratios = mutableStateMapOf<String, Float>()
     private val adjustments = HashMap<String, Int>()
 
+    /** Chtěná výška, pro kterou se počítal rozpočet upřesnění (při změně výšky začíná znovu). */
+    private val wanted = HashMap<String, Float>()
+
     fun of(key: String): Float = ratios[key] ?: DEFAULT_LINE_RATIO
 
-    /** Řádek místa [key] má výšku [lineHeight] px, chtěná výška je [wantedPx]. */
+    /** Kolik upřesnění místo [key] už pro aktuální výšku spotřebovalo (pro testy). */
+    fun adjustmentsOf(key: String): Int = adjustments[key] ?: 0
+
+    /**
+     * Řádek místa [key] má výšku [lineHeight] px, chtěná výška je [wantedPx]. Rozpočet
+     * [MAX_RATIO_ADJUSTMENTS] platí pro jednu chtěnou výšku: když se náhled zvětší (načte se druhý
+     * vzorec téhož řádku), počítá se znovu, jinak by spodek náhledu zůstal oříznutý.
+     */
     fun adjust(key: String, lineHeight: Float, wantedPx: Float) {
+        val previous = wanted[key]
+        if (previous == null || abs(previous - wantedPx) > 1f) {
+            wanted[key] = wantedPx
+            adjustments[key] = 0
+        }
         val current = of(key)
         val fontPx = wantedPx / current
         if (fontPx <= 0f || lineHeight <= 0f) return
@@ -116,6 +137,9 @@ internal class SlotRatios {
         ratios[key] = measured
     }
 }
+
+/** Rezerva výšky místa náhledu nad změřenou výškou (zaokrouhlení výšky řádku), px na dp. */
+internal const val SLOT_RESERVE_DP = 4f
 
 /** Nejširší text editoru na tabletu (čitelnost); okraje zůstanou prázdné. */
 private val MAX_TEXT_WIDTH = 760.dp
@@ -173,13 +197,14 @@ internal fun MarkdownEditorField(
     focusRequester: FocusRequester,
     actions: EditorFieldActions,
     modifier: Modifier = Modifier,
+    tasksEnabled: Boolean = true,
     header: @Composable ColumnScope.() -> Unit = {},
 ) {
     val palette = LocalSamarPalette.current
     val density = LocalDensity.current
     val styles = remember(palette) { MarkdownSpanStyles(palette) }
     val ratios = remember { SlotRatios() }
-    val marginPx = with(density) { 8.dp.toPx() }
+    val marginPx = with(density) { (8f + SLOT_RESERVE_DP).dp.toPx() }
     val output =
         remember(styles, density) {
             MarkdownOutputTransformation(plan, styles) { slot ->
@@ -200,19 +225,28 @@ internal fun MarkdownEditorField(
     val touchSlopPx = with(density) { 12.dp.toPx() }
     val cursorMarginPx = with(density) { 48.dp.toPx() }
 
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val scope = rememberCoroutineScope()
+    val currentTasksEnabled by rememberUpdatedState(tasksEnabled)
+
+    /** Zaškrtávátko úkolu pod bodem [position] pole, nebo `null`. */
+    fun taskAt(position: Offset): TaskRun? {
+        if (!currentTasksEnabled) return null
+        val result = layout() ?: return null
+        val current = plan.value
+        if (!matches(result, current)) return null
+        val offset = current.offsets.toOriginal(result.getOffsetForPosition(position)).coerceIn(0, current.textLength)
+        return current.tasks.firstOrNull { task ->
+            abs(task.start - offset) < 64 && boxOf(result, current, task.start, task.end)?.inflate(touchSlopPx)?.contains(position) == true
+        }
+    }
+
     fun handleTap(position: Offset, before: TextRange) {
         val result = layout() ?: return
         val current = plan.value
         if (!matches(result, current)) return
         val offset = current.offsets.toOriginal(result.getOffsetForPosition(position)).coerceIn(0, current.textLength)
-        val task =
-            current.tasks.firstOrNull { task ->
-                abs(task.start - offset) < 64 && boxOf(result, current, task.start, task.end)?.inflate(touchSlopPx)?.contains(position) == true
-            }
-        if (task != null) {
-            currentActions.onToggleTask(task.start)
-            return
-        }
         // Odkaz a tag se otevřou prvním klepnutím; když už v nich kurzor je, klepnutí jen edituje.
         val link = current.linkAt(offset)
         if (link != null && before.min !in link.start..link.end) {
@@ -326,9 +360,50 @@ internal fun MarkdownEditorField(
                                 .onPlaced { geometry.field = it }
                                 .focusRequester(focusRequester)
                                 .onFocusChanged { focused = it.isFocused }
-                                .pointerInput(Unit) {
+                                .drawBehind {
+                                    val result = layout() ?: return@drawBehind
+                                    val current = plan.value
+                                    if (current.callouts.isEmpty() || !matches(result, current)) return@drawBehind
+                                    val length = result.layoutInput.text.length
+                                    val bar = 3.dp.toPx()
+                                    val gap = 8.dp.toPx()
+                                    for (callout in current.callouts) {
+                                        val s = current.offsets.toTransformedStart(callout.start).coerceIn(0, length)
+                                        val e = current.offsets.toTransformedEnd(callout.end).coerceIn(s, length)
+                                        val top = result.getLineTop(result.getLineForOffset(s))
+                                        val bottom = result.getLineBottom(result.getLineForOffset(maxOf(s, e - 1).coerceAtMost(maxOf(0, length - 1))))
+                                        if (bottom <= top) continue
+                                        val color = styles.calloutColor(callout.kind)
+                                        drawRect(color = color.copy(alpha = 0.08f), topLeft = Offset(-gap, top), size = Size(size.width + gap, bottom - top))
+                                        drawRect(color = color, topLeft = Offset(-gap, top), size = Size(bar, bottom - top))
+                                    }
+                                }.pointerInput(Unit) {
                                     awaitEachGesture {
                                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        // Klepnutí na zaškrtávátko pole nedostane: jinak by se zaostřilo
+                                        // a otevřela by se klávesnice (zaškrtnutí není psaní).
+                                        val task = taskAt(down.position)
+                                        if (task != null) {
+                                            val wasFocused = focused
+                                            down.consume()
+                                            val up = waitForUpOrCancellation(pass = PointerEventPass.Initial) ?: return@awaitEachGesture
+                                            up.consume()
+                                            if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                                return@awaitEachGesture
+                                            }
+                                            currentActions.onToggleTask(task.start)
+                                            if (!wasFocused) {
+                                                // Pojistka: kdyby se pole přesto zaostřilo, klávesnice se zavře.
+                                                scope.launch {
+                                                    withFrameNanos { }
+                                                    if (focused) {
+                                                        focusManager.clearFocus()
+                                                        keyboard?.hide()
+                                                    }
+                                                }
+                                            }
+                                            return@awaitEachGesture
+                                        }
                                         val before = state.selection
                                         val up = waitForUpOrCancellation(pass = PointerEventPass.Initial) ?: return@awaitEachGesture
                                         if (up.uptimeMillis - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) {

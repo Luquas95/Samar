@@ -80,6 +80,15 @@ internal class MarkdownSpanStyles(private val palette: SamarPalette) {
     fun fill(argb: Long?): SpanStyle = if (argb == null) defaultFill else SpanStyle(background = Color(argb.toInt()))
 
     fun tint(argb: Long): SpanStyle = SpanStyle(color = Color(argb.toInt()))
+
+    /** Barva pruhu a titulku calloutu podle druhu (jako desktop, [calloutTone]). */
+    fun calloutColor(kind: String): Color = calloutColorOf(palette, kind)
+
+    private val calloutHeaders = HashMap<CalloutTone, SpanStyle>()
+
+    /** Titulek calloutu: tučně v barvě druhu. */
+    fun calloutHeader(kind: String): SpanStyle =
+        calloutHeaders.getOrPut(calloutTone(kind)) { SpanStyle(color = calloutColor(kind), fontWeight = FontWeight.Bold) }
 }
 
 /** Přidá styl na úsek poznámky [start]..[end] převedený do vykresleného textu. */
@@ -111,6 +120,9 @@ internal class MarkdownOutputTransformation(
         }
         val offsets = current.offsets
 
+        for (callout in current.callouts) {
+            styleRange(styles.calloutHeader(callout.kind), callout.start, callout.headerEnd, offsets)
+        }
         for (heading in current.headings) styleRange(styles.heading(heading.level), heading.start, heading.end, offsets)
         for (run in current.styles) {
             styles.of(run.kind)?.let { styleRange(it, run.start, run.end, offsets) }
@@ -158,3 +170,12 @@ internal class ListContinuationTransformation(private val indentSpaces: () -> In
         this.selection = TextRange(change.selectionStart, change.selectionEnd)
     }
 }
+
+/** Barva calloutu druhu [kind] v tématu [palette]. */
+internal fun calloutColorOf(palette: SamarPalette, kind: String): Color =
+    when (calloutTone(kind)) {
+        CalloutTone.WARNING -> palette.warning
+        CalloutTone.ERROR -> palette.error
+        CalloutTone.MUTED -> palette.muted
+        CalloutTone.ACCENT -> palette.accent
+    }
