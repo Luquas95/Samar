@@ -1602,6 +1602,8 @@ impl Samar {
                     dependents: dependents.into_iter().map(name).collect(),
                 };
                 self.prompt = Some(prompt);
+                // Stará stavová hláška do dialogu nepatří (stejně jako u ostatních dialogů).
+                self.notice = None;
                 self.editor.set_suspended(true);
             }
             Toggle::Unknown => {}
@@ -1720,7 +1722,9 @@ mod tests {
                 .any(|l| l == "Modul: vypnout Úkoly (vypne i: Pohledy na úkoly, Čas)"),
             "{labels:?}"
         );
+        app.notice = Some("starší hláška".into());
         toggle(&mut app, TASKS, false);
+        assert!(app.notice.is_none());
         let confirm = crate::app::Prompt::ConfirmModuleOff {
             id: TASKS,
             name: "Úkoly".into(),
