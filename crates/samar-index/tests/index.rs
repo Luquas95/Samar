@@ -1,5 +1,5 @@
 //! Integrační testy indexu nad skutečnými soubory v dočasném vaultu.
-#![allow(clippy::unwrap_used, reason = "testy")]
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "testy")]
 
 use std::fs;
 use std::path::Path;

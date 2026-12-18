@@ -70,7 +70,10 @@ impl SystemFonts {
     pub fn load() -> Self {
         let mut db = Database::new();
         db.load_system_fonts();
-        let mut system = font_system().write().expect("zámek písem je otrávený");
+        // Otrávený zámek (panika jinde při práci s písmy) aplikaci neshodí, pokračuje se s daty.
+        let mut system = font_system()
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for bytes in BUNDLED {
             system.load_font(Cow::Borrowed(bytes));
         }

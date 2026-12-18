@@ -1,11 +1,12 @@
 # Vzhled: AMOLED téma
 
-Výchozí téma vychází z barev, které autor používá v celém systému (foot, alacritty, waybar):
-zelený text na čistě černém pozadí.
+Výchozí téma (předvolba `amoled`): zelený text na čistě černém pozadí, laděný do stejných barev
+jako terminál a panel na ploše. Druhá vestavěná předvolba je `light` (světlé téma), viz
+[níže](#předvolby).
 
 ## Barvy
 
-`bg`, `fg`, `accent`, `warning` a `error` jsou převzaté ze systému.
+`bg`, `fg`, `accent`, `warning` a `error` jsou základní barvy tématu.
 `border`, `muted` a `selection` jsou odvozené od zelené (schváleno).
 
 | Token | Hodnota | Použití |
@@ -40,12 +41,13 @@ Pravidla:
   varování `warning`, nebezpečí a chyby `error`, citace `muted`; čára je `muted`, orámování bloku
   kódu `border`. Bloky se odlišují čarou a pruhem, ne plochou (žádné šedé pozadí).
 - Barevné zvýraznění (`==text==` a barvy 1–4), barevné tagy a zvýrazněný kód jsou jediné místo,
-  kde se objevují další barvy.
+  kde se objevují další barvy. Výjimkou je logo aplikace, které je záměrně barevné (#147).
 
 ## Fonty
 
 - Editor i UI: Liberation Sans (SIL OFL), je součástí aplikace, takže funguje na každém systému (včetně Androidu). Velikost je nastavitelná. V `theme.toml` jde nahradit libovolným nainstalovaným fontem, nenalezený font se nahradí Liberation Sans.
-- Volitelně proporcionální font pro režim čtení.
+- `[font]` má jen `ui`, `editor` a `size` (`samar_theme::FontSettings`). Zvláštní font pro režim
+  čtení není; čtení používá font editoru. Bloky kódu a zdroj tabulky mají neproporcionální písmo.
 
 ## `theme.toml`
 
@@ -77,4 +79,21 @@ editor = "Liberation Sans"
 size   = 13
 ```
 
-Téma se při uložení souboru živě přenačte.
+Téma se při uložení souboru živě přenačte. Chybějící hodnoty se doplní z výchozího tématu.
+
+## Předvolby
+
+Klíč `preset` na začátku `theme.toml` vybere výchozí barvy (`samar_theme::PRESETS`); hodnoty
+v souboru je přepíšou. V Nastavení → Vzhled je to volba „Téma“.
+
+| `preset` | Barvy |
+|---|---|
+| `amoled` (výchozí) | tabulka výše |
+| `light` | `bg` `#ffffff`, `fg` `#1f1f1f`, `accent` `#006e00`, `border` `#d4d4d4`, `muted` `#6a6a6a`, `warning` `#8a6200`, `error` `#b00020`, `selection` `#cfe8cf` |
+
+```toml
+preset = "light"
+
+[colors]
+accent = "#0055aa"   # přepíše jen tuto barvu předvolby
+```

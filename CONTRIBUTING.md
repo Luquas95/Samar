@@ -17,7 +17,9 @@ cargo test --workspace                                   # testy
 ```
 
 Stejné kontroly běží v CI (`.github/workflows/ci.yml`) na každý push do `main` a na každý pull request.
-PR se slučuje jen se zelenou CI. Akce v CI jsou připnuté na SHA commitu, Dependabot je posouvá.
+PR se slučuje jen se zelenou CI. Akce v CI jsou připnuté na SHA commitu. Aktualizace verzí
+závislostí z Dependabotu jsou pozastavené (`open-pull-requests-limit: 0`, #199); bezpečnostní
+upozornění běží dál. CI překládá jen desktop, ne Android.
 
 Volitelně lze zapnout hooky [pre-commit](https://pre-commit.com) (`.pre-commit-config.yaml`):
 před commitem `gitleaks` ve staged změnách a `cargo fmt --check`, před pushem `gitleaks`
@@ -33,7 +35,9 @@ Popis crates a jejich odpovědností je v [docs/ARCHITECTURE.md](docs/ARCHITECTU
 Základní pravidla:
 
 - Na Iced smí záviset jen `samar-app`, ostatní crates jsou čistá logika.
-- Každá funkce mimo jádro je vypínatelný modul se sekcí v Nastavení ([ADR 0009](docs/adr/0009-vestavene-moduly.md)).
+- Každá funkce mimo jádro je vypínatelný modul se sekcí v Nastavení ([ADR 0009](docs/adr/0009-vestavene-moduly.md)):
+  manifest a registrace v `crates/samar-app/src/app/modules.rs`, kontrola `module_on` tam, kde se
+  funkce ukazuje. Vzor je modul `word-count`.
 - Zásadní rozhodnutí (technologie, datový formát, veřejné API) potřebuje ADR v `docs/adr/`
   ([jak na to](docs/adr/README.md)).
 
@@ -44,7 +48,9 @@ Základní pravidla:
 2. Pro každé issue vlastní větev: `issue-<číslo>-<krátký-popis>`, např. `issue-1-workspace`.
 3. Commity v češtině, první řádek stručně v rozkazovacím způsobu („Přidej parser wikilinků“).
 4. Pull request do `main` s `Closes #<číslo>` v popisu, s milníkem a štítky.
-5. Bod v [ROADMAP](docs/ROADMAP.md) nebo v checklistu issue se odškrtává **až s důkazem** v PR:
+5. Nejdřív se píše kód celého kroku, sestavení, testy a CI se pouštějí až na konci (sestavení
+   je pomalé). Před PR musí projít `fmt`, `clippy` i testy.
+6. Bod v [ROADMAP](docs/ROADMAP.md) nebo v checklistu issue se odškrtává **až s důkazem** v PR:
    test, měření (číslo a postup v [PERFORMANCE.md](docs/PERFORMANCE.md)) nebo screenshot
    z okna. Co ověřené není (chybí zařízení, účet, skutečná data), zůstává neodškrtnuté, nebo se
    u bodu výslovně napíše, co ověřeno není.
@@ -191,6 +197,10 @@ Pasti:
   `SAMAR_MSAA=0|1` přebije automatické vypnutí MSAA na Intel Gen7–8 (#154).
 
 ## Android
+
+Dnešní verze pro Android je `samar-app` v Icedu v `GameActivity` a dostává jen opravy. Nová
+aplikace v Kotlinu nad jádrem v Rustu ([ADR 0051](docs/adr/0051-android-kotlin-nad-jadrem-v-rustu.md))
+je rozpracovaná ve větvi `issue-34-android-kotlin`; její sestavení popíše až její PR.
 
 Sestavení APK pro `arm64-v8a` (Android 9+, [ADR 0041](docs/adr/0041-android-sestaveni.md)). Potřeba je:
 

@@ -917,6 +917,8 @@ impl Samar {
     /// Je položka palety dostupná se zapnutými moduly?
     fn palette_entry_enabled(&self, target: &Target) -> bool {
         match target {
+            // Výběr složky na Androidu není (`dialogs::pick_folder` vrací `None`).
+            Target::Command(Command::PickVault) => crate::dialogs::HAS_FOLDER_PICKER,
             Target::Command(command) => command.action().is_none_or(|a| self.action_enabled(a)),
             Target::Table(action) => action
                 .shortcut_action()

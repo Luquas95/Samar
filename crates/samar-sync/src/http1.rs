@@ -69,7 +69,7 @@ fn clean(value: &str) -> Result<&str, String> {
     }
 }
 
-fn tls_config() -> Arc<rustls::ClientConfig> {
+fn tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
@@ -77,12 +77,10 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
     // aws-lc-rs would add a C/CMake build to every target (Android included); ring stays supported in 0.23.
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    Arc::new(
-        rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map(|builder| builder.with_root_certificates(roots).with_no_client_auth())
-            .expect("rustls podporuje výchozí verze protokolu"),
-    )
+    rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map(|builder| Arc::new(builder.with_root_certificates(roots).with_no_client_auth()))
+        .map_err(|e| format!("TLS nejde nastavit: {e}"))
 }
 
 /// Pošle požadavek a přečte celou odpověď (nejvýš `max_body` bajtů těla).
@@ -146,7 +144,7 @@ pub fn request(
         let name = rustls::pki_types::ServerName::try_from(target.host.to_owned())
             .map_err(|_| "Neplatný název serveru pro TLS.".to_owned())?;
         let connection =
-            rustls::ClientConnection::new(tls_config(), name).map_err(|e| e.to_string())?;
+            rustls::ClientConnection::new(tls_config()?, name).map_err(|e| e.to_string())?;
         let mut stream = rustls::StreamOwned::new(connection, tcp);
         exchange(&mut stream, &mut raw)?;
     } else {

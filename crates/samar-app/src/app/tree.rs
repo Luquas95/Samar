@@ -201,6 +201,13 @@ impl Samar {
             self.editor.request_focus();
             return Task::none();
         }
+        if let Prompt::ConfirmModuleOff { id, .. } = prompt {
+            self.confirm_module_off(id);
+            if self.settings.is_none() {
+                self.editor.request_focus();
+            }
+            return Task::none();
+        }
         if let Prompt::Rename { path } = &prompt {
             match crate::workspace::Workspace::rename_target(path, &name) {
                 Ok(target) => match self.relocate_or_confirm(path, &target, false) {
@@ -238,6 +245,7 @@ impl Samar {
             | Prompt::ConfirmSync { .. }
             | Prompt::Rename { .. }
             | Prompt::ConfirmBulk { .. }
+            | Prompt::ConfirmModuleOff { .. }
             | Prompt::ConfirmClose
             | Prompt::Rescue { .. } => Ok(None),
         };

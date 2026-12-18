@@ -434,6 +434,9 @@ pub(super) struct Styler {
     fold_hidden: Vec<RangeInclusive<usize>>,
     /// Smí se nadpisy a položky skládat (zapnutý modul)?
     folding: bool,
+    /// Je vypnutý modul Tabulky? Řádky se svislicemi jsou pak prostý text: žádná mřížka,
+    /// zarovnání ani úpravy tabulky.
+    tables_off: bool,
     /// Hranice sloupců vykreslených tabulek; klíč je řádek záhlaví.
     tables: BTreeMap<usize, TableGeometry>,
     /// Mezery za svislicemi řádků vykreslených tabulek (em); `None` = tabulka se nevejde
@@ -806,6 +809,16 @@ impl Styler {
     /// Je skládání nadpisů a položek zapnuté?
     pub fn folding(&self) -> bool {
         self.folding
+    }
+
+    /// Vykreslují se tabulky (zapnutý modul Tabulky)?
+    pub fn tables(&self) -> bool {
+        !self.tables_off
+    }
+
+    /// Zapne nebo vypne tabulky; přestylovat musí volající (`restyle`).
+    pub fn set_tables(&mut self, on: bool) {
+        self.tables_off = !on;
     }
 
     /// Zapne nebo vypne skládání nadpisů a položek; vypnutí všechno rozbalí.

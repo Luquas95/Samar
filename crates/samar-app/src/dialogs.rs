@@ -3,6 +3,10 @@
 
 use std::path::PathBuf;
 
+/// Jde na téhle platformě vybrat složku dialogem? Na Androidu `pick_folder` vrací vždy `None`,
+/// proto se tam akce „Otevřít složku…“ nenabízejí.
+pub(crate) const HAS_FOLDER_PICKER: bool = !cfg!(target_os = "android");
+
 #[cfg(not(target_os = "android"))]
 pub(crate) async fn pick_folder(title: &str) -> Option<PathBuf> {
     rfd::AsyncFileDialog::new()

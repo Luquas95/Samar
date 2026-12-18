@@ -74,7 +74,7 @@ impl Styler {
                 // nejsou matematika (#213).
                 !marks.math.is_empty()
                     && marks.block.is_none()
-                    && marks.table.is_none()
+                    && (marks.table.is_none() || self.tables_off)
                     && !marks.table_formula
             })
     }

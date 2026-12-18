@@ -2,6 +2,7 @@
 //!
 //! Použití: `cargo run -p samar-render --example mermaid_png -- SOUBOR.md PREFIX [MĚŘÍTKO]`
 //! Soubory se jmenují `PREFIX-<pořadí>-<typ>.png`.
+#![allow(clippy::expect_used, reason = "ukázka pro ruční kontrolu")]
 
 use resvg::tiny_skia::{IntSize, Pixmap};
 use samar_render::mermaid::{self, Theme};

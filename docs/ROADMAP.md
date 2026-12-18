@@ -1,6 +1,7 @@
 # Vývojový plán
 
-Linux je primární platforma, Android přijde po stabilním desktopu, synchronizace jako poslední.
+Linux je primární platforma. Android dnes běží jako zkušební verze v Icedu; nová aplikace v Kotlinu
+nad jádrem v Rustu je rozpracovaná ([ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md)).
 Každá fáze končí bodem **Hotovo, když**, tedy ověřitelným stavem, po kterém se pokračuje dál.
 Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 
@@ -39,7 +40,8 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 
 ### 1.1 Vault
 - [x] Otevření složky jako vaultu, seznam nedávných vaultů
-- [x] `.samar/` konfigurace: `config.toml`, `theme.toml`, `templates/`, `scripts/`, `extensions/`, `cache/`
+- [x] `.samar/` konfigurace: `config.toml`, `theme.toml`, `templates/`, `scripts/`, `extensions/`
+  (cache indexu je od ADR 0050 mimo vault, v `$XDG_CACHE_HOME/samar/vaults/`)
 - [x] Čtení a zápis `.md`, atomický zápis (temp soubor + rename)
 - [x] Autosave s debounce
 - [x] Watcher (`notify`): změny z jiných programů, přejmenování, mazání
@@ -76,12 +78,13 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 
 ### 1.5 Moduly
 - [x] Trait `Module`, `Manifest` (id, název, popis, závislosti, výchozí stav), `ModuleCtx`
-- [x] Registr modulů v `samar-core`, inicializace jen zapnutých modulů
-- [x] Registrace příkazů, zkratek, panelů, typů bloků a reakcí na události přes `ModuleCtx`
+- [x] Registr modulů v `samar-core` (`init` volá jen u zapnutých, dnes je u všech modulů prázdný;
+  vypnutí jsou kontroly `module_on` v `samar-app`)
+- [x] Registrace příkazů, zkratek, voleb, panelů, typů bloků a reakcí na události přes `ModuleCtx`
 - [x] Sekce `[modules]` v `config.toml`
 - [x] Zapnutí a vypnutí za běhu bez restartu, kontrola závislostí
 - [x] Bloky vypnutého modulu se zobrazí jako kód
-- [x] Cargo features pro vynechání modulů při kompilaci
+- [x] Cargo features pro vynechání modulů (vyřadí modul z registru, kód se kompiluje dál)
 - [x] Ukázkový modul (např. počet slov) jako vzor pro další
 
 ### 1.6 Nastavení
@@ -90,12 +93,12 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Zápis přes `toml_edit` se zachováním komentářů
 - [x] Živé přenačtení po ruční úpravě, varování u neplatné hodnoty
 - [x] Okno Nastavení (Ctrl+,) generované ze schématu, hledání
-- [x] Sekce Obecné, Editor, Vzhled, Zkratky, Moduly, Šablony, Soubory + sekce modulů
+- [x] Sekce Obecné, Editor, Vzhled, Zkratky, Moduly, Šablony, Soubory, Seznamy, O aplikaci + sekce modulů
 - [x] Sekce Moduly: přepínače, popisy, závislosti
 - [x] Editor zkratek s detekcí kolizí
 - [x] Migrace konfigurace při změně schématu
 
-**Hotovo, když** jde otevřít existující vault, procházet ho, hledat v něm a přejmenování souboru neporuší odkazy. Každou funkci mimo jádro jde vypnout v Nastavení.
+**Hotovo, když** jde otevřít existující vault, procházet ho, hledat v něm a přejmenování souboru neporuší odkazy. Každý modul jde vypnout v Nastavení; funkce jádra (strom, záložky, koš, přílohy, záchranné kopie, hromadné operace) vypnout nejdou (doplněk ADR 0009).
 
 ---
 
@@ -162,7 +165,8 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Folder notes: klik na složku otevře její poznámku (Folder Note)
 
 **Hotovo, když** se dá Samar používat na každodenní psaní místo Obsidianu (bez úkolů, skriptů a diagramů).
-Zatím nesplněno: ověří se týdenním používáním v milníku Revize (#231).
+Zatím nesplněno: ověří se týdenním používáním nad kopií vaultu (#231, otevřené, z milníku Revize
+vyřazené).
 
 ---
 
@@ -213,7 +217,7 @@ Zatím nesplněno: ověří se týdenním používáním v milníku Revize (#231
 ### 4.3 Údržba
 - [x] Linter: pravidla v `config.toml`, formátování při uložení (Linter)
 - [x] Rychlá úprava a hromadná změna frontmatteru (MetaEdit)
-- [x] Sloučit poznámky, extrahovat výběr do nové poznámky (Note composer)
+- [x] Sloučit poznámky, extrahovat výběr do nové poznámky (Note composer); rozdělení poznámky chybí
 - [x] Lokální historie verzí souborů (File recovery)
 - [x] Import JSON/CSV → poznámky podle šablony (JSON-CSV Importer)
 
@@ -238,15 +242,17 @@ Zatím nesplněno: ověří se týdenním používáním v milníku Revize (#231
 - [x] `ui.chart`: sloupcový, čárový, koláčový
 
 ### 5.3 Deklarativní bloky
-- [x] Blok `query`: tabulka, seznam nebo karty nad indexem bez psaní JS (Dataview)
+- [x] Blok `query`: tabulka, seznam nebo karty nad indexem bez psaní JS (Dataview); bloky `dataview`
+  a `dataviewjs` z Obsidianu viz milník Revize
 - [x] Blok `progress`, blok `heatmap`
 - [x] Blok `button`: příkaz, odkaz, vložení šablony (Buttons)
-- [x] Pohledy nad poznámkami jako soubory (Bases): tabulka, karty, filtry, vzorce
+- [x] Pohledy nad poznámkami (Bases): blok `base` s tabulkou, kartami, filtry a vzorci; soubory `.base`
+  ani pohledy kanban a kalendář nejsou
 
 ### 5.4 Wasm
 - [x] WIT rozhraní `samar:api`
 - [x] wasmtime host, AOT cache modulů
-- [x] Oprávnění rozšíření (čtení, zápis, síť) v `config.toml`
+- [x] Oprávnění rozšíření (čtení, zápis, síť) v globálním `config.toml`
 - [x] Ukázkové rozšíření v Rustu
 - [x] Vlastní typ bloku z Wasm rozšíření
 
@@ -277,7 +283,7 @@ Zatím nesplněno: ověří se týdenním používáním v milníku Revize (#231
 - [x] `statblock` pro D&D 5e a další systémy (Fantasy Statblocks)
 - [x] `columns`: vícesloupcový layout (Multi-Column Markdown)
 - [x] Mapa poznámek se souřadnicemi, OSM dlaždice (Map View)
-- [x] Interaktivní mapy s vlastním obrázkem jako podkladem (Leaflet)
+- [x] Mapy s vlastním obrázkem jako podkladem (Leaflet); posun a přiblížení myší mapa nemá
 
 **Hotovo, když** se všech 306 mermaid bloků z vaultu vykreslí nativně.
 Ověřeno jen na 16 ukázkových blocích ve `fixtures/vault/Mermaid.md` (testy); 306 bloků ze skutečného
@@ -288,12 +294,12 @@ vaultu v repozitáři nejsou a jejich vykreslení ověřeno není.
 ## Fáze 7: Vizualizace
 
 - [x] Graf odkazů: globální a lokální, filtry, barvy podle tagu nebo složky
-- [x] Interaktivní, stylovatelný graf s rozbalováním sousedů (Juggl)
+- [x] Interaktivní graf s rozbalováním sousedů (Juggl); vlastní styly a volba rozložení chybí
 - [x] Radar: poznámky podle témat a priority (Radar)
 
 **Hotovo, když** graf vaultu je plynulý (60 fps) i při 1000 uzlech.
-Ověřen jen jeden krok rozvržení pro 1000 uzlů pod 16 ms (test v `samar-graph`); plynulost kreslení
-ve skutečném okně změřena není.
+Změřeno 2026-12-17 ve skutečném okně (headless Sway, release, vygenerovaný vault s 1000 poznámkami
+a 2990 odkazy): zoom 63, tažení 59, animace rozložení 55 snímků/s (#83). Ladicí sestavení 28–30.
 
 ---
 
@@ -325,24 +331,50 @@ Nový směr: rozhraní v Kotlinu nad jádrem v Rustu ([ADR 0051](adr/0051-androi
 vazby přes `jni`, vault přes přímé cesty s `MANAGE_EXTERNAL_STORAGE`). Do vydání verze v Kotlinu
 dostává současná verze v GameActivity jen opravy.
 
-- [x] Build Iced aplikace pro Android (aarch64), podepsané APK, spuštění ověřené na tabletu i telefonu (ADR 0041)
+- [ ] Build Iced aplikace pro Android (aarch64), podepsané APK: sestavení a spuštění ověřené na tabletu
+  i telefonu (ADR 0041), APK je ale podepsané jen ladicím klíčem a CI ho nestaví
 - [ ] Přístup k vaultu (úložiště aplikace / SAF): vault v úložišti aplikace funguje, SAF chybí
 - [x] Mobilní layout: šuplík se stromem, jeden panel
-- [x] Dotykový editor: výběr textu, kontextové menu, lišta nad klávesnicí (#203)
-- [ ] IME: softwarová klávesnice, preedit, našeptávač (na Androidu hotové, ADR 0042; na desktopu
-  ověřit s fcitx5, #34)
+- [ ] Dotykový editor: výběr textu, kontextové menu, lišta nad klávesnicí: hotové a ověřené na tabletu,
+  na telefonu zbývá ověřit (#203)
+- [ ] IME: softwarová klávesnice, preedit, našeptávač. Na Androidu fungují návrhy, diakritika a emoji
+  (ADR 0042), rozepsané slovo (preedit) ale v editoru vidět není a diktování je neověřené (#109,
+  #117); na desktopu ověřit s fcitx5 (#34)
 - [x] Gesta (swipe mezi panely)
+- [ ] Aplikace v Kotlinu nad jádrem v Rustu podle ADR 0051 (`samar-ffi`, Compose, `android/`):
+  rozpracováno, na `main` zatím nic
 
 ---
 
 ## Fáze 11: Synchronizace
 
-- [x] WebDAV klient (Remotely Save); testy běží proti lokálnímu serveru, se skutečným Nextcloudem
-  ověřeno není
+- [x] WebDAV klient (Remotely Save); testy běží proti lokálnímu serveru, ručně ověřeno proti
+  Nextcloudu v kontejneru (PR #249), proti produkčnímu serveru ne
 - [x] Inkrementální sync podle hashů a mtime
 - [x] Řešení konfliktů (3-way merge textu, jinak kopie souboru)
 - [x] Sync na pozadí, stav v UI
 - [x] Šifrování volitelně
+- [ ] Hesla v klíčence: na Linuxu hotové (Secret Service), Android Keystore chybí (#220, ADR 0047)
+
+---
+
+## Milník Revize (po fázích 0–11)
+
+Revize celé aplikace po prvním skutečném používání (#205–#235), PR #233–#268. Hotové:
+
+- [x] Lišta nástrojů, editační lišta, kontextové menu, posuvník, Nastavení: Vzhled, Seznamy, O aplikaci
+- [x] Editační příkazy (přesun, duplikace a mazání řádků, komentář, nadpisy, odkaz), CRLF a BOM
+- [x] Otevření webových odkazů a příloh v systému; přílohy ze schránky a přetažením (jen desktop)
+- [x] Kontrola pravopisu (Hunspell ze systému), skládání nadpisů a seznamů, zoom textu (neukládá se)
+- [x] Export do PDF a HTML, kopírování jako HTML, tisk přes PDF (z bloků jen Mermaid)
+- [x] Koš a historie verzí: obnovení, rozdíl, úklid (na Androidu neověřeno, #225)
+- [x] Hromadné operace s náhledem a vrácením, záchranné kopie neuloženého textu
+- [x] Kompatibilita s vaultem z Obsidianu, cache mimo vault (ADR 0050)
+- [x] Bloky `dataview` a `dataviewjs` bez přepsání souboru (ADR 0052), `GROUP BY` a `FLATTEN`
+- [x] Zalamování řádků jako volba, vodorovný posun širokých tabulek a kódu (ADR 0053)
+- [ ] Týden každodenního používání nad kopií skutečného vaultu (#231, vyřazeno z milníku)
+
+Nedodělky ze zavřených issues jsou v [STAV.md](STAV.md).
 
 ---
 
@@ -353,6 +385,7 @@ dostává současná verze v GameActivity jen opravy.
 
 - [x] Testy parseru a indexu proti `fixtures/vault/`
 - [x] Benchmarky: start, otevření poznámky, latence psaní, fulltext
-- [x] Profilování paměti (cíl < 100 MB v klidu): release v okně 96–100 MB, na hraně cíle (`docs/PERFORMANCE.md`)
+- [x] Profilování paměti (`docs/PERFORMANCE.md`)
+- [ ] Paměť v klidu < 100 MB s rezervou: release v okně 96–100 MB, na hraně cíle
 - [x] Balíček pro Arch (PKGBUILD), AppImage: `packaging/`, AppImage sestavuje CI na Ubuntu 22.04 (`.github/workflows/appimage.yml`)
 - [x] Uživatelská dokumentace

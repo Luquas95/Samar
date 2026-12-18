@@ -94,6 +94,38 @@ pub(crate) fn new_id() -> String {
     format!("{mixed:016x}")
 }
 
+/// Pole pod `key` v objektu `root` (JSON dokumentu). Kořen, který není objekt, a hodnota, která
+/// není pole, se nahradí prázdnými, takže to nikdy nepanikaří.
+pub(crate) fn json_array<'a>(
+    root: &'a mut serde_json::Value,
+    key: &str,
+) -> &'a mut Vec<serde_json::Value> {
+    use serde_json::Value;
+    match root {
+        Value::Object(object) => {
+            let entry = object
+                .entry(key.to_owned())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            as_array(entry)
+        }
+        other => {
+            *other = Value::Object(serde_json::Map::new());
+            json_array(other, key)
+        }
+    }
+}
+
+/// Hodnota jako pole; co pole není, se nahradí prázdným.
+fn as_array(value: &mut serde_json::Value) -> &mut Vec<serde_json::Value> {
+    match value {
+        serde_json::Value::Array(array) => array,
+        other => {
+            *other = serde_json::Value::Array(Vec::new());
+            as_array(other)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

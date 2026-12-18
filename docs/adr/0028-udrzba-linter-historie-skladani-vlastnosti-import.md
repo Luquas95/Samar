@@ -59,3 +59,14 @@ výběr), File recovery (lokální historie verzí) a JSON/CSV Importer (záznam
 - Formátování neběží samo; kdo chce automatiku, dá `on-save = true` a ukládá Ctrl+S.
 - Historie zabírá místo ve vaultu (`.samar/history`), dá se smazat kdykoli.
 - Sloučení a hromadné úpravy zapisují soubory přímo (bez undo v editoru); sloučený zdroj je v koši.
+
+## Doplněk 2026-12-17
+
+- **Historie při přejmenování:** věta „Přejmenování poznámky historii nepřenáší“ neplatí.
+  Při přejmenování a přesunu poznámky i složky jde historie s ní (`samar_core::history::move_history`,
+  volá ho `Workspace` po přesunu, #225). Úklid historie má navíc strop `[history] max-mb`
+  a historii smazaných poznámek ukazuje pohled „Smazané a historie“.
+- **Hromadné úpravy** (sloučení, úprava vlastností ve víc poznámkách) mají od
+  [ADR 0048](0048-hromadne-operace-nahled-a-vraceni.md) náhled, atomický zápis, verzi v historii
+  a příkaz „Vrátit poslední hromadnou operaci“.
+- **Skládání poznámek** umí jen sloučení a extrakci výběru; rozdělení poznámky v kódu není.

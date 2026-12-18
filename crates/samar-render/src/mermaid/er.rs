@@ -3,14 +3,12 @@
 
 use std::sync::LazyLock;
 
-use regex::Regex;
-
 use super::edges::{self, End};
 use super::layout::{self, Config, Dir, LayoutEdge, LayoutNode};
 use super::source::Source;
 use super::svg::{Anchor, Canvas, Outline, Pt, Rgb, Style};
 use super::text;
-use super::{Diagram, MermaidError, Theme, finish};
+use super::{Diagram, MermaidError, Pattern, Theme, finish};
 
 /// Kardinalita jednoho konce vztahu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,11 +50,10 @@ struct Model {
     relations: Vec<Relation>,
 }
 
-static RELATION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static RELATION: LazyLock<Pattern> = LazyLock::new(|| {
+    Pattern::new(
         r"^(?P<a>\S+)\s+(?P<l>\|\||\|o|\}o|\}\|)(?P<line>--|\.\.)(?P<r>\|\||o\||o\{|\|\{)\s+(?P<b>\S+)(?:\s*:\s*(?P<label>.*))?$",
     )
-    .expect("platný regulární výraz")
 });
 
 fn left_card(token: &str) -> Card {
