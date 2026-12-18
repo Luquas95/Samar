@@ -39,3 +39,31 @@ fun openExternally(context: Context, absolutePath: String, chooserTitle: String)
         false
     }
 }
+
+/**
+ * Pošle soubor [file] (export poznámky v `cacheDir/shared/`) jiné aplikaci přes systémové sdílení
+ * (`ACTION_SEND`) s typem [mime]. Vrátí false, když soubor nejde sdílet nebo ho žádná aplikace
+ * nepřijme. Používá editor (export a sdílení poznámky).
+ */
+fun shareFile(context: Context, file: File, mime: String, chooserTitle: String): Boolean {
+    val uri =
+        try {
+            FileProvider.getUriForFile(context, filesAuthority(context), file)
+        } catch (error: IllegalArgumentException) {
+            return false
+        }
+    val send =
+        Intent(Intent.ACTION_SEND)
+            .setType(mime)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    return try {
+        context.startActivity(Intent.createChooser(send, chooserTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (error: ActivityNotFoundException) {
+        false
+    }
+}
+
+/** Složka pro dočasné soubory ke sdílení (`cacheDir/shared/`, sdílí ji FileProvider). */
+fun sharedCacheDir(context: Context): File = File(context.cacheDir, "shared").apply { mkdirs() }

@@ -173,6 +173,77 @@ class VaultRepository private constructor(
      */
     suspend fun newNoteFolder(current: String?): String = io { decode(SamarCore.newNoteFolder(handle, current)) }
 
+    // --- Koš a historie verzí ---------------------------------------------------------------
+
+    /** Koš vaultu (`.samar/trash`) a historie smazaných poznámek. */
+    suspend fun deletedItems(): DeletedItems = io { decode(SamarCore.deletedItems(handle)) }
+
+    /** Obnoví položku koše na původní místo (obsazené = volné jméno); vrátí cestu obnovené položky. */
+    suspend fun restoreTrashed(path: String): String = io { decode(SamarCore.restoreTrashed(handle, path)) }
+
+    /** Smaže položku koše natrvalo; `null` = vysypat koš i historii smazaných poznámek. */
+    suspend fun purgeTrashed(path: String?) = io { SamarCore.purgeTrashed(handle, path) }
+
+    /** Obnoví smazanou poznámku z poslední verze historie; vrátí její cestu. */
+    suspend fun restoreOrphan(path: String): String = io { decode(SamarCore.restoreOrphan(handle, path)) }
+
+    suspend fun forgetHistory(path: String) = io { SamarCore.forgetHistory(handle, path) }
+
+    /** Verze poznámky od nejnovější. */
+    suspend fun noteVersions(path: String): List<NoteVersion> = io { decode(SamarCore.noteVersions(handle, path)) }
+
+    suspend fun readVersion(path: String, time: String): String = io { decode(SamarCore.readVersion(handle, path, time)) }
+
+    /**
+     * Po uložení: verze do historie (jen se zapnutým modulem `history`, nejvýš jednou za interval
+     * `[history]`). [previous] = text na disku před uložením. Vrátí, zda verze vznikla.
+     */
+    suspend fun recordVersion(
+        path: String,
+        previous: String?,
+        text: String,
+        now: LocalDateTime = LocalDateTime.now(),
+    ): Boolean = io { decode(SamarCore.recordVersion(handle, path, previous, text, CoreDates.dateTime(now))) }
+
+    // --- Moduly ----------------------------------------------------------------------------
+
+    /** Všechny vestavěné moduly se stavem podle `[modules]` (výchozí stav, závislosti). */
+    suspend fun modules(): List<ModuleInfo> = io { decode(SamarCore.modules(handle)) }
+
+    /**
+     * Zapne nebo vypne modul a zapíše to do `[modules]` vaultu. Vypnutí modulu, na kterém závisí
+     * jiné zapnuté, bez [force] jen vrátí [ToggleStatus.NEEDS_CONFIRMATION] a nic nemění.
+     */
+    suspend fun setModule(id: String, enabled: Boolean, force: Boolean = false): ModuleToggleResult =
+        io { decode(SamarCore.setModule(handle, id, enabled, force)) }
+
+    // --- Čtení, export, přílohy, zmínky -------------------------------------------------------
+
+    /** Poznámka [path] s textem [text] jako HTML pro režim čtení; [colorArgb] = barva textu. */
+    suspend fun readingHtml(
+        path: String,
+        text: String,
+        dark: Boolean,
+        colorArgb: Int,
+        today: LocalDate = LocalDate.now(),
+    ): ReadingHtml = io { decode(SamarCore.readingHtml(handle, path, text, dark, colorArgb, CoreDates.date(today))) }
+
+    /** Samostatný dokument HTML (světlý, pro sdílení a export). */
+    suspend fun exportHtml(path: String, text: String, today: LocalDate = LocalDate.now()): String =
+        io { decode(SamarCore.exportHtml(handle, path, text, CoreDates.date(today))) }
+
+    /** PDF poznámky. Dlouhé (sazba). */
+    suspend fun exportPdf(path: String, text: String, today: LocalDate = LocalDate.now()): ByteArray =
+        io { SamarCore.exportPdf(handle, path, text, CoreDates.date(today)) }
+
+    /** Zkopíruje [source] do složky příloh poznámky [notePath] jako [fileName]; vrátí cestu a embed. */
+    suspend fun importAttachment(notePath: String, source: File, fileName: String): StoredAttachment =
+        io { decode(SamarCore.importAttachment(handle, notePath, source.absolutePath, fileName)) }
+
+    /** Nepropojené zmínky poznámky [path] (název nebo alias bez odkazu). */
+    suspend fun unlinkedMentions(path: String, limit: Int = 100): List<Mention> =
+        io { decode(SamarCore.unlinkedMentions(handle, path, limit)) }
+
     // --- Životní cyklus --------------------------------------------------------------------
 
     /** Zavře vault v jádru. Opakované zavření nevadí. */

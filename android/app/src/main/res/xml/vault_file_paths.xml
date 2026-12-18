@@ -4,4 +4,6 @@
      se takto sdílet nedá; openExternally pak vrátí false a aplikace to ohlásí. -->
 <paths>
     <external-path name="storage" path="." />
+    <!-- Export a sdílení poznámky (HTML, PDF): dočasné soubory v cache aplikace (ui/common/ExternalFiles.kt). -->
+    <cache-path name="shared" path="shared/" />
 </paths>

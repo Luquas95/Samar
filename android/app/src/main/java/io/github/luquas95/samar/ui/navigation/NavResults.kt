@@ -17,4 +17,16 @@ object NavResults {
      * Editor po návratu poznámku načte znovu, aby změnu nepřepsal starším textem.
      */
     const val NOTE_CHANGED = "note_changed"
+
+    /**
+     * Historie verzí (ui/maintenance): text verze, kterou má editor obnovit (`String`). Editor ho
+     * použije jako jednu úpravu (jde vrátit tlačítkem Zpět), stejně jako desktop.
+     */
+    const val RESTORE_VERSION = "restore_version"
+
+    /**
+     * Paleta příkazů (ui/palette): příkaz poznámky, který má editor provést (`String`, hodnota
+     * z `PaletteCommand.wire` u příkazů, které provádí editor).
+     */
+    const val PALETTE_ACTION = "palette_action"
 }
