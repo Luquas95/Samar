@@ -83,6 +83,8 @@
     <string name="vault_action_refresh">Obnovit</string>
     <string name="vault_action_rebuild_index">Sestavit index znovu</string>
     <string name="vault_action_close_vault">Zavřít vault</string>
+    <string name="vault_action_palette">Příkazy</string>
+    <string name="vault_action_open_trash">Koš</string>
     <string name="vault_sort_name_asc">Podle jména (A–Z)</string>
     <string name="vault_sort_name_desc">Podle jména (Z–A)</string>
     <string name="vault_sort_modified">Podle poslední změny</string>

@@ -94,23 +94,25 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.luquas95.samar.IncomingIntents
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.EntryKind
+import io.github.luquas95.samar.core.ModuleIds
 import io.github.luquas95.samar.core.TreeEntry
 import io.github.luquas95.samar.core.TreeSort
 import io.github.luquas95.samar.samarApp
+import io.github.luquas95.samar.ui.common.PrefsLastNoteStore
 import io.github.luquas95.samar.ui.common.openExternally
 import io.github.luquas95.samar.ui.navigation.Route
 import io.github.luquas95.samar.ui.search.PrefsHistoryStore
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 
 /** Položka panelu s cestou k obrazovkám ostatních balíků. */
-private data class Destination(val route: Route, val icon: ImageVector, val label: Int)
+private data class Destination(val route: Route, val icon: ImageVector, val label: Int, val module: String? = null)
 
 private val Destinations =
     listOf(
         Destination(Route.Search, VaultIcons.TextSearch, R.string.vault_nav_search),
-        Destination(Route.Tasks, Icons.Filled.CheckCircle, R.string.vault_nav_tasks),
-        Destination(Route.Calendar, Icons.Filled.DateRange, R.string.vault_nav_calendar),
-        Destination(Route.Tags(), VaultIcons.Tag, R.string.vault_nav_tags),
+        Destination(Route.Tasks, Icons.Filled.CheckCircle, R.string.vault_nav_tasks, ModuleIds.TASK_VIEWS),
+        Destination(Route.Calendar, Icons.Filled.DateRange, R.string.vault_nav_calendar, ModuleIds.CALENDAR),
+        Destination(Route.Tags(), VaultIcons.Tag, R.string.vault_nav_tags, ModuleIds.TAGS),
         Destination(Route.Settings, Icons.Filled.Settings, R.string.vault_nav_settings),
     )
 
@@ -142,11 +144,14 @@ fun FilesScreen(
                             activeNote = { root -> PrefsHistoryStore(app).recentNotes(root).firstOrNull() },
                             hasIncoming = { IncomingIntents.pending.value != null },
                             saved = createSavedStateHandle(),
+                            lastNotes = PrefsLastNoteStore(app),
                         )
                     }
                 },
         )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val modules by app.vaultManager.modules.collectAsStateWithLifecycle()
+    val destinations = Destinations.filter { it.module == null || ModuleIds.on(modules, it.module) }
     val permission = rememberStoragePermissionState()
     val snackbar = remember { SnackbarHostState() }
     val pending by IncomingIntents.pending.collectAsStateWithLifecycle()
@@ -182,7 +187,7 @@ fun FilesScreen(
             bottomBar = {
                 if (!wide && permission.granted) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
-                        Destinations.forEach { destination ->
+                        destinations.forEach { destination ->
                             NavigationBarItem(
                                 selected = false,
                                 onClick = { onNavigate(destination.route) },
@@ -204,7 +209,7 @@ fun FilesScreen(
         ) { padding ->
             Row(Modifier.padding(padding).fillMaxSize()) {
                 if (wide && permission.granted) {
-                    FilesRail(state, viewModel, onNavigate)
+                    FilesRail(state, viewModel, destinations, onNavigate)
                     VerticalDivider(color = LocalSamarPalette.current.border)
                 }
                 Box(Modifier.weight(1f).fillMaxSize()) {
@@ -267,6 +272,15 @@ private fun FilesTopBar(state: FilesUiState, viewModel: FilesViewModel, onNaviga
                             viewModel.showRebuild()
                         }
                         HorizontalDivider(color = LocalSamarPalette.current.border)
+                        MenuItem(R.string.vault_action_palette, Icons.Filled.Search, state.hasVault) {
+                            menuOpen = false
+                            onNavigate(Route.Palette())
+                        }
+                        MenuItem(R.string.vault_action_open_trash, Icons.Filled.Delete, state.hasVault) {
+                            menuOpen = false
+                            onNavigate(Route.Trash)
+                        }
+                        HorizontalDivider(color = LocalSamarPalette.current.border)
                         MenuItem(R.string.vault_action_close_vault, VaultIcons.Storage, state.hasVault) {
                             menuOpen = false
                             viewModel.closeVault()
@@ -294,7 +308,12 @@ private fun MenuItem(label: Int, icon: ImageVector, enabled: Boolean, onClick: (
 }
 
 @Composable
-private fun FilesRail(state: FilesUiState, viewModel: FilesViewModel, onNavigate: (Route) -> Unit) {
+private fun FilesRail(
+    state: FilesUiState,
+    viewModel: FilesViewModel,
+    destinations: List<Destination>,
+    onNavigate: (Route) -> Unit,
+) {
     NavigationRail(
         containerColor = MaterialTheme.colorScheme.background,
         header = {
@@ -303,7 +322,7 @@ private fun FilesRail(state: FilesUiState, viewModel: FilesViewModel, onNavigate
             }
         },
     ) {
-        Destinations.forEach { destination ->
+        destinations.forEach { destination ->
             NavigationRailItem(
                 selected = false,
                 onClick = { onNavigate(destination.route) },

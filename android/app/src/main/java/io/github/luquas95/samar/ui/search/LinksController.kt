@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.luquas95.samar.core.Backlink
 import io.github.luquas95.samar.core.ErrorCode
+import io.github.luquas95.samar.core.Mention
 import io.github.luquas95.samar.core.OutgoingLink
 import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.ui.common.createNoteWithTemplate
@@ -19,6 +20,16 @@ import kotlinx.coroutines.launch
 
 /** Zpětné odkazy z jedné poznámky, seřazené podle řádku. */
 data class BacklinkGroup(val path: String, val links: List<Backlink>)
+
+/** Nepropojené zmínky z jedné poznámky, seřazené podle řádku. */
+data class MentionGroup(val path: String, val mentions: List<Mention>)
+
+/** Zmínky po poznámkách (podle cesty), v každé podle řádku. */
+fun groupMentions(mentions: List<Mention>): List<MentionGroup> =
+    mentions
+        .groupBy { it.path }
+        .map { (path, items) -> MentionGroup(path, items.sortedBy { it.line }) }
+        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.path })
 
 /** Druh odchozího odkazu pro zobrazení. */
 enum class OutgoingType {
@@ -108,6 +119,8 @@ data class LinksState(
     val path: String,
     val backlinks: Load<List<BacklinkGroup>> = Load.Loading,
     val outgoing: Load<OutgoingSections> = Load.Loading,
+    /** Nepropojené zmínky (název poznámky v textu bez odkazu). */
+    val mentions: Load<List<MentionGroup>> = Load.Loading,
     /** Zakládá se poznámka pro neexistující odkaz. */
     val creating: Boolean = false,
     val createError: LoadError? = null,
@@ -116,6 +129,8 @@ data class LinksState(
     val backlinkCount: Int? get() = backlinks.valueOrNull?.sumOf { it.links.size }
 
     val outgoingCount: Int? get() = outgoing.valueOrNull?.count
+
+    val mentionCount: Int? get() = mentions.valueOrNull?.sumOf { it.mentions.size }
 }
 
 /** Logika obrazovky Odkazy: zpětné a odchozí odkazy poznámky [path]. */
@@ -136,21 +151,25 @@ class LinksController(
     fun refresh() {
         val path = mutableState.value.path
         loadJob?.cancel()
-        mutableState.update { it.copy(backlinks = Load.Loading, outgoing = Load.Loading) }
+        mutableState.update { it.copy(backlinks = Load.Loading, outgoing = Load.Loading, mentions = Load.Loading) }
         loadJob =
             scope.launch {
                 val vault = source()
                 if (vault == null) {
                     val failed = Load.Failed(LoadError.NoVault)
-                    mutableState.update { it.copy(backlinks = failed, outgoing = failed) }
+                    mutableState.update { it.copy(backlinks = failed, outgoing = failed, mentions = failed) }
                     return@launch
                 }
                 coroutineScope {
                     val backlinks = async { loadOf { groupBacklinks(vault.backlinks(path)) } }
                     val outgoing = async { loadOf { sectionsOf(vault.outgoingLinks(path)) } }
+                    val mentions = async { loadOf { groupMentions(vault.unlinkedMentions(path)) } }
                     val backlinksResult = backlinks.await()
                     val outgoingResult = outgoing.await()
-                    mutableState.update { it.copy(backlinks = backlinksResult, outgoing = outgoingResult) }
+                    val mentionsResult = mentions.await()
+                    mutableState.update {
+                        it.copy(backlinks = backlinksResult, outgoing = outgoingResult, mentions = mentionsResult)
+                    }
                 }
             }
     }

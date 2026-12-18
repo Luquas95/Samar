@@ -3,6 +3,7 @@ package io.github.luquas95.samar.ui.search
 import io.github.luquas95.samar.core.Backlink
 import io.github.luquas95.samar.core.CoreTools
 import io.github.luquas95.samar.core.CreatedNote
+import io.github.luquas95.samar.core.Mention
 import io.github.luquas95.samar.core.OutgoingLink
 import io.github.luquas95.samar.core.PropertiesResult
 import io.github.luquas95.samar.core.PropertyKind
@@ -35,6 +36,9 @@ interface SearchSource {
     suspend fun backlinks(path: String): List<Backlink>
 
     suspend fun outgoingLinks(path: String): List<OutgoingLink>
+
+    /** Nepropojené zmínky: název nebo alias poznámky [path] v textu bez odkazu. */
+    suspend fun unlinkedMentions(path: String): List<Mention> = emptyList()
 
     suspend fun tags(): List<TagCount>
 
@@ -75,6 +79,8 @@ class VaultSearchSource(private val vault: VaultRepository) : SearchSource {
     override suspend fun backlinks(path: String): List<Backlink> = vault.backlinks(path)
 
     override suspend fun outgoingLinks(path: String): List<OutgoingLink> = vault.outgoingLinks(path)
+
+    override suspend fun unlinkedMentions(path: String): List<Mention> = vault.unlinkedMentions(path)
 
     override suspend fun tags(): List<TagCount> = vault.tags()
 
