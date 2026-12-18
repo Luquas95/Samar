@@ -204,7 +204,7 @@ Sloupec „Volby“ jsou klíče v `config.toml`; volby označené † platí je
 | `linter` | Linter | | `lint-note` | | `linter.on-save`, `linter.trailing-spaces`, `linter.max-blank-lines`, `linter.heading-blank-lines`, `linter.list-marker`, `linter.final-newline`, `linter.modified-property` |
 | `history` | Historie verzí | | `history-restore` | | `history.interval`, `history.keep-days`, `history.max-mb` |
 | `meta-edit` | Úprava vlastností | | `meta-edit` | | |
-| `note-composer` | Skládání poznámek | | `note-merge`, `note-extract` | | |
+| `note-composer` | Skládání poznámek | | `note-merge`, `note-extract`, `note-split` | | |
 | `importer` | Import JSON/CSV | | `import-data` | | |
 | `scripts` | Skripty | | | blok `samar-js` | |
 | `declarative` | Deklarativní bloky | `scripts` | | bloky `query`, `base`, `progress`, `heatmap`, `button`, `dataview`, `dataviewjs` | |
@@ -243,7 +243,8 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
   `migrate`), okno `app/settings.rs`. Okno má přepínač „Ukládat do: vaultu / globálního
   nastavení“, u každé volby původ hodnoty a „Výchozí“. Soubory sleduje `samar_core::watch_files`.
 - **Volby jádra** (`app/settings.rs`, sekce v závorce): `homepage` (Obecné); `editor.mode`,
-  `editor.indent`, `editor.line-width`, `editor.wrap`, `editor.autosave-delay` (Editor);
+  `editor.indent`, `editor.line-width`, `editor.wrap`, `editor.line-numbers`,
+  `editor.autosave-delay` (Editor);
   `theme.preset`, `theme.font.ui`, `theme.font.editor`, `theme.font.size`, `theme.colors.accent`,
   `theme.colors.fg`, `theme.colors.bg`, `formatting.colored-tags`, `formatting.default-highlight`
   (Vzhled); `new-notes.location`, `new-notes.folder`, `new-notes.link-format`,
@@ -349,14 +350,22 @@ jména, který by po přesunu tiše změnil cíl, dostane cestu původního cíl
 systému (XDG Trash).
 
 Hromadné operace (přesun s přepisem odkazů, i tažením ve stromu; přejmenování tagu; úprava
-vlastností ve víc poznámkách; sloučení) mají společný průběh (ADR 0048, `app/bulk.rs`):
+vlastností ve víc poznámkách; sloučení; rozdělení poznámky; nahrazení ve vaultu) mají společný
+průběh (ADR 0048, `app/bulk.rs`):
 
-1. plán `BulkPlan` (přesun + `FileChange { path, before, after }`), na disku se nic nemění;
+1. plán `BulkPlan` (přesun + `FileChange { path, before, after }` + nové poznámky `created`),
+   na disku se nic nemění;
 2. náhled `Prompt::ConfirmBulk`: kolik a které poznámky se přepíšou;
 3. `samar_index::apply_plan` ověří, že se poznámky od náhledu nezměnily, přesune a zapíše.
    Při chybě uprostřed vrátí už zapsané poznámky i přesun;
 4. každá přepsaná poznámka dostane verzi v historii a `Workspace` si operaci zapamatuje pro
    příkaz „Vrátit poslední hromadnou operaci“ (`undo-bulk`, `samar_index::revert_plan`).
+   Vrácení smaže i nové poznámky z plánu, pokud se od té doby nezměnily.
+
+*Rozdělení poznámky* (`app/maintenance.rs`, čistá logika `samar_md::split_parts`): podle nadpisů
+zvolené úrovně nebo v místě kurzoru; části se přesunou do nových poznámek a na jejich místě
+zůstanou odkazy. *Nahrazení ve vaultu* (`app/vault_replace.rs`): `samar_editor::Search` jako
+v poznámce, plán přes `samar_index::plan_edit_notes`; otevřené i zaparkované taby se nejdřív uloží.
 
 Strom ukazuje i přílohy, které Obsidian zobrazuje (obrázky, zvuk, video:
 `samar_core::attachments::is_attachment`); klik je otevře v systému. Ostatní soubory (`.txt`,
@@ -453,8 +462,10 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
   kopírovat u kódu, Ctrl+K vloží blok kódu, barevné zvýraznění Alt+Shift+1–4.
 - **Zoom, skládání, pravopis** (#218, [ADR 0045](adr/0045-pravopis-hunspell-skladani-a-zoom.md)):
   - *Zoom* (`app/zoom.rs`): Ctrl+kolečko (`Action::Zoom`), Ctrl+=/Ctrl++, Ctrl+- a Ctrl+0 mění
-    `Samar::zoom`, násobek velikosti písma z tématu pro všechny editory. Zoom se neukládá,
-    platí do konce běhu aplikace.
+    `Samar::zoom`, násobek velikosti písma z tématu pro všechny editory. Zoom je stav okna,
+    ne nastavení: ukládá se do `~/.local/state/samar/ui-state.toml` (`samar_core::UiState`).
+  - *Čísla řádků* (`editor_view/gutter.rs`, volba `editor.line-numbers`): canvas vlevo od editoru
+    z `EditorState::line_numbers` (první vizuální řádek každého řádku, sbalené řádky přeskočí).
   - *Skládání* (`Styler::section_range`, `list_range`, sbalené řádky v poli `section_folds`): nadpis skryje sekci
     do dalšího nadpisu stejné nebo vyšší úrovně, položka seznamu víc odsazené řádky. Skryté
     řádky mají výšku `COLLAPSED` ve všech režimech. Za sbaleným řádkem je `⋯` (klik rozbalí).
@@ -475,12 +486,22 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
     `#"…"`), obrázky a diagramy jsou virtuální soubory, výstup dá `typst-pdf`.
   - *Tisk*: PDF v novém souboru jen pro uživatele (`XDG_RUNTIME_DIR`) otevře systémový prohlížeč
     PDF (`xdg-open`); tiskne se z něj. Vlastní tiskový dialog Samar nemá.
-  - Z vlastních bloků se do exportu vykreslí jen `mermaid` (a vzorce `$…$`, `$$…$$`). Bloky
-    `tasks`, `query`, `base`, `dataview`, `samar-js`, `toc`, `columns`, `timeline`, `statblock`,
-    `map` a další vyjdou jako blok kódu se zdrojem.
+  - `mermaid` a vzorce (`$…$`, `$$…$$`) vykreslí export sám; ostatní vlastní bloky dodá aplikace
+    jako Markdown výsledku (viz *Vlastní bloky a embedy* níže).
   - Na Androidu export, tisk ani kopírování jako HTML nefungují (dialog uložení ani `xdg-open` tam
     nejsou).
   - HTML z poznámky (kromě `<br>`) a odkazy s jiným schématem než http(s)/mailto/tel/ftp jsou v exportu jen text.
+  - *Vlastní bloky a embedy* (`export::expand_blocks`): aplikace před exportem nahradí bloky
+    `tasks`, `toc`, `query`, `base`, `dataview`, `columns`, `timeline`, `statblock`… a embedy
+    `![[Poznámka]]` Markdownem výsledku (`Samar::export_text`: dotaz na úkoly, uzly skriptu,
+    citace s úryvkem). Blok bez výsledku má v exportu upozornění a zdroj.
+    Export neumí víc než Live Preview: blok se vyhodnotí, jen když ho vykresluje zapnutý modul
+    (stejná kontrola jako v editoru, `Registry::blocks()` a jazyky rozšíření při zapnutém modulu
+    `extensions`), jinak zůstane zdroj s upozorněním (i v embedech). Skripty běží se stejnými
+    limity jako v editoru; blok `jira` použije jen už stažený výsledek, export nic nestahuje.
+    S vypnutým modulem `tables` nechá `export::tables_as_text` tabulky poznámky (i v embedech)
+    textem jako editor: oddělovací řádek dostane escapované svislice, řádky tvrdé zalomení.
+    Tabulky ve výstupu bloků (skripty, Dataview) zůstanou tabulkami.
 
 ## Skripty a rozšíření
 
@@ -601,7 +622,8 @@ první pohyb myši po úpravě v poznámce s 10 000 řádky ~217 ms, stisk v ods
   regulární výraz (crate `regex`, skupiny `$1`), velikost písmen, celá slova. Nahradit vše je jedno undo.
   Psaní dotazu shodu jen zvýrazní a odroluje k ní (`EditorState::reveal`); výběr přesune Enter, F3
   nebo zavření lišty. Víceřádkový výběr při otevření lišty nabídne přepínač „Ve výběru“
-  (`Find::scope`). V režimu čtení nahrazení ohlásí, že nejde.
+  (`Find::scope`). V režimu čtení nahrazení ohlásí, že nejde. Napříč vaultem nahrazuje
+  `app/vault_replace.rs` (`vault-replace`, Ctrl+Shift+H) jako hromadná operace s náhledem.
 - **Klávesy v editoru** (#213): Home a End jdou na začátek a konec viditelného (zalomeného) řádku,
   Home na prvním řádku odstavce nejdřív za odsazení. PageDown a PageUp na okraji dokumentu
   dojedou na konec a začátek. Stisk, který má akci v mapě kláves (`[keys]`), widget nezpracuje

@@ -110,6 +110,8 @@ Mapování pluginů na funkce je ve [FEATURES.md](FEATURES.md).
 - [x] Pokračování seznamů a citací na Enter, odsazení Tab/Shift+Tab
 - [x] Párování závorek a uvozovek, obalení výběru (`**`, `==`, `` ` ``)
 - [x] Hledat a nahradit v poznámce (regex)
+- [x] Hledat a nahradit ve vaultu s náhledem a vrácením (zatím neověřené)
+- [x] Čísla řádků, volba `editor.line-numbers` (zatím neověřené)
 - [x] Více kurzorů
 
 ### 2.2 Live Preview
@@ -217,7 +219,7 @@ vyřazené).
 ### 4.3 Údržba
 - [x] Linter: pravidla v `config.toml`, formátování při uložení (Linter)
 - [x] Rychlá úprava a hromadná změna frontmatteru (MetaEdit)
-- [x] Sloučit poznámky, extrahovat výběr do nové poznámky (Note composer); rozdělení poznámky chybí
+- [x] Sloučit poznámky, extrahovat výběr do nové poznámky, rozdělit poznámku podle nadpisů nebo v místě kurzoru (Note composer; rozdělení zatím neověřené)
 - [x] Lokální historie verzí souborů (File recovery)
 - [x] Import JSON/CSV → poznámky podle šablony (JSON-CSV Importer)
 
@@ -365,8 +367,8 @@ Revize celé aplikace po prvním skutečném používání (#205–#235), PR #23
 - [x] Lišta nástrojů, editační lišta, kontextové menu, posuvník, Nastavení: Vzhled, Seznamy, O aplikaci
 - [x] Editační příkazy (přesun, duplikace a mazání řádků, komentář, nadpisy, odkaz), CRLF a BOM
 - [x] Otevření webových odkazů a příloh v systému; přílohy ze schránky a přetažením (jen desktop)
-- [x] Kontrola pravopisu (Hunspell ze systému), skládání nadpisů a seznamů, zoom textu (neukládá se)
-- [x] Export do PDF a HTML, kopírování jako HTML, tisk přes PDF (z bloků jen Mermaid)
+- [x] Kontrola pravopisu (Hunspell ze systému), skládání nadpisů a seznamů, zoom textu (ukládá se, zatím neověřené)
+- [x] Export do PDF a HTML, kopírování jako HTML, tisk přes PDF (vlastní bloky a embedy jako jejich výsledek, zatím neověřené)
 - [x] Koš a historie verzí: obnovení, rozdíl, úklid (na Androidu neověřeno, #225)
 - [x] Hromadné operace s náhledem a vrácením, záchranné kopie neuloženého textu
 - [x] Kompatibilita s vaultem z Obsidianu, cache mimo vault (ADR 0050)

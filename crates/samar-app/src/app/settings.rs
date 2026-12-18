@@ -112,6 +112,18 @@ pub(crate) fn images_network_setting() -> Setting {
     }
 }
 
+/// Čísla řádků vlevo od editoru (ve zdroji i v Live Preview); výchozí vypnuto.
+pub(crate) fn line_numbers_setting() -> Setting {
+    Setting {
+        key: "editor.line-numbers",
+        section: "editor",
+        label: "Čísla řádků",
+        description: "Vlevo od textu se ukazují čísla řádků poznámky (ve zdroji i v Live Preview, ne v režimu čtení). Zalomený řádek má číslo jen jednou.",
+        kind: Kind::Bool,
+        default: Value::Bool(false),
+    }
+}
+
 pub(crate) fn core_schema() -> Vec<Setting> {
     vec![
         Setting {
@@ -210,6 +222,7 @@ pub(crate) fn core_schema() -> Vec<Setting> {
             kind: Kind::Bool,
             default: Value::Bool(true),
         },
+        line_numbers_setting(),
         Setting {
             key: "editor.autosave-delay",
             section: "editor",

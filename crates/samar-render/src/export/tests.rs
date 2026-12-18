@@ -189,3 +189,57 @@ fn only_safe_link_schemes_pass() {
         assert!(!safe_link(bad), "{bad}");
     }
 }
+
+#[test]
+fn custom_blocks_and_note_embeds_are_replaced_by_the_callers_markdown() {
+    let text = "# A\n\n```toc\nminLevel: 2\n```\n\n```rust\n```tasks\n```\n\n![[Jiná#Část|x]]\n\
+![[obr.png]]\n\n```query\nnic\n```\n";
+    let mut seen = Vec::new();
+    let mut expand = |special: Special<'_>| {
+        seen.push(format!("{special:?}"));
+        match special {
+            Special::Block {
+                language: "toc", ..
+            } => Some("- A".to_owned()),
+            Special::Embed { target } => Some(quoted(target, "obsah")),
+            _ => None,
+        }
+    };
+    let out = expand_blocks(text, &[], &mut expand);
+    assert_eq!(
+        seen,
+        [
+            "Block { language: \"toc\", source: \"minLevel: 2\\n\" }",
+            "Embed { target: \"Jiná#Část\" }",
+            "Block { language: \"query\", source: \"nic\\n\" }",
+        ],
+        "kód v bloku rust a obrázek zůstanou"
+    );
+    assert!(out.contains("\n- A\n"), "{out}");
+    assert!(out.contains("```rust\n```tasks\n```\n"), "{out}");
+    assert!(out.contains("> **Jiná#Část**\n>\n> obsah\n"), "{out}");
+    assert!(out.contains("![[obr.png]]"), "{out}");
+    // Co volající nedodá, má upozornění a zdroj.
+    assert!(out.contains("**Blok `query`:**"), "{out}");
+    assert!(out.contains("```query\nnic\n```\n"), "{out}");
+    let html = to_html_fragment(&out, &no_images);
+    assert!(html.contains("<blockquote>"), "{html}");
+}
+
+#[test]
+fn tables_stay_text_when_the_tables_module_is_off() {
+    let text = "Úvod\n\n| A | B |\n|:-|-:|\n| 1 | 2 |\n\nDál\n\n> | C |\n> | --- |\n\n\
+```\n| x |\n| - |\n```\n";
+    let out = tables_as_text(text);
+    assert_eq!(
+        out,
+        "Úvod\n\n| A | B |\\\n\\|:-\\|-:\\|\\\n| 1 | 2 |\n\nDál\n\n> | C |\\\n> \\| --- \\|\n\n\
+```\n| x |\n| - |\n```\n",
+        "kód zůstane beze změny"
+    );
+    let html = to_html_fragment(&out, &no_images);
+    assert!(!html.contains("<table"), "{html}");
+    assert!(html.contains("| A | B |<br />"), "{html}");
+    // Se zapnutým modulem (bez převodu) je to tabulka.
+    assert!(to_html_fragment(text, &no_images).contains("<table"));
+}

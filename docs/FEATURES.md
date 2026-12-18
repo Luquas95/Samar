@@ -21,15 +21,17 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 | Page preview | modul `link-preview`: náhled odkazu po najetí myší, prodleva `links.preview-delay` | **náhrada** (jen s myší, na dotyku ne) |
 | Bookmarks | záložky | **základ**: jen soubory, bez skupin, nadpisů a uložených hledání |
 | Templates, Daily notes | šablony (viz níže), denní poznámky | **náhrada** |
-| Note composer | modul `note-composer`: sloučit poznámku do jiné, extrahovat výběr do nové | **základ**: rozdělení poznámky podle nadpisů chybí |
+| Note composer | modul `note-composer`: sloučit poznámku do jiné, extrahovat výběr do nové, rozdělit poznámku podle nadpisů nebo v místě kurzoru | **náhrada** |
 | File recovery | lokální historie verzí souborů | **náhrada** |
 | Graph | graf odkazů | **náhrada** |
 | Canvas | nekonečné plátno | **základ**: karty souborů jen úryvek, nejde měnit barvy karet |
 | Bases | pohledy nad poznámkami (tabulka, karty, kanban, kalendář) | **základ**: jen blok `base` (tabulka, karty), chybí soubory `.base`, kanban, kalendář |
 | Kontrola pravopisu (Editor) | modul `spellcheck`: Hunspell ze systému, návrhy v kontextovém menu, `.samar/slovnik.txt` | **náhrada**, potřebuje nainstalovaný program `hunspell` a slovníky (`spellcheck.languages`) |
 | Skládání nadpisů a seznamů (Editor) | modul `folding`: Alt+F, `⋯` za sbaleným řádkem, kontextové menu | **náhrada**; šipka u nadpisu v okraji chybí (sbalí Alt+F, paleta nebo menu) |
-| Zoom (Ctrl+kolečko, Ctrl+=/-/0) | modul `zoom`: velikost písma editoru | **základ**: zoom se neukládá, platí do konce běhu |
-| Export to PDF, Print, Copy as HTML | modul `export`: PDF přes typst, HTML soubor i do schránky, tisk přes PDF | **základ**: z vlastních bloků se vykreslí jen `mermaid`, ostatní (`tasks`, `query`, `dataview`, `columns`…) vyjdou jako kód; „tisk“ otevře PDF v systémovém prohlížeči (`xdg-open`), tiskový dialog Samar nemá |
+| Zoom (Ctrl+kolečko, Ctrl+=/-/0) | modul `zoom`: velikost písma editoru, pamatuje si ji i po restartu | **náhrada** |
+| Export to PDF, Print, Copy as HTML | modul `export`: PDF přes typst, HTML soubor i do schránky, tisk přes PDF; vlastní bloky a embedy jako jejich výsledek | **základ**: „tisk“ otevře PDF v systémovém prohlížeči (`xdg-open`), tiskový dialog Samar nemá |
+| Čísla řádků (Editor) | volba Nastavení → Editor → Čísla řádků | **náhrada** |
+| Hledat a nahradit ve vaultu (Search) | „Hledat a nahradit ve vaultu…“ (`Ctrl+Shift+H`): náhled, potvrzení, vrácení | **náhrada** |
 
 ## Komunitní pluginy
 

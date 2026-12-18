@@ -32,6 +32,9 @@ pub(super) struct Scripts {
     results: HashMap<(String, String), ScriptView>,
     /// Hodnoty polí a `setState` podle (poznámka, zdroj bloku); platí, dokud běží aplikace.
     state: HashMap<(String, String), BTreeMap<String, String>>,
+    /// Kolikrát se spustil blok (jen v testech: ověří, že export vypnutý modul nespustí).
+    #[cfg(test)]
+    pub(super) runs: std::cell::Cell<usize>,
 }
 
 impl Scripts {
@@ -258,6 +261,8 @@ impl Samar {
         source: &str,
         event: Option<usize>,
     ) -> (ScriptView, Vec<Action>) {
+        #[cfg(test)]
+        self.scripts.runs.set(self.scripts.runs.get() + 1);
         let Some(workspace) = &self.workspace else {
             return (ScriptView::pending(), Vec::new());
         };
@@ -505,6 +510,23 @@ impl Samar {
         ]
         .spacing(8);
         self.modal(body, 460.0, msg(ScriptMessage::Cancel))
+    }
+
+    /// Výstup bloku (klíč „jazyk\nzdroj“) pro export: uložený výsledek, jinak blok spustí
+    /// znovu (bez uložení a bez akcí) se stejnými limity jako editor (`Limits::default()`,
+    /// rozšíření se svým palivem, pamětí a oprávněními). Volající ověří, že blok vykresluje
+    /// zapnutý modul (`expand_for_export`). S vypnutým modulem Skripty nic nespustí, stejně
+    /// jako `sync_scripts`. Blok `jira` bez staženého výsledku nespustí stahování: export nesmí
+    /// sahat na síť kvůli bloku, který editor nezobrazil.
+    pub(super) fn script_output(&self, note: &str, key: &str) -> ScriptView {
+        if !self.module_on(super::modules::SCRIPTS) {
+            return ScriptView::pending();
+        }
+        match self.scripts.results.get(&(note.to_owned(), key.to_owned())) {
+            Some(view) => view.clone(),
+            None if key.starts_with("jira\n") => ScriptView::pending(),
+            None => self.run_script(note, key, None).0,
+        }
     }
 }
 

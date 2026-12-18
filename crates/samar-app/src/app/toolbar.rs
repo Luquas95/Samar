@@ -8,7 +8,7 @@ use iced::widget::{Space, button, container, mouse_area, pane_grid, row, text, t
 use iced::{Alignment, Element, Length, Task};
 use samar_core::EditorMode;
 
-use super::modules::{EDIT_TOOLBAR, TOOLBAR};
+use super::modules::{EDIT_TOOLBAR, TABLES, TOOLBAR};
 use super::touch_bar::{BarAction, TOUCH_TARGET};
 use super::{Area, EDITOR_RATIO, LEFT_RATIO, Message, Samar};
 use crate::icons::{self, Icon};
@@ -356,10 +356,17 @@ impl Samar {
             return None;
         }
         let mut bar = row![].spacing(2).align_y(Alignment::Center);
-        for (face, action, tip) in EDIT_TOOLS {
+        for (face, action, tip) in self.edit_tools() {
             bar = bar.push(self.tool_button(face, action, false, tip));
         }
         Some(self.toolbar_frame(bar.wrap().into()))
+    }
+
+    /// Tlačítka editační lišty bez akcí vypnutých modulů (tabulka patří modulu Tabulky).
+    fn edit_tools(&self) -> impl Iterator<Item = (Face, BarAction, &'static str)> + '_ {
+        EDIT_TOOLS
+            .into_iter()
+            .filter(|(_, action, _)| *action != BarAction::Table || self.module_on(TABLES))
     }
 
     fn toolbar_frame<'a>(&self, content: Element<'a, Message>) -> Element<'a, Message> {
@@ -581,5 +588,27 @@ mod tests {
         }));
         assert!(!app.toolbar_shown());
         assert!(app.edit_toolbar_view().is_none());
+    }
+
+    fn has_table_button(app: &Samar) -> bool {
+        app.edit_tools()
+            .any(|(_, action, _)| action == BarAction::Table)
+    }
+
+    #[test]
+    fn the_table_button_follows_the_tables_module() {
+        let (_dir, mut app) = with_note("A");
+        assert!(has_table_button(&app));
+        let _ = app.update(Message::ToggleModule(super::super::modules::ModuleToggle {
+            id: TABLES,
+            enable: false,
+        }));
+        assert!(!has_table_button(&app));
+        assert!(app.edit_toolbar_view().is_some());
+        let _ = app.update(Message::ToggleModule(super::super::modules::ModuleToggle {
+            id: TABLES,
+            enable: true,
+        }));
+        assert!(has_table_button(&app));
     }
 }

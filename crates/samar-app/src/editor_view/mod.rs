@@ -5,6 +5,7 @@
 
 mod diagram_cache;
 mod embeds;
+mod gutter;
 mod images;
 mod links;
 mod math_cache;
@@ -16,6 +17,7 @@ mod touch;
 mod widget;
 
 pub use embeds::{EmbedKey, Embedded, display_lines, drop_leading_title};
+pub use gutter::line_numbers;
 pub use images::ImageLoader;
 pub use links::{ContextRequest, HoverLink, LinkRequest};
 pub use remote::{configure as configure_remote_images, default_dir as remote_images_dir};

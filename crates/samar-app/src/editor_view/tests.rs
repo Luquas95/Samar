@@ -2206,3 +2206,61 @@ fn word_count_after_edits_matches_counting_the_whole_text() {
     state.apply(Action::Undo);
     check(&state);
 }
+
+#[test]
+fn line_numbers_skip_wrapped_rows_and_folded_lines_and_ignore_horizontal_scroll() {
+    let text = format!("# A\n{}\n## B\ntext b\n# C", "slovo ".repeat(15));
+    let mut doc = live(&text);
+    doc.set_folding(true);
+    assert!(doc.visual_rows(1) > 1);
+    let (rows, total) = doc.line_numbers();
+    assert_eq!(total, 5);
+    let numbers: Vec<usize> = rows.iter().map(|(n, _)| *n).collect();
+    assert_eq!(
+        numbers,
+        [1, 2, 3, 4, 5],
+        "zalomený řádek má jen jedno číslo"
+    );
+    assert!(rows.windows(2).all(|pair| pair[0].1 < pair[1].1));
+    // Zalomený řádek 2 zabírá víc místa: číslo 3 je níž než o jeden řádek pod číslem 2.
+    assert!(rows[2].1 - rows[1].1 > doc.line_height() * 1.5);
+
+    // Sbalená sekce A skryje řádky 2–4, čísla mají jen viditelné řádky.
+    doc.apply(Action::Move(Motion::DocEnd, false));
+    doc.apply(Action::Move(Motion::DocStart, false));
+    doc.apply(Action::FoldAtCursor);
+    doc.apply(Action::Move(Motion::DocEnd, false));
+    let numbers: Vec<usize> = doc.line_numbers().0.iter().map(|(n, _)| *n).collect();
+    assert_eq!(numbers, [1, 5]);
+
+    // Bez zalamování se řádek posouvá do strany, svislé polohy čísel zůstávají.
+    let mut plain = state(&text);
+    plain.set_wrap(false);
+    let before = plain.line_numbers().0;
+    plain.apply(Action::ScrollHorizontal(300.0));
+    assert!(plain.horizontal_scroll() > 0.0);
+    assert_eq!(plain.line_numbers().0, before);
+}
+
+#[test]
+fn line_numbers_never_overlap_around_a_rendered_code_block() {
+    // Uzavírací plot vykresleného bloku kódu je v Live Preview nízký řádek (jen spodní okraj
+    // rámečku); jeho číslo by se tlačilo mezi čísla sousedních řádků.
+    let mut doc = live("úvod\n\n```js\nlet a = 1;\nlet b = 2;\n```\n\nkonec");
+    doc.apply(Action::Move(Motion::DocStart, false));
+    let (rows, _) = doc.line_numbers();
+    let numbers: Vec<usize> = rows.iter().map(|(n, _)| *n).collect();
+    assert!(numbers.contains(&5) && numbers.contains(&8), "{numbers:?}");
+    assert!(
+        !numbers.contains(&6),
+        "plot bez textu nemá číslo: {numbers:?}"
+    );
+    for pair in rows.windows(2) {
+        assert!(
+            pair[1].1 - pair[0].1 >= doc.line_height() * 0.75,
+            "čísla {} a {} se překrývají: {rows:?}",
+            pair[0].0,
+            pair[1].0
+        );
+    }
+}

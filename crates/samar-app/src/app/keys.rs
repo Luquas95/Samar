@@ -142,6 +142,8 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("fold-toggle", "Alt+F"),
     ("fold-all", ""),
     ("unfold-all", ""),
+    ("note-split", ""),
+    ("vault-replace", "Ctrl+Shift+H"),
 ];
 
 /// Zpráva, kterou akce provede.
@@ -239,6 +241,8 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "fold-toggle" => Message::Editor(Action::FoldAtCursor),
         "fold-all" => Message::Editor(Action::FoldAll(true)),
         "unfold-all" => Message::Editor(Action::FoldAll(false)),
+        "note-split" => Message::OpenOverlay(OverlayKind::SplitNote),
+        "vault-replace" => Message::OpenVaultReplace(None),
         task if task.starts_with("task-") => {
             Message::TaskCommand(TaskCommand::from_shortcut_action(task)?)
         }
