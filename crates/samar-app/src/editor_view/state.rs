@@ -1122,11 +1122,12 @@ impl EditorState {
                 // Odkaz ve vysázeném embedu se otevře prostým klikem v každém režimu (#271).
                 if kind == click::Kind::Single
                     && !extend
-                    && let Some(span) = self.embed_link_at(point)
+                    && let Some((span, source)) = self.embed_link_at(point)
                 {
                     self.link_request = Some(LinkRequest {
                         link: span.link,
                         new_tab: false,
+                        source,
                     });
                     return;
                 }
@@ -1147,6 +1148,7 @@ impl EditorState {
                     self.link_request = Some(LinkRequest {
                         link: span.link,
                         new_tab: false,
+                        source: String::new(),
                     });
                     return;
                 }
@@ -1191,10 +1193,11 @@ impl EditorState {
             Action::Hover(hover) => self.hover_change = Some(hover),
             Action::AddCursor(point) => {
                 self.suspended = false;
-                if let Some(span) = self.embed_link_at(point) {
+                if let Some((span, source)) = self.embed_link_at(point) {
                     self.link_request = Some(LinkRequest {
                         link: span.link,
                         new_tab: true,
+                        source,
                     });
                     return;
                 }
@@ -1206,6 +1209,7 @@ impl EditorState {
                     self.link_request = Some(LinkRequest {
                         link: span.link,
                         new_tab: true,
+                        source: String::new(),
                     });
                     return;
                 }
@@ -1227,10 +1231,11 @@ impl EditorState {
                 });
             }
             Action::FollowLink(point) => {
-                if let Some(span) = self.tap_link(point) {
+                if let Some((span, source)) = self.tap_link(point) {
                     self.link_request = Some(LinkRequest {
                         link: span.link,
                         new_tab: false,
+                        source,
                     });
                 }
             }
@@ -1946,7 +1951,8 @@ impl EditorState {
     /// Odkaz, který klepnutí prstem v bodě otevře: jen v Live Preview a jen vykreslený, tedy
     /// mimo řádek s kurzorem (tam je vidět zdroj a klepnutí do něj patří úpravám). V režimu
     /// čtení odkazy otvírá už obyčejný klik.
-    pub fn tap_link(&self, point: Point) -> Option<LinkSpan> {
+    /// Vrací i poznámku, ve které odkaz je (prázdná = otevřená, jinak embed).
+    pub fn tap_link(&self, point: Point) -> Option<(LinkSpan, String)> {
         if self.mode() != EditorMode::LivePreview
             || point.x < 0.0
             || point.y < 0.0
@@ -1954,15 +1960,15 @@ impl EditorState {
         {
             return None;
         }
-        if let Some(span) = self.embed_link_at(point) {
-            return Some(span);
+        if let Some(found) = self.embed_link_at(point) {
+            return Some(found);
         }
         let index = self.index_at(point);
         let line = self.editor.buffer().position(index).line;
         if line == self.editor.cursor().line {
             return None;
         }
-        self.link_at(index)
+        self.link_at(index).map(|span| (span, String::new()))
     }
 
     /// Odkaz pod bodem (relativním k widgetu).

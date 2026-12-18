@@ -126,6 +126,7 @@ impl Samar {
                     self.follow_link(LinkRequest {
                         link,
                         new_tab: action == MenuAction::OpenLinkNewTab,
+                        source: String::new(),
                     });
                 }
                 return Task::none();

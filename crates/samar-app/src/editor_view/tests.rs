@@ -1319,7 +1319,7 @@ fn label_texts(state: &EditorState) -> Vec<String> {
 #[test]
 fn note_embeds_are_requested_once_and_drawn_as_a_panel_away_from_the_cursor() {
     let mut state = live("úvod\n\n![[Plán#Cíl]]\n\nkonec");
-    let key = super::EmbedKey {
+    let key = super::embeds::EmbedKey {
         target: "Plán".into(),
         heading: Some("Cíl".into()),
         block: None,
@@ -1334,6 +1334,7 @@ fn note_embeds_are_requested_once_and_drawn_as_a_panel_away_from_the_cursor() {
     state.set_embed(
         key.clone(),
         Some(super::Embedded {
+            path: "Plán.md".into(),
             title: "Plán".into(),
             text: "## Cíl\nPrvní odstavec.\n\nDruhý odstavec.".into(),
             fragment_missing: false,
@@ -1362,7 +1363,7 @@ fn note_embeds_are_requested_once_and_drawn_as_a_panel_away_from_the_cursor() {
 }
 
 /// Plochy vysázených embedů (`Decor::Embed`) a jejich klíče.
-fn embed_rects(state: &EditorState) -> Vec<(Rectangle, super::EmbedKey)> {
+fn embed_rects(state: &EditorState) -> Vec<(Rectangle, super::embeds::EmbedKey)> {
     state
         .decorations()
         .into_iter()
@@ -1373,16 +1374,22 @@ fn embed_rects(state: &EditorState) -> Vec<(Rectangle, super::EmbedKey)> {
         .collect()
 }
 
+/// Obsah embedu poznámky `title` v kořeni vaultu (`title.md`).
 fn embedded(title: &str, text: &str) -> Option<super::Embedded> {
+    embedded_at(&format!("{title}.md"), title, text)
+}
+
+fn embedded_at(path: &str, title: &str, text: &str) -> Option<super::Embedded> {
     Some(super::Embedded {
+        path: path.into(),
         title: title.into(),
         text: text.into(),
         fragment_missing: false,
     })
 }
 
-fn embed_key(target: &str) -> super::EmbedKey {
-    super::EmbedKey {
+fn embed_key(target: &str) -> super::embeds::EmbedKey {
+    super::embeds::EmbedKey {
         target: target.into(),
         heading: None,
         block: None,
@@ -1433,46 +1440,85 @@ fn a_link_inside_an_embed_opens_with_a_click() {
         .next()
         .expect("plocha embedu");
     let point = Point::new(rect.x + 4.0, rect.y + rect.height / 2.0);
-    let span = state.embed_link_at(point).expect("odkaz v embedu");
+    let (span, source) = state.embed_link_at(point).expect("odkaz v embedu");
     assert_eq!(span.link.target, "Cíl odkazu");
+    // Cíl se hledá od vložené poznámky, ne od otevřené.
+    assert_eq!(source, "Plán.md");
     click_at(&mut state, point.x, point.y);
     let request = state.take_link_request().expect("klik otevře odkaz");
     assert!(!request.new_tab);
     assert_eq!(request.link.target, "Cíl odkazu");
+    assert_eq!(request.source, "Plán.md");
     // Kurzor zůstal mimo řádek embedu, panel je pořád vykreslený.
     assert_eq!(state.editor().cursor().line, 0);
 }
 
 #[test]
-fn cyclic_embeds_are_not_loaded_and_show_a_warning() {
+fn cyclic_embeds_are_not_typeset_and_show_a_warning() {
     let mut state = live("úvod\n\n![[B]]\n\nkonec");
     state.set_note_path(Some("Složka/A.md"));
     let b = embed_key("B");
     assert_eq!(state.wanted_embeds(), std::slice::from_ref(&b));
-    state.set_embed(b.clone(), embedded("B", "Text B.\n\n![[A]]\n\n![[C]]"));
-    // Embed A v B vede zpátky do otevřené poznámky: nenačítá se, C ano.
-    assert_eq!(state.wanted_embeds(), [embed_key("C")]);
+    state.set_embed(
+        b.clone(),
+        embedded("B", "Text B.\n\n![[A]]\n\n![[Jiná/A]]\n\n![[C]]"),
+    );
+    // Embedy v B se hledají od B; cyklus se pozná až podle cesty v odpovědi indexu.
+    let wanted = state.wanted_embeds();
+    assert_eq!(wanted.len(), 3, "{wanted:?}");
+    assert!(wanted.iter().all(|query| query.from == "B.md"), "{wanted:?}");
+    let query = |target: &str| super::EmbedQuery {
+        from: "B.md".into(),
+        key: embed_key(target),
+    };
+    // ![[A]] vede zpátky do otevřené Složka/A.md: nesází se a panel ukáže varování.
+    state.set_embed(query("A"), embedded_at("Složka/A.md", "A", "Text A.\n\n![[B]]"));
+    // Poznámka se stejným názvem v jiné složce cyklus není.
+    state.set_embed(query("Jiná/A"), embedded_at("Jiná/A.md", "A", "Jiné A."));
     let preview = state.embed_preview(&b).expect("náhled B");
     assert!(preview.embed_preview(&embed_key("A")).is_none());
+    assert!(preview.embed_preview(&embed_key("Jiná/A")).is_some());
     assert!(
         label_texts(preview).iter().any(|l| l.contains("zpátky")),
         "{:?}",
         label_texts(preview)
     );
-    // Embed vlastní sekce v B míří do B, ne do otevřené poznámky.
+    // Cyklický embed se dál nenačítá.
+    assert!(state.wanted_embeds().is_empty());
+    // Embed vlastní sekce v C míří do C (hledá se od C).
     state.set_embed(
-        embed_key("C"),
+        query("C"),
         embedded("C", "![[#Cíl]]\n\n## Cíl\nobsah C"),
     );
     let wanted = state.wanted_embeds();
     assert_eq!(
         wanted,
-        [super::EmbedKey {
-            target: "C".into(),
-            heading: Some("Cíl".into()),
-            block: None,
+        [super::EmbedQuery {
+            from: "C.md".into(),
+            key: super::embeds::EmbedKey {
+                target: String::new(),
+                heading: Some("Cíl".into()),
+                block: None,
+            },
         }]
     );
+}
+
+#[test]
+fn images_inside_an_embed_are_drawn() {
+    let (_dir, mut state) = with_image("úvod\n\n![[Plán]]\n\nkonec", 120, 60);
+    let key = embed_key("Plán");
+    let _ = state.wanted_embeds();
+    state.set_embed(key.clone(), embedded("Plán", "Obrázek:\n\n![[a.png]]\n\nkonec"));
+    let preview = state.embed_preview(&key).expect("náhled embedu");
+    let images = preview.image_rects();
+    assert_eq!(images.len(), 1, "{images:?}");
+    let (rect, loaded) = &images[0];
+    assert_eq!((loaded.width, loaded.height), (120, 60));
+    assert_eq!((rect.width, rect.height), (120.0, 60.0));
+    // Panel je vyšší o obrázek.
+    let (area, _) = embed_rects(&state).into_iter().next().expect("plocha embedu");
+    assert!(area.height >= 60.0 + 2.0 * state.line_height(), "{area:?}");
 }
 
 #[test]

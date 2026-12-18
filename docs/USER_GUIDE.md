@@ -128,7 +128,7 @@ ukáže je jako kód.
   Přejmenování a přesun souboru aktualizují odkazy. **Embedy** `![[Poznámka]]`,
   `![[Poznámka#Nadpis]]`, `![[Poznámka#^blok]]` a obrázky: panel ukáže obsah vysázený jako
   v Live Preview (formátování, barvy, obrázky, úkoly, tabulky, nejvýš 20 řádků, pak „…“).
-  Klik na odkaz v panelu ho otevře, `Ctrl+klik` v novém tabu. Embed v embedu se ukáže do tří
+  Klik na odkaz v panelu ho otevře (cíl se hledá od vložené poznámky), `Ctrl+klik` v novém tabu. Embed v embedu se ukáže do tří
   úrovní; embed, který vede zpátky (A vkládá B a B vkládá A), se nevnořuje a panel to napíše.
   Úkoly v panelu se zaškrtávají ve vložené poznámce, ne v panelu.
   Webový odkaz otevře `Ctrl+klik` (v režimu čtení klik) v prohlížeči.

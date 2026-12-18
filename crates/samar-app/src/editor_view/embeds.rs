@@ -42,11 +42,38 @@ impl EmbedKey {
 /// Načtený obsah embedu; `None` v úložišti znamená, že cíl neexistuje.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Embedded {
+    /// Cesta vložené poznámky ve vaultu (podle ní se pozná cyklus a hledají cíle odkazů
+    /// uvnitř panelu, #271); prázdná, když ji index nezná.
+    pub path: String,
     pub title: String,
     /// Zdrojový Markdown úryvku.
     pub text: String,
     /// Nadpis nebo blok z odkazu v poznámce není, ukazuje se celá poznámka.
     pub fragment_missing: bool,
+}
+
+/// Dotaz na obsah embedu: zápis embedu a poznámka, ve které je (cesta ve vaultu, prázdná =
+/// otevřená poznámka). Cíl embedu ve vložené poznámce se hledá od ní, ne od otevřené (#271).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EmbedQuery {
+    pub from: String,
+    pub key: EmbedKey,
+}
+
+impl From<EmbedKey> for EmbedQuery {
+    /// Embed přímo v otevřené poznámce.
+    fn from(key: EmbedKey) -> Self {
+        Self {
+            from: String::new(),
+            key,
+        }
+    }
+}
+
+impl PartialEq<EmbedKey> for EmbedQuery {
+    fn eq(&self, other: &EmbedKey) -> bool {
+        self.key == *other
+    }
 }
 
 pub(super) type EmbedStore = Arc<HashMap<EmbedKey, Option<Embedded>>>;
@@ -72,8 +99,9 @@ pub enum EmbedBody {
     Cycle,
 }
 
-/// Jeden článek řetězu vnořených embedů: poznámka (název bez cesty a přípony, malými
-/// písmeny) a sekce nebo blok. Podle řetězu se pozná cyklus.
+/// Jeden článek řetězu vnořených embedů: poznámka (cesta ve vaultu bez `.md`, malými
+/// písmeny) a sekce nebo blok. Podle řetězu se pozná cyklus; dvě poznámky se stejným názvem
+/// v různých složkách jsou různé články.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChainLink {
     pub note: String,
@@ -82,27 +110,22 @@ pub struct ChainLink {
 }
 
 impl ChainLink {
-    /// Název poznámky z cesty nebo cíle odkazu: poslední část cesty bez `.md`, malými písmeny.
-    pub fn note_name(target: &str) -> String {
-        let last = target.trim().rsplit('/').next().unwrap_or_default();
-        let stem = match last.len().checked_sub(3) {
-            Some(cut) if last.is_char_boundary(cut) && last[cut..].eq_ignore_ascii_case(".md") => {
-                &last[..cut]
+    /// Poznámka z cesty ve vaultu: bez `.md` na konci a malými písmeny, složky zůstanou.
+    pub fn note_path(path: &str) -> String {
+        let path = path.trim().trim_start_matches("./");
+        let stem = match path.len().checked_sub(3) {
+            Some(cut) if path.is_char_boundary(cut) && path[cut..].eq_ignore_ascii_case(".md") => {
+                &path[..cut]
             }
-            _ => last,
+            _ => path,
         };
         stem.trim().to_lowercase()
     }
 
-    /// Článek pro embed `key` v poznámce `own_note`; prázdný cíl (`![[#Nadpis]]`) míří do ní.
-    pub fn of(key: &EmbedKey, own_note: &str) -> Self {
-        let note = if key.target.trim().is_empty() {
-            own_note.to_owned()
-        } else {
-            Self::note_name(&key.target)
-        };
+    /// Článek pro embed `key`, jehož obsah je v poznámce `path` (cesta ve vaultu).
+    pub fn at(path: &str, key: &EmbedKey) -> Self {
         Self {
-            note,
+            note: Self::note_path(path),
             heading: key.heading.as_ref().map(|h| h.trim().to_lowercase()),
             block: key.block.as_ref().map(|b| b.trim().to_lowercase()),
         }
@@ -472,35 +495,38 @@ mod tests {
     }
 
     #[test]
-    fn note_names_ignore_folders_extension_and_case() {
-        assert_eq!(ChainLink::note_name("Složka/Plán.md"), "plán");
-        assert_eq!(ChainLink::note_name("Plán"), "plán");
-        assert_eq!(ChainLink::note_name("Plán.MD"), "plán");
-        assert_eq!(ChainLink::note_name(""), "");
-        let link = ChainLink::of(&key("", Some("Cíl"), None), "a");
+    fn note_paths_keep_folders_and_ignore_extension_and_case() {
+        assert_eq!(ChainLink::note_path("Složka/Plán.md"), "složka/plán");
+        assert_eq!(ChainLink::note_path("Plán.MD"), "plán");
+        assert_eq!(ChainLink::note_path(""), "");
+        let link = ChainLink::at("A.md", &key("", Some("Cíl"), None));
         assert_eq!(link.note, "a");
         assert_eq!(link.heading.as_deref(), Some("cíl"));
     }
 
     #[test]
     fn cycles_are_found_in_the_embed_chain() {
-        let root = ChainLink::of(&key("A", None, None), "");
-        let b = ChainLink::of(&key("B", None, None), "a");
+        let whole = key("x", None, None);
+        let root = ChainLink::at("Složka/A.md", &whole);
+        let b = ChainLink::at("B.md", &whole);
         // A → B → A (celá poznámka) je cyklus, A → A taky.
         assert!(is_cycle(&[root.clone(), b.clone()], &root));
         assert!(is_cycle(std::slice::from_ref(&root), &root));
+        // Poznámka se stejným názvem v jiné složce cyklus není.
+        let other_a = ChainLink::at("Jiná/A.md", &whole);
+        assert!(!is_cycle(&[root.clone(), b.clone()], &other_a));
         // Otevřená poznámka smí vložit vlastní sekci, ta pak sama sebe už ne.
-        let section = ChainLink::of(&key("", Some("Cíl"), None), "a");
+        let section = ChainLink::at("Složka/A.md", &key("", Some("Cíl"), None));
         assert!(!is_cycle(std::slice::from_ref(&root), &section));
         assert!(is_cycle(&[root.clone(), section.clone()], &section));
         // Jiná sekce téže poznámky cyklus není, ani vlastní blok vložené poznámky B.
-        let other = ChainLink::of(&key("A", Some("Jiný"), None), "b");
+        let other = ChainLink::at("Složka/A.md", &key("A", Some("Jiný"), None));
         assert!(!is_cycle(&[root.clone(), b.clone(), section], &other));
-        let b_part = ChainLink::of(&key("", None, Some("x1")), "b");
+        let b_part = ChainLink::at("B.md", &key("", None, Some("x1")));
         assert!(!is_cycle(&[root.clone(), b.clone()], &b_part));
         assert!(is_cycle(&[root.clone(), b, b_part.clone()], &b_part));
         // Jiná poznámka cyklus není.
-        let c = ChainLink::of(&key("C", None, None), "b");
+        let c = ChainLink::at("C.md", &whole);
         assert!(!is_cycle(&[root], &c));
     }
 
