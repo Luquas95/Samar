@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Balík B (ui/editor): editor poznámky, panel nástrojů, doplňování, vlastnosti. -->
+<resources>
+
+    <!-- Stav -->
+    <string name="editor_waiting_vault">Čeká se na otevření vaultu…</string>
+    <string name="editor_loading">Načítá se poznámka…</string>
+    <string name="editor_error_load">Poznámku nejde otevřít.</string>
+    <string name="editor_status_saved">Uloženo</string>
+    <string name="editor_status_saving">Ukládá se…</string>
+    <string name="editor_status_unsaved">Neuloženo</string>
+    <string name="editor_status_conflict">Konflikt</string>
+    <string name="editor_reloaded_external">Poznámka se změnila jinde, načetla se znovu.</string>
+
+    <!-- Nabídka -->
+    <string name="editor_menu_find">Hledat v poznámce</string>
+    <string name="editor_menu_info">Informace o poznámce</string>
+    <string name="editor_menu_more">Další volby</string>
+    <string name="editor_menu_links">Odkazy</string>
+    <string name="editor_menu_template">Vložit šablonu</string>
+    <string name="editor_menu_properties">Vlastnosti</string>
+    <string name="editor_menu_save">Uložit teď</string>
+    <string name="editor_menu_reload">Načíst znovu z disku</string>
+    <string name="editor_menu_palette">Paleta příkazů</string>
+    <string name="editor_menu_outline">Osnova</string>
+    <string name="editor_menu_reading">Režim čtení</string>
+    <string name="editor_menu_edit">Upravit</string>
+    <string name="editor_menu_history">Historie verzí</string>
+    <string name="editor_menu_attachment">Vložit přílohu</string>
+    <string name="editor_menu_share_text">Sdílet text</string>
+    <string name="editor_menu_export_html">Exportovat a sdílet HTML</string>
+    <string name="editor_menu_export_pdf">Exportovat a sdílet PDF</string>
+
+    <!-- Osnova, čtení, historie, sdílení, přílohy -->
+    <string name="editor_outline_title">Osnova</string>
+    <string name="editor_outline_empty">Poznámka nemá nadpisy.</string>
+    <string name="editor_outline_item">Nadpis úrovně %1$d: %2$s</string>
+    <string name="editor_reading_loading">Vykresluje se…</string>
+    <string name="editor_version_restored">Verze obnovena. Vrátit jde tlačítkem Zpět.</string>
+    <string name="editor_share_title">Sdílet poznámku</string>
+    <string name="editor_share_failed">Žádná aplikace neumí sdílení přijmout.</string>
+    <string name="editor_export_running">Exportuje se…</string>
+    <string name="editor_export_failed">Export nejde uložit.</string>
+    <string name="editor_attachment_inserted">Příloha uložena: %1$s</string>
+    <string name="editor_attachment_failed">Soubor nejde načíst.</string>
+
+    <!-- Lišta nástrojů -->
+    <string name="editor_toolbar_description">Formátování</string>
+    <string name="editor_tool_undo">Zpět</string>
+    <string name="editor_tool_redo">Znovu</string>
+    <string name="editor_tool_bold">Tučně</string>
+    <string name="editor_tool_italic">Kurzíva</string>
+    <string name="editor_tool_strike">Přeškrtnutí</string>
+    <string name="editor_tool_highlight">Zvýraznění</string>
+    <string name="editor_tool_heading">Nadpis</string>
+    <string name="editor_tool_list">Odrážka</string>
+    <string name="editor_tool_numbered">Číslovaný seznam</string>
+    <string name="editor_tool_task">Úkol</string>
+    <string name="editor_tool_link">Odkaz na poznámku</string>
+    <string name="editor_tool_tag">Tag</string>
+    <string name="editor_tool_code">Kód</string>
+    <string name="editor_tool_math">Vzorec</string>
+    <string name="editor_tool_table">Tabulka</string>
+    <string name="editor_tool_indent">Odsadit</string>
+    <string name="editor_tool_outdent">Zmenšit odsazení</string>
+    <string name="editor_table_header">Sloupec</string>
+
+    <!-- Text, odkazy, úkoly -->
+    <string name="editor_a11y_toggle_task">Přepnout úkol u kurzoru</string>
+    <string name="editor_a11y_open_link">Otevřít odkaz u kurzoru</string>
+    <string name="editor_completion_description">Návrhy doplnění</string>
+    <string name="editor_preview_description">Náhled: %1$s</string>
+    <string name="editor_image_failed">Obrázek %1$s nejde načíst.</string>
+    <string name="editor_attachment">Přílohu %1$s nejde otevřít: žádná aplikace ji neumí zobrazit.</string>
+    <string name="editor_open_with">Otevřít v aplikaci</string>
+    <string name="editor_template_failed">Šablonu se nepodařilo použít: %1$s</string>
+    <string name="editor_link_failed">Odkaz nejde otevřít.</string>
+    <string name="editor_create_title">Poznámka neexistuje</string>
+    <string name="editor_create_text">Poznámka „%1$s“ neexistuje. Založit ji?</string>
+    <string name="editor_create_confirm">Založit</string>
+
+    <!-- Konflikt -->
+    <string name="editor_conflict_modified_title">Poznámka se změnila jinde</string>
+    <string name="editor_conflict_modified_text">Soubor mezitím změnil jiný program. Přepsat ho vaší verzí, nebo načíst verzi z disku? Načtení jde vrátit tlačítkem Zpět na liště.</string>
+    <string name="editor_conflict_overwrite">Přepsat</string>
+    <string name="editor_conflict_reload">Načíst znovu</string>
+    <string name="editor_conflict_deleted_title">Poznámka byla smazána</string>
+    <string name="editor_conflict_deleted_text">Soubor mezitím někdo smazal. Uložit ho znovu s vaším textem, nebo editor zavřít bez uložení?</string>
+    <string name="editor_conflict_save_again">Uložit znovu</string>
+    <string name="editor_conflict_close">Zavřít bez uložení</string>
+
+    <!-- Hledání a nahrazování -->
+    <string name="editor_find_hint">Hledat</string>
+    <string name="editor_replace_hint">Nahradit za</string>
+    <string name="editor_find_count">%1$d/%2$d</string>
+    <string name="editor_find_none">Nic</string>
+    <string name="editor_find_prev">Předchozí výskyt</string>
+    <string name="editor_find_next">Další výskyt</string>
+    <string name="editor_find_close">Zavřít hledání</string>
+    <string name="editor_find_case">Velikost písmen</string>
+    <string name="editor_find_whole">Celá slova</string>
+    <string name="editor_find_toggle_replace">Nahrazování</string>
+    <string name="editor_replace_one">Nahradit</string>
+    <string name="editor_replace_all">Nahradit vše</string>
+    <string name="editor_replaced_count">Nahrazeno výskytů: %1$d</string>
+
+    <!-- Vlastnosti -->
+    <string name="editor_properties_title">Vlastnosti (%1$d)</string>
+    <string name="editor_properties_state_collapsed">sbaleno</string>
+    <string name="editor_properties_state_expanded">rozbaleno</string>
+    <string name="editor_properties_invalid">Frontmatter obsahuje chybu YAML. Upravte ho přímo v textu.</string>
+    <string name="editor_property_add">Přidat vlastnost</string>
+    <string name="editor_property_key">Název nové vlastnosti</string>
+    <string name="editor_property_kind">Typ vlastnosti</string>
+    <string name="editor_property_remove">Odebrat vlastnost %1$s</string>
+    <string name="editor_property_kind_text">Text</string>
+    <string name="editor_property_kind_number">Číslo</string>
+    <string name="editor_property_kind_date">Datum</string>
+    <string name="editor_property_kind_list">Seznam</string>
+    <string name="editor_property_kind_checkbox">Zaškrtávátko</string>
+    <string name="editor_property_list_hint">Položky oddělené čárkou</string>
+    <string name="editor_property_date_hint">RRRR-MM-DD</string>
+
+    <!-- Informace o poznámce -->
+    <string name="editor_info_title">Informace o poznámce</string>
+    <string name="editor_info_path">Cesta</string>
+    <string name="editor_info_words">Slova</string>
+    <string name="editor_info_chars">Znaky</string>
+    <string name="editor_info_chars_no_spaces">Znaky bez mezer</string>
+    <string name="editor_info_lines">Řádky</string>
+    <string name="editor_info_reading">Doba čtení</string>
+    <string name="editor_info_reading_value">%1$d min</string>
+    <string name="editor_info_headings">Nadpisy</string>
+    <string name="editor_info_tasks">Úkoly</string>
+    <string name="editor_info_tasks_value">%1$d z %2$d hotovo</string>
+    <string name="editor_info_links_out">Odchozí odkazy</string>
+    <string name="editor_info_backlinks">Zpětné odkazy</string>
+    <string name="editor_info_loading">…</string>
+    <string name="editor_info_open_links">Zobrazit odkazy</string>
+</resources>

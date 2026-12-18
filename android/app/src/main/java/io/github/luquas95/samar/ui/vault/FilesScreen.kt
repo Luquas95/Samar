@@ -1,0 +1,895 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+
+package io.github.luquas95.samar.ui.vault
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.luquas95.samar.IncomingIntents
+import io.github.luquas95.samar.R
+import io.github.luquas95.samar.core.EntryKind
+import io.github.luquas95.samar.core.ModuleIds
+import io.github.luquas95.samar.core.TreeEntry
+import io.github.luquas95.samar.core.TreeSort
+import io.github.luquas95.samar.samarApp
+import io.github.luquas95.samar.ui.common.PrefsLastNoteStore
+import io.github.luquas95.samar.ui.common.openExternally
+import io.github.luquas95.samar.ui.navigation.Route
+import io.github.luquas95.samar.ui.search.PrefsHistoryStore
+import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+
+/** Položka panelu s cestou k obrazovkám ostatních balíků. */
+private data class Destination(val route: Route, val icon: ImageVector, val label: Int, val module: String? = null)
+
+private val Destinations =
+    listOf(
+        Destination(Route.Search, VaultIcons.TextSearch, R.string.vault_nav_search),
+        Destination(Route.Tasks, Icons.Filled.CheckCircle, R.string.vault_nav_tasks, ModuleIds.TASK_VIEWS),
+        Destination(Route.Calendar, Icons.Filled.DateRange, R.string.vault_nav_calendar, ModuleIds.CALENDAR),
+        Destination(Route.Tags(), VaultIcons.Tag, R.string.vault_nav_tags, ModuleIds.TAGS),
+        Destination(Route.Settings, Icons.Filled.Settings, R.string.vault_nav_settings),
+    )
+
+/** Nejhlubší odsazení stromu (hlubší složky se už neodsazují, aby se jméno vešlo). */
+private const val MAX_INDENT = 8
+
+/**
+ * Strom souborů vaultu ([Route.Files]). [onOpenNote] otevře editor, [onNavigate] cizí cíl,
+ * [onVaultClosed] přejde na výběr vaultu.
+ */
+@Composable
+fun FilesScreen(
+    onOpenNote: (String) -> Unit,
+    onNavigate: (Route) -> Unit,
+    onVaultClosed: () -> Unit,
+) {
+    val app = samarApp()
+    val context = LocalContext.current
+    val viewModel: FilesViewModel =
+        viewModel(
+            factory =
+                viewModelFactory {
+                    initializer {
+                        FilesViewModel(
+                            session = ManagerVaultSession(app.vaultManager),
+                            history = PrefsVaultHistory(app),
+                            importer = ResolverImporter(app),
+                            // Aktivní poznámka = naposledy otevřená v editoru (ui/search, rychlé přepínání).
+                            activeNote = { root -> PrefsHistoryStore(app).recentNotes(root).firstOrNull() },
+                            hasIncoming = { IncomingIntents.pending.value != null },
+                            saved = createSavedStateHandle(),
+                            lastNotes = PrefsLastNoteStore(app),
+                        )
+                    }
+                },
+        )
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val modules by app.vaultManager.modules.collectAsStateWithLifecycle()
+    val destinations = Destinations.filter { it.module == null || ModuleIds.on(modules, it.module) }
+    val permission = rememberStoragePermissionState()
+    val snackbar = remember { SnackbarHostState() }
+    val pending by IncomingIntents.pending.collectAsStateWithLifecycle()
+    val chooserTitle = stringResource(R.string.vault_open_with)
+    val storageRoot = remember { DiskFolders().storageRoot }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.onResume() }
+    NoticeEffect(state.notices, snackbar, viewModel::noticeShown, viewModel::onNoticeAction)
+
+    // Příchozí intent se zpracuje, až je vault otevřený a načtený.
+    LaunchedEffect(pending, state.hasVault, state.loading, permission.granted) {
+        val incoming = pending ?: return@LaunchedEffect
+        if (!state.hasVault || state.loading || !permission.granted) return@LaunchedEffect
+        IncomingIntents.consume()
+        viewModel.handleIncoming(incoming.toRequest(storageRoot))
+    }
+
+    LaunchedEffect(state.target) {
+        val target = state.target ?: return@LaunchedEffect
+        viewModel.navigated()
+        when (target) {
+            is FilesTarget.OpenNote -> onOpenNote(target.path)
+            is FilesTarget.OpenExternal ->
+                if (!openExternally(context, target.absolutePath, chooserTitle)) viewModel.onExternalOpenFailed()
+            FilesTarget.VaultPicker -> onVaultClosed()
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= WideLayoutMinWidth
+        Scaffold(
+            topBar = { FilesTopBar(state, viewModel, onNavigate) },
+            bottomBar = {
+                if (!wide && permission.granted) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
+                        destinations.forEach { destination ->
+                            NavigationBarItem(
+                                selected = false,
+                                onClick = { onNavigate(destination.route) },
+                                icon = { Icon(destination.icon, contentDescription = null) },
+                                label = { Text(stringResource(destination.label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
+                        }
+                    }
+                }
+            },
+            floatingActionButton = {
+                if (!wide && permission.granted && state.hasVault) {
+                    FloatingActionButton(onClick = { viewModel.showNewNote() }) {
+                        Icon(VaultIcons.NoteAdd, contentDescription = stringResource(R.string.vault_action_new_note))
+                    }
+                }
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+        ) { padding ->
+            Row(Modifier.padding(padding).fillMaxSize()) {
+                if (wide && permission.granted) {
+                    FilesRail(state, viewModel, destinations, onNavigate)
+                    VerticalDivider(color = LocalSamarPalette.current.border)
+                }
+                Box(Modifier.weight(1f).fillMaxSize()) {
+                    if (!permission.granted) {
+                        PermissionRequiredContent(permission)
+                    } else {
+                        FilesContent(state, viewModel)
+                    }
+                }
+            }
+        }
+    }
+
+    FilesDialogs(state, viewModel, onNavigate)
+}
+
+@Composable
+private fun FilesTopBar(state: FilesUiState, viewModel: FilesViewModel, onNavigate: (Route) -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Column {
+        TopAppBar(
+            title = {
+                Text(
+                    text = state.vaultName.ifEmpty { stringResource(R.string.vault_title_files) },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            actions = {
+                IconButton(onClick = { onNavigate(Route.QuickSwitch) }, enabled = state.hasVault) {
+                    Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.vault_nav_quick_switch))
+                }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.vault_menu_more))
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        MenuItem(R.string.vault_action_new_note, VaultIcons.NoteAdd, state.hasVault) {
+                            menuOpen = false
+                            viewModel.showNewNote()
+                        }
+                        MenuItem(R.string.vault_action_new_folder, VaultIcons.NewFolder, state.hasVault) {
+                            menuOpen = false
+                            viewModel.showNewFolder()
+                        }
+                        MenuItem(R.string.vault_action_sort, VaultIcons.Sort, state.hasVault) {
+                            menuOpen = false
+                            viewModel.showSort()
+                        }
+                        MenuItem(R.string.vault_action_collapse_all, Icons.Filled.KeyboardArrowDown, state.expanded.isNotEmpty()) {
+                            menuOpen = false
+                            viewModel.collapseAll()
+                        }
+                        MenuItem(R.string.vault_action_refresh, Icons.Filled.Refresh, state.hasVault) {
+                            menuOpen = false
+                            viewModel.refresh()
+                        }
+                        MenuItem(R.string.vault_action_rebuild_index, Icons.Filled.Refresh, state.hasVault) {
+                            menuOpen = false
+                            viewModel.showRebuild()
+                        }
+                        HorizontalDivider(color = LocalSamarPalette.current.border)
+                        MenuItem(R.string.vault_action_palette, Icons.Filled.Search, state.hasVault) {
+                            menuOpen = false
+                            onNavigate(Route.Palette())
+                        }
+                        MenuItem(R.string.vault_action_open_trash, Icons.Filled.Delete, state.hasVault) {
+                            menuOpen = false
+                            onNavigate(Route.Trash)
+                        }
+                        HorizontalDivider(color = LocalSamarPalette.current.border)
+                        MenuItem(R.string.vault_action_close_vault, VaultIcons.Storage, state.hasVault) {
+                            menuOpen = false
+                            viewModel.closeVault()
+                        }
+                    }
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+        )
+        HorizontalDivider(color = LocalSamarPalette.current.border)
+        if (state.busy || state.refreshing) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun MenuItem(label: Int, icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(stringResource(label)) },
+        leadingIcon = { Icon(icon, contentDescription = null) },
+        enabled = enabled,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun FilesRail(
+    state: FilesUiState,
+    viewModel: FilesViewModel,
+    destinations: List<Destination>,
+    onNavigate: (Route) -> Unit,
+) {
+    NavigationRail(
+        containerColor = MaterialTheme.colorScheme.background,
+        header = {
+            FloatingActionButton(onClick = { viewModel.showNewNote() }, modifier = Modifier.padding(vertical = 8.dp)) {
+                Icon(VaultIcons.NoteAdd, contentDescription = stringResource(R.string.vault_action_new_note))
+            }
+        },
+    ) {
+        destinations.forEach { destination ->
+            NavigationRailItem(
+                selected = false,
+                onClick = { onNavigate(destination.route) },
+                enabled = state.hasVault,
+                icon = { Icon(destination.icon, contentDescription = null) },
+                label = { Text(stringResource(destination.label)) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilesContent(state: FilesUiState, viewModel: FilesViewModel) {
+    val error = state.loadError
+    when {
+        state.loading && state.entries.isEmpty() -> LoadingContent(stringResource(R.string.vault_loading_tree))
+        error != null && state.entries.isEmpty() ->
+            MessageContent(
+                title = stringResource(R.string.vault_tree_error),
+                text = error.text(),
+                icon = Icons.Filled.Warning,
+                isError = true,
+                actionLabel = stringResource(R.string.action_retry),
+                onAction = { viewModel.refresh() },
+            )
+        else ->
+            PullToRefreshBox(
+                isRefreshing = state.refreshing,
+                onRefresh = { viewModel.refresh() },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                if (state.entries.isEmpty()) {
+                    EmptyVault(viewModel)
+                } else {
+                    TreeList(state, viewModel)
+                }
+            }
+    }
+}
+
+@Composable
+private fun EmptyVault(viewModel: FilesViewModel) {
+    // V LazyColumn, aby šlo i prázdný vault obnovit tažením dolů.
+    LazyColumn(Modifier.fillMaxSize()) {
+        item(key = "empty") {
+            Box(Modifier.fillParentMaxSize()) {
+                MessageContent(
+                    title = stringResource(R.string.vault_tree_empty),
+                    text = stringResource(R.string.vault_tree_empty_text),
+                    icon = VaultIcons.FolderOpen,
+                    actionLabel = stringResource(R.string.vault_action_new_note),
+                    onAction = { viewModel.showNewNote() },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TreeList(state: FilesUiState, viewModel: FilesViewModel) {
+    val palette = LocalSamarPalette.current
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        if (state.warnings.isNotEmpty()) {
+            item(key = "warnings") {
+                ListItem(
+                    headlineContent = {
+                        Text(pluralStringResource(R.plurals.vault_warnings_banner, state.warnings.size, state.warnings.size))
+                    },
+                    leadingContent = { Icon(Icons.Filled.Warning, contentDescription = null, tint = palette.warning) },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+                    modifier =
+                        Modifier
+                            .heightIn(min = TouchTarget)
+                            .clickable(onClickLabel = stringResource(R.string.vault_warnings_show)) { viewModel.showWarnings() },
+                )
+                HorizontalDivider(color = palette.border)
+            }
+        }
+        items(state.entries, key = { it.path }) { entry ->
+            TreeRow(
+                entry = entry,
+                expanded = entry.path in state.expanded,
+                onClick = { viewModel.openEntry(entry) },
+                onLongClick = { viewModel.showEntryMenu(entry) },
+            )
+        }
+        // Místo pod posledním řádkem, aby ho nezakrylo plovoucí tlačítko.
+        item(key = "bottom-space") { Spacer(Modifier.heightIn(min = 88.dp)) }
+    }
+}
+
+@Composable
+private fun TreeRow(entry: TreeEntry, expanded: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val isFolder = entry.kind == EntryKind.FOLDER
+    val stateText =
+        if (isFolder) stringResource(if (expanded) R.string.vault_state_expanded else R.string.vault_state_collapsed) else null
+    val clickLabel =
+        stringResource(
+            when {
+                isFolder && expanded -> R.string.vault_click_collapse
+                isFolder -> R.string.vault_click_expand
+                entry.kind == EntryKind.NOTE -> R.string.vault_click_open
+                else -> R.string.vault_click_open_external
+            },
+        )
+    val kindText =
+        stringResource(
+            when (entry.kind) {
+                EntryKind.FOLDER -> R.string.vault_kind_folder
+                EntryKind.NOTE -> R.string.vault_kind_note
+                EntryKind.DOCUMENT -> R.string.vault_kind_document
+                EntryKind.ATTACHMENT, EntryKind.UNKNOWN -> R.string.vault_kind_attachment
+            },
+        )
+    val indent = (entry.depth.coerceIn(0, MAX_INDENT) * 20).dp
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = TouchTarget)
+                .combinedClickable(
+                    onClickLabel = clickLabel,
+                    onLongClickLabel = stringResource(R.string.vault_long_click_menu),
+                    onLongClick = onLongClick,
+                    onClick = onClick,
+                ).semantics(mergeDescendants = true) {
+                    if (stateText != null) stateDescription = stateText
+                }.padding(start = 8.dp + indent, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (isFolder) {
+            Icon(
+                imageVector = if (expanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        } else {
+            Spacer(Modifier.width(20.dp))
+        }
+        Icon(
+            imageVector = VaultIcons.of(entry.kind, entry.name, expanded),
+            contentDescription = kindText,
+            tint = if (entry.kind == EntryKind.NOTE || isFolder) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp).size(20.dp),
+        )
+        Text(
+            text = VaultPaths.displayName(entry.name, entry.kind),
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (entry.kind == EntryKind.NOTE || isFolder) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+// --- Dialogy ------------------------------------------------------------------------------------
+
+@Composable
+private fun FilesDialogs(state: FilesUiState, viewModel: FilesViewModel, onNavigate: (Route) -> Unit) {
+    when (val dialog = state.dialog) {
+        null -> Unit
+        is FilesDialog.EntryMenu -> EntryMenuSheet(dialog.entry, viewModel, onNavigate)
+        is FilesDialog.Name -> NameDialog(dialog, state.busy, viewModel)
+        is FilesDialog.Move -> MoveDialog(dialog, state.busy, viewModel)
+        is FilesDialog.ConfirmRename -> ConfirmRenameDialog(dialog, state.busy, viewModel)
+        is FilesDialog.ConfirmTrash -> ConfirmTrashDialog(dialog, state.busy, viewModel)
+        is FilesDialog.Sort -> SortDialog(dialog, viewModel)
+        is FilesDialog.Warnings -> WarningsDialog(dialog, viewModel)
+        FilesDialog.ConfirmRebuild -> RebuildDialog(viewModel)
+        is FilesDialog.Import -> ImportDialog(dialog, state.busy, viewModel)
+        is FilesDialog.ShareText -> ShareTextDialog(dialog, state.busy, viewModel)
+    }
+}
+
+@Composable
+private fun EntryMenuSheet(entry: TreeEntry, viewModel: FilesViewModel, onNavigate: (Route) -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isFolder = entry.kind == EntryKind.FOLDER
+    ModalBottomSheet(onDismissRequest = viewModel::dismissDialog, sheetState = sheetState) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
+            Text(
+                text = VaultPaths.displayName(entry.name, entry.kind),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).semantics { heading() },
+            )
+            HorizontalDivider(color = LocalSamarPalette.current.border)
+            if (isFolder) {
+                SheetAction(R.string.vault_action_new_note_here, VaultIcons.NoteAdd) { viewModel.showNewNote(entry.path) }
+                SheetAction(R.string.vault_action_new_folder_here, VaultIcons.NewFolder) { viewModel.showNewFolder(entry.path) }
+            } else if (entry.kind == EntryKind.NOTE) {
+                SheetAction(R.string.vault_action_open, VaultIcons.Note) {
+                    viewModel.dismissDialog()
+                    viewModel.openEntry(entry)
+                }
+                SheetAction(R.string.vault_action_links, Icons.AutoMirrored.Filled.KeyboardArrowRight) {
+                    viewModel.dismissDialog()
+                    onNavigate(Route.Links(entry.path))
+                }
+            } else {
+                SheetAction(R.string.vault_action_open_external, VaultIcons.File) {
+                    viewModel.dismissDialog()
+                    viewModel.openEntry(entry)
+                }
+            }
+            SheetAction(R.string.vault_action_rename, Icons.Filled.Edit) { viewModel.showRename(entry) }
+            SheetAction(R.string.vault_action_move, VaultIcons.Move) { viewModel.showMove(entry) }
+            SheetAction(R.string.vault_action_trash, Icons.Filled.Delete, destructive = true) { viewModel.showTrash(entry) }
+        }
+    }
+}
+
+@Composable
+private fun SheetAction(label: Int, icon: ImageVector, destructive: Boolean = false, onClick: () -> Unit) {
+    val color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    ListItem(
+        headlineContent = { Text(stringResource(label), color = color) },
+        leadingContent = {
+            Icon(icon, contentDescription = null, tint = if (destructive) color else MaterialTheme.colorScheme.primary)
+        },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+        modifier = Modifier.heightIn(min = TouchTarget).clickable(onClick = onClick),
+    )
+}
+
+@Composable
+private fun NameDialog(dialog: FilesDialog.Name, busy: Boolean, viewModel: FilesViewModel) {
+    val isNote = dialog.action == NameAction.NEW_NOTE || dialog.entry?.kind == EntryKind.NOTE
+    val title =
+        when (dialog.action) {
+            NameAction.NEW_NOTE -> stringResource(R.string.vault_action_new_note)
+            NameAction.NEW_FOLDER -> stringResource(R.string.vault_action_new_folder)
+            NameAction.RENAME -> stringResource(R.string.vault_action_rename)
+        }
+    val confirm =
+        stringResource(if (dialog.action == NameAction.RENAME) R.string.vault_action_rename else R.string.vault_action_create)
+    AlertDialog(
+        onDismissRequest = viewModel::dismissDialog,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (dialog.action != NameAction.RENAME) {
+                    Text(
+                        text = stringResource(R.string.vault_dialog_in_folder, folderLabel(dialog.parent)),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                NameField(
+                    value = dialog.name,
+                    onValueChange = viewModel::onNameChange,
+                    label = stringResource(if (isNote) R.string.vault_field_note_name else R.string.vault_field_name),
+                    error = dialog.error?.text(),
+                    onDone = viewModel::confirmName,
+                    suffix = if (isNote) ".md" else null,
+                    enabled = !busy,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = viewModel::confirmName, enabled = !busy, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Text(confirm)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = viewModel::dismissDialog, enabled = !busy, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun MoveDialog(dialog: FilesDialog.Move, busy: Boolean, viewModel: FilesViewModel) {
+    var selected by rememberSaveable(dialog.entry.path) { mutableStateOf<String?>(null) }
+    val targets = dialog.targets
+    AlertDialog(
+        onDismissRequest = viewModel::dismissDialog,
+        title = {
+            Text(stringResource(R.string.vault_move_title, VaultPaths.displayName(dialog.entry.name, dialog.entry.kind)))
+        },
+        text = {
+            when {
+                targets == null -> InlineProgress()
+                targets.isEmpty() -> Text(stringResource(R.string.vault_move_no_targets))
+                else -> FolderChoiceList(folders = targets, selected = selected, onSelect = { selected = it })
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { selected?.let(viewModel::confirmMove) },
+                enabled = !busy && selected != null,
+                modifier = Modifier.heightIn(min = TouchTarget),
+            ) {
+                Text(stringResource(R.string.vault_action_move))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = viewModel::dismissDialog, enabled = !busy, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun ConfirmRenameDialog(dialog: FilesDialog.ConfirmRename, busy: Boolean, viewModel: FilesViewModel) {
+    val plan = dialog.plan
+    val moving = VaultPaths.parentOf(plan.from) != VaultPaths.parentOf(plan.to)
+    AlertDialog(
+        onDismissRequest = viewModel::dismissDialog,
+        title = { Text(stringResource(if (moving) R.string.vault_confirm_move_title else R.string.vault_confirm_rename_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.vault_confirm_rename_paths, plan.from, plan.to), style = MaterialTheme.typography.bodyMedium)
+                if (plan.changedNotes.isNotEmpty()) {
+                    Text(
+                        pluralStringResource(R.plurals.vault_confirm_rename_changes, plan.changedNotes.size, plan.changedNotes.size),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    PathList(plan.changedNotes)
+                }
+                if (plan.ambiguous.isNotEmpty()) {
+                    Text(
+                        stringResource(R.string.vault_confirm_rename_ambiguous),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = LocalSamarPalette.current.warning,
+                    )
+                    PathList(plan.ambiguous)
+                }
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = TouchTarget)
+                            .toggleable(value = dialog.updateLinks, role = Role.Checkbox, onValueChange = viewModel::setUpdateLinks),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = dialog.updateLinks, onCheckedChange = null)
+                    Text(stringResource(R.string.vault_confirm_rename_update_links), modifier = Modifier.padding(start = 12.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = viewModel::confirmRename, enabled = !busy, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Text(stringResource(if (moving) R.string.vault_action_move else R.string.vault_action_rename))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = viewModel::dismissDialog, enabled = !busy, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+/** Krátký seznam cest v dialogu (nejvýš [limit], zbytek jako počet). */
+@Composable
+private fun PathList(paths: List<String>, limit: Int = 8) {
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 200.dp)) {
+        items(paths.take(limit)) { path ->
+            Text(
+                text = "• $path",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (paths.size > limit) {
+            item {
+                Text(
+                    text = pluralStringResource(R.plurals.vault_more_items, paths.size - limit, paths.size - limit),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmTrashDialog(dialog: FilesDialog.ConfirmTrash, busy: Boolean, viewModel: FilesViewModel) {
+    val name = VaultPaths.displayName(dialog.entry.name, dialog.entry.kind)
+    AlertDialog(
+        onDismissRequest = viewModel::dismissDialog,
+        icon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+        title = { Text(stringResource(R.string.vault_trash_title)) },
+        text = {
+            Text(
+                stringResource(
+                    if (dialog.entry.kind == EntryKind.FOLDER) R.string.vault_trash_folder_text else R.string.vault_trash_text,
+                    name,
+                ),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = viewModel::confirmTrash, enabled = !busy, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = viewModel::dismissDialog, enabled = !busy, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun SortDialog(dialog: FilesDialog.Sort, viewModel: FilesViewModel) {
+    AlertDialog(
+        onDismissRequest = viewModel::dismissDialog,
+        title = { Text(stringResource(R.string.vault_action_sort)) },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                TreeSort.entries.forEach { sort ->
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = TouchTarget)
+                                .selectable(selected = sort == dialog.current, role = Role.RadioButton) { viewModel.setSort(sort) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = sort == dialog.current, onClick = null)
+                        Text(
+                            text =
+                                stringResource(
+                                    when (sort) {
+                                        TreeSort.NAME_ASC -> R.string.vault_sort_name_asc
+                                        TreeSort.NAME_DESC -> R.string.vault_sort_name_desc
+                                        TreeSort.MODIFIED -> R.string.vault_sort_modified
+                                    },
+                                ),
+                            modifier = Modifier.padding(start = 12.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = viewModel::dismissDialog, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Text(stringResource(R.string.action_close))
+            }
+        },
+    )
+}
+
+@Composable
+private fun WarningsDialog(dialog: FilesDialog.Warnings, viewModel: FilesViewModel) {
+    AlertDialog(
+        onDismissRequest = viewModel::dismissDialog,
+        icon = { Icon(Icons.Filled.Warning, contentDescription = null, tint = LocalSamarPalette.current.warning) },
+        title = { Text(stringResource(R.string.vault_warnings_title)) },
+        text = { PathList(dialog.warnings, limit = 50) },
+        confirmButton = {
+            TextButton(onClick = viewModel::dismissDialog, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Text(stringResource(R.string.action_close))
+            }
+        },
+    )
+}
+
+@Composable
+private fun RebuildDialog(viewModel: FilesViewModel) {
+    AlertDialog(
+        onDismissRequest = viewModel::dismissDialog,
+        title = { Text(stringResource(R.string.vault_action_rebuild_index)) },
+        text = { Text(stringResource(R.string.vault_rebuild_text)) },
+        confirmButton = {
+            TextButton(onClick = { viewModel.refresh(rebuild = true) }, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Text(stringResource(R.string.vault_rebuild_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = viewModel::dismissDialog, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun ImportDialog(dialog: FilesDialog.Import, busy: Boolean, viewModel: FilesViewModel) {
+    AlertDialog(
+        onDismissRequest = viewModel::dismissDialog,
+        title = { Text(stringResource(R.string.vault_import_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                NameField(
+                    value = dialog.name,
+                    onValueChange = viewModel::onImportName,
+                    label = stringResource(R.string.vault_field_note_name),
+                    error = dialog.error?.text(),
+                    onDone = viewModel::confirmImportAsNote,
+                    suffix = ".md",
+                    enabled = !busy,
+                )
+                Text(stringResource(R.string.vault_import_folder), style = MaterialTheme.typography.titleSmall)
+                if (dialog.folders.isEmpty()) {
+                    InlineProgress()
+                } else {
+                    FolderChoiceList(dialog.folders, dialog.folder, viewModel::onImportFolder, maxHeight = 240.dp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = viewModel::confirmImportAsNote, enabled = !busy, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Text(stringResource(R.string.vault_import_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = viewModel::dismissDialog, enabled = !busy, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun ShareTextDialog(dialog: FilesDialog.ShareText, busy: Boolean, viewModel: FilesViewModel) {
+    AlertDialog(
+        onDismissRequest = viewModel::dismissDialog,
+        title = { Text(stringResource(R.string.vault_share_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = dialog.text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                HorizontalDivider(color = LocalSamarPalette.current.border)
+                NameField(
+                    value = dialog.name,
+                    onValueChange = viewModel::onImportName,
+                    label = stringResource(R.string.vault_field_note_name),
+                    error = dialog.error?.text(),
+                    onDone = viewModel::confirmImportAsNote,
+                    suffix = ".md",
+                    enabled = !busy,
+                )
+                Text(stringResource(R.string.vault_import_folder), style = MaterialTheme.typography.titleSmall)
+                if (dialog.folders.isEmpty()) {
+                    InlineProgress()
+                } else {
+                    FolderChoiceList(dialog.folders, dialog.folder, viewModel::onImportFolder, maxHeight = 200.dp)
+                }
+                StackedButtons(
+                    primaryLabel = stringResource(R.string.vault_share_new_note),
+                    onPrimary = viewModel::confirmImportAsNote,
+                    secondaryLabel = stringResource(R.string.vault_share_append_daily),
+                    onSecondary = viewModel::appendToDaily,
+                    enabled = !busy,
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = viewModel::dismissDialog, enabled = !busy, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}

@@ -43,7 +43,9 @@ samar/
 │  ├─ samar-script   # QuickJS runtime + Wasm host, společné API pro skripty
 │  ├─ samar-template # šablony: proměnné, prompty, JS v šabloně
 │  ├─ samar-theme    # načítání tématu (TOML), živý reload
+│  ├─ samar-ffi      # jádro pro Android v Kotlinu: libsamar_ffi.so, exporty JNI, JSON (bez UI)
 │  └─ samar-app      # Iced aplikace: okna, panely, příkazy, zkratky
+├─ android/          # aplikace pro Android v Kotlinu (Jetpack Compose, Gradle) nad samar-ffi
 └─ docs/
 ```
 
@@ -124,6 +126,10 @@ pub trait Module {
 }
 ```
 
+- Manifesty vestavěných modulů (id, název, popis, závislosti) jsou v `samar_core::BUILTIN_MODULES`
+  (`samar-core/src/module.rs`, id v `samar_core::module_ids`), aby je sdílel desktop i Android
+  (`samar-ffi`, funkce `modules` a `setModule`). Desktop k nim v `builtin()` přidá registraci
+  a Cargo feature; Android používá `manifest_registry()` bez registrací.
 - Trait `samar_core::Module` má dnes jedinou implementaci, `Builtin` (`samar-core/src/module.rs`):
   manifest a čistá funkce `register`. `init` a `shutdown` jsou prázdné, žádný modul nemá vlastní
   stav ani inicializaci.
@@ -159,7 +165,7 @@ statblock = false    # vypnuto: blok ```statblock se zobrazí jako kód
 
 ### Seznam modulů
 
-Podle registru `builtin()` v `samar-app/src/app/modules.rs` (48 modulů, všechny výchozí zapnuté).
+Podle `samar_core::BUILTIN_MODULES` a registru `builtin()` v `samar-app/src/app/modules.rs` (48 modulů, všechny výchozí zapnuté).
 Sloupec „Volby“ jsou klíče v `config.toml`; volby označené † platí jen z globálního nastavení
 (`modules::global_only`, viz [Nastavení](#nastavení)).
 
@@ -1067,3 +1073,25 @@ Rozhodnutí v [ADR 0015](adr/0015-formatovani-html-znacky-barvy-tagu-a-emoji.md)
   default-highlight = "yellow"   # barva ==zvýraznění== z [highlight] v theme.toml
   emoji-completion = true        # nabídka emoji po ":" (modul Emoji zůstává zapnutý i při false)
   ```
+
+## Android v Kotlinu (`samar-ffi`, `android/`)
+
+Rozhodnutí v [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) (včetně doplňku
+2026-12-17). Nahradí dnešní Android v Icedu (`packaging/android/`, ADR 0041, 0042).
+
+- **`crates/samar-ffi`:** knihovna `libsamar_ffi.so` (`cdylib`) pro aplikaci v Kotlinu. Hrubé API
+  přes JNI (crate `jni`): 61 funkcí s řetězci a čísly, složitější výsledky jako JSON. Nezávisí na
+  Icedu ani na `samar-app`, jen na crates jádra (`samar-core`, `samar-md`, `samar-index`,
+  `samar-query`, `samar-template`, `samar-sync`, `samar-render`).
+  - `exports.rs`: exporty `Java_io_github_luquas95_samar_core_SamarCore_*`, jediné místo
+    s `#[unsafe(no_mangle)]` ve workspace;
+  - `bridge.rs`: převod argumentů a výsledků, výjimka `SamarException`, zachycení paniky;
+  - `api/`: čisté funkce bez JNI (testují se přímo), `dto.rs`: tvary JSON, `handle.rs`: registr
+    otevřených vaultů za číslem `Long`, `text.rs`: pozice UTF-8 ↔ UTF-16.
+  - Feature `js` (výchozí): QuickJS pro `{{js: … }}` v šablonách.
+- **`android/`:** aplikace v Kotlinu (Jetpack Compose, Gradle). Jádro volá jen přes obálky
+  v `core/` (`VaultRepository`, `CoreTools`). Kontrakt obou stran je v `android/FFI.md`, rozdělení
+  práce v `android/PLAN.md`.
+- Logika, kterou potřebuje desktop i Android, je v jádru a obě rozhraní ji jen volají
+  (periodické poznámky, šablony, identita úložiště synchronizace, stavy úkolů; seznam v doplňku
+  ADR 0051).

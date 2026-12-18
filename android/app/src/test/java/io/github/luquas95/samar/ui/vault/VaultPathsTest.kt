@@ -1,0 +1,127 @@
+package io.github.luquas95.samar.ui.vault
+
+import io.github.luquas95.samar.core.EntryKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VaultPathsTest {
+    @Test
+    fun parentNameAndJoin() {
+        assertEquals("Projekty/2026", VaultPaths.parentOf("Projekty/2026/plán.md"))
+        assertEquals("", VaultPaths.parentOf("denik.md"))
+        assertEquals("plán.md", VaultPaths.nameOf("Projekty/2026/plán.md"))
+        assertEquals("a.md", VaultPaths.join("", "a.md"))
+        assertEquals("Projekty/a.md", VaultPaths.join("Projekty", "a.md"))
+    }
+
+    @Test
+    fun sameOrInsideDoesNotMatchPrefixOfName() {
+        assertTrue(VaultPaths.isSameOrInside("Projekty/a.md", "Projekty"))
+        assertTrue(VaultPaths.isSameOrInside("Projekty", "Projekty"))
+        assertTrue(VaultPaths.isSameOrInside("cokoli", ""))
+        assertFalse(VaultPaths.isSameOrInside("Projekty2/a.md", "Projekty"))
+    }
+
+    @Test
+    fun ancestorsOfNestedPath() {
+        assertEquals(setOf("a", "a/b"), VaultPaths.ancestors("a/b/c.md"))
+        assertEquals(emptySet<String>(), VaultPaths.ancestors("c.md"))
+    }
+
+    @Test
+    fun displayNameStripsMdOnlyForNotes() {
+        assertEquals("Úvod", VaultPaths.displayName("Úvod.md", EntryKind.NOTE))
+        assertEquals("obr.png", VaultPaths.displayName("obr.png", EntryKind.ATTACHMENT))
+        assertEquals("v1.md", VaultPaths.displayName("v1.md", EntryKind.FOLDER))
+        assertEquals("Úvod.md", VaultPaths.noteFileName(" Úvod "))
+        assertEquals("Úvod.MD", VaultPaths.noteFileName("Úvod.MD"))
+    }
+
+    @Test
+    fun validateName() {
+        assertNull(VaultPaths.validateName("Poznámka 1"))
+        assertEquals(NameProblem.EMPTY, VaultPaths.validateName("   "))
+        assertEquals(NameProblem.RESERVED, VaultPaths.validateName(".."))
+        assertEquals(NameProblem.HIDDEN, VaultPaths.validateName(".skryte"))
+        assertEquals(NameProblem.FORBIDDEN_CHAR, VaultPaths.validateName("a/b"))
+        assertEquals(NameProblem.FORBIDDEN_CHAR, VaultPaths.validateName("co?"))
+        assertEquals(NameProblem.TOO_LONG, VaultPaths.validateName("ž".repeat(200)))
+    }
+
+    @Test
+    fun validateNoteNameRejectsBareExtension() {
+        assertEquals(NameProblem.EMPTY, VaultPaths.validateNoteName(".md"))
+        assertNull(VaultPaths.validateNoteName("Plán.md"))
+        assertNull(VaultPaths.validateNoteName("Plán"))
+    }
+
+    @Test
+    fun nextCandidateCounts() {
+        assertEquals("a 2.md", VaultPaths.nextCandidate("a.md"))
+        assertEquals("a 3.md", VaultPaths.nextCandidate("a 2.md"))
+        assertEquals("v1.2 2", VaultPaths.nextCandidate("v1.2", hasExtension = false))
+        assertEquals("Projekty 2", VaultPaths.nextCandidate("Projekty", hasExtension = false))
+    }
+
+    @Test
+    fun expandedFollowsRenameAndTrash() {
+        val expanded = setOf("A", "A/B", "AB", "C")
+        assertEquals(setOf("X", "X/B", "AB", "C"), VaultPaths.renameExpanded(expanded, "A", "X"))
+        assertEquals(setOf("AB", "C"), VaultPaths.removeExpanded(expanded, "A"))
+    }
+
+    @Test
+    fun moveTargetsSkipParentAndOwnSubtree() {
+        val folders = listOf("A", "A/B", "C")
+        assertEquals(listOf("", "A/B", "C"), VaultPaths.moveTargets(folders, "A/x.md", entryIsFolder = false))
+        assertEquals(listOf("", "C"), VaultPaths.moveTargets(folders, "A/B", entryIsFolder = true))
+        assertEquals(listOf("C"), VaultPaths.moveTargets(folders, "A", entryIsFolder = true))
+    }
+
+    @Test
+    fun relativeToVault() {
+        val root = "/storage/emulated/0/projekty"
+        assertEquals("a/b.md", VaultPaths.relativeToVault(root, "/storage/emulated/0/projekty/a/b.md"))
+        assertEquals("b.md", VaultPaths.relativeToVault("$root/", "/storage/emulated/0/projekty/./x/../b.md"))
+        assertNull(VaultPaths.relativeToVault(root, "/storage/emulated/0/projekty2/b.md"))
+        assertNull(VaultPaths.relativeToVault(root, root))
+    }
+
+    @Test
+    fun storagePathOfContentUris() {
+        val storage = "/storage/emulated/0"
+        assertEquals(
+            "/storage/emulated/0/projekty/a.md",
+            VaultPaths.storagePathOf(VaultPaths.EXTERNAL_STORAGE_AUTHORITY, "primary:projekty/a.md", null, storage),
+        )
+        assertEquals(
+            "/storage/emulated/0/projekty/a.md",
+            VaultPaths.storagePathOf("cz.example.files", null, "/root/storage/emulated/0/projekty/a.md", storage),
+        )
+        assertNull(VaultPaths.storagePathOf("cz.example.mail", null, "/attachment/42", storage))
+    }
+
+    @Test
+    fun suggestNoteName() {
+        assertEquals("Nákup", VaultPaths.suggestNoteName("Nákup", "cokoli"))
+        assertEquals("Nadpis textu", VaultPaths.suggestNoteName(null, "\n# Nadpis textu\nDalší řádek"))
+        assertEquals("a b c", VaultPaths.suggestNoteName(" ", "a/b:c"))
+        assertEquals("", VaultPaths.suggestNoteName(null, "\n\n"))
+        assertEquals(60, VaultPaths.suggestNoteName(null, "x".repeat(100)).length)
+    }
+
+    @Test
+    fun appendBlockAddsParagraph() {
+        assertEquals("text\n", VaultPaths.appendBlock("", "text"))
+        assertEquals("# Den\n\ntext\n", VaultPaths.appendBlock("# Den\n", "text\n"))
+        assertEquals("a  \n\nb\n", VaultPaths.appendBlock("a  \n\n\n", "b"))
+    }
+
+    @Test
+    fun normalizeText() {
+        assertEquals("a\nb\nc", VaultPaths.normalizeText("﻿a\r\nb\rc"))
+    }
+}

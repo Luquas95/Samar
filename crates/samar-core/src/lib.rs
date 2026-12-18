@@ -27,6 +27,7 @@ mod recent;
 pub mod rescue;
 mod session;
 pub mod settings;
+mod templates;
 mod text_format;
 mod timelog;
 mod tree;
@@ -44,12 +45,14 @@ pub use file_watch::{FileWatcher, watch_files};
 pub use fuzzy::{Match, fold_text, fuzzy_match, rank};
 pub use keymap::{Keymap, Shortcut};
 pub use module::{
-    Builtin, CommandSpec, Manifest, Module, ModuleCtx, ModuleEvent, Registry, Toggle,
+    BUILTIN as BUILTIN_MODULES, Builtin, CommandSpec, Manifest, Module, ModuleCtx, ModuleEvent,
+    Registry, Toggle, builtin_manifest, ids as module_ids, manifest_registry,
 };
 pub use path_list::PathList;
 pub use property_types::PropertyTypes;
 pub use recent::{RecentVaults, UiState};
 pub use session::{Conflict, ContentHash, External, NoteSession, SaveError};
+pub use templates::{TemplateError, read_template, template_names};
 pub use text_format::{TextFormat, normalized};
 pub use timelog::{
     TIMELOG_FILE, TaskTime, TimeEntry, TimeLog, WeekSummary, format_duration, weekday_index,

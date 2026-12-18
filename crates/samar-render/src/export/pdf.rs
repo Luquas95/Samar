@@ -18,8 +18,9 @@ use typst_layout::PagedDocument;
 
 use super::html::text_of;
 use super::{
-    CALLOUT, CALLOUT_END, ExportError, Images, MARK_CLOSE, MARK_OPEN, callout_at, callout_color,
-    callout_default_title, embed_width, events, image_extension, paper_theme, prepare,
+    CALLOUT, CALLOUT_END, CALLOUT_FOLDED, ExportError, Images, MARK_CLOSE, MARK_OPEN, callout_at,
+    callout_color, callout_default_title, embed_width, events, image_extension, paper_theme,
+    prepare,
 };
 use crate::math;
 use crate::mermaid;
@@ -88,7 +89,7 @@ fn string(text: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => {}
             '\t' => out.push_str("\\t"),
-            CALLOUT | CALLOUT_END => {}
+            CALLOUT | CALLOUT_END | CALLOUT_FOLDED => {}
             _ => out.push(c),
         }
     }

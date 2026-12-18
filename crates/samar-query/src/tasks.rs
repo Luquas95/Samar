@@ -25,12 +25,32 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashSet};
 
 use chrono::NaiveDate;
+use samar_core::TaskOptions;
 use samar_index::IndexedTask;
-use samar_md::{Priority, StatusKind, TaskStatuses, priority_emoji};
+use samar_md::{Priority, StatusKind, TaskStatus, TaskStatuses, priority_emoji};
 
 pub use dates::parse_date;
 pub use filter::{DateField, Filter};
 use filter::{filename, parse_filter, priority_rank, to_priority};
+
+/// Stavy úkolů vaultu: výchozí sada doplněná o `[[tasks.status]]` z nastavení. Stav
+/// s neznámým druhem se přeskočí a do `warnings` přibude varování. Bez `next` se hotový
+/// a zrušený stav přepne na ` `, ostatní na `x`. Společné pro desktop i Android.
+pub fn vault_statuses(options: &TaskOptions, warnings: &mut Vec<String>) -> TaskStatuses {
+    let custom: Vec<TaskStatus> = options
+        .statuses
+        .iter()
+        .filter_map(|def| {
+            let Some(kind) = StatusKind::parse(&def.kind) else {
+                warnings.push(format!("Úkoly: neznámý druh stavu „{}“.", def.kind));
+                return None;
+            };
+            let next = def.next.unwrap_or(if kind.is_closed() { ' ' } else { 'x' });
+            Some(TaskStatus::new(def.symbol, &def.name, kind, next))
+        })
+        .collect();
+    TaskStatuses::with(custom)
+}
 
 /// Kontext dotazu: dnešek, poznámka s blokem, stavy vaultu.
 #[derive(Debug, Clone, Copy)]

@@ -135,3 +135,56 @@ Uzavřou se, až Kotlin verze nahradí současnou (do té doby platí pro GameAc
 2. Úložiště: **přímé cesty s `MANAGE_EXTERNAL_STORAGE`** pro první verzi; rozhraní úložiště
    v jádru až s potřebou Google Play.
 3. Rozsah mobilní verze podle tabulky výše; vynechané funkce zůstanou na Androidu kódem.
+
+## Doplněk 2026-12-17
+
+Upřesnění po založení crate `samar-ffi` a aplikace v `android/`. Rozhodnutí výše se nemění.
+
+### `unsafe` na hranici JNI
+
+Exporty JNI v `crates/samar-ffi/src/exports.rs` mají `#[unsafe(no_mangle)]` a `extern "system"`,
+protože jinak je JVM nenajde. Jde o jediné místo s `unsafe` v celém workspace. Povolené je
+atributem `#[allow(unsafe_code)]` u každé funkce zvlášť, takže lint `unsafe_code = "deny"` hlídá
+zbytek crate dál a `[lints] workspace = true` zůstává beze změny. Těla exportů jen volají bezpečné
+API crate `jni` 0.22 (`EnvUnowned::with_env`) a funkce v `api/`. Blok `unsafe` v crate není.
+Panika se zachytí na hranici (`catch_unwind`) a změní se na výjimku Javy. Kdyby se workspace
+přepnul na `forbid`, exporty by nešly přeložit.
+
+### Skutečný tvar kontraktu
+
+Závazný popis je v `android/FFI.md` (verze kontraktu 1). Oproti náčrtu v oddílu „Rozhraní mezi
+Kotlinem a Rustem“:
+
+- **41 funkcí** jako statické metody `io.github.luquas95.samar.core.SamarCore`. Parametry jsou jen
+  `String`, `String?`, `Long`, `Int`, `Boolean` a `Float`. Výsledek je JSON v `String`, PNG
+  v `ByteArray`, handle v `Long`, nebo nic.
+- **Vault se otevírá cestou** (`openVault(root, cacheDir, globalConfig)`), ne deskriptorem nebo
+  URI, podle volby „přímé cesty“ výše. Handle je číslo z registru v Rustu, ne ukazatel. Neplatný
+  handle je chyba `invalid_handle`, ne pád.
+- **Chyby** jsou výjimka `SamarException` se zprávou `{"code","message"}`. Kódy jsou stálé a jen
+  přibývají.
+- **Pozice v textu jsou v UTF-16** (indexy `String` v Kotlinu), řádky od 0. Převod na bajty UTF-8
+  je jen v `samar-ffi` (`text.rs`).
+- **Jádro nečte hodiny.** Dnešek a čas posílá Kotlin (`YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS`).
+- `syncRun` nepotřebuje handle, aby ho mohl spustit WorkManager bez otevřeného vaultu.
+- **QuickJS** se do knihovny dostane přes `samar-template` (`{{js: … }}` v šablonách), bez Wasm
+  hostitele `samar-script`. Feature `js` crate `samar-ffi` (výchozí) jde vypnout
+  (`--no-default-features`), pokud by QuickJS zvětšoval knihovnu nebo komplikoval sestavení.
+  Šablony se skripty pak vrátí chybu skriptu, ostatní značky fungují.
+
+### Přesuny do jádra
+
+Aby desktop i Android počítaly totéž, přesunula se ze `samar-app` do jádra tato logika. Desktop
+volá přesunutou funkci a chová se stejně:
+
+| Co | Odkud | Kam |
+|---|---|---|
+| začátek období (den, týden od pondělí, měsíc) | `app/daily.rs::period_start` | `samar_core::Period::start` |
+| cesta periodické poznámky | `app/daily.rs::periodic_path` | `samar_template::periodic_path` (kvůli `format_date`) |
+| seznam a čtení šablon | `workspace.rs::template_names`, `read_template` | `samar_core::template_names`, `read_template` |
+| identita úložiště synchronizace | `app/sync.rs::remote_id` | `samar_sync::engine::remote_id` |
+| stavy úkolů vaultu z `[[tasks.status]]` | `app/tasks.rs::settings_of` | `samar_query::tasks::vault_statuses` |
+
+Stavy úkolů jsou v `samar-query`, ne v `samar-core`: potřebují typy `samar-md`, na kterém
+`samar-core` nezávisí. `samar-query` už na obou závisí. `samar-template` nově závisí na
+`samar-core` (`Period`, `PeriodicNotes`).

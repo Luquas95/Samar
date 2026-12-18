@@ -1,0 +1,524 @@
+# Plán práce: Android v Kotlinu (ADR 0051)
+
+Základ je hotový:
+
+- kontrakt `android/FFI.md` (61 funkcí);
+- crate `crates/samar-ffi`: infrastruktura a všech 61 těl;
+- obálky v Kotlinu (`core/`);
+- kostra Gradle;
+- téma, navigace a obrazovky balíků A–E.
+
+## Stav (2026-12-18)
+
+| Balík | Stav |
+|---|---|
+| R (Rust) | R1–R6 hotové, žádné tělo nevrací `not_implemented`; R0 hotové (fmt, clippy, testy na x86_64), R8 hotové (`cargo ndk` pro arm64-v8a, 61 exportů JNI v knihovně = 61 `external fun`) |
+| A (ui/vault) | ověřený na telefonu (výběr vaultu, strom, nová poznámka a složka, přejmenování s přepisem odkazů, přesun, koš s obnovou, smazáním natrvalo a vysypáním) |
+| B (ui/editor) | ověřený na telefonu (zvýraznění, lišta, zpět/znovu, ukládání, úkoly, odkazy, vlastnosti, hledání a nahrazení, šablona, mermaid, vzorce, obrázky, osnova, režim čtení, historie verzí, callouty, paleta, poslední poznámka); psaní diakritiky přes `adb` nejde ověřit |
+| C (ui/search) | ověřený na telefonu (rychlé přepínání, fulltext, zpětné odkazy, nepropojené zmínky, vlastnosti, tagy) |
+| D (ui/tasks) | ověřený na telefonu (pohledy, vlastní dotaz, dokončení i opakovaného úkolu, kalendář, denní poznámka se šablonou, vložení šablony s otázkou) |
+| E (ui/settings, ui/render, sync) | ověřený na telefonu (témata, volby editoru, domovská poznámka, nové poznámky, denní poznámky, moduly; obrazovka synchronizace jen s validací, bez skutečného serveru) |
+| Koordinace | dohody mezi balíky zapracované (viz níže), kontrola překladu čtením hotová |
+
+Zapracované dohody mezi balíky (sdílené soubory):
+
+- `FileProvider` `${applicationId}.files` (`res/xml/vault_file_paths.xml`); otevření přílohy
+  v jiné aplikaci je jedna funkce `ui/common/ExternalFiles.kt` pro strom i editor.
+- Výsledky mezi obrazovkami mají společné klíče `ui/navigation/NavResults.kt`
+  (`TEMPLATE_TEXT`, `TEMPLATE_CURSOR`: Vložit šablonu → editor; `NOTE_CHANGED`: Odkazy →
+  editor, ten poznámku načte znovu). Zapisuje se do `previousBackStackEntry`, čte z vlastního
+  `entry.savedStateHandle`.
+- Nová poznámka se šablonou vaultu: jedna funkce `ui/common/NewNotes.kt`
+  (`createNoteWithTemplate`) pro strom, odkaz v editoru i Odkazy.
+- `MainActivity`: příchozí intent mimo strom vrátí navigaci na `Route.Files`.
+- `SamarApplication.onCreate` naplánuje synchronizaci (`SyncServices.reschedule`).
+- Editor zapisuje otevřenou poznámku mezi nedávné (`ui/search/recordRecentNote`).
+- Nastavení zapomíná poslední vault přes `ui/vault/forgetLastVault`.
+- `PlaceholderScreen` je smazaný.
+
+První sestavení proběhlo 2026-12-17, poslední 2026-12-18 (61 exportů, po přeskládání na `main`):
+`./gradlew assembleDebug testDebugUnitTest lintDebug` projde (366 testů, lint bez chyb, 36 varování). Ruční testy na telefonu proběhly dva, viz oddíl níže. Návod je
+v `README.md`.
+
+## Ověření na telefonu (2026-12-18)
+
+Ladicí APK ze špičky větve nainstalované přes starou zkušební verzi (stejné ID balíku, bez
+odinstalace) na telefon s Androidem 15 (HyperOS, arm64). Testovací vault = kopie
+`fixtures/vault/` ve sdíleném úložišti, oprávnění „Přístup ke všem souborům“ přes `appops`.
+Snímky `screenshots/android-*.png`.
+
+Ověřeno na vlastní oči (snímek nebo obsah souboru): načtení `libsamar_ffi.so` bez pádu,
+studený start kolem 1,3–1,4 s (`am start -W`), výběr vaultu, strom (rozbalení, nová poznámka
+a složka, přejmenování s přepisem odkazů v 5 poznámkách, přesun, smazání do `.samar/trash`),
+editor (zvýraznění Markdownu, česká diakritika ve zobrazení, lišta B/I/H/odrážka/úkol/odkaz,
+pokračování seznamu Enterem, zpět/znovu, automatické uložení na disk, zaškrtnutí úkolu
+klepnutím s datem ✅, klepnutí na wikilink, odkaz na nadpis i neexistující poznámku s dialogem
+založení), panel vlastností (přidání vlastnosti se zapíše do frontmatteru), informace
+o poznámce, zpětné odkazy, rychlé přepínání, fulltext, hledání a nahrazení v poznámce, tagy,
+úkoly (pohledy, vlastní dotaz, dokončení opakovaného úkolu vloží novou instanci), kalendář
+a denní poznámka se šablonou, vložení šablony s otázkou, náhledy Mermaid, vzorců a obrázků,
+témata AMOLED a světlé, volby `editor.wrap`, `editor.autosave-delay`, `homepage`,
+`new-notes.location`/`folder` a složka denních poznámek (zápis do `config.toml`), validace
+adresy synchronizace (`http://` bez povolení odmítnuto, heslo mimo `config.toml`), tlačítko
+Zpět na všech obrazovkách, sdílený text (`ACTION_SEND`) připojený k denní poznámce,
+plynulost rolování poznámky s 1100 řádky (90. percentil 8 ms na snímek).
+
+Opraveno po testu: vzorce a diagramy roztažené na celou šířku (`DiagramView`), zamrznutí
+editoru u poznámky s více velkými náhledy (poměr výšky řádku pro každé místo zvlášť,
+`SlotRatios`), přílohy ve vloženém obrázku a odkazu (`linkAt` hledá soubor ve vaultu),
+matematika v řádku `<!-- TBLFM -->`, tlačítko „Zobrazit odkazy“ pod navigační lištou,
+výsledky hledání se jménem souboru, přesun poznámky bez přípony `.md`, uložení textové volby
+při odchodu z pole.
+
+Neověřeno nebo chybí: psaní diakritiky (`adb shell input text` ji neumí), skutečná
+synchronizace se serverem, obnovení procesu systémem, otočení obrazovky.
+
+### Druhý test na telefonu: dávka nových funkcí (2026-12-18 večer)
+
+Ladicí APK ze špičky větve po přeskládání na `main` (PR #274, #276), stejný telefon a testovací
+vault. Testovaly se jen nové a opravené funkce, ne celá aplikace. Snímky
+`screenshots/android-*.png` (kos, historie-*, osnova, rezim-cteni, cteni-callout-rozbaleny,
+moduly-*, editor-callouty, dva-vzorce-na-radku, paleta, odkazy-zalozky*, sdileni-vychozi-slozka,
+opakovani-cesky).
+
+Ověřeno na vlastní oči (snímek nebo obsah souboru):
+
+- **Koš**: smazání do `.samar/trash`, obnova (soubor zpět, otevře se), smazání natrvalo, vysypání
+  koše; čas smazání odpovídá skutečnému smazání.
+- **Historie verzí**: první uložení zapíše stav před úpravou a novou verzi, další po intervalu
+  5 minut; seznam se sekundami, náhled, rozdíl (−/+), obnova s potvrzením (soubor = stará verze)
+  a vrácení obnovy tlačítkem ↶ v editoru.
+- **Osnova**: skok na nadpis ve zdroji i ve čtení, klávesnice se neotevře.
+- **Režim čtení** (Liberation Sans jako aplikace): zaškrtnutí a zrušení úkolu se zapíše do
+  souboru (`✅ datum`), hotový úkol přeškrtnutý, wikilink otevře poznámku, tag přehled tagu,
+  callouty barevně (vnořené i sbalitelné `[!druh]-`, klepnutím se rozbalí), tabulky, kód se
+  zvýrazněním, vzorce, mermaid, obrázek PNG i SVG, embed poznámky, nadpisu i bloku; poznámka
+  s `samar-mode: reading` se otevře ke čtení. Webový odkaz jde podle kódu do prohlížeče
+  (`uriHandler.openUri`), na telefonu neotevřen.
+- **Moduly**: vypnutí Denních poznámek se ptá i na Kalendář, záložka Kalendář zmizí; vypnutá
+  Matematika = vzorce jako text ve zdroji i ve čtení; znovu zapnuto; seznam drží posun.
+- **Poslední poznámka**: po `force-stop` se otevře stejná poznámka na stejném místě; nastavená
+  domovská poznámka má přednost.
+- **Drobnosti**: Setext nadpis zvýrazněný, `🔁 every week on Monday, Friday` → „každý týden
+  v pondělí a pátek“, zaškrtávátko v editoru neotevře klávesnici, dva řádkové vzorce na jednom
+  řádku včetně jmenovatele zlomku.
+- **Sdílený text**: předvybraná a viditelná složka podle `new-notes.folder`, uložení vytvoří
+  poznámku.
+- **Callouty v editoru**: pruh a podklad podle druhu, štítek `[!druh]` čitelný.
+- **Paleta příkazů**: příkazy poznámky, filtr. **Export HTML/PDF**: soubor v `cache/shared`
+  (HTML 4 kB, PDF 37 kB s textem poznámky) a otevře se systémový výběr sdílení (dál neovládán).
+  **Vložení přílohy**: otevře se systémový výběr souborů (dál neovládán).
+- **Odkazy**: karta Zmínky, čtyři záložky na šířku bez zkrácení (počet pod názvem).
+- **Regrese B1–B8** z prvního testu drží (panel informací, výsledky hledání se jménem, uložení
+  textové volby při přesunu fokusu, velikost vzorců, náhled přílohy, řádek TBLFM, bez zamrznutí,
+  přesun s příponou).
+
+Opraveno po tomto testu (a znovu ověřeno na telefonu): čas smazání v koši (byl čas poslední
+úpravy, přesun ho nemění), písmo ve čtení (systémové písmo motivu místo Liberation Sans, bez
+tučného řezu), `samar-mode: reading` se nebral v úvahu, sbalitelné callouty ve čtení nešly sbalit,
+hotový úkol ve čtení nebyl přeškrtnutý, verze ve stejné minutě nešly rozlišit, obnova posunu
+poslední poznámky (kotva se četla dřív, než ji načtení zapsalo), oříznutý jmenovatel řádkového
+zlomku (okraje řádku vzorce podle obrysu), předvybraná složka sdílení mimo viditelnou část,
+nečitelný štítek `[!druh]` v editoru (podklad místo barvy textu), zkrácené záložky Odkazů.
+Seznam modulů drží posun i při krátkém znovunačtení po přepnutí.
+
+Neověřeno: vložení vybraného souboru a odeslání exportu do jiné aplikace (cizí okna se
+neovládala), psaní diakritiky, skutečná synchronizace, otočení obrazovky. Známé drobnosti:
+syrové HTML Highlightru (`<mark style>`) se ve čtení ukáže jako text (jádro syrové HTML záměrně
+nepouští, PDF ho vykreslí); zaškrtávátka ve čtení se po některých překresleních kreslí jako
+emoji ✅ (příčina nenalezena, funkčně bez vlivu); sbalitelný callout se po překreslení stránky
+(např. zaškrtnutí úkolu) zase sbalí.
+
+Práce se dělí na **balík R** (Rust) a **balíky A–E** (Kotlin). Balíky vlastní **disjunktní
+soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.
+
+## Funkce desktopu × Android
+
+Stav kódu na větvi k 2026-12-18. **Hotovo** = funkce je v aplikaci pro Android; položky
+označené * přibyly v dávce 2026-12-18 a jsou ověřené na telefonu (viz „Druhý test na telefonu“
+výše; vložení vybrané přílohy a odeslání exportu jen po otevření systémového okna). **Částečně** = jen část funkce desktopu. **Chybí** = na Androidu není, s důvodem.
+Vypnutý modul (Nastavení → Moduly*) se na Androidu nevykresluje ani nenabízí.
+
+| Funkce desktopu (modul) | Android | Poznámka |
+|---|---|---|
+| Strom souborů, nová poznámka/složka, přejmenování s odkazy, přesun, koš | hotovo | |
+| Koš: seznam, obnova, smazání natrvalo | hotovo* | jen `.samar/trash`, koš systému Android nemá |
+| Historie verzí (`history`): seznam, náhled, rozdíl, obnova, historie smazaných | hotovo* | verze se zapisuje po uložení z aplikace |
+| Editor Live Preview: zvýraznění, nadpisy (i Setext*), seznamy, úkoly, odkazy, obrázky | hotovo | Setext doplněn* |
+| Callouty v editoru | částečně* | pruh, podklad a barevný titulek podle typu; bez sbalování a ikon |
+| Režim čtení (přepínač zdroj/čtení) | hotovo* | WebView s HTML z jádra; klikací úkoly, odkazy, wikilinky, tagy |
+| Osnova (`outline`) se skokem na nadpis | hotovo* | v editoru i ve čtení |
+| Obsah (`toc`) | částečně | blok se vykreslí ve čtení*, v editoru zůstává zdroj |
+| Vzorce (`math`), diagramy (`mermaid`) | hotovo | dva řádkové vzorce na řádku vedle sebe* |
+| Tabulky (`tables`) | částečně | zvýraznění a vložení tabulky; bez editoru buněk a vzorců TBLFM |
+| Vlastnosti (`properties`) | hotovo | |
+| Tagy (`tags`): přehled a poznámky s tagem | hotovo | |
+| Zpětné odkazy, odchozí odkazy, nepropojené zmínky | hotovo | zmínky* |
+| Rychlé přepínání, fulltext | hotovo | |
+| Paleta příkazů | hotovo* | jen příkazy, které Android má |
+| Úkoly (`tasks`, `task-views`): přepnutí, dotazy, pohledy | hotovo | opakování česky* |
+| Denní a periodické poznámky (`daily-notes`), kalendář (`calendar`) | hotovo | |
+| Šablony (`templates`) včetně otázek a `{{js:}}` | hotovo | |
+| Vložení obrázku nebo přílohy | hotovo* | ze systémového výběru souborů; vložení ze schránky chybí |
+| Export a sdílení (`export`): text, HTML, PDF | hotovo* | sdílení přes systém; tisk chybí |
+| Synchronizace (`sync`) | hotovo | proti skutečnému serveru na telefonu neověřené |
+| Nastavení podle schématu, moduly | hotovo | moduly* |
+| Domovská poznámka, poslední poznámka po spuštění | hotovo | poslední poznámka a pozice* |
+| Lišta úprav (`edit-toolbar`) | hotovo | |
+| Počet slov (`word-count`) | hotovo | v informacích o poznámce |
+| Zvýrazňovač (`highlightr`) | částečně | zvýraznění `==…==` a barvy; bez palety barev |
+| Náhled odkazu (`link-preview`) | chybí | na dotykovém displeji není najetí myší; nahrazuje ho otevření odkazu |
+| Plátno (`canvas`), Excalidraw, draw.io | chybí | vlastní kreslicí plochy, velký samostatný úkol |
+| Mapa (`map`), časová osa, sloupce, statblock, Kanban | chybí | bloky vyžadují vlastní vykreslení nebo skripty; v režimu čtení se ukáže upozornění se zdrojem |
+| Graf (`graph`) | chybí | vyžaduje vlastní vykreslení grafu a gesta |
+| Skripty, deklarativní bloky, rozšíření, Jira | chybí | běh skriptů s UI na Androidu není navržený |
+| Agent (`agent`) | chybí | integrace s nástroji desktopu |
+| Import médií, importer | chybí | importy z jiných aplikací jsou navázané na desktop |
+| Čtečka (`reader`) | chybí | samostatný prohlížeč dokumentů |
+| Linter, úpravy metadat, skladatel poznámek, poznámky složek | chybí | nízká priorita, každá je samostatná obrazovka |
+| Lupa, sbalování, kontrola pravopisu, výběrová a poznámková lišta, emoji | chybí | na Androidu je řeší systém (gesta, klávesnice) nebo nejsou potřeba |
+
+## Pravidla pro všechny balíky
+
+### Vlastnictví souborů
+
+- Každý balík mění jen soubory, které vlastní (tabulky níže). Nové soubory zakládá jen ve
+  svých adresářích.
+- **Sdílené soubory** mění jen koordinátor. Potřebuje-li balík změnu sdíleného souboru
+  (nový cíl navigace, nová služba v `SamarApplication`, nové pole kontraktu), napíše ji do
+  svého výstupu jako požadavek a nemění ji sám.
+
+| Sdílený soubor | Obsah |
+|---|---|
+| `android/FFI.md`, `core/*` | kontrakt a obálky jádra |
+| `MainActivity.kt`, `SamarApplication.kt`, `IncomingIntent.kt` | aktivita, služby, příchozí intenty |
+| `ui/navigation/Routes.kt` | všechny cíle navigace |
+| `ui/theme/*` | barvy, téma, písmo, `ThemeModeStore` |
+| `ui/common/*` | `hintOf` (chybové rady), `openExternally`, `createNoteWithTemplate` |
+| `ui/navigation/NavResults.kt` | klíče výsledků mezi obrazovkami |
+| `res/values/strings.xml`, `themes.xml`, `colors.xml`, `AndroidManifest.xml` | sdílené zdroje |
+| `build.gradle.kts`, `app/build.gradle.kts`, `gradle/libs.versions.toml` | sestavení a závislosti |
+
+### Navigace
+
+- Každý balík má svou funkci `NavGraphBuilder.<x>Graph(navController)` v souboru
+  `ui/<x>/<X>Navigation.kt`. Funkce jsou už zaregistrované v `MainActivity`.
+- Balík mění jen tělo své funkce.
+- Na cizí obrazovku se jde přes `navController.navigate(Route.X(...))`. Parametry se čtou
+  přes `entry.toRoute<Route.X>()`.
+
+### Texty
+
+- Každý balík má vlastní `res/values/strings_<balík>.xml` a jména s předponou balíku
+  (`vault_`, `editor_`, `search_`, `tasks_`, `settings_`).
+- Společné texty (`action_*`, `error_*`) jsou v `strings.xml`.
+- Vše česky. Žádné texty natvrdo v kódu.
+
+### Jádro
+
+- Volá se jen přes `VaultRepository` (z `samarApp().vaultManager.current`) a `CoreTools`.
+  `SamarCore` se přímo nevolá.
+- Chyby jsou vždy `SamarException`. Ukazuje se `message`, k ní případně rada `hintOf(e)`.
+  Funkce, které vracejí `not_implemented`, se v UI zobrazí, ale ohlásí „zatím není hotové“.
+
+### Stav, téma, kvalita
+
+- Stav obrazovky drží `ViewModel` (`lifecycle-viewmodel-compose`) se `StateFlow`. Služby se
+  berou z `SamarApplication` (bez knihovny DI).
+- Téma: barvy přes `MaterialTheme.colorScheme` a `LocalSamarPalette` (syntaxe, čáry). Žádné
+  šedé plochy: panely se oddělují čarou `palette.border` (`docs/DESIGN.md`).
+- Dotykové cíle nejméně 48 dp (ADR 0039).
+- Žádné nové závislosti bez koordinátora. Jen licence Apache-2.0.
+- Testy: čistá logika (převody, stav ViewModelu s falešným repozitářem) v `src/test/`,
+  v adresáři balíku (`src/test/java/io/github/luquas95/samar/ui/<x>/`).
+- Na slabém stroji se nesestavuje paralelně. Sestavení a ruční test na zařízení dělá
+  koordinátor, ne balíky.
+
+## Balík R: jádro v Rustu (`crates/samar-ffi` a přesuny v jádru)
+
+Vlastní: `crates/samar-ffi/**`. V dohodnutém rozsahu (R1–R3) také přesuny ze `samar-app` do
+`samar-core`, `samar-template` a `samar-sync`, a to tak, aby desktop jen volal přesunutou
+funkci a choval se stejně.
+
+| Úkol | Obsah |
+|---|---|
+| **R0** | První sestavení a oprava překladu: `cargo build -p samar-ffi`, `cargo clippy -p samar-ffi --all-targets -- -D warnings`, `cargo test -p samar-ffi`, `cargo fmt --all`. Rizika jsou v oddílu „Rizika překladu“ níže. |
+| **R1** | Periodické poznámky. Přesunout `period_start` a `periodic_path` ze `crates/samar-app/src/app/daily.rs` do jádra (`samar_core::Period::start`, `samar_core::periodic_path`, případně do `samar-template`, pokud cesta používá `format_date`). Doplnit těla `periodicNote` a `periodicMonth` (`api/templates.rs`). Kalendář = existující soubory dnů, týdnů a měsíce. |
+| **R2** | Šablony. Přesunout `template_names` a `read_template` z `crates/samar-app/src/workspace.rs` do `samar-core` (složka šablon z `VaultConfig`). Doplnit těla `listTemplates`, `templateQuestions` (`samar_template::questions`, `Question::key`) a `renderTemplate` (`samar_template::render`, `Context { path, now }`, kurzor z bajtů na UTF-16 přes `text::utf16_at`). |
+| **R3** | Synchronizace. Přesunout `remote_id` (prvních 8 bajtů SHA-256 oříznuté URL, hex) z `crates/samar-app/src/app/sync.rs` do `samar-sync`. Doplnit `syncRun` (`api/sync.rs`) postupem jako `app/sync.rs::run`: `WebDav::new(url, user, password, allow_http)`, `Cipher::new` při `passphrase`, `engine::is_first_run`. Při prvním běhu bez `firstApproved` vynutit `dry_run`. `engine::sync(...)` → `SyncReportDto`. Chyba `String` → `ErrorCode::Sync`. |
+| **R4** | Zvážit feature `js` v `samar-template`, aby šlo QuickJS (`samar-script`) vynechat, pokud zvětší `.so` nebo komplikuje cargo-ndk. Výchozí stav je QuickJS zapnutý: šablony s JS mají fungovat i na Androidu. |
+| **R5** | `highlight`: bloky `$$…$$` přes víc řádků do `blocks` (`kind: "math"`). Teď se hlásí jen ohrazené bloky ```` ```math ````. |
+| **R6** | Sjednotit `api/tasks.rs::statuses_of` s desktopem (`samar-app/src/app/tasks.rs::settings_of`). Teď je to kopie: přesunout do `samar-core` a volat z obou. |
+| **R7** | Dodatek k ADR 0051 o `unsafe` na hranici JNI (text v `FFI.md`, oddíl „Výjimka z pravidla `unsafe_code`“) a záznam crate `samar-ffi` do `docs/ARCHITECTURE.md`. Dokumentace je mimo `android/`, takže je potřeba souhlas koordinátora. |
+| **R8** | Sestavení pro Android: `cargo install cargo-ndk` a `rustup target add aarch64-linux-android` (na stroji zatím chybí), `./gradlew :app:cargoNdk` → `app/src/main/jniLibs/arm64-v8a/libsamar_ffi.so`. Ověřit, že `rusqlite` (bundled), `syntect` a `rquickjs` se přeloží s NDK 28. |
+
+Hotovo, když:
+
+- projde fmt, clippy (`-D warnings`) a testy celého workspace;
+- desktop se chová stejně;
+- žádné tělo nevrací `not_implemented`;
+- tvary JSON odpovídají `FFI.md` (změnu tvaru hlásit koordinátorovi, ne měnit potichu).
+
+Dotčené funkce kontraktu: všechny. Hlavně 18 (R5), 32–36 (R1, R2) a 39 (R3).
+
+## Balík A: vault, oprávnění, strom souborů (`ui/vault`)
+
+Vlastní:
+
+- `ui/vault/**` (včetně `VaultNavigation.kt`);
+- `res/values/strings_vault.xml`;
+- `src/test/java/io/github/luquas95/samar/ui/vault/**`.
+
+Cíle: `Route.VaultPicker`, `Route.Files`.
+
+Funkce: `VaultManager.open/close`, `vaultInfo`, `syncIndex`, `tree`, `listFolders`,
+`createNote`, `createFolder`, `planRename`, `renameEntry`, `trashEntry`, `checkExternal`.
+
+Obsah:
+
+- **Oprávnění**: na API 30+ `Environment.isExternalStorageManager()`, jinak výzva přes
+  `Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`. Na API 26–29 runtime oprávnění
+  `READ/WRITE_EXTERNAL_STORAGE`. Bez oprávnění je vysvětlující obrazovka.
+- **Výběr vaultu**: naposledy otevřené vaulty (SharedPreferences `vaults`), výběr složky
+  (procházení `Environment.getExternalStorageDirectory()` přímými cestami), založení nové
+  složky. Po otevření `navigate(Route.Files) { popUpTo(Route.VaultPicker) { inclusive = true } }`.
+  Při startu se otevře naposledy použitý vault.
+- **Strom**: rozbalování (`expanded` drží ViewModel a ukládá ho), řazení, ikony podle `kind`.
+  Klepnutí na poznámku → `Route.Editor(path)`. Dlouhé podržení → menu (nová poznámka nebo
+  složka, přejmenovat nebo přesunout s dialogem z `planRename`, smazat do koše). Panel s cestou
+  ke Hledání, Úkolům, Kalendáři a Nastavení (navigace na cíle balíků C, D, E).
+- **Návrat do aplikace** (`ON_RESUME`): `syncIndex()` a obnovení stromu.
+- **Příchozí intenty** (`IncomingIntents.pending`):
+  - `OpenFile` s `file://` nebo cestou uvnitř vaultu → `Route.Editor`;
+  - `content://` → zkopírovat do vaultu (dialog cíle) a otevřít;
+  - `SharedText` → nová poznámka s textem (dialog: nová poznámka, nebo připojit k denní poznámce
+    přes `periodicNote`).
+  - Po zpracování `IncomingIntents.consume()`.
+
+Hotovo, když:
+
+- vault jde vybrat, otevřít a po restartu se znovu otevře;
+- strom odpovídá disku, operace se soubory fungují včetně přepisu odkazů;
+- bez oprávnění aplikace nespadne;
+- sdílený text a soubor `.md` z jiné aplikace se otevřou.
+
+## Balík B: editor (`ui/editor`)
+
+Vlastní:
+
+- `ui/editor/**` (včetně `EditorNavigation.kt`);
+- `res/values/strings_editor.xml`;
+- testy `…/ui/editor/**`.
+
+Cíl: `Route.Editor(path, line)`.
+
+Funkce:
+
+- `readNote`, `saveNote`, `checkExternal`;
+- `CoreTools.highlight`, `completionAt`, `properties`, `setProperty`;
+- `suggestLinks`, `suggestTags`, `linkAt`, `toggleTask`;
+- z balíku E komponenty `MermaidImage` a `MathImage` (`ui/render/DiagramImage.kt`, signatury
+  jsou pevné).
+
+Obsah:
+
+- **Editor textu**: `BasicTextField` s `TextFieldState` a `OutputTransformation` /
+  `VisualTransformation` ze `spans`, `fills`, `tints`, `tags` a `lines` (velikost nadpisů,
+  tlumené značky, barvy tagů). Zvýraznění na `Dispatchers.Default` s debounce (~150 ms). Pozice
+  jsou UTF-16, takže se na `AnnotatedString` mapují přímo.
+- **Ukládání**: automaticky po pauze v psaní a při `ON_PAUSE`. Konflikt (`saved = false`) →
+  dialog „Přepsat / Načíst znovu“. `checkExternal` při `ON_RESUME`.
+- **Panel nástrojů nad klávesnicí**: tučné, kurzíva, odkaz `[[`, tag, úkol, nadpis, odsazení.
+  Úpravy jsou čistě v Kotlinu, nebo přes `TextEdit`.
+- **Doplňování**: `completionAt` po každé změně kurzoru, seznam návrhů nad klávesnicí, vložení
+  přes `replaceStart..replaceEnd`.
+- **Zaškrtávání úkolů**: klepnutí na `lines[].task` (rozsah) → `toggleTask` → použít `TextEdit`.
+- **Odkazy**: klepnutí na odkaz (`linkAt`):
+  - `resolved` → `Route.Editor(resolved)`;
+  - `external` → prohlížeč;
+  - neexistující cíl → nabídnout založení (`createNote`).
+- **Vlastnosti**: panel nad textem z `properties` (editace podle `kind`, `setProperty`). Při
+  `valid = false` ukázat frontmatter jako text.
+- **Obrázky**: `blocks` (mermaid, math) a `math` (řádkové) přes `MermaidImage`/`MathImage`
+  pod blokem nebo místo něj, mimo řádek s kurzorem. Embed obrázku `![[obr.png]]` jako náhled
+  (`BitmapFactory` z cesty ve vaultu).
+- Menu poznámky: Odkazy (`Route.Links(path)`), Vložit šablonu (`Route.InsertTemplate(path)`).
+  Po návratu z `InsertTemplate` se text načte znovu (výsledek přes `savedStateHandle`, klíč
+  `template_text`; dohoda s balíkem D).
+- `Route.Editor.line` → posun na řádek.
+
+Hotovo, když:
+
+- poznámka se otevře, zvýrazní, upraví a uloží bez ztráty dat;
+- konflikt se ohlásí;
+- doplňování, zaškrtávání, odkazy a vlastnosti fungují;
+- diagramy se ukážou (s balíkem E);
+- psaní je plynulé u poznámky s 2000 řádky.
+
+## Balík C: hledání, odkazy, tagy (`ui/search`)
+
+Vlastní:
+
+- `ui/search/**` (včetně `SearchNavigation.kt`);
+- `res/values/strings_search.xml`;
+- testy `…/ui/search/**`.
+
+Cíle: `Route.QuickSwitch`, `Route.Search`, `Route.Links(path)`, `Route.Tags(tag)`.
+
+Funkce: `quickSwitch`, `search`, `backlinks`, `outgoingLinks`, `tags`, `notesWithTag`.
+
+Obsah:
+
+- **Rychlé přepínání**: pole s okamžitými výsledky (debounce ~80 ms). Zvýraznění znaků podle
+  `positions`. Enter nebo klepnutí → `Route.Editor`. Prázdný dotaz → naposledy otevřené
+  poznámky (vlastní seznam v SharedPreferences `recent`; zapisuje ho balík C, když se z něj
+  otevírá).
+- **Hledání**: fulltext, úryvek se zvýrazněním `[…]` (převést na `AnnotatedString`). Klepnutí
+  → `Route.Editor(path)`.
+- **Odkazy**: dvě karty (zpětné, odchozí). Zpětné s úryvkem → `Route.Editor(path, line)`.
+  Neexistující cíle odchozích odkazů jsou označené. Přílohy jsou odlišené.
+- **Tagy**: strom tagů (`a/b` vnořeně) s počty. Klepnutí → seznam poznámek (`notesWithTag`).
+  `Route.Tags(tag)` otevře rovnou seznam.
+
+Hotovo, když:
+
+- všechna čtyři zobrazení fungují nad skutečným vaultem;
+- hledání nezasekne UI;
+- prázdné stavy mají text.
+
+## Balík D: úkoly, kalendář, šablony (`ui/tasks`)
+
+Vlastní:
+
+- `ui/tasks/**` (včetně `TasksNavigation.kt`);
+- `res/values/strings_tasks.xml`;
+- testy `…/ui/tasks/**`.
+
+Cíle: `Route.Tasks`, `Route.Calendar`, `Route.InsertTemplate(path)`.
+
+Funkce:
+
+- `runTaskQuery`, `toggleTaskInFile`, `vaultInfo` (`taskStatuses`);
+- `periodicNote`, `periodicMonth`;
+- `listTemplates`, `templateQuestions`, `renderTemplate`;
+- `createNote`, `readNote`, `saveNote`.
+
+Obsah:
+
+- **Úkoly**: přednastavené pohledy jako dotazy (Dnes, Nadcházející, Bez data, Vše nehotové)
+  plus vlastní dotaz. Skupiny (`groups[].names`), úkol s termíny a prioritou. Zaškrtnutí →
+  `toggleTaskInFile(path, line, task.text)`. Při `changed` dotaz obnovit. Klepnutí na úkol →
+  `Route.Editor(path, line)`. Chyby dotazu (`errors`) ukázat.
+- **Kalendář**: měsíc s tečkami dnů (`periodicMonth`), týdny a měsíc. Klepnutí na den →
+  `periodicNote(DAY, date)`:
+  - existuje → `Route.Editor(path)`;
+  - neexistuje → `createNote` + šablona (`renderTemplate`, otázky přes dialog) + `saveNote`
+    → editor.
+  - Tlačítka „Dnešní / tento týden / tento měsíc“.
+- **Vložit šablonu**: seznam šablon → otázky (`templateQuestions`: prompt = textové pole,
+  select = výběr) → `renderTemplate` → výsledek zpět editoru přes
+  `navController.previousBackStackEntry?.savedStateHandle["template_text"] = text` (a
+  `template_cursor`), pak `popBackStack()`.
+- `not_implemented` (do R1/R2) → obrazovka ukáže hlášku, nepadá.
+
+Hotovo, když:
+
+- úkoly z celého vaultu jdou filtrovat a zaškrtávat;
+- kalendář otevírá a zakládá denní poznámky se šablonou;
+- šablona s otázkami se vloží do editoru.
+
+## Balík E: nastavení, synchronizace, vykreslení (`ui/settings`, `ui/render`, `sync`)
+
+Vlastní:
+
+- `ui/settings/**` (včetně `SettingsNavigation.kt`);
+- `ui/render/**` (včetně `DiagramImage.kt`, signatury `MermaidImage`/`MathImage` se nemění);
+- `sync/**` (balík `io.github.luquas95.samar.sync`);
+- `res/values/strings_settings.xml`;
+- testy `…/ui/settings/**`, `…/sync/**`.
+
+Cíle: `Route.Settings`, `Route.Sync`.
+
+Funkce:
+
+- `readConfig`, `writeSetting`, `vaultInfo` (`warnings`);
+- `CoreTools.syncRun`, `renderMermaid`, `renderMath`;
+- po synchronizaci `syncIndex` u otevřeného vaultu.
+
+Obsah:
+
+- **Nastavení**: schéma voleb pro mobil v Kotlinu (seznam `SettingSpec(key, scope, typ,
+  popisek, výchozí)`; podle ADR 0010 se UI generuje ze schématu).
+  - Volby: téma (`ThemeModeStore`, ne config), úkoly (`tasks.done-date`, `tasks.created-date`,
+    …), denní poznámky (`daily.*`), šablony (`templates.folder`), synchronizace.
+  - Hodnoty se čtou z `readConfig(MERGED)` a zapisují do `VAULT` nebo `GLOBAL` podle schématu.
+  - Varování z `writeSetting` se ukáží.
+  - Přesná jména klíčů jsou v `crates/samar-core/src/settings.rs` a
+    `crates/samar-app/src/app/modules.rs` (jen čtení).
+- **Synchronizace**:
+  - Údaje: URL a uživatel v `GLOBAL` (`sync.url`, `sync.user`, `sync.allow-http`,
+    `sync.encrypt`, `interval`). Heslo a heslo šifrování v Android Keystore (AES-GCM klíč
+    v `AndroidKeyStore`, šifrovaný text v SharedPreferences `sync_secrets`). Nikdy ne
+    v config.toml.
+  - `SyncWorker` (`CoroutineWorker`, `NetworkType.CONNECTED`), periodicky podle intervalu
+    (minimum WorkManageru 15 min) a ručně „Synchronizovat teď“.
+  - První běh: `dryRun` → ukázat plán → potvrzení → `firstApproved = true`.
+  - `heldDeletes` → dotaz → `confirmedDeletes`.
+  - Výsledek a konflikty ukázat (notifikace, bez nového oprávnění jen v aplikaci).
+  - Po běhu `vaultManager.current.value?.syncIndex()`.
+- **Vykreslení**: `MermaidImage`/`MathImage` v `ui/render/DiagramImage.kt`:
+  - `CoreTools.render*` na pozadí, PNG → `ImageBitmap` (`BitmapFactory.decodeByteArray`);
+  - LRU cache v paměti podle (zdroj, téma, měřítko, barva);
+  - chyba `render` → zdroj se zprávou;
+  - barvy podle `LocalSamarPalette` (`isDark`, `fg.toArgb()`).
+
+Hotovo, když:
+
+- nastavení se uloží do správné vrstvy a projeví se (např. datum dokončení úkolu);
+- synchronizace proti testovacímu serveru WebDAV proběhne včetně prvního potvrzení;
+- heslo není v žádném souboru v čitelné podobě;
+- diagram i vzorec se vykreslí v obou tématech.
+
+## Pořadí a závislosti
+
+- A–E mohou začít hned. Obrazovky jdou psát proti kontraktu: dokud chybí `.so`, ohlásí
+  `coreCall` chybu `INTERNAL` „Knihovna jádra chybí“, nepadají.
+- R0 a R8 jsou první předpoklad pro test na zařízení.
+- D potřebuje R1 a R2. E (synchronizace) potřebuje R3.
+- B používá komponenty z E. Do jejich dokončení ukazují zdroj jako text.
+
+## Rizika překladu (historické, před prvním sestavením 2026-12-17)
+
+Rust (`crates/samar-ffi`), řeší R0:
+
+- **API `jni` 0.22.4** v `src/bridge.rs` (ověřené čtením zdrojů v registru, ne překladem):
+  - `EnvUnowned::with_env(...).resolve::<ThrowRuntimeExAndDefault>()`: meze `T: Default`
+    a `E: std::error::Error`, životnosti `'local` v uzávěrech;
+  - `throw_new(jni_str!(…), JNIString)`;
+  - `JString::from_str`, `byte_array_from_slice`;
+  - import traitu `jni::refs::Reference` kvůli `is_null()`.
+- Uzávěry v `exports.rs` (`|_env|` / `|env|`) a předávání `&mut Env` do pomocníků, které berou
+  `&Env`.
+- `let`-chains (edice 2024) v `api/notes.rs`.
+- Předpoklady v testech: pozice fuzzy hledání (`[9,10,11,12]`), přesný text z `set_property`,
+  skupiny dotazu úkolů, rozsah úpravy v testu `toggle_task`.
+- `rustfmt` se ještě nespouštěl.
+- Lint `missing_debug_implementations` u veřejných typů a `unused_qualifications`.
+
+Kotlin a Gradle, ověří koordinátor prvním `./gradlew :app:assembleDebug -Psamar.skipCargo=true`:
+
+- **DSL AGP 9.5** (vestavěný Kotlin bez pluginu `kotlin-android`):
+  - `compileSdk { version = release(36) }`;
+  - `tasks.withType<KotlinCompile>` s `compilerOptions.jvmTarget`;
+  - úloha `Exec` `cargoNdk` (konfigurační cache).
+- **Zdroje**:
+  - `res/font/*.ttf` (jména souborů jen malá písmena a podtržítka);
+  - `mipmap-anydpi-v26/ic_launcher.xml` odkazuje na `@mipmap/ic_launcher_popredi` jen
+    v `xxxhdpi` (pro minSdk 26 chybí fallback pro hustoty bez adaptivní ikony, je to jen
+    varování).
+- **Manifest**: `tools:ignore="ScopedStorage"`, `pathPattern` u intent filtrů.
+- **Kotlin**:
+  - `Models.kt`: `PropertyKind` je výčet s parametrem konstruktoru a `@SerialName`;
+  - `Task.display` má výchozí hodnotu `= title`;
+  - `SamarException`: sekundární konstruktor deleguje přes soukromý konstruktor.
+- Navigation 2.10 type-safe `composable<Route.X>` s `sealed interface` a `data object`.

@@ -1,0 +1,490 @@
+package io.github.luquas95.samar.core
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+// Datové tvary hranice s jádrem v Rustu. Zrcadlí `crates/samar-ffi/src/dto.rs` a `android/FFI.md`.
+// Pozice v textu jsou v UTF-16 (indexy String), řádky od 0. Výčty mají výchozí hodnotu UNKNOWN,
+// aby novější jádro s novou hodnotou aplikaci neshodilo (CoreJson.coerceInputValues).
+
+// --- Vault a index ------------------------------------------------------------------------------
+
+@Serializable
+data class VersionInfo(val contract: Int, val core: String)
+
+@Serializable
+data class VaultInfo(
+    val name: String,
+    val root: String,
+    val warnings: List<String> = emptyList(),
+    val taskStatuses: List<TaskStatus> = emptyList(),
+)
+
+@Serializable
+enum class StatusKind {
+    @SerialName("todo") TODO,
+    @SerialName("in-progress") IN_PROGRESS,
+    @SerialName("done") DONE,
+    @SerialName("cancelled") CANCELLED,
+    @SerialName("non-task") NON_TASK,
+    UNKNOWN,
+}
+
+/** Stav úkolu; [symbol] a [next] jsou vždy jeden znak. */
+@Serializable
+data class TaskStatus(
+    val symbol: String,
+    val name: String,
+    val kind: StatusKind = StatusKind.UNKNOWN,
+    val next: String,
+)
+
+@Serializable
+data class IndexReport(val added: Int, val updated: Int, val removed: Int, val unchanged: Int)
+
+/** Řazení stromu; [wire] je hodnota pro jádro. */
+enum class TreeSort(val wire: String) {
+    NAME_ASC("name-asc"),
+    NAME_DESC("name-desc"),
+    MODIFIED("modified"),
+}
+
+@Serializable
+enum class EntryKind {
+    @SerialName("folder") FOLDER,
+    @SerialName("note") NOTE,
+    @SerialName("document") DOCUMENT,
+    @SerialName("attachment") ATTACHMENT,
+    UNKNOWN,
+}
+
+/** Řádek stromu v pořadí zobrazení. Obsah složky je jen u rozbalených. */
+@Serializable
+data class TreeEntry(
+    val path: String,
+    val name: String,
+    val depth: Int,
+    val kind: EntryKind = EntryKind.UNKNOWN,
+)
+
+// --- Poznámky -----------------------------------------------------------------------------------
+
+/** Text poznámky (konce řádků `\n`, bez BOM; podobu souboru si drží jádro). */
+@Serializable
+data class NoteContent(val path: String, val text: String, val bom: Boolean, val crlf: Boolean)
+
+@Serializable
+enum class ExternalState {
+    @SerialName("unchanged") UNCHANGED,
+    @SerialName("modified") MODIFIED,
+    @SerialName("deleted") DELETED,
+    UNKNOWN,
+}
+
+/** Výsledek uložení: [saved] = false při konfliktu ([conflict] = MODIFIED/DELETED). */
+@Serializable
+data class SaveResult(val saved: Boolean, val conflict: ExternalState? = null)
+
+/**
+ * Volby editoru ze sloučeného nastavení (`editorOptions`), už ořezané do mezí:
+ * [indent] 0–8 (0 = tabulátor), [autosaveDelayMs] 200–60000.
+ */
+@Serializable
+data class EditorOptions(val indent: Int = 0, val wrap: Boolean = true, val autosaveDelayMs: Long = 1000)
+
+/** Nová poznámka a šablona, která k ní patří podle pravidel vaultu (Kotlin ji může vyplnit). */
+@Serializable
+data class CreatedNote(val path: String, val template: String? = null)
+
+@Serializable
+data class RenamePlan(
+    val from: String,
+    val to: String,
+    val changedNotes: List<String> = emptyList(),
+    val ambiguous: List<String> = emptyList(),
+)
+
+/** Po přejmenování: poznámky s přepsanými odkazy (otevřené je potřeba načíst znovu). */
+@Serializable
+data class RenameResult(val updated: List<String> = emptyList())
+
+// --- Hledání ------------------------------------------------------------------------------------
+
+/** Výsledek rychlého přepínání; [positions] = nalezené znaky v [path]. */
+@Serializable
+data class SwitchHit(val path: String, val title: String, val score: Int, val positions: List<Int> = emptyList())
+
+/** Výsledek fulltextu; nalezená slova jsou ve [snippet] v `[hranatých závorkách]`. */
+@Serializable
+data class SearchHit(val path: String, val title: String, val snippet: String)
+
+// --- Editor -------------------------------------------------------------------------------------
+
+/**
+ * Úsek se stylem. [style]: `text` (jen tučně/kurzívou), `marker`, `heading`, `quote`, `code`,
+ * `link`, `tag`, `highlight`, `comment`, `strike`, `frontmatter`, `footnote`, `task-meta`,
+ * `token-keyword`, `token-function`, `token-type`, `token-constant`, `token-number`,
+ * `token-string`, `token-comment`, `token-operator`, `token-property`, `token-variable`.
+ * Neznámý styl kreslit jako obyčejný text.
+ */
+@Serializable
+data class StyledSpan(val start: Int, val end: Int, val style: String, val bold: Boolean, val italic: Boolean)
+
+/** Podbarvení nebo barva textu; [color] = `#RRGGBBAA`, `null` = výchozí zvýraznění tématu. */
+@Serializable
+data class ColorSpan(val start: Int, val end: Int, val color: String? = null)
+
+@Serializable
+data class TagSpan(val start: Int, val end: Int, val name: String)
+
+@Serializable
+data class MathSpan(val start: Int, val end: Int, val latex: String)
+
+/** Zaškrtávátko `[x]` (rozsah v celém textu). */
+@Serializable
+data class TaskBox(val start: Int, val end: Int, val status: String, val checked: Boolean)
+
+/**
+ * Údaje o řádku. [block]: `rule`, `fence-open`, `code`, `fence-close`, `frontmatter-start`,
+ * `frontmatter`, `frontmatter-end`, `callout-header`, `callout-body`.
+ */
+@Serializable
+data class LineInfo(
+    val line: Int,
+    val heading: Int? = null,
+    val task: TaskBox? = null,
+    val block: String? = null,
+    val callout: String? = null,
+    val codeLanguage: String? = null,
+)
+
+/** Blok k vykreslení jako obrázek; [kind] = `mermaid` | `math`, řádky včetně ohrad. */
+@Serializable
+data class RenderBlock(val kind: String, val startLine: Int, val endLine: Int, val source: String)
+
+@Serializable
+data class HighlightResult(
+    val spans: List<StyledSpan> = emptyList(),
+    val fills: List<ColorSpan> = emptyList(),
+    val tints: List<ColorSpan> = emptyList(),
+    val tags: List<TagSpan> = emptyList(),
+    val math: List<MathSpan> = emptyList(),
+    val lines: List<LineInfo> = emptyList(),
+    val blocks: List<RenderBlock> = emptyList(),
+)
+
+@Serializable
+enum class CompletionKind {
+    @SerialName("note") NOTE,
+    @SerialName("heading") HEADING,
+    @SerialName("block") BLOCK,
+    @SerialName("tag") TAG,
+    UNKNOWN,
+}
+
+/** Co se u kurzoru doplňuje; vybraný návrh nahradí [replaceStart]..[replaceEnd]. */
+@Serializable
+data class Completion(
+    val kind: CompletionKind = CompletionKind.UNKNOWN,
+    val note: String = "",
+    val query: String,
+    val replaceStart: Int,
+    val replaceEnd: Int,
+)
+
+/** Návrh pro `[[`: vložit [link] (s aliasem `[[link|alias]]`, je-li [alias]). */
+@Serializable
+data class LinkSuggestion(val path: String, val title: String, val link: String, val alias: String? = null)
+
+@Serializable
+data class TagCount(val name: String, val files: Int)
+
+/** Odkaz pod kurzorem; [resolved] = cesta cíle ve vaultu, `null` = neexistuje nebo [external]. */
+@Serializable
+data class LinkTarget(
+    val kind: String,
+    val target: String,
+    val heading: String? = null,
+    val block: String? = null,
+    val alias: String? = null,
+    val start: Int,
+    val end: Int,
+    val resolved: String? = null,
+    val external: Boolean = false,
+)
+
+/** Úprava textu: nahradit [start]..[end] (před úpravou) textem [text], pak vybrat výběr (po úpravě). */
+@Serializable
+data class TextEdit(
+    val start: Int,
+    val end: Int,
+    val text: String,
+    val selectionStart: Int,
+    val selectionEnd: Int,
+)
+
+// --- Odkazy a vlastnosti ------------------------------------------------------------------------
+
+@Serializable
+data class Backlink(
+    val path: String,
+    val kind: String,
+    val line: Int,
+    val snippet: String,
+    val heading: String? = null,
+    val block: String? = null,
+)
+
+@Serializable
+data class OutgoingLink(
+    val kind: String,
+    val target: String,
+    val heading: String? = null,
+    val block: String? = null,
+    val alias: String? = null,
+    val resolved: String? = null,
+    val attachment: Boolean = false,
+)
+
+@Serializable
+enum class PropertyKind(val wire: String) {
+    @SerialName("text") TEXT("text"),
+    @SerialName("number") NUMBER("number"),
+    @SerialName("date") DATE("date"),
+    @SerialName("list") LIST("list"),
+    @SerialName("checkbox") CHECKBOX("checkbox"),
+    UNKNOWN("text"),
+}
+
+/** Vlastnost frontmatteru; [text] je vždy vyplněný, [list] u seznamu, [checked] u zaškrtávátka. */
+@Serializable
+data class Property(
+    val key: String,
+    val kind: PropertyKind = PropertyKind.UNKNOWN,
+    val text: String = "",
+    val list: List<String> = emptyList(),
+    val checked: Boolean? = null,
+)
+
+/** [valid] = false: frontmatter má chybu YAML a vlastnosti nejde upravovat. */
+@Serializable
+data class PropertiesResult(val valid: Boolean, val entries: List<Property> = emptyList())
+
+// --- Úkoly --------------------------------------------------------------------------------------
+
+/** Úkol z indexu; [display] = text pro výsledek dotazu, [text] pro `toggleTaskInFile`. */
+@Serializable
+data class Task(
+    val path: String,
+    val line: Int,
+    val depth: Int = 0,
+    val parent: Int? = null,
+    val status: String,
+    val statusKind: StatusKind = StatusKind.UNKNOWN,
+    val title: String,
+    val text: String,
+    val display: String = title,
+    val due: String? = null,
+    val scheduled: String? = null,
+    val start: String? = null,
+    val created: String? = null,
+    val done: String? = null,
+    val cancelled: String? = null,
+    /** 0 = nejnižší … 4 = nejvyšší, `null` = normální. */
+    val priority: Int? = null,
+    val recurrence: String? = null,
+    /** Opakování česky („každý den“, „každé 2 týdny v pondělí“); `null` = bez opakování. */
+    val recurrenceText: String? = null,
+    val id: String? = null,
+    val dependsOn: List<String> = emptyList(),
+    val heading: String? = null,
+)
+
+@Serializable
+data class TaskGroup(val names: List<String> = emptyList(), val tasks: List<Task> = emptyList())
+
+@Serializable
+data class TaskQueryResult(
+    val groups: List<TaskGroup> = emptyList(),
+    val total: Int = 0,
+    val errors: List<String> = emptyList(),
+    val explain: List<String> = emptyList(),
+    val hideBacklink: Boolean = false,
+    val hideCount: Boolean = false,
+    val short: Boolean = false,
+)
+
+// --- Denní poznámky a šablony -------------------------------------------------------------------
+
+/** Období periodické poznámky; [wire] je hodnota pro jádro. */
+enum class Period(val wire: String) {
+    DAY("day"),
+    WEEK("week"),
+    MONTH("month"),
+}
+
+@Serializable
+data class PeriodicNote(val path: String, val exists: Boolean, val template: String? = null)
+
+/** Kalendář měsíce: dny s denní poznámkou, pondělí týdnů s týdenní, zda je měsíční. */
+@Serializable
+data class CalendarMonth(
+    val days: List<String> = emptyList(),
+    val weeks: List<String> = emptyList(),
+    val month: Boolean = false,
+)
+
+@Serializable
+enum class QuestionType {
+    @SerialName("prompt") PROMPT,
+    @SerialName("select") SELECT,
+    UNKNOWN,
+}
+
+/** Otázka šablony; odpověď se posílá pod klíčem [key]. */
+@Serializable
+data class TemplateQuestion(
+    val type: QuestionType = QuestionType.UNKNOWN,
+    val key: String,
+    val label: String,
+    val options: List<String> = emptyList(),
+)
+
+/** Vyplněná šablona; [cursor] = kam postavit kurzor (UTF-16 v [text]). */
+@Serializable
+data class RenderedTemplate(val text: String, val cursor: Int? = null, val errors: List<String> = emptyList())
+
+// --- Nastavení ----------------------------------------------------------------------------------
+
+/** Vrstva nastavení; [wire] je hodnota pro jádro. MERGED jen ke čtení. */
+enum class ConfigScope(val wire: String) {
+    VAULT("vault"),
+    GLOBAL("global"),
+    MERGED("merged"),
+}
+
+// --- Synchronizace ------------------------------------------------------------------------------
+
+/** Požadavek na synchronizaci (heslo a heslo šifrování drží Kotlin v Keystore, ne v config.toml). */
+@Serializable
+data class SyncRequest(
+    val url: String,
+    val user: String,
+    val password: String,
+    val allowHttp: Boolean = false,
+    val passphrase: String? = null,
+    val skip: List<String> = emptyList(),
+    val confirmedDeletes: List<String> = emptyList(),
+    val firstApproved: Boolean = false,
+    val dryRun: Boolean = false,
+    /** Čas do názvů kopií při konfliktu, `YYYY-MM-DD HH-MM` (viz [CoreDates.syncStamp]). */
+    val now: String,
+)
+
+@Serializable
+enum class SyncAction {
+    @SerialName("upload") UPLOAD,
+    @SerialName("download") DOWNLOAD,
+    @SerialName("delete-local") DELETE_LOCAL,
+    @SerialName("delete-remote") DELETE_REMOTE,
+    @SerialName("merge") MERGE,
+    @SerialName("compare") COMPARE,
+    @SerialName("forget") FORGET,
+    UNKNOWN,
+}
+
+@Serializable
+data class SyncPlanItem(val action: SyncAction = SyncAction.UNKNOWN, val path: String)
+
+/** Výsledek synchronizace. [dryRun] = jen plán (první běh bez potvrzení). */
+@Serializable
+data class SyncReport(
+    val dryRun: Boolean = false,
+    val firstRun: Boolean = false,
+    val uploaded: Int = 0,
+    val downloaded: Int = 0,
+    val merged: Int = 0,
+    val deletedLocal: Int = 0,
+    val deletedRemote: Int = 0,
+    val conflicts: List<String> = emptyList(),
+    val errors: List<String> = emptyList(),
+    val plan: List<SyncPlanItem> = emptyList(),
+    val heldDeletes: List<String> = emptyList(),
+    val trashRemoved: Int = 0,
+)
+
+// --- Koš a historie verzí -----------------------------------------------------------------------
+
+/** Položka koše vaultu; [deleted] = čas smazání v UTC (`YYYY-MM-DDTHH:MM:SSZ`), `null` = neznámý. */
+@Serializable
+data class TrashItem(val path: String, val deleted: String? = null, val isDir: Boolean = false)
+
+/** Historie smazané poznámky: [versions] = počet verzí, [latest] = čas poslední (místní). */
+@Serializable
+data class OrphanHistory(val path: String, val versions: Int, val latest: String)
+
+@Serializable
+data class DeletedItems(val trash: List<TrashItem> = emptyList(), val orphans: List<OrphanHistory> = emptyList())
+
+/** Verze poznámky v historii; [time] = místní čas `YYYY-MM-DDTHH:MM:SS` (klíč pro `readVersion`). */
+@Serializable
+data class NoteVersion(val time: String, val bytes: Long = 0)
+
+@Serializable
+enum class DiffKind {
+    @SerialName("same") SAME,
+    @SerialName("added") ADDED,
+    @SerialName("removed") REMOVED,
+    UNKNOWN,
+}
+
+@Serializable
+data class DiffLine(val kind: DiffKind = DiffKind.UNKNOWN, val text: String)
+
+// --- Moduly -------------------------------------------------------------------------------------
+
+/** Vestavěný modul (ADR 0009) se stavem podle `[modules]` v nastavení vaultu. */
+@Serializable
+data class ModuleInfo(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val depends: List<String> = emptyList(),
+    val enabled: Boolean,
+    val defaultEnabled: Boolean = true,
+)
+
+@Serializable
+enum class ToggleStatus {
+    @SerialName("done") DONE,
+    @SerialName("needs-confirmation") NEEDS_CONFIRMATION,
+    @SerialName("unknown") UNKNOWN_MODULE,
+    UNKNOWN,
+}
+
+/** Výsledek zapnutí nebo vypnutí modulu: [changed] = moduly se změněným stavem, [dependents] = co by vypnutí vypnulo navíc. */
+@Serializable
+data class ModuleToggleResult(
+    val status: ToggleStatus = ToggleStatus.UNKNOWN,
+    val changed: List<String> = emptyList(),
+    val dependents: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
+)
+
+// --- Čtení, osnova, přílohy ---------------------------------------------------------------------
+
+/** Poznámka vykreslená pro režim čtení (fragment HTML bez stylu; styl přidá aplikace). */
+@Serializable
+data class ReadingHtml(val html: String)
+
+/** Nadpis poznámky (osnova); [line] od 0, [text] bez značek Markdownu. */
+@Serializable
+data class NoteHeading(val line: Int, val level: Int, val text: String)
+
+/** Uložená příloha: [path] ve vaultu a [embed] k vložení do poznámky (`![[obr.png]]`). */
+@Serializable
+data class StoredAttachment(val path: String, val embed: String)
+
+/** Nepropojená zmínka poznámky v jiné poznámce [path] na řádku [line]. */
+@Serializable
+data class Mention(val path: String, val line: Int, val snippet: String)

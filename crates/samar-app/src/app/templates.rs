@@ -390,23 +390,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn symlinks_out_of_the_vault_are_not_templates() {
-        let outside = tempfile::tempdir().unwrap();
-        std::fs::write(outside.path().join("tajné.md"), "tajné").unwrap();
-        let (dir, app) = open(&[(".samar/templates/ok.md", "x")]);
-        let templates = dir.path().join(".samar/templates");
-        std::os::unix::fs::symlink(outside.path().join("tajné.md"), templates.join("ven.md"))
-            .unwrap();
-        std::os::unix::fs::symlink(outside.path(), templates.join("složka")).unwrap();
-        let workspace = app.workspace.as_ref().unwrap();
-        assert_eq!(workspace.template_names(), ["ok"]);
-        assert!(workspace.read_template("ven").is_err());
-        assert!(workspace.read_template("složka/tajné").is_err());
-        assert_eq!(workspace.read_template("ok").unwrap(), "x");
-    }
-
     #[test]
     fn disabled_module_applies_no_template() {
         let (dir, mut app) = open(&[

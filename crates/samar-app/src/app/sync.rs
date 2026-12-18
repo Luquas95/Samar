@@ -13,7 +13,6 @@ use samar_sync::crypto::Cipher;
 use samar_sync::engine::{self, Options, Report};
 use samar_sync::plan::Action;
 use samar_sync::webdav::WebDav;
-use sha2::{Digest, Sha256};
 
 use super::{Prompt, Samar, modules};
 
@@ -82,12 +81,9 @@ fn resolve(secret: &Secret, key: &'static str, global: Option<&std::path::Path>)
     }
 }
 
+/// Identita úložiště (`samar_sync::engine::remote_id`, stejná jako na Androidu).
 fn remote_id(url: &str) -> String {
-    Sha256::digest(url.trim_end_matches('/').as_bytes())
-        .iter()
-        .take(8)
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    engine::remote_id(url)
 }
 
 /// Provede synchronizaci (na vlákně pozadí).
@@ -522,15 +518,6 @@ mod tests {
             summary(&report),
             "2 nahráno, 1 staženo, 1 konfliktů, chyb: 1"
         );
-    }
-
-    #[test]
-    fn remote_ids_ignore_a_trailing_slash_and_differ_per_server() {
-        assert_eq!(
-            remote_id("https://a.cz/dav/"),
-            remote_id("https://a.cz/dav")
-        );
-        assert_ne!(remote_id("https://a.cz/dav"), remote_id("https://b.cz/dav"));
     }
 
     #[test]

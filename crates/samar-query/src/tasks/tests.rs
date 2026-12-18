@@ -382,3 +382,33 @@ fn fixture_queries_return_matching_tasks_from_the_indexed_fixture_vault() {
         }
     }
 }
+
+#[test]
+fn vault_statuses_add_custom_ones_and_skip_unknown_kinds() {
+    let def = |symbol, kind: &str, next| samar_core::TaskStatusDef {
+        symbol,
+        name: format!("Stav {symbol}"),
+        kind: kind.to_owned(),
+        next,
+    };
+    let options = TaskOptions {
+        done_date: true,
+        cancelled_date: true,
+        recurrence_above: true,
+        statuses: vec![
+            def('~', "in-progress", None),
+            def('d', "done", None),
+            def('x', "done", Some('/')),
+            def('?', "nesmysl", None),
+        ],
+    };
+    let mut warnings = Vec::new();
+    let statuses = vault_statuses(&options, &mut warnings);
+    assert_eq!(statuses.kind('~'), StatusKind::InProgress);
+    assert_eq!(statuses.next('~'), 'x');
+    assert_eq!(statuses.next('d'), ' ');
+    // Vlastní stav přepíše výchozí se stejným znakem.
+    assert_eq!(statuses.next('x'), '/');
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("nesmysl"));
+}
