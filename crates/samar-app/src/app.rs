@@ -1325,7 +1325,7 @@ impl Samar {
                     self.save();
                 }
             }
-            Message::LintNote => self.lint_note(),
+            Message::LintNote => self.lint_note_command(),
             Message::ExportDiagram(format) => return self.export_diagram(format),
             Message::DiagramExported(result) => self.diagram_exported(result),
             Message::ExportNote(kind) => return self.export_note(kind),

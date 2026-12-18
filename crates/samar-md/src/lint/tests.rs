@@ -22,6 +22,12 @@ fn defaults_are_markdownlint_defaults() {
     assert_eq!(rules.strong_style, MarkStyle::Consistent);
     assert!(rules.trailing_spaces && rules.hard_tabs && rules.final_newline);
     assert!(rules.heading_blank_lines && rules.list_blank_lines && rules.table_blank_lines);
+    // Opravy, po kterých by Obsidian ukázal poznámku jinak (text → nadpis, tučné), jsou vypnuté.
+    assert!(!rules.heading_missing_space && !rules.closed_heading_missing_space);
+    assert!(!rules.emphasis_space);
+    for text in ["##Nadpis\n", "##Nadpis##\n", "a ** tučně ** b\n"] {
+        assert_eq!(run(text), text);
+    }
     // Každé pravidlo má kód markdownlint v popisu a vlastní klíč.
     for rule in RULES {
         assert!(rule.description.starts_with(rule.code), "{rule:?}");
@@ -435,7 +441,18 @@ fn maintenance_fixture_shows_every_rule() {
         "/../../fixtures/vault/Údržba.md"
     );
     let text = std::fs::read_to_string(path).expect("fixtura");
-    let out = run(&text);
+    // Fixtura ukazuje i pravidla vypnutá ve výchozím stavu (MD018, MD020, MD037).
+    let mut rules = LintRules::default();
+    rules.heading_missing_space = true;
+    rules.closed_heading_missing_space = true;
+    rules.emphasis_space = true;
+    let lint_all = |t: &str| lint(t, &rules, None).text;
+    let out = lint_all(&text);
+    // Výchozí pravidla je nechají beze změny.
+    let default = run(&text);
+    for kept in ["\n##Bez mezery\n", "\n##Uzavřený##\n", "mezerami ** tučně **,"] {
+        assert!(default.contains(kept), "{kept:?} chybí:\n{default}");
+    }
     for (before, after) in [
         // MD004, MD030
         ("*   Linter:", "* Linter:"),
@@ -500,5 +517,68 @@ fn maintenance_fixture_shows_every_rule() {
     assert!(text.contains(code) && out.contains(code), "{out}");
     assert!(out.contains("\n#tag-v-údržbě\n"), "{out}");
     // Druhý průchod nic nezmění.
-    assert_eq!(run(&out), out);
+    assert_eq!(lint_all(&out), out);
+    assert_eq!(run(&default), default);
+}
+
+/// Kresby Excalidraw a nástěnky Kanban patří pluginům Obsidianu: linter je nemění vůbec,
+/// ani nepřidá čas úpravy do frontmatteru.
+#[test]
+fn plugin_files_stay_unchanged() {
+    let drawing = "---\n\nexcalidraw-plugin: parsed\ntags: [excalidraw]\n\n---\n\
+        ==⚠  Switch to EXCALIDRAW VIEW ==\n\n\n\
+        # Excalidraw Data\n## Text Elements\nText   ^abc123\n\n\n\
+        %%\n## Drawing\n```compressed-json\nN4KAkARALgngDg\n```\n%%";
+    let board = "---\nkanban-plugin: basic\n---\n\n## K udělání\n\n- [ ] A\n\
+        \tpokračování\n* [ ] B\n\n## Hotovo\n\n**Complete**\n- [x] C\n\n\n\
+        %% kanban:settings\n```\n{\"kanban-plugin\":\"basic\"}\n```\n%%";
+    for text in [drawing, board] {
+        assert!(super::is_plugin_data(text), "{text}");
+        let out = lint(text, &LintRules::default(), Some(("upraveno", "2026-12-18 10:00")));
+        assert_eq!(out.text, text);
+        assert_eq!(out.map_line(3), 3);
+    }
+    // Stejný obsah bez klíče pluginu linter upraví.
+    let plain = board.replace("kanban-plugin: basic\n", "typ: nástěnka\n");
+    assert!(!super::is_plugin_data(&plain));
+    assert_ne!(run(&plain), plain);
+    // Klíč pluginu jen v textu (ne ve frontmatteru) poznámku nechrání.
+    assert!(!super::is_plugin_data("Text\n\nkanban-plugin: basic\n"));
+}
+
+/// Kresby a nástěnka v testovacím vaultu zůstanou beze změny.
+#[test]
+fn fixture_plugin_files_stay_unchanged() {
+    let mut seen = 0;
+    for (path, text) in fixture_notes() {
+        let name = path.to_string_lossy().to_lowercase();
+        if name.ends_with(".excalidraw.md") || crate::is_kanban(&text) {
+            assert!(super::is_plugin_data(&text), "{}", path.display());
+            assert_eq!(run(&text), text, "{}", path.display());
+            seen += 1;
+        }
+    }
+    assert!(seen >= 3, "{seen}");
+}
+
+/// Seznam začínající pětkou ve fixtuře `Základy.md` je samostatný (oddělený odstavcem) a linter
+/// jeho čísla nemění: MD029 nepřečísluje seznam, který nezačíná 0 ani 1.
+#[test]
+fn list_starting_with_five_stays_in_fixture() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/vault/Základy.md"
+    );
+    let text = std::fs::read_to_string(path).expect("fixtura");
+    let sample = "\n\n5. seznam začínající pětkou\n6. pokračuje\n";
+    assert!(text.contains(sample), "fixtura nemá ukázku");
+    assert!(run(&text).contains(sample), "{}", run(&text));
+    // Samostatný seznam: parser ho čte jako nový číslovaný seznam od 5.
+    let starts: Vec<u64> = pulldown_cmark::Parser::new(&text)
+        .filter_map(|event| match event {
+            pulldown_cmark::Event::Start(pulldown_cmark::Tag::List(Some(n))) => Some(n),
+            _ => None,
+        })
+        .collect();
+    assert!(starts.contains(&5), "{starts:?}");
 }

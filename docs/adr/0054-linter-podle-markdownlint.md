@@ -29,6 +29,18 @@ a cizí parser, který nezná syntaxi Obsidianu.
 - Výchozí hodnoty jsou výchozí hodnoty markdownlint (MD004 `consistent`, MD007 `indent = 2`,
   MD009 `br_spaces = 2`, MD012 `maximum = 1`, MD029 `one_or_ordered`, MD030 jedna mezera,
   MD049 a MD050 `consistent`, MD022 bez prázdného řádku hned za frontmatterem).
+- *Doplněno 2026-12-18:* výchozí oprava nesmí změnit, jak poznámku ukáže Obsidian. Proto jsou
+  **MD018, MD020 a MD037 ve výchozím stavu vypnuté** (markdownlint je má zapnuté): z `##Nadpis`
+  a `##Nadpis##`, které Obsidian ukazuje jako text, by udělaly nadpis, a z `** text **`
+  (v Obsidianu i s hvězdičkami) tučné písmo. Kdo je chce, zapne je v Nastavení → Linter.
+  Ostatní výchozí opravy mění jen formu zápisu; nejvíc je vidět rozdíl mezer mezi těsným
+  a volným seznamem (MD031, MD032 nebo MD004 vloží prázdný řádek či sloučí seznamy), stejně jako
+  u markdownlint.
+- *Doplněno 2026-12-18:* soubory, jejichž formát drží plugin Obsidianu, linter nemění vůbec
+  (ani nezapíše čas úpravy): frontmatter s `excalidraw-plugin` (kresba Excalidraw) nebo
+  `kanban-plugin` (nástěnka Kanban) a soubor `.excalidraw.md`. Plugin je čte vlastním parserem
+  (odsazení tabulátorem v kartě, `**Complete**` hned nad seznamem, prázdné řádky a zakódovaná data
+  kresby), úpravy podle markdownlint by mu je mohly rozbít.
 - Každé pravidlo je volba ve schématu Nastavení (ADR 0010) s kódem markdownlint v popisu.
   Původních pět klíčů (`trailing-spaces`, `max-blank-lines`, `heading-blank-lines`,
   `list-marker`, `final-newline`) zůstává se stejným významem, migrace není potřeba.

@@ -28,7 +28,9 @@ Odsazený kód linter nemění, ani odrážku a mezery na konci:
 ## Pravidla markdownlint
 
 Každý odstavec níž ukazuje jedno pravidlo; po Ctrl+S (nebo „Linter: upravit poznámku“) bude
-podle markdownlint. Tag na začátku řádku není nadpis a zůstane:
+podle markdownlint. Tag na začátku řádku není nadpis a zůstane. „##Bez mezery“, „##Uzavřený##“
+a „** tučně **“ opraví jen zapnuté MD018, MD020 a MD037 (ve výchozím stavu vypnuté, Obsidian je
+ukazuje jako text):
 
 #tag-v-údržbě
 

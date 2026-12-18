@@ -335,16 +335,18 @@ Viz [ADR 0028](adr/0028-udrzba-linter-historie-skladani-vlastnosti-import.md).
 [linter]
 on-save = false               # upravit při Ctrl+S
 modified-property = ""        # např. "upraveno"
-# Pravidla markdownlint, výchozí hodnoty jako v markdownlint (ADR 0054):
+# Pravidla markdownlint, výchozí hodnoty jako v markdownlint (ADR 0054), kromě MD018, MD020
+# a MD037 (vypnuté: v Obsidianu by se z textu stal nadpis nebo tučné písmo). Kresby Excalidraw
+# a nástěnky Kanban (`samar_md::is_plugin_data`, přípona `.excalidraw.md`) linter nemění.
 list-marker = "consistent"    # MD004: "consistent", "-", "*", "+", "sublist", "" = neměnit
 list-indent = true            # MD005
 ul-indent = 2                 # MD007, 0 = neměnit
 trailing-spaces = true        # MD009 (zalomení = dvě mezery zůstane)
 hard-tabs = true              # MD010 (mimo kód)
 max-blank-lines = 1           # MD012, 0 = bez omezení
-heading-missing-space = true  # MD018 (jen ##…, #tag zůstane)
+heading-missing-space = false # MD018 (jen ##…, #tag zůstane)
 heading-multiple-space = true # MD019
-closed-heading-missing-space = true   # MD020
+closed-heading-missing-space = false  # MD020
 closed-heading-multiple-space = true  # MD021
 heading-blank-lines = true    # MD022
 heading-start-left = true     # MD023
@@ -354,7 +356,7 @@ list-marker-space = true      # MD030
 fence-blank-lines = true      # MD031
 list-blank-lines = true       # MD032
 bare-urls = true              # MD034
-emphasis-space = true         # MD037
+emphasis-space = false        # MD037
 code-space = true             # MD038
 link-space = true             # MD039
 final-newline = true          # MD047

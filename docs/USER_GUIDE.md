@@ -228,8 +228,10 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
 
 - **Linter:** „Linter: upravit poznámku“; s volbou „při uložení“ upraví poznámku i `Ctrl+S`
   (automatické ukládání neformátuje). Pravidla jsou pravidla **markdownlint** se stejnými
-  výchozími hodnotami, takže poznámku jiný editor s markdownlint nepřeformátuje. Linter opravuje
-  jen to, co markdownlint umí opravit sám a co nemění obsah: odrážky (MD004, MD005, MD007, MD029,
+  výchozími hodnotami, takže poznámku jiný editor s markdownlint nepřeformátuje. Výjimkou jsou
+  MD018, MD020 (`##Nadpis` bez mezery) a MD037 (`** text **`): ve výchozím stavu jsou vypnuté,
+  protože Obsidian takový řádek ukazuje jako text a oprava by z něj udělala nadpis nebo tučné
+  písmo. Linter opravuje jen to, co markdownlint umí opravit sám a co nemění obsah: odrážky (MD004, MD005, MD007, MD029,
   MD030, MD032), mezery a tabulátory (MD009, MD010, MD027), prázdné řádky (MD012, MD022, MD031,
   MD058, MD047), nadpisy (MD018–MD021, MD023), zvýraznění, kód a odkazy v řádku (MD037–MD039,
   MD049, MD050) a holé adresy (MD034, `<https://…>`). Každé pravidlo jde vypnout v Nastavení →
@@ -237,6 +239,8 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
   wikilinky, callouty, tagy (`#tag` na začátku řádku není nadpis), úkoly a ID bloků zůstanou.
   Pravidla, která markdownlint opravit neumí (úrovně nadpisů MD001, délka řádku MD013, jeden
   nadpis 1. úrovně MD025…), linter nehlásí. Zalomení řádku (dvě mezery na konci) zůstane.
+  Kresby Excalidraw (`.excalidraw.md`) a nástěnky Kanban (`kanban-plugin` ve frontmatteru) linter
+  nemění vůbec: jejich formát drží plugin Obsidianu.
 - **Historie verzí:** „Historie verzí: obnovit…“. Verze vznikají při ukládání (interval, stáří
   a strop velikosti v Nastavení → Historie verzí).
 - **Smazané a historie** (paleta): co je v koši z tohoto vaultu, jde obnovit nebo smazat natrvalo,
