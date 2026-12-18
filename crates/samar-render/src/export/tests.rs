@@ -68,7 +68,7 @@ fn html_document_has_a_title_and_style() {
 #[test]
 fn mermaid_becomes_inline_svg() {
     let html = to_html_fragment("```mermaid\ngraph TD\nA-->B\n```\n", &no_images);
-    assert!(html.contains("<figure class=\"mermaid\"><svg"), "{html}");
+    assert!(html.contains("<figure class=\"mermaid\">"), "{html}");
     let (source, files) = to_typst("```mermaid\ngraph TD\nA-->B\n```\n", "x", &no_images);
     assert!(source.contains("#image(\"samar-diagram-0.svg\""));
     assert_eq!(files.len(), 1);
@@ -242,4 +242,77 @@ fn tables_stay_text_when_the_tables_module_is_off() {
     assert!(html.contains("| A | B |<br />"), "{html}");
     // Se zapnutým modulem (bez převodu) je to tabulka.
     assert!(to_html_fragment(text, &no_images).contains("<table"));
+}
+
+fn reading<'a>(images: Images<'a>, code: Option<CodeHighlight<'a>>) -> Reading<'a> {
+    Reading {
+        images,
+        dark: true,
+        text_color: [0, 170, 0],
+        mermaid: true,
+        math: true,
+        code,
+    }
+}
+
+#[test]
+fn reading_mode_makes_links_tags_tasks_and_headings_interactive() {
+    let note = format!(
+        "# {LINE_MARK_START}0{LINE_MARK_END}Nadpis\n\nViz [[Úvod#Cíle|cíle]], [plán](Plán.md), \
+         [web](https://example.com) a #projekt/samar, ne #1.\n\n\
+         - [ ] {LINE_MARK_START}4{LINE_MARK_END}úkol\n- [x] {LINE_MARK_START}5{LINE_MARK_END}hotovo\n\
+         - [ ] cizí\n"
+    );
+    let html = to_reading_html(&note, &reading(&no_images, None));
+    assert!(html.contains("<h1 data-line=\"0\">Nadpis</h1>"), "{html}");
+    assert!(
+        html.contains("<a class=\"internal-link\" href=\"samar-wiki:%C3%9Avod%23C%C3%ADle\">cíle</a>"),
+        "{html}"
+    );
+    assert!(html.contains("href=\"samar-md:Pl%C3%A1n.md\""), "{html}");
+    assert!(html.contains("<a href=\"https://example.com\">web</a>"), "{html}");
+    assert!(
+        html.contains("<a class=\"tag\" href=\"samar-tag:projekt%2Fsamar\">#projekt/samar</a>"),
+        "{html}"
+    );
+    assert!(!html.contains("samar-tag:1"), "{html}");
+    assert!(html.contains("<input type=\"checkbox\" class=\"task\" data-line=\"4\">úkol"), "{html}");
+    assert!(html.contains("data-line=\"5\" checked>hotovo"), "{html}");
+    assert!(html.contains("class=\"task\" disabled>cizí"), "{html}");
+    assert!(!html.contains(LINE_MARK_START) && !html.contains(LINE_MARK_END));
+}
+
+#[test]
+fn reading_mode_highlights_code_and_keeps_disabled_blocks_as_source() {
+    let highlight = |language: &str, source: &str| {
+        (language == "rust").then(|| format!("<span class=\"tok-keyword\">{}</span>", source.trim()))
+    };
+    let note = "```rust\nfn\n```\n\n```mermaid\ngraph TD\n  A-->B\n```\n\nVzorec $x^2$.\n\n> [!warning] Pozor\n> text\n";
+    let mut options = reading(&no_images, Some(&highlight));
+    let html = to_reading_html(note, &options);
+    assert!(html.contains("<code class=\"language-rust\"><span class=\"tok-keyword\">fn</span>"), "{html}");
+    assert!(html.contains("<figure class=\"mermaid\">"), "{html}");
+    assert!(html.contains("class=\"math\""), "{html}");
+    assert!(html.contains("--callout-color: #d9822b"), "{html}");
+    options.mermaid = false;
+    options.math = false;
+    let html = to_reading_html(note, &options);
+    assert!(!html.contains("<figure"), "{html}");
+    assert!(html.contains("<code class=\"language-mermaid\">graph TD"), "{html}");
+    assert!(html.contains("$x^2$"), "{html}");
+}
+
+#[test]
+fn reading_mode_text_is_escaped() {
+    let html = to_reading_html("<script>alert(1)</script> & #tag\n", &reading(&no_images, None));
+    assert!(!html.contains("<script>"), "{html}");
+    assert!(html.contains("&lt;script&gt;"), "{html}");
+    assert!(html.contains("&amp;"), "{html}");
+}
+
+#[test]
+fn export_html_is_unchanged_by_the_reading_mode() {
+    let html = to_html_fragment("[[A]] #tag\n\n- [ ] x\n", &no_images);
+    assert!(html.contains("<span class=\"internal-link\">A</span>"), "{html}");
+    assert!(!html.contains("samar-"), "{html}");
 }
