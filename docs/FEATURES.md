@@ -19,6 +19,7 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 | Backlinks, Outgoing links, Outline, Word count | boční panely, stavový řádek | **náhrada** |
 | Tag pane, Properties | panel tagů, editor frontmatteru | **náhrada** |
 | Page preview | modul `link-preview`: náhled odkazu po najetí myší, prodleva `links.preview-delay` | **náhrada** (jen s myší, na dotyku ne) |
+| Embedy poznámek (`![[Poznámka]]`, `#Nadpis`, `#^blok`) | panel s obsahem vysázeným jako Live Preview: formátování, barvy, obrázky, úkoly, tabulky, klikatelné odkazy; vnoření do 3 úrovní, cyklus se pozná (#271) | **náhrada**: nejvýš 20 řádků obsahu, bloky skriptů a dotazů zůstanou v panelu kódem, úkoly v panelu nejdou zaškrtnout |
 | Bookmarks | záložky | **základ**: jen soubory, bez skupin, nadpisů a uložených hledání |
 | Templates, Daily notes | šablony (viz níže), denní poznámky | **náhrada** |
 | Note composer | modul `note-composer`: sloučit poznámku do jiné, extrahovat výběr do nové, rozdělit poznámku podle nadpisů nebo v místě kurzoru | **náhrada** |

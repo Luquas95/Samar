@@ -168,6 +168,8 @@ impl Samar {
                             fragment_missing: e.fragment_missing,
                         }),
                     );
+                    // Náhled embedu může obsahovat další embedy (#271): načtou se hned.
+                    self.request_embeds();
                 }
                 return;
             }
