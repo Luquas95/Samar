@@ -95,7 +95,9 @@ class ModulesViewModel(vaults: Flow<ModulesBackend?>) : ViewModel() {
             mutable.value = ModulesUiState(loading = false, hasVault = false)
             return
         }
-        mutable.update { it.copy(loading = true, hasVault = true, loadError = null) }
+        // Znovunačtení po změně (vault otevřený znovu) nechá seznam vidět: jinak by zmizel
+        // a po návratu by byl posunutý na začátek.
+        mutable.update { it.copy(loading = it.modules.isEmpty(), hasVault = true, loadError = null) }
         try {
             val modules = target.modules()
             mutable.update { it.copy(loading = false, modules = modules) }

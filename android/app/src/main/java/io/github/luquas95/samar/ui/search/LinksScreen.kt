@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -30,11 +31,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.Backlink
@@ -126,18 +131,30 @@ internal fun LinksScreen(
                 Column(modifier = Modifier.fillMaxSize()) {
                     PrimaryTabRow(selectedTabIndex = tab) {
                         LinksTab.entries.forEach { entry ->
-                            val label =
+                            val (title, count) =
                                 when (entry) {
-                                    LinksTab.BACKLINKS -> tabLabel(R.string.search_links_backlinks, state.backlinkCount)
-                                    LinksTab.MENTIONS -> tabLabel(R.string.search_links_mentions, state.mentionCount)
-                                    LinksTab.OUTGOING -> tabLabel(R.string.search_links_outgoing, state.outgoingCount)
-                                    LinksTab.PROPERTIES -> stringResource(R.string.search_links_properties)
+                                    LinksTab.BACKLINKS -> R.string.search_links_backlinks to state.backlinkCount
+                                    LinksTab.MENTIONS -> R.string.search_links_mentions to state.mentionCount
+                                    LinksTab.OUTGOING -> R.string.search_links_outgoing to state.outgoingCount
+                                    LinksTab.PROPERTIES -> R.string.search_links_properties to null
                                 }
+                            val name = stringResource(title)
+                            val label = tabLabel(title, count)
+                            // Čtyři záložky se na šířku telefonu nevejdou s počtem v řádku:
+                            // počet je pod názvem, aby se název nezkracoval.
                             Tab(
                                 selected = tab == entry.ordinal,
                                 onClick = { tab = entry.ordinal },
-                                text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            )
+                                modifier = Modifier.semantics { contentDescription = label },
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(count?.toString() ?: "", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                            }
                         }
                     }
                     val content = Modifier.fillMaxSize()

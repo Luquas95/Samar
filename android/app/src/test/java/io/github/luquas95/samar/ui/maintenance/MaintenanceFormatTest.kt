@@ -15,7 +15,8 @@ class MaintenanceFormatTest {
 
     @Test
     fun mistniCasVerze() {
-        assertEquals("16. 12. 2026 10:05", MaintenanceFormat.localTime("2026-12-16T10:05:00"))
+        assertEquals("16. 12. 2026 10:05:00", MaintenanceFormat.localTime("2026-12-16T10:05:00"))
+        assertEquals("18. 12. 2026 21:42:51", MaintenanceFormat.localTime("2026-12-18T21:42:51"))
         assertEquals("x", MaintenanceFormat.localTime("x"))
     }
 

@@ -8,8 +8,8 @@ use std::fmt::Write as _;
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Tag, TagEnd};
 
 use super::{
-    Images, allowed_html, callout_at, callout_color, callout_default_title, embed_width, events,
-    paper_theme, prepare, safe_link,
+    Images, allowed_html, callout_at, callout_color, callout_default_title, callout_folded_at,
+    embed_width, events, paper_theme, prepare, safe_link,
 };
 use crate::math::{self, MathStyle};
 use crate::mermaid;
@@ -268,8 +268,14 @@ impl<'i> Mapper<'i> {
                         } else {
                             format!("border-color: {color}")
                         };
+                        // Ve čtení jde sbalený callout (`[!druh]-`) rozbalit klepnutím na titulek.
+                        let folded = if self.reading.is_some() && callout_folded_at(events, i) {
+                            " is-collapsible is-collapsed"
+                        } else {
+                            ""
+                        };
                         out.push(Event::Html(CowStr::from(format!(
-                            "<div class=\"callout\" data-callout=\"{}\" style=\"{style}\">\
+                            "<div class=\"callout{folded}\" data-callout=\"{}\" style=\"{style}\">\
                              <div class=\"callout-title\">",
                             escape(&kind),
                         ))));

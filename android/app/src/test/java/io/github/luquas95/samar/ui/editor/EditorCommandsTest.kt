@@ -7,6 +7,7 @@ import io.github.luquas95.samar.core.HighlightResult
 import io.github.luquas95.samar.core.LineInfo
 import io.github.luquas95.samar.core.ModuleIds
 import io.github.luquas95.samar.core.NoteContent
+import io.github.luquas95.samar.core.Property
 import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.core.SaveResult
 import io.github.luquas95.samar.ui.common.LastNote
@@ -18,6 +19,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EditorCommandsTest {
+    @Test
+    fun rezimCteniZFrontmatteru() {
+        assertTrue(isReadingMode(Property("samar-mode", text = "reading")))
+        assertTrue(isReadingMode(Property("samar-mode", text = " Reading ")))
+        assertTrue(isReadingMode(Property("samar-mode", list = listOf("reading"))))
+        assertFalse(isReadingMode(Property("samar-mode", text = "live-preview")))
+        assertFalse(isReadingMode(Property("samar-mode", text = "")))
+    }
+
     // --- Paleta ---
 
     @Test

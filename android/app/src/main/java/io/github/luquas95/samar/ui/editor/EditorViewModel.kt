@@ -280,10 +280,29 @@ class EditorViewModel(
                 )
             }
             requestHighlight()
+            // `samar-mode: reading` ve frontmatteru otevře poznámku ke čtení (jako desktop),
+            // pokud obrazovka nemá uložený vlastní režim (otočení, obnovení procesu).
+            if (handle.get<Boolean>(KEY_READING) == null && opensInReading(text)) {
+                handle[KEY_READING] = true
+                state.update { it.copy(reading = true) }
+            }
             if (state.value.reading) renderReading()
         } catch (error: SamarException) {
             state.update { it.copy(phase = EditorPhase.FAILED, loadError = error) }
         }
+    }
+
+    /** Má poznámka ve frontmatteru `samar-mode: reading`? Chyba rozboru = ne. */
+    private suspend fun opensInReading(text: String): Boolean {
+        if (!text.startsWith("---") || MODE_PROPERTY !in text) return false
+        val core = backend ?: return false
+        val properties =
+            try {
+                core.properties(text)
+            } catch (error: SamarException) {
+                return false
+            }
+        return properties.entries.firstOrNull { it.key == MODE_PROPERTY }?.let(::isReadingMode) == true
     }
 
     /** Zkusit načíst znovu po chybě. */
@@ -1131,6 +1150,7 @@ class EditorViewModel(
         const val KEY_SELECTION_END = "editor_selection_end"
         const val KEY_ANCHOR = "editor_anchor"
         const val KEY_READING = "editor_reading"
+        const val MODE_PROPERTY = "samar-mode"
         const val LAST_NOTE_DELAY_MS = 500L
 
         /** Barva textu čtení, než obrazovka dodá téma (zelená AMOLED). */

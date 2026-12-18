@@ -173,10 +173,12 @@ pub(crate) fn unwrap_aligned(typst: &str) -> String {
 fn document(typst: &str, style: MathStyle) -> String {
     let [r, g, b] = style.color;
     let body = unwrap_aligned(typst);
+    // Řádkový vzorec sedí v řádku textu, jehož okraje jsou jinak výška verzálek a účaří:
+    // jmenovatel zlomku nebo dolní index by pod účařím strana uřízla. Okraje podle obrysu.
     let equation = if style.display {
         format!("$ {body} $")
     } else {
-        format!("${body}$")
+        format!("#set text(top-edge: \"bounds\", bottom-edge: \"bounds\")\n${body}$")
     };
     format!(
         "{PRELUDE}\n#set page(width: auto, height: auto, margin: 2pt, fill: none)\n\
@@ -332,6 +334,26 @@ mod tests {
         assert!(strongest[3] > 200, "písmo je dost husté");
         let [r, g, b] = [strongest[0], strongest[1], strongest[2]];
         assert!(r < 20 && b < 20 && g > 150, "barva písma: {r} {g} {b}");
+    }
+
+    #[test]
+    fn inline_fraction_is_not_cut_off_below_the_baseline() {
+        let style = MathStyle {
+            display: false,
+            ..STYLE
+        };
+        let image = render_math("\\frac{a}{b}", style, 2.0).unwrap();
+        let width = image.width as usize;
+        let alpha = |row: usize| {
+            (0..width)
+                .map(|x| image.rgba[(row * width + x) * 4 + 3])
+                .max()
+        };
+        let height = image.height as usize;
+        // Okraj 2 pt (4 px) dole zůstane prázdný, jmenovatel do něj nesahá.
+        assert_eq!(alpha(height - 1), Some(0));
+        assert_eq!(alpha(height - 2), Some(0));
+        assert!((0..height).any(|row| alpha(row).unwrap_or(0) > 0));
     }
 
     #[test]

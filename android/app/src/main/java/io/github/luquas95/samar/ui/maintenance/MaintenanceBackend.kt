@@ -85,6 +85,9 @@ class VaultMaintenanceBackend(private val vault: VaultRepository) : MaintenanceB
 object MaintenanceFormat {
     private val DISPLAY: DateTimeFormatter = DateTimeFormatter.ofPattern("d. M. yyyy H:mm")
 
+    /** Verze vznikají i sekundu po sobě (stav před první úpravou), proto se sekundami. */
+    private val VERSION: DateTimeFormatter = DateTimeFormatter.ofPattern("d. M. yyyy H:mm:ss")
+
     /** Čas smazání v UTC (`2026-12-17T08:30:00Z`) → místní čas k zobrazení; neplatný = `null`. */
     fun utcToLocal(value: String?, zone: ZoneId = ZoneId.systemDefault()): String? {
         if (value.isNullOrBlank()) return null
@@ -95,10 +98,10 @@ object MaintenanceFormat {
         }
     }
 
-    /** Místní čas verze (`2026-12-17T08:30:00`) → text k zobrazení; neplatný = původní text. */
+    /** Místní čas verze (`2026-12-17T08:30:00`) → text se sekundami; neplatný = původní text. */
     fun localTime(value: String): String =
         try {
-            LocalDateTime.parse(value).format(DISPLAY)
+            LocalDateTime.parse(value).format(VERSION)
         } catch (error: DateTimeParseException) {
             value
         }

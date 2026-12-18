@@ -146,7 +146,7 @@ fun readingDocument(fragment: String, colors: ReadingColors, restoreScrollY: Int
         append("<!DOCTYPE html><html><head><meta charset=\"utf-8\">")
         append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
         append("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; ")
-        append("img-src data: file: content:; style-src 'unsafe-inline'; font-src data:; ")
+        append("img-src data: file: content:; style-src 'unsafe-inline'; font-src data: file:; ")
         append("script-src 'nonce-").append(nonce).append("'\">")
         append("<meta name=\"color-scheme\" content=\"").append(if (colors.dark) "dark" else "light").append("\">")
         append("<style>").append(css(colors)).append("</style></head><body><main id=\"samar\">")
@@ -160,8 +160,9 @@ fun readingDocument(fragment: String, colors: ReadingColors, restoreScrollY: Int
 private fun css(c: ReadingColors): String =
     """
     :root{--bg:${c.bg};--fg:${c.fg};--accent:${c.accent};--muted:${c.muted};--border:${c.border};--sel:${c.selection};--mark:${c.mark};--error:${c.error}}
+    ${fontFaces()}
     html,body{margin:0;padding:0;background:var(--bg);color:var(--fg)}
-    body{font:16px/1.6 sans-serif;-webkit-text-size-adjust:100%;overflow-wrap:anywhere}
+    body{font:16px/1.6 'Liberation Sans',sans-serif;-webkit-text-size-adjust:100%;overflow-wrap:anywhere}
     main{padding:12px 16px 48px;max-width:960px;margin:0 auto}
     ::selection{background:var(--sel)}
     h1,h2,h3,h4,h5,h6{color:var(--accent);line-height:1.3;margin:1.2em 0 .5em}
@@ -191,10 +192,15 @@ private fun css(c: ReadingColors): String =
     input.task{width:22px;height:22px;margin:0 .45em 0 0;vertical-align:-4px;accent-color:var(--accent)}
     li:has(>input.task:checked){color:var(--muted)}
     li:has(>input.task:checked)>:not(ul):not(ol){text-decoration:line-through}
+    .task-done{text-decoration:line-through}
     .callout{--callout-color:var(--accent);border:1px solid var(--border);border-left:4px solid var(--callout-color);border-radius:6px;padding:8px 12px;margin:1em 0}
     .callout-title{color:var(--callout-color);font-weight:600;display:flex;gap:.4em;align-items:center}
     .callout-title svg,.callout-icon svg{width:1.1em;height:1.1em;flex:none}
     .callout-content>:first-child{margin-top:.4em}.callout-content>:last-child{margin-bottom:0}
+    .callout.is-collapsible>.callout-title{cursor:pointer}
+    .callout.is-collapsible>.callout-title::after{content:'▾';margin-left:auto}
+    .callout.is-collapsed>.callout-title::after{content:'▸'}
+    .callout.is-collapsed>:not(.callout-title){display:none}
     .footnotes{border-top:1px solid var(--border);margin-top:2em;color:var(--muted);font-size:.92em}
     .embed,.internal-embed{border-left:3px solid var(--border);padding-left:12px;margin:1em 0}
     .tok-keyword{color:var(--accent)}
@@ -207,8 +213,23 @@ private fun css(c: ReadingColors): String =
     """.trimIndent()
 
 /**
+ * Písmo Liberation Sans z prostředků aplikace (`res/font`), stejné jako v editoru a na desktopu.
+ * Bez něj by WebView vzal systémové `sans-serif`, které si výrobce nebo motiv telefonu mění.
+ */
+private fun fontFaces(): String =
+    listOf(
+        Triple("liberation_sans_regular", "normal", "normal"),
+        Triple("liberation_sans_bold", "bold", "normal"),
+        Triple("liberation_sans_italic", "normal", "italic"),
+        Triple("liberation_sans_bold_italic", "bold", "italic"),
+    ).joinToString("") { (file, weight, style) ->
+        "@font-face{font-family:'Liberation Sans';src:url('file:///android_res/font/$file.ttf');" +
+            "font-weight:$weight;font-style:$style}"
+    }
+
+/**
  * Skript stránky: klepnutí na úkol pošle `samar-task:N` (zaškrtávací pole se samo nepřepne,
- * stav určí jádro po uložení), obnova posunu po načtení a funkce `samarScrollToLine(n)`
+ * stav určí jádro po uložení), klepnutí na titulek sbalitelného calloutu ho sbalí/rozbalí, obnova posunu po načtení a funkce `samarScrollToLine(n)`
  * pro skok na nadpis / řádek.
  */
 private fun script(scroll: Int): String =
@@ -220,8 +241,19 @@ private fun script(scroll: Int): String =
           e.preventDefault();
           var line=t.getAttribute('data-line');
           if(line!==null){location.href='${ReadingSchemes.TASK}'+line;}
+          return;
         }
+        var title=t&&t.closest?t.closest('.callout.is-collapsible>.callout-title'):null;
+        if(title){title.parentNode.classList.toggle('is-collapsed');}
       },true);
+      // Text hotového úkolu je textový uzel: přeškrtne se v obalu (vnořené seznamy ne).
+      var done=document.querySelectorAll('input.task:checked');
+      for(var d=0;d<done.length;d++){
+        var c=done[d],n=c.nextSibling,span=document.createElement('span');
+        span.className='task-done';
+        while(n&&!(n.nodeType===1&&(n.tagName==='UL'||n.tagName==='OL'))){var nx=n.nextSibling;span.appendChild(n);n=nx;}
+        c.parentNode.insertBefore(span,n);
+      }
       window.samarScrollToLine=function(n){
         var best=null,bestLine=-1;
         var nodes=document.querySelectorAll('[data-line]');

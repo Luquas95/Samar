@@ -40,7 +40,9 @@ internal class MarkdownSpanStyles(private val palette: SamarPalette) {
             StyleKind.CODE to SpanStyle(color = palette.accent, fontFamily = code),
             StyleKind.LINK to SpanStyle(color = palette.accent, textDecoration = TextDecoration.Underline),
             StyleKind.TAG to SpanStyle(color = palette.accent),
-            StyleKind.HIGHLIGHT to SpanStyle(background = palette.highlight.yellow),
+            // Třída `highlight` je barva textu (jako desktop: štítek `[!druh]` calloutu, text
+            // `==…==`); podklad zvýraznění dávají zvlášť `fills`.
+            StyleKind.HIGHLIGHT to SpanStyle(color = palette.warning),
             StyleKind.COMMENT to SpanStyle(color = palette.muted, fontStyle = FontStyle.Italic),
             StyleKind.STRIKE to SpanStyle(color = palette.muted, textDecoration = TextDecoration.LineThrough),
             StyleKind.FRONTMATTER to SpanStyle(color = palette.muted),

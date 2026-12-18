@@ -313,8 +313,10 @@ internal fun EditorScreen(
                 )
             }
         }
-    // Kotva posunu se čte jednou za složení (po otočení obrazovky je složení nové).
-    val restoreAnchor = remember { viewModel.anchor() }
+    // Kotva posunu se čte jednou za složení (po otočení obrazovky je složení nové), ale až po
+    // načtení poznámky: kotvu poslední poznámky (po ukončení procesu) zapíše teprve `load()`.
+    val ready = ui.phase == EditorPhase.READY
+    val restoreAnchor = remember(ready) { if (ready) viewModel.anchor() else null }
 
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { viewModel.flush() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.onResume() }
