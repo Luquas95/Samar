@@ -16,7 +16,7 @@ mod tiles;
 mod touch;
 mod widget;
 
-pub use embeds::{EmbedKey, Embedded, display_lines, drop_leading_title};
+pub use embeds::{EmbedQuery, Embedded, display_lines, drop_leading_title};
 pub use gutter::line_numbers;
 pub use images::ImageLoader;
 pub use links::{ContextRequest, HoverLink, LinkRequest};

@@ -60,8 +60,8 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 - **#271:** obsah embedu sází vnořený `EditorState` v režimu čtení
   (`editor_view/state/embed_preview.rs`, `Decor::Embed`), limit 3 úrovní, cyklus s varováním,
   ukázka `fixtures/vault/Embedy.md`. Omezení: nejvýš 20 řádků, úkoly v náhledu nejdou zaškrtnout,
-  počítané bloky (`samar-js`, `query`, `dataview`…) zůstanou kódem, cyklus se pozná podle názvu
-  poznámky bez složky.
+  počítané bloky (`samar-js`, `query`, `dataview`…) zůstanou kódem. Cyklus se pozná podle cesty
+  poznámky ve vaultu, odkazy a embedy v panelu se hledají od vložené poznámky.
 - **#272:** odkazy pod myší se rozebírají po úsecích (`editor_view/links.rs`), cache tvarů slov
   cosmic-text (`shape-run-cache`), práh v `typing_frame_cost`, limit bloku `samar-script` až od
   spuštění skriptu. Čísla „po“ v `PERFORMANCE.md` chybí (benchmark neproběhl).

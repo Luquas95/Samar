@@ -9,7 +9,10 @@
 //! - Embedy uvnitř náhledu se načtou stejně (jejich klíče vrací [`EditorState::wanted_embeds`]
 //!   editoru poznámky), nejvýš [`MAX_DEPTH`] úrovní; v nejhlubší úrovni jsou textem.
 //! - Embed, který vede zpátky do poznámky nebo sekce v řetězu (A → B → A), se nesází
-//!   ([`embeds::is_cycle`]) a panel ukáže varování.
+//!   ([`embeds::is_cycle`]) a panel ukáže varování. Řetěz drží cesty poznámek ve vaultu
+//!   (z odpovědi indexu), takže stejný název v jiné složce cyklus není.
+//! - Cíle embedů a odkazů uvnitř náhledu se hledají od vložené poznámky (`embed_owner`), ne od
+//!   otevřené.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,7 +20,9 @@ use std::sync::Arc;
 use iced::{Point, Size};
 use samar_core::EditorMode;
 
-use super::super::embeds::{self, ChainLink, EmbedBody, EmbedKey, Embedded, MAX_DEPTH};
+use super::super::embeds::{
+    self, ChainLink, EmbedBody, EmbedKey, EmbedQuery, Embedded, MAX_DEPTH,
+};
 use super::super::links::LinkSpan;
 use super::super::syntax::{EMBED_INSET, Styler};
 use super::{Carried, Decor, EditorState, LINE_HEIGHT_FACTOR};
@@ -69,13 +74,8 @@ impl EditorState {
     /// Řetěz embedů od otevřené poznámky po tento stav (u editoru poznámky jen ona sama).
     fn embed_lineage(&self) -> Vec<ChainLink> {
         if self.embed_chain.is_empty() {
-            let note = self
-                .note_path
-                .as_deref()
-                .map(ChainLink::note_name)
-                .unwrap_or_default();
             vec![ChainLink {
-                note,
+                note: ChainLink::note_path(self.note_path.as_deref().unwrap_or_default()),
                 heading: None,
                 block: None,
             }]
@@ -84,34 +84,45 @@ impl EditorState {
         }
     }
 
-    fn embed_link(&self, key: &EmbedKey, lineage: &[ChainLink]) -> ChainLink {
-        let own = lineage.last().map_or("", |link| link.note.as_str());
-        ChainLink::of(key, own)
+    /// Článek řetězu pro embed `key` s načteným obsahem `content`. Bez cesty z indexu se
+    /// vezme cíl zápisu (prázdný cíl = poznámka, ve které embed je).
+    fn embed_link(&self, key: &EmbedKey, content: &Embedded, lineage: &[ChainLink]) -> ChainLink {
+        if !content.path.is_empty() {
+            return ChainLink::at(&content.path, key);
+        }
+        let mut link = ChainLink::at(&key.target, key);
+        if key.target.trim().is_empty() {
+            link.note = lineage.last().map(|l| l.note.clone()).unwrap_or_default();
+        }
+        link
     }
 
-    /// Klíč, na který se aplikace zeptá indexu: prázdný cíl v náhledu míří do poznámky náhledu.
-    fn resolve_embed(&self, key: &EmbedKey) -> EmbedKey {
-        let mut key = key.clone();
-        if key.target.trim().is_empty() {
-            key.target = self.embed_owner.clone();
+    /// Vede embed `key` (s už načteným obsahem) do cyklu?
+    fn embed_is_cycle(&self, key: &EmbedKey, lineage: &[ChainLink]) -> bool {
+        match self.embeds.get(key) {
+            Some(Some(content)) => {
+                embeds::is_cycle(lineage, &self.embed_link(key, content, lineage))
+            }
+            _ => false,
         }
-        key
+    }
+
+    /// Dotaz, kterým se aplikace zeptá indexu: cíl se hledá od poznámky, ve které embed je.
+    fn resolve_embed(&self, key: &EmbedKey) -> EmbedQuery {
+        EmbedQuery {
+            from: self.embed_owner.clone(),
+            key: key.clone(),
+        }
     }
 
     /// Embedy poznámek, na jejichž obsah se ještě nikdo nezeptal, včetně embedů uvnitř
-    /// náhledů. Volající je načte z indexu a výsledek vrátí přes [`Self::set_embed`]. Embed,
-    /// který vede do cyklu, se nenačítá.
-    pub fn wanted_embeds(&mut self) -> Vec<EmbedKey> {
-        let lineage = self.embed_lineage();
+    /// náhledů. Volající je načte z indexu a výsledek vrátí přes [`Self::set_embed`]. Cyklus se
+    /// pozná až podle cesty v odpovědi; takový embed se pak nesází a dál nenačítá.
+    pub fn wanted_embeds(&mut self) -> Vec<EmbedQuery> {
         let local: Vec<EmbedKey> = self.styler.note_embeds().collect();
-        let mut fresh: Vec<EmbedKey> = Vec::new();
-        let mut cycles = false;
+        let mut fresh: Vec<EmbedQuery> = Vec::new();
         for key in local {
             if !self.embeds_requested.insert(key.clone()) {
-                continue;
-            }
-            if embeds::is_cycle(&lineage, &self.embed_link(&key, &lineage)) {
-                cycles = true;
                 continue;
             }
             let global = self.resolve_embed(&key);
@@ -122,14 +133,14 @@ impl EditorState {
         let mut nested_changed = false;
         for preview in self.embed_previews.values_mut() {
             let before = preview.state.embed_bodies.clone();
-            for key in preview.state.wanted_embeds() {
-                if !fresh.contains(&key) {
-                    fresh.push(key);
+            for query in preview.state.wanted_embeds() {
+                if !fresh.contains(&query) {
+                    fresh.push(query);
                 }
             }
             nested_changed |= preview.state.embed_bodies != before;
         }
-        if (cycles || nested_changed) && self.sync_embed_bodies() {
+        if nested_changed && self.sync_embed_bodies() {
             self.restyle();
         }
         fresh
@@ -137,8 +148,8 @@ impl EditorState {
 
     /// Obsah embedu z indexu (`None`: cíl neexistuje). Řádky s embedem se znovu rozvrhnou,
     /// náhled se postaví jen při změně obsahu.
-    pub fn set_embed(&mut self, key: EmbedKey, embedded: Option<Embedded>) {
-        if self.deliver_embed(&key, &embedded, &mut HashMap::new()) {
+    pub fn set_embed(&mut self, query: impl Into<EmbedQuery>, embedded: Option<Embedded>) {
+        if self.deliver_embed(&query.into(), &embedded, &mut HashMap::new()) {
             self.restyle();
         }
     }
@@ -157,7 +168,7 @@ impl EditorState {
     /// když se má tento stav přestylovat.
     fn deliver_embed(
         &mut self,
-        global: &EmbedKey,
+        global: &EmbedQuery,
         embedded: &Option<Embedded>,
         old: &mut HashMap<EmbedKey, EmbedPreview>,
     ) -> bool {
@@ -175,7 +186,7 @@ impl EditorState {
                 Arc::make_mut(&mut self.embeds).insert(key.clone(), embedded.clone());
                 changed = true;
             }
-            let cyclic = embeds::is_cycle(&lineage, &self.embed_link(&key, &lineage));
+            let cyclic = self.embed_is_cycle(&key, &lineage);
             let too_deep = lineage.len() > MAX_DEPTH;
             match embedded {
                 Some(content) if !cyclic && !too_deep => {
@@ -247,10 +258,20 @@ impl EditorState {
                 extensions: self.extensions.clone(),
             },
         );
+        let link = self.embed_link(key, content, lineage);
         let mut chain = lineage.to_vec();
-        chain.push(self.embed_link(key, lineage));
+        chain.push(link);
         state.embed_chain = Arc::new(chain);
-        state.embed_owner = self.resolve_embed(key).target;
+        // Cíle embedů a odkazů v náhledu se hledají od vložené poznámky.
+        state.embed_owner = if content.path.is_empty() {
+            if key.target.trim().is_empty() {
+                self.embed_owner.clone()
+            } else {
+                key.target.clone()
+            }
+        } else {
+            content.path.clone()
+        };
         state.resize(Size::new(
             self.embed_preview_width(),
             self.embed_preview_height(),
@@ -341,7 +362,7 @@ impl EditorState {
         let lineage = self.embed_lineage();
         let mut bodies = HashMap::new();
         for key in self.styler.note_embeds() {
-            if embeds::is_cycle(&lineage, &self.embed_link(&key, &lineage)) {
+            if self.embed_is_cycle(&key, &lineage) {
                 bodies.insert(key, EmbedBody::Cycle);
             } else if let Some(preview) = self.embed_previews.get(&key) {
                 bodies.insert(key, preview.body());
@@ -354,8 +375,9 @@ impl EditorState {
         changed
     }
 
-    /// Odkaz pod bodem ve vysázeném embedu (i vnořeném); klik na něj ho otevře.
-    pub(crate) fn embed_link_at(&self, point: Point) -> Option<LinkSpan> {
+    /// Odkaz pod bodem ve vysázeném embedu (i vnořeném) a poznámka, ve které je (cesta ve
+    /// vaultu, od ní se hledá cíl); klik na něj ho otevře.
+    pub(crate) fn embed_link_at(&self, point: Point) -> Option<(LinkSpan, String)> {
         if self.embed_previews.is_empty() {
             return None;
         }
@@ -365,10 +387,10 @@ impl EditorState {
                 Decor::Embed { rect, key } if rect.contains(point) => {
                     let preview = self.embed_previews.get(&key)?;
                     let local = Point::new(point.x - rect.x, point.y - rect.y);
-                    preview
-                        .state
-                        .embed_link_at(local)
-                        .or_else(|| preview.state.link_at_point(local))
+                    preview.state.embed_link_at(local).or_else(|| {
+                        let span = preview.state.link_at_point(local)?;
+                        Some((span, preview.state.embed_owner.clone()))
+                    })
                 }
                 _ => None,
             })

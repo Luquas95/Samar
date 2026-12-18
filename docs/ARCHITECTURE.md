@@ -794,12 +794,16 @@ Rozhodnutí v [ADR 0014](adr/0014-odkazy-dotazy-na-pozadi-a-popupy.md).
   20 řádků textu, delší obsah končí „…“. Frontmatter a úvodní nadpis shodný s titulkem se
   vynechají (`embeds::preview_source`), sází se nejvýš 200 řádků zdroje.
   - Klik na odkaz nebo wikilink uvnitř panelu ho otevře (`EditorState::embed_link_at`, i ve
-    vnořeném embedu), Ctrl+klik v novém tabu; nad odkazem je kurzor ruka.
-  - Embedy uvnitř náhledu se načtou stejně: `wanted_embeds` vrací i klíče z náhledů (prázdný cíl
-    `![[#Nadpis]]` míří do poznámky náhledu) a `set_embed` obsah rozdá do náhledů. Vnoření má
-    limit `embeds::MAX_DEPTH` (3 úrovně náhledů, hlubší embed je text jako dřív,
-    `embeds::display_lines`). Cyklus (A → B → A, stejná sekce znovu) pozná `embeds::is_cycle`
-    podle řetězu poznámek a sekcí; takový embed se nenačítá a panel ukáže varování.
+    vnořeném embedu), Ctrl+klik v novém tabu; nad odkazem je kurzor ruka. Cíl se hledá od
+    **vložené** poznámky (`LinkRequest::source` = její cesta z odpovědi indexu,
+    `Embedded::path`), `[[#Nadpis]]` v panelu otevře vloženou poznámku.
+  - Embedy uvnitř náhledu se načtou stejně: `wanted_embeds` vrací dotazy `EmbedQuery` (zápis
+    embedu a poznámka, ve které je), aplikace je hledá od té poznámky a `set_embed` obsah rozdá
+    do náhledů. Vnoření má limit `embeds::MAX_DEPTH` (3 úrovně náhledů, hlubší embed je text jako
+    dřív, `embeds::display_lines`). Cyklus (A → B → A, stejná sekce znovu) pozná
+    `embeds::is_cycle` podle řetězu **cest** poznámek ve vaultu a sekcí, až když index řekne,
+    kterou poznámku embed vkládá; stejný název v jiné složce cyklus není. Cyklický embed se
+    nesází ani dál nenačítá a panel ukáže varování.
   - Náhled se staví jen při změně obsahu (porovnání s uloženým), šířky editoru, barev, písma,
     obrázků nebo modulů (`rebuild_embed_previews`, `resize_embed_previews`); překreslení, pohyb
     myši ani psaní mimo embed ho nesázejí znovu. Obnovení embedů po změně poznámek

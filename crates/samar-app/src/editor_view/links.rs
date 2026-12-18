@@ -25,6 +25,9 @@ pub struct LinkRequest {
     pub link: Link,
     /// Ctrl+klik: otevřít v novém tabu.
     pub new_tab: bool,
+    /// Poznámka, ve které odkaz je (cesta ve vaultu), když to není otevřená poznámka (odkaz
+    /// v panelu embedu, #271); cíl se hledá od ní. Prázdná = otevřená poznámka.
+    pub source: String,
 }
 
 /// Žádost editoru o kontextové menu: kde ho ukázat (v okně) a odkaz pod kurzorem, je-li.
