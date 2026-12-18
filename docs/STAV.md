@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-17**, `main` = merge PR #268. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Co je na `main`
 
@@ -35,14 +35,15 @@ Aktuální ke **2026-12-17**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 
 | Větev | Co | Stav |
 |---|---|---|
-| `opravy-po-revizi` | opravy chyb z auditu a soulad dokumentace s kódem, podrobně v oddílu [Větev `opravy-po-revizi`](#větev-opravy-po-revizi) | rozpracováno, nic z větve zatím nebylo přeloženo ani otestováno |
-| `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků | rozpracováno, nic z toho zatím neplatí |
+| `opravy-po-revizi` | opravy chyb z auditu a soulad dokumentace s kódem, podrobně v oddílu [Větev `opravy-po-revizi`](#větev-opravy-po-revizi) | přeloženo; `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
+| `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | implementace začíná |
 
 ## Větev `opravy-po-revizi`
 
-Necommitnuté změny v pracovním stromu. **Nic z nich zatím nebylo přeloženo ani otestováno**
-(`cargo fmt`, `clippy`, `test` ani CI neproběhly), ruční test GUI také ne.
+Větev je přeložená, prošla `cargo fmt --check`, `clippy -D warnings` a `cargo test --workspace`
+a ručním testem ve skutečném okně (headless Sway, snímky ve `screenshots/`). CI zatím neběželo
+(větev není pushnutá).
 
 Opraveno ve větvi (označeno *[opraveno ve větvi]* i v oddílech níže):
 
@@ -64,15 +65,41 @@ Zbývá (drobnosti):
 
 - náhled embedu poznámky ukazuje tabulku s buňkami oddělenými „│“ i s vypnutým modulem `tables`;
 - hláška o přeskočení testů `samar-sync` pod rootem je vidět jen s `cargo test -- --nocapture`;
-- ruční test GUI (CONTRIBUTING.md → „Ruční test GUI“) dialogu vypnutí modulu, vypnutých tabulek
-  a osy grafu ve světlém i tmavém tématu zatím neproběhl;
-- přeložit, projít `fmt`, `clippy` a testy, pak teprve commit a PR.
+- založit PR (slučuje se před `desktop-mezery-editoru`).
+
+## Větev `desktop-mezery-editoru`
+
+Stojí na `opravy-po-revizi` (na ní pak stojí `issue-34-android-kotlin`), slučuje se v tomto pořadí.
+Přeloženo, prošlo `cargo fmt --check`, `clippy -D warnings` a `cargo test --workspace`; CI zatím
+neběželo (větev není pushnutá). Ve větvi:
+
+- rozdělení poznámky podle nadpisů zvolené úrovně nebo v místě kurzoru („Poznámka: rozdělit…“,
+  modul Note composer, `samar_md::split_parts`), jako hromadná operace s náhledem a vrácením;
+- hledat a nahradit ve vaultu (`Ctrl+Shift+H`, `app/vault_replace.rs`) s náhledem a vrácením;
+- čísla řádků (volba `editor.line-numbers`, `editor_view/gutter.rs`);
+- zoom se ukládá do stavu okna (`samar_core::UiState`, `ui-state.toml` ve `$XDG_STATE_HOME/samar`);
+- export vyhodnotí vlastní bloky a embedy poznámek jako v Live Preview; bloky vypnutých modulů
+  zůstanou zdrojem s upozorněním, blok `jira` se nestahuje; s vypnutým modulem `tables` zůstanou
+  tabulky poznámky i v exportu textem (`export::tables_as_text`);
+- s vypnutým modulem Tabulky není na editační liště tlačítko „Vložit tabulku“ (příkazy palety
+  a zkratky tabulek už modul hlídal) a dialog potvrzení vypnutí modulu neukazuje starší stavovou
+  hlášku; obojí po ručním testu, ověřené testy, ne znovu v okně.
+
+Ruční test ve skutečném okně (headless Sway, postup v `CONTRIBUTING.md`) obou větví prošel v deseti
+bodech: sbalená sekce bez zaškrtávacího pole (#269), dialog vypnutí modulu, vypnuté Tabulky, osa
+grafu, nápověda lišty, čísla řádků, nahrazování ve vaultu, rozdělení poznámky, zoom po restartu
+a export do HTML s bloky. Snímky jsou ve `screenshots/`.
+
+Neověřeno: export do PDF a tisk, odkaz „Nahradit ve vaultu…“ z hledání v poznámce.
+
+Známá drobnost: poznámka zadaná argumentem z podsložky vaultu bez `.samar` otevře podsložku jako
+vault.
 
 ## Otevřené issues
 
 | Issue | Co přesně zbývá |
 |---|---|
-| #269 | Sbalená sekce nechá pod nadpisem kousek zaškrtávacího pole skrytého úkolu. *[opraveno ve větvi]* `opravy-po-revizi` (filtr skrytých řádků v `EditorState::task_boxes` a test), zatím nepřeloženo. Ověřit na desktopu i na tabletu. |
+| #269 | Sbalená sekce nechá pod nadpisem kousek zaškrtávacího pole skrytého úkolu. *[opraveno ve větvi]* `opravy-po-revizi` (filtr skrytých řádků v `EditorState::task_boxes` a test), ověřeno ve skutečném okně na desktopu. Zbývá ověřit na tabletu. |
 | #231 | Týden každodenního používání nad kopií skutečného vaultu (synchronizace vypnutá), zádrhele zapsat jako issues, `diff -r` kopie proti originálu, rozhodnutí, jestli Samar nahradí Obsidian na každodenní psaní. Dělá autor. Vyřazeno z milníku Revize, zůstává otevřené. |
 | #203 | Lišty s tlačítky a schránka na Androidu jsou hotové a ověřené na tabletu; zbývá ověření na telefonu. |
 | #147 | Logo je hotové; zbývá ruční kontrola ikony okna a ve spouštěči na ploše s nainstalovaným balíčkem (světlé i tmavé pozadí). Headless Sway ikonu nezobrazuje. |
@@ -146,8 +173,10 @@ Výkonnostní cíle z ARCHITECTURE žádný test v CI nehlídá; benchmarky se p
 
 ## Další kroky
 
-1. Dokončit větev `opravy-po-revizi` (#269 a opravy z auditu) a ověřit #269 na tabletu.
-2. Dokončit `desktop-mezery-editoru`; teprve po merge doplnit funkce do dokumentace jako hotové.
+1. Založit PR pro `opravy-po-revizi` a `desktop-mezery-editoru` (v tomto pořadí) a ověřit #269
+   na tabletu.
+2. Na desktopové větvi ručně ověřit export do PDF a tisk a odkaz „Nahradit ve vaultu…“ z hledání
+   v poznámce.
 3. Pokračovat ve verzi pro Android v Kotlinu (#34, ADR 0051).
 4. Zbývající ruční testy: #83 (Jira se skutečným účtem, kresba v Obsidianu), #147 (ikona na ploše),
    #203 a #111 na telefonu, IME na desktopu s fcitx5 ve skutečném sezení (#34).

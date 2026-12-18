@@ -1,9 +1,9 @@
 //! Údržba poznámek: uložení (Ctrl+S) s Linterem (modul `linter`), obnova z historie verzí
-//! (modul `history`) a skládání poznámek (modul `note-composer`): sloučení do jiné poznámky
-//! a extrakce výběru do nové.
+//! (modul `history`) a skládání poznámek (modul `note-composer`): sloučení do jiné poznámky,
+//! extrakce výběru do nové a rozdělení poznámky podle nadpisů nebo v místě kurzoru.
 
 use iced::Task;
-use samar_md::{LintRules, PropertyValue};
+use samar_md::{LintRules, PropertyValue, SplitAt};
 
 use super::{Message, Prompt, Samar};
 use crate::workspace::{Saved, parent_of};
@@ -224,6 +224,102 @@ impl Samar {
     }
 }
 
+impl Samar {
+    /// Možnosti rozdělení otevřené poznámky pro výběr v okně: každá úroveň nadpisů, podle které
+    /// vznikne aspoň jedna část, a rozdělení v místě kurzoru (je-li co oddělit).
+    pub(super) fn split_choices(&self) -> Vec<(String, SplitAt)> {
+        let text = self.editor.editor().text();
+        let mut choices = Vec::new();
+        for level in 1..=6u8 {
+            let parts = samar_md::split_parts(&text, SplitAt::Headings(level)).len();
+            if parts > 0 {
+                choices.push((
+                    format!(
+                        "Podle nadpisů úrovně {level} ({}): {}",
+                        "#".repeat(usize::from(level)),
+                        super::bars::plural(parts, "část", "části", "částí")
+                    ),
+                    SplitAt::Headings(level),
+                ));
+            }
+        }
+        let line = SplitAt::Line(self.editor.cursor_line());
+        if !samar_md::split_parts(&text, line).is_empty() {
+            choices.push(("V místě kurzoru: na dvě poznámky".to_owned(), line));
+        }
+        choices
+    }
+
+    /// Rozdělí otevřenou poznámku (Note composer): části podle `at` přesune do nových poznámek
+    /// ve stejné složce (název podle nadpisu části) a v původní je nahradí odkazy. Nejdřív ukáže
+    /// náhled s potvrzením; vrátit jde jako ostatní hromadné operace.
+    pub(super) fn split_note(&mut self, at: SplitAt) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let Some(source) = workspace.note().map(|n| n.relative().to_owned()) else {
+            return;
+        };
+        if !self.editor.is_editable() {
+            self.notice = Some("Poznámka je jen pro čtení.".into());
+            return;
+        }
+        if let Err(error) = workspace.save_before_bulk(&self.editor) {
+            self.notice = Some(error);
+            return;
+        }
+        let raw = match workspace
+            .vault()
+            .resolve(&source)
+            .map_err(|e| e.to_string())
+            .and_then(|p| std::fs::read_to_string(p).map_err(|e| format!("{source}: {e}")))
+        {
+            Ok(raw) => raw,
+            Err(error) => {
+                self.notice = Some(error);
+                return;
+            }
+        };
+        // Části se hledají v textu, jak ho vidí editor; soubory dostanou podobu původního.
+        let (text, format) = samar_core::TextFormat::decode(&raw);
+        let parts = samar_md::split_parts(&text, at);
+        if parts.is_empty() {
+            self.notice = Some("Poznámku tady nejde rozdělit, žádná část by nevznikla.".into());
+            return;
+        }
+        let folder = parent_of(&source).to_owned();
+        let file = source.rsplit('/').next().unwrap_or(&source);
+        let stem = file.strip_suffix(".md").unwrap_or(file);
+        let mut created: Vec<(String, String)> = Vec::new();
+        let mut links = Vec::new();
+        for (index, part) in parts.iter().enumerate() {
+            let name = part.heading.as_deref().map_or_else(
+                || format!("{stem} {}", index + 2),
+                samar_core::import::sanitize_name,
+            );
+            let taken: Vec<String> = created.iter().map(|(path, _)| path.clone()).collect();
+            let path = workspace.free_note_path(&folder, &name, &taken);
+            links.push(workspace.new_note_link(&path));
+            created.push((path, format.encode(&part.content(&text))));
+        }
+        let after = format.encode(&samar_md::replace_parts(&text, &parts, &links));
+        let plan = samar_index::BulkPlan {
+            changes: vec![samar_index::FileChange {
+                path: source.clone(),
+                before: raw,
+                after,
+            }],
+            created,
+            ..samar_index::BulkPlan::default()
+        };
+        self.confirm_bulk(
+            &format!("Rozdělit „{source}“?"),
+            super::bulk::BulkAction::Split { source },
+            plan,
+        );
+    }
+}
+
 /// Hodnota vlastnosti z textu: podle typu stávající hodnoty, jinak odhadem (zaškrtávátko,
 /// číslo, datum, text).
 pub(crate) fn property_value(existing: Option<&PropertyValue>, input: &str) -> PropertyValue {
@@ -412,6 +508,61 @@ mod tests {
             app.editor.editor().text(),
             "úvod\n[Nová věc](P/Nová%20věc.md)\n"
         );
+    }
+
+    #[test]
+    fn splitting_by_headings_creates_linked_notes_and_can_be_undone() {
+        let original = "---\nx: 1\n---\núvod\n## Jedna\nprvní\n\n## Dva\ndruhý\n# Konec\nzávěr\n";
+        let (dir, mut app) = open(&[("P/a.md", original), ("P/Jedna.md", "jiná\n")]);
+        app.open_note("P/a.md");
+        let _ = app.update(Message::OpenOverlay(OverlayKind::SplitNote));
+        assert_eq!(
+            app.overlay_labels(),
+            [
+                "Podle nadpisů úrovně 1 (#): 1 část",
+                "Podle nadpisů úrovně 2 (##): 2 části",
+            ]
+        );
+        let _ = app.update(Message::OverlayMove(1));
+        let _ = app.update(Message::OverlayAccept);
+        // Náhled: nic se ještě nezapsalo; obsazený název dostane číslo.
+        assert!(
+            matches!(&app.prompt, Some(Prompt::ConfirmBulk { lines, .. })
+                if lines.iter().any(|l| l == "P/Jedna 2.md, P/Dva.md"))
+        );
+        assert!(!dir.path().join("P/Dva.md").exists());
+        let _ = app.update(Message::PromptSubmit);
+        let read = |path: &str| std::fs::read_to_string(dir.path().join(path)).unwrap();
+        assert_eq!(read("P/Jedna 2.md"), "## Jedna\nprvní\n");
+        assert_eq!(read("P/Dva.md"), "## Dva\ndruhý\n");
+        assert_eq!(read("P/Jedna.md"), "jiná\n");
+        let split = "---\nx: 1\n---\núvod\n[[Jedna 2]]\n\n[[Dva]]\n# Konec\nzávěr\n";
+        assert_eq!(read("P/a.md"), split);
+        assert_eq!(app.editor.editor().text(), split);
+
+        // Vrácení smaže nové poznámky a vrátí původní text.
+        let _ = app.update(Message::UndoBulk);
+        assert_eq!(read("P/a.md"), original);
+        assert!(!dir.path().join("P/Jedna 2.md").exists());
+        assert!(!dir.path().join("P/Dva.md").exists());
+        assert_eq!(app.editor.editor().text(), original);
+    }
+
+    #[test]
+    fn splitting_at_the_cursor_names_the_second_half_after_the_note() {
+        let (dir, mut app) = open(&[("Plán.md", "první\ndruhá\ntřetí\n")]);
+        app.open_note("Plán.md");
+        let at = line_start_chars(&app.editor.editor().text(), 1);
+        app.editor.select_range(at..at);
+        let _ = app.update(Message::OpenOverlay(OverlayKind::SplitNote));
+        assert_eq!(app.overlay_labels(), ["V místě kurzoru: na dvě poznámky"]);
+        let _ = app.update(Message::OverlayAccept);
+        let _ = app.update(Message::PromptSubmit);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("Plán 2.md")).unwrap(),
+            "druhá\ntřetí\n"
+        );
+        assert_eq!(app.editor.editor().text(), "první\n[[Plán 2]]\n");
     }
 
     #[test]

@@ -436,7 +436,7 @@ impl Samar {
     }
 
     /// Dialog uprostřed okna: název, potvrzení smazání, nebo výběr ikony a barvy.
-    pub(crate) fn prompt_view(&self, prompt: &Prompt) -> Element<'_, Message> {
+    pub(crate) fn prompt_view<'a>(&'a self, prompt: &'a Prompt) -> Element<'a, Message> {
         let colors = &self.theme.colors;
         let size = self.theme.font.size;
         let mut body = column![].spacing(8);
@@ -557,6 +557,7 @@ impl Samar {
                     self.link("Zrušit".into(), false, Message::PromptCancel),
                 ]);
             }
+            Prompt::VaultReplace(state) => body = body.push(self.vault_replace_view(state)),
             Prompt::ConfirmBulk { title, lines, .. } => {
                 body = body.push(self.label(title.clone(), colors.muted));
                 for line in lines {
@@ -737,13 +738,13 @@ impl Samar {
                     .or_else(|| self.preview_popup())
                     .or_else(|| self.selection_toolbar())
                     .unwrap_or_else(|| Space::new().width(Length::Shrink).into());
-                self.readable(iced::widget::stack![widget, popup].into())
+                self.readable(
+                    self.with_line_numbers(editor, iced::widget::stack![widget, popup].into()),
+                )
             } else {
-                self.readable(editor_view::editor(
+                self.readable(self.with_line_numbers(
                     editor,
-                    colors,
-                    &self.keymap,
-                    Message::OtherEditor,
+                    editor_view::editor(editor, colors, &self.keymap, Message::OtherEditor),
                 ))
             }
         };
@@ -765,6 +766,23 @@ impl Samar {
         ]
         .width(Length::FillPortion(1))
         .height(Length::FillPortion(1))
+        .into()
+    }
+
+    /// Čísla řádků vlevo od editoru (`editor.line-numbers`), mimo režim čtení.
+    fn with_line_numbers<'a>(
+        &self,
+        state: &'a EditorState,
+        editor: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        if !self.line_numbers || state.mode() == samar_core::EditorMode::Reading {
+            return editor;
+        }
+        let colors = &self.theme.colors;
+        row![
+            editor_view::line_numbers(state, style::color(colors.muted), style::color(colors.fg)),
+            editor,
+        ]
         .into()
     }
 

@@ -19,6 +19,7 @@ mod lint;
 mod properties;
 mod retag;
 mod rewrite;
+mod split;
 mod stats;
 mod table;
 mod task;
@@ -49,6 +50,7 @@ pub use properties::{
 };
 pub use retag::{rename_tag, renamed_tag};
 pub use rewrite::{note_link, note_link_to, rewrite_links};
+pub use split::{SplitAt, SplitPart, replace_parts, split_parts};
 pub use stats::{TextStats, selection_stats, text_stats};
 pub use table::{
     Align, Cell, FormulaError, Table, TableEdit, TableLine, TableOp, edit_table, evaluate_formulas,

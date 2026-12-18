@@ -66,6 +66,7 @@ mod touch_bar;
 pub(crate) mod tree;
 #[cfg(test)]
 mod ui_flows;
+mod vault_replace;
 mod views;
 mod zoom;
 
@@ -371,6 +372,9 @@ pub(crate) enum Message {
     Import(importer::ImportMessage),
     /// Dialog pole bloku `samar-js`.
     Script(scripts::ScriptMessage),
+    /// Dialog „Hledat a nahradit ve vaultu“; text předvyplní hledaný dotaz.
+    OpenVaultReplace(Option<String>),
+    VaultReplace(vault_replace::VaultReplaceMessage),
 }
 
 /// Položky kontextového menu stromu.
@@ -460,6 +464,8 @@ pub(crate) enum Prompt {
         name: String,
         dependents: Vec<String>,
     },
+    /// Hledat a nahradit ve vaultu (dotaz, náhrada, volby).
+    VaultReplace(vault_replace::VaultReplace),
 }
 
 /// Co ukazuje stavový řádek o indexu vaultu.
@@ -510,6 +516,10 @@ pub(crate) struct Samar {
     pub(crate) editor: EditorState,
     /// Násobek velikosti písma editoru z tématu (modul Zoom textu).
     zoom: f32,
+    /// Soubor se stavem okna (zoom); `None` v testech, aby nesahaly na skutečný stav.
+    ui_state_path: Option<PathBuf>,
+    /// Čísla řádků vedle editoru (`editor.line-numbers`).
+    pub(crate) line_numbers: bool,
     /// Poznámka a revize textu, které se naposledy kontrolovaly na pravopis.
     spell_checked: Option<(String, u64)>,
     /// Poslední chyba kontroly pravopisu (ohlásí se jednou).
@@ -629,6 +639,8 @@ impl Samar {
             app.recent = recent;
         }
         app.obsidian_vaults = samar_core::onboarding::obsidian_vaults();
+        app.ui_state_path = samar_core::UiState::default_path();
+        app.restore_ui_state();
 
         // `samar složka` otevře vault, `samar soubor.md` otevře složku souboru a v ní poznámku.
         // Bez argumentu se vezme `SAMAR_VAULT` (na Androidu vault v úložišti aplikace).
@@ -674,6 +686,8 @@ impl Samar {
             editor,
             editor_mode: EditorMode::default(),
             zoom: 1.0,
+            ui_state_path: None,
+            line_numbers: false,
             spell_checked: None,
             spell_error: None,
             images: None,
@@ -1322,6 +1336,8 @@ impl Samar {
             Message::OpenImporter => self.open_importer(),
             Message::Import(message) => return self.import_message(message),
             Message::Script(message) => self.script_message(message),
+            Message::OpenVaultReplace(query) => return self.open_vault_replace(query),
+            Message::VaultReplace(message) => self.vault_replace_message(message),
             Message::CompletionPick(index) => self.accept_completion(Some(index)),
             Message::OpenInNewTab(path) => self.open_note_in_new_tab(&path),
             Message::ActivateTab(index) => {
@@ -1744,6 +1760,8 @@ impl Samar {
         let mode = workspace.editor_mode();
         let (indent, line_width, autosave) = workspace.editor_options();
         let wrap = workspace.wrap_lines();
+        let (numbers, _) = workspace.layers().value(&settings::line_numbers_setting());
+        self.line_numbers = numbers == samar_core::settings::Value::Bool(true);
         if let Some(editor) = workspace.parked_editor_mut() {
             editor.set_indent_spaces(indent);
             editor.set_wrap(wrap);

@@ -865,6 +865,11 @@ fn meta_edit(ctx: &mut ModuleCtx) {
 fn note_composer(ctx: &mut ModuleCtx) {
     ctx.command("note-merge", "Poznámka: sloučit do jiné…", "");
     ctx.command("note-extract", "Poznámka: extrahovat výběr do nové…", "");
+    ctx.command(
+        "note-split",
+        "Poznámka: rozdělit podle nadpisů nebo v místě kurzoru…",
+        "",
+    );
 }
 
 fn importer(ctx: &mut ModuleCtx) {
@@ -1402,7 +1407,7 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                 manifest: manifest(
                     NOTE_COMPOSER,
                     "Skládání poznámek",
-                    "Sloučit poznámky, extrahovat výběr do nové (Note composer).",
+                    "Sloučit poznámky, extrahovat výběr, rozdělit poznámku (Note composer).",
                     &[],
                 ),
                 register: note_composer,
@@ -1597,6 +1602,8 @@ impl Samar {
                     dependents: dependents.into_iter().map(name).collect(),
                 };
                 self.prompt = Some(prompt);
+                // Stará stavová hláška do dialogu nepatří (stejně jako u ostatních dialogů).
+                self.notice = None;
                 self.editor.set_suspended(true);
             }
             Toggle::Unknown => {}
@@ -1715,7 +1722,9 @@ mod tests {
                 .any(|l| l == "Modul: vypnout Úkoly (vypne i: Pohledy na úkoly, Čas)"),
             "{labels:?}"
         );
+        app.notice = Some("starší hláška".into());
         toggle(&mut app, TASKS, false);
+        assert!(app.notice.is_none());
         let confirm = crate::app::Prompt::ConfirmModuleOff {
             id: TASKS,
             name: "Úkoly".into(),
