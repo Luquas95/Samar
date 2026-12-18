@@ -37,7 +37,7 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 |---|---|---|
 | `opravy-po-revizi` | opravy chyb z auditu a soulad dokumentace s kódem, podrobně v oddílu [Větev `opravy-po-revizi`](#větev-opravy-po-revizi) | přeloženo; `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
-| `issue-270-linter-podle-markdownlint` | linter podle pravidel markdownlint (#270, ADR 0054), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly; ruční test ve skutečném okně neproběhl; nepushnuto, PR není |
+| `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt` a `clippy` prošly; `cargo test --workspace` po dávce #271/#272 nedoběhl (přerušen kvůli nedostatku paměti), benchmark ani ruční test ve skutečném okně neproběhly; nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | implementace začíná |
 
 ## Větev `issue-270-linter-podle-markdownlint`
@@ -53,9 +53,21 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
   zapnutá.
 - Testy: každé pravidlo, syntaxe Obsidianu beze změny, idempotence a zachování nadpisů, odkazů,
   tagů, úkolů a ID bloků nad celým `fixtures/vault/`, ukázka v `fixtures/vault/Údržba.md`.
-- **Neověřené:** ruční test ve skutečném okně (Ctrl+S s on-save, kurzor, Nastavení → Linter
-  s 25 volbami). MD060 (zarovnání tabulek) není. Kresby `.excalidraw.md` linter upraví jako
-  běžnou poznámku, pokud jsou otevřené v editoru.
+- Kresby Excalidraw a nástěnky Kanban (`excalidraw-plugin`, `kanban-plugin` ve frontmatteru,
+  přípona `.excalidraw.md`) linter nemění (`samar_md::is_plugin_data`). MD018, MD020 a MD037 jsou
+  ve výchozím stavu vypnuté (v Obsidianu by z textu udělaly nadpis nebo tučné písmo), doplněk
+  ADR 0054.
+- **#271:** obsah embedu sází vnořený `EditorState` v režimu čtení
+  (`editor_view/state/embed_preview.rs`, `Decor::Embed`), limit 3 úrovní, cyklus s varováním,
+  ukázka `fixtures/vault/Embedy.md`. Omezení: nejvýš 20 řádků, úkoly v náhledu nejdou zaškrtnout,
+  počítané bloky (`samar-js`, `query`, `dataview`…) zůstanou kódem, cyklus se pozná podle názvu
+  poznámky bez složky.
+- **#272:** odkazy pod myší se rozebírají po úsecích (`editor_view/links.rs`), cache tvarů slov
+  cosmic-text (`shape-run-cache`), práh v `typing_frame_cost`, limit bloku `samar-script` až od
+  spuštění skriptu. Čísla „po“ v `PERFORMANCE.md` chybí (benchmark neproběhl).
+- **Neověřené:** `cargo test --workspace` po dávce, benchmark `typing_frame_cost`, ruční test ve
+  skutečném okně (Nastavení → Linter, Ctrl+S s on-save, kurzor, kresba, embedy, velká poznámka).
+  MD060 (zarovnání tabulek) není.
 
 ## Větev `opravy-po-revizi`
 
