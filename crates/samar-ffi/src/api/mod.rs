@@ -3,9 +3,13 @@
 //!
 //! Rozdělení odpovídá oddílům `android/FFI.md`.
 
+pub mod attachments;
 pub mod editor;
 pub mod links;
+pub mod maintenance;
+pub mod modules;
 pub mod notes;
+pub mod reading;
 pub mod render;
 pub mod search;
 pub mod settings;

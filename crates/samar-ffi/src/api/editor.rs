@@ -2,7 +2,7 @@
 //!
 //! Funkce tady nepotřebují vault (jen text), kromě těch, které to mají v parametrech.
 
-use samar_md::{Class, LineBlock, PropertyKind, PropertyValue, State, Token};
+use samar_md::{Class, Highlighter, LineBlock, LineMarks, PropertyKind, PropertyValue, Token};
 
 use crate::dto::{
     ColorSpan, CompletionDto, HighlightResult, LineInfo, MathSpanDto, PropertiesResult,
@@ -69,7 +69,26 @@ struct OpenBlock {
     source: Vec<String>,
 }
 
-/// `highlight()`: celý text po řádcích (`samar_md::analyze_line`, stav se přenáší mezi řádky).
+/// Rozbor všech řádků dokumentu přes `Highlighter` jako na desktopu: nadpis Setext (`Nadpis`
+/// a pod ním `===`) závisí na dalším řádku, což rozbor po jednotlivých řádcích nevidí.
+pub(crate) fn document_marks(lines: &[&str]) -> Vec<Option<LineMarks>> {
+    let mut analyzed: Vec<Option<LineMarks>> = vec![None; lines.len()];
+    let mut highlighter = Highlighter::default();
+    highlighter.reset(lines.len());
+    highlighter.update(
+        0,
+        lines.len(),
+        |index| lines.get(index).map_or_else(String::new, |line| (*line).to_owned()),
+        |index, marks| {
+            if let Some(slot) = analyzed.get_mut(index) {
+                *slot = Some(marks);
+            }
+        },
+    );
+    analyzed
+}
+
+/// `highlight()`: celý text po řádcích ([`document_marks`], stav se přenáší mezi řádky).
 /// Pozice jsou v UTF-16 v celém textu.
 ///
 /// Bloky k vykreslení (`blocks`) jsou ohrady ```` ```mermaid ````, ```` ```math ```` a bloky
@@ -78,14 +97,21 @@ struct OpenBlock {
 /// desktopu. Neuzavřený blok na konci textu se nehlásí.
 pub fn highlight(text: &str) -> HighlightResult {
     let mut out = HighlightResult::default();
-    let mut state = State::Normal;
+    let raw_lines: Vec<&str> = text.split('\n').collect();
+    let lines: Vec<&str> = raw_lines
+        .iter()
+        .map(|raw| raw.strip_suffix('\r').unwrap_or(raw))
+        .collect();
+    let mut analyzed = document_marks(&lines);
     let mut line_start_unit = 0;
     let mut open: Option<OpenBlock> = None;
-    for (number, raw) in text.split('\n').enumerate() {
-        let line = raw.strip_suffix('\r').unwrap_or(raw);
+    for (number, raw) in raw_lines.iter().enumerate() {
+        let line = lines.get(number).copied().unwrap_or("");
         let at = |byte: usize| line_start_unit + utf16_at(line, byte);
-        let (marks, next) = samar_md::analyze_line(line, state, number == 0);
-        state = next;
+        let Some(marks) = analyzed.get_mut(number).and_then(Option::take) else {
+            line_start_unit += raw.encode_utf16().count() + 1;
+            continue;
+        };
 
         for segment in &marks.segments {
             if let Some(style) = class_name(segment.style.class) {
@@ -332,6 +358,29 @@ mod tests {
             .expect("úkol");
         assert!(task.checked);
         assert!(result.spans.iter().any(|s| s.bold));
+    }
+
+    #[test]
+    fn setext_headings_are_highlighted_like_on_the_desktop() {
+        let text = "Nadpis\n===\n\nPodnadpis\n---\n\ntext\n";
+        let result = highlight(text);
+        let level = |line: usize| {
+            result
+                .lines
+                .iter()
+                .find(|l| l.line == line)
+                .and_then(|l| l.heading)
+        };
+        assert_eq!(level(0), Some(1));
+        assert_eq!(level(3), Some(2));
+        assert_eq!(level(6), None);
+        assert!(
+            result.spans.iter().any(|s| s.start == 0 && s.style == "heading"),
+            "{:?}",
+            result.spans
+        );
+        // Podtržení je značka, ne vodorovná čára.
+        assert!(!result.lines.iter().any(|l| l.line == 4 && l.block.as_deref() == Some("rule")));
     }
 
     #[test]

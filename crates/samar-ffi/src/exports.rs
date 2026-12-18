@@ -684,3 +684,284 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_renderMath<'
         api::render::math(&latex, display, font_size, color_argb, scale)
     })
 }
+
+// --- Koš a historie verzí (45–53) ---------------------------------------------------------
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_deletedItems<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) -> JString<'local> {
+    bridge::json(&mut env, |_env| {
+        Ok(api::maintenance::deleted_items(&*handle::get(handle)?))
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_restoreTrashed<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    path: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let path = bridge::string(env, &path)?;
+        api::maintenance::restore_trashed(&*handle::get(handle)?, &path)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_purgeTrashed<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    path: JString<'local>,
+) {
+    bridge::unit(&mut env, |env| {
+        let path = bridge::opt_string(env, &path)?;
+        api::maintenance::purge_trashed(&*handle::get(handle)?, path.as_deref())
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_restoreOrphan<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    path: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let path = bridge::string(env, &path)?;
+        api::maintenance::restore_orphan(&*handle::get(handle)?, &path)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_forgetHistory<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    path: JString<'local>,
+) {
+    bridge::unit(&mut env, |env| {
+        let path = bridge::string(env, &path)?;
+        api::maintenance::forget_history(&*handle::get(handle)?, &path)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_noteVersions<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    path: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let path = bridge::string(env, &path)?;
+        Ok(api::maintenance::note_versions(&*handle::get(handle)?, &path))
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_readVersion<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    path: JString<'local>,
+    time: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let path = bridge::string(env, &path)?;
+        let time = bridge::string(env, &time)?;
+        api::maintenance::read_version(&*handle::get(handle)?, &path, &time)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_recordVersion<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    path: JString<'local>,
+    previous: JString<'local>,
+    text: JString<'local>,
+    now: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let path = bridge::string(env, &path)?;
+        let previous = bridge::opt_string(env, &previous)?;
+        let text = bridge::string(env, &text)?;
+        let now = bridge::string(env, &now)?;
+        api::maintenance::record_version(
+            &*handle::get(handle)?,
+            &path,
+            previous.as_deref(),
+            &text,
+            &now,
+        )
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_diffLines<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    old: JString<'local>,
+    new: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let old = bridge::string(env, &old)?;
+        let new = bridge::string(env, &new)?;
+        Ok(api::maintenance::diff_lines(&old, &new))
+    })
+}
+
+// --- Moduly (54–55) ----------------------------------------------------------------------
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_modules<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) -> JString<'local> {
+    bridge::json(&mut env, |_env| Ok(api::modules::modules(&*handle::get(handle)?)))
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_setModule<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    id: JString<'local>,
+    enabled: jboolean,
+    force: jboolean,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let id = bridge::string(env, &id)?;
+        api::modules::set_module(&*handle::get(handle)?, &id, enabled, force)
+    })
+}
+
+// --- Čtení, osnova, export (56–59) -------------------------------------------------------
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_readingHtml<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    path: JString<'local>,
+    text: JString<'local>,
+    dark: jboolean,
+    color_argb: jint,
+    today: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let path = bridge::string(env, &path)?;
+        let text = bridge::string(env, &text)?;
+        let today = bridge::string(env, &today)?;
+        api::reading::reading_html(&*handle::get(handle)?, &path, &text, dark, color_argb, &today)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_headings<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    text: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let text = bridge::string(env, &text)?;
+        Ok(api::reading::headings(&text))
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_exportHtml<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    path: JString<'local>,
+    text: JString<'local>,
+    today: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let path = bridge::string(env, &path)?;
+        let text = bridge::string(env, &text)?;
+        let today = bridge::string(env, &today)?;
+        api::reading::export_html(&*handle::get(handle)?, &path, &text, &today)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_exportPdf<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    path: JString<'local>,
+    text: JString<'local>,
+    today: JString<'local>,
+) -> JByteArray<'local> {
+    bridge::bytes(&mut env, |env| {
+        let path = bridge::string(env, &path)?;
+        let text = bridge::string(env, &text)?;
+        let today = bridge::string(env, &today)?;
+        api::reading::export_pdf(&*handle::get(handle)?, &path, &text, &today)
+    })
+}
+
+// --- Přílohy a zmínky (60–61) --------------------------------------------------------------
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_importAttachment<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    note_path: JString<'local>,
+    source_path: JString<'local>,
+    file_name: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let note_path = bridge::string(env, &note_path)?;
+        let source_path = bridge::string(env, &source_path)?;
+        let file_name = bridge::string(env, &file_name)?;
+        api::attachments::import_attachment(
+            &*handle::get(handle)?,
+            &note_path,
+            &source_path,
+            &file_name,
+        )
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_unlinkedMentions<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    path: JString<'local>,
+    limit: jint,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let path = bridge::string(env, &path)?;
+        let limit = usize::try_from(limit).unwrap_or(0);
+        api::attachments::unlinked_mentions(&*handle::get(handle)?, &path, limit)
+    })
+}
