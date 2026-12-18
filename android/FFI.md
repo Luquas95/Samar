@@ -146,7 +146,8 @@ Výjimku je potřeba zapsat jako **dodatek k ADR 0051** (úkol R7 v `PLAN.md`). 
 
 Celkem **44 funkcí**. Sloupec „Stav“ říká, jak daleko je tělo v Rustu:
 
-- **hotové**: tělo je napsané včetně testů v Rustu, ale zatím se nesestavovalo.
+- **hotové**: tělo je napsané včetně testů v Rustu a sestavené pro arm64-v8a (symbol je v knihovně
+  z APK); za běhu na zařízení zatím neověřené.
 
 Žádná funkce už nevrací `not_implemented` (úkoly R1–R3 hotové 2026-12-17). Kód chyby
 v kontraktu zůstává pro budoucí rozpracované funkce.
