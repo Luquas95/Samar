@@ -6,7 +6,7 @@ v režimu `--quick` (criterion), jeden stroj (7,6 GB RAM); čísla jsou orienta�
 | Cíl | Požadavek | Naměřeno | Stav |
 |---|---|---|---|
 | Studený start indexu (1000 poznámek) | < 300 ms | 4,4 ms (nezměněno), 52 ms (10 změn), 367 ms (sestavení od nuly, na pozadí) | splněno |
-| Psaní (10 000 řádků) | < 8 ms | rope: 1,1 µs (znak + drain); v aplikaci (update + stavový řádek + tvar kurzoru, bez kreslení): ~1–2 ms, viz [Psaní v aplikaci](#psaní-v-aplikaci-včetně-sazby-228); odstavec o 20 000 znacích ~16 ms | splněno pro běžné řádky, dlouhý odstavec ne |
+| Psaní (10 000 řádků) | < 8 ms | rope: 1,1 µs (znak + drain); v aplikaci (update + stavový řádek + tvar kurzoru, bez kreslení): ~1–2 ms, viz [Psaní v aplikaci](#psaní-v-aplikaci-včetně-sazby-228); první pohyb myši po úpravě 6,7 ms (dřív 217 ms, #272); odstavec o 20 000 znacích 16–23 ms (tvar řádku v cosmic-text, #272) | splněno pro běžné řádky, dlouhý odstavec ne |
 | Fulltext (1000 poznámek) | < 50 ms | 1,8–2,9 ms (včetně překlepu) | splněno |
 | Otevření poznámky (jeden snímek) | < 16 ms | 200 řádků: parse 0,47 ms + zvýraznění 3,1 ms; sazba a kreslení v okně neměřeny | logika splněna, celý snímek neověřen |
 | Otevření poznámky 10 000 řádků | < 16 ms | první okno zvýraznění (400 řádků) 5,1 ms; zbytek po dávkách mimo první snímek; (celé zvýraznění najednou 140 ms, parse celé poznámky 326 ms) | splněno pro zvýraznění; parse běží mimo otevření editoru (index) |
@@ -75,7 +75,9 @@ Rozdíly pod 1 ms jsou šum měření (stroj byl vytížený jinými procesy).
 
 ## První pohyb myši a dlouhý odstavec (#272)
 
-Čísla „po“ se doplní po měření (release, stejný benchmark `typing_frame_cost`).
+Měřeno 2026-12-18, release, stejný stroj a benchmark `typing_frame_cost` (50 opakování). Stroj
+byl při měření silně vytížený (plný swap, souběžně běžely démony Gradle jiného projektu), takže
+i kroky beze změny vyšly zhruba dvakrát dráž než 2026-12-17; rozhodující jsou řády, ne desetiny.
 
 ### Pohyb myši po úpravě (10 000 řádků, ~217 ms)
 
@@ -112,7 +114,9 @@ Rozdíly pod 1 ms jsou šum měření (stroj byl vytížený jinými procesy).
   `ShapeLine::layout_to_buffer` znovu zalomí celý odstavec (také lineárně, ale levněji).
 - **Úprava:** zapnutá volba `shape-run-cache` cosmic-textu (stejná verze, žádný nový balík):
   tvar slova se pamatuje podle textu a atributů, takže po stisku se znovu tvaruje jen psané
-  slovo; bidi, dělení na slova a rozvržení zůstávají lineární. Cache se uklízí po každém
+  slovo; bidi, dělení na slova, hledání v cache a rozvržení zůstávají lineární. **Změřeno:**
+  cache ušetří jen asi desetinu (tvar řádku 10,3 ms bez ní, 9,2 ms s ní), většina ceny je
+  v průchodu celým řádkem, který cosmic-text dělá při každé změně. Cache se uklízí po každém
   průchodu sazbou (`SHAPE_CACHE_AGES` = 32). Úprava uvnitř řádku navíc přepíše řádek sazby na
   místě (`BufferLine::set_text`) místo nového řádku, takže tvar a rozvržení znovu použijí
   své alokace.
@@ -123,16 +127,37 @@ Rozdíly pod 1 ms jsou šum měření (stroj byl vytížený jinými procesy).
 
 | Krok | 10 000 řádků před | po | odstavec před | po |
 |---|---|---|---|---|
-| stisk (update) | 0,73 ms | doplní se po měření | 15,8 ms | doplní se po měření |
-| stisk + pohyb myši (rozbor odkazů) | 217 ms | doplní se po měření | 24,0 ms | doplní se po měření |
-| stisk + odkaz v upraveném úseku | (nový krok) | doplní se po měření | (nový krok) | doplní se po měření |
-| sazba řádku: tvar bez / s cache slov, rozvržení | (nový krok) | doplní se po měření | (nový krok) | doplní se po měření |
+| stisk (update) | 0,73 ms | 1,71 ms | 15,8 ms | 23,4 ms |
+| stisk + počet slov | 1,27 ms | 2,93 ms | 17,1 ms | 28,3 ms |
+| osnova | 0,70 ms | 1,86 ms | 0 | 0 |
+| dekorace | 0,08 ms | 0,16 ms | 0,01 ms | 0,01 ms |
+| stisk + tvar kurzoru nad odkazem | 0,85 ms | 2,22 ms | 16,2 ms | 17,8 ms |
+| **stisk + pohyb myši (rozbor odkazů)** | **217 ms** | **6,69 ms** | 24,0 ms | 20,8 ms |
+| stisk + odkaz v upraveném úseku | (nový krok) | 5,43 ms | (nový krok) | 18,2 ms |
+| pohyb kurzoru | 0,10 ms | 0,32 ms | 0,59 ms | 1,02 ms |
+| stisk s otevřeným hledáním | 1,68 ms | 7,73 ms | 17,6 ms | 16,2 ms |
+| snímek (softwarově, nehlídá se) | 115 ms | 355 ms | 157 ms | 284 ms |
+| sazba řádku s kurzorem: tvar bez cache slov | (nový krok) | 0,11 ms | (nový krok) | 10,3 ms |
+| sazba řádku s kurzorem: tvar s cache slov | (nový krok) | 0,05 ms | (nový krok) | 9,2 ms |
+| sazba řádku s kurzorem: rozvržení | (nový krok) | 0,01 ms | (nový krok) | 1,6 ms |
+
+- **Pohyb myši po úpravě v 10 000 řádcích: 217 ms → 6,7 ms.** Cíl 8 ms je splněný i na vytíženém
+  stroji.
+- **Stisk v odstavci o 20 000 znacích: cíl splněný není (16–23 ms).** Tvar a rozvržení toho
+  jednoho řádku v cosmic-text stojí 10,8 ms na stisk, tedy víc, než je cíl, a cache slov ho
+  skoro nezkrátí. Zbytek do ceny celého stisku (zvýraznění řádku, model) se na vytíženém stroji
+  měřit nedal spolehlivě, u stisku bez sazby (10 000 řádků) je to pod 2 ms. Zrychlit to jde jen
+  přírůstkovým tvarováním v cosmic-text (zásah do knihovny), proto kroky se stiskem v řádku
+  delším než 10 000 bajtů benchmark **nehlídá** (vypíše je s „(nehlídá se)“). Pohyb myši
+  v odstavci přidá ke stisku jen rozbor odkazů odstavce, sám se do cíle vejde; selhává kvůli
+  stisku, ne kvůli myši.
 
 ### Hlídání cíle
 
 Benchmark `typing_frame_cost` v release selže, když průměr některého hlídaného kroku (stisk,
 počet slov, osnova, dekorace, tvar kurzoru, pohyb myši, pohyb kurzoru, hledání) překročí cíl
-psaní krát rezervu na šum. Snímek v Simulatoru (softwarové kreslení) a rozpad sazby se jen
+psaní krát rezervu na šum. Kroky se stiskem v odstavci o 20 000 znacích se nehlídají (příčina
+v cosmic-text, viz výše), jen vypisují. Snímek v Simulatoru (softwarové kreslení) a rozpad sazby se jen
 vypisují. V ladicím sestavení se jen měří.
 
 ```sh
