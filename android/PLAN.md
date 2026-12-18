@@ -2,7 +2,7 @@
 
 Základ je hotový:
 
-- kontrakt `android/FFI.md` (61 funkcí; 45–61 zatím nesestavené);
+- kontrakt `android/FFI.md` (61 funkcí);
 - crate `crates/samar-ffi`: infrastruktura a všech 61 těl;
 - obálky v Kotlinu (`core/`);
 - kostra Gradle;
@@ -82,9 +82,9 @@ soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.
 
 ## Funkce desktopu × Android
 
-Stav kódu na větvi k 2026-12-18. **Hotovo** = funkce je v aplikaci pro Android; u položek
-označených * je kód napsaný v dávce 2026-12-18 a do prvního sestavení a testu na telefonu je
-neověřený. **Částečně** = jen část funkce desktopu. **Chybí** = na Androidu není, s důvodem.
+Stav kódu na větvi k 2026-12-18. **Hotovo** = funkce je v aplikaci pro Android; položky
+označené * přibyly v dávce 2026-12-18: jsou sestavené a prošly testy (61 exportů JNI, 364 testů
+v Kotlinu, lint bez chyb), na telefonu zatím neověřené. **Částečně** = jen část funkce desktopu. **Chybí** = na Androidu není, s důvodem.
 Vypnutý modul (Nastavení → Moduly*) se na Androidu nevykresluje ani nenabízí.
 
 | Funkce desktopu (modul) | Android | Poznámka |

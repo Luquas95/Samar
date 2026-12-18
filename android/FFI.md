@@ -148,8 +148,6 @@ Celkem **61 funkcí**. Sloupec „Stav“ říká, jak daleko je tělo v Rustu:
 
 - **hotové**: tělo je napsané včetně testů v Rustu a sestavené pro arm64-v8a (symbol je v knihovně
   z APK); za běhu na zařízení zatím neověřené.
-- **napsané, nesestavené**: tělo a testy jsou napsané, ještě neprošly sestavením (stav se
-  přepíše po prvním buildu).
 
 Žádná funkce už nevrací `not_implemented` (úkoly R1–R3 hotové 2026-12-17). Kód chyby
 v kontraktu zůstává pro budoucí rozpracované funkce.
@@ -202,23 +200,23 @@ Signatury jsou v Kotlinu a v `exports.rs` hotové pro všechny funkce.
 | 42 | `editorOptions` | ano | `EditorOptions` | hotové |
 | 43 | `homepage` | ano | `string \| null` | hotové |
 | 44 | `newNoteFolder` | ano | `string` | hotové |
-| 45 | `deletedItems` | ano | `DeletedItems` | napsané, nesestavené |
-| 46 | `restoreTrashed` | ano | `string` | napsané, nesestavené |
-| 47 | `purgeTrashed` | ano | – | napsané, nesestavené |
-| 48 | `restoreOrphan` | ano | `string` | napsané, nesestavené |
-| 49 | `forgetHistory` | ano | – | napsané, nesestavené |
-| 50 | `noteVersions` | ano | `NoteVersion[]` | napsané, nesestavené |
-| 51 | `readVersion` | ano | `string` | napsané, nesestavené |
-| 52 | `recordVersion` | ano | `bool` | napsané, nesestavené |
-| 53 | `diffLines` | – | `DiffLine[]` | napsané, nesestavené |
-| 54 | `modules` | ano | `ModuleInfo[]` | napsané, nesestavené |
-| 55 | `setModule` | ano | `ModuleToggle` | napsané, nesestavené |
-| 56 | `readingHtml` | ano | `ReadingHtml` | napsané, nesestavené |
-| 57 | `headings` | – | `NoteHeading[]` | napsané, nesestavené |
-| 58 | `exportHtml` | ano | `string` | napsané, nesestavené |
-| 59 | `exportPdf` | ano | PDF | napsané, nesestavené |
-| 60 | `importAttachment` | ano | `StoredAttachment` | napsané, nesestavené |
-| 61 | `unlinkedMentions` | ano | `Mention[]` | napsané, nesestavené |
+| 45 | `deletedItems` | ano | `DeletedItems` | hotové |
+| 46 | `restoreTrashed` | ano | `string` | hotové |
+| 47 | `purgeTrashed` | ano | – | hotové |
+| 48 | `restoreOrphan` | ano | `string` | hotové |
+| 49 | `forgetHistory` | ano | – | hotové |
+| 50 | `noteVersions` | ano | `NoteVersion[]` | hotové |
+| 51 | `readVersion` | ano | `string` | hotové |
+| 52 | `recordVersion` | ano | `bool` | hotové |
+| 53 | `diffLines` | – | `DiffLine[]` | hotové |
+| 54 | `modules` | ano | `ModuleInfo[]` | hotové |
+| 55 | `setModule` | ano | `ModuleToggle` | hotové |
+| 56 | `readingHtml` | ano | `ReadingHtml` | hotové |
+| 57 | `headings` | – | `NoteHeading[]` | hotové |
+| 58 | `exportHtml` | ano | `string` | hotové |
+| 59 | `exportPdf` | ano | PDF | hotové |
+| 60 | `importAttachment` | ano | `StoredAttachment` | hotové |
+| 61 | `unlinkedMentions` | ano | `Mention[]` | hotové |
 
 Funkce 42–44 a 45–61 přibyly později (popis v oddílech Nastavení a dál od Koše); přidání funkcí
 kontrakt neruší, verze zůstává 1 (knihovna a aplikace se vždy dodávají spolu v jednom APK).

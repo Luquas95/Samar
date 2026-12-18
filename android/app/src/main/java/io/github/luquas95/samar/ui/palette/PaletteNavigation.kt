@@ -2,6 +2,7 @@ package io.github.luquas95.samar.ui.palette
 
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
@@ -18,6 +19,7 @@ fun NavGraphBuilder.paletteGraph(navController: NavHostController) {
         val route = entry.toRoute<Route.Palette>()
         val app = samarApp()
         val context = LocalContext.current
+        val resources = LocalResources.current
         val viewModel =
             viewModel {
                 PaletteViewModel(
@@ -31,7 +33,7 @@ fun NavGraphBuilder.paletteGraph(navController: NavHostController) {
             onCommand = { command -> runCommand(navController, command, route.path) },
             onOpenNote = { path, problem ->
                 if (problem != null) {
-                    Toast.makeText(context, context.getString(R.string.palette_template_failed, problem), Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, resources.getString(R.string.palette_template_failed, problem), Toast.LENGTH_LONG).show()
                 }
                 navController.navigate(Route.Editor(path)) {
                     popUpTo<Route.Palette> { inclusive = true }

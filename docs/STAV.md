@@ -172,9 +172,18 @@ zamrznutí editoru (100 % CPU) u poznámky s více velkými náhledy, nevyřeše
 `<!-- TBLFM -->`, tlačítko v panelu informací pod navigační lištou, výsledky hledání bez jména
 souboru, přesun poznámky bez přípony `.md`, textová volba nastavení ztracená po klepnutí jinam.
 
-Neověřeno nebo chybí: psaní diakritiky (přes `adb` nejde), skutečná synchronizace, obnova
-z koše a historie verzí (v aplikaci nejsou), osnova, obnovení otevřené poznámky po ukončení
-aplikace, otočení obrazovky, emulátor (`x86_64`).
+Neověřeno nebo chybí: psaní diakritiky (přes `adb` nejde), skutečná synchronizace, otočení
+obrazovky, emulátor (`x86_64`).
+
+**Dávka 2026-12-18 (po testu na telefonu)**: koš a historie verzí, osnova, režim čtení
+(WebView), moduly v Nastavení (manifesty modulů přesunuté do `samar_core::BUILTIN_MODULES`),
+obnovení poslední poznámky, paleta příkazů, nepropojené zmínky, vložení přílohy ze systému,
+sdílení HTML/PDF, callouty v editoru, opravy (Setext, opakování česky, zaškrtávátko bez
+klávesnice, výchozí složka sdílení, vzorce na jednom řádku). Exporty JNI 45–61. Sestaveno
+a otestováno: fmt, clippy `-D warnings`, `cargo test --workspace` (1327 prošlo, 11
+ignorovaných), `assembleDebug testDebugUnitTest lintDebug` (364 testů v Kotlinu, lint bez
+chyb, 36 varování), 61 symbolů `Java_…` v `.so` = 61 `external fun`. **Na telefonu zatím
+neověřeno**; tabulka funkcí desktop × Android je v [`android/PLAN.md`](../android/PLAN.md).
 
 ## Otevřené issues
 

@@ -235,11 +235,11 @@ object SamarCore {
     /** → `List<NoteHeading>` (osnova). Bez vaultu. */
     @JvmStatic external fun headings(text: String): String
 
-    /** Celý dokument HTML pro export a sdílení → `String` (JSON). */
-    @JvmStatic external fun exportHtml(handle: Long, path: String, text: String): String
+    /** Celý dokument HTML pro export a sdílení → `String` (JSON); [today] = `YYYY-MM-DD` pro bloky `tasks`. */
+    @JvmStatic external fun exportHtml(handle: Long, path: String, text: String, today: String): String
 
-    /** PDF poznámky (sazba typst) → bajty PDF. */
-    @JvmStatic external fun exportPdf(handle: Long, path: String, text: String): ByteArray
+    /** PDF poznámky (sazba typst) → bajty PDF; [today] jako u [exportHtml]. */
+    @JvmStatic external fun exportPdf(handle: Long, path: String, text: String, today: String): ByteArray
 
     // --- Přílohy a zmínky (60–61) -----------------------------------------------------------
 
