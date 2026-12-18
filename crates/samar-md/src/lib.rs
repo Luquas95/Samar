@@ -44,8 +44,8 @@ pub use kanban::{
 };
 pub use links::{Completion, CompletionKind, block_range, completion_at, link_at, section_range};
 pub use lint::{
-    LintRule, LintRules, Linted, ListStyle, MarkStyle, OrderedStyle, RULES, RuleKind, RuleValue,
-    lint,
+    LintRule, LintRules, Linted, ListStyle, MarkStyle, OrderedStyle, PLUGIN_PROPERTIES, RULES,
+    RuleKind, RuleValue, is_plugin_data, lint,
 };
 pub use properties::{
     PropertyEntry, PropertyKind, PropertyValue, is_date, property_entries, remove_property,

@@ -111,7 +111,7 @@ pub struct LintRules {
 }
 
 impl Default for LintRules {
-    /// Výchozí hodnoty markdownlint.
+    /// Výchozí hodnoty markdownlint (kromě vypnutých MD018, MD020 a MD037, viz [`RULES`]).
     fn default() -> Self {
         Self::from_settings(|_| None)
     }
@@ -181,7 +181,9 @@ const MARK_STYLES: &[(&str, &str)] = &[
     ("", "Neměnit"),
 ];
 
-/// Pravidla v pořadí kódů markdownlint; výchozí hodnoty jsou výchozí hodnoty markdownlint.
+/// Pravidla v pořadí kódů markdownlint; výchozí hodnoty jsou výchozí hodnoty markdownlint až na
+/// MD018, MD020 a MD037: ty jsou vypnuté, protože by změnily, jak poznámku ukáže Obsidian (z textu
+/// by udělaly nadpis nebo tučné písmo). Ostatní výchozí opravy mění jen formu zápisu.
 pub const RULES: &[LintRule] = &[
     LintRule {
         code: "MD004",
@@ -240,8 +242,8 @@ pub const RULES: &[LintRule] = &[
         code: "MD018",
         setting: "linter.heading-missing-space",
         label: "Mezera za # v nadpisu",
-        description: "MD018 no-missing-space-atx: doplnit mezeru v „##Nadpis“. Řádek s jedním # (#tag) je tag, ne nadpis, a zůstane.",
-        kind: RuleKind::Bool(true),
+        description: "MD018 no-missing-space-atx: doplnit mezeru v „##Nadpis“. Řádek s jedním # (#tag) je tag, ne nadpis, a zůstane. Ve výchozím stavu vypnuto: Obsidian „##Nadpis“ ukazuje jako text, oprava by z něj udělala nadpis.",
+        kind: RuleKind::Bool(false),
     },
     LintRule {
         code: "MD019",
@@ -254,8 +256,8 @@ pub const RULES: &[LintRule] = &[
         code: "MD020",
         setting: "linter.closed-heading-missing-space",
         label: "Mezery v uzavřeném nadpisu",
-        description: "MD020 no-missing-space-closed-atx: doplnit mezery v „##Nadpis##“.",
-        kind: RuleKind::Bool(true),
+        description: "MD020 no-missing-space-closed-atx: doplnit mezery v „##Nadpis##“. Ve výchozím stavu vypnuto: Obsidian ho ukazuje jako text, oprava by z něj udělala nadpis.",
+        kind: RuleKind::Bool(false),
     },
     LintRule {
         code: "MD021",
@@ -327,8 +329,8 @@ pub const RULES: &[LintRule] = &[
         code: "MD037",
         setting: "linter.emphasis-space",
         label: "Mezery ve zvýraznění",
-        description: "MD037 no-space-in-emphasis: „** text **“ na „**text**“ (jen kolem slov, ne „2 * 3 * 4“).",
-        kind: RuleKind::Bool(true),
+        description: "MD037 no-space-in-emphasis: „** text **“ na „**text**“ (jen kolem slov, ne „2 * 3 * 4“). Ve výchozím stavu vypnuto: Obsidian „** text **“ ukazuje i s hvězdičkami, oprava by z něj udělala tučné písmo.",
+        kind: RuleKind::Bool(false),
     },
     LintRule {
         code: "MD038",
@@ -575,13 +577,32 @@ fn steps(rules: &LintRules) -> Vec<(RuleFn, Check)> {
     steps
 }
 
+/// Klíče frontmatteru, podle kterých se pozná soubor, jehož formát drží plugin Obsidianu:
+/// kresba Excalidraw (`excalidraw-plugin`) a nástěnka Kanban (`kanban-plugin`). Plugin takový
+/// soubor čte a zapisuje sám (odsazení tabulátorem, řádky bez prázdných řádků mezi sebou,
+/// zakódovaná data kresby), linter ho proto nemění vůbec.
+pub const PLUGIN_PROPERTIES: &[&str] = &["excalidraw-plugin", crate::kanban::KANBAN_PROPERTY];
+
+/// Je text souborem pluginu Obsidianu (viz [`PLUGIN_PROPERTIES`]), který linter nemění?
+pub fn is_plugin_data(text: &str) -> bool {
+    crate::frontmatter_of(text)
+        .is_some_and(|fm| PLUGIN_PROPERTIES.iter().any(|key| fm.get(key).is_some()))
+}
+
 /// Kolikrát nejvýš projít všechna pravidla (úprava jednoho může otevřít úpravu jiného).
 const MAX_PASSES: usize = 5;
 
 /// Upraví text podle pravidel. `modified` = (klíč, hodnota) vlastnosti s časem úpravy, kterou
-/// linter nastaví ve frontmatteru (`[linter] modified-property`).
+/// linter nastaví ve frontmatteru (`[linter] modified-property`). Soubor pluginu
+/// ([`is_plugin_data`]) vrátí beze změny, bez vlastnosti s časem úpravy.
 pub fn lint(text: &str, rules: &LintRules, modified: Option<(&str, &str)>) -> Linted {
     let input_lines = text.lines().count().max(1);
+    if is_plugin_data(text) {
+        return Linted {
+            text: text.to_owned(),
+            line_map: (0..input_lines).collect(),
+        };
+    }
     // Řádek vstupu → řádek současného textu.
     let mut map: Vec<usize> = (0..input_lines).collect();
     let mut current = text.to_owned();

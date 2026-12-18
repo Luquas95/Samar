@@ -53,7 +53,7 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 | Tasks | úkoly `- [ ]` s daty, opakováním, prioritou a dotazy | **náhrada** |
 | TaskNotes | pohledy na úkoly: seznam, kanban, kalendář, agenda, pomodoro, měření času | **základ**: úkoly jsou řádky, ne samostatné poznámky s vlastnostmi |
 | Kanban | kanban nad `.md` souborem | **náhrada** |
-| Linter | formátování při uložení Ctrl+S (pravidla `[linter]` v `config.toml`) | **ano**: pravidla markdownlint s automatickou opravou a stejnými výchozími hodnotami (25 pravidel, ADR 0054), čas úpravy; pravidla bez opravy (MD001, MD013…) nehlásí |
+| Linter | formátování při uložení Ctrl+S (pravidla `[linter]` v `config.toml`) | **ano**: pravidla markdownlint s automatickou opravou a stejnými výchozími hodnotami (25 pravidel, ADR 0054; MD018, MD020 a MD037 ve výchozím stavu vypnuté, aby Obsidian ukázal poznámku stejně), čas úpravy; kresby Excalidraw a nástěnky Kanban nemění; pravidla bez opravy (MD001, MD013…) nehlásí |
 | MetaEdit | rychlá úprava frontmatteru, hromadné změny | **náhrada** |
 | Dataview | bloky `dataview` (DQL) a `dataviewjs` se vykonají bez přepsání souboru; vlastní bloky `query` a `samar-js` | **základ**: DQL umí `TABLE`/`LIST` (i `WITHOUT ID`), `FROM "složka"` a `#tag`, `WHERE`, `SORT`, `GROUP BY`, `FLATTEN`, `LIMIT`; chybí `TASK`, `CALENDAR`, `FROM [[odkaz]]`, inline pole `klíč::` a většina funkcí `dv.*` (ADR 0052) |
 | Advanced Progress Bars, ProgressBar | blok `progress` + `ui.progress()` ve skriptech | **náhrada** |
