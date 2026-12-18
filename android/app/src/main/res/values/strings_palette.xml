@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paleta příkazů (ui/palette). -->
+<resources>
+    <string name="palette_title">Paleta příkazů</string>
+    <string name="palette_filter">Hledat příkaz</string>
+    <string name="palette_empty">Žádný příkaz neodpovídá.</string>
+    <string name="palette_group_note">Poznámka</string>
+    <string name="palette_group_go">Přejít</string>
+    <string name="palette_group_vault">Vault</string>
+    <string name="palette_daily_failed">Denní poznámku nejde otevřít: %1$s</string>
+    <string name="palette_template_failed">Šablona denní poznámky selhala: %1$s</string>
+    <string name="palette_no_vault">Není otevřený žádný vault.</string>
+
+    <string name="palette_cmd_quick_switch">Rychlé přepínání poznámek</string>
+    <string name="palette_cmd_search">Hledat ve vaultu</string>
+    <string name="palette_cmd_tags">Tagy</string>
+    <string name="palette_cmd_tasks">Úkoly</string>
+    <string name="palette_cmd_calendar">Kalendář</string>
+    <string name="palette_cmd_daily">Dnešní denní poznámka</string>
+    <string name="palette_cmd_trash">Koš</string>
+    <string name="palette_cmd_modules">Moduly</string>
+    <string name="palette_cmd_settings">Nastavení</string>
+    <string name="palette_cmd_sync">Synchronizace</string>
+    <string name="palette_cmd_outline">Osnova poznámky</string>
+    <string name="palette_cmd_reading">Přepnout zdroj / čtení</string>
+    <string name="palette_cmd_history">Historie verzí</string>
+    <string name="palette_cmd_links">Odkazy poznámky</string>
+    <string name="palette_cmd_template">Vložit šablonu</string>
+    <string name="palette_cmd_find">Hledat v poznámce</string>
+    <string name="palette_cmd_properties">Vlastnosti</string>
+    <string name="palette_cmd_info">Informace o poznámce</string>
+    <string name="palette_cmd_export_html">Sdílet jako HTML</string>
+    <string name="palette_cmd_export_pdf">Sdílet jako PDF</string>
+    <string name="palette_cmd_share_text">Sdílet text poznámky</string>
+    <string name="palette_cmd_attachment">Vložit obrázek nebo přílohu</string>
+</resources>

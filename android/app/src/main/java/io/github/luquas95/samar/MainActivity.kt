@@ -16,7 +16,9 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.rememberNavController
 import io.github.luquas95.samar.ui.editor.editorGraph
+import io.github.luquas95.samar.ui.maintenance.maintenanceGraph
 import io.github.luquas95.samar.ui.navigation.Route
+import io.github.luquas95.samar.ui.palette.paletteGraph
 import io.github.luquas95.samar.ui.search.searchGraph
 import io.github.luquas95.samar.ui.settings.settingsGraph
 import io.github.luquas95.samar.ui.tasks.tasksGraph
@@ -62,6 +64,8 @@ class MainActivity : ComponentActivity() {
                         searchGraph(navController)
                         tasksGraph(navController)
                         settingsGraph(navController)
+                        maintenanceGraph(navController)
+                        paletteGraph(navController)
                     }
                 }
             }
