@@ -38,7 +38,7 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 | `opravy-po-revizi` | opravy chyb z auditu a soulad dokumentace s kódem, podrobně v oddílu [Větev `opravy-po-revizi`](#větev-opravy-po-revizi) | přeloženo; `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
-| `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | sestavená a ověřená na telefonu (Android 15), chyby z testu opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
+| `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | přeskládaná na `main` po #276; sestavená a dvakrát ověřená na telefonu (Android 15), chyby z obou testů opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
 
 ## Větev `issue-270-linter-podle-markdownlint`
 
@@ -134,7 +134,7 @@ vault.
 ## Větev `issue-34-android-kotlin`
 
 Nová aplikace v Kotlinu (`android/`) nad jádrem `crates/samar-ffi` (ADR 0051). Stojí na
-`desktop-mezery-editoru` (ta na `opravy-po-revizi`).
+`main` (po PR #276).
 
 Přeloženo a prošlo (naposledy 2026-12-18 se všemi commity větve včetně exportů 42–44 a voleb
 nastavení; x86_64 Linux, JDK 17, NDK r28c, cargo-ndk 4.1):
@@ -179,11 +179,28 @@ obrazovky, emulátor (`x86_64`).
 (WebView), moduly v Nastavení (manifesty modulů přesunuté do `samar_core::BUILTIN_MODULES`),
 obnovení poslední poznámky, paleta příkazů, nepropojené zmínky, vložení přílohy ze systému,
 sdílení HTML/PDF, callouty v editoru, opravy (Setext, opakování česky, zaškrtávátko bez
-klávesnice, výchozí složka sdílení, vzorce na jednom řádku). Exporty JNI 45–61. Sestaveno
-a otestováno: fmt, clippy `-D warnings`, `cargo test --workspace` (1327 prošlo, 11
-ignorovaných), `assembleDebug testDebugUnitTest lintDebug` (364 testů v Kotlinu, lint bez
-chyb, 36 varování), 61 symbolů `Java_…` v `.so` = 61 `external fun`. **Na telefonu zatím
-neověřeno**; tabulka funkcí desktop × Android je v [`android/PLAN.md`](../android/PLAN.md).
+klávesnice, výchozí složka sdílení, vzorce na jednom řádku). Exporty JNI 45–61.
+
+**Přeskládáno na `main`** (po PR #274 a #276, linter podle markdownlint). Konflikty: řádky
+tabulky v tomto souboru (obě větve) a `samar-app/src/app/modules.rs`, kde `main` měnil registraci
+linteru a popis jeho manifestu a větev seznam manifestů přesunula do jádra: registrace linteru
+zůstala podle `main`, popis manifestu (`podle markdownlint`) je v `samar_core::BUILTIN_MODULES`.
+Android volby linteru nemá (Nastavení na Androidu linter neregistruje), modul se jen přepíná.
+
+**Druhý test na telefonu (2026-12-18 večer)** prošel jen nové a opravené funkce, podrobně
+v [`android/PLAN.md`](../android/PLAN.md#druhý-test-na-telefonu-dávka-nových-funkcí-2026-12-18-večer).
+Nalezené chyby jsou opravené a znovu ověřené na telefonu: čas smazání v koši (jádro, přesun do
+`.samar/trash` nastaví čas souboru, týká se jen Androidu), písmo a tučný řez ve čtení,
+`samar-mode: reading`, sbalitelné callouty a přeškrtnutí hotových úkolů ve čtení, sekundy u verzí,
+obnova posunu poslední poznámky po `force-stop`, oříznutý řádkový zlomek (jádro: okraje řádku
+vzorce podle obrysu, týká se i desktopu), předvybraná složka sdílení, štítek `[!druh]` v editoru,
+záložky Odkazů. Sestaveno a otestováno: fmt, clippy `-D warnings`, `cargo test --workspace`
+(1366 prošlo, 11 ignorovaných), `assembleDebug testDebugUnitTest lintDebug` (366 testů v Kotlinu,
+lint bez chyb, 36 varování), 61 symbolů `Java_…` v `.so` = 61 `external fun` = 61 exportů.
+
+Zbývá: vložení vybrané přílohy a odeslání exportu do jiné aplikace na telefonu (cizí okna se
+v testu neovládala), psaní diakritiky, skutečná synchronizace, otočení obrazovky; syrové HTML
+Highlightru ve čtení jako text (záměr jádra).
 
 ## Otevřené issues
 

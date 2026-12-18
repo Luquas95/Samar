@@ -12,12 +12,12 @@ Základ je hotový:
 
 | Balík | Stav |
 |---|---|
-| R (Rust) | R1–R6 hotové, žádné tělo nevrací `not_implemented`; R0 hotové (fmt, clippy, testy na x86_64), R8 hotové (`cargo ndk` pro arm64-v8a, 44 exportů JNI v knihovně včetně 42–44 `editorOptions`, `homepage`, `newNoteFolder`) |
-| A (ui/vault) | ověřený na telefonu (výběr vaultu, strom, nová poznámka a složka, přejmenování s přepisem odkazů, přesun, koš); obnova z koše v aplikaci není |
-| B (ui/editor) | ověřený na telefonu (zvýraznění, lišta, zpět/znovu, ukládání, úkoly, odkazy, vlastnosti, hledání a nahrazení, šablona, mermaid, vzorce, obrázky); psaní diakritiky přes `adb` nejde ověřit |
-| C (ui/search) | ověřený na telefonu (rychlé přepínání, fulltext, zpětné odkazy, vlastnosti, tagy) |
+| R (Rust) | R1–R6 hotové, žádné tělo nevrací `not_implemented`; R0 hotové (fmt, clippy, testy na x86_64), R8 hotové (`cargo ndk` pro arm64-v8a, 61 exportů JNI v knihovně = 61 `external fun`) |
+| A (ui/vault) | ověřený na telefonu (výběr vaultu, strom, nová poznámka a složka, přejmenování s přepisem odkazů, přesun, koš s obnovou, smazáním natrvalo a vysypáním) |
+| B (ui/editor) | ověřený na telefonu (zvýraznění, lišta, zpět/znovu, ukládání, úkoly, odkazy, vlastnosti, hledání a nahrazení, šablona, mermaid, vzorce, obrázky, osnova, režim čtení, historie verzí, callouty, paleta, poslední poznámka); psaní diakritiky přes `adb` nejde ověřit |
+| C (ui/search) | ověřený na telefonu (rychlé přepínání, fulltext, zpětné odkazy, nepropojené zmínky, vlastnosti, tagy) |
 | D (ui/tasks) | ověřený na telefonu (pohledy, vlastní dotaz, dokončení i opakovaného úkolu, kalendář, denní poznámka se šablonou, vložení šablony s otázkou) |
-| E (ui/settings, ui/render, sync) | ověřený na telefonu (témata, volby editoru, domovská poznámka, nové poznámky, denní poznámky; obrazovka synchronizace jen s validací, bez skutečného serveru) |
+| E (ui/settings, ui/render, sync) | ověřený na telefonu (témata, volby editoru, domovská poznámka, nové poznámky, denní poznámky, moduly; obrazovka synchronizace jen s validací, bez skutečného serveru) |
 | Koordinace | dohody mezi balíky zapracované (viz níže), kontrola překladu čtením hotová |
 
 Zapracované dohody mezi balíky (sdílené soubory):
@@ -36,8 +36,8 @@ Zapracované dohody mezi balíky (sdílené soubory):
 - Nastavení zapomíná poslední vault přes `ui/vault/forgetLastVault`.
 - `PlaceholderScreen` je smazaný.
 
-První sestavení proběhlo 2026-12-17, poslední 2026-12-18 (se všemi 44 exporty):
-`./gradlew assembleDebug testDebugUnitTest lintDebug` projde (291 testů, lint bez chyb). Ruční test na telefonu proběhl, viz oddíl níže. Návod je
+První sestavení proběhlo 2026-12-17, poslední 2026-12-18 (61 exportů, po přeskládání na `main`):
+`./gradlew assembleDebug testDebugUnitTest lintDebug` projde (366 testů, lint bez chyb, 36 varování). Ruční testy na telefonu proběhly dva, viz oddíl níže. Návod je
 v `README.md`.
 
 ## Ověření na telefonu (2026-12-18)
@@ -71,11 +71,63 @@ výsledky hledání se jménem souboru, přesun poznámky bez přípony `.md`, u
 při odchodu z pole.
 
 Neověřeno nebo chybí: psaní diakritiky (`adb shell input text` ji neumí), skutečná
-synchronizace se serverem, obnova z koše a historie verzí (v aplikaci nejsou), osnova (jen počet
-nadpisů v informacích), režim čtení (podle ADR 0051 není), callouty se ukazují jen jako
-zvýrazněný zdroj, obnovení otevřené poznámky po `force-stop` (otevře se strom, případně domovská
-poznámka), obnovení procesu systémem, otočení obrazovky. Známá drobnost: u dvou řádkových vzorců
-na jednom řádku je spodek druhého mírně oříznutý.
+synchronizace se serverem, obnovení procesu systémem, otočení obrazovky.
+
+### Druhý test na telefonu: dávka nových funkcí (2026-12-18 večer)
+
+Ladicí APK ze špičky větve po přeskládání na `main` (PR #274, #276), stejný telefon a testovací
+vault. Testovaly se jen nové a opravené funkce, ne celá aplikace. Snímky
+`screenshots/android-*.png` (kos, historie-*, osnova, rezim-cteni, cteni-callout-rozbaleny,
+moduly-*, editor-callouty, dva-vzorce-na-radku, paleta, odkazy-zalozky*, sdileni-vychozi-slozka,
+opakovani-cesky).
+
+Ověřeno na vlastní oči (snímek nebo obsah souboru):
+
+- **Koš**: smazání do `.samar/trash`, obnova (soubor zpět, otevře se), smazání natrvalo, vysypání
+  koše; čas smazání odpovídá skutečnému smazání.
+- **Historie verzí**: první uložení zapíše stav před úpravou a novou verzi, další po intervalu
+  5 minut; seznam se sekundami, náhled, rozdíl (−/+), obnova s potvrzením (soubor = stará verze)
+  a vrácení obnovy tlačítkem ↶ v editoru.
+- **Osnova**: skok na nadpis ve zdroji i ve čtení, klávesnice se neotevře.
+- **Režim čtení** (Liberation Sans jako aplikace): zaškrtnutí a zrušení úkolu se zapíše do
+  souboru (`✅ datum`), hotový úkol přeškrtnutý, wikilink otevře poznámku, tag přehled tagu,
+  callouty barevně (vnořené i sbalitelné `[!druh]-`, klepnutím se rozbalí), tabulky, kód se
+  zvýrazněním, vzorce, mermaid, obrázek PNG i SVG, embed poznámky, nadpisu i bloku; poznámka
+  s `samar-mode: reading` se otevře ke čtení. Webový odkaz jde podle kódu do prohlížeče
+  (`uriHandler.openUri`), na telefonu neotevřen.
+- **Moduly**: vypnutí Denních poznámek se ptá i na Kalendář, záložka Kalendář zmizí; vypnutá
+  Matematika = vzorce jako text ve zdroji i ve čtení; znovu zapnuto; seznam drží posun.
+- **Poslední poznámka**: po `force-stop` se otevře stejná poznámka na stejném místě; nastavená
+  domovská poznámka má přednost.
+- **Drobnosti**: Setext nadpis zvýrazněný, `🔁 every week on Monday, Friday` → „každý týden
+  v pondělí a pátek“, zaškrtávátko v editoru neotevře klávesnici, dva řádkové vzorce na jednom
+  řádku včetně jmenovatele zlomku.
+- **Sdílený text**: předvybraná a viditelná složka podle `new-notes.folder`, uložení vytvoří
+  poznámku.
+- **Callouty v editoru**: pruh a podklad podle druhu, štítek `[!druh]` čitelný.
+- **Paleta příkazů**: příkazy poznámky, filtr. **Export HTML/PDF**: soubor v `cache/shared`
+  (HTML 4 kB, PDF 37 kB s textem poznámky) a otevře se systémový výběr sdílení (dál neovládán).
+  **Vložení přílohy**: otevře se systémový výběr souborů (dál neovládán).
+- **Odkazy**: karta Zmínky, čtyři záložky na šířku bez zkrácení (počet pod názvem).
+- **Regrese B1–B8** z prvního testu drží (panel informací, výsledky hledání se jménem, uložení
+  textové volby při přesunu fokusu, velikost vzorců, náhled přílohy, řádek TBLFM, bez zamrznutí,
+  přesun s příponou).
+
+Opraveno po tomto testu (a znovu ověřeno na telefonu): čas smazání v koši (byl čas poslední
+úpravy, přesun ho nemění), písmo ve čtení (systémové písmo motivu místo Liberation Sans, bez
+tučného řezu), `samar-mode: reading` se nebral v úvahu, sbalitelné callouty ve čtení nešly sbalit,
+hotový úkol ve čtení nebyl přeškrtnutý, verze ve stejné minutě nešly rozlišit, obnova posunu
+poslední poznámky (kotva se četla dřív, než ji načtení zapsalo), oříznutý jmenovatel řádkového
+zlomku (okraje řádku vzorce podle obrysu), předvybraná složka sdílení mimo viditelnou část,
+nečitelný štítek `[!druh]` v editoru (podklad místo barvy textu), zkrácené záložky Odkazů.
+Seznam modulů drží posun i při krátkém znovunačtení po přepnutí.
+
+Neověřeno: vložení vybraného souboru a odeslání exportu do jiné aplikace (cizí okna se
+neovládala), psaní diakritiky, skutečná synchronizace, otočení obrazovky. Známé drobnosti:
+syrové HTML Highlightru (`<mark style>`) se ve čtení ukáže jako text (jádro syrové HTML záměrně
+nepouští, PDF ho vykreslí); zaškrtávátka ve čtení se po některých překresleních kreslí jako
+emoji ✅ (příčina nenalezena, funkčně bez vlivu); sbalitelný callout se po překreslení stránky
+(např. zaškrtnutí úkolu) zase sbalí.
 
 Práce se dělí na **balík R** (Rust) a **balíky A–E** (Kotlin). Balíky vlastní **disjunktní
 soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.
@@ -83,8 +135,8 @@ soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.
 ## Funkce desktopu × Android
 
 Stav kódu na větvi k 2026-12-18. **Hotovo** = funkce je v aplikaci pro Android; položky
-označené * přibyly v dávce 2026-12-18: jsou sestavené a prošly testy (61 exportů JNI, 364 testů
-v Kotlinu, lint bez chyb), na telefonu zatím neověřené. **Částečně** = jen část funkce desktopu. **Chybí** = na Androidu není, s důvodem.
+označené * přibyly v dávce 2026-12-18 a jsou ověřené na telefonu (viz „Druhý test na telefonu“
+výše; vložení vybrané přílohy a odeslání exportu jen po otevření systémového okna). **Částečně** = jen část funkce desktopu. **Chybí** = na Androidu není, s důvodem.
 Vypnutý modul (Nastavení → Moduly*) se na Androidu nevykresluje ani nenabízí.
 
 | Funkce desktopu (modul) | Android | Poznámka |
