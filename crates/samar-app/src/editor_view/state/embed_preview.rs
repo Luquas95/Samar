@@ -20,9 +20,7 @@ use std::sync::Arc;
 use iced::{Point, Size};
 use samar_core::EditorMode;
 
-use super::super::embeds::{
-    self, ChainLink, EmbedBody, EmbedKey, EmbedQuery, Embedded, MAX_DEPTH,
-};
+use super::super::embeds::{self, ChainLink, EmbedBody, EmbedKey, EmbedQuery, Embedded, MAX_DEPTH};
 use super::super::links::LinkSpan;
 use super::super::syntax::{EMBED_INSET, Styler};
 use super::{Carried, Decor, EditorState, LINE_HEIGHT_FACTOR};

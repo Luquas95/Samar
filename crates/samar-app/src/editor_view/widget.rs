@@ -569,8 +569,10 @@ impl<Message> EditorWidget<'_, Message> {
         for (rect, image) in preview.image_rects() {
             renderer.draw_image(Image::new(image.handle), rect + origin, clip);
         }
+        // Zaškrtávátko u levého okraje náhledu může začínat kousek vlevo od plochy (je
+        // vystředěné na šířku značky `[ ]`): stačí, když do plochy zasahuje.
         for task in preview.task_boxes() {
-            if clip.contains(Point::new(task.rect.x + origin.x, task.rect.y + origin.y)) {
+            if (task.rect + origin).intersects(&clip) {
                 draw_task(renderer, &self.colors, &task, origin);
             }
         }

@@ -37,7 +37,7 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 |---|---|---|
 | `opravy-po-revizi` | opravy chyb z auditu a soulad dokumentace s kódem, podrobně v oddílu [Větev `opravy-po-revizi`](#větev-opravy-po-revizi) | přeloženo; `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
-| `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt` a `clippy` prošly; `cargo test --workspace` po dávce #271/#272 nedoběhl (přerušen kvůli nedostatku paměti), benchmark ani ruční test ve skutečném okně neproběhly; nepushnuto, PR není |
+| `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | implementace začíná |
 
 ## Větev `issue-270-linter-podle-markdownlint`
@@ -64,10 +64,16 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
   poznámky ve vaultu, odkazy a embedy v panelu se hledají od vložené poznámky.
 - **#272:** odkazy pod myší se rozebírají po úsecích (`editor_view/links.rs`), cache tvarů slov
   cosmic-text (`shape-run-cache`), práh v `typing_frame_cost`, limit bloku `samar-script` až od
-  spuštění skriptu. Čísla „po“ v `PERFORMANCE.md` chybí (benchmark neproběhl).
-- **Neověřené:** `cargo test --workspace` po dávce, benchmark `typing_frame_cost`, ruční test ve
-  skutečném okně (Nastavení → Linter, Ctrl+S s on-save, kurzor, kresba, embedy, velká poznámka).
-  MD060 (zarovnání tabulek) není.
+  spuštění skriptu. Myš po úpravě v 10 000 řádcích 217 → 6,7 ms; stisk v odstavci s 20 000 znaky
+  zůstává ~23 ms (přetvarování celého řádku v cosmic-text), kroky psaní na řádcích nad 10 000 bajtů
+  se proto nehlídají (čísla a důvod v `PERFORMANCE.md`).
+- Ruční test (headless Sway, kopie vaultu v izolovaném HOME): Nastavení → Linter s kódy, Údržba
+  před a po Ctrl+S (kurzor zůstal na řádku), kresba a nástěnka beze změny i příkazem, embedy
+  s formátováním, obrázkem, tabulkou a varováním cyklu, klik na odkaz v embedu, psaní a myš ve
+  velké poznámce. Nalezeno a opraveno: zaškrtávátko prvního úkolu u levého okraje panelu embedu
+  se nekreslilo (`draw_embedded`), oprava v okně znovu neověřená.
+- **Zbývá:** paměť velké poznámky (#272) se neřešila; v levém seznamu sekcí Nastavení není
+  Linter vidět (seznam končí u Emoji), volby se najdou hledáním. MD060 (zarovnání tabulek) není.
 
 ## Větev `opravy-po-revizi`
 
