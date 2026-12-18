@@ -991,7 +991,7 @@ PDF (sazba typst), bloky rozbalené jako u 58. Chyby: `render`.
 Zkopíruje soubor `sourcePath` (dočasná kopie, kterou aplikace vytvoří ze `content://`) do
 složky příloh poznámky (`[attachments] folder`) pod jménem `fileName` (bez složek; obsazené =
 „jméno 1.png“). `{"path":"Přílohy/fotka.png","embed":"![[fotka.png]]"}`, tvar embedu podle
-nastavení odkazů. Dočasný soubor může jádro přejmenovat; aplikace ho pak smaže. Chyby:
+nastavení odkazů. Dočasný soubor zůstane pod původním jménem; smaže ho aplikace. Chyby:
 `invalid_argument` (zdroj neexistuje), `io`, `outside_vault`.
 
 #### 61. `unlinkedMentions(handle, path, limit: Int): String` → `Mention[]`

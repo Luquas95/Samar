@@ -57,7 +57,12 @@ pub fn import_attachment(
         std::fs::rename(source, &renamed)?;
         renamed.as_path()
     };
-    let path = attachments::copy_into(&state.vault, &folder, from)?;
+    let copied = attachments::copy_into(&state.vault, &folder, from);
+    if from != source {
+        // Dočasná kopie se vrátí pod původní jméno, aby ji aplikace mohla smazat.
+        let _ = std::fs::rename(from, source);
+    }
+    let path = copied?;
     let embed = attachments::embed(&state.vault, &path, Some(note), style);
     Ok(StoredAttachmentDto { path, embed })
 }
@@ -114,6 +119,7 @@ mod tests {
         assert_eq!(stored.path, "Přílohy/fotka.png");
         assert_eq!(stored.embed, "![[fotka.png]]");
         assert!(vault.path("Přílohy/fotka.png").is_file());
+        assert!(source.is_file(), "dočasná kopie zůstane pod původním jménem");
 
         let again = temp.path().join("fotka.png");
         std::fs::write(&again, b"PNG").expect("zdroj");
