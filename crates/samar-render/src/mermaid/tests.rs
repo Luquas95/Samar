@@ -307,3 +307,13 @@ fn oversized_and_deeply_nested_diagrams_are_rejected_not_hung() {
         Err(MermaidError::Syntax(_))
     ));
 }
+
+#[test]
+fn an_invalid_pattern_matches_nothing_instead_of_panicking() {
+    let valid = Pattern::new(r"~([^~]*)~");
+    assert_eq!(valid.replace_all("List~int~", "<$1>"), "List<int>");
+    assert!(valid.captures("~a~").is_some());
+    let invalid = Pattern::new("(");
+    assert!(invalid.captures("(").is_none());
+    assert_eq!(invalid.replace_all("(a)", "x"), "(a)");
+}

@@ -169,7 +169,10 @@ pub(crate) fn wrap_inlines(parts: &[Inline], width: f32, text_height: f32) -> Ve
                 continue;
             }
             used += word.chars().count();
-            let line = lines.last_mut().expect("aspoň jeden řádek");
+            // `lines` má vždy aspoň jeden řádek (začíná jedním a jen přibývají).
+            let Some(line) = lines.last_mut() else {
+                continue;
+            };
             match (part, line.last_mut()) {
                 (Inline::Text(_), Some(Inline::Text(text))) => text.push_str(word),
                 (

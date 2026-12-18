@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, PoisonError, Weak};
 
 use iced::advanced::graphics::text::cosmic_text::{
     Attrs, AttrsList, Buffer, BufferLine, Cursor, Family, FontSystem, LayoutRun, LineEnding,
@@ -590,7 +590,9 @@ impl EditorState {
 
         let mut buffer = Buffer::new_empty(metrics(size));
         {
-            let mut system = font_system().write().expect("zámek písem je otrávený");
+            let mut system = font_system()
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
             let fs = system.raw();
             buffer.set_wrap(fs, Wrap::WordOrGlyph);
             buffer.set_tab_width(fs, TAB_WIDTH);
@@ -812,13 +814,16 @@ impl EditorState {
     /// kurzor zůstane co nejblíž původní pozici.
     /// Stav pro jiný text se stejným písmem, režimem a nastavením; kurzor na začátku.
     fn rebuilt(&self, text: &str) -> Self {
+        // Vypnuté tabulky (modul) platí už pro první rozbor nového textu.
+        let mut styler = Styler::new(self.styler.colors(), self.styler.mode());
+        styler.set_tables(self.styler.tables());
         let mut fresh = Self {
             goal_x: None,
             ..Self::with_family(
                 text,
                 self.family,
                 self.size,
-                Styler::new(self.styler.colors(), self.styler.mode()),
+                styler,
                 Carried {
                     images: self.images.clone(),
                     tasks: self.tasks.clone(),
@@ -1520,6 +1525,16 @@ impl EditorState {
         Some(self.styler.is_section_folded(target))
     }
 
+    /// Zapne nebo vypne tabulky (modul Tabulky). Vypnuté tabulky jsou prostý text: bez mřížky,
+    /// bez Tab a Enter mezi buňkami a bez převodu vložené tabulky z tabulkového procesoru.
+    pub fn set_tables(&mut self, on: bool) {
+        if self.styler.tables() == on {
+            return;
+        }
+        self.styler.set_tables(on);
+        self.restyle();
+    }
+
     /// Zapne nebo vypne skládání nadpisů a položek (modul Skládání).
     pub fn set_folding(&mut self, on: bool) {
         let mut styler = std::mem::take(&mut self.styler);
@@ -1761,7 +1776,8 @@ impl EditorState {
     }
 
     /// Vložení ze schránky: tabulka z tabulkového procesoru (řádky s tabulátory) se vloží jako
-    /// Markdown tabulka, mimo blok kódu. Jinak se vloží text beze změny.
+    /// Markdown tabulka, mimo blok kódu a se zapnutým modulem Tabulky. Jinak se vloží text beze
+    /// změny.
     fn paste(&mut self, text: &str) {
         let line = self.editor.cursor().line;
         let in_code = self.styler.marks(line).is_some_and(|marks| {
@@ -1770,7 +1786,7 @@ impl EditorState {
                 Some(LineBlock::Code | LineBlock::FenceOpen | LineBlock::FenceClose)
             )
         });
-        let table = (!in_code && !self.editor.has_multiple_cursors())
+        let table = (!in_code && !self.editor.has_multiple_cursors() && self.styler.tables())
             .then(|| samar_md::table_from_clipboard(text))
             .flatten();
         let Some(table) = table else {
@@ -2987,6 +3003,8 @@ impl EditorState {
         let side = self.size * 0.85;
         self.buffer
             .layout_runs()
+            // Řádek ve sbalené sekci má skoro nulovou výšku: zaškrtávátko by z něj přeteklo (#269).
+            .filter(|run| !self.styler.is_fold_hidden(run.line_i))
             .filter_map(|run| {
                 let task = self.styler.task_box(run.line_i)?;
                 let glyphs = || {
@@ -3030,7 +3048,9 @@ impl EditorState {
         &mut self,
         f: impl FnOnce(&mut Buffer, &mut FontSystem, FamilySpec, f32) -> R,
     ) -> R {
-        let mut system = font_system().write().expect("zámek písem je otrávený");
+        let mut system = font_system()
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
         let buffer = Arc::make_mut(&mut self.buffer);
         let out = f(buffer, system.raw(), self.family, self.size);
         unwrap_blocks(

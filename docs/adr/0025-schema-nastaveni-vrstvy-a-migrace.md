@@ -54,3 +54,13 @@ existují (ADR 0024).
 - Testy aplikace globální vrstvu nečtou (`global_config: None`), takže nezávisí na nastavení
   uživatele.
 - Přejmenování volby = řádek v tabulce migrací.
+
+## Doplněk 2026-12-17
+
+Okno Nastavení má dnes sekce Obecné, Editor, Vzhled, Zkratky, Moduly, Šablony, Soubory,
+**Seznamy** a **O aplikaci** a sekce zapnutých modulů (`SECTIONS` v `samar-app/src/app/settings.rs`).
+Tabulka migrací (`MIGRATIONS` v `samar-core/src/settings.rs`) převádí jen klíče funkcí, které se
+staly moduly (`status.word-count`, `toolbar.selection`, `links.preview`, `folder-notes.enabled`).
+Platná volba schématu v ní být nesmí, protože migrace běží při každém načtení:
+`formatting.emoji-completion` je samostatná volba modulu Emoji. Volby, které spouštějí programy,
+povolují síť nebo nesou hesla, platí jen z globální vrstvy (`modules::global_only`).

@@ -900,6 +900,14 @@ impl Layout<'_> {
                     rect: Rectangle::new(Point::new(x, top), Size::new(plot, CHART_HEIGHT)),
                     handle,
                 });
+                // Osa na spodním řádku obrázku, tlumenou barvou tématu.
+                self.fill(
+                    Rectangle::new(
+                        Point::new(x, top + CHART_HEIGHT - 1.0),
+                        Size::new(plot, 1.0),
+                    ),
+                    Paint::Tone(Tone::Muted, 1.0),
+                );
                 let max = series
                     .iter()
                     .flat_map(|s| s.values.iter().copied())
@@ -1032,14 +1040,7 @@ fn render_chart(
             let baseline = h - 1.0;
             let scale = |value: f64| (value.max(0.0) / max) as f32 * (baseline - plot_top);
             let group = w / groups as f32;
-            if let Some(axis) = Rect::from_xywh(0.0, baseline, w, 1.0) {
-                pixmap.fill_rect(
-                    axis,
-                    &brush(Color::from_rgb8(0x55, 0x55, 0x55)),
-                    Transform::identity(),
-                    None,
-                );
-            }
+            // Osu (spodní řádek pixelů) kreslí `Layout::chart` jako dekoraci v barvě tématu.
             if kind == ChartKind::Bar {
                 let count = series.len().max(1) as f32;
                 let inner = group * 0.7;
@@ -1151,7 +1152,8 @@ impl EditorState {
     fn measure(&self, texts: &[(String, bool)], wait: bool) -> bool {
         let lock = font_system();
         let mut system = if wait {
-            lock.write().expect("zámek písem je otrávený")
+            lock.write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
         } else {
             match lock.try_write() {
                 Ok(system) => system,
@@ -1298,5 +1300,41 @@ mod tests {
                 .count();
             assert!(green > 20, "{kind:?}: {green}");
         }
+    }
+
+    #[test]
+    fn the_chart_axis_takes_the_theme_color() {
+        let series = [Series {
+            name: String::new(),
+            values: vec![1.0, 3.0],
+        }];
+        let labels = ["a".to_owned(), "b".to_owned()];
+        // Obrázek grafu osu nemá: barva natvrdo by neseděla ke každému tématu…
+        let handle = render_chart(ChartKind::Bar, &labels, &series, 100, 80);
+        let Handle::Rgba { pixels, .. } = &handle else {
+            panic!("{handle:?}");
+        };
+        let bottom = &pixels[pixels.len() - 100 * 4..];
+        assert!(bottom.chunks(4).all(|p| p[3] == 0), "{bottom:?}");
+        // …kreslí ji dekorace tlumeným tónem tématu na spodním okraji obrázku.
+        let state = EditorState::new("", iced::Font::MONOSPACE, 14.0);
+        let mut out = Vec::new();
+        let mut layout = Layout {
+            state: &state,
+            out: &mut out,
+            line: 0,
+            th: 20.0,
+        };
+        layout.chart(ChartKind::Bar, "", &labels, &series, 0.0, 0.0, 400.0);
+        assert!(
+            out.iter().any(|decor| matches!(
+                decor,
+                Decor::Fill {
+                    rect,
+                    paint: Paint::Tone(Tone::Muted, _),
+                } if rect.height <= 1.0 && (rect.y - (CHART_HEIGHT - 1.0)).abs() < 0.01
+            )),
+            "{out:?}"
+        );
     }
 }

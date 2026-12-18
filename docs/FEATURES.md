@@ -1,7 +1,8 @@
 # Funkce: náhrada pluginů
 
 Samar nemá pluginy. Každý plugin, který autor v Obsidianu používá nebo plánuje používat,
-má v Samaru vestavěný ekvivalent. Sloupec **Stav** říká, jak daleko je (ověřeno v kódu 2026-12-16):
+má v Samaru vestavěný ekvivalent. Sloupec **Stav** říká, jak daleko je (ověřeno v kódu 2026-12-17,
+platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-icedu)):
 
 - **náhrada**: hlavní použití pluginu funguje;
 - **základ**: funguje, ale podstatné části chybí (uvedeny);
@@ -17,18 +18,18 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 | Global search, Switcher, Command palette | fulltext (FTS5), quick switcher, paleta příkazů | **náhrada** |
 | Backlinks, Outgoing links, Outline, Word count | boční panely, stavový řádek | **náhrada** |
 | Tag pane, Properties | panel tagů, editor frontmatteru | **náhrada** |
-| Page preview | náhled odkazu po najetí myší (`[links] preview` v `config.toml`) | **náhrada** |
+| Page preview | modul `link-preview`: náhled odkazu po najetí myší, prodleva `links.preview-delay` | **náhrada** (jen s myší, na dotyku ne) |
 | Bookmarks | záložky | **základ**: jen soubory, bez skupin, nadpisů a uložených hledání |
 | Templates, Daily notes | šablony (viz níže), denní poznámky | **náhrada** |
-| Note composer | sloučit/rozdělit poznámky, extrahovat výběr | **náhrada** |
+| Note composer | modul `note-composer`: sloučit poznámku do jiné, extrahovat výběr do nové | **základ**: rozdělení poznámky podle nadpisů chybí |
 | File recovery | lokální historie verzí souborů | **náhrada** |
 | Graph | graf odkazů | **náhrada** |
 | Canvas | nekonečné plátno | **základ**: karty souborů jen úryvek, nejde měnit barvy karet |
 | Bases | pohledy nad poznámkami (tabulka, karty, kanban, kalendář) | **základ**: jen blok `base` (tabulka, karty), chybí soubory `.base`, kanban, kalendář |
-| Kontrola pravopisu (Editor) | modul `spellcheck`: Hunspell ze systému, návrhy v kontextovém menu, `.samar/slovnik.txt` | **náhrada** |
-| Skládání nadpisů a seznamů (Editor) | modul `folding`: Alt+F, `⋯` za sbaleným řádkem, kontextové menu | **náhrada** |
-| Zoom (Ctrl+kolečko, Ctrl+=/-/0) | modul `zoom`: velikost písma editoru | **náhrada** |
-| Export to PDF, Print, Copy as HTML | modul `export`: PDF přes typst, HTML soubor i do schránky, tisk přes PDF | **náhrada** |
+| Kontrola pravopisu (Editor) | modul `spellcheck`: Hunspell ze systému, návrhy v kontextovém menu, `.samar/slovnik.txt` | **náhrada**, potřebuje nainstalovaný program `hunspell` a slovníky (`spellcheck.languages`) |
+| Skládání nadpisů a seznamů (Editor) | modul `folding`: Alt+F, `⋯` za sbaleným řádkem, kontextové menu | **náhrada**; šipka u nadpisu v okraji chybí (sbalí Alt+F, paleta nebo menu) |
+| Zoom (Ctrl+kolečko, Ctrl+=/-/0) | modul `zoom`: velikost písma editoru | **základ**: zoom se neukládá, platí do konce běhu |
+| Export to PDF, Print, Copy as HTML | modul `export`: PDF přes typst, HTML soubor i do schránky, tisk přes PDF | **základ**: z vlastních bloků se vykreslí jen `mermaid`, ostatní (`tasks`, `query`, `dataview`, `columns`…) vyjdou jako kód; „tisk“ otevře PDF v systémovém prohlížeči (`xdg-open`), tiskový dialog Samar nemá |
 
 ## Komunitní pluginy
 
@@ -43,19 +44,19 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 | Colored Text | barevný text | **náhrada** |
 | Colored Tags | automaticky barevné tagy, vnořené tagy míchají barvu | **náhrada** |
 | Easy Codeblock | Ctrl+K vloží blok kódu, tlačítko kopírovat, zvýraznění syntaxe | **náhrada** |
-| Advanced Tables | Tab/Enter navigace, zarovnání, vzorce | **náhrada** |
+| Advanced Tables | modul `tables`: Tab/Enter navigace, zarovnání, vzorce (vypnutý = tabulky jsou prostý text) | **náhrada** |
 | Table of Contents | blok `toc` a panel osnovy | **náhrada** |
 | cMenu | plovoucí formátovací lišta nad výběrem | **náhrada** |
-| Note Toolbar | konfigurovatelná lišta (na Androidu nad klávesnicí) | **náhrada** |
+| Note Toolbar | modul `note-toolbar`: lišta nad editorem z `[[toolbar.item]]` | **náhrada** (lišta nad klávesnicí na Androidu je pevná, 14 tlačítek, nejde nastavit) |
 | Tasks | úkoly `- [ ]` s daty, opakováním, prioritou a dotazy | **náhrada** |
 | TaskNotes | pohledy na úkoly: seznam, kanban, kalendář, agenda, pomodoro, měření času | **základ**: úkoly jsou řádky, ne samostatné poznámky s vlastnostmi |
 | Kanban | kanban nad `.md` souborem | **náhrada** |
 | Linter | formátování při uložení Ctrl+S (pravidla `[linter]` v `config.toml`) | **základ**: pět pravidel (mezery, prázdné řádky, nadpisy, odrážky, konec souboru) a čas úpravy |
 | MetaEdit | rychlá úprava frontmatteru, hromadné změny | **náhrada** |
-| Dataview | JS bloky (`samar-js`) a dotazovací bloky nad indexem | **základ**: vlastní syntaxe místo DQL, chybí inline pole `klíč::` (viz #226) |
+| Dataview | bloky `dataview` (DQL) a `dataviewjs` se vykonají bez přepsání souboru; vlastní bloky `query` a `samar-js` | **základ**: DQL umí `TABLE`/`LIST` (i `WITHOUT ID`), `FROM "složka"` a `#tag`, `WHERE`, `SORT`, `GROUP BY`, `FLATTEN`, `LIMIT`; chybí `TASK`, `CALENDAR`, `FROM [[odkaz]]`, inline pole `klíč::` a většina funkcí `dv.*` (ADR 0052) |
 | Advanced Progress Bars, ProgressBar | blok `progress` + `ui.progress()` ve skriptech | **náhrada** |
 | Heatmap Tracker | blok `heatmap` + `ui.heatmap()` | **základ**: jen počty výskytů, neumí číselné hodnoty vlastností |
-| Mermaid (vestavěný v Obsidianu) | nativní renderer | **náhrada** |
+| Mermaid (vestavěný v Obsidianu) | nativní renderer | **základ**: 11 typů (flowchart, sequence, class, ER, C4, architecture, state, pie, gantt, timeline, mindmap); ostatní (např. `journey`) zůstanou kódem |
 | Timeline, Chronos | blok `timeline` | **základ**: jen seznam událostí, chybí rozsahy, skupiny a interaktivní osa |
 | Fantasy Statblocks | blok `statblock` (D&D 5e a další) | **základ**: jen YAML v bloku, chybí bestiář a vlastní layouty |
 | Map View | mapa poznámek se souřadnicemi ve frontmatteru, OSM dlaždice | **základ**: jen statický blok, nejde posouvat ani přibližovat myší |
@@ -63,8 +64,8 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 | Radar | radarový pohled na poznámky podle témat a priority | **náhrada** |
 | Excalidraw | kreslení, čte `.excalidraw.md` | **základ**: chybí změna barev a stylů, ruční vzhled a obrázky |
 | Claudian (realclaudian) | panel s Claude Code, vault jako pracovní adresář | **základ**: každý prompt běží zvlášť, konverzace nenavazuje |
-| Jira Issue | blok `jira` (Wasm rozšíření nebo vestavěné) | **náhrada** |
-| Remotely Save | synchronizace WebDAV (Nextcloud) | **náhrada** |
+| Jira Issue | modul `jira`: blok `jira` (`key:` nebo `jql:`), přihlášení jen v globálním nastavení | **náhrada**; se skutečnou Jirou neověřeno (#83) |
+| Remotely Save | modul `sync`: synchronizace WebDAV (Nextcloud) | **náhrada**; ověřeno proti Nextcloudu v kontejneru, ne proti produkčnímu serveru |
 
 ## Nainstalované, zatím vypnuté pluginy (také v plánu)
 
@@ -72,8 +73,8 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 |---|---|---|
 | Home tab | vyhledávací „domovská záložka“ ve stylu prohlížeče | **náhrada** |
 | Folder Note | klik na složku otevře její popisnou poznámku | **náhrada** |
-| Emoji Toolbar | výběr a vyhledávání emoji (`:` doplňování) | **náhrada** |
-| Excel to Markdown Table | vložení tabulky z Excelu, Sheets nebo LibreOffice jako Markdown tabulka | **náhrada** |
+| Emoji Toolbar | modul `emoji`: okno „Vložit emoji…“ (Ctrl+Shift+J), doplňování po `:` (volba `formatting.emoji-completion`) | **náhrada** |
+| Excel to Markdown Table | vložení tabulky z Excelu, Sheets nebo LibreOffice jako Markdown tabulka (modul `tables`) | **náhrada** |
 | Tag Wrangler | přejmenování a sloučení tagů napříč vaultem, stránky tagů | **základ**: přejmenování a sloučení funguje, chybí stránky tagů |
 | Calendar | kalendář denních poznámek v bočním panelu | **náhrada** |
 | JSON-CSV Importer | import JSON/CSV → poznámky podle šablony | **náhrada** |
@@ -92,8 +93,26 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 - Proměnné: `{{title}}`, `{{date}}`, `{{date:YYYY-MM-DD}}`, `{{time}}`, `{{folder}}`, `{{cursor}}`.
 - Prompty: `{{prompt:Název projektu}}` se zeptá při vytvoření, `{{select:a|b|c}}` nabídne výběr.
 - JS v šabloně: `{{js: ... }}` (QuickJS, stejné API jako bloky).
-- Pravidla: šablona podle složky (nová poznámka v `DEV_PROJECTS/` → šablona `projekt`),
+- Pravidla: šablona podle složky (nová poznámka v `Projekty/` → šablona `projekt`),
   `[[templates.rule]]` v `config.toml`.
 - Vložení šablony do otevřené poznámky: příkaz „Šablona: vložit do poznámky…“.
 - Denní poznámky jsou šablona + cesta s datem (`[daily-notes]`, `[weekly-notes]`, `[monthly-notes]`),
   kalendář je záložka pravého panelu.
+
+## Android (verze v Icedu)
+
+Dnešní Android je stejná aplikace jako desktop, jen s dotykovým ovládáním (ADR 0039, 0041,
+0042). Oproti desktopu:
+
+- vault je jen v úložišti aplikace; výběr jiné složky („Otevřít jinou složku…“) se pod stromem
+  ani v paletě nenabízí, SAF chybí;
+- export, tisk, kopírování jako HTML a import JSON/CSV nefungují (chybí dialog souborů);
+- vložení obrázku ze schránky a přetažení souboru nejsou;
+- klíčenka není, hesla synchronizace zůstávají v `config.toml` aplikace;
+- smazané soubory jdou do `.samar/trash` (koš systému tam není);
+- náhled odkazu po najetí myší a kontrola pravopisu (program `hunspell`) tam nejsou k dispozici;
+- preedit IME v editoru vidět není, diktování neověřené (#109, #117);
+- AI agent spouští program v systému a na Androidu nedává smysl.
+
+Nová aplikace pro Android v Kotlinu (ADR 0051) je rozpracovaná a bude mít menší rozsah
+(bez Live Preview, plátna, kreseb, grafu, čtečky, skriptů a integrací).

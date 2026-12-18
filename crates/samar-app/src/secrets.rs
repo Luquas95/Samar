@@ -119,7 +119,10 @@ pub(crate) fn clear(key: &str) -> Result<(), String> {
         .map_err(|e| unavailable(&e))
 }
 
-#[cfg(all(test, unix))]
+// Dva atributy místo `all(test, unix)`: clippy pozná testovací modul jen podle `cfg(test)`
+// (`allow-expect-in-tests` v `clippy.toml`).
+#[cfg(test)]
+#[cfg(unix)]
 pub(crate) mod tests {
     use super::*;
     use std::sync::{Mutex, MutexGuard, PoisonError};

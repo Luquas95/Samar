@@ -3,10 +3,15 @@
 Samar je nativní Markdown poznámkový nástroj. Poznámky jsou obyčejné soubory `.md` ve složce (vaultu);
 Samar je jen čte, hledá v nich a upravuje. Nic se neukládá do uzavřené databáze.
 
+Příručka popisuje verzi pro Linux. Omezení dnešní verze pro Android jsou
+[na konci](#android).
+
 ## První spuštění
 
 ```sh
 cargo run --release -p samar-app            # nebo nainstalovaná binárka `samar`
+samar ~/poznamky                            # rovnou otevře složku jako vault
+samar ~/poznamky/Nápad.md                   # otevře vault se složkou souboru a v něm poznámku
 ```
 
 Bez otevřeného vaultu ukáže Samar uvítací obrazovku:
@@ -20,19 +25,24 @@ Bez otevřeného vaultu ukáže Samar uvítací obrazovku:
 - **Vaulty z Obsidianu** (z `~/.config/obsidian/obsidian.json`, i Flatpak) a **nedávné** vaulty
   jdou otevřít jedním klikem.
 
+Jiný vault otevře „Otevřít jinou složku…“ pod stromem nebo v paletě příkazů.
+
 Složka `.samar/` ve vaultu drží nastavení vaultu, šablony, historii verzí a záchranné kopie.
 Index je mimo vault (`~/.cache/samar/vaults/`), takže ho synchronizace složky nepřenáší.
-Ze Syncthingu nebo Nextcloudu jde vynechat ještě `.samar/history` a `.samar/rescue`.
+Ze Syncthingu nebo Nextcloudu jde vynechat ještě `.samar/history` a `.samar/rescue`; se zapnutou
+vestavěnou synchronizací Samaru i `.samar/sync-state.json`, `.samar/sync-base` a
+`.samar/sync-trash` (patří jen jednomu zařízení).
 
 Vault z Obsidianu se otevře beze změny. Ze souboru `.obsidian/app.json` se převezme složka příloh,
 umístění nových poznámek a tvar nových odkazů (Nastavení → Soubory má přednost). Relativní
 odkazy `[x](../složka/x.md)` fungují a přesun je opraví. Bloky Dataview se vykreslí bez přepsání
-souboru (modul Deklarativní bloky): ` ```dataview ` umí `TABLE`/`LIST` (i `WITHOUT ID`), `FROM`,
-`WHERE`, `SORT`, `GROUP BY` (s `key` a `rows`, např. `rows.file.link`), `FLATTEN` a `LIMIT`
-v pořadí zápisu, ` ```dataviewjs ` funkce `dv.pages`, `dv.current`, `dv.page`, `dv.el`,
-`dv.header`, `dv.paragraph`, `dv.list`, `dv.table`, `dv.fileLink` a `dv.container`. Co Samar
-nemá (`TASK`, `CALENDAR`, jiné `dv.*`), ohlásí v bloku chybou. Příkazy Templateru
-`<% … %>` Samar nevykonává, ukáže je jako kód.
+souboru (modul Deklarativní bloky): ` ```dataview ` umí `TABLE`/`LIST` (i `WITHOUT ID`), `FROM`
+se složkou v uvozovkách nebo `#tagem`, `WHERE`, `SORT`, `GROUP BY` (s `key` a `rows`, např.
+`rows.file.link`), `FLATTEN` a `LIMIT` v pořadí zápisu, ` ```dataviewjs ` funkce `dv.pages`,
+`dv.current`, `dv.page`, `dv.el`, `dv.header`, `dv.paragraph`, `dv.list`, `dv.table`,
+`dv.fileLink` a `dv.container`. Co Samar nemá (`TASK`, `CALENDAR`, `FROM [[odkaz]]`, inline pole
+`klíč::`, jiné `dv.*`), ohlásí v bloku chybou. Příkazy Templateru `<% … %>` Samar nevykonává,
+ukáže je jako kód.
 
 ## Základy
 
@@ -47,57 +57,162 @@ nemá (`TASK`, `CALENDAR`, jiné `dv.*`), ohlásí v bloku chybou. Příkazy Tem
   (stejně přejmenování a potvrzení smazání). Kam se zakládá (kořen, složka aktivní poznámky, pevná
   složka), určuje Nastavení → Soubory.
 - **Kontextové menu** pravým tlačítkem:
-  - v editoru: schránka, „vložit jako prostý text“, vybrat vše, formátování;
+  - v editoru: schránka, „vložit jako prostý text“, vybrat vše, formátování, sbalení sekce,
+    návrhy pravopisu;
   - na odkazu: otevřít, otevřít v novém tabu, kopírovat cíl;
   - na úkolu: upravit a přepnout stav;
   - v tabulce: řádky a sloupce;
-  - ve stromu: nová poznámka a složka, přejmenovat, duplikovat, přesunout do…, kopírovat cestu,
-    ukázat ve správci souborů, smazat.
+  - ve stromu: otevřít v novém tabu, záložka, nová poznámka a složka, přejmenovat, duplikovat,
+    přesunout do…, kopírovat cestu, ikona a barva, poznámka složky, ukázat ve správci souborů,
+    smazat.
 
   Menu zavře klik mimo nebo `Esc`.
 - **Posuvník** vpravo v editoru jde táhnout i kliknout do dráhy; při tažení výběru k okraji se roluje.
-- **Příkazová paleta** `Ctrl+P`: všechny příkazy, i ty bez zkratky. **Otevřít poznámku** `Ctrl+O`,
-  **hledat v poznámkách** `Ctrl+Shift+F`, **nastavení** `Ctrl+,`.
-- **Taby** (`Ctrl+Tab`, `Ctrl+W`, domovský tab `Ctrl+T`), **zpět a vpřed** v historii (`Alt+←`, `Alt+→`,
-  boční tlačítka myši), **druhý panel** (`F6`). Každý tab si pamatuje kurzor, rolování a historii úprav.
+- **Příkazová paleta** `Ctrl+P`: všechny příkazy, i ty bez zkratky, a zapnutí či vypnutí modulů
+  („Modul: zapnout/vypnout …“). **Otevřít poznámku** `Ctrl+O`, **hledat v poznámkách**
+  `Ctrl+Shift+F` (snese i překlep), **nastavení** `Ctrl+,`.
+- **Taby** (`Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+W`, domovský tab `Ctrl+T`), **zpět a vpřed**
+  v historii (`Alt+←`, `Alt+→`, boční tlačítka myši), **druhý panel** (`F6`). Každý tab si pamatuje
+  kurzor, rolování a historii úprav.
 - **Režimy editoru:** Live Preview (formátování se ukáže, značky zmizí mimo kurzor) a zdrojový režim,
-  přepíná `Ctrl+E`; **režim čtení** `Ctrl+Shift+E`.
-- **Hledat v poznámce** `Ctrl+F`, **nahradit** `Ctrl+H` (včetně regulárních výrazů).
-- Poznámka se ukládá sama; změnu z jiného programu Samar zachytí, a při souběžné úpravě nabídne volbu.
+  přepíná `Ctrl+E`; **režim čtení** `Ctrl+Shift+E`. Výchozí režim podle složky nebo vzoru:
+  `[[editor.rule]]` v `config.toml`, pro jednu poznámku vlastnost `samar-mode` ve frontmatteru.
+- **Hledat v poznámce** `Ctrl+F`, další a předchozí shoda `F3` a `Shift+F3`, **nahradit** `Ctrl+H`
+  (i regulárním výrazem, s víceřádkovým výběrem i jen ve výběru). Nahrazuje se jen v otevřené
+  poznámce.
+- Poznámka se ukládá sama (`Ctrl+S` uloží hned); změnu z jiného programu Samar zachytí, a při
+  souběžné úpravě nabídne volbu. Neuložený text z pádu nebo ukončení se nabídne k obnově po
+  otevření vaultu (záchranné kopie).
+
+## Strom souborů a záložky
+
+- Složky nahoře; „Změnit řazení stromu“ (paleta) přepíná A–Z, Z–A a podle změny.
+- Přesun tažením ve stromu nebo „Přesunout do…“ přepíše odkazy v ostatních poznámkách. Před
+  přepsáním víc poznámek ukáže náhled. „Vrátit poslední hromadnou operaci“ (paleta) vrátí poslední
+  přesun, přejmenování tagu, hromadnou úpravu vlastností nebo sloučení.
+- Strom ukazuje i obrázky, zvuk a video; klik je otevře v systému.
+- **Ikony a barvy** souborů a složek: „Ikona a barva…“ v kontextovém menu (`.samar/tree.toml`).
+- **Poznámky složek** (modul): klik na složku otevře `Složka/Složka.md` (nebo `Složka.md` vedle ní,
+  volba „Poznámky složek“ v Nastavení); „Poznámka složky“ v menu složky ji založí.
+- **Záložky:** „Záložka: přidat nebo odebrat u otevřené poznámky“ (paleta) nebo menu stromu.
+  Záložky jsou nad stromem a na domovském tabu (`.samar/bookmarks.toml`).
+- Smazání jde do koše systému. „Smazané a historie“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
 
 ## Psaní
 
-- Formátování: `Ctrl+B` tučně, `Ctrl+I` kurzívou, zvýraznění `Alt+Shift+1…4`, tabulky, úkoly `- [ ]`,
-  callouty `> [!note]`, kód v ohradách, `$$ vzorce $$`, diagramy ` ```mermaid `.
+- Formátování: `Ctrl+B` tučně, `Ctrl+I` kurzívou, tabulky, úkoly `- [ ]`, callouty `> [!note]`,
+  kód v ohradách (`Ctrl+K` vloží blok kódu), `$$ vzorce $$`, diagramy ` ```mermaid `.
+- **Barevné zvýraznění** (modul Barevné zvýraznění): `Alt+Shift+1…4` obalí výběr barvou
+  (zelená, oranžová, červená, fialová), `Alt+Shift+-` zvýraznění odebere. `==text==` má barvu
+  z volby „Barva ==zvýraznění==“. V paletě jsou i „Zvýraznit výběr: …“ a „Barva textu: …“.
+- **Editační zkratky:**
+
+  | Zkratka | Akce |
+  |---|---|
+  | `Ctrl+D` | vybrat další výskyt (další kurzor) |
+  | `Ctrl+klik`, `Ctrl+Alt+↑`/`↓` | přidat kurzor (Ctrl+klik na odkazu ho otevře) |
+  | `Alt+↑`, `Alt+↓` | přesunout řádek |
+  | `Ctrl+Shift+D` | duplikovat řádek |
+  | `Ctrl+Shift+K` | smazat řádek |
+  | `Ctrl+/` | komentář `%% %%` |
+  | `Ctrl+1` … `Ctrl+6` | nadpis 1–6 |
+  | `Ctrl+Shift+L` | vložit odkaz `[text](url)` (adresa ve schránce obalí výběr) |
+  | `Ctrl+Shift+V` | vložit text beze změny (bez převodu tabulky) |
+  | `Tab`, `Shift+Tab` | odsadit; v tabulce přejít na další a předchozí buňku |
+
+  Odrážky, číslovaný seznam, úkoly a „Nadpis: odebrat“ jsou v paletě bez zkratky. Všechny
+  zkratky jde změnit (viz [Nastavení a zkratky](#nastavení-a-zkratky)).
 - **Odkazy** `[[Poznámka]]`, `[[Poznámka#Nadpis]]`, `[[Poznámka|popisek]]`; našeptávač při psaní `[[`.
   Přejmenování a přesun souboru aktualizují odkazy. **Embedy** `![[Poznámka]]` a obrázky.
-- **Tagy** `#tag`, `#projekt/podtag` a **vlastnosti** ve frontmatteru (YAML); panely Osnova, Vlastnosti
-  a Tagy jsou v pravém panelu.
-- **Šablony**, **denní, týdenní a měsíční poznámky**, linter, historie verzí, sloučení a extrakce poznámek:
-  v paletě příkazů.
-- **Smazané a historie** (paleta): co je v koši z tohoto vaultu (na Androidu `.samar/trash`) jde
-  obnovit nebo smazat natrvalo, „Vysypat…“ po potvrzení smaže vše. Smazanou poznámku jde obnovit
-  i z historie verzí a u verzí poznámky ukázat rozdíl proti aktuálnímu textu. Historie jde
-  s poznámkou při přejmenování; historie smazaných poznámek zmizí po „Držet dní“, celá historie
-  má strop velikosti (Nastavení → Historie verzí).
+  Webový odkaz otevře `Ctrl+klik` (v režimu čtení klik) v prohlížeči.
+- **Náhled odkazu** (modul): po podržení myši nad odkazem se ukáže začátek cíle; prodleva je
+  v Nastavení → Náhled odkazu.
+- **Emoji** (modul): `:` a část anglického názvu nabídne emoji (`:smile` → 😄; vypíná volba
+  „Doplňovat po dvojtečce“, `[formatting] emoji-completion = false`), okno „Vložit emoji…“
+  `Ctrl+Shift+J`.
+- **Přílohy:** `Ctrl+V` s obrázkem ve schránce ho uloží do složky příloh a vloží odkaz
+  (potřebuje `wl-paste`, na X11 `xclip`); soubor přetažený z jiné aplikace se zkopíruje do vaultu
+  a vloží se odkaz. Složka příloh: Nastavení → Soubory. Obrázky z internetu (`![](https://…)`) se
+  stahují jen se zapnutou globální volbou „Stahovat obrázky z internetu“ a nikdy z místní sítě.
+- **Tagy** `#tag`, `#projekt/podtag` a **vlastnosti** ve frontmatteru (YAML); záložky Osnova,
+  Vlastnosti a Tagy jsou v pravém panelu. V záložce Tagy „Přejmenovat nebo sloučit #tag…“ přepíše
+  tag ve všech poznámkách (s náhledem).
+- **Šablony** a **denní, týdenní a měsíční poznámky**: v paletě příkazů („Šablona: vložit do
+  poznámky…“, „Denní poznámka: dnes“…). Kalendář je záložka pravého panelu.
+
+## Skládání, zoom a pravopis
+
+- **Skládání** (modul): `Alt+F` sbalí nebo rozbalí nadpis s jeho sekcí nebo položku seznamu
+  s vnořenými položkami (paleta „Skládání: sbalit nebo rozbalit nadpis či položku“, kontextové
+  menu). „Skládání: sbalit všechny nadpisy“ a „Skládání: rozbalit vše“ jsou v paletě. Za sbaleným
+  řádkem je `⋯`, klik na něj rozbalí. Šipka u nadpisu v okraji není.
+- **Zoom textu** (modul): `Ctrl+kolečko`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0`. Zoom se neukládá, po
+  restartu je zase výchozí velikost.
+- **Kontrola pravopisu** (modul): neznámá slova jsou podtržená, návrhy a „Přidat do slovníku“
+  jsou v kontextovém menu. Potřebuje nainstalovaný program `hunspell` a slovníky (např. balíčky
+  `hunspell-cs`, `hunspell-en_us`); jazyky v Nastavení → Kontrola pravopisu (výchozí
+  `cs_CZ, en_US`). Vlastní slova jsou v `.samar/slovnik.txt`. Kontrola běží po otevření a uložení
+  poznámky.
 
 ## Úkoly
 
-Řádky `- [ ] text 📅 2026-12-01 ⏫` jsou úkoly (termín, priorita, opakování). Příkaz „Úkoly“ otevře
-seznam, kanban, kalendář a agendu; blok ` ```tasks ` v poznámce ukáže výsledek dotazu. Pomodoro a měření
-času najdeš v pohledu „Čas“.
+Řádky `- [ ] text 📅 2026-12-01 ⏫` jsou úkoly (termín, priorita, opakování, závislosti 🆔/⛔).
+
+- `Ctrl+L` přepne stav úkolu, `Ctrl+Shift+T` otevře dialog úkolu (vytvořit nebo upravit). Odložení
+  o den a týden a změna priority jsou v paletě.
+- „Úkoly: seznam, kanban, kalendář a agenda“ (`Ctrl+Shift+U`) ukáže úkoly celého vaultu.
+- Blok ` ```tasks ` v poznámce ukáže výsledek dotazu v jazyce pluginu Tasks (`not done`,
+  `due before tomorrow`, `group by`…).
+- „Čas: Pomodoro a měření času“: časovač a měření času u úkolů („Úkol: měřit čas“).
+- **Nástěnka Kanban** (modul): poznámka s `kanban-plugin: basic` ve frontmatteru (formát pluginu
+  Kanban) se ukáže jako nástěnka; karty jde přetahovat, přepínač „Markdown“ ukáže zdroj.
 
 ## Bloky v poznámkách
 
 | Blok | K čemu |
 |---|---|
-| ` ```mermaid ` | diagramy (vývojový, sekvenční, třídní, ER, stavový, Gantt…), export do SVG a PNG |
+| ` ```mermaid ` | diagramy (flowchart, sequence, class, ER, C4, architecture, state, pie, gantt, timeline, mindmap); export do SVG a PNG z palety |
+| ` ```toc ` | obsah poznámky (volby `title`, `minLevel`, `maxLevel`) |
+| ` ```tasks ` | dotaz na úkoly |
+| ` ```query ` | tabulka, seznam nebo karty poznámek: `table pole…` / `list` / `cards`, `from "Složka" or #tag`, `where`, `sort`, `group by`, `flatten`, `limit` |
+| ` ```base ` | pohled ve stylu Obsidian Bases (YAML: `filters`, `formulas`, `views` typu `table` nebo `cards`) |
+| ` ```progress ` | ukazatel průběhu (`value` a `max`, nebo `tasks: this` pro úkoly poznámky) |
+| ` ```heatmap ` | počty po dnech (např. `source: tasks` pro dokončené úkoly) |
+| ` ```button ` | tlačítko: `action: command` (`command: daily-note`), `action: template` (`template: název`) nebo `action: open` (`open: poznámka nebo adresa`) |
+| ` ```dataview `, ` ```dataviewjs ` | bloky z Obsidianu (viz [První spuštění](#první-spuštění)) |
 | ` ```columns `, ` ```timeline `, ` ```statblock ` | sloupce, osa událostí, karta příšery |
 | ` ```map ` | mapa poznámek se souřadnicemi (OpenStreetMap vyžaduje `map.network` v globálním nastavení) |
 | ` ```samar-js ` | skript v JavaScriptu (QuickJS) s přístupem k poznámkám |
 | ` ```jira ` | stav úkolů z Jiry (viz Integrace) |
 
-Příklady všech bloků jsou ve `fixtures/vault/`.
+Příklady všech bloků jsou ve `fixtures/vault/` (deklarativní bloky a skripty v `Skripty.md`).
+Blok vypnutého modulu se ukáže jako obyčejný kód.
+
+### Skripty `samar-js`
+
+Skript běží v QuickJS bez sítě a bez disku mimo vault, s limitem času a paměti. Dostupné:
+
+- `vault.pages({ folder, tag })`, `vault.page(cesta)`, `vault.read(cesta)`, `vault.search(dotaz)`;
+  `here` (aktuální poznámka), `tasks` (úkoly vaultu), `state`, `setState()`, `open()`, `run()`
+  (příkaz palety), `console.log()`;
+- `ui.text`, `ui.header`, `ui.list`, `ui.table`, `ui.card`, `ui.grid`, `ui.link`, `ui.progress`,
+  `ui.heatmap`, `ui.chart` (sloupcový, čárový, koláčový), `ui.input` a `ui.button`.
+
+Sdílené moduly jdou importovat z `.samar/scripts/`.
+
+### Wasm rozšíření
+
+Rozšíření (`.wasm` komponenta) v `.samar/extensions/` přidá vlastní typ bloku. Ukázka je
+v repozitáři v `extensions/samar-slova` (blok ` ```slova `). Oprávnění `read`, `write` a `network`
+se `sha256` souboru se zapisují jen do globálního `config.toml`:
+
+```toml
+[extensions.samar-slova]
+read = true
+sha256 = "…"        # otisk souboru; bez shody se oprávnění nepoužijí
+```
+
+Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
 
 ## Pohledy
 
@@ -106,6 +221,38 @@ Příklady všech bloků jsou ve `fixtures/vault/`.
   jako taby; kreslí se nástroji v liště (výběr, obdélník, elipsa, čára, šipka, tužka, text), změny
   se ukládají hned a jdou vrátit. „Nové plátno“ a podobně: paleta příkazů.
 - **Čtečka:** `.pdf` a `.epub`; anotace se ukládají do poznámky `<soubor>.anotace.md`.
+
+## Údržba
+
+- **Linter:** „Linter: upravit poznámku“; s volbou „při uložení“ upraví poznámku i `Ctrl+S`
+  (automatické ukládání neformátuje). Pravidla v Nastavení → Linter.
+- **Historie verzí:** „Historie verzí: obnovit…“. Verze vznikají při ukládání (interval, stáří
+  a strop velikosti v Nastavení → Historie verzí).
+- **Smazané a historie** (paleta): co je v koši z tohoto vaultu, jde obnovit nebo smazat natrvalo,
+  „Vysypat…“ po potvrzení smaže vše. Smazanou poznámku jde obnovit i z historie verzí a u verzí
+  poznámky ukázat rozdíl proti aktuálnímu textu. Historie jde s poznámkou při přejmenování;
+  historie smazaných poznámek zmizí po „Držet dní“.
+- **Skládání poznámek:** „Poznámka: sloučit do jiné…“ připojí otevřenou poznámku na konec jiné
+  a přesměruje na ni odkazy; „Poznámka: extrahovat výběr do nové…“ udělá z výběru novou poznámku
+  a nahradí ho odkazem. Rozdělení poznámky zatím není.
+- **Vlastnosti:** „Vlastnosti: rychlá a hromadná úprava…“ nastaví, přejmenuje nebo odebere
+  vlastnost v otevřené poznámce, ve složce, u poznámek s tagem nebo v celém vaultu.
+- **Import:** „Import: JSON/CSV do poznámek…“ udělá z každého záznamu poznámku; šablona dostane
+  hodnoty jako `{{field:sloupec}}`, bez šablony se sloupce zapíšou jako vlastnosti.
+
+## Export a tisk
+
+Modul Export a tisk, příkazy v paletě:
+
+- „Export: poznámka do PDF…“ a „Export: poznámka do HTML…“ uloží soubor (HTML má obrázky
+  a diagramy uvnitř);
+- „Export: kopírovat poznámku jako HTML“ dá poznámku do schránky (potřebuje `wl-copy`, na X11
+  `xclip`);
+- „Tisk: vytisknout poznámku…“ připraví PDF a otevře ho v systémovém prohlížeči PDF, tiskne se
+  z něj. Vlastní tiskový dialog Samar nemá.
+
+Z vlastních bloků se do exportu vykreslí jen diagramy Mermaid a vzorce. Bloky `tasks`, `query`,
+`dataview`, `samar-js`, `toc`, `columns` a další vyjdou jako kód. Komentáře `%% %%` se vynechají.
 
 ## Integrace
 
@@ -116,15 +263,24 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
   „AI: upravit výběr agentem…“ pošle vybraný text. Příkaz jde změnit (`agent.command`).
 - **Jira:** `[jira] url`, `email`, `token`; blok ` ```jira ` s `key: PROJ-1` nebo `jql: …`.
 - **Import médií:** tab „Média“, hledání seriálů, filmů, alb a her (`media-import.network`).
-- **Synchronizace (WebDAV/Nextcloud):** `[sync] url`, `user`, `password`; „Synchronizovat vault teď“
-  nebo po minutách. Konflikty se slučují po řádcích, jinak vznikne kopie „(konflikt …)“; obsah jde šifrovat.
+- **Synchronizace (WebDAV/Nextcloud):** `[sync] url`, `user`, `password`; „Synchronizovat vault
+  (WebDAV) teď“ nebo po minutách (`sync.interval`). První běh ukáže plán a víc mazání najednou
+  čeká na potvrzení. Konflikty se slučují po řádcích, jinak vznikne kopie „(konflikt …)“; obsah jde
+  šifrovat. Hesla se ukládají do systémové klíčenky (`secret-tool`), bez klíčenky zůstanou
+  v `config.toml`.
 
 ## Nastavení a zkratky
 
-- **Nastavení** (`Ctrl+,`) generuje UI ze schématu voleb; každý modul má svou sekci a jde vypnout.
+- **Nastavení** (`Ctrl+,`) generuje UI ze schématu voleb; každý zapnutý modul s volbami má svou
+  sekci. Moduly jde vypnout v sekci Moduly nebo v paletě. Vypnutí modulu, na kterém závisí jiný
+  zapnutý modul (např. Úkoly → Pohledy na úkoly a Čas), si vyžádá potvrzení a vypne i závislé.
+  S vypnutým modulem Tabulky jsou tabulky prostý text: bez mřížky, Tab a Enter odsadí a zalomí
+  řádek a tabulka z tabulkového procesoru se vloží jako text s tabulátory.
+  Strom, záložky, koš, záchranné kopie a přílohy jsou jádro a vypnout nejdou.
 - Dvě vrstvy: **globální** (`~/.config/samar/config.toml`, platí všude) a **vault** (`.samar/config.toml`).
   Volby, které spouští programy, sahají na síť nebo obsahují hesla, berou jen globální vrstvu.
-- **Zkratky** se mění v sekci `[keys]` (název akce = zkratka, např. `graph-view = "Ctrl+Shift+G"`).
+- **Zkratky** se mění v sekci Zkratky nebo v `[keys]` (název akce = zkratka, např.
+  `graph-view = "Ctrl+Shift+G"`, prázdný text akci odpojí). `F1` ukáže přehled všech zkratek.
 - **Téma:** AMOLED černá a zelená nebo Světlé, písma a barvy v sekci Vzhled (zapisuje se do
   `.samar/theme.toml`); ruční úprava souboru se projeví živě.
 - **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku, zalamování řádků a zpoždění
@@ -133,12 +289,21 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
   pohyb na touchpadu nebo posuvník u spodního okraje; kurzor se drží v zorném poli. Se zapnutým
   zalamováním se nezalamují jen tabulky a bloky kódu: širší než editor se posouvají do strany
   každý zvlášť (Shift+kolečko nebo vodorovný pohyb touchpadu nad nimi, tenký ukazatel polohy dole),
-  ostatní text se zalamuje dál.
-- **Seznamy** (lišta, pravidla editoru a šablon, stavy úkolů, rozšíření) se upravují jako TOML přímo v okně.
-- **Vzhled, Editor a Soubory** v Nastavení: písmo a velikost UI i editoru, barvy a téma, šířka řádku,
-  odsazení, interval ukládání, umístění nových poznámek a tvar odkazů (wikilink / Markdown).
-- **Nápověda:** F1 otevře přehled zkratek, příkaz „Nápověda: uživatelská příručka“ tento text; „O aplikaci“ ukáže
-  verzi, licenci a cesty ke konfiguraci.
+  ostatní text se zalamuje dál. Čísla řádků editor nemá.
+- **Seznamy** (lišta poznámky, pravidla editoru a šablon, stavy úkolů, rozšíření) se upravují jako
+  TOML přímo v okně.
+- **Soubory:** umístění nových poznámek, tvar a cesta odkazů (wikilink / Markdown), složka příloh,
+  vynechání složek z indexu, stahování obrázků z internetu.
+- **Nápověda:** F1 otevře přehled zkratek, příkaz „Nápověda: uživatelská příručka“ tento text;
+  „O aplikaci“ ukáže verzi, licenci a cesty ke konfiguraci.
+
+### Proměnné prostředí
+
+| Proměnná | Účinek |
+|---|---|
+| `SAMAR_VAULT` | vault, který se otevře bez argumentu na příkazové řádce |
+| `SAMAR_THEME` | cesta k vlastnímu `theme.toml`, má přednost před tématem vaultu |
+| `SAMAR_MSAA=0` / `1` | vypne nebo zapne vyhlazování hran (jinak se vypne samo na grafikách Intel Gen7–8 s ovladačem hasvk) |
 
 ## Když něco nefunguje
 
@@ -148,4 +313,22 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
   (Nastavení → Soubory, v `config.toml` `[index] exclude = "Export, Archiv/Staré"`). Z obří poznámky čte
   prvních 8 MiB. Graf pojmenovává uzly názvem souboru jako strom.
 - Poznámka se neuloží: stavový řádek ukáže důvod (konflikt s diskem, práva).
+- Kontrola pravopisu nic nepodtrhává: chybí `hunspell` nebo slovníky pro zvolené jazyky.
 - Hlášení a nápady: issues na GitHubu (`Luquas95/Samar`).
+
+## Android
+
+Dnešní verze pro Android (zkušební, v Icedu) je stejná aplikace s dotykovým ovládáním: horní
+lišta, šuplíky se stromem a pravým panelem (švihnutí), editační lišta nad klávesnicí (pevných
+14 tlačítek včetně schránky), dlouhý stisk vybere slovo. Oproti desktopu:
+
+- vault je jen v úložišti aplikace (s poznámkou `Vítej.md`); uvítací obrazovka ani výběr jiné
+  složky tam nejsou, „Otevřít jinou složku…“ se pod stromem ani v paletě nenabízí;
+- export, tisk, kopírování jako HTML a import JSON/CSV nefungují;
+- vložení obrázku ze schránky a přetažení souboru nejsou, náhled odkazu (najetí myší) a kontrola
+  pravopisu také ne;
+- smazané poznámky jdou do `.samar/trash` ve vaultu, hesla synchronizace zůstávají v `config.toml`
+  aplikace (klíčenka chybí);
+- rozepsané slovo z klávesnice (preedit) není v editoru vidět, dokud se nepotvrdí.
+
+Nová aplikace pro Android v Kotlinu je rozpracovaná ([ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md)).

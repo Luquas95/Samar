@@ -430,9 +430,14 @@ mod tests {
     fn mentions_in_text_with_case_changing_widths_never_panic() {
         // `İ` (2 B) má malé `i̇` (3 B), `ẞ` (3 B) malé `ß` (2 B): celková délka může vyjít stejná.
         let body = "İ ẞ samar ẞİ";
-        let _ = find_mention(body, "samar");
-        let _ = find_mention("İİİ ẞẞ", "ß");
-        let _ = find_mention("İ", "i");
+        let pos = find_mention(body, "samar");
+        assert_eq!(pos, Some(7));
+        assert_eq!(&body[7..12], "samar");
+        // Malá písmena mají jinou délku: pozice by neplatily, zmínka se nehledá.
+        assert_eq!(find_mention("İİİ ẞẞ", "ß"), None);
+        assert_eq!(find_mention("İ", "i"), None);
+        // Stejná délka, ale shoda v malých písmenech začíná uprostřed znaku `ẞ`: přeskočí se.
+        assert_eq!(find_mention("ẞİ", "i"), None);
     }
 
     #[test]

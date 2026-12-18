@@ -721,6 +721,21 @@ fn layout_matches_the_model_after_edits_in_live_preview() {
 }
 
 #[test]
+fn a_folded_section_draws_no_task_boxes_of_its_hidden_lines() {
+    let mut state = live("# Nadpis\n\ntext\n- [ ] úkol\n\n# Další\n- [ ] venku");
+    state.set_tasks(no_dates());
+    state.set_folding(true);
+    assert_eq!(state.task_boxes().len(), 2);
+    state.apply(Action::FoldAtCursor);
+    assert!(state.layout_line_height(3) < 2.0);
+    let boxes = state.task_boxes();
+    assert_eq!(boxes.len(), 1, "zůstane jen úkol mimo sbalenou sekci");
+    assert!(boxes[0].rect.y > state.line_height());
+    state.apply(Action::ToggleFold(0));
+    assert_eq!(state.task_boxes().len(), 2);
+}
+
+#[test]
 fn task_boxes_are_drawn_on_rendered_lines_and_toggle_the_source() {
     let mut state = live("text\n- [ ] úkol\n- [x] hotovo");
     state.set_tasks(no_dates());
@@ -1611,6 +1626,39 @@ fn reading_mode_renders_tables_and_ignores_table_keys() {
     assert_eq!(table_lines(&state), 2);
     state.apply(Action::Indent);
     assert_eq!(state.editor().text(), TABLE);
+}
+
+#[test]
+fn a_disabled_tables_module_leaves_tables_as_plain_text() {
+    let mut state = live(TABLE);
+    assert_eq!(table_lines(&state), 2);
+    state.set_tables(false);
+    // Žádná mřížka a oddělovací řádek je obyčejný řádek textu, ne čára.
+    assert_eq!(table_lines(&state), 0);
+    assert!(state.layout_line_height(2) > 10.0);
+    state.set_tables(true);
+    assert_eq!(table_lines(&state), 2);
+    state.set_tables(false);
+    // Tab a Enter v řádku se svislicemi odsadí a zalomí, tabulka se nezarovná.
+    state.apply(Action::Move(Motion::Down, false));
+    assert_eq!(state.editor().cursor().line, 1);
+    assert!(!state.in_table());
+    assert!(!state.table_op(samar_md::TableOp::Format));
+    state.apply(Action::Indent);
+    assert_eq!(state.editor().text(), format!("text\n\t{}", &TABLE[5..]));
+
+    let mut state = live(TABLE);
+    state.set_tables(false);
+    state.apply(Action::Move(Motion::Down, false));
+    state.apply(Action::Newline);
+    assert_eq!(state.editor().text(), format!("text\n\n{}", &TABLE[5..]));
+
+    // Vložení z tabulkového procesoru zůstane textem s tabulátory.
+    let mut state = live("úvod");
+    state.set_tables(false);
+    state.apply(Action::Move(Motion::LineEnd, false));
+    state.apply(Action::Paste("a\tb\n1\t2".into()));
+    assert_eq!(state.editor().text(), "úvoda\tb\n1\t2");
 }
 
 const TOC: &str =

@@ -3,6 +3,7 @@
 //! - `cold_start`: otevření existujícího indexu a porovnání mtime + velikost, nic se nemění;
 //! - `cold_start_10_changed`: totéž, když se mezitím změnilo 10 poznámek;
 //! - `full_build`: sestavení indexu od nuly (po smazání cache).
+#![allow(clippy::expect_used, reason = "benchmark")]
 
 use std::fs;
 use std::time::Duration;

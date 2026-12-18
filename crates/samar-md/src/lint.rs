@@ -330,6 +330,34 @@ mod tests {
         assert_eq!(run("a\t\t\nb\n"), "a\nb\n");
     }
 
+    /// Ukázka ve fixtuře `Údržba.md`: tři mezery před dalším řádkem textu zůstanou zalomením
+    /// (dvě mezery), na konci odstavce zmizí a odsazený kód zůstane beze změny.
+    #[test]
+    fn maintenance_fixture_keeps_line_breaks_and_indented_code() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/vault/Údržba.md"
+        );
+        let text = std::fs::read_to_string(path).expect("fixtura");
+        let rules = LintRules {
+            list_marker: Some('-'),
+            ..LintRules::default()
+        };
+        let out = lint(&text, &rules, None).text;
+        assert!(text.contains("zalomení,   \nlinter"), "{text}");
+        assert!(out.contains("zalomení,  \nlinter"), "{out}");
+        assert!(text.contains("ořízne.   \n"), "{text}");
+        assert!(out.contains("ořízne.\n\n"), "{out}");
+        let code = "\n    * položka v kódu   \n    další řádek kódu   \n";
+        assert!(text.contains(code), "{text}");
+        assert!(out.contains(code), "{out}");
+        // Odrážky mimo kód se sjednotí.
+        assert!(
+            out.contains("-   Linter:") && !out.contains("*   Linter:"),
+            "{out}"
+        );
+    }
+
     #[test]
     fn trailing_spaces_blank_lines_and_final_newline() {
         assert_eq!(run("a  \nb   \nc\t\n\n\n\nd\n\n\n"), "a  \nb  \nc\n\nd\n");

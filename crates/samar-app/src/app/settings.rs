@@ -1,10 +1,11 @@
 //! Okno Nastavení (Ctrl+,, ADR 0010): generuje se ze schématu voleb jádra a zapnutých modulů.
 //!
-//! Sekce Obecné, Editor, Vzhled, Zkratky, Moduly, Šablony, Soubory a sekce zapnutých modulů,
-//! které mají volby. Hledání prochází popisky, popisy a klíče všech voleb. Změna se hned zapíše
-//! do `config.toml` (vaultu, nebo globálního) přes `toml_edit` a konfigurace se přenačte;
-//! „Výchozí“ volbu ze souboru odebere. Zkratky mají vlastní editor s detekcí kolizí, moduly
-//! přepínače s popisem a závislostmi.
+//! Sekce Obecné, Editor, Vzhled, Zkratky, Moduly, Šablony, Soubory, Seznamy, O aplikaci a sekce
+//! zapnutých modulů, které mají volby. Hledání prochází popisky, popisy a klíče všech voleb.
+//! Změna se hned zapíše do `config.toml` (vaultu, nebo globálního) přes `toml_edit`
+//! a konfigurace se přenačte; „Výchozí“ volbu ze souboru odebere. Zkratky mají vlastní editor
+//! s detekcí kolizí, moduly přepínače s popisem a závislostmi, Seznamy (`BLOCKS`) upravují
+//! seznamové volby jako text TOML.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -40,7 +41,7 @@ pub(crate) const BLOCKS: &[(&str, &str, &str)] = &[
     (
         "toolbar.item",
         "Lišta poznámky",
-        "Tlačítka lišty nad poznámkou, např. [[toolbar.item]] command = \"save\", label = \"Uložit\".",
+        "Tlačítka lišty nad poznámkou, např. [[toolbar.item]] action = \"save\", label = \"Uložit\".",
     ),
     (
         "editor.rule",
@@ -1228,6 +1229,31 @@ mod tests {
     use crate::app::tests::{app, vault_dir};
     use std::fs;
 
+    /// Ukázka v nápovědě položky lišty poznámky projde parserem `[[toolbar.item]]`.
+    #[test]
+    fn the_toolbar_item_hint_parses() {
+        let (_, _, description) = BLOCKS
+            .iter()
+            .find(|(key, _, _)| *key == "toolbar.item")
+            .unwrap();
+        let example = description
+            .split_once("[[toolbar.item]]")
+            .unwrap()
+            .1
+            .trim()
+            .trim_end_matches('.');
+        let source = format!("[[toolbar.item]]\n{}\n", example.replace(", ", "\n"));
+        let config: samar_core::VaultConfig = toml::from_str(&source).unwrap();
+        let (items, warnings) = config.toolbar_items();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(items.len(), 1, "{source}");
+        assert_eq!(items[0].label, "Uložit");
+        assert_eq!(
+            items[0].command,
+            samar_core::ToolbarCommand::Action("save".into())
+        );
+    }
+
     #[test]
     #[cfg(unix)]
     fn passwords_go_to_the_keyring_and_never_into_config_toml() {
@@ -1433,6 +1459,36 @@ mod tests {
                 .errors
                 .contains_key("editor.rule")
         );
+    }
+
+    #[test]
+    fn unchecking_a_module_others_depend_on_asks_first() {
+        use super::super::modules::{CALENDAR, DAILY_NOTES};
+        let dir = vault_dir(&[("a.md", "x")]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        let _ = app.open_settings();
+        app.settings_message(SettingsMessage::Module(DAILY_NOTES, false));
+        assert!(
+            matches!(
+                &app.prompt,
+                Some(crate::app::Prompt::ConfirmModuleOff { id, dependents, .. })
+                    if *id == DAILY_NOTES && dependents == &["Kalendář"]
+            ),
+            "{:?}",
+            app.prompt
+        );
+        assert!(app.module_on(DAILY_NOTES) && app.module_on(CALENDAR));
+        // Zrušení vrátí do Nastavení a nic nevypne.
+        let _ = app.update(Message::PromptCancel);
+        assert!(app.prompt.is_none() && app.settings.is_some());
+        assert!(app.editor.is_suspended());
+        assert!(app.module_on(DAILY_NOTES) && app.module_on(CALENDAR));
+        // Potvrzení vypne i Kalendář.
+        app.settings_message(SettingsMessage::Module(DAILY_NOTES, false));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(app.prompt.is_none() && app.settings.is_some());
+        assert!(!app.module_on(DAILY_NOTES) && !app.module_on(CALENDAR));
     }
 
     #[test]

@@ -608,6 +608,8 @@ mod tests {
             id: crate::app::modules::SCRIPTS,
             enable: false,
         }));
+        // Na skriptech závisí další moduly: vypnutí se potvrzuje.
+        let _ = app.update(Message::PromptSubmit);
         assert!(app.editor.script_sources().is_empty());
     }
 

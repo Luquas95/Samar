@@ -75,7 +75,11 @@ impl ImageLoader {
                 height,
             });
         }
-        let mut cache = self.inner.cache.lock().expect("zámek obrázků je otrávený");
+        let mut cache = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(cached) = cache.get(target)
             && (cached.image.is_some() || cached.at.elapsed() < RETRY_AFTER)
         {

@@ -131,12 +131,7 @@ impl CanvasDoc {
     }
 
     fn array_mut(&mut self, key: &str) -> &mut Vec<Value> {
-        let object = self.root.as_object_mut().expect("kořen je objekt");
-        let entry = object.entry(key.to_owned()).or_insert_with(|| json!([]));
-        if !entry.is_array() {
-            *entry = json!([]);
-        }
-        entry.as_array_mut().expect("pole")
+        crate::drawing::json_array(&mut self.root, key)
     }
 
     /// Počet uzlů.

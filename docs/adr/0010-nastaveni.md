@@ -32,3 +32,10 @@ Varianta 3.
 - Nastavení je verzovatelné a přenositelné.
 - Nová volba = jeden záznam ve schématu, UI vznikne samo.
 - Je potřeba udržovat migrace konfigurace při změně schématu.
+
+## Doplněk 2026-12-17
+
+Okno Nastavení má dnes navíc sekce **Seznamy** (volby s polem tabulek jako TOML) a **O aplikaci**
+(verze, licence, cesty ke konfiguraci); viz `SECTIONS` v `samar-app/src/app/settings.rs`. Sekce
+modulu se ukáže jen u zapnutého modulu s volbami. Vzhled se zapisuje do `theme.toml`, ne do
+`config.toml`.
