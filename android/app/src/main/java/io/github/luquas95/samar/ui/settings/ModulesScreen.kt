@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -87,6 +88,8 @@ private fun ModulesScreen(state: ModulesUiState, viewModel: ModulesViewModel, on
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
+        // Stav posunu mimo `when`: přežije i krátké znovunačtení seznamu po přepnutí modulu.
+        val listState = rememberLazyListState()
         CenteredContent(modifier = Modifier.fillMaxSize().padding(padding)) { content ->
             when {
                 state.loading ->
@@ -110,7 +113,7 @@ private fun ModulesScreen(state: ModulesUiState, viewModel: ModulesViewModel, on
                         OutlinedButton(onClick = viewModel::reload) { Text(stringResource(R.string.action_retry)) }
                     }
                 else ->
-                    LazyColumn(modifier = content, contentPadding = PaddingValues(bottom = 24.dp)) {
+                    LazyColumn(modifier = content, state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
                         item(key = "intro") {
                             Text(
                                 text = stringResource(R.string.settings_modules_intro),

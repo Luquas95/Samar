@@ -29,7 +29,10 @@ fn comments_disappear_and_callout_headers_are_marked() {
         prepare("a %% x %% b\n%%\nskryto\n%%\n> [!Note]- Titul\n> tělo\n```\n%% kód %%\n```\n");
     assert!(prepared.starts_with("a  b\n"));
     assert!(!prepared.contains("skryto"));
-    assert!(prepared.contains(&format!("> {CALLOUT}note{CALLOUT_END}Titul\n>\n> tělo")));
+    // `-` = sbalený callout: značka za druhem.
+    assert!(prepared.contains(&format!(
+        "> {CALLOUT}note{CALLOUT_FOLDED}{CALLOUT_END}Titul\n>\n> tělo"
+    )));
     assert!(prepared.contains("%% kód %%"), "kód zůstane");
 }
 
@@ -315,6 +318,30 @@ fn reading_mode_highlights_code_and_keeps_disabled_blocks_as_source() {
         "{html}"
     );
     assert!(html.contains("$x^2$"), "{html}");
+}
+
+#[test]
+fn folded_callouts_are_collapsible_in_reading_mode_only() {
+    let note = "> [!warning]- Sbalený\n> obsah\n\n> [!tip]+ Rozbalený\n> další\n";
+    let html = to_reading_html(note, &reading(&no_images, None));
+    assert!(
+        html.contains(
+            "<div class=\"callout is-collapsible is-collapsed\" data-callout=\"warning\""
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains("<div class=\"callout\" data-callout=\"tip\""),
+        "{html}"
+    );
+    assert!(
+        html.contains(">Sbalený<") && html.contains("obsah"),
+        "{html}"
+    );
+    assert!(!html.contains('\u{E002}'), "{html}");
+    let export = to_html_fragment(note, &no_images);
+    assert!(!export.contains("is-collapsed"), "{export}");
+    assert!(export.contains("data-callout=\"warning\""), "{export}");
 }
 
 #[test]

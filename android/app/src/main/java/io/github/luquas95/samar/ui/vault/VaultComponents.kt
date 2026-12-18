@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
@@ -198,7 +199,13 @@ internal fun FolderChoiceList(
     maxHeight: Dp = 320.dp,
 ) {
     val palette = LocalSamarPalette.current
-    LazyColumn(modifier = modifier.fillMaxWidth().heightIn(max = maxHeight).selectableGroup()) {
+    val listState = rememberLazyListState()
+    // Předvybraná složka (např. složka nových poznámek) má být vidět hned po otevření.
+    LaunchedEffect(folders.isNotEmpty()) {
+        val index = folders.indexOf(selected)
+        if (index > 0) listState.scrollToItem((index - 1).coerceAtLeast(0))
+    }
+    LazyColumn(modifier = modifier.fillMaxWidth().heightIn(max = maxHeight).selectableGroup(), state = listState) {
         items(folders, key = { it.ifEmpty { "/" } }) { folder ->
             Row(
                 modifier =

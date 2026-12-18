@@ -73,6 +73,18 @@ class ReadingPageTest {
     }
 
     @Test
+    fun pismoAplikaceSbalitelneCalloutyAHotoveUkoly() {
+        val page = readingDocument("", ReadingColors.from(AmoledPalette), restoreScrollY = 0, nonce = "n")
+        assertTrue("font-src data: file:;" in page)
+        assertTrue("src:url('file:///android_res/font/liberation_sans_regular.ttf')" in page)
+        assertTrue("src:url('file:///android_res/font/liberation_sans_bold.ttf');font-weight:bold;font-style:normal" in page)
+        assertTrue("font:16px/1.6 'Liberation Sans',sans-serif" in page)
+        assertTrue(".callout.is-collapsed>:not(.callout-title){display:none}" in page)
+        assertTrue("classList.toggle('is-collapsed')" in page)
+        assertTrue(".task-done{text-decoration:line-through}" in page)
+    }
+
+    @Test
     fun zapornyPosunSeOrizne() {
         val page = readingDocument("", ReadingColors.from(LightPalette), restoreScrollY = -5, nonce = "n")
         assertTrue("var y=0;" in page)

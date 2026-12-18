@@ -1,5 +1,6 @@
 package io.github.luquas95.samar.ui.editor
 
+import io.github.luquas95.samar.core.Property
 import io.github.luquas95.samar.ui.common.LastNote
 
 // Čisté funkce pro příkazy editoru (paleta, historie verzí, přílohy, export, poslední poznámka),
@@ -77,3 +78,7 @@ fun exportFileName(path: String, extension: String): String {
     val base = noteTitle(path).replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").trim().ifEmpty { "poznamka" }
     return "$base.$extension"
 }
+
+/** Hodnota vlastnosti `samar-mode` znamená režim čtení (jako `EditorMode::parse` v jádru). */
+fun isReadingMode(property: Property): Boolean =
+    (property.list.firstOrNull() ?: property.text).trim().equals("reading", ignoreCase = true)
