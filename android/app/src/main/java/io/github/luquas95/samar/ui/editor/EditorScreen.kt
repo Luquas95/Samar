@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -302,7 +303,8 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
         }
 
         if (!wide && ui.infoOpen) {
-            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+            // Celý panel hned: v polovičním stavu bylo tlačítko „Zobrazit odkazy“ pod navigační lištou.
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(onDismissRequest = viewModel::closeInfo, sheetState = sheetState) {
                 NoteInfoContent(
                     path = viewModel.path,
@@ -312,7 +314,7 @@ internal fun EditorScreen(viewModel: EditorViewModel, navigation: EditorNavigati
                         viewModel.closeInfo()
                         currentNavigation.openLinks(viewModel.path)
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
                 )
             }
         }

@@ -512,7 +512,8 @@ class FilesViewModel(
 
     fun confirmMove(target: String) {
         val dialog = state.value.dialog as? FilesDialog.Move ?: return
-        planRename(dialog.entry, VaultPaths.join(target, dialog.entry.name))
+        // Jméno souboru z cesty: `name` ze stromu je u poznámek bez `.md` (jen k zobrazení).
+        planRename(dialog.entry, VaultPaths.join(target, VaultPaths.nameOf(dialog.entry.path)))
     }
 
     /** Zjistí dopad přejmenování; bez dotčených odkazů rovnou přejmenuje, jinak se zeptá. */

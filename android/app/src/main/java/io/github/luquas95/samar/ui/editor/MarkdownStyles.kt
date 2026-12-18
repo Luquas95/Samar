@@ -92,12 +92,12 @@ private fun TextFieldBuffer.styleRange(style: SpanStyle, start: Int, end: Int, o
 /**
  * Zobrazení textu poznámky: styly z [plan] (čte se ze stavu, takže se pole překreslí při novém
  * zvýraznění i bez změny textu) a místa pro náhledy pod řádky. Poznámka se nemění, jen to, co
- * pole kreslí. [placeholderStyle] dá znaku nulové šířky výšku náhledu v pixelech.
+ * pole kreslí. [placeholderStyle] dá znaku nulové šířky místa výšku jeho náhledu.
  */
 internal class MarkdownOutputTransformation(
     private val plan: State<RenderPlan>,
     private val styles: MarkdownSpanStyles,
-    private val placeholderStyle: (heightPx: Int) -> SpanStyle,
+    private val placeholderStyle: (slot: PreviewSlot) -> SpanStyle,
 ) : OutputTransformation {
     override fun TextFieldBuffer.transformOutput() {
         val current = plan.value
@@ -126,7 +126,7 @@ internal class MarkdownOutputTransformation(
         }
         slots.forEachIndexed { index, slot ->
             val at = offsets.placeholderOffset(index)
-            if (at + 1 <= length) addStyle(placeholderStyle(slot.heightPx), at, at + 1)
+            if (at + 1 <= length) addStyle(placeholderStyle(slot), at, at + 1)
         }
     }
 }

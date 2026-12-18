@@ -40,6 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -316,7 +317,7 @@ private fun ResetButton(visible: Boolean, enabled: Boolean, onClick: () -> Unit)
     }
 }
 
-/** Textové nebo číselné pole; uloží se tlačítkem ✓ nebo klávesou Hotovo. */
+/** Textové nebo číselné pole; uloží se tlačítkem ✓, klávesou Hotovo nebo odchodem z pole. */
 @Composable
 private fun TextSettingRow(
     row: SettingRow,
@@ -344,6 +345,7 @@ private fun TextSettingRow(
         }
     }
     val range = invalid
+    var hadFocus by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         OutlinedTextField(
             value = draft,
@@ -378,7 +380,12 @@ private fun TextSettingRow(
                 } else {
                     null
                 },
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier.fillMaxWidth().onFocusChanged { focus ->
+                    // Klepnutí jinam neztratí rozepsanou hodnotu (dřív jen ✓ nebo Hotovo).
+                    if (hadFocus && !focus.isFocused && dirty) commit()
+                    hadFocus = focus.isFocused
+                },
         )
         Box(modifier = Modifier.padding(top = 4.dp)) {
             Column {

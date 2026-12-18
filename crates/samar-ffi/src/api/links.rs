@@ -120,6 +120,19 @@ pub fn outgoing(state: &VaultState, path: &str) -> FfiResult<Vec<OutgoingLinkDto
         .collect())
 }
 
+/// Příloha (cíl s jinou příponou než `.md`) jako soubor ve vaultu, stejně jako v
+/// `Index::outgoing`: index zná jen poznámky.
+fn attachment_path(state: &VaultState, target: &str) -> Option<String> {
+    let extension = std::path::Path::new(target)
+        .extension()
+        .and_then(|ext| ext.to_str())?;
+    if extension.eq_ignore_ascii_case("md") {
+        return None;
+    }
+    let found = state.vault.find_file(target)?;
+    state.vault.relative(&found)
+}
+
 /// `linkAt()`: odkaz pod kurzorem (`cursor` v UTF-16) v textu poznámky `path` a kam vede.
 pub fn link_at(
     state: &VaultState,
@@ -137,7 +150,10 @@ pub fn link_at(
     } else if link.target.is_empty() {
         Some(path.to_owned())
     } else {
-        lock(&state.index).resolve_link_from(path, &link.target)?
+        match lock(&state.index).resolve_link_from(path, &link.target)? {
+            Some(note) => Some(note),
+            None => attachment_path(state, &link.target),
+        }
     };
     Ok(Some(LinkTarget {
         kind: kind_name(&link.kind).to_owned(),
@@ -185,5 +201,37 @@ mod tests {
             notes_with_tag(&vault.state, "projekt").expect("poznámky"),
             ["a.md"]
         );
+    }
+
+    #[test]
+    fn an_embedded_attachment_resolves_to_the_file_in_the_vault() {
+        let vault = TestVault::new(&[
+            ("Přílohy/ukazka.png", "png"),
+            (
+                "Poznámka.md",
+                "obrázek ![[ukazka.png]] a ![[chybí.png]] a [[Nová]]",
+            ),
+        ]);
+        crate::api::vault::sync_index(&vault.state, false).expect("index");
+        let text = "obrázek ![[ukazka.png]] a ![[chybí.png]] a [[Nová]]";
+        let at = |needle: &str| {
+            text.encode_utf16().count()
+                - text[text.find(needle).expect("text")..]
+                    .encode_utf16()
+                    .count()
+                + 1
+        };
+        let image = link_at(&vault.state, "Poznámka.md", text, at("ukazka"))
+            .expect("odkaz")
+            .expect("pod kurzorem");
+        assert_eq!(image.resolved.as_deref(), Some("Přílohy/ukazka.png"));
+        let missing = link_at(&vault.state, "Poznámka.md", text, at("chybí"))
+            .expect("odkaz")
+            .expect("pod kurzorem");
+        assert_eq!(missing.resolved, None);
+        let note = link_at(&vault.state, "Poznámka.md", text, at("Nová"))
+            .expect("odkaz")
+            .expect("pod kurzorem");
+        assert_eq!(note.resolved, None);
     }
 }
