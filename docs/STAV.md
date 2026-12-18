@@ -38,7 +38,7 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 | `opravy-po-revizi` | opravy chyb z auditu a soulad dokumentace s kódem, podrobně v oddílu [Větev `opravy-po-revizi`](#větev-opravy-po-revizi) | přeloženo; `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
-| `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | kód napsaný a poprvé sestavený (APK, testy JVM, lint), na zařízení neověřený; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
+| `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | sestavená a ověřená na telefonu (Android 15), chyby z testu opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
 
 ## Větev `issue-270-linter-podle-markdownlint`
 
@@ -145,7 +145,7 @@ nastavení; x86_64 Linux, JDK 17, NDK r28c, cargo-ndk 4.1):
 - `./gradlew assembleDebug`: ladicí APK kolem 125 MB, obsahuje `lib/arm64-v8a/libsamar_ffi.so`.
   Knihovna exportuje 44 symbolů `Java_io_github_luquas95_samar_core_SamarCore_*`, přesně podle
   44 `external fun` v `SamarCore.kt` (jména i typy parametrů sedí s `exports.rs`).
-- `./gradlew testDebugUnitTest`: 290 testů na JVM (28 tříd), všechny prošly.
+- `./gradlew testDebugUnitTest`: 291 testů na JVM (28 tříd), všechny prošly.
 - `./gradlew lintDebug`: bez chyb, 31 varování (hlavně `UseKtx`, `PluralsCandidate`,
   `targetSdk` 36 místo 37); deprecace Compose hlásí překladač Kotlinu.
 
@@ -159,12 +159,22 @@ Opravy při prvním sestavení: `compileSdk` 37.1 (AndroidX navigation 2.10 a Co
 (`advanceUntilIdle` je přeskočí), dva doslovné znaky BOM v řetězcích, texty zpráv editoru
 z `LocalResources` místo `LocalContext`.
 
-**Neověřeno na zařízení:** aplikace se nespustila na zařízení ani v emulátoru. Neověřené je
-načtení knihovny (`System.loadLibrary`), volání jádra přes JNI za běhu (výjimky `SamarException`,
-handle vaultu), oprávnění k úložišti („Přístup ke všem souborům“) a všechny obrazovky (výběr
-vaultu, strom, editor, hledání, úkoly, kalendář, nastavení, synchronizace).
-Testy Kotlinu používají falešné implementace jádra, knihovnu Rustu nevolají. Varianta pro
-emulátor (`-Psamar.abis=x86_64`) se nesestavovala.
+**Ověřeno na telefonu (2026-12-18)**, Android 15 (HyperOS, arm64), ladicí APK nainstalované přes
+starou zkušební verzi, testovací vault = kopie `fixtures/vault/`. Prošly všechny obrazovky: výběr
+vaultu, strom, editor, odkazy, hledání, tagy, úkoly, kalendář, šablony, nastavení, obrazovka
+synchronizace (jen validace, bez serveru), sdílený text. Podrobný seznam v
+[`android/PLAN.md`](../android/PLAN.md#ověření-na-telefonu-2026-12-18), snímky
+`screenshots/android-*.png`.
+
+Opraveno po testu a znovu ověřeno na telefonu: vzorce a diagramy roztažené přes celou šířku,
+zamrznutí editoru (100 % CPU) u poznámky s více velkými náhledy, nevyřešené přílohy
+(`![[obr.png]]` bez náhledu, klepnutí nabízelo založit poznámku), matematika v řádku
+`<!-- TBLFM -->`, tlačítko v panelu informací pod navigační lištou, výsledky hledání bez jména
+souboru, přesun poznámky bez přípony `.md`, textová volba nastavení ztracená po klepnutí jinam.
+
+Neověřeno nebo chybí: psaní diakritiky (přes `adb` nejde), skutečná synchronizace, obnova
+z koše a historie verzí (v aplikaci nejsou), osnova, obnovení otevřené poznámky po ukončení
+aplikace, otočení obrazovky, emulátor (`x86_64`).
 
 ## Otevřené issues
 
@@ -248,8 +258,9 @@ Výkonnostní cíle z ARCHITECTURE žádný test v CI nehlídá; benchmarky se p
    na tabletu.
 2. Na desktopové větvi ručně ověřit export do PDF a tisk a odkaz „Nahradit ve vaultu…“ z hledání
    v poznámce.
-3. Verze pro Android v Kotlinu (#34, ADR 0051): nainstalovat ladicí APK na zařízení a projít
-   všechny obrazovky (oddíl [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin)).
+3. Verze pro Android v Kotlinu (#34, ADR 0051): na telefonu ověřená; zbývá psaní diakritiky
+   skutečnou klávesnicí, synchronizace se skutečným serverem, tablet a emulátor (oddíl
+   [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin)).
 4. Zbývající ruční testy: #83 (Jira se skutečným účtem, kresba v Obsidianu), #147 (ikona na ploše),
    #203 a #111 na telefonu, IME na desktopu s fcitx5 ve skutečném sezení (#34).
 5. #231 dělá autor.
