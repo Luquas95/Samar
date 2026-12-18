@@ -774,12 +774,32 @@ Rozhodnutí v [ADR 0014](adr/0014-odkazy-dotazy-na-pozadi-a-popupy.md).
   po `#^` bloků s ID (`Index::outline_of`). Alias se vloží jako `[[poznámka|alias]]`; `]]` se
   dopíše jen když chybí. Šipky nahoru a dolů, Enter nebo Tab a Escape ovládají nabídku, dokud je vidět.
 - **Embedy:** `![[obrázek.png]]` je obrázek (viz Live Preview); `![[Poznámka]]`,
-  `![[Poznámka#Nadpis]]` a `![[Poznámka#^blok]]` samostatně na řádku jsou panel s titulkem a
-  začátkem obsahu (`editor_view/embeds.rs`). Obsah se rozebere stejným `Highlighter`em jako
-  editor: skryté značky zmizí, nadpisy (i Setext) a záhlaví tabulky jsou tučně, buňky odděluje
-  `│`, úkoly mají `□`/`■`, odrážky `•`, citace pruh a obrázek se ukáže názvem. Inline barvy,
-  kurzíva a obrázky uvnitř panelu se nekreslí (panel je text s tučnými řádky). Kurzor na řádku
-  ukáže zdroj.
+  `![[Poznámka#Nadpis]]` a `![[Poznámka#^blok]]` samostatně na řádku jsou panel s titulkem
+  a vysázeným obsahem (#271). Obsah z indexu (`Lookup::Excerpt`) sází **vnořený `EditorState`
+  v režimu čtení** (`editor_view/state/embed_preview.rs`), tedy stejná cesta jako Live Preview:
+  `Styler` (kurzíva, tučné, zvýraznění, barvy, kód, skryté značky), dekorace (odrážky, citace,
+  callouty, bloky kódu), obrázky, zaškrtávátka úkolů a mřížka tabulek. Widget ho nakreslí do
+  plochy `Decor::Embed` pod titulkem (`EditorWidget::draw_embedded`), oříznuté na panel;
+  výška řádku s embedem je titulek + výška vysázeného obsahu (`EmbedBody::Preview`), nejvýš
+  20 řádků textu, delší obsah končí „…“. Frontmatter a úvodní nadpis shodný s titulkem se
+  vynechají (`embeds::preview_source`), sází se nejvýš 200 řádků zdroje.
+  - Klik na odkaz nebo wikilink uvnitř panelu ho otevře (`EditorState::embed_link_at`, i ve
+    vnořeném embedu), Ctrl+klik v novém tabu; nad odkazem je kurzor ruka.
+  - Embedy uvnitř náhledu se načtou stejně: `wanted_embeds` vrací i klíče z náhledů (prázdný cíl
+    `![[#Nadpis]]` míří do poznámky náhledu) a `set_embed` obsah rozdá do náhledů. Vnoření má
+    limit `embeds::MAX_DEPTH` (3 úrovně náhledů, hlubší embed je text jako dřív,
+    `embeds::display_lines`). Cyklus (A → B → A, stejná sekce znovu) pozná `embeds::is_cycle`
+    podle řetězu poznámek a sekcí; takový embed se nenačítá a panel ukáže varování.
+  - Náhled se staví jen při změně obsahu (porovnání s uloženým), šířky editoru, barev, písma,
+    obrázků nebo modulů (`rebuild_embed_previews`, `resize_embed_previews`); překreslení, pohyb
+    myši ani psaní mimo embed ho nesázejí znovu. Obnovení embedů po změně poznámek
+    (`refresh_embeds`) se zeptá indexu znovu, ale stejný obsah náhled nepřestaví.
+  - Náhled bere zapnuté moduly editoru (jazyky vykreslovaných bloků, vypnutý modul `tables`).
+    Bloky, jejichž výsledek počítá aplikace jen pro otevřenou poznámku (`samar-js`, `query`,
+    `dataview`, `base`, mapy…), zůstanou v náhledu kódem. Úkoly v náhledu jdou jen vidět,
+    zaškrtnutí se nepřenáší do vložené poznámky.
+  - Kurzor na řádku embedu ukáže zdroj. Náhled odkazu po najetí (`app/preview.rs`) dál
+    používá textové řádky `embeds::display_lines`.
 - **Náhled po najetí** (`app/preview.rs`, modul `link-preview`): po prodlevě nad odkazem se pod
   ním ukáže začátek cíle (výchozí zapnuto, prodleva 500 ms):
 
@@ -845,8 +865,9 @@ Rozhodnutí v [ADR 0017](adr/0017-tabulky-v-sazbe-a-advanced-tables.md).
   svislicemi jsou prostý text. Žádná mřížka ani zarovnání, oddělovač je obyčejný řádek, Tab
   a Enter odsadí a zalomí jako mimo tabulku, Ctrl+V vloží řádky s tabulátory beze změny, příkazy
   palety a tlačítko lišty „Vložit tabulku“ nic nedělají (`Samar::table_action`), matematika
-  `$…$` se v takových řádcích vykreslí. Výjimka: náhled embedu poznámky (`editor_view/embeds.rs`)
-  dál ukazuje řádky tabulky s buňkami oddělenými „│“.
+  `$…$` se v takových řádcích vykreslí. Stejně tak v náhledu embedu poznámky (vnořený editor
+  přebírá `set_tables`); jen textový náhled odkazu po najetí (`embeds::display_lines`) dál
+  ukazuje řádky tabulky s buňkami oddělenými „│“.
 
 ## Lišty a panely
 

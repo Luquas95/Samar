@@ -125,7 +125,12 @@ ukáže je jako kód.
   Odrážky, číslovaný seznam, úkoly a „Nadpis: odebrat“ jsou v paletě bez zkratky. Všechny
   zkratky jde změnit (viz [Nastavení a zkratky](#nastavení-a-zkratky)).
 - **Odkazy** `[[Poznámka]]`, `[[Poznámka#Nadpis]]`, `[[Poznámka|popisek]]`; našeptávač při psaní `[[`.
-  Přejmenování a přesun souboru aktualizují odkazy. **Embedy** `![[Poznámka]]` a obrázky.
+  Přejmenování a přesun souboru aktualizují odkazy. **Embedy** `![[Poznámka]]`,
+  `![[Poznámka#Nadpis]]`, `![[Poznámka#^blok]]` a obrázky: panel ukáže obsah vysázený jako
+  v Live Preview (formátování, barvy, obrázky, úkoly, tabulky, nejvýš 20 řádků, pak „…“).
+  Klik na odkaz v panelu ho otevře, `Ctrl+klik` v novém tabu. Embed v embedu se ukáže do tří
+  úrovní; embed, který vede zpátky (A vkládá B a B vkládá A), se nevnořuje a panel to napíše.
+  Úkoly v panelu se zaškrtávají ve vložené poznámce, ne v panelu.
   Webový odkaz otevře `Ctrl+klik` (v režimu čtení klik) v prohlížeči.
 - **Náhled odkazu** (modul): po podržení myši nad odkazem se ukáže začátek cíle; prodleva je
   v Nastavení → Náhled odkazu.
