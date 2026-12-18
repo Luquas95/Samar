@@ -293,6 +293,8 @@ data class Task(
     /** 0 = nejnižší … 4 = nejvyšší, `null` = normální. */
     val priority: Int? = null,
     val recurrence: String? = null,
+    /** Opakování česky („každý den“, „každé 2 týdny v pondělí“); `null` = bez opakování. */
+    val recurrenceText: String? = null,
     val id: String? = null,
     val dependsOn: List<String> = emptyList(),
     val heading: String? = null,
@@ -410,3 +412,79 @@ data class SyncReport(
     val heldDeletes: List<String> = emptyList(),
     val trashRemoved: Int = 0,
 )
+
+// --- Koš a historie verzí -----------------------------------------------------------------------
+
+/** Položka koše vaultu; [deleted] = čas smazání v UTC (`YYYY-MM-DDTHH:MM:SSZ`), `null` = neznámý. */
+@Serializable
+data class TrashItem(val path: String, val deleted: String? = null, val isDir: Boolean = false)
+
+/** Historie smazané poznámky: [versions] = počet verzí, [latest] = čas poslední (místní). */
+@Serializable
+data class OrphanHistory(val path: String, val versions: Int, val latest: String)
+
+@Serializable
+data class DeletedItems(val trash: List<TrashItem> = emptyList(), val orphans: List<OrphanHistory> = emptyList())
+
+/** Verze poznámky v historii; [time] = místní čas `YYYY-MM-DDTHH:MM:SS` (klíč pro `readVersion`). */
+@Serializable
+data class NoteVersion(val time: String, val bytes: Long = 0)
+
+@Serializable
+enum class DiffKind {
+    @SerialName("same") SAME,
+    @SerialName("added") ADDED,
+    @SerialName("removed") REMOVED,
+    UNKNOWN,
+}
+
+@Serializable
+data class DiffLine(val kind: DiffKind = DiffKind.UNKNOWN, val text: String)
+
+// --- Moduly -------------------------------------------------------------------------------------
+
+/** Vestavěný modul (ADR 0009) se stavem podle `[modules]` v nastavení vaultu. */
+@Serializable
+data class ModuleInfo(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val depends: List<String> = emptyList(),
+    val enabled: Boolean,
+    val defaultEnabled: Boolean = true,
+)
+
+@Serializable
+enum class ToggleStatus {
+    @SerialName("done") DONE,
+    @SerialName("needs-confirmation") NEEDS_CONFIRMATION,
+    @SerialName("unknown") UNKNOWN_MODULE,
+    UNKNOWN,
+}
+
+/** Výsledek zapnutí nebo vypnutí modulu: [changed] = moduly se změněným stavem, [dependents] = co by vypnutí vypnulo navíc. */
+@Serializable
+data class ModuleToggleResult(
+    val status: ToggleStatus = ToggleStatus.UNKNOWN,
+    val changed: List<String> = emptyList(),
+    val dependents: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
+)
+
+// --- Čtení, osnova, přílohy ---------------------------------------------------------------------
+
+/** Poznámka vykreslená pro režim čtení (fragment HTML bez stylu; styl přidá aplikace). */
+@Serializable
+data class ReadingHtml(val html: String)
+
+/** Nadpis poznámky (osnova); [line] od 0, [text] bez značek Markdownu. */
+@Serializable
+data class NoteHeading(val line: Int, val level: Int, val text: String)
+
+/** Uložená příloha: [path] ve vaultu a [embed] k vložení do poznámky (`![[obr.png]]`). */
+@Serializable
+data class StoredAttachment(val path: String, val embed: String)
+
+/** Nepropojená zmínka poznámky v jiné poznámce [path] na řádku [line]. */
+@Serializable
+data class Mention(val path: String, val line: Int, val snippet: String)

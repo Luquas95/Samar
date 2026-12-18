@@ -48,4 +48,20 @@ sealed interface Route {
     @Serializable data object Settings : Route
 
     @Serializable data object Sync : Route
+
+    /** Moduly (zapnutí a vypnutí, ADR 0009). */
+    @Serializable data object Modules : Route
+
+    // Údržba (ui/maintenance): koš a historie verzí
+
+    /** Koš vaultu (`.samar/trash`) a historie smazaných poznámek: obnova, trvalé smazání. */
+    @Serializable data object Trash : Route
+
+    /** Historie verzí poznámky [path]: seznam, náhled, rozdíl proti aktuální, obnova. */
+    @Serializable data class History(val path: String) : Route
+
+    // Paleta příkazů (ui/palette)
+
+    /** Paleta příkazů; [path] = poznámka otevřená v editoru (příkazy poznámky), jinak jen obecné. */
+    @Serializable data class Palette(val path: String? = null) : Route
 }

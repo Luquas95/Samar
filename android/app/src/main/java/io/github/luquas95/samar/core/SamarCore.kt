@@ -183,4 +183,72 @@ object SamarCore {
         colorArgb: Int,
         scale: Float,
     ): ByteArray
+
+    // --- Koš a historie verzí (45–53) -------------------------------------------------------
+
+    /** → [DeletedItems]: koš vaultu (`.samar/trash`) a historie smazaných poznámek. */
+    @JvmStatic external fun deletedItems(handle: Long): String
+
+    /** Obnoví položku koše [path] (původní cesta) → `String` (JSON): cesta obnovené položky. */
+    @JvmStatic external fun restoreTrashed(handle: Long, path: String): String
+
+    /** Smaže položku koše natrvalo; [path] `null` = vysypat celý koš i historii smazaných poznámek. */
+    @JvmStatic external fun purgeTrashed(handle: Long, path: String?)
+
+    /** Obnoví smazanou poznámku [path] z poslední verze historie → `String` (JSON): cesta. */
+    @JvmStatic external fun restoreOrphan(handle: Long, path: String): String
+
+    /** Smaže celou historii poznámky [path]. */
+    @JvmStatic external fun forgetHistory(handle: Long, path: String)
+
+    /** → `List<NoteVersion>` od nejnovější. */
+    @JvmStatic external fun noteVersions(handle: Long, path: String): String
+
+    /** [time] = `NoteVersion.time` → `String` (JSON): text verze. */
+    @JvmStatic external fun readVersion(handle: Long, path: String, time: String): String
+
+    /**
+     * Uloží verzi [text] poznámky [path] do historie (modul `history`, interval `[history]`);
+     * [previous] = text na disku před uložením, [now] = `YYYY-MM-DDTHH:MM:SS` → `Boolean` (JSON).
+     */
+    @JvmStatic external fun recordVersion(handle: Long, path: String, previous: String?, text: String, now: String): String
+
+    /** Řádkový rozdíl → `List<DiffLine>`. Bez vaultu. */
+    @JvmStatic external fun diffLines(old: String, new: String): String
+
+    // --- Moduly (54–55) ---------------------------------------------------------------------
+
+    /** → `List<ModuleInfo>` všech vestavěných modulů se stavem podle `[modules]`. */
+    @JvmStatic external fun modules(handle: Long): String
+
+    /** Zapne nebo vypne modul (zápis do `[modules]` vaultu) → [ModuleToggleResult]. */
+    @JvmStatic external fun setModule(handle: Long, id: String, enabled: Boolean, force: Boolean): String
+
+    // --- Čtení, osnova, export (56–59) ------------------------------------------------------
+
+    /**
+     * Poznámka jako HTML pro režim čtení → [ReadingHtml]; [colorArgb] = barva textu tématu,
+     * [today] = `YYYY-MM-DD` pro bloky `tasks`.
+     */
+    @JvmStatic external fun readingHtml(handle: Long, path: String, text: String, dark: Boolean, colorArgb: Int, today: String): String
+
+    /** → `List<NoteHeading>` (osnova). Bez vaultu. */
+    @JvmStatic external fun headings(text: String): String
+
+    /** Celý dokument HTML pro export a sdílení → `String` (JSON). */
+    @JvmStatic external fun exportHtml(handle: Long, path: String, text: String): String
+
+    /** PDF poznámky (sazba typst) → bajty PDF. */
+    @JvmStatic external fun exportPdf(handle: Long, path: String, text: String): ByteArray
+
+    // --- Přílohy a zmínky (60–61) -----------------------------------------------------------
+
+    /**
+     * Zkopíruje soubor [sourcePath] (dočasná kopie v cache aplikace) do složky příloh poznámky
+     * [notePath] pod jménem [fileName] → [StoredAttachment] (cesta a text embedu).
+     */
+    @JvmStatic external fun importAttachment(handle: Long, notePath: String, sourcePath: String, fileName: String): String
+
+    /** → `List<Mention>`: nepropojené zmínky poznámky [path]. */
+    @JvmStatic external fun unlinkedMentions(handle: Long, path: String, limit: Int): String
 }

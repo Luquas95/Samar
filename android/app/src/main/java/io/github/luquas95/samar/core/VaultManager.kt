@@ -23,6 +23,30 @@ class VaultManager(context: Context) {
     /** Otevřený vault, `null` = žádný (ukázat výběr vaultu). */
     val current: StateFlow<VaultRepository?> = state.asStateFlow()
 
+    private val enabledModules = MutableStateFlow<Set<String>?>(null)
+
+    /**
+     * Zapnuté moduly otevřeného vaultu (`[modules]`); `null` = nenačteno, platí výchozí stav
+     * (vše zapnuto, [ModuleIds.on]). Obnoví se po otevření vaultu a po změně v Nastavení.
+     */
+    val modules: StateFlow<Set<String>?> = enabledModules.asStateFlow()
+
+    /** Znovu načte zapnuté moduly (po přepnutí modulu, po synchronizaci nastavení). */
+    suspend fun refreshModules() {
+        val repository = state.value
+        if (repository == null) {
+            enabledModules.value = null
+            return
+        }
+        enabledModules.value =
+            try {
+                repository.modules().filter { it.enabled }.map { it.id }.toSet()
+            } catch (error: SamarException) {
+                // Bez seznamu platí výchozí stav (vše zapnuté); chybu ukáže Nastavení.
+                null
+            }
+    }
+
     /** Globální `config.toml` aplikace (volby synchronizace a další globální volby). */
     val globalConfig: File get() = File(appContext.filesDir, "config.toml")
 
@@ -41,6 +65,7 @@ class VaultManager(context: Context) {
             }
             state.value?.close()
             state.value = repository
+            refreshModules()
             repository
         }
 
@@ -49,6 +74,7 @@ class VaultManager(context: Context) {
         lock.withLock {
             state.value?.close()
             state.value = null
+            enabledModules.value = null
         }
     }
 }

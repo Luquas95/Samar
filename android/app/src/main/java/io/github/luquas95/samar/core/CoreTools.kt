@@ -35,6 +35,14 @@ object CoreTools {
     suspend fun setProperty(text: String, key: String, kind: PropertyKind, input: String?): TextEdit? =
         coreCall(Dispatchers.Default) { decode(SamarCore.setProperty(text, key, kind.wire, input)) }
 
+    /** Nadpisy poznámky pro osnovu (stejný rozbor jako desktop). */
+    suspend fun headings(text: String): List<NoteHeading> =
+        coreCall(Dispatchers.Default) { decode(SamarCore.headings(text)) }
+
+    /** Řádkový rozdíl dvou textů (historie verzí). */
+    suspend fun diffLines(old: String, new: String): List<DiffLine> =
+        coreCall(Dispatchers.Default) { decode(SamarCore.diffLines(old, new)) }
+
     /** PNG diagramu Mermaid; [scale] = `LocalDensity.current.density`. */
     suspend fun renderMermaid(source: String, dark: Boolean, scale: Float): ByteArray =
         coreCall(Dispatchers.Default) { SamarCore.renderMermaid(source, dark, scale) }
