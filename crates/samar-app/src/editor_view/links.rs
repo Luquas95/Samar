@@ -52,6 +52,9 @@ struct Chunk {
     spans: Option<Arc<[LinkSpan]>>,
 }
 
+/// Rozebraný úsek předchozího indexu: jeho text a odkazy (převezmou se po úpravě).
+type KnownChunk<'a> = (&'a str, &'a Arc<[LinkSpan]>);
+
 #[derive(Debug)]
 pub(super) struct LinkIndex {
     revision: u64,
@@ -80,7 +83,7 @@ impl LinkIndex {
             .collect();
         if let Some(previous) = previous.filter(|previous| previous.definitions == definitions) {
             // Rozebraných úseků je málo (jen ty, nad kterými byla myš); hledá se podle délky.
-            let mut known: HashMap<usize, Vec<(&str, &Arc<[LinkSpan]>)>> = HashMap::new();
+            let mut known: HashMap<usize, Vec<KnownChunk<'_>>> = HashMap::new();
             for chunk in &previous.chunks {
                 if let Some(spans) = &chunk.spans {
                     known
@@ -299,8 +302,7 @@ struct Scan {
 
 impl Scan {
     fn can_split_before(&self, line: &str) -> bool {
-        if self.fence.is_some() || self.raw_html_end.is_some() || self.frontmatter || self.comment
-        {
+        if self.fence.is_some() || self.raw_html_end.is_some() || self.frontmatter || self.comment {
             return false;
         }
         if !line.starts_with(|c: char| !c.is_whitespace()) || line.trim_end() == "---" {
@@ -424,8 +426,7 @@ fn raw_html_start(line: &str) -> Option<&'static str> {
         ("?>", 2)
     } else if lower.starts_with("<![cdata[") {
         ("]]>", 9)
-    } else if lower.starts_with("<!") && lower[2..].starts_with(|c: char| c.is_ascii_alphabetic())
-    {
+    } else if lower.starts_with("<!") && lower[2..].starts_with(|c: char| c.is_ascii_alphabetic()) {
         (">", 2)
     } else {
         let tag = ["script", "pre", "style", "textarea"]
@@ -591,7 +592,10 @@ mod tests {
         assert_eq!(second.parsed, 0, "nezměněné úseky se nerozebírají");
         let whole = full(after);
         assert!(whole.contains(&dva) && whole.contains(&tri), "{whole:?}");
-        assert_eq!(second.at(char_of(after, "Nová")).unwrap().link.target, "Nová");
+        assert_eq!(
+            second.at(char_of(after, "Nová")).unwrap().link.target,
+            "Nová"
+        );
         assert_eq!(second.parsed, 1);
         assert_eq!(second.all(), whole);
     }

@@ -3540,20 +3540,18 @@ pub(crate) mod tests {
             let n = 50u32;
             // `guarded`: krok, který proběhne při stisku klávesy nebo pohybu myši a musí se
             // vejít do cíle; ostatní se jen vypíšou.
-            let mut time = |label: &str,
-                            guarded: bool,
-                            app: &mut Samar,
-                            f: &mut dyn FnMut(&mut Samar)| {
-                let start = Instant::now();
-                for _ in 0..n {
-                    f(app);
-                }
-                let ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
-                println!("{name}: {label}: {ms:.3} ms");
-                if guarded && ms > limit {
-                    over.push(format!("{name}: {label}: {ms:.3} ms > {limit:.1} ms"));
-                }
-            };
+            let mut time =
+                |label: &str, guarded: bool, app: &mut Samar, f: &mut dyn FnMut(&mut Samar)| {
+                    let start = Instant::now();
+                    for _ in 0..n {
+                        f(app);
+                    }
+                    let ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
+                    println!("{name}: {label}: {ms:.3} ms");
+                    if guarded && ms > limit {
+                        over.push(format!("{name}: {label}: {ms:.3} ms > {limit:.1} ms"));
+                    }
+                };
             time("stisk (update)", true, &mut app, &mut |app| {
                 let _ = app.update(Message::Editor(Action::Insert("x".into())));
             });
@@ -3567,30 +3565,50 @@ pub(crate) mod tests {
             time("dekorace", true, &mut app, &mut |app| {
                 let _ = app.editor.decorations();
             });
-            time("stisk + tvar kurzoru nad odkazem", true, &mut app, &mut |app| {
-                let _ = app.update(Message::Editor(Action::Insert("x".into())));
-                let _ = app
-                    .editor
-                    .has_parsed_link_at_point(Point::new(100.0, 100.0));
-            });
-            time("stisk + pohyb myši nad odkazem", true, &mut app, &mut |app| {
-                let _ = app.update(Message::Editor(Action::Insert("x".into())));
-                let _ = app.editor.link_at_point(Point::new(100.0, 100.0));
-            });
+            time(
+                "stisk + tvar kurzoru nad odkazem",
+                true,
+                &mut app,
+                &mut |app| {
+                    let _ = app.update(Message::Editor(Action::Insert("x".into())));
+                    let _ = app
+                        .editor
+                        .has_parsed_link_at_point(Point::new(100.0, 100.0));
+                },
+            );
+            time(
+                "stisk + pohyb myši nad odkazem",
+                true,
+                &mut app,
+                &mut |app| {
+                    let _ = app.update(Message::Editor(Action::Insert("x".into())));
+                    let _ = app.editor.link_at_point(Point::new(100.0, 100.0));
+                },
+            );
             // Myš nad právě upraveným místem: jeho úsek se musí rozebrat znovu (#272).
-            time("stisk + odkaz v upraveném úseku", true, &mut app, &mut |app| {
-                let _ = app.update(Message::Editor(Action::Insert("x".into())));
-                let head = app.editor.editor().selection().head;
-                let _ = app.editor.link_at(head);
-            });
+            time(
+                "stisk + odkaz v upraveném úseku",
+                true,
+                &mut app,
+                &mut |app| {
+                    let _ = app.update(Message::Editor(Action::Insert("x".into())));
+                    let head = app.editor.editor().selection().head;
+                    let _ = app.editor.link_at(head);
+                },
+            );
             time("pohyb kurzoru", true, &mut app, &mut |app| {
                 let _ = app.update(Message::Editor(Action::Move(Motion::Left, false)));
             });
             let _ = app.update(Message::OpenFind { replace: false });
             let _ = app.update(Message::FindInput("slovo".into()));
-            time("stisk s otevřeným hledáním", true, &mut app, &mut |app| {
-                let _ = app.update(Message::Editor(Action::Insert("x".into())));
-            });
+            time(
+                "stisk s otevřeným hledáním",
+                true,
+                &mut app,
+                &mut |app| {
+                    let _ = app.update(Message::Editor(Action::Insert("x".into())));
+                },
+            );
             app.close_find();
             // Softwarové kreslení (tiny-skia) je horní odhad, v okně kreslí GPU: nehlídá se.
             time(
@@ -3619,7 +3637,7 @@ pub(crate) mod tests {
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let fs = system.raw();
-            let mut part = |label: &str, f: &mut dyn FnMut()| {
+            let part = |label: &str, f: &mut dyn FnMut()| {
                 let start = Instant::now();
                 for _ in 0..n {
                     f();

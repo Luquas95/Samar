@@ -454,7 +454,11 @@ mod tests {
         assert_eq!(saved, format!("{drawing}\n"));
         let _ = app.update(Message::LintNote);
         assert_eq!(app.editor.editor().text(), format!("{drawing}\n"));
-        assert!(app.notice.as_deref().is_some_and(|n| n.contains("Excalidraw")));
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("Excalidraw"))
+        );
     }
 
     #[test]

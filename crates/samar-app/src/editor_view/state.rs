@@ -288,7 +288,10 @@ pub enum Decor {
     },
     /// Plocha vysázeného obsahu embedu poznámky: widget do ní nakreslí náhled `key`
     /// ([`EditorState::embed_preview`]) oříznutý na `rect` (#271).
-    Embed { rect: Rectangle, key: EmbedKey },
+    Embed {
+        rect: Rectangle,
+        key: EmbedKey,
+    },
 }
 
 /// Barva pruhu a titulku calloutu podle typu.
@@ -2142,7 +2145,7 @@ impl EditorState {
         let attrs = self.buffer.lines[line].attrs_list().get_span(byte);
         (
             attrs.color_opt.map(|c| (c.r(), c.g(), c.b())),
-            attrs.weight == iced::advanced::graphics::text::cosmic_text::Weight::BOLD,
+            attrs.weight == cosmic_text::Weight::BOLD,
         )
     }
 
