@@ -1332,7 +1332,7 @@ fn note_embeds_are_requested_once_and_drawn_as_a_panel_away_from_the_cursor() {
     let loading = state.layout_line_height(2);
 
     state.set_embed(
-        key,
+        key.clone(),
         Some(super::Embedded {
             title: "Plán".into(),
             text: "## Cíl\nPrvní odstavec.\n\nDruhý odstavec.".into(),
@@ -1343,7 +1343,10 @@ fn note_embeds_are_requested_once_and_drawn_as_a_panel_away_from_the_cursor() {
     assert!(shown.contains(&"Plán › Cíl".to_owned()), "{shown:?}");
     // Obsah sází vnořený editor v režimu čtení (#271), nadpis z titulku se neopakuje.
     let preview = state.embed_preview(&key).expect("náhled embedu");
-    assert_eq!(preview.editor().text(), "První odstavec.\n\nDruhý odstavec.");
+    assert_eq!(
+        preview.editor().text(),
+        "První odstavec.\n\nDruhý odstavec."
+    );
     assert_eq!(preview.mode(), EditorMode::Reading);
     assert_eq!(embed_rects(&state).len(), 1);
     assert!(state.layout_line_height(2) > loading + state.line_height());
@@ -1425,7 +1428,10 @@ fn a_link_inside_an_embed_opens_with_a_click() {
     let key = embed_key("Plán");
     let _ = state.wanted_embeds();
     state.set_embed(key, embedded("Plán", "[[Cíl odkazu]] [[Cíl odkazu]]"));
-    let (rect, _) = embed_rects(&state).into_iter().next().expect("plocha embedu");
+    let (rect, _) = embed_rects(&state)
+        .into_iter()
+        .next()
+        .expect("plocha embedu");
     let point = Point::new(rect.x + 4.0, rect.y + rect.height / 2.0);
     let span = state.embed_link_at(point).expect("odkaz v embedu");
     assert_eq!(span.link.target, "Cíl odkazu");
@@ -1454,7 +1460,10 @@ fn cyclic_embeds_are_not_loaded_and_show_a_warning() {
         label_texts(preview)
     );
     // Embed vlastní sekce v B míří do B, ne do otevřené poznámky.
-    state.set_embed(embed_key("C"), embedded("C", "![[#Cíl]]\n\n## Cíl\nobsah C"));
+    state.set_embed(
+        embed_key("C"),
+        embedded("C", "![[#Cíl]]\n\n## Cíl\nobsah C"),
+    );
     let wanted = state.wanted_embeds();
     assert_eq!(
         wanted,
@@ -1476,7 +1485,10 @@ fn nested_embeds_stop_at_the_depth_limit() {
         let next = level + 1;
         state.set_embed(
             wanted[0].clone(),
-            embedded(&format!("N{level}"), &format!("Úroveň {level}.\n\n![[N{next}]]")),
+            embedded(
+                &format!("N{level}"),
+                &format!("Úroveň {level}.\n\n![[N{next}]]"),
+            ),
         );
         wanted = state.wanted_embeds();
     }

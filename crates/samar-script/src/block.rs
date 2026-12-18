@@ -398,7 +398,9 @@ pub fn run_block(
     let start: Arc<OnceLock<Instant>> = Arc::new(OnceLock::new());
     let limit = start.clone();
     runtime.set_interrupt_handler(Some(Box::new(move || {
-        limit.get().is_some_and(|deadline| Instant::now() > *deadline)
+        limit
+            .get()
+            .is_some_and(|deadline| Instant::now() > *deadline)
     })));
     runtime.set_loader(ScriptsResolver, ScriptsLoader(host.clone()));
     let Ok(context) = Context::full(&runtime) else {

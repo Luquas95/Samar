@@ -442,15 +442,21 @@ fn maintenance_fixture_shows_every_rule() {
     );
     let text = std::fs::read_to_string(path).expect("fixtura");
     // Fixtura ukazuje i pravidla vypnutá ve výchozím stavu (MD018, MD020, MD037).
-    let mut rules = LintRules::default();
-    rules.heading_missing_space = true;
-    rules.closed_heading_missing_space = true;
-    rules.emphasis_space = true;
+    let rules = LintRules {
+        heading_missing_space: true,
+        closed_heading_missing_space: true,
+        emphasis_space: true,
+        ..LintRules::default()
+    };
     let lint_all = |t: &str| lint(t, &rules, None).text;
     let out = lint_all(&text);
     // Výchozí pravidla je nechají beze změny.
     let default = run(&text);
-    for kept in ["\n##Bez mezery\n", "\n##Uzavřený##\n", "mezerami ** tučně **,"] {
+    for kept in [
+        "\n##Bez mezery\n",
+        "\n##Uzavřený##\n",
+        "mezerami ** tučně **,",
+    ] {
         assert!(default.contains(kept), "{kept:?} chybí:\n{default}");
     }
     for (before, after) in [
@@ -533,17 +539,21 @@ fn plugin_files_stay_unchanged() {
         \tpokračování\n* [ ] B\n\n## Hotovo\n\n**Complete**\n- [x] C\n\n\n\
         %% kanban:settings\n```\n{\"kanban-plugin\":\"basic\"}\n```\n%%";
     for text in [drawing, board] {
-        assert!(super::is_plugin_data(text), "{text}");
-        let out = lint(text, &LintRules::default(), Some(("upraveno", "2026-12-18 10:00")));
+        assert!(is_plugin_data(text), "{text}");
+        let out = lint(
+            text,
+            &LintRules::default(),
+            Some(("upraveno", "2026-12-18 10:00")),
+        );
         assert_eq!(out.text, text);
         assert_eq!(out.map_line(3), 3);
     }
     // Stejný obsah bez klíče pluginu linter upraví.
     let plain = board.replace("kanban-plugin: basic\n", "typ: nástěnka\n");
-    assert!(!super::is_plugin_data(&plain));
+    assert!(!is_plugin_data(&plain));
     assert_ne!(run(&plain), plain);
     // Klíč pluginu jen v textu (ne ve frontmatteru) poznámku nechrání.
-    assert!(!super::is_plugin_data("Text\n\nkanban-plugin: basic\n"));
+    assert!(!is_plugin_data("Text\n\nkanban-plugin: basic\n"));
 }
 
 /// Kresby a nástěnka v testovacím vaultu zůstanou beze změny.
@@ -553,7 +563,7 @@ fn fixture_plugin_files_stay_unchanged() {
     for (path, text) in fixture_notes() {
         let name = path.to_string_lossy().to_lowercase();
         if name.ends_with(".excalidraw.md") || crate::is_kanban(&text) {
-            assert!(super::is_plugin_data(&text), "{}", path.display());
+            assert!(is_plugin_data(&text), "{}", path.display());
             assert_eq!(run(&text), text, "{}", path.display());
             seen += 1;
         }
