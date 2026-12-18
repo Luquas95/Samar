@@ -2241,3 +2241,26 @@ fn line_numbers_skip_wrapped_rows_and_folded_lines_and_ignore_horizontal_scroll(
     assert!(plain.horizontal_scroll() > 0.0);
     assert_eq!(plain.line_numbers().0, before);
 }
+
+#[test]
+fn line_numbers_never_overlap_around_a_rendered_code_block() {
+    // Uzavírací plot vykresleného bloku kódu je v Live Preview nízký řádek (jen spodní okraj
+    // rámečku); jeho číslo by se tlačilo mezi čísla sousedních řádků.
+    let mut doc = live("úvod\n\n```js\nlet a = 1;\nlet b = 2;\n```\n\nkonec");
+    doc.apply(Action::Move(Motion::DocStart, false));
+    let (rows, _) = doc.line_numbers();
+    let numbers: Vec<usize> = rows.iter().map(|(n, _)| *n).collect();
+    assert!(numbers.contains(&5) && numbers.contains(&8), "{numbers:?}");
+    assert!(
+        !numbers.contains(&6),
+        "plot bez textu nemá číslo: {numbers:?}"
+    );
+    for pair in rows.windows(2) {
+        assert!(
+            pair[1].1 - pair[0].1 >= doc.line_height() * 0.75,
+            "čísla {} a {} se překrývají: {rows:?}",
+            pair[0].0,
+            pair[1].0
+        );
+    }
+}
