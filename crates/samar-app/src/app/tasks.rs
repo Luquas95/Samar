@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use samar_index::{Answer, IndexedTask, Lookup};
-use samar_md::{NewInstance, StatusKind, TaskStatus, TaskStatuses};
+use samar_md::{NewInstance, TaskStatuses};
 
 use super::Samar;
 use super::links::Pending;
@@ -82,15 +82,8 @@ pub(super) struct Tasks {
 /// Volby úkolů z konfigurace vaultu a varování k chybným stavům.
 fn settings_of(workspace: &Workspace) -> (TaskSettings, Vec<String>) {
     let (options, mut warnings) = workspace.task_options();
-    let custom = options.statuses.into_iter().filter_map(|def| {
-        let Some(kind) = StatusKind::parse(&def.kind) else {
-            warnings.push(format!("Úkoly: neznámý druh stavu „{}“.", def.kind));
-            return None;
-        };
-        let next = def.next.unwrap_or(if kind.is_closed() { ' ' } else { 'x' });
-        Some(TaskStatus::new(def.symbol, &def.name, kind, next))
-    });
-    let statuses = TaskStatuses::with(custom.collect::<Vec<_>>());
+    // Stejně jako na Androidu (`samar-ffi`).
+    let statuses = samar_query::tasks::vault_statuses(&options, &mut warnings);
     let settings = TaskSettings {
         statuses,
         done_date: options.done_date,

@@ -7,19 +7,25 @@
 //!   moment.js ([`format_date`]),
 //! - `{{cursor}}`: kam se po vložení postaví kurzor (značka zmizí),
 //! - `{{prompt:Otázka}}`: odpověď na otázku, `{{select:a|b|c}}`: výběr ze seznamu,
-//! - `{{js: kód}}`: výsledek skriptu v QuickJS (výraz nebo příkazy, hodnota posledního),
+//! - `{{js: kód}}`: výsledek skriptu v QuickJS (výraz nebo příkazy, hodnota posledního); jen
+//!   s feature `js` (výchozí), bez ní značka ohlásí chybu,
 //! - `{{field:sloupec}}`: hodnota sloupce importovaného záznamu (JSON/CSV import).
 //!
 //! Neznámá značka zůstane v textu, jak je. Vyplnění má dvě fáze: [`questions`] zjistí, na co se
 //! zeptat, a [`render`] s odpověďmi vytvoří text.
+//!
+//! [`periodic_path`] skládá cestu denní, týdenní a měsíční poznámky (složka + datum ve formátu
+//! moment.js), společně pro desktop i Android.
 
 mod date;
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use chrono::NaiveDateTime;
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 pub use date::format_date;
+use samar_core::{Period, PeriodicNotes};
+#[cfg(feature = "js")]
 use samar_script::{Limits, ScriptValue};
 
 /// Výchozí formát `{{date}}`.
@@ -27,7 +33,7 @@ pub const DATE_FORMAT: &str = "YYYY-MM-DD";
 /// Výchozí formát `{{time}}`.
 pub const TIME_FORMAT: &str = "HH:mm";
 
-/// Nejdelší celkový čas všech skriptů jedné šablony (jeden skript má nejvýš [`Limits`]).
+/// Nejdelší celkový čas všech skriptů jedné šablony (jeden skript má nejvýš `samar_script::Limits`).
 pub const SCRIPTS_TIME: Duration = Duration::from_secs(2);
 
 /// Na co se šablona ptá před vyplněním.
@@ -81,6 +87,20 @@ pub struct Rendered {
     pub cursor: Option<usize>,
     /// Chyby skriptů `{{js: … }}` (na jejich místě zůstane prázdný text).
     pub errors: Vec<String>,
+}
+
+/// Cesta poznámky období `period`, do kterého patří `date`, od kořene vaultu
+/// (`Denní/2026-11-12.md`). Název je začátek období ve formátu `notes.format` (moment.js, může
+/// obsahovat `/` pro podsložky).
+pub fn periodic_path(notes: &PeriodicNotes, period: Period, date: NaiveDate) -> String {
+    let start = period.start(date).and_time(NaiveTime::MIN);
+    let name = format_date(start, &notes.format);
+    let name = name.trim_matches('/');
+    if notes.folder.is_empty() {
+        format!("{name}.md")
+    } else {
+        format!("{}/{name}.md", notes.folder)
+    }
 }
 
 /// Značka `{{…}}` v šabloně.
@@ -214,6 +234,7 @@ pub fn render(template: &str, context: &Context, answers: &BTreeMap<String, Stri
 
 /// Spustí skript šablony. Má k dispozici `title`, `folder`, `path`, `date` (`YYYY-MM-DD`),
 /// `time` (`HH:mm`), `here` (`{ title, folder, path }`) a `answers` (odpovědi na otázky).
+#[cfg(feature = "js")]
 fn run_js(
     code: &str,
     context: &Context,
@@ -262,10 +283,20 @@ fn run_js(
     samar_script::eval_to_string(code, &globals, limits)
 }
 
+/// Sestavení bez feature `js` (bez QuickJS): skript se nespustí, značka ohlásí chybu.
+#[cfg(not(feature = "js"))]
+fn run_js(
+    _code: &str,
+    _context: &Context,
+    _answers: &BTreeMap<String, String>,
+    _deadline: Instant,
+) -> Result<String, String> {
+    Err("skripty v šablonách nejsou v tomto sestavení dostupné".to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
 
     fn context(path: &str) -> Context {
         Context {
@@ -278,6 +309,46 @@ mod tests {
 
     fn fill(template: &str) -> Rendered {
         render(template, &context("Projekty/Web/Plán.md"), &BTreeMap::new())
+    }
+
+    #[test]
+    fn periodic_paths_use_the_period_start_and_format() {
+        let notes = |folder: &str, format: &str| PeriodicNotes {
+            folder: folder.into(),
+            format: format.into(),
+            template: None,
+        };
+        let date = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let day = date(2026, 11, 12);
+        assert_eq!(
+            periodic_path(&notes("", "YYYY-MM-DD"), Period::Day, day),
+            "2026-11-12.md"
+        );
+        assert_eq!(
+            periodic_path(&notes("Deník", "YYYY/MM/D. M."), Period::Day, day),
+            "Deník/2026/11/12. 11..md"
+        );
+        assert_eq!(
+            periodic_path(&notes("Týdny", "GGGG-[W]WW"), Period::Week, day),
+            "Týdny/2026-W46.md"
+        );
+        assert_eq!(
+            periodic_path(&notes("", "YYYY-MM"), Period::Month, day),
+            "2026-11.md"
+        );
+        // Týden přes přelom roku patří do ISO roku pondělí.
+        assert_eq!(
+            periodic_path(&notes("", "GGGG-[W]WW"), Period::Week, date(2027, 1, 3)),
+            "2026-W53.md"
+        );
+    }
+
+    #[cfg(not(feature = "js"))]
+    #[test]
+    fn without_quickjs_scripts_report_an_error() {
+        let out = fill("a{{js: 1 + 1}}b");
+        assert_eq!(out.text, "ab");
+        assert_eq!(out.errors.len(), 1);
     }
 
     #[test]
@@ -356,6 +427,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "js")]
     #[test]
     fn js_sees_the_note_and_answers_and_reports_errors() {
         let answers = BTreeMap::from([("Klient".to_owned(), "acme".to_owned())]);

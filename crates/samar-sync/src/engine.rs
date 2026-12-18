@@ -306,6 +306,17 @@ fn clean_trash(root: &Path, now: std::time::SystemTime) -> usize {
     removed
 }
 
+/// Identita úložiště pro [`Options::remote_id`] a [`is_first_run`]: prvních 8 bajtů SHA-256
+/// adresy bez koncového `/`, šestnáctkově. Stejná adresa dá vždy stejné ID na desktopu
+/// i na Androidu.
+pub fn remote_id(url: &str) -> String {
+    Sha256::digest(url.trim_end_matches('/').as_bytes())
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// Je tohle první synchronizace vaultu s tímto úložištěm (žádný stav z minulých běhů)? Pak má
 /// aplikace nejdřív ukázat plán ([`Options::dry_run`]).
 pub fn is_first_run(root: &Path, remote_id: &str) -> bool {
@@ -775,6 +786,16 @@ mod tests {
 
     fn run(dir: &Path, remote: &Fake) -> Report {
         sync(dir, remote, &options(None, &[])).expect("synchronizace")
+    }
+
+    #[test]
+    fn remote_ids_ignore_a_trailing_slash_and_differ_per_server() {
+        assert_eq!(
+            remote_id("https://a.cz/dav/"),
+            remote_id("https://a.cz/dav")
+        );
+        assert_ne!(remote_id("https://a.cz/dav"), remote_id("https://b.cz/dav"));
+        assert_eq!(remote_id("https://a.cz/dav").len(), 16);
     }
 
     #[test]

@@ -102,7 +102,9 @@ impl Vault {
             n += 1;
         }
         create_parent(&target)?;
-        fs::rename(path, &target).map_err(|e| VaultError::io(path, e))
+        fs::rename(path, &target).map_err(|e| VaultError::io(path, e))?;
+        mark_deleted_now(&target);
+        Ok(())
     }
 
     /// Jako [`Vault::resolve`], ale navíc odmítne cestu, jejíž existující předek vede přes
@@ -132,6 +134,30 @@ impl Vault {
     }
 }
 
+/// Nastaví čas změny souborů v `path` (soubor nebo celá složka) na teď. Přesun do
+/// `.samar/trash` čas souboru nemění, a koš čte čas smazání právě z něj
+/// ([`crate::deleted`]); bez toho by ukazoval čas poslední úpravy. Selhání nevadí: položka
+/// zůstane v koši, jen se starším časem.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn mark_deleted_now(path: &Path) {
+    let now = std::time::SystemTime::now();
+    let mut stack = vec![path.to_owned()];
+    while let Some(current) = stack.pop() {
+        let Ok(meta) = fs::symlink_metadata(&current) else {
+            continue;
+        };
+        if meta.is_dir() {
+            if let Ok(entries) = fs::read_dir(&current) {
+                stack.extend(entries.flatten().map(|entry| entry.path()));
+            }
+        } else if meta.is_file()
+            && let Ok(file) = fs::File::options().write(true).open(&current)
+        {
+            let _ = file.set_modified(now);
+        }
+    }
+}
+
 fn create_parent(path: &Path) -> Result<(), VaultError> {
     match path.parent() {
         Some(parent) => fs::create_dir_all(parent).map_err(|e| VaultError::io(parent, e)),
@@ -155,6 +181,33 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::open(dir.path()).unwrap();
         (dir, vault)
+    }
+
+    #[test]
+    fn deleted_files_get_the_time_of_deletion() {
+        let (dir, _vault) = vault();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        fs::create_dir_all(dir.path().join("Složka/Vnořená")).unwrap();
+        for name in ["a.md", "Složka/b.md", "Složka/Vnořená/c.md"] {
+            let path = dir.path().join(name);
+            fs::write(&path, "x").unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        mark_deleted_now(&dir.path().join("a.md"));
+        mark_deleted_now(&dir.path().join("Složka"));
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for name in ["a.md", "Složka/b.md", "Složka/Vnořená/c.md"] {
+            let modified = fs::metadata(dir.path().join(name))
+                .unwrap()
+                .modified()
+                .unwrap();
+            assert!(modified > hour_ago, "{name}");
+        }
     }
 
     #[test]

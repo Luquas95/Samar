@@ -17,7 +17,10 @@ use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd};
 use crate::mermaid;
 
 pub use blocks::{CUSTOM_BLOCKS, Expand, Special, expand_blocks, quoted, tables_as_text};
-pub use html::{to_html_document, to_html_fragment};
+pub use html::{
+    CodeHighlight, LINE_MARK_END, LINE_MARK_START, Reading, to_html_document, to_html_fragment,
+    to_reading_html,
+};
 pub use pdf::{to_pdf, to_typst};
 
 /// Obrázek z vaultu pro export.
@@ -73,6 +76,8 @@ impl std::error::Error for ExportError {}
 const CALLOUT: char = '\u{E000}';
 /// Konec druhu calloutu v označené hlavičce.
 const CALLOUT_END: char = '\u{E001}';
+/// Sbalený callout (`[!druh]-`): značka za druhem v označené hlavičce.
+const CALLOUT_FOLDED: char = '\u{E002}';
 /// Značka zvýraznění `==…==` v proudu událostí (HTML ji nechá jako `<mark>`).
 const MARK_OPEN: &str = "<mark class=\"samar-mark\">";
 const MARK_CLOSE: &str = "</mark>";
@@ -137,8 +142,15 @@ fn prepare(text: &str) -> String {
             continue;
         }
         match callout_header(&kept) {
-            Some((prefix, kind, title)) => {
-                out.push_str(&format!("{prefix}{CALLOUT}{kind}{CALLOUT_END}{title}\n"));
+            Some((prefix, kind, folded, title)) => {
+                let fold = if folded {
+                    CALLOUT_FOLDED.to_string()
+                } else {
+                    String::new()
+                };
+                out.push_str(&format!(
+                    "{prefix}{CALLOUT}{kind}{fold}{CALLOUT_END}{title}\n"
+                ));
                 out.push_str(prefix.trim_end());
                 out.push('\n');
             }
@@ -174,8 +186,9 @@ fn strip_comments(line: &str, mut in_comment: bool) -> (String, bool) {
     }
 }
 
-/// Hlavička calloutu `> [!druh]± titulek`: předpona s `>`, druh malými písmeny a titulek.
-fn callout_header(line: &str) -> Option<(&str, String, &str)> {
+/// Hlavička calloutu `> [!druh]± titulek`: předpona s `>`, druh malými písmeny, zda je
+/// ve výchozím stavu sbalený (`-`) a titulek.
+fn callout_header(line: &str) -> Option<(&str, String, bool, &str)> {
     let quote_end = line
         .char_indices()
         .take_while(|(_, c)| matches!(c, '>' | ' ' | '\t'))
@@ -195,8 +208,10 @@ fn callout_header(line: &str) -> Option<(&str, String, &str)> {
     {
         return None;
     }
-    let title = rest[close + 1..].trim_start_matches(['+', '-']).trim();
-    Some((prefix, kind.to_lowercase(), title))
+    let after = &rest[close + 1..];
+    let folded = after.starts_with('-');
+    let title = after.trim_start_matches(['+', '-']).trim();
+    Some((prefix, kind.to_lowercase(), folded, title))
 }
 
 /// Rozbor připraveného textu: bez frontmatteru a se zvýrazněním `==…==` jako `<mark>`.
@@ -259,7 +274,7 @@ fn block_end(end: &TagEnd) -> bool {
 }
 
 /// Callout začínající citací na indexu `at`: druh, zbytek textu titulku za značkou a index
-/// konce odstavce s titulkem.
+/// konce odstavce s titulkem. Zda je sbalený, řekne [`callout_folded_at`].
 fn callout_at<'e>(events: &'e [Event<'_>], at: usize) -> Option<(String, &'e str, usize)> {
     if !matches!(events.get(at + 1), Some(Event::Start(Tag::Paragraph))) {
         return None;
@@ -269,9 +284,17 @@ fn callout_at<'e>(events: &'e [Event<'_>], at: usize) -> Option<(String, &'e str
     };
     let rest = text.strip_prefix(CALLOUT)?;
     let (kind, title) = rest.split_once(CALLOUT_END)?;
+    let kind = kind.trim_end_matches(CALLOUT_FOLDED);
     let end =
         (at + 2..events.len()).find(|i| matches!(events[*i], Event::End(TagEnd::Paragraph)))?;
     Some((kind.to_owned(), title, end))
+}
+
+/// Zda je callout začínající citací na indexu `at` ve výchozím stavu sbalený (`[!druh]-`).
+fn callout_folded_at(events: &[Event<'_>], at: usize) -> bool {
+    matches!(events.get(at + 2), Some(Event::Text(text))
+        if text.strip_prefix(CALLOUT).and_then(|rest| rest.split_once(CALLOUT_END))
+            .is_some_and(|(kind, _)| kind.ends_with(CALLOUT_FOLDED)))
 }
 
 /// Titulek calloutu bez vlastního textu: druh s velkým písmenem (`tip` → `Tip`).

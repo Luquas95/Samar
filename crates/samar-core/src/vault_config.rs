@@ -223,6 +223,16 @@ impl Period {
             Self::Month => "YYYY-MM",
         }
     }
+
+    /// První den období, do kterého patří `date` (týden začíná pondělím).
+    pub fn start(self, date: chrono::NaiveDate) -> chrono::NaiveDate {
+        use chrono::Datelike;
+        match self {
+            Self::Day => date,
+            Self::Week => date.week(chrono::Weekday::Mon).first_day(),
+            Self::Month => date.with_day(1).unwrap_or(date),
+        }
+    }
 }
 
 /// Sekce `[daily-notes]`, `[weekly-notes]` a `[monthly-notes]`.
@@ -1336,6 +1346,17 @@ mod tests {
         );
         assert_eq!(config.periodic(Period::Month).format, "YYYY-MM");
         assert_eq!(config.periodic(Period::Month).template, None);
+    }
+
+    #[test]
+    fn periods_start_on_the_day_monday_and_first_of_the_month() {
+        let date = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let day = date(2026, 11, 12);
+        assert_eq!(Period::Day.start(day), day);
+        assert_eq!(Period::Week.start(day), date(2026, 11, 9));
+        assert_eq!(Period::Month.start(day), date(2026, 11, 1));
+        // Týden přes přelom roku začíná pondělím v předchozím roce.
+        assert_eq!(Period::Week.start(date(2027, 1, 3)), date(2026, 12, 28));
     }
 
     #[test]

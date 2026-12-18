@@ -1,0 +1,130 @@
+# Samar pro Android
+
+Nativní aplikace v Kotlinu (Jetpack Compose) nad jádrem v Rustu (ADR 0051). Rozhraní je
+v Kotlinu, veškerá logika (index, hledání, zvýraznění, úkoly, šablony, synchronizace,
+vykreslení diagramů) je v Rustu v knihovně `libsamar_ffi.so` (crate `crates/samar-ffi`).
+Kontrakt mezi Kotlinem a Rustem je v [`FFI.md`](FFI.md), rozdělení práce a stav v
+[`PLAN.md`](PLAN.md).
+
+> Stav: aplikace se sestavuje (`assembleDebug`, `testDebugUnitTest` a `lintDebug` projdou)
+> a 2026-12-18 prošla ručním testem na telefonu s Androidem 15. Co je ověřené a co ne, je
+> v [`PLAN.md`](PLAN.md#ověření-na-telefonu-2026-12-18). V emulátoru se nezkoušela.
+
+## Co aplikace umí
+
+- **Vault**: výběr složky ve sdíleném úložišti (oprávnění „Přístup ke všem souborům“, do
+  Androidu 10 starší oprávnění ke čtení a zápisu), naposledy otevřené vaulty, po startu se
+  otevře poslední.
+- **Strom souborů**: rozbalování, řazení, nová poznámka (se šablonou podle pravidel vaultu)
+  a složka, přejmenování a přesun s přepisem odkazů, smazání do koše vaultu, otevření přílohy
+  v jiné aplikaci.
+- **Příchozí obsah**: soubor `.md` z jiné aplikace se otevře (mimo vault se zkopíruje),
+  sdílený text se uloží jako nová poznámka nebo připojí k denní poznámce.
+- **Editor** (zdrojový režim): zvýraznění syntaxe z jádra, automatické ukládání, hlídání
+  změn z jiného programu (dialog Přepsat / Načíst znovu), lišta nad klávesnicí (tučné,
+  kurzíva, odkaz, tag, úkol, nadpis, odsazení, tabulka), doplňování odkazů a tagů,
+  zaškrtávání úkolů, otevírání odkazů (poznámka, web, příloha, založení neexistující
+  poznámky), vlastnosti frontmatteru, hledání a nahrazení, náhledy obrázků, diagramy Mermaid
+  a vzorce jako obrázky, vložení šablony.
+- **Hledání**: rychlé přepínání (s naposledy otevřenými poznámkami), fulltext, zpětné
+  a odchozí odkazy, strom tagů.
+- **Úkoly a kalendář**: přednastavené pohledy a vlastní dotaz `tasks`, zaškrtávání v souboru,
+  kalendář s denními, týdenními a měsíčními poznámkami (založení se šablonou a otázkami).
+- **Nastavení**: téma (AMOLED / světlé / podle systému), volby úkolů, denních poznámek
+  a šablon; zápis do nastavení vaultu nebo globálního nastavení aplikace.
+- **Synchronizace WebDAV**: na pozadí (WorkManager) i ručně, šifrování, potvrzení prvního
+  běhu a mazání; hesla jsou zašifrovaná klíčem v Android Keystore, ne v `config.toml`.
+
+## Co je záměrně vynecháno (ADR 0051)
+
+- Live Preview (skrývání syntaxe na místě); editor je jen zdrojový režim se zvýrazněním.
+- Plátno, kresby Excalidraw a draw.io, graf, radar.
+- Čtečka PDF a EPUB (soubory se otevírají v jiné aplikaci).
+- Skripty `samar-js` a rozšíření Wasm, AI agent, Jira.
+- Úložiště přes SAF (`content://` stromy): první verze používá přímé cesty
+  s `MANAGE_EXTERNAL_STORAGE`, proto se aplikace instaluje z APK, ne z Google Play.
+
+Bloky, které mobil neumí, zůstanou vidět jako kód. Šablony se skripty `{{js: … }}` fungují
+(QuickJS je v knihovně jádra, feature `js` crate `samar-ffi`).
+
+## Sestavení
+
+Potřeba:
+
+- **JDK 17** (`JAVA_HOME`). Gradle wrapper (Gradle 9.9) je v repozitáři (`./gradlew`).
+- **Android SDK** (`ANDROID_HOME` nebo `sdk.dir` v `local.properties`) s platformou
+  **android-37.1** (`compileSdk` 37.1, vyžadují ho AndroidX navigation 2.10 a Compose foundation
+  1.13; `targetSdk` zůstává 36) a **NDK** (ověřeno s r28c; `ANDROID_NDK_HOME`, jinak `ndk/`
+  v SDK).
+- **Rust** podle `rust-toolchain.toml` (stable) s cílem pro Android a **cargo-ndk** (ověřeno 4.1):
+
+```sh
+rustup target add aarch64-linux-android        # telefony a tablety (výchozí)
+rustup target add x86_64-linux-android         # jen pro emulátor
+cargo install cargo-ndk --locked
+```
+
+`cargo` s cargo-ndk musí být v `PATH` procesu Gradle (úloha `cargoNdk` volá `cargo ndk`).
+
+Sestavení ladicí verze (v adresáři `android/`):
+
+```sh
+./gradlew --no-daemon assembleDebug
+```
+
+Před překladem Kotlinu spustí úloha `cargoNdk` (závislost `preBuild`) v kořeni repozitáře:
+
+```sh
+cargo ndk -t arm64-v8a --platform 26 -o android/app/src/main/jniLibs build --release -p samar-ffi
+```
+
+Stejný příkaz jde pustit i ručně a pak sestavit s `-Psamar.skipCargo=true`. První sestavení
+jádra pro Android trvá na slabším stroji kolem 20 minut, další jen kontrolu. Volby:
+
+- `-Psamar.abis=arm64-v8a,x86_64`: architektury jádra (výchozí jen `arm64-v8a`);
+- `-Psamar.skipCargo=true`: přeskočit sestavení Rustu, když už knihovny v
+  `app/src/main/jniLibs/` jsou (nebo při práci jen na Kotlinu; bez knihovny aplikace nespadne,
+  volání jádra ohlásí „Knihovna jádra chybí“).
+
+Výsledek: `app/build/outputs/apk/debug/app-debug.apk` (kolem 70 MB; knihovna jádra
+`lib/arm64-v8a/libsamar_ffi.so` má i po odstranění symbolů kolem 54 MB, hlavně kvůli sazbě
+matematiky a písmům). Balíček je `io.github.luquas95.samar` (stejný jako dosavadní verze
+v GameActivity), verze 0.1.0.
+
+Na stroji s málo pamětí (8 GB) nepouštět sestavení Rustu a Gradle současně. Limity Gradle
+a Kotlin daemonu jsou v `gradle.properties`, sestavení Rustu omezí `CARGO_BUILD_JOBS=2`.
+
+Kontrola, že knihovna exportuje všechny nativní metody `SamarCore`:
+
+```sh
+unzip -o app/build/outputs/apk/debug/app-debug.apk 'lib/*' -d build/apk-lib
+$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D --defined-only \
+    build/apk-lib/lib/arm64-v8a/libsamar_ffi.so | grep -c ' T Java_io_github_luquas95_samar_core_SamarCore_'
+```
+
+Číslo musí odpovídat počtu `external fun` v `core/SamarCore.kt` (teď 44).
+
+## Testy
+
+```sh
+./gradlew testDebugUnitTest -Psamar.skipCargo=true   # testy Kotlinu na JVM (bez zařízení)
+./gradlew lintDebug -Psamar.skipCargo=true           # Android lint
+cargo test -p samar-ffi                              # testy jádra pro Android (v kořeni repozitáře)
+```
+
+Testy Kotlinu jsou v `app/src/test/` po balících (`ui/vault`, `ui/editor`, `ui/search`,
+`ui/tasks`, `ui/settings`, `sync`). Testují čistou logiku a ViewModely s falešnými
+implementacemi jádra, knihovnu Rustu nepotřebují. Změny rozhraní je navíc potřeba ověřit na
+skutečném zařízení.
+
+## Struktura
+
+| Cesta | Obsah |
+|---|---|
+| `app/src/main/java/…/core/` | obálky jádra: `SamarCore` (JNI), `VaultRepository`, `CoreTools`, modely JSON |
+| `…/ui/vault/` | výběr vaultu, oprávnění, strom souborů, příchozí intenty |
+| `…/ui/editor/` | editor poznámky |
+| `…/ui/search/` | rychlé přepínání, hledání, odkazy, tagy |
+| `…/ui/tasks/` | úkoly, kalendář, vložení šablony |
+| `…/ui/settings/`, `…/ui/render/`, `…/sync/` | nastavení, synchronizace, vykreslení diagramů |
+| `…/ui/common/`, `…/ui/navigation/`, `…/ui/theme/` | sdílené pomocníky, cíle navigace, téma |

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Údržba (ui/maintenance): koš vaultu a historie verzí poznámek. -->
+<resources>
+    <string name="maintenance_waiting_vault">Čekám na otevření vaultu…</string>
+    <string name="maintenance_loading">Načítám…</string>
+    <string name="maintenance_load_failed">Nejde načíst: %1$s</string>
+    <string name="maintenance_refresh">Načíst znovu</string>
+
+    <string name="maintenance_trash_title">Koš</string>
+    <string name="maintenance_trash_section">Koš vaultu</string>
+    <string name="maintenance_orphans_section">Historie smazaných poznámek</string>
+    <string name="maintenance_trash_empty">Koš je prázdný. Smazané poznámky a složky se sem přesouvají (.samar/trash ve vaultu) a jde je odsud obnovit.</string>
+    <string name="maintenance_trash_deleted">Smazáno %1$s</string>
+    <string name="maintenance_trash_deleted_unknown">Čas smazání neznámý</string>
+    <string name="maintenance_trash_folder">Složka</string>
+    <string name="maintenance_trash_in_root">v kořeni vaultu</string>
+    <string name="maintenance_orphan_versions">Verzí: %1$d · poslední %2$s</string>
+    <string name="maintenance_restore">Obnovit</string>
+    <string name="maintenance_purge">Smazat natrvalo</string>
+    <string name="maintenance_empty_all">Vysypat koš</string>
+    <string name="maintenance_restored">Obnoveno: %1$s</string>
+    <string name="maintenance_open">Otevřít</string>
+    <string name="maintenance_confirm_purge_title">Smazat natrvalo?</string>
+    <string name="maintenance_confirm_purge_text">„%1$s“ se smaže z koše a nepůjde obnovit.</string>
+    <string name="maintenance_confirm_forget_title">Smazat historii?</string>
+    <string name="maintenance_confirm_forget_text">Všechny uložené verze smazané poznámky „%1$s“ se smažou a poznámku už nepůjde obnovit.</string>
+    <string name="maintenance_confirm_empty_title">Vysypat koš?</string>
+    <string name="maintenance_confirm_empty_text">Všechny položky v koši i historie smazaných poznámek se smažou natrvalo.</string>
+    <string name="maintenance_a11y_folder">Složka</string>
+    <string name="maintenance_a11y_note">Poznámka</string>
+    <string name="maintenance_a11y_history">Historie</string>
+
+    <string name="maintenance_history_title">Historie verzí</string>
+    <string name="maintenance_history_empty">Poznámka zatím nemá žádnou verzi. Historie se ukládá při uložení poznámky, nejvýš jednou za interval z nastavení [history].</string>
+    <string name="maintenance_history_disabled">Modul Historie verzí je vypnutý, nové verze se neukládají. Zapnout ho jde v Nastavení → Moduly.</string>
+    <string name="maintenance_version_size">%1$s</string>
+    <string name="maintenance_version_title">Verze %1$s</string>
+    <string name="maintenance_version_empty">Verze je prázdná.</string>
+    <string name="maintenance_show_diff">Rozdíl proti aktuální</string>
+    <string name="maintenance_show_text">Text verze</string>
+    <string name="maintenance_diff_same">Verze se neliší od aktuálního textu.</string>
+    <string name="maintenance_diff_legend">− je jen ve verzi, + je jen v aktuálním textu</string>
+    <string name="maintenance_restore_version">Obnovit tuto verzi</string>
+    <string name="maintenance_confirm_restore_title">Obnovit verzi?</string>
+    <string name="maintenance_confirm_restore_text">Text poznámky se nahradí verzí z %1$s. Změnu půjde v editoru vrátit tlačítkem Zpět.</string>
+    <string name="maintenance_a11y_added">Přidaný řádek</string>
+    <string name="maintenance_a11y_removed">Odebraný řádek</string>
+</resources>
