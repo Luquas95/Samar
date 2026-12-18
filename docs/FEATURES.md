@@ -19,6 +19,7 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 | Backlinks, Outgoing links, Outline, Word count | boční panely, stavový řádek | **náhrada** |
 | Tag pane, Properties | panel tagů, editor frontmatteru | **náhrada** |
 | Page preview | modul `link-preview`: náhled odkazu po najetí myší, prodleva `links.preview-delay` | **náhrada** (jen s myší, na dotyku ne) |
+| Embedy poznámek (`![[Poznámka]]`, `#Nadpis`, `#^blok`) | panel s obsahem vysázeným jako Live Preview: formátování, barvy, obrázky, úkoly, tabulky, klikatelné odkazy; vnoření do 3 úrovní, cyklus se pozná (#271) | **náhrada**: nejvýš 20 řádků obsahu, bloky skriptů a dotazů zůstanou v panelu kódem, úkoly v panelu nejdou zaškrtnout |
 | Bookmarks | záložky | **základ**: jen soubory, bez skupin, nadpisů a uložených hledání |
 | Templates, Daily notes | šablony (viz níže), denní poznámky | **náhrada** |
 | Note composer | modul `note-composer`: sloučit poznámku do jiné, extrahovat výběr do nové, rozdělit poznámku podle nadpisů nebo v místě kurzoru | **náhrada** |
@@ -53,7 +54,7 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 | Tasks | úkoly `- [ ]` s daty, opakováním, prioritou a dotazy | **náhrada** |
 | TaskNotes | pohledy na úkoly: seznam, kanban, kalendář, agenda, pomodoro, měření času | **základ**: úkoly jsou řádky, ne samostatné poznámky s vlastnostmi |
 | Kanban | kanban nad `.md` souborem | **náhrada** |
-| Linter | formátování při uložení Ctrl+S (pravidla `[linter]` v `config.toml`) | **základ**: pět pravidel (mezery, prázdné řádky, nadpisy, odrážky, konec souboru) a čas úpravy |
+| Linter | formátování při uložení Ctrl+S (pravidla `[linter]` v `config.toml`) | **ano**: pravidla markdownlint s automatickou opravou a stejnými výchozími hodnotami (25 pravidel, ADR 0054; MD018, MD020 a MD037 ve výchozím stavu vypnuté, aby Obsidian ukázal poznámku stejně), čas úpravy; kresby Excalidraw a nástěnky Kanban nemění; pravidla bez opravy (MD001, MD013…) nehlásí |
 | MetaEdit | rychlá úprava frontmatteru, hromadné změny | **náhrada** |
 | Dataview | bloky `dataview` (DQL) a `dataviewjs` se vykonají bez přepsání souboru; vlastní bloky `query` a `samar-js` | **základ**: DQL umí `TABLE`/`LIST` (i `WITHOUT ID`), `FROM "složka"` a `#tag`, `WHERE`, `SORT`, `GROUP BY`, `FLATTEN`, `LIMIT`; chybí `TASK`, `CALENDAR`, `FROM [[odkaz]]`, inline pole `klíč::` a většina funkcí `dv.*` (ADR 0052) |
 | Advanced Progress Bars, ProgressBar | blok `progress` + `ui.progress()` ve skriptech | **náhrada** |

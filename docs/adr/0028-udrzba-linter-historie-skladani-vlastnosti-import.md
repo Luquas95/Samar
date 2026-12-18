@@ -70,3 +70,10 @@ výběr), File recovery (lokální historie verzí) a JSON/CSV Importer (záznam
   [ADR 0048](0048-hromadne-operace-nahled-a-vraceni.md) náhled, atomický zápis, verzi v historii
   a příkaz „Vrátit poslední hromadnou operaci“.
 - **Skládání poznámek** umí jen sloučení a extrakci výběru; rozdělení poznámky v kódu není.
+
+## Doplněk 2026-12-18
+
+Pravidla Linteru nahradila pravidla markdownlint s jeho výchozími hodnotami, viz
+[ADR 0054](0054-linter-podle-markdownlint.md). Klíče `trailing-spaces`, `max-blank-lines`,
+`heading-blank-lines`, `list-marker`, `final-newline` a `modified-property` platí dál;
+`list-marker` má nově výchozí hodnotu `consistent` (dřív neměnit).

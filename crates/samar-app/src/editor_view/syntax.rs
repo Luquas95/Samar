@@ -17,7 +17,7 @@ use samar_md::{
     Class, Fill, Fold, FootnoteKind, Highlighter, LineBlock, LineMarks, Segment, TaskBox, Token,
 };
 
-use super::embeds::{self, EmbedKey, EmbedLine, EmbedStore};
+use super::embeds::{self, EmbedBody, EmbedKey, EmbedLine, EmbedStore};
 use super::images::{self, ImageLoader, LoadedImage};
 use super::state::{FamilySpec, LINE_HEIGHT_FACTOR, Tone};
 
@@ -222,6 +222,8 @@ pub(super) struct Env {
     pub view: Size,
     /// Obsah embedů poznámek načtený z indexu.
     pub embeds: EmbedStore,
+    /// Jak se kreslí obsah embedů: vysázený náhled (výška) nebo cyklus (#271).
+    pub embed_bodies: std::sync::Arc<std::collections::HashMap<EmbedKey, EmbedBody>>,
     /// Úkoly vaultu a jejich nastavení (bloky `tasks`).
     pub tasks: std::sync::Arc<super::state::TaskSettings>,
     /// Cesta poznámky v editoru.
@@ -240,9 +242,13 @@ pub(super) struct Env {
 /// Panel vykresleného embedu poznámky: titulek a řádky obsahu.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct EmbedView {
+    pub key: EmbedKey,
     pub title: String,
+    /// Řádky textu pod titulkem (varování, nebo obsah jako text, když náhled není).
     pub lines: Vec<EmbedLine>,
     pub tone: Tone,
+    /// Vysázený obsah pod řádky: výška plochy náhledu a zda je pod ním „…“ (#271).
+    pub body: Option<(f32, bool)>,
 }
 
 /// Vnitřní okraj panelu embedu nahoře a dole dohromady.
@@ -253,7 +259,11 @@ pub(super) const EMBED_INSET: f32 = 12.0;
 impl EmbedView {
     /// Výška, kterou panel zabírá místo skrytého zdrojového řádku.
     pub fn height(&self, size: f32) -> f32 {
-        (1 + self.lines.len()) as f32 * size * LINE_HEIGHT_FACTOR + EMBED_PAD
+        let text_height = size * LINE_HEIGHT_FACTOR;
+        let body = self.body.map_or(0.0, |(height, truncated)| {
+            height + if truncated { text_height } else { 0.0 }
+        });
+        (1 + self.lines.len()) as f32 * text_height + EMBED_PAD + body
     }
 }
 
@@ -1063,24 +1073,43 @@ impl Styler {
         Some((loaded, size))
     }
 
-    /// Panel embedu poznámky, který tvoří vykreslený řádek.
+    /// Panel embedu poznámky, který tvoří vykreslený řádek. Má-li embed vysázený náhled
+    /// (`env.embed_bodies`), nese jen jeho výšku a obsah kreslí vnořený editor; jinak (náhled
+    /// v nejhlubší úrovni, obsah ještě nepřišel) se obsah ukáže jako text.
     pub fn embed_view(&self, line: usize, env: &Env) -> Option<EmbedView> {
         if self.colors.is_none() || !self.is_rendering() || self.is_active(line) {
             return None;
         }
         let embed = self.marks.get(line)?.note_embed.as_ref()?;
         let key = EmbedKey::of(embed);
+        let body = env.embed_bodies.get(&key).copied();
+        if body == Some(EmbedBody::Cycle) {
+            return Some(EmbedView {
+                title: key.name(),
+                lines: vec![(
+                    "Embed vede zpátky do poznámky, ve které už je; obsah se neukazuje.".to_owned(),
+                    false,
+                )],
+                tone: Tone::Warning,
+                body: None,
+                key,
+            });
+        }
         let columns = ((env.view.width - 2.0 * EMBED_INSET) / (env.size * 0.55)) as usize;
         Some(match env.embeds.get(&key) {
             None => EmbedView {
                 title: key.name(),
                 lines: Vec::new(),
                 tone: Tone::Muted,
+                body: None,
+                key,
             },
             Some(None) => EmbedView {
                 title: key.name(),
                 lines: vec![("Cíl odkazu v tomto vaultu neexistuje.".to_owned(), false)],
                 tone: Tone::Warning,
+                body: None,
+                key,
             },
             Some(Some(loaded)) => {
                 let title = match (&key.heading, &key.block) {
@@ -1088,12 +1117,21 @@ impl Styler {
                     (None, Some(block)) => format!("{} › ^{block}", loaded.title),
                     (None, None) => loaded.title.clone(),
                 };
-                let mut lines = embeds::display_lines(&loaded.text, columns);
-                // Titulek panelu už nese nadpis sekce, případně název poznámky.
-                embeds::drop_leading_title(
-                    &mut lines,
-                    key.heading.as_deref().unwrap_or(&loaded.title),
-                );
+                let preview = match body {
+                    Some(EmbedBody::Preview { height, truncated }) => Some((height, truncated)),
+                    _ => None,
+                };
+                let mut lines = if preview.is_some() {
+                    Vec::new()
+                } else {
+                    let mut lines = embeds::display_lines(&loaded.text, columns);
+                    // Titulek panelu už nese nadpis sekce, případně název poznámky.
+                    embeds::drop_leading_title(
+                        &mut lines,
+                        key.heading.as_deref().unwrap_or(&loaded.title),
+                    );
+                    lines
+                };
                 if loaded.fragment_missing {
                     lines.insert(0, ("Nadpis nebo blok v poznámce není.".to_owned(), false));
                 }
@@ -1105,6 +1143,8 @@ impl Styler {
                     } else {
                         Tone::Accent
                     },
+                    body: preview,
+                    key,
                 }
             }
         })

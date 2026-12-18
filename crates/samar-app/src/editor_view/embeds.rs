@@ -42,6 +42,9 @@ impl EmbedKey {
 /// Načtený obsah embedu; `None` v úložišti znamená, že cíl neexistuje.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Embedded {
+    /// Cesta vložené poznámky ve vaultu (podle ní se pozná cyklus a hledají cíle odkazů
+    /// uvnitř panelu, #271); prázdná, když ji index nezná.
+    pub path: String,
     pub title: String,
     /// Zdrojový Markdown úryvku.
     pub text: String,
@@ -49,10 +52,156 @@ pub struct Embedded {
     pub fragment_missing: bool,
 }
 
+/// Dotaz na obsah embedu: zápis embedu a poznámka, ve které je (cesta ve vaultu, prázdná =
+/// otevřená poznámka). Cíl embedu ve vložené poznámce se hledá od ní, ne od otevřené (#271).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EmbedQuery {
+    pub from: String,
+    pub key: EmbedKey,
+}
+
+impl From<EmbedKey> for EmbedQuery {
+    /// Embed přímo v otevřené poznámce.
+    fn from(key: EmbedKey) -> Self {
+        Self {
+            from: String::new(),
+            key,
+        }
+    }
+}
+
+impl PartialEq<EmbedKey> for EmbedQuery {
+    fn eq(&self, other: &EmbedKey) -> bool {
+        self.key == *other
+    }
+}
+
 pub(super) type EmbedStore = Arc<HashMap<EmbedKey, Option<Embedded>>>;
 
 /// Nejvíc řádků obsahu v jednom panelu; zbytek zkrátí „…“.
 pub const MAX_LINES: usize = 14;
+
+/// Nejvíc úrovní vnořených embedů, které se sází jako náhled (#271). Embed v nejhlubší úrovni
+/// se ukáže jen jako text ([`display_lines`]), takže řetěz A → B → C → … nikdy neroste do
+/// nekonečna.
+pub const MAX_DEPTH: usize = 3;
+
+/// Nejvíc řádků zdroje, které se v náhledu embedu sázejí; delší poznámka se zkrátí „…“.
+pub const MAX_SOURCE_LINES: usize = 200;
+
+/// Jak se kreslí obsah panelu embedu (počítá stav editoru, čte sazba řádku s embedem).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EmbedBody {
+    /// Obsah je vysázený vnořeným editorem v režimu čtení: výška plochy obsahu a zda se
+    /// obsah do panelu nevešel celý (pod ním je „…“).
+    Preview { height: f32, truncated: bool },
+    /// Embed vede zpátky do poznámky nebo sekce, ve které už je (A → B → A).
+    Cycle,
+}
+
+/// Jeden článek řetězu vnořených embedů: poznámka (cesta ve vaultu bez `.md`, malými
+/// písmeny) a sekce nebo blok. Podle řetězu se pozná cyklus; dvě poznámky se stejným názvem
+/// v různých složkách jsou různé články.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainLink {
+    pub note: String,
+    pub heading: Option<String>,
+    pub block: Option<String>,
+}
+
+impl ChainLink {
+    /// Poznámka z cesty ve vaultu: bez `.md` na konci a malými písmeny, složky zůstanou.
+    pub fn note_path(path: &str) -> String {
+        let path = path.trim().trim_start_matches("./");
+        let stem = match path.len().checked_sub(3) {
+            Some(cut) if path.is_char_boundary(cut) && path[cut..].eq_ignore_ascii_case(".md") => {
+                &path[..cut]
+            }
+            _ => path,
+        };
+        stem.trim().to_lowercase()
+    }
+
+    /// Článek pro embed `key`, jehož obsah je v poznámce `path` (cesta ve vaultu).
+    pub fn at(path: &str, key: &EmbedKey) -> Self {
+        Self {
+            note: Self::note_path(path),
+            heading: key.heading.as_ref().map(|h| h.trim().to_lowercase()),
+            block: key.block.as_ref().map(|b| b.trim().to_lowercase()),
+        }
+    }
+
+    /// Celá poznámka (bez nadpisu a bloku)?
+    pub fn whole(&self) -> bool {
+        self.heading.is_none() && self.block.is_none()
+    }
+}
+
+/// Vede embed `link` do cyklu? `chain` je řetěz od otevřené poznámky (první článek) po
+/// poznámku, ve které embed je. Cyklus je embed celé poznámky, která už v řetězu je, nebo
+/// stejná sekce či blok znovu. Poznámka smí vložit vlastní sekci (`![[#Cíl]]`); ta se pak
+/// už sama vložit nesmí. Ostatní řetězy (sekce X → sekce Y → sekce X…) zastaví nejpozději
+/// [`MAX_DEPTH`].
+pub fn is_cycle(chain: &[ChainLink], link: &ChainLink) -> bool {
+    chain.iter().any(|step| {
+        step.note == link.note
+            && (link.whole() || (step.heading == link.heading && step.block == link.block))
+    })
+}
+
+/// Zdroj, který se v panelu embedu vysází: bez frontmatteru, bez úvodního nadpisu, který už
+/// nese titulek panelu (`title`), a nejvýš [`MAX_SOURCE_LINES`] řádků (pak „…“).
+pub fn preview_source(text: &str, title: &str) -> String {
+    let mut lines: Vec<&str> = text.lines().collect();
+    if lines.first().is_some_and(|line| line.trim_end() == "---")
+        && let Some(end) = lines
+            .iter()
+            .skip(1)
+            .position(|line| matches!(line.trim_end(), "---" | "..."))
+    {
+        lines.drain(..end + 2);
+    }
+    fn drop_blank(lines: &mut Vec<&str>) {
+        while lines.first().is_some_and(|line| line.trim().is_empty()) {
+            lines.remove(0);
+        }
+    }
+    drop_blank(&mut lines);
+    let title = title.trim().to_lowercase();
+    if lines
+        .first()
+        .and_then(|line| heading_text(line.trim_end()))
+        .is_some_and(|heading| heading.to_lowercase() == title)
+    {
+        lines.remove(0);
+        drop_blank(&mut lines);
+    }
+    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+        lines.pop();
+    }
+    let truncated = lines.len() > MAX_SOURCE_LINES;
+    lines.truncate(MAX_SOURCE_LINES);
+    let mut out = lines.join("\n");
+    if truncated {
+        out.push_str("\n\n…");
+    }
+    out
+}
+
+/// Text nadpisu ATX (`## Cíl ^id` → `Cíl`), nebo `None`, když řádek nadpis není.
+fn heading_text(line: &str) -> Option<String> {
+    let trimmed = line.trim_start();
+    let hashes = trimmed.chars().take_while(|c| *c == '#').count();
+    if hashes == 0 || hashes > 6 {
+        return None;
+    }
+    let rest = &trimmed[hashes..];
+    if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let rest = strip_block_id(rest.trim()).trim_end_matches('#').trim();
+    Some(rest.to_owned())
+}
 
 /// Odstraní z řádků úvodní nadpis, který panel už ukazuje v titulku (shoduje se s `title`
 /// bez ohledu na velikost písmen), a prázdný řádek za ním.
@@ -314,6 +463,71 @@ mod tests {
         let mut other = display_lines("## Cíl\nPopis.", 80);
         drop_leading_title(&mut other, "Samar");
         assert_eq!(other.len(), 2);
+    }
+
+    fn key(target: &str, heading: Option<&str>, block: Option<&str>) -> EmbedKey {
+        EmbedKey {
+            target: target.into(),
+            heading: heading.map(Into::into),
+            block: block.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn preview_source_drops_frontmatter_and_the_repeated_title() {
+        let text = "---\ntags: [a]\n---\n\n# Plán\n\nPrvní **odstavec**.\n\n- [ ] úkol\n\n";
+        assert_eq!(
+            preview_source(text, "plán"),
+            "První **odstavec**.\n\n- [ ] úkol"
+        );
+        // Jiný nadpis zůstane, oddělovač bez konce frontmatter není.
+        assert_eq!(preview_source("## Cíl ^h1\ntext", "Cíl"), "text");
+        assert_eq!(preview_source("## Jiný\ntext", "Cíl"), "## Jiný\ntext");
+        assert_eq!(preview_source("---\ntext", "x"), "---\ntext");
+
+        let long = (0..MAX_SOURCE_LINES + 10)
+            .map(|i| format!("řádek {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let cut = preview_source(&long, "x");
+        assert_eq!(cut.lines().count(), MAX_SOURCE_LINES + 2);
+        assert!(cut.ends_with("\n\n…"));
+    }
+
+    #[test]
+    fn note_paths_keep_folders_and_ignore_extension_and_case() {
+        assert_eq!(ChainLink::note_path("Složka/Plán.md"), "složka/plán");
+        assert_eq!(ChainLink::note_path("Plán.MD"), "plán");
+        assert_eq!(ChainLink::note_path(""), "");
+        let link = ChainLink::at("A.md", &key("", Some("Cíl"), None));
+        assert_eq!(link.note, "a");
+        assert_eq!(link.heading.as_deref(), Some("cíl"));
+    }
+
+    #[test]
+    fn cycles_are_found_in_the_embed_chain() {
+        let whole = key("x", None, None);
+        let root = ChainLink::at("Složka/A.md", &whole);
+        let b = ChainLink::at("B.md", &whole);
+        // A → B → A (celá poznámka) je cyklus, A → A taky.
+        assert!(is_cycle(&[root.clone(), b.clone()], &root));
+        assert!(is_cycle(std::slice::from_ref(&root), &root));
+        // Poznámka se stejným názvem v jiné složce cyklus není.
+        let other_a = ChainLink::at("Jiná/A.md", &whole);
+        assert!(!is_cycle(&[root.clone(), b.clone()], &other_a));
+        // Otevřená poznámka smí vložit vlastní sekci, ta pak sama sebe už ne.
+        let section = ChainLink::at("Složka/A.md", &key("", Some("Cíl"), None));
+        assert!(!is_cycle(std::slice::from_ref(&root), &section));
+        assert!(is_cycle(&[root.clone(), section.clone()], &section));
+        // Jiná sekce téže poznámky cyklus není, ani vlastní blok vložené poznámky B.
+        let other = ChainLink::at("Složka/A.md", &key("A", Some("Jiný"), None));
+        assert!(!is_cycle(&[root.clone(), b.clone(), section], &other));
+        let b_part = ChainLink::at("B.md", &key("", None, Some("x1")));
+        assert!(!is_cycle(&[root.clone(), b.clone()], &b_part));
+        assert!(is_cycle(&[root.clone(), b, b_part.clone()], &b_part));
+        // Jiná poznámka cyklus není.
+        let c = ChainLink::at("C.md", &whole);
+        assert!(!is_cycle(&[root], &c));
     }
 
     #[test]

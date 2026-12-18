@@ -522,6 +522,62 @@ impl<Message> EditorWidget<'_, Message> {
         ((top - track.y) / track.height).clamp(0.0, 1.0)
     }
 
+    /// Nakreslí vysázený obsah embedu (#271): sazbu, podbarvení, dekorace, obrázky a úkoly
+    /// vnořeného editoru `preview` do plochy `area` (v okně), oříznuté na `area` a `bounds`.
+    /// Vnořené embedy se kreslí stejně, s vlastním náhledem.
+    fn draw_embedded(
+        &self,
+        renderer: &mut iced::Renderer,
+        preview: &EditorState,
+        area: Rectangle,
+        bounds: Rectangle,
+    ) {
+        let Some(clip) = area.intersection(&bounds) else {
+            return;
+        };
+        let origin = iced::Vector::new(area.x, area.y);
+        for (rect, color) in preview.fill_rects() {
+            renderer.fill_quad(
+                Quad {
+                    bounds: rect + origin,
+                    border: iced::Border {
+                        radius: 2.0.into(),
+                        ..iced::Border::default()
+                    },
+                    ..Quad::default()
+                },
+                Background::Color(color),
+            );
+        }
+        renderer.fill_raw(Raw {
+            buffer: preview.raw_buffer(),
+            position: Point::new(area.x, area.y),
+            color: self.colors.text,
+            clip_bounds: clip,
+        });
+        for decor in preview.decorations() {
+            match decor {
+                Decor::Embed { rect, key } => {
+                    if let Some(inner) = preview.embed_preview(&key) {
+                        self.draw_embedded(renderer, inner, rect + origin, clip);
+                    }
+                }
+                Decor::Layer => {}
+                decor => self.draw_decor(renderer, decor, clip, origin),
+            }
+        }
+        for (rect, image) in preview.image_rects() {
+            renderer.draw_image(Image::new(image.handle), rect + origin, clip);
+        }
+        // Zaškrtávátko u levého okraje náhledu může začínat kousek vlevo od plochy (je
+        // vystředěné na šířku značky `[ ]`): stačí, když do plochy zasahuje.
+        for task in preview.task_boxes() {
+            if (task.rect + origin).intersects(&clip) {
+                draw_task(renderer, &self.colors, &task, origin);
+            }
+        }
+    }
+
     /// Nakreslí jednu dekoraci (panel, text, obrázek…) posunutou o `offset` a oříznutou na `bounds`.
     fn draw_decor(
         &self,
@@ -773,6 +829,11 @@ impl<Message> EditorWidget<'_, Message> {
                 }
             }
             Decor::Hit { .. } | Decor::Layer => {}
+            Decor::Embed { rect, key } => {
+                if let Some(preview) = self.state.embed_preview(&key) {
+                    self.draw_embedded(renderer, preview, rect + offset, bounds);
+                }
+            }
             Decor::Text {
                 rect,
                 text,
@@ -1584,6 +1645,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 || self.toc_at(point).is_some()
                 || self.query_task_at(point).is_some()
                 || self.script_hit_at(point).is_some()
+                || self.state.embed_link_at(point).is_some()
                 || (follows_links && self.state.has_parsed_link_at_point(point))
         });
         let over_bar = self

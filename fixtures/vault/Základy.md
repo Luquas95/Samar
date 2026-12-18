@@ -41,6 +41,8 @@ na konci.
    1. vnořený číslovaný
 3. pokračování
 
+Odstavec mezi seznamy: další seznam je samostatný a začíná pětkou.
+
 5. seznam začínající pětkou
 6. pokračuje
 

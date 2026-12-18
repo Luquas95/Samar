@@ -79,6 +79,9 @@ export = []
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+# Stejná verze jako v iced_graphics, žádný nový balík: jen zapne cache tvarů slov, takže po
+# stisku v dlouhém odstavci se znovu tvarují jen změněná slova (#272).
+cosmic-text = { version = "0.15", default-features = false, features = ["shape-run-cache"] }
 fontdb = "0.24"
 iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }

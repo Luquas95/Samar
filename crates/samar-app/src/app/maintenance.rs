@@ -48,6 +48,28 @@ impl Samar {
         }
     }
 
+    /// Příkaz „Linter“: jako [`Self::lint_note`], u kresby Excalidraw a nástěnky Kanban řekne,
+    /// proč se nic nezměnilo.
+    pub(super) fn lint_note_command(&mut self) {
+        if self.is_plugin_note() {
+            self.notice =
+                Some("Linter kresby Excalidraw a nástěnky Kanban nemění (formát pluginu).".into());
+            return;
+        }
+        self.lint_note();
+    }
+
+    /// Je otevřená poznámka souborem pluginu Obsidianu (kresba `.excalidraw.md`, nebo
+    /// `excalidraw-plugin` či `kanban-plugin` ve frontmatteru)? Takovou linter nemění.
+    fn is_plugin_note(&self) -> bool {
+        let path = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.note())
+            .is_some_and(|note| samar_canvas::is_excalidraw_path(note.relative()));
+        path || samar_md::is_plugin_data(&self.editor.editor().text())
+    }
+
     /// Upraví otevřenou poznámku pravidly `[linter]` jako jednu úpravu (jde vrátit Ctrl+Z);
     /// kurzor zůstane na svém řádku. Čas úpravy se do frontmatteru zapíše, jen když se poznámka
     /// od uložení změnila.
@@ -58,14 +80,17 @@ impl Samar {
         if workspace.note().is_none() || !self.editor.is_editable() {
             return;
         }
+        if self.is_plugin_note() {
+            return;
+        }
         let settings = workspace.linter();
-        let rules = LintRules {
-            trailing_spaces: settings.trailing_spaces,
-            max_blank_lines: settings.max_blank_lines,
-            heading_blank_lines: settings.heading_blank_lines,
-            list_marker: settings.list_marker,
-            final_newline: settings.final_newline,
-        };
+        let rules = LintRules::from_settings(|key| {
+            settings.rule(key).map(|value| match value {
+                samar_core::LinterValue::Bool(b) => samar_md::RuleValue::Bool(*b),
+                samar_core::LinterValue::Int(n) => samar_md::RuleValue::Int(*n),
+                samar_core::LinterValue::Text(t) => samar_md::RuleValue::Text(t.clone()),
+            })
+        });
         let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
         let modified = settings
             .modified_property
@@ -406,6 +431,34 @@ mod tests {
         );
         let _ = app.update(Message::LintNote);
         assert_eq!(app.editor.editor().text(), "xa\n");
+    }
+
+    #[test]
+    fn linter_leaves_plugin_files_alone_on_save_and_from_the_command() {
+        let drawing = "---\n\nexcalidraw-plugin: parsed\n---\n# Excalidraw Data\n## Text Elements\n\n\n\nText   ^a1\n%%\n## Drawing\n```json\n{}\n```\n%%";
+        let (dir, mut app) = open(&[
+            (
+                ".samar/config.toml",
+                "[linter]\non-save = true\nmodified-property = \"upraveno\"\n",
+            ),
+            ("x.md", drawing),
+        ]);
+        app.open_note("x.md");
+        let at = app.editor.editor().text().chars().count();
+        app.editor.select_range(at..at);
+        let _ = app.update(Message::Editor(crate::editor_view::Action::Insert(
+            "\n".into(),
+        )));
+        let _ = app.update(Message::SaveNow);
+        let saved = std::fs::read_to_string(dir.path().join("x.md")).unwrap();
+        assert_eq!(saved, format!("{drawing}\n"));
+        let _ = app.update(Message::LintNote);
+        assert_eq!(app.editor.editor().text(), format!("{drawing}\n"));
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("Excalidraw"))
+        );
     }
 
     #[test]

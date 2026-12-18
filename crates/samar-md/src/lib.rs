@@ -43,7 +43,10 @@ pub use kanban::{
     Board, Card, KANBAN_PROPERTY, Lane, add_card, add_lane, is_kanban, move_card, toggle_card,
 };
 pub use links::{Completion, CompletionKind, block_range, completion_at, link_at, section_range};
-pub use lint::{LintRules, Linted, lint};
+pub use lint::{
+    LintRule, LintRules, Linted, ListStyle, MarkStyle, OrderedStyle, PLUGIN_PROPERTIES, RULES,
+    RuleKind, RuleValue, is_plugin_data, lint,
+};
 pub use properties::{
     PropertyEntry, PropertyKind, PropertyValue, is_date, property_entries, remove_property,
     rename_property, set_property,
@@ -163,7 +166,7 @@ pub struct BlockId {
     pub range: Range<usize>,
 }
 
-fn options() -> Options {
+pub(crate) fn options() -> Options {
     Options::ENABLE_TABLES
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_STRIKETHROUGH

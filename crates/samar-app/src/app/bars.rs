@@ -119,6 +119,7 @@ impl Samar {
                     Some(link) => self.follow_link(LinkRequest {
                         link,
                         new_tab: false,
+                        source: String::new(),
                     }),
                     None => self.notice = Some(format!("Lišta poznámky: neplatný cíl „{target}“.")),
                 }
