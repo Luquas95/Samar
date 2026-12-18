@@ -6,9 +6,9 @@ vykreslení diagramů) je v Rustu v knihovně `libsamar_ffi.so` (crate `crates/s
 Kontrakt mezi Kotlinem a Rustem je v [`FFI.md`](FFI.md), rozdělení práce a stav v
 [`PLAN.md`](PLAN.md).
 
-> Stav: aplikace se sestavuje (`assembleDebug`, `testDebugUnitTest` a `lintDebug` projdou),
-> ale **na zařízení ani v emulátoru se zatím nezkoušela**. Funkce popsané níže jsou podle kódu,
-> ne podle ověření na Androidu.
+> Stav: aplikace se sestavuje (`assembleDebug`, `testDebugUnitTest` a `lintDebug` projdou)
+> a 2026-12-18 prošla ručním testem na telefonu s Androidem 15. Co je ověřené a co ne, je
+> v [`PLAN.md`](PLAN.md#ověření-na-telefonu-2026-12-18). V emulátoru se nezkoušela.
 
 ## Co aplikace umí
 

@@ -13,11 +13,11 @@ Základ je hotový:
 | Balík | Stav |
 |---|---|
 | R (Rust) | R1–R6 hotové, žádné tělo nevrací `not_implemented`; R0 hotové (fmt, clippy, testy na x86_64), R8 hotové (`cargo ndk` pro arm64-v8a, 44 exportů JNI v knihovně včetně 42–44 `editorOptions`, `homepage`, `newNoteFolder`) |
-| A (ui/vault) | přeložený, testy JVM prošly, na zařízení neověřený |
-| B (ui/editor) | přeložený, testy JVM prošly, na zařízení neověřený |
-| C (ui/search) | přeložený, testy JVM prošly, na zařízení neověřený |
-| D (ui/tasks) | přeložený, testy JVM prošly, na zařízení neověřený |
-| E (ui/settings, ui/render, sync) | přeložený, testy JVM prošly, na zařízení neověřený |
+| A (ui/vault) | ověřený na telefonu (výběr vaultu, strom, nová poznámka a složka, přejmenování s přepisem odkazů, přesun, koš); obnova z koše v aplikaci není |
+| B (ui/editor) | ověřený na telefonu (zvýraznění, lišta, zpět/znovu, ukládání, úkoly, odkazy, vlastnosti, hledání a nahrazení, šablona, mermaid, vzorce, obrázky); psaní diakritiky přes `adb` nejde ověřit |
+| C (ui/search) | ověřený na telefonu (rychlé přepínání, fulltext, zpětné odkazy, vlastnosti, tagy) |
+| D (ui/tasks) | ověřený na telefonu (pohledy, vlastní dotaz, dokončení i opakovaného úkolu, kalendář, denní poznámka se šablonou, vložení šablony s otázkou) |
+| E (ui/settings, ui/render, sync) | ověřený na telefonu (témata, volby editoru, domovská poznámka, nové poznámky, denní poznámky; obrazovka synchronizace jen s validací, bez skutečného serveru) |
 | Koordinace | dohody mezi balíky zapracované (viz níže), kontrola překladu čtením hotová |
 
 Zapracované dohody mezi balíky (sdílené soubory):
@@ -37,8 +37,45 @@ Zapracované dohody mezi balíky (sdílené soubory):
 - `PlaceholderScreen` je smazaný.
 
 První sestavení proběhlo 2026-12-17, poslední 2026-12-18 (se všemi 44 exporty):
-`./gradlew assembleDebug testDebugUnitTest lintDebug` projde (290 testů, lint bez chyb). Další krok: ruční test ladicího APK na zařízení. Návod je
+`./gradlew assembleDebug testDebugUnitTest lintDebug` projde (291 testů, lint bez chyb). Ruční test na telefonu proběhl, viz oddíl níže. Návod je
 v `README.md`.
+
+## Ověření na telefonu (2026-12-18)
+
+Ladicí APK ze špičky větve nainstalované přes starou zkušební verzi (stejné ID balíku, bez
+odinstalace) na telefon s Androidem 15 (HyperOS, arm64). Testovací vault = kopie
+`fixtures/vault/` ve sdíleném úložišti, oprávnění „Přístup ke všem souborům“ přes `appops`.
+Snímky `screenshots/android-*.png`.
+
+Ověřeno na vlastní oči (snímek nebo obsah souboru): načtení `libsamar_ffi.so` bez pádu,
+studený start kolem 1,3–1,4 s (`am start -W`), výběr vaultu, strom (rozbalení, nová poznámka
+a složka, přejmenování s přepisem odkazů v 5 poznámkách, přesun, smazání do `.samar/trash`),
+editor (zvýraznění Markdownu, česká diakritika ve zobrazení, lišta B/I/H/odrážka/úkol/odkaz,
+pokračování seznamu Enterem, zpět/znovu, automatické uložení na disk, zaškrtnutí úkolu
+klepnutím s datem ✅, klepnutí na wikilink, odkaz na nadpis i neexistující poznámku s dialogem
+založení), panel vlastností (přidání vlastnosti se zapíše do frontmatteru), informace
+o poznámce, zpětné odkazy, rychlé přepínání, fulltext, hledání a nahrazení v poznámce, tagy,
+úkoly (pohledy, vlastní dotaz, dokončení opakovaného úkolu vloží novou instanci), kalendář
+a denní poznámka se šablonou, vložení šablony s otázkou, náhledy Mermaid, vzorců a obrázků,
+témata AMOLED a světlé, volby `editor.wrap`, `editor.autosave-delay`, `homepage`,
+`new-notes.location`/`folder` a složka denních poznámek (zápis do `config.toml`), validace
+adresy synchronizace (`http://` bez povolení odmítnuto, heslo mimo `config.toml`), tlačítko
+Zpět na všech obrazovkách, sdílený text (`ACTION_SEND`) připojený k denní poznámce,
+plynulost rolování poznámky s 1100 řádky (90. percentil 8 ms na snímek).
+
+Opraveno po testu: vzorce a diagramy roztažené na celou šířku (`DiagramView`), zamrznutí
+editoru u poznámky s více velkými náhledy (poměr výšky řádku pro každé místo zvlášť,
+`SlotRatios`), přílohy ve vloženém obrázku a odkazu (`linkAt` hledá soubor ve vaultu),
+matematika v řádku `<!-- TBLFM -->`, tlačítko „Zobrazit odkazy“ pod navigační lištou,
+výsledky hledání se jménem souboru, přesun poznámky bez přípony `.md`, uložení textové volby
+při odchodu z pole.
+
+Neověřeno nebo chybí: psaní diakritiky (`adb shell input text` ji neumí), skutečná
+synchronizace se serverem, obnova z koše a historie verzí (v aplikaci nejsou), osnova (jen počet
+nadpisů v informacích), režim čtení (podle ADR 0051 není), callouty se ukazují jen jako
+zvýrazněný zdroj, obnovení otevřené poznámky po `force-stop` (otevře se strom, případně domovská
+poznámka), obnovení procesu systémem, otočení obrazovky. Známá drobnost: u dvou řádkových vzorců
+na jednom řádku je spodek druhého mírně oříznutý.
 
 Práce se dělí na **balík R** (Rust) a **balíky A–E** (Kotlin). Balíky vlastní **disjunktní
 soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.
