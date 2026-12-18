@@ -145,10 +145,7 @@ pub(crate) fn mark_lines(text: &str) -> String {
             }
             marks.heading?;
             // Za odsazením a značkami citace, u ATX ještě za `#` a mezerami.
-            let quoted = line.len()
-                - line
-                    .trim_start_matches(|c: char| c == '>' || c == ' ' || c == '\t')
-                    .len();
+            let quoted = line.len() - line.trim_start_matches(['>', ' ', '\t']).len();
             let rest = &line[quoted..];
             let hashes = rest.len() - rest.trim_start_matches('#').len();
             let after = &rest[hashes..];
@@ -189,7 +186,9 @@ impl Expansion<'_> {
     fn expand(&self, note: &str, text: &str, depth: usize) -> String {
         let mut expand = |special: Special<'_>| match special {
             Special::Block { language, source } => self.block(note, text, language, source),
-            Special::Embed { target } if depth < EMBED_DEPTH => self.embed(note, text, target, depth),
+            Special::Embed { target } if depth < EMBED_DEPTH => {
+                self.embed(note, text, target, depth)
+            }
             Special::Embed { .. } => None,
         };
         if self.on(module_ids::TABLES) {
@@ -374,7 +373,9 @@ pub fn headings(text: &str) -> Vec<HeadingDto> {
         .headings
         .into_iter()
         .map(|heading| HeadingDto {
-            line: text[..heading.range.start.min(text.len())].matches('\n').count(),
+            line: text[..heading.range.start.min(text.len())]
+                .matches('\n')
+                .count(),
             level: heading.level,
             text: heading.text,
         })
@@ -400,7 +401,10 @@ pub fn export_pdf(state: &VaultState, path: &str, text: &str, today: &str) -> Ff
     let expanded = expansion(state, Some(today)).expand(path, text, 0);
     let images = |target: &str| vault_image(&state.vault, target);
     export::to_pdf(&expanded, &note_title(text, path), &images).map_err(|error| {
-        FfiError::new(ErrorCode::Render, format!("PDF se nepodařilo vysázet: {}", error.0))
+        FfiError::new(
+            ErrorCode::Render,
+            format!("PDF se nepodařilo vysázet: {}", error.0),
+        )
     })
 }
 
@@ -415,18 +419,22 @@ mod tests {
 
     #[test]
     fn task_and_heading_lines_get_line_marks() {
+        // Nadpis v citaci jádro jako nadpis nehlásí: značku nedostane (skok z osnovy pak vede
+        // na nejbližší předchozí značku).
         let text = "# Nadpis\n\n- [ ] úkol\n- [x]\n> ## V citaci\nText\n===\n```\n- [ ] kód\n```\n";
         let marked = mark_lines(text);
         let expected = format!(
-            "# {}Nadpis\n\n- [ ] {}úkol\n- [x] {}\n> ## {}V citaci\n{}Text\n===\n```\n- [ ] kód\n```\n",
+            "# {}Nadpis\n\n- [ ] {}úkol\n- [x] {}\n> ## V citaci\n{}Text\n===\n```\n- [ ] kód\n```\n",
             m(0),
             m(2),
             m(3),
-            m(4),
             m(5)
         );
         assert_eq!(marked, expected);
-        assert_eq!(mark_lines("a\r\n- [ ] b\r\n"), format!("a\r\n- [ ] {}b\r\n", m(1)));
+        assert_eq!(
+            mark_lines("a\r\n- [ ] b\r\n"),
+            format!("a\r\n- [ ] {}b\r\n", m(1))
+        );
     }
 
     #[test]
@@ -436,14 +444,24 @@ mod tests {
             ("a.md", ""),
         ]);
         let text = "# Úvod\n\n- [ ] úkol #práce\n\n```toc\n```\n\n![[Jiná]]\n\n```rust\nfn main() {}\n```\n";
-        let html = reading_html(&vault.state, "a.md", text, true, 0xFF00_AA00_u32 as i32, "2026-12-18")
-            .expect("čtení")
-            .html;
+        let html = reading_html(
+            &vault.state,
+            "a.md",
+            text,
+            true,
+            0xFF00_AA00_u32 as i32,
+            "2026-12-18",
+        )
+        .expect("čtení")
+        .html;
         assert!(html.contains("<h1 data-line=\"0\">Úvod</h1>"), "{html}");
         assert!(html.contains("class=\"task\" data-line=\"2\""), "{html}");
         assert!(html.contains("href=\"samar-tag:pr%C3%A1ce\""), "{html}");
         assert!(html.contains("Obsah jiné poznámky."), "{html}");
-        assert!(html.contains("<span class=\"tok-keyword\">fn</span>"), "{html}");
+        assert!(
+            html.contains("<span class=\"tok-keyword\">fn</span>"),
+            "{html}"
+        );
         assert!(!html.contains(LINE_MARK_START), "{html}");
     }
 
@@ -472,7 +490,13 @@ mod tests {
     #[test]
     fn export_produces_a_titled_document_and_a_pdf() {
         let vault = TestVault::new(&[("a.md", "")]);
-        let html = export_html(&vault.state, "složka/Plán.md", "Text bez nadpisu\n", "2026-12-18").expect("html");
+        let html = export_html(
+            &vault.state,
+            "složka/Plán.md",
+            "Text bez nadpisu\n",
+            "2026-12-18",
+        )
+        .expect("html");
         assert!(html.contains("<title>Plán</title>"), "{html}");
         let pdf = export_pdf(&vault.state, "a.md", "# A\n\nText\n", "2026-12-18").expect("pdf");
         assert!(pdf.starts_with(b"%PDF"));

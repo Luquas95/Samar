@@ -174,9 +174,17 @@ mod tests {
         paths.sort_unstable();
         assert_eq!(paths, ["a.md", "b.md"]);
         assert!(items.trash.iter().all(|i| !i.is_dir));
-        assert!(items.trash.iter().all(|i| i.deleted.as_deref().is_some_and(|d| d.ends_with('Z'))));
+        assert!(
+            items
+                .trash
+                .iter()
+                .all(|i| i.deleted.as_deref().is_some_and(|d| d.ends_with('Z')))
+        );
 
-        assert_eq!(restore_trashed(&vault.state, "a.md").expect("obnova"), "a.md");
+        assert_eq!(
+            restore_trashed(&vault.state, "a.md").expect("obnova"),
+            "a.md"
+        );
         assert_eq!(vault.read("a.md"), "A\n");
         assert_eq!(
             restore_trashed(&vault.state, "a.md").map_err(|e| e.code),
@@ -189,8 +197,14 @@ mod tests {
     #[test]
     fn versions_are_recorded_only_with_the_history_module() {
         let vault = TestVault::new(&[("a.md", "první\n")]);
-        let first = record_version(&vault.state, "a.md", Some("první\n"), "druhá\n", "2026-12-18T10:00:00")
-            .expect("historie");
+        let first = record_version(
+            &vault.state,
+            "a.md",
+            Some("první\n"),
+            "druhá\n",
+            "2026-12-18T10:00:00",
+        )
+        .expect("historie");
         assert!(first);
         let versions = note_versions(&vault.state, "a.md");
         // Bez dřívější verze se uloží i stav před úpravou (o sekundu dřív).
@@ -227,7 +241,10 @@ mod tests {
         let orphans = deleted_items(&vault.state).orphans;
         assert_eq!(orphans.len(), 2);
         assert_eq!(orphans[0].latest, "2026-12-18T10:00:00");
-        assert_eq!(restore_orphan(&vault.state, "a.md").expect("obnova"), "a.md");
+        assert_eq!(
+            restore_orphan(&vault.state, "a.md").expect("obnova"),
+            "a.md"
+        );
         assert_eq!(vault.read("a.md"), "verze\n");
         forget_history(&vault.state, "b.md").expect("zapomenutí");
         assert!(note_versions(&vault.state, "b.md").is_empty());

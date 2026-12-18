@@ -895,11 +895,14 @@ fn spellcheck(ctx: &mut ModuleCtx) {
     ctx.setting(spell_languages_setting());
 }
 
+/// Modul k registraci: zakompilovaný (Cargo feature), id a registrace.
+type Compiled = (bool, &'static str, fn(&mut ModuleCtx));
+
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
     // Manifesty (id, název, popis, závislosti) jsou sdílené v `samar_core::BUILTIN_MODULES`;
     // tady je k nim registrace a Cargo feature, kterou jde modul vynechat.
-    let all: [(bool, &str, fn(&mut ModuleCtx)); 48] = [
+    let all: [Compiled; 48] = [
         (cfg!(feature = "word-count"), WORD_COUNT, word_count),
         (cfg!(feature = "tasks"), TASKS, tasks),
         (cfg!(feature = "task-views"), TASK_VIEWS, task_views),
@@ -928,7 +931,11 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
         (cfg!(feature = "highlightr"), HIGHLIGHTR, highlightr),
         (cfg!(feature = "toolbar"), TOOLBAR, no_settings),
         (cfg!(feature = "edit-toolbar"), EDIT_TOOLBAR, no_settings),
-        (cfg!(feature = "selection-toolbar"), SELECTION_TOOLBAR, selection_toolbar),
+        (
+            cfg!(feature = "selection-toolbar"),
+            SELECTION_TOOLBAR,
+            selection_toolbar,
+        ),
         (cfg!(feature = "note-toolbar"), NOTE_TOOLBAR, note_toolbar),
         (cfg!(feature = "emoji"), EMOJI, emoji),
         (cfg!(feature = "link-preview"), LINK_PREVIEW, link_preview),
@@ -939,7 +946,11 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
         (cfg!(feature = "linter"), LINTER, linter),
         (cfg!(feature = "history"), HISTORY, history),
         (cfg!(feature = "meta-edit"), META_EDIT, meta_edit),
-        (cfg!(feature = "note-composer"), NOTE_COMPOSER, note_composer),
+        (
+            cfg!(feature = "note-composer"),
+            NOTE_COMPOSER,
+            note_composer,
+        ),
         (cfg!(feature = "importer"), IMPORTER, importer),
         (cfg!(feature = "scripts"), SCRIPTS, scripts),
         (cfg!(feature = "declarative"), DECLARATIVE, declarative),

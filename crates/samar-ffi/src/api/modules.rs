@@ -101,7 +101,10 @@ mod tests {
         let list = modules(&vault.state);
         assert_eq!(list.len(), samar_core::BUILTIN_MODULES.len());
         assert!(list.iter().all(|m| m.enabled && m.default_enabled));
-        let calendar = list.iter().find(|m| m.id == module_ids::CALENDAR).expect("kalendář");
+        let calendar = list
+            .iter()
+            .find(|m| m.id == module_ids::CALENDAR)
+            .expect("kalendář");
         assert_eq!(calendar.depends, [module_ids::DAILY_NOTES]);
     }
 
@@ -122,9 +125,13 @@ mod tests {
 
         let back = set_module(&vault.state, module_ids::CALENDAR, true, false).expect("modul");
         assert_eq!(back.status, "done");
-        assert!(state_of(&vault, module_ids::CALENDAR) && state_of(&vault, module_ids::DAILY_NOTES));
+        assert!(
+            state_of(&vault, module_ids::CALENDAR) && state_of(&vault, module_ids::DAILY_NOTES)
+        );
         assert_eq!(
-            set_module(&vault.state, "neznámý", true, false).expect("modul").status,
+            set_module(&vault.state, "neznámý", true, false)
+                .expect("modul")
+                .status,
             "unknown"
         );
     }
