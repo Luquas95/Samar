@@ -37,7 +37,25 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 |---|---|---|
 | `opravy-po-revizi` | opravy chyb z auditu a soulad dokumentace s kódem, podrobně v oddílu [Větev `opravy-po-revizi`](#větev-opravy-po-revizi) | přeloženo; `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
+| `issue-270-linter-podle-markdownlint` | linter podle pravidel markdownlint (#270, ADR 0054), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly; ruční test ve skutečném okně neproběhl; nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | implementace začíná |
+
+## Větev `issue-270-linter-podle-markdownlint`
+
+- Linter (`samar_md::lint`, nově složka `lint/`) má 25 pravidel markdownlint s automatickou
+  opravou a výchozími hodnotami markdownlint (ADR 0054): MD004, MD005, MD007, MD009, MD010,
+  MD012, MD018–MD023, MD027, MD029–MD032, MD034, MD037–MD039, MD047, MD049, MD050, MD058.
+  Tabulka `samar_md::RULES` generuje volby v Nastavení → Linter (kód v popisu).
+- Každá úprava se ověří parserem (otisk událostí); co by změnilo význam, se nepoužije. Pravidla
+  se opakují do ustálení (nejvýš 5 průchodů).
+- Staré klíče `[linter]` platí dál; změna výchozího chování: `list-marker` je `consistent`
+  (dřív neměnit), za frontmatterem se před nadpis nevkládá prázdný řádek, nová pravidla jsou
+  zapnutá.
+- Testy: každé pravidlo, syntaxe Obsidianu beze změny, idempotence a zachování nadpisů, odkazů,
+  tagů, úkolů a ID bloků nad celým `fixtures/vault/`, ukázka v `fixtures/vault/Údržba.md`.
+- **Neověřené:** ruční test ve skutečném okně (Ctrl+S s on-save, kurzor, Nastavení → Linter
+  s 25 volbami). MD060 (zarovnání tabulek) není. Kresby `.excalidraw.md` linter upraví jako
+  běžnou poznámku, pokud jsou otevřené v editoru.
 
 ## Větev `opravy-po-revizi`
 
