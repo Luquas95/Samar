@@ -13,7 +13,13 @@ fn clean_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let cleaned: String = base
         .chars()
-        .map(|c| if c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+        .map(|c| {
+            if c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     let cleaned = cleaned.trim().trim_start_matches('.').to_owned();
     if cleaned.is_empty() {
@@ -67,21 +73,34 @@ pub fn import_attachment(
     Ok(StoredAttachmentDto { path, embed })
 }
 
-/// Řádek (od 0) zmínky podle úryvku z indexu: index drží text bez frontmatteru, takže pozice
-/// se hledá znovu v souboru. Nenajde-li se, řádek 0.
-fn mention_line(text: &str, snippet: &str) -> usize {
+/// Řádek (od 0) zmínky: index drží text bez frontmatteru a úryvek může být zkrácený, takže se
+/// zmínka hledá znovu v souboru, nejdřív úryvkem, pak názvem poznámky (bez ohledu na velikost
+/// písmen). Nenajde-li se, řádek 0.
+fn mention_line(text: &str, snippet: &str, name: &str) -> usize {
     let core = snippet.trim_matches(|c: char| c == '…' || c.is_whitespace());
-    if core.is_empty() {
+    if !core.is_empty()
+        && let Some(at) = text.find(core)
+    {
+        return text[..at].matches('\n').count();
+    }
+    let name = name.to_lowercase();
+    if name.is_empty() {
         return 0;
     }
-    text.find(core)
-        .map_or(0, |at| text[..at].matches('\n').count())
+    text.lines()
+        .position(|line| line.to_lowercase().contains(&name))
+        .unwrap_or(0)
 }
 
 /// `unlinkedMentions()`: poznámky, které název poznámky `path` (nebo její alias) zmiňují bez
 /// odkazu.
-pub fn unlinked_mentions(state: &VaultState, path: &str, limit: usize) -> FfiResult<Vec<MentionDto>> {
+pub fn unlinked_mentions(
+    state: &VaultState,
+    path: &str,
+    limit: usize,
+) -> FfiResult<Vec<MentionDto>> {
     let mentions = lock(&state.index).unlinked_mentions(path, limit)?;
+    let name = samar_query::tasks::stem_of(path).to_owned();
     Ok(mentions
         .into_iter()
         .map(|mention| {
@@ -89,7 +108,7 @@ pub fn unlinked_mentions(state: &VaultState, path: &str, limit: usize) -> FfiRes
                 .map(|raw| samar_core::TextFormat::decode(&raw).0)
                 .unwrap_or_default();
             MentionDto {
-                line: mention_line(&text, &mention.snippet),
+                line: mention_line(&text, &mention.snippet, &name),
                 path: mention.path,
                 snippet: mention.snippet,
             }
@@ -119,12 +138,20 @@ mod tests {
         assert_eq!(stored.path, "Přílohy/fotka.png");
         assert_eq!(stored.embed, "![[fotka.png]]");
         assert!(vault.path("Přílohy/fotka.png").is_file());
-        assert!(source.is_file(), "dočasná kopie zůstane pod původním jménem");
+        assert!(
+            source.is_file(),
+            "dočasná kopie zůstane pod původním jménem"
+        );
 
         let again = temp.path().join("fotka.png");
         std::fs::write(&again, b"PNG").expect("zdroj");
-        let second = import_attachment(&vault.state, "Deník/den.md", &again.to_string_lossy(), "fotka.png")
-            .expect("příloha");
+        let second = import_attachment(
+            &vault.state,
+            "Deník/den.md",
+            &again.to_string_lossy(),
+            "fotka.png",
+        )
+        .expect("příloha");
         assert_eq!(second.path, "Přílohy/fotka 1.png");
         assert!(import_attachment(&vault.state, "Deník/den.md", "/neexistuje", "x.png").is_err());
     }
@@ -133,7 +160,10 @@ mod tests {
     fn unlinked_mentions_report_the_line_in_the_file() {
         let vault = TestVault::new(&[
             ("Plán.md", "# Plán\n"),
-            ("b.md", "---\na: 1\n---\núvod\n\nTady se mluví o plán bez odkazu.\n"),
+            (
+                "b.md",
+                "---\na: 1\n---\núvod\n\nTady se mluví o plán bez odkazu.\n",
+            ),
             ("c.md", "Odkaz na [[Plán]].\n"),
         ]);
         crate::api::vault::sync_index(&vault.state, true).expect("index");

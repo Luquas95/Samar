@@ -78,7 +78,11 @@ pub(crate) fn document_marks(lines: &[&str]) -> Vec<Option<LineMarks>> {
     highlighter.update(
         0,
         lines.len(),
-        |index| lines.get(index).map_or_else(String::new, |line| (*line).to_owned()),
+        |index| {
+            lines
+                .get(index)
+                .map_or_else(String::new, |line| (*line).to_owned())
+        },
         |index, marks| {
             if let Some(slot) = analyzed.get_mut(index) {
                 *slot = Some(marks);
@@ -375,12 +379,20 @@ mod tests {
         assert_eq!(level(3), Some(2));
         assert_eq!(level(6), None);
         assert!(
-            result.spans.iter().any(|s| s.start == 0 && s.style == "heading"),
+            result
+                .spans
+                .iter()
+                .any(|s| s.start == 0 && s.style == "heading"),
             "{:?}",
             result.spans
         );
         // Podtržení je značka, ne vodorovná čára.
-        assert!(!result.lines.iter().any(|l| l.line == 4 && l.block.as_deref() == Some("rule")));
+        assert!(
+            !result
+                .lines
+                .iter()
+                .any(|l| l.line == 4 && l.block.as_deref() == Some("rule"))
+        );
     }
 
     #[test]

@@ -236,7 +236,11 @@ impl<'i> Mapper<'i> {
 
     /// Blok kódu v režimu čtení: zvýrazněný (je-li čím), jinak escapovaný text.
     fn reading_code(&self, reading: &Reading<'_>, language: &str, source: &str) -> String {
-        let language = language.split_whitespace().next().unwrap_or("").to_lowercase();
+        let language = language
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_lowercase();
         let body = reading
             .code
             .and_then(|highlight| highlight(&language, source))
@@ -357,7 +361,9 @@ impl<'i> Mapper<'i> {
                         Some(line) => format!(
                             "<input type=\"checkbox\" class=\"task\" data-line=\"{line}\"{checked}>"
                         ),
-                        None => format!("<input type=\"checkbox\" class=\"task\" disabled{checked}>"),
+                        None => {
+                            format!("<input type=\"checkbox\" class=\"task\" disabled{checked}>")
+                        }
                     };
                     out.push(Event::InlineHtml(CowStr::from(html)));
                 }
@@ -428,12 +434,16 @@ impl<'i> Mapper<'i> {
                     };
                     out.push(Event::Text(CowStr::from(format!("{fence}{latex}{fence}"))));
                 }
-                Event::InlineMath(latex) => {
-                    out.push(Event::InlineHtml(CowStr::from(math_html(latex, false, self.math_color()))))
-                }
-                Event::DisplayMath(latex) => {
-                    out.push(Event::InlineHtml(CowStr::from(math_html(latex, true, self.math_color()))))
-                }
+                Event::InlineMath(latex) => out.push(Event::InlineHtml(CowStr::from(math_html(
+                    latex,
+                    false,
+                    self.math_color(),
+                )))),
+                Event::DisplayMath(latex) => out.push(Event::InlineHtml(CowStr::from(math_html(
+                    latex,
+                    true,
+                    self.math_color(),
+                )))),
                 other => out.push(other.clone()),
             }
             i += 1;

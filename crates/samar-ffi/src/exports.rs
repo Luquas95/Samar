@@ -765,7 +765,10 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_noteVersions
 ) -> JString<'local> {
     bridge::json(&mut env, |env| {
         let path = bridge::string(env, &path)?;
-        Ok(api::maintenance::note_versions(&*handle::get(handle)?, &path))
+        Ok(api::maintenance::note_versions(
+            &*handle::get(handle)?,
+            &path,
+        ))
     })
 }
 
@@ -835,7 +838,9 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_modules<'loc
     _class: JClass<'local>,
     handle: jlong,
 ) -> JString<'local> {
-    bridge::json(&mut env, |_env| Ok(api::modules::modules(&*handle::get(handle)?)))
+    bridge::json(&mut env, |_env| {
+        Ok(api::modules::modules(&*handle::get(handle)?))
+    })
 }
 
 #[allow(unsafe_code, non_snake_case)]
@@ -872,7 +877,14 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_readingHtml<
         let path = bridge::string(env, &path)?;
         let text = bridge::string(env, &text)?;
         let today = bridge::string(env, &today)?;
-        api::reading::reading_html(&*handle::get(handle)?, &path, &text, dark, color_argb, &today)
+        api::reading::reading_html(
+            &*handle::get(handle)?,
+            &path,
+            &text,
+            dark,
+            color_argb,
+            &today,
+        )
     })
 }
 

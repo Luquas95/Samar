@@ -463,12 +463,7 @@ pub const BUILTIN: [Manifest; 48] = [
         "Poznámka s kanban-plugin ve frontmatteru se ukáže jako nástěnka.",
         &[],
     ),
-    builtin(
-        ids::TOC,
-        "Obsah",
-        "Blok toc s obsahem poznámky.",
-        &[],
-    ),
+    builtin(ids::TOC, "Obsah", "Blok toc s obsahem poznámky.", &[]),
     builtin(
         ids::MATH,
         "Matematika",
@@ -841,7 +836,10 @@ mod tests {
             }
             assert!(!manifest.name.is_empty() && !manifest.description.is_empty());
         }
-        assert_eq!(builtin_manifest(ids::CALENDAR).map(|m| m.depends), Some(&[ids::DAILY_NOTES][..]));
+        assert_eq!(
+            builtin_manifest(ids::CALENDAR).map(|m| m.depends),
+            Some(&[ids::DAILY_NOTES][..])
+        );
         assert!(builtin_manifest("neznámý").is_none());
     }
 

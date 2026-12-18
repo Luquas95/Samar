@@ -274,7 +274,9 @@ pub(crate) fn recurrence_text(raw: &str) -> Option<String> {
                 MonthDay::Same => base,
                 MonthDay::Day(d) => format!("{base}, {d}. den"),
                 MonthDay::Last => format!("{base}, poslední den"),
-                MonthDay::Weekday(Some(k), wd) => format!("{base}, {k}. {}", weekday_nominative(*wd)),
+                MonthDay::Weekday(Some(k), wd) => {
+                    format!("{base}, {k}. {}", weekday_nominative(*wd))
+                }
                 MonthDay::Weekday(None, wd) => {
                     format!("{base}, poslední {}", weekday_nominative(*wd))
                 }
@@ -306,7 +308,10 @@ mod tests {
             ("every 3 days", "každé 3 dny"),
             ("every 10 days when done", "každých 10 dní, od dokončení"),
             ("every weekday", "každý pracovní den"),
-            ("every week on Monday, Friday", "každý týden v pondělí a pátek"),
+            (
+                "every week on Monday, Friday",
+                "každý týden v pondělí a pátek",
+            ),
             ("every Wednesday", "každý týden ve středu"),
             ("every 2 weeks", "každé 2 týdny"),
             ("every month on the 1st", "každý měsíc, 1. den"),
