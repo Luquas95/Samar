@@ -2297,7 +2297,8 @@ impl EditorState {
     /// Čísla řádků pro sloupec vedle editoru (`editor.line-numbers`): pro viditelné řádky číslo
     /// od jedné a svislý střed jeho prvního vykresleného řádku vůči widgetu; k tomu počet všech
     /// řádků. Zalomený řádek má číslo jen u první části, skryté řádky (sbalené, oddělovač
-    /// tabulky) žádné. Vodorovný posun ani posun širokých bloků svislou polohu nemění.
+    /// tabulky) a nízké řádky bez textu (uzavírací plot vykresleného bloku kódu) žádné.
+    /// Vodorovný posun ani posun širokých bloků svislou polohu nemění.
     pub fn line_numbers(&self) -> (Vec<(usize, f32)>, usize) {
         let normal = self.line_height();
         let mut rows = Vec::new();
@@ -2307,7 +2308,9 @@ impl EditorState {
                 continue;
             }
             previous = Some(run.line_i);
-            if run.line_height < 2.0 {
+            // Skrytý řádek, nebo jen okraj vykresleného bloku (uzavírací plot kódu): číslo by se
+            // tlačilo mezi čísla sousedních řádků.
+            if run.line_height < normal * 0.5 {
                 continue;
             }
             // Řádek s obrázkem nebo vykresleným blokem je vysoký; číslo patří k jeho začátku.
