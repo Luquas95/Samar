@@ -1466,13 +1466,19 @@ fn cyclic_embeds_are_not_typeset_and_show_a_warning() {
     // Embedy v B se hledají od B; cyklus se pozná až podle cesty v odpovědi indexu.
     let wanted = state.wanted_embeds();
     assert_eq!(wanted.len(), 3, "{wanted:?}");
-    assert!(wanted.iter().all(|query| query.from == "B.md"), "{wanted:?}");
+    assert!(
+        wanted.iter().all(|query| query.from == "B.md"),
+        "{wanted:?}"
+    );
     let query = |target: &str| super::EmbedQuery {
         from: "B.md".into(),
         key: embed_key(target),
     };
     // ![[A]] vede zpátky do otevřené Složka/A.md: nesází se a panel ukáže varování.
-    state.set_embed(query("A"), embedded_at("Složka/A.md", "A", "Text A.\n\n![[B]]"));
+    state.set_embed(
+        query("A"),
+        embedded_at("Složka/A.md", "A", "Text A.\n\n![[B]]"),
+    );
     // Poznámka se stejným názvem v jiné složce cyklus není.
     state.set_embed(query("Jiná/A"), embedded_at("Jiná/A.md", "A", "Jiné A."));
     let preview = state.embed_preview(&b).expect("náhled B");
@@ -1486,10 +1492,7 @@ fn cyclic_embeds_are_not_typeset_and_show_a_warning() {
     // Cyklický embed se dál nenačítá.
     assert!(state.wanted_embeds().is_empty());
     // Embed vlastní sekce v C míří do C (hledá se od C).
-    state.set_embed(
-        query("C"),
-        embedded("C", "![[#Cíl]]\n\n## Cíl\nobsah C"),
-    );
+    state.set_embed(query("C"), embedded("C", "![[#Cíl]]\n\n## Cíl\nobsah C"));
     let wanted = state.wanted_embeds();
     assert_eq!(
         wanted,
@@ -1509,7 +1512,10 @@ fn images_inside_an_embed_are_drawn() {
     let (_dir, mut state) = with_image("úvod\n\n![[Plán]]\n\nkonec", 120, 60);
     let key = embed_key("Plán");
     let _ = state.wanted_embeds();
-    state.set_embed(key.clone(), embedded("Plán", "Obrázek:\n\n![[a.png]]\n\nkonec"));
+    state.set_embed(
+        key.clone(),
+        embedded("Plán", "Obrázek:\n\n![[a.png]]\n\nkonec"),
+    );
     let preview = state.embed_preview(&key).expect("náhled embedu");
     let images = preview.image_rects();
     assert_eq!(images.len(), 1, "{images:?}");
@@ -1517,7 +1523,10 @@ fn images_inside_an_embed_are_drawn() {
     assert_eq!((loaded.width, loaded.height), (120, 60));
     assert_eq!((rect.width, rect.height), (120.0, 60.0));
     // Panel je vyšší o obrázek.
-    let (area, _) = embed_rects(&state).into_iter().next().expect("plocha embedu");
+    let (area, _) = embed_rects(&state)
+        .into_iter()
+        .next()
+        .expect("plocha embedu");
     assert!(area.height >= 60.0 + 2.0 * state.line_height(), "{area:?}");
 }
 
