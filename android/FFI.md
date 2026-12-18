@@ -144,10 +144,12 @@ Výjimku je potřeba zapsat jako **dodatek k ADR 0051** (úkol R7 v `PLAN.md`). 
 
 ## Funkce
 
-Celkem **44 funkcí**. Sloupec „Stav“ říká, jak daleko je tělo v Rustu:
+Celkem **61 funkcí**. Sloupec „Stav“ říká, jak daleko je tělo v Rustu:
 
 - **hotové**: tělo je napsané včetně testů v Rustu a sestavené pro arm64-v8a (symbol je v knihovně
   z APK); za běhu na zařízení zatím neověřené.
+- **napsané, nesestavené**: tělo a testy jsou napsané, ještě neprošly sestavením (stav se
+  přepíše po prvním buildu).
 
 Žádná funkce už nevrací `not_implemented` (úkoly R1–R3 hotové 2026-12-17). Kód chyby
 v kontraktu zůstává pro budoucí rozpracované funkce.
@@ -200,9 +202,27 @@ Signatury jsou v Kotlinu a v `exports.rs` hotové pro všechny funkce.
 | 42 | `editorOptions` | ano | `EditorOptions` | hotové |
 | 43 | `homepage` | ano | `string \| null` | hotové |
 | 44 | `newNoteFolder` | ano | `string` | hotové |
+| 45 | `deletedItems` | ano | `DeletedItems` | napsané, nesestavené |
+| 46 | `restoreTrashed` | ano | `string` | napsané, nesestavené |
+| 47 | `purgeTrashed` | ano | – | napsané, nesestavené |
+| 48 | `restoreOrphan` | ano | `string` | napsané, nesestavené |
+| 49 | `forgetHistory` | ano | – | napsané, nesestavené |
+| 50 | `noteVersions` | ano | `NoteVersion[]` | napsané, nesestavené |
+| 51 | `readVersion` | ano | `string` | napsané, nesestavené |
+| 52 | `recordVersion` | ano | `bool` | napsané, nesestavené |
+| 53 | `diffLines` | – | `DiffLine[]` | napsané, nesestavené |
+| 54 | `modules` | ano | `ModuleInfo[]` | napsané, nesestavené |
+| 55 | `setModule` | ano | `ModuleToggle` | napsané, nesestavené |
+| 56 | `readingHtml` | ano | `ReadingHtml` | napsané, nesestavené |
+| 57 | `headings` | – | `NoteHeading[]` | napsané, nesestavené |
+| 58 | `exportHtml` | ano | `string` | napsané, nesestavené |
+| 59 | `exportPdf` | ano | PDF | napsané, nesestavené |
+| 60 | `importAttachment` | ano | `StoredAttachment` | napsané, nesestavené |
+| 61 | `unlinkedMentions` | ano | `Mention[]` | napsané, nesestavené |
 
-Funkce 42–44 přibyly později (popis v oddílu Nastavení); přidání funkcí kontrakt neruší,
-verze zůstává 1 (knihovna a aplikace se vždy dodávají spolu v jednom APK).
+Funkce 42–44 a 45–61 přibyly později (popis v oddílech Nastavení a dál od Koše); přidání funkcí
+kontrakt neruší, verze zůstává 1 (knihovna a aplikace se vždy dodávají spolu v jednom APK).
+Pole `recurrenceText` v `Task` (opakování česky) přibylo se stejným pravidlem.
 
 V popisech níže je „Rust“ funkce v `crates/samar-ffi/src/api/` a „jádro“ funkce v ostatních
 crates, které tělo volá.
@@ -625,7 +645,8 @@ posílá vlastní dotaz, např. `"not done\ngroup by filename\nsort by due"`.
     "path":"denik.md","line":4,"depth":0,"parent":null,"status":" ","statusKind":"todo",
     "title":"Zavolat","text":"- [ ] Zavolat 📅 2026-12-18","display":"Zavolat 📅 2026-12-18",
     "due":"2026-12-18","scheduled":null,"start":null,"created":null,"done":null,
-    "cancelled":null,"priority":null,"recurrence":null,"id":null,"dependsOn":[],"heading":null}]}],
+    "cancelled":null,"priority":null,"recurrence":null,"recurrenceText":null,"id":null,
+    "dependsOn":[],"heading":null}]}],
   "total": 1,
   "errors": [],
   "explain": [],
@@ -635,8 +656,10 @@ posílá vlastní dotaz, např. `"not done\ngroup by filename\nsort by due"`.
 }
 ```
 
-`priority`: 0 je nejnižší, 4 nejvyšší, `null` normální. `errors` jsou chyby dotazu (výsledek je
-pak prázdný). `explain` je vysvětlení dotazu (`explain`).
+`priority`: 0 je nejnižší, 4 nejvyšší, `null` normální. `recurrenceText` je pravidlo opakování
+česky (`every 2 weeks on Monday` → „každé 2 týdny v pondělí“), `null` bez opakování nebo
+u pravidla, které jádro nezná (aplikace pak ukáže `recurrence`). `errors` jsou chyby dotazu
+(výsledek je pak prázdný). `explain` je vysvětlení dotazu (`explain`).
 
 Rust: `tasks::run_query`. Jádro: `samar_query::TaskQuery::parse`/`run`, `Index::tasks`.
 Chyby: `invalid_argument` (datum), `index`.
@@ -858,17 +881,135 @@ je hustota displeje.
 Rust: `render::math`. Jádro: `samar_render::render_math_png`, `MathStyle { display, size,
 color }`. Chyby: `render`, `invalid_argument`.
 
+### Koš a historie verzí
+
+Koš je na Androidu jen `.samar/trash` (koš systému nemá), historie je `.samar/history` jako na
+desktopu. Časy verzí jsou místní `YYYY-MM-DDTHH:MM:SS`, čas smazání v koši UTC s `Z`.
+
+#### 45. `deletedItems(handle): String` → `DeletedItems`
+
+```json
+{"trash":[{"path":"a.md","deleted":"2026-12-18T09:00:00Z","isDir":false}],
+ "orphans":[{"path":"b.md","versions":3,"latest":"2026-12-18T10:00:00"}]}
+```
+
+`trash` od nejnovější, `orphans` = historie poznámek, které už ve vaultu nejsou. Rust:
+`maintenance::deleted_items`. Jádro: `samar_core::deleted::list`, `history::orphans`.
+
+#### 46. `restoreTrashed(handle, path): String` → `string`
+
+Vrátí položku koše na původní místo (obsazené = volný název „Název 1.md“) a vrátí její cestu.
+Chyby: `not_found` (v koši není), `io`.
+
+#### 47. `purgeTrashed(handle, path: String?)`
+
+Smaže položku koše natrvalo; `null` vysype celý koš a zapomene historii všech smazaných poznámek.
+Chyby: `not_found`, `io`.
+
+#### 48. `restoreOrphan(handle, path): String` → `string`
+
+Obnoví smazanou poznámku z poslední verze historie. Jádro: `history::restore_deleted`.
+
+#### 49. `forgetHistory(handle, path)`
+
+Smaže všechny verze poznámky (`history::forget`).
+
+#### 50. `noteVersions(handle, path): String` → `NoteVersion[]`
+
+`[{"time":"2026-12-18T10:00:00","bytes":120}]`, od nejnovější.
+
+#### 51. `readVersion(handle, path, time): String` → `string`
+
+Text verze. Chyby: `invalid_argument` (čas), `not_found` (verze už neexistuje).
+
+#### 52. `recordVersion(handle, path, previous: String?, text, now): String` → `bool`
+
+Volá se po úspěšném `saveNote`. Uloží verzi, je-li zapnutý modul `history` a od poslední verze
+uplynul `[history] interval`; `previous` je text na disku před uložením (bez dřívější verze se
+uloží i on, o sekundu dřív). `now` posílá Kotlin (jádro hodiny nečte). Vrací, zda vznikla verze.
+Jádro: `history::record`, `VaultConfig::history`.
+
+#### 53. `diffLines(old, new): String` → `DiffLine[]`
+
+`[{"kind":"same","text":"a"},{"kind":"removed","text":"b"},{"kind":"added","text":"B"}]`.
+Jádro: `history::diff`.
+
+### Moduly
+
+Seznam a závislosti vestavěných modulů jsou v `samar_core::BUILTIN_MODULES`, sdílené
+s desktopem (ADR 0009). Stav je v `[modules]` nastavení vaultu, takže platí na obou.
+
+#### 54. `modules(handle): String` → `ModuleInfo[]`
+
+`[{"id":"calendar","name":"Kalendář","description":"…","depends":["daily-notes"],"enabled":true,
+"defaultEnabled":true}]` v pořadí Nastavení. `enabled` počítá se závislostmi (vypnutá
+závislost vypne i závislý modul).
+
+#### 55. `setModule(handle, id, enabled: Boolean, force: Boolean): String` → `ModuleToggle`
+
+`{"status":"done","changed":["calendar","daily-notes"],"dependents":[],"warnings":[]}`.
+Zapnutí zapne i závislosti. Vypnutí modulu, na kterém závisí jiné zapnuté, bez `force` nic
+nezmění a vrátí `"status":"needs-confirmation"` s `dependents`; s `force` je vypne také.
+Neznámé id = `"unknown"`. Zápis: `samar_core::write_module`, pak znovu načtené nastavení.
+Chyby: `config`.
+
+### Čtení, osnova a export
+
+#### 56. `readingHtml(handle, path, text, dark: Boolean, colorArgb: Int, today): String` → `ReadingHtml`
+
+`{"html":"<h1 data-line=\"0\">…"}`: fragment HTML pro režim čtení (styl a skript přidá
+aplikace). Vlastní bloky se rozbalí jako v exportu (`toc`, `tasks` s dneškem `today`, `math`,
+embedy poznámek do hloubky 3); bloky vypnutých modulů zůstanou upozorněním se zdrojem.
+Klikací prvky:
+
+- wikilink `<a class="internal-link" href="samar-wiki:<cíl>">`, odkaz do vaultu
+  `samar-md:<cíl>`, tag `<a class="tag" href="samar-tag:<tag>">` (cíl zakódovaný jako v URL),
+- úkol `<input type="checkbox" class="task" data-line="N">` (`N` = řádek v `text`),
+- nadpis `<hN data-line="N">` (skok z osnovy).
+
+Kód je zvýrazněný (`<span class="tok-keyword">` …, stejná pravidla jako editor), diagramy jsou
+SVG (AMOLED při `dark`), vzorce PNG v barvě `colorArgb`. Rust: `reading::reading_html`.
+Jádro: `samar_render::export::to_reading_html`, `expand_blocks`.
+
+#### 57. `headings(text): String` → `NoteHeading[]`
+
+`[{"line":3,"level":1,"text":"Úvod"}]` pro osnovu. Jádro: `samar_md::parse`.
+
+#### 58. `exportHtml(handle, path, text, today): String` → `string`
+
+Samostatný světlý dokument HTML s vloženými obrázky (export jako na desktopu, titulek = první
+nadpis, jinak název souboru). Jádro: `export::to_html_document`.
+
+#### 59. `exportPdf(handle, path, text, today): ByteArray`
+
+PDF (sazba typst), bloky rozbalené jako u 58. Chyby: `render`.
+
+### Přílohy a zmínky
+
+#### 60. `importAttachment(handle, notePath, sourcePath, fileName): String` → `StoredAttachment`
+
+Zkopíruje soubor `sourcePath` (dočasná kopie, kterou aplikace vytvoří ze `content://`) do
+složky příloh poznámky (`[attachments] folder`) pod jménem `fileName` (bez složek; obsazené =
+„jméno 1.png“). `{"path":"Přílohy/fotka.png","embed":"![[fotka.png]]"}`, tvar embedu podle
+nastavení odkazů. Dočasný soubor může jádro přejmenovat; aplikace ho pak smaže. Chyby:
+`invalid_argument` (zdroj neexistuje), `io`, `outside_vault`.
+
+#### 61. `unlinkedMentions(handle, path, limit: Int): String` → `Mention[]`
+
+`[{"path":"b.md","line":5,"snippet":"…mluví o plán bez odkazu."}]`: poznámky, které název
+(nebo alias) zmiňují bez odkazu. Jádro: `Index::unlinked_mentions`. Chyby: `index`.
+
 ## Obálky v Kotlinu
 
 | Soubor | Obsah |
 |---|---|
-| `core/SamarCore.kt` | 44× `@JvmStatic external fun`, `CONTRACT_VERSION`, `System.loadLibrary` |
+| `core/SamarCore.kt` | 61× `@JvmStatic external fun`, `CONTRACT_VERSION`, `System.loadLibrary` |
 | `core/Models.kt` | datové třídy pro všechny tvary JSON (`@Serializable`) |
 | `core/SamarException.kt` | `SamarException`, `ErrorCode` |
 | `core/CoreJson.kt` | instance `Json`, `CoreDates` (formáty dat) |
 | `core/CoreCall.kt` | `coreCall` (dispečer + sjednocení chyb), `decode` |
 | `core/VaultRepository.kt` | funkce s handle jako `suspend` na `Dispatchers.IO` |
-| `core/CoreTools.kt` | funkce bez vaultu (`highlight`, `properties`, vykreslení, `syncRun`) |
+| `core/CoreTools.kt` | funkce bez vaultu (`highlight`, `properties`, `headings`, `diffLines`, vykreslení, `syncRun`) |
 | `core/VaultManager.kt` | jediný otevřený vault (`StateFlow`), umístění indexu a `config.toml` |
 
 Obrazovky `SamarCore` přímo nevolají, jen přes `VaultRepository` a `CoreTools`.

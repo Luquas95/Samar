@@ -404,6 +404,8 @@ pub struct TaskDto {
     /// 0 = nejnižší, 4 = nejvyšší; `null` = normální.
     pub priority: Option<u8>,
     pub recurrence: Option<String>,
+    /// Opakování česky („každý den“); `null` bez opakování nebo s neznámým pravidlem.
+    pub recurrence_text: Option<String>,
     pub id: Option<String>,
     pub depends_on: Vec<String>,
     pub heading: Option<String>,
@@ -538,4 +540,109 @@ pub struct SyncReportDto {
     /// Smazání čekající na potvrzení (poslat zpět v `confirmedDeletes`).
     pub held_deletes: Vec<String>,
     pub trash_removed: usize,
+}
+
+/// Položka koše (`deletedItems()`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashItemDto {
+    /// Původní cesta od kořene vaultu.
+    pub path: String,
+    /// Čas smazání v UTC (`YYYY-MM-DDTHH:MM:SSZ`), `null` = neznámý.
+    pub deleted: Option<String>,
+    pub is_dir: bool,
+}
+
+/// Historie smazané poznámky (`deletedItems()`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrphanHistoryDto {
+    pub path: String,
+    pub versions: usize,
+    /// Čas poslední verze (místní, `YYYY-MM-DDTHH:MM:SS`).
+    pub latest: String,
+}
+
+/// `deletedItems()`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedItemsDto {
+    pub trash: Vec<TrashItemDto>,
+    pub orphans: Vec<OrphanHistoryDto>,
+}
+
+/// Verze poznámky v historii (`noteVersions()`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteVersionDto {
+    /// Místní čas `YYYY-MM-DDTHH:MM:SS`, klíč pro `readVersion()`.
+    pub time: String,
+    pub bytes: u64,
+}
+
+/// Řádek rozdílu (`diffLines()`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLineDto {
+    /// `same`, `added`, `removed`.
+    pub kind: String,
+    pub text: String,
+}
+
+/// Vestavěný modul se stavem (`modules()`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleInfoDto {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub depends: Vec<String>,
+    pub enabled: bool,
+    pub default_enabled: bool,
+}
+
+/// `setModule()`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleToggleDto {
+    /// `done`, `needs-confirmation`, `unknown`.
+    pub status: String,
+    /// Moduly, jejichž stav se změnil (u `done`).
+    pub changed: Vec<String>,
+    /// Zapnuté moduly, které by vypnutí vypnulo také (u `needs-confirmation`).
+    pub dependents: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// `readingHtml()`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadingHtmlDto {
+    pub html: String,
+}
+
+/// Nadpis poznámky (`headings()`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeadingDto {
+    pub line: usize,
+    pub level: u8,
+    pub text: String,
+}
+
+/// `importAttachment()`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredAttachmentDto {
+    pub path: String,
+    pub embed: String,
+}
+
+/// Nepropojená zmínka (`unlinkedMentions()`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MentionDto {
+    pub path: String,
+    pub line: usize,
+    pub snippet: String,
 }

@@ -40,6 +40,21 @@ impl TestVault {
         std::fs::write(self.root.join(path), text).expect("zápis");
     }
 
+    /// Absolutní cesta souboru ve vaultu.
+    pub fn path(&self, path: &str) -> PathBuf {
+        self.root.join(path)
+    }
+
+    /// Zapíše nastavení vaultu (`.samar/config.toml`) a znovu ho načte.
+    pub fn configure(&self, toml: &str) {
+        let file = self.state.vault.config_file();
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).expect("složka nastavení");
+        }
+        std::fs::write(&file, toml).expect("nastavení");
+        self.state.reload_config();
+    }
+
     pub fn read(&self, path: &str) -> String {
         std::fs::read_to_string(self.root.join(path)).expect("čtení")
     }

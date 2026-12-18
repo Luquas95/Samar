@@ -166,6 +166,7 @@ pub fn run_query(
                     cancelled: task.cancelled.clone(),
                     priority: task.priority,
                     recurrence: task.recurrence.clone(),
+                    recurrence_text: task.recurrence.as_deref().and_then(recurrence_text),
                     id: task.id.clone(),
                     depends_on: task.depends_on.clone(),
                     heading: task.heading.clone(),
@@ -188,10 +189,137 @@ pub fn run_query(
     })
 }
 
+/// Tvar podstatného jména podle počtu: 1, 2–4, 5 a víc.
+fn plural<'a>(n: u32, one: &'a str, few: &'a str, many: &'a str) -> &'a str {
+    match n {
+        1 => one,
+        2..=4 => few,
+        _ => many,
+    }
+}
+
+/// „každý den“, „každé 2 týdny“, „každých 5 dní“.
+fn every(n: u32, one: &str, few: &str, many: &str) -> String {
+    match n {
+        1 => format!("každý {one}"),
+        2..=4 => format!("každé {n} {}", plural(n, one, few, many)),
+        _ => format!("každých {n} {many}"),
+    }
+}
+
+/// Den v týdnu ve 4. pádě („v pondělí, v sobotu“).
+fn weekday_accusative(day: chrono::Weekday) -> &'static str {
+    use chrono::Weekday::{Fri, Mon, Sat, Sun, Thu, Tue, Wed};
+    match day {
+        Mon => "pondělí",
+        Tue => "úterý",
+        Wed => "středu",
+        Thu => "čtvrtek",
+        Fri => "pátek",
+        Sat => "sobotu",
+        Sun => "neděli",
+    }
+}
+
+/// Den v týdnu v 1. pádě („2. úterý“, „poslední pátek“).
+fn weekday_nominative(day: chrono::Weekday) -> &'static str {
+    use chrono::Weekday::{Fri, Mon, Sat, Sun, Thu, Tue, Wed};
+    match day {
+        Mon => "pondělí",
+        Tue => "úterý",
+        Wed => "středa",
+        Thu => "čtvrtek",
+        Fri => "pátek",
+        Sat => "sobota",
+        Sun => "neděle",
+    }
+}
+
+/// Výčet „a, b a c“.
+fn listing(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [head @ .., last] => format!("{} a {last}", head.join(", ")),
+    }
+}
+
+/// Opakování úkolu (`every 2 weeks on Monday when done`) česky („každé 2 týdny v pondělí, od
+/// dokončení“); `None`, není-li to platné pravidlo (aplikace pak ukáže původní text).
+pub(crate) fn recurrence_text(raw: &str) -> Option<String> {
+    use samar_md::{MonthDay, Recurrence, Unit};
+    let rule = Recurrence::parse(raw)?;
+    let n = rule.every;
+    let mut text = match &rule.unit {
+        Unit::Day => every(n, "den", "dny", "dní"),
+        Unit::Weekday => "každý pracovní den".to_owned(),
+        Unit::Week(days) => {
+            let base = every(n, "týden", "týdny", "týdnů");
+            if days.is_empty() {
+                base
+            } else {
+                let names: Vec<&str> = days.iter().map(|d| weekday_accusative(*d)).collect();
+                // „ve středu“, jinak „v pondělí“.
+                let preposition = if days.first() == Some(&chrono::Weekday::Wed) {
+                    "ve"
+                } else {
+                    "v"
+                };
+                format!("{base} {preposition} {}", listing(&names))
+            }
+        }
+        Unit::Month(day) => {
+            let base = every(n, "měsíc", "měsíce", "měsíců");
+            match day {
+                MonthDay::Same => base,
+                MonthDay::Day(d) => format!("{base}, {d}. den"),
+                MonthDay::Last => format!("{base}, poslední den"),
+                MonthDay::Weekday(Some(k), wd) => format!("{base}, {k}. {}", weekday_nominative(*wd)),
+                MonthDay::Weekday(None, wd) => {
+                    format!("{base}, poslední {}", weekday_nominative(*wd))
+                }
+            }
+        }
+        Unit::Year(day) => {
+            let base = every(n, "rok", "roky", "let");
+            match day {
+                Some((month, day)) => format!("{base}, {day}. {month}."),
+                None => base,
+            }
+        }
+    };
+    if rule.when_done {
+        text.push_str(", od dokončení");
+    }
+    Some(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::TestVault;
+
+    #[test]
+    fn recurrence_is_described_in_czech() {
+        let cases = [
+            ("every day", "každý den"),
+            ("every 3 days", "každé 3 dny"),
+            ("every 10 days when done", "každých 10 dní, od dokončení"),
+            ("every weekday", "každý pracovní den"),
+            ("every week on Monday, Friday", "každý týden v pondělí a pátek"),
+            ("every Wednesday", "každý týden ve středu"),
+            ("every 2 weeks", "každé 2 týdny"),
+            ("every month on the 1st", "každý měsíc, 1. den"),
+            ("every month on the last", "každý měsíc, poslední den"),
+            ("every month on the 2nd Tuesday", "každý měsíc, 2. úterý"),
+            ("every year on January 5", "každý rok, 5. 1."),
+            ("every 5 years", "každých 5 let"),
+        ];
+        for (raw, czech) in cases {
+            assert_eq!(recurrence_text(raw).as_deref(), Some(czech), "{raw}");
+        }
+        assert_eq!(recurrence_text("whenever"), None);
+    }
 
     #[test]
     fn tasks_toggle_in_text_and_in_files() {
