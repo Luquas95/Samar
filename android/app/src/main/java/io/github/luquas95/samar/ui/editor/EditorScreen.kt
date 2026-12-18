@@ -479,7 +479,6 @@ internal fun EditorScreen(
                                         onScrollConsumed = viewModel::consumeReadingScroll,
                                         onAction = viewModel::onReadingAction,
                                         modifier = Modifier.fillMaxSize(),
-                                        baseUrl = viewModel.vaultRoot?.let { File(it).toURI().toString() },
                                     )
                                 }
                             }
