@@ -126,6 +126,10 @@ pub trait Module {
 }
 ```
 
+- Manifesty vestavěných modulů (id, název, popis, závislosti) jsou v `samar_core::BUILTIN_MODULES`
+  (`samar-core/src/module.rs`, id v `samar_core::module_ids`), aby je sdílel desktop i Android
+  (`samar-ffi`, funkce `modules` a `setModule`). Desktop k nim v `builtin()` přidá registraci
+  a Cargo feature; Android používá `manifest_registry()` bez registrací.
 - Trait `samar_core::Module` má dnes jedinou implementaci, `Builtin` (`samar-core/src/module.rs`):
   manifest a čistá funkce `register`. `init` a `shutdown` jsou prázdné, žádný modul nemá vlastní
   stav ani inicializaci.
@@ -161,7 +165,7 @@ statblock = false    # vypnuto: blok ```statblock se zobrazí jako kód
 
 ### Seznam modulů
 
-Podle registru `builtin()` v `samar-app/src/app/modules.rs` (48 modulů, všechny výchozí zapnuté).
+Podle `samar_core::BUILTIN_MODULES` a registru `builtin()` v `samar-app/src/app/modules.rs` (48 modulů, všechny výchozí zapnuté).
 Sloupec „Volby“ jsou klíče v `config.toml`; volby označené † platí jen z globálního nastavení
 (`modules::global_only`, viz [Nastavení](#nastavení)).
 
@@ -1076,7 +1080,7 @@ Rozhodnutí v [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) (včetn�
 2026-12-17). Nahradí dnešní Android v Icedu (`packaging/android/`, ADR 0041, 0042).
 
 - **`crates/samar-ffi`:** knihovna `libsamar_ffi.so` (`cdylib`) pro aplikaci v Kotlinu. Hrubé API
-  přes JNI (crate `jni`): 44 funkcí s řetězci a čísly, složitější výsledky jako JSON. Nezávisí na
+  přes JNI (crate `jni`): 61 funkcí s řetězci a čísly, složitější výsledky jako JSON. Nezávisí na
   Icedu ani na `samar-app`, jen na crates jádra (`samar-core`, `samar-md`, `samar-index`,
   `samar-query`, `samar-template`, `samar-sync`, `samar-render`).
   - `exports.rs`: exporty `Java_io_github_luquas95_samar_core_SamarCore_*`, jediné místo

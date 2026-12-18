@@ -360,6 +360,392 @@ impl Registry {
     }
 }
 
+/// Id vestavěných modulů: klíče v `[modules]` v `config.toml` (ADR 0009). Sdílí je desktop
+/// (`samar-app`) i Android (`samar-ffi`).
+pub mod ids {
+    pub const WORD_COUNT: &str = "word-count";
+    pub const TASKS: &str = "tasks";
+    pub const TASK_VIEWS: &str = "task-views";
+    pub const TIME: &str = "time";
+    pub const KANBAN: &str = "kanban";
+    pub const TOC: &str = "toc";
+    pub const MATH: &str = "math";
+    pub const MERMAID: &str = "mermaid";
+    pub const COLUMNS: &str = "columns";
+    pub const TIMELINE: &str = "timeline";
+    pub const STATBLOCK: &str = "statblock";
+    pub const MAP: &str = "map";
+    pub const SYNC: &str = "sync";
+    pub const AGENT: &str = "agent";
+    pub const JIRA: &str = "jira";
+    pub const MEDIA_IMPORT: &str = "media-import";
+    pub const CANVAS: &str = "canvas";
+    pub const EXCALIDRAW: &str = "excalidraw";
+    pub const DRAWIO: &str = "drawio";
+    pub const READER: &str = "reader";
+    pub const GRAPH: &str = "graph";
+    pub const OUTLINE: &str = "outline";
+    pub const PROPERTIES: &str = "properties";
+    pub const TAGS: &str = "tags";
+    pub const TABLES: &str = "tables";
+    pub const HIGHLIGHTR: &str = "highlightr";
+    pub const TOOLBAR: &str = "toolbar";
+    pub const EDIT_TOOLBAR: &str = "edit-toolbar";
+    pub const SELECTION_TOOLBAR: &str = "selection-toolbar";
+    pub const NOTE_TOOLBAR: &str = "note-toolbar";
+    pub const EMOJI: &str = "emoji";
+    pub const LINK_PREVIEW: &str = "link-preview";
+    pub const FOLDER_NOTES: &str = "folder-notes";
+    pub const TEMPLATES: &str = "templates";
+    pub const DAILY_NOTES: &str = "daily-notes";
+    pub const CALENDAR: &str = "calendar";
+    pub const LINTER: &str = "linter";
+    pub const HISTORY: &str = "history";
+    pub const META_EDIT: &str = "meta-edit";
+    pub const NOTE_COMPOSER: &str = "note-composer";
+    pub const IMPORTER: &str = "importer";
+    pub const SCRIPTS: &str = "scripts";
+    pub const DECLARATIVE: &str = "declarative";
+    pub const EXTENSIONS: &str = "extensions";
+    pub const ZOOM: &str = "zoom";
+    pub const FOLDING: &str = "folding";
+    pub const SPELLCHECK: &str = "spellcheck";
+    pub const EXPORT: &str = "export";
+}
+
+/// Manifest vestavěného modulu (ve výchozím stavu zapnutý).
+const fn builtin(
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    depends: &'static [&'static str],
+) -> Manifest {
+    Manifest {
+        id,
+        name,
+        description,
+        depends,
+        default_enabled: true,
+    }
+}
+
+/// Všechny vestavěné moduly v pořadí, v jakém je ukazuje Nastavení: id, název, popis
+/// a závislosti. Desktop k manifestům přidává registraci (příkazy, panely, bloky, Cargo feature
+/// pro vynechání při kompilaci), Android je jen zapíná a vypíná (`samar-ffi`).
+pub const BUILTIN: [Manifest; 48] = [
+    builtin(
+        ids::WORD_COUNT,
+        "Počet slov",
+        "Počet slov a znaků poznámky (nebo výběru) ve stavovém řádku.",
+        &[],
+    ),
+    builtin(
+        ids::TASKS,
+        "Úkoly",
+        "Stavy, opakování, dialog úkolu, odložení, priorita a blok tasks s dotazem. Vlastní stavy: [[tasks.status]] v config.toml.",
+        &[],
+    ),
+    builtin(
+        ids::TASK_VIEWS,
+        "Pohledy na úkoly",
+        "Tab Úkoly: seznam, kanban, kalendář a agenda úkolů celého vaultu.",
+        &[ids::TASKS],
+    ),
+    builtin(
+        ids::TIME,
+        "Čas",
+        "Pomodoro a měření času u úkolů se souhrny za den a týden.",
+        &[ids::TASKS, ids::TASK_VIEWS],
+    ),
+    builtin(
+        ids::KANBAN,
+        "Nástěnka Kanban",
+        "Poznámka s kanban-plugin ve frontmatteru se ukáže jako nástěnka.",
+        &[],
+    ),
+    builtin(
+        ids::TOC,
+        "Obsah",
+        "Blok toc s obsahem poznámky.",
+        &[],
+    ),
+    builtin(
+        ids::MATH,
+        "Matematika",
+        "Vzorce `$…$` a `$$…$$` se vysází (LaTeX přes typst) a vykreslí na místě.",
+        &[],
+    ),
+    builtin(
+        ids::MERMAID,
+        "Mermaid",
+        "Diagramy ` ```mermaid ` se vykreslí nativně (flowchart, sequence, class, ER, C4, architecture, state, pie, gantt, timeline, mindmap).",
+        &[],
+    ),
+    builtin(
+        ids::COLUMNS,
+        "Sloupce",
+        "Blok ` ```columns ` rozloží obsah do sloupců vedle sebe (oddělovač `---`).",
+        &[],
+    ),
+    builtin(
+        ids::TIMELINE,
+        "Časová osa",
+        "Blok ` ```timeline ` vykreslí osu událostí (`- [2004-02-04] Událost`).",
+        &[],
+    ),
+    builtin(
+        ids::STATBLOCK,
+        "Statblock",
+        "Blok ` ```statblock ` vykreslí kartu příšery z YAML (D&D 5e a další systémy).",
+        &[],
+    ),
+    builtin(
+        ids::MAP,
+        "Mapa",
+        "Blok ` ```map `: mapa poznámek se souřadnicemi (OpenStreetMap) a mapy s vlastním obrázkem jako podkladem.",
+        &[ids::SCRIPTS],
+    ),
+    builtin(
+        ids::SYNC,
+        "Synchronizace",
+        "Synchronizace vaultu přes WebDAV (Nextcloud): podle hashů a časů, slučování změn, kopie při konfliktu, běh na pozadí a volitelné šifrování. Vyžaduje nastavení v globálním konfiguračním souboru.",
+        &[],
+    ),
+    builtin(
+        ids::AGENT,
+        "AI agent",
+        "Panel s AI agentem (Claude Code, Codex, OpenCode) s vaultem jako pracovním adresářem a úprava výběru agentem. Spouští program z globálního nastavení.",
+        &[],
+    ),
+    builtin(
+        ids::JIRA,
+        "Jira",
+        "Blok ` ```jira `: stav úkolu (key) nebo výsledek dotazu JQL z Jira Cloud. Vyžaduje přihlášení v globálním nastavení.",
+        &[ids::SCRIPTS],
+    ),
+    builtin(
+        ids::MEDIA_IMPORT,
+        "Import médií",
+        "Tab Média: hledání filmů, seriálů, hudby a her ve veřejných službách a vytvoření poznámky. Vyžaduje povolení sítě v globálním nastavení.",
+        &[],
+    ),
+    builtin(
+        ids::CANVAS,
+        "Plátno",
+        "Soubory .canvas (JSON Canvas, formát Obsidianu): nekonečné plátno s kartami poznámek, textu a odkazů, šipkami a skupinami.",
+        &[],
+    ),
+    builtin(
+        ids::EXCALIDRAW,
+        "Excalidraw",
+        "Čtení a kreslení souborů .excalidraw a .excalidraw.md (včetně stlačených kreseb pluginu Excalidraw).",
+        &[],
+    ),
+    builtin(
+        ids::DRAWIO,
+        "draw.io",
+        "Zobrazení a úprava diagramů .drawio a .drawio.svg.",
+        &[],
+    ),
+    builtin(
+        ids::READER,
+        "Čtečka",
+        "Čtení PDF a EPUB s anotacemi uloženými v Markdownu vedle dokumentu.",
+        &[],
+    ),
+    builtin(
+        ids::GRAPH,
+        "Graf",
+        "Tab Graf: globální a lokální graf odkazů (filtry, barvy podle tagu nebo složky, rozbalování sousedů) a radar poznámek podle témat a priority.",
+        &[],
+    ),
+    builtin(
+        ids::OUTLINE,
+        "Osnova",
+        "Záložka Osnova v pravém panelu: nadpisy poznámky.",
+        &[],
+    ),
+    builtin(
+        ids::PROPERTIES,
+        "Vlastnosti",
+        "Záložka Vlastnosti: editor frontmatteru s typy.",
+        &[],
+    ),
+    builtin(
+        ids::TAGS,
+        "Tagy",
+        "Záložka Tagy: strom tagů, poznámky tagu, přejmenování a sloučení tagů.",
+        &[],
+    ),
+    builtin(
+        ids::TABLES,
+        "Tabulky",
+        "Příkazy tabulek (Advanced Tables): řádky, sloupce, zarovnání, vzorce.",
+        &[],
+    ),
+    builtin(
+        ids::HIGHLIGHTR,
+        "Barevné zvýraznění",
+        "Zvýraznění a barva textu výběru (Highlightr), Alt+Shift+1–4.",
+        &[],
+    ),
+    builtin(
+        ids::TOOLBAR,
+        "Lišta nástrojů",
+        "Horní lišta: panely, historie, nová poznámka, hledání, příkazy, režim \
+                     editoru, rozdělení a nastavení.",
+        &[],
+    ),
+    builtin(
+        ids::EDIT_TOOLBAR,
+        "Editační lišta",
+        "Lišta pod editorem: vrátit, znovu, tučně, kurzíva, nadpis, odrážka, úkol, \
+                     odkaz, kód a tabulka (na dotykovém zařízení i schránka).",
+        &[],
+    ),
+    builtin(
+        ids::SELECTION_TOOLBAR,
+        "Lišta nad výběrem",
+        "Plovoucí formátovací lišta nad vybraným textem.",
+        &[],
+    ),
+    builtin(
+        ids::NOTE_TOOLBAR,
+        "Lišta poznámky",
+        "Lišta nad editorem z [[toolbar.item]] v config.toml.",
+        &[],
+    ),
+    builtin(
+        ids::EMOJI,
+        "Emoji",
+        "Doplňování emoji po dvojtečce a výběr emoji.",
+        &[],
+    ),
+    builtin(
+        ids::LINK_PREVIEW,
+        "Náhled odkazu",
+        "Náhled obsahu odkazu po najetí myší.",
+        &[],
+    ),
+    builtin(
+        ids::FOLDER_NOTES,
+        "Poznámky složek",
+        "Klik na složku otevře její poznámku (Folder Note).",
+        &[],
+    ),
+    builtin(
+        ids::TEMPLATES,
+        "Šablony",
+        "Šablony v .samar/templates: proměnné, otázky, JS. Šablona podle složky: [[templates.rule]] v config.toml.",
+        &[],
+    ),
+    builtin(
+        ids::DAILY_NOTES,
+        "Denní poznámky",
+        "Denní, týdenní a měsíční poznámky: cesta s datem a šablona.",
+        &[],
+    ),
+    builtin(
+        ids::CALENDAR,
+        "Kalendář",
+        "Záložka Kalendář v pravém panelu: denní, týdenní a měsíční poznámky.",
+        &[ids::DAILY_NOTES],
+    ),
+    builtin(
+        ids::LINTER,
+        "Linter",
+        "Pravidla formátování podle markdownlint z [linter], úprava při uložení (Ctrl+S).",
+        &[],
+    ),
+    builtin(
+        ids::HISTORY,
+        "Historie verzí",
+        "Lokální verze poznámek v .samar/history a jejich obnovení (File recovery).",
+        &[],
+    ),
+    builtin(
+        ids::META_EDIT,
+        "Úprava vlastností",
+        "Rychlá a hromadná změna frontmatteru (MetaEdit).",
+        &[],
+    ),
+    builtin(
+        ids::NOTE_COMPOSER,
+        "Skládání poznámek",
+        "Sloučit poznámky, extrahovat výběr, rozdělit poznámku (Note composer).",
+        &[],
+    ),
+    builtin(
+        ids::IMPORTER,
+        "Import JSON/CSV",
+        "Záznamy z JSON nebo CSV jako poznámky podle šablony.",
+        &[],
+    ),
+    builtin(
+        ids::SCRIPTS,
+        "Skripty",
+        "Bloky samar-js: JavaScript (QuickJS) nad poznámkami a úkoly vaultu.",
+        &[],
+    ),
+    builtin(
+        ids::DECLARATIVE,
+        "Deklarativní bloky",
+        "Bloky query, base, progress, heatmap a button bez psaní JS; čte i bloky dataview a dataviewjs z Obsidianu.",
+        &[ids::SCRIPTS],
+    ),
+    builtin(
+        ids::EXTENSIONS,
+        "Rozšíření",
+        "Wasm rozšíření z .samar/extensions: vlastní bloky, oprávnění v [extensions].",
+        &[ids::SCRIPTS],
+    ),
+    builtin(
+        ids::ZOOM,
+        "Zoom textu",
+        "Velikost písma editoru: Ctrl+kolečko, Ctrl+=, Ctrl+- a Ctrl+0.",
+        &[],
+    ),
+    builtin(
+        ids::FOLDING,
+        "Skládání",
+        "Sbalení nadpisu s jeho sekcí a položky seznamu s vnořenými položkami.",
+        &[],
+    ),
+    builtin(
+        ids::SPELLCHECK,
+        "Kontrola pravopisu",
+        "Podtržení neznámých slov a návrhy v kontextovém menu (Hunspell v systému).",
+        &[],
+    ),
+    builtin(
+        ids::EXPORT,
+        "Export a tisk",
+        "Export poznámky do PDF a HTML, kopírování jako HTML a tisk přes PDF.",
+        &[],
+    ),
+];
+
+/// Manifest vestavěného modulu podle id.
+pub fn builtin_manifest(id: &str) -> Option<&'static Manifest> {
+    BUILTIN.iter().find(|manifest| manifest.id == id)
+}
+
+/// Registr všech vestavěných modulů bez registrací (jen manifesty), pro zapínání a vypínání
+/// mimo desktop (Android). Stav podle konfigurace nastaví [`Registry::configure`].
+pub fn manifest_registry() -> Registry {
+    Registry::new(
+        BUILTIN
+            .iter()
+            .map(|manifest| {
+                Box::new(Builtin {
+                    manifest: *manifest,
+                    register: |_| {},
+                }) as Box<dyn Module>
+            })
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,5 +829,34 @@ mod tests {
         );
         assert_eq!(reg.owner_of_action("a-run"), Some("a"));
         assert_eq!(reg.set_enabled("zzz", true, false), Toggle::Unknown);
+    }
+
+    #[test]
+    fn builtin_manifests_have_unique_ids_and_known_dependencies() {
+        let ids: BTreeSet<&str> = BUILTIN.iter().map(|m| m.id).collect();
+        assert_eq!(ids.len(), BUILTIN.len());
+        for manifest in &BUILTIN {
+            for dependency in manifest.depends {
+                assert!(ids.contains(dependency), "{} → {dependency}", manifest.id);
+            }
+            assert!(!manifest.name.is_empty() && !manifest.description.is_empty());
+        }
+        assert_eq!(builtin_manifest(ids::CALENDAR).map(|m| m.depends), Some(&[ids::DAILY_NOTES][..]));
+        assert!(builtin_manifest("neznámý").is_none());
+    }
+
+    #[test]
+    fn the_manifest_registry_follows_the_configuration_and_dependencies() {
+        let mut registry = manifest_registry();
+        let config = BTreeMap::from([(ids::DAILY_NOTES.to_owned(), false)]);
+        registry.configure(&config);
+        assert!(!registry.is_enabled(ids::DAILY_NOTES));
+        // Kalendář závisí na denních poznámkách: s vypnutou závislostí zůstane vypnutý.
+        assert!(!registry.is_enabled(ids::CALENDAR));
+        assert!(registry.is_enabled(ids::TASKS));
+        assert_eq!(
+            registry.set_enabled(ids::CALENDAR, true, false),
+            Toggle::Done(vec![ids::CALENDAR, ids::DAILY_NOTES])
+        );
     }
 }

@@ -13,79 +13,64 @@
 //! funkce ukazuje (`app/bars.rs`).
 
 use samar_core::settings::{Kind, Setting, Value};
-use samar_core::{Builtin, Manifest, Module, ModuleCtx, ModuleEvent, Period, Registry, Toggle};
+use samar_core::{Builtin, Module, ModuleCtx, ModuleEvent, Period, Registry, Toggle};
 
 use super::Samar;
 
-pub(crate) const WORD_COUNT: &str = "word-count";
-pub(crate) const TASKS: &str = "tasks";
-pub(crate) const TASK_VIEWS: &str = "task-views";
-pub(crate) const TIME: &str = "time";
-pub(crate) const KANBAN: &str = "kanban";
-pub(crate) const TOC: &str = "toc";
-pub(crate) const MATH: &str = "math";
-pub(crate) const MERMAID: &str = "mermaid";
-pub(crate) const COLUMNS: &str = "columns";
-pub(crate) const TIMELINE: &str = "timeline";
-pub(crate) const STATBLOCK: &str = "statblock";
-pub(crate) const MAP: &str = "map";
-pub(crate) const GRAPH: &str = "graph";
-pub(crate) const CANVAS: &str = "canvas";
-pub(crate) const EXCALIDRAW: &str = "excalidraw";
-pub(crate) const DRAWIO: &str = "drawio";
-pub(crate) const READER: &str = "reader";
-pub(crate) const AGENT: &str = "agent";
-pub(crate) const JIRA: &str = "jira";
-pub(crate) const MEDIA_IMPORT: &str = "media-import";
-pub(crate) const SYNC: &str = "sync";
-pub(crate) const OUTLINE: &str = "outline";
-pub(crate) const PROPERTIES: &str = "properties";
-pub(crate) const TAGS: &str = "tags";
-pub(crate) const TABLES: &str = "tables";
-pub(crate) const HIGHLIGHTR: &str = "highlightr";
-pub(crate) const SELECTION_TOOLBAR: &str = "selection-toolbar";
-pub(crate) const TOOLBAR: &str = "toolbar";
-pub(crate) const EDIT_TOOLBAR: &str = "edit-toolbar";
-pub(crate) const NOTE_TOOLBAR: &str = "note-toolbar";
-pub(crate) const EMOJI: &str = "emoji";
-pub(crate) const LINK_PREVIEW: &str = "link-preview";
-pub(crate) const FOLDER_NOTES: &str = "folder-notes";
-pub(crate) const TEMPLATES: &str = "templates";
-pub(crate) const DAILY_NOTES: &str = "daily-notes";
-pub(crate) const CALENDAR: &str = "calendar";
-pub(crate) const LINTER: &str = "linter";
-pub(crate) const HISTORY: &str = "history";
-pub(crate) const META_EDIT: &str = "meta-edit";
-pub(crate) const NOTE_COMPOSER: &str = "note-composer";
-pub(crate) const IMPORTER: &str = "importer";
-pub(crate) const SCRIPTS: &str = "scripts";
-pub(crate) const DECLARATIVE: &str = "declarative";
-pub(crate) const EXTENSIONS: &str = "extensions";
-pub(crate) const ZOOM: &str = "zoom";
-pub(crate) const FOLDING: &str = "folding";
-pub(crate) const SPELLCHECK: &str = "spellcheck";
-pub(crate) const EXPORT: &str = "export";
+pub(crate) const WORD_COUNT: &str = samar_core::module_ids::WORD_COUNT;
+pub(crate) const TASKS: &str = samar_core::module_ids::TASKS;
+pub(crate) const TASK_VIEWS: &str = samar_core::module_ids::TASK_VIEWS;
+pub(crate) const TIME: &str = samar_core::module_ids::TIME;
+pub(crate) const KANBAN: &str = samar_core::module_ids::KANBAN;
+pub(crate) const TOC: &str = samar_core::module_ids::TOC;
+pub(crate) const MATH: &str = samar_core::module_ids::MATH;
+pub(crate) const MERMAID: &str = samar_core::module_ids::MERMAID;
+pub(crate) const COLUMNS: &str = samar_core::module_ids::COLUMNS;
+pub(crate) const TIMELINE: &str = samar_core::module_ids::TIMELINE;
+pub(crate) const STATBLOCK: &str = samar_core::module_ids::STATBLOCK;
+pub(crate) const MAP: &str = samar_core::module_ids::MAP;
+pub(crate) const GRAPH: &str = samar_core::module_ids::GRAPH;
+pub(crate) const CANVAS: &str = samar_core::module_ids::CANVAS;
+pub(crate) const EXCALIDRAW: &str = samar_core::module_ids::EXCALIDRAW;
+pub(crate) const DRAWIO: &str = samar_core::module_ids::DRAWIO;
+pub(crate) const READER: &str = samar_core::module_ids::READER;
+pub(crate) const AGENT: &str = samar_core::module_ids::AGENT;
+pub(crate) const JIRA: &str = samar_core::module_ids::JIRA;
+pub(crate) const MEDIA_IMPORT: &str = samar_core::module_ids::MEDIA_IMPORT;
+pub(crate) const SYNC: &str = samar_core::module_ids::SYNC;
+pub(crate) const OUTLINE: &str = samar_core::module_ids::OUTLINE;
+pub(crate) const PROPERTIES: &str = samar_core::module_ids::PROPERTIES;
+pub(crate) const TAGS: &str = samar_core::module_ids::TAGS;
+pub(crate) const TABLES: &str = samar_core::module_ids::TABLES;
+pub(crate) const HIGHLIGHTR: &str = samar_core::module_ids::HIGHLIGHTR;
+pub(crate) const SELECTION_TOOLBAR: &str = samar_core::module_ids::SELECTION_TOOLBAR;
+pub(crate) const TOOLBAR: &str = samar_core::module_ids::TOOLBAR;
+pub(crate) const EDIT_TOOLBAR: &str = samar_core::module_ids::EDIT_TOOLBAR;
+pub(crate) const NOTE_TOOLBAR: &str = samar_core::module_ids::NOTE_TOOLBAR;
+pub(crate) const EMOJI: &str = samar_core::module_ids::EMOJI;
+pub(crate) const LINK_PREVIEW: &str = samar_core::module_ids::LINK_PREVIEW;
+pub(crate) const FOLDER_NOTES: &str = samar_core::module_ids::FOLDER_NOTES;
+pub(crate) const TEMPLATES: &str = samar_core::module_ids::TEMPLATES;
+pub(crate) const DAILY_NOTES: &str = samar_core::module_ids::DAILY_NOTES;
+pub(crate) const CALENDAR: &str = samar_core::module_ids::CALENDAR;
+pub(crate) const LINTER: &str = samar_core::module_ids::LINTER;
+pub(crate) const HISTORY: &str = samar_core::module_ids::HISTORY;
+pub(crate) const META_EDIT: &str = samar_core::module_ids::META_EDIT;
+pub(crate) const NOTE_COMPOSER: &str = samar_core::module_ids::NOTE_COMPOSER;
+pub(crate) const IMPORTER: &str = samar_core::module_ids::IMPORTER;
+pub(crate) const SCRIPTS: &str = samar_core::module_ids::SCRIPTS;
+pub(crate) const DECLARATIVE: &str = samar_core::module_ids::DECLARATIVE;
+pub(crate) const EXTENSIONS: &str = samar_core::module_ids::EXTENSIONS;
+pub(crate) const ZOOM: &str = samar_core::module_ids::ZOOM;
+pub(crate) const FOLDING: &str = samar_core::module_ids::FOLDING;
+pub(crate) const SPELLCHECK: &str = samar_core::module_ids::SPELLCHECK;
+pub(crate) const EXPORT: &str = samar_core::module_ids::EXPORT;
 
 /// Panely pravého panelu, které patří modulům.
 pub(crate) const PANEL_OUTLINE: &str = "outline";
 pub(crate) const PANEL_PROPERTIES: &str = "properties";
 pub(crate) const PANEL_TAGS: &str = "tags";
 pub(crate) const PANEL_CALENDAR: &str = "calendar";
-
-const fn manifest(
-    id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    depends: &'static [&'static str],
-) -> Manifest {
-    Manifest {
-        id,
-        name,
-        description,
-        depends,
-        default_enabled: true,
-    }
-}
 
 fn word_count(_: &mut ModuleCtx) {}
 
@@ -912,584 +897,68 @@ fn spellcheck(ctx: &mut ModuleCtx) {
 
 /// Vestavěné moduly zakompilované do této binárky (podle Cargo features).
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
-    let all: [(bool, Builtin); 48] = [
-        (
-            cfg!(feature = "word-count"),
-            Builtin {
-                manifest: manifest(
-                    WORD_COUNT,
-                    "Počet slov",
-                    "Počet slov a znaků poznámky (nebo výběru) ve stavovém řádku.",
-                    &[],
-                ),
-                register: word_count,
-            },
-        ),
-        (
-            cfg!(feature = "tasks"),
-            Builtin {
-                manifest: manifest(
-                    TASKS,
-                    "Úkoly",
-                    "Stavy, opakování, dialog úkolu, odložení, priorita a blok tasks s dotazem. Vlastní stavy: [[tasks.status]] v config.toml.",
-                    &[],
-                ),
-                register: tasks,
-            },
-        ),
-        (
-            cfg!(feature = "task-views"),
-            Builtin {
-                manifest: manifest(
-                    TASK_VIEWS,
-                    "Pohledy na úkoly",
-                    "Tab Úkoly: seznam, kanban, kalendář a agenda úkolů celého vaultu.",
-                    &[TASKS],
-                ),
-                register: task_views,
-            },
-        ),
-        (
-            cfg!(feature = "time"),
-            Builtin {
-                manifest: manifest(
-                    TIME,
-                    "Čas",
-                    "Pomodoro a měření času u úkolů se souhrny za den a týden.",
-                    &[TASKS, TASK_VIEWS],
-                ),
-                register: time,
-            },
-        ),
-        (
-            cfg!(feature = "kanban"),
-            Builtin {
-                manifest: manifest(
-                    KANBAN,
-                    "Nástěnka Kanban",
-                    "Poznámka s kanban-plugin ve frontmatteru se ukáže jako nástěnka.",
-                    &[],
-                ),
-                register: kanban,
-            },
-        ),
-        (
-            cfg!(feature = "toc"),
-            Builtin {
-                manifest: manifest(TOC, "Obsah", "Blok toc s obsahem poznámky.", &[]),
-                register: toc,
-            },
-        ),
-        (
-            cfg!(feature = "math"),
-            Builtin {
-                manifest: manifest(
-                    MATH,
-                    "Matematika",
-                    "Vzorce `$…$` a `$$…$$` se vysází (LaTeX přes typst) a vykreslí na místě.",
-                    &[],
-                ),
-                register: math,
-            },
-        ),
-        (
-            cfg!(feature = "mermaid"),
-            Builtin {
-                manifest: manifest(
-                    MERMAID,
-                    "Mermaid",
-                    "Diagramy ` ```mermaid ` se vykreslí nativně (flowchart, sequence, class, ER, C4, architecture, state, pie, gantt, timeline, mindmap).",
-                    &[],
-                ),
-                register: mermaid,
-            },
-        ),
-        (
-            cfg!(feature = "columns"),
-            Builtin {
-                manifest: manifest(
-                    COLUMNS,
-                    "Sloupce",
-                    "Blok ` ```columns ` rozloží obsah do sloupců vedle sebe (oddělovač `---`).",
-                    &[],
-                ),
-                register: columns,
-            },
-        ),
-        (
-            cfg!(feature = "timeline"),
-            Builtin {
-                manifest: manifest(
-                    TIMELINE,
-                    "Časová osa",
-                    "Blok ` ```timeline ` vykreslí osu událostí (`- [2004-02-04] Událost`).",
-                    &[],
-                ),
-                register: timeline,
-            },
-        ),
-        (
-            cfg!(feature = "statblock"),
-            Builtin {
-                manifest: manifest(
-                    STATBLOCK,
-                    "Statblock",
-                    "Blok ` ```statblock ` vykreslí kartu příšery z YAML (D&D 5e a další systémy).",
-                    &[],
-                ),
-                register: statblock,
-            },
-        ),
-        (
-            cfg!(feature = "map"),
-            Builtin {
-                manifest: manifest(
-                    MAP,
-                    "Mapa",
-                    "Blok ` ```map `: mapa poznámek se souřadnicemi (OpenStreetMap) a mapy s vlastním obrázkem jako podkladem.",
-                    &[SCRIPTS],
-                ),
-                register: map,
-            },
-        ),
-        (
-            cfg!(feature = "sync"),
-            Builtin {
-                manifest: manifest(
-                    SYNC,
-                    "Synchronizace",
-                    "Synchronizace vaultu přes WebDAV (Nextcloud): podle hashů a časů, slučování změn, kopie při konfliktu, běh na pozadí a volitelné šifrování. Vyžaduje nastavení v globálním konfiguračním souboru.",
-                    &[],
-                ),
-                register: sync,
-            },
-        ),
-        (
-            cfg!(feature = "agent"),
-            Builtin {
-                manifest: manifest(
-                    AGENT,
-                    "AI agent",
-                    "Panel s AI agentem (Claude Code, Codex, OpenCode) s vaultem jako pracovním adresářem a úprava výběru agentem. Spouští program z globálního nastavení.",
-                    &[],
-                ),
-                register: agent,
-            },
-        ),
-        (
-            cfg!(feature = "jira"),
-            Builtin {
-                manifest: manifest(
-                    JIRA,
-                    "Jira",
-                    "Blok ` ```jira `: stav úkolu (key) nebo výsledek dotazu JQL z Jira Cloud. Vyžaduje přihlášení v globálním nastavení.",
-                    &[SCRIPTS],
-                ),
-                register: jira,
-            },
-        ),
-        (
-            cfg!(feature = "media-import"),
-            Builtin {
-                manifest: manifest(
-                    MEDIA_IMPORT,
-                    "Import médií",
-                    "Tab Média: hledání filmů, seriálů, hudby a her ve veřejných službách a vytvoření poznámky. Vyžaduje povolení sítě v globálním nastavení.",
-                    &[],
-                ),
-                register: media_import,
-            },
-        ),
-        (
-            cfg!(feature = "canvas"),
-            Builtin {
-                manifest: manifest(
-                    CANVAS,
-                    "Plátno",
-                    "Soubory .canvas (JSON Canvas, formát Obsidianu): nekonečné plátno s kartami poznámek, textu a odkazů, šipkami a skupinami.",
-                    &[],
-                ),
-                register: canvas,
-            },
-        ),
-        (
-            cfg!(feature = "excalidraw"),
-            Builtin {
-                manifest: manifest(
-                    EXCALIDRAW,
-                    "Excalidraw",
-                    "Čtení a kreslení souborů .excalidraw a .excalidraw.md (včetně stlačených kreseb pluginu Excalidraw).",
-                    &[],
-                ),
-                register: excalidraw,
-            },
-        ),
-        (
-            cfg!(feature = "drawio"),
-            Builtin {
-                manifest: manifest(
-                    DRAWIO,
-                    "draw.io",
-                    "Zobrazení a úprava diagramů .drawio a .drawio.svg.",
-                    &[],
-                ),
-                register: drawio,
-            },
-        ),
-        (
-            cfg!(feature = "reader"),
-            Builtin {
-                manifest: manifest(
-                    READER,
-                    "Čtečka",
-                    "Čtení PDF a EPUB s anotacemi uloženými v Markdownu vedle dokumentu.",
-                    &[],
-                ),
-                register: reader,
-            },
-        ),
-        (
-            cfg!(feature = "graph"),
-            Builtin {
-                manifest: manifest(
-                    GRAPH,
-                    "Graf",
-                    "Tab Graf: globální a lokální graf odkazů (filtry, barvy podle tagu nebo složky, rozbalování sousedů) a radar poznámek podle témat a priority.",
-                    &[],
-                ),
-                register: graph,
-            },
-        ),
-        (
-            cfg!(feature = "outline"),
-            Builtin {
-                manifest: manifest(
-                    OUTLINE,
-                    "Osnova",
-                    "Záložka Osnova v pravém panelu: nadpisy poznámky.",
-                    &[],
-                ),
-                register: outline,
-            },
-        ),
-        (
-            cfg!(feature = "properties"),
-            Builtin {
-                manifest: manifest(
-                    PROPERTIES,
-                    "Vlastnosti",
-                    "Záložka Vlastnosti: editor frontmatteru s typy.",
-                    &[],
-                ),
-                register: properties,
-            },
-        ),
-        (
-            cfg!(feature = "tags"),
-            Builtin {
-                manifest: manifest(
-                    TAGS,
-                    "Tagy",
-                    "Záložka Tagy: strom tagů, poznámky tagu, přejmenování a sloučení tagů.",
-                    &[],
-                ),
-                register: tags,
-            },
-        ),
-        (
-            cfg!(feature = "tables"),
-            Builtin {
-                manifest: manifest(
-                    TABLES,
-                    "Tabulky",
-                    "Příkazy tabulek (Advanced Tables): řádky, sloupce, zarovnání, vzorce.",
-                    &[],
-                ),
-                register: tables,
-            },
-        ),
-        (
-            cfg!(feature = "highlightr"),
-            Builtin {
-                manifest: manifest(
-                    HIGHLIGHTR,
-                    "Barevné zvýraznění",
-                    "Zvýraznění a barva textu výběru (Highlightr), Alt+Shift+1–4.",
-                    &[],
-                ),
-                register: highlightr,
-            },
-        ),
-        (
-            cfg!(feature = "toolbar"),
-            Builtin {
-                manifest: manifest(
-                    TOOLBAR,
-                    "Lišta nástrojů",
-                    "Horní lišta: panely, historie, nová poznámka, hledání, příkazy, režim \
-                     editoru, rozdělení a nastavení.",
-                    &[],
-                ),
-                register: no_settings,
-            },
-        ),
-        (
-            cfg!(feature = "edit-toolbar"),
-            Builtin {
-                manifest: manifest(
-                    EDIT_TOOLBAR,
-                    "Editační lišta",
-                    "Lišta pod editorem: vrátit, znovu, tučně, kurzíva, nadpis, odrážka, úkol, \
-                     odkaz, kód a tabulka (na dotykovém zařízení i schránka).",
-                    &[],
-                ),
-                register: no_settings,
-            },
-        ),
-        (
-            cfg!(feature = "selection-toolbar"),
-            Builtin {
-                manifest: manifest(
-                    SELECTION_TOOLBAR,
-                    "Lišta nad výběrem",
-                    "Plovoucí formátovací lišta nad vybraným textem.",
-                    &[],
-                ),
-                register: selection_toolbar,
-            },
-        ),
-        (
-            cfg!(feature = "note-toolbar"),
-            Builtin {
-                manifest: manifest(
-                    NOTE_TOOLBAR,
-                    "Lišta poznámky",
-                    "Lišta nad editorem z [[toolbar.item]] v config.toml.",
-                    &[],
-                ),
-                register: note_toolbar,
-            },
-        ),
-        (
-            cfg!(feature = "emoji"),
-            Builtin {
-                manifest: manifest(
-                    EMOJI,
-                    "Emoji",
-                    "Doplňování emoji po dvojtečce a výběr emoji.",
-                    &[],
-                ),
-                register: emoji,
-            },
-        ),
-        (
-            cfg!(feature = "link-preview"),
-            Builtin {
-                manifest: manifest(
-                    LINK_PREVIEW,
-                    "Náhled odkazu",
-                    "Náhled obsahu odkazu po najetí myší.",
-                    &[],
-                ),
-                register: link_preview,
-            },
-        ),
-        (
-            cfg!(feature = "folder-notes"),
-            Builtin {
-                manifest: manifest(
-                    FOLDER_NOTES,
-                    "Poznámky složek",
-                    "Klik na složku otevře její poznámku (Folder Note).",
-                    &[],
-                ),
-                register: folder_notes,
-            },
-        ),
-        (
-            cfg!(feature = "templates"),
-            Builtin {
-                manifest: manifest(
-                    TEMPLATES,
-                    "Šablony",
-                    "Šablony v .samar/templates: proměnné, otázky, JS. Šablona podle složky: [[templates.rule]] v config.toml.",
-                    &[],
-                ),
-                register: templates,
-            },
-        ),
-        (
-            cfg!(feature = "daily-notes"),
-            Builtin {
-                manifest: manifest(
-                    DAILY_NOTES,
-                    "Denní poznámky",
-                    "Denní, týdenní a měsíční poznámky: cesta s datem a šablona.",
-                    &[],
-                ),
-                register: daily_notes,
-            },
-        ),
-        (
-            cfg!(feature = "calendar"),
-            Builtin {
-                manifest: manifest(
-                    CALENDAR,
-                    "Kalendář",
-                    "Záložka Kalendář v pravém panelu: denní, týdenní a měsíční poznámky.",
-                    &[DAILY_NOTES],
-                ),
-                register: calendar,
-            },
-        ),
-        (
-            cfg!(feature = "linter"),
-            Builtin {
-                manifest: manifest(
-                    LINTER,
-                    "Linter",
-                    "Pravidla formátování podle markdownlint z [linter], úprava při uložení (Ctrl+S).",
-                    &[],
-                ),
-                register: linter,
-            },
-        ),
-        (
-            cfg!(feature = "history"),
-            Builtin {
-                manifest: manifest(
-                    HISTORY,
-                    "Historie verzí",
-                    "Lokální verze poznámek v .samar/history a jejich obnovení (File recovery).",
-                    &[],
-                ),
-                register: history,
-            },
-        ),
-        (
-            cfg!(feature = "meta-edit"),
-            Builtin {
-                manifest: manifest(
-                    META_EDIT,
-                    "Úprava vlastností",
-                    "Rychlá a hromadná změna frontmatteru (MetaEdit).",
-                    &[],
-                ),
-                register: meta_edit,
-            },
-        ),
-        (
-            cfg!(feature = "note-composer"),
-            Builtin {
-                manifest: manifest(
-                    NOTE_COMPOSER,
-                    "Skládání poznámek",
-                    "Sloučit poznámky, extrahovat výběr, rozdělit poznámku (Note composer).",
-                    &[],
-                ),
-                register: note_composer,
-            },
-        ),
-        (
-            cfg!(feature = "importer"),
-            Builtin {
-                manifest: manifest(
-                    IMPORTER,
-                    "Import JSON/CSV",
-                    "Záznamy z JSON nebo CSV jako poznámky podle šablony.",
-                    &[],
-                ),
-                register: importer,
-            },
-        ),
-        (
-            cfg!(feature = "scripts"),
-            Builtin {
-                manifest: manifest(
-                    SCRIPTS,
-                    "Skripty",
-                    "Bloky samar-js: JavaScript (QuickJS) nad poznámkami a úkoly vaultu.",
-                    &[],
-                ),
-                register: scripts,
-            },
-        ),
-        (
-            cfg!(feature = "declarative"),
-            Builtin {
-                manifest: manifest(
-                    DECLARATIVE,
-                    "Deklarativní bloky",
-                    "Bloky query, base, progress, heatmap a button bez psaní JS; čte i bloky dataview a dataviewjs z Obsidianu.",
-                    &[SCRIPTS],
-                ),
-                register: declarative,
-            },
-        ),
-        (
-            cfg!(feature = "extensions"),
-            Builtin {
-                manifest: manifest(
-                    EXTENSIONS,
-                    "Rozšíření",
-                    "Wasm rozšíření z .samar/extensions: vlastní bloky, oprávnění v [extensions].",
-                    &[SCRIPTS],
-                ),
-                register: extensions,
-            },
-        ),
-        (
-            cfg!(feature = "zoom"),
-            Builtin {
-                manifest: manifest(
-                    ZOOM,
-                    "Zoom textu",
-                    "Velikost písma editoru: Ctrl+kolečko, Ctrl+=, Ctrl+- a Ctrl+0.",
-                    &[],
-                ),
-                register: zoom,
-            },
-        ),
-        (
-            cfg!(feature = "folding"),
-            Builtin {
-                manifest: manifest(
-                    FOLDING,
-                    "Skládání",
-                    "Sbalení nadpisu s jeho sekcí a položky seznamu s vnořenými položkami.",
-                    &[],
-                ),
-                register: folding,
-            },
-        ),
-        (
-            cfg!(feature = "spellcheck"),
-            Builtin {
-                manifest: manifest(
-                    SPELLCHECK,
-                    "Kontrola pravopisu",
-                    "Podtržení neznámých slov a návrhy v kontextovém menu (Hunspell v systému).",
-                    &[],
-                ),
-                register: spellcheck,
-            },
-        ),
-        (
-            cfg!(feature = "export"),
-            Builtin {
-                manifest: manifest(
-                    EXPORT,
-                    "Export a tisk",
-                    "Export poznámky do PDF a HTML, kopírování jako HTML a tisk přes PDF.",
-                    &[],
-                ),
-                register: export,
-            },
-        ),
+    // Manifesty (id, název, popis, závislosti) jsou sdílené v `samar_core::BUILTIN_MODULES`;
+    // tady je k nim registrace a Cargo feature, kterou jde modul vynechat.
+    let all: [(bool, &str, fn(&mut ModuleCtx)); 48] = [
+        (cfg!(feature = "word-count"), WORD_COUNT, word_count),
+        (cfg!(feature = "tasks"), TASKS, tasks),
+        (cfg!(feature = "task-views"), TASK_VIEWS, task_views),
+        (cfg!(feature = "time"), TIME, time),
+        (cfg!(feature = "kanban"), KANBAN, kanban),
+        (cfg!(feature = "toc"), TOC, toc),
+        (cfg!(feature = "math"), MATH, math),
+        (cfg!(feature = "mermaid"), MERMAID, mermaid),
+        (cfg!(feature = "columns"), COLUMNS, columns),
+        (cfg!(feature = "timeline"), TIMELINE, timeline),
+        (cfg!(feature = "statblock"), STATBLOCK, statblock),
+        (cfg!(feature = "map"), MAP, map),
+        (cfg!(feature = "sync"), SYNC, sync),
+        (cfg!(feature = "agent"), AGENT, agent),
+        (cfg!(feature = "jira"), JIRA, jira),
+        (cfg!(feature = "media-import"), MEDIA_IMPORT, media_import),
+        (cfg!(feature = "canvas"), CANVAS, canvas),
+        (cfg!(feature = "excalidraw"), EXCALIDRAW, excalidraw),
+        (cfg!(feature = "drawio"), DRAWIO, drawio),
+        (cfg!(feature = "reader"), READER, reader),
+        (cfg!(feature = "graph"), GRAPH, graph),
+        (cfg!(feature = "outline"), OUTLINE, outline),
+        (cfg!(feature = "properties"), PROPERTIES, properties),
+        (cfg!(feature = "tags"), TAGS, tags),
+        (cfg!(feature = "tables"), TABLES, tables),
+        (cfg!(feature = "highlightr"), HIGHLIGHTR, highlightr),
+        (cfg!(feature = "toolbar"), TOOLBAR, no_settings),
+        (cfg!(feature = "edit-toolbar"), EDIT_TOOLBAR, no_settings),
+        (cfg!(feature = "selection-toolbar"), SELECTION_TOOLBAR, selection_toolbar),
+        (cfg!(feature = "note-toolbar"), NOTE_TOOLBAR, note_toolbar),
+        (cfg!(feature = "emoji"), EMOJI, emoji),
+        (cfg!(feature = "link-preview"), LINK_PREVIEW, link_preview),
+        (cfg!(feature = "folder-notes"), FOLDER_NOTES, folder_notes),
+        (cfg!(feature = "templates"), TEMPLATES, templates),
+        (cfg!(feature = "daily-notes"), DAILY_NOTES, daily_notes),
+        (cfg!(feature = "calendar"), CALENDAR, calendar),
+        (cfg!(feature = "linter"), LINTER, linter),
+        (cfg!(feature = "history"), HISTORY, history),
+        (cfg!(feature = "meta-edit"), META_EDIT, meta_edit),
+        (cfg!(feature = "note-composer"), NOTE_COMPOSER, note_composer),
+        (cfg!(feature = "importer"), IMPORTER, importer),
+        (cfg!(feature = "scripts"), SCRIPTS, scripts),
+        (cfg!(feature = "declarative"), DECLARATIVE, declarative),
+        (cfg!(feature = "extensions"), EXTENSIONS, extensions),
+        (cfg!(feature = "zoom"), ZOOM, zoom),
+        (cfg!(feature = "folding"), FOLDING, folding),
+        (cfg!(feature = "spellcheck"), SPELLCHECK, spellcheck),
+        (cfg!(feature = "export"), EXPORT, export),
     ];
     all.into_iter()
-        .filter(|(compiled, _)| *compiled)
-        .map(|(_, module)| Box::new(module) as Box<dyn Module>)
+        .filter(|(compiled, _, _)| *compiled)
+        .filter_map(|(_, id, register)| {
+            samar_core::builtin_manifest(id).map(|manifest| {
+                Box::new(Builtin {
+                    manifest: *manifest,
+                    register,
+                }) as Box<dyn Module>
+            })
+        })
         .collect()
 }
 
