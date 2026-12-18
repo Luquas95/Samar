@@ -769,57 +769,34 @@ fn daily_notes(ctx: &mut ModuleCtx) {
 
 fn linter(ctx: &mut ModuleCtx) {
     ctx.command("lint-note", "Linter: upravit poznámku", "");
-    for (key, label, description, default) in [
-        (
-            "linter.on-save",
-            "Upravit při uložení",
-            "Upravit poznámku pravidly při uložení zkratkou Ctrl+S (automatické ukládání ne).",
-            false,
-        ),
-        (
-            "linter.trailing-spaces",
-            "Mezery na konci řádků",
-            "Odstranit mezery na konci řádků; dvě a víc mezer před dalším řádkem textu jsou zalomení a zkrátí se na dvě. Odsazený kód zůstane.",
-            true,
-        ),
-        (
-            "linter.heading-blank-lines",
-            "Prázdné řádky u nadpisů",
-            "Prázdný řádek před nadpisem a za ním.",
-            true,
-        ),
-        (
-            "linter.final-newline",
-            "Konec souboru",
-            "Soubor končí právě jedním koncem řádku.",
-            true,
-        ),
-    ] {
+    ctx.setting(Setting {
+        key: "linter.on-save",
+        section: LINTER,
+        label: "Upravit při uložení",
+        description: "Upravit poznámku pravidly při uložení zkratkou Ctrl+S (automatické ukládání ne).",
+        kind: Kind::Bool,
+        default: Value::Bool(false),
+    });
+    // Pravidla markdownlint se stejnými výchozími hodnotami (ADR 0054).
+    for rule in samar_md::RULES {
+        let (kind, default) = match rule.kind {
+            samar_md::RuleKind::Bool(on) => (Kind::Bool, Value::Bool(on)),
+            samar_md::RuleKind::Int { min, max, default } => {
+                (Kind::Int { min, max }, Value::Int(default))
+            }
+            samar_md::RuleKind::Choice { choices, default } => {
+                (Kind::Choice(choices), Value::Text(default.to_owned()))
+            }
+        };
         ctx.setting(Setting {
-            key,
+            key: rule.setting,
             section: LINTER,
-            label,
-            description,
-            kind: Kind::Bool,
-            default: Value::Bool(default),
+            label: rule.label,
+            description: rule.description,
+            kind,
+            default,
         });
     }
-    ctx.setting(Setting {
-        key: "linter.max-blank-lines",
-        section: LINTER,
-        label: "Nejvíc prázdných řádků",
-        description: "Kolik prázdných řádků smí být za sebou (0 = bez omezení).",
-        kind: Kind::Int { min: 0, max: 10 },
-        default: Value::Int(1),
-    });
-    ctx.setting(Setting {
-        key: "linter.list-marker",
-        section: LINTER,
-        label: "Značka odrážek",
-        description: "Sjednotit značky odrážek seznamu.",
-        kind: Kind::Choice(&[("", "Neměnit"), ("-", "-"), ("*", "*"), ("+", "+")]),
-        default: Value::Text(String::new()),
-    });
     ctx.setting(Setting {
         key: "linter.modified-property",
         section: LINTER,
@@ -1371,7 +1348,7 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
                 manifest: manifest(
                     LINTER,
                     "Linter",
-                    "Pravidla formátování z [linter], úprava při uložení (Ctrl+S).",
+                    "Pravidla formátování podle markdownlint z [linter], úprava při uložení (Ctrl+S).",
                     &[],
                 ),
                 register: linter,

@@ -59,13 +59,13 @@ impl Samar {
             return;
         }
         let settings = workspace.linter();
-        let rules = LintRules {
-            trailing_spaces: settings.trailing_spaces,
-            max_blank_lines: settings.max_blank_lines,
-            heading_blank_lines: settings.heading_blank_lines,
-            list_marker: settings.list_marker,
-            final_newline: settings.final_newline,
-        };
+        let rules = LintRules::from_settings(|key| {
+            settings.rule(key).map(|value| match value {
+                samar_core::LinterValue::Bool(b) => samar_md::RuleValue::Bool(*b),
+                samar_core::LinterValue::Int(n) => samar_md::RuleValue::Int(*n),
+                samar_core::LinterValue::Text(t) => samar_md::RuleValue::Text(t.clone()),
+            })
+        });
         let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
         let modified = settings
             .modified_property

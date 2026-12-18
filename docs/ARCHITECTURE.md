@@ -201,7 +201,7 @@ Sloupec „Volby“ jsou klíče v `config.toml`; volby označené † platí je
 | `templates` | Šablony | | `template-insert` | | `templates.folder`, `templates.default`; seznam `[[templates.rule]]` |
 | `daily-notes` | Denní poznámky | | `daily-note`, `weekly-note`, `monthly-note` | | `daily-notes.*`, `weekly-notes.*`, `monthly-notes.*` (`folder`, `format`, `template`) |
 | `calendar` | Kalendář | `daily-notes` | | záložka Kalendář | |
-| `linter` | Linter | | `lint-note` | | `linter.on-save`, `linter.trailing-spaces`, `linter.max-blank-lines`, `linter.heading-blank-lines`, `linter.list-marker`, `linter.final-newline`, `linter.modified-property` |
+| `linter` | Linter | | `lint-note` | | `linter.on-save`, `linter.modified-property` a jedna volba na pravidlo markdownlint (`samar_md::RULES`, např. `linter.trailing-spaces`, `linter.list-marker`) |
 | `history` | Historie verzí | | `history-restore` | | `history.interval`, `history.keep-days`, `history.max-mb` |
 | `meta-edit` | Úprava vlastností | | `meta-edit` | | |
 | `note-composer` | Skládání poznámek | | `note-merge`, `note-extract`, `note-split` | | |
@@ -306,8 +306,16 @@ template = "denní"        # šablona ze složky šablon
 
 Viz [ADR 0028](adr/0028-udrzba-linter-historie-skladani-vlastnosti-import.md).
 
-- **Linter** (`samar_md::lint`, `app/maintenance.rs`): pravidla `[linter]`, Ctrl+S uloží
-  a s `on-save = true` předtím poznámku upraví; automatické ukládání neformátuje.
+- **Linter** (`samar_md::lint`, `app/maintenance.rs`, [ADR 0054](adr/0054-linter-podle-markdownlint.md)):
+  pravidla markdownlint s automatickou opravou a jejich výchozími hodnotami; Ctrl+S uloží
+  a s `on-save = true` předtím poznámku upraví, automatické ukládání neformátuje. Tabulka
+  `samar_md::RULES` (kód, klíč, popis, výchozí hodnota) je zdrojem schématu Nastavení
+  i `LintRules::from_settings`. `lint/scan.rs` rozebere text stejným parserem jako zobrazení
+  (`pulldown-cmark`): bloky, seznamy, nadpisy, citace a chráněné úseky (frontmatter, kód, HTML,
+  matematika, `%%…%%`, wikilinky). Pravidla (`lint/blocks.rs`, `lint/spans.rs`) vrací úpravy
+  po řádcích; `lint/edit.rs` je provede, jen když se nezmění otisk významu (události parseru
+  bez mezer a bez rozdílu těsného a volného seznamu; nevyhovující úpravy vyřadí půlením),
+  a skládá mapu řádků pro kurzor. Pravidla se opakují, dokud se text mění (nejvýš 5 průchodů).
 - **Historie verzí** (`samar_core::history`): `Workspace::save` ukládá verze do
   `.samar/history`, příkaz `history-restore` je obnoví. Při přejmenování a přesunu jde historie
   s poznámkou i složkou (`move_history` v `Workspace::moved_state`). Po otevření vaultu vlákno
@@ -326,12 +334,33 @@ Viz [ADR 0028](adr/0028-udrzba-linter-historie-skladani-vlastnosti-import.md).
 ```toml
 [linter]
 on-save = false               # upravit při Ctrl+S
-trailing-spaces = true
-max-blank-lines = 1           # 0 = bez omezení
-heading-blank-lines = true
-list-marker = ""              # "-", "*" nebo "+"
-final-newline = true
 modified-property = ""        # např. "upraveno"
+# Pravidla markdownlint, výchozí hodnoty jako v markdownlint (ADR 0054):
+list-marker = "consistent"    # MD004: "consistent", "-", "*", "+", "sublist", "" = neměnit
+list-indent = true            # MD005
+ul-indent = 2                 # MD007, 0 = neměnit
+trailing-spaces = true        # MD009 (zalomení = dvě mezery zůstane)
+hard-tabs = true              # MD010 (mimo kód)
+max-blank-lines = 1           # MD012, 0 = bez omezení
+heading-missing-space = true  # MD018 (jen ##…, #tag zůstane)
+heading-multiple-space = true # MD019
+closed-heading-missing-space = true   # MD020
+closed-heading-multiple-space = true  # MD021
+heading-blank-lines = true    # MD022
+heading-start-left = true     # MD023
+blockquote-space = true       # MD027
+ordered-prefix = "one_or_ordered"     # MD029: "one", "ordered", "zero", "" = neměnit
+list-marker-space = true      # MD030
+fence-blank-lines = true      # MD031
+list-blank-lines = true       # MD032
+bare-urls = true              # MD034
+emphasis-space = true         # MD037
+code-space = true             # MD038
+link-space = true             # MD039
+final-newline = true          # MD047
+emphasis-style = "consistent" # MD049: "asterisk", "underscore", "" = neměnit
+strong-style = "consistent"   # MD050
+table-blank-lines = true      # MD058
 
 [history]
 interval = 5                  # minuty mezi verzemi
