@@ -122,16 +122,20 @@ private fun DiagramView(
             var zoom by rememberSaveable(key.source) { mutableStateOf(false) }
             val bitmap = current.bitmap
             val zoomLabel = stringResource(R.string.settings_render_zoom)
-            Image(
-                bitmap = bitmap,
-                contentDescription = description,
-                contentScale = ContentScale.Fit,
-                modifier =
-                    modifier
-                        .widthIn(max = (bitmap.width * dpPerPx).dp)
-                        .aspectRatio(bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1))
-                        .clickable(onClickLabel = zoomLabel) { zoom = true },
-            )
+            // [modifier] bývá přes celou šířku (místo náhledu); obrázek v něm zůstane ve své
+            // velikosti, nejvýš na šířku místa. Řádkový vzorec vlevo, blok na střed.
+            Box(modifier = modifier, contentAlignment = if (block) Alignment.Center else Alignment.CenterStart) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = description,
+                    contentScale = ContentScale.Fit,
+                    modifier =
+                        Modifier
+                            .widthIn(max = (bitmap.width * dpPerPx).dp)
+                            .aspectRatio(bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1))
+                            .clickable(onClickLabel = zoomLabel) { zoom = true },
+                )
+            }
             if (zoom) {
                 ZoomDialog(bitmap = bitmap, description = description, onDismiss = { zoom = false })
             }

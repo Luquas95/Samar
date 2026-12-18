@@ -286,14 +286,15 @@ pole cest rozbalených složek (`["Projekty","Projekty/2026"]`). `sort` je `name
 ```json
 [
   {"path":"Projekty","name":"Projekty","depth":0,"kind":"folder"},
-  {"path":"Projekty/Úvod.md","name":"Úvod.md","depth":1,"kind":"note"},
-  {"path":"denik.md","name":"denik.md","depth":0,"kind":"note"},
+  {"path":"Projekty/Úvod.md","name":"Úvod","depth":1,"kind":"note"},
+  {"path":"denik.md","name":"denik","depth":0,"kind":"note"},
   {"path":"obr.png","name":"obr.png","depth":0,"kind":"attachment"}
 ]
 ```
 
 `kind`: `folder`, `note` (`.md`), `document` (ostatní textové, např. `.canvas`),
-`attachment` (ostatní).
+`attachment` (ostatní). `name` je jméno k zobrazení: u poznámek bez `.md`; jméno souboru je
+poslední část `path`.
 
 Rust: `vault::tree`. Jádro: `Vault::tree`, `SortMode`, `DocumentKind`. Chyby:
 `invalid_argument` (neznámé řazení, špatný JSON), `io`.

@@ -127,7 +127,14 @@ pub fn highlight(text: &str) -> HighlightResult {
                 name: tag.name.clone(),
             });
         }
-        for math in &marks.math {
+        // Řádek vzorců tabulky `<!-- TBLFM: @2$4=$2*$3 -->` je celý komentář; jeho `$…$` nejsou
+        // matematika (jádro je ve `math` přesto hlásí).
+        let math = if marks.table_formula {
+            &[][..]
+        } else {
+            &marks.math[..]
+        };
+        for math in math {
             out.math.push(MathSpanDto {
                 start: at(math.range.start),
                 end: at(math.range.end),
@@ -354,6 +361,15 @@ mod tests {
         let open = result.lines.iter().find(|l| l.line == 1).expect("ohrada");
         assert_eq!(open.block.as_deref(), Some("fence-open"));
         assert_eq!(open.code_language.as_deref(), Some("math"));
+    }
+
+    #[test]
+    fn table_formula_lines_have_no_inline_math() {
+        let text =
+            "| a | b |\n|---|---|\n| 1 | 2 |\n<!-- TBLFM: @2$4..@>$4=$2*$3 -->\nvzorec $x^2$";
+        let result = highlight(text);
+        let latex: Vec<&str> = result.math.iter().map(|m| m.latex.as_str()).collect();
+        assert_eq!(latex, ["x^2"]);
     }
 
     #[test]

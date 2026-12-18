@@ -25,12 +25,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -87,7 +86,36 @@ internal class EditorFieldActions(
 )
 
 /** Poměr výšky řádku k velikosti písma (Liberation Sans); upřesní se měřením rozložení. */
-private const val DEFAULT_LINE_RATIO = 1.15f
+internal const val DEFAULT_LINE_RATIO = 1.15f
+
+/** Nejvýš tolik upřesnění poměru na jedno místo náhledu (pojistka proti zacyklení rozložení). */
+internal const val MAX_RATIO_ADJUSTMENTS = 4
+
+/**
+ * Poměr výšky řádku k velikosti písma pro každé místo náhledu zvlášť. Místo s velkým náhledem
+ * může mít jiný poměr než malé (zaokrouhlení, limity písma); společný poměr by se mezi místy
+ * přetahoval a každá změna znamená nové rozložení celého textu (zamrznutí u dlouhé poznámky).
+ * Počet upřesnění je navíc omezený [MAX_RATIO_ADJUSTMENTS].
+ */
+internal class SlotRatios {
+    private val ratios = mutableStateMapOf<String, Float>()
+    private val adjustments = HashMap<String, Int>()
+
+    fun of(key: String): Float = ratios[key] ?: DEFAULT_LINE_RATIO
+
+    /** Řádek místa [key] má výšku [lineHeight] px, chtěná výška je [wantedPx]. */
+    fun adjust(key: String, lineHeight: Float, wantedPx: Float) {
+        val current = of(key)
+        val fontPx = wantedPx / current
+        if (fontPx <= 0f || lineHeight <= 0f) return
+        val measured = lineHeight / fontPx
+        if (measured <= 0.3f || measured >= 3f || abs(measured - current) <= 0.02f) return
+        val done = adjustments[key] ?: 0
+        if (done >= MAX_RATIO_ADJUSTMENTS) return
+        adjustments[key] = done + 1
+        ratios[key] = measured
+    }
+}
 
 /** Nejširší text editoru na tabletu (čitelnost); okraje zůstanou prázdné. */
 private val MAX_TEXT_WIDTH = 760.dp
@@ -150,12 +178,12 @@ internal fun MarkdownEditorField(
     val palette = LocalSamarPalette.current
     val density = LocalDensity.current
     val styles = remember(palette) { MarkdownSpanStyles(palette) }
-    val ratio: MutableFloatState = remember { mutableFloatStateOf(DEFAULT_LINE_RATIO) }
+    val ratios = remember { SlotRatios() }
     val marginPx = with(density) { 8.dp.toPx() }
     val output =
         remember(styles, density) {
-            MarkdownOutputTransformation(plan, styles) { heightPx ->
-                val px = (heightPx + marginPx) / ratio.floatValue
+            MarkdownOutputTransformation(plan, styles) { slot ->
+                val px = (slot.heightPx + marginPx) / ratios.of(slot.key)
                 SpanStyle(fontSize = with(density) { px.toSp() })
             }
         }
@@ -334,7 +362,7 @@ internal fun MarkdownEditorField(
                     )
                     // Náhledy (obrázky, diagramy) zůstanou široké nejvýš jako okno, i když pole ne.
                     Box(Modifier.widthIn(max = textWidth)) {
-                        PreviewOverlay(plan.value, layout(), heights, ratio, vaultRoot, marginPx)
+                        PreviewOverlay(plan.value, layout(), heights, ratios, vaultRoot, marginPx)
                     }
                 }
             }
@@ -350,7 +378,7 @@ private fun PreviewOverlay(
     plan: RenderPlan,
     layout: TextLayoutResult?,
     heights: SnapshotStateMap<String, Int>,
-    ratio: MutableFloatState,
+    ratios: SlotRatios,
     vaultRoot: String?,
     marginPx: Float,
 ) {
@@ -365,11 +393,7 @@ private fun PreviewOverlay(
         key(slot.key) {
             // Upřesní poměr výšky řádku k písmu, aby místo sedělo na výšku náhledu.
             LaunchedEffect(lineHeight, slot.heightPx) {
-                val fontPx = (slot.heightPx + marginPx) / ratio.floatValue
-                if (fontPx > 0f && slot.heightPx > 0) {
-                    val measured = lineHeight / fontPx
-                    if (measured > 0.5f && measured < 3f && abs(measured - ratio.floatValue) > 0.02f) ratio.floatValue = measured
-                }
+                if (slot.heightPx > 0) ratios.adjust(slot.key, lineHeight, slot.heightPx + marginPx)
             }
             PreviewSlotContent(
                 slot = slot,

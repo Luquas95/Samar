@@ -333,6 +333,17 @@ class FilesViewModelTest {
         }
 
     @Test
+    fun moveKeepsTheExtensionWhenTheTreeShowsTheStem() =
+        runTest {
+            val model = viewModel()
+            // Jádro dává poznámkám ve stromu jméno bez `.md` (jen k zobrazení).
+            model.showMove(TreeEntry("denik.md", "denik", 0, EntryKind.NOTE))
+            model.confirmMove("Prázdná")
+            assertTrue("Prázdná/denik.md" in vault.files)
+            assertFalse("Prázdná/denik" in vault.files)
+        }
+
+    @Test
     fun trashAsksThenRemovesAndPrunesExpanded() =
         runTest {
             history.expandedByRoot[vault.root] = setOf("Projekty")

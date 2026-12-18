@@ -200,7 +200,9 @@ private fun HitList(hits: List<SearchHit>, onOpen: (SearchHit) -> Unit) {
                         null
                     },
                 headlineContent = {
-                    Text(hit.title.ifBlank { titleOf(hit.path) }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // Jméno souboru: titulek z indexu je první nadpis („Nadpis 1“) a poznámku
+                    // by podle něj nešlo poznat.
+                    Text(titleOf(hit.path), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
                 supportingContent = {
                     Text(
