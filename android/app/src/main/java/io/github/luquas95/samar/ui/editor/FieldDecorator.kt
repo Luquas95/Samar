@@ -13,6 +13,7 @@ import android.text.style.LineBackgroundSpan
 import android.util.Log
 import android.widget.TextView
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.core.graphics.withTranslation
 import io.github.luquas95.samar.ui.render.DiagramCache
 import io.github.luquas95.samar.ui.render.DiagramKey
 import io.github.luquas95.samar.ui.render.DiagramKind
@@ -580,29 +581,28 @@ internal class FieldDecorator(
         val top = view.scrollY - view.totalPaddingTop
         val bottom = top + view.height
         val maxWidth = textWidth()
-        canvas.save()
-        canvas.translate(view.totalPaddingLeft.toFloat(), view.totalPaddingTop.toFloat())
-        forEachVisibleSlot(layout, top, bottom) { span, slotTop ->
-            val items = slotItems[span.key] ?: return@forEachVisibleSlot
-            val placed = layoutOf(items, maxWidth)
-            items.forEachIndexed { index, item ->
-                val box = placed.boxes.getOrNull(index) ?: return@forEachIndexed
-                when (val state = stateOf(item)) {
-                    is ItemState.Ready -> {
-                        dst.set(box.x.toFloat(), (slotTop + box.y).toFloat(), (box.x + box.width).toFloat(), (slotTop + box.y + box.height).toFloat())
-                        canvas.drawBitmap(state.bitmap, null, dst, bitmapPaint)
+        canvas.withTranslation(view.totalPaddingLeft.toFloat(), view.totalPaddingTop.toFloat()) {
+            forEachVisibleSlot(layout, top, bottom) { span, slotTop ->
+                val items = slotItems[span.key] ?: return@forEachVisibleSlot
+                val placed = layoutOf(items, maxWidth)
+                items.forEachIndexed { index, item ->
+                    val box = placed.boxes.getOrNull(index) ?: return@forEachIndexed
+                    when (val state = stateOf(item)) {
+                        is ItemState.Ready -> {
+                            dst.set(box.x.toFloat(), (slotTop + box.y).toFloat(), (box.x + box.width).toFloat(), (slotTop + box.y + box.height).toFloat())
+                            canvas.drawBitmap(state.bitmap, null, dst, bitmapPaint)
+                        }
+                        is ItemState.Failed -> {
+                            textPaint.textSize = env.fontSizeSp * env.density * env.fontScale * 0.85f
+                            textPaint.color = env.error
+                            val line = TextUtils.ellipsize(state.message, textPaint, maxWidth.toFloat(), TextUtils.TruncateAt.END)
+                            canvas.drawText(line, 0, line.length, box.x.toFloat(), slotTop + box.y - textPaint.ascent(), textPaint)
+                        }
+                        ItemState.Loading -> Unit
                     }
-                    is ItemState.Failed -> {
-                        textPaint.textSize = env.fontSizeSp * env.density * env.fontScale * 0.85f
-                        textPaint.color = env.error
-                        val line = TextUtils.ellipsize(state.message, textPaint, maxWidth.toFloat(), TextUtils.TruncateAt.END)
-                        canvas.drawText(line, 0, line.length, box.x.toFloat(), slotTop + box.y - textPaint.ascent(), textPaint)
-                    }
-                    ItemState.Loading -> Unit
                 }
             }
         }
-        canvas.restore()
     }
 
     /** Náhled pod bodem [x], [y] (souřadnice pohledu), nebo `null`. */
