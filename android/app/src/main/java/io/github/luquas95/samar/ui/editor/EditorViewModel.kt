@@ -1026,6 +1026,7 @@ class EditorViewModel(
 
     fun closeFind() {
         find = find.copy(open = false, current = -1)
+        (source as? PlatformTextSource)?.highlightMatch(-1, -1)
     }
 
     fun setFindQuery(query: String) {
@@ -1033,9 +1034,13 @@ class EditorViewModel(
         refreshLargeFind(debounce = true)
         val matches = currentMatches()
         val index = nextMatchIndex(matches, source.selection.min)
+        val large = source as? PlatformTextSource
         if (index >= 0) {
             find = find.copy(current = index)
+            large?.highlightMatch(matches[index].start, matches[index].end)
             state.update { it.copy(jump = matches[index].start) }
+        } else {
+            large?.highlightMatch(-1, -1)
         }
     }
 
@@ -1062,6 +1067,8 @@ class EditorViewModel(
         find = find.copy(current = index)
         val match = matches[index]
         source.select(TextRange(match.start, match.end))
+        // EditText kreslí výběr jen s fokusem (ten má lišta hledání): výskyt zvýrazní rozpětí.
+        (source as? PlatformTextSource)?.highlightMatch(match.start, match.end)
         state.update { it.copy(jump = match.start) }
     }
 
