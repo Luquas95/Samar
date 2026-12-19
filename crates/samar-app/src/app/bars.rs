@@ -49,13 +49,14 @@ pub(crate) enum PanelTab {
 }
 
 /// Tlačítka plovoucí lišty: popisek, značka a zda je popisek tučný nebo kurzívou.
-const SELECTION_BUTTONS: [(&str, Wrap); 6] = [
-    ("B", Wrap::Bold),
-    ("I", Wrap::Italic),
-    ("S", Wrap::Strike),
-    ("H", Wrap::Highlight),
-    ("</>", Wrap::Code),
-    ("[[ ]]", Wrap::Link),
+/// Zvýraznění je `==`, ne „H“: v editační liště „H“ znamená nadpis (UX-12).
+const SELECTION_BUTTONS: [(&str, Wrap, &str, &str); 6] = [
+    ("B", Wrap::Bold, "Tučně", "format-bold"),
+    ("I", Wrap::Italic, "Kurzívou", "format-italic"),
+    ("S", Wrap::Strike, "Přeškrtnout", "format-strike"),
+    ("==", Wrap::Highlight, "Zvýraznit", "format-highlight"),
+    ("</>", Wrap::Code, "Kód", "format-code"),
+    ("[[ ]]", Wrap::Link, "Odkaz", "format-link"),
 ];
 
 /// Český tvar podle počtu: 1 slovo, 2–4 slova, 0 a 5+ slov.
@@ -221,7 +222,7 @@ impl Samar {
         let left = first.x.min((viewport.width - width).max(0.0)).max(0.0);
 
         let mut bar = row![].spacing(2);
-        for (label, wrap) in SELECTION_BUTTONS {
+        for (label, wrap, name, action) in SELECTION_BUTTONS {
             let theme = self.theme.clone();
             let mut font = self.ui_font.font;
             match wrap {
@@ -229,15 +230,22 @@ impl Samar {
                 Wrap::Italic => font.style = iced::font::Style::Italic,
                 _ => {}
             }
+            let tip = match self.keymap.shortcut(action) {
+                Some(shortcut) => format!("{name} ({shortcut})"),
+                None => name.to_owned(),
+            };
             bar = bar.push(
-                button(
-                    container(text(label).font(font).size(self.theme.font.size))
-                        .center_x(Length::Fill),
-                )
-                .width(Length::Fixed(42.0))
-                .padding([3, 2])
-                .on_press(Message::Format(FormatAction::Wrap(wrap)))
-                .style(move |_, status| style::flat_button(&theme, false, status)),
+                self.with_tip(
+                    button(
+                        container(text(label).font(font).size(self.theme.font.size))
+                            .center_x(Length::Fill),
+                    )
+                    .width(Length::Fixed(42.0))
+                    .padding([3, 2])
+                    .on_press(Message::Format(FormatAction::Wrap(wrap)))
+                    .style(move |_, status| style::flat_button(&theme, false, status)),
+                    tip,
+                ),
             );
         }
         let border = style::color(self.theme.colors.border);
