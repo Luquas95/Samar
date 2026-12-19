@@ -465,6 +465,38 @@ z `main` měřené ve stejném sezení.
 - Formátování v klidu bez klávesnice: 14 ms p50, UI 2,9 ms, kreslení 1,0 ms; navíc se nic
   nekreslí (stejné jako s klávesnicí).
 
+## Nálezy auditu UI a UX, dávka 1 (2026-12-19, #289)
+
+Opravy v kódu bez telefonu (nic z toho není ověřené na zařízení). Přehled podle ID nálezů
+z auditu; co zbývá, je v issue #289.
+
+- **Navigace (STR-1, STR-2, STR-5, STR-7, STR-8)**: kořenové cíle Soubory, Hledat, Úkoly
+  a Kalendář mají společnou lištu záložek (`ui/vault/RootTabs.kt`, kreslí ji `MainActivity`:
+  dole na telefonu, vlevo od 600 dp), aktivní záložka je zvýrazněná, Zpět ze záložky vede na
+  strom. Tagy, Paleta příkazů a Nastavení jsou v nabídce ⋮ stromu. Rychlé otevření má ikonu
+  dokumentu se šipkou (lupa patří hledání), index má ikonu klíče, paleta ikonu příkazové řádky.
+  Nabídka poznámky ve stromu má Historii verzí; název vaultu nabízí přepnutí vaultu.
+- **Strom (STR-3, STR-6, GLOB-3)**: naposledy otevřená poznámka je zvýrazněná a strom na ni
+  po návratu odroluje. Smazání do koše a přesun mají ve snackbaru „Vrátit“ (obnova z koše
+  přes `restoreTrashed`, zpětný přesun). Tlačítko Nová poznámka je černé s obrysem `accent`;
+  téma mapuje `surfaceTint` na `bg` (tónová šeď Material zmizí i z nabídek a dialogů).
+- **Téma (GLOB-2)**: `outline` = `muted` (obrys polí 3,6:1), `outlineVariant` = `border`.
+- **Editor (ED-1 až ED-6, GLOB-4)**: ikony Material místo emoji a znaků na liště formátování
+  (`ui/editor/EditorIcons.kt`), přechod na okraji přetékající lišty, Osnova v horní liště
+  a Informace v ⋮, skupiny v nabídce ⋮, stav uložení barvou `fg`, bezpečnější hlavní volba
+  v dialogu konfliktu, „Vrátit úpravu“ místo dvojznačného „Zpět“.
+- **Nastavení (NAS-1 až NAS-4, NAS-6, MOD-1 až MOD-4, SYN-1, SYN-2)**: rozcestník oddílů
+  a podstránky (`Route.SettingsPage`), rozsah volby jednou v záhlaví oddílu, předvolby pro
+  automatické uložení a odsazení, náhled názvu u formátů data, „Vrátit výchozí“ jen u změněné
+  hodnoty, popisy modulů pro Android (`ModuleTexts`), počet zapnutých jen z modulů Androidu.
+- **Ostatní (UKL-1, UKL-2, KAL-1, KAL-2, HLE-1, UDR-1, UDR-2, SAB-1, CT-1, GLOB-5 až
+  GLOB-7, VLT-1, VLT-2)**: tah dolů místo tlačítka Obnovit, sloupec týdnů 48 dp, „Vrátit“ po
+  vymazání historie, barevná legenda rozdílu, cesty v aplikaci místo klíčů konfigurace,
+  kontrast citací a tabulek ve čtení, jednotné pojmy (glosář) a neosobní načítací texty.
+
+`./gradlew assembleDebug testDebugUnitTest lintDebug` projde (481 testů bez selhání, lint bez
+chyb, 45 varování). Na telefonu zatím neověřeno.
+
 ## Funkce desktopu × Android
 
 Stav kódu na větvi k 2026-12-18. **Hotovo** = funkce je v aplikaci pro Android; položky
