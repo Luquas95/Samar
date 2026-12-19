@@ -481,6 +481,15 @@ class FilesViewModelTest {
         }
 
     @Test
+    fun incomingPathInsideVaultWithOtherCaseOpensNote() =
+        runTest {
+            val model = viewModel()
+            val file = vault.root.replace("/projekty", "/PROJEKTY") + "/Projekty/Úvod.md"
+            model.handleIncoming(IncomingRequest.OpenPath(file))
+            assertEquals(FilesTarget.OpenNote("Projekty/Úvod.md"), model.uiState.value.target)
+        }
+
+    @Test
     fun incomingPathOutsideVaultIsImported() =
         runTest {
             val outside = "/storage/emulated/0/Download/nákup.md"

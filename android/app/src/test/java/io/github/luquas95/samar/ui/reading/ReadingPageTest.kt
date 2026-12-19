@@ -85,6 +85,38 @@ class ReadingPageTest {
     }
 
     @Test
+    fun stavCalloutuZAdresy() {
+        assertEquals("Pozn%C3%A1mka%010" to true, parseCalloutUrl("samar-callout:1:Pozn%C3%A1mka%010"))
+        assertEquals("Tip%010" to false, parseCalloutUrl("samar-callout:0:Tip%010"))
+        assertNull(parseCalloutUrl("samar-callout:2:Tip"))
+        assertNull(parseCalloutUrl("samar-callout:1:"))
+        // Klíč se vkládá do skriptu: uvozovky a značky neprojdou.
+        assertNull(parseCalloutUrl("samar-callout:1:a'b"))
+        assertNull(parseCalloutUrl("samar-callout:1:<script>"))
+        assertNull(parseCalloutUrl("samar-task:3"))
+        assertNull(parseReadingUrl("samar-callout:1:Tip"))
+    }
+
+    @Test
+    fun stavyCalloutuPrezijiPrekresleni() {
+        assertEquals("{}", calloutStatesScript(emptyMap()))
+        assertEquals("{'A%010':1,'B%011':0}", calloutStatesScript(linkedMapOf("A%010" to true, "B%011" to false, "x'y" to true)))
+        val page =
+            readingDocument("", ReadingColors.from(AmoledPalette), restoreScrollY = 0, nonce = "n", callouts = mapOf("A%010" to false))
+        assertTrue("var states={'A%010':0}" in page)
+        assertTrue("samar-callout:" in page)
+        assertFalse("\${" in page)
+    }
+
+    @Test
+    fun zaskrtavatkaVlastniPodobouNeEmoji() {
+        val page = readingDocument("", ReadingColors.from(AmoledPalette), restoreScrollY = 0, nonce = "n")
+        assertTrue("appearance:none" in page)
+        assertTrue("input.task[data-task]::after{content:attr(data-task)" in page)
+        assertFalse("accent-color" in page)
+    }
+
+    @Test
     fun zapornyPosunSeOrizne() {
         val page = readingDocument("", ReadingColors.from(LightPalette), restoreScrollY = -5, nonce = "n")
         assertTrue("var y=0;" in page)

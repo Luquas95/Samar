@@ -36,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -234,7 +235,17 @@ internal fun TaskRow(
             else -> ToggleableState.Off
         }
     val status = statusName(task, statuses)
-    val toggleLabel = stringResource(R.string.tasks_toggle_description, task.title)
+    // Odkazy v textu bez závorek (`[[README|vault]]` → „vault“); počítá se jednou za úkol.
+    val title = remember(task.title, task.display) { TaskText.readable(task.title.ifBlank { task.display }) }
+    val toggleLabel =
+        if (title.isBlank()) {
+            stringResource(R.string.tasks_toggle_description_empty)
+        } else {
+            stringResource(R.string.tasks_toggle_description, title)
+        }
+    // Vlastní stav (`[?]`, `[-]`…) zaškrtávátko neukáže: symbol a jméno stavu jdou do popisu.
+    val statusBadge =
+        if (TaskText.isCustomStatus(task.status)) stringResource(R.string.tasks_meta_status, task.status, status) else null
     val openLabel = stringResource(R.string.tasks_open_note)
     Row(
         modifier =
@@ -263,20 +274,21 @@ internal fun TaskRow(
         Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = task.title.ifBlank { task.display },
+                text = title.ifBlank { stringResource(R.string.tasks_empty_title) },
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (closed) palette.muted else MaterialTheme.colorScheme.onSurface,
                 textDecoration = if (task.statusKind == StatusKind.CANCELLED) TextDecoration.LineThrough else null,
             )
-            TaskMeta(task = task, today = today, closed = closed, showPath = showPath)
+            TaskMeta(task = task, today = today, closed = closed, showPath = showPath, statusBadge = statusBadge)
         }
     }
 }
 
 @Composable
-private fun TaskMeta(task: Task, today: LocalDate, closed: Boolean, showPath: Boolean) {
+private fun TaskMeta(task: Task, today: LocalDate, closed: Boolean, showPath: Boolean, statusBadge: String? = null) {
     val palette = LocalSamarPalette.current
     val parts = mutableListOf<Pair<String, Boolean>>()
+    statusBadge?.let { parts += it to false }
     task.due?.let { due ->
         val overdue = !closed && CoreDates.parseDate(due)?.isBefore(today) == true
         parts += stringResource(R.string.tasks_meta_due, friendlyDate(due, today)) to overdue

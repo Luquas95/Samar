@@ -91,6 +91,40 @@ class VaultPathsTest {
     }
 
     @Test
+    fun relativeToVaultIgnoringCaseOfRoot() {
+        val root = "/storage/emulated/0/documents/Vault"
+        val file = "/storage/emulated/0/Documents/Vault/Základy.md"
+        assertNull(VaultPaths.relativeToVault(root, file))
+        assertEquals("Základy.md", VaultPaths.relativeToVault(root, file, ignoreCase = true))
+        assertNull(VaultPaths.relativeToVault(root, "/storage/emulated/0/Documents/Vault2/a.md", ignoreCase = true))
+        assertTrue(VaultPaths.isCaseInsensitiveStorage(root))
+        assertTrue(VaultPaths.isCaseInsensitiveStorage("/sdcard/Documents"))
+        assertFalse(VaultPaths.isCaseInsensitiveStorage("/data/user/0/app/files"))
+        assertFalse(VaultPaths.isCaseInsensitiveStorage("/storagex/a"))
+    }
+
+    @Test
+    fun matchCaseUsesRealNamesFromListing() {
+        val listing =
+            mapOf(
+                "/storage/emulated/0" to listOf("Documents", "Download"),
+                "/storage/emulated/0/Documents" to listOf("Vault", "vault.md"),
+            )
+        val children = { dir: String -> listing[dir] }
+        assertEquals(
+            "/storage/emulated/0/Documents/Vault",
+            VaultPaths.matchCase("/storage/emulated/0/documents/VAULT", "/storage/emulated/0", children),
+        )
+        // Přesná shoda má přednost, neznámá část zůstane, cesta mimo kořen se jen normalizuje.
+        assertEquals(
+            "/storage/emulated/0/Documents/vault.md/nové",
+            VaultPaths.matchCase("/storage/emulated/0/documents/vault.md/nové", "/storage/emulated/0", children),
+        )
+        assertEquals("/data/x", VaultPaths.matchCase("/data//x", "/storage/emulated/0", children))
+        assertEquals("/storage/emulated/0", VaultPaths.matchCase("/storage/emulated/0/", "/storage/emulated/0", children))
+    }
+
+    @Test
     fun storagePathOfContentUris() {
         val storage = "/storage/emulated/0"
         assertEquals(

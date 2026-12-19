@@ -133,6 +133,12 @@ interface LocalFolders {
 
     /** Založí složku [name] v [parent]; vrátí její cestu. Chyba = [FolderException]. */
     suspend fun create(parent: String, name: String): String
+
+    /**
+     * Skutečná cesta složky [path]: bez odkazů (`/sdcard`) a se skutečnou velikostí písmen
+     * (`documents` → `Documents`). Výchozí implementace cestu nemění.
+     */
+    suspend fun realPath(path: String): String = path
 }
 
 internal class DiskFolders(
@@ -165,6 +171,18 @@ internal class DiskFolders(
             if (dir.exists()) throw FolderException(FolderProblem.EXISTS)
             if (!dir.mkdirs()) throw FolderException(FolderProblem.CREATE_FAILED)
             dir.absolutePath
+        }
+
+    override suspend fun realPath(path: String): String =
+        withContext(Dispatchers.IO) {
+            val canonical =
+                try {
+                    File(path).canonicalPath
+                } catch (error: IOException) {
+                    path
+                }
+            // Sdílené úložiště nerozlišuje velikost písmen a canonicalPath ji neopraví.
+            VaultPaths.matchCase(canonical, storageRoot) { dir -> File(dir).list()?.toList() }
         }
 }
 

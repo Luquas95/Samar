@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Opravené české texty knihoven. Aplikace je jen česky, ostatní texty jsou ve values/. -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Popis závoje spodního panelu (Compose UI ho překládá jako „Zavřít sešit“). -->
+    <string name="close_sheet" tools:ignore="PrivateResource">Zavřít panel</string>
+</resources>

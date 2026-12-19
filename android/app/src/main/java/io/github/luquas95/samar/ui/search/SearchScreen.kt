@@ -132,7 +132,7 @@ private fun SearchBody(
                 text = stringResource(R.string.search_search_no_results, state.query.trim()),
                 detail = stringResource(R.string.search_search_no_results_detail),
             )
-        else -> HitList(hits, onOpen)
+        else -> HitList(hits, state.limited, state.removed, onOpen)
     }
 }
 
@@ -176,13 +176,29 @@ private fun HistoryList(
 }
 
 @Composable
-private fun HitList(hits: List<SearchHit>, onOpen: (SearchHit) -> Unit) {
+private fun HitList(hits: List<SearchHit>, limited: Boolean, removed: String?, onOpen: (SearchHit) -> Unit) {
     val style = matchStyle()
     val listState = rememberLazyListState()
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+        if (removed != null) {
+            item(key = "removed") {
+                Text(
+                    text = stringResource(R.string.search_result_removed, titleOf(removed)),
+                    modifier = Modifier.screenCount(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
         item(key = "count") {
             Text(
-                text = pluralStringResource(R.plurals.search_result_count, hits.size, hits.size),
+                // Na limitu jádro vrátí jen prvních N výsledků; skutečných shod může být víc.
+                text =
+                    if (limited) {
+                        stringResource(R.string.search_result_count_limited, hits.size)
+                    } else {
+                        pluralStringResource(R.plurals.search_result_count, hits.size, hits.size)
+                    },
                 modifier = Modifier.screenCount(),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
