@@ -64,9 +64,14 @@ fn shows(app: &Samar, label: &str) -> bool {
 
 /// Klik do editoru na bod (v okně) a napsání `text` v témže snímku, ať editor drží fokus.
 fn type_into_editor(app: &mut Samar, at: Point, text: &str) {
+    // Klik a psaní zvlášť: klik do editoru mu teprve vrátí klávesnici (po kliknutí do stromu
+    // ji má strom, UX-04), a to až po zpracování zprávy kliku.
     with_ui(app, |ui| {
         ui.point_at(at);
         let _ = ui.simulate(iced_test::simulator::click());
+    });
+    with_ui(app, |ui| {
+        ui.point_at(at);
         let _ = ui.typewrite(text);
     });
 }

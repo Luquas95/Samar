@@ -465,10 +465,10 @@ impl Samar {
                 vec![MenuItem::CopyPath],
             ],
         };
-        if crate::system::HAS_FILE_MANAGER {
-            if let Some(last) = groups.last_mut() {
-                last.push(MenuItem::ShowInFileManager);
-            }
+        if crate::system::HAS_FILE_MANAGER
+            && let Some(last) = groups.last_mut()
+        {
+            last.push(MenuItem::ShowInFileManager);
         }
         if !path.is_empty() {
             groups.push(vec![MenuItem::Trash]);
