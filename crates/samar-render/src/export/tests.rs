@@ -364,3 +364,89 @@ fn export_html_is_unchanged_by_the_reading_mode() {
     );
     assert!(!html.contains("samar-"), "{html}");
 }
+
+#[test]
+fn safe_raw_html_is_kept_and_the_rest_stays_text() {
+    let note = "Text <mark style=\"background: #ff0\">zvýrazněný</mark>, \
+                <span style=\"color: red\" onclick=\"x()\">červený</span>, <kbd>Ctrl</kbd>, \
+                H<sub>2</sub>O, x<sup>2</sup> a<br>b.\n\n\
+                <details>\n<summary>Více</summary>\n\nSkrytý **obsah**\n\n</details>\n\n\
+                <iframe src=\"https://example.com\"></iframe>\n";
+    for html in [
+        to_html_fragment(note, &no_images),
+        to_reading_html(note, &reading(&no_images, None)),
+    ] {
+        assert!(
+            html.contains("<mark style=\"background: #ff0\">zvýrazněný</mark>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<span style=\"color: red\">červený</span>"),
+            "{html}"
+        );
+        assert!(html.contains("<kbd>Ctrl</kbd>"), "{html}");
+        assert!(html.contains("H<sub>2</sub>O") && html.contains("x<sup>2</sup>"));
+        assert!(html.contains("a<br>b"), "{html}");
+        assert!(html.contains("<details>") && html.contains("<summary>Více</summary>"));
+        assert!(html.contains("<strong>obsah</strong>"), "{html}");
+        assert!(
+            !html.contains("<iframe") && html.contains("&lt;iframe"),
+            "{html}"
+        );
+        assert!(!html.contains("onclick"), "{html}");
+    }
+}
+
+#[test]
+fn block_ids_are_hidden() {
+    let note = "Odstavec s odkazem. ^blok1\n\n- položka ^polozka-2\n\n| A |\n|---|\n| 1 |\n\n^tabulka\n\n\
+                $$\nx ^2\n$$\n\nMocnina 2^10 zůstane.\n";
+    let html = to_reading_html(note, &reading(&no_images, None));
+    assert!(html.contains("Odstavec s odkazem.</p>"), "{html}");
+    assert!(html.contains("položka</li>"), "{html}");
+    assert!(
+        !html.contains("^blok1") && !html.contains("^polozka-2"),
+        "{html}"
+    );
+    assert!(!html.contains("^tabulka"), "{html}");
+    assert!(html.contains("2^10"), "{html}");
+    let prepared = prepare("$$\nx ^2\n$$\n");
+    assert!(prepared.contains("x ^2"), "{prepared}");
+    assert!(!to_html_fragment(note, &no_images).contains("^blok1"));
+}
+
+#[test]
+fn custom_task_states_get_their_own_checkbox_class() {
+    let note = format!(
+        "- [/] {LINE_MARK_START}0{LINE_MARK_END}rozpracovaný\n\
+         - [-] {LINE_MARK_START}1{LINE_MARK_END}zrušený\n\
+         - [?] {LINE_MARK_START}2{LINE_MARK_END}otázka\n\
+         - [ ] {LINE_MARK_START}3{LINE_MARK_END}běžný\n\
+         - [b] cizí\n\nText [/] uprostřed.\n"
+    );
+    let html = to_reading_html(&note, &reading(&no_images, None));
+    assert!(
+        html.contains(
+            "<input type=\"checkbox\" class=\"task task-in-progress\" data-task=\"/\" \
+             data-line=\"0\">rozpracovaný"
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains("class=\"task task-cancelled\" data-task=\"-\" data-line=\"1\" checked>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("class=\"task task-question\" data-task=\"?\" data-line=\"2\">otázka"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<input type=\"checkbox\" class=\"task\" data-line=\"3\">běžný"),
+        "{html}"
+    );
+    assert!(
+        html.contains("class=\"task task-custom\" data-task=\"b\" disabled>cizí"),
+        "{html}"
+    );
+    assert!(html.contains("Text [/] uprostřed."), "{html}");
+}

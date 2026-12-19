@@ -9,6 +9,7 @@
 mod blocks;
 mod html;
 mod pdf;
+mod sanitize;
 
 use std::fmt;
 
@@ -98,16 +99,6 @@ pub(crate) fn safe_link(url: &str) -> bool {
     }
 }
 
-/// Převezme export HTML z poznámky? Jen zalomení řádku a vlastní značky zvýraznění; ostatní
-/// (`<script>`, `<iframe>`, atributy `on…`) se vypíše jako text.
-pub(crate) fn allowed_html(html: &str) -> bool {
-    matches!(
-        html.trim().to_ascii_lowercase().as_str(),
-        "<br>" | "<br/>" | "<br />"
-    ) || html == MARK_OPEN
-        || html == MARK_CLOSE
-}
-
 /// Text poznámky připravený k rozboru: bez komentářů `%% %%` a s označenými hlavičkami
 /// calloutů (`> [!tip] Titulek` → `> \u{E000}tip\u{E001}Titulek` a prázdný řádek citace, aby
 /// titulek byl samostatný odstavec). Bloky kódu zůstanou beze změny.
@@ -115,6 +106,7 @@ fn prepare(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut fence: Option<String> = None;
     let mut in_comment = false;
+    let mut in_math = false;
     for line in text.split_inclusive('\n') {
         let body = line.trim_end_matches(['\n', '\r']);
         let trimmed = body.trim_start_matches(['>', ' ', '\t']);
@@ -141,6 +133,21 @@ fn prepare(text: &str) -> String {
         if (was_comment || still) && kept.trim().is_empty() {
             continue;
         }
+        // Značka bloku `^id` na konci odstavce nebo položky se nezobrazuje (jako v Obsidianu);
+        // uvnitř bloku vzorce `$$` to může být mocnina.
+        let math_fence = trimmed.matches("$$").count() % 2 == 1;
+        let without_id = if in_math || math_fence {
+            kept.as_str()
+        } else {
+            strip_block_id(&kept)
+        };
+        if math_fence {
+            in_math = !in_math;
+        }
+        if without_id.len() != kept.len() && without_id.trim().is_empty() {
+            continue;
+        }
+        let kept = without_id.to_owned();
         match callout_header(&kept) {
             Some((prefix, kind, folded, title)) => {
                 let fold = if folded {
@@ -161,6 +168,22 @@ fn prepare(text: &str) -> String {
         }
     }
     out
+}
+
+/// Řádek bez značky bloku `^id` na konci (` ^blok-1`); jiný text vrátí beze změny. Značka musí
+/// stát na začátku řádku nebo za mezerou a mít jen písmena bez diakritiky, číslice a `-`.
+fn strip_block_id(line: &str) -> &str {
+    let trimmed = line.trim_end();
+    let Some(at) = trimmed.rfind('^') else {
+        return line;
+    };
+    let (before, id) = (&trimmed[..at], &trimmed[at + 1..]);
+    let valid = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if valid && (before.is_empty() || before.ends_with([' ', '\t'])) {
+        before.trim_end()
+    } else {
+        line
+    }
 }
 
 /// Odstraní z řádku úseky `%% … %%`; vrací zbytek a jestli komentář pokračuje dál.
@@ -226,7 +249,7 @@ fn events(prepared: &str) -> Vec<Event<'_>> {
     let mut out = Vec::new();
     let mut in_metadata = false;
     let mut marked = false;
-    for event in Parser::new_ext(prepared, options) {
+    for event in merge_text(Parser::new_ext(prepared, options)) {
         match event {
             Event::Start(Tag::MetadataBlock(_)) => in_metadata = true,
             Event::End(TagEnd::MetadataBlock(_)) => in_metadata = false,
@@ -257,6 +280,22 @@ fn events(prepared: &str) -> Vec<Event<'_>> {
             }
             other => out.push(other),
         }
+    }
+    out
+}
+
+/// Sousední textové události spojí do jedné (`pulldown-cmark` dělí text u `[`, `]` a dalších
+/// znaků), aby šly rozpoznat značky přes celý text (`[/] úkol`, `==zvýraznění==`).
+fn merge_text<'a>(events: impl Iterator<Item = Event<'a>>) -> Vec<Event<'a>> {
+    let mut out: Vec<Event<'a>> = Vec::new();
+    for event in events {
+        if let Event::Text(next) = &event
+            && let Some(Event::Text(previous)) = out.last_mut()
+        {
+            *previous = CowStr::from(format!("{previous}{next}"));
+            continue;
+        }
+        out.push(event);
     }
     out
 }

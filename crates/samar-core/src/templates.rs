@@ -63,15 +63,15 @@ fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<String>) {
     }
 }
 
-/// Názvy šablon (cesty `.md` souborů ve složce šablon `folder` bez přípony), seřazené bez
-/// ohledu na velikost písmen. Symbolické odkazy se přeskakují a zanoření je omezené.
-/// Chybějící složka šablon = prázdný seznam.
+/// Názvy šablon (cesty `.md` souborů ve složce šablon `folder` bez přípony), seřazené podle
+/// české abecedy bez ohledu na velikost písmen. Symbolické odkazy se přeskakují a zanoření je
+/// omezené. Chybějící složka šablon = prázdný seznam.
 pub fn template_names(vault: &Vault, folder: &str) -> Vec<String> {
     let mut names = Vec::new();
     if let Some(dir) = templates_dir(vault, folder) {
         walk(&dir, "", 0, &mut names);
     }
-    names.sort_by_key(|name| name.to_lowercase());
+    names.sort_by_cached_key(|name| crate::collate::path_key(name));
     names
 }
 
