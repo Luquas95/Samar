@@ -447,6 +447,15 @@ impl<'i> Mapper<'i> {
                         None => self.reading_text(&text, &mut out),
                     }
                 }
+                // Export bez režimu čtení: vlastní stav úkolu je neaktivní zaškrtávátko.
+                Event::Text(text) if item_start(events, i) && custom_task(text).is_some() => {
+                    if let Some((symbol, rest)) = custom_task(text) {
+                        out.push(Event::InlineHtml(CowStr::from(custom_checkbox(
+                            symbol, None,
+                        ))));
+                        out.push(Event::Text(CowStr::from(rest.to_owned())));
+                    }
+                }
                 Event::Start(Tag::Image { dest_url, .. }) => {
                     let end = image_end(events, i);
                     let alt = text_of(&events[i + 1..end]);
