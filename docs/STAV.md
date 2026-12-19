@@ -40,8 +40,26 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | přeskládaná na `main` po #276; sestavená a dvakrát ověřená na telefonu (Android 15), chyby z obou testů opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
+| `issue-272-vykon-editoru` | zbylé body #272: rozbor stisku v odstavci o 20 000 znacích a paměť v klidu, podrobně v oddílu [Větev `issue-272-vykon-editoru`](#větev-issue-272-vykon-editoru) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a měření paměti v headless Swayi proběhly; nepushnuto, PR není |
 | `issue-281-embedy-desktop` | opravy embedů, hledání a rozdělení poznámky na desktopu (#281), podrobně v oddílu [Větev `issue-281-embedy-desktop`](#větev-issue-281-embedy-desktop) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test ve skutečném okně proběhl; nepushnuto, PR není |
 | `android-opravy-po-hloubkovem-testu` | jedna dávka oprav po závěrečném hloubkovém testu Androidu (#277, #278): zjednodušený editor velkých poznámek, historie verzí po přejmenování, řazení podle češtiny, bezpečné HTML ve čtení | sestaveno a ověřeno na telefonu (Android 15); podrobně v oddílu [Větev `android-opravy-po-hloubkovem-testu`](#větev-android-opravy-po-hloubkovem-testu) |
+
+## Větev `issue-272-vykon-editoru`
+
+Zbylé dva body #272, z `main`, nepushnuto, PR není. Čísla a postup v
+[PERFORMANCE.md](PERFORMANCE.md#rozpad-stisku-v-odstavci-o-20-000-znacích-272).
+
+- **Stisk v odstavci o 20 000 znacích (~10 ms, cíl 8 ms) – nesplněno.** Rozpad: tvar
+  a rozvržení řádku v cosmic-text ~7 ms (bidi, klíče cache slov s atributy zvýraznění,
+  rozvržení), náš kód ~2 ms (atributy řádku 1,3 ms, rozbor 0,6 ms). Zbytečná práce v našem kódu
+  se nenašla. Benchmark nově vypisuje tvar bez bidi a bez zvýraznění. Další zrychlení jen
+  zásahem do cosmic-text (návrhy v PERFORMANCE.md), to je rozhodnutí pro uživatele.
+- **Paměť v klidu:** vestavěná písma bez kopie na haldu a bez druhé databáze systémových písem
+  (`fonts.rs`), VmRSS 114,6 → 111,0 MB v headless Swayi. Většinu zbytku tvoří softwarové
+  OpenGL (llvmpipe, ~55 MB); s tiny-skia 52–54 MB. Cíl < 100 MB tedy platí bez softwarového
+  OpenGL.
+- **Ověřeno v okně:** snímky obrazovky před a po změně písem jsou pixelově shodné (otevřená
+  poznámka i po psaní s diakritikou).
 
 ## Větev `issue-281-embedy-desktop`
 
