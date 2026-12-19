@@ -791,19 +791,35 @@ impl Samar {
         let colors = &self.theme.colors;
         let msg = Message::Doc;
         let pages = state.pdf.page_count();
+        // Tlačítka mají tooltip, návrat na 100 % se nepíše podruhé jako „100 %“ (UX-37).
         let header = row![
-            self.small_link(
-                "‹",
-                false,
-                msg(DocMessage::GoPage(state.page.saturating_sub(1)))
+            self.with_tip(
+                self.small_link(
+                    "‹",
+                    false,
+                    msg(DocMessage::GoPage(state.page.saturating_sub(1)))
+                ),
+                "Předchozí strana".to_owned()
             ),
             self.label(format!("Strana {} / {pages}", state.page + 1), colors.fg),
-            self.small_link("›", false, msg(DocMessage::GoPage(state.page + 1))),
+            self.with_tip(
+                self.small_link("›", false, msg(DocMessage::GoPage(state.page + 1))),
+                "Další strana".to_owned()
+            ),
             Space::new().width(Length::Fixed(16.0)),
-            self.small_link("−", false, msg(DocMessage::PdfZoom(state.zoom / 1.25))),
+            self.with_tip(
+                self.small_link("−", false, msg(DocMessage::PdfZoom(state.zoom / 1.25))),
+                "Zmenšit".to_owned()
+            ),
             self.label(format!("{:.0} %", state.zoom * 100.0), colors.muted),
-            self.small_link("+", false, msg(DocMessage::PdfZoom(state.zoom * 1.25))),
-            self.small_link("100 %", false, msg(DocMessage::PdfZoom(1.0))),
+            self.with_tip(
+                self.small_link("+", false, msg(DocMessage::PdfZoom(state.zoom * 1.25))),
+                "Zvětšit".to_owned()
+            ),
+            self.with_tip(
+                self.small_link("Původní", false, msg(DocMessage::PdfZoom(1.0))),
+                "Původní velikost (100 %)".to_owned()
+            ),
         ]
         .spacing(10)
         .align_y(iced::Alignment::Center);
