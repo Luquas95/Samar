@@ -11,6 +11,7 @@ import android.text.TextWatcher
 import android.text.style.BackgroundColorSpan
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -90,6 +91,11 @@ class ComposeTextSource(val state: TextFieldState) : EditorTextSource {
  * přežije otočení obrazovky i bez pohledu). Změny hlásí sledovač vložený jako rozpětí do textu
  * ([TextWatcher] a [SpanWatcher]): zvýší [revision], zapíše krok do [EditHistory] (jen změněný
  * úsek) a sleduje výběr. Nic z toho celý text nekopíruje.
+ *
+ * Načtený text ([load]) se do [editable] nevloží najednou: pole ho vkládá po částech ([fillStep],
+ * [LargeNoteField]), aby sazba stovek kB neblokovala hlavní vlákno sekundy v kuse. Do té doby
+ * [snapshot] a [length] vracejí celý text (vložená část + zbytek), [selection] výběr, který se
+ * nastaví po vložení, a úprava ([replace], čtení živého [text]) zbytek nejdřív vloží celý.
  */
 class PlatformTextSource(initial: String, initialSelection: TextRange) : EditorTextSource {
     val editable: Editable = SpannableStringBuilder(initial)
@@ -118,17 +124,38 @@ class PlatformTextSource(initial: String, initialSelection: TextRange) : EditorT
     /** Pokračování seznamu po Enteru (nastaví ViewModel; `null` = vypnuto). */
     var onNewline: ((cursor: Int) -> Unit)? = null
 
+    /** Načtený text, jehož zbytek od [pendingFrom] čeká na vložení do pole; `null` = vše vloženo. */
+    private var pending: String? = null
+    private var pendingFrom = 0
+
+    /** Výběr, který se nastaví po vložení celého textu. */
+    private var pendingSelection = initialSelection
+
+    /** Text se vkládá do pole po částech (stav Compose: pole do té doby ukazuje „Načítá se“). */
+    var filling by mutableStateOf(false)
+        private set
+
+    /** Kolik načteného textu už je v poli (0..1). */
+    var fillProgress by mutableFloatStateOf(1f)
+        private set
+
+    /** Počet znaků už vložených do pole. */
+    val filledLength: Int get() = editable.length
+
     private val watcher =
         object : TextWatcher, SpanWatcher {
             override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
+                if (loading) return
                 pendingRemoved = if (count == 0) "" else s.subSequence(start, start + count).toString()
             }
 
             override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
+                // Načítání a vkládání po částech není úprava: bez kopie vloženého textu.
+                if (loading) return
                 val inserted = if (count == 0) "" else s.subSequence(start, start + count).toString()
                 if (!applyingHistory) history.record(start, pendingRemoved, inserted, SystemClock.uptimeMillis())
                 pendingRemoved = ""
-                if (!loading) revision++
+                revision++
                 updateHistoryState()
                 if (!applyingHistory && inserted == "\n" && before == 0) newlineAt = start + 1
             }
@@ -158,6 +185,8 @@ class PlatformTextSource(initial: String, initialSelection: TextRange) : EditorT
     }
 
     private fun readSelection() {
+        // Během vkládání po částech platí výběr k nastavení po vložení (kurzor v poli neexistuje).
+        if (pending != null) return
         val start = Selection.getSelectionStart(editable)
         val end = Selection.getSelectionEnd(editable)
         if (start < 0 || end < 0) return
@@ -199,26 +228,90 @@ class PlatformTextSource(initial: String, initialSelection: TextRange) : EditorT
         matchSpan = span
     }
 
-    override val text: CharSequence get() = editable
+    /** Živý text; když se ještě vkládá po částech, zbytek se nejdřív vloží celý (vzácné akce). */
+    override val text: CharSequence
+        get() {
+            completeFill()
+            return editable
+        }
+
+    override val length: Int get() = editable.length + ((pending?.length ?: 0) - pendingFrom).coerceAtLeast(0)
+
+    override fun snapshot(): String {
+        val rest = pending ?: return editable.toString()
+        if (editable.isEmpty() && pendingFrom == 0) return rest
+        return editable.toString() + rest.substring(pendingFrom)
+    }
+
     override val selection: TextRange get() = selectionState
     override val canUndo: Boolean get() = undoAvailable
     override val canRedo: Boolean get() = redoAvailable
 
+    /**
+     * Načte text poznámky: pole se vyprázdní a text čeká na vložení po částech ([fillStep]). Výběr
+     * se do té doby nehlásí jako změněný (ViewModel by si zapamatoval začátek textu).
+     */
     override fun load(text: String, selection: TextRange) {
         applyingHistory = true
         loading = true
         try {
-            editable.replace(0, editable.length, text)
+            Selection.removeSelection(editable)
+            editable.replace(0, editable.length, "")
         } finally {
             applyingHistory = false
             loading = false
         }
         history.clear()
         updateHistoryState()
-        select(selection)
+        pending = text
+        pendingFrom = 0
+        pendingSelection = selection
+        selectionState = selection
+        fillProgress = 0f
+        filling = true
+        if (text.isEmpty()) finishFill()
+    }
+
+    /**
+     * Vloží do pole další část načteného textu, nejvýš asi [maxChars] znaků ([fillChunkEnd]: celé
+     * řádky, dlouhý odstavec celý). Vrátí `true`, když je vložený celý text.
+     */
+    fun fillStep(maxChars: Int): Boolean {
+        val text = pending ?: return true
+        val end = fillChunkEnd(text, pendingFrom, maxChars)
+        applyingHistory = true
+        loading = true
+        try {
+            editable.append(text, pendingFrom, end)
+        } finally {
+            applyingHistory = false
+            loading = false
+        }
+        pendingFrom = end
+        if (end >= text.length) {
+            finishFill()
+            return true
+        }
+        fillProgress = end.toFloat() / text.length
+        return false
+    }
+
+    /** Vloží zbytek načteného textu najednou (úprava nebo akce před dokončením vkládání). */
+    fun completeFill() {
+        while (pending != null) fillStep(Int.MAX_VALUE)
+    }
+
+    private fun finishFill() {
+        pending = null
+        pendingFrom = 0
+        fillProgress = 1f
+        filling = false
+        select(pendingSelection)
+        readSelection()
     }
 
     override fun replace(start: Int, end: Int, replacement: String, selection: TextRange?) {
+        completeFill()
         if (start < 0 || end > editable.length || start > end) return
         history.breakMerge()
         editable.replace(start, end, replacement)
@@ -227,16 +320,23 @@ class PlatformTextSource(initial: String, initialSelection: TextRange) : EditorT
     }
 
     override fun select(selection: TextRange) {
+        if (pending != null) {
+            pendingSelection = selection
+            selectionState = selection
+            return
+        }
         val length = editable.length
         Selection.setSelection(editable, selection.start.coerceIn(0, length), selection.end.coerceIn(0, length))
     }
 
     override fun undo() {
+        completeFill()
         val entry = history.undo() ?: return
         applyHistory(entry.start, entry.start + entry.inserted.length, entry.removed)
     }
 
     override fun redo() {
+        completeFill()
         val entry = history.redo() ?: return
         applyHistory(entry.start, entry.start + entry.removed.length, entry.inserted)
     }
