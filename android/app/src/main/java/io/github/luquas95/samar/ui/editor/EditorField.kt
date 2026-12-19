@@ -149,6 +149,55 @@ internal class NoteEditText(context: Context) : EditText(context) {
         filteredLayout = null
     }
 
+    private val panSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var panDownX = 0f
+    private var panDownY = 0f
+    private var panLastX = 0f
+
+    /** Vodorovný tah prstem bez zalamování právě posouvá text do strany (viz [onTouchEvent]). */
+    private var panning = false
+
+    /**
+     * Bez zalamování posouvá vodorovný tah text do strany. `EditText` by ho jinak vzal jako tažení
+     * kurzoru (Android 11+ táhne kurzor vodorovným tahem odkudkoli) a text by se do strany posunul
+     * jen šikmým tahem. Tah po dlouhém stisku (výběr) zůstává poli.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!noWrap) return super.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                panning = false
+                panDownX = event.x
+                panDownY = event.y
+                panLastX = event.x
+            }
+            MotionEvent.ACTION_MOVE -> if (!panning) {
+                val dx = abs(event.x - panDownX)
+                val quick = event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()
+                if (quick && dx > panSlop && dx > abs(event.y - panDownY)) {
+                    panning = true
+                    // Pole dostane tah jako zrušený (žádné tažení kurzoru ani dlouhý stisk).
+                    val cancel = MotionEvent.obtain(event)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    super.onTouchEvent(cancel)
+                    cancel.recycle()
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+            }
+        }
+        if (!panning) return super.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                // Touch.scrollTo omezí posun na šířku viditelných řádků.
+                layout?.let { Touch.scrollTo(this, it, (scrollX + panLastX - event.x).roundToInt(), scrollY) }
+                panLastX = event.x
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> panning = false
+        }
+        return true
+    }
+
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         accessibilityHint?.let { info.hintText = it }
