@@ -3,6 +3,7 @@ package io.github.luquas95.samar.ui.editor
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.SystemClock
 import android.text.Editable
@@ -19,6 +20,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -59,8 +62,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.ui.render.ZoomDialog
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
@@ -104,14 +109,80 @@ private const val LOG_TAG = "SamarEditor"
  *   tisíce rozpětí; návrhy klávesnice zůstávají.
  * - Po textu kreslí náhledy ([FieldDecorator.drawPreviews]).
  * - Každá nová sazba celého textu (nové rozložení při měření) se zapíše do logcatu ([LOG_TAG]).
+ * - Sledovače rozložení a pole dostanou po každém novém rozložení prostředníka [ShiftFilter]
+ *   (posun rozpětí s textem nepřesází ani nepřekreslí text za úpravou).
+ * - Pro přístupnost je to editovatelný text s nápovědou (ne popisem, ten by čtečka četla místo
+ *   textu) a je vidět i nástrojům automatizace ([showHolderToAutomation]).
  */
 @SuppressLint("AppCompatCustomView")
 internal class NoteEditText(context: Context) : EditText(context) {
     var decorator: FieldDecorator? = null
 
+    /** Rozložení, jehož sledovač už má prostředníka [ShiftFilter]. */
+    private var filteredLayout: Layout? = null
+
+    /** Odložené zapamatování horního řádku (při zániku pole se zruší). */
+    var anchorSaver: Runnable? = null
+
+    /** Nápověda pro čtečku obrazovky (pole ji nekreslí). */
+    var accessibilityHint: CharSequence? = null
+
     override fun isSuggestionsEnabled(): Boolean = false
 
+    override fun onDraw(canvas: Canvas) {
+        filterShifts()
+        super.onDraw(canvas)
+        decorator?.drawPreviews(canvas)
+    }
+
+    /** Nové rozložení (nebo nově připojený text): sledovače změn znovu přes [ShiftFilter]. */
+    fun filterShifts() {
+        val current = layout ?: return
+        if (current === filteredLayout) return
+        val spannable = text ?: return
+        ShiftFilter.install(spannable)
+        filteredLayout = current
+    }
+
+    /** Po připojení textu (`setText`) se sledovač pole vloží znovu. */
+    fun forgetFilter() {
+        filteredLayout = null
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        accessibilityHint?.let { info.hintText = it }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        // Obal pole (Compose) dostane delegáta přístupnosti při připojení; až po něm se obalí.
+        post { showHolderToAutomation(this) }
+    }
+
+    /** Bez zalamování řádků (vodorovný posun), viz [onMeasure]. */
+    var noWrap = false
+
+    /** Šířka z posledního měření, které došlo až do `TextView` (0 = žádné). */
+    private var measuredWidthSpec = 0
+
+    /**
+     * Bez zalamování (`setHorizontallyScrolling`) má editovatelné rozložení zkrácenou šířku rovnou
+     * své (velmi velké) šířce, `TextView` ji ale při měření porovnává se šířkou pole, takže každé
+     * měření (nový řádek, vkládání po částech, klávesnice) sází celý text znovu (u 500 kB přes
+     * sekundu). Rozložení na výšce pole nezávisí: při stejné šířce a pevných rozměrech se jen
+     * převezmou rozměry. Jiná šířka nebo nové rozložení (písmo, téma) jdou přes `TextView`.
+     */
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val current = layout
+        val exact =
+            View.MeasureSpec.getMode(widthMeasureSpec) == View.MeasureSpec.EXACTLY &&
+                View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.EXACTLY
+        if (noWrap && exact && current != null && widthMeasureSpec == measuredWidthSpec && current.width > View.MeasureSpec.getSize(widthMeasureSpec)) {
+            setMeasuredDimension(View.MeasureSpec.getSize(widthMeasureSpec), View.MeasureSpec.getSize(heightMeasureSpec))
+            return
+        }
+        measuredWidthSpec = widthMeasureSpec
         val before = layout
         val start = SystemClock.uptimeMillis()
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -119,10 +190,26 @@ internal class NoteEditText(context: Context) : EditText(context) {
             Log.i(LOG_TAG, "sazba při měření ${SystemClock.uptimeMillis() - start} ms, ${text.length} znaků, šířka ${View.MeasureSpec.getSize(widthMeasureSpec)}")
         }
     }
+}
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        decorator?.drawPreviews(canvas)
+/**
+ * Compose označí obal pohledu (`AndroidView`) za neviditelný pro přístupnost, aby na něj čtečka
+ * obrazovky nedala fokus místo na pole. Nástroje automatizace (`uiautomator`) ale neviditelný uzel
+ * přeskočí i s polem. Bez průzkumu dotykem (TalkBack) je proto obal viditelný; s ním zůstane, jak
+ * ho Compose nastavil. Obal pozná podle delegáta (jen jednou).
+ */
+private fun showHolderToAutomation(view: View) {
+    val holder = view.parent as? View ?: return
+    val original = ViewCompat.getAccessibilityDelegate(holder) ?: return
+    if (original is AutomationVisibleHolder) return
+    ViewCompat.setAccessibilityDelegate(holder, AutomationVisibleHolder(original))
+}
+
+private class AutomationVisibleHolder(private val original: AccessibilityDelegateCompat) : AccessibilityDelegateCompat() {
+    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
+        original.onInitializeAccessibilityNodeInfo(host, info)
+        val manager = host.context.getSystemService(AccessibilityManager::class.java)
+        if (manager?.isTouchExplorationEnabled != true) info.isVisibleToUser = true
     }
 }
 
@@ -316,7 +403,7 @@ internal fun EditorField(
                         decorator.palette = decoPalette
                         decorator.icons = icons
                         decorator.env = env
-                        view.contentDescription = description
+                        view.accessibilityHint = description
                         // Krátký text hned: sází se jednou při prvním měření v konečné šířce.
                         if (!source.filling && source.length <= FILL_AT_ONCE_CHARS) {
                             attachText(view, source)
@@ -330,7 +417,7 @@ internal fun EditorField(
                     // Jen při skutečné změně: každé nastavení písma po vložení textu = nová sazba.
                     val look = FieldLook(palette, style, wrapLines)
                     if (view.tag != look) applyLook(view, look)
-                    view.contentDescription = description
+                    view.accessibilityHint = description
                     view.decorator?.let { decorator ->
                         decorator.palette = decoPalette
                         decorator.icons = icons
@@ -341,7 +428,8 @@ internal fun EditorField(
                 },
                 onRelease = { view ->
                     view.setOnScrollChangeListener(null)
-                    view.handler?.removeCallbacksAndMessages(null)
+                    // Jen vlastní zprávy pole (handler patří celému oknu, nejen poli).
+                    view.anchorSaver?.let(view::removeCallbacks)
                     view.decorator?.release()
                     view.decorator = null
                     // Pohled zaniká, text (a ViewModel) žije dál: sledovače a rozpětí pohledu z textu pryč.
@@ -421,6 +509,11 @@ private fun setUp(
     view.hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
     view.setPadding((16 * density).roundToInt(), (12 * density).roundToInt(), (16 * density).roundToInt(), (12 * density).roundToInt())
     view.isVerticalScrollBarEnabled = true
+    // Posuvník u pravého okraje pole, ne uvnitř odsazení přes konec řádků. Pole vytvořené v kódu
+    // (bez `android:scrollbars` ve stylu) má posuvník bez mizení, který se proto nikdy neukáže:
+    // mizení se zapíná výslovně (ukáže se při posunu, pak zmizí).
+    view.scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
+    view.isScrollbarFadingEnabled = true
     // Text drží ViewModel: stav pohledu by do balíčku uložil stovky kB (TransactionTooLarge).
     view.isSaveEnabled = false
     view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -440,6 +533,7 @@ private fun setUp(
     // Horní řádek okna se pamatuje s prodlevou (obnovení posunu po otočení a návratu).
     // Během vkládání po částech se nepamatuje: horní řádek ještě není ten obnovený.
     val saveAnchor = Runnable { if (!source.filling) rememberTopLine(view, shared, onAnchor) }
+    view.anchorSaver = saveAnchor
     view.setOnScrollChangeListener { v, _, scrollY, _, _ ->
         v.removeCallbacks(saveAnchor)
         v.postDelayed(saveAnchor, ANCHOR_DELAY_MS)
@@ -657,6 +751,7 @@ private fun attachText(view: EditText, source: PlatformTextSource) {
     val selection = source.selection
     val start = SystemClock.uptimeMillis()
     view.setText(source.editable, TextView.BufferType.EDITABLE)
+    (view as? NoteEditText)?.forgetFilter()
     source.select(selection)
     // Během vkládání po částech bez kurzoru: jinak by ho pole posouvalo s koncem textu.
     if (source.filling) Selection.removeSelection(source.editable)
@@ -682,10 +777,18 @@ private fun applyLook(view: EditText, look: FieldLook) {
     if (style.letterSpacing.isSp && style.fontSize.isSp && style.fontSize.value > 0f) {
         view.letterSpacing = style.letterSpacing.value / style.fontSize.value
     }
+    (view as? NoteEditText)?.noWrap = !look.wrapLines
     view.setHorizontallyScrolling(!look.wrapLines)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val accent = palette.accent.toArgb()
         val density = view.resources.displayMetrics.density
+        // Posuvník: pole vytvořené v kódu nemá obrázek jezdce ze stylu, bez něj se nekreslí.
+        view.verticalScrollbarThumbDrawable =
+            GradientDrawable().apply {
+                setColor(palette.muted.toArgb())
+                cornerRadius = 2 * density
+            }
+        view.scrollBarSize = (4 * density).roundToInt().coerceAtLeast(1)
         val skip = (view.textCursorDrawable as? FieldCursorDrawable)?.skipAbove ?: 0
         view.textCursorDrawable = FieldCursorDrawable(accent, (2 * density).roundToInt().coerceAtLeast(1)).also { it.skipAbove = skip }
         view.textSelectHandle?.mutate()?.let { handle ->

@@ -9,8 +9,12 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import android.text.Editable
+import android.text.SpanWatcher
+import android.text.Spannable
 import android.text.Spanned
 import android.text.TextPaint
+import android.text.TextWatcher
 import android.text.style.CharacterStyle
 import android.text.style.LineBackgroundSpan
 import android.text.style.LineHeightSpan
@@ -89,12 +93,15 @@ internal class FieldFaces(context: Context) {
 /** Rozpětí stylu bez vlivu na sazbu: barva, podklad, podtržení, přeškrtnutí. */
 internal class DecoColorSpan(val style: DecoStyle) :
     CharacterStyle(),
-    UpdateAppearance {
+    UpdateAppearance,
+    FieldSpan {
     override fun updateDrawState(tp: TextPaint) = applyColors(tp, style)
 }
 
 /** Rozpětí stylu, které mění sazbu (řez, písmo kódu, velikost nadpisu), i s barvami. */
-internal class DecoMetricSpan(val style: DecoStyle, private val faces: FieldFaces) : MetricAffectingSpan() {
+internal class DecoMetricSpan(val style: DecoStyle, private val faces: FieldFaces) :
+    MetricAffectingSpan(),
+    FieldSpan {
     override fun updateMeasureState(textPaint: TextPaint) = applyMetrics(textPaint)
 
     override fun updateDrawState(tp: TextPaint) {
@@ -150,7 +157,8 @@ internal class CalloutLineSpan(
     private val view: TextView,
     private val look: LineLook,
     private val icon: (sizePx: Int) -> Bitmap?,
-) : LineBackgroundSpan {
+) : LineBackgroundSpan,
+    FieldSpan {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     override fun drawBackground(
@@ -189,7 +197,9 @@ internal class CalloutLineSpan(
 }
 
 /** Ohrazený blok kódu: tenké orámování barvou `border` (bloky se odlišují čarou, ne plochou). */
-internal class CodeLineSpan(private val color: Int, private val view: TextView, private val look: LineLook) : LineBackgroundSpan {
+internal class CodeLineSpan(private val color: Int, private val view: TextView, private val look: LineLook) :
+    LineBackgroundSpan,
+    FieldSpan {
     private val paint = Paint().apply { style = Paint.Style.FILL }
 
     override fun drawBackground(
@@ -225,7 +235,8 @@ internal class CodeLineSpan(private val color: Int, private val view: TextView, 
  */
 internal class PreviewSpan(val key: String, val heightPx: Int) :
     LineHeightSpan,
-    UpdateLayout {
+    UpdateLayout,
+    FieldSpan {
     override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
         val spanned = text as? Spanned ?: return
         if (end < spanned.getSpanEnd(this)) return
@@ -240,7 +251,8 @@ internal class PreviewSpan(val key: String, val heightPx: Int) :
  */
 internal class HeaderSpan(val heightPx: Int) :
     LineHeightSpan,
-    UpdateLayout {
+    UpdateLayout,
+    FieldSpan {
     override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
         if (start != 0) return
         fm.ascent -= heightPx
@@ -306,3 +318,92 @@ internal class RefreshSpan :
     UpdateAppearance {
     override fun updateDrawState(tp: TextPaint) = Unit
 }
+
+/** Rozpětí, které do textu dává pole ([FieldDecorator]); jeho pouhý posun s textem neřeší [ShiftFilter]. */
+internal interface FieldSpan
+
+/**
+ * Prostředník mezi textem a sledovačem změn rozložení (`DynamicLayout`) nebo pole (`TextView`).
+ * `SpannableStringBuilder` po každé úpravě ohlásí změnu všem rozpětím za ní, i když se jen
+ * posunula s textem. `DynamicLayout` pak každé rozpětí měnící sazbu ([DecoMetricSpan], místo
+ * náhledu) přesází dvakrát (v obřím odstavci celý odstavec) a `TextView` označí k překreslení
+ * bloky textu pod každým posunutým rozpětím. Posun vlastního rozpětí ([FieldSpan]) o délku
+ * úpravy za jejím koncem se proto dál nepošle: obsah i rozpětí jeho odstavce jsou stejné
+ * a upravený odstavec už přesázel `onTextChanged`. Vše ostatní (přidání, odebrání, změna
+ * rozsahu, výběr, rozpětí klávesnice) jde beze změny.
+ */
+internal class ShiftFilter(val target: Any) :
+    TextWatcher,
+    SpanWatcher {
+    private val textWatcher = target as? TextWatcher
+    private val spanWatcher = target as? SpanWatcher
+
+    /** Konec poslední úpravy v novém textu a změna délky (z `onTextChanged`). */
+    private var editEnd = Int.MAX_VALUE
+    private var delta = 0
+
+    override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
+        textWatcher?.beforeTextChanged(s, start, count, after)
+    }
+
+    override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
+        editEnd = start + count
+        delta = count - before
+        textWatcher?.onTextChanged(s, start, before, count)
+    }
+
+    override fun afterTextChanged(s: Editable) {
+        textWatcher?.afterTextChanged(s)
+    }
+
+    override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
+        spanWatcher?.onSpanAdded(text, what, start, end)
+    }
+
+    override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) {
+        spanWatcher?.onSpanRemoved(text, what, start, end)
+    }
+
+    override fun onSpanChanged(text: Spannable, what: Any, ostart: Int, oend: Int, nstart: Int, nend: Int) {
+        if (what is FieldSpan && isShift(ostart, oend, nstart, nend)) return
+        spanWatcher?.onSpanChanged(text, what, ostart, oend, nstart, nend)
+    }
+
+    private fun isShift(ostart: Int, oend: Int, nstart: Int, nend: Int): Boolean =
+        isPureShift(editEnd, delta, ostart, oend, nstart, nend)
+
+    companion object {
+        private const val LAYOUT_WATCHER = "android.text.DynamicLayout\$ChangeWatcher"
+        private const val VIEW_WATCHER = "android.widget.TextView\$ChangeWatcher"
+
+        /**
+         * Obalí sledovače rozložení a pole v [text] prostředníkem. Volá se po každém novém
+         * rozložení: nové `DynamicLayout` vloží vlastní sledovač (starý prostředník pak
+         * patří zaniklému rozložení a odebere se). Sledovač, který v textu není (jiná verze
+         * systému), zůstane, jak je.
+         */
+        fun install(text: Spannable) {
+            val watchers = text.getSpans(0, text.length, SpanWatcher::class.java)
+            for (kind in arrayOf(LAYOUT_WATCHER, VIEW_WATCHER)) {
+                val raw = watchers.filter { it !is ShiftFilter && it.javaClass.name == kind }
+                if (raw.isEmpty()) continue
+                for (old in watchers) if (old is ShiftFilter && old.target.javaClass.name == kind) text.removeSpan(old)
+                for (watcher in raw) {
+                    val start = text.getSpanStart(watcher)
+                    val end = text.getSpanEnd(watcher)
+                    val flags = text.getSpanFlags(watcher)
+                    if (start < 0 || end < start) continue
+                    text.removeSpan(watcher)
+                    text.setSpan(ShiftFilter(watcher), start, end, flags)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Je změna rozpětí ([ostart]..[oend] → [nstart]..[nend]) jen posunem s úpravou textu, která
+ * končí v novém textu na [editEnd] a změnila délku o [delta]? (Rozpětí celé za úpravou.)
+ */
+internal fun isPureShift(editEnd: Int, delta: Int, ostart: Int, oend: Int, nstart: Int, nend: Int): Boolean =
+    delta != 0 && nstart >= editEnd && nstart - ostart == delta && nend - oend == delta
