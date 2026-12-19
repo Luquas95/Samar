@@ -786,7 +786,8 @@ impl Samar {
         .into()
     }
 
-    /// Barvy editoru z tématu; shody hledání jsou průhledně žluté, aktuální průhledně zelená.
+    /// Barvy editoru z tématu; shody hledání jsou tlumeně žluté, aktuální plně barvou
+    /// zvýraznění a písmo v ní je černé nebo bílé podle kontrastu (`SyntaxColors::text_on`, #281).
     fn editor_colors(&self, text: samar_theme::Rgba, cursor: Color) -> editor_view::Colors {
         let colors = &self.theme.colors;
         let tint = |rgba: samar_theme::Rgba, alpha: f32| Color {
@@ -797,8 +798,8 @@ impl Samar {
             text: style::color(text),
             cursor,
             selection: style::color(colors.selection),
-            found: tint(colors.warning, 0.3),
-            found_current: tint(colors.accent, 0.55),
+            found: tint(colors.warning, 0.2),
+            found_current: style::color(colors.accent),
             task: style::color(colors.accent),
             muted: style::color(colors.muted),
             warning: style::color(colors.warning),

@@ -595,7 +595,7 @@ fn outline_lists_headings_and_blocks_from_disk() {
 
 #[test]
 fn excerpts_cover_notes_sections_and_blocks() {
-    let (_dir, _vault, index) = linked_vault();
+    let (dir, _vault, index) = linked_vault();
     let note = index
         .excerpt("Deník.md", "Samar", None, None)
         .unwrap()
@@ -612,12 +612,20 @@ fn excerpts_cover_notes_sections_and_blocks() {
         .unwrap()
         .unwrap();
     assert_eq!(section.text, "## Cíl\nPoznámkový nástroj ^cil");
+    // Řádek, kterým úryvek v souboru začíná (#281).
+    let source = fs::read_to_string(dir.path().join("Samar.md")).unwrap();
+    assert_eq!(
+        source.lines().nth(section.line),
+        section.text.lines().next()
+    );
+    assert_eq!(source.lines().nth(note.line), note.text.lines().next());
 
     let block = index
         .excerpt("Deník.md", "Samar", None, Some("cil"))
         .unwrap()
         .unwrap();
     assert_eq!(block.text, "Poznámkový nástroj");
+    assert_eq!(block.line, section.line + 1);
 
     let own = index
         .excerpt("Samar.md", "", Some("Konec"), None)
