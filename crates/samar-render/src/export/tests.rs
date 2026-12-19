@@ -450,3 +450,20 @@ fn custom_task_states_get_their_own_checkbox_class() {
     );
     assert!(html.contains("Text [/] uprostřed."), "{html}");
 }
+
+#[test]
+fn custom_task_states_are_checkboxes_in_the_export() {
+    let html = to_html_fragment(
+        "- [/] rozpracovaný\n- [-] zrušený\n- [ ] běžný\n\nText [/] dál.\n",
+        &no_images,
+    );
+    assert!(
+        html.contains("class=\"task task-in-progress\" data-task=\"/\" disabled>rozpracovaný"),
+        "{html}"
+    );
+    assert!(
+        html.contains("class=\"task task-cancelled\" data-task=\"-\" disabled checked>zrušený"),
+        "{html}"
+    );
+    assert!(html.contains("Text [/] dál."), "{html}");
+}
