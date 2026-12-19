@@ -100,6 +100,22 @@ internal object VaultIcons {
         icon("Storage", "M2,20h20v-4H2v4zM4,17h2v2H4v-2zM2,4v4h20V4H2zM6,7H4V5h2v2zM2,14h20v-4H2v4zM4,11h2v2H4v-2z")
     }
 
+    /** Rychlé otevření poznámky (Material „file_open“): odlišné od lupy hledání (STR-1). */
+    val FileOpen: ImageVector by lazy {
+        icon(
+            "FileOpen",
+            "M14,2H6C4.9,2 4.01,2.9 4.01,4L4,20c0,1.1 0.89,2 1.99,2H15v-8h5V8L14,2zM13,9V3.5L18.5,9H13zM17,21.66V16h5.66v2h-2.24l2.95,2.95l-1.41,1.41L19,19.41l0,2.24H17z",
+        )
+    }
+
+    /** Paleta příkazů (Material „terminal“). */
+    val Terminal: ImageVector by lazy {
+        icon(
+            "Terminal",
+            "M20,4H4c-1.11,0 -2,0.9 -2,2v12c0,1.1 0.89,2 2,2h16c1.1,0 2,-0.9 2,-2V6C22,4.9 21.11,4 20,4zM20,18H4V8h16V18zM18,17h-6v-2h6V17zM7.5,17l-1.41,-1.41L8.67,13l-2.59,-2.59L7.5,9l4,4L7.5,17z",
+        )
+    }
+
     private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "heic", "avif")
 
     /** Ikona řádku stromu podle druhu (a u přílohy podle přípony). */

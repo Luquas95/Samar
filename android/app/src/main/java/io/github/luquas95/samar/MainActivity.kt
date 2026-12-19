@@ -7,15 +7,24 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import io.github.luquas95.samar.ui.editor.editorGraph
 import io.github.luquas95.samar.ui.maintenance.maintenanceGraph
@@ -24,8 +33,14 @@ import io.github.luquas95.samar.ui.palette.paletteGraph
 import io.github.luquas95.samar.ui.search.searchGraph
 import io.github.luquas95.samar.ui.settings.settingsGraph
 import io.github.luquas95.samar.ui.tasks.tasksGraph
+import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.SamarTheme
 import io.github.luquas95.samar.ui.theme.isDarkTheme
+import io.github.luquas95.samar.ui.vault.RootTab
+import io.github.luquas95.samar.ui.vault.RootTabBar
+import io.github.luquas95.samar.ui.vault.RootTabRail
+import io.github.luquas95.samar.ui.vault.openRootTab
+import io.github.luquas95.samar.ui.vault.rememberStoragePermissionState
 import io.github.luquas95.samar.ui.vault.vaultGraph
 
 /**
@@ -69,18 +84,44 @@ class MainActivity : ComponentActivity() {
                         navController.popBackStack(Route.Files, inclusive = false)
                     }
                     // Bez otevřeného vaultu začíná výběr vaultu; balík A po otevření přejde na Files.
-                    NavHost(
-                        navController = navController,
-                        startDestination = Route.VaultPicker,
-                        modifier = Modifier.fillMaxSize().safeDrawingPadding(),
-                    ) {
-                        vaultGraph(navController)
-                        editorGraph(navController)
-                        searchGraph(navController)
-                        tasksGraph(navController)
-                        settingsGraph(navController)
-                        maintenanceGraph(navController)
-                        paletteGraph(navController)
+                    // Kořenové cíle (strom, hledání, úkoly, kalendář) mají společnou lištu záložek
+                    // (STR-2): na telefonu dole, na tabletu (≥ 600 dp) vlevo.
+                    val backStack by navController.currentBackStackEntryAsState()
+                    val modules by app.vaultManager.modules.collectAsStateWithLifecycle()
+                    val permission = rememberStoragePermissionState()
+                    val tab = RootTab.of(backStack?.destination)?.takeIf { permission.granted }
+                    val tabs = RootTab.visible(modules)
+                    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        val wide = maxWidth >= 600.dp
+                        val host: @Composable (Modifier) -> Unit = { modifier ->
+                            NavHost(
+                                navController = navController,
+                                startDestination = Route.VaultPicker,
+                                modifier = modifier,
+                            ) {
+                                vaultGraph(navController)
+                                editorGraph(navController)
+                                searchGraph(navController)
+                                tasksGraph(navController)
+                                settingsGraph(navController)
+                                maintenanceGraph(navController)
+                                paletteGraph(navController)
+                            }
+                        }
+                        if (wide) {
+                            Row(Modifier.fillMaxSize()) {
+                                if (tab != null) {
+                                    RootTabRail(tabs, tab, navController::openRootTab)
+                                    VerticalDivider(color = LocalSamarPalette.current.border)
+                                }
+                                host(Modifier.weight(1f).fillMaxHeight())
+                            }
+                        } else {
+                            Column(Modifier.fillMaxSize()) {
+                                host(Modifier.weight(1f).fillMaxWidth())
+                                if (tab != null) RootTabBar(tabs, tab, navController::openRootTab)
+                            }
+                        }
                     }
                 }
             }

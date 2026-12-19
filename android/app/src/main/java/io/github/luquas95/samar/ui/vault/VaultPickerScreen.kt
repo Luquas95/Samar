@@ -118,6 +118,25 @@ fun VaultPickerScreen(onOpened: () -> Unit) {
 @Composable
 private fun PickerContent(state: VaultPickerUiState, viewModel: VaultPickerViewModel, modifier: Modifier) {
     val palette = LocalSamarPalette.current
+    // Jedna věta pro nového uživatele, co je vault (VLT-1).
+    Column(modifier = modifier) {
+        Text(
+            text = stringResource(R.string.vault_picker_intro),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        PickerPanes(state, viewModel, palette, Modifier.weight(1f).fillMaxWidth())
+    }
+}
+
+@Composable
+private fun PickerPanes(
+    state: VaultPickerUiState,
+    viewModel: VaultPickerViewModel,
+    palette: io.github.luquas95.samar.ui.theme.SamarPalette,
+    modifier: Modifier,
+) {
     BoxWithConstraints(modifier = modifier) {
         if (maxWidth >= WideLayoutMinWidth) {
             Row(Modifier.fillMaxSize()) {

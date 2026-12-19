@@ -80,8 +80,15 @@ private fun schemeOf(palette: SamarPalette): ColorScheme {
         // Tlačítko akce hlášky (Snackbar, např. „Otevřít“) na ploše barvy textu: barva pozadí jako
         // text hlášky (výchozí fialová Material na zelené skoro nebyla vidět).
         inversePrimary = palette.bg,
-        outline = palette.border,
+        // Obrys polí a tlačítek musí mít proti pozadí aspoň 3:1 (WCAG 1.4.11, GLOB-2): `muted`
+        // (3,6:1 v AMOLED). Tenké oddělovače panelů (`outlineVariant`) zůstávají `border`.
+        outline = palette.muted,
         outlineVariant = palette.border,
+        // Tónová výška (FAB, nabídky, dialogy, listy) by jinak barvu pozadí míchala s výchozí
+        // fialovou Material: šedá plocha proti DESIGN.md (GLOB-3).
+        surfaceTint = palette.bg,
+        surfaceBright = palette.bg,
+        surfaceDim = palette.bg,
         error = palette.error,
         onError = palette.bg,
         errorContainer = palette.bg,

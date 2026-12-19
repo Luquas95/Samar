@@ -78,6 +78,7 @@ internal fun NoticeEffect(
         when (notice?.action) {
             NoticeAction.REBUILD_INDEX -> stringResource(R.string.vault_action_rebuild_index)
             NoticeAction.RETRY_REFRESH -> stringResource(R.string.action_retry)
+            is NoticeAction.UndoTrash, is NoticeAction.UndoMove -> stringResource(R.string.vault_action_undo)
             null -> null
         }
     LaunchedEffect(notice?.id) {
