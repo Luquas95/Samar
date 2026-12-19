@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +28,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Create
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -654,8 +654,9 @@ private fun EditorTopBar(
                         }
                     Text(
                         text = status,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (conflict || failed) palette.error else palette.muted,
+                        style = MaterialTheme.typography.labelMedium,
+                        // Stav uložení nese informaci: barva textu `fg`, ne `muted` (audit ED-4).
+                        color = if (conflict || failed) palette.error else palette.fg,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
@@ -668,12 +669,7 @@ private fun EditorTopBar(
                     if (reading) {
                         Icon(Icons.Filled.Create, contentDescription = stringResource(R.string.editor_menu_edit))
                     } else {
-                        val description = stringResource(R.string.editor_menu_reading)
-                        Text(
-                            text = "👁",
-                            modifier = Modifier.semantics { contentDescription = description },
-                            style = MaterialTheme.typography.titleMedium,
-                        )
+                        Icon(EditorIcons.Visibility, contentDescription = stringResource(R.string.editor_menu_reading))
                     }
                 }
                 if (!reading) {
@@ -681,73 +677,38 @@ private fun EditorTopBar(
                         Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.editor_menu_find))
                     }
                 }
-                IconButton(onClick = onInfo) {
-                    Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.editor_menu_info))
+                // Osnova je denní akce, proto v liště; Informace o poznámce jsou v nabídce.
+                if (features.outline) {
+                    IconButton(onClick = { onCommand(EditorCommand.OUTLINE) }) {
+                        Icon(EditorIcons.Toc, contentDescription = stringResource(R.string.editor_menu_outline))
+                    }
                 }
                 Box {
                     IconButton(onClick = { onMenu(true) }) {
                         Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.editor_menu_more))
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenu(false) }) {
-                        MenuItem(R.string.editor_menu_palette) {
-                            onMenu(false)
-                            onPalette()
-                        }
-                        if (features.outline) {
-                            MenuItem(R.string.editor_menu_outline) {
-                                onMenu(false)
-                                onCommand(EditorCommand.OUTLINE)
+                        editorMenuGroups(features, reading).forEachIndexed { index, group ->
+                            if (index > 0) HorizontalDivider(color = palette.border)
+                            group.forEach { entry ->
+                                MenuItem(entry.label) {
+                                    onMenu(false)
+                                    when (entry) {
+                                        EditorMenuEntry.PALETTE -> onPalette()
+                                        EditorMenuEntry.TEMPLATE -> onTemplate()
+                                        EditorMenuEntry.ATTACHMENT -> onCommand(EditorCommand.ATTACHMENT)
+                                        EditorMenuEntry.INFO -> onInfo()
+                                        EditorMenuEntry.LINKS -> onLinks()
+                                        EditorMenuEntry.HISTORY -> onCommand(EditorCommand.HISTORY)
+                                        EditorMenuEntry.PROPERTIES -> onProperties()
+                                        EditorMenuEntry.SHARE_TEXT -> onCommand(EditorCommand.SHARE_TEXT)
+                                        EditorMenuEntry.EXPORT_HTML -> onCommand(EditorCommand.EXPORT_HTML)
+                                        EditorMenuEntry.EXPORT_PDF -> onCommand(EditorCommand.EXPORT_PDF)
+                                        EditorMenuEntry.SAVE -> onSave()
+                                        EditorMenuEntry.RELOAD -> onReload()
+                                    }
+                                }
                             }
-                        }
-                        MenuItem(R.string.editor_menu_links) {
-                            onMenu(false)
-                            onLinks()
-                        }
-                        if (features.history) {
-                            MenuItem(R.string.editor_menu_history) {
-                                onMenu(false)
-                                onCommand(EditorCommand.HISTORY)
-                            }
-                        }
-                        if (features.templates && !reading) {
-                            MenuItem(R.string.editor_menu_template) {
-                                onMenu(false)
-                                onTemplate()
-                            }
-                        }
-                        if (!reading) {
-                            MenuItem(R.string.editor_menu_attachment) {
-                                onMenu(false)
-                                onCommand(EditorCommand.ATTACHMENT)
-                            }
-                        }
-                        if (features.properties && !reading) {
-                            MenuItem(R.string.editor_menu_properties) {
-                                onMenu(false)
-                                onProperties()
-                            }
-                        }
-                        MenuItem(R.string.editor_menu_share_text) {
-                            onMenu(false)
-                            onCommand(EditorCommand.SHARE_TEXT)
-                        }
-                        if (features.export) {
-                            MenuItem(R.string.editor_menu_export_html) {
-                                onMenu(false)
-                                onCommand(EditorCommand.EXPORT_HTML)
-                            }
-                            MenuItem(R.string.editor_menu_export_pdf) {
-                                onMenu(false)
-                                onCommand(EditorCommand.EXPORT_PDF)
-                            }
-                        }
-                        MenuItem(R.string.editor_menu_save) {
-                            onMenu(false)
-                            onSave()
-                        }
-                        MenuItem(R.string.editor_menu_reload) {
-                            onMenu(false)
-                            onReload()
                         }
                     }
                 }
@@ -756,6 +717,47 @@ private fun EditorTopBar(
         HorizontalDivider(color = palette.border)
     }
 }
+
+/** Položka nabídky ⋮ editoru. */
+internal enum class EditorMenuEntry(@StringRes val label: Int) {
+    PALETTE(R.string.editor_menu_palette),
+    TEMPLATE(R.string.editor_menu_template),
+    ATTACHMENT(R.string.editor_menu_attachment),
+    INFO(R.string.editor_menu_info),
+    LINKS(R.string.editor_menu_links),
+    HISTORY(R.string.editor_menu_history),
+    PROPERTIES(R.string.editor_menu_properties),
+    SHARE_TEXT(R.string.editor_menu_share_text),
+    EXPORT_HTML(R.string.editor_menu_export_html),
+    EXPORT_PDF(R.string.editor_menu_export_pdf),
+    SAVE(R.string.editor_menu_save),
+    RELOAD(R.string.editor_menu_reload),
+}
+
+/**
+ * Nabídka ⋮ editoru po skupinách (mezi skupinami čára): paleta, vložit…, poznámka, sdílet
+ * a export, soubor. Prázdné skupiny (vypnuté moduly, režim čtení) vynechá. Osnova je v liště.
+ */
+internal fun editorMenuGroups(features: EditorFeatures, reading: Boolean): List<List<EditorMenuEntry>> =
+    listOf(
+        listOf(EditorMenuEntry.PALETTE),
+        listOfNotNull(
+            EditorMenuEntry.TEMPLATE.takeIf { features.templates && !reading },
+            EditorMenuEntry.ATTACHMENT.takeIf { !reading },
+        ),
+        listOfNotNull(
+            EditorMenuEntry.INFO,
+            EditorMenuEntry.LINKS,
+            EditorMenuEntry.HISTORY.takeIf { features.history },
+            EditorMenuEntry.PROPERTIES.takeIf { features.properties && !reading },
+        ),
+        listOfNotNull(
+            EditorMenuEntry.SHARE_TEXT,
+            EditorMenuEntry.EXPORT_HTML.takeIf { features.export },
+            EditorMenuEntry.EXPORT_PDF.takeIf { features.export },
+        ),
+        listOf(EditorMenuEntry.SAVE, EditorMenuEntry.RELOAD),
+    ).filter { it.isNotEmpty() }
 
 @Composable
 private fun MenuItem(text: Int, onClick: () -> Unit) {
@@ -799,7 +801,7 @@ private fun LoadFailed(message: String, onRetry: () -> Unit, onBack: () -> Unit)
     }
 }
 
-/** Konflikt uložení nebo cizí změna: přepsat / načíst znovu, u smazaného souboru uložit znovu / zavřít. */
+/** Konflikt uložení nebo cizí změna: načíst z disku (hlavní) / přepsat, u smazaného souboru uložit znovu / zavřít. */
 @Composable
 private fun ConflictDialog(
     conflict: ExternalState?,
@@ -815,8 +817,10 @@ private fun ConflictDialog(
                 onDismissRequest = {},
                 title = { Text(stringResource(R.string.editor_conflict_modified_title)) },
                 text = { Text(stringResource(R.string.editor_conflict_modified_text)) },
-                confirmButton = { TextButton(onClick = onOverwrite) { Text(stringResource(R.string.editor_conflict_overwrite)) } },
-                dismissButton = { TextButton(onClick = onReload) { Text(stringResource(R.string.editor_conflict_reload)) } },
+                // Hlavní akce je bezpečnější: načíst verzi z disku (vrátit jde přes Vrátit úpravu).
+                // Přepsání zahodí cizí změnu, ta se do historie verzí nezapisuje.
+                confirmButton = { TextButton(onClick = onReload) { Text(stringResource(R.string.editor_conflict_reload)) } },
+                dismissButton = { TextButton(onClick = onOverwrite) { Text(stringResource(R.string.editor_conflict_overwrite)) } },
             )
         ExternalState.DELETED ->
             AlertDialog(
