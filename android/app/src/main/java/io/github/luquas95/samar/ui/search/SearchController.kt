@@ -73,7 +73,11 @@ class SearchController(
         submit(query, immediate = true)
     }
 
-    fun refresh() = submit(mutableState.value.query, immediate = true)
+    /**
+     * Tlačítko Obnovit: nejdřív srovná index s diskem (stejně jako strom při návratu do aplikace
+     * a tažení dolů), aby se našly i poznámky založené nebo změněné mimo aplikaci, pak hledá znovu.
+     */
+    fun refresh() = submit(mutableState.value.query, immediate = true, syncIndex = true)
 
     /** Klepnutí na dotaz z historie. */
     fun useHistory(query: String) {
@@ -136,10 +140,11 @@ class SearchController(
         mutableState.update { it.copy(history = history.recentQueries(vault.root)) }
     }
 
-    private fun submit(query: String, immediate: Boolean) {
+    private fun submit(query: String, immediate: Boolean, syncIndex: Boolean = false) {
         if (query.trim().length < MIN_LENGTH) {
             runner.cancel()
             mutableState.update { it.copy(loading = false, hits = null, error = null, limited = false, removed = null) }
+            if (syncIndex) runner.launchLatest { source()?.let { syncQuietly(it) } }
             return
         }
         mutableState.update { it.copy(loading = true, removed = null) }
@@ -149,6 +154,7 @@ class SearchController(
                 finish(query) { it.copy(loading = false, hits = null, error = LoadError.NoVault) }
                 return@launchLatest
             }
+            if (syncIndex) syncQuietly(vault)
             try {
                 val found = vault.search(query.trim(), limit)
                 val hits = if (missing.isEmpty()) found else found.filter { it.path !in missing }
@@ -157,6 +163,20 @@ class SearchController(
                 finish(query) { it.copy(loading = false, hits = null, error = LoadError.Core(error)) }
             }
         }
+    }
+
+    /**
+     * Srovná index s diskem (jádro běží mimo hlavní vlákno, [SearchSource.syncIndex]). Chyba
+     * srovnání hledání nezastaví: hledá se v indexu, jaký je. Poznámky, které se mezitím na disk
+     * vrátily (stejná cesta založená znovu), přestanou být skryté jako smazané.
+     */
+    private suspend fun syncQuietly(vault: SearchSource) {
+        try {
+            vault.syncIndex()
+        } catch (error: SamarException) {
+            return
+        }
+        if (missing.isNotEmpty()) missing.removeAll(vault.existingNotes(missing.toList()).toSet())
     }
 
     private inline fun finish(query: String, change: (SearchState) -> SearchState) {

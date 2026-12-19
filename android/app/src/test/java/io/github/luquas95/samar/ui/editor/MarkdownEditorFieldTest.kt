@@ -22,17 +22,25 @@ class MarkdownEditorFieldTest {
     }
 
     @Test
-    fun linkOpensAgainAfterReturningWithCursorInside() {
+    fun linkTapWithoutTypingAlwaysOpens() {
+        val link = StyleRun(10, 20, StyleKind.LINK, bold = false, italic = false)
+        // Pole bez fokusu nebo se zavřenou klávesnicí: otevře se, i když v odkazu kurzor je
+        // (návrat Zpět, pozice obnovená po rychlém přepínání, výběr uvnitř).
+        assertTrue(opensLink(link, TextRange(2), editing = false))
+        assertTrue(opensLink(link, TextRange(15), editing = false))
+        assertTrue(opensLink(link, TextRange(10), editing = false))
+        assertTrue(opensLink(link, TextRange(12, 15), editing = false))
+    }
+
+    @Test
+    fun linkTapWhileTypingOpensOnlyWithCursorOutside() {
         val link = StyleRun(10, 20, StyleKind.LINK, bold = false, italic = false)
         // Kurzor mimo odkaz: otevře se.
-        assertTrue(opensLink(link, TextRange(2), textLength = 50, openedStart = -1, openedLength = -1))
-        // Kurzor v odkazu, který uživatel neotevřel: klepnutí jen edituje.
-        assertFalse(opensLink(link, TextRange(15), textLength = 50, openedStart = -1, openedLength = -1))
-        // Kurzor zůstal v odkazu po jeho otevření (návrat Zpět): otevře se znovu.
-        assertTrue(opensLink(link, TextRange(15), textLength = 50, openedStart = 10, openedLength = 50))
-        // Text se mezitím změnil (uživatel v odkazu psal): zase jen editace.
-        assertFalse(opensLink(link, TextRange(15), textLength = 51, openedStart = 10, openedLength = 50))
-        // Výběr uvnitř odkazu: editace.
-        assertFalse(opensLink(link, TextRange(12, 15), textLength = 50, openedStart = 10, openedLength = 50))
+        assertTrue(opensLink(link, TextRange(2), editing = true))
+        assertTrue(opensLink(link, TextRange(21), editing = true))
+        // Kurzor nebo výběr v odkazu: klepnutí jen edituje.
+        assertFalse(opensLink(link, TextRange(15), editing = true))
+        assertFalse(opensLink(link, TextRange(20), editing = true))
+        assertFalse(opensLink(link, TextRange(12, 15), editing = true))
     }
 }

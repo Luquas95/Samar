@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -36,7 +38,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
@@ -178,14 +179,13 @@ internal fun taskTouchArea(box: Rect, horizontalSlop: Float): Rect =
     Rect(box.left - horizontalSlop, box.top, box.right + horizontalSlop, box.bottom)
 
 /**
- * Má klepnutí na odkaz [link] otevřít, i když v něm už kurzor je ([before])? Ano, když tam
- * kurzor zůstal po klepnutí, které odkaz otevřelo (návrat Zpět): [openedStart] je začátek toho
- * odkazu a [openedLength] délka textu tehdy. Jinak klepnutí do odkazu s kurzorem jen edituje.
+ * Má klepnutí na odkaz [link] otevřít? Když se v poli nepíše ([editing] = pole má fokus a je
+ * otevřená klávesnice), vždy: kurzor v odkazu po návratu Zpět nebo po obnovení pozice (rychlé
+ * přepínání) klepnutí nezablokuje. Při psaní otevře, jen když kurzor ([before]) v odkazu není;
+ * klepnutí do odkazu s kurzorem jen edituje.
  */
-internal fun opensLink(link: StyleRun, before: TextRange, textLength: Int, openedStart: Int, openedLength: Int): Boolean {
-    if (before.min !in link.start..link.end) return true
-    return before.collapsed && openedStart == link.start && openedLength == textLength
-}
+internal fun opensLink(link: StyleRun, before: TextRange, editing: Boolean): Boolean =
+    !editing || before.min !in link.start..link.end
 
 /** Je rozložení [layout] z textu, ke kterému patří [plan] (stejný počet vložených znaků)? */
 private fun matches(layout: TextLayoutResult, plan: RenderPlan): Boolean =
@@ -264,10 +264,8 @@ internal fun MarkdownEditorField(
     // Bliknutí kurzoru překreslí celý text: jen u krátké poznámky (určí se při otevření).
     val blink = remember(state) { Snapshot.withoutReadObservation { state.text.length } <= CURSOR_BLINK_MAX_CHARS }
 
-    // Odkaz otevřený klepnutím (začátek a délka textu tehdy): klepnutí na něj po návratu Zpět
-    // ho otevře znovu, i když v něm zůstal kurzor (přežije návrat, složení je nové).
-    var openedLinkStart by rememberSaveable { mutableIntStateOf(-1) }
-    var openedLinkLength by rememberSaveable { mutableIntStateOf(-1) }
+    // Klávesnice (výška vložení IME); čte se až při klepnutí, složení na ní nezávisí.
+    val imeInsets = WindowInsets.ime
 
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -288,19 +286,28 @@ internal fun MarkdownEditorField(
         }
     }
 
-    fun handleTap(position: Offset, before: TextRange) {
+    fun handleTap(position: Offset, before: TextRange, editing: Boolean) {
         val result = layout() ?: return
         val current = plan.value
         if (!matches(result, current)) return
         val offset = current.offsets.toOriginal(result.getOffsetForPosition(position)).coerceIn(0, current.textLength)
-        // Odkaz a tag se otevřou prvním klepnutím; když už v nich kurzor je, klepnutí jen edituje
-        // (kromě kurzoru, který v odkazu zůstal po jeho otevření, [opensLink]).
+        // Odkaz a tag se otevřou prvním klepnutím; když už v nich kurzor je a uživatel píše,
+        // klepnutí jen edituje ([opensLink]).
         val link = current.linkAt(offset)
         if (link != null) {
-            if (opensLink(link, before, current.textLength, openedLinkStart, openedLinkLength)) {
-                openedLinkStart = link.start
-                openedLinkLength = current.textLength
+            if (opensLink(link, before, editing)) {
                 currentActions.onOpenLink(offset)
+                if (!editing) {
+                    // Klepnutí bez psaní otevírá odkaz, ne klávesnici: kdyby pole klepnutím
+                    // získalo fokus (a ukázalo klávesnici), hned ho zase pustí.
+                    scope.launch {
+                        withFrameNanos { }
+                        if (focused) {
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                        }
+                    }
+                }
             }
             return
         }
@@ -461,6 +468,8 @@ internal fun MarkdownEditorField(
                                                 return@awaitEachGesture
                                             }
                                             val before = state.selection
+                                            // Píše se (fokus a otevřená klávesnice) už před klepnutím?
+                                            val editing = focused && imeInsets.getBottom(this) > 0
                                             val up = waitForUpOrCancellation(pass = PointerEventPass.Initial) ?: return@awaitEachGesture
                                             if (up.uptimeMillis - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) {
                                                 return@awaitEachGesture
@@ -468,7 +477,7 @@ internal fun MarkdownEditorField(
                                             if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) {
                                                 return@awaitEachGesture
                                             }
-                                            handleTap(up.position, before)
+                                            handleTap(up.position, before, editing)
                                         }
                                     }.semantics {
                                         customActions =
