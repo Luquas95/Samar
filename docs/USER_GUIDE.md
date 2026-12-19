@@ -14,7 +14,12 @@ samar ~/poznamky                            # rovnou otevře složku jako vault
 samar ~/poznamky/Nápad.md                   # otevře vault se složkou souboru a v něm poznámku
 ```
 
-Bez otevřeného vaultu ukáže Samar uvítací obrazovku:
+Spuštění bez argumentu otevře naposledy otevřený vault a obnoví v něm taby a rozdělení editoru
+z minula (volba „Obnovit poslední vault“ v Nastavení → Obecné, jen v globálním nastavení). Taby se
+smazanými soubory se vynechají. Vault, který už neexistuje, se přeskočí.
+
+Bez otevřeného vaultu ukáže Samar uvítací obrazovku. Akci vybírají šipky nebo `Tab`, `Enter` ji
+spustí, číslice `1`–`4` rovnou:
 
 - **Vytvořit nový vault** založí složku `~/samar` s poznámkou `Vítej.md` (základy a zkratky)
   a otevře ji. Existující složku nepřepíše, jen ji otevře.
@@ -54,8 +59,13 @@ ukáže je jako kód.
 - **Panely:** levý `Ctrl+Shift+B`, pravý `Ctrl+Shift+R`; rozdělení vpravo a dolů a zavření panelu
   jsou v liště a v paletě.
 - **Nová poznámka** `Ctrl+N` nebo „+“ v hlavičce stromu: název se zadá v dialogu uprostřed okna
-  (stejně přejmenování a potvrzení smazání). Kam se zakládá (kořen, složka aktivní poznámky, pevná
-  složka), určuje Nastavení → Soubory.
+  (stejně přejmenování a potvrzení smazání); titulek dialogu říká cílovou složku. Nová poznámka
+  se otevře v novém tabu (domovský tab nahradí). Kam se zakládá (kořen, složka aktivní poznámky,
+  pevná složka), určuje Nastavení → Soubory. V potvrzovacím dialogu (smazání, hromadná operace)
+  potvrdí hlavní tlačítko `Enter`, `Esc` zruší.
+- **Hlášky** ve stavovém řádku: informace (výsledek akce, průběh exportu) je barvou textu a za
+  5 s zmizí; chyba je červeně a zůstane, dokud ji nezavře `×`. Dlouhá hláška je zkrácená, celá je
+  v nápovědě po najetí myší.
 - **Kontextové menu** pravým tlačítkem:
   - v editoru: schránka, „vložit jako prostý text“, vybrat vše, formátování, sbalení sekce,
     návrhy pravopisu;
@@ -70,7 +80,9 @@ ukáže je jako kód.
 - **Posuvník** vpravo v editoru jde táhnout i kliknout do dráhy; při tažení výběru k okraji se roluje.
 - **Příkazová paleta** `Ctrl+P`: všechny příkazy, i ty bez zkratky, a zapnutí či vypnutí modulů
   („Modul: zapnout/vypnout …“). **Otevřít poznámku** `Ctrl+O`, **hledat v poznámkách**
-  `Ctrl+Shift+F` (snese i překlep), **nastavení** `Ctrl+,`.
+  `Ctrl+Shift+F` (snese i překlep; otevřený výsledek skočí na shodu a `F3`, `Shift+F3` přejdou
+  na další a předchozí), **nastavení** `Ctrl+,`. Když `Ctrl+O` nic nenajde, nabídne „Vytvořit
+  poznámku „…““.
 - **Taby** (`Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+W`, domovský tab `Ctrl+T`), **zpět a vpřed**
   v historii (`Alt+←`, `Alt+→`, boční tlačítka myši), **druhý panel** (`F6`). Každý tab si pamatuje
   kurzor, rolování a historii úprav.
@@ -88,6 +100,11 @@ ukáže je jako kód.
 ## Strom souborů a záložky
 
 - Složky nahoře; „Změnit řazení stromu“ (paleta) přepíná A–Z, Z–A a podle změny.
+- **Klávesnice ve stromu:** klik do stromu (nebo příkaz „Strom souborů: ovládat klávesnicí“)
+  mu dá klávesnici, řádek s fokusem je orámovaný. Šipky nahoru a dolů posouvají výběr, vpravo
+  a vlevo rozbalí a sbalí složku, `Enter` otevře poznámku (`Shift+Enter` v novém tabu), `F2`
+  přejmenuje, `Delete` smaže do koše, `Esc` vrátí klávesnici editoru. Dokud má klávesnici strom,
+  žádná klávesa nezmění poznámku.
 - Přesun tažením ve stromu nebo „Přesunout do…“ přepíše odkazy v ostatních poznámkách. Před
   přepsáním víc poznámek ukáže náhled. „Vrátit poslední hromadnou operaci“ (paleta) vrátí poslední
   přesun, přejmenování tagu, hromadnou úpravu vlastností, sloučení, rozdělení poznámky nebo
@@ -117,7 +134,7 @@ ukáže je jako kód.
   | `Ctrl+Shift+D` | duplikovat řádek |
   | `Ctrl+Shift+K` | smazat řádek |
   | `Ctrl+/` | komentář `%% %%` |
-  | `Ctrl+1` … `Ctrl+6` | nadpis 1–6 |
+  | `Ctrl+1` … `Ctrl+6` | nadpis 1–6 (podle klávesy, i na české klávesnici) |
   | `Ctrl+Shift+L` | vložit odkaz `[text](url)` (adresa ve schránce obalí výběr) |
   | `Ctrl+Shift+V` | vložit text beze změny (bez převodu tabulky) |
   | `Tab`, `Shift+Tab` | odsadit; v tabulce přejít na další a předchozí buňku |
@@ -132,6 +149,9 @@ ukáže je jako kód.
   úrovní; embed, který vede zpátky (A vkládá B a B vkládá A), se nevnořuje a panel to napíše.
   Úkoly v panelu se zaškrtávají ve vložené poznámce, ne v panelu.
   Webový odkaz otevře `Ctrl+klik` (v režimu čtení klik) v prohlížeči.
+- **Klik na odkaz:** v Live Preview prostý klik na vykreslený odkaz (mimo řádek s kurzorem) odkaz
+  otevře, `Ctrl+klik` v novém tabu. Zdroj odkazu se upravuje kurzorem z klávesnice nebo klikem
+  vedle odkazu. Našeptávač `[[` se otevře jen při psaní, ne po kliknutí.
 - **Náhled odkazu** (modul): po podržení myši nad odkazem se ukáže začátek cíle; prodleva je
   v Nastavení → Náhled odkazu.
 - **Emoji** (modul): `:` a část anglického názvu nabídne emoji (`:smile` → 😄; vypíná volba
@@ -252,7 +272,7 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
   „Vysypat…“ po potvrzení smaže vše. Smazanou poznámku jde obnovit i z historie verzí a u verzí
   poznámky ukázat rozdíl proti aktuálnímu textu. Historie jde s poznámkou při přejmenování;
   historie smazaných poznámek zmizí po „Držet dní“.
-- **Skládání poznámek:** „Poznámka: sloučit do jiné…“ připojí otevřenou poznámku na konec jiné
+- **Slučování a rozdělení poznámek:** „Poznámka: sloučit do jiné…“ připojí otevřenou poznámku na konec jiné
   a přesměruje na ni odkazy; „Poznámka: extrahovat výběr do nové…“ udělá z výběru novou poznámku
   a nahradí ho odkazem. „Poznámka: rozdělit podle nadpisů nebo v místě kurzoru…“ rozdělí otevřenou
   poznámku podle nadpisů zvolené úrovně nebo v místě kurzoru; části se přesunou do nových poznámek
