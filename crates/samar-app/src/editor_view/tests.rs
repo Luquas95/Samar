@@ -1338,6 +1338,7 @@ fn note_embeds_are_requested_once_and_drawn_as_a_panel_away_from_the_cursor() {
             title: "Plán".into(),
             text: "## Cíl\nPrvní odstavec.\n\nDruhý odstavec.".into(),
             fragment_missing: false,
+            line: 0,
         }),
     );
     let shown = label_texts(&state);
@@ -1385,6 +1386,7 @@ fn embedded_at(path: &str, title: &str, text: &str) -> Option<super::Embedded> {
         title: title.into(),
         text: text.into(),
         fragment_missing: false,
+        line: 0,
     })
 }
 
@@ -2474,4 +2476,147 @@ fn line_numbers_never_overlap_around_a_rendered_code_block() {
             pair[1].0
         );
     }
+}
+
+#[test]
+fn current_find_match_text_is_readable_on_its_solid_fill() {
+    // Písmo aktuální shody má barvu čitelnou na plném podbarvení (#281): u tmavé barvy
+    // zvýraznění z `test_colors` bílou. Tučné písmo zůstane, ostatní shody barvu nemění.
+    let mut state = colored("hledat **slovo** a slovo\n");
+    let white = Some((255, 255, 255));
+    state.set_highlights(vec![9..14, 19..24], Some(0));
+    assert_eq!(state.style_at(0, 9), (white, true));
+    assert_eq!(state.style_at(0, 19), (None, false));
+    assert_eq!(state.style_at(0, 0), (None, false));
+    state.set_highlights(vec![9..14, 19..24], Some(1));
+    assert_eq!(state.style_at(0, 9), (None, true));
+    assert_eq!(state.style_at(0, 19), (white, false));
+    state.set_highlights(Vec::new(), None);
+    assert_eq!(state.style_at(0, 19), (None, false));
+}
+
+#[test]
+fn a_tall_embed_reaching_below_the_bottom_edge_is_still_drawn() {
+    // Panel embedu, jehož střed je pod spodním okrajem okna, se kreslí oříznutý (#281);
+    // dřív ho `layout_runs` vynechalo podle polohy skrytého písma uprostřed řádku.
+    let mut state = live("a\nb\nc\nd\ne\nf\ng\n![[Dlouhá]]\nkonec");
+    let key = embed_key("Dlouhá");
+    let _ = state.wanted_embeds();
+    let body: String = (1..=30).map(|i| format!("řádek {i}\n\n")).collect();
+    state.set_embed(key, embedded("Dlouhá", &body));
+    let rects = embed_rects(&state);
+    assert_eq!(rects.len(), 1, "panel embedu chybí");
+    let (rect, _) = &rects[0];
+    let viewport = 200.0;
+    assert!(
+        rect.y < viewport && rect.y + rect.height > viewport,
+        "{rect:?}"
+    );
+    assert!(
+        rect.y + rect.height / 2.0 > viewport,
+        "střed pod okrajem: {rect:?}"
+    );
+    // Posunutý tak, že střed je nad horním okrajem, se panel kreslí také.
+    state.apply(Action::Scroll(rect.y + rect.height * 0.7));
+    assert_eq!(
+        embed_rects(&state).len(),
+        1,
+        "panel nad horním okrajem chybí"
+    );
+}
+
+#[test]
+fn a_task_checkbox_inside_an_embed_toggles_the_task_in_the_source_note() {
+    // Klik na zaškrtávátko v panelu embedu přepne úkol ve zdrojové poznámce (#281): řádek
+    // v jejím souboru se spočítá z řádku úryvku a vynechaného úvodu náhledu. Kurzor
+    // hlavního editoru ani posun se nemění.
+    let mut state = live("úvod\n\n![[Plán]]\n\nkonec");
+    state.set_note_path(Some("A.md"));
+    let key = embed_key("Plán");
+    let _ = state.wanted_embeds();
+    // Úryvek začíná v souboru na řádku 3 (za frontmatterem); nadpis s titulkem a prázdný
+    // řádek náhled vynechá, takže první úkol je řádek 5 souboru.
+    state.set_embed(
+        key.clone(),
+        Some(super::Embedded {
+            path: "Plán.md".into(),
+            title: "Plán".into(),
+            text: "# Plán\n\n- [ ] první\n- [x] druhý\n\n![[C]]".into(),
+            fragment_missing: false,
+            line: 3,
+        }),
+    );
+    let nested = super::EmbedQuery {
+        from: "Plán.md".into(),
+        key: embed_key("C"),
+    };
+    assert_eq!(state.wanted_embeds(), std::slice::from_ref(&nested));
+    state.set_embed(
+        nested,
+        Some(super::Embedded {
+            path: "Složka/C.md".into(),
+            title: "C".into(),
+            text: "- [ ] vnořený".into(),
+            fragment_missing: false,
+            line: 7,
+        }),
+    );
+    let (rect, _) = embed_rects(&state)
+        .into_iter()
+        .next()
+        .expect("panel embedu");
+    let preview = state.embed_preview(&key).expect("náhled");
+    let boxes = preview.task_boxes();
+    assert_eq!(boxes.len(), 2);
+    let center = |task: &super::state::TaskRect, origin: Point| {
+        Point::new(
+            origin.x + task.rect.center_x(),
+            origin.y + task.rect.center_y(),
+        )
+    };
+    let origin = Point::new(rect.x, rect.y);
+    assert_eq!(
+        state.embed_task_at(center(&boxes[0], origin)),
+        Some(("Plán.md".to_owned(), 5, "- [ ] první".to_owned()))
+    );
+    assert_eq!(
+        state.embed_task_at(center(&boxes[1], origin)),
+        Some(("Plán.md".to_owned(), 6, "- [x] druhý".to_owned()))
+    );
+    // Úkol ve vnořeném embedu míří do své poznámky.
+    let (inner, _) = embed_rects(preview)
+        .into_iter()
+        .next()
+        .expect("vnořený panel");
+    let inner_box = preview
+        .embed_preview(&embed_key("C"))
+        .expect("vnořený náhled")
+        .task_boxes()[0];
+    let inner_origin = Point::new(rect.x + inner.x, rect.y + inner.y);
+    assert_eq!(
+        state.embed_task_at(center(&inner_box, inner_origin)),
+        Some(("Složka/C.md".to_owned(), 7, "- [ ] vnořený".to_owned()))
+    );
+    // Mimo zaškrtávátko nic.
+    assert_eq!(
+        state.embed_task_at(Point::new(rect.x + 2.0, rect.y + 2.0)),
+        None
+    );
+
+    // Přepnutí v jiné poznámce jde přes aplikaci (soubor na disku), editor se nehne.
+    let cursor = state.editor().selection();
+    let scroll = state.scrollbar();
+    let (path, line, text) = state.embed_task_at(center(&boxes[0], origin)).unwrap();
+    state.apply(Action::QueryToggle { path, line, text });
+    assert_eq!(
+        state.take_task_request(),
+        Some(super::TaskRequest::Toggle {
+            path: "Plán.md".into(),
+            line: 5,
+            text: "- [ ] první".into(),
+        })
+    );
+    assert_eq!(state.editor().selection(), cursor);
+    assert_eq!(state.scrollbar(), scroll);
+    assert_eq!(state.editor().text(), "úvod\n\n![[Plán]]\n\nkonec");
 }

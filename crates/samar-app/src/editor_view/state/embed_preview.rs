@@ -232,6 +232,7 @@ impl EditorState {
     ) -> EmbedPreview {
         let title = key.heading.as_deref().unwrap_or(&content.title);
         let source = embeds::preview_source(&content.text, title);
+        let first_line = content.line + embeds::preview_offset(&content.text, title);
         let mut styler = Styler::new(self.styler.colors(), EditorMode::Reading);
         styler.set_tables(self.styler.tables());
         let mut blocks = (*self.blocks).clone();
@@ -270,6 +271,7 @@ impl EditorState {
         } else {
             content.path.clone()
         };
+        state.embed_source = (!content.path.is_empty()).then(|| (content.path.clone(), first_line));
         state.resize(Size::new(
             self.embed_preview_width(),
             self.embed_preview_height(),
@@ -309,9 +311,7 @@ impl EditorState {
         if self.editor.text().trim().is_empty() {
             return (0.0, false);
         }
-        let bottom = self
-            .buffer
-            .layout_runs()
+        let bottom = super::visible_runs(&self.buffer)
             .map(|run| run.line_top + run.line_height)
             .fold(0.0_f32, f32::max);
         (
@@ -371,6 +371,43 @@ impl EditorState {
             self.embed_bodies = Arc::new(bodies);
         }
         changed
+    }
+
+    /// Zaškrtávátko úkolu pod bodem ve vysázeném embedu (i vnořeném): poznámka, ve které úkol
+    /// je (cesta ve vaultu), číslo řádku v jejím souboru a text řádku (kontrola, že se soubor
+    /// mezitím nezměnil). Klik na něj úkol přepne ve zdrojové poznámce (#281).
+    pub(crate) fn embed_task_at(&self, point: Point) -> Option<(String, usize, String)> {
+        if self.embed_previews.is_empty() {
+            return None;
+        }
+        // Zaškrtávátko u levého okraje panelu může kousek přesahovat vlevo (`draw_embedded`).
+        let margin = self.size;
+        self.block_decorations()
+            .into_iter()
+            .find_map(|decor| match decor {
+                Decor::Embed { rect, key }
+                    if point.y >= rect.y
+                        && point.y < rect.y + rect.height
+                        && point.x >= rect.x - margin
+                        && point.x < rect.x + rect.width =>
+                {
+                    let preview = self.embed_previews.get(&key)?;
+                    let local = Point::new(point.x - rect.x, point.y - rect.y);
+                    preview.state.embed_task_at(local).or_else(|| {
+                        let task = preview
+                            .state
+                            .task_boxes()
+                            .into_iter()
+                            .find(|task| task.rect.contains(local))?;
+                        let (path, first) = preview.state.embed_source.clone()?;
+                        let buffer = preview.state.editor.buffer();
+                        let line = buffer.line_of(task.index);
+                        let text = buffer.line_text(line).trim().to_owned();
+                        Some((path, first + line, text))
+                    })
+                }
+                _ => None,
+            })
     }
 
     /// Odkaz pod bodem ve vysázeném embedu (i vnořeném) a poznámka, ve které je (cesta ve
