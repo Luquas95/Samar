@@ -39,6 +39,7 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | přeskládaná na `main` po #276; sestavená a dvakrát ověřená na telefonu (Android 15), chyby z obou testů opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
+| `android-opravy-po-hloubkovem-testu` | jedna dávka oprav po závěrečném hloubkovém testu Androidu (#277, #278): zjednodušený editor velkých poznámek, historie verzí po přejmenování, řazení podle češtiny, bezpečné HTML ve čtení | sestaveno a ověřeno na telefonu (Android 15); podrobně v oddílu [Větev `android-opravy-po-hloubkovem-testu`](#větev-android-opravy-po-hloubkovem-testu) |
 
 ## Větev `issue-270-linter-podle-markdownlint`
 
@@ -201,6 +202,34 @@ lint bez chyb, 36 varování), 61 symbolů `Java_…` v `.so` = 61 `external fun
 Zbývá: vložení vybrané přílohy a odeslání exportu do jiné aplikace na telefonu (cizí okna se
 v testu neovládala), psaní diakritiky, skutečná synchronizace, otočení obrazovky; syrové HTML
 Highlightru ve čtení jako text (záměr jádra).
+
+## Větev `android-opravy-po-hloubkovem-testu`
+
+Hloubkový test na telefonu (vault s 2 000 poznámkami, poznámka s 10 000 řádky, odstavec
+s 20 000 znaky) našel jednu kritickou chybu, dvě vysoké a asi třicet menších. Opraveno v jedné
+dávce:
+
+- **Editor u velkých poznámek (#277).** Pole Compose sází při každé změně celý text a kreslí
+  všechny řádky, takže u 10 000 řádků trval snímek sekundy a psaní skončilo oknem „nereaguje“.
+  Poznámky nad 25 000 znaků se proto otevírají ve zjednodušeném editoru nad platformním
+  `EditText` (`LargeNoteField.kt`, rozhraní `EditorTextSource`): prostý text bez zvýraznění,
+  náhledů, doplňování a klepnutí na odkaz. Měřeno na ladicím buildu: otevření 10 000 řádků
+  jednou sazbou za 2,2 s, psaní p90 26 ms, rolování 3,6 % zpožděných snímků, žádný ztracený znak.
+- **Jádro:** historie verzí se přesouvá s poznámkou, hledání nevrací soubory smazané mimo
+  aplikaci, názvy se řadí podle češtiny (`samar-core/src/collate.rs`, i desktop), HTML z poznámky
+  prochází filtrem (`samar-render/src/export/sanitize.rs`), značka bloku `^id` se ve výstupu
+  skrývá, vlastní stavy úkolů mají ve čtení vlastní zaškrtávátko, `write_module` zapisuje jen
+  odchylky.
+- **Android:** zaškrtávátko nereaguje na sousední řádek, Zpět nezavírá neviditelnou lištu
+  návrhů, odkaz jde otevřít opakovaně, Obnovit v hledání srovná index, VIEW na soubor z vaultu
+  poznámku otevře, přečíslování seznamu, sbalený rozdíl verzí a drobnosti vzhledu.
+
+Zbývá: psaní v jednom odstavci s 20 000 znaky je pomalejší než před dávkou (p50 93–129 ms proti
+57 ms, příčina nezjištěna); hláška při obnově z koše pod jiným názvem se na telefonu neukázala;
+cesta vaultu se dál ukazuje s malým písmenem složky; řádek bez zalamování se u extrémní délky
+zalomí; odsazení tabulátorem je úzké; callouty v editoru nemají ikonu. Rozhodnutí o `EditText`
+pro velké poznámky nemá vlastní ADR. Řazení podle češtiny na desktopu pokrývají testy, v okně
+ověřené není.
 
 ## Otevřené issues
 
