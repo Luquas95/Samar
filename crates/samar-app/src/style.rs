@@ -127,6 +127,24 @@ pub fn flat_button(
     }
 }
 
+/// Velikost drobného textu (vysvětlivky, metadata): o 2 body menší než písmo tématu, ale
+/// nejméně 11 bodů, aby zůstal čitelný (UX-27). Větší než písmo tématu nikdy.
+pub fn small_size(size: f32) -> f32 {
+    (size - 2.0).max(11.0).min(size)
+}
+
+/// Hlavní tlačítko dialogu (potvrzuje ho i Enter): jako [`flat_button`], ale orámované
+/// barvou `accent`, aby bylo jasné, co Enter udělá (UX-04, UX-17).
+pub fn primary_button(theme: &samar_theme::Theme, status: button::Status) -> button::Style {
+    let mut style = flat_button(theme, true, status);
+    style.border = Border {
+        color: color(theme.colors.accent),
+        width: 1.0,
+        radius: 3.0.into(),
+    };
+    style
+}
+
 /// Posuvník bez šedých ploch: kolejnice průhledná, jezdec ve tmavě zelené.
 pub fn scroll(
     theme: &samar_theme::Theme,

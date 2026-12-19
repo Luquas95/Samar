@@ -145,10 +145,10 @@ fn new_note_rename_with_links_and_delete() {
 
     // Přejmenování z menu stromu; odkaz v jiné poznámce se přepíše po potvrzení náhledu.
     let _ = app.update(Message::ContextMenu("Nápad.md".into()));
-    click(&mut app, "Přejmenovat");
+    click(&mut app, "Přejmenovat (F2)");
     let _ = app.update(Message::PromptInput("Plán".into()));
     click(&mut app, "OK");
-    click(&mut app, "Provést");
+    click(&mut app, "Provést (Enter)");
     assert!(dir.path().join("Plán.md").is_file());
     assert!(!dir.path().join("Nápad.md").exists());
     assert_eq!(
@@ -157,8 +157,8 @@ fn new_note_rename_with_links_and_delete() {
     );
 
     let _ = app.update(Message::ContextMenu("Plán.md".into()));
-    click(&mut app, "Smazat (do koše)");
-    click(&mut app, "Smazat");
+    click(&mut app, "Smazat (do koše) (Delete)");
+    click(&mut app, "Smazat (Enter)");
     assert!(!dir.path().join("Plán.md").exists());
     assert!(!shows(&app, "Plán"));
 }

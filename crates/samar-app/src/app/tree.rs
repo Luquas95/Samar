@@ -111,7 +111,7 @@ impl Samar {
                 ));
             }
             MenuItem::CopyPath => {
-                self.notice = Some(format!("Cesta zkopírována: {path}"));
+                self.inform(format!("Cesta zkopírována: {path}"));
                 return iced::clipboard::write(path);
             }
             MenuItem::ShowInFileManager => {
@@ -152,6 +152,25 @@ impl Samar {
             Prompt::NewFolder { parent }
         };
         self.open_prompt(prompt, true)
+    }
+
+    /// Založí poznámku `name` ve složce pro nové poznámky a otevře ji v novém tabu (rychlý
+    /// přepínač, UX-19); dostane šablonu podle složky.
+    pub(super) fn create_note_named(&mut self, name: &str) -> Task<Message> {
+        let Some(workspace) = &mut self.workspace else {
+            return Task::none();
+        };
+        let parent = workspace.new_entry_parent();
+        match workspace.create_note(&parent, name) {
+            Ok(path) => {
+                self.open_note_in_new_tab(&path);
+                self.apply_folder_template(&path)
+            }
+            Err(error) => {
+                self.notice = Some(error);
+                Task::none()
+            }
+        }
     }
 
     fn open_prompt(&mut self, prompt: Prompt, text_prompt: bool) -> Task<Message> {
@@ -258,9 +277,26 @@ impl Samar {
         match result {
             Ok(open) => {
                 self.notice = None;
+                // Smazání potvrdí hláška s cestou k obnovení (UX-17).
+                if let Prompt::ConfirmTrash { path, .. } = &prompt {
+                    self.inform(format!(
+                        "Přesunuto do koše: {path}. Obnovit jde v paletě: „Smazané a historie“."
+                    ));
+                }
                 self.editor.request_focus();
                 if let Some(path) = open {
-                    self.open_note(&path);
+                    // Nová poznámka dostane vlastní tab, rozepsaná zůstane otevřená (UX-18);
+                    // domovský tab se jen nahradí.
+                    let home = self
+                        .workspace
+                        .as_ref()
+                        .and_then(|ws| ws.tabs().active_path())
+                        .is_none_or(|active| active == crate::workspace::HOME);
+                    if home {
+                        self.open_note(&path);
+                    } else {
+                        self.open_note_in_new_tab(&path);
+                    }
                     // Nová poznámka dostane šablonu podle složky.
                     if matches!(prompt, Prompt::NewNote { .. }) {
                         return self.apply_folder_template(&path);
@@ -297,7 +333,139 @@ impl Samar {
 
     pub(super) fn drag_start(&mut self, path: String) {
         self.menu = None;
+        // Klik do stromu mu dá klávesnici: šipky, Enter, F2 a Delete patří stromu a nic se
+        // nedostane do poznámky (UX-04). Klik do editoru vrátí klávesnici editoru.
+        self.focus_tree(Some(path.clone()));
         self.drag = Some(path);
+    }
+
+    /// Přesune klávesnici do stromu na řádek `path` (`None` = aktivní poznámka nebo první řádek).
+    pub(super) fn focus_tree(&mut self, path: Option<String>) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let rows = workspace.rows();
+        let path = path
+            .or_else(|| workspace.note().map(|note| note.relative().to_owned()))
+            .filter(|path| rows.iter().any(|row| &row.path == path))
+            .or_else(|| rows.first().map(|row| row.path.clone()));
+        self.tree_cursor = path;
+        self.tree_focus = true;
+        self.editor.set_suspended(true);
+    }
+
+    /// Má strom klávesnici? Jen dokud ji nevzal editor (klik do něj) ani nic nad ním.
+    pub(crate) fn tree_has_focus(&self) -> bool {
+        self.tree_focus
+            && self.tree_cursor.is_some()
+            && self.editor.is_suspended()
+            && self.prompt.is_none()
+            && self.overlay.is_none()
+            && self.menu.is_none()
+            && self.editor_menu.is_none()
+            && self.settings.is_none()
+            && self.find.is_none()
+            && self.task_dialog.is_none()
+            && self.template_dialog.is_none()
+            && self.meta_edit.is_none()
+            && self.importer.is_none()
+            && self.script_input.is_none()
+    }
+
+    /// Klávesa ve stromu (UX-04): šipky posouvají výběr, vlevo a vpravo sbalí a rozbalí
+    /// složku, Enter otevře poznámku (a předá klávesnici editoru) nebo přepne složku, F2
+    /// přejmenuje, Delete smaže do koše, Escape vrátí klávesnici editoru. `None` = klávesa
+    /// stromu nepatří.
+    pub(super) fn tree_key(
+        &mut self,
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+    ) -> Option<Task<Message>> {
+        use iced::keyboard::Key;
+        use iced::keyboard::key::Named;
+        if !self.tree_has_focus() || modifiers.command() || modifiers.alt() {
+            return None;
+        }
+        let Key::Named(named) = key else {
+            return None;
+        };
+        let cursor = self.tree_cursor.clone()?;
+        let rows: Vec<(String, bool, usize)> = self
+            .workspace
+            .as_ref()?
+            .rows()
+            .iter()
+            .map(|row| (row.path.clone(), row.is_dir, row.depth))
+            .collect();
+        let at = rows.iter().position(|(path, ..)| *path == cursor);
+        let is_dir = at.is_some_and(|i| rows[i].1);
+        let expanded = self
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.is_expanded(&cursor));
+        let step = |delta: isize| -> Option<String> {
+            let next = match at {
+                Some(i) => i
+                    .saturating_add_signed(delta)
+                    .min(rows.len().saturating_sub(1)),
+                None => 0,
+            };
+            rows.get(next).map(|(path, ..)| path.clone())
+        };
+        let delta = match named {
+            Named::ArrowUp => Some(-1),
+            Named::ArrowDown => Some(1),
+            Named::Home => Some(-isize::MAX),
+            Named::End => Some(isize::MAX),
+            Named::ArrowRight if is_dir && expanded => Some(1),
+            _ => None,
+        };
+        if let Some(delta) = delta {
+            if let Some(path) = step(delta) {
+                self.tree_cursor = Some(path);
+            }
+            return Some(Task::none());
+        }
+        match named {
+            Named::ArrowRight if is_dir => self.toggle_dir(&cursor),
+            Named::ArrowLeft if is_dir && expanded => self.toggle_dir(&cursor),
+            Named::ArrowLeft => {
+                // Na nadřazenou složku.
+                let parent = parent_of(&cursor);
+                if !parent.is_empty() {
+                    self.tree_cursor = Some(parent.to_owned());
+                }
+            }
+            Named::Enter | Named::Space if is_dir => {
+                self.toggle_dir(&cursor);
+                if let Some(note) = self
+                    .workspace
+                    .as_ref()
+                    .filter(|_| self.module_on(super::modules::FOLDER_NOTES))
+                    .and_then(|workspace| workspace.folder_note(&cursor))
+                {
+                    self.open_note(&note);
+                    self.focus_tree(Some(cursor));
+                }
+            }
+            Named::Enter => {
+                self.tree_focus = false;
+                if modifiers.shift() {
+                    self.open_note_in_new_tab(&cursor);
+                } else {
+                    self.open_note(&cursor);
+                }
+                self.editor.request_focus();
+            }
+            Named::F2 => return Some(self.menu_pick(MenuItem::Rename, cursor)),
+            Named::Delete => return Some(self.menu_pick(MenuItem::Trash, cursor)),
+            Named::Escape => {
+                self.tree_focus = false;
+                self.editor.request_focus();
+            }
+            _ => return None,
+        }
+        Some(Task::none())
     }
 
     /// Uvolnění tlačítka: na stejném řádku je to klik, na jiném přesun do složky pod ukazatelem.
@@ -323,6 +491,9 @@ impl Samar {
             } else {
                 self.open_note(&source);
             }
+            // Otevřená poznámka má vlastní stav editoru: klávesnice ale zůstává stromu, dokud
+            // uživatel neklikne do editoru nebo nestiskne Enter či Escape (UX-04).
+            self.focus_tree(Some(source));
             return;
         }
         let dir = self.folder_of(&target);
