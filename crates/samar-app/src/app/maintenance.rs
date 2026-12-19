@@ -602,6 +602,18 @@ mod tests {
     }
 
     #[test]
+    fn heading_levels_that_would_split_nothing_are_not_offered() {
+        // Jediný nadpis 1. úrovně nese celou poznámku; podle něj by se nic nerozdělilo (#281).
+        let (_dir, mut app) = open(&[("a.md", "# Název\n\núvod\n\n## A\na\n\n## B\nb\n")]);
+        app.open_note("a.md");
+        let _ = app.update(Message::OpenOverlay(OverlayKind::SplitNote));
+        assert_eq!(
+            app.overlay_labels(),
+            ["Podle nadpisů úrovně 2 (##): 2 části"]
+        );
+    }
+
+    #[test]
     fn splitting_at_the_cursor_names_the_second_half_after_the_note() {
         let (dir, mut app) = open(&[("Plán.md", "první\ndruhá\ntřetí\n")]);
         app.open_note("Plán.md");

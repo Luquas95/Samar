@@ -184,6 +184,7 @@ mod tests {
             title: "Samar".into(),
             text: "# Samar\nNástroj.".into(),
             fragment_missing: false,
+            line: 0,
         }))
     }
 

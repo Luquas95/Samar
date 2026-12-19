@@ -83,6 +83,9 @@ pub struct Excerpt {
     pub text: String,
     /// Nadpis nebo blok z odkazu se v poznámce nenašel; `text` je pak celá poznámka.
     pub fragment_missing: bool,
+    /// Řádek souboru (od nuly), kterým `text` začíná; podle něj se úkol v panelu embedu
+    /// přepne ve zdrojové poznámce (#281).
+    pub line: usize,
 }
 
 impl Index {
@@ -325,8 +328,13 @@ impl Index {
         let fragment_missing = range.is_none();
         let range = range.unwrap_or(body_start..text.len());
         let title = file_stem(&path).to_owned();
+        let excerpt = &text[range.clone()];
+        let start = range.start + (excerpt.len() - excerpt.trim_start().len());
+        // Řádek prvního znaku po oříznutí prázdných řádků (i odsazení) na začátku úryvku.
+        let line = text[..start].matches('\n').count();
         Ok(Some(Excerpt {
-            text: text[range].trim().to_owned(),
+            line,
+            text: excerpt.trim().to_owned(),
             path,
             title,
             fragment_missing,
