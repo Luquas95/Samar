@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -27,7 +28,6 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -41,7 +41,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameNanos
@@ -59,6 +58,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -66,10 +66,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalCursorBlinkEnabled
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -231,8 +232,10 @@ private fun boxOf(layout: TextLayoutResult, plan: RenderPlan, start: Int, end: I
  * s výškou okna a vlastním posunem sázelo celý text při každé změně výšky okna: vnitřní `Box`
  * pole předává `minHeight` až do rozvržení textu; a při každém kroku posunu kreslilo všechny
  * řádky, protože `TextAndroidCanvas.getClipBounds` vrací neomezenou výšku.) Každé překreslení
- * pole ale kreslí celý text, proto u delší poznámky kurzor nebliká ([CURSOR_BLINK_MAX_CHARS]) a
- * velká poznámka má vlastní pole ([LargeNoteField]).
+ * pole ale kreslí celý text (velká poznámka proto má vlastní pole, [LargeNoteField]). Pole má
+ * vlastní vrstvu a vše, co se mění bez změny textu, kreslí sourozenci s vlastní vrstvou: kurzor
+ * ([CursorLayer]), callouty a náhledy. Bliknutí kurzoru ani nové zvýraznění tak text znovu
+ * nenahrávají.
  */
 @Composable
 internal fun MarkdownEditorField(
@@ -276,12 +279,10 @@ internal fun MarkdownEditorField(
 
     val geometry = remember { FieldGeometry() }
     var viewport by remember { mutableIntStateOf(0) }
-    var focused by remember { mutableStateOf(false) }
+    val focusedState = remember { mutableStateOf(false) }
+    var focused by focusedState
     val touchSlopPx = with(density) { 12.dp.toPx() }
     val cursorMarginPx = with(density) { 48.dp.toPx() }
-    // Bliknutí kurzoru překreslí celý text: jen u krátké poznámky (určí se při otevření).
-    val blink = remember(state) { Snapshot.withoutReadObservation { state.text.length } <= CURSOR_BLINK_MAX_CHARS }
-
     // Klávesnice (výška vložení IME); čte se až při klepnutí, složení na ní nezávisí.
     val imeInsets = WindowInsets.ime
 
@@ -458,112 +459,184 @@ internal fun MarkdownEditorField(
                             .then(if (wrapLines) Modifier.fillMaxWidth() else Modifier.horizontalScroll(horizontalScroll))
                             .padding(horizontal = FIELD_PADDING_H, vertical = FIELD_PADDING_V),
                 ) {
-                    CompositionLocalProvider(LocalCursorBlinkEnabled provides blink) {
-                        BasicTextField(
-                            state = state,
-                            modifier =
-                                Modifier
-                                    .then(if (wrapLines) Modifier.fillMaxWidth() else Modifier.widthIn(min = textWidth))
-                                    .onPlaced { geometry.field = it }
-                                    .focusRequester(focusRequester)
-                                    .onFocusChanged { focused = it.isFocused }
-                                    .drawBehind {
-                                        // Plán se čte dřív než rozložení: bez calloutů se nic nečte.
-                                        val current = plan.value
-                                        if (current.callouts.isEmpty() || !current.decorate) return@drawBehind
-                                        val result = layout() ?: return@drawBehind
-                                        if (!matches(result, current)) return@drawBehind
-                                        val length = result.layoutInput.text.length
-                                        val bar = 3.dp.toPx()
-                                        val gap = 8.dp.toPx()
-                                        for (callout in current.callouts) {
-                                            val s = current.offsets.toTransformedStart(callout.start).coerceIn(0, length)
-                                            val e = current.offsets.toTransformedEnd(callout.end).coerceIn(s, length)
-                                            val top = result.getLineTop(result.getLineForOffset(s))
-                                            val last = maxOf(s, e - 1).coerceAtMost(maxOf(0, length - 1))
-                                            val bottom = result.getLineBottom(result.getLineForOffset(last))
-                                            if (bottom <= top) continue
-                                            val color = styles.calloutColor(callout.kind)
-                                            // Vnořený callout: jen ikona (pozadí a pruh kreslí vnější).
-                                            if (!callout.nested) {
-                                                drawRect(color = color.copy(alpha = 0.08f), topLeft = Offset(-gap, top), size = Size(size.width + gap, bottom - top))
-                                                drawRect(color = color, topLeft = Offset(-gap, top), size = Size(bar, bottom - top))
-                                            }
-                                            calloutPainters[calloutIcon(callout.kind)]?.let { painter ->
-                                                drawCalloutIcon(painter, color, result, s, size.width)
-                                            }
-                                        }
-                                    }.pointerInput(Unit) {
-                                        awaitEachGesture {
-                                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                            // Klepnutí na zaškrtávátko pole nedostane: jinak by se zaostřilo
-                                            // a otevřela by se klávesnice (zaškrtnutí není psaní).
-                                            val task = taskAt(down.position)
-                                            if (task != null) {
-                                                val wasFocused = focused
-                                                down.consume()
-                                                val up = waitForUpOrCancellation(pass = PointerEventPass.Initial) ?: return@awaitEachGesture
-                                                up.consume()
-                                                if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                                                    return@awaitEachGesture
-                                                }
-                                                currentActions.onToggleTask(task.start)
-                                                if (!wasFocused) {
-                                                    // Pojistka: kdyby se pole přesto zaostřilo, klávesnice se zavře.
-                                                    scope.launch {
-                                                        withFrameNanos { }
-                                                        if (focused) {
-                                                            focusManager.clearFocus()
-                                                            keyboard?.hide()
-                                                        }
-                                                    }
-                                                }
-                                                return@awaitEachGesture
-                                            }
-                                            val before = state.selection
-                                            // Píše se (fokus a otevřená klávesnice) už před klepnutím?
-                                            val editing = focused && imeInsets.getBottom(this) > 0
+                    // Callouty (pozadí, pruh, ikona) ve vlastní vrstvě za textem: nové zvýraznění po každém
+                    // znaku (nový plán) překreslí jen je, ne celý text.
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .graphicsLayer()
+                            .drawBehind {
+                                // Plán se čte dřív než rozložení: bez calloutů se nic nečte.
+                                val current = plan.value
+                                if (current.callouts.isEmpty() || !current.decorate) return@drawBehind
+                                val result = layout() ?: return@drawBehind
+                                if (!matches(result, current)) return@drawBehind
+                                val length = result.layoutInput.text.length
+                                val bar = 3.dp.toPx()
+                                val gap = 8.dp.toPx()
+                                for (callout in current.callouts) {
+                                    val s = current.offsets.toTransformedStart(callout.start).coerceIn(0, length)
+                                    val e = current.offsets.toTransformedEnd(callout.end).coerceIn(s, length)
+                                    val top = result.getLineTop(result.getLineForOffset(s))
+                                    val last = maxOf(s, e - 1).coerceAtMost(maxOf(0, length - 1))
+                                    val bottom = result.getLineBottom(result.getLineForOffset(last))
+                                    if (bottom <= top) continue
+                                    val color = styles.calloutColor(callout.kind)
+                                    // Vnořený callout: jen ikona (pozadí a pruh kreslí vnější).
+                                    if (!callout.nested) {
+                                        drawRect(color = color.copy(alpha = 0.08f), topLeft = Offset(-gap, top), size = Size(size.width + gap, bottom - top))
+                                        drawRect(color = color, topLeft = Offset(-gap, top), size = Size(bar, bottom - top))
+                                    }
+                                    calloutPainters[calloutIcon(callout.kind)]?.let { painter ->
+                                        drawCalloutIcon(painter, color, result, s, size.width)
+                                    }
+                                }
+                            },
+                    )
+                    BasicTextField(
+                        state = state,
+                        modifier =
+                            Modifier
+                                .then(if (wrapLines) Modifier.fillMaxWidth() else Modifier.widthIn(min = textWidth))
+                                .onPlaced { geometry.field = it }
+                                .focusRequester(focusRequester)
+                                .onFocusChanged { focused = it.isFocused }
+                                // Vlastní vrstva: překreslení kurzoru, calloutů a náhledů text znovu nenahrává.
+                                .graphicsLayer()
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        // Klepnutí na zaškrtávátko pole nedostane: jinak by se zaostřilo
+                                        // a otevřela by se klávesnice (zaškrtnutí není psaní).
+                                        val task = taskAt(down.position)
+                                        if (task != null) {
+                                            val wasFocused = focused
+                                            down.consume()
                                             val up = waitForUpOrCancellation(pass = PointerEventPass.Initial) ?: return@awaitEachGesture
-                                            if (up.uptimeMillis - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) {
-                                                return@awaitEachGesture
-                                            }
+                                            up.consume()
                                             if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) {
                                                 return@awaitEachGesture
                                             }
-                                            handleTap(up.position, before, editing)
+                                            currentActions.onToggleTask(task.start)
+                                            if (!wasFocused) {
+                                                // Pojistka: kdyby se pole přesto zaostřilo, klávesnice se zavře.
+                                                scope.launch {
+                                                    withFrameNanos { }
+                                                    if (focused) {
+                                                        focusManager.clearFocus()
+                                                        keyboard?.hide()
+                                                    }
+                                                }
+                                            }
+                                            return@awaitEachGesture
                                         }
-                                    }.semantics {
-                                        customActions =
-                                            listOf(
-                                                CustomAccessibilityAction(toggleLabel) {
-                                                    currentActions.onToggleTaskAtCursor()
-                                                    true
-                                                },
-                                                CustomAccessibilityAction(linkLabel) {
-                                                    currentActions.onOpenLinkAtCursor()
-                                                    true
-                                                },
-                                            )
-                                    },
-                            inputTransformation = input,
-                            textStyle = textStyle,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                            lineLimits = TextFieldLineLimits.MultiLine(),
-                            onTextLayout = { getResult -> layoutGetter.value = getResult },
-                            cursorBrush = SolidColor(palette.accent),
-                            outputTransformation = output,
-                        )
-                    }
+                                        val before = state.selection
+                                        // Píše se (fokus a otevřená klávesnice) už před klepnutím?
+                                        val editing = focused && imeInsets.getBottom(this) > 0
+                                        val up = waitForUpOrCancellation(pass = PointerEventPass.Initial) ?: return@awaitEachGesture
+                                        if (up.uptimeMillis - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) {
+                                            return@awaitEachGesture
+                                        }
+                                        if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                            return@awaitEachGesture
+                                        }
+                                        handleTap(up.position, before, editing)
+                                    }
+                                }.semantics {
+                                    customActions =
+                                        listOf(
+                                            CustomAccessibilityAction(toggleLabel) {
+                                                currentActions.onToggleTaskAtCursor()
+                                                true
+                                            },
+                                            CustomAccessibilityAction(linkLabel) {
+                                                currentActions.onOpenLinkAtCursor()
+                                                true
+                                            },
+                                        )
+                                },
+                        inputTransformation = input,
+                        textStyle = textStyle,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        lineLimits = TextFieldLineLimits.MultiLine(),
+                        onTextLayout = { getResult -> layoutGetter.value = getResult },
+                        // Kurzor kreslí [CursorLayer] ve vlastní vrstvě (nespecifikovaný štětec = pole kurzor
+                        // nekreslí ani nebliká); úchyty výběru zůstávají.
+                        cursorBrush = SolidColor(Color.Unspecified),
+                        outputTransformation = output,
+                    )
                     // Náhledy (obrázky, diagramy) zůstanou široké nejvýš jako okno, i když pole ne.
                     Box(Modifier.widthIn(max = textWidth)) {
                         PreviewOverlay(plan, ::layout, heights, ratios, vaultRoot, marginPx)
                     }
+                    CursorLayer(state, plan, ::layout, focusedState, palette.accent)
                 }
             }
             // Místo pod textem, aby šel poslední řádek posunout výš než ke spodnímu okraji.
             Spacer(Modifier.height(with(density) { (viewport / 3).toDp() }))
         }
     }
+}
+
+/** Půl periody blikání kurzoru (jako pole Compose: 500 ms vidět, 500 ms skrytý). */
+private const val CURSOR_BLINK_MS = 500L
+
+/** Šířka kurzoru (jako pole Compose). */
+private val CURSOR_THICKNESS = 2.dp
+
+/**
+ * Kurzor pole ve vlastní vrstvě. Pole Compose kreslí kurzor ve stejném uzlu jako text, takže každé
+ * bliknutí znovu nahrálo celý text: všechny řádky a s nimi háčky písma systému za každý úsek textu
+ * (na telefonu s HyperOS ~25 ms za snímek i u poznámky s 1 400 znaky). Tady bliknutí překreslí jen
+ * tuto vrstvu. Bliká jako pole Compose: po změně textu nebo výběru je vidět, pak střídavě
+ * [CURSOR_BLINK_MS] skrytý a vidět; jen když má pole fokus, okno je aktivní a výběr je prázdný.
+ */
+@Composable
+private fun BoxScope.CursorLayer(
+    state: TextFieldState,
+    plan: State<RenderPlan>,
+    layoutOf: () -> TextLayoutResult?,
+    focused: State<Boolean>,
+    color: Color,
+) {
+    val window = LocalWindowInfo.current
+    val shown = remember { mutableStateOf(true) }
+    LaunchedEffect(state) {
+        snapshotFlow { Triple(state.selection, state.text.length, focused.value && window.isWindowFocused) }
+            .collectLatest { (_, _, active) ->
+                shown.value = true
+                if (!active) return@collectLatest
+                while (true) {
+                    delay(CURSOR_BLINK_MS)
+                    shown.value = !shown.value
+                }
+            }
+    }
+    Box(
+        Modifier
+            .matchParentSize()
+            .graphicsLayer()
+            .drawBehind {
+                // Fáze blikání se čte první: skrytý kurzor nic dalšího nečte.
+                if (!shown.value || !focused.value || !window.isWindowFocused) return@drawBehind
+                val selection = state.selection
+                if (!selection.collapsed) return@drawBehind
+                val result = layoutOf() ?: return@drawBehind
+                val current = plan.value
+                val offset =
+                    when {
+                        matches(result, current) -> current.offsets.toTransformedStart(selection.start.coerceIn(0, current.textLength))
+                        // Zvýraznění ještě nedoběhlo: pole ukazuje text bez vložených míst náhledů.
+                        result.layoutInput.text.length == state.text.length -> selection.start
+                        else -> return@drawBehind
+                    }
+                if (offset !in 0..result.layoutInput.text.length) return@drawBehind
+                val rect = result.getCursorRect(offset)
+                val width = ceil(CURSOR_THICKNESS.toPx())
+                val x = (rect.left + width / 2).coerceAtMost(size.width - width / 2).coerceAtLeast(width / 2)
+                drawLine(color, Offset(x, rect.top), Offset(x, rect.bottom), width)
+            },
+    )
 }
 
 /**

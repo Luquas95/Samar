@@ -39,6 +39,17 @@ android {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+        // Měření výkonu (`assemblePerf`): jako release, ale podepsané ladicím klíčem, aby šlo
+        // nainstalovat přes ladicí verzi bez ztráty dat. Neladicí (ladicí build zpomaluje
+        // Compose i sazbu textu několikanásobně), profilovatelné (gfxinfo, Perfetto).
+        // Jádro v Rustu je ve všech typech stejné (`cargo ndk … build --release`).
+        create("perf") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            isProfileable = true
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
     }
 
     compileOptions {
