@@ -129,6 +129,58 @@ nepouští, PDF ho vykreslí); zaškrtávátka ve čtení se po některých pře
 emoji ✅ (příčina nenalezena, funkčně bez vlivu); sbalitelný callout se po překreslení stránky
 (např. zaškrtnutí úkolu) zase sbalí.
 
+### Třetí test na telefonu: hloubkový test (2026-12-18 v noci), opravy v Kotlinu
+
+Opraveno v kódu, **na telefonu zatím neověřeno** (sestavení a ověření proběhne najednou):
+
+- **A1 zamrzání velké poznámky (#277, kritické).** Příčina: pole bylo vysoké jako celý text
+  uvnitř `verticalScroll` a `BasicTextField` si kreslí text do vlastní vrstvy (`clipToBounds`)
+  velikosti pole. Každé překreslení (bliknutí kurzoru, znak) tak nahrálo do vrstvy všech
+  10 000 řádků (2,6–4,9 s na snímek). Teď má pole výšku okna a posouvá text samo (vnitřní
+  posun, `scrollState`): vrstva má velikost okna, kreslí se jen viditelné řádky. Panel vlastností
+  je nad polem a při posunu nahoru se schová (`HeaderCollapse`). Plán zvýraznění se počítá ve
+  dvou krocích (posun úseků jen při změně textu, místa pro náhledy podle kurzoru), převod
+  výsledku zvýraznění běží mimo hlavní vlákno. Poznámka nad 150 000 znaků nebo 8 000 úseků se
+  kreslí holá (bez stylů, jen výskyty hledání; úseky zůstávají pro klepnutí na odkaz a
+  zaškrtávátko), protože sazba tisíců rozpětí trvá sekundy. Zbývá: Compose sází při každém znaku
+  celý text znovu (u 586 kB i holého textu stovky ms); úplná náprava by chtěla dělené pole nebo
+  `EditText` s `DynamicLayout`. Místo pod posledním řádkem (třetina okna) zmizelo.
+- **A2 ztráta znaku** při psaní do velké poznámky: text drží pole synchronně (`TextFieldState`
+  ve ViewModelu, žádný návrat přes ViewModel). Ztráta vznikala nejspíš v IME, které při
+  sekundových snímcích posílalo úpravy proti staršímu stavu; s opravou A1 by zmizet měla.
+- **B1** zaškrtávátko v editoru reaguje jen na klepnutí ve vlastním řádku (plocha svisle bez
+  přesahu, do stran 12 dp).
+- **E1** zdrojová poznámka dvakrát v historii Zpět: příčina nepotvrzená; přidány pojistky
+  (otevírání odkazu neběží dvakrát souběžně, poznámka, která už je nahoře, se znovu nepřidá).
+- **E2** odkaz jde po návratu Zpět znovu otevřít, i když v něm zůstal kurzor.
+- **C1** smazaná poznámka ve fulltextu: klepnutí ji odebere z výsledků s českou hláškou, další
+  hledání ji neukáže; chybějící soubor v editoru česky místo „No such file or directory“.
+- **B2** číslovaný seznam se po Odsadit/Zmenšit odsazení a po Enteru na prázdné vnořené položce
+  přečísluje podle úrovně.
+- Drobnosti: „Prvních 100 výsledků“ na limitu hledání; odkaz a tag z lišty uprostřed slova obalí
+  slovo; neexistující odkaz `[[…]]` je v editoru tlumený; nový soubor z odkazu podle umístění
+  nových poznámek (`newNoteFolder`); vlastní stavy `[/] [-] [?]` mají v editoru vlastní barvu;
+  světlá barva textu (`#f9e2af`) se ve světlém tématu ztmaví; neotevřená poznámka ukazuje
+  „Neotevřeno“ a skryje akce; závoj spodního panelu „Zavřít panel“; J1 soubor uvnitř vaultu
+  z `VIEW` se otevře (porovnání cest bez ohledu na velikost písmen pod `/storage`); skutečná
+  velikost písmen cesty vaultu; chybová hláška Nastavení se posune nad klávesnici; čipy Kalendáře
+  se zalomí; rozdíl verzí sbalí nezměněné úseky (kontext 3 řádky); obnova z koše pod jiným jménem
+  to ohlásí; text úkolů v přehledu bez syrového Markdownu; zaškrtávátka ve čtení kreslí CSS (ne
+  systémový checkbox, který vypadal jako emoji); rozbalený callout ve čtení zůstane rozbalený po
+  překreslení; řádky stromu a přehledu úkolů s `contentType` a bez zbytečných výpočtů.
+
+Zbývá (nejde opravit jen v Kotlinu nebo bez větší práce):
+
+- Bez zalamování se řádek s 20 000 znaky stejně zalomí: Compose omezuje šířku rozvržení
+  (`Constraints`), řádek širší než asi 262 000 px se zalomí.
+- Odsazení tabulátorem je úzké: Android má pevné zarážky tabulátoru (20 px) a Compose je nedovolí
+  změnit; náprava by chtěla nahradit tabulátor ve výstupu pole širším místem s převodem pozic.
+- Callouty v editoru bez ikony: v okraji pole na ni není místo (pruh a podklad zůstávají).
+- Značka bloku `^id` ve vložené poznámce a syrové HTML ve čtení: HTML sestavuje jádro
+  (`readingHtml`), řeší se v balíku R.
+- E3 (`[[Odkazy]]` vede na kořenovou poznámku místo stejné složky) a řazení stromu podle češtiny
+  jsou v jádře.
+
 Práce se dělí na **balík R** (Rust) a **balíky A–E** (Kotlin). Balíky vlastní **disjunktní
 soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.
 
