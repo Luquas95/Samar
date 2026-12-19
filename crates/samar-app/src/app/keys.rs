@@ -133,6 +133,7 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("new-folder", ""),
     ("toggle-left-panel", "Ctrl+Shift+B"),
     ("toggle-right-panel", "Ctrl+Shift+R"),
+    ("focus-tree", ""),
     ("split-right", ""),
     ("split-down", ""),
     ("close-group", ""),
@@ -220,6 +221,7 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "new-folder" => Message::NewEntry(false),
         "toggle-left-panel" => Message::ToggleSidePanel(super::Area::LeftPanel),
         "toggle-right-panel" => Message::ToggleSidePanel(super::Area::RightPanel),
+        "focus-tree" => Message::FocusTree,
         "split-right" => Message::Split(SplitDirection::Right),
         "split-down" => Message::Split(SplitDirection::Down),
         "close-group" => Message::CloseGroup,
@@ -301,6 +303,29 @@ pub(crate) fn shortcut_of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
         alt: modifiers.alt(),
         key: name,
     })
+}
+
+/// Zkratka pro tooltip česky: šipky slovem (písmo nemá glyf `←`, UX-29), ostatní beze změny.
+pub(crate) fn readable(shortcut: &str) -> String {
+    shortcut
+        .split('+')
+        .map(|part| match part {
+            "Left" => "Vlevo",
+            "Right" => "Vpravo",
+            "Up" => "Nahoru",
+            "Down" => "Dolů",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+/// Tooltip „popis (zkratka)“ podle aktuální mapy kláves; bez zkratky jen popis.
+pub(crate) fn tip(keymap: &samar_core::Keymap, label: &str, action: &str) -> String {
+    match keymap.shortcut(action) {
+        Some(shortcut) => format!("{label} ({})", readable(&shortcut.to_string())),
+        None => label.to_owned(),
+    }
 }
 
 /// Má se stisk klávesy vůbec posílat do `update`? Prosté psaní ne, zkratky vyžadují Ctrl nebo Alt,
