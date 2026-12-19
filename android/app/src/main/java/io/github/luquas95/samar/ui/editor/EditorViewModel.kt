@@ -3,6 +3,7 @@ package io.github.luquas95.samar.ui.editor
 import androidx.annotation.StringRes
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -17,6 +18,7 @@ import io.github.luquas95.samar.core.CoreDates
 import io.github.luquas95.samar.core.EditorOptions
 import io.github.luquas95.samar.core.ErrorCode
 import io.github.luquas95.samar.core.ExternalState
+import io.github.luquas95.samar.core.HighlightResult
 import io.github.luquas95.samar.core.LinkTarget
 import io.github.luquas95.samar.core.NoteHeading
 import io.github.luquas95.samar.core.PropertiesResult
@@ -132,16 +134,25 @@ sealed interface EditorEvent {
     data class Error(val error: SamarException) : EditorEvent
 }
 
+/**
+ * Smí se ukázat doplňování? Jen u načtené poznámky, s kurzorem bez výběru a když pole má fokus
+ * (uživatel píše). Kurzor v odkazu bez fokusu (návrat Zpět, obnovená pozice) lištu návrhů neukáže.
+ */
+internal fun completionAllowed(loaded: Boolean, fieldFocused: Boolean, selection: TextRange): Boolean =
+    loaded && fieldFocused && selection.collapsed
+
 /** Úklid po zavření editoru (poslední uložení) běží mimo životnost ViewModelu. */
 internal object EditorPersistence {
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 }
 
 /**
- * Stav editoru poznámky [path]. Text drží [textState] (stav pole Compose, včetně historie
- * Zpět/Znovu a stavu IME); musí být synchronní, proto není ve `StateFlow` (doporučení Compose
- * pro textová pole). Ostatní stav obrazovky je v [ui]. Zvýraznění ([highlight]) a hledání
- * ([find]) jsou stav Compose, protože z nich výstup pole počítá styly ve stejném snímku jako text.
+ * Stav editoru poznámky [path]. Text drží [source]: u běžné poznámky [textState] (stav pole
+ * Compose, včetně historie Zpět/Znovu a stavu IME; musí být synchronní, proto není ve `StateFlow`,
+ * doporučení Compose pro textová pole), u velké poznámky ([largeNote], [usesLargeEditor])
+ * `Editable` platformního `EditText` ([PlatformTextSource]). Ostatní stav obrazovky je v [ui].
+ * Zvýraznění ([highlight]) a hledání ([find]) jsou stav Compose, protože z nich výstup pole
+ * počítá styly ve stejném snímku jako text.
  */
 class EditorViewModel(
     private val vaults: StateFlow<VaultRepository?>,
@@ -152,6 +163,18 @@ class EditorViewModel(
     private val lastNotes: LastNoteStore? = null,
 ) : ViewModel() {
     val textState = TextFieldState()
+
+    /** Kde je text poznámky: pole Compose, nebo u velké poznámky `EditText` (určí se při načtení). */
+    var source: EditorTextSource by mutableStateOf(ComposeTextSource(textState))
+        private set
+
+    /** Velká poznámka: zjednodušený editor (`EditText`, prostý text, [LARGE_NOTE_CHARS]). */
+    var largeNote by mutableStateOf(false)
+        private set
+
+    /** Počet výskytů hledání u velké poznámky (počítá se mimo hlavní vlákno, [refreshLargeFind]). */
+    var largeFindCount by mutableIntStateOf(0)
+        private set
 
     var highlight by mutableStateOf<HighlightSnapshot?>(null)
         private set
@@ -193,6 +216,13 @@ class EditorViewModel(
 
     private var autosaveJob: Job? = null
     private var completionJob: Job? = null
+
+    /**
+     * Má pole editoru fokus (uživatel v něm píše)? Bez fokusu se doplňování neukazuje: kurzor,
+     * který zůstal v odkazu po návratu Zpět nebo po obnovení pozice, by jinak ukázal lištu
+     * návrhů a první Zpět by ji jen zavřel (vypadalo to jako poznámka v historii dvakrát).
+     */
+    private var fieldFocused = false
     private val highlightRequests = Channel<Unit>(Channel.CONFLATED)
     private var lastNoteJob: Job? = null
     private var readingJob: Job? = null
@@ -202,11 +232,24 @@ class EditorViewModel(
     private val embedCache = HashMap<String, String?>()
     private val noteTextCache = HashMap<String, String>()
 
+    /** Existuje cíl odkazu `[[…]]` (podle obsahu závorek)? Maže se s [embedCache]. */
+    private val linkCache = HashMap<String, Boolean>()
+
+    /** Otevírání odkazu (klepnutí); další klepnutí, než doběhne, se ignoruje (jinak dvě navigace). */
+    private var linkJob: Job? = null
+    private var largeFindJob: Job? = null
+
     init {
         viewModelScope.launch { vaults.collect { onVault(it) } }
-        viewModelScope.launch { snapshotFlow { textState.text.toString() }.collect { onTextChanged(it) } }
+        viewModelScope.launch { snapshotFlow { textState.text.toString() }.collect { if (!largeNote) onTextChanged(it) } }
+        // Velká poznámka: jen počítadlo změn, celý text se při znaku nekopíruje.
         viewModelScope.launch {
-            snapshotFlow { textState.selection }.collect { selection ->
+            snapshotFlow { (source as? PlatformTextSource)?.revision ?: 0 }.collect { revision ->
+                if (largeNote && revision > 0) onLargeTextChanged()
+            }
+        }
+        viewModelScope.launch {
+            snapshotFlow { source.selection }.collect { selection ->
                 if (!loaded) return@collect
                 handle[KEY_SELECTION_START] = selection.start
                 handle[KEY_SELECTION_END] = selection.end
@@ -217,7 +260,8 @@ class EditorViewModel(
         viewModelScope.launch { highlightWorker() }
     }
 
-    private val currentText: String get() = textState.text.toString()
+    /** Celý text (kopie): jen pro uložení a jednorázové akce, ne při každém znaku. */
+    private val currentText: String get() = source.snapshot()
 
     // --- Načtení a vault -------------------------------------------------------------------------
 
@@ -230,6 +274,7 @@ class EditorViewModel(
         backend = newBackend
         vaultRoot = repository.root
         embedCache.clear()
+        linkCache.clear()
         options = newBackend.editorOptions()
         val existing = controller
         if (existing != null) {
@@ -265,11 +310,19 @@ class EditorViewModel(
                     ?: line?.let { TextRange(lineStartOfIndex(text, it)) }
                     ?: last?.let { TextRange(it.selectionStart, it.selectionEnd) }
                     ?: TextRange(0)
-            textState.edit {
-                replace(0, length, text)
-                this.selection = selection
+            if (!loaded) {
+                // Režim pole se určí jednou při otevření (přechod přes práh se za běhu neřeší).
+                val large = usesLargeEditor(text.length)
+                if (large != largeNote || (large && source !is PlatformTextSource)) {
+                    largeNote = large
+                    source = if (large) PlatformTextSource("", TextRange(0)) else ComposeTextSource(textState)
+                    if (large) {
+                        (source as PlatformTextSource).onNewline = ::continueLargeList
+                        eventChannel.trySend(EditorEvent.Message(R.string.editor_large_note))
+                    }
+                }
             }
-            textState.undoState.clearHistory()
+            source.load(text, selection)
             loaded = true
             pendingLine = null
             state.update {
@@ -313,6 +366,31 @@ class EditorViewModel(
 
     // --- Změny textu a ukládání ------------------------------------------------------------------
 
+    /**
+     * Změna textu velké poznámky: jen stav „neuloženo“ a naplánované uložení. Jestli se text
+     * opravdu liší od uloženého, zjistí až uložení (jedna kopie textu místo kopie při každém znaku).
+     */
+    private fun onLargeTextChanged() {
+        if (!loaded || controller == null) return
+        state.update { it.copy(save = if (it.save == SaveStatus.SAVING) SaveStatus.SAVING else SaveStatus.UNSAVED) }
+        scheduleAutosave()
+        if (find.open) refreshLargeFind(debounce = true)
+        if (state.value.reading) renderReading(debounce = true)
+    }
+
+    /**
+     * Enter v seznamu velké poznámky: pokračování odrážky, čísla nebo úkolu na výřezu textu. Až po
+     * dokončení vstupu (klávesnice po vložení textu ještě nastavuje kurzor), a jen když kurzor
+     * pořád stojí za novým řádkem.
+     */
+    private fun continueLargeList(cursor: Int) {
+        viewModelScope.launch(Dispatchers.Main) {
+            val text = source.text
+            if (source.selection != TextRange(cursor) || cursor <= 0 || cursor > text.length || text[cursor - 1] != '\n') return@launch
+            continueListInWindow(text, cursor, indentSpaces)?.let(::applyChange)
+        }
+    }
+
     private fun onTextChanged(text: String) {
         if (!loaded) return
         val saver = controller ?: return
@@ -341,7 +419,11 @@ class EditorViewModel(
         if (!loaded || discarded) return
         if (state.value.conflict != null && !overwrite) return
         val text = currentText
-        if (!overwrite && !saver.isDirty(text)) return
+        if (!overwrite && !saver.isDirty(text)) {
+            // Velká poznámka hlásí „neuloženo“ bez porovnání; text se vrátil k uloženému.
+            state.update { if (it.save == SaveStatus.UNSAVED) it.copy(save = SaveStatus.SAVED) else it }
+            return
+        }
         state.update { it.copy(save = SaveStatus.SAVING) }
         val outcome = withContext(NonCancellable) { saver.save(text, overwrite) }
         val dirtyNow = saver.isDirty(currentText)
@@ -419,6 +501,7 @@ class EditorViewModel(
         val saver = controller ?: return
         if (!loaded || discarded) return
         embedCache.clear()
+        linkCache.clear()
         noteTextCache.clear()
         viewModelScope.launch {
             if (state.value.conflict != null) return@launch
@@ -450,35 +533,46 @@ class EditorViewModel(
     private fun replaceText(newText: String) {
         val old = currentText
         val delta = diffTexts(old, newText) ?: return
-        textState.edit { replace(delta.start, delta.oldEnd, newText.substring(delta.start, delta.newEnd)) }
+        source.replace(delta.start, delta.oldEnd, newText.substring(delta.start, delta.newEnd), null)
     }
 
     // --- Zvýraznění ------------------------------------------------------------------------------
 
     private fun requestHighlight() {
+        // Velká poznámka je prostý text: zvýraznění ani vlastnosti se nepočítají.
+        if (largeNote) return
         highlightRequests.trySend(Unit)
     }
 
-    /** Zvýraznění s debounce; při nepřetržitém psaní nejpozději po [HIGHLIGHT_MAX_WAIT_MS]. */
+    /**
+     * Zvýraznění s debounce; při nepřetržitém psaní nejpozději po [HIGHLIGHT_MAX_WAIT_MS]. Velká
+     * poznámka (kreslí se holá, [PLAIN_TEXT_CHARS]) se rozebírá řidčeji: zvýraznění tam slouží jen
+     * klepnutí na odkaz a zaškrtávátko.
+     */
     private suspend fun highlightWorker() {
         for (request in highlightRequests) {
+            val large = source.length > PLAIN_TEXT_CHARS
+            val step = if (large) LARGE_HIGHLIGHT_DEBOUNCE_MS else HIGHLIGHT_DEBOUNCE_MS
+            val maxWait = if (large) LARGE_HIGHLIGHT_MAX_WAIT_MS else HIGHLIGHT_MAX_WAIT_MS
             var waited = 0L
             do {
-                delay(HIGHLIGHT_DEBOUNCE_MS)
-                waited += HIGHLIGHT_DEBOUNCE_MS
-            } while (highlightRequests.tryReceive().isSuccess && waited < HIGHLIGHT_MAX_WAIT_MS)
+                delay(step)
+                waited += step
+            } while (highlightRequests.tryReceive().isSuccess && waited < maxWait)
             runHighlight()
         }
     }
 
     private suspend fun runHighlight() {
         val core = backend ?: return
-        if (!loaded) return
+        if (!loaded || largeNote) return
         val text = currentText
         try {
             val result = core.highlight(text)
             val embeds = resolveEmbeds(core, text)
-            highlight = HighlightSnapshot.from(text, result, embeds)
+            val unresolved = unresolvedLinks(core, text, result)
+            // Převod úseků (u velké poznámky desítky tisíc) mimo hlavní vlákno.
+            highlight = withContext(Dispatchers.Default) { HighlightSnapshot.from(text, result, embeds, unresolved) }
         } catch (error: SamarException) {
             // Bez zvýraznění jde psát dál; chyba jádra se ukáže jen jednou při prvním selhání.
             if (highlight == null) eventChannel.trySend(EditorEvent.Error(error))
@@ -491,9 +585,48 @@ class EditorViewModel(
         }
     }
 
+    /**
+     * Odkazy `[[…]]` (jen ty, které zvýrazňovač označil jako odkaz, ne v kódu), jejichž cíl ve
+     * vaultu neexistuje. Cíl se zjišťuje přes `linkAt` na samotném odkazu (ne na celém textu),
+     * s pamětí podle obsahu závorek a nejvýš [MAX_LINK_CHECKS] nových cílů najednou.
+     */
+    private suspend fun unresolvedLinks(core: EditorBackend, text: String, result: HighlightResult): List<MatchRun> {
+        if (text.length > PLAIN_TEXT_CHARS) return emptyList()
+        val candidates =
+            withContext(Dispatchers.Default) {
+                val covered = BooleanArray(text.length + 1)
+                for (span in result.spans) {
+                    if (span.style != StyleKind.LINK.wire) continue
+                    for (i in span.start.coerceAtLeast(0) until span.end.coerceAtMost(text.length)) covered[i] = true
+                }
+                wikilinkCandidates(text).filter { covered[(it.start + 2).coerceAtMost(text.length)] }
+            }
+        var checks = 0
+        val out = ArrayList<MatchRun>()
+        for (candidate in candidates) {
+            val exists =
+                linkCache[candidate.target] ?: run {
+                    if (checks >= MAX_LINK_CHECKS) return@run null
+                    checks++
+                    val target =
+                        try {
+                            core.linkAt(path, "[[${candidate.target}]]", 2)
+                        } catch (error: SamarException) {
+                            null
+                        }
+                    // Neznámý výsledek (chyba, není odkaz) se bere jako existující: nic se nezvýrazní.
+                    val value = target == null || target.external || target.resolved != null
+                    linkCache[candidate.target] = value
+                    value
+                }
+            if (exists == false) out += MatchRun(candidate.start, candidate.end)
+        }
+        return out
+    }
+
     /** Cesty vložených obrázků přes `linkAt` (s pamětí podle cíle odkazu). */
     private suspend fun resolveEmbeds(core: EditorBackend, text: String): List<EmbedRun> =
-        embedCandidates(text).take(MAX_EMBEDS).mapNotNull { candidate ->
+        withContext(Dispatchers.Default) { embedCandidates(text) }.take(MAX_EMBEDS).mapNotNull { candidate ->
             val resolved =
                 if (embedCache.containsKey(candidate.target)) {
                     embedCache[candidate.target]
@@ -515,16 +648,13 @@ class EditorViewModel(
 
     /** Použije úpravu jako jeden krok historie (Zpět ji vrátí celou). */
     private fun applyChange(change: TextChange) {
-        textState.edit {
-            if (!change.fits(length)) return@edit
-            replace(change.start, change.end, change.text)
-            selection = TextRange(change.selectionStart.coerceIn(0, length), change.selectionEnd.coerceIn(0, length))
-        }
+        if (!change.fits(source.length)) return
+        source.replace(change.start, change.end, change.text, TextRange(change.selectionStart, change.selectionEnd))
     }
 
     /** Stejná úprava, ale výběr zůstane, kde byl (posunutý přes úpravu). */
     private fun applyKeepingSelection(change: TextChange) {
-        val selection = textState.selection
+        val selection = source.selection
         applyChange(change.copy(selectionStart = change.mapOffset(selection.start), selectionEnd = change.mapOffset(selection.end)))
     }
 
@@ -532,11 +662,18 @@ class EditorViewModel(
     fun onTool(tool: EditorTool, tableHeader: String) {
         if (!loaded) return
         when (tool) {
-            EditorTool.UNDO -> if (textState.undoState.canUndo) textState.undoState.undo()
-            EditorTool.REDO -> if (textState.undoState.canRedo) textState.undoState.redo()
+            EditorTool.UNDO -> source.undo()
+            EditorTool.REDO -> source.redo()
             else -> {
-                val selection = textState.selection
-                applyTool(tool, currentText, selection.start, selection.end, indentSpaces, tableHeader)?.let(::applyChange)
+                val selection = source.selection
+                val change =
+                    if (largeNote) {
+                        // Velká poznámka: úprava na výřezu kolem výběru, ne na kopii celého textu.
+                        applyToolInWindow(tool, source.text, selection.start, selection.end, indentSpaces, tableHeader)
+                    } else {
+                        applyTool(tool, currentText, selection.start, selection.end, indentSpaces, tableHeader)
+                    }
+                change?.let(::applyChange)
             }
         }
     }
@@ -544,7 +681,7 @@ class EditorViewModel(
     /** Vloží výsledek šablony na kurzor ([cursor] = pozice v [text], `null` = za konec). */
     fun insertTemplate(text: String, cursor: Int?) {
         if (!loaded) return
-        val selection = textState.selection
+        val selection = source.selection
         val start = selection.min
         applyChange(TextChange(start, selection.max, text, start + (cursor?.coerceIn(0, text.length) ?: text.length)))
     }
@@ -569,15 +706,15 @@ class EditorViewModel(
         }
     }
 
-    fun toggleTaskAtCursor() = toggleTaskAt(textState.selection.start)
+    fun toggleTaskAtCursor() = toggleTaskAt(source.selection.start)
 
-    fun openLinkAtCursor() = openLinkAt(textState.selection.start)
+    fun openLinkAtCursor() = openLinkAt(source.selection.start)
 
     /** Klepnutí na odkaz: poznámka → editor, web → prohlížeč, neexistující cíl → nabídka založení. */
     fun openLinkAt(offset: Int) {
         val core = backend ?: return
-        if (!loaded) return
-        viewModelScope.launch {
+        if (!loaded || linkJob?.isActive == true) return
+        linkJob = viewModelScope.launch {
             val text = currentText
             val target =
                 try {
@@ -596,8 +733,8 @@ class EditorViewModel(
      */
     private fun openLinkSource(source: String, offset: Int) {
         val core = backend ?: return
-        if (!loaded) return
-        viewModelScope.launch {
+        if (!loaded || linkJob?.isActive == true) return
+        linkJob = viewModelScope.launch {
             val target =
                 try {
                     core.linkAt(path, source, offset)
@@ -615,7 +752,17 @@ class EditorViewModel(
         val resolved = target.resolved
         when {
             target.external -> eventChannel.trySend(EditorEvent.OpenUrl(target.target))
-            resolved == null -> state.update { it.copy(pendingCreate = newNotePath(target.target, path)) }
+            resolved == null -> {
+                // Cíl bez složky vznikne podle umístění nových poznámek (`[new-notes]`), jako
+                // tlačítko Nová poznámka; bez odpovědi jádra vedle zdrojové poznámky.
+                val folder =
+                    try {
+                        core.newNoteFolder(path)
+                    } catch (error: SamarException) {
+                        path.substringBeforeLast('/', "")
+                    }
+                state.update { it.copy(pendingCreate = newNotePathIn(target.target, folder)) }
+            }
             resolved == path -> {
                 // Odkaz na nadpis nebo blok v téže poznámce: jen posun.
                 val line = targetLine(text, target.heading, target.block) ?: return
@@ -702,6 +849,8 @@ class EditorViewModel(
 
     private fun scheduleCompletion() {
         completionJob?.cancel()
+        // Doplňování potřebuje celý text při každém pohybu kurzoru: u velké poznámky není.
+        if (largeNote) return
         completionJob =
             viewModelScope.launch {
                 delay(COMPLETION_DELAY_MS)
@@ -711,8 +860,8 @@ class EditorViewModel(
 
     private suspend fun computeCompletion() {
         val core = backend ?: return
-        val selection = textState.selection
-        if (!loaded || !selection.collapsed) {
+        val selection = source.selection
+        if (!completionAllowed(loaded, fieldFocused, selection)) {
             state.update { it.copy(completion = null) }
             return
         }
@@ -733,7 +882,7 @@ class EditorViewModel(
             } catch (error: SamarException) {
                 emptyList()
             }
-        if (textState.selection != selection || textState.text.length != text.length) return
+        if (source.selection != selection || source.length != text.length || !fieldFocused) return
         state.update { it.copy(completion = if (items.isEmpty()) null else CompletionUi(completion, items)) }
     }
 
@@ -788,6 +937,13 @@ class EditorViewModel(
     fun dismissCompletion() {
         completionJob?.cancel()
         state.update { it.copy(completion = null) }
+    }
+
+    /** Pole editoru získalo nebo ztratilo fokus (obrazovka; i při odchodu z obrazovky). */
+    fun setFieldFocused(focused: Boolean) {
+        if (fieldFocused == focused) return
+        fieldFocused = focused
+        if (focused) scheduleCompletion() else dismissCompletion()
     }
 
     // --- Vlastnosti a informace ------------------------------------------------------------------
@@ -845,19 +1001,46 @@ class EditorViewModel(
 
     fun openFind() {
         find = find.copy(open = true)
+        refreshLargeFind()
+    }
+
+    /**
+     * Počet výskytů u velké poznámky ([largeFindCount]): hledá se mimo hlavní vlákno v kopii textu
+     * (u běžné poznámky ho počítá plán vykreslení). Při psaní s otevřeným hledáním s prodlevou.
+     */
+    private fun refreshLargeFind(debounce: Boolean = false) {
+        if (!largeNote) return
+        largeFindJob?.cancel()
+        val current = find
+        if (!current.open || current.query.isEmpty()) {
+            largeFindCount = 0
+            return
+        }
+        largeFindJob =
+            viewModelScope.launch {
+                if (debounce) delay(LARGE_FIND_DEBOUNCE_MS)
+                val text = currentText
+                largeFindCount = withContext(Dispatchers.Default) { findMatches(text, current.query, current.options).size }
+            }
     }
 
     fun closeFind() {
         find = find.copy(open = false, current = -1)
+        (source as? PlatformTextSource)?.highlightMatch(-1, -1)
     }
 
     fun setFindQuery(query: String) {
         find = find.copy(query = query, current = -1)
+        refreshLargeFind(debounce = true)
         val matches = currentMatches()
-        val index = nextMatchIndex(matches, textState.selection.min)
+        val index = nextMatchIndex(matches, source.selection.min)
+        val large = source as? PlatformTextSource
         if (index >= 0) {
             find = find.copy(current = index)
+            large?.highlightMatch(matches[index].start, matches[index].end)
             state.update { it.copy(jump = matches[index].start) }
+        } else {
+            large?.highlightMatch(-1, -1)
         }
     }
 
@@ -867,10 +1050,12 @@ class EditorViewModel(
 
     fun toggleCaseSensitive() {
         find = find.copy(options = find.options.copy(caseSensitive = !find.options.caseSensitive), current = -1)
+        refreshLargeFind()
     }
 
     fun toggleWholeWord() {
         find = find.copy(options = find.options.copy(wholeWord = !find.options.wholeWord), current = -1)
+        refreshLargeFind()
     }
 
     fun toggleReplace() {
@@ -881,7 +1066,9 @@ class EditorViewModel(
         if (index !in matches.indices) return
         find = find.copy(current = index)
         val match = matches[index]
-        textState.edit { selection = TextRange(match.start, match.end) }
+        source.select(TextRange(match.start, match.end))
+        // EditText kreslí výběr jen s fokusem (ten má lišta hledání): výskyt zvýrazní rozpětí.
+        (source as? PlatformTextSource)?.highlightMatch(match.start, match.end)
         state.update { it.copy(jump = match.start) }
     }
 
@@ -889,7 +1076,7 @@ class EditorViewModel(
         val matches = currentMatches()
         if (matches.isEmpty()) return
         val current = find.current
-        val index = if (current in matches.indices) (current + 1) % matches.size else nextMatchIndex(matches, textState.selection.min)
+        val index = if (current in matches.indices) (current + 1) % matches.size else nextMatchIndex(matches, source.selection.min)
         selectMatch(matches, index)
     }
 
@@ -898,7 +1085,7 @@ class EditorViewModel(
         if (matches.isEmpty()) return
         val current = find.current
         val index =
-            if (current in matches.indices) (current - 1 + matches.size) % matches.size else previousMatchIndex(matches, textState.selection.min)
+            if (current in matches.indices) (current - 1 + matches.size) % matches.size else previousMatchIndex(matches, source.selection.min)
         selectMatch(matches, index)
     }
 
@@ -914,6 +1101,7 @@ class EditorViewModel(
         val after = currentMatches()
         val next = after.indexOfFirst { it.start >= match.start + replacement.length }
         if (next >= 0) selectMatch(after, next) else find = find.copy(current = -1)
+        refreshLargeFind()
     }
 
     fun replaceAll() {
@@ -921,6 +1109,7 @@ class EditorViewModel(
         val change = replaceAllMatches(currentText, matches, find.replacement) ?: return
         applyChange(change)
         find = find.copy(current = -1)
+        refreshLargeFind()
         eventChannel.trySend(EditorEvent.Message(R.string.editor_replaced_count, listOf(matches.size)))
     }
 
@@ -955,7 +1144,7 @@ class EditorViewModel(
         val store = lastNotes ?: return
         val root = vaultRoot ?: return
         if (!loaded || discarded) return
-        val selection = textState.selection
+        val selection = source.selection
         store.put(root, LastNote(path, selection.start, selection.end, handle.get<Int>(KEY_ANCHOR)))
     }
 
@@ -987,8 +1176,8 @@ class EditorViewModel(
             state.update { it.copy(readingLine = line) }
             return
         }
-        val start = lineStartOfIndex(currentText, line)
-        textState.edit { selection = TextRange(start) }
+        val start = lineStartOfIndex(source.text, line)
+        source.select(TextRange(start))
         state.update { it.copy(jump = start) }
     }
 
@@ -1129,7 +1318,7 @@ class EditorViewModel(
             try {
                 if (!loaded) return@launch
                 val stored = core.importAttachment(path, source, name)
-                val selection = textState.selection
+                val selection = this@EditorViewModel.source.selection
                 applyChange(embedInsertion(currentText, selection.min, selection.max, stored.embed))
                 eventChannel.trySend(EditorEvent.Message(R.string.editor_attachment_inserted, listOf(stored.path)))
             } catch (error: SamarException) {
@@ -1157,8 +1346,12 @@ class EditorViewModel(
         const val DEFAULT_READING_COLOR = 0xFF00AA00.toInt()
         const val HIGHLIGHT_DEBOUNCE_MS = 150L
         const val HIGHLIGHT_MAX_WAIT_MS = 600L
+        const val LARGE_HIGHLIGHT_DEBOUNCE_MS = 600L
+        const val LARGE_HIGHLIGHT_MAX_WAIT_MS = 3_000L
+        const val MAX_LINK_CHECKS = 200
         const val COMPLETION_DELAY_MS = 120L
         const val MAX_SUGGESTIONS = 20
         const val MAX_EMBEDS = 50
+        const val LARGE_FIND_DEBOUNCE_MS = 300L
     }
 }

@@ -1,6 +1,8 @@
 package io.github.luquas95.samar.ui.editor
 
+import io.github.luquas95.samar.core.ErrorCode
 import io.github.luquas95.samar.core.Property
+import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.ui.common.LastNote
 
 // Čisté funkce pro příkazy editoru (paleta, historie verzí, přílohy, export, poslední poznámka),
@@ -82,3 +84,14 @@ fun exportFileName(path: String, extension: String): String {
 /** Hodnota vlastnosti `samar-mode` znamená režim čtení (jako `EditorMode::parse` v jádru). */
 fun isReadingMode(property: Property): Boolean =
     (property.list.firstOrNull() ?: property.text).trim().equals("reading", ignoreCase = true)
+
+/** Anglické texty systému u chybějícího souboru (starší jádro je posílá bez překladu). */
+private val MISSING_FILE_TEXTS = listOf("No such file or directory", "os error 2", "ENOENT")
+
+/**
+ * Chyba jádra znamená, že soubor poznámky neexistuje (smazaný nebo přesunutý mimo aplikaci)?
+ * Kód `not_found`, nebo `io` se syrovou hláškou systému o chybějícím souboru.
+ */
+fun isMissingFile(error: SamarException): Boolean =
+    error.code == ErrorCode.NOT_FOUND ||
+        (error.code == ErrorCode.IO && MISSING_FILE_TEXTS.any { error.message.orEmpty().contains(it, ignoreCase = true) })

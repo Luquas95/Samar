@@ -105,11 +105,8 @@ fn collect(
     }
     items.sort_by(|a, b| {
         b.is_dir.cmp(&a.is_dir).then_with(|| {
-            let by_name = a
-                .name
-                .to_lowercase()
-                .cmp(&b.name.to_lowercase())
-                .then_with(|| a.name.cmp(&b.name));
+            // Česká abeceda bez ohledu na velikost písmen, stejně na desktopu i na Androidu.
+            let by_name = crate::collate::compare_names(&a.name, &b.name);
             match sort {
                 SortMode::NameAsc => by_name,
                 SortMode::NameDesc => by_name.reverse(),
@@ -180,7 +177,7 @@ mod tests {
         let rows = v.tree(&HashSet::new(), SortMode::NameAsc).unwrap();
         assert_eq!(
             paths(&rows),
-            ["Archiv", "Projekty", "Prázdná", "A.md", "b.md"]
+            ["Archiv", "Prázdná", "Projekty", "A.md", "b.md"]
         );
         assert_eq!(rows[3].name, "A");
         assert!(rows[0].is_dir && !rows[3].is_dir);
@@ -229,18 +226,45 @@ mod tests {
         assert_eq!(
             paths(&rows),
             [
-                "Prázdná",
                 "Projekty",
                 "Projekty/Hlubší",
                 "Projekty/Hlubší/x.md",
                 "Projekty/Samar.md",
                 "Projekty/foto.png",
+                "Prázdná",
                 "Archiv",
                 "b.md",
                 "A.md"
             ]
         );
-        assert_eq!(rows[3].depth, 2);
+        assert_eq!(rows[2].depth, 2);
+    }
+
+    #[test]
+    fn names_sort_by_the_czech_alphabet() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = Vault::open(dir.path()).unwrap();
+        for folder in ["Základy", "Údržba", "Velke", "Šablony", "Sešit"] {
+            v.create_folder(folder).unwrap();
+        }
+        for note in ["Poznámka 10.md", "Poznámka 2.md", "chata.md", "hrad.md"] {
+            v.create_note(note).unwrap();
+        }
+        let rows = v.tree(&HashSet::new(), SortMode::NameAsc).unwrap();
+        assert_eq!(
+            paths(&rows),
+            [
+                "Sešit",
+                "Šablony",
+                "Údržba",
+                "Velke",
+                "Základy",
+                "hrad.md",
+                "chata.md",
+                "Poznámka 2.md",
+                "Poznámka 10.md"
+            ]
+        );
     }
 
     #[test]

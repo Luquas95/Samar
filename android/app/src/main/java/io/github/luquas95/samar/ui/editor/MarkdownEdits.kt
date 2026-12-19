@@ -10,21 +10,21 @@ import kotlin.math.min
 // --- Řádky ---------------------------------------------------------------------------------------
 
 /** Začátek řádku, na kterém leží [offset]. */
-fun lineStartAt(text: String, offset: Int): Int {
+fun lineStartAt(text: CharSequence, offset: Int): Int {
     val at = offset.coerceIn(0, text.length)
     if (at == 0) return 0
     return text.lastIndexOf('\n', at - 1) + 1
 }
 
 /** Konec obsahu řádku (pozice `\n`, nebo konec textu), na kterém leží [offset]. */
-fun lineEndAt(text: String, offset: Int): Int {
+fun lineEndAt(text: CharSequence, offset: Int): Int {
     val at = offset.coerceIn(0, text.length)
     val index = text.indexOf('\n', at)
     return if (index < 0) text.length else index
 }
 
 /** Číslo řádku (od 0), na kterém leží [offset]. */
-fun lineIndexAt(text: String, offset: Int): Int {
+fun lineIndexAt(text: CharSequence, offset: Int): Int {
     val end = offset.coerceIn(0, text.length)
     var count = 0
     for (i in 0 until end) {
@@ -34,7 +34,7 @@ fun lineIndexAt(text: String, offset: Int): Int {
 }
 
 /** Pozice začátku řádku [line] (od 0); za posledním řádkem konec textu. */
-fun lineStartOfIndex(text: String, line: Int): Int {
+fun lineStartOfIndex(text: CharSequence, line: Int): Int {
     if (line <= 0) return 0
     var count = 0
     for (i in text.indices) {
@@ -134,7 +134,8 @@ fun continueListAfterNewline(text: String, cursor: Int, indentSpaces: Int = 0): 
         // Prázdná položka: Enter ji ukončí.
         return if (prefix.indent > 0) {
             val removed = outdentChars(prevLine, max(indentSpaces, 4))
-            val outdented = prevLine.substring(removed)
+            // Číslovaná položka naváže na číslování úrovně, na kterou se vrací.
+            val outdented = renumberedLine(text, prevStart, prevLine.substring(removed), emptyMap())
             TextChange(prevStart, cursor, outdented, prevStart + outdented.length)
         } else {
             TextChange(prevStart, cursor, "", prevStart)
@@ -168,8 +169,14 @@ private fun selectedLines(text: String, selStart: Int, selEnd: Int): List<String
  * za upraveným prefixem se posunou o rozdíl délek, pozice uvnitř odebraného prefixu skončí za
  * vloženým textem.
  */
-private fun editLines(text: String, selStart: Int, selEnd: Int, edit: (String) -> LineEdit?): TextChange? {
-    val (first, last) = lineBlock(text, selStart, selEnd)
+private fun editLines(
+    text: String,
+    selStart: Int,
+    selEnd: Int,
+    block: Pair<Int, Int> = lineBlock(text, selStart, selEnd),
+    edit: (String) -> LineEdit?,
+): TextChange? {
+    val (first, last) = block
     val lines = text.substring(first, last).split('\n')
     val starts = IntArray(lines.size)
     val removes = IntArray(lines.size)
@@ -303,20 +310,106 @@ fun cycleHeading(text: String, selStart: Int, selEnd: Int): TextChange? {
     }
 }
 
-/** Odsadí řádky výběru o [unit] (tabulátor nebo mezery). */
+/** Odsadí řádky výběru o [unit] (tabulátor nebo mezery); číslované položky se přečíslují. */
 fun indentLines(text: String, selStart: Int, selEnd: Int, unit: String): TextChange? {
     val multi = selectedLines(text, selStart, selEnd).size > 1
-    return editLines(text, selStart, selEnd) { line ->
-        if (skipBlank(multi, line)) null else LineEdit(0, unit)
-    }
+    val change =
+        editLines(text, selStart, selEnd) { line ->
+            if (skipBlank(multi, line)) null else LineEdit(0, unit)
+        } ?: return null
+    return renumbered(text, change)
 }
 
-/** Zmenší odsazení řádků výběru o jeden tabulátor nebo nejvýše [spaces] mezer. */
-fun outdentLines(text: String, selStart: Int, selEnd: Int, spaces: Int): TextChange? =
-    editLines(text, selStart, selEnd) { line ->
-        val removed = outdentChars(line, spaces)
-        if (removed == 0) null else LineEdit(removed, "")
+/**
+ * Zmenší odsazení řádků výběru o jeden tabulátor nebo nejvýše [spaces] mezer; číslované
+ * položky se přečíslují podle úrovně, na kterou se vrátí.
+ */
+fun outdentLines(text: String, selStart: Int, selEnd: Int, spaces: Int): TextChange? {
+    val change =
+        editLines(text, selStart, selEnd) { line ->
+            val removed = outdentChars(line, spaces)
+            if (removed == 0) null else LineEdit(removed, "")
+        } ?: return null
+    return renumbered(text, change)
+}
+
+// --- Číslování seznamu ---------------------------------------------------------------------------
+
+private val NUMBERED_ITEM = Regex("^([ \\t]*)(\\d{1,9})([.)]) ")
+
+/** Šířka odsazení ve sloupcích (tabulátor = 4). */
+private fun indentWidth(line: String): Int {
+    var width = 0
+    for (c in line) {
+        when (c) {
+            ' ' -> width++
+            '\t' -> width += 4
+            else -> return width
+        }
     }
+    return width
+}
+
+/**
+ * Číslo položky číslovaného seznamu s odsazením [width], která začíná na [lineStart] v [text]:
+ * o jedna vyšší než předchozí položka stejné úrovně, jinak 1 (první položka vnořeného seznamu).
+ * Hlubší řádky (vnořené položky, pokračování textu) se přeskočí; prázdný řádek, rodičovská
+ * položka nebo jiný text stejné úrovně seznam ukončí. [updated] = už přečíslované řádky podle
+ * začátku (mají přednost před [text]).
+ */
+private fun expectedNumber(text: String, lineStart: Int, width: Int, updated: Map<Int, String>): Long {
+    var end = lineStart - 1
+    while (end >= 0) {
+        val start = if (end == 0) 0 else text.lastIndexOf('\n', end - 1) + 1
+        val line = updated[start] ?: text.substring(start, end)
+        if (line.isBlank()) return 1
+        val w = indentWidth(line)
+        if (w < width) return 1
+        if (w == width) {
+            val number = NUMBERED_ITEM.find(line) ?: return 1
+            return (number.groupValues[2].toLongOrNull() ?: 0L) + 1
+        }
+        end = start - 1
+    }
+    return 1
+}
+
+/**
+ * Řádek [line] (začíná na [lineStart] v [text]) s číslem podle předchozích položek stejné
+ * úrovně ([expectedNumber]). Řádek, který není číslovanou položkou, zůstane, jak je.
+ */
+private fun renumberedLine(text: String, lineStart: Int, line: String, updated: Map<Int, String>): String {
+    val match = NUMBERED_ITEM.find(line) ?: return line
+    val number = expectedNumber(text, lineStart, indentWidth(line), updated)
+    if (match.groupValues[2] == number.toString()) return line
+    return match.groupValues[1] + number + match.groupValues[3] + " " + line.substring(match.range.last + 1)
+}
+
+/**
+ * Po odsazení nebo předsazení ([change] nad [text]) přečísluje číslované položky upravených
+ * řádků podle nové úrovně: vnořená položka začne od 1, vrácená naváže na číslování úrovně.
+ */
+private fun renumbered(text: String, change: TextChange): TextChange {
+    val after = change.applyTo(text)
+    val blockEnd = change.start + change.text.length
+    val updated = HashMap<Int, String>()
+    var position = change.start
+    val renumber =
+        editLines(after, change.selectionStart, change.selectionEnd, block = change.start to blockEnd) { line ->
+            val lineStart = position
+            position += line.length + 1
+            val fixed = renumberedLine(after, lineStart, line, updated)
+            updated[lineStart] = fixed
+            if (fixed == line) {
+                null
+            } else {
+                val oldMarker = NUMBERED_ITEM.find(line)?.range?.last?.plus(1) ?: 0
+                val newMarker = NUMBERED_ITEM.find(fixed)?.range?.last?.plus(1) ?: 0
+                LineEdit(oldMarker, fixed.substring(0, newMarker))
+            }
+        } ?: return change
+    return TextChange(change.start, change.end, renumber.text, renumber.selectionStart, renumber.selectionEnd)
+}
 
 /** Jednotka odsazení: [spaces] mezer, 0 = tabulátor (`[editor] indent`). */
 fun indentUnit(spaces: Int): String = if (spaces <= 0) "\t" else " ".repeat(spaces.coerceAtMost(8))
@@ -401,19 +494,48 @@ fun toggleCode(text: String, selStart: Int, selEnd: Int): TextChange {
     return TextChange(first, last, fenced, first + 4, first + 4 + block.length)
 }
 
-/** Odkaz `[[…]]`: obalí výběr, nebo vloží prázdný s kurzorem uvnitř (spustí doplňování). */
+/** Slovo pod kurzorem [at] (i těsně před ním nebo za ním) jako `start..end`, nebo `null`. */
+private fun wordAt(text: String, at: Int): Pair<Int, Int>? {
+    var start = at
+    while (start > 0 && isWordChar(text[start - 1])) start--
+    var end = at
+    while (end < text.length && isWordChar(text[end])) end++
+    return if (start < end) start to end else null
+}
+
+/**
+ * Odkaz `[[…]]`: obalí výběr, bez výběru slovo pod kurzorem (jako Tučně; kurzor skončí před
+ * `]]`, takže se nabídne doplnění), mimo slovo vloží prázdný s kurzorem uvnitř.
+ */
 fun insertWikilink(text: String, selStart: Int, selEnd: Int): TextChange {
     val s = min(selStart, selEnd).coerceIn(0, text.length)
     val e = max(selStart, selEnd).coerceIn(0, text.length)
-    if (s == e) return TextChange(s, s, "[[]]", s + 2)
+    if (s == e) {
+        val word = wordAt(text, s) ?: return TextChange(s, s, "[[]]", s + 2)
+        val (wordStart, wordEnd) = word
+        val replacement = "[[" + text.substring(wordStart, wordEnd) + "]]"
+        return TextChange(wordStart, wordEnd, replacement, wordEnd + 2)
+    }
     val replacement = "[[" + text.substring(s, e) + "]]"
     return TextChange(s, e, replacement, s + replacement.length)
 }
 
-/** Tag: vloží `#` (s mezerou před, je-li potřeba); výběr se stane tagem (mezery → `-`). */
+/**
+ * Tag: výběr se stane tagem (mezery → `-`), bez výběru slovo pod kurzorem (`#` se vloží na jeho
+ * začátek, slovo se nerozdělí); mimo slovo vloží `#` (s mezerou před, je-li potřeba).
+ */
 fun insertTag(text: String, selStart: Int, selEnd: Int): TextChange {
     val s = min(selStart, selEnd).coerceIn(0, text.length)
     val e = max(selStart, selEnd).coerceIn(0, text.length)
+    if (s == e) {
+        val word = wordAt(text, s)
+        if (word != null) {
+            val (wordStart, wordEnd) = word
+            val space = if (wordStart > 0 && !text[wordStart - 1].isWhitespace() && text[wordStart - 1] != '#') " " else ""
+            if (wordStart > 0 && text[wordStart - 1] == '#') return TextChange(s, s, "", s)
+            return TextChange(wordStart, wordStart, "$space#", wordEnd + space.length + 1)
+        }
+    }
     val space = if (s > 0 && !text[s - 1].isWhitespace()) " " else ""
     val tag = text.substring(s, e).trim().replace(Regex("\\s+"), "-")
     val replacement = "$space#$tag"

@@ -83,6 +83,30 @@ fun parseRgba(value: String?): Long? {
     }
 }
 
+/**
+ * Barva textu [argb] (`0xAARRGGBB`) čitelná na pozadí tématu: světlá barva (žlutá `#f9e2af`) se
+ * ve světlém tématu ztmaví na polovinu, tmavá v tmavém tématu zesvětlí. Ostatní zůstanou.
+ */
+fun readableTextArgb(argb: Long, darkBackground: Boolean): Long {
+    val alpha = (argb ushr 24) and 0xFF
+    val r = (argb ushr 16) and 0xFF
+    val g = (argb ushr 8) and 0xFF
+    val b = argb and 0xFF
+    val luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+    fun pack(nr: Long, ng: Long, nb: Long): Long = (alpha shl 24) or (nr shl 16) or (ng shl 8) or nb
+    return when {
+        !darkBackground && luminance > LIGHT_TEXT_LUMINANCE -> pack(r / 2, g / 2, b / 2)
+        darkBackground && luminance < DARK_TEXT_LUMINANCE -> pack(r + (255 - r) / 2, g + (255 - g) / 2, b + (255 - b) / 2)
+        else -> argb
+    }
+}
+
+/** Nad tímto jasem je barva textu na bílé skoro neviditelná. */
+private const val LIGHT_TEXT_LUMINANCE = 0.6
+
+/** Pod tímto jasem je barva textu na černé skoro neviditelná. */
+private const val DARK_TEXT_LUMINANCE = 0.25
+
 /** Začátky všech řádků textu. */
 fun lineStarts(text: String): IntArray {
     var count = 1
@@ -111,10 +135,17 @@ class HighlightSnapshot(
     val blocks: List<BlockRun>,
     val embeds: List<EmbedRun>,
     val callouts: List<CalloutRun> = emptyList(),
+    /** Odkazy `[[…]]`, jejichž cíl ve vaultu neexistuje (kreslí se jinak než platné). */
+    val unresolved: List<MatchRun> = emptyList(),
 ) {
     companion object {
         /** Převede [result] z `highlight([text])`; neplatné rozsahy zahodí. */
-        fun from(text: String, result: HighlightResult, embeds: List<EmbedRun> = emptyList()): HighlightSnapshot {
+        fun from(
+            text: String,
+            result: HighlightResult,
+            embeds: List<EmbedRun> = emptyList(),
+            unresolved: List<MatchRun> = emptyList(),
+        ): HighlightSnapshot {
             val length = text.length
             val starts = lineStarts(text)
             fun valid(start: Int, end: Int) = start in 0..end && end <= length && end > start
@@ -161,6 +192,7 @@ class HighlightSnapshot(
                 blocks = blocks,
                 embeds = embeds.filter { valid(it.start, it.end) },
                 callouts = callouts,
+                unresolved = unresolved.filter { valid(it.start, it.end) },
             )
         }
     }
@@ -304,8 +336,21 @@ data class RenderPlan(
     val currentMatch: Int = -1,
     val slots: List<PreviewSlot> = emptyList(),
     val callouts: List<CalloutRun> = emptyList(),
+    val unresolved: List<MatchRun> = emptyList(),
+    /**
+     * Kreslit zvýraznění? U velké poznámky ([shouldDecorate]) ne: pole kreslí holý text (jen
+     * výskyty hledání), úseky zůstávají jen pro klepnutí na odkaz, tag a zaškrtávátko.
+     */
+    val decorate: Boolean = true,
 ) {
     val offsets: PreviewOffsets by lazy { PreviewOffsets(slots.map { it.anchor }.toIntArray()) }
+
+    /**
+     * Co z plánu potřebuje výstup pole. Holý plán velké poznámky nese jen délku a výskyty
+     * hledání, takže nové zvýraznění (stejný text) pole nepřekreslí ani znovu nesází.
+     */
+    fun forOutput(): RenderPlan =
+        if (decorate) this else RenderPlan(textLength = textLength, matches = matches, currentMatch = currentMatch, decorate = false)
 
     /** Úsek odkazu (styl `link`) pod pozicí [offset], nebo `null`. */
     fun linkAt(offset: Int): StyleRun? = styles.firstOrNull { it.kind == StyleKind.LINK && offset >= it.start && offset < it.end }
@@ -316,25 +361,35 @@ data class RenderPlan(
 /** Úsek [start]..[end] se dotýká výběru [selStart]..[selEnd] (včetně krajů)? */
 fun touches(selStart: Int, selEnd: Int, start: Int, end: Int): Boolean = selStart <= end && selEnd >= start
 
+/** Nad tolik znaků se poznámka kreslí bez zvýraznění (sazba celého textu by trvala sekundy). */
+const val PLAIN_TEXT_CHARS = 150_000
+
+/** Nad tolik stylovaných úseků taky (každý úsek je rozpětí, které Android při sazbě prochází). */
+const val PLAIN_STYLE_RUNS = 8_000
+
+/** Kreslit zvýraznění u textu délky [textLength] s [runs] stylovanými úseky? */
+fun shouldDecorate(textLength: Int, runs: Int): Boolean = textLength <= PLAIN_TEXT_CHARS && runs <= PLAIN_STYLE_RUNS
+
 /**
- * Sestaví plán pro aktuální [text]. [snapshot] může být ze starší verze textu: úseky se posunou
- * přes [diffTexts]. Náhled bloku, vzorce nebo obrázku se ukáže, jen když kurzor ([selStart]..
- * [selEnd]) není na jeho řádcích; výška místa je z [heights] (změřená), jinak [defaultHeightPx].
+ * Plán bez míst pro náhledy ([RenderPlan.slots] prázdné) a text, ze kterého je. Nezávisí na
+ * kurzoru, takže se při pohybu kurzoru nepočítá znovu (posun úseků je úměrný jejich počtu).
  */
-fun buildRenderPlan(
+class TextPlan(val text: String, val plan: RenderPlan)
+
+/**
+ * Úseky ze [snapshot] posunuté na aktuální [text] (snapshot může být ze starší verze textu,
+ * posouvá se přes [diffTexts]) a výskyty hledání [matches].
+ */
+fun buildTextPlan(
     text: String,
     snapshot: HighlightSnapshot?,
-    selStart: Int,
-    selEnd: Int,
-    heights: Map<String, Int> = emptyMap(),
-    defaultHeightPx: Int = 0,
     matches: List<MatchRun> = emptyList(),
     currentMatch: Int = -1,
-    previews: Boolean = true,
-    diagrams: Boolean = true,
-    formulas: Boolean = true,
-): RenderPlan {
-    if (snapshot == null) return RenderPlan(textLength = text.length, matches = matches, currentMatch = currentMatch)
+): TextPlan {
+    if (snapshot == null) {
+        val plan = RenderPlan(textLength = text.length, matches = matches, currentMatch = currentMatch, decorate = text.length <= PLAIN_TEXT_CHARS)
+        return TextPlan(text, plan)
+    }
     val delta = diffTexts(snapshot.text, text)
 
     fun <T> List<T>.shift(start: (T) -> Int, end: (T) -> Int, copy: (T, Int, Int) -> T): List<T> {
@@ -350,6 +405,7 @@ fun buildRenderPlan(
     val headings = snapshot.headings.shift({ it.start }, { it.end }) { r, s, e -> r.copy(start = s, end = e) }
     val tasks = snapshot.tasks.shift({ it.start }, { it.end }) { r, s, e -> r.copy(start = s, end = e) }
     val embeds = snapshot.embeds.shift({ it.start }, { it.end }) { r, s, e -> r.copy(start = s, end = e) }
+    val unresolved = snapshot.unresolved.shift({ it.start }, { it.end }) { r, s, e -> r.copy(start = s, end = e) }
     // Callout se posouvá jako celek; úprava uvnitř ho natáhne nebo zkrátí (hlavička zůstane).
     val callouts =
         if (delta == null) {
@@ -373,27 +429,79 @@ fun buildRenderPlan(
                 if (e >= s && (b.end <= delta.start || b.start >= delta.oldEnd)) b.copy(start = s, end = e) else null
             }
         }
-
-    val shownBlocks = blocks.filter { if (it.kind == "math") formulas else diagrams }
-    val shownMath = if (formulas) math else emptyList()
-    val slots = if (previews) previewSlots(text, shownBlocks, shownMath, embeds, selStart, selEnd, heights, defaultHeightPx) else emptyList()
-    return RenderPlan(
-        textLength = text.length,
-        styles = styles,
-        fills = fills,
-        tints = tints,
-        tags = tags,
-        math = math,
-        headings = headings,
-        tasks = tasks,
-        blocks = blocks,
-        embeds = embeds,
-        matches = matches,
-        currentMatch = currentMatch,
-        slots = slots,
-        callouts = callouts,
-    )
+    val runs = styles.size + fills.size + tints.size + tags.size + headings.size + tasks.size + callouts.size + unresolved.size
+    val plan =
+        RenderPlan(
+            textLength = text.length,
+            styles = styles,
+            fills = fills,
+            tints = tints,
+            tags = tags,
+            math = math,
+            headings = headings,
+            tasks = tasks,
+            blocks = blocks,
+            embeds = embeds,
+            matches = matches,
+            currentMatch = currentMatch,
+            callouts = callouts,
+            unresolved = unresolved,
+            decorate = shouldDecorate(text.length, runs),
+        )
+    return TextPlan(text, plan)
 }
+
+/**
+ * Plán [base] s místy pro náhledy. Náhled bloku, vzorce nebo obrázku se ukáže, jen když kurzor
+ * ([selStart]..[selEnd]) není na jeho řádcích; výška místa je z [heights] (změřená), jinak
+ * [defaultHeightPx]. Holý plán velké poznámky náhledy nemá. Seznamy úseků se jen předají
+ * (stejné instance), takže porovnání plánů při pohybu kurzoru je levné.
+ */
+fun withPreviewSlots(
+    base: TextPlan,
+    selStart: Int,
+    selEnd: Int,
+    heights: Map<String, Int> = emptyMap(),
+    defaultHeightPx: Int = 0,
+    previews: Boolean = true,
+    diagrams: Boolean = true,
+    formulas: Boolean = true,
+): RenderPlan {
+    val plan = base.plan
+    if (!previews || !plan.decorate) return plan
+    val shownBlocks = plan.blocks.filter { if (it.kind == "math") formulas else diagrams }
+    val shownMath = if (formulas) plan.math else emptyList()
+    if (shownBlocks.isEmpty() && shownMath.isEmpty() && plan.embeds.isEmpty()) return plan
+    val slots = previewSlots(base.text, shownBlocks, shownMath, plan.embeds, selStart, selEnd, heights, defaultHeightPx)
+    return if (slots.isEmpty()) plan else plan.copy(slots = slots)
+}
+
+/**
+ * Sestaví plán pro aktuální [text] ([buildTextPlan] a [withPreviewSlots] najednou).
+ */
+fun buildRenderPlan(
+    text: String,
+    snapshot: HighlightSnapshot?,
+    selStart: Int,
+    selEnd: Int,
+    heights: Map<String, Int> = emptyMap(),
+    defaultHeightPx: Int = 0,
+    matches: List<MatchRun> = emptyList(),
+    currentMatch: Int = -1,
+    previews: Boolean = true,
+    diagrams: Boolean = true,
+    formulas: Boolean = true,
+): RenderPlan =
+    withPreviewSlots(
+        buildTextPlan(text, snapshot, matches, currentMatch),
+        selStart,
+        selEnd,
+        heights,
+        defaultHeightPx,
+        previews,
+        diagrams,
+        formulas,
+    )
 
 /** Místa pro náhledy, vzestupně podle [PreviewSlot.anchor]; náhledy na stejném řádku se spojí. */
 fun previewSlots(

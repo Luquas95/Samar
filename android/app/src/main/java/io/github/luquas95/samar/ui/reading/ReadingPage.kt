@@ -74,7 +74,39 @@ internal object ReadingSchemes {
     const val MARKDOWN = "samar-md:"
     const val TAG = "samar-tag:"
     const val TASK = "samar-task:"
+
+    /** Skript stránky: callout sbalen (`1`) / rozbalen (`0`) a jeho klíč, `samar-callout:1:klíč`. */
+    const val CALLOUT = "samar-callout:"
 }
+
+/** Klíč calloutu ze skriptu: `encodeURIComponent` (s `'` → `%27`), tedy bez uvozovek a `<`. */
+private val CALLOUT_KEY = Regex("^[A-Za-z0-9%._~!*()-]{1,400}$")
+
+/** Nejvýš tolik zapamatovaných stavů calloutů (víc jich poznámka rozumně nemá). */
+internal const val MAX_CALLOUT_STATES = 200
+
+/**
+ * Stav calloutu z adresy `samar-callout:1:klíč` (klepnutí na titulek): klíč a `true` = sbalený.
+ * `null` = jiná nebo neplatná adresa.
+ */
+fun parseCalloutUrl(url: String): Pair<String, Boolean>? {
+    if (!url.startsWith(ReadingSchemes.CALLOUT)) return null
+    val rest = url.removePrefix(ReadingSchemes.CALLOUT)
+    val collapsed =
+        when (rest.substringBefore(':', missingDelimiterValue = "")) {
+            "1" -> true
+            "0" -> false
+            else -> return null
+        }
+    val key = rest.substringAfter(':')
+    return if (CALLOUT_KEY.matches(key)) key to collapsed else null
+}
+
+/** Stavy calloutů jako objekt JS (`{'klíč':1}`); neplatné klíče se vynechají. */
+internal fun calloutStatesScript(states: Map<String, Boolean>): String =
+    states.entries
+        .filter { CALLOUT_KEY.matches(it.key) }
+        .joinToString(",", prefix = "{", postfix = "}") { (key, collapsed) -> "'$key':${if (collapsed) 1 else 0}" }
 
 /**
  * Akce podle adresy, na kterou stránka chce přejít; `null` = adresa se ignoruje (stránka nikam
@@ -138,9 +170,16 @@ internal fun newNonce(): String {
 /**
  * Celá stránka režimu čtení kolem [fragment] (HTML z jádra, `readingHtml`): styl podle [colors],
  * CSP (žádné vzdálené zdroje ani cizí skripty), skript pro klepnutí na úkol a obnovu posunu
- * na [restoreScrollY] px. [nonce] jen kvůli testům.
+ * na [restoreScrollY] px. [callouts] = stavy sbalitelných calloutů, které uživatel přepnul
+ * (klíč z [parseCalloutUrl] → sbalený); po překreslení zůstanou. [nonce] jen kvůli testům.
  */
-fun readingDocument(fragment: String, colors: ReadingColors, restoreScrollY: Int, nonce: String = newNonce()): String {
+fun readingDocument(
+    fragment: String,
+    colors: ReadingColors,
+    restoreScrollY: Int,
+    nonce: String = newNonce(),
+    callouts: Map<String, Boolean> = emptyMap(),
+): String {
     val scroll = restoreScrollY.coerceAtLeast(0)
     return buildString {
         append("<!DOCTYPE html><html><head><meta charset=\"utf-8\">")
@@ -152,7 +191,7 @@ fun readingDocument(fragment: String, colors: ReadingColors, restoreScrollY: Int
         append("<style>").append(css(colors)).append("</style></head><body><main id=\"samar\">")
         append(fragment)
         append("</main><script nonce=\"").append(nonce).append("\">")
-        append(script(scroll))
+        append(script(scroll, calloutStatesScript(callouts)))
         append("</script></body></html>")
     }
 }
@@ -186,10 +225,28 @@ private fun css(c: ReadingColors): String =
     figure.mermaid{overflow-x:auto;text-align:center}
     figure.mermaid svg{max-width:100%;height:auto}
     mark,mark.samar-mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 .1em}
+    kbd{font-family:monospace;font-size:.88em;border:1px solid var(--border);border-bottom-width:2px;border-radius:4px;padding:0 .35em;white-space:nowrap}
+    details{border:1px solid var(--border);border-radius:6px;padding:6px 12px;margin:1em 0}
+    summary{color:var(--accent);font-weight:600;cursor:pointer}
+    details[open]>summary{margin-bottom:.4em}
     ul,ol{padding-left:1.6em}
     li.task-list-item,li:has(>input.task){list-style:none}
     li:has(>input.task){margin-left:-1.4em}
-    input.task{width:22px;height:22px;margin:0 .45em 0 0;vertical-align:-4px;accent-color:var(--accent)}
+    input.task{-webkit-appearance:none;appearance:none;box-sizing:border-box;position:relative;display:inline-block;width:20px;height:20px;margin:0 .5em 0 0;vertical-align:-4px;border:2px solid var(--muted);border-radius:4px;background:transparent;cursor:pointer}
+    input.task:checked{border-color:var(--accent)}
+    input.task:checked::after{content:'';position:absolute;left:5px;top:1px;width:5px;height:10px;border:solid var(--accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
+    input.task[data-task]{border-color:var(--accent)}
+    input.task[data-task]::after{content:attr(data-task);position:absolute;left:0;top:0;width:100%;height:100%;border:0;transform:none;font:bold 13px/16px monospace;text-align:center;color:var(--accent)}
+    input.task.task-in-progress{background:linear-gradient(to right,transparent 50%,var(--sel) 50%)}
+    input.task.task-cancelled,input.task.task-quote{border-color:var(--muted)}
+    input.task.task-cancelled::after,input.task.task-quote::after{color:var(--muted)}
+    input.task.task-forwarded,input.task.task-scheduled{border-style:dashed}
+    input.task.task-question{border-color:#e5c07b}
+    input.task.task-question::after{color:#e5c07b}
+    input.task.task-important{border-color:var(--error)}
+    input.task.task-important::after{color:var(--error)}
+    input.task.task-custom{border-style:dotted}
+    input.task:disabled{opacity:.6;cursor:default}
     li:has(>input.task:checked){color:var(--muted)}
     li:has(>input.task:checked)>:not(ul):not(ol){text-decoration:line-through}
     .task-done{text-decoration:line-through}
@@ -229,12 +286,29 @@ private fun fontFaces(): String =
 
 /**
  * Skript stránky: klepnutí na úkol pošle `samar-task:N` (zaškrtávací pole se samo nepřepne,
- * stav určí jádro po uložení), klepnutí na titulek sbalitelného calloutu ho sbalí/rozbalí, obnova posunu po načtení a funkce `samarScrollToLine(n)`
- * pro skok na nadpis / řádek.
+ * stav určí jádro po uložení), klepnutí na titulek sbalitelného calloutu ho sbalí/rozbalí
+ * a pošle `samar-callout:` se stavem (aplikace si ho pamatuje, [states] ho po překreslení
+ * vrátí), obnova posunu po načtení a funkce `samarScrollToLine(n)` pro skok na nadpis / řádek.
+ * Klíč calloutu = text titulku a pořadí mezi callouty se stejným titulkem.
  */
-private fun script(scroll: Int): String =
+private fun script(scroll: Int, states: String): String =
     """
     (function(){
+      function calloutKeys(){
+        var list=document.querySelectorAll('.callout.is-collapsible'),seen={},out=[];
+        for(var i=0;i<list.length;i++){
+          var t=list[i].querySelector(':scope>.callout-title');
+          var name=(t?t.textContent:'').trim(),n=seen[name]||0;
+          seen[name]=n+1;
+          out.push([list[i],encodeURIComponent(name+'\u0001'+n).replace(/'/g,'%27')]);
+        }
+        return out;
+      }
+      var states=$states,keyed=calloutKeys();
+      for(var s=0;s<keyed.length;s++){
+        var k=keyed[s][1];
+        if(Object.prototype.hasOwnProperty.call(states,k)){keyed[s][0].classList.toggle('is-collapsed',states[k]===1);}
+      }
       document.addEventListener('click',function(e){
         var t=e.target;
         if(t&&t.tagName==='INPUT'&&t.classList.contains('task')){
@@ -244,7 +318,14 @@ private fun script(scroll: Int): String =
           return;
         }
         var title=t&&t.closest?t.closest('.callout.is-collapsible>.callout-title'):null;
-        if(title){title.parentNode.classList.toggle('is-collapsed');}
+        if(title){
+          var box=title.parentNode;
+          box.classList.toggle('is-collapsed');
+          var all=calloutKeys();
+          for(var j=0;j<all.length;j++){
+            if(all[j][0]===box){location.href='${ReadingSchemes.CALLOUT}'+(box.classList.contains('is-collapsed')?1:0)+':'+all[j][1];break;}
+          }
+        }
       },true);
       // Text hotového úkolu je textový uzel: přeškrtne se v obalu (vnořené seznamy ne).
       var done=document.querySelectorAll('input.task:checked');

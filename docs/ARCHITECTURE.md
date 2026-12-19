@@ -145,7 +145,8 @@ pub trait Module {
   se stejným jménem (výchozí jsou všechny). Vypnutá feature modul jen vyřadí z registru
   (`cfg!(feature = …)` v `modules::builtin`); kód funkce se zkompiluje stejně.
 - **Zapnutí a vypnutí za běhu** bez restartu: v paletě („Modul: zapnout/vypnout …“) nebo
-  v Nastavení → Moduly; změna se zapíše do `[modules]` v `config.toml`. Zapnutí zapne i moduly,
+  v Nastavení → Moduly; změna se zapíše do `[modules]` v `config.toml` (jen odchylky od výchozího
+  stavu, modul vrácený do výchozího stavu svůj klíč ztratí). Zapnutí zapne i moduly,
   na kterých modul závisí. Vypnutí modulu, na kterém závisí jiný zapnutý modul, si vyžádá
   potvrzení v dialogu a po potvrzení vypne i závislé moduly.
 - **Bez modulu** (jádro, nejdou vypnout): strom souborů včetně ikon a barev, záložky, nedávné
@@ -378,7 +379,10 @@ keep-days = 7
 ## Strom souborů
 
 Levý panel ukazuje složky a poznámky z disku (`Vault::tree`): složky nahoře, řazení A–Z / Z–A /
-podle změny, rozbalení drží aplikace. Operace (`Vault::create_note`, `create_folder`, `rename`,
+podle změny, rozbalení drží aplikace. Názvy se řadí podle české abecedy bez ohledu na velikost
+písmen (`samar_core::collate`: `č`, `ř`, `š`, `ž` za základním písmenem, `ch` za `h`, ostatní
+diakritika rozhoduje až při shodě, čísla podle hodnoty); stejně se řadí seznamy poznámek,
+složek a šablon na desktopu i na Androidu. Operace (`Vault::create_note`, `create_folder`, `rename`,
 `trash`) leží v `samar-core`, nepřepisují existující cíl a nepustí cestu přes symlink mimo vault.
 Přejmenování a přesun nejdřív připraví plán (`samar_index::plan_rename`). Odkazy (wikilinky,
 embedy, Markdown odkazy) se v ostatních poznámkách přepíšou jen tam, kde by po přesunu přestaly
@@ -537,7 +541,12 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
     jako Markdown výsledku (viz *Vlastní bloky a embedy* níže).
   - Na Androidu export, tisk ani kopírování jako HTML nefungují (dialog uložení ani `xdg-open` tam
     nejsou).
-  - HTML z poznámky (kromě `<br>`) a odkazy s jiným schématem než http(s)/mailto/tel/ftp jsou v exportu jen text.
+  - HTML z poznámky projde jen v bezpečné podmnožině (`export/sanitize.rs`: `mark`, `span`, `kbd`,
+    `sub`, `sup`, `br`, `details`, `summary` a další značky formátování, `style` jen s barvou písma
+    a pozadí, `<a href>` jen na http(s)/mailto); ostatní značky (`script`, `iframe`, `object`, `img`)
+    jsou jen text, atributy `on…` se zahodí. Odkazy Markdownu s jiným schématem než
+    http(s)/mailto/tel/ftp jsou v exportu jen text. Značka bloku `^id` na konci odstavce nebo
+    položky se v exportu ani v režimu čtení nezobrazuje.
   - *Vlastní bloky a embedy* (`export::expand_blocks`): aplikace před exportem nahradí bloky
     `tasks`, `toc`, `query`, `base`, `dataview`, `columns`, `timeline`, `statblock`… a embedy
     `![[Poznámka]]` Markdownem výsledku (`Samar::export_text`: dotaz na úkoly, uzly skriptu,

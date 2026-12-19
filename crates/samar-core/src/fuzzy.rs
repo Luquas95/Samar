@@ -36,7 +36,7 @@ const FOLD: &[(&str, char)] = &[
 ];
 
 /// Znak bez velikosti písmen a diakritiky (vždy jeden znak, aby indexy zůstaly stejné).
-fn fold(c: char) -> char {
+pub(crate) fn fold(c: char) -> char {
     let lower = c.to_lowercase().next().unwrap_or(c);
     FOLD.iter()
         .find(|(from, _)| from.contains(lower))

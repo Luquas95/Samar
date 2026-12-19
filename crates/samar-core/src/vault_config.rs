@@ -478,22 +478,38 @@ pub struct TaskOptions {
 
 /// Zapíše `[modules] id = enabled` do `config.toml` vaultu; komentáře, pořadí a ostatní
 /// volby zůstanou (`toml_edit`). Soubor, který nejde rozebrat, se nepřepíše.
+///
+/// Zapisují se jen odchylky od výchozího stavu: vrací-li se vestavěný modul do výchozího stavu,
+/// klíč se odstraní, aby se sdílené nastavení vaultu nezamrazilo na dnešních výchozích
+/// hodnotách.
 pub fn write_module(vault: &Vault, id: &str, enabled: bool) -> Result<(), String> {
     let path = vault.config_file();
+    let is_default =
+        crate::module::builtin_manifest(id).is_some_and(|m| m.default_enabled == enabled);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && is_default => {
+            return Ok(());
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(format!("{}: {error}", path.display())),
     };
     let mut document: toml_edit::DocumentMut = text
         .parse()
         .map_err(|e| format!("{} nejde upravit: {e}", path.display()))?;
+    if is_default && !document.contains_key("modules") {
+        return Ok(());
+    }
     let modules = document
         .entry("modules")
         .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
         .as_table_mut()
         .ok_or_else(|| format!("{}: „modules“ není tabulka", path.display()))?;
-    modules.insert(id, toml_edit::value(enabled));
+    if is_default {
+        let _ = modules.remove(id);
+    } else {
+        modules.insert(id, toml_edit::value(enabled));
+    }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -1638,9 +1654,13 @@ mod tests {
         write_module(&vault, "toc", false).expect("zápis");
         let text = fs::read_to_string(vault.config_file()).expect("soubor");
         assert!(text.starts_with("# můj komentář\n"), "{text}");
+        // Výchozí stav (zapnuté úkoly) se nezapisuje, klíč zmizí.
+        assert!(!text.contains("tasks"), "{text}");
         let (modules, _) = VaultConfig::load(&vault).modules();
-        assert_eq!(modules.get("tasks"), Some(&true));
+        assert_eq!(modules.get("tasks"), None);
         assert_eq!(modules.get("toc"), Some(&false));
+        write_module(&vault, "toc", true).expect("zápis");
+        assert_eq!(VaultConfig::load(&vault).modules().0.get("toc"), None);
 
         let (_dir, vault) = vault_with("");
         fs::remove_file(vault.config_file()).ok();

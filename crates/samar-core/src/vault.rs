@@ -215,12 +215,13 @@ impl Vault {
         (!parts.is_empty()).then(|| parts.join("/"))
     }
 
-    /// Všechny poznámky (`.md`) ve vaultu jako relativní cesty, řazené podle názvu bez ohledu na
-    /// velikost písmen. Skryté soubory a složky (`.samar`, `.git`…) a symbolické odkazy se přeskočí.
+    /// Všechny poznámky (`.md`) ve vaultu jako relativní cesty, řazené po částech cesty podle
+    /// české abecedy bez ohledu na velikost písmen (`crate::collate`). Skryté soubory a složky
+    /// (`.samar`, `.git`…) a symbolické odkazy se přeskočí.
     pub fn list_notes(&self) -> Result<Vec<String>, VaultError> {
         let mut notes = Vec::new();
         collect_notes(&self.root, "", &mut notes)?;
-        notes.sort_by_cached_key(|path| (path.to_lowercase(), path.clone()));
+        notes.sort_by_cached_key(|path| crate::collate::path_key(path));
         Ok(notes)
     }
 
@@ -229,7 +230,7 @@ impl Vault {
     pub fn list_files(&self) -> Result<Vec<String>, VaultError> {
         let mut files = Vec::new();
         collect(&self.root, "", &mut files, &|_| true)?;
-        files.sort_by_cached_key(|path| (path.to_lowercase(), path.clone()));
+        files.sort_by_cached_key(|path| crate::collate::path_key(path));
         Ok(files)
     }
 }
@@ -253,7 +254,7 @@ impl Vault {
         }
         let mut folders = Vec::new();
         walk(&self.root, "", &mut folders)?;
-        folders.sort_by_cached_key(|path| (path.to_lowercase(), path.clone()));
+        folders.sort_by_cached_key(|path| crate::collate::path_key(path));
         Ok(folders)
     }
 }
@@ -436,7 +437,7 @@ mod tests {
         }
         assert_eq!(
             vault.list_notes().unwrap(),
-            ["a.MD", "b.md", "Projekty/Samar.md", "Á.md"]
+            ["a.MD", "Á.md", "b.md", "Projekty/Samar.md"]
         );
     }
 

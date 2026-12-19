@@ -50,9 +50,12 @@ fun ReadingView(
     // Posun přežije otočení i znovuvytvoření WebView (pád vykreslovacího procesu). Pole, ne stav
     // Compose: zápis při posouvání nemá spouštět novou kompozici.
     val savedScroll = rememberSaveable { intArrayOf(0) }
+    // Callouty přepnuté klepnutím (klíč → sbalený): po novém HTML (úprava, přepnutí úkolu)
+    // i po otočení zůstanou, jak je uživatel nechal. Mapa, ne stav Compose (jako posun).
+    val savedCallouts = rememberSaveable { HashMap<String, Boolean>() }
     var generation by remember { mutableIntStateOf(0) }
     // Posun čte `update` z [ReadingHolder] (ne ze stavu Compose), aby se při posouvání znovu nespouštěl.
-    val holder = remember { ReadingHolder().also { it.scroll = savedScroll[0] } }
+    val holder = remember { ReadingHolder(savedCallouts).also { it.scroll = savedScroll[0] } }
 
     key(generation) {
         AndroidView(
@@ -86,7 +89,8 @@ fun ReadingView(
                     }
                     holder.content = content
                     holder.ready = false
-                    view.loadDataWithBaseURL(baseUrl, readingDocument(html, colors, holder.scroll), "text/html", "utf-8", null)
+                    val page = readingDocument(html, colors, holder.scroll, callouts = holder.callouts)
+                    view.loadDataWithBaseURL(baseUrl, page, "text/html", "utf-8", null)
                 }
                 if (scrollToLine != null) {
                     holder.pendingLine = scrollToLine
@@ -108,7 +112,7 @@ fun ReadingView(
 private data class ReadingContent(val html: String, val colors: ReadingColors, val baseUrl: String?)
 
 /** Stav WebView mezi `update` a `WebViewClient` (jen hlavní vlákno). */
-private class ReadingHolder {
+private class ReadingHolder(val callouts: MutableMap<String, Boolean>) {
     var content: ReadingContent? = null
     var ready: Boolean = false
     var pendingLine: Int? = null
@@ -118,6 +122,13 @@ private class ReadingHolder {
         content = null
         ready = false
         pendingLine = null
+    }
+
+    /** Zapamatuje stav calloutu (nejvýš [MAX_CALLOUT_STATES]; při plné mapě se jeden zapomene). */
+    fun rememberCallout(key: String, collapsed: Boolean) {
+        callouts.remove(key)
+        if (callouts.size >= MAX_CALLOUT_STATES) callouts.keys.firstOrNull()?.let { callouts.remove(it) }
+        callouts[key] = collapsed
     }
 
     /** Skočí na čekající řádek; [onConsumed] až mimo fázi kompozice. */
@@ -163,7 +174,13 @@ private fun createWebView(
             object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     // Stránka nikam nenaviguje; známé odkazy převezme aplikace.
-                    parseReadingUrl(request.url.toString())?.let(onAction)
+                    val url = request.url.toString()
+                    val callout = parseCalloutUrl(url)
+                    if (callout != null) {
+                        holder.rememberCallout(callout.first, callout.second)
+                    } else {
+                        parseReadingUrl(url)?.let(onAction)
+                    }
                     return true
                 }
 

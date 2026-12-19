@@ -139,13 +139,28 @@ fun embedCandidates(text: String): List<EmbedCandidate> {
  * Cesta nové poznámky pro neexistující cíl odkazu [target]: bez úvodního `/`, s příponou `.md`.
  * Cíl bez složky vznikne vedle poznámky [fromPath], ze které se odkazuje.
  */
-fun newNotePath(target: String, fromPath: String): String {
+fun newNotePath(target: String, fromPath: String): String = newNotePathIn(target, fromPath.substringBeforeLast('/', ""))
+
+/**
+ * Cesta nové poznámky pro neexistující cíl odkazu [target]: cíl se složkou vznikne tam, cíl bez
+ * složky ve složce [folder] (umístění nových poznámek, `newNoteFolder`; `""` = kořen).
+ */
+fun newNotePathIn(target: String, folder: String): String {
     val clean = target.trim().trimStart('/').replace('\\', '/')
     val withExtension = if (clean.endsWith(".md", ignoreCase = true)) clean else "$clean.md"
     if (withExtension.contains('/')) return withExtension
-    val folder = fromPath.substringBeforeLast('/', "")
-    return if (folder.isEmpty()) withExtension else "$folder/$withExtension"
+    val parent = folder.trim('/')
+    return if (parent.isEmpty()) withExtension else "$parent/$withExtension"
 }
+
+/** Odkaz `[[…]]` v textu (ne vložení `![[…]]`); [target] je obsah závorek. */
+data class LinkCandidate(val start: Int, val end: Int, val target: String)
+
+private val WIKI_LINK = Regex("(?<!!)\\[\\[([^\\]\\n]+)]]")
+
+/** Všechny odkazy `[[…]]` (bez vložení), vzestupně. */
+fun wikilinkCandidates(text: String): List<LinkCandidate> =
+    WIKI_LINK.findAll(text).map { LinkCandidate(it.range.first, it.range.last + 1, it.groupValues[1]) }.toList()
 
 /**
  * Cesta kopie poznámky [path] při konfliktu, který už nejde vyřešit dialogem (editor se zavřel):

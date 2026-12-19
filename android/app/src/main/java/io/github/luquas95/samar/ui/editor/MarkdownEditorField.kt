@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -24,8 +26,10 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,7 +40,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +59,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalCursorBlinkEnabled
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -147,6 +154,9 @@ private val MAX_TEXT_WIDTH = 760.dp
 /** Vodorovný okraj textu v poli. */
 private val FIELD_PADDING_H = 16.dp
 
+/** Svislý okraj textu v poli (nad prvním a pod posledním řádkem). */
+private val FIELD_PADDING_V = 12.dp
+
 /** Souřadnice sloupce s posunem a textového pole (pro převod pozic textu na posun). */
 private class FieldGeometry {
     var column: LayoutCoordinates? = null
@@ -160,6 +170,22 @@ private class FieldGeometry {
         return c.localPositionOf(f, Offset.Zero).y
     }
 }
+
+/**
+ * Plocha klepnutí na zaškrtávátko [box]: do stran štědrá ([horizontalSlop]), svisle jen vlastní
+ * řádek (box znaků `[x]` má výšku řádku), aby klepnutí na sousední řádek úkol nepřeplo.
+ */
+internal fun taskTouchArea(box: Rect, horizontalSlop: Float): Rect =
+    Rect(box.left - horizontalSlop, box.top, box.right + horizontalSlop, box.bottom)
+
+/**
+ * Má klepnutí na odkaz [link] otevřít? Když se v poli nepíše ([editing] = pole má fokus a je
+ * otevřená klávesnice), vždy: kurzor v odkazu po návratu Zpět nebo po obnovení pozice (rychlé
+ * přepínání) klepnutí nezablokuje. Při psaní otevře, jen když kurzor ([before]) v odkazu není;
+ * klepnutí do odkazu s kurzorem jen edituje.
+ */
+internal fun opensLink(link: StyleRun, before: TextRange, editing: Boolean): Boolean =
+    !editing || before.min !in link.start..link.end
 
 /** Je rozložení [layout] z textu, ke kterému patří [plan] (stejný počet vložených znaků)? */
 private fun matches(layout: TextLayoutResult, plan: RenderPlan): Boolean =
@@ -182,6 +208,15 @@ private fun boxOf(layout: TextLayoutResult, plan: RenderPlan, start: Int, end: I
  * posun na kurzor, na řádek ([jumpTo]) a obnovení posunu po otočení ([restoreAnchor]).
  * [header] (panel vlastností) se posouvá spolu s textem. [wrapLines] = `[editor] wrap`: bez
  * zalamování se dlouhé řádky nezalomí a text se posouvá i do strany (jako desktop).
+ *
+ * Pole je vysoké jako celý text uvnitř `verticalScroll` ([scrollState]). Posun tak jen posouvá
+ * vrstvu (`placeRelativeWithLayer`), text se znovu nesází ani nekreslí. Omezení rozvržení textu
+ * nezávisí na výšce okna (klávesnice, panely), takže se kvůli nim text znovu nesází. (Pole
+ * s výškou okna a vlastním posunem sázelo celý text při každé změně výšky okna: vnitřní `Box`
+ * pole předává `minHeight` až do rozvržení textu; a při každém kroku posunu kreslilo všechny
+ * řádky, protože `TextAndroidCanvas.getClipBounds` vrací neomezenou výšku.) Každé překreslení
+ * pole ale kreslí celý text, proto u delší poznámky kurzor nebliká ([CURSOR_BLINK_MAX_CHARS]) a
+ * velká poznámka má vlastní pole ([LargeNoteField]).
  */
 @Composable
 internal fun MarkdownEditorField(
@@ -205,9 +240,11 @@ internal fun MarkdownEditorField(
     val styles = remember(palette) { MarkdownSpanStyles(palette) }
     val ratios = remember { SlotRatios() }
     val marginPx = with(density) { (8f + SLOT_RESERVE_DP).dp.toPx() }
+    // Výstup pole čte jen to, co kreslí: u velké poznámky nové zvýraznění pole znovu nesází.
+    val outputPlan = remember(plan) { derivedStateOf(structuralEqualityPolicy()) { plan.value.forOutput() } }
     val output =
-        remember(styles, density) {
-            MarkdownOutputTransformation(plan, styles) { slot ->
+        remember(styles, density, outputPlan) {
+            MarkdownOutputTransformation(outputPlan, styles) { slot ->
                 val px = (slot.heightPx + marginPx) / ratios.of(slot.key)
                 SpanStyle(fontSize = with(density) { px.toSp() })
             }
@@ -224,6 +261,11 @@ internal fun MarkdownEditorField(
     var focused by remember { mutableStateOf(false) }
     val touchSlopPx = with(density) { 12.dp.toPx() }
     val cursorMarginPx = with(density) { 48.dp.toPx() }
+    // Bliknutí kurzoru překreslí celý text: jen u krátké poznámky (určí se při otevření).
+    val blink = remember(state) { Snapshot.withoutReadObservation { state.text.length } <= CURSOR_BLINK_MAX_CHARS }
+
+    // Klávesnice (výška vložení IME); čte se až při klepnutí, složení na ní nezávisí.
+    val imeInsets = WindowInsets.ime
 
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -233,24 +275,40 @@ internal fun MarkdownEditorField(
     /** Zaškrtávátko úkolu pod bodem [position] pole, nebo `null`. */
     fun taskAt(position: Offset): TaskRun? {
         if (!currentTasksEnabled) return null
-        val result = layout() ?: return null
         val current = plan.value
+        if (current.tasks.isEmpty()) return null
+        val result = layout() ?: return null
         if (!matches(result, current)) return null
         val offset = current.offsets.toOriginal(result.getOffsetForPosition(position)).coerceIn(0, current.textLength)
         return current.tasks.firstOrNull { task ->
-            abs(task.start - offset) < 64 && boxOf(result, current, task.start, task.end)?.inflate(touchSlopPx)?.contains(position) == true
+            abs(task.start - offset) < 64 &&
+                boxOf(result, current, task.start, task.end)?.let { taskTouchArea(it, touchSlopPx) }?.contains(position) == true
         }
     }
 
-    fun handleTap(position: Offset, before: TextRange) {
+    fun handleTap(position: Offset, before: TextRange, editing: Boolean) {
         val result = layout() ?: return
         val current = plan.value
         if (!matches(result, current)) return
         val offset = current.offsets.toOriginal(result.getOffsetForPosition(position)).coerceIn(0, current.textLength)
-        // Odkaz a tag se otevřou prvním klepnutím; když už v nich kurzor je, klepnutí jen edituje.
+        // Odkaz a tag se otevřou prvním klepnutím; když už v nich kurzor je a uživatel píše,
+        // klepnutí jen edituje ([opensLink]).
         val link = current.linkAt(offset)
-        if (link != null && before.min !in link.start..link.end) {
-            currentActions.onOpenLink(offset)
+        if (link != null) {
+            if (opensLink(link, before, editing)) {
+                currentActions.onOpenLink(offset)
+                if (!editing) {
+                    // Klepnutí bez psaní otevírá odkaz, ne klávesnici: kdyby pole klepnutím
+                    // získalo fokus (a ukázalo klávesnici), hned ho zase pustí.
+                    scope.launch {
+                        withFrameNanos { }
+                        if (focused) {
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                        }
+                    }
+                }
+            }
             return
         }
         val tag = current.tagAt(offset)
@@ -295,7 +353,7 @@ internal fun MarkdownEditorField(
             if (!matches(result, current)) return@collectLatest
             val y = (scroll - geometry.fieldTop()).coerceAtLeast(0f)
             val transformed = result.getOffsetForPosition(Offset(0f, y))
-            currentActions.onAnchorChanged(lineStartAt(state.text.toString(), current.offsets.toOriginal(transformed)))
+            currentActions.onAnchorChanged(lineStartAt(state.text, current.offsets.toOriginal(transformed)))
         }
     }
 
@@ -313,11 +371,12 @@ internal fun MarkdownEditorField(
             val top = geometry.fieldTop() + rect.top
             val bottom = geometry.fieldTop() + rect.bottom
             val scroll = scrollState.value
+            val margin = min(cursorMarginPx, viewport / 4f)
             when {
-                bottom + cursorMarginPx > scroll + viewport ->
-                    scrollState.scrollTo((bottom + cursorMarginPx - viewport).roundToInt().coerceIn(0, scrollState.maxValue))
-                top - cursorMarginPx < scroll && top >= 0 ->
-                    scrollState.scrollTo((top - cursorMarginPx).roundToInt().coerceIn(0, scrollState.maxValue))
+                bottom + margin > scroll + viewport ->
+                    scrollState.scrollTo((bottom + margin - viewport).roundToInt().coerceIn(0, scrollState.maxValue))
+                top - margin < scroll && top >= 0 ->
+                    scrollState.scrollTo((top - margin).roundToInt().coerceIn(0, scrollState.maxValue))
             }
         }
     }
@@ -350,94 +409,101 @@ internal fun MarkdownEditorField(
                     modifier =
                         Modifier
                             .then(if (wrapLines) Modifier.fillMaxWidth() else Modifier.horizontalScroll(horizontalScroll))
-                            .padding(horizontal = FIELD_PADDING_H, vertical = 12.dp),
+                            .padding(horizontal = FIELD_PADDING_H, vertical = FIELD_PADDING_V),
                 ) {
-                    BasicTextField(
-                        state = state,
-                        modifier =
-                            Modifier
-                                .then(if (wrapLines) Modifier.fillMaxWidth() else Modifier.widthIn(min = textWidth))
-                                .onPlaced { geometry.field = it }
-                                .focusRequester(focusRequester)
-                                .onFocusChanged { focused = it.isFocused }
-                                .drawBehind {
-                                    val result = layout() ?: return@drawBehind
-                                    val current = plan.value
-                                    if (current.callouts.isEmpty() || !matches(result, current)) return@drawBehind
-                                    val length = result.layoutInput.text.length
-                                    val bar = 3.dp.toPx()
-                                    val gap = 8.dp.toPx()
-                                    for (callout in current.callouts) {
-                                        val s = current.offsets.toTransformedStart(callout.start).coerceIn(0, length)
-                                        val e = current.offsets.toTransformedEnd(callout.end).coerceIn(s, length)
-                                        val top = result.getLineTop(result.getLineForOffset(s))
-                                        val bottom = result.getLineBottom(result.getLineForOffset(maxOf(s, e - 1).coerceAtMost(maxOf(0, length - 1))))
-                                        if (bottom <= top) continue
-                                        val color = styles.calloutColor(callout.kind)
-                                        drawRect(color = color.copy(alpha = 0.08f), topLeft = Offset(-gap, top), size = Size(size.width + gap, bottom - top))
-                                        drawRect(color = color, topLeft = Offset(-gap, top), size = Size(bar, bottom - top))
-                                    }
-                                }.pointerInput(Unit) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                        // Klepnutí na zaškrtávátko pole nedostane: jinak by se zaostřilo
-                                        // a otevřela by se klávesnice (zaškrtnutí není psaní).
-                                        val task = taskAt(down.position)
-                                        if (task != null) {
-                                            val wasFocused = focused
-                                            down.consume()
+                    CompositionLocalProvider(LocalCursorBlinkEnabled provides blink) {
+                        BasicTextField(
+                            state = state,
+                            modifier =
+                                Modifier
+                                    .then(if (wrapLines) Modifier.fillMaxWidth() else Modifier.widthIn(min = textWidth))
+                                    .onPlaced { geometry.field = it }
+                                    .focusRequester(focusRequester)
+                                    .onFocusChanged { focused = it.isFocused }
+                                    .drawBehind {
+                                        // Plán se čte dřív než rozložení: bez calloutů se nic nečte.
+                                        val current = plan.value
+                                        if (current.callouts.isEmpty() || !current.decorate) return@drawBehind
+                                        val result = layout() ?: return@drawBehind
+                                        if (!matches(result, current)) return@drawBehind
+                                        val length = result.layoutInput.text.length
+                                        val bar = 3.dp.toPx()
+                                        val gap = 8.dp.toPx()
+                                        for (callout in current.callouts) {
+                                            val s = current.offsets.toTransformedStart(callout.start).coerceIn(0, length)
+                                            val e = current.offsets.toTransformedEnd(callout.end).coerceIn(s, length)
+                                            val top = result.getLineTop(result.getLineForOffset(s))
+                                            val last = maxOf(s, e - 1).coerceAtMost(maxOf(0, length - 1))
+                                            val bottom = result.getLineBottom(result.getLineForOffset(last))
+                                            if (bottom <= top) continue
+                                            val color = styles.calloutColor(callout.kind)
+                                            drawRect(color = color.copy(alpha = 0.08f), topLeft = Offset(-gap, top), size = Size(size.width + gap, bottom - top))
+                                            drawRect(color = color, topLeft = Offset(-gap, top), size = Size(bar, bottom - top))
+                                        }
+                                    }.pointerInput(Unit) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                            // Klepnutí na zaškrtávátko pole nedostane: jinak by se zaostřilo
+                                            // a otevřela by se klávesnice (zaškrtnutí není psaní).
+                                            val task = taskAt(down.position)
+                                            if (task != null) {
+                                                val wasFocused = focused
+                                                down.consume()
+                                                val up = waitForUpOrCancellation(pass = PointerEventPass.Initial) ?: return@awaitEachGesture
+                                                up.consume()
+                                                if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                                    return@awaitEachGesture
+                                                }
+                                                currentActions.onToggleTask(task.start)
+                                                if (!wasFocused) {
+                                                    // Pojistka: kdyby se pole přesto zaostřilo, klávesnice se zavře.
+                                                    scope.launch {
+                                                        withFrameNanos { }
+                                                        if (focused) {
+                                                            focusManager.clearFocus()
+                                                            keyboard?.hide()
+                                                        }
+                                                    }
+                                                }
+                                                return@awaitEachGesture
+                                            }
+                                            val before = state.selection
+                                            // Píše se (fokus a otevřená klávesnice) už před klepnutím?
+                                            val editing = focused && imeInsets.getBottom(this) > 0
                                             val up = waitForUpOrCancellation(pass = PointerEventPass.Initial) ?: return@awaitEachGesture
-                                            up.consume()
+                                            if (up.uptimeMillis - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) {
+                                                return@awaitEachGesture
+                                            }
                                             if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) {
                                                 return@awaitEachGesture
                                             }
-                                            currentActions.onToggleTask(task.start)
-                                            if (!wasFocused) {
-                                                // Pojistka: kdyby se pole přesto zaostřilo, klávesnice se zavře.
-                                                scope.launch {
-                                                    withFrameNanos { }
-                                                    if (focused) {
-                                                        focusManager.clearFocus()
-                                                        keyboard?.hide()
-                                                    }
-                                                }
-                                            }
-                                            return@awaitEachGesture
+                                            handleTap(up.position, before, editing)
                                         }
-                                        val before = state.selection
-                                        val up = waitForUpOrCancellation(pass = PointerEventPass.Initial) ?: return@awaitEachGesture
-                                        if (up.uptimeMillis - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) {
-                                            return@awaitEachGesture
-                                        }
-                                        if ((up.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                                            return@awaitEachGesture
-                                        }
-                                        handleTap(up.position, before)
-                                    }
-                                }.semantics {
-                                    customActions =
-                                        listOf(
-                                            CustomAccessibilityAction(toggleLabel) {
-                                                currentActions.onToggleTaskAtCursor()
-                                                true
-                                            },
-                                            CustomAccessibilityAction(linkLabel) {
-                                                currentActions.onOpenLinkAtCursor()
-                                                true
-                                            },
-                                        )
-                                },
-                        inputTransformation = input,
-                        textStyle = textStyle,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        lineLimits = TextFieldLineLimits.MultiLine(),
-                        onTextLayout = { getResult -> layoutGetter.value = getResult },
-                        cursorBrush = SolidColor(palette.accent),
-                        outputTransformation = output,
-                    )
+                                    }.semantics {
+                                        customActions =
+                                            listOf(
+                                                CustomAccessibilityAction(toggleLabel) {
+                                                    currentActions.onToggleTaskAtCursor()
+                                                    true
+                                                },
+                                                CustomAccessibilityAction(linkLabel) {
+                                                    currentActions.onOpenLinkAtCursor()
+                                                    true
+                                                },
+                                            )
+                                    },
+                            inputTransformation = input,
+                            textStyle = textStyle,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            lineLimits = TextFieldLineLimits.MultiLine(),
+                            onTextLayout = { getResult -> layoutGetter.value = getResult },
+                            cursorBrush = SolidColor(palette.accent),
+                            outputTransformation = output,
+                        )
+                    }
                     // Náhledy (obrázky, diagramy) zůstanou široké nejvýš jako okno, i když pole ne.
                     Box(Modifier.widthIn(max = textWidth)) {
-                        PreviewOverlay(plan.value, layout(), heights, ratios, vaultRoot, marginPx)
+                        PreviewOverlay(plan, ::layout, heights, ratios, vaultRoot, marginPx)
                     }
                 }
             }
@@ -450,14 +516,19 @@ internal fun MarkdownEditorField(
 /** Náhledy nad místy vloženými do výstupu pole; jejich změřená výška se vrací do [heights]. */
 @Composable
 private fun PreviewOverlay(
-    plan: RenderPlan,
-    layout: TextLayoutResult?,
+    planState: State<RenderPlan>,
+    layoutOf: () -> TextLayoutResult?,
     heights: SnapshotStateMap<String, Int>,
     ratios: SlotRatios,
     vaultRoot: String?,
     marginPx: Float,
 ) {
-    if (layout == null || plan.slots.isEmpty() || !matches(layout, plan)) return
+    // Stav se čte až tady: nové rozložení nebo plán složí znovu jen náhledy, ne celé pole.
+    // Bez náhledů se rozložení nečte vůbec (čtení v kompozici by ho mohlo spočítat znovu).
+    val plan = planState.value
+    if (plan.slots.isEmpty()) return
+    val layout = layoutOf()
+    if (layout == null || !matches(layout, plan)) return
     val textLength = layout.layoutInput.text.length
     plan.slots.forEachIndexed { index, slot ->
         val at = plan.offsets.placeholderOffset(index)

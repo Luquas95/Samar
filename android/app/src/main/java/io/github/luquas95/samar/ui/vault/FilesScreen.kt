@@ -384,6 +384,7 @@ private fun EmptyVault(viewModel: FilesViewModel) {
 @Composable
 private fun TreeList(state: FilesUiState, viewModel: FilesViewModel) {
     val palette = LocalSamarPalette.current
+    val labels = treeLabels()
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         if (state.warnings.isNotEmpty()) {
             item(key = "warnings") {
@@ -401,10 +402,12 @@ private fun TreeList(state: FilesUiState, viewModel: FilesViewModel) {
                 HorizontalDivider(color = palette.border)
             }
         }
-        items(state.entries, key = { it.path }) { entry ->
+        // Stabilní klíč a jeden typ obsahu: při rolování se kompozice řádků znovu použijí.
+        items(state.entries, key = { it.path }, contentType = { TREE_ROW }) { entry ->
             TreeRow(
                 entry = entry,
                 expanded = entry.path in state.expanded,
+                labels = labels,
                 onClick = { viewModel.openEntry(entry) },
                 onLongClick = { viewModel.showEntryMenu(entry) },
             )
@@ -414,29 +417,65 @@ private fun TreeList(state: FilesUiState, viewModel: FilesViewModel) {
     }
 }
 
+private const val TREE_ROW = "entry"
+
+/** Texty řádků stromu načtené jednou pro celý seznam (ne v každém řádku zvlášť). */
+private data class TreeLabels(
+    val expanded: String,
+    val collapsed: String,
+    val clickCollapse: String,
+    val clickExpand: String,
+    val clickOpen: String,
+    val clickOpenExternal: String,
+    val longClick: String,
+    val kindFolder: String,
+    val kindNote: String,
+    val kindDocument: String,
+    val kindAttachment: String,
+)
+
+/** Řetězce se čtou jednou za seznam; [TreeLabels] je stabilní, řádky se tak dál přeskakují. */
 @Composable
-private fun TreeRow(entry: TreeEntry, expanded: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun treeLabels(): TreeLabels =
+    TreeLabels(
+        expanded = stringResource(R.string.vault_state_expanded),
+        collapsed = stringResource(R.string.vault_state_collapsed),
+        clickCollapse = stringResource(R.string.vault_click_collapse),
+        clickExpand = stringResource(R.string.vault_click_expand),
+        clickOpen = stringResource(R.string.vault_click_open),
+        clickOpenExternal = stringResource(R.string.vault_click_open_external),
+        longClick = stringResource(R.string.vault_long_click_menu),
+        kindFolder = stringResource(R.string.vault_kind_folder),
+        kindNote = stringResource(R.string.vault_kind_note),
+        kindDocument = stringResource(R.string.vault_kind_document),
+        kindAttachment = stringResource(R.string.vault_kind_attachment),
+    )
+
+@Composable
+private fun TreeRow(
+    entry: TreeEntry,
+    expanded: Boolean,
+    labels: TreeLabels,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
     val isFolder = entry.kind == EntryKind.FOLDER
-    val stateText =
-        if (isFolder) stringResource(if (expanded) R.string.vault_state_expanded else R.string.vault_state_collapsed) else null
+    val stateText = if (isFolder) (if (expanded) labels.expanded else labels.collapsed) else null
     val clickLabel =
-        stringResource(
-            when {
-                isFolder && expanded -> R.string.vault_click_collapse
-                isFolder -> R.string.vault_click_expand
-                entry.kind == EntryKind.NOTE -> R.string.vault_click_open
-                else -> R.string.vault_click_open_external
-            },
-        )
+        when {
+            isFolder && expanded -> labels.clickCollapse
+            isFolder -> labels.clickExpand
+            entry.kind == EntryKind.NOTE -> labels.clickOpen
+            else -> labels.clickOpenExternal
+        }
     val kindText =
-        stringResource(
-            when (entry.kind) {
-                EntryKind.FOLDER -> R.string.vault_kind_folder
-                EntryKind.NOTE -> R.string.vault_kind_note
-                EntryKind.DOCUMENT -> R.string.vault_kind_document
-                EntryKind.ATTACHMENT, EntryKind.UNKNOWN -> R.string.vault_kind_attachment
-            },
-        )
+        when (entry.kind) {
+            EntryKind.FOLDER -> labels.kindFolder
+            EntryKind.NOTE -> labels.kindNote
+            EntryKind.DOCUMENT -> labels.kindDocument
+            EntryKind.ATTACHMENT, EntryKind.UNKNOWN -> labels.kindAttachment
+        }
+    val name = remember(entry.name, entry.kind) { VaultPaths.displayName(entry.name, entry.kind) }
     val indent = (entry.depth.coerceIn(0, MAX_INDENT) * 20).dp
     Row(
         modifier =
@@ -445,7 +484,7 @@ private fun TreeRow(entry: TreeEntry, expanded: Boolean, onClick: () -> Unit, on
                 .heightIn(min = TouchTarget)
                 .combinedClickable(
                     onClickLabel = clickLabel,
-                    onLongClickLabel = stringResource(R.string.vault_long_click_menu),
+                    onLongClickLabel = labels.longClick,
                     onLongClick = onLongClick,
                     onClick = onClick,
                 ).semantics(mergeDescendants = true) {
@@ -470,7 +509,7 @@ private fun TreeRow(entry: TreeEntry, expanded: Boolean, onClick: () -> Unit, on
             modifier = Modifier.padding(horizontal = 8.dp).size(20.dp),
         )
         Text(
-            text = VaultPaths.displayName(entry.name, entry.kind),
+            text = name,
             style = MaterialTheme.typography.bodyLarge,
             color = if (entry.kind == EntryKind.NOTE || isFolder) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

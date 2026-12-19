@@ -180,6 +180,89 @@ class SearchControllerTest {
         }
 
     @Test
+    fun hitOfNoteDeletedOutsideAppIsRemovedInsteadOfOpened() =
+        runTest {
+            // Index ještě vrací poznámku, kterou mezitím smazal jiný program (soubor není).
+            source.searchHits = { listOf(SearchHit("smazana.md", "smazana", "[slovo]"), SearchHit("zustala.md", "zustala", "[slovo]")) }
+            source.files["zustala.md"] = "slovo"
+            val controller = SearchController(backgroundScope, { source }, history, initialQuery = "slovo")
+            settle()
+            controller.open(SearchHit("smazana.md", "smazana", "[slovo]"))
+            settle()
+            assertNull(controller.state.value.open)
+            assertEquals("smazana.md", controller.state.value.removed)
+            assertEquals(listOf("zustala.md"), controller.state.value.hits?.map { it.path })
+            // Obnovené hledání ji už neukáže, i když ji index pořád vrací.
+            controller.refresh()
+            settle()
+            assertEquals(listOf("zustala.md"), controller.state.value.hits?.map { it.path })
+            assertNull(controller.state.value.removed)
+        }
+
+    @Test
+    fun refreshSyncsIndexBeforeSearching() =
+        runTest {
+            // Poznámku založil jiný program: index ji zná až po srovnání s diskem.
+            var indexed = listOf(SearchHit("stara.md", "stara", "[kvetakvak]"))
+            source.searchHits = { indexed }
+            source.onSync = {
+                source.files["nova.md"] = "kvetakvak"
+                indexed = indexed + SearchHit("nova.md", "nova", "[kvetakvak]")
+            }
+            val controller = SearchController(backgroundScope, { source }, history, initialQuery = "kvetakvak")
+            settle()
+            assertEquals(0, source.syncs)
+            assertEquals(listOf("stara.md"), controller.state.value.hits?.map { it.path })
+            controller.refresh()
+            settle()
+            assertEquals(1, source.syncs)
+            assertEquals(listOf("stara.md", "nova.md"), controller.state.value.hits?.map { it.path })
+            assertFalse(controller.state.value.loading)
+        }
+
+    @Test
+    fun failedIndexSyncStillSearches() =
+        runTest {
+            source.searchHits = { listOf(SearchHit("a.md", "a", "[slovo]")) }
+            val controller = SearchController(backgroundScope, { source }, history, initialQuery = "slovo")
+            settle()
+            source.failures["syncIndex"] = SamarException(ErrorCode.INDEX, "Chyba indexu.")
+            controller.refresh()
+            settle()
+            assertEquals(listOf("slovo", "slovo"), source.searchQueries)
+            assertEquals(listOf("a.md"), controller.state.value.hits?.map { it.path })
+            assertNull(controller.state.value.error)
+        }
+
+    @Test
+    fun noteRecreatedOutsideAppIsShownAgainAfterRefresh() =
+        runTest {
+            source.searchHits = { listOf(SearchHit("vratila.md", "vratila", "[slovo]")) }
+            val controller = SearchController(backgroundScope, { source }, history, initialQuery = "slovo")
+            settle()
+            controller.open(SearchHit("vratila.md", "vratila", "[slovo]"))
+            settle()
+            assertEquals("vratila.md", controller.state.value.removed)
+            // Jiný program poznámku se stejnou cestou založil znovu: Obnovit ji zase ukáže.
+            source.files["vratila.md"] = "slovo"
+            controller.refresh()
+            settle()
+            assertEquals(listOf("vratila.md"), controller.state.value.hits?.map { it.path })
+        }
+
+    @Test
+    fun fullPageOfHitsIsMarkedAsLimited() =
+        runTest {
+            source.searchHits = { (1..3).map { SearchHit("n$it.md", "n$it", "[omega]") } }
+            val limited = SearchController(backgroundScope, { source }, history, initialQuery = "omega", limit = 3)
+            settle()
+            assertTrue(limited.state.value.limited)
+            val full = SearchController(backgroundScope, { source }, history, initialQuery = "omega", limit = 10)
+            settle()
+            assertFalse(full.state.value.limited)
+        }
+
+    @Test
     fun searchErrorIsShown() =
         runTest {
             source.failures["search"] = SamarException(ErrorCode.INDEX, "Chyba indexu.")

@@ -7,9 +7,10 @@ use std::fmt::Write as _;
 
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Tag, TagEnd};
 
+use super::sanitize::sanitize_html;
 use super::{
-    Images, allowed_html, callout_at, callout_color, callout_default_title, callout_folded_at,
-    embed_width, events, paper_theme, prepare, safe_link,
+    Images, callout_at, callout_color, callout_default_title, callout_folded_at, embed_width,
+    events, paper_theme, prepare, safe_link,
 };
 use crate::math::{self, MathStyle};
 use crate::mermaid;
@@ -122,6 +123,64 @@ fn line_mark(text: &str) -> Option<usize> {
     let rest = text.strip_prefix(LINE_MARK_START)?;
     let (number, _) = rest.split_once(LINE_MARK_END)?;
     number.parse().ok()
+}
+
+/// Vlastní stav úkolu na začátku textu položky (`[/] text`): znak a zbytek textu za mezerou.
+/// `[ ]` a `[x]` sem nepatří (ty rozpozná už `pulldown-cmark`).
+fn custom_task(text: &str) -> Option<(char, &str)> {
+    let mut chars = text.strip_prefix('[')?.chars();
+    let symbol = chars.next()?;
+    let rest = chars.as_str().strip_prefix(']')?;
+    if matches!(symbol, ' ' | 'x' | 'X' | ']' | '[') || symbol.is_control() {
+        return None;
+    }
+    match rest.strip_prefix(' ') {
+        Some(rest) => Some((symbol, rest)),
+        None if rest.is_empty() => Some((symbol, rest)),
+        None => None,
+    }
+}
+
+/// Je událost na indexu `at` první uvnitř položky seznamu (i volné, s odstavcem)?
+fn item_start(events: &[Event<'_>], at: usize) -> bool {
+    let before = |back: usize| at.checked_sub(back).and_then(|index| events.get(index));
+    match before(1) {
+        Some(Event::Start(Tag::Item)) => true,
+        Some(Event::Start(Tag::Paragraph)) => matches!(before(2), Some(Event::Start(Tag::Item))),
+        _ => false,
+    }
+}
+
+/// Třída stavu úkolu podle výchozí sady stavů (jako plugin Tasks a motivy Obsidianu).
+fn task_status_class(symbol: char) -> &'static str {
+    match symbol {
+        '/' => "task-in-progress",
+        '-' => "task-cancelled",
+        '>' => "task-forwarded",
+        '<' => "task-scheduled",
+        '?' => "task-question",
+        '!' => "task-important",
+        '"' => "task-quote",
+        _ => "task-custom",
+    }
+}
+
+/// Zaškrtávátko vlastního stavu úkolu: třída `task` (klepnutí přepne stav jako u `[ ]`), třída
+/// podle stavu a `data-task` se znakem. Zaškrtnuté je jen zrušené `[-]` (přeškrtne se).
+fn custom_checkbox(symbol: char, line: Option<usize>) -> String {
+    let class = task_status_class(symbol);
+    let data = escape(&symbol.to_string());
+    let checked = if symbol == '-' { " checked" } else { "" };
+    match line {
+        Some(line) => format!(
+            "<input type=\"checkbox\" class=\"task {class}\" data-task=\"{data}\" \
+             data-line=\"{line}\"{checked}>"
+        ),
+        None => format!(
+            "<input type=\"checkbox\" class=\"task {class}\" data-task=\"{data}\" \
+             disabled{checked}>"
+        ),
+    }
 }
 
 /// Text bez značek čísel řádků.
@@ -375,7 +434,18 @@ impl<'i> Mapper<'i> {
                 }
                 Event::Text(text) if self.reading.is_some() => {
                     let text = text.to_string();
-                    self.reading_text(&text, &mut out);
+                    // Vlastní stav úkolu (`[/]`, `[-]`, `[?]`…): `pulldown-cmark` zná jen
+                    // `[ ]` a `[x]`, zbytek je text na začátku položky.
+                    match custom_task(&text).filter(|_| item_start(events, i)) {
+                        Some((symbol, rest)) => {
+                            out.push(Event::InlineHtml(CowStr::from(custom_checkbox(
+                                symbol,
+                                line_mark(rest),
+                            ))));
+                            self.reading_text(rest, &mut out);
+                        }
+                        None => self.reading_text(&text, &mut out),
+                    }
                 }
                 Event::Start(Tag::Image { dest_url, .. }) => {
                     let end = image_end(events, i);
@@ -423,8 +493,10 @@ impl<'i> Mapper<'i> {
                     self.links.push(None);
                     out.push(events[i].clone());
                 }
-                Event::Html(html) | Event::InlineHtml(html) if !allowed_html(html) => {
-                    out.push(Event::Text(html.clone()));
+                // Syrové HTML z poznámky: jen bezpečná podmnožina, zbytek zůstane textem.
+                Event::Html(html) => out.push(Event::Html(CowStr::from(sanitize_html(html)))),
+                Event::InlineHtml(html) => {
+                    out.push(Event::InlineHtml(CowStr::from(sanitize_html(html))));
                 }
                 Event::End(TagEnd::Link) => match self.links.pop() {
                     Some(Some(close)) => out.push(Event::InlineHtml(CowStr::Borrowed(close))),

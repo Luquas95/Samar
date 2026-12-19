@@ -1,15 +1,20 @@
 package io.github.luquas95.samar.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -17,7 +22,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
@@ -33,14 +37,18 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -53,6 +61,7 @@ import io.github.luquas95.samar.core.ConfigScope
 import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.ui.common.hintOf
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.serialization.json.JsonPrimitive
 
 /** Nejširší obsah na tabletu: řádky se nenatahují přes celou šířku. */
@@ -346,7 +355,24 @@ private fun TextSettingRow(
     }
     val range = invalid
     var hadFocus by remember { mutableStateOf(false) }
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    // Pole i s hláškou pod ním musí zůstat nad klávesnicí: posuvný seznam se posune při
+    // zobrazení chyby a při každé změně výšky klávesnice, dokud je pole zaostřené.
+    val bringIntoView = remember { BringIntoViewRequester() }
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    LaunchedEffect(range) {
+        if (range == null) return@LaunchedEffect
+        withFrameNanos { }
+        bringIntoView.bringIntoView()
+    }
+    LaunchedEffect(hadFocus) {
+        if (!hadFocus) return@LaunchedEffect
+        snapshotFlow { ime.getBottom(density) }.collectLatest { bringIntoView.bringIntoView() }
+    }
+    Column(
+        modifier =
+            Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView).padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
         OutlinedTextField(
             value = draft,
             onValueChange = {

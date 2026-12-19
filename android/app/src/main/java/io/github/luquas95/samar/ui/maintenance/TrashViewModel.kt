@@ -29,8 +29,11 @@ sealed interface TrashConfirm {
 
 /** Výsledek poslední akce k ohlášení (jednorázově, pak [TrashViewModel.messageShown]). */
 sealed interface TrashMessage {
-    /** Obnoveno na [path]; obrazovka nabídne Otevřít. */
-    data class Restored(val path: String) : TrashMessage
+    /**
+     * Obnoveno na [path]; obrazovka nabídne Otevřít. [renamedFrom] = původní cesta, když byla
+     * obsazená a položka dostala volný název (`Kos 1.md`); jinak `null`.
+     */
+    data class Restored(val path: String, val renamedFrom: String? = null) : TrashMessage
 
     data class Failed(val text: String) : TrashMessage
 }
@@ -121,9 +124,12 @@ class TrashViewModel(
         }
     }
 
-    fun restore(item: TrashItem) = operation { TrashMessage.Restored(it.restoreTrashed(item.path)) }
+    fun restore(item: TrashItem) = operation { restored(item.path, it.restoreTrashed(item.path)) }
 
-    fun restoreOrphan(history: OrphanHistory) = operation { TrashMessage.Restored(it.restoreOrphan(history.path)) }
+    fun restoreOrphan(history: OrphanHistory) = operation { restored(history.path, it.restoreOrphan(history.path)) }
+
+    private fun restored(original: String, result: String): TrashMessage =
+        TrashMessage.Restored(result, renamedFrom = original.takeIf { it != result })
 
     fun askPurge(item: TrashItem) {
         mutable.update { it.copy(confirm = TrashConfirm.PurgeItem(item.path)) }
