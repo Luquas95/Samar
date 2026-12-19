@@ -235,17 +235,9 @@ internal fun EditorScreen(
     val resources by rememberUpdatedState(LocalResources.current)
     val uriHandler = LocalUriHandler.current
     val snackbar = remember { SnackbarHostState() }
-    val focusRequester = remember { FocusRequester() }
-    val scrollState = rememberScrollState()
-    val heights = remember { mutableStateMapOf<String, Int>() }
-    val density = LocalDensity.current
-    val defaultPreviewHeight = with(density) { 48.dp.roundToPx() }
     val tableHeader = stringResource(R.string.editor_table_header)
     val currentNavigation by rememberUpdatedState(navigation)
     var menuOpen by remember { mutableStateOf(false) }
-    // Stav Compose, aby se plán přepočítal po zapnutí/vypnutí modulu.
-    var currentFeatures by remember { mutableStateOf(EditorFeatures()) }
-    LaunchedEffect(features) { currentFeatures = features }
 
     // Téma HTML čtení podle palety (AMOLED černá = tmavé).
     val palette = LocalSamarPalette.current
@@ -295,38 +287,6 @@ internal fun EditorScreen(
         runCommand(cmd)
     }
 
-    // Plán vykreslení ve dvou krocích: úseky zvýraznění posunuté na aktuální text (jen při změně
-    // textu, zvýraznění nebo hledání) a místa pro náhledy podle kurzoru (levné, při pohybu
-    // kurzoru se úseky nepřepočítávají a porovnání plánů projde stejné seznamy).
-    val textPlan =
-        remember(viewModel) {
-            derivedStateOf {
-                val text = viewModel.textState.text.toString()
-                val find = viewModel.find
-                val matches = if (find.open) findMatches(text, find.query, find.options) else emptyList()
-                buildTextPlan(
-                    text = text,
-                    snapshot = viewModel.highlight,
-                    matches = matches,
-                    currentMatch = if (find.current in matches.indices) find.current else -1,
-                )
-            }
-        }
-    val plan =
-        remember(viewModel, defaultPreviewHeight) {
-            derivedStateOf(structuralEqualityPolicy()) {
-                val selection = viewModel.textState.selection
-                withPreviewSlots(
-                    base = textPlan.value,
-                    selStart = selection.min,
-                    selEnd = selection.max,
-                    heights = heights.toMap(),
-                    defaultHeightPx = defaultPreviewHeight,
-                    diagrams = currentFeatures.mermaid,
-                    formulas = currentFeatures.math,
-                )
-            }
-        }
     // Kotva posunu se čte jednou za složení (po otočení obrazovky je složení nové), ale až po
     // načtení poznámky: kotvu poslední poznámky (po ukončení procesu) zapíše teprve `load()`.
     val ready = ui.phase == EditorPhase.READY
@@ -382,17 +342,6 @@ internal fun EditorScreen(
         }
     }
 
-    // Nová prázdná poznámka: rovnou psát.
-    LaunchedEffect(ui.phase) {
-        if (ui.phase == EditorPhase.READY && viewModel.textState.text.isEmpty()) {
-            try {
-                focusRequester.requestFocus()
-            } catch (error: IllegalStateException) {
-                // Pole ještě není v kompozici; uživatel klepne sám.
-            }
-        }
-    }
-
     fun leave() {
         viewModel.flush()
         currentNavigation.back()
@@ -418,33 +367,27 @@ internal fun EditorScreen(
     val actions =
         remember(viewModel) {
             EditorFieldActions(
-                onToggleTask = viewModel::toggleTaskAt,
-                onOpenLink = viewModel::openLinkAt,
-                onOpenTag = viewModel::openTag,
-                onToggleTaskAtCursor = viewModel::toggleTaskAtCursor,
-                onOpenLinkAtCursor = viewModel::openLinkAtCursor,
                 onJumpConsumed = viewModel::consumeJump,
                 onAnchorChanged = viewModel::rememberAnchor,
                 onToggleTaskLine = viewModel::toggleTaskInLine,
                 onOpenLinkInLine = viewModel::openLinkInLine,
                 onOpenUrl = viewModel::openUrl,
+                onOpenTag = viewModel::openTag,
+                onToggleTaskAtCursor = viewModel::toggleTaskAtCursor,
+                onOpenLinkAtCursor = viewModel::openLinkAtCursor,
+                onFocusChanged = viewModel::setFieldFocused,
             )
         }
 
-    // Informace o poznámce: u velké poznámky se počty počítají mimo hlavní vlákno z jedné kopie
-    // textu (při otevření panelu), u běžné z plánu vykreslení.
-    val largeStats by produceState<NoteStats?>(null, ui.infoOpen, viewModel.largeNote) {
+    // Informace o poznámce: počty se počítají mimo hlavní vlákno z jedné kopie textu (při
+    // otevření panelu).
+    val infoStats by produceState<NoteStats?>(null, ui.infoOpen) {
         value = null
-        if (!ui.infoOpen || !viewModel.largeNote) return@produceState
+        if (!ui.infoOpen) return@produceState
         val text = viewModel.source.snapshot()
         value = withContext(Dispatchers.Default) { noteStats(text, headingsIn(text).size, plainTaskRuns(text)) }
     }
-    val stats =
-        if (ui.infoOpen) {
-            if (viewModel.largeNote) largeStats ?: NoteStats(0, 0, 0, 0, 0, 0, 0, 0) else noteStatsOf(plan.value, viewModel)
-        } else {
-            NoteStats(0, 0, 0, 0, 0, 0, 0, 0)
-        }
+    val stats = infoStats ?: NoteStats(0, 0, 0, 0, 0, 0, 0, 0)
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val wide = maxWidth >= WIDE_LAYOUT
@@ -488,10 +431,9 @@ internal fun EditorScreen(
         ) { padding ->
             Column(modifier = Modifier.padding(padding).fillMaxSize()) {
                 if (viewModel.find.open && !ui.reading) {
-                    val matchCount = if (viewModel.largeNote) viewModel.largeFindCount else plan.value.matches.size
                     FindReplaceBar(
                         find = viewModel.find,
-                        matchCount = matchCount,
+                        matchCount = viewModel.findCount,
                         onQuery = viewModel::setFindQuery,
                         onReplacement = viewModel::setReplacement,
                         onNext = viewModel::findNext,
@@ -529,50 +471,35 @@ internal fun EditorScreen(
                                     onRetry = viewModel::retryLoad,
                                     onBack = ::leave,
                                 )
-                            EditorPhase.READY if viewModel.largeNote -> {
-                                // Pole velké poznámky zůstává i při čtení (skryté pod ním): návrat do
-                                // úprav ho znovu nesází a pozice zůstane, kde byla.
-                                val source = viewModel.source
-                                if (source is PlatformTextSource) {
-                                    LargeNoteField(
-                                        source = source,
-                                        jumpTo = if (ui.reading) null else ui.jump,
-                                        restoreAnchor = restoreAnchor,
-                                        wrapLines = viewModel.wrapLines,
-                                        actions = actions,
-                                        tasksEnabled = features.tasks,
-                                        hidden = ui.reading,
-                                    )
-                                }
-                                if (ui.reading) readingContent()
-                            }
-                            EditorPhase.READY if ui.reading -> readingContent()
                             EditorPhase.READY -> {
-                                // Doplňování jen s fokusem pole; pole mizí (čtení, odchod): fokus pryč.
-                                DisposableEffect(viewModel) { onDispose { viewModel.setFieldFocused(false) } }
-                                MarkdownEditorField(
-                                    state = viewModel.textState,
-                                    plan = plan,
-                                    heights = heights,
-                                    vaultRoot = viewModel.vaultRoot,
-                                    scrollState = scrollState,
-                                    jumpTo = ui.jump,
+                                // Pole zůstává i při čtení (skryté pod ním): návrat do úprav ho znovu
+                                // nesází a pozice zůstane, kde byla.
+                                EditorField(
+                                    source = viewModel.source,
+                                    decor = { viewModel.decor },
+                                    find = { viewModel.findDecor },
+                                    jumpTo = if (ui.reading) null else ui.jump,
                                     restoreAnchor = restoreAnchor,
-                                    indentSpaces = { viewModel.indentSpaces },
                                     wrapLines = viewModel.wrapLines,
-                                    focusRequester = focusRequester,
+                                    vaultRoot = viewModel.vaultRoot,
                                     actions = actions,
-                                    modifier = Modifier.onFocusChanged { viewModel.setFieldFocused(it.hasFocus) },
                                     tasksEnabled = features.tasks,
+                                    diagrams = features.mermaid,
+                                    formulas = features.math,
+                                    hidden = ui.reading,
+                                    focusOnStart = true,
                                     header = {
-                                        if (features.properties) PropertiesPanel(
-                                            properties = ui.properties,
-                                            expanded = ui.propertiesExpanded,
-                                            onToggle = viewModel::togglePropertiesExpanded,
-                                            onSet = viewModel::setProperty,
-                                        )
+                                        if (features.properties) {
+                                            PropertiesPanel(
+                                                properties = ui.properties,
+                                                expanded = ui.propertiesExpanded,
+                                                onToggle = viewModel::togglePropertiesExpanded,
+                                                onSet = viewModel::setProperty,
+                                            )
+                                        }
                                     },
                                 )
+                                if (ui.reading) readingContent()
                             }
                         }
                     }
@@ -677,9 +604,6 @@ internal fun editorBackAction(reading: Boolean, findOpen: Boolean, completionSho
         reading -> if (outlineOpen) EditorBackAction.NONE else EditorBackAction.LEAVE_READING
         else -> EditorBackAction.LEAVE
     }
-
-private fun noteStatsOf(plan: RenderPlan, viewModel: EditorViewModel): NoteStats =
-    noteStats(viewModel.textState.text.toString(), plan.headings.size, plan.tasks)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

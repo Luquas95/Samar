@@ -58,6 +58,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0052](0052-bloky-dataview-a-templater.md) | Bloky Dataview z Obsidianu a Templater | Přijato |
 | [0053](0053-vodorovny-posun-tabulek-a-kodu.md) | Vodorovný posun jednotlivých tabulek a bloků kódu | Přijato |
 | [0054](0054-linter-podle-markdownlint.md) | Linter podle markdownlint | Přijato |
+| [0055](0055-android-editor-nad-edittext.md) | Android: editor nad platformním `EditText` se zvýrazněním jen viditelné části | Navrženo |
 
 ## Jak přidat ADR
 

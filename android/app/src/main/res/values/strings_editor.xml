@@ -70,8 +70,7 @@
     <!-- Text, odkazy, úkoly -->
     <string name="editor_a11y_toggle_task">Přepnout úkol u kurzoru</string>
     <string name="editor_a11y_open_link">Otevřít odkaz u kurzoru</string>
-    <string name="editor_large_note">Velká poznámka: zjednodušený editor (prostý text, bez náhledů a doplňování).</string>
-    <string name="editor_large_note_a11y">Text poznámky, zjednodušený editor</string>
+    <string name="editor_text_a11y">Text poznámky</string>
     <string name="editor_completion_description">Návrhy doplnění</string>
     <string name="editor_preview_description">Náhled: %1$s</string>
     <string name="editor_image_failed">Obrázek %1$s nejde načíst.</string>

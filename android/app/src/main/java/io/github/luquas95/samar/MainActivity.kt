@@ -1,8 +1,10 @@
 package io.github.luquas95.samar
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +25,7 @@ import io.github.luquas95.samar.ui.search.searchGraph
 import io.github.luquas95.samar.ui.settings.settingsGraph
 import io.github.luquas95.samar.ui.tasks.tasksGraph
 import io.github.luquas95.samar.ui.theme.SamarTheme
+import io.github.luquas95.samar.ui.theme.isDarkTheme
 import io.github.luquas95.samar.ui.vault.vaultGraph
 
 /**
@@ -39,6 +42,18 @@ class MainActivity : ComponentActivity() {
         val app = application as SamarApplication
         setContent {
             val mode by app.themeStore.mode.collectAsStateWithLifecycle()
+            // Ikony stavového řádku a navigační lišty podle tématu aplikace, ne podle systému
+            // (jinak by světlé téma v tmavém systému mělo bílé ikony na bílém pozadí).
+            val dark = isDarkTheme(mode)
+            LaunchedEffect(dark) {
+                val bars =
+                    if (dark) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+            }
             SamarTheme(mode = mode) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     val navController = rememberNavController()
