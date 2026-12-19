@@ -201,11 +201,83 @@ Zbývá (nejde opravit jen v Kotlinu nebo bez větší práce):
   (`Constraints`), řádek širší než asi 262 000 px se zalomí.
 - Odsazení tabulátorem je úzké: Android má pevné zarážky tabulátoru (20 px) a Compose je nedovolí
   změnit; náprava by chtěla nahradit tabulátor ve výstupu pole širším místem s převodem pozic.
-- Callouty v editoru bez ikony: v okraji pole na ni není místo (pruh a podklad zůstávají).
+- Callouty v editoru: ikona druhu se kreslí na řádku titulku u pravého okraje pole (dávka 6),
+  ne před titulkem: v okraji pole na ni místo není.
 - Značka bloku `^id` ve vložené poznámce a syrové HTML ve čtení: HTML sestavuje jádro
   (`readingHtml`), řeší se v balíku R.
 - E3 (`[[Odkazy]]` vede na kořenovou poznámku místo stejné složky) a řazení stromu podle češtiny
   jsou v jádře.
+
+### Dávka 6: zbytky po ověření na telefonu (2026-12-19), #277 a #278
+
+Opraveno v kódu, **na telefonu zatím neověřeno**:
+
+- **Otevření velké poznámky bez zamrznutí.** Text se do `EditText` vkládá po částech (celé řádky
+  na konec, rozpočet 8 ms na snímek, velikost části podle naměřené rychlosti), `DynamicLayout`
+  sází jen nové řádky. „Načítá se poznámka… N %“ ukazuje průběh, Zpět funguje. Dlouhý odstavec
+  bez konce řádku jde celý najednou (jinak by se sázel znovu s každou částí). `PrecomputedText`
+  nepomůže: `TextView.setText` s `BufferType.EDITABLE` ho převede přes `Editable.Factory` na nový
+  `Editable` a `DynamicLayout` předměření nečte. Do vložení celého textu vrací zdroj textu celý
+  text (vložená část + zbytek) a úprava zbytek nejdřív vloží. Logcat `SamarLargeNote`: celkový čas,
+  počet částí, nejdelší část. Pole má vypnuté zachytávání obsahu systému (Android 11+).
+- **Zjednodušený editor: klepnutí na odkaz, adresu, tag a zaškrtávátko.** Bez rozpětí přes text:
+  při klepnutí se vezme jen řádek pod prstem. Zaškrtávátko podle obdélníku `[ ]` (do stran 12 dp)
+  přepne jádro na samotném řádku (datum dokončení, opakování). Odkaz `[[…]]`, `[text](cíl)`
+  a vložení otevře jádro (`linkAt` na řádku), holou adresu prohlížeč, tag přehled tagu. Pravidlo
+  jako v běžném editoru: odkaz se otevře, když se nepíše, nebo když v něm kurzor není.
+- **Hláška obnovy z koše** se neukázala vůbec: převzetí zprávy měnilo klíč efektu, který snackbar
+  ukazoval, a tím ho hned zrušilo. Snackbar teď běží ve vlastní korutině obrazovky.
+- **Cesta vaultu s malým `documents` není chyba**: složka na testovacím telefonu se opravdu
+  jmenuje `documents` (malé „d“), cesta v Nastavení je tedy správná. Oprava velikosti písmen
+  (`realCasePath`) zůstává jako pojistka: opravuje cestu, jak je uložená (i `/sdcard/…`), bez
+  spoléhání na `canonicalPath` (na úložišti FUSE může vrátit cestu mimo kořen úložiště), a při
+  startu i uložené nedávné vaulty a procházenou složku.
+- **Callouty v editoru**: ikona podle druhu na řádku titulku vpravo (když tam titulek nesahá).
+- **Ladění sazby pole Compose**: `adb shell setprop log.tag.SamarEditorLayout DEBUG` a znovu
+  otevřít poznámku; logcat zapíše každou sazbu a kolikátá je od poslední změny textu.
+
+Po druhém ověření na telefonu opraveno v kódu, **na telefonu zatím neověřeno**:
+
+- **Návrat k velké poznámce bez zamrznutí.** Nové pole (návrat z odkazu nebo přehledu tagu,
+  otočení) dřív dostalo celý text najednou (`setText` 2,1 s, 254 vynechaných snímků). Teď se text
+  z pole vyjme a vloží po částech jako při otevření (`PlatformTextSource.prepareRefill`): bez
+  změny počítadla úprav (žádné „neuloženo“ ani automatické uložení), historie Zpět/Znovu, kurzor,
+  posun i zvýraznění výskytu hledání zůstanou. Pole se mezi obrazovkami nedrží: `AndroidView`
+  zaniká s cílem navigace a držet pohled mimo složení by obcházelo jeho životní cyklus.
+- **Studený start s velkou poznámkou**: vynechané snímky před připojením pole (63+32+31+32) nejsou
+  práce úměrná délce textu: stejná řada (68+34+33+35) je i při startu, který velkou poznámku
+  neotevírá. Čtení souboru i převod jsou mimo hlavní vlákno, `load` jen vyprázdní pole
+  a zapamatuje si text. Patří ke startu aplikace (vault, strom, první složení), řeší se zvlášť.
+- **Zaškrtávátko ve zjednodušeném editoru** svisle přesně na svém řádku (horní a dolní hranice
+  řádku sazby, bez rezervy) a podle místa dotyku, ne zvednutí prstu.
+- **`[?]` a `[!]` v běžném editoru**: otázka žlutá jako ve čtení (`#e5c07b`, na bílé ztmavená),
+  důležitý barvou chyby.
+- **Vnořený callout** (`> > [!question]`) má na řádku hlavičky vlastní ikonu (pozadí a pruh kreslí
+  vnější callout).
+- **Akce hlášek** („Otevřít“ po obnově z koše a všechny ostatní): barva `inversePrimary` = barva
+  pozadí, stejně kontrastní jako text hlášky na zelené (dřív výchozí barva Material).
+- **Ladění sazby**: pořadí sazby od změny textu se pozná z textu sazby; oddělené počítadlo změn
+  mohlo doběhnout až po snímku s novou sazbou, a ta se pak hlásila jako „2.“.
+
+Po třetím ověření (návrat k velké poznámce) opraveno v kódu, **na telefonu zatím neověřeno**:
+
+- **Klávesnice bez cíle po návratu.** Pole při odchodu z obrazovky (odkaz, tag, nabídka) ztratilo
+  fokus, ale klávesnice zůstala otevřená, napojená na zaniklé pole; nové pole fokus nedostalo,
+  psaní se ztrácelo a systémové Zpět zavřelo editor. Teď: ztráta fokusu pole, kterému klávesnice
+  patří, ji zavře; otevření odkazu, adresy nebo tagu z pole ji zavře hned; během vkládání po
+  částech pole fokus přijmout nemůže. Po návratu (i po otočení a při čerstvém otevření) je pole
+  bez fokusu a klávesnice zavřená, kurzor na původním místě (jako běžný editor).
+- **Zpět vrátil jen část psaní** (`S5abc` → zůstalo `S`): klávesnice skládá celé slovo i se znaky
+  před kurzorem (`pisS` → `pisS5`), takový krok začínal před předchozím a nesloučil se. Historie
+  teď u každé úpravy odřízne společný začátek a konec, krok je jen skutečná změna.
+
+Psaní v odstavci 20 000 znaků (`Odstavec.md`, pole Compose): rozbor bez měření, viz zpráva dávky.
+Na znak jedna sazba (`TextFieldLayoutStateCache` porovná text i styly, nové zvýraznění se stejnými
+styly znovu nesází). Měření „před“ (p50 57 ms) a „po“ (p50 93–129 ms) nejsou srovnatelná: před
+dávkou se psalo 10 znaků a blikal kurzor (27 snímků, část jen překreslení), teď 40 znaků bez
+blikání (~1 snímek na znak). Delší odstavec do zjednodušeného editoru nepřepínat: `DynamicLayout`
+přesazuje celý změněný odstavec a blok kreslení končí jen na konci řádku, takže jeden obří
+odstavec by sázel i kreslil celý stejně jako Compose.
 
 Práce se dělí na **balík R** (Rust) a **balíky A–E** (Kotlin). Balíky vlastní **disjunktní
 soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.

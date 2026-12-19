@@ -176,6 +176,35 @@ object VaultPaths {
     }
 
     /**
+     * Skutečná cesta složky [path] ve sdíleném úložišti [storageRoot] se skutečnou velikostí
+     * písmen ([matchCase]). Odkaz `/sdcard` se nahradí kořenem úložiště. [canonical]
+     * (`File.canonicalPath`) se použije, jen když [path] v úložišti neleží: na Androidu ho
+     * počítá `realpath` přes `/proc/self/fd` a na úložišti FUSE může vrátit cestu jinde (pak by se
+     * velikost písmen neopravila). Pojistka: cesta s malými písmeny může být i správná, když se
+     * složka na disku tak opravdu jmenuje (`…/documents/projekty`).
+     */
+    fun realCasePath(path: String, storageRoot: String, canonical: String?, children: (String) -> List<String>?): String {
+        val root = normalizeAbsolute(storageRoot)
+        var normalized = normalizeAbsolute(path)
+        for (alias in SDCARD_ALIASES) {
+            if (normalized == alias || normalized.startsWith("$alias/")) {
+                normalized = root + normalized.substring(alias.length)
+                break
+            }
+        }
+        val inside = root == "/" || normalized == root || normalized.startsWith("$root/", ignoreCase = true)
+        val base =
+            when {
+                inside -> root + normalized.substring(minOf(root.length, normalized.length))
+                canonical != null -> normalizeAbsolute(canonical)
+                else -> normalized
+            }
+        return matchCase(base, root, children)
+    }
+
+    private val SDCARD_ALIASES = listOf("/sdcard", "/mnt/sdcard", "/storage/self/primary")
+
+    /**
      * Skutečná cesta souboru z adresy `content://`, když ji jde poznat: dokument poskytovatele
      * sdíleného úložiště (`primary:projekty/a.md`), nebo cesta obsahující [storageRoot]
      * (poskytovatelé souborů správců souborů). Jinak `null` (soubor se zkopíruje).

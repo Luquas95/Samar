@@ -65,8 +65,10 @@ data class EmbedRun(val start: Int, val end: Int, val path: String)
 /**
  * Callout `> [!druh] Titulek`: od začátku řádku hlavičky do konce posledního řádku těla;
  * [headerEnd] = konec řádku hlavičky, [kind] = druh malými písmeny (`note`, `warning`…).
+ * [nested] = hlavička vnořeného calloutu (`> > [!druh]`) v těle jiného: jen řádek hlavičky
+ * (kreslí se ikona, pozadí a pruh má vnější callout).
  */
-data class CalloutRun(val start: Int, val end: Int, val headerEnd: Int, val kind: String)
+data class CalloutRun(val start: Int, val end: Int, val headerEnd: Int, val kind: String, val nested: Boolean = false)
 
 /** Výskyt při hledání v poznámce. */
 data class MatchRun(val start: Int, val end: Int)
@@ -166,7 +168,7 @@ class HighlightSnapshot(
                 val task = info.task
                 if (task != null && valid(task.start, task.end)) tasks += TaskRun(task.start, task.end, task.checked)
             }
-            val callouts = calloutsOf(result, ::lineStart, ::lineEnd)
+            val callouts = calloutsOf(result, ::lineStart, ::lineEnd) + nestedCalloutsOf(text, result, ::lineStart, ::lineEnd)
             val blocks =
                 result.blocks.mapNotNull { block ->
                     if (block.startLine !in starts.indices || block.endLine < block.startLine) return@mapNotNull null
@@ -228,6 +230,27 @@ fun calloutsOf(result: HighlightResult, lineStart: (Int) -> Int, lineEnd: (Int) 
     return out
 }
 
+/** Hlavička vnořeného calloutu: aspoň dvě `>` a hned za nimi `[!druh]`. */
+private val NESTED_CALLOUT_HEADER = Regex("^[ \\t]*>[ \\t]*(?:>[ \\t]*)+\\[!([^\\]\\s]+)][+-]?")
+
+/**
+ * Hlavičky vnořených calloutů (`> > [!druh] Titulek`): jádro je hlásí jako řádky `callout-body`
+ * vnějšího calloutu, druh se proto pozná z textu řádku. Každá je jednořádkový [CalloutRun] s
+ * [CalloutRun.nested].
+ */
+fun nestedCalloutsOf(text: String, result: HighlightResult, lineStart: (Int) -> Int, lineEnd: (Int) -> Int): List<CalloutRun> {
+    val out = ArrayList<CalloutRun>()
+    for (info in result.lines) {
+        if (info.block != "callout-body") continue
+        val start = lineStart(info.line)
+        val end = lineEnd(info.line)
+        if (start !in 0..end || end > text.length) continue
+        val match = NESTED_CALLOUT_HEADER.find(text.subSequence(start, end)) ?: continue
+        out += CalloutRun(start, end, end, match.groupValues[1].lowercase(), nested = true)
+    }
+    return out
+}
+
 /** Barva calloutu podle druhu, stejně jako desktop (`callout_tone` v `samar-app`). */
 enum class CalloutTone { ACCENT, WARNING, ERROR, MUTED }
 
@@ -237,6 +260,26 @@ fun calloutTone(kind: String): CalloutTone =
         "danger", "error", "bug", "failure", "fail", "missing" -> CalloutTone.ERROR
         "quote", "cite" -> CalloutTone.MUTED
         else -> CalloutTone.ACCENT
+    }
+
+/** Ikona calloutu podle druhu (jako ikony Obsidianu, z dostupné sady Material). */
+enum class CalloutIcon { NOTE, INFO, TIP, SUCCESS, QUESTION, WARNING, FAILURE, DANGER, BUG, EXAMPLE, QUOTE, TODO, ABSTRACT }
+
+fun calloutIcon(kind: String): CalloutIcon =
+    when (kind.lowercase()) {
+        "info" -> CalloutIcon.INFO
+        "tip", "hint", "important" -> CalloutIcon.TIP
+        "success", "check", "done" -> CalloutIcon.SUCCESS
+        "question", "help", "faq" -> CalloutIcon.QUESTION
+        "warning", "caution", "attention" -> CalloutIcon.WARNING
+        "failure", "fail", "missing" -> CalloutIcon.FAILURE
+        "danger", "error" -> CalloutIcon.DANGER
+        "bug" -> CalloutIcon.BUG
+        "example" -> CalloutIcon.EXAMPLE
+        "quote", "cite" -> CalloutIcon.QUOTE
+        "todo" -> CalloutIcon.TODO
+        "abstract", "summary", "tldr" -> CalloutIcon.ABSTRACT
+        else -> CalloutIcon.NOTE
     }
 
 // --- Náhledy -------------------------------------------------------------------------------------

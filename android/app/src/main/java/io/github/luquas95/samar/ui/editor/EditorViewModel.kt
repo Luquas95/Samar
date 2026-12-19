@@ -706,6 +706,35 @@ class EditorViewModel(
         }
     }
 
+    /**
+     * Přepne úkol na řádku [line], který v textu začíná na [lineStart] (velká poznámka: jádru jde
+     * jen ten řádek, ne celý text). Stejná funkce jádra jako [toggleTaskAt] (datum dokončení,
+     * opakování); když se řádek mezitím změnil, nic se nestane.
+     */
+    fun toggleTaskInLine(lineStart: Int, line: String) {
+        val core = backend ?: return
+        if (!loaded) return
+        viewModelScope.launch {
+            val edit =
+                try {
+                    core.toggleTask(line, 0)
+                } catch (error: SamarException) {
+                    eventChannel.trySend(EditorEvent.Error(error))
+                    return@launch
+                } ?: return@launch
+            if (!source.text.hasLineAt(lineStart, line)) return@launch
+            applyKeepingSelection(edit.toChange().shifted(lineStart))
+        }
+    }
+
+    /** Odkaz na řádku [line] pod pozicí [offset] v řádku (velká poznámka); cíl vyřeší jádro. */
+    fun openLinkInLine(line: String, offset: Int) = openLinkSource(line, offset)
+
+    /** Holá adresa (velká poznámka): do prohlížeče. */
+    fun openUrl(url: String) {
+        eventChannel.trySend(EditorEvent.OpenUrl(url))
+    }
+
     fun toggleTaskAtCursor() = toggleTaskAt(source.selection.start)
 
     fun openLinkAtCursor() = openLinkAt(source.selection.start)
