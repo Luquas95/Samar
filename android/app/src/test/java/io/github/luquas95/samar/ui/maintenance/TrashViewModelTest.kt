@@ -69,6 +69,17 @@ class TrashViewModelTest {
         }
 
     @Test
+    fun obnovaPodJinymNazvemOhlasiPuvodniCestu() =
+        runTest(main.dispatcher) {
+            backend.restoredAs["projekty/a.md"] = "projekty/a 1.md"
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.restore(TrashItem("projekty/a.md"))
+            advanceUntilIdle()
+            assertEquals(TrashMessage.Restored("projekty/a 1.md", renamedFrom = "projekty/a.md"), vm.state.value.message)
+        }
+
+    @Test
     fun obnovaOhlasiCestuANacteZnovu() =
         runTest(main.dispatcher) {
             val vm = viewModel()

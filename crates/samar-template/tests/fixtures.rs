@@ -79,13 +79,15 @@ fn daily_template_uses_czech_dates_and_iso_week() {
         "{}",
         rendered.text
     );
+    // Týdenní a měsíční poznámka podle názvu: odkaz platí, ať jsou ve složce z nastavení
+    // (`Denní/Týdny`), nebo ve výchozím kořeni vaultu.
     assert!(
-        rendered.text.contains("[[Denní/Týdny/2026-W51|51]]"),
+        rendered.text.contains("[[2026-W51|51]]"),
         "{}",
         rendered.text
     );
     assert!(
-        rendered.text.contains("[[Denní/Měsíce/2026-12|prosinec]]"),
+        rendered.text.contains("[[2026-12|prosinec]]"),
         "{}",
         rendered.text
     );

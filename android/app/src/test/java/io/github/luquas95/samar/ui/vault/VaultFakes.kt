@@ -233,6 +233,11 @@ class FakeHistory : VaultHistory {
 class FakeFolders(override val storageRoot: String = "/storage/emulated/0") : LocalFolders {
     val dirs = sortedSetOf(storageRoot)
 
+    /** Skutečné cesty ([realPath]): uložená cesta → cesta na disku. */
+    val real = mutableMapOf<String, String>()
+
+    override suspend fun realPath(path: String): String = real[path] ?: path
+
     override fun isDirectory(path: String): Boolean = path in dirs
 
     override suspend fun list(path: String): List<FolderItem> {

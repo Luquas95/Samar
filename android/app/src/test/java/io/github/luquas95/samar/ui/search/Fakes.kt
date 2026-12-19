@@ -72,6 +72,16 @@ class FakeSearchSource(override val root: String = "/vault") : SearchSource {
         return searchHits(query).take(limit)
     }
 
+    /** Srovnání indexu s diskem: počet volání a co při něm „index“ zjistí. */
+    var syncs = 0
+    var onSync: () -> Unit = {}
+
+    override suspend fun syncIndex() {
+        syncs++
+        check("syncIndex")
+        onSync()
+    }
+
     override suspend fun backlinks(path: String): List<Backlink> {
         check("backlinks")
         return backlinks

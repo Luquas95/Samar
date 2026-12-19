@@ -15,6 +15,7 @@ object VaultPaths {
     private const val MAX_SUGGESTED = 60
     private val FORBIDDEN = setOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
     private val NUMBERED = Regex("^(.*) (\\d{1,6})$")
+    private val CASE_INSENSITIVE_ROOTS = listOf("/storage", "/sdcard", "/mnt/sdcard")
 
     /** Autorita poskytovatele dokumentů sdíleného úložiště Androidu. */
     const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
@@ -119,12 +120,59 @@ object VaultPaths {
         return "/" + parts.joinToString("/")
     }
 
-    /** Cesta souboru [absolute] relativně k vaultu [root]; `null` = mimo vault (nebo kořen sám). */
-    fun relativeToVault(root: String, absolute: String): String? {
+    /**
+     * Cesta souboru [absolute] relativně k vaultu [root]; `null` = mimo vault (nebo kořen sám).
+     * S [ignoreCase] se kořen porovná bez ohledu na velikost písmen (sdílené úložiště Androidu
+     * je nerozlišuje, `Documents` a `documents` je táž složka); relativní část zůstane, jak je
+     * v [absolute].
+     */
+    fun relativeToVault(root: String, absolute: String, ignoreCase: Boolean = false): String? {
         val base = normalizeAbsolute(root)
         val target = normalizeAbsolute(absolute)
         if (base == "/") return target.removePrefix("/").ifEmpty { null }
-        return if (target.startsWith("$base/")) target.substring(base.length + 1).ifEmpty { null } else null
+        return if (target.startsWith("$base/", ignoreCase = ignoreCase)) {
+            target.substring(base.length + 1).ifEmpty { null }
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Cesta leží ve sdíleném úložišti Androidu (vnitřní úložiště i karty pod `/storage`, odkaz
+     * `/sdcard`), kde souborový systém nerozlišuje velikost písmen.
+     */
+    fun isCaseInsensitiveStorage(path: String): Boolean {
+        val normalized = normalizeAbsolute(path)
+        return CASE_INSENSITIVE_ROOTS.any { normalized == it || normalized.startsWith("$it/") }
+    }
+
+    /**
+     * [path] se skutečnou velikostí písmen složek a souborů pod [base]: každá část cesty se
+     * porovná s výpisem nadřazené složky ([children], `null` = nejde vypsat) a při neshodě
+     * nahradí položkou shodnou bez ohledu na velikost písmen. Část bez protějšku zůstane,
+     * jak je; cesta mimo [base] se jen normalizuje.
+     */
+    fun matchCase(path: String, base: String, children: (String) -> List<String>?): String {
+        val root = normalizeAbsolute(base)
+        val target = normalizeAbsolute(path)
+        val rest =
+            when {
+                target == root -> return target
+                root == "/" -> target.removePrefix("/")
+                target.startsWith("$root/") -> target.substring(root.length + 1)
+                else -> return target
+            }
+        var current = root
+        for (segment in rest.split('/')) {
+            val names = children(current)
+            val actual =
+                when {
+                    names == null || segment in names -> segment
+                    else -> names.firstOrNull { it.equals(segment, ignoreCase = true) } ?: segment
+                }
+            current = if (current == "/") "/$actual" else "$current/$actual"
+        }
+        return current
     }
 
     /**

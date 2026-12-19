@@ -213,6 +213,14 @@ class EditorCommandsTest {
             controller.save("z", overwrite = true)
             assertEquals(listOf<Pair<String?, String>>("x" to "y", null to "z"), calls)
         }
+
+    @Test
+    fun missingFileErrorsAreRecognized() {
+        assertTrue(isMissingFile(SamarException(ErrorCode.NOT_FOUND, "Poznámka „a.md“ neexistuje.")))
+        assertTrue(isMissingFile(SamarException(ErrorCode.IO, "/vault/a.md: No such file or directory")))
+        assertFalse(isMissingFile(SamarException(ErrorCode.IO, "Disk je plný.")))
+        assertFalse(isMissingFile(SamarException(ErrorCode.INVALID_FILE, "Soubor není UTF-8.")))
+    }
 }
 
 private class MemoryFiles : NoteFiles {

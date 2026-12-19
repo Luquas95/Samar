@@ -18,6 +18,9 @@ class FakeMaintenanceBackend(override val root: String = "/vault") : Maintenance
     val calls = mutableListOf<String>()
     var failWith: ErrorCode? = null
 
+    /** Obnova pod jiným názvem (obsazená cesta): původní cesta → výsledná. */
+    val restoredAs = mutableMapOf<String, String>()
+
     private fun check() {
         failWith?.let { throw SamarException(it, "selhalo") }
     }
@@ -32,7 +35,7 @@ class FakeMaintenanceBackend(override val root: String = "/vault") : Maintenance
         calls += "restore:$path"
         check()
         trash.removeAll { it.path == path }
-        return path
+        return restoredAs[path] ?: path
     }
 
     override suspend fun purgeTrashed(path: String?) {
@@ -50,7 +53,7 @@ class FakeMaintenanceBackend(override val root: String = "/vault") : Maintenance
         calls += "restoreOrphan:$path"
         check()
         orphans.removeAll { it.path == path }
-        return path
+        return restoredAs[path] ?: path
     }
 
     override suspend fun forgetHistory(path: String) {

@@ -24,6 +24,10 @@ data class SearchState(
     /** Poznámka se chystá otevřít (dohledává se řádek úryvku). */
     val opening: Boolean = false,
     val open: OpenRequest? = null,
+    /** Výsledků je tolik, kolik je limit: shod může být víc („prvních 100“). */
+    val limited: Boolean = false,
+    /** Výsledek, jehož poznámka mezitím zmizela z disku (odebral se ze seznamu); do dalšího hledání. */
+    val removed: String? = null,
 ) {
     val tooShort: Boolean get() = query.isNotBlank() && query.trim().length < SearchController.MIN_LENGTH
 
@@ -44,6 +48,9 @@ class SearchController(
 ) {
     private val runner = LatestRunner(scope)
     private var openJob: Job? = null
+
+    /** Poznámky, které se ukázaly jako smazané mimo aplikaci; index je může ještě chvíli vracet. */
+    private val missing = HashSet<String>()
     private val mutableState = MutableStateFlow(SearchState(query = initialQuery))
 
     val state: StateFlow<SearchState> = mutableState.asStateFlow()
@@ -66,7 +73,11 @@ class SearchController(
         submit(query, immediate = true)
     }
 
-    fun refresh() = submit(mutableState.value.query, immediate = true)
+    /**
+     * Tlačítko Obnovit: nejdřív srovná index s diskem (stejně jako strom při návratu do aplikace
+     * a tažení dolů), aby se našly i poznámky založené nebo změněné mimo aplikaci, pak hledá znovu.
+     */
+    fun refresh() = submit(mutableState.value.query, immediate = true, syncIndex = true)
 
     /** Klepnutí na dotaz z historie. */
     fun useHistory(query: String) {
@@ -95,7 +106,16 @@ class SearchController(
         mutableState.update { it.copy(opening = true) }
         openJob =
             scope.launch {
-                val text = source()?.readFileText(hit.path)
+                val vault = source()
+                val text = vault?.readFileText(hit.path)
+                if (text == null && vault != null && vault.existingNotes(listOf(hit.path)).isEmpty()) {
+                    // Smazaná mimo aplikaci (index o tom ještě neví): neotevírat, odebrat z výsledků.
+                    missing += hit.path
+                    mutableState.update { state ->
+                        state.copy(opening = false, hits = state.hits?.filter { it.path != hit.path }, removed = hit.path)
+                    }
+                    return@launch
+                }
                 val line = text?.let { lineOfSnippet(it, hit.snippet) }
                 mutableState.update { it.copy(opening = false, open = OpenRequest(hit.path, line)) }
             }
@@ -105,6 +125,7 @@ class SearchController(
     fun onOpened() {
         mutableState.update { it.copy(open = null) }
     }
+
 
     private fun rememberQuery(query: String) {
         if (query.trim().length < MIN_LENGTH) return
@@ -119,26 +140,43 @@ class SearchController(
         mutableState.update { it.copy(history = history.recentQueries(vault.root)) }
     }
 
-    private fun submit(query: String, immediate: Boolean) {
+    private fun submit(query: String, immediate: Boolean, syncIndex: Boolean = false) {
         if (query.trim().length < MIN_LENGTH) {
             runner.cancel()
-            mutableState.update { it.copy(loading = false, hits = null, error = null) }
+            mutableState.update { it.copy(loading = false, hits = null, error = null, limited = false, removed = null) }
+            if (syncIndex) runner.launchLatest { source()?.let { syncQuietly(it) } }
             return
         }
-        mutableState.update { it.copy(loading = true) }
+        mutableState.update { it.copy(loading = true, removed = null) }
         runner.launchLatest(if (immediate) 0 else debounceMillis) {
             val vault = source()
             if (vault == null) {
                 finish(query) { it.copy(loading = false, hits = null, error = LoadError.NoVault) }
                 return@launchLatest
             }
+            if (syncIndex) syncQuietly(vault)
             try {
-                val hits = vault.search(query.trim(), limit)
-                finish(query) { it.copy(loading = false, hits = hits, error = null) }
+                val found = vault.search(query.trim(), limit)
+                val hits = if (missing.isEmpty()) found else found.filter { it.path !in missing }
+                finish(query) { it.copy(loading = false, hits = hits, error = null, limited = found.size >= limit) }
             } catch (error: SamarException) {
                 finish(query) { it.copy(loading = false, hits = null, error = LoadError.Core(error)) }
             }
         }
+    }
+
+    /**
+     * Srovná index s diskem (jádro běží mimo hlavní vlákno, [SearchSource.syncIndex]). Chyba
+     * srovnání hledání nezastaví: hledá se v indexu, jaký je. Poznámky, které se mezitím na disk
+     * vrátily (stejná cesta založená znovu), přestanou být skryté jako smazané.
+     */
+    private suspend fun syncQuietly(vault: SearchSource) {
+        try {
+            vault.syncIndex()
+        } catch (error: SamarException) {
+            return
+        }
+        if (missing.isNotEmpty()) missing.removeAll(vault.existingNotes(missing.toList()).toSet())
     }
 
     private inline fun finish(query: String, change: (SearchState) -> SearchState) {

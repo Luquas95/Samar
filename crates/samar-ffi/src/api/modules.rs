@@ -128,6 +128,12 @@ mod tests {
         assert!(
             state_of(&vault, module_ids::CALENDAR) && state_of(&vault, module_ids::DAILY_NOTES)
         );
+        // Výchozí stav se do nastavení vaultu nezapisuje: po návratu tam žádný modul není.
+        let config = std::fs::read_to_string(vault.state.vault.config_file()).expect("nastavení");
+        assert!(
+            !config.contains("daily-notes") && !config.contains("calendar"),
+            "{config}"
+        );
         assert_eq!(
             set_module(&vault.state, "neznámý", true, false)
                 .expect("modul")

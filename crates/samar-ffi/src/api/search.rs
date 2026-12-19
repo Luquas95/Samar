@@ -49,8 +49,24 @@ pub fn quick_switch(state: &VaultState, query: &str, limit: usize) -> FfiResult<
 
 /// `search()`: fulltext přes názvy a obsah (předpony slov, bez diakritiky; při málo shodách
 /// i překlepy).
+/// Poznámky smazané mimo aplikaci (index je ještě nesrovnal) se nevrací a z indexu se rovnou
+/// odstraní; pak se hledá znovu, aby se doplnil počet výsledků.
 pub fn search(state: &VaultState, query: &str, limit: usize) -> FfiResult<Vec<SearchHitDto>> {
-    let hits = lock(&state.index).search(query, limit)?;
+    let mut index = lock(&state.index);
+    let mut hits = index.search(query, limit)?;
+    let missing: Vec<String> = hits
+        .iter()
+        .filter(|hit| !state.vault.root().join(&hit.path).is_file())
+        .map(|hit| hit.path.clone())
+        .collect();
+    if !missing.is_empty() {
+        for path in &missing {
+            let _ = index.remove_file(path);
+        }
+        hits = index.search(query, limit)?;
+        hits.retain(|hit| !missing.contains(&hit.path));
+    }
+    drop(index);
     Ok(hits
         .into_iter()
         .map(|hit| SearchHitDto {
@@ -88,5 +104,17 @@ mod tests {
         let hits = search(&vault.state, "kocka", 10).expect("fulltext");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].path, "a.md");
+    }
+
+    #[test]
+    fn notes_deleted_outside_the_app_are_not_found() {
+        let vault = TestVault::new(&[("a.md", "kočka"), ("b.md", "kočka")]);
+        crate::api::vault::sync_index(&vault.state, false).expect("index");
+        std::fs::remove_file(vault.path("a.md")).expect("smazání mimo aplikaci");
+        let hits = search(&vault.state, "kocka", 10).expect("fulltext");
+        let paths: Vec<&str> = hits.iter().map(|hit| hit.path.as_str()).collect();
+        assert_eq!(paths, ["b.md"]);
+        // Z indexu zmizela i natrvalo.
+        assert_eq!(search(&vault.state, "kocka", 10).expect("znovu").len(), 1);
     }
 }

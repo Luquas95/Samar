@@ -77,6 +77,11 @@ fun TasksScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val openNote by rememberUpdatedState(onOpenNote)
     val snackbar = remember { SnackbarHostState() }
+    // Stálé instance: odkazy `viewModel::toggle` vytvořené v obsahu LazyColumn by byly při každé
+    // změně stavu nové a všechny viditelné řádky by se překreslily.
+    val onToggle = remember(viewModel) { { task: Task -> viewModel.toggle(task) } }
+    val onOpen = remember(viewModel) { { task: Task -> viewModel.open(task) } }
+    val onRetry = remember(viewModel) { { viewModel.refresh() } }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -159,7 +164,7 @@ fun TasksScreen(
                     Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         ProgressLine(state.loading)
                         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                            results(state, viewModel::toggle, viewModel::open, viewModel::refresh)
+                            results(state, onToggle, onOpen, onRetry)
                         }
                     }
                 }
@@ -199,7 +204,7 @@ fun TasksScreen(
                                 }
                             }
                         }
-                        results(state, viewModel::toggle, viewModel::open, viewModel::refresh)
+                        results(state, onToggle, onOpen, onRetry)
                     }
                 }
             }
@@ -358,11 +363,12 @@ private fun LazyListScope.results(
     val today = state.today
     result.groups.forEachIndexed { groupIndex, group ->
         if (group.names.isNotEmpty()) {
-            item(key = "group-$groupIndex") {
+            item(key = "group-$groupIndex", contentType = "group") {
                 GroupHeader(group.names, group.tasks.size, showCount = !result.hideCount)
             }
         }
-        items(group.tasks, key = { task -> "task-$groupIndex-${task.path}-${task.line}" }) { task ->
+        // Jeden typ obsahu pro úkoly: rolování znovu použije kompozice řádků místo nových.
+        items(group.tasks, key = { task -> "task-$groupIndex-${task.path}-${task.line}" }, contentType = { "task" }) { task ->
             TaskRow(
                 task = task,
                 statuses = state.statuses,

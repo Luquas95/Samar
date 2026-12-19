@@ -172,9 +172,66 @@ class MarkdownEditsTest {
     }
 
     @Test
+    fun wikilinkInsideWordWrapsTheWord() {
+        // „aa mi|d05 zz“: slovo se nerozdělí, obalí se celé (jako Tučně), kurzor před `]]`.
+        val text = "aa mid05 zz"
+        val change = insertWikilink(text, 5, 5)
+        assertEquals(TextChange(3, 8, "[[mid05]]", 10), change)
+        assertEquals("aa [[mid05]] zz", change.result(text))
+    }
+
+    @Test
     fun tagAddsSpaceAndJoinsWords() {
-        assertEquals(TextChange(3, 3, " #", 5), insertTag("abc", 3, 3))
+        assertEquals(TextChange(2, 2, "#", 3), insertTag("a ", 2, 2))
         assertEquals(TextChange(2, 10, "#big-idea", 11), insertTag("a big idea", 2, 10))
+    }
+
+    @Test
+    fun tagInsideWordTagsTheWord() {
+        // „aa mi|d06 zz“ → „aa #mid06 zz“ (dřív „aa mi #d06 zz“), kurzor za slovem.
+        val text = "aa mid06 zz"
+        val change = insertTag(text, 5, 5)
+        assertEquals(TextChange(3, 3, "#", 9), change)
+        assertEquals("aa #mid06 zz", change.result(text))
+        // Na konci slova taky (shodně s výběrem slova).
+        assertEquals("#abc", insertTag("abc", 3, 3).result("abc"))
+        // Slovo, které už tagem je, se nezdvojí.
+        assertEquals("#abc", insertTag("#abc", 2, 2).result("#abc"))
+    }
+
+    @Test
+    fun indentRestartsNumberingOfNestedList() {
+        val text = "1. n1\n2. n2\n3. n3"
+        val change = indentLines(text, text.length, text.length, "\t")
+        assertEquals("1. n1\n2. n2\n\t1. n3", change.result(text))
+        // Kurzor zůstane na konci řádku (číslo se zkrátilo stejně dlouhým).
+        assertEquals(text.length + 1, change?.selectionStart)
+    }
+
+    @Test
+    fun indentContinuesNumberingOfExistingNestedList() {
+        val text = "1. a\n\t1. b\n2. c"
+        assertEquals("1. a\n\t1. b\n\t2. c", indentLines(text, text.length, text.length, "\t").result(text))
+    }
+
+    @Test
+    fun outdentContinuesNumberingOfParentLevel() {
+        val text = "1. n1\n2. n2\n\t1. n3\n\t2. n4"
+        assertEquals("1. n1\n2. n2\n\t1. n3\n3. n4", outdentLines(text, text.length, text.length, 4).result(text))
+    }
+
+    @Test
+    fun indentOfSeveralItemsNumbersThemInOrder() {
+        val text = "1. a\n2. b\n3. c"
+        assertEquals("1. a\n\t1. b\n\t2. c", indentLines(text, 5, text.length, "\t").result(text))
+    }
+
+    @Test
+    fun enterOnEmptyNestedNumberedItemContinuesParentNumbering() {
+        // „\t2. “ prázdná vnořená položka + Enter → o úroveň výš jako 3. (ne 2.).
+        val text = "1. n1\n2. n2\n\t1. n3\n\t2. \n"
+        val change = continueListAfterNewline(text, text.length)
+        assertEquals("1. n1\n2. n2\n\t1. n3\n3. ", change.result(text))
     }
 
     // --- Řádky výběru ---

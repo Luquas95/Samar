@@ -57,6 +57,9 @@ interface EditorBackend : NoteFiles {
     /** Volby editoru (`[editor] indent`, `wrap`, `autosave-delay`) ze sloučeného nastavení. */
     suspend fun editorOptions(): EditorOptions
 
+    /** Složka pro novou poznámku (`[new-notes]`, FFI `newNoteFolder`); [current] = zdrojová poznámka. */
+    suspend fun newNoteFolder(current: String?): String
+
     suspend fun highlight(text: String): HighlightResult
 
     suspend fun completionAt(text: String, cursor: Int): Completion?
@@ -116,6 +119,8 @@ class VaultEditorBackend(private val vault: VaultRepository) : EditorBackend {
             // Vault zavřený nebo nečitelné nastavení: výchozí hodnoty (jako desktop bez config.toml).
             EditorOptions()
         }
+
+    override suspend fun newNoteFolder(current: String?): String = vault.newNoteFolder(current)
 
     override suspend fun highlight(text: String): HighlightResult = CoreTools.highlight(text)
 

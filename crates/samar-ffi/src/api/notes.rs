@@ -7,7 +7,7 @@
 use samar_core::{Conflict, External, NoteSession, SaveError};
 
 use crate::dto::{CreatedNote, NoteContent, RenamePlanDto, RenameResult, SaveResult};
-use crate::error::{FfiError, FfiResult};
+use crate::error::{ErrorCode, FfiError, FfiResult};
 use crate::handle::{VaultState, lock};
 
 fn require_note_path(path: &str) -> FfiResult<()> {
@@ -31,8 +31,20 @@ pub(crate) fn moved_path(path: &str, from: &str, to: &str) -> Option<String> {
 }
 
 /// `readNote()`: přečte poznámku a zapamatuje si její obsah pro hlídání změn.
+/// Neexistující poznámka (třeba smazaná mimo aplikaci) je chyba `not_found` s českou zprávou
+/// a z indexu se rovnou odstraní, aby ji hledání dál nenabízelo.
 pub fn read(state: &VaultState, path: &str) -> FfiResult<NoteContent> {
-    let (session, text) = NoteSession::open(&state.vault, path)?;
+    let (session, text) = NoteSession::open(&state.vault, path).map_err(|error| {
+        let error = FfiError::from(error);
+        if error.code != ErrorCode::NotFound {
+            return error;
+        }
+        let _ = lock(&state.index).remove_file(path);
+        FfiError::new(
+            ErrorCode::NotFound,
+            format!("Poznámka „{path}“ neexistuje (smazaná nebo přesunutá mimo aplikaci)."),
+        )
+    })?;
     let format = session.format();
     lock(&state.sessions).insert(path.to_owned(), session);
     Ok(NoteContent {
@@ -137,6 +149,9 @@ pub fn rename(
         state.vault.rename(from, to)?;
         Vec::new()
     };
+    // Historie verzí jde s poznámkou (i s celou složkou) jako na desktopu, jinak by se po
+    // přejmenování ztratila. Přejmenování samo už proběhlo, chyba historie ho nevrací.
+    let _ = samar_core::history::move_history(&state.vault, from, to);
     {
         let mut sessions = lock(&state.sessions);
         let moved: Vec<(String, String)> = sessions
@@ -210,5 +225,40 @@ mod tests {
         );
         assert_eq!(moved_path("X/y.md", "X", "Z"), Some("Z/y.md".to_owned()));
         assert_eq!(moved_path("Xy.md", "X", "Z"), None);
+    }
+
+    #[test]
+    fn a_missing_note_is_not_found_with_a_czech_message() {
+        let vault = TestVault::new(&[("a.md", "A")]);
+        let error = read(&vault.state, "Smazaná.md").expect_err("neexistuje");
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert!(error.message.contains("„Smazaná.md“ neexistuje"));
+    }
+
+    /// Založí jednu verzi historie poznámky `path`.
+    fn add_snapshot(vault: &TestVault, path: &str) {
+        let dir = vault.path(&format!(".samar/history/{path}"));
+        std::fs::create_dir_all(&dir).expect("složka historie");
+        std::fs::write(dir.join("2026-01-01T10-00-00.md"), "stará").expect("verze");
+    }
+
+    #[test]
+    fn renaming_and_moving_keeps_the_version_history() {
+        let vault = TestVault::new(&[("a.md", "A"), ("Složka/b.md", "B")]);
+        add_snapshot(&vault, "a.md");
+        add_snapshot(&vault, "Složka/b.md");
+        let history = |path: &str| samar_core::history::snapshots(&vault.state.vault, path).len();
+
+        rename(&vault.state, "a.md", "c.md", false).expect("přejmenování");
+        assert_eq!(history("a.md"), 0);
+        assert_eq!(history("c.md"), 1);
+
+        rename(&vault.state, "c.md", "Složka/c.md", true).expect("přesun");
+        assert_eq!(history("Složka/c.md"), 1);
+
+        rename(&vault.state, "Složka", "Jiná", true).expect("přesun složky");
+        assert_eq!(history("Jiná/b.md"), 1);
+        assert_eq!(history("Jiná/c.md"), 1);
+        assert_eq!(history("Složka/b.md"), 0);
     }
 }

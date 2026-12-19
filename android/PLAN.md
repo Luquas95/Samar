@@ -129,6 +129,84 @@ nepouští, PDF ho vykreslí); zaškrtávátka ve čtení se po některých pře
 emoji ✅ (příčina nenalezena, funkčně bez vlivu); sbalitelný callout se po překreslení stránky
 (např. zaškrtnutí úkolu) zase sbalí.
 
+### Třetí test na telefonu: hloubkový test (2026-12-18 v noci), opravy v Kotlinu
+
+Opraveno v kódu, **na telefonu zatím neověřeno** (sestavení a ověření proběhne najednou):
+
+- **A1 zamrzání velké poznámky (#277, kritické).** První pokus (pole s výškou okna a vlastním
+  posunem) na telefonu selhal a rolování zhoršil (10 000 řádků: v klidu s kurzorem snímky
+  1,6–4,4 s, psaní 6–15 s na znak a ANR, rolování p50 650 ms; 110 kB pole „zamrzlo“ ve výšce
+  s klávesnicí). Skutečné příčiny podle kódu knihoven (foundation a ui-text 1.13.1):
+  - `TextAndroidCanvas.getClipBounds` vrací výšku `Int.MAX_VALUE`, takže `Layout.draw` kreslí
+    **vždy všechny řádky** textu. Každé překreslení vrstvy pole (bliknutí kurzoru, výběr, znak, a
+    u vnitřního posunu každý krok posunu) tak stojí čas úměrný celé poznámce.
+  - Vnitřní `Box` pole má `propagateMinConstraints = true` a `measureVerticalScroll` mění jen
+    `maxHeight`, takže výška pole (`Modifier.height(výška okna)`) šla jako `minHeight` až do
+    `TextFieldLayoutStateCache`, která porovnává celé `Constraints`. Každá změna výšky okna
+    (animace klávesnice přes `safeDrawingPadding`, lišty) znamenala novou sazbu celého textu.
+  - Compose při každé změně textu sází celý text jedním `StaticLayout` (551 kB ~3 s).
+
+  Oprava: pole je zase vysoké jako text uvnitř `verticalScroll` (posun jen posouvá vrstvu,
+  omezení sazby nezávisí na výšce okna), nad 5 000 znaků kurzor nebliká (bliknutí kreslí celý
+  text) a náhledy čtou rozložení, jen když nějaké jsou. Poznámka nad 25 000 znaků
+  (`LARGE_NOTE_CHARS`, odhad z měření ~3,5 ms na 1 000 znaků) se otevře v **režimu velké
+  poznámky**: platformní `EditText` (`DynamicLayout` přesazuje jen změněný odstavec a kreslí jen
+  viditelné řádky) nad `Editable` ve ViewModelu (`PlatformTextSource`, rozhraní
+  `EditorTextSource` s implementací pro pole Compose). Text se do pole nastaví jednou, změny hlásí
+  sledovač v textu (jen počítadlo a změněný úsek pro vlastní historii Zpět/Znovu), celý text se
+  kopíruje jen při uložení a akcích. Lišta upravuje výřez kolem výběru (`applyToolInWindow`, 200
+  řádků před a 3 za výběrem), Enter v seznamu pokračuje stejně. Funguje: ukládání a konflikt,
+  Zpět/Znovu (vlastní historie, psaní ve slově jako jeden krok), hledání a nahrazení (počet
+  výskytů mimo hlavní vlákno), skok z osnovy a hledání, obnovení pozice a posunu, informace
+  (počty mimo hlavní vlákno), čtení. Nefunguje (záměrně, prostý text): zvýraznění, náhledy,
+  callouty, klepnutí na odkaz, tag a zaškrtávátko, doplňování, panel vlastností. Systémová
+  kontrola pravopisu je v poli vypnutá (tisíce rozpětí), návrhy klávesnice zůstávají. Při
+  otevření se ukáže hláška „Velká poznámka: zjednodušený editor“. Ověřeno na telefonu (2. kolo):
+  psaní, klid a posun bez sekundových snímků (p90 ~20 ms), bez ztráty znaků.
+  Zbývalo: otevření 10 000 řádků zamrzlo hlavní vlákno ~15 s (sazba `DynamicLayout` ~2 s se
+  opakovala), návrat ze čtení totéž. Opraveno (**na telefonu neověřeno**): vlastnosti ovlivňující
+  sazbu se nastaví na prázdné pole, text se vloží až po jeho rozvržení v konečné šířce (pole má
+  rozměr rodiče, takže výška ani klávesnice sazbu nevyvolají), rychlejší lámání řádků (`SIMPLE`,
+  bez dělení slov), vzhled se nastavuje znovu jen při skutečné změně; mezitím je vidět „Načítá se“.
+  Pole zůstává při čtení skryté (návrat bez nové sazby, pozice zůstane). Každou sazbu zapíše
+  logcat (`SamarLargeNote`). Dále: pojistka prvního klepnutí (fokus a klávesnice), posun prstem
+  už nepřesouvá kurzor na viditelný řádek, aktuální výskyt hledání má jedno zvýrazňující rozpětí.
+- **A2 ztráta znaku** při psaní do velké poznámky: vzniká, když hlavní vlákno stojí sekundy
+  (klávesnice posílá úpravy proti staršímu stavu, část skončí v okně ANR). V režimu velké poznámky
+  ověřeno na telefonu: beze ztráty.
+- **B1** zaškrtávátko v editoru reaguje jen na klepnutí ve vlastním řádku (plocha svisle bez
+  přesahu, do stran 12 dp).
+- **E1** zdrojová poznámka dvakrát v historii Zpět: příčina nepotvrzená; přidány pojistky
+  (otevírání odkazu neběží dvakrát souběžně, poznámka, která už je nahoře, se znovu nepřidá).
+- **E2** odkaz jde po návratu Zpět znovu otevřít, i když v něm zůstal kurzor.
+- **C1** smazaná poznámka ve fulltextu: klepnutí ji odebere z výsledků s českou hláškou, další
+  hledání ji neukáže; chybějící soubor v editoru česky místo „No such file or directory“.
+- **B2** číslovaný seznam se po Odsadit/Zmenšit odsazení a po Enteru na prázdné vnořené položce
+  přečísluje podle úrovně.
+- Drobnosti: „Prvních 100 výsledků“ na limitu hledání; odkaz a tag z lišty uprostřed slova obalí
+  slovo; neexistující odkaz `[[…]]` je v editoru tlumený; nový soubor z odkazu podle umístění
+  nových poznámek (`newNoteFolder`); vlastní stavy `[/] [-] [?]` mají v editoru vlastní barvu;
+  světlá barva textu (`#f9e2af`) se ve světlém tématu ztmaví; neotevřená poznámka ukazuje
+  „Neotevřeno“ a skryje akce; závoj spodního panelu „Zavřít panel“; J1 soubor uvnitř vaultu
+  z `VIEW` se otevře (porovnání cest bez ohledu na velikost písmen pod `/storage`); skutečná
+  velikost písmen cesty vaultu; chybová hláška Nastavení se posune nad klávesnici; čipy Kalendáře
+  se zalomí; rozdíl verzí sbalí nezměněné úseky (kontext 3 řádky); obnova z koše pod jiným jménem
+  to ohlásí; text úkolů v přehledu bez syrového Markdownu; zaškrtávátka ve čtení kreslí CSS (ne
+  systémový checkbox, který vypadal jako emoji); rozbalený callout ve čtení zůstane rozbalený po
+  překreslení; řádky stromu a přehledu úkolů s `contentType` a bez zbytečných výpočtů.
+
+Zbývá (nejde opravit jen v Kotlinu nebo bez větší práce):
+
+- Bez zalamování se řádek s 20 000 znaky stejně zalomí: Compose omezuje šířku rozvržení
+  (`Constraints`), řádek širší než asi 262 000 px se zalomí.
+- Odsazení tabulátorem je úzké: Android má pevné zarážky tabulátoru (20 px) a Compose je nedovolí
+  změnit; náprava by chtěla nahradit tabulátor ve výstupu pole širším místem s převodem pozic.
+- Callouty v editoru bez ikony: v okraji pole na ni není místo (pruh a podklad zůstávají).
+- Značka bloku `^id` ve vložené poznámce a syrové HTML ve čtení: HTML sestavuje jádro
+  (`readingHtml`), řeší se v balíku R.
+- E3 (`[[Odkazy]]` vede na kořenovou poznámku místo stejné složky) a řazení stromu podle češtiny
+  jsou v jádře.
+
 Práce se dělí na **balík R** (Rust) a **balíky A–E** (Kotlin). Balíky vlastní **disjunktní
 soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.
 

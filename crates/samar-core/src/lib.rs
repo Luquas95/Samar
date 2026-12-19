@@ -7,6 +7,7 @@
 mod atomic;
 pub mod attachments;
 mod autosave;
+pub mod collate;
 pub mod deleted;
 mod document;
 mod emoji;
@@ -38,6 +39,7 @@ mod watch;
 
 pub use atomic::write_atomic;
 pub use autosave::Autosave;
+pub use collate::{compare_names, compare_paths};
 pub use document::DocumentKind;
 pub use emoji::{EmojiHit, search_emoji};
 pub use error::VaultError;

@@ -97,7 +97,10 @@ class VaultPickerViewModel(
         state.update { it.copy(opening = path) }
         viewModelScope.launch {
             try {
-                val vault = session.open(path)
+                // Uloženou cestu (i starou, např. s malým `documents`) srovnat se skutečnou.
+                val real = folders.realPath(path)
+                val vault = session.open(real)
+                if (real != path) history.removeRecent(path)
                 history.addRecent(vault.root)
                 history.last = vault.root
                 state.update { it.copy(opening = null, openedRoot = vault.root, recent = loadRecent()) }

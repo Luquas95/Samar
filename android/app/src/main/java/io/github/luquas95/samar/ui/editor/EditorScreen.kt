@@ -51,11 +51,13 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -64,6 +66,7 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -204,8 +207,9 @@ private fun copyToCache(context: android.content.Context, uri: Uri): File? =
         null
     }
 
-/** Text chyby jádra s radou ([hintOf]). */
+/** Text chyby jádra s radou ([hintOf]); chybějící soubor česky, ne syrovou hláškou systému. */
 private fun errorText(context: android.content.Context, error: SamarException): String {
+    if (isMissingFile(error)) return context.getString(R.string.editor_error_missing)
     val hint = hintOf(error)?.let { context.getString(it) }
     return if (hint == null) error.message.orEmpty() else "${error.message.orEmpty()} $hint"
 }
@@ -291,23 +295,33 @@ internal fun EditorScreen(
         runCommand(cmd)
     }
 
-    // Plán vykreslení: počítá se ze stavu textu, výběru, zvýraznění, hledání a výšek náhledů.
+    // Plán vykreslení ve dvou krocích: úseky zvýraznění posunuté na aktuální text (jen při změně
+    // textu, zvýraznění nebo hledání) a místa pro náhledy podle kurzoru (levné, při pohybu
+    // kurzoru se úseky nepřepočítávají a porovnání plánů projde stejné seznamy).
+    val textPlan =
+        remember(viewModel) {
+            derivedStateOf {
+                val text = viewModel.textState.text.toString()
+                val find = viewModel.find
+                val matches = if (find.open) findMatches(text, find.query, find.options) else emptyList()
+                buildTextPlan(
+                    text = text,
+                    snapshot = viewModel.highlight,
+                    matches = matches,
+                    currentMatch = if (find.current in matches.indices) find.current else -1,
+                )
+            }
+        }
     val plan =
         remember(viewModel, defaultPreviewHeight) {
             derivedStateOf(structuralEqualityPolicy()) {
-                val text = viewModel.textState.text.toString()
                 val selection = viewModel.textState.selection
-                val find = viewModel.find
-                val matches = if (find.open) findMatches(text, find.query, find.options) else emptyList()
-                buildRenderPlan(
-                    text = text,
-                    snapshot = viewModel.highlight,
+                withPreviewSlots(
+                    base = textPlan.value,
                     selStart = selection.min,
                     selEnd = selection.max,
                     heights = heights.toMap(),
                     defaultHeightPx = defaultPreviewHeight,
-                    matches = matches,
-                    currentMatch = if (find.current in matches.indices) find.current else -1,
                     diagrams = currentFeatures.mermaid,
                     formulas = currentFeatures.math,
                 )
@@ -384,11 +398,22 @@ internal fun EditorScreen(
         currentNavigation.back()
     }
 
-    BackHandler(enabled = ui.reading && !viewModel.find.open && ui.completion == null && !ui.outlineOpen) { viewModel.toggleReading() }
-    BackHandler(enabled = viewModel.find.open || ui.completion != null) {
-        if (ui.completion != null) viewModel.dismissCompletion() else viewModel.closeFind()
+    val backAction =
+        editorBackAction(
+            reading = ui.reading,
+            findOpen = viewModel.find.open,
+            completionShown = ui.completion != null,
+            outlineOpen = ui.outlineOpen,
+        )
+    BackHandler(enabled = backAction != EditorBackAction.NONE) {
+        when (backAction) {
+            EditorBackAction.DISMISS_COMPLETION -> viewModel.dismissCompletion()
+            EditorBackAction.CLOSE_FIND -> viewModel.closeFind()
+            EditorBackAction.LEAVE_READING -> viewModel.toggleReading()
+            EditorBackAction.LEAVE -> leave()
+            EditorBackAction.NONE -> Unit
+        }
     }
-    BackHandler(enabled = !ui.reading && !viewModel.find.open && ui.completion == null) { leave() }
 
     val actions =
         remember(viewModel) {
@@ -403,6 +428,21 @@ internal fun EditorScreen(
             )
         }
 
+    // Informace o poznámce: u velké poznámky se počty počítají mimo hlavní vlákno z jedné kopie
+    // textu (při otevření panelu), u běžné z plánu vykreslení.
+    val largeStats by produceState<NoteStats?>(null, ui.infoOpen, viewModel.largeNote) {
+        value = null
+        if (!ui.infoOpen || !viewModel.largeNote) return@produceState
+        val text = viewModel.source.snapshot()
+        value = withContext(Dispatchers.Default) { noteStats(text, headingsIn(text).size, plainTaskRuns(text)) }
+    }
+    val stats =
+        if (ui.infoOpen) {
+            if (viewModel.largeNote) largeStats ?: NoteStats(0, 0, 0, 0, 0, 0, 0, 0) else noteStatsOf(plan.value, viewModel)
+        } else {
+            NoteStats(0, 0, 0, 0, 0, 0, 0, 0)
+        }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val wide = maxWidth >= WIDE_LAYOUT
         Scaffold(
@@ -412,6 +452,8 @@ internal fun EditorScreen(
             topBar = {
                 EditorTopBar(
                     title = noteTitle(viewModel.path),
+                    ready = ui.phase == EditorPhase.READY,
+                    failed = ui.phase == EditorPhase.FAILED,
                     save = ui.save,
                     conflict = ui.conflict != null,
                     reading = ui.reading,
@@ -443,7 +485,7 @@ internal fun EditorScreen(
         ) { padding ->
             Column(modifier = Modifier.padding(padding).fillMaxSize()) {
                 if (viewModel.find.open && !ui.reading) {
-                    val matchCount = plan.value.matches.size
+                    val matchCount = if (viewModel.largeNote) viewModel.largeFindCount else plan.value.matches.size
                     FindReplaceBar(
                         find = viewModel.find,
                         matchCount = matchCount,
@@ -461,6 +503,20 @@ internal fun EditorScreen(
                 }
                 Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        val readingContent: @Composable () -> Unit = {
+                            val html = ui.readingHtml
+                            if (html == null) {
+                                CenteredMessage(stringResource(R.string.editor_reading_loading), progress = true)
+                            } else {
+                                ReadingView(
+                                    html = html,
+                                    scrollToLine = ui.readingLine,
+                                    onScrollConsumed = viewModel::consumeReadingScroll,
+                                    onAction = viewModel::onReadingAction,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
                         when (ui.phase) {
                             EditorPhase.WAITING_VAULT -> CenteredMessage(stringResource(R.string.editor_waiting_vault), progress = true)
                             EditorPhase.LOADING -> CenteredMessage(stringResource(R.string.editor_loading), progress = true)
@@ -470,21 +526,26 @@ internal fun EditorScreen(
                                     onRetry = viewModel::retryLoad,
                                     onBack = ::leave,
                                 )
-                            EditorPhase.READY if ui.reading -> {
-                                val html = ui.readingHtml
-                                if (html == null) {
-                                    CenteredMessage(stringResource(R.string.editor_reading_loading), progress = true)
-                                } else {
-                                    ReadingView(
-                                        html = html,
-                                        scrollToLine = ui.readingLine,
-                                        onScrollConsumed = viewModel::consumeReadingScroll,
-                                        onAction = viewModel::onReadingAction,
-                                        modifier = Modifier.fillMaxSize(),
+                            EditorPhase.READY if viewModel.largeNote -> {
+                                // Pole velké poznámky zůstává i při čtení (skryté pod ním): návrat do
+                                // úprav ho znovu nesází a pozice zůstane, kde byla.
+                                val source = viewModel.source
+                                if (source is PlatformTextSource) {
+                                    LargeNoteField(
+                                        source = source,
+                                        jumpTo = if (ui.reading) null else ui.jump,
+                                        restoreAnchor = restoreAnchor,
+                                        wrapLines = viewModel.wrapLines,
+                                        actions = actions,
+                                        hidden = ui.reading,
                                     )
                                 }
+                                if (ui.reading) readingContent()
                             }
-                            EditorPhase.READY ->
+                            EditorPhase.READY if ui.reading -> readingContent()
+                            EditorPhase.READY -> {
+                                // Doplňování jen s fokusem pole; pole mizí (čtení, odchod): fokus pryč.
+                                DisposableEffect(viewModel) { onDispose { viewModel.setFieldFocused(false) } }
                                 MarkdownEditorField(
                                     state = viewModel.textState,
                                     plan = plan,
@@ -497,6 +558,7 @@ internal fun EditorScreen(
                                     wrapLines = viewModel.wrapLines,
                                     focusRequester = focusRequester,
                                     actions = actions,
+                                    modifier = Modifier.onFocusChanged { viewModel.setFieldFocused(it.hasFocus) },
                                     tasksEnabled = features.tasks,
                                     header = {
                                         if (features.properties) PropertiesPanel(
@@ -507,13 +569,14 @@ internal fun EditorScreen(
                                         )
                                     },
                                 )
+                            }
                         }
                     }
                     if (wide && ui.infoOpen) {
                         VerticalDivider(color = LocalSamarPalette.current.border)
                         NoteInfoContent(
                             path = viewModel.path,
-                            stats = noteStatsOf(plan.value, viewModel),
+                            stats = stats,
                             info = ui.info,
                             showCounts = features.wordCount,
                             onOpenLinks = { currentNavigation.openLinks(viewModel.path) },
@@ -525,8 +588,8 @@ internal fun EditorScreen(
                     ui.completion?.let { completion -> CompletionStrip(completion, onPick = viewModel::applySuggestion) }
                     if (features.toolbar) {
                         EditorToolbar(
-                            canUndo = viewModel.textState.undoState.canUndo,
-                            canRedo = viewModel.textState.undoState.canRedo,
+                            canUndo = viewModel.source.canUndo,
+                            canRedo = viewModel.source.canRedo,
                             onTool = { viewModel.onTool(it, tableHeader) },
                             hidden = features.hiddenTools,
                         )
@@ -541,7 +604,7 @@ internal fun EditorScreen(
             ModalBottomSheet(onDismissRequest = viewModel::closeInfo, sheetState = sheetState) {
                 NoteInfoContent(
                     path = viewModel.path,
-                    stats = noteStatsOf(plan.value, viewModel),
+                    stats = stats,
                     info = ui.info,
                     showCounts = features.wordCount,
                     onOpenLinks = {
@@ -582,6 +645,35 @@ internal fun EditorScreen(
     }
 }
 
+/** Co udělá systémové Zpět v editoru ([editorBackAction]). */
+internal enum class EditorBackAction {
+    /** Zavřít lištu návrhů doplňování (jen když pole má fokus, [completionAllowed]). */
+    DISMISS_COMPLETION,
+    CLOSE_FIND,
+
+    /** Z režimu čtení zpět do úprav. */
+    LEAVE_READING,
+
+    /** Odejít z editoru (uložit a vrátit se na předchozí obrazovku). */
+    LEAVE,
+
+    /** Zpět obslouží jiný prvek (osnova ve čtení má vlastní spodní panel). */
+    NONE,
+}
+
+/**
+ * Co udělá Zpět: nejdřív zavře návrhy nebo hledání, pak opustí čtení, jinak opustí editor.
+ * Odchod z poznámky tak nikdy nespotřebuje skrytý stav: lišta návrhů je vidět, jen když pole má
+ * fokus, jinak by Zpět jen zavřel návrhy a poznámka by vypadala, jako by byla v historii dvakrát.
+ */
+internal fun editorBackAction(reading: Boolean, findOpen: Boolean, completionShown: Boolean, outlineOpen: Boolean): EditorBackAction =
+    when {
+        completionShown -> EditorBackAction.DISMISS_COMPLETION
+        findOpen -> EditorBackAction.CLOSE_FIND
+        reading -> if (outlineOpen) EditorBackAction.NONE else EditorBackAction.LEAVE_READING
+        else -> EditorBackAction.LEAVE
+    }
+
 private fun noteStatsOf(plan: RenderPlan, viewModel: EditorViewModel): NoteStats =
     noteStats(viewModel.textState.text.toString(), plan.headings.size, plan.tasks)
 
@@ -589,6 +681,8 @@ private fun noteStatsOf(plan: RenderPlan, viewModel: EditorViewModel): NoteStats
 @Composable
 private fun EditorTopBar(
     title: String,
+    ready: Boolean,
+    failed: Boolean,
     save: SaveStatus,
     conflict: Boolean,
     reading: Boolean,
@@ -620,8 +714,11 @@ private fun EditorTopBar(
             title = {
                 Column {
                     Text(text = title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                    // Poznámka, která se neotevřela (jiné kódování, smazaná), není „Uložená“.
                     val status =
                         when {
+                            failed -> stringResource(R.string.editor_status_not_open)
+                            !ready -> stringResource(R.string.editor_loading)
                             conflict -> stringResource(R.string.editor_status_conflict)
                             save == SaveStatus.SAVING -> stringResource(R.string.editor_status_saving)
                             save == SaveStatus.UNSAVED -> stringResource(R.string.editor_status_unsaved)
@@ -630,12 +727,14 @@ private fun EditorTopBar(
                     Text(
                         text = status,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (conflict) palette.error else palette.muted,
+                        color = if (conflict || failed) palette.error else palette.muted,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
             },
             actions = {
+                // Bez načtené poznámky nemají čtení, hledání, informace ani nabídka smysl.
+                if (!ready) return@TopAppBar
                 // Přepínač úpravy ↔ čtení: ve čtení tužka (zpět k úpravám), v úpravách oko (číst).
                 IconButton(onClick = onReading) {
                     if (reading) {
