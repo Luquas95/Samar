@@ -784,6 +784,11 @@ impl Drawing for ExcalidrawDoc {
             if let Some(object) = element.as_object_mut() {
                 object.insert("text".into(), json!(text));
                 object.insert("originalText".into(), json!(text));
+                // Plugin pro Obsidian má přednost `rawText` (text i se značkami odkazů); starý
+                // by po úpravě v Samaru přebil nový text.
+                if object.contains_key("rawText") {
+                    object.insert("rawText".into(), json!(text));
+                }
                 object.insert("width".into(), json!(w));
                 object.insert("height".into(), json!(h));
             }
@@ -949,9 +954,14 @@ impl Drawing for ExcalidrawDoc {
                 out.push_str(TEXT_ELEMENTS);
                 out.push('\n');
                 for element in self.elements().iter().filter(|e| !is_deleted(e)) {
+                    // Sekce nese text bez zalomení na šířku tvaru (`rawText`, jinak
+                    // `originalText`): plugin ho při otevření vezme jako původní text a zalomí
+                    // si ho sám. Zalomený `text` by z měkkých zalomení udělal konce řádků.
+                    let raw = ["rawText", "originalText", "text"]
+                        .into_iter()
+                        .find_map(|key| string(element, key).filter(|t| !t.is_empty()));
                     if string(element, "type") == Some("text")
-                        && let (Some(id), Some(text)) =
-                            (string(element, "id"), string(element, "text"))
+                        && let (Some(id), Some(text)) = (string(element, "id"), raw)
                     {
                         out.push_str(&format!("{text} ^{id}\n\n"));
                     }
@@ -1081,6 +1091,44 @@ mod tests {
         assert_eq!(number(again.element("r1").expect("r1"), "x", 0.0), 15.0);
         // Druhé uložení je beze změny.
         assert_eq!(again.serialize(), saved);
+    }
+
+    #[test]
+    fn text_elements_section_keeps_the_unwrapped_text_of_a_shape() {
+        let mut value: Value = serde_json::from_str(&sample_json()).expect("json");
+        value["elements"][1]["rawText"] = json!("Ahoj");
+        let mut doc =
+            ExcalidrawDoc::parse(&markdown(&value.to_string(), "json"), true).expect("platné");
+        // Úprava existujícího textu: v obdélníku širokém 100 se zalomí.
+        assert!(doc.set_text("r1", "Žluťoučký kůň úpěl"));
+        let t1 = doc.element("t1").expect("t1");
+        assert!(string(t1, "text").expect("text").contains('\n'));
+        assert_eq!(string(t1, "originalText"), Some("Žluťoučký kůň úpěl"));
+        assert_eq!(string(t1, "rawText"), Some("Žluťoučký kůň úpěl"));
+        // Nový text v tvaru bez textu.
+        let rect = doc
+            .add(Tool::Rect, &[[0.0, 200.0], [100.0, 250.0]], "")
+            .expect("obdélník");
+        assert!(doc.set_text(&rect, "Ďábelské ódy na kůň"));
+        let saved = doc.serialize();
+        assert!(saved.contains("## Text Elements\nŽluťoučký kůň úpěl ^t1\n"));
+        assert!(saved.contains("\nĎábelské ódy na kůň ^"));
+        // Po znovuotevření zůstane text svázaný s tvarem a zalomený.
+        let again = ExcalidrawDoc::parse(&saved, true).expect("platné");
+        let t1 = again.element("t1").expect("t1");
+        assert_eq!(string(t1, "originalText"), Some("Žluťoučký kůň úpěl"));
+        assert!(string(t1, "text").expect("text").contains('\n'));
+        let bound = again
+            .elements()
+            .iter()
+            .find(|e| string(e, "containerId") == Some(rect.as_str()))
+            .expect("text v tvaru");
+        assert_eq!(string(bound, "originalText"), Some("Ďábelské ódy na kůň"));
+        let id = string(bound, "id").expect("id");
+        assert_eq!(
+            again.element(&rect).expect("tvar")["boundElements"],
+            json!([{ "type": "text", "id": id }])
+        );
     }
 
     #[test]
