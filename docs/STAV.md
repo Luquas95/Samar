@@ -39,7 +39,39 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | přeskládaná na `main` po #276; sestavená a dvakrát ověřená na telefonu (Android 15), chyby z obou testů opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
+| `issue-281-embedy-desktop` | opravy embedů, hledání a rozdělení poznámky na desktopu (#281), podrobně v oddílu [Větev `issue-281-embedy-desktop`](#větev-issue-281-embedy-desktop) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test ve skutečném okně proběhl; nepushnuto, PR není |
 | `android-opravy-po-hloubkovem-testu` | jedna dávka oprav po závěrečném hloubkovém testu Androidu (#277, #278): zjednodušený editor velkých poznámek, historie verzí po přejmenování, řazení podle češtiny, bezpečné HTML ve čtení | sestaveno a ověřeno na telefonu (Android 15); podrobně v oddílu [Větev `android-opravy-po-hloubkovem-testu`](#větev-android-opravy-po-hloubkovem-testu) |
+
+## Větev `issue-281-embedy-desktop`
+
+Opravy chyb z ručního testu desktopu (#281), z `main`, nepushnuto, PR není.
+
+- **Cyklus embedů v exportu:** `export_text` vede řetěz embedů (`ChainLink`, stejná kontrola
+  `embeds::is_cycle` jako Live Preview) místo jen hloubky; embed, který vede zpátky, se v PDF
+  a HTML ukáže jako citace s varováním `CYCLE_WARNING` (stejný text jako panel).
+- **Zaškrtávátko úkolu v panelu embedu** přepne úkol ve zdrojové poznámce: `Excerpt` z indexu
+  nese řádek souboru, kterým úryvek začíná, `embeds::preview_offset` počet řádků, které náhled
+  vynechá (frontmatter, titulek). Klik (`EditorState::embed_task_at`, i ve vnořeném embedu)
+  pošle `Action::QueryToggle`, tedy stejnou cestu jako blok `tasks`: jiná poznámka se upraví
+  v souboru přes `Workspace::toggle_task_in_file` (rozpracované poznámky se nejdřív uloží,
+  otevřené se znovu načtou), otevřená poznámka v editoru jako jedno undo. Panely se pak hned
+  načtou znovu.
+- **Vysoký panel embedu u spodního okraje:** `layout_runs` z cosmic-textu vynechá řádek podle
+  polohy písma, a to je u sbaleného řádku bloku uprostřed jeho výšky. Dekorace bloků, obrázky
+  a výška náhledu embedu proto berou řádky přes `visible_runs` (celá výška řádku). Týkalo se
+  i obrázků, diagramů a vzorců, nahoře i dole; tabulky a bloky kódu jsou běžné řádky textu.
+- **Hledání v poznámce:** aktuální shoda je plná barvou zvýraznění nad výběrem a její písmo je
+  černé nebo bílé podle kontrastu (`SyntaxColors::text_on`, přebarvení v sazbě řádku); ostatní
+  shody tlumeně žluté (průhlednost 0,2).
+- **Rozdělení poznámky:** úroveň nadpisů, jejíž jediná část je celá poznámka, se nenabízí
+  (`samar_md::split_parts` vrátí prázdný seznam).
+- Ruční test (headless Sway, kopie vaultu v izolovaném HOME): tisk `Embedy.md` do PDF má
+  2 strany a místo druhého vnoření varování; klik na úkol v panelu vlastní sekce i v panelu
+  jiné poznámky (`Embed cyklus.md` → `Embedy.md`) změnil zdrojový soubor, panel se obnovil,
+  kurzor a posun zůstaly; panely sekce a `![[Tabulky]]` přes spodní okraj se kreslí oříznuté;
+  aktuální shoda hledání černě na zelené (i v nadpisu); rozdělení `Embedy.md` nabízí jen
+  úroveň 2. Neověřeno v okně: úkol v embedu poznámky otevřené v jiném tabu s neuloženou
+  změnou (řeší ho `Workspace::edit_file` jako u bloku `tasks`), světlé téma.
 
 ## Větev `issue-270-linter-podle-markdownlint`
 
@@ -60,8 +92,7 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
   ADR 0054.
 - **#271:** obsah embedu sází vnořený `EditorState` v režimu čtení
   (`editor_view/state/embed_preview.rs`, `Decor::Embed`), limit 3 úrovní, cyklus s varováním,
-  ukázka `fixtures/vault/Embedy.md`. Omezení: nejvýš 20 řádků, úkoly v náhledu nejdou zaškrtnout,
-  počítané bloky (`samar-js`, `query`, `dataview`…) zůstanou kódem. Cyklus se pozná podle cesty
+  ukázka `fixtures/vault/Embedy.md`. Omezení: nejvýš 20 řádků, počítané bloky (`samar-js`, `query`, `dataview`…) zůstanou kódem. Cyklus se pozná podle cesty
   poznámky ve vaultu, odkazy a embedy v panelu se hledají od vložené poznámky.
 - **#272:** odkazy pod myší se rozebírají po úsecích (`editor_view/links.rs`), cache tvarů slov
   cosmic-text (`shape-run-cache`), práh v `typing_frame_cost`, limit bloku `samar-script` až od
