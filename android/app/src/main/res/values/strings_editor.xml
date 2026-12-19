@@ -38,7 +38,7 @@
     <string name="editor_outline_empty">Poznámka nemá nadpisy.</string>
     <string name="editor_outline_item">Nadpis úrovně %1$d: %2$s</string>
     <string name="editor_reading_loading">Vykresluje se…</string>
-    <string name="editor_version_restored">Verze obnovena. Vrátit jde tlačítkem Zpět.</string>
+    <string name="editor_version_restored">Verze obnovena. Vrátit jde tlačítkem Vrátit úpravu na liště formátování.</string>
     <string name="editor_share_title">Sdílet poznámku</string>
     <string name="editor_share_failed">Žádná aplikace neumí sdílení přijmout.</string>
     <string name="editor_export_running">Exportuje se…</string>
@@ -48,8 +48,8 @@
 
     <!-- Lišta nástrojů -->
     <string name="editor_toolbar_description">Formátování</string>
-    <string name="editor_tool_undo">Zpět</string>
-    <string name="editor_tool_redo">Znovu</string>
+    <string name="editor_tool_undo">Vrátit úpravu</string>
+    <string name="editor_tool_redo">Znovu provést</string>
     <string name="editor_tool_bold">Tučně</string>
     <string name="editor_tool_italic">Kurzíva</string>
     <string name="editor_tool_strike">Přeškrtnutí</string>
@@ -84,9 +84,9 @@
 
     <!-- Konflikt -->
     <string name="editor_conflict_modified_title">Poznámka se změnila jinde</string>
-    <string name="editor_conflict_modified_text">Soubor mezitím změnil jiný program. Přepsat ho vaší verzí, nebo načíst verzi z disku? Načtení jde vrátit tlačítkem Zpět na liště.</string>
-    <string name="editor_conflict_overwrite">Přepsat</string>
-    <string name="editor_conflict_reload">Načíst znovu</string>
+    <string name="editor_conflict_modified_text">Poznámku mezitím změnil jiný program. Načíst verzi z disku, nebo ji přepsat vaší verzí? Načtení jde vrátit tlačítkem Vrátit úpravu na liště formátování. Přepsání cizí změnu zahodí.</string>
+    <string name="editor_conflict_overwrite">Přepsat mou verzí</string>
+    <string name="editor_conflict_reload">Načíst z disku</string>
     <string name="editor_conflict_deleted_title">Poznámka byla smazána</string>
     <string name="editor_conflict_deleted_text">Soubor mezitím někdo smazal. Uložit ho znovu s vaším textem, nebo editor zavřít bez uložení?</string>
     <string name="editor_conflict_save_again">Uložit znovu</string>
