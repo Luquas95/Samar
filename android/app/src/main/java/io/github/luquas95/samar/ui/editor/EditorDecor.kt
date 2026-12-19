@@ -461,7 +461,8 @@ fun collectLineDecos(data: DecorData?, delta: TextDelta?, from: Int, to: Int): L
         // Celek se posouvá; úprava uvnitř ho natáhne nebo zkrátí (hlavička zůstane).
         val s = delta?.mapStart(run.start) ?: run.start
         val e = delta?.mapEnd(run.end) ?: run.end
-        if (e < s || e < from || s >= to) continue
+        // Celek, který úprava smazala, zmizí (prázdné rozpětí do textu vložit nejde).
+        if (e <= s || e < from || s >= to) continue
         out += LineDeco(s, e, run.kind)
     }
     return out
