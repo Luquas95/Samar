@@ -378,17 +378,50 @@ Před změnou (pole Compose): Základy 53 / 38 ms, Formátování 40 / 34 ms, Od
 Deset tisíc: od klepnutí po zmizení „Načítá se“ ~8 s (měřeno výpisy obrazovky, hrubě); samotné
 vložení textu po částech 3,1 s, nejdelší část 15 ms, takže hlavní vlákno nestojí.
 
+Dodělávky (2026-12-19, druhé kolo):
+
+- **Posun rozpětí bez sazby (`ShiftFilter`).** Po každé úpravě posílá text změnu všem posunutým
+  rozpětím a `DynamicLayout` pak u každého rozpětí měnícího sazbu dvakrát přesází jeho odstavec
+  (v Odstavci 48 % cyklů), `TextView` k tomu zneplatní kreslené bloky pod ním. Pole obalí oba
+  sledovače filtrem, který čisté posuny vlastních rozpětí (`FieldSpan`) zahodí; sazbu změněného
+  místa řeší dál `onTextChanged`.
+- **Přístupnost.** `AndroidView` schová obal pole před službami přístupnosti, a tím i celé pole.
+  Pole obal znovu zviditelní, když neběží průzkum dotykem (TalkBack si viditelnost řeší sám).
+  Popis pole je nápověda (`hintText`), ne `contentDescription`, takže čtečka čte text.
+  Ve výpisu uiautomatoru je pole `android.widget.EditText`, editovatelné; TalkBack nezkoušen.
+- **Posuvník.** Proužek vlevo nebyl posuvník pole, ale překryvné okno HyperOS (rychlý panel
+  aplikací u okraje). Pole vytvořené v kódu posuvník nemělo vůbec; teď má tlumený proužek
+  u pravého okraje, který se při posunu ukáže a zmizí.
+- **Bez zalamování** se celý text sázel při každém měření (nový řádek, vkládání po částech),
+  u 500 kB přes sekundu. Pole při stejné šířce sazbu přeskočí. Na telefonu neověřeno (telefon se
+  odpojil), ověřena jen příčina (výpis „sazba při měření“ 1 057 ms při Enteru).
+- **Kontrola kódu.** Prázdný úsek dekorace (smazaný blok) už nevloží rozpětí nulové délky
+  a obnovení bloků na prázdném textu nespadne; uvolnění pole maže jen svou zprávu, ne všechny
+  zprávy okna.
+
+| Poznámka | psaní po znaku p50 | naráz p50 | klid p50 |
+|---|---|---|---|
+| Formátování | 11–14 ms (UI 5,4–6,5) | 8 ms | 14 ms |
+| Základy | 13 ms (UI 5,6–6,4) | 7 ms | – |
+| Odstavec (20 000 znaků s tučným a kódem) | 38 ms (UI 31) | 30 ms | 14 ms |
+
+Odstavec před filtrem posunů měřený stejným souborem: 69 ms (UI 60). Klid 11–14 ms je strop
+GPU a vykreslovacího vlákna (`gpu_issue` ~7 ms), psaní Formátování se k němu blíží.
+
+Ověřeno na telefonu: konflikt s diskem (neuložená změna + zápis přes adb → nabídka „Poznámka se
+změnila jinde“, „Načíst znovu“ načte verzi z disku), vypnuté zalamování (vodorovný posun, kurzor
+na konci dlouhého řádku), přístupnost a posuvník. První klepnutí po studeném startu fungovalo
+pokaždé (~20 pokusů na krátké poznámce, 4 na velké); ztratí se jen klepnutí dřív, než se
+poznámka načte (pole ještě neexistuje, u velké poznámky během „Načítá se“).
+
 Otevřené:
 
-- **Dlouhý odstavec.** `Editor` kreslí celý odstavec jako jeden blok, takže znak v odstavci
-  o 20 000 znacích překreslí celý odstavec (`Layout.drawText`, ~43 % cyklů). Cíl 12 ms nesplňuje.
-- **Formátování** psaní po znaku 16 ms, nad cílem; neprofilováno.
-- **Přístupnost.** `EditText` uvnitř `AndroidView` se neukazuje ve výpisu uiautomatoru; jestli ho
-  vidí TalkBack, ověřeno není.
-- **Posuvník** pole je vlevo místo vpravo (příčina nezjištěna).
-- **První klepnutí** hned po `install -r` a spuštění se jednou ztratilo, po restartu aplikace ne.
-- Na telefonu neověřeno: konflikt s diskem, sdílení a přílohy, vypnuté zalamování, světlé téma,
-  psaní diakritiky (adb neumí poslat znaky mimo ASCII).
+- **Dlouhý odstavec** 38 ms nad cílem 12 ms. Zbytek je podstata `EditText`: `Editor` znovu
+  nahraje celý odstavec jako jeden kreslený blok (`Layout.drawText`, ~38 % cyklů) a sazba
+  změněného odstavce (~29 %). Bez dělení odstavce to levně nejde; jednoduché zalamování
+  a vypnuté dělení slov už nastavené jsou.
+- Na telefonu neověřeno: světlé téma (telefon se odpojil), přílohy a sdílení (systémové okno),
+  diakritika (adb ji neumí poslat), TalkBack.
 
 ## Funkce desktopu × Android
 
