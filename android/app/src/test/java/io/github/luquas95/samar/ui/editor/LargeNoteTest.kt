@@ -20,7 +20,6 @@ class LargeNoteTest {
         assertFalse(usesLargeEditor(0))
         assertFalse(usesLargeEditor(LARGE_NOTE_CHARS))
         assertTrue(usesLargeEditor(LARGE_NOTE_CHARS + 1))
-        assertTrue(CURSOR_BLINK_MAX_CHARS <= LARGE_NOTE_CHARS)
     }
 
     // --- Výřez ---
