@@ -1129,3 +1129,13 @@ fn templater_commands_look_like_code_and_dataview_blocks_carry_a_note() {
     assert!(foreign_block_note("DataviewJS").is_some());
     assert_eq!(foreign_block_note("rust"), None);
 }
+
+#[test]
+fn colors_inside_html_tags_are_not_tags() {
+    let line = "<div style=\"border: 1px solid #00aa00\">text #tag</div>";
+    let names: Vec<String> = marks(line).tags.into_iter().map(|t| t.name).collect();
+    assert_eq!(names, vec!["tag".to_owned()]);
+    // Automatický odkaz značka HTML není.
+    assert!(!is_html_tag("<https://example.com>"));
+    assert!(is_html_tag("</div>"));
+}
