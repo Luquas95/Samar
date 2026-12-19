@@ -55,4 +55,24 @@ class EditorStylesTest {
         assertEquals(CalloutIcon.ABSTRACT, calloutIcon("tldr"))
         assertEquals(CalloutIcon.DANGER, calloutIcon("error"))
     }
+
+    @Test
+    fun highlightTextIsBlackOrWhiteByContrast() {
+        val black = 0xFF000000.toInt()
+        val white = 0xFFFFFFFF.toInt()
+        // Jako desktop: tmavě červené podbarvení = bílé písmo, žluté = černé.
+        assertEquals(white, textOnArgb(0xFF800000.toInt(), black))
+        assertEquals(black, textOnArgb(0xFFFFFF00.toInt(), black))
+        // Průhledné zelené a červené podbarvení Highlightru (`#BBFABBA6`, `#FF5582A6`) na černém pozadí.
+        assertEquals(black, textOnArgb(0xA6BBFABB.toInt(), black))
+        assertEquals(white, textOnArgb(0xA6FF5582.toInt(), black))
+        // Stejné podbarvení na bílém pozadí je světlejší, písmo zůstane černé.
+        assertEquals(black, textOnArgb(0xA6BBFABB.toInt(), white))
+        for (palette in listOf(AmoledPalette, LightPalette)) {
+            val p = DecoPalette.of(palette)
+            val style = styleOf(RunPaint.Fill(null), DecoLayer.FILL, p)
+            assertEquals(p.yellow, style?.bg)
+            assertEquals(textOnArgb(p.yellow, p.bg), style?.fg)
+        }
+    }
 }
