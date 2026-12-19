@@ -91,6 +91,18 @@ Výsledek: `app/build/outputs/apk/debug/app-debug.apk` (kolem 70 MB; knihovna j�
 matematiky a písmům). Balíček je `io.github.luquas95.samar` (stejný jako dosavadní verze
 v GameActivity), verze 0.1.0.
 
+Výkonnostní verze pro měření rychlosti (neladicí, profilovatelná, podepsaná ladicím klíčem,
+takže jde nainstalovat přes ladicí verzi se zachováním dat; jádro v Rustu je stejné jako
+u ladicí verze, `--release`):
+
+```sh
+./gradlew --no-daemon assemblePerf
+```
+
+Výsledek: `app/build/outputs/apk/perf/app-perf.apk`. Ladicí verze je kvůli ladění v ART
+a Compose výrazně pomalejší, čísla o plynulosti (`dumpsys gfxinfo`) proto měřit na téhle.
+Protože není ladicí, nefunguje u ní `adb shell run-as`.
+
 Na stroji s málo pamětí (8 GB) nepouštět sestavení Rustu a Gradle současně. Limity Gradle
 a Kotlin daemonu jsou v `gradle.properties`, sestavení Rustu omezí `CARGO_BUILD_JOBS=2`.
 
