@@ -152,8 +152,7 @@ class EditorCommandsTest {
     fun calloutShiftsWithEditsBefore() {
         val text = "a\n> [!note] T\n> b"
         val snapshot = HighlightSnapshot.from(text, HighlightResult(lines = listOf(LineInfo(1, block = "callout-header", callout = "note"), LineInfo(2, block = "callout-body"))))
-        val plan = buildRenderPlan("XY$text", snapshot, 0, 0, emptyMap(), 48)
-        val callout = plan.callouts.single()
+        val callout = collectLineDecos(decorDataOf(snapshot), TextDelta(0, 0, 2), 0, 100).single()
         assertEquals(snapshot.callouts.single().start + 2, callout.start)
         assertEquals(snapshot.callouts.single().end + 2, callout.end)
     }
@@ -190,32 +189,11 @@ class EditorCommandsTest {
                 math = emptyList(), headings = emptyList(), tasks = emptyList(), blocks = listOf(block), embeds = emptyList(),
             )
         // Kurzor mimo blok, aby se náhled ukázal.
-        val on = buildRenderPlan(text, snapshot, text.length, text.length, emptyMap(), 48)
-        val off = buildRenderPlan(text, snapshot, text.length, text.length, emptyMap(), 48, formulas = false)
-        assertTrue(on.slots.isNotEmpty())
-        assertTrue(off.slots.isEmpty())
-    }
-
-    // --- Ořez řádkových vzorců ---
-
-    @Test
-    fun ratioBudgetResetsWhenWantedHeightGrows() {
-        val ratios = SlotRatios()
-        // Výška řádku neodpovídá: upřesňuje se nejvýš MAX_RATIO_ADJUSTMENTS krát.
-        repeat(10) { i -> ratios.adjust("k", if (i % 2 == 0) 120f else 90f, 100f) }
-        assertEquals(MAX_RATIO_ADJUSTMENTS, ratios.adjustmentsOf("k"))
-        // Načetl se druhý vzorec: chtěná výška je vyšší, rozpočet začíná znovu.
-        ratios.adjust("k", 220f, 200f)
-        assertEquals(1, ratios.adjustmentsOf("k"))
-    }
-
-    @Test
-    fun inlineFormulasShareOneRow() {
-        val a = PreviewItem.Formula("a", display = false)
-        val b = PreviewItem.Formula("b", display = false)
-        val d = PreviewItem.Formula("d", display = true)
-        assertEquals(listOf(listOf(a, b), listOf(d)), previewGroups(listOf(a, b, d)))
-        assertEquals(listOf(listOf(d), listOf(a)), previewGroups(listOf(d, a)))
+        val data = decorDataOf(snapshot)
+        val on = collectSlots(data, null, 0, text.length, text.length, text.length, diagrams = true, formulas = true)
+        val off = collectSlots(data, null, 0, text.length, text.length, text.length, diagrams = true, formulas = false)
+        assertTrue(on.isNotEmpty())
+        assertTrue(off.isEmpty())
     }
 
     // --- Historie po uložení ---

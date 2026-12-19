@@ -2,8 +2,7 @@ package io.github.luquas95.samar.ui.editor
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.res.Resources
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Canvas
 import android.os.Build
 import android.os.SystemClock
 import android.text.Editable
@@ -24,32 +23,46 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.TextView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import io.github.luquas95.samar.R
+import io.github.luquas95.samar.ui.render.ZoomDialog
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.SamarPalette
 import kotlin.coroutines.resume
@@ -59,24 +72,43 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.suspendCancellableCoroutine
 
-/** Nejširší text na tabletu (jako pole Compose). */
-private val MAX_LARGE_TEXT_WIDTH = 760.dp
+/** Reakce pole na klepnutí a pohyb (implementuje ViewModel editoru). */
+internal class EditorFieldActions(
+    val onJumpConsumed: () -> Unit,
+    val onAnchorChanged: (offset: Int) -> Unit,
+    /** Přepnout úkol na řádku (začátek řádku v textu, text řádku). */
+    val onToggleTaskLine: (lineStart: Int, line: String) -> Unit,
+    /** Otevřít odkaz na řádku (text řádku, pozice v řádku). */
+    val onOpenLinkInLine: (line: String, offset: Int) -> Unit,
+    /** Holá adresa: do prohlížeče. */
+    val onOpenUrl: (url: String) -> Unit,
+    val onOpenTag: (name: String) -> Unit,
+    val onToggleTaskAtCursor: () -> Unit,
+    val onOpenLinkAtCursor: () -> Unit,
+    /** Pole získalo nebo ztratilo fokus (doplňování jen s fokusem). */
+    val onFocusChanged: (focused: Boolean) -> Unit = {},
+)
+
+/** Nejširší text na tabletu (čitelnost); okraje zůstanou prázdné. */
+private val MAX_TEXT_WIDTH = 760.dp
 
 /** Prodleva, po které se zapamatuje horní řádek okna (pro obnovení posunu). */
 private const val ANCHOR_DELAY_MS = 300L
 
-/** Značka v logcatu: každá sazba textu pole (má být jedna na otevření). */
-private const val LOG_TAG = "SamarLargeNote"
+/** Značka v logcatu: každá sazba celého textu pole (má být jedna na otevření). */
+private const val LOG_TAG = "SamarEditor"
 
 /**
- * `EditText` velké poznámky.
+ * `EditText` editoru.
  * - Kontrola pravopisu systému je vypnutá ([isSuggestionsEnabled]): u stovek kB textu by přidala
- *   tisíce rozpětí; návrhy klávesnice zůstávají (typ vstupu jako u pole Compose).
- * - Každá nová sazba textu (nové rozložení při měření) se zapíše do logcatu ([LOG_TAG]) s časem
- *   a šířkou, aby šlo na zařízení ověřit, že se text sází jen jednou.
+ *   tisíce rozpětí; návrhy klávesnice zůstávají.
+ * - Po textu kreslí náhledy ([FieldDecorator.drawPreviews]).
+ * - Každá nová sazba celého textu (nové rozložení při měření) se zapíše do logcatu ([LOG_TAG]).
  */
 @SuppressLint("AppCompatCustomView")
-private class LargeNoteEditText(context: Context) : EditText(context) {
+internal class NoteEditText(context: Context) : EditText(context) {
+    var decorator: FieldDecorator? = null
+
     override fun isSuggestionsEnabled(): Boolean = false
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -84,18 +116,19 @@ private class LargeNoteEditText(context: Context) : EditText(context) {
         val start = SystemClock.uptimeMillis()
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         if (layout !== before && text.length > 1_000) {
-            Log.i(
-                LOG_TAG,
-                "sazba při měření ${SystemClock.uptimeMillis() - start} ms, šířka ${View.MeasureSpec.toString(widthMeasureSpec)}, " +
-                    "výška ${View.MeasureSpec.toString(heightMeasureSpec)}",
-            )
+            Log.i(LOG_TAG, "sazba při měření ${SystemClock.uptimeMillis() - start} ms, ${text.length} znaků, šířka ${View.MeasureSpec.getSize(widthMeasureSpec)}")
         }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        decorator?.drawPreviews(canvas)
     }
 }
 
 /**
  * Pohyb kurzoru jako v běžném `EditText`, jen posun prstem kurzor nepřesune (platforma ho po
- * posunu přesouvá na viditelný řádek, `moveCursorToVisibleOffset`; pole Compose to nedělá).
+ * posunu přesouvá na viditelný řádek, `moveCursorToVisibleOffset`).
  */
 private class KeepCursorMovement : ArrowKeyMovementMethod() {
     override fun onTouchEvent(widget: TextView, buffer: Spannable, event: MotionEvent): Boolean {
@@ -113,62 +146,105 @@ private class KeepCursorMovement : ArrowKeyMovementMethod() {
 private data class FieldLook(val palette: SamarPalette, val style: TextStyle, val wrapLines: Boolean)
 
 /**
- * Pole velké poznámky ([LARGE_NOTE_CHARS]): platformní `EditText` nad `Editable` z [source], prostý
- * text bez zvýraznění a náhledů. `DynamicLayout` přesazuje jen změněný odstavec a kreslí jen
- * viditelné řádky, takže psaní i posun velkého textu jsou rychlé. Klepnutí na odkaz, adresu, tag
- * a zaškrtávátko se pozná až při klepnutí z jednoho řádku ([lineTapTarget], [taskBoxIn]); pravidlo
- * jako v běžném editoru: odkaz se otevře, když se nepíše (nebo kurzor v odkazu není).
+ * Pole editoru (ADR 0055): platformní `EditText` nad `Editable` z [source]. `DynamicLayout`
+ * přesazuje jen změněný odstavec a kreslí jen viditelné řádky; zvýraznění z jádra ([decor])
+ * a výskyty hledání ([find]) dává do textu jen pro viditelné řádky s rezervou [FieldDecorator],
+ * který kreslí i callouty, bloky kódu a náhledy. Klepnutí na odkaz, adresu, tag a zaškrtávátko
+ * se pozná z řádku pod prstem ([lineTapTarget], [taskBoxIn]); odkaz se otevře, když se nepíše
+ * (nebo kurzor v odkazu není). [header] (panel vlastností) je nad prvním řádkem a posouvá se
+ * s textem; místo pro něj rezervuje [HeaderSpan].
  *
- * Text se sází **jednou a po částech**: všechny vlastnosti, které mění sazbu (písmo, velikost,
- * okraje, zalamování), se nastaví na prázdné pole; po jeho prvním rozvržení (známá šířka, pole má
- * rozměr rodiče a měří se vždy přesně, takže změna výšky, třeba klávesnicí, sazbu nevyvolá) se
- * text vkládá na konec po celých řádcích s rozpočtem [FILL_BUDGET_MS] na snímek
- * ([PlatformTextSource.fillStep]). Hlavní vlákno tak není zablokované sekundy v kuse (dřív jedna
- * sazba 508 000 znaků 2,2 s), „Načítá se“ ukazuje průběh a Zpět funguje. Stejně se plní každé
- * nové pole nad textem, který už ve ViewModelu je (návrat z jiné obrazovky, otočení): bez ztráty
- * neuložených změn, historie Zpět/Znovu, kurzoru i posunu ([PlatformTextSource.prepareRefill]).
- * [hidden] = režim čtení: pole zůstane (skryté), aby se po návratu nesázelo znovu.
+ * Text se do pole vloží jednou: krátký hned, dlouhý ([FILL_AT_ONCE_CHARS]) po částech po prvním
+ * rozvržení prázdného pole v konečné šířce ([PlatformTextSource.fillStep], „Načítá se“ ukazuje
+ * průběh). Stejně se plní každé nové pole nad textem, který už ve ViewModelu je (návrat z jiné
+ * obrazovky, otočení), bez ztráty neuložených změn, historie, kurzoru i posunu. [hidden] = režim
+ * čtení: pole zůstane (skryté), aby se po návratu nesázelo znovu.
  */
 @Composable
-internal fun LargeNoteField(
+internal fun EditorField(
     source: PlatformTextSource,
+    decor: () -> DecorState?,
+    find: () -> FindDecor,
     jumpTo: Int?,
     restoreAnchor: Int?,
     wrapLines: Boolean,
+    vaultRoot: String?,
     actions: EditorFieldActions,
     modifier: Modifier = Modifier,
     tasksEnabled: Boolean = true,
+    diagrams: Boolean = true,
+    formulas: Boolean = true,
     hidden: Boolean = false,
+    focusOnStart: Boolean = false,
+    header: @Composable () -> Unit = {},
 ) {
     val palette = LocalSamarPalette.current
+    val density = LocalDensity.current
     val style = MaterialTheme.typography.bodyLarge
-    val description = stringResource(R.string.editor_large_note_a11y)
+    val description = stringResource(R.string.editor_text_a11y)
+    val toggleLabel = stringResource(R.string.editor_a11y_toggle_task)
+    val linkLabel = stringResource(R.string.editor_a11y_open_link)
+    val zoomDescription = stringResource(R.string.editor_preview_description, "")
     val currentActions by rememberUpdatedState(actions)
     val currentTasksEnabled by rememberUpdatedState(tasksEnabled)
-    var editor by remember(source) { mutableStateOf<EditText?>(null) }
+    val scope = rememberCoroutineScope()
+    var editor by remember(source) { mutableStateOf<NoteEditText?>(null) }
     var attached by remember(source) { mutableStateOf(false) }
-    source.matchColor = palette.selection.toArgb()
+    var headerOffset by remember { mutableIntStateOf(0) }
+    var headerHeight by remember { mutableIntStateOf(0) }
+    var zoom by remember { mutableStateOf<PreviewHit?>(null) }
+    val calloutPainters = CalloutIcon.entries.associateWith { rememberVectorPainter(calloutIconVector(it)) }
+    val icons = remember(density) { CalloutIcons(calloutPainters, density) }
+    val decoPalette = remember(palette) { DecoPalette.of(palette) }
+    val fontSize = if (style.fontSize.isSp) style.fontSize.value else 16f
+    val env =
+        PreviewEnv(
+            dark = palette.isDark,
+            density = density.density,
+            fontScale = density.fontScale,
+            fontSizeSp = fontSize,
+            fg = palette.fg.toArgb(),
+            error = palette.error.toArgb(),
+            muted = palette.muted.toArgb(),
+            vaultRoot = vaultRoot,
+        )
 
-    // Text do pole až po prvním rozvržení prázdného pole (sazba v konečné šířce), pak po částech.
+    // Text do pole: krátký už ve `factory`, dlouhý po prvním rozvržení prázdného pole po částech.
     LaunchedEffect(editor) {
         val view = editor ?: return@LaunchedEffect
-        while (!view.isLaidOut || view.width == 0) withFrameNanos { }
-        // Snímek s hláškou „Načítá se“ se vykreslí dřív, než sazba zabere hlavní vlákno.
-        withFrameNanos { }
-        awaitPosted(view) { attachText(view, source) }
-        // Každé (i opakované, po změně souboru zvenku) načtení se vkládá po částech.
+        if (view.text !== source.editable) {
+            while (!view.isLaidOut || view.width == 0) withFrameNanos { }
+            // Snímek s hláškou „Načítá se“ se vykreslí dřív, než sazba zabere hlavní vlákno.
+            withFrameNanos { }
+            awaitPosted(view) { attachText(view, source) }
+        }
+        // Každé (i opakované, po změně souboru zvenku) načtení dlouhého textu se vkládá po částech.
         snapshotFlow { source.filling }.collect { filling ->
             if (filling) {
                 attached = false
-                // Do vložení celého textu pole vstup nepřijímá: bez fokusu a s ním bez klávesnice
-                // (jinak by klávesnice zůstala otevřená bez cíle a psaní by se ztrácelo).
+                // Do vložení celého textu pole vstup nepřijímá: bez fokusu a s ním bez klávesnice.
                 setAcceptsInput(view, false)
                 fillInChunks(source)
             }
             setAcceptsInput(view, true)
             attached = true
+            view.decorator?.onAttached()
         }
     }
+    // Zvýraznění, hledání a kurzor (náhledy na řádku kurzoru se skryjí) do pole.
+    LaunchedEffect(editor) {
+        val decorator = editor?.decorator ?: return@LaunchedEffect
+        snapshotFlow { decor() }.collect { decorator.setDecor(it) }
+    }
+    LaunchedEffect(editor) {
+        val decorator = editor?.decorator ?: return@LaunchedEffect
+        snapshotFlow { find() }.collect { decorator.setFind(it) }
+    }
+    LaunchedEffect(editor) {
+        val decorator = editor?.decorator ?: return@LaunchedEffect
+        snapshotFlow { source.selection }.collect { decorator.onSelection() }
+    }
+    LaunchedEffect(editor, headerHeight) { editor?.let { setHeader(it, headerHeight) } }
     // Pole je vidět až s celým textem (do té doby „Načítá se“) a ne ve čtení.
     LaunchedEffect(hidden, attached, editor) {
         editor?.visibility = if (hidden || !attached) View.INVISIBLE else View.VISIBLE
@@ -189,6 +265,13 @@ internal fun LargeNoteField(
         awaitSettled(view)
         scrollToOffset(view, restoreAnchor, 0f)
     }
+    // Nová prázdná poznámka: rovnou psát.
+    LaunchedEffect(attached) {
+        val view = editor ?: return@LaunchedEffect
+        if (!attached || !focusOnStart || hidden || source.length > 0) return@LaunchedEffect
+        awaitSettled(view)
+        if (view.requestFocus()) view.context.getSystemService(InputMethodManager::class.java)?.showSoftInput(view, 0)
+    }
     // Čtení: pole se skryje (klávesnice pryč), pozice se zapamatuje hned.
     LaunchedEffect(hidden, editor) {
         val view = editor ?: return@LaunchedEffect
@@ -197,37 +280,89 @@ internal fun LargeNoteField(
             if (view.hasFocus()) dropKeyboard(view)
         }
     }
+    DisposableEffect(source) { onDispose { currentActions.onFocusChanged(false) } }
 
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    // Ořez: panel vlastností odjetý nahoru nesmí kreslit přes lištu nad polem.
+    Box(modifier = modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.TopCenter) {
         key(source) {
             AndroidView(
                 factory = { context ->
-                    LargeNoteEditText(context).also { view ->
+                    NoteEditText(context).also { view ->
+                        val faces = FieldFaces(context)
+                        val decorator = FieldDecorator(view, source, faces, LineLook(context.resources.displayMetrics.density), scope)
+                        view.decorator = decorator
                         setUp(
                             view = view,
                             source = source,
+                            faces = faces,
                             onAnchor = { offset -> currentActions.onAnchorChanged(offset) },
-                            onTap = { field, x, y -> handleTap(field, source, x, y, currentTasksEnabled, currentActions) },
+                            onScroll = { y ->
+                                decorator.onScroll()
+                                val clamped = min(y, headerHeight + 1)
+                                if (clamped != headerOffset) headerOffset = clamped
+                            },
+                            onTap = { field, x, y -> handleTap(field, source, decorator, x, y, currentTasksEnabled, currentActions) { zoom = it } },
+                            onFocus = { focused -> currentActions.onFocusChanged(focused) },
                         )
+                        ViewCompat.addAccessibilityAction(view, toggleLabel) { _, _ ->
+                            currentActions.onToggleTaskAtCursor()
+                            true
+                        }
+                        ViewCompat.addAccessibilityAction(view, linkLabel) { _, _ ->
+                            currentActions.onOpenLinkAtCursor()
+                            true
+                        }
                         applyLook(view, FieldLook(palette, style, wrapLines))
+                        decorator.palette = decoPalette
+                        decorator.icons = icons
+                        decorator.env = env
                         view.contentDescription = description
+                        // Krátký text hned: sází se jednou při prvním měření v konečné šířce.
+                        if (!source.filling && source.length <= FILL_AT_ONCE_CHARS) {
+                            attachText(view, source)
+                            attached = true
+                        }
                         editor = view
                     }
                 },
-                modifier = Modifier.widthIn(max = MAX_LARGE_TEXT_WIDTH).fillMaxSize(),
+                modifier = Modifier.widthIn(max = MAX_TEXT_WIDTH).fillMaxSize(),
                 update = { view ->
                     // Jen při skutečné změně: každé nastavení písma po vložení textu = nová sazba.
                     val look = FieldLook(palette, style, wrapLines)
                     if (view.tag != look) applyLook(view, look)
                     view.contentDescription = description
+                    view.decorator?.let { decorator ->
+                        decorator.palette = decoPalette
+                        decorator.icons = icons
+                        decorator.env = env
+                        decorator.diagrams = diagrams
+                        decorator.formulas = formulas
+                    }
                 },
                 onRelease = { view ->
                     view.setOnScrollChangeListener(null)
                     view.handler?.removeCallbacksAndMessages(null)
-                    // Pohled zaniká, text (a ViewModel) žije dál: sledovače pohledu z textu pryč.
+                    view.decorator?.release()
+                    view.decorator = null
+                    // Pohled zaniká, text (a ViewModel) žije dál: sledovače a rozpětí pohledu z textu pryč.
                     source.detachViews()
                 },
             )
+        }
+        // Panel vlastností nad prvním řádkem, posouvá se s textem (místo pro něj drží [HeaderSpan]).
+        if (attached && !hidden) {
+            Box(
+                Modifier
+                    .widthIn(max = MAX_TEXT_WIDTH)
+                    .fillMaxWidth()
+                    .offset { IntOffset(0, -headerOffset) }
+                    .onSizeChanged { if (headerHeight != it.height) headerHeight = it.height }
+                    .background(palette.bg)
+                    // Klepnutí do panelu (i mimo jeho prvky) nepropadne do textu pod ním.
+                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { if (!it.isConsumed) it.consume() } } },
+            ) {
+                header()
+            }
         }
         if (!attached && !hidden) {
             val percent = (source.fillProgress * 100).toInt().coerceIn(0, 100)
@@ -239,22 +374,39 @@ internal fun LargeNoteField(
             )
         }
     }
+    zoom?.let { hit ->
+        val label =
+            when (val item = hit.item) {
+                is PreviewItem.Diagram -> item.source.lineSequence().firstOrNull().orEmpty()
+                is PreviewItem.Formula -> item.latex
+                is PreviewItem.Picture -> item.path
+            }
+        ZoomDialog(bitmap = hit.bitmap.asImageBitmap(), description = zoomDescription + label, onDismiss = { zoom = null })
+    }
+}
+
+/** Místo pro panel vlastností nad prvním řádkem a kurzor, který přes něj nesahá. */
+private fun setHeader(view: NoteEditText, height: Int) {
+    view.decorator?.setHeaderHeight(height)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) (view.textCursorDrawable as? FieldCursorDrawable)?.skipAbove = height
 }
 
 /** Jednorázové nastavení prázdného pole (vše, co ovlivňuje sazbu, před vložením textu). */
 // WrongConstant: lint chce LineBreaker (API 29), Layout má od API 23 tutéž hodnotu.
 @SuppressLint("ClickableViewAccessibility", "WrongConstant")
 private fun setUp(
-    view: EditText,
+    view: NoteEditText,
     source: PlatformTextSource,
+    faces: FieldFaces,
     onAnchor: (Int) -> Unit,
+    onScroll: (y: Int) -> Unit,
     onTap: (field: TextView, x: Float, y: Float) -> Boolean,
+    onFocus: (Boolean) -> Unit,
 ) {
     val density = view.resources.displayMetrics.density
     // Rozměr rodiče: měří se vždy přesně (EXACTLY), text se při vložení sází hned v této šířce.
     view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-    // Stejný typ vstupu jako pole Compose: víceřádkový text, velké písmeno na začátku věty,
-    // automatické opravy klávesnice podle jejího nastavení.
+    // Víceřádkový text, velké písmeno na začátku věty, automatické opravy podle klávesnice.
     view.inputType =
         InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
         InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
@@ -276,11 +428,7 @@ private fun setUp(
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         view.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
     }
-    try {
-        view.typeface = view.resources.getFont(R.font.liberation_sans_regular)
-    } catch (error: Resources.NotFoundException) {
-        // Písmo chybí: zůstane systémové.
-    }
+    view.typeface = faces.regular
     // Pole používá přímo Editable ViewModelu (žádná kopie textu, přežije otočení).
     val shared = source.editable
     view.setEditableFactory(
@@ -292,17 +440,16 @@ private fun setUp(
     // Horní řádek okna se pamatuje s prodlevou (obnovení posunu po otočení a návratu).
     // Během vkládání po částech se nepamatuje: horní řádek ještě není ten obnovený.
     val saveAnchor = Runnable { if (!source.filling) rememberTopLine(view, shared, onAnchor) }
-    view.setOnScrollChangeListener { v, _, _, _, _ ->
+    view.setOnScrollChangeListener { v, _, scrollY, _, _ ->
         v.removeCallbacks(saveAnchor)
         v.postDelayed(saveAnchor, ANCHOR_DELAY_MS)
+        onScroll(scrollY)
     }
-    // Pole ztratilo fokus a klávesnice patří pořád jemu (odchod z obrazovky: odebrání pohledu fokus
-    // vezme ještě před odpojením od okna): klávesnice se zavře. Jinak by zůstala otevřená i po
-    // návratu, napojená na zaniklé pole, a nové pole by fokus nemělo (psaní by se ztrácelo,
-    // systémové Zpět by zavřelo editor). Jako běžný editor: po návratu je pole bez fokusu
-    // a klávesnice zavřená, kurzor na původním místě. Přechod fokusu na jiné textové pole
-    // (hledání) klávesnici nechá: ta už patří jemu.
+    // Pole ztratilo fokus a klávesnice patří pořád jemu (odchod z obrazovky): klávesnice se zavře.
+    // Jinak by zůstala otevřená i po návratu, napojená na zaniklé pole. Přechod fokusu na jiné
+    // textové pole (hledání) klávesnici nechá: ta už patří jemu.
     view.setOnFocusChangeListener { v, focused ->
+        onFocus(focused)
         if (focused) return@setOnFocusChangeListener
         val ime = v.context.getSystemService(InputMethodManager::class.java) ?: return@setOnFocusChangeListener
         if (ime.isActive(v)) v.windowToken?.let { token -> ime.hideSoftInputFromWindow(token, 0) }
@@ -313,9 +460,8 @@ private fun setUp(
             v.post { (v as? TextView)?.let { it.bringPointIntoView(it.selectionEnd.coerceAtLeast(0)) } }
         }
     }
-    // Pojistka prvního klepnutí: když pole fokus nedostalo (zůstal v Compose) nebo se klávesnice
-    // neotevřela, zaostří ho, dá kurzor na místo klepnutí a klávesnici otevře. Událost se
-    // nespotřebuje (zbytek řeší pole samo).
+    // Pojistka prvního klepnutí: když pole fokus nedostalo nebo se klávesnice neotevřela, zaostří
+    // ho, dá kurzor na místo klepnutí a klávesnici otevře. Událost se nespotřebuje.
     val tapSlop = ViewConfiguration.get(view.context).scaledTouchSlop
     var downX = 0f
     var downY = 0f
@@ -333,20 +479,16 @@ private fun setUp(
                 val quick = event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()
                 // Cíl klepnutí podle místa dotyku (při zvednutí prst může o kus ujet).
                 if (tap && quick && v.isShown && v is TextView && onTap(v, downX, downY)) {
-                    // Klepnutí obsloužil odkaz nebo zaškrtávátko: pole ho dostane jako zrušené
-                    // (bez fokusu, klávesnice a přesunu kurzoru; zruší i čekající dlouhý stisk).
+                    // Klepnutí obsloužil odkaz, zaškrtávátko nebo náhled: pole ho dostane jako
+                    // zrušené (bez fokusu, klávesnice a přesunu kurzoru).
                     val cancel = MotionEvent.obtain(event)
                     cancel.action = MotionEvent.ACTION_CANCEL
                     v.onTouchEvent(cancel)
                     cancel.recycle()
                     return@setOnTouchListener true
                 }
-                // Klepnutí, které pole zaostří: kurzor na místo klepnutí ještě před zaostřením. Při
-                // zaostření `Editor.onFocusChanged` vrátí předchozí výběr (obnovenou pozici) a s ním
-                // vznikne `EditorInfo` pro klávesnici; kurzor na místo klepnutí dá pole až potom.
-                // Klávesnice si ale po připojení kurzor srovná podle `EditorInfo` (volá
-                // `setSelection` na předchozí pozici, pozorováno na HyperOS) a psaní pak skončilo
-                // tam (u nové poznámky na začátku souboru).
+                // Klepnutí, které pole zaostří: kurzor na místo klepnutí ještě před zaostřením
+                // (klávesnice si po připojení srovná kurzor podle `EditorInfo`, HyperOS).
                 if (tap && quick && v.isShown && !v.hasFocus() && v.isFocusableInTouchMode && v is TextView) {
                     if (v.layout != null && v.text === shared) {
                         val offset = v.getOffsetForPosition(x, y)
@@ -374,8 +516,7 @@ private fun setUp(
 
 /**
  * Vkládá zbytek načteného textu do pole po částech: v každém snímku nejvýš [FILL_BUDGET_MS] ms,
- * velikost části podle naměřené rychlosti ([nextFillChunk]). Celkový čas a nejdelší část zapíše
- * do logcatu ([LOG_TAG]).
+ * velikost části podle naměřené rychlosti ([nextFillChunk]).
  */
 private suspend fun fillInChunks(source: PlatformTextSource) {
     val started = SystemClock.uptimeMillis()
@@ -398,8 +539,7 @@ private suspend fun fillInChunks(source: PlatformTextSource) {
     }
     Log.i(
         LOG_TAG,
-        "text vložen po částech (${source.filledLength} znaků, $parts částí) za ${SystemClock.uptimeMillis() - started} ms, " +
-            "nejdelší část $longest ms",
+        "text vložen po částech (${source.filledLength} znaků, $parts částí) za ${SystemClock.uptimeMillis() - started} ms, nejdelší část $longest ms",
     )
 }
 
@@ -409,10 +549,7 @@ private fun dropKeyboard(view: View) {
     view.clearFocus()
 }
 
-/**
- * Přijímá pole vstup (fokus, klávesnici)? Během vkládání po částech ne: když pole fokus má,
- * klávesnice se zavře a fokus zmizí.
- */
+/** Přijímá pole vstup (fokus, klávesnici)? Během vkládání po částech ne. */
 private fun setAcceptsInput(view: View, accepts: Boolean) {
     if (!accepts && view.hasFocus()) dropKeyboard(view)
     view.isFocusable = accepts
@@ -420,26 +557,35 @@ private fun setAcceptsInput(view: View, accepts: Boolean) {
 }
 
 /** Je otevřená klávesnice (pole má fokus a uživatel píše)? */
-private fun imeShown(view: View): Boolean =
-    ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+private fun imeShown(view: View): Boolean = ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
 
 /**
- * Klepnutí na bod [x], [y] pole (souřadnice pohledu): zaškrtávátko úkolu přepne, odkaz, adresu
- * nebo tag otevře. Vrátí `true`, když klepnutí obsloužilo (pole ho pak nedostane). Pravidla jako
- * v běžném editoru: zaškrtávátko vždy (svisle přesně jeho řádek, do stran s rezervou 12 dp), odkaz
- * a adresa, když se nepíše nebo kurzor v nich není, tag, když v něm kurzor není.
+ * Klepnutí na bod [x], [y] pole (souřadnice pohledu): náhled zvětší, zaškrtávátko úkolu přepne,
+ * odkaz, adresu nebo tag otevře. Vrátí `true`, když klepnutí obsloužilo (pole ho pak nedostane).
+ * Zaškrtávátko vždy (svisle přesně jeho řádek, do stran s rezervou 12 dp), odkaz a adresa, když
+ * se nepíše nebo kurzor v nich není ([opensLink]), tag, když v něm kurzor není ([opensTag]).
+ * V kódu (podle zvýraznění) se nic neotevírá.
  */
 private fun handleTap(
     field: TextView,
     source: PlatformTextSource,
+    decorator: FieldDecorator,
     x: Float,
     y: Float,
     tasksEnabled: Boolean,
     actions: EditorFieldActions,
+    onZoom: (PreviewHit) -> Unit,
 ): Boolean {
     val text = source.editable
     val layout = field.layout ?: return false
     if (field.text !== text || source.filling) return false
+    decorator.previewAt(x, y)?.let { hit ->
+        if (field.hasFocus()) dropKeyboard(field)
+        onZoom(hit)
+        return true
+    }
+    // Místo náhledu pod řádkem není text: klepnutí kurzor nepřesune.
+    if (decorator.inPreviewArea(y)) return true
     val lx = x - field.totalPaddingLeft + field.scrollX
     val ly = y - field.totalPaddingTop + field.scrollY
     if (ly < 0 || ly > layout.height) return false
@@ -455,12 +601,10 @@ private fun handleTap(
             val start = lineStart + box.start
             val end = lineStart + box.end
             val boxLine = layout.getLineForOffset(start)
-            // Svisle přesně řádek zaškrtávátka (bez rezervy, jako v běžném editoru).
-            if (boxLine == visualLine && ly >= layout.getLineTop(boxLine) && ly < layout.getLineBottom(boxLine)) {
+            // Svisle přesně řádek zaškrtávátka (bez rezervy).
+            if (!decorator.inCode(start) && boxLine == visualLine && ly >= layout.getLineTop(boxLine) && ly < layout.getLineBottom(boxLine)) {
                 val slop = TASK_TAP_SLOP_DP * field.resources.displayMetrics.density
-                val a = layout.getPrimaryHorizontal(start)
-                val b = layout.getPrimaryHorizontal(end)
-                if (lx >= min(a, b) - slop && lx <= max(a, b) + slop) {
+                if (hitsTaskBox(lx, layout.getPrimaryHorizontal(start), layout.getPrimaryHorizontal(end), slop)) {
                     actions.onToggleTaskLine(lineStart, line)
                     return true
                 }
@@ -472,22 +616,23 @@ private fun handleTap(
     // Znak pod prstem: getOffsetForHorizontal vrací nejbližší hranici znaků.
     var index = offset
     if (index > layout.getLineStart(visualLine) && lx < layout.getPrimaryHorizontal(index)) index--
+    if (decorator.inCode(index)) return false
     val target = lineTapTarget(line, index - lineStart) ?: return false
     val editing = field.hasFocus() && imeShown(field)
     val cursor = source.selection.min - lineStart
     when (target) {
         is LineTap.Link -> {
-            if (editing && cursor in target.start..target.end) return false
+            if (!opensLink(target.start, target.end, cursor, editing)) return false
             if (field.hasFocus()) dropKeyboard(field)
             actions.onOpenLinkInLine(line, index - lineStart)
         }
         is LineTap.Url -> {
-            if (editing && cursor in target.start..target.end) return false
+            if (!opensLink(target.start, target.end, cursor, editing)) return false
             if (field.hasFocus()) dropKeyboard(field)
             actions.onOpenUrl(target.url)
         }
         is LineTap.Tag -> {
-            if (cursor in target.start..target.end) return false
+            if (!opensTag(target.start, target.end, cursor)) return false
             if (field.hasFocus()) dropKeyboard(field)
             actions.onOpenTag(target.name)
         }
@@ -499,12 +644,12 @@ private fun handleTap(
 /** Nejdelší řádek, na kterém se při klepnutí hledá odkaz (kopie řádku). */
 private const val MAX_TAP_LINE_CHARS = 20_000
 
-/** Rezerva klepnutí na zaškrtávátko do stran (dp), jako v běžném editoru. */
+/** Rezerva klepnutí na zaškrtávátko do stran (dp). */
 private const val TASK_TAP_SLOP_DP = 12f
 
 /**
- * Připojí sdílený text k poli a vrátí výběr, který `setText` posune na začátek. Text, který už
- * v něm je (nové pole po návratu z jiné obrazovky nebo po otočení), se nejdřív vyjme a vloží
+ * Připojí sdílený text k poli a vrátí výběr, který `setText` posune na začátek. Dlouhý text, který
+ * už v něm je (nové pole po návratu z jiné obrazovky nebo po otočení), se nejdřív vyjme a vloží
  * znovu po částech ([PlatformTextSource.prepareRefill]), takže `setText` sází prázdný text.
  */
 private fun attachText(view: EditText, source: PlatformTextSource) {
@@ -513,10 +658,9 @@ private fun attachText(view: EditText, source: PlatformTextSource) {
     val start = SystemClock.uptimeMillis()
     view.setText(source.editable, TextView.BufferType.EDITABLE)
     source.select(selection)
-    // Během vkládání po částech bez kurzoru: jinak by ho pole posouvalo s koncem textu a před
-    // každým snímkem posouvalo text na něj. Výběr se nastaví po vložení celého textu.
+    // Během vkládání po částech bez kurzoru: jinak by ho pole posouvalo s koncem textu.
     if (source.filling) Selection.removeSelection(source.editable)
-    Log.i(LOG_TAG, "pole připojeno (${source.editable.length} znaků už v poli) za ${SystemClock.uptimeMillis() - start} ms, sazba hned: ${view.layout != null}")
+    Log.i(LOG_TAG, "pole připojeno (${source.editable.length} znaků už v poli) za ${SystemClock.uptimeMillis() - start} ms")
 }
 
 /** Zapamatuje začátek horního viditelného řádku. */
@@ -542,11 +686,8 @@ private fun applyLook(view: EditText, look: FieldLook) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val accent = palette.accent.toArgb()
         val density = view.resources.displayMetrics.density
-        view.textCursorDrawable =
-            GradientDrawable().apply {
-                setColor(accent)
-                setSize((2 * density).roundToInt().coerceAtLeast(1), 1)
-            }
+        val skip = (view.textCursorDrawable as? FieldCursorDrawable)?.skipAbove ?: 0
+        view.textCursorDrawable = FieldCursorDrawable(accent, (2 * density).roundToInt().coerceAtLeast(1)).also { it.skipAbove = skip }
         view.textSelectHandle?.mutate()?.let { handle ->
             handle.setTint(accent)
             view.setTextSelectHandle(handle)

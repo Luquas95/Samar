@@ -3,23 +3,9 @@ package io.github.luquas95.samar.ui.editor
 import kotlin.math.max
 import kotlin.math.min
 
-// Režim velké poznámky: čistá logika (volba režimu, úpravy lišty na výřezu textu, historie
-// úprav). Pole samo je platformní `EditText` (`LargeNoteField.kt`), text drží `Editable`
-// ([PlatformTextSource]).
-
-/**
- * Od kolika znaků se poznámka otevře v režimu velké poznámky (platformní `EditText` místo pole
- * Compose). Compose při každém znaku sází celý text jedním `StaticLayout` a při každém
- * překreslení pole kreslí všechny řádky (`TextAndroidCanvas.getClipBounds` vrací neomezenou
- * výšku). Měřeno na telefonu (ladicí build, pole ve `verticalScroll`): odstavec 20 000 znaků
- * psaní p50 57 ms / p90 73 ms, 110 kB p90 350 ms, 551 kB ~3 s na znak; tedy ~3,5 ms na 1 000
- * znaků. Pro cíl do ~100 ms na znak odhadem 25 000 znaků. `EditText` (`DynamicLayout`) přesazuje
- * jen změněný odstavec a kreslí jen viditelné řádky. Režim se určí při otevření poznámky.
- */
-const val LARGE_NOTE_CHARS = 25_000
-
-/** Otevřít poznámku s [length] znaky v režimu velké poznámky? */
-fun usesLargeEditor(length: Int): Boolean = length > LARGE_NOTE_CHARS
+// Čistá logika nad textem editoru bez kopie celého textu: úpravy lišty a Enter na výřezu kolem
+// výběru, historie úprav, klepnutí podle řádku a vkládání dlouhého textu po částech. Pole je
+// platformní `EditText` (`EditorField.kt`), text drží `Editable` ([PlatformTextSource]).
 
 /** Výřez textu [start]..[end] (začátek řádku .. konec řádku), na kterém se počítá úprava. */
 data class TextWindow(val start: Int, val end: Int)
@@ -96,8 +82,8 @@ fun continueListInWindow(text: CharSequence, cursor: Int, indentSpaces: Int): Te
 private val TASK_LINE = Regex("^[ \\t]*(?:>[ \\t]*)*(?:[-*+]|\\d{1,9}[.)])[ \\t]+\\[(.)\\]")
 
 /**
- * Úkoly `- [ ]` / `- [x]` v [text] po řádcích (bez zvýraznění jádra, pro informace o velké
- * poznámce). Ploty kódu se nepřeskakují; jde jen o počet v panelu informací.
+ * Úkoly `- [ ]` / `- [x]` v [text] po řádcích (pro informace o poznámce, než doběhne zvýraznění
+ * jádra). Ploty kódu se nepřeskakují; jde jen o počet v panelu informací.
  */
 fun plainTaskRuns(text: String): List<TaskRun> {
     val out = ArrayList<TaskRun>()
@@ -117,7 +103,7 @@ fun plainTaskRuns(text: String): List<TaskRun> {
 }
 
 /**
- * Historie úprav velké poznámky (Zpět/Znovu lišty). Záznam je jen změněný úsek: začátek,
+ * Historie úprav (Zpět/Znovu lišty). Záznam je jen změněný úsek: začátek,
  * odebraný a vložený text, takže se celý text nikdy nekopíruje. Psaní a mazání v jednom slově
  * (i přepis rozepsaného slova klávesnicí) se slučuje do jednoho kroku, dokud nepřijde nový
  * řádek, pauza delší než [mergeMillis] nebo úprava jinde. Nejvýš [maxEntries] kroků.
@@ -206,11 +192,11 @@ class EditHistory(private val maxEntries: Int = 500, private val mergeMillis: Lo
     }
 }
 
-// --- Klepnutí v poli velké poznámky ---------------------------------------------------------------
-// Pole velké poznámky nemá zvýraznění jádra ani rozpětí přes text: co je pod klepnutím, se zjistí
-// až při klepnutí, a to jen z jednoho řádku (pozice v [lineTapTarget] jsou v řádku).
+// --- Klepnutí v poli --------------------------------------------------------------------------------
+// Co je pod klepnutím, se zjistí až při klepnutí, a to jen z jednoho řádku (pozice v
+// [lineTapTarget] jsou v řádku); zvýraznění jádra rozhodne jen, jestli místo není v kódu.
 
-/** Co je pod klepnutím na řádku velké poznámky. */
+/** Co je pod klepnutím na řádku. */
 sealed interface LineTap {
     /** Zaškrtávátko úkolu `[ ]` na začátku řádku ([start] = `[`, [end] = za `]`). */
     data class Task(val start: Int, val end: Int) : LineTap
@@ -279,12 +265,18 @@ fun CharSequence.hasLineAt(start: Int, line: String): Boolean {
     return true
 }
 
-// --- Vkládání velké poznámky po částech ------------------------------------------------------------
+// --- Vkládání dlouhého textu po částech -------------------------------------------------------------
 // `EditText` vytvoří `DynamicLayout` a při změně přesází jen dotčený odstavec. Vložený text po
 // částech (celé řádky na konec) tak stojí jen sazbu nových řádků a hlavní vlákno se mezi částmi
 // uvolní (snímek, Zpět). `PrecomputedText` u editovatelného pole nepomůže: `TextView.setText` s
 // `BufferType.EDITABLE` ho převede přes `Editable.Factory` na nový `Editable` a předměření zahodí
 // (`DynamicLayout` ho nečte).
+
+/**
+ * Do kolika znaků se načtený text vloží do pole najednou (bez „Načítá se“). Sazba v `EditText`
+ * stojí na telefonu řádově 2–5 ms na 1 000 znaků; jednorázově při otevření je to snesitelné.
+ */
+const val FILL_AT_ONCE_CHARS = 20_000
 
 /** Kolik znaků se vloží v první části (než je známá rychlost sazby na zařízení). */
 const val FILL_FIRST_CHUNK = 4_000

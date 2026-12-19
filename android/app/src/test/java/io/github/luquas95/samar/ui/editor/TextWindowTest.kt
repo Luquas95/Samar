@@ -6,20 +6,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class LargeNoteTest {
+class TextWindowTest {
     /** Velký text: [lines] řádků výplně, pak [middle], pak dalších [lines] řádků výplně. */
     private fun big(middle: String, lines: Int = 500): Pair<String, Int> {
         val filler = (1..lines).joinToString("") { "Řádek $it s nějakým textem\n" }
         return (filler + middle + "\n" + filler) to filler.length
-    }
-
-    // --- Volba režimu ---
-
-    @Test
-    fun choosesLargeEditorAboveThreshold() {
-        assertFalse(usesLargeEditor(0))
-        assertFalse(usesLargeEditor(LARGE_NOTE_CHARS))
-        assertTrue(usesLargeEditor(LARGE_NOTE_CHARS + 1))
     }
 
     // --- Výřez ---
