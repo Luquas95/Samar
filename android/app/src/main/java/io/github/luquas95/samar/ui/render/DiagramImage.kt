@@ -186,7 +186,7 @@ private fun DiagramError(source: String, failure: DiagramResult.Failed, modifier
 
 /** Zvětšení přes celou obrazovku: dvěma prsty zoom a posun, dvojklep vrátí původní velikost. */
 @Composable
-private fun ZoomDialog(bitmap: androidx.compose.ui.graphics.ImageBitmap, description: String, onDismiss: () -> Unit) {
+internal fun ZoomDialog(bitmap: androidx.compose.ui.graphics.ImageBitmap, description: String, onDismiss: () -> Unit) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),

@@ -90,18 +90,22 @@ private fun schemeOf(palette: SamarPalette): ColorScheme {
     )
 }
 
+/** Je téma podle volby [mode] tmavé (SYSTEM se řídí systémem)? */
+@Composable
+fun isDarkTheme(mode: ThemeMode): Boolean =
+    when (mode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+    }
+
 /** Téma aplikace: AMOLED (tmavé) nebo světlé; [mode] SYSTEM se řídí systémem. */
 @Composable
 fun SamarTheme(
     mode: ThemeMode = ThemeMode.SYSTEM,
     content: @Composable () -> Unit,
 ) {
-    val dark =
-        when (mode) {
-            ThemeMode.SYSTEM -> isSystemInDarkTheme()
-            ThemeMode.DARK -> true
-            ThemeMode.LIGHT -> false
-        }
+    val dark = isDarkTheme(mode)
     val palette = if (dark) AmoledPalette else LightPalette
     val selection = TextSelectionColors(handleColor = palette.accent, backgroundColor = palette.selection)
     CompositionLocalProvider(
