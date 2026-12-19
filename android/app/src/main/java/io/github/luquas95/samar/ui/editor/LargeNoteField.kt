@@ -124,7 +124,9 @@ private data class FieldLook(val palette: SamarPalette, val style: TextStyle, va
  * rozměr rodiče a měří se vždy přesně, takže změna výšky, třeba klávesnicí, sazbu nevyvolá) se
  * text vkládá na konec po celých řádcích s rozpočtem [FILL_BUDGET_MS] na snímek
  * ([PlatformTextSource.fillStep]). Hlavní vlákno tak není zablokované sekundy v kuse (dřív jedna
- * sazba 508 000 znaků 2,2 s), „Načítá se“ ukazuje průběh a Zpět funguje.
+ * sazba 508 000 znaků 2,2 s), „Načítá se“ ukazuje průběh a Zpět funguje. Stejně se plní každé
+ * nové pole nad textem, který už ve ViewModelu je (návrat z jiné obrazovky, otočení): bez ztráty
+ * neuložených změn, historie Zpět/Znovu, kurzoru i posunu ([PlatformTextSource.prepareRefill]).
  * [hidden] = režim čtení: pole zůstane (skryté), aby se po návratu nesázelo znovu.
  */
 @Composable
@@ -287,7 +289,8 @@ private fun setUp(
     )
 
     // Horní řádek okna se pamatuje s prodlevou (obnovení posunu po otočení a návratu).
-    val saveAnchor = Runnable { rememberTopLine(view, shared, onAnchor) }
+    // Během vkládání po částech se nepamatuje: horní řádek ještě není ten obnovený.
+    val saveAnchor = Runnable { if (!source.filling) rememberTopLine(view, shared, onAnchor) }
     view.setOnScrollChangeListener { v, _, _, _, _ ->
         v.removeCallbacks(saveAnchor)
         v.postDelayed(saveAnchor, ANCHOR_DELAY_MS)
@@ -316,7 +319,8 @@ private fun setUp(
                 // Posun prstem není klepnutí.
                 val tap = abs(x - downX) < tapSlop && abs(y - downY) < tapSlop
                 val quick = event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()
-                if (tap && quick && v.isShown && v is TextView && onTap(v, x, y)) {
+                // Cíl klepnutí podle místa dotyku (při zvednutí prst může o kus ujet).
+                if (tap && quick && v.isShown && v is TextView && onTap(v, downX, downY)) {
                     // Klepnutí obsloužil odkaz nebo zaškrtávátko: pole ho dostane jako zrušené
                     // (bez fokusu, klávesnice a přesunu kurzoru; zruší i čekající dlouhý stisk).
                     val cancel = MotionEvent.obtain(event)
@@ -382,7 +386,7 @@ private fun imeShown(view: View): Boolean =
 /**
  * Klepnutí na bod [x], [y] pole (souřadnice pohledu): zaškrtávátko úkolu přepne, odkaz, adresu
  * nebo tag otevře. Vrátí `true`, když klepnutí obsloužilo (pole ho pak nedostane). Pravidla jako
- * v běžném editoru: zaškrtávátko vždy (jen na vlastním řádku, do stran s rezervou 12 dp), odkaz
+ * v běžném editoru: zaškrtávátko vždy (svisle přesně jeho řádek, do stran s rezervou 12 dp), odkaz
  * a adresa, když se nepíše nebo kurzor v nich není, tag, když v něm kurzor není.
  */
 private fun handleTap(
@@ -410,7 +414,9 @@ private fun handleTap(
         taskBoxIn(line)?.let { box ->
             val start = lineStart + box.start
             val end = lineStart + box.end
-            if (layout.getLineForOffset(start) == visualLine) {
+            val boxLine = layout.getLineForOffset(start)
+            // Svisle přesně řádek zaškrtávátka (bez rezervy, jako v běžném editoru).
+            if (boxLine == visualLine && ly >= layout.getLineTop(boxLine) && ly < layout.getLineBottom(boxLine)) {
                 val slop = TASK_TAP_SLOP_DP * field.resources.displayMetrics.density
                 val a = layout.getPrimaryHorizontal(start)
                 val b = layout.getPrimaryHorizontal(end)
@@ -453,8 +459,13 @@ private const val MAX_TAP_LINE_CHARS = 20_000
 /** Rezerva klepnutí na zaškrtávátko do stran (dp), jako v běžném editoru. */
 private const val TASK_TAP_SLOP_DP = 12f
 
-/** Vloží sdílený text do pole (jedna sazba) a vrátí výběr, který `setText` posune na začátek. */
+/**
+ * Připojí sdílený text k poli a vrátí výběr, který `setText` posune na začátek. Text, který už
+ * v něm je (nové pole po návratu z jiné obrazovky nebo po otočení), se nejdřív vyjme a vloží
+ * znovu po částech ([PlatformTextSource.prepareRefill]), takže `setText` sází prázdný text.
+ */
 private fun attachText(view: EditText, source: PlatformTextSource) {
+    source.prepareRefill()
     val selection = source.selection
     val start = SystemClock.uptimeMillis()
     view.setText(source.editable, TextView.BufferType.EDITABLE)

@@ -357,18 +357,20 @@ internal fun MarkdownEditorField(
     val logLayouts = remember { Log.isLoggable(LAYOUT_LOG_TAG, Log.DEBUG) }
     if (logLayouts) {
         LaunchedEffect(state) {
-            var textChanges = 0
-            launch { snapshotFlow { state.text }.collect { textChanges++ } }
+            // Změna textu se pozná z textu samotné sazby (porovnání s předchozí), ne z odděleného
+            // počítadla změn: jeho sběrač mohl doběhnout až po snímku s novou sazbou, takže sazba
+            // po změně se pak hlásila jako „2.“.
             var last: TextLayoutResult? = null
-            var seenChanges = 0
+            var lastText: String? = null
             var sinceChange = 0
             while (true) {
                 withFrameNanos { }
                 val result = layout() ?: continue
                 if (result === last) continue
                 last = result
-                if (textChanges != seenChanges) {
-                    seenChanges = textChanges
+                val text = result.layoutInput.text.text
+                if (text != lastText) {
+                    lastText = text
                     sinceChange = 0
                 }
                 sinceChange++
@@ -482,8 +484,11 @@ internal fun MarkdownEditorField(
                                             val bottom = result.getLineBottom(result.getLineForOffset(last))
                                             if (bottom <= top) continue
                                             val color = styles.calloutColor(callout.kind)
-                                            drawRect(color = color.copy(alpha = 0.08f), topLeft = Offset(-gap, top), size = Size(size.width + gap, bottom - top))
-                                            drawRect(color = color, topLeft = Offset(-gap, top), size = Size(bar, bottom - top))
+                                            // Vnořený callout: jen ikona (pozadí a pruh kreslí vnější).
+                                            if (!callout.nested) {
+                                                drawRect(color = color.copy(alpha = 0.08f), topLeft = Offset(-gap, top), size = Size(size.width + gap, bottom - top))
+                                                drawRect(color = color, topLeft = Offset(-gap, top), size = Size(bar, bottom - top))
+                                            }
                                             calloutPainters[calloutIcon(callout.kind)]?.let { painter ->
                                                 drawCalloutIcon(painter, color, result, s, size.width)
                                             }
