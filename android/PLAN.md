@@ -340,6 +340,56 @@ klepnutí, callouty s ikonami, náhled vzorce, doplňování `[[`.
 Práce se dělí na **balík R** (Rust) a **balíky A–E** (Kotlin). Balíky vlastní **disjunktní
 soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.
 
+### Editor nad `EditText` pro všechny poznámky (2026-12-19, ADR 0055, #284)
+
+Pole Compose (`BasicTextField`) je pryč; každou poznámku edituje platformní `EditText`
+(`ui/editor/EditorField.kt`). Práh velké poznámky a hláška o zjednodušeném editoru zmizely.
+
+- **Zvýraznění jen viditelné části.** Rozbor z jádra se mimo hlavní vlákno převede na úseky
+  s indexem (`DecorData`, `EditorDecor.kt`). `FieldDecorator` dává rozpětí jen pro viditelné řádky
+  ± jednu obrazovku, pamatuje si, co sám vložil, a mění jen rozdíl. Úpravy během rozboru posune
+  značka úprav (`EditMark`).
+- **Sazba vs. kreslení.** `EditText` při každém znaku pošle změnu všem posunutým rozpětím
+  a rozpětí měnící sazbu (`MetricAffectingSpan`) přesází text. Proto barvy, tučné a kurzíva jen
+  překreslí (umělé tučné a sklon). Sazbu mění jen nadpisy a sloučené úseky písma kódu
+  (`splitMetric`).
+- **Bloky textu.** `Editor` posune kreslené bloky jen při změně počtu řádků. Po změně výšky
+  řádku (nadpis, náhled, panel vlastností) je pole označí k překreslení (`RefreshSpan`), jinak by
+  se text pod změnou kreslil na staré pozici.
+- **Dekorace a náhledy.** Callouty (pruh, pozadí, ikona, vnořené) a bloky kódu kreslí
+  `LineBackgroundSpan`. Náhledy obrázků, vzorců a diagramů kreslí pole za textem do místa, které
+  vyhradí `LineHeightSpan`. Panel vlastností leží nad prvním řádkem a posouvá se s textem.
+- **Interakce.** Doplňování, nástroje lišty, úkoly a odkazy pracují s výřezem textu kolem kurzoru,
+  ne s celým textem.
+
+Ověřeno na telefonu (výkonnostní sestavení hned po instalaci, tedy interpretované; čísla jsou
+spíš horší): psaní, klepnutí na úkol, tag a wikiodkaz, doplnění `[[`, Enter v seznamu, tučné,
+Zpět a Znovu, hledání se zvýrazněním, skok z osnovy, režim čtení a zpět, náhledy vzorců,
+mermaidu a obrázků, callouty, panel vlastností. Žádný ztracený znak na disku.
+
+| Poznámka | psaní po znaku p50 | naráz p50 | klid p50 | rolování p50 / janky |
+|---|---|---|---|---|
+| Základy | 10 ms (UI 4,3) | 9 ms | 7 ms | – |
+| Formátování | 16 ms (UI 8,0) | 8 ms | 12 ms | 5 ms / 0 % |
+| Odstavec (20 000 znaků v jednom odstavci) | 40 ms (UI 31) | 29 ms | 12 ms | 5 ms / 0,7 % |
+| Deset tisíc (10 000 řádků) | 13 ms (UI 6,1) | 13 ms | 11 ms | 5 ms / 0,7 % |
+
+Před změnou (pole Compose): Základy 53 / 38 ms, Formátování 40 / 34 ms, Odstavec 61 / 53 ms.
+Deset tisíc: od klepnutí po zmizení „Načítá se“ ~8 s (měřeno výpisy obrazovky, hrubě); samotné
+vložení textu po částech 3,1 s, nejdelší část 15 ms, takže hlavní vlákno nestojí.
+
+Otevřené:
+
+- **Dlouhý odstavec.** `Editor` kreslí celý odstavec jako jeden blok, takže znak v odstavci
+  o 20 000 znacích překreslí celý odstavec (`Layout.drawText`, ~43 % cyklů). Cíl 12 ms nesplňuje.
+- **Formátování** psaní po znaku 16 ms, nad cílem; neprofilováno.
+- **Přístupnost.** `EditText` uvnitř `AndroidView` se neukazuje ve výpisu uiautomatoru; jestli ho
+  vidí TalkBack, ověřeno není.
+- **Posuvník** pole je vlevo místo vpravo (příčina nezjištěna).
+- **První klepnutí** hned po `install -r` a spuštění se jednou ztratilo, po restartu aplikace ne.
+- Na telefonu neověřeno: konflikt s diskem, sdílení a přílohy, vypnuté zalamování, světlé téma,
+  psaní diakritiky (adb neumí poslat znaky mimo ASCII).
+
 ## Funkce desktopu × Android
 
 Stav kódu na větvi k 2026-12-18. **Hotovo** = funkce je v aplikaci pro Android; položky
@@ -530,9 +580,9 @@ Funkce:
 
 Obsah:
 
-- **Editor textu**: `BasicTextField` s `TextFieldState` a `OutputTransformation` /
-  `VisualTransformation` ze `spans`, `fills`, `tints`, `tags` a `lines` (velikost nadpisů,
-  tlumené značky, barvy tagů). Zvýraznění na `Dispatchers.Default` s debounce (~150 ms). Pozice
+- **Editor textu**: platformní `EditText` (ADR 0055, dříve `BasicTextField`), rozpětí ze
+  `spans`, `fills`, `tints`, `tags` a `lines` (velikost nadpisů, tlumené značky, barvy tagů)
+  jen pro viditelnou část. Zvýraznění na `Dispatchers.Default` s debounce (~150 ms). Pozice
   jsou UTF-16, takže se na `AnnotatedString` mapují přímo.
 - **Ukládání**: automaticky po pauze v psaní a při `ON_PAUSE`. Konflikt (`saved = false`) →
   dialog „Přepsat / Načíst znovu“. `checkExternal` při `ON_RESUME`.
