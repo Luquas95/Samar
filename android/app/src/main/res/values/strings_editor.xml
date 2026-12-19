@@ -10,6 +10,8 @@
     <string name="editor_status_saving">Ukládá se…</string>
     <string name="editor_status_unsaved">Neuloženo</string>
     <string name="editor_status_conflict">Konflikt</string>
+    <string name="editor_status_not_open">Neotevřeno</string>
+    <string name="editor_error_missing">Poznámka už neexistuje. Mohla být smazána nebo přesunuta jiným programem.</string>
     <string name="editor_reloaded_external">Poznámka se změnila jinde, načetla se znovu.</string>
 
     <!-- Nabídka -->
