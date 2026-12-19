@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -30,14 +31,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,6 +51,7 @@ import io.github.luquas95.samar.core.DiffKind
 import io.github.luquas95.samar.core.DiffLine
 import io.github.luquas95.samar.core.NoteVersion
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.SamarPalette
 
 /**
  * Historie verzí poznámky: seznam verzí, po klepnutí náhled verze, rozdíl proti aktuálnímu textu
@@ -232,13 +238,20 @@ private fun TextLines(lines: List<String>) {
     }
 }
 
-/** Řádky rozdílu: `+` zeleně (jen v aktuálním textu), `−` červeně (jen ve verzi). */
+/**
+ * Řádky rozdílu: `+` zeleně (jen v aktuálním textu), `−` červeně (jen ve verzi). Dlouhé úseky
+ * beze změn jsou sbalené ([foldDiff], kontext 3 řádky); klepnutí na sbalený úsek ho rozbalí.
+ */
 @Composable
 private fun DiffList(diff: List<DiffLine>) {
     val palette = LocalSamarPalette.current
     val addedLabel = stringResource(R.string.maintenance_a11y_added)
     val removedLabel = stringResource(R.string.maintenance_a11y_removed)
+    val expandLabel = stringResource(R.string.maintenance_diff_expand)
     val horizontal = rememberScrollState()
+    var expanded by remember(diff) { mutableStateOf(emptySet<Int>()) }
+    val rows = remember(diff, expanded) { foldDiff(diff, context = DIFF_CONTEXT, expanded = expanded) }
+    val mono = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
             stringResource(R.string.maintenance_diff_legend),
@@ -247,35 +260,57 @@ private fun DiffList(diff: List<DiffLine>) {
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
         LazyColumn(modifier = Modifier.fillMaxSize().horizontalScroll(horizontal).padding(vertical = 4.dp)) {
-            itemsIndexed(diff) { _, line ->
-                val (mark, color, label) =
-                    when (line.kind) {
-                        DiffKind.ADDED -> Triple("+", palette.accent, addedLabel)
-                        DiffKind.REMOVED -> Triple("−", palette.error, removedLabel)
-                        else -> Triple(" ", palette.muted, null)
-                    }
-                val background = if (label != null) color.copy(alpha = 0.12f) else Color.Transparent
-                Row(
-                    modifier =
-                        Modifier
-                            .background(background)
-                            .padding(horizontal = 16.dp)
-                            .then(if (label != null) Modifier.semantics { contentDescription = "$label: ${line.text}" } else Modifier),
-                ) {
-                    Text(
-                        mark,
-                        color = color,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.width(16.dp),
-                    )
-                    Text(
-                        line.text.ifEmpty { " " },
-                        color = if (label != null) color else palette.fg,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                        softWrap = false,
-                    )
+            items(rows, key = { it.key }, contentType = { if (it is DiffRow.Folded) 1 else 0 }) { row ->
+                when (row) {
+                    is DiffRow.Folded ->
+                        Text(
+                            pluralStringResource(R.plurals.maintenance_diff_folded, row.count, row.count),
+                            color = palette.muted,
+                            style = mono,
+                            softWrap = false,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clickable(onClickLabel = expandLabel) { expanded = expanded + row.start }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    is DiffRow.Line -> DiffLineRow(row.line, palette, addedLabel, removedLabel, mono)
                 }
             }
         }
+    }
+}
+
+private const val DIFF_CONTEXT = 3
+
+@Composable
+private fun DiffLineRow(
+    line: DiffLine,
+    palette: SamarPalette,
+    addedLabel: String,
+    removedLabel: String,
+    mono: TextStyle,
+) {
+    val (mark, color, label) =
+        when (line.kind) {
+            DiffKind.ADDED -> Triple("+", palette.accent, addedLabel)
+            DiffKind.REMOVED -> Triple("−", palette.error, removedLabel)
+            else -> Triple(" ", palette.muted, null)
+        }
+    val background = if (label != null) color.copy(alpha = 0.12f) else Color.Transparent
+    Row(
+        modifier =
+            Modifier
+                .background(background)
+                .padding(horizontal = 16.dp)
+                .then(if (label != null) Modifier.semantics { contentDescription = "$label: ${line.text}" } else Modifier),
+    ) {
+        Text(mark, color = color, style = mono, modifier = Modifier.width(16.dp))
+        Text(
+            line.text.ifEmpty { " " },
+            color = if (label != null) color else palette.fg,
+            style = mono,
+            softWrap = false,
+        )
     }
 }

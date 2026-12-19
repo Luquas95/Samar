@@ -641,7 +641,9 @@ class FilesViewModel(
         val current = vault ?: return
         when (request) {
             is IncomingRequest.OpenPath -> {
-                val relative = VaultPaths.relativeToVault(current.root, request.path)
+                // Kořen mohl být uložen s jinou velikostí písmen (`documents` × `Documents`).
+                val ignoreCase = VaultPaths.isCaseInsensitiveStorage(current.root)
+                val relative = VaultPaths.relativeToVault(current.root, request.path, ignoreCase)
                 when {
                     relative == null -> startImport(current, ImportSource.LocalFile(request.path))
                     VaultPaths.isNoteName(relative) -> state.update { it.copy(target = FilesTarget.OpenNote(relative)) }

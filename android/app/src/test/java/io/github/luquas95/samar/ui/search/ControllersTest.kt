@@ -180,6 +180,38 @@ class SearchControllerTest {
         }
 
     @Test
+    fun hitOfNoteDeletedOutsideAppIsRemovedInsteadOfOpened() =
+        runTest {
+            // Index ještě vrací poznámku, kterou mezitím smazal jiný program (soubor není).
+            source.searchHits = { listOf(SearchHit("smazana.md", "smazana", "[slovo]"), SearchHit("zustala.md", "zustala", "[slovo]")) }
+            source.files["zustala.md"] = "slovo"
+            val controller = SearchController(backgroundScope, { source }, history, initialQuery = "slovo")
+            settle()
+            controller.open(SearchHit("smazana.md", "smazana", "[slovo]"))
+            settle()
+            assertNull(controller.state.value.open)
+            assertEquals("smazana.md", controller.state.value.removed)
+            assertEquals(listOf("zustala.md"), controller.state.value.hits?.map { it.path })
+            // Obnovené hledání ji už neukáže, i když ji index pořád vrací.
+            controller.refresh()
+            settle()
+            assertEquals(listOf("zustala.md"), controller.state.value.hits?.map { it.path })
+            assertNull(controller.state.value.removed)
+        }
+
+    @Test
+    fun fullPageOfHitsIsMarkedAsLimited() =
+        runTest {
+            source.searchHits = { (1..3).map { SearchHit("n$it.md", "n$it", "[omega]") } }
+            val limited = SearchController(backgroundScope, { source }, history, initialQuery = "omega", limit = 3)
+            settle()
+            assertTrue(limited.state.value.limited)
+            val full = SearchController(backgroundScope, { source }, history, initialQuery = "omega", limit = 10)
+            settle()
+            assertFalse(full.state.value.limited)
+        }
+
+    @Test
     fun searchErrorIsShown() =
         runTest {
             source.failures["search"] = SamarException(ErrorCode.INDEX, "Chyba indexu.")

@@ -19,6 +19,7 @@
     <string name="maintenance_purge">Smazat natrvalo</string>
     <string name="maintenance_empty_all">Vysypat koš</string>
     <string name="maintenance_restored">Obnoveno: %1$s</string>
+    <string name="maintenance_restored_renamed">Obnoveno pod jiným názvem: %1$s (%2$s už existuje)</string>
     <string name="maintenance_open">Otevřít</string>
     <string name="maintenance_confirm_purge_title">Smazat natrvalo?</string>
     <string name="maintenance_confirm_purge_text">„%1$s“ se smaže z koše a nepůjde obnovit.</string>
@@ -40,6 +41,13 @@
     <string name="maintenance_show_text">Text verze</string>
     <string name="maintenance_diff_same">Verze se neliší od aktuálního textu.</string>
     <string name="maintenance_diff_legend">− je jen ve verzi, + je jen v aktuálním textu</string>
+    <plurals name="maintenance_diff_folded">
+        <item quantity="one">… %d nezměněný řádek</item>
+        <item quantity="few">… %d nezměněné řádky</item>
+        <item quantity="many">… %d nezměněného řádku</item>
+        <item quantity="other">… %d nezměněných řádků</item>
+    </plurals>
+    <string name="maintenance_diff_expand">Rozbalit nezměněné řádky</string>
     <string name="maintenance_restore_version">Obnovit tuto verzi</string>
     <string name="maintenance_confirm_restore_title">Obnovit verzi?</string>
     <string name="maintenance_confirm_restore_text">Text poznámky se nahradí verzí z %1$s. Změnu půjde v editoru vrátit tlačítkem Zpět.</string>

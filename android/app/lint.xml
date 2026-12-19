@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aplikace je jen česky (texty ve values/); values-cs jen opravuje české texty knihoven. -->
+<lint>
+    <issue id="MissingTranslation" severity="ignore" />
+</lint>

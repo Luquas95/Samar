@@ -17,6 +17,8 @@
     <string name="search_action_create">Založit</string>
     <string name="search_line">Řádek %1$d</string>
     <string name="search_line_with_target">Řádek %1$d · %2$s</string>
+    <string name="search_result_count_limited">Prvních %1$d výsledků (shod může být víc, upřesněte dotaz)</string>
+    <string name="search_result_removed">Poznámka %1$s už neexistuje (smazaná mimo aplikaci), z výsledků byla odebrána.</string>
     <plurals name="search_result_count">
         <item quantity="one">%1$d výsledek</item>
         <item quantity="few">%1$d výsledky</item>

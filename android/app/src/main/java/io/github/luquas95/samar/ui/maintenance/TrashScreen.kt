@@ -53,7 +53,10 @@ internal fun TrashScreen(viewModel: TrashViewModel, onOpen: (String) -> Unit, on
             is TrashMessage.Restored -> {
                 val result =
                     snackbar.showSnackbar(
-                        message = resources.getString(R.string.maintenance_restored, message.path),
+                        message =
+                            message.renamedFrom?.let { original ->
+                                resources.getString(R.string.maintenance_restored_renamed, message.path, original)
+                            } ?: resources.getString(R.string.maintenance_restored, message.path),
                         actionLabel = if (message.path.endsWith(".md", ignoreCase = true)) resources.getString(R.string.maintenance_open) else null,
                     )
                 if (result == SnackbarResult.ActionPerformed) currentOpen(message.path)

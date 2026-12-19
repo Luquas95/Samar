@@ -59,6 +59,21 @@ class VaultPickerViewModelTest {
         }
 
     @Test
+    fun openUsesRealPathAndReplacesStaleRecent() =
+        runTest {
+            val stale = "$storage/PROJEKTY"
+            folders.dirs += stale
+            folders.real[stale] = vaultRoot
+            history.addRecent(stale)
+            history.last = stale
+            val model = viewModel()
+            model.onPermissionChecked(true)
+            assertEquals(listOf(vaultRoot), session.opened)
+            assertEquals(listOf(vaultRoot), history.recent())
+            assertEquals(vaultRoot, history.last)
+        }
+
+    @Test
     fun noAutoOpenWithoutPermission() =
         runTest {
             history.last = vaultRoot

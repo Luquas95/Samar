@@ -44,6 +44,9 @@
 
     <!-- Úkol -->
     <string name="tasks_toggle_description">Přepnout úkol %1$s</string>
+    <string name="tasks_toggle_description_empty">Přepnout prázdný úkol</string>
+    <string name="tasks_empty_title">(prázdný úkol)</string>
+    <string name="tasks_meta_status">[%1$s] %2$s</string>
     <string name="tasks_meta_due">Termín %1$s</string>
     <string name="tasks_meta_scheduled">Plán %1$s</string>
     <string name="tasks_meta_start">Začátek %1$s</string>
