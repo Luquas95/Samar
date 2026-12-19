@@ -368,7 +368,7 @@ internal class FieldDecorator(
         for (key in diff.remove) current.remove(key)?.let { text.removeSpan(it) }
         val length = text.length
         for (deco in diff.add) {
-            if (deco.start < 0 || deco.end > length || deco.end < deco.start) continue
+            if (deco.start < 0 || deco.end > length || deco.end <= deco.start) continue
             val span: LineBackgroundSpan =
                 when (val kind = deco.kind) {
                     is LineKind.Callout -> {
@@ -424,7 +424,9 @@ internal class FieldDecorator(
                 text.removeSpan(span)
             }
         }
+        val length = text.length
         for (key in diff.add) {
+            if (key.start < 0 || key.anchor > length || key.anchor <= key.start) continue
             heightsChanged(key.start)
             val span = PreviewSpan(key.key, key.height)
             text.setSpan(span, key.start, key.anchor, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -476,9 +478,10 @@ internal class FieldDecorator(
         val from = heightsChangedFrom
         heightsChangedFrom = Int.MAX_VALUE
         val length = text.length
-        if (from == Int.MAX_VALUE || (from >= length && length > 0)) return
+        // Prázdný text (nebo změna až na konci) nemá co překreslit; prázdné rozpětí vložit nejde.
+        if (from >= length) return
         val marker = RefreshSpan()
-        text.setSpan(marker, from.coerceIn(0, length), length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        text.setSpan(marker, from.coerceAtLeast(0), length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         text.removeSpan(marker)
     }
 
