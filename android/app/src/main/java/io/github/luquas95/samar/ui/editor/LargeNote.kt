@@ -21,12 +21,6 @@ const val LARGE_NOTE_CHARS = 25_000
 /** Otevřít poznámku s [length] znaky v režimu velké poznámky? */
 fun usesLargeEditor(length: Int): Boolean = length > LARGE_NOTE_CHARS
 
-/**
- * Nad kolik znaků pole Compose nebliká kurzorem: bliknutí kreslí znovu celý text (všechny řádky,
- * viz [LARGE_NOTE_CHARS]); u odstavce 20 000 znaků stálo ~53 ms dvakrát za sekundu.
- */
-const val CURSOR_BLINK_MAX_CHARS = 5_000
-
 /** Výřez textu [start]..[end] (začátek řádku .. konec řádku), na kterém se počítá úprava. */
 data class TextWindow(val start: Int, val end: Int)
 

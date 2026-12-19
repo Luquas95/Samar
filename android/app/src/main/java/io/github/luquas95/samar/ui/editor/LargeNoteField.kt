@@ -341,6 +341,18 @@ private fun setUp(
                     cancel.recycle()
                     return@setOnTouchListener true
                 }
+                // Klepnutí, které pole zaostří: kurzor na místo klepnutí ještě před zaostřením. Při
+                // zaostření `Editor.onFocusChanged` vrátí předchozí výběr (obnovenou pozici) a s ním
+                // vznikne `EditorInfo` pro klávesnici; kurzor na místo klepnutí dá pole až potom.
+                // Klávesnice si ale po připojení kurzor srovná podle `EditorInfo` (volá
+                // `setSelection` na předchozí pozici, pozorováno na HyperOS) a psaní pak skončilo
+                // tam (u nové poznámky na začátku souboru).
+                if (tap && quick && v.isShown && !v.hasFocus() && v.isFocusableInTouchMode && v is TextView) {
+                    if (v.layout != null && v.text === shared) {
+                        val offset = v.getOffsetForPosition(x, y)
+                        if (offset >= 0) Selection.setSelection(shared, offset.coerceIn(0, shared.length))
+                    }
+                }
                 if (tap && v.isShown) {
                     v.post {
                         val field = v as? TextView ?: return@post
