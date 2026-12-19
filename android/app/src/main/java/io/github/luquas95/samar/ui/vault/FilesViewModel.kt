@@ -112,6 +112,8 @@ data class FilesUiState(
     /** Operace se soubory právě běží. */
     val busy: Boolean = false,
     val dialog: FilesDialog? = null,
+    /** Naposledy otevřená poznámka (ve stromu zvýrazněná, STR-3); `null` = žádná. */
+    val activeNote: String? = null,
     val notices: List<Notice> = emptyList(),
     val target: FilesTarget? = null,
 ) {
@@ -285,7 +287,9 @@ class FilesViewModel(
                 try {
                     val entries = current.tree(expanded, sort)
                     if (vault == current) {
-                        state.update { it.copy(entries = entries, loading = false, loadError = null) }
+                        state.update {
+                            it.copy(entries = entries, loading = false, loadError = null, activeNote = activeNote(current.root))
+                        }
                     }
                 } catch (error: SamarException) {
                     onLoadFailed(error)
@@ -310,7 +314,9 @@ class FilesViewModel(
                     if (vault != current) return@launch
                     val entries = current.tree(state.value.expanded, state.value.sort)
                     if (vault == current) {
-                        state.update { it.copy(entries = entries, loading = false, loadError = null) }
+                        state.update {
+                            it.copy(entries = entries, loading = false, loadError = null, activeNote = activeNote(current.root))
+                        }
                     }
                     if (rebuild) notify(UiMessage.Res(R.string.vault_index_rebuilt))
                 } catch (error: SamarException) {
@@ -344,6 +350,36 @@ class FilesViewModel(
         when (action) {
             NoticeAction.REBUILD_INDEX -> refresh(rebuild = true)
             NoticeAction.RETRY_REFRESH -> refresh()
+            is NoticeAction.UndoTrash -> undoTrash(action.path)
+            is NoticeAction.UndoMove -> undoMove(action)
+        }
+    }
+
+    /** „Vrátit“ po smazání: položka se vrátí z koše (obsazené místo = volné jméno, nic se nepřepíše). */
+    private fun undoTrash(path: String) {
+        operation { current ->
+            try {
+                val restored = current.restoreTrashed(path)
+                expandTo(current, restored)
+                reloadTree()
+            } catch (error: SamarException) {
+                notify(UiMessage.of(error))
+            }
+        }
+    }
+
+    /** „Vrátit“ po přesunu: zpětný přesun, odkazy se přepíšou stejně jako při přesunu. */
+    private fun undoMove(action: NoticeAction.UndoMove) {
+        operation { current ->
+            try {
+                current.rename(action.to, action.from, action.updateLinks)
+                val expanded = VaultPaths.renameExpanded(state.value.expanded, action.to, action.from)
+                setExpanded(current, expanded + VaultPaths.ancestors(action.from))
+                reloadTree()
+            } catch (error: SamarException) {
+                notify(UiMessage.of(error))
+                if (error.code == ErrorCode.NOT_FOUND) refresh()
+            }
         }
     }
 
@@ -585,6 +621,13 @@ class FilesViewModel(
         if (result.updated.isNotEmpty()) {
             notify(UiMessage.Plural(R.plurals.vault_links_updated, result.updated.size))
         }
+        if (VaultPaths.parentOf(from) != VaultPaths.parentOf(to)) {
+            val folder = VaultPaths.parentOf(to)
+            notify(
+                UiMessage.Res(R.string.vault_moved, listOf(VaultPaths.nameOf(to), folder.ifEmpty { "/" })),
+                NoticeAction.UndoMove(from = from, to = to, updateLinks = updateLinks),
+            )
+        }
         reloadTree()
     }
 
@@ -614,7 +657,10 @@ class FilesViewModel(
                 current.trash(dialog.entry.path)
                 setExpanded(current, VaultPaths.removeExpanded(state.value.expanded, dialog.entry.path))
                 state.update { it.copy(dialog = null) }
-                notify(UiMessage.Res(R.string.vault_trashed, listOf(VaultPaths.displayName(dialog.entry.name, dialog.entry.kind))))
+                notify(
+                    UiMessage.Res(R.string.vault_trashed, listOf(VaultPaths.displayName(dialog.entry.name, dialog.entry.kind))),
+                    NoticeAction.UndoTrash(dialog.entry.path),
+                )
                 reloadTree()
             } catch (error: SamarException) {
                 state.update { it.copy(dialog = null) }

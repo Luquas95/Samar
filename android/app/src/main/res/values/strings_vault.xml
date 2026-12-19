@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Balík A (ui/vault): výběr vaultu, oprávnění, strom souborů, příchozí intenty. -->
 <resources>
-    <string name="vault_title_picker">Vault</string>
+    <string name="vault_title_picker">Vyberte vault</string>
+    <string name="vault_picker_intro">Vault je složka s poznámkami .md. Otevřete existující, nebo založte novou.</string>
     <string name="vault_title_files">Soubory</string>
 
     <!-- Oprávnění -->
     <string name="vault_permission_title">Samar potřebuje přístup k souborům</string>
-    <string name="vault_permission_text">Poznámky jsou obyčejné soubory .md ve sdíleném úložišti, aby je mohly číst i jiné aplikace a synchronizace. Povolte proto v nastavení systému volbu „Přístup ke všem souborům“ (Povolit přístup ke správě všech souborů).</string>
+    <string name="vault_permission_text">Poznámky jsou obyčejné soubory .md ve sdíleném úložišti, aby je mohly číst i jiné aplikace a synchronizace. Povolte proto v nastavení systému přístup ke správě všech souborů.</string>
     <string name="vault_permission_text_legacy">Poznámky jsou obyčejné soubory .md ve sdíleném úložišti, aby je mohly číst i jiné aplikace a synchronizace. Povolte proto aplikaci přístup k souborům.</string>
     <string name="vault_permission_grant">Udělit oprávnění</string>
     <string name="vault_permission_denied">Oprávnění zatím není udělené. Bez něj Samar vault neotevře.</string>
@@ -27,14 +28,14 @@
     <string name="vault_picker_choose_folder">Vyberte složku vaultu</string>
     <string name="vault_picker_open_here">Otevřít „%1$s“ jako vault</string>
     <string name="vault_picker_looks_like_vault">Vypadá jako vault</string>
-    <string name="vault_picker_opening">Otevírám vault %1$s…</string>
+    <string name="vault_picker_opening">Otevírá se vault %1$s…</string>
     <string name="vault_picker_root_not_allowed">Celé úložiště nejde otevřít jako vault. Vyberte v něm složku.</string>
     <string name="vault_picker_create_and_open">Založit a otevřít jako vault</string>
     <string name="vault_picker_create_only">Jen založit složku</string>
-    <string name="vault_loading_folders">Načítám složky…</string>
+    <string name="vault_loading_folders">Načítají se složky…</string>
 
     <!-- Strom -->
-    <string name="vault_loading_tree">Načítám vault…</string>
+    <string name="vault_loading_tree">Načítá se vault…</string>
     <string name="vault_tree_error">Strom souborů nejde načíst</string>
     <string name="vault_tree_empty">Vault je prázdný</string>
     <string name="vault_tree_empty_text">Založte první poznámku, nebo stáhněte poznámky synchronizací.</string>
@@ -60,8 +61,9 @@
     </plurals>
 
     <!-- Panel a nabídka -->
+    <string name="vault_nav_files">Soubory</string>
     <string name="vault_nav_search">Hledat</string>
-    <string name="vault_nav_quick_switch">Rychlé otevření poznámky</string>
+    <string name="vault_nav_quick_switch">Rychlé otevření</string>
     <string name="vault_nav_tasks">Úkoly</string>
     <string name="vault_nav_calendar">Kalendář</string>
     <string name="vault_nav_tags">Tagy</string>
@@ -83,7 +85,9 @@
     <string name="vault_action_refresh">Obnovit</string>
     <string name="vault_action_rebuild_index">Sestavit index znovu</string>
     <string name="vault_action_close_vault">Zavřít vault</string>
-    <string name="vault_action_palette">Příkazy</string>
+    <string name="vault_action_palette">Paleta příkazů</string>
+    <string name="vault_action_history">Historie verzí</string>
+    <string name="vault_switch_vault">Přepnout vault</string>
     <string name="vault_action_open_trash">Koš</string>
     <string name="vault_sort_name_asc">Podle jména (A–Z)</string>
     <string name="vault_sort_name_desc">Podle jména (Z–A)</string>
@@ -116,8 +120,8 @@
         <item quantity="other">… a %d dalších</item>
     </plurals>
     <string name="vault_trash_title">Smazat do koše?</string>
-    <string name="vault_trash_text">„%1$s“ se přesune do koše vaultu (.samar/trash), odkud jde vrátit.</string>
-    <string name="vault_trash_folder_text">Složka „%1$s“ se přesune do koše vaultu (.samar/trash) včetně celého obsahu. Odtud jde vrátit.</string>
+    <string name="vault_trash_text">„%1$s“ se přesune do koše vaultu. Vrátit jde hned tlačítkem Vrátit, nebo později z Koše (nabídka ⋮).</string>
+    <string name="vault_trash_folder_text">Složka „%1$s“ se přesune do koše vaultu včetně celého obsahu. Vrátit jde hned tlačítkem Vrátit, nebo později z Koše (nabídka ⋮).</string>
     <string name="vault_rebuild_text">Index (cache pro hledání, odkazy a úkoly) se zahodí a sestaví znovu z poznámek. U velkého vaultu to chvíli trvá. Poznámky se nemění.</string>
     <string name="vault_rebuild_confirm">Sestavit</string>
     <string name="vault_import_title">Uložit do vaultu</string>
@@ -147,6 +151,8 @@
 
     <!-- Oznámení -->
     <string name="vault_trashed">„%1$s“ je v koši.</string>
+    <string name="vault_moved">Přesunuto: „%1$s“ → „%2$s“</string>
+    <string name="vault_action_undo">Vrátit</string>
     <string name="vault_index_rebuilt">Index je sestavený znovu.</string>
     <plurals name="vault_links_updated">
         <item quantity="one">Odkazy přepsány v %d poznámce.</item>

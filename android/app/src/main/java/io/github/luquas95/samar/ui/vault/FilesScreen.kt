@@ -3,11 +3,12 @@
 package io.github.luquas95.samar.ui.vault
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,17 +21,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -39,6 +39,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,10 +48,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -59,7 +56,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -77,6 +73,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,21 +97,10 @@ import io.github.luquas95.samar.core.TreeSort
 import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.ui.common.PrefsLastNoteStore
 import io.github.luquas95.samar.ui.common.openExternally
+import io.github.luquas95.samar.ui.maintenance.MaintenanceIcons
 import io.github.luquas95.samar.ui.navigation.Route
 import io.github.luquas95.samar.ui.search.PrefsHistoryStore
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
-
-/** Položka panelu s cestou k obrazovkám ostatních balíků. */
-private data class Destination(val route: Route, val icon: ImageVector, val label: Int, val module: String? = null)
-
-private val Destinations =
-    listOf(
-        Destination(Route.Search, VaultIcons.TextSearch, R.string.vault_nav_search),
-        Destination(Route.Tasks, Icons.Filled.CheckCircle, R.string.vault_nav_tasks, ModuleIds.TASK_VIEWS),
-        Destination(Route.Calendar, Icons.Filled.DateRange, R.string.vault_nav_calendar, ModuleIds.CALENDAR),
-        Destination(Route.Tags(), VaultIcons.Tag, R.string.vault_nav_tags, ModuleIds.TAGS),
-        Destination(Route.Settings, Icons.Filled.Settings, R.string.vault_nav_settings),
-    )
 
 /** Nejhlubší odsazení stromu (hlubší složky se už neodsazují, aby se jméno vešlo). */
 private const val MAX_INDENT = 8
@@ -151,7 +137,6 @@ fun FilesScreen(
         )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val modules by app.vaultManager.modules.collectAsStateWithLifecycle()
-    val destinations = Destinations.filter { it.module == null || ModuleIds.on(modules, it.module) }
     val permission = rememberStoragePermissionState()
     val snackbar = remember { SnackbarHostState() }
     val pending by IncomingIntents.pending.collectAsStateWithLifecycle()
@@ -180,45 +165,22 @@ fun FilesScreen(
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= WideLayoutMinWidth
-        Scaffold(
-            topBar = { FilesTopBar(state, viewModel, onNavigate) },
-            bottomBar = {
-                if (!wide && permission.granted) {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
-                        destinations.forEach { destination ->
-                            NavigationBarItem(
-                                selected = false,
-                                onClick = { onNavigate(destination.route) },
-                                icon = { Icon(destination.icon, contentDescription = null) },
-                                label = { Text(stringResource(destination.label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            )
-                        }
-                    }
-                }
-            },
-            floatingActionButton = {
-                if (!wide && permission.granted && state.hasVault) {
-                    FloatingActionButton(onClick = { viewModel.showNewNote() }) {
-                        Icon(VaultIcons.NoteAdd, contentDescription = stringResource(R.string.vault_action_new_note))
-                    }
-                }
-            },
-            snackbarHost = { SnackbarHost(snackbar) },
-        ) { padding ->
-            Row(Modifier.padding(padding).fillMaxSize()) {
-                if (wide && permission.granted) {
-                    FilesRail(state, viewModel, destinations, onNavigate)
-                    VerticalDivider(color = LocalSamarPalette.current.border)
-                }
-                Box(Modifier.weight(1f).fillMaxSize()) {
-                    if (!permission.granted) {
-                        PermissionRequiredContent(permission)
-                    } else {
-                        FilesContent(state, viewModel)
-                    }
-                }
+    // Spodní lišta (záložky Soubory, Hledat, Úkoly, Kalendář) je společná pro kořenové cíle
+    // a kreslí ji MainActivity (RootTabBar, STR-2); tady zůstává jen strom a tlačítko Nová poznámka.
+    Scaffold(
+        topBar = { FilesTopBar(state, viewModel, modules, onNavigate) },
+        floatingActionButton = {
+            if (permission.granted && state.hasVault) {
+                NewNoteFab(onClick = { viewModel.showNewNote() })
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            if (!permission.granted) {
+                PermissionRequiredContent(permission)
+            } else {
+                FilesContent(state, viewModel)
             }
         }
     }
@@ -226,21 +188,63 @@ fun FilesScreen(
     FilesDialogs(state, viewModel, onNavigate)
 }
 
+/**
+ * Tlačítko Nová poznámka: černá plocha s obrysem `accent` (GLOB-3, DESIGN.md: žádné šedé plochy;
+ * tónovou šeď z výchozího Material odstraňuje i `surfaceTint` v tématu).
+ */
 @Composable
-private fun FilesTopBar(state: FilesUiState, viewModel: FilesViewModel, onNavigate: (Route) -> Unit) {
+private fun NewNoteFab(onClick: () -> Unit) {
+    val palette = LocalSamarPalette.current
+    FloatingActionButton(
+        onClick = onClick,
+        containerColor = palette.bg,
+        contentColor = palette.accent,
+        modifier = Modifier.border(1.dp, palette.accent, FloatingActionButtonDefaults.shape),
+    ) {
+        Icon(VaultIcons.NoteAdd, contentDescription = stringResource(R.string.vault_action_new_note))
+    }
+}
+
+@Composable
+private fun FilesTopBar(state: FilesUiState, viewModel: FilesViewModel, modules: Set<String>?, onNavigate: (Route) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
+    var vaultMenuOpen by remember { mutableStateOf(false) }
     Column {
         TopAppBar(
             title = {
-                Text(
-                    text = state.vaultName.ifEmpty { stringResource(R.string.vault_title_files) },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // Název vaultu otevře nabídku s přepnutím vaultu (STR-8).
+                Box {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier =
+                            Modifier
+                                .heightIn(min = TouchTarget)
+                                .clickable(
+                                    enabled = state.hasVault,
+                                    onClickLabel = stringResource(R.string.vault_switch_vault),
+                                    role = Role.Button,
+                                ) { vaultMenuOpen = true },
+                    ) {
+                        Text(
+                            text = state.vaultName.ifEmpty { stringResource(R.string.vault_title_files) },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (state.hasVault) Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+                    }
+                    DropdownMenu(expanded = vaultMenuOpen, onDismissRequest = { vaultMenuOpen = false }) {
+                        MenuItem(R.string.vault_switch_vault, VaultIcons.Storage, state.hasVault) {
+                            vaultMenuOpen = false
+                            viewModel.closeVault()
+                        }
+                    }
+                }
             },
             actions = {
+                // Rychlé otevření má ikonu dokumentu, lupa patří hledání v liště záložek (STR-1).
                 IconButton(onClick = { onNavigate(Route.QuickSwitch) }, enabled = state.hasVault) {
-                    Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.vault_nav_quick_switch))
+                    Icon(VaultIcons.FileOpen, contentDescription = stringResource(R.string.vault_nav_quick_switch))
                 }
                 Box {
                     IconButton(onClick = { menuOpen = true }) {
@@ -267,20 +271,30 @@ private fun FilesTopBar(state: FilesUiState, viewModel: FilesViewModel, onNaviga
                             menuOpen = false
                             viewModel.refresh()
                         }
-                        MenuItem(R.string.vault_action_rebuild_index, Icons.Filled.Refresh, state.hasVault) {
+                        MenuItem(R.string.vault_action_rebuild_index, Icons.Filled.Build, state.hasVault) {
                             menuOpen = false
                             viewModel.showRebuild()
                         }
                         HorizontalDivider(color = LocalSamarPalette.current.border)
-                        MenuItem(R.string.vault_action_palette, Icons.Filled.Search, state.hasVault) {
+                        MenuItem(R.string.vault_action_palette, VaultIcons.Terminal, state.hasVault) {
                             menuOpen = false
                             onNavigate(Route.Palette())
+                        }
+                        if (ModuleIds.on(modules, ModuleIds.TAGS)) {
+                            MenuItem(R.string.vault_nav_tags, VaultIcons.Tag, state.hasVault) {
+                                menuOpen = false
+                                onNavigate(Route.Tags())
+                            }
                         }
                         MenuItem(R.string.vault_action_open_trash, Icons.Filled.Delete, state.hasVault) {
                             menuOpen = false
                             onNavigate(Route.Trash)
                         }
                         HorizontalDivider(color = LocalSamarPalette.current.border)
+                        MenuItem(R.string.vault_nav_settings, Icons.Filled.Settings, enabled = true) {
+                            menuOpen = false
+                            onNavigate(Route.Settings)
+                        }
                         MenuItem(R.string.vault_action_close_vault, VaultIcons.Storage, state.hasVault) {
                             menuOpen = false
                             viewModel.closeVault()
@@ -305,33 +319,6 @@ private fun MenuItem(label: Int, icon: ImageVector, enabled: Boolean, onClick: (
         enabled = enabled,
         onClick = onClick,
     )
-}
-
-@Composable
-private fun FilesRail(
-    state: FilesUiState,
-    viewModel: FilesViewModel,
-    destinations: List<Destination>,
-    onNavigate: (Route) -> Unit,
-) {
-    NavigationRail(
-        containerColor = MaterialTheme.colorScheme.background,
-        header = {
-            FloatingActionButton(onClick = { viewModel.showNewNote() }, modifier = Modifier.padding(vertical = 8.dp)) {
-                Icon(VaultIcons.NoteAdd, contentDescription = stringResource(R.string.vault_action_new_note))
-            }
-        },
-    ) {
-        destinations.forEach { destination ->
-            NavigationRailItem(
-                selected = false,
-                onClick = { onNavigate(destination.route) },
-                enabled = state.hasVault,
-                icon = { Icon(destination.icon, contentDescription = null) },
-                label = { Text(stringResource(destination.label)) },
-            )
-        }
-    }
 }
 
 @Composable
@@ -385,7 +372,14 @@ private fun EmptyVault(viewModel: FilesViewModel) {
 private fun TreeList(state: FilesUiState, viewModel: FilesViewModel) {
     val palette = LocalSamarPalette.current
     val labels = treeLabels()
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    val listState = rememberLazyListState()
+    // Po návratu z editoru odrolovat na naposledy otevřenou poznámku, je-li mimo obrazovku (STR-3).
+    LaunchedEffect(state.activeNote) {
+        val index = activeRowIndex(state.entries.map { it.path }, state.activeNote, state.warnings.isNotEmpty()) ?: return@LaunchedEffect
+        val visible = listState.layoutInfo.visibleItemsInfo
+        if (visible.none { it.index == index && it.offset >= 0 }) listState.scrollToItem(index)
+    }
+    LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
         if (state.warnings.isNotEmpty()) {
             item(key = "warnings") {
                 ListItem(
@@ -407,6 +401,7 @@ private fun TreeList(state: FilesUiState, viewModel: FilesViewModel) {
             TreeRow(
                 entry = entry,
                 expanded = entry.path in state.expanded,
+                active = entry.path == state.activeNote,
                 labels = labels,
                 onClick = { viewModel.openEntry(entry) },
                 onLongClick = { viewModel.showEntryMenu(entry) },
@@ -418,6 +413,17 @@ private fun TreeList(state: FilesUiState, viewModel: FilesViewModel) {
 }
 
 private const val TREE_ROW = "entry"
+
+/**
+ * Index řádku naposledy otevřené poznámky [active] v seznamu (s řádkem varování nahoře, je-li
+ * [hasWarnings]); `null`, když poznámka ve stromu není vidět (sbalená složka, jiný vault).
+ */
+internal fun activeRowIndex(paths: List<String>, active: String?, hasWarnings: Boolean): Int? {
+    if (active == null) return null
+    val index = paths.indexOf(active)
+    if (index < 0) return null
+    return index + if (hasWarnings) 1 else 0
+}
 
 /** Texty řádků stromu načtené jednou pro celý seznam (ne v každém řádku zvlášť). */
 private data class TreeLabels(
@@ -455,10 +461,12 @@ private fun treeLabels(): TreeLabels =
 private fun TreeRow(
     entry: TreeEntry,
     expanded: Boolean,
+    active: Boolean,
     labels: TreeLabels,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    val palette = LocalSamarPalette.current
     val isFolder = entry.kind == EntryKind.FOLDER
     val stateText = if (isFolder) (if (expanded) labels.expanded else labels.collapsed) else null
     val clickLabel =
@@ -482,6 +490,7 @@ private fun TreeRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = TouchTarget)
+                .then(if (active) Modifier.background(palette.selection) else Modifier)
                 .combinedClickable(
                     onClickLabel = clickLabel,
                     onLongClickLabel = labels.longClick,
@@ -489,6 +498,7 @@ private fun TreeRow(
                     onClick = onClick,
                 ).semantics(mergeDescendants = true) {
                     if (stateText != null) stateDescription = stateText
+                    if (active) selected = true
                 }.padding(start = 8.dp + indent, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -511,7 +521,12 @@ private fun TreeRow(
         Text(
             text = name,
             style = MaterialTheme.typography.bodyLarge,
-            color = if (entry.kind == EntryKind.NOTE || isFolder) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            color =
+                when {
+                    active -> palette.accent
+                    entry.kind == EntryKind.NOTE || isFolder -> MaterialTheme.colorScheme.onSurface
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -540,6 +555,8 @@ private fun FilesDialogs(state: FilesUiState, viewModel: FilesViewModel, onNavig
 
 @Composable
 private fun EntryMenuSheet(entry: TreeEntry, viewModel: FilesViewModel, onNavigate: (Route) -> Unit) {
+    val modules by samarApp().vaultManager.modules.collectAsStateWithLifecycle()
+    val historyOn = ModuleIds.on(modules, ModuleIds.HISTORY)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isFolder = entry.kind == EntryKind.FOLDER
     ModalBottomSheet(onDismissRequest = viewModel::dismissDialog, sheetState = sheetState) {
@@ -563,6 +580,12 @@ private fun EntryMenuSheet(entry: TreeEntry, viewModel: FilesViewModel, onNaviga
                 SheetAction(R.string.vault_action_links, Icons.AutoMirrored.Filled.KeyboardArrowRight) {
                     viewModel.dismissDialog()
                     onNavigate(Route.Links(entry.path))
+                }
+                if (historyOn) {
+                    SheetAction(R.string.vault_action_history, MaintenanceIcons.History) {
+                        viewModel.dismissDialog()
+                        onNavigate(Route.History(entry.path))
+                    }
                 }
             } else {
                 SheetAction(R.string.vault_action_open_external, VaultIcons.File) {

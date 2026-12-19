@@ -27,7 +27,17 @@ sealed interface UiMessage {
 }
 
 /** Akce u oznámení (tlačítko ve snackbaru). */
-enum class NoticeAction { REBUILD_INDEX, RETRY_REFRESH }
+sealed interface NoticeAction {
+    data object REBUILD_INDEX : NoticeAction
+
+    data object RETRY_REFRESH : NoticeAction
+
+    /** „Vrátit“ po smazání do koše: obnoví položku [path] z koše (nejnovější smazání té cesty). */
+    data class UndoTrash(val path: String) : NoticeAction
+
+    /** „Vrátit“ po přesunu: přesune [to] zpět na [from] (odkazy stejně jako při přesunu). */
+    data class UndoMove(val from: String, val to: String, val updateLinks: Boolean) : NoticeAction
+}
 
 /** Jednorázové oznámení (snackbar); [id] odliší dvě stejné zprávy. */
 data class Notice(val id: Long, val message: UiMessage, val action: NoticeAction? = null)
