@@ -11,8 +11,8 @@
     <string name="palette_template_failed">Šablona denní poznámky selhala: %1$s</string>
     <string name="palette_no_vault">Není otevřený žádný vault.</string>
 
-    <string name="palette_cmd_quick_switch">Rychlé přepínání poznámek</string>
-    <string name="palette_cmd_search">Hledat ve vaultu</string>
+    <string name="palette_cmd_quick_switch">Rychlé otevření poznámky</string>
+    <string name="palette_cmd_search">Hledání ve vaultu</string>
     <string name="palette_cmd_tags">Tagy</string>
     <string name="palette_cmd_tasks">Úkoly</string>
     <string name="palette_cmd_calendar">Kalendář</string>
