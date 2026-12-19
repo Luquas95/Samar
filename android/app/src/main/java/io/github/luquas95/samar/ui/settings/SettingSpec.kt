@@ -22,7 +22,16 @@ sealed interface SettingKind {
     data class Int(val min: kotlin.Int, val max: kotlin.Int) : SettingKind
 
     data class Choice(val options: List<SettingChoice>) : SettingKind
+
+    /**
+     * Celé číslo vybírané z předvoleb (NAS-3: „Po 1 s“ místo „1000 ms“); hodnota mimo předvolby
+     * (ruční úprava `config.toml`) se ukáže jako vlastní a v dialogu zůstane jako první možnost.
+     */
+    data class Presets(val min: kotlin.Int, val max: kotlin.Int, val options: List<SettingPreset>) : SettingKind
 }
+
+/** Předvolba číselné volby: [value] v `config.toml`, [label] popisek. */
+data class SettingPreset(val value: Long, @StringRes val label: Int)
 
 /** Oddíl Nastavení (pořadí = pořadí zobrazení). */
 enum class SettingSection(@StringRes val title: Int) {
@@ -87,11 +96,29 @@ object SettingsSchema {
         listOf(
             // Editor: jen toto zařízení (na telefonu se píše jinak než na desktopu).
             SettingSpec(
-                "editor.autosave-delay", ConfigScope.GLOBAL, SettingSection.EDITOR, SettingKind.Int(200, 60_000),
+                "editor.autosave-delay", ConfigScope.GLOBAL, SettingSection.EDITOR,
+                SettingKind.Presets(
+                    200, 60_000,
+                    listOf(
+                        SettingPreset(500, R.string.settings_editor_autosave_500),
+                        SettingPreset(1000, R.string.settings_editor_autosave_1000),
+                        SettingPreset(2000, R.string.settings_editor_autosave_2000),
+                        SettingPreset(5000, R.string.settings_editor_autosave_5000),
+                        SettingPreset(30_000, R.string.settings_editor_autosave_30000),
+                    ),
+                ),
                 R.string.settings_editor_autosave, R.string.settings_editor_autosave_desc, int(1000),
             ),
             SettingSpec(
-                "editor.indent", ConfigScope.GLOBAL, SettingSection.EDITOR, SettingKind.Int(0, 8),
+                "editor.indent", ConfigScope.GLOBAL, SettingSection.EDITOR,
+                SettingKind.Presets(
+                    0, 8,
+                    listOf(
+                        SettingPreset(0, R.string.settings_editor_indent_tab),
+                        SettingPreset(2, R.string.settings_editor_indent_2),
+                        SettingPreset(4, R.string.settings_editor_indent_4),
+                    ),
+                ),
                 R.string.settings_editor_indent, R.string.settings_editor_indent_desc, int(0),
             ),
             SettingSpec(
@@ -204,7 +231,8 @@ fun valueOf(spec: SettingSpec, merged: JsonObject): SettingValue {
     val raw = lookup(merged, spec.key) as? JsonPrimitive
     return when (spec.kind) {
         SettingKind.Bool -> SettingValue.Bool(raw?.booleanOrNull ?: spec.default.booleanOrNull ?: false)
-        is SettingKind.Int -> SettingValue.Int(raw?.takeUnless { it.isString }?.longOrNull ?: spec.default.longOrNull ?: 0L)
+        is SettingKind.Int, is SettingKind.Presets ->
+            SettingValue.Int(raw?.takeUnless { it.isString }?.longOrNull ?: spec.default.longOrNull ?: 0L)
         SettingKind.Text -> SettingValue.Text(raw?.takeIf { it.isString }?.content ?: spec.default.content)
         is SettingKind.Choice -> {
             val stored = raw?.takeIf { it.isString }?.content
@@ -224,17 +252,36 @@ fun parseInput(spec: SettingSpec, input: String): ParsedInput =
                 else -> ParsedInput.Invalid
             }
         SettingKind.Text -> ParsedInput.Valid(JsonPrimitive(input.trim()))
-        is SettingKind.Int -> {
-            val number = input.trim().toIntOrNull()
-            if (number == null || number < kind.min || number > kind.max) {
-                ParsedInput.OutOfRange(kind.min, kind.max)
-            } else {
-                ParsedInput.Valid(JsonPrimitive(number))
-            }
-        }
+        is SettingKind.Int -> parseInt(input, kind.min, kind.max)
+        is SettingKind.Presets -> parseInt(input, kind.min, kind.max)
         is SettingKind.Choice ->
             if (kind.options.any { it.wire == input }) ParsedInput.Valid(JsonPrimitive(input)) else ParsedInput.Invalid
     }
+
+private fun parseInt(input: String, min: Int, max: Int): ParsedInput {
+    val number = input.trim().toIntOrNull()
+    return if (number == null || number < min || number > max) {
+        ParsedInput.OutOfRange(min, max)
+    } else {
+        ParsedInput.Valid(JsonPrimitive(number))
+    }
+}
+
+/** Výchozí hodnota volby pro zobrazení. */
+fun defaultValueOf(spec: SettingSpec): SettingValue = valueOf(spec, JsonObject(emptyMap()))
+
+/**
+ * Má smysl nabízet „Vrátit výchozí“ (NAS-4)? Jen u volby zapsané ve své vrstvě ([isSet]), jejíž
+ * hodnota se od výchozí liší; zapsaná výchozí hodnota (třeba prázdná domovská poznámka) nic nemění.
+ */
+fun canReset(spec: SettingSpec, value: SettingValue, isSet: Boolean): Boolean = isSet && value != defaultValueOf(spec)
+
+/**
+ * Vrstva, do které se ukládají všechny volby oddílu, nebo `null`, když se liší (NAS-2: rozsah se
+ * pak píše u každé volby, jinak jednou v záhlaví oddílu).
+ */
+fun sectionScope(section: SettingSection): ConfigScope? =
+    SettingsSchema.all.filter { it.section == section }.map { it.scope }.distinct().singleOrNull()
 
 /** Text hodnoty do textového pole. */
 fun inputOf(value: SettingValue): String =

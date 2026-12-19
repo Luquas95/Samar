@@ -1,5 +1,6 @@
 package io.github.luquas95.samar.ui.settings
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -50,6 +51,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.luquas95.samar.R
+import io.github.luquas95.samar.core.ConfigScope
 import io.github.luquas95.samar.core.ModuleIds
 import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.sync.RecordKind
@@ -58,9 +60,53 @@ import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.map
 
-/** Obrazovka Nastavení s ViewModelem nad otevřeným vaultem. */
+/**
+ * Podstránka Nastavení (NAS-1): kořen Nastavení je rozcestník oddílů, každý oddíl má vlastní
+ * obrazovku ([io.github.luquas95.samar.ui.navigation.Route.SettingsPage]). [wire] je parametr cíle,
+ * [section] oddíl schématu voleb, [module] modul, bez kterého oddíl nedává smysl.
+ */
+enum class SettingsPage(
+    val wire: String,
+    @param:StringRes val title: Int,
+    @param:StringRes val summary: Int,
+    val section: SettingSection? = null,
+    val module: String? = null,
+) {
+    APPEARANCE("appearance", R.string.settings_section_appearance, R.string.settings_page_appearance_desc),
+    VAULT("vault", R.string.settings_section_vault, R.string.settings_page_vault_desc),
+    EDITOR("editor", R.string.settings_section_editor, R.string.settings_page_editor_desc, SettingSection.EDITOR),
+    FILES("files", R.string.settings_section_files, R.string.settings_page_files_desc, SettingSection.FILES),
+    TASKS("tasks", R.string.settings_section_tasks, R.string.settings_page_tasks_desc, SettingSection.TASKS, ModuleIds.TASKS),
+    PERIODIC(
+        "periodic", R.string.settings_section_periodic, R.string.settings_page_periodic_desc, SettingSection.PERIODIC,
+        ModuleIds.DAILY_NOTES,
+    ),
+    TEMPLATES(
+        "templates", R.string.settings_section_templates, R.string.settings_page_templates_desc, SettingSection.TEMPLATES,
+        ModuleIds.TEMPLATES,
+    ),
+    ABOUT("about", R.string.settings_section_about, R.string.settings_page_about_desc),
+    ;
+
+    /** Oddíl s volbami vaultu (bez otevřeného vaultu ho rozcestník nenabízí). */
+    val needsVault: Boolean get() = section != null
+
+    companion object {
+        fun fromWire(wire: String?): SettingsPage? = entries.firstOrNull { it.wire == wire }
+
+        /** Podstránky rozcestníku: bez vaultu jen ty, které ho nepotřebují; vypnutý modul oddíl skryje. */
+        fun visible(hasVault: Boolean, modules: Set<String>?): List<SettingsPage> =
+            entries.filter { page ->
+                (hasVault || !page.needsVault) && (page.module == null || ModuleIds.on(modules, page.module))
+            }
+    }
+}
+
+/** Obrazovka Nastavení s ViewModelem nad otevřeným vaultem; [page] `null` = rozcestník. */
 @Composable
 fun SettingsRoute(
+    page: SettingsPage? = null,
+    onOpenPage: (SettingsPage) -> Unit = {},
     onBack: () -> Unit,
     onOpenSync: () -> Unit,
     onOpenModules: () -> Unit,
@@ -80,6 +126,8 @@ fun SettingsRoute(
     val theme by app.themeStore.mode.collectAsStateWithLifecycle()
     val modules by app.vaultManager.modules.collectAsStateWithLifecycle()
     SettingsScreen(
+        page = page,
+        onOpenPage = onOpenPage,
         state = state,
         theme = theme,
         onTheme = app.themeStore::set,
@@ -99,6 +147,8 @@ fun SettingsRoute(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
+    page: SettingsPage? = null,
+    onOpenPage: (SettingsPage) -> Unit = {},
     state: SettingsUiState,
     theme: ThemeMode,
     onTheme: (ThemeMode) -> Unit,
@@ -145,7 +195,7 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.settings_title)) },
+                title = { Text(stringResource(page?.title ?: R.string.settings_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
@@ -157,55 +207,83 @@ fun SettingsScreen(
     ) { padding ->
         CenteredContent(modifier = Modifier.fillMaxSize().padding(padding)) { content ->
             LazyColumn(modifier = content, contentPadding = PaddingValues(bottom = 24.dp)) {
-                item(key = "theme") { Column { ThemeSection(theme, onTheme) } }
-                item(key = "vault") {
-                    Column {
-                        VaultSection(
-                            state = state,
-                            onRetry = onRetry,
-                            onRebuildIndex = onRebuildIndex,
-                            onSwitchVault = { confirmSwitch = true },
-                        )
-                    }
-                }
-                if (state.hasVault && !state.loading && state.loadError == null) {
-                    SettingSection.entries.forEach { section ->
-                        item(key = "section-${section.name}") { SectionHeader(stringResource(section.title)) }
-                        rowsOf(state, section).forEach { row ->
-                            item(key = row.spec.key) { Column { SettingRowView(row) { value -> onWrite(row.spec, value) } } }
+                when (page) {
+                    null -> {
+                        // Rozcestník (NAS-1): oddíly, Moduly a Synchronizace jako samostatné obrazovky.
+                        val pages = SettingsPage.visible(state.hasVault, enabledModules)
+                        pages.filter { it != SettingsPage.ABOUT }.forEach { entry ->
+                            item(key = "page-${entry.wire}") {
+                                ClickRow(title = stringResource(entry.title), subtitle = stringResource(entry.summary), onClick = { onOpenPage(entry) })
+                            }
                         }
-                    }
-                }
-                if (state.hasVault) {
-                    item(key = "modules") {
-                        Column {
-                            SectionHeader(stringResource(R.string.settings_modules_title))
+                        if (state.hasVault) {
+                            item(key = "modules") {
+                                ClickRow(
+                                    title = stringResource(R.string.settings_modules_title),
+                                    subtitle =
+                                        enabledModules?.let { enabled ->
+                                            val on = ModuleIds.ON_ANDROID.count { it in enabled }
+                                            stringResource(R.string.settings_modules_enabled_count, on, ModuleIds.ON_ANDROID.size)
+                                        } ?: stringResource(R.string.settings_modules_desc),
+                                    onClick = onOpenModules,
+                                )
+                            }
+                        }
+                        item(key = "sync") {
+                            if (ModuleIds.on(enabledModules, ModuleIds.SYNC)) {
+                                SyncEntry(onOpenSync)
+                            } else {
+                                ClickRow(
+                                    title = stringResource(R.string.settings_title_sync),
+                                    subtitle = stringResource(R.string.settings_sync_module_off),
+                                    onClick = onOpenModules,
+                                )
+                            }
+                        }
+                        item(key = "page-about") {
                             ClickRow(
-                                title = stringResource(R.string.settings_modules_open),
-                                subtitle =
-                                    enabledModules?.let { stringResource(R.string.settings_modules_enabled_count, it.size) }
-                                        ?: stringResource(R.string.settings_modules_desc),
-                                onClick = onOpenModules,
+                                title = stringResource(SettingsPage.ABOUT.title),
+                                subtitle = stringResource(SettingsPage.ABOUT.summary),
+                                onClick = { onOpenPage(SettingsPage.ABOUT) },
                             )
                         }
                     }
-                }
-                item(key = "sync") {
-                    Column {
-                        if (ModuleIds.on(enabledModules, ModuleIds.SYNC)) {
-                            SyncEntry(onOpenSync)
-                        } else {
-                            SectionHeader(stringResource(R.string.settings_title_sync))
-                            Text(
-                                text = stringResource(R.string.settings_sync_module_off),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            )
+                    SettingsPage.APPEARANCE -> item(key = "theme") { Column { ThemeSection(theme, onTheme) } }
+                    SettingsPage.VAULT ->
+                        item(key = "vault") {
+                            Column {
+                                VaultSection(
+                                    state = state,
+                                    onRetry = onRetry,
+                                    onRebuildIndex = onRebuildIndex,
+                                    onSwitchVault = { confirmSwitch = true },
+                                )
+                            }
+                        }
+                    SettingsPage.ABOUT -> item(key = "about") { Column { AboutSection(header = false) } }
+                    else -> {
+                        val section = page.section ?: return@LazyColumn
+                        when {
+                            state.loading || !state.hasVault || state.loadError != null ->
+                                item(key = "status") {
+                                    Column { VaultSection(state, onRetry, onRebuildIndex, onSwitchVault = { confirmSwitch = true }, statusOnly = true) }
+                                }
+                            else -> {
+                                val sectionScope = sectionScope(section)
+                                if (sectionScope != null) {
+                                    item(key = "scope") { ScopeNote(sectionScope) }
+                                }
+                                rowsOf(state, section).forEach { row ->
+                                    item(key = row.spec.key) {
+                                        Column {
+                                            SettingRowView(row, showScope = sectionScope == null) { value -> onWrite(row.spec, value) }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-                item(key = "about") { Column { AboutSection() } }
             }
         }
     }
@@ -233,7 +311,6 @@ fun SettingsScreen(
 /** Téma: AMOLED, světlé nebo podle systému (ukládá `ThemeModeStore`, ne `config.toml`). */
 @Composable
 private fun ThemeSection(theme: ThemeMode, onTheme: (ThemeMode) -> Unit) {
-    SectionHeader(stringResource(R.string.settings_section_appearance), divider = false)
     Column(modifier = Modifier.selectableGroup()) {
         listOf(
             ThemeMode.SYSTEM to R.string.settings_theme_system,
@@ -264,8 +341,9 @@ private fun VaultSection(
     onRetry: () -> Unit,
     onRebuildIndex: () -> Unit,
     onSwitchVault: () -> Unit,
+    /** Jen stav načtení (podstránka s volbami vaultu, který se ještě načítá nebo chybí). */
+    statusOnly: Boolean = false,
 ) {
-    SectionHeader(stringResource(R.string.settings_section_vault))
     when {
         state.loading ->
             Row(
@@ -291,6 +369,7 @@ private fun VaultSection(
                 Text(text = errorText(state.loadError), color = MaterialTheme.colorScheme.error)
                 OutlinedButton(onClick = onRetry) { Text(stringResource(R.string.action_retry)) }
             }
+        statusOnly -> Unit
         else -> {
             val vault = state.vault
             if (vault != null) {
@@ -332,10 +411,22 @@ private fun VaultSection(
             )
         }
     }
+    if (statusOnly) return
     ClickRow(
         title = stringResource(R.string.settings_vault_switch),
         subtitle = stringResource(R.string.settings_vault_switch_desc),
         onClick = onSwitchVault,
+    )
+}
+
+/** Kam se ukládají všechny volby oddílu, jednou v záhlaví místo pod každou volbou (NAS-2). */
+@Composable
+private fun ScopeNote(scope: ConfigScope) {
+    Text(
+        text = stringResource(if (scope == ConfigScope.GLOBAL) R.string.settings_scope_device_all else R.string.settings_scope_vault_all),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
     )
 }
 
@@ -357,6 +448,5 @@ private fun SyncEntry(onOpenSync: () -> Unit) {
             last.kind == RecordKind.NOT_CONFIGURED -> stringResource(R.string.settings_sync_status_not_configured)
             else -> stringResource(R.string.settings_sync_status_done_at, formatStamp(last.finishedAt))
         }
-    SectionHeader(stringResource(R.string.settings_title_sync))
-    ClickRow(title = stringResource(R.string.settings_sync_open), subtitle = subtitle, onClick = onOpenSync)
+    ClickRow(title = stringResource(R.string.settings_title_sync), subtitle = subtitle, onClick = onOpenSync)
 }
