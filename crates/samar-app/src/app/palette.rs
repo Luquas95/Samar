@@ -83,6 +83,7 @@ pub(crate) enum Command {
     ToggleReading,
     ToggleLeftPanel,
     ToggleRightPanel,
+    FocusTree,
     SplitRight,
     SplitDown,
     FocusOtherGroup,
@@ -137,7 +138,7 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 61] = [
+    pub(crate) const ALL: [Self; 62] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -148,6 +149,7 @@ impl Command {
         Self::ToggleReading,
         Self::ToggleLeftPanel,
         Self::ToggleRightPanel,
+        Self::FocusTree,
         Self::SplitRight,
         Self::SplitDown,
         Self::FocusOtherGroup,
@@ -212,6 +214,7 @@ impl Command {
             Self::ToggleMode => "Přepnout Zdroj a Live Preview",
             Self::ToggleReading => "Přepnout režim čtení",
             Self::ToggleLeftPanel => "Skrýt nebo ukázat levý panel",
+            Self::FocusTree => "Strom souborů: ovládat klávesnicí (šipky, Enter, F2, Delete, Esc)",
             Self::ToggleRightPanel => "Skrýt nebo ukázat pravý panel",
             Self::SplitRight => "Rozdělit editor vedle sebe",
             Self::SplitDown => "Rozdělit editor pod sebe",
@@ -284,6 +287,7 @@ impl Command {
             Self::NewFolder => "new-folder",
             Self::ToggleLeftPanel => "toggle-left-panel",
             Self::ToggleRightPanel => "toggle-right-panel",
+            Self::FocusTree => "focus-tree",
             Self::SplitRight => "split-right",
             Self::SplitDown => "split-down",
             Self::FocusOtherGroup => "focus-other-group",
@@ -343,6 +347,7 @@ impl Command {
             Self::ToggleMode => Message::ToggleEditorMode,
             Self::ToggleReading => Message::ToggleReadingMode,
             Self::ToggleLeftPanel => Message::ToggleSidePanel(super::Area::LeftPanel),
+            Self::FocusTree => Message::FocusTree,
             Self::ToggleRightPanel => Message::ToggleSidePanel(super::Area::RightPanel),
             Self::SplitRight => Message::Split(SplitDirection::Right),
             Self::SplitDown => Message::Split(SplitDirection::Down),
@@ -501,6 +506,8 @@ enum Target {
     CanvasCard(String),
     /// Způsob rozdělení otevřené poznámky.
     Split(samar_md::SplitAt),
+    /// Nová poznámka z rychlého přepínače (název = dotaz, UX-19).
+    CreateNote(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -599,6 +606,24 @@ impl Overlay {
                 ..entry.clone()
             })
             .collect();
+        // Rychlý přepínač nabídne založit poznámku, která se jmenuje přesně jako dotaz (UX-19).
+        let name = self.query.trim();
+        if self.kind == OverlayKind::Switcher
+            && !name.is_empty()
+            && !self.candidates.iter().any(|entry| {
+                let label = entry.label.to_lowercase();
+                let lower = name.to_lowercase();
+                label == lower || label.rsplit('/').next() == Some(lower.as_str())
+            })
+        {
+            self.results.push(Entry {
+                label: format!("+ Vytvořit poznámku „{name}“"),
+                target: Target::CreateNote(name.to_owned()),
+                detail: String::new(),
+                positions: Vec::new(),
+                snippet: String::new(),
+            });
+        }
         self.selected = 0;
     }
 
@@ -732,7 +757,7 @@ impl Samar {
                 };
                 let versions = samar_core::history::snapshots(workspace.vault(), note.relative());
                 if versions.is_empty() {
-                    self.notice = Some("Poznámka zatím nemá uložené verze.".into());
+                    self.inform("Poznámka zatím nemá uložené verze.");
                     return Task::none();
                 }
                 versions
@@ -860,7 +885,18 @@ impl Samar {
                 };
                 let names = workspace.template_names();
                 if names.is_empty() {
-                    self.notice = Some("Ve složce šablon nejsou žádné šablony.".into());
+                    // Hláška řekne, kde hledala, a poradí složku, kde šablony asi jsou (UX-25).
+                    let folder = workspace.templates_folder();
+                    let hint = match workspace.template_folder_guess() {
+                        Some(guess) => format!(
+                            " Šablony jsou asi ve složce „{guess}“: nastav ji v Nastavení → \
+                             Šablony → Složka šablon."
+                        ),
+                        None => " Složku jde změnit v Nastavení → Šablony → Složka šablon.".into(),
+                    };
+                    self.notice = Some(format!(
+                        "Ve složce šablon „{folder}“ nejsou žádné šablony.{hint}"
+                    ));
                     return Task::none();
                 }
                 names
@@ -977,7 +1013,8 @@ impl Samar {
             | Target::MergeInto(_)
             | Target::MoveInto(_)
             | Target::CanvasCard(_)
-            | Target::Split(_) => true,
+            | Target::Split(_)
+            | Target::CreateNote(_) => true,
         }
     }
 
@@ -1042,6 +1079,10 @@ impl Samar {
         match overlay.results.get(index).map(|entry| &entry.target) {
             Some(Target::Note(path)) => {
                 self.open_note(path);
+                // Výsledek fulltextu skočí na shodu, F3 na další (UX-21).
+                if overlay.kind == OverlayKind::Search {
+                    self.find_fulltext_match(&overlay.query);
+                }
                 Task::none()
             }
             Some(Target::Command(command)) => self.update(command.message()),
@@ -1076,6 +1117,10 @@ impl Samar {
             Some(Target::Split(at)) => {
                 self.split_note(*at);
                 Task::none()
+            }
+            Some(Target::CreateNote(name)) => {
+                let name = name.clone();
+                self.create_note_named(&name)
             }
             Some(Target::Template(name)) => {
                 let name = name.clone();
@@ -1292,7 +1337,8 @@ mod tests {
                 | Target::Template(emoji)
                 | Target::MergeInto(emoji)
                 | Target::MoveInto(emoji)
-                | Target::CanvasCard(emoji) => emoji.clone(),
+                | Target::CanvasCard(emoji)
+                | Target::CreateNote(emoji) => emoji.clone(),
                 Target::Snapshot(file) => file.display().to_string(),
                 Target::Split(at) => format!("{at:?}"),
             })
@@ -1333,12 +1379,17 @@ mod tests {
         );
         overlay.query = "uvod".into();
         overlay.refresh();
-        assert_eq!(targets(&overlay), ["Úvod.md"]);
+        // Bez přesné shody nabídne na konci i založení poznámky (UX-19).
+        assert_eq!(targets(&overlay), ["Úvod.md", "uvod"]);
         assert_eq!(overlay.results[0].positions, [0, 1, 2, 3]);
 
         overlay.query = "plan".into();
         overlay.refresh();
-        assert_eq!(targets(&overlay), ["Projekty/Plán.md"]);
+        assert_eq!(targets(&overlay), ["Projekty/Plán.md", "plan"]);
+
+        overlay.query = "úvod".into();
+        overlay.refresh();
+        assert_eq!(targets(&overlay), ["Úvod.md"], "přesná shoda nic nezakládá");
     }
 
     #[test]
