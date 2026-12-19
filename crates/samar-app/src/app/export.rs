@@ -10,6 +10,7 @@ use samar_script::{Card, Inline, Node};
 
 use super::diagram::{default_name, with_single_extension};
 use super::{Message, Samar};
+use crate::editor_view::{CYCLE_WARNING, ChainLink, EmbedKey, is_cycle};
 
 /// Co s poznámkou udělat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,10 +189,17 @@ impl Samar {
     /// Text poznámky `note` pro export: vlastní bloky (`tasks`, `toc`, `query`, `columns`…)
     /// a embedy poznámek nahrazené Markdownem jejich výsledku, jak ho ukazuje Live Preview.
     pub(super) fn export_text(&self, note: &str, text: &str) -> String {
-        self.expand_for_export(note, text, 0)
+        let root = ChainLink {
+            note: ChainLink::note_path(note),
+            heading: None,
+            block: None,
+        };
+        self.expand_for_export(note, text, &[root])
     }
 
-    fn expand_for_export(&self, note: &str, text: &str, depth: usize) -> String {
+    /// `chain`: řetěz embedů od exportované poznámky po `note` (jako v Live Preview); podle něj
+    /// se pozná cyklus a hloubka.
+    fn expand_for_export(&self, note: &str, text: &str, chain: &[ChainLink]) -> String {
         // Stejná kontrola jako v editoru (`Env::blocks` a `Env::extensions`): blok se vyhodnotí,
         // jen když ho vykresluje zapnutý modul. Vypnutý modul je pojistka uživatele (třeba proti
         // skriptům z cizího vaultu), takže blok zůstane jako upozornění a zdroj.
@@ -212,8 +220,8 @@ impl Samar {
                     None
                 }
             }
-            Special::Embed { target } if depth < EMBED_DEPTH => {
-                self.export_embed(note, text, target, depth)
+            Special::Embed { target } if chain.len() <= EMBED_DEPTH => {
+                self.export_embed(note, text, target, chain)
             }
             Special::Embed { .. } => None,
         };
@@ -315,7 +323,15 @@ impl Samar {
     }
 
     /// Obsah embedu `![[cíl#nadpis]]` jako citace s titulkem; `None`, když poznámka chybí.
-    fn export_embed(&self, note: &str, text: &str, target: &str, depth: usize) -> Option<String> {
+    /// Embed, který vede zpátky do poznámky nebo sekce v řetězu (A → B → A), ukáže místo
+    /// obsahu stejné varování jako panel v Live Preview (`embeds::is_cycle`, #281).
+    fn export_embed(
+        &self,
+        note: &str,
+        text: &str,
+        target: &str,
+        chain: &[ChainLink],
+    ) -> Option<String> {
         let workspace = self.workspace.as_ref()?;
         let (file, fragment) = match target.split_once('#') {
             Some((file, fragment)) => (file.trim(), Some(fragment.trim())),
@@ -333,6 +349,21 @@ impl Samar {
             let raw = std::fs::read_to_string(&found).ok()?;
             (relative, samar_core::TextFormat::decode(&raw).0)
         };
+        let key = EmbedKey {
+            target: file.to_owned(),
+            heading: fragment.filter(|f| !f.starts_with('^')).map(str::to_owned),
+            block: fragment
+                .and_then(|f| f.strip_prefix('^'))
+                .map(str::to_owned),
+        };
+        let link = ChainLink::at(&path, &key);
+        if is_cycle(chain, &link) {
+            let name = match fragment {
+                Some(fragment) => format!("{} › {fragment}", stem_of(&path)),
+                None => stem_of(&path).to_owned(),
+            };
+            return Some(export::quoted(&name, &format!("*{CYCLE_WARNING}*")));
+        }
         let doc = samar_md::parse(&source);
         let body_start = doc.frontmatter.as_ref().map_or(0, |f| f.range.end);
         let range = fragment
@@ -342,7 +373,9 @@ impl Samar {
             })
             .unwrap_or(body_start..source.len());
         let excerpt = source.get(range)?.trim();
-        let inner = self.expand_for_export(&path, excerpt, depth + 1);
+        let mut inner_chain = chain.to_vec();
+        inner_chain.push(link);
+        let inner = self.expand_for_export(&path, excerpt, &inner_chain);
         let title = match fragment {
             Some(fragment) => format!("{} › {fragment}", stem_of(&path)),
             None => stem_of(&path).to_owned(),
@@ -599,6 +632,40 @@ mod tests {
             html.contains("<blockquote>") && html.contains("Obsah části."),
             "{html}"
         );
+    }
+
+    #[test]
+    fn embed_cycle_stops_in_export_with_the_live_preview_warning() {
+        // `Embedy.md` vkládá `Embed cyklus.md` a ten zase `Embedy.md` (#281).
+        let embedy = include_str!("../../../../fixtures/vault/Embedy.md");
+        let cycle = include_str!("../../../../fixtures/vault/Embed cyklus.md");
+        let dir = crate::app::tests::vault_dir(&[
+            ("Embedy.md", embedy),
+            ("Embed cyklus.md", cycle),
+            ("Tabulky.md", "# Tabulky\n\nobsah tabulek\n"),
+        ]);
+        let mut app = crate::app::tests::app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let out = app.export_text("Embedy.md", embedy);
+        // Embed cyklus se vloží jednou, Embedy v něm už ne: místo obsahu je varování.
+        assert_eq!(out.matches("> **Embed cyklus**").count(), 1, "{out}");
+        assert!(
+            out.contains(&format!("> > **Embedy**\n> >\n> > *{CYCLE_WARNING}*")),
+            "{out}"
+        );
+        assert_eq!(
+            out.matches("Panel embedu ukazuje obsah").count(),
+            1,
+            "{out}"
+        );
+        // Sekce a blok téže poznámky cyklus nejsou, vloží se.
+        assert!(out.contains("> **Embedy › Ukázka sazby**"), "{out}");
+        assert!(out.contains("> **Embedy › ^ukazka-bloku**"), "{out}");
+        assert!(out.contains("obsah tabulek"), "{out}");
+        // Ani export samotné vložené poznámky nevloží sebe sama.
+        let out = app.export_text("Embed cyklus.md", cycle);
+        assert_eq!(out.matches(CYCLE_WARNING).count(), 1, "{out}");
+        assert_eq!(out.matches("Tato poznámka vkládá").count(), 1, "{out}");
     }
 
     #[test]

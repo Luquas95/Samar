@@ -188,6 +188,7 @@ impl Samar {
                             title: e.title,
                             text: e.text,
                             fragment_missing: e.fragment_missing,
+                            line: e.line,
                         }),
                     );
                     // Náhled embedu může obsahovat další embedy (#271): načtou se hned.

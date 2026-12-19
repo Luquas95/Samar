@@ -1124,6 +1124,14 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                             shell.capture_event();
                             return;
                         }
+                        // Úkol v panelu embedu se přepne ve zdrojové poznámce; kurzor ani
+                        // zobrazení se nehnou (#281).
+                        if let Some((path, line, text)) = self.state.embed_task_at(point) {
+                            local.dragging = false;
+                            publish(shell, Action::QueryToggle { path, line, text });
+                            shell.capture_event();
+                            return;
+                        }
                         if let Some(line) = self.fold_at(point) {
                             local.dragging = false;
                             publish(shell, Action::ToggleFold(line));
@@ -1440,24 +1448,28 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
         let bands = self.state.scroll_bands();
         let place = |rect: Rectangle| self.state.place(&bands, rect);
         renderer.with_layer(bounds, |renderer| {
-            for (rect, current) in self
+            let found: Vec<(Rectangle, bool)> = self
                 .state
                 .highlight_rects()
                 .into_iter()
                 .filter_map(|(rect, current)| Some((place(rect)?, current)))
-            {
-                renderer.fill_quad(
-                    Quad {
-                        bounds: rect + origin,
-                        ..Quad::default()
-                    },
-                    Background::Color(if current {
-                        self.colors.found_current
-                    } else {
-                        self.colors.found
-                    }),
-                );
-            }
+                .collect();
+            let fill_found = |renderer: &mut iced::Renderer, current: bool| {
+                for (rect, _) in found.iter().filter(|(_, c)| *c == current) {
+                    renderer.fill_quad(
+                        Quad {
+                            bounds: *rect + origin,
+                            ..Quad::default()
+                        },
+                        Background::Color(if current {
+                            self.colors.found_current
+                        } else {
+                            self.colors.found
+                        }),
+                    );
+                }
+            };
+            fill_found(renderer, false);
             for (rect, color) in self
                 .state
                 .fill_rects()
@@ -1485,6 +1497,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                     Background::Color(self.colors.selection),
                 );
             }
+            // Aktuální shoda je plná a nad výběrem (bývá vybraná), písmo v ní přebarví sazba.
+            fill_found(renderer, true);
             // Text mimo posunuté pásy se kreslí s ořezem na úseky mezi nimi, každý posunutý pás
             // z téže sazby znovu, posunutý o svůj posun a oříznutý na sebe.
             let text = |renderer: &mut iced::Renderer, dx: f32, clip: Rectangle| {
@@ -1646,6 +1660,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 || self.query_task_at(point).is_some()
                 || self.script_hit_at(point).is_some()
                 || self.state.embed_link_at(point).is_some()
+                || self.state.embed_task_at(point).is_some()
                 || (follows_links && self.state.has_parsed_link_at_point(point))
         });
         let over_bar = self

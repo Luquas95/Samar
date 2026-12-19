@@ -34,7 +34,7 @@ impl SplitPart {
 
 /// Části poznámky pro rozdělení podle `at`, vzestupně a bez překryvu. Frontmatter a text před
 /// první částí zůstávají v původní poznámce. Prázdný seznam = není co dělit (žádný nadpis dané
-/// úrovně, nebo by jedna z obou polovin zůstala prázdná).
+/// úrovně, jediná část by byla celá poznámka, nebo by jedna z obou polovin zůstala prázdná).
 pub fn split_parts(text: &str, at: SplitAt) -> Vec<SplitPart> {
     let doc = parse(text);
     let body = crate::frontmatter::split(text).map_or(0, |(_, end)| end);
@@ -46,22 +46,36 @@ pub fn split_parts(text: &str, at: SplitAt) -> Vec<SplitPart> {
         .collect();
     let trimmed_end = |start: usize, end: usize| start + text[start..end].trim_end().len();
     match at {
-        SplitAt::Headings(level) => headings
-            .iter()
-            .enumerate()
-            .filter(|(_, heading)| heading.level == level)
-            .map(|(index, heading)| {
-                let start = heading.range.start;
-                let end = headings[index + 1..]
-                    .iter()
-                    .find(|next| next.level <= level)
-                    .map_or(text.len(), |next| next.range.start);
-                SplitPart {
-                    heading: Some(heading.text.clone()),
-                    range: start..trimmed_end(start, end),
+        SplitAt::Headings(level) => {
+            let parts: Vec<SplitPart> = headings
+                .iter()
+                .enumerate()
+                .filter(|(_, heading)| heading.level == level)
+                .map(|(index, heading)| {
+                    let start = heading.range.start;
+                    let end = headings[index + 1..]
+                        .iter()
+                        .find(|next| next.level <= level)
+                        .map_or(text.len(), |next| next.range.start);
+                    SplitPart {
+                        heading: Some(heading.text.clone()),
+                        range: start..trimmed_end(start, end),
+                    }
+                })
+                .collect();
+            // Jediná část, mimo kterou v těle nic není, by jen přesunula celou poznámku jinam
+            // a v původní nechala odkaz: nic by se nerozdělilo (#281).
+            let only_part = match parts.as_slice() {
+                [part] => {
+                    text[body.min(part.range.start)..part.range.start]
+                        .trim()
+                        .is_empty()
+                        && text[part.range.end..].trim().is_empty()
                 }
-            })
-            .collect(),
+                _ => false,
+            };
+            if only_part { Vec::new() } else { parts }
+        }
         SplitAt::Line(line) => {
             let start: usize = text.split_inclusive('\n').take(line).map(str::len).sum();
             if start < body
@@ -134,6 +148,45 @@ mod tests {
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].heading.as_deref(), Some("Konec"));
         assert!(split_parts(NOTE, SplitAt::Headings(4)).is_empty());
+    }
+
+    #[test]
+    fn a_single_section_spanning_the_whole_note_is_not_a_split() {
+        // Jediný nadpis 1. úrovně nese celou poznámku: rozdělit podle něj nejde (#281).
+        let text = "---
+x: 1
+---
+
+# Název
+
+úvod
+
+## A
+a
+
+## B
+b
+
+";
+        assert!(split_parts(text, SplitAt::Headings(1)).is_empty());
+        assert_eq!(split_parts(text, SplitAt::Headings(2)).len(), 2);
+        // Jediná sekce 2. úrovně se oddělí, když vedle ní něco zůstane.
+        let one = "# Název
+úvod
+## A
+a
+";
+        assert!(split_parts(one, SplitAt::Headings(1)).is_empty());
+        assert_eq!(split_parts(one, SplitAt::Headings(2)).len(), 1);
+        assert!(
+            split_parts(
+                "## A
+a
+",
+                SplitAt::Headings(2)
+            )
+            .is_empty()
+        );
     }
 
     #[test]

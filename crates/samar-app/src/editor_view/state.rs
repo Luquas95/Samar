@@ -474,6 +474,10 @@ pub struct EditorState {
     /// Cíl odkazu poznámky, kterou náhled ukazuje; embed s prázdným cílem (`![[#Nadpis]]`)
     /// v ní míří sem. U editoru poznámky prázdný (řeší ho aplikace podle otevřené poznámky).
     embed_owner: String,
+    /// Poznámka, kterou náhled embedu ukazuje (cesta ve vaultu), a řádek jejího souboru, který
+    /// odpovídá prvnímu řádku náhledu; podle toho se úkol v panelu přepne ve zdrojové
+    /// poznámce (#281). `None` u editoru poznámky a u náhledu bez cesty z indexu.
+    embed_source: Option<(String, usize)>,
     /// Prodleva před náhledem odkazu po najetí; `None` = náhled je vypnutý.
     preview_delay: Option<std::time::Duration>,
     /// Poslední změna hoveru, kterou si aplikace ještě nepřevzala.
@@ -631,6 +635,7 @@ impl EditorState {
                 scripts: scripts.clone(),
                 extensions: extensions.clone(),
                 scroll_blocks: true,
+                find_current: None,
             };
             styler.rehighlight_lazy(&mut buffer, &env, 0, super::syntax::FIRST_WINDOW);
             styler.align_tables(&mut buffer, fs, &env);
@@ -667,6 +672,7 @@ impl EditorState {
             embed_bodies: Arc::default(),
             embed_chain: Arc::default(),
             embed_owner: String::new(),
+            embed_source: None,
             preview_delay: None,
             hover_change: None,
             stats: RefCell::new(None),
@@ -759,7 +765,23 @@ impl EditorState {
             scripts: self.scripts.clone(),
             extensions: self.extensions.clone(),
             scroll_blocks: self.wrap,
+            find_current: self.find_current(),
         }
+    }
+
+    /// Aktuální shoda hledání jako řádek a bajtový rozsah v něm (u shody přes víc řádků jen
+    /// první řádek); její písmo dostane barvu čitelnou na plném podbarvení (#281).
+    fn find_current(&self) -> Option<(usize, Range<usize>)> {
+        let range = self.highlights.get(self.current_highlight?)?;
+        let start = self.cursor_at(range.start);
+        let end = self.cursor_at(range.end);
+        let line_end = self.editor.buffer().line_text(start.line).len();
+        let stop = if end.line == start.line {
+            end.index
+        } else {
+            line_end
+        };
+        (start.index < stop).then_some((start.line, start.index..stop))
     }
 
     /// Zbývají řádky dlouhé poznámky, které se ještě nezvýraznily?
@@ -942,8 +964,24 @@ impl EditorState {
 
     /// Nastaví shody hledání ke zvýraznění (`current` je index aktuální).
     pub fn set_highlights(&mut self, ranges: Vec<Range<usize>>, current: Option<usize>) {
+        let before = self.find_current().map(|(line, _)| line);
         self.highlights = ranges;
         self.current_highlight = current;
+        let after = self.find_current().map(|(line, _)| line);
+        // Písmo aktuální shody má jinou barvu: řádky dřívější a nové shody se přebarví.
+        let lines: Vec<usize> = before.into_iter().chain(after).collect();
+        if lines.is_empty() {
+            return;
+        }
+        let styler = std::mem::take(&mut self.styler);
+        let env = self.env();
+        self.with_buffer(|buffer, fs, _, _| {
+            for line in lines {
+                styler.reapply(buffer, &env, line);
+            }
+            buffer.shape_until_scroll(fs, false);
+        });
+        self.styler = styler;
     }
 
     /// Vybere rozsah a doscrolluje k němu.
@@ -2307,8 +2345,7 @@ impl EditorState {
         }
         let env = self.env();
         let mut last = None;
-        self.buffer
-            .layout_runs()
+        visible_runs(&self.buffer)
             .filter_map(|run| {
                 // Řádek s obrázkem má jeden vizuální řádek; o zalomení se nestaráme.
                 if last == Some(run.line_i) {
@@ -2589,7 +2626,8 @@ impl EditorState {
         };
         let text_height = self.size * LINE_HEIGHT_FACTOR;
         let mut first_run = true;
-        for run in self.buffer.layout_runs() {
+        // Vysoký blok (panel embedu, diagram) zčásti pod spodním okrajem se kreslí oříznutý.
+        for run in visible_runs(&self.buffer) {
             let line = run.line_i;
             // Vysoký výstup skriptu, jehož úvodní ohrada odjela nad okno, se kreslí dál.
             if std::mem::take(&mut first_run)
@@ -3784,6 +3822,72 @@ impl Band {
     /// Největší posun: konec nejdelšího řádku kousek od pravého okraje editoru.
     pub fn max_shift(&self, width: f32) -> f32 {
         (self.width - width + CURSOR_MARGIN).max(0.0)
+    }
+}
+
+/// Řádky sazby, které aspoň zčásti zasahují do viditelné výšky bufferu (#281).
+///
+/// `Buffer::layout_runs` z cosmic-textu řádek vynechá podle polohy písma: u sbaleného řádku,
+/// za který se kreslí vysoký blok (panel embedu, obrázek, diagram, vzorec), je skryté písmo
+/// uprostřed výšky řádku. Blok, jehož střed je pod spodním okrajem (nebo nad horním), by se tak
+/// vůbec nenakreslil, i když z něj kus vidět je. Tady rozhoduje celá výška řádku, takže se
+/// takový blok nakreslí oříznutý. Polohy řádků počítá stejně jako cosmic-text.
+fn visible_runs(buffer: &Buffer) -> VisibleRuns<'_> {
+    VisibleRuns {
+        buffer,
+        line_i: buffer.scroll().line,
+        layout_i: 0,
+        line_top: 0.0,
+    }
+}
+
+struct VisibleRuns<'b> {
+    buffer: &'b Buffer,
+    line_i: usize,
+    layout_i: usize,
+    line_top: f32,
+}
+
+impl<'b> Iterator for VisibleRuns<'b> {
+    type Item = LayoutRun<'b>;
+
+    fn next(&mut self) -> Option<LayoutRun<'b>> {
+        let buffer = self.buffer;
+        let height = buffer.size().1;
+        let scroll = buffer.scroll().vertical;
+        while let Some(line) = buffer.lines.get(self.line_i) {
+            let shape = line.shape_opt()?;
+            let layout = line.layout_opt()?;
+            while let Some(layout_line) = layout.get(self.layout_i) {
+                self.layout_i += 1;
+                let line_height = layout_line
+                    .line_height_opt
+                    .unwrap_or(buffer.metrics().line_height);
+                let line_top = self.line_top - scroll;
+                if height.is_some_and(|height| line_top >= height) {
+                    return None;
+                }
+                self.line_top += line_height;
+                if line_top + line_height <= 0.0 {
+                    continue;
+                }
+                let glyph_height = layout_line.max_ascent + layout_line.max_descent;
+                let centering = (line_height - glyph_height) / 2.0;
+                return Some(LayoutRun {
+                    line_i: self.line_i,
+                    text: line.text(),
+                    rtl: shape.rtl,
+                    glyphs: &layout_line.glyphs,
+                    line_y: line_top + centering + layout_line.max_ascent,
+                    line_top,
+                    line_height,
+                    line_w: layout_line.w,
+                });
+            }
+            self.line_i += 1;
+            self.layout_i = 0;
+        }
+        None
     }
 }
 

@@ -219,10 +219,12 @@ impl Samar {
                 let Some(workspace) = &mut self.workspace else {
                     return;
                 };
-                if let Err(error) =
-                    workspace.toggle_task_in_file(&path, line, &text, &settings, &mut self.editor)
+                match workspace.toggle_task_in_file(&path, line, &text, &settings, &mut self.editor)
                 {
-                    self.notice = Some(error);
+                    // Panely embedů se zdrojovou poznámkou ukážou změnu hned, ne až po
+                    // přeindexování (#281).
+                    Ok(()) => self.reload_embeds(),
+                    Err(error) => self.notice = Some(error),
                 }
             }
         }

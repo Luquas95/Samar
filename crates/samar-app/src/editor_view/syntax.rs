@@ -121,6 +121,15 @@ impl SyntaxColors {
         })
     }
 
+    /// Plné podbarvení aktuální shody hledání: barva zvýraznění (nadpisy, odkazy), jako
+    /// `found_current` widgetu (`view.rs`, `editor_colors`).
+    pub fn found_current(&self) -> Color {
+        Color {
+            a: 1.0,
+            ..self.heading
+        }
+    }
+
     /// Barva podbarvení: vlastní z `<mark>`, jinak výchozí.
     pub fn fill(&self, fill: &Fill) -> Color {
         fill.color.map_or(self.default_fill, |c| {
@@ -171,6 +180,31 @@ fn text_color(color: Color) -> TextColor {
         channel(color.b),
         channel(color.a),
     )
+}
+
+/// Přebarví písmo v bajtovém rozsahu `range` řádku na `color`; ostatní atributy úseků
+/// (tučné, velikost) zůstanou. Skryté značky (průhledné písmo) zůstanou skryté.
+fn recolor(list: AttrsList, range: &std::ops::Range<usize>, color: TextColor) -> AttrsList {
+    let mut cuts: Vec<usize> = vec![range.start, range.end];
+    for (span, _) in list.spans_iter() {
+        for cut in [span.start, span.end] {
+            if range.contains(&cut) {
+                cuts.push(cut);
+            }
+        }
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out = list.clone();
+    for pair in cuts.windows(2) {
+        let [from, to] = [pair[0], pair[1]];
+        let attrs = list.get_span(from);
+        if attrs.color_opt.is_some_and(|c| c.a() == 0) {
+            continue;
+        }
+        out.add_span(from..to, &attrs.color(color));
+    }
+    out
 }
 
 /// Násobek velikosti písma nadpisu dané úrovně (jen v Live Preview).
@@ -237,6 +271,9 @@ pub(super) struct Env {
     /// Řádky tabulek a kódu se nezalamují a posouvají se po pásech (zalamování zapnuté,
     /// ADR 0053): tabulka se zarovná, i když je širší než editor.
     pub scroll_blocks: bool,
+    /// Aktuální shoda hledání (řádek a bajtový rozsah v něm): kreslí se na plném podbarvení
+    /// barvou zvýraznění, písmo dostane čitelnou barvu proti němu (#281).
+    pub find_current: Option<(usize, std::ops::Range<usize>)>,
 }
 
 /// Panel vykresleného embedu poznámky: titulek a řádky obsahu.
@@ -1086,10 +1123,7 @@ impl Styler {
         if body == Some(EmbedBody::Cycle) {
             return Some(EmbedView {
                 title: key.name(),
-                lines: vec![(
-                    "Embed vede zpátky do poznámky, ve které už je; obsah se neukazuje.".to_owned(),
-                    false,
-                )],
+                lines: vec![(embeds::CYCLE_WARNING.to_owned(), false)],
                 tone: Tone::Warning,
                 body: None,
                 key,
@@ -1188,9 +1222,24 @@ impl Styler {
             spacing,
             &self.math_hides(line),
         );
+        let list = match &env.find_current {
+            Some((found, range)) if *found == line => recolor(
+                list,
+                range,
+                text_color(colors.text_on(colors.found_current())),
+            ),
+            _ => list,
+        };
         buffer.lines[line].set_attrs_list(list);
         if let Some((header, _)) = self.table_part(line) {
             self.pending.borrow_mut().insert(header);
+        }
+    }
+
+    /// Znovu nastaví atributy už rozebraného řádku (změnila se aktuální shoda hledání).
+    pub fn reapply(&self, buffer: &mut Buffer, env: &Env, line: usize) {
+        if line < buffer.lines.len() && line < self.marks.len() {
+            self.apply(buffer, env, line);
         }
     }
 
