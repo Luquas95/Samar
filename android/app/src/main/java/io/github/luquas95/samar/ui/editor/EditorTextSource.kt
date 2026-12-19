@@ -62,6 +62,14 @@ class PlatformTextSource(initial: String = "", initialSelection: TextRange = Tex
     /** Text se vyjímá a vkládá zpět beze změny ([prepareRefill]): značky úprav se neposouvají. */
     private var refilling = false
 
+    /**
+     * Do pole se právě vkládá další část načteného textu ([fillStep]): není to úprava, značky úprav
+     * se neposouvají (zvýraznění se počítá z celého textu včetně nevložené části) a pole ji nemusí
+     * hlásit službám přístupnosti ([ShiftFilter]).
+     */
+    var appending = false
+        private set
+
     /** Živé značky úprav ([track]). */
     private val marks = ArrayList<EditMark>()
 
@@ -100,7 +108,7 @@ class PlatformTextSource(initial: String = "", initialSelection: TextRange = Tex
             }
 
             override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
-                if (!refilling) {
+                if (!refilling && !appending) {
                     for (mark in marks) mark.delta = mark.delta.then(start, before, count)
                     for (listener in editListeners) listener(start, before, count)
                 }
@@ -283,18 +291,22 @@ class PlatformTextSource(initial: String = "", initialSelection: TextRange = Tex
         val end = fillChunkEnd(text, pendingFrom, maxChars)
         applyingHistory = true
         loading = true
+        appending = true
         try {
             editable.append(text, pendingFrom, end)
         } finally {
             applyingHistory = false
             loading = false
+            appending = false
         }
         pendingFrom = end
         if (end >= text.length) {
             finishFill()
             return true
         }
-        fillProgress = end.toFloat() / text.length
+        val progress = end.toFloat() / text.length
+        // Stav Compose jen po celých procentech (jinak překreslení obrazovky s každou částí).
+        if ((progress * 100).toInt() != (fillProgress * 100).toInt()) fillProgress = progress
         return false
     }
 
