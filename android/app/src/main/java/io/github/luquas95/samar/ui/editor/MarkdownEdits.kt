@@ -10,21 +10,21 @@ import kotlin.math.min
 // --- Řádky ---------------------------------------------------------------------------------------
 
 /** Začátek řádku, na kterém leží [offset]. */
-fun lineStartAt(text: String, offset: Int): Int {
+fun lineStartAt(text: CharSequence, offset: Int): Int {
     val at = offset.coerceIn(0, text.length)
     if (at == 0) return 0
     return text.lastIndexOf('\n', at - 1) + 1
 }
 
 /** Konec obsahu řádku (pozice `\n`, nebo konec textu), na kterém leží [offset]. */
-fun lineEndAt(text: String, offset: Int): Int {
+fun lineEndAt(text: CharSequence, offset: Int): Int {
     val at = offset.coerceIn(0, text.length)
     val index = text.indexOf('\n', at)
     return if (index < 0) text.length else index
 }
 
 /** Číslo řádku (od 0), na kterém leží [offset]. */
-fun lineIndexAt(text: String, offset: Int): Int {
+fun lineIndexAt(text: CharSequence, offset: Int): Int {
     val end = offset.coerceIn(0, text.length)
     var count = 0
     for (i in 0 until end) {
@@ -34,7 +34,7 @@ fun lineIndexAt(text: String, offset: Int): Int {
 }
 
 /** Pozice začátku řádku [line] (od 0); za posledním řádkem konec textu. */
-fun lineStartOfIndex(text: String, line: Int): Int {
+fun lineStartOfIndex(text: CharSequence, line: Int): Int {
     if (line <= 0) return 0
     var count = 0
     for (i in text.indices) {

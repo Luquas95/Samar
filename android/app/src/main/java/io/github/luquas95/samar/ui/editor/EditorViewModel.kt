@@ -3,6 +3,7 @@ package io.github.luquas95.samar.ui.editor
 import androidx.annotation.StringRes
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -139,10 +140,12 @@ internal object EditorPersistence {
 }
 
 /**
- * Stav editoru poznámky [path]. Text drží [textState] (stav pole Compose, včetně historie
- * Zpět/Znovu a stavu IME); musí být synchronní, proto není ve `StateFlow` (doporučení Compose
- * pro textová pole). Ostatní stav obrazovky je v [ui]. Zvýraznění ([highlight]) a hledání
- * ([find]) jsou stav Compose, protože z nich výstup pole počítá styly ve stejném snímku jako text.
+ * Stav editoru poznámky [path]. Text drží [source]: u běžné poznámky [textState] (stav pole
+ * Compose, včetně historie Zpět/Znovu a stavu IME; musí být synchronní, proto není ve `StateFlow`,
+ * doporučení Compose pro textová pole), u velké poznámky ([largeNote], [usesLargeEditor])
+ * `Editable` platformního `EditText` ([PlatformTextSource]). Ostatní stav obrazovky je v [ui].
+ * Zvýraznění ([highlight]) a hledání ([find]) jsou stav Compose, protože z nich výstup pole
+ * počítá styly ve stejném snímku jako text.
  */
 class EditorViewModel(
     private val vaults: StateFlow<VaultRepository?>,
@@ -153,6 +156,18 @@ class EditorViewModel(
     private val lastNotes: LastNoteStore? = null,
 ) : ViewModel() {
     val textState = TextFieldState()
+
+    /** Kde je text poznámky: pole Compose, nebo u velké poznámky `EditText` (určí se při načtení). */
+    var source: EditorTextSource by mutableStateOf(ComposeTextSource(textState))
+        private set
+
+    /** Velká poznámka: zjednodušený editor (`EditText`, prostý text, [LARGE_NOTE_CHARS]). */
+    var largeNote by mutableStateOf(false)
+        private set
+
+    /** Počet výskytů hledání u velké poznámky (počítá se mimo hlavní vlákno, [refreshLargeFind]). */
+    var largeFindCount by mutableIntStateOf(0)
+        private set
 
     var highlight by mutableStateOf<HighlightSnapshot?>(null)
         private set
@@ -208,12 +223,19 @@ class EditorViewModel(
 
     /** Otevírání odkazu (klepnutí); další klepnutí, než doběhne, se ignoruje (jinak dvě navigace). */
     private var linkJob: Job? = null
+    private var largeFindJob: Job? = null
 
     init {
         viewModelScope.launch { vaults.collect { onVault(it) } }
-        viewModelScope.launch { snapshotFlow { textState.text.toString() }.collect { onTextChanged(it) } }
+        viewModelScope.launch { snapshotFlow { textState.text.toString() }.collect { if (!largeNote) onTextChanged(it) } }
+        // Velká poznámka: jen počítadlo změn, celý text se při znaku nekopíruje.
         viewModelScope.launch {
-            snapshotFlow { textState.selection }.collect { selection ->
+            snapshotFlow { (source as? PlatformTextSource)?.revision ?: 0 }.collect { revision ->
+                if (largeNote && revision > 0) onLargeTextChanged()
+            }
+        }
+        viewModelScope.launch {
+            snapshotFlow { source.selection }.collect { selection ->
                 if (!loaded) return@collect
                 handle[KEY_SELECTION_START] = selection.start
                 handle[KEY_SELECTION_END] = selection.end
@@ -224,7 +246,8 @@ class EditorViewModel(
         viewModelScope.launch { highlightWorker() }
     }
 
-    private val currentText: String get() = textState.text.toString()
+    /** Celý text (kopie): jen pro uložení a jednorázové akce, ne při každém znaku. */
+    private val currentText: String get() = source.snapshot()
 
     // --- Načtení a vault -------------------------------------------------------------------------
 
@@ -273,11 +296,19 @@ class EditorViewModel(
                     ?: line?.let { TextRange(lineStartOfIndex(text, it)) }
                     ?: last?.let { TextRange(it.selectionStart, it.selectionEnd) }
                     ?: TextRange(0)
-            textState.edit {
-                replace(0, length, text)
-                this.selection = selection
+            if (!loaded) {
+                // Režim pole se určí jednou při otevření (přechod přes práh se za běhu neřeší).
+                val large = usesLargeEditor(text.length)
+                if (large != largeNote || (large && source !is PlatformTextSource)) {
+                    largeNote = large
+                    source = if (large) PlatformTextSource("", TextRange(0)) else ComposeTextSource(textState)
+                    if (large) {
+                        (source as PlatformTextSource).onNewline = ::continueLargeList
+                        eventChannel.trySend(EditorEvent.Message(R.string.editor_large_note))
+                    }
+                }
             }
-            textState.undoState.clearHistory()
+            source.load(text, selection)
             loaded = true
             pendingLine = null
             state.update {
@@ -321,6 +352,31 @@ class EditorViewModel(
 
     // --- Změny textu a ukládání ------------------------------------------------------------------
 
+    /**
+     * Změna textu velké poznámky: jen stav „neuloženo“ a naplánované uložení. Jestli se text
+     * opravdu liší od uloženého, zjistí až uložení (jedna kopie textu místo kopie při každém znaku).
+     */
+    private fun onLargeTextChanged() {
+        if (!loaded || controller == null) return
+        state.update { it.copy(save = if (it.save == SaveStatus.SAVING) SaveStatus.SAVING else SaveStatus.UNSAVED) }
+        scheduleAutosave()
+        if (find.open) refreshLargeFind(debounce = true)
+        if (state.value.reading) renderReading(debounce = true)
+    }
+
+    /**
+     * Enter v seznamu velké poznámky: pokračování odrážky, čísla nebo úkolu na výřezu textu. Až po
+     * dokončení vstupu (klávesnice po vložení textu ještě nastavuje kurzor), a jen když kurzor
+     * pořád stojí za novým řádkem.
+     */
+    private fun continueLargeList(cursor: Int) {
+        viewModelScope.launch(Dispatchers.Main) {
+            val text = source.text
+            if (source.selection != TextRange(cursor) || cursor <= 0 || cursor > text.length || text[cursor - 1] != '\n') return@launch
+            continueListInWindow(text, cursor, indentSpaces)?.let(::applyChange)
+        }
+    }
+
     private fun onTextChanged(text: String) {
         if (!loaded) return
         val saver = controller ?: return
@@ -349,7 +405,11 @@ class EditorViewModel(
         if (!loaded || discarded) return
         if (state.value.conflict != null && !overwrite) return
         val text = currentText
-        if (!overwrite && !saver.isDirty(text)) return
+        if (!overwrite && !saver.isDirty(text)) {
+            // Velká poznámka hlásí „neuloženo“ bez porovnání; text se vrátil k uloženému.
+            state.update { if (it.save == SaveStatus.UNSAVED) it.copy(save = SaveStatus.SAVED) else it }
+            return
+        }
         state.update { it.copy(save = SaveStatus.SAVING) }
         val outcome = withContext(NonCancellable) { saver.save(text, overwrite) }
         val dirtyNow = saver.isDirty(currentText)
@@ -459,12 +519,14 @@ class EditorViewModel(
     private fun replaceText(newText: String) {
         val old = currentText
         val delta = diffTexts(old, newText) ?: return
-        textState.edit { replace(delta.start, delta.oldEnd, newText.substring(delta.start, delta.newEnd)) }
+        source.replace(delta.start, delta.oldEnd, newText.substring(delta.start, delta.newEnd), null)
     }
 
     // --- Zvýraznění ------------------------------------------------------------------------------
 
     private fun requestHighlight() {
+        // Velká poznámka je prostý text: zvýraznění ani vlastnosti se nepočítají.
+        if (largeNote) return
         highlightRequests.trySend(Unit)
     }
 
@@ -475,7 +537,7 @@ class EditorViewModel(
      */
     private suspend fun highlightWorker() {
         for (request in highlightRequests) {
-            val large = textState.text.length > PLAIN_TEXT_CHARS
+            val large = source.length > PLAIN_TEXT_CHARS
             val step = if (large) LARGE_HIGHLIGHT_DEBOUNCE_MS else HIGHLIGHT_DEBOUNCE_MS
             val maxWait = if (large) LARGE_HIGHLIGHT_MAX_WAIT_MS else HIGHLIGHT_MAX_WAIT_MS
             var waited = 0L
@@ -489,7 +551,7 @@ class EditorViewModel(
 
     private suspend fun runHighlight() {
         val core = backend ?: return
-        if (!loaded) return
+        if (!loaded || largeNote) return
         val text = currentText
         try {
             val result = core.highlight(text)
@@ -572,16 +634,13 @@ class EditorViewModel(
 
     /** Použije úpravu jako jeden krok historie (Zpět ji vrátí celou). */
     private fun applyChange(change: TextChange) {
-        textState.edit {
-            if (!change.fits(length)) return@edit
-            replace(change.start, change.end, change.text)
-            selection = TextRange(change.selectionStart.coerceIn(0, length), change.selectionEnd.coerceIn(0, length))
-        }
+        if (!change.fits(source.length)) return
+        source.replace(change.start, change.end, change.text, TextRange(change.selectionStart, change.selectionEnd))
     }
 
     /** Stejná úprava, ale výběr zůstane, kde byl (posunutý přes úpravu). */
     private fun applyKeepingSelection(change: TextChange) {
-        val selection = textState.selection
+        val selection = source.selection
         applyChange(change.copy(selectionStart = change.mapOffset(selection.start), selectionEnd = change.mapOffset(selection.end)))
     }
 
@@ -589,11 +648,18 @@ class EditorViewModel(
     fun onTool(tool: EditorTool, tableHeader: String) {
         if (!loaded) return
         when (tool) {
-            EditorTool.UNDO -> if (textState.undoState.canUndo) textState.undoState.undo()
-            EditorTool.REDO -> if (textState.undoState.canRedo) textState.undoState.redo()
+            EditorTool.UNDO -> source.undo()
+            EditorTool.REDO -> source.redo()
             else -> {
-                val selection = textState.selection
-                applyTool(tool, currentText, selection.start, selection.end, indentSpaces, tableHeader)?.let(::applyChange)
+                val selection = source.selection
+                val change =
+                    if (largeNote) {
+                        // Velká poznámka: úprava na výřezu kolem výběru, ne na kopii celého textu.
+                        applyToolInWindow(tool, source.text, selection.start, selection.end, indentSpaces, tableHeader)
+                    } else {
+                        applyTool(tool, currentText, selection.start, selection.end, indentSpaces, tableHeader)
+                    }
+                change?.let(::applyChange)
             }
         }
     }
@@ -601,7 +667,7 @@ class EditorViewModel(
     /** Vloží výsledek šablony na kurzor ([cursor] = pozice v [text], `null` = za konec). */
     fun insertTemplate(text: String, cursor: Int?) {
         if (!loaded) return
-        val selection = textState.selection
+        val selection = source.selection
         val start = selection.min
         applyChange(TextChange(start, selection.max, text, start + (cursor?.coerceIn(0, text.length) ?: text.length)))
     }
@@ -626,9 +692,9 @@ class EditorViewModel(
         }
     }
 
-    fun toggleTaskAtCursor() = toggleTaskAt(textState.selection.start)
+    fun toggleTaskAtCursor() = toggleTaskAt(source.selection.start)
 
-    fun openLinkAtCursor() = openLinkAt(textState.selection.start)
+    fun openLinkAtCursor() = openLinkAt(source.selection.start)
 
     /** Klepnutí na odkaz: poznámka → editor, web → prohlížeč, neexistující cíl → nabídka založení. */
     fun openLinkAt(offset: Int) {
@@ -769,6 +835,8 @@ class EditorViewModel(
 
     private fun scheduleCompletion() {
         completionJob?.cancel()
+        // Doplňování potřebuje celý text při každém pohybu kurzoru: u velké poznámky není.
+        if (largeNote) return
         completionJob =
             viewModelScope.launch {
                 delay(COMPLETION_DELAY_MS)
@@ -778,7 +846,7 @@ class EditorViewModel(
 
     private suspend fun computeCompletion() {
         val core = backend ?: return
-        val selection = textState.selection
+        val selection = source.selection
         if (!loaded || !selection.collapsed) {
             state.update { it.copy(completion = null) }
             return
@@ -800,7 +868,7 @@ class EditorViewModel(
             } catch (error: SamarException) {
                 emptyList()
             }
-        if (textState.selection != selection || textState.text.length != text.length) return
+        if (source.selection != selection || source.length != text.length) return
         state.update { it.copy(completion = if (items.isEmpty()) null else CompletionUi(completion, items)) }
     }
 
@@ -912,6 +980,27 @@ class EditorViewModel(
 
     fun openFind() {
         find = find.copy(open = true)
+        refreshLargeFind()
+    }
+
+    /**
+     * Počet výskytů u velké poznámky ([largeFindCount]): hledá se mimo hlavní vlákno v kopii textu
+     * (u běžné poznámky ho počítá plán vykreslení). Při psaní s otevřeným hledáním s prodlevou.
+     */
+    private fun refreshLargeFind(debounce: Boolean = false) {
+        if (!largeNote) return
+        largeFindJob?.cancel()
+        val current = find
+        if (!current.open || current.query.isEmpty()) {
+            largeFindCount = 0
+            return
+        }
+        largeFindJob =
+            viewModelScope.launch {
+                if (debounce) delay(LARGE_FIND_DEBOUNCE_MS)
+                val text = currentText
+                largeFindCount = withContext(Dispatchers.Default) { findMatches(text, current.query, current.options).size }
+            }
     }
 
     fun closeFind() {
@@ -920,8 +1009,9 @@ class EditorViewModel(
 
     fun setFindQuery(query: String) {
         find = find.copy(query = query, current = -1)
+        refreshLargeFind(debounce = true)
         val matches = currentMatches()
-        val index = nextMatchIndex(matches, textState.selection.min)
+        val index = nextMatchIndex(matches, source.selection.min)
         if (index >= 0) {
             find = find.copy(current = index)
             state.update { it.copy(jump = matches[index].start) }
@@ -934,10 +1024,12 @@ class EditorViewModel(
 
     fun toggleCaseSensitive() {
         find = find.copy(options = find.options.copy(caseSensitive = !find.options.caseSensitive), current = -1)
+        refreshLargeFind()
     }
 
     fun toggleWholeWord() {
         find = find.copy(options = find.options.copy(wholeWord = !find.options.wholeWord), current = -1)
+        refreshLargeFind()
     }
 
     fun toggleReplace() {
@@ -948,7 +1040,7 @@ class EditorViewModel(
         if (index !in matches.indices) return
         find = find.copy(current = index)
         val match = matches[index]
-        textState.edit { selection = TextRange(match.start, match.end) }
+        source.select(TextRange(match.start, match.end))
         state.update { it.copy(jump = match.start) }
     }
 
@@ -956,7 +1048,7 @@ class EditorViewModel(
         val matches = currentMatches()
         if (matches.isEmpty()) return
         val current = find.current
-        val index = if (current in matches.indices) (current + 1) % matches.size else nextMatchIndex(matches, textState.selection.min)
+        val index = if (current in matches.indices) (current + 1) % matches.size else nextMatchIndex(matches, source.selection.min)
         selectMatch(matches, index)
     }
 
@@ -965,7 +1057,7 @@ class EditorViewModel(
         if (matches.isEmpty()) return
         val current = find.current
         val index =
-            if (current in matches.indices) (current - 1 + matches.size) % matches.size else previousMatchIndex(matches, textState.selection.min)
+            if (current in matches.indices) (current - 1 + matches.size) % matches.size else previousMatchIndex(matches, source.selection.min)
         selectMatch(matches, index)
     }
 
@@ -981,6 +1073,7 @@ class EditorViewModel(
         val after = currentMatches()
         val next = after.indexOfFirst { it.start >= match.start + replacement.length }
         if (next >= 0) selectMatch(after, next) else find = find.copy(current = -1)
+        refreshLargeFind()
     }
 
     fun replaceAll() {
@@ -988,6 +1081,7 @@ class EditorViewModel(
         val change = replaceAllMatches(currentText, matches, find.replacement) ?: return
         applyChange(change)
         find = find.copy(current = -1)
+        refreshLargeFind()
         eventChannel.trySend(EditorEvent.Message(R.string.editor_replaced_count, listOf(matches.size)))
     }
 
@@ -1022,7 +1116,7 @@ class EditorViewModel(
         val store = lastNotes ?: return
         val root = vaultRoot ?: return
         if (!loaded || discarded) return
-        val selection = textState.selection
+        val selection = source.selection
         store.put(root, LastNote(path, selection.start, selection.end, handle.get<Int>(KEY_ANCHOR)))
     }
 
@@ -1054,8 +1148,8 @@ class EditorViewModel(
             state.update { it.copy(readingLine = line) }
             return
         }
-        val start = lineStartOfIndex(currentText, line)
-        textState.edit { selection = TextRange(start) }
+        val start = lineStartOfIndex(source.text, line)
+        source.select(TextRange(start))
         state.update { it.copy(jump = start) }
     }
 
@@ -1196,7 +1290,7 @@ class EditorViewModel(
             try {
                 if (!loaded) return@launch
                 val stored = core.importAttachment(path, source, name)
-                val selection = textState.selection
+                val selection = this@EditorViewModel.source.selection
                 applyChange(embedInsertion(currentText, selection.min, selection.max, stored.embed))
                 eventChannel.trySend(EditorEvent.Message(R.string.editor_attachment_inserted, listOf(stored.path)))
             } catch (error: SamarException) {
@@ -1230,5 +1324,6 @@ class EditorViewModel(
         const val COMPLETION_DELAY_MS = 120L
         const val MAX_SUGGESTIONS = 20
         const val MAX_EMBEDS = 50
+        const val LARGE_FIND_DEBOUNCE_MS = 300L
     }
 }
