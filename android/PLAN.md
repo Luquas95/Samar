@@ -201,11 +201,47 @@ Zbývá (nejde opravit jen v Kotlinu nebo bez větší práce):
   (`Constraints`), řádek širší než asi 262 000 px se zalomí.
 - Odsazení tabulátorem je úzké: Android má pevné zarážky tabulátoru (20 px) a Compose je nedovolí
   změnit; náprava by chtěla nahradit tabulátor ve výstupu pole širším místem s převodem pozic.
-- Callouty v editoru bez ikony: v okraji pole na ni není místo (pruh a podklad zůstávají).
+- Callouty v editoru: ikona druhu se kreslí na řádku titulku u pravého okraje pole (dávka 6),
+  ne před titulkem: v okraji pole na ni místo není.
 - Značka bloku `^id` ve vložené poznámce a syrové HTML ve čtení: HTML sestavuje jádro
   (`readingHtml`), řeší se v balíku R.
 - E3 (`[[Odkazy]]` vede na kořenovou poznámku místo stejné složky) a řazení stromu podle češtiny
   jsou v jádře.
+
+### Dávka 6: zbytky po ověření na telefonu (2026-12-19), #277 a #278
+
+Opraveno v kódu, **na telefonu zatím neověřeno**:
+
+- **Otevření velké poznámky bez zamrznutí.** Text se do `EditText` vkládá po částech (celé řádky
+  na konec, rozpočet 8 ms na snímek, velikost části podle naměřené rychlosti), `DynamicLayout`
+  sází jen nové řádky. „Načítá se poznámka… N %“ ukazuje průběh, Zpět funguje. Dlouhý odstavec
+  bez konce řádku jde celý najednou (jinak by se sázel znovu s každou částí). `PrecomputedText`
+  nepomůže: `TextView.setText` s `BufferType.EDITABLE` ho převede přes `Editable.Factory` na nový
+  `Editable` a `DynamicLayout` předměření nečte. Do vložení celého textu vrací zdroj textu celý
+  text (vložená část + zbytek) a úprava zbytek nejdřív vloží. Logcat `SamarLargeNote`: celkový čas,
+  počet částí, nejdelší část. Pole má vypnuté zachytávání obsahu systému (Android 11+).
+- **Zjednodušený editor: klepnutí na odkaz, adresu, tag a zaškrtávátko.** Bez rozpětí přes text:
+  při klepnutí se vezme jen řádek pod prstem. Zaškrtávátko podle obdélníku `[ ]` (do stran 12 dp)
+  přepne jádro na samotném řádku (datum dokončení, opakování). Odkaz `[[…]]`, `[text](cíl)`
+  a vložení otevře jádro (`linkAt` na řádku), holou adresu prohlížeč, tag přehled tagu. Pravidlo
+  jako v běžném editoru: odkaz se otevře, když se nepíše, nebo když v něm kurzor není.
+- **Hláška obnovy z koše** se neukázala vůbec: převzetí zprávy měnilo klíč efektu, který snackbar
+  ukazoval, a tím ho hned zrušilo. Snackbar teď běží ve vlastní korutině obrazovky.
+- **Cesta vaultu s malým `documents`**: `canonicalPath` (na Androidu `realpath` přes
+  `/proc/self/fd`) mohl na úložišti FUSE vrátit cestu mimo kořen úložiště a oprava velikosti
+  písmen se pak přeskočila. Teď se opravuje cesta, jak je uložená (i `/sdcard/…`), a při startu
+  i uložené nedávné vaulty a procházená složka.
+- **Callouty v editoru**: ikona podle druhu na řádku titulku vpravo (když tam titulek nesahá).
+- **Ladění sazby pole Compose**: `adb shell setprop log.tag.SamarEditorLayout DEBUG` a znovu
+  otevřít poznámku; logcat zapíše každou sazbu a kolikátá je od poslední změny textu.
+
+Psaní v odstavci 20 000 znaků (`Odstavec.md`, pole Compose): rozbor bez měření, viz zpráva dávky.
+Na znak jedna sazba (`TextFieldLayoutStateCache` porovná text i styly, nové zvýraznění se stejnými
+styly znovu nesází). Měření „před“ (p50 57 ms) a „po“ (p50 93–129 ms) nejsou srovnatelná: před
+dávkou se psalo 10 znaků a blikal kurzor (27 snímků, část jen překreslení), teď 40 znaků bez
+blikání (~1 snímek na znak). Delší odstavec do zjednodušeného editoru nepřepínat: `DynamicLayout`
+přesazuje celý změněný odstavec a blok kreslení končí jen na konci řádku, takže jeden obří
+odstavec by sázel i kreslil celý stejně jako Compose.
 
 Práce se dělí na **balík R** (Rust) a **balíky A–E** (Kotlin). Balíky vlastní **disjunktní
 soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.

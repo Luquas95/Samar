@@ -179,10 +179,10 @@ internal class DiskFolders(
                 try {
                     File(path).canonicalPath
                 } catch (error: IOException) {
-                    path
+                    null
                 }
             // Sdílené úložiště nerozlišuje velikost písmen a canonicalPath ji neopraví.
-            VaultPaths.matchCase(canonical, storageRoot) { dir -> File(dir).list()?.toList() }
+            VaultPaths.realCasePath(path, storageRoot, canonical) { dir -> File(dir).list()?.toList() }
         }
 }
 

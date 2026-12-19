@@ -125,6 +125,26 @@ class VaultPathsTest {
     }
 
     @Test
+    fun realCasePathIgnoresCanonicalPathOutsideStorage() {
+        val listing =
+            mapOf(
+                "/storage/emulated/0" to listOf("Documents", "Download"),
+                "/storage/emulated/0/Documents" to listOf("projekty"),
+            )
+        val children = { dir: String -> listing[dir] }
+        val storage = "/storage/emulated/0"
+        // canonicalPath na úložišti FUSE může vrátit cestu jinde: velikost písmen se opraví i tak.
+        assertEquals(
+            "/storage/emulated/0/Documents/projekty",
+            VaultPaths.realCasePath("/storage/emulated/0/documents/projekty", storage, "/mnt/user/0/emulated/0/documents/projekty", children),
+        )
+        // Odkaz /sdcard vede do kořene úložiště.
+        assertEquals("/storage/emulated/0/Documents/projekty", VaultPaths.realCasePath("/sdcard/documents/projekty/", storage, null, children))
+        // Mimo úložiště se vezme canonicalPath (jen normalizovaná, bez výpisu).
+        assertEquals("/data/x", VaultPaths.realCasePath("/odkaz/x", storage, "/data//x", children))
+    }
+
+    @Test
     fun storagePathOfContentUris() {
         val storage = "/storage/emulated/0"
         assertEquals(
