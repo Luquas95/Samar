@@ -1394,7 +1394,9 @@ impl<'a> Paint<'a> {
             return end;
         }
         let Some((name, color)) = html_open_tag(tag) else {
-            return i + 1;
+            // Jiná značka HTML (`<div style="… #00aa00">`): uvnitř nejsou tagy ani formát
+            // (UX-14). Text za ní se rozebírá dál.
+            return if is_html_tag(tag) { open_end } else { i + 1 };
         };
         let closing = format!("</{name}>");
         let Some(found) = line[open_end..to].find(&closing) else {
@@ -1586,6 +1588,18 @@ fn destination_end(rest: &str) -> Option<usize> {
 
 /// Jednoduchá HTML značka bez barvy: `b`/`strong`, `i`/`em`, `s`/`del`/`strike`, `code`/`kbd`.
 /// Vrací název (malými písmeny, pro koncovou značku) a styl obsahu. Atributy se ignorují.
+/// Vypadá `tag` (`<…>`) jako značka HTML: `<jméno`, `</jméno` a za jménem mezera, `/` nebo `>`?
+/// Automatický odkaz `<https://…>` značka není.
+fn is_html_tag(tag: &str) -> bool {
+    let inner = tag.trim_start_matches('<').trim_start_matches('/');
+    let name_len = inner
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .unwrap_or(inner.len());
+    name_len > 0
+        && inner.starts_with(|c: char| c.is_ascii_alphabetic())
+        && inner[name_len..].starts_with([' ', '/', '>'])
+}
+
 fn html_format_tag(tag: &str, base: Style) -> Option<(&'static str, Style)> {
     let inner = tag.strip_prefix('<')?.strip_suffix('>')?.trim();
     let name = inner
