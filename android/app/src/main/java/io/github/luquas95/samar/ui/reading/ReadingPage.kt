@@ -224,7 +224,7 @@ private fun css(c: ReadingColors): String =
     figure{margin:1em 0}
     figure.mermaid{overflow-x:auto;text-align:center}
     figure.mermaid svg{max-width:100%;height:auto}
-    mark,mark.samar-mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 .1em}
+    mark,mark.samar-mark{background:var(--mark);color:#000;border-radius:2px;padding:0 .1em}
     kbd{font-family:monospace;font-size:.88em;border:1px solid var(--border);border-bottom-width:2px;border-radius:4px;padding:0 .35em;white-space:nowrap}
     details{border:1px solid var(--border);border-radius:6px;padding:6px 12px;margin:1em 0}
     summary{color:var(--accent);font-weight:600;cursor:pointer}
@@ -327,6 +327,18 @@ private fun script(scroll: Int, states: String): String =
           }
         }
       },true);
+      // Písmo zvýraznění černé nebo bílé podle kontrastu s podbarvením (jako editor a desktop).
+      function rgb(v){var m=v&&v.match(/[\d.]+/g);return m&&m.length>=3?m.map(Number):null;}
+      function lin(c){c=Math.round(c)/255;return c<=0.03928?c/12.92:Math.pow((c+0.055)/1.055,2.4);}
+      var page=rgb(getComputedStyle(document.body).backgroundColor)||[0,0,0];
+      var marks=document.querySelectorAll('mark');
+      for(var q=0;q<marks.length;q++){
+        var f=rgb(getComputedStyle(marks[q]).backgroundColor);
+        if(!f)continue;
+        var a=f.length>3?f[3]:1;
+        var l=0.2126*lin(f[0]*a+page[0]*(1-a))+0.7152*lin(f[1]*a+page[1]*(1-a))+0.0722*lin(f[2]*a+page[2]*(1-a));
+        marks[q].style.color=(l+0.05)/0.05>=1.05/(l+0.05)?'#000':'#fff';
+      }
       // Text hotového úkolu je textový uzel: přeškrtne se v obalu (vnořené seznamy ne).
       var done=document.querySelectorAll('input.task:checked');
       for(var d=0;d<done.length;d++){

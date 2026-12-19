@@ -416,12 +416,54 @@ poznámka načte (pole ještě neexistuje, u velké poznámky během „Načít�
 
 Otevřené:
 
-- **Dlouhý odstavec** 38 ms nad cílem 12 ms. Zbytek je podstata `EditText`: `Editor` znovu
-  nahraje celý odstavec jako jeden kreslený blok (`Layout.drawText`, ~38 % cyklů) a sazba
-  změněného odstavce (~29 %). Bez dělení odstavce to levně nejde; jednoduché zalamování
-  a vypnuté dělení slov už nastavené jsou.
+- **Dlouhý odstavec** 14–15 ms nad cílem 12 ms (dřív 38 ms, viz „Dodělky editoru“). Zbývá
+  sazba změněného odstavce v `DynamicLayout` (p50 13 ms na znak, změřeno kolem
+  `onTextChanged` jeho sledovače): přesází celý odstavec a u každého řádku měří přesah písma.
+  Bez dělení odstavce to levně nejde.
 - Na telefonu neověřeno: světlé téma (telefon se odpojil), přílohy a sdílení (systémové okno),
   diakritika (adb ji neumí poslat), TalkBack.
+
+## Dodělky editoru (2026-12-19)
+
+Výkonnostní sestavení (`perf`), stejný telefon a skripty jako výše; „před“ je sestavení
+z `main` měřené ve stejném sezení.
+
+| Měření | před | po |
+|---|---|---|
+| Odstavec 20 000 znaků, psaní po znaku p50 | 29–40 ms (UI 19–31) | 14–15 ms (UI 6–7) |
+| Odstavec, psaní naráz p50 | 30 ms | 13 ms |
+| Odstavec, klid s kurzorem p50 | 13 ms | 13 ms |
+| Odstavec, rolování p50 / zpožděné snímky | 5–6 ms / 1,3–1,5 % | 5–6 ms / 1,3–1,5 % |
+| Deset tisíc řádků: vložení textu | 2,9 s (466 částí) | 1,8–2,0 s (290–300 částí) |
+| Deset tisíc řádků: text vidět od klepnutí | ~3,1 s (po vložení) | ~0,25 s (první obrazovka) |
+| Deset tisíc řádků: nejdelší snímek při otevření | 38 ms | 34–50 ms |
+| Formátování, psaní po znaku p50 | 11–14 ms | 10–12 ms |
+
+- **Obří odstavec**: `Editor` nahrával při každém znaku celý blok (odstavec ~450 řádků) do
+  seznamu kreslení (`drawHardwareAcceleratedInner` 39 % cyklů). Pole teď 1,5 s po změně textu
+  kreslí odstavec delší než tři obrazovky přes `Picture` jen ve viditelných řádcích; v klidu
+  a při rolování bez psaní kreslí bloky jako dřív (nahrávat okno s každým snímkem rolování by
+  bylo dražší).
+- **Načtení velké poznámky**: sledovač `TextView` kopíroval při každé části celý dosavadní text
+  pro událost přístupnosti (běží-li jakákoli služba přístupnosti; 20 % času načtení). Během
+  vkládání po částech mu filtr posunů `beforeTextChanged` nepošle. Text je vidět, jakmile
+  pokryje první obrazovky (20 000 znaků za oknem), a zbytek se dosype pod ukazatelem průběhu.
+  Plnění změny poznámky a sledovače historie během vkládání nevolá.
+- **Klávesnice až na druhé klepnutí**: 12 pokusů v různých stavech (zalamování zapnuté
+  i vypnuté, po otevření, po Zpět, po posunu, po čtení) ukázalo klávesnici napoprvé. Ztratilo
+  se jen klepnutí během vkládání velké poznámky; pole si ho teď pamatuje a po vložení dá
+  fokus, kurzor na místo klepnutí a klávesnici (ověřeno 4×).
+- **Tabulátor**: zarážky po šířce 4 mezer (jako desktop) jen na odstavcích s tabulátorem
+  v okně (`TabSpan`, řada 16 zarážek), ne rozpětím přes celý text.
+- **Zvýraznění** (`==…==`, `<mark>`): barva textu černá nebo bílá podle kontrastu s výplní
+  smíchanou s pozadím (desktop `SyntaxColors::text_on`), v editoru i v režimu čtení.
+- **Moduly**: Android volá stejné jádro jako desktop (`set_module`): vypnutí Denních poznámek
+  nabídne i vypnutí Kalendáře, `config.toml` vaultu dostane `false` u obou; zapnutí zapíše
+  jen odchylky od výchozího stavu (výchozí klíč zmizí). Ověřeno na telefonu.
+- Bez zalamování: řádek s 5 000 znaky bez mezer i s mezerami, kurzor na konec, vodorovný
+  posun; ověřeno na telefonu.
+- Formátování v klidu bez klávesnice: 14 ms p50, UI 2,9 ms, kreslení 1,0 ms; navíc se nic
+  nekreslí (stejné jako s klávesnicí).
 
 ## Funkce desktopu × Android
 

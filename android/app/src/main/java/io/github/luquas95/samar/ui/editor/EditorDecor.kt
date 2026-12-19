@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.toArgb
 import io.github.luquas95.samar.ui.theme.SamarPalette
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 // Zvýraznění editoru jen pro viditelnou část (ADR 0055): čistá logika bez Androidu, aby šla
@@ -279,6 +280,27 @@ private val HEADING_SCALES = floatArrayOf(1.6f, 1.4f, 1.25f, 1.12f, 1.05f, 1.0f)
 /** Barva otázky `[?]` ve čtení (`ReadingPage`, `input.task.task-question`). */
 private const val QUESTION_TASK_ARGB = 0xFFE5C07BL
 
+/**
+ * Černé nebo bílé písmo na podbarvení [fill] (průhledné se míchá s pozadím [background]): to,
+ * které má podle WCAG větší kontrast. Stejné pravidlo jako desktop (`SyntaxColors::text_on`);
+ * zelené písmo tématu je na barevném podbarvení špatně čitelné.
+ */
+fun textOnArgb(fill: Int, background: Int): Int {
+    val alpha = ((fill ushr 24) and 0xFF) / 255f
+    fun channel(shift: Int): Float {
+        val mixed = ((fill shr shift) and 0xFF) * alpha + ((background shr shift) and 0xFF) * (1f - alpha)
+        val c = mixed.roundToInt() / 255f
+        return if (c <= 0.03928f) c / 12.92f else ((c + 0.055f) / 1.055f).pow(2.4f)
+    }
+    val luminance = 0.2126f * channel(16) + 0.7152f * channel(8) + 0.0722f * channel(0)
+    val onBlack = (luminance + 0.05f) / 0.05f
+    val onWhite = 1.05f / (luminance + 0.05f)
+    return if (onBlack >= onWhite) TEXT_ON_BLACK else TEXT_ON_WHITE
+}
+
+private const val TEXT_ON_BLACK = 0xFF000000.toInt()
+private const val TEXT_ON_WHITE = 0xFFFFFFFF.toInt()
+
 /** Barva calloutu druhu [kind] (jako desktop, [calloutTone]). */
 fun calloutArgb(palette: DecoPalette, kind: String): Int =
     when (calloutTone(kind)) {
@@ -325,7 +347,11 @@ fun styleOf(paint: RunPaint, layer: Int, palette: DecoPalette, status: Char = ' 
         }
         is RunPaint.Heading -> DecoStyle(layer, fg = p.accent, bold = true, scale = HEADING_SCALES[(paint.level - 1).coerceIn(0, HEADING_SCALES.lastIndex)])
         is RunPaint.CalloutHeader -> DecoStyle(layer, fg = calloutArgb(p, paint.kind), bold = true)
-        is RunPaint.Fill -> DecoStyle(layer, bg = paint.argb?.toInt() ?: p.yellow)
+        is RunPaint.Fill -> {
+            val fill = paint.argb?.toInt() ?: p.yellow
+            // Písmo černé nebo bílé podle kontrastu s podbarvením (`docs/DESIGN.md`, jako desktop).
+            DecoStyle(layer, fg = textOnArgb(fill, p.bg), bg = fill)
+        }
         is RunPaint.Tint -> DecoStyle(layer, fg = readableTextArgb(paint.argb, p.isDark).toInt())
         RunPaint.Tag -> DecoStyle(layer, fg = p.accent)
         // Odkaz na neexistující poznámku: tlumený (Obsidian ho kreslí slaběji než platný).
