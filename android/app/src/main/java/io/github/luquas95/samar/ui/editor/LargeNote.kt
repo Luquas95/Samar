@@ -189,3 +189,122 @@ class EditHistory(private val maxEntries: Int = 500, private val mergeMillis: Lo
         return entry
     }
 }
+
+// --- Klepnutí v poli velké poznámky ---------------------------------------------------------------
+// Pole velké poznámky nemá zvýraznění jádra ani rozpětí přes text: co je pod klepnutím, se zjistí
+// až při klepnutí, a to jen z jednoho řádku (pozice v [lineTapTarget] jsou v řádku).
+
+/** Co je pod klepnutím na řádku velké poznámky. */
+sealed interface LineTap {
+    /** Zaškrtávátko úkolu `[ ]` na začátku řádku ([start] = `[`, [end] = za `]`). */
+    data class Task(val start: Int, val end: Int) : LineTap
+
+    /** Odkaz `[[…]]`, `![[…]]`, `[text](cíl)` nebo `![](cíl)`; otevře ho jádro (`linkAt` na řádku). */
+    data class Link(val start: Int, val end: Int) : LineTap
+
+    /** Holá adresa `https://…` (jádro ji jako odkaz nevede); otevře se v prohlížeči. */
+    data class Url(val start: Int, val end: Int, val url: String) : LineTap
+
+    /** Tag `#název` ([name] bez `#`). */
+    data class Tag(val start: Int, val end: Int, val name: String) : LineTap
+}
+
+private val TASK_BOX = Regex("^([ \\t]*(?:>[ \\t]*)*(?:[-*+]|\\d{1,9}[.)])[ \\t]+)\\[[^\\]\\t]\\](?=[ \\t]|$)")
+private val LINE_LINKS =
+    listOf(
+        Regex("!?\\[\\[[^\\]\\n]+]]"),
+        Regex("!?\\[[^\\]\\n]*]\\([^)\\s]+(?:\\s+\"[^\"]*\")?\\)"),
+    )
+private val BARE_URL = Regex("(?:https?|ftp)://[^\\s<>()\\[\\]\"']+")
+private val LINE_TAG = Regex("(?<![\\p{L}\\p{N}_/#&])#([\\p{L}\\p{N}_/-]+)")
+private val CODE_SPAN = Regex("(`+).+?\\1")
+
+/** Zaškrtávátko úkolu na řádku [line] (`- [ ] …`, i v citaci a v číslovaném seznamu), nebo `null`. */
+fun taskBoxIn(line: String): LineTap.Task? {
+    val match = TASK_BOX.find(line) ?: return null
+    val start = match.groupValues[1].length
+    return LineTap.Task(start, start + 3)
+}
+
+/**
+ * Odkaz, adresa nebo tag na řádku [line] pod znakem na pozici [offset] (index znaku v řádku, pod
+ * kterým je prst). Uvnitř kódu `` `…` `` nic. Zaškrtávátko
+ * se hledá zvlášť ([taskBoxIn]), protože se pozná podle obdélníku na obrazovce, ne podle pozice.
+ */
+fun lineTapTarget(line: String, offset: Int): LineTap? {
+    if (offset < 0 || offset > line.length) return null
+    fun hit(range: IntRange) = offset >= range.first && offset < range.last + 1
+    if (CODE_SPAN.findAll(line).any { hit(it.range) }) return null
+    for (pattern in LINE_LINKS) {
+        pattern.findAll(line).firstOrNull { hit(it.range) }?.let { return LineTap.Link(it.range.first, it.range.last + 1) }
+    }
+    BARE_URL.findAll(line).firstOrNull { hit(it.range) }?.let { match ->
+        // Interpunkce za adresou (konec věty) k ní nepatří.
+        val url = match.value.trimEnd('.', ',', ';', ':', '!', '?')
+        if (offset < match.range.first + url.length) return LineTap.Url(match.range.first, match.range.first + url.length, url)
+        return null
+    }
+    LINE_TAG.findAll(line).firstOrNull { hit(it.range) }?.let { match ->
+        val name = match.groupValues[1].trimEnd('/', '-')
+        // Samá čísla (`#1`) tag nejsou (jako v Obsidianu).
+        if (name.isEmpty() || name.all { it.isDigit() }) return null
+        return LineTap.Tag(match.range.first, match.range.first + 1 + name.length, name)
+    }
+    return null
+}
+
+/** Je v textu od [start] celý řádek [line] (bez změny, končí koncem řádku nebo textu)? */
+fun CharSequence.hasLineAt(start: Int, line: String): Boolean {
+    val end = start + line.length
+    if (start < 0 || end > length) return false
+    if (start > 0 && this[start - 1] != '\n') return false
+    if (end < length && this[end] != '\n') return false
+    for (i in line.indices) if (this[start + i] != line[i]) return false
+    return true
+}
+
+// --- Vkládání velké poznámky po částech ------------------------------------------------------------
+// `EditText` vytvoří `DynamicLayout` a při změně přesází jen dotčený odstavec. Vložený text po
+// částech (celé řádky na konec) tak stojí jen sazbu nových řádků a hlavní vlákno se mezi částmi
+// uvolní (snímek, Zpět). `PrecomputedText` u editovatelného pole nepomůže: `TextView.setText` s
+// `BufferType.EDITABLE` ho převede přes `Editable.Factory` na nový `Editable` a předměření zahodí
+// (`DynamicLayout` ho nečte).
+
+/** Kolik znaků se vloží v první části (než je známá rychlost sazby na zařízení). */
+const val FILL_FIRST_CHUNK = 4_000
+
+/** Nejmenší a největší část (pojistky odhadu z [nextFillChunk]). */
+const val FILL_MIN_CHUNK = 1_000
+const val FILL_MAX_CHUNK = 200_000
+
+/** Kolik času snímku smí vkládání zabrat (ms); zbytek zůstane na vykreslení a vstup. */
+const val FILL_BUDGET_MS = 8L
+
+/**
+ * Konec další části textu [text] od [from]: nejvýš [maxChars] znaků zakončených koncem řádku.
+ * Když v tom úseku konec řádku není (dlouhý odstavec), část sahá až na konec odstavce: přidání
+ * do rozepsaného odstavce by `DynamicLayout` donutilo sázet celý odstavec znovu s každou částí.
+ */
+fun fillChunkEnd(text: CharSequence, from: Int, maxChars: Int): Int {
+    val length = text.length
+    if (from >= length) return length
+    if (maxChars >= length - from) return length
+    val limit = from + maxChars.coerceAtLeast(1)
+    var end = limit
+    while (end > from && text[end - 1] != '\n') end--
+    if (end > from) return end
+    end = limit
+    while (end < length && text[end - 1] != '\n') end++
+    return end
+}
+
+/**
+ * Velikost další části podle rychlosti poslední: [added] znaků trvalo [tookNanos]. Cíl je
+ * polovina rozpočtu snímku ([budgetNanos]) na část, v mezích [FILL_MIN_CHUNK]..[FILL_MAX_CHUNK].
+ */
+fun nextFillChunk(current: Int, added: Int, tookNanos: Long, budgetNanos: Long = FILL_BUDGET_MS * 1_000_000): Int {
+    if (added <= 0 || tookNanos <= 0) return (current * 2).coerceIn(FILL_MIN_CHUNK, FILL_MAX_CHUNK)
+    val perChar = tookNanos.toDouble() / added
+    val target = (budgetNanos / 2) / perChar
+    return target.toInt().coerceIn(FILL_MIN_CHUNK, FILL_MAX_CHUNK)
+}

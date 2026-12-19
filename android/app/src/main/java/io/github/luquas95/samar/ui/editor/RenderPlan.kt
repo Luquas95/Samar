@@ -239,6 +239,26 @@ fun calloutTone(kind: String): CalloutTone =
         else -> CalloutTone.ACCENT
     }
 
+/** Ikona calloutu podle druhu (jako ikony Obsidianu, z dostupné sady Material). */
+enum class CalloutIcon { NOTE, INFO, TIP, SUCCESS, QUESTION, WARNING, FAILURE, DANGER, BUG, EXAMPLE, QUOTE, TODO, ABSTRACT }
+
+fun calloutIcon(kind: String): CalloutIcon =
+    when (kind.lowercase()) {
+        "info" -> CalloutIcon.INFO
+        "tip", "hint", "important" -> CalloutIcon.TIP
+        "success", "check", "done" -> CalloutIcon.SUCCESS
+        "question", "help", "faq" -> CalloutIcon.QUESTION
+        "warning", "caution", "attention" -> CalloutIcon.WARNING
+        "failure", "fail", "missing" -> CalloutIcon.FAILURE
+        "danger", "error" -> CalloutIcon.DANGER
+        "bug" -> CalloutIcon.BUG
+        "example" -> CalloutIcon.EXAMPLE
+        "quote", "cite" -> CalloutIcon.QUOTE
+        "todo" -> CalloutIcon.TODO
+        "abstract", "summary", "tldr" -> CalloutIcon.ABSTRACT
+        else -> CalloutIcon.NOTE
+    }
+
 // --- Náhledy -------------------------------------------------------------------------------------
 
 /** Co se v náhledu pod řádkem ukáže. [key] je stálý podle obsahu (výška se pamatuje podle něj). */

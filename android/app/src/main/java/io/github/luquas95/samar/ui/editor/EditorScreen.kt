@@ -425,6 +425,9 @@ internal fun EditorScreen(
                 onOpenLinkAtCursor = viewModel::openLinkAtCursor,
                 onJumpConsumed = viewModel::consumeJump,
                 onAnchorChanged = viewModel::rememberAnchor,
+                onToggleTaskLine = viewModel::toggleTaskInLine,
+                onOpenLinkInLine = viewModel::openLinkInLine,
+                onOpenUrl = viewModel::openUrl,
             )
         }
 
@@ -537,6 +540,7 @@ internal fun EditorScreen(
                                         restoreAnchor = restoreAnchor,
                                         wrapLines = viewModel.wrapLines,
                                         actions = actions,
+                                        tasksEnabled = features.tasks,
                                         hidden = ui.reading,
                                     )
                                 }
