@@ -90,7 +90,14 @@ ostatní aplikace systému.
   HyperOS; pole Compose měla vlastní implementaci. Pokračování seznamu Enterem, historie
   Zpět/Znovu a doplňování jsou vlastní (sledovač změn v textu, výřez kolem kurzoru).
 - Jeden obří odstavec (desítky tisíc znaků bez konce řádku) přesází `DynamicLayout` celý při
-  každém znaku; to je cena `EditText` i Obsidianu bez virtualizace řádku.
+  každém znaku a `Editor` ho celý znovu nahraje ke kreslení, protože je to jeden blok; to je
+  cena `EditText` i Obsidianu bez virtualizace řádku. Odstavec o 20 000 znacích píše za 38 ms
+  na znak (cíl 12 ms). Odstavec se kvůli tomu nedělí; známé omezení.
+- Posunutá rozpětí nesmí přesázet text: `TextView` i `DynamicLayout` reagují na každou změnu
+  rozpětí, takže pole jejich sledovače obaluje filtrem, který čisté posuny vlastních rozpětí
+  zahodí (`ShiftFilter`). Závisí na názvech tříd sledovačů platformy; když je nenajde, pole
+  funguje dál, jen pomaleji.
+- `AndroidView` skrývá vložené pohledy před službami přístupnosti; pole se zviditelňuje samo.
 - Náhledy kreslené do plátna nemají vlastní uzly přístupnosti (pole Compose je mělo); popis
   pole zůstává, obrázky čtečka obrazovky nepřečte.
 
