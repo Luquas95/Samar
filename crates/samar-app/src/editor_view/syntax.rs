@@ -290,6 +290,8 @@ pub(super) struct EmbedView {
 
 /// Vnitřní okraj panelu embedu nahoře a dole dohromady.
 pub(super) const EMBED_PAD: f32 = 8.0;
+/// Značka (`Attrs::metadata`) přeškrtnutého textu: editor přes jeho glyfy nakreslí čáru (UX-09).
+pub(super) const STRIKE_META: usize = 1;
 /// Odsazení obsahu embedu od levého okraje (pruh + mezera).
 pub(super) const EMBED_INSET: f32 = 12.0;
 
@@ -359,6 +361,9 @@ fn attrs_list(
         }
         if style.italic {
             attrs = attrs.style(FontStyle::Italic);
+        }
+        if style.class == Class::Strike {
+            attrs = attrs.metadata(STRIKE_META);
         }
         list.add_span(range.clone(), &attrs);
     }

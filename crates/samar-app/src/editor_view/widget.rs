@@ -1704,6 +1704,24 @@ pub fn format_key(
     modifiers: keyboard::Modifiers,
 ) -> Key {
     use keyboard::key::{Code, Physical};
+    // Ctrl+číslice podle fyzické klávesy: na české klávesnici je v řadě číslic `+ ě š č…`
+    // a Ctrl+1…6 (nadpisy) nebo Ctrl+0 (zoom) by jinak nefungovaly (UX-05).
+    if modifiers.control() && !modifiers.alt() {
+        let digit = match physical {
+            Physical::Code(Code::Digit0) => Some("0"),
+            Physical::Code(Code::Digit1) => Some("1"),
+            Physical::Code(Code::Digit2) => Some("2"),
+            Physical::Code(Code::Digit3) => Some("3"),
+            Physical::Code(Code::Digit4) => Some("4"),
+            Physical::Code(Code::Digit5) => Some("5"),
+            Physical::Code(Code::Digit6) => Some("6"),
+            Physical::Code(Code::Digit7) => Some("7"),
+            Physical::Code(Code::Digit8) => Some("8"),
+            Physical::Code(Code::Digit9) => Some("9"),
+            _ => None,
+        };
+        return digit.map_or_else(|| key.clone(), |digit| Key::Character(digit.into()));
+    }
     if !(modifiers.alt() && modifiers.shift() && !modifiers.control()) {
         return key.clone();
     }

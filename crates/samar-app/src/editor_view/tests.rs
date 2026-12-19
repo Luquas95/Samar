@@ -1272,6 +1272,37 @@ fn tapping_a_rendered_link_follows_it_in_live_preview() {
 }
 
 #[test]
+fn plain_click_on_a_rendered_link_follows_it_in_live_preview_but_not_beside_it() {
+    let text = "abcdefghij\nViz [[Samar]]";
+    let mut state = state(text);
+    let x0 = point_of(&mut state, 0).x;
+    let width = point_of(&mut state, 1).x - x0;
+    let y = point_of(&mut state, 12).y;
+    state.select_range(0..0);
+    let click = |state: &mut EditorState, x: f32| {
+        state.apply(Action::Click {
+            point: Point::new(x, y),
+            kind: click::Kind::Single,
+            extend: false,
+        });
+    };
+    // Klik daleko vpravo od odkazu na konci řádku přesune kurzor, odkaz neotevře.
+    click(&mut state, x0 + width * 40.0);
+    assert!(state.take_link_request().is_none());
+    assert_eq!(state.editor().cursor().line, 1);
+
+    // Kurzor zpátky na první řádek: klik na vykreslený odkaz ho otevře ve stejném tabu.
+    state.select_range(0..0);
+    click(&mut state, x0 + width * 5.5);
+    let request = state
+        .take_link_request()
+        .expect("klik na odkaz v Live Preview");
+    assert!(!request.new_tab);
+    assert_eq!(request.link.target, "Samar");
+    assert_eq!(state.editor().cursor().line, 0, "kurzor se nehne");
+}
+
+#[test]
 fn plain_click_follows_links_only_in_reading_mode() {
     let text = "Viz [[Samar]] a [text](Jiná.md)";
     let mut state = state(text);
@@ -2619,4 +2650,40 @@ fn a_task_checkbox_inside_an_embed_toggles_the_task_in_the_source_note() {
     assert_eq!(state.editor().selection(), cursor);
     assert_eq!(state.scrollbar(), scroll);
     assert_eq!(state.editor().text(), "úvod\n\n![[Plán]]\n\nkonec");
+}
+
+#[test]
+fn ctrl_digits_follow_the_physical_key_on_a_czech_layout() {
+    use iced::keyboard::key::{Code, Physical};
+    use iced::keyboard::{Key, Modifiers};
+    let e_caron = Key::Character("ě".into());
+    let digit2 = Physical::Code(Code::Digit2);
+    let key = super::format_key(&e_caron, &e_caron, &digit2, Modifiers::CTRL);
+    assert_eq!(key, Key::Character("2".into()));
+    let e_acute = Key::Character("é".into());
+    let key = super::format_key(
+        &e_acute,
+        &e_acute,
+        &Physical::Code(Code::Digit0),
+        Modifiers::CTRL,
+    );
+    assert_eq!(key, Key::Character("0".into()));
+    // Bez Ctrl je to obyčejný znak.
+    let key = super::format_key(&e_caron, &e_caron, &digit2, Modifiers::empty());
+    assert_eq!(key, e_caron);
+}
+
+#[test]
+fn strikethrough_gets_a_line_through_the_text() {
+    let state = live("x\n\na ~~škrtnuto~~ b");
+    let rules: Vec<Rectangle> = state
+        .decorations()
+        .into_iter()
+        .filter_map(|decor| match decor {
+            Decor::Rule(rect) if rect.height <= 1.0 => Some(rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rules.len(), 1, "{rules:?}");
+    assert!(rules[0].width > 10.0);
 }
