@@ -334,7 +334,9 @@ poznalo změnu z jiného programu.
 ```
 
 Rust: `notes::read`. Jádro: `samar_core::NoteSession::open`. Chyby:
-`not_found`, `invalid_file` (není UTF-8), `permission_denied`, `io`.
+`not_found`, `invalid_file` (není UTF-8), `permission_denied`, `io`. Neexistující poznámka
+(třeba smazaná mimo aplikaci) je `not_found` s českou zprávou „Poznámka „…“ neexistuje
+(smazaná nebo přesunutá mimo aplikaci).“ a z indexu se rovnou odstraní.
 
 #### 9. `saveNote(handle, path, text, overwrite: Boolean): String` → `SaveResult`
 
@@ -401,7 +403,8 @@ poznámkách. Otevřená sezení přesune na novou cestu a pak srovná index.
 ```
 
 Poznámky v `updated` (a přejmenovanou poznámku) má aplikace načíst znovu, pokud jsou
-otevřené.
+otevřené. Historie verzí (`.samar/history`) se přesune s poznámkou i s celou složkou jako na
+desktopu (`samar_core::history::move_history`; chyba historie přejmenování nevrací).
 
 Rust: `notes::rename`. Jádro: `samar_index::rename_with_links`, `Vault::rename`,
 `Index::sync`. Chyby: `not_found`, `already_exists`, `invalid_argument` (složka do sebe),
@@ -433,6 +436,9 @@ Fulltext (SQLite FTS5). Hledaná slova jsou ve `snippet` v `[hranatých závork�
 ```json
 [{"path":"denik.md","title":"denik","snippet":"… schůzka k [projektu] v pátek …"}]
 ```
+
+Poznámky, které na disku už nejsou (smazané mimo aplikaci, index je ještě nesrovnal), se
+nevrací a z indexu se rovnou odstraní.
 
 Rust: `search::search`. Jádro: `Index::search`. Chyby: `index`, `invalid_argument`.
 
@@ -949,6 +955,8 @@ závislost vypne i závislý modul).
 Zapnutí zapne i závislosti. Vypnutí modulu, na kterém závisí jiné zapnuté, bez `force` nic
 nezmění a vrátí `"status":"needs-confirmation"` s `dependents`; s `force` je vypne také.
 Neznámé id = `"unknown"`. Zápis: `samar_core::write_module`, pak znovu načtené nastavení.
+Do `[modules]` se zapisují jen odchylky od výchozího stavu: modul vrácený do výchozího stavu
+svůj klíč ztratí. Znovuzapnutí modulu nezapne moduly, které se vypnuly s ním (jako desktop).
 Chyby: `config`.
 
 ### Čtení, osnova a export
@@ -962,8 +970,19 @@ Klikací prvky:
 
 - wikilink `<a class="internal-link" href="samar-wiki:<cíl>">`, odkaz do vaultu
   `samar-md:<cíl>`, tag `<a class="tag" href="samar-tag:<tag>">` (cíl zakódovaný jako v URL),
-- úkol `<input type="checkbox" class="task" data-line="N">` (`N` = řádek v `text`),
+- úkol `<input type="checkbox" class="task" data-line="N">` (`N` = řádek v `text`); vlastní
+  stav (`[/]`, `[-]`, `[?]`…) má navíc třídu podle stavu a znak v `data-task`:
+  `<input type="checkbox" class="task task-in-progress" data-task="/" data-line="N">`
+  (`task-cancelled` u `[-]`, ten je jako jediný `checked`; `task-forwarded` `>`,
+  `task-scheduled` `<`, `task-question` `?`, `task-important` `!`, `task-quote` `"`,
+  ostatní `task-custom`),
 - nadpis `<hN data-line="N">` (skok z osnovy).
+
+Syrové HTML z poznámky projde jen v bezpečné podmnožině (`<mark>`, `<span>`, `<kbd>`, `<sub>`,
+`<sup>`, `<br>`, `<details>`, `<summary>`, `<b>`, `<i>`, `<u>`, tabulky, seznamy, `<a href>`
+jen na `http(s):`/`mailto:` …); `style` jen s barvou písma a pozadí, atributy `on…` a jiné se
+zahodí, ostatní značky (`<script>`, `<iframe>`, `<object>`, `<img>`) zůstanou textem. Značka
+bloku `^id` na konci odstavce nebo položky se nezobrazuje. Totéž platí pro `exportHtml`.
 
 Kód je zvýrazněný (`<span class="tok-keyword">` …, stejná pravidla jako editor), diagramy jsou
 SVG (AMOLED při `dark`), vzorce PNG v barvě `colorArgb`. Rust: `reading::reading_html`.
