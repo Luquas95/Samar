@@ -110,6 +110,29 @@ impl Samar {
         operation::focus(input_id())
     }
 
+    /// Po otevření výsledku fulltextu (UX-21): otevře lištu hledání s dotazem, vybere první
+    /// shodu a odroluje k ní. F3 a Shift+F3 pak skáčou na další a předchozí shodu, klávesnice
+    /// zůstává v editoru. Dotaz se zbaví syntaxe fulltextu (uvozovky, `*`, `AND`…); když celý
+    /// v textu není, hledá se jeho nejdelší slovo.
+    pub(super) fn find_fulltext_match(&mut self, query: &str) {
+        if self.workspace.as_ref().is_none_or(|ws| ws.note().is_none()) {
+            return;
+        }
+        let text = self.editor.editor().text();
+        let Some(query) = find_query(query, &text) else {
+            return;
+        };
+        let mut find = self.find.take().unwrap_or_default();
+        find.query = query;
+        find.scope = None;
+        find.selection = None;
+        self.find = Some(find);
+        self.refresh_find(false);
+        self.select_current_match();
+        self.publish_highlights();
+        self.editor.request_focus();
+    }
+
     /// Zavře lištu; kurzor skončí na aktuální shodě (psaní dotazu výběr nemění).
     pub(super) fn close_find(&mut self) {
         if self.find.is_some() {
@@ -244,7 +267,7 @@ impl Samar {
         self.touched_by_find();
         self.refresh_find(true);
         if count > 0 {
-            self.notice = Some(format!("Nahrazeno: {count}."));
+            self.inform(format!("Nahrazeno: {count}."));
         }
     }
 
@@ -354,19 +377,40 @@ impl Samar {
         let size = self.theme.font.size;
         let font = self.ui_font.font;
 
-        let toggle = |label: &'static str, on: bool, toggle: Toggle| {
+        // Přepínače a tlačítka mají tooltip; zapnutý přepínač je podbarvený (UX-22).
+        let toggle = |label: &'static str, on: bool, toggle: Toggle, tip: &str| {
             let theme = self.theme.clone();
-            button(text(label).font(font).size(size))
-                .padding([2, 6])
-                .on_press(Message::ToggleFind(toggle))
-                .style(move |_, status| crate::style::flat_button(&theme, on, status))
+            let state = if on { "zapnuto" } else { "vypnuto" };
+            self.with_tip(
+                button(text(label).font(font).size(size))
+                    .padding([2, 6])
+                    .on_press(Message::ToggleFind(toggle))
+                    .style(move |_, status| {
+                        let mut style = crate::style::flat_button(&theme, on, status);
+                        if on {
+                            style.background =
+                                Some(crate::style::color(theme.colors.selection).into());
+                        }
+                        style
+                    }),
+                format!("{tip} ({state})"),
+            )
         };
-        let action = |label: &str, message: Message| {
+        let shortcut = |action: &str| {
+            self.keymap
+                .shortcut(action)
+                .map(|shortcut| format!(" ({shortcut})"))
+                .unwrap_or_default()
+        };
+        let action = |label: &str, message: Message, tip: String| {
             let theme = self.theme.clone();
-            button(text(label.to_owned()).font(font).size(size))
-                .padding([2, 6])
-                .on_press(message)
-                .style(move |_, status| crate::style::flat_button(&theme, false, status))
+            self.with_tip(
+                button(text(label.to_owned()).font(font).size(size))
+                    .padding([2, 6])
+                    .on_press(message)
+                    .style(move |_, status| crate::style::flat_button(&theme, false, status)),
+                tip,
+            )
         };
 
         let status = match (&find.error, find.position()) {
@@ -393,21 +437,40 @@ impl Samar {
                     .on_input(Message::FindInput)
                     .on_submit(Message::FindNext),
                 status,
-                toggle("Aa", find.options.case_sensitive, Toggle::CaseSensitive),
-                toggle("ab", find.options.whole_word, Toggle::WholeWord),
-                toggle(".*", find.options.regex, Toggle::Regex),
+                toggle(
+                    "Aa",
+                    find.options.case_sensitive,
+                    Toggle::CaseSensitive,
+                    "Rozlišovat velikost písmen"
+                ),
+                toggle(
+                    "ab",
+                    find.options.whole_word,
+                    Toggle::WholeWord,
+                    "Jen celá slova"
+                ),
+                toggle(".*", find.options.regex, Toggle::Regex, "Regulární výraz"),
                 if find.selection.is_some() {
-                    iced::Element::from(toggle(
+                    toggle(
                         "Ve výběru",
                         find.scope.is_some(),
                         Toggle::InSelection,
-                    ))
+                        "Hledat jen ve vybraném textu",
+                    )
                 } else {
                     iced::Element::from(Space::new())
                 },
-                action("▲", Message::FindPrevious),
-                action("▼", Message::FindNext),
-                action("×", Message::CloseFind),
+                action(
+                    "▲",
+                    Message::FindPrevious,
+                    format!("Předchozí shoda{}", shortcut("find-previous"))
+                ),
+                action(
+                    "▼",
+                    Message::FindNext,
+                    format!("Další shoda{}", shortcut("find-next"))
+                ),
+                action("×", Message::CloseFind, "Zavřít hledání (Esc)".to_owned()),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -421,8 +484,16 @@ impl Samar {
                         .size(size)
                         .on_input(Message::ReplacementInput)
                         .on_submit(Message::ReplaceOne),
-                    action("Nahradit", Message::ReplaceOne),
-                    action("Nahradit vše", Message::ReplaceAll),
+                    action(
+                        "Nahradit",
+                        Message::ReplaceOne,
+                        "Nahradit aktuální shodu (Enter v poli)".to_owned()
+                    ),
+                    action(
+                        "Nahradit vše",
+                        Message::ReplaceAll,
+                        "Nahradit všechny shody".to_owned()
+                    ),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -430,4 +501,24 @@ impl Samar {
         }
         Some(container(bar).padding([6, 12]).width(Length::Fill).into())
     }
+}
+
+/// Text pro hledání v poznámce z dotazu fulltextu: bez syntaxe FTS. Celý dotaz, když je
+/// v `text` (bez ohledu na velikost písmen), jinak jeho nejdelší slovo, které v textu je.
+fn find_query(query: &str, text: &str) -> Option<String> {
+    let words: Vec<&str> = query
+        .split(|c: char| c.is_whitespace() || matches!(c, '"' | '*' | '(' | ')' | '^'))
+        .filter(|word| !word.is_empty() && !matches!(*word, "AND" | "OR" | "NOT" | "NEAR"))
+        .collect();
+    let lower = text.to_lowercase();
+    let phrase = words.join(" ");
+    if !phrase.is_empty() && lower.contains(&phrase.to_lowercase()) {
+        return Some(phrase);
+    }
+    let mut candidates = words;
+    candidates.sort_by_key(|word| std::cmp::Reverse(word.chars().count()));
+    candidates
+        .into_iter()
+        .find(|word| lower.contains(&word.to_lowercase()))
+        .map(str::to_owned)
 }
