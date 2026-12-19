@@ -820,7 +820,7 @@ impl Samar {
                     .notes_mut(&path)
                     .is_some_and(|n| n.annotations.is_empty())
                 {
-                    self.notice = Some("Dokument zatím nemá žádné anotace.".to_owned());
+                    self.inform("Dokument zatím nemá žádné anotace.");
                 } else {
                     self.open_note(&note);
                 }
@@ -957,7 +957,7 @@ impl Samar {
     pub(super) fn new_document(&mut self, kind: DocumentKind) {
         let module = Self::document_module(kind);
         if !self.module_on(module) {
-            self.notice = Some("Modul tohoto dokumentu je vypnutý.".to_owned());
+            self.inform("Modul tohoto dokumentu je vypnutý.");
             return;
         }
         let Some(workspace) = &mut self.workspace else {

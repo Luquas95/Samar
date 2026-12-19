@@ -189,7 +189,7 @@ impl Samar {
         self.deleted_refresh();
         // Pohled zůstane otevřený (obnovuje se často víc položek); poznámka je ve stromu.
         if let Some(path) = restored {
-            self.notice = Some(format!("Obnoveno: {path}"));
+            self.inform(format!("Obnoveno: {path}"));
         }
     }
 
