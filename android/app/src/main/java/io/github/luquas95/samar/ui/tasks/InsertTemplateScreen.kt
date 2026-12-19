@@ -3,6 +3,7 @@
 package io.github.luquas95.samar.ui.tasks
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Create
@@ -24,6 +26,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -36,8 +39,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.luquas95.samar.R
@@ -52,6 +56,7 @@ fun InsertTemplateScreen(
     notePath: String,
     onBack: () -> Unit,
     onDeliver: (text: String, cursor: Int?) -> Unit,
+    onOpenSettings: () -> Unit = {},
 ) {
     val app = samarApp()
     val viewModel: InsertTemplateViewModel = viewModel(factory = InsertTemplateViewModel.factory(app, notePath))
@@ -64,6 +69,12 @@ fun InsertTemplateScreen(
                 is InsertTemplateEvent.Deliver -> deliver(event.text, event.cursor)
             }
         }
+    }
+
+    // Návrat z Nastavení (složka šablon): prázdný seznam se načte znovu.
+    LifecycleResumeEffect(viewModel) {
+        if (viewModel.uiState.value.templates?.isEmpty() == true) viewModel.reload()
+        onPauseOrDispose { }
     }
 
     Scaffold(
@@ -80,7 +91,7 @@ fun InsertTemplateScreen(
                 if (state.loading || state.busy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
-                TemplateList(state, viewModel)
+                TemplateList(state, viewModel, onOpenSettings)
             }
         }
     }
@@ -109,7 +120,7 @@ fun InsertTemplateScreen(
 }
 
 @Composable
-private fun TemplateList(state: InsertTemplateUiState, viewModel: InsertTemplateViewModel) {
+private fun TemplateList(state: InsertTemplateUiState, viewModel: InsertTemplateViewModel, onOpenSettings: () -> Unit) {
     if (!state.hasVault) {
         CenteredText(stringResource(R.string.tasks_no_vault))
         return
@@ -125,7 +136,22 @@ private fun TemplateList(state: InsertTemplateUiState, viewModel: InsertTemplate
         return
     }
     if (templates.isEmpty()) {
-        CenteredText(stringResource(R.string.tasks_template_empty))
+        // Prázdný stav s cestou v aplikaci místo klíče konfigurace (SAB-1) a tlačítkem do Nastavení.
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        ) {
+            Text(
+                stringResource(R.string.tasks_template_empty),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            OutlinedButton(onClick = onOpenSettings, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.tasks_template_open_settings))
+            }
+        }
         return
     }
     // Hledání má smysl až u delšího seznamu; u krátkého by jen zabíralo místo.
@@ -169,7 +195,7 @@ private fun TemplateList(state: InsertTemplateUiState, viewModel: InsertTemplate
                             onClick = { viewModel.choose(name) },
                         ),
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
     }
 }

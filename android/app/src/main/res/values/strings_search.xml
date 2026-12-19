@@ -1,16 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Balík C (ui/search): rychlé přepínání, hledání, odkazy, tagy, vlastnosti. -->
+<!-- Balík C (ui/search): rychlé otevření, hledání, odkazy, tagy, vlastnosti. -->
 <resources>
-    <string name="search_title_quick_switch">Rychlé přepínání</string>
+    <string name="search_title_quick_switch">Rychlé otevření</string>
     <string name="search_title_search">Hledání</string>
     <string name="search_title_tags">Tagy</string>
 
     <!-- Společné -->
-    <string name="search_loading">Načítá se</string>
+    <string name="search_loading">Načítá se…</string>
     <string name="search_error_no_vault">Není otevřený žádný vault.</string>
     <string name="search_error_conflict">Poznámku mezitím změnil jiný program. Načtěte ji znovu a zkuste to ještě jednou.</string>
     <string name="search_action_clear_query">Smazat dotaz</string>
     <string name="search_action_refresh">Obnovit</string>
+    <string name="search_action_undo">Vrátit</string>
+    <string name="search_history_cleared">Historie je vymazaná.</string>
     <string name="search_action_open_note">Otevřít poznámku</string>
     <string name="search_action_open_line">Otevřít na řádku %1$d</string>
     <string name="search_action_open_web">Otevřít v prohlížeči</string>
@@ -32,7 +34,7 @@
         <item quantity="other">%1$d poznámek</item>
     </plurals>
 
-    <!-- Rychlé přepínání -->
+    <!-- Rychlé otevření -->
     <string name="search_quick_switch_placeholder">Název nebo cesta poznámky</string>
     <string name="search_quick_switch_recent">Naposledy otevřené</string>
     <string name="search_quick_switch_no_recent">Zatím žádné nedávné poznámky</string>

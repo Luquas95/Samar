@@ -130,4 +130,13 @@ class ReadingPageTest {
         assertTrue(a.all { it.isLetterOrDigit() || it == '-' || it == '_' })
         assertNotEquals(a, newNonce())
     }
+
+    @Test
+    fun citaceATabulkyCitelne() {
+        // CT-1: citace barvou textu s pruhem muted, rámečky tabulek a kódu muted (ne tmavý border).
+        val page = readingDocument("", ReadingColors.from(AmoledPalette), restoreScrollY = 0, nonce = "n")
+        assertTrue(page.contains("blockquote{margin:1em 0;padding:0 0 0 12px;border-left:3px solid var(--muted);color:var(--fg)}"))
+        assertTrue(page.contains("th,td{border:1px solid var(--muted)"))
+        assertTrue(page.contains("pre{border:1px solid var(--muted)"))
+    }
 }

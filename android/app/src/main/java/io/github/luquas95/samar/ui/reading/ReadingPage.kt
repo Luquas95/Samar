@@ -211,12 +211,12 @@ private fun css(c: ReadingColors): String =
     a.internal-link.missing,a.internal-link.is-unresolved{opacity:.65;border-bottom-style:dashed}
     a.tag{text-decoration:none;border:1px solid var(--border);border-radius:1em;padding:0 .5em;white-space:nowrap}
     hr{border:0;border-top:1px solid var(--border);margin:1.5em 0}
-    blockquote{margin:1em 0;padding:0 0 0 12px;border-left:3px solid var(--border);color:var(--muted)}
-    code{font-family:monospace;font-size:.92em;border:1px solid var(--border);border-radius:4px;padding:0 .25em}
-    pre{border:1px solid var(--border);border-radius:6px;padding:10px 12px;overflow-x:auto;line-height:1.45}
+    blockquote{margin:1em 0;padding:0 0 0 12px;border-left:3px solid var(--muted);color:var(--fg)}
+    code{font-family:monospace;font-size:.92em;border:1px solid var(--muted);border-radius:4px;padding:0 .25em}
+    pre{border:1px solid var(--muted);border-radius:6px;padding:10px 12px;overflow-x:auto;line-height:1.45}
     pre code{border:0;padding:0;font-size:.88em}
     table{border-collapse:collapse;display:block;overflow-x:auto;max-width:100%;margin:1em 0}
-    th,td{border:1px solid var(--border);padding:6px 10px;vertical-align:top}
+    th,td{border:1px solid var(--muted);padding:6px 10px;vertical-align:top}
     th{color:var(--accent);text-align:left}
     img{max-width:100%;height:auto}
     img.math{max-width:none;vertical-align:middle}

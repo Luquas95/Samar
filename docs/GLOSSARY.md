@@ -50,6 +50,9 @@ Kde pojem v kódu vlastní typ nemá, je u něj kurzívou *doporučený název* 
 | **Pohled** | `ViewKind` (úkoly) | Zobrazení dat z indexu: seznam, tabulka, kanban, kalendář, graf. |
 | **Panel** | `Panel` | Boční část okna (strom souborů, backlinky, osnova…). |
 | **Příkaz** | `Command` | Akce spustitelná z palety příkazů nebo zkratkou. |
+| **Paleta příkazů** | *command palette* (Android `ui/palette`) | Seznam příkazů s filtrem; v UI vždy „Paleta příkazů“, ne „Příkazy“. |
+| **Rychlé otevření** | `quick_switch` (Android `Route.QuickSwitch`) | Otevření poznámky podle názvu nebo cesty (fuzzy). V UI vždy „Rychlé otevření“, ne „rychlé přepínání“. |
+| **Hledání** | `search` (Android `Route.Search`) | Fulltext v textu všech poznámek vaultu. V UI „Hledání“ (titulek), „Hledat“ (krátký popisek akce). |
 | **Index** | `Index` | SQLite cache metadat a fulltextu. Dá se kdykoli smazat (ADR 0004). |
 | **Nastavení** | `Layers` | Hodnoty voleb z `config.toml` (globální + vault). |
 | **Schéma nastavení** | `Setting` (seznam voleb) | Definice voleb (typ, výchozí hodnota, popis), ze které se generuje okno Nastavení. |
