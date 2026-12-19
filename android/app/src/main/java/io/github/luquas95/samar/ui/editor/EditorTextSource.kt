@@ -8,6 +8,7 @@ import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextWatcher
+import android.text.style.BackgroundColorSpan
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -177,8 +178,25 @@ class PlatformTextSource(initial: String, initialSelection: TextRange) : EditorT
     fun detachViews() {
         for (span in editable.getSpans(0, editable.length, Any::class.java)) {
             if (span === watcher || span === Selection.SELECTION_START || span === Selection.SELECTION_END) continue
+            if (span === matchSpan) continue
             editable.removeSpan(span)
         }
+    }
+
+    /** Barva zvýraznění aktuálního výskytu hledání (nastavuje pole podle tématu). */
+    var matchColor: Int = 0x6600AA00
+
+    /** Jediné rozpětí na aktuálním výskytu hledání (žádná rozpětí přes celý text). */
+    private var matchSpan: BackgroundColorSpan? = null
+
+    /** Zvýrazní aktuální výskyt hledání `[start, end)`; prázdný rozsah zvýraznění zruší. */
+    fun highlightMatch(start: Int, end: Int) {
+        matchSpan?.let { editable.removeSpan(it) }
+        matchSpan = null
+        if (start < 0 || end <= start || end > editable.length) return
+        val span = BackgroundColorSpan(matchColor)
+        editable.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        matchSpan = span
     }
 
     override val text: CharSequence get() = editable

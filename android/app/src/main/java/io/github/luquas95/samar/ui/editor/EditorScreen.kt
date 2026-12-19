@@ -503,6 +503,20 @@ internal fun EditorScreen(
                 }
                 Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        val readingContent: @Composable () -> Unit = {
+                            val html = ui.readingHtml
+                            if (html == null) {
+                                CenteredMessage(stringResource(R.string.editor_reading_loading), progress = true)
+                            } else {
+                                ReadingView(
+                                    html = html,
+                                    scrollToLine = ui.readingLine,
+                                    onScrollConsumed = viewModel::consumeReadingScroll,
+                                    onAction = viewModel::onReadingAction,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
                         when (ui.phase) {
                             EditorPhase.WAITING_VAULT -> CenteredMessage(stringResource(R.string.editor_waiting_vault), progress = true)
                             EditorPhase.LOADING -> CenteredMessage(stringResource(R.string.editor_loading), progress = true)
@@ -512,32 +526,23 @@ internal fun EditorScreen(
                                     onRetry = viewModel::retryLoad,
                                     onBack = ::leave,
                                 )
-                            EditorPhase.READY if ui.reading -> {
-                                val html = ui.readingHtml
-                                if (html == null) {
-                                    CenteredMessage(stringResource(R.string.editor_reading_loading), progress = true)
-                                } else {
-                                    ReadingView(
-                                        html = html,
-                                        scrollToLine = ui.readingLine,
-                                        onScrollConsumed = viewModel::consumeReadingScroll,
-                                        onAction = viewModel::onReadingAction,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                            }
                             EditorPhase.READY if viewModel.largeNote -> {
+                                // Pole velké poznámky zůstává i při čtení (skryté pod ním): návrat do
+                                // úprav ho znovu nesází a pozice zůstane, kde byla.
                                 val source = viewModel.source
                                 if (source is PlatformTextSource) {
                                     LargeNoteField(
                                         source = source,
-                                        jumpTo = ui.jump,
+                                        jumpTo = if (ui.reading) null else ui.jump,
                                         restoreAnchor = restoreAnchor,
                                         wrapLines = viewModel.wrapLines,
                                         actions = actions,
+                                        hidden = ui.reading,
                                     )
                                 }
+                                if (ui.reading) readingContent()
                             }
+                            EditorPhase.READY if ui.reading -> readingContent()
                             EditorPhase.READY -> {
                                 // Doplňování jen s fokusem pole; pole mizí (čtení, odchod): fokus pryč.
                                 DisposableEffect(viewModel) { onDispose { viewModel.setFieldFocused(false) } }

@@ -161,10 +161,19 @@ Opraveno v kódu, **na telefonu zatím neověřeno** (sestavení a ověření pr
   (počty mimo hlavní vlákno), čtení. Nefunguje (záměrně, prostý text): zvýraznění, náhledy,
   callouty, klepnutí na odkaz, tag a zaškrtávátko, doplňování, panel vlastností. Systémová
   kontrola pravopisu je v poli vypnutá (tisíce rozpětí), návrhy klávesnice zůstávají. Při
-  otevření se ukáže hláška „Velká poznámka: zjednodušený editor“. **Na telefonu neověřeno.**
+  otevření se ukáže hláška „Velká poznámka: zjednodušený editor“. Ověřeno na telefonu (2. kolo):
+  psaní, klid a posun bez sekundových snímků (p90 ~20 ms), bez ztráty znaků.
+  Zbývalo: otevření 10 000 řádků zamrzlo hlavní vlákno ~15 s (sazba `DynamicLayout` ~2 s se
+  opakovala), návrat ze čtení totéž. Opraveno (**na telefonu neověřeno**): vlastnosti ovlivňující
+  sazbu se nastaví na prázdné pole, text se vloží až po jeho rozvržení v konečné šířce (pole má
+  rozměr rodiče, takže výška ani klávesnice sazbu nevyvolají), rychlejší lámání řádků (`SIMPLE`,
+  bez dělení slov), vzhled se nastavuje znovu jen při skutečné změně; mezitím je vidět „Načítá se“.
+  Pole zůstává při čtení skryté (návrat bez nové sazby, pozice zůstane). Každou sazbu zapíše
+  logcat (`SamarLargeNote`). Dále: pojistka prvního klepnutí (fokus a klávesnice), posun prstem
+  už nepřesouvá kurzor na viditelný řádek, aktuální výskyt hledání má jedno zvýrazňující rozpětí.
 - **A2 ztráta znaku** při psaní do velké poznámky: vzniká, když hlavní vlákno stojí sekundy
-  (klávesnice posílá úpravy proti staršímu stavu, část skončí v okně ANR). Režim velké poznámky
-  ji má odstranit; neověřeno.
+  (klávesnice posílá úpravy proti staršímu stavu, část skončí v okně ANR). V režimu velké poznámky
+  ověřeno na telefonu: beze ztráty.
 - **B1** zaškrtávátko v editoru reaguje jen na klepnutí ve vlastním řádku (plocha svisle bez
   přesahu, do stran 12 dp).
 - **E1** zdrojová poznámka dvakrát v historii Zpět: příčina nepotvrzená; přidány pojistky
