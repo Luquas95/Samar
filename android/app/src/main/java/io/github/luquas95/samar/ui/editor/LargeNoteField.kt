@@ -160,8 +160,12 @@ internal fun LargeNoteField(
         snapshotFlow { source.filling }.collect { filling ->
             if (filling) {
                 attached = false
+                // Do vložení celého textu pole vstup nepřijímá: bez fokusu a s ním bez klávesnice
+                // (jinak by klávesnice zůstala otevřená bez cíle a psaní by se ztrácelo).
+                setAcceptsInput(view, false)
                 fillInChunks(source)
             }
+            setAcceptsInput(view, true)
             attached = true
         }
     }
@@ -190,10 +194,7 @@ internal fun LargeNoteField(
         val view = editor ?: return@LaunchedEffect
         if (hidden && attached) {
             rememberTopLine(view, source.editable) { offset -> currentActions.onAnchorChanged(offset) }
-            if (view.hasFocus()) {
-                view.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(view.windowToken, 0)
-                view.clearFocus()
-            }
+            if (view.hasFocus()) dropKeyboard(view)
         }
     }
 
@@ -295,6 +296,17 @@ private fun setUp(
         v.removeCallbacks(saveAnchor)
         v.postDelayed(saveAnchor, ANCHOR_DELAY_MS)
     }
+    // Pole ztratilo fokus a klávesnice patří pořád jemu (odchod z obrazovky: odebrání pohledu fokus
+    // vezme ještě před odpojením od okna): klávesnice se zavře. Jinak by zůstala otevřená i po
+    // návratu, napojená na zaniklé pole, a nové pole by fokus nemělo (psaní by se ztrácelo,
+    // systémové Zpět by zavřelo editor). Jako běžný editor: po návratu je pole bez fokusu
+    // a klávesnice zavřená, kurzor na původním místě. Přechod fokusu na jiné textové pole
+    // (hledání) klávesnici nechá: ta už patří jemu.
+    view.setOnFocusChangeListener { v, focused ->
+        if (focused) return@setOnFocusChangeListener
+        val ime = v.context.getSystemService(InputMethodManager::class.java) ?: return@setOnFocusChangeListener
+        if (ime.isActive(v)) v.windowToken?.let { token -> ime.hideSoftInputFromWindow(token, 0) }
+    }
     // Klávesnice zmenší okno: kurzor zůstane vidět.
     view.addOnLayoutChangeListener { v, _, top, _, bottom, _, oldTop, _, oldBottom ->
         if (bottom - top < oldBottom - oldTop && v.hasFocus()) {
@@ -379,6 +391,22 @@ private suspend fun fillInChunks(source: PlatformTextSource) {
     )
 }
 
+/** Zavře klávesnici okna a vezme poli fokus: stav klávesnice a fokusu je vždy v souladu. */
+private fun dropKeyboard(view: View) {
+    view.windowToken?.let { token -> view.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(token, 0) }
+    view.clearFocus()
+}
+
+/**
+ * Přijímá pole vstup (fokus, klávesnici)? Během vkládání po částech ne: když pole fokus má,
+ * klávesnice se zavře a fokus zmizí.
+ */
+private fun setAcceptsInput(view: View, accepts: Boolean) {
+    if (!accepts && view.hasFocus()) dropKeyboard(view)
+    view.isFocusable = accepts
+    view.isFocusableInTouchMode = accepts
+}
+
 /** Je otevřená klávesnice (pole má fokus a uživatel píše)? */
 private fun imeShown(view: View): Boolean =
     ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
@@ -438,14 +466,17 @@ private fun handleTap(
     when (target) {
         is LineTap.Link -> {
             if (editing && cursor in target.start..target.end) return false
+            if (field.hasFocus()) dropKeyboard(field)
             actions.onOpenLinkInLine(line, index - lineStart)
         }
         is LineTap.Url -> {
             if (editing && cursor in target.start..target.end) return false
+            if (field.hasFocus()) dropKeyboard(field)
             actions.onOpenUrl(target.url)
         }
         is LineTap.Tag -> {
             if (cursor in target.start..target.end) return false
+            if (field.hasFocus()) dropKeyboard(field)
             actions.onOpenTag(target.name)
         }
         is LineTap.Task -> return false

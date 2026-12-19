@@ -259,6 +259,18 @@ Po druhém ověření na telefonu opraveno v kódu, **na telefonu zatím neově�
 - **Ladění sazby**: pořadí sazby od změny textu se pozná z textu sazby; oddělené počítadlo změn
   mohlo doběhnout až po snímku s novou sazbou, a ta se pak hlásila jako „2.“.
 
+Po třetím ověření (návrat k velké poznámce) opraveno v kódu, **na telefonu zatím neověřeno**:
+
+- **Klávesnice bez cíle po návratu.** Pole při odchodu z obrazovky (odkaz, tag, nabídka) ztratilo
+  fokus, ale klávesnice zůstala otevřená, napojená na zaniklé pole; nové pole fokus nedostalo,
+  psaní se ztrácelo a systémové Zpět zavřelo editor. Teď: ztráta fokusu pole, kterému klávesnice
+  patří, ji zavře; otevření odkazu, adresy nebo tagu z pole ji zavře hned; během vkládání po
+  částech pole fokus přijmout nemůže. Po návratu (i po otočení a při čerstvém otevření) je pole
+  bez fokusu a klávesnice zavřená, kurzor na původním místě (jako běžný editor).
+- **Zpět vrátil jen část psaní** (`S5abc` → zůstalo `S`): klávesnice skládá celé slovo i se znaky
+  před kurzorem (`pisS` → `pisS5`), takový krok začínal před předchozím a nesloučil se. Historie
+  teď u každé úpravy odřízne společný začátek a konec, krok je jen skutečná změna.
+
 Psaní v odstavci 20 000 znaků (`Odstavec.md`, pole Compose): rozbor bez měření, viz zpráva dávky.
 Na znak jedna sazba (`TextFieldLayoutStateCache` porovná text i styly, nové zvýraznění se stejnými
 styly znovu nesází). Měření „před“ (p50 57 ms) a „po“ (p50 93–129 ms) nejsou srovnatelná: před
