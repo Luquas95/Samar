@@ -103,11 +103,9 @@ fn platform_specific() -> window::settings::PlatformSpecific {
 
 pub fn run() -> iced::Result {
     rescue::install_panic_hook();
-    let mut app = iced::application(Samar::new, Samar::update, Samar::view);
-    for bytes in fonts::BUNDLED {
-        app = app.font(bytes);
-    }
-    app.title(Samar::title)
+    // Vestavěné fonty registruje `SystemFonts::load` bez kopie na haldu (#272).
+    iced::application(Samar::new, Samar::update, Samar::view)
+        .title(Samar::title)
         .theme(Samar::theme)
         .subscription(Samar::subscription)
         .default_font(fonts::default_font())
