@@ -103,11 +103,9 @@ fn platform_specific() -> window::settings::PlatformSpecific {
 
 pub fn run() -> iced::Result {
     rescue::install_panic_hook();
-    let mut app = iced::application(Samar::new, Samar::update, Samar::view);
-    for bytes in fonts::BUNDLED {
-        app = app.font(bytes);
-    }
-    app.title(Samar::title)
+    // Vestavěné fonty registruje `SystemFonts::load` bez kopie na haldu (#272).
+    iced::application(Samar::new, Samar::update, Samar::view)
+        .title(Samar::title)
         .theme(Samar::theme)
         .subscription(Samar::subscription)
         .default_font(fonts::default_font())
@@ -3668,6 +3666,41 @@ pub(crate) mod tests {
             part("rozvržení (layout)", &mut || {
                 line.reset_layout();
                 let _ = line.layout(fs, font_size, width, wrap, mono, tab);
+            });
+            // Kde je čas tvaru (#272): tentýž text bez bidi (`ShapeSpan` místo `ShapeLine`,
+            // rozdíl je `BidiInfo::new` nad celým řádkem) a s výchozími atributy (rozdíl je cena
+            // úseků zvýraznění v klíči cache slov).
+            let text = line.text().to_owned();
+            let attrs = line.attrs_list().clone();
+            let plain = cosmic_text::AttrsList::new(&attrs.defaults());
+            let shaped = line.shape(fs, tab).clone();
+            if let Some(level) = shaped.spans.first().map(|span| span.level) {
+                let mut span = cosmic_text::ShapeSpan::new(
+                    fs,
+                    &text,
+                    &attrs,
+                    0..text.len(),
+                    shaped.rtl,
+                    level,
+                    cosmic_text::Shaping::Advanced,
+                );
+                part("tvar s cache slov bez bidi", &mut || {
+                    span.build(
+                        fs,
+                        &text,
+                        &attrs,
+                        0..text.len(),
+                        shaped.rtl,
+                        level,
+                        cosmic_text::Shaping::Advanced,
+                    );
+                });
+            }
+            // První průchod naplní cache slov pro výchozí atributy, měří se až další.
+            let mut bare = shaped;
+            bare.build(fs, &text, &plain, cosmic_text::Shaping::Advanced, tab);
+            part("tvar s cache slov bez zvýraznění", &mut || {
+                bare.build(fs, &text, &plain, cosmic_text::Shaping::Advanced, tab);
             });
         }
         if cfg!(debug_assertions) {

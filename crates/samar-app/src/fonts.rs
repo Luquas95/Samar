@@ -1,11 +1,10 @@
 //! Výběr fontů z tématu: vestavěný Liberation Sans, jinak font ze systému, jinak Liberation Sans.
 
-use std::borrow::Cow;
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use fontdb::Database;
 use iced::Font;
+use iced::advanced::graphics::text::cosmic_text::fontdb::Source;
 use iced::advanced::graphics::text::font_system;
 
 /// Výchozí font, který je součástí aplikace (Liberation Sans, licence SIL OFL).
@@ -59,23 +58,37 @@ pub struct Resolved {
     pub found: bool,
 }
 
-/// Databáze systémových fontů, načtená jednou při startu.
+/// Názvy rodin písem, které jsou k dispozici (malými písmeny), zjištěné jednou při startu.
+///
+/// Systémová písma načítá cosmic-text do své databáze sám (`FontSystem::new`); druhá databáze
+/// jen kvůli `resolve` by znovu prošla všechny soubory písem a držela jejich popis v paměti
+/// dvakrát (#272). Stačí množina názvů rodin.
 #[derive(Debug)]
 pub struct SystemFonts {
-    db: Database,
+    families: HashSet<String>,
 }
 
 impl SystemFonts {
-    /// Načte systémové fonty a zaregistruje vestavěné (opakované volání nic nezdvojí).
+    /// Zaregistruje vestavěné fonty (opakované volání nic nezdvojí) a zapamatuje si názvy rodin.
     pub fn load() -> Self {
-        let mut db = Database::new();
-        db.load_system_fonts();
         // Otrávený zámek (panika jinde při práci s písmy) aplikaci neshodí, pokračuje se s daty.
         let mut system = font_system()
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for bytes in BUNDLED {
-            system.load_font(Cow::Borrowed(bytes));
+        let db = system.raw().db_mut();
+        // Vestavěné řezy se odkazují přímo na data v binárce. `FontSystem::load_font` z Icedu by
+        // je zkopíroval na haldu (`Cow::into_owned`, 1,6 MB), takže se přidají do databáze
+        // cosmic-textu přímo, a to jen jednou. Načítají se při startu, než se cokoli vysází.
+        let loaded = db.faces().any(|face| {
+            face.families
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(DEFAULT_FAMILY))
+                && matches!(face.source, Source::Binary(_))
+        });
+        if !loaded {
+            for bytes in BUNDLED {
+                let _ = db.load_font_source(Source::Binary(Arc::new(bytes)));
+            }
         }
         // Na Androidu `load_system_fonts` nic nenajde a cosmic-text nemá záložní seznam, takže
         // znaky mimo Liberation Sans (šipky, emoji úkolů) by byly prázdné obdélníky (#121).
@@ -83,9 +96,12 @@ impl SystemFonts {
         #[cfg(target_os = "android")]
         for path in android_font_files() {
             let _ = db.load_font_file(&path);
-            let _ = system.raw().db_mut().load_font_file(&path);
         }
-        Self { db }
+        let families = db
+            .faces()
+            .flat_map(|face| face.families.iter().map(|(name, _)| name.to_lowercase()))
+            .collect();
+        Self { families }
     }
 
     pub fn resolve(&self, family: &str) -> Resolved {
@@ -95,12 +111,7 @@ impl SystemFonts {
                 found: true,
             };
         }
-        let installed = self.db.faces().any(|face| {
-            face.families
-                .iter()
-                .any(|(name, _)| name.eq_ignore_ascii_case(family))
-        });
-        if installed {
+        if self.families.contains(&family.to_lowercase()) {
             Resolved {
                 font: Font::with_name(intern(family)),
                 found: true,
@@ -130,6 +141,7 @@ fn intern(name: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::advanced::graphics::text::cosmic_text::fontdb::Database;
 
     #[test]
     fn colrv1_emoji_font_is_skipped_when_bitmap_version_exists() {
@@ -150,7 +162,7 @@ mod tests {
     #[test]
     fn unknown_font_falls_back_to_bundled_default() {
         let fonts = SystemFonts {
-            db: Database::new(),
+            families: HashSet::new(),
         };
         let resolved = fonts.resolve("Neexistující Font");
         assert!(!resolved.found);
@@ -160,11 +172,34 @@ mod tests {
     #[test]
     fn bundled_default_is_always_found() {
         let fonts = SystemFonts {
-            db: Database::new(),
+            families: HashSet::new(),
         };
         let resolved = fonts.resolve("liberation sans");
         assert!(resolved.found);
         assert_eq!(resolved.font, default_font());
+    }
+
+    #[test]
+    fn bundled_fonts_are_registered_once_and_families_resolve() {
+        let fonts = SystemFonts::load();
+        let _ = SystemFonts::load();
+        assert!(fonts.resolve("Liberation Sans").found);
+        // Rodina z databáze cosmic-textu (písmo ikon Icedu), bez ohledu na velikost písmen.
+        assert!(fonts.resolve("ICED-ICONS").found);
+        assert!(!fonts.resolve("Neexistující Font").found);
+        let mut system = font_system()
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bundled = system
+            .raw()
+            .db()
+            .faces()
+            .filter(|face| {
+                matches!(face.source, Source::Binary(_))
+                    && face.families.iter().any(|(name, _)| name == DEFAULT_FAMILY)
+            })
+            .count();
+        assert_eq!(bundled, BUNDLED.len());
     }
 
     #[test]
