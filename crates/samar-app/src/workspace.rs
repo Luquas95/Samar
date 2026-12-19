@@ -52,6 +52,19 @@ pub const MEDIA_VIEW: &str = ":média";
 /// Pseudo-cesta tabu „Smazané a historie“.
 pub const DELETED_VIEW: &str = ":smazané";
 
+/// Index znaku na začátku prvního řádku za frontmatterem (a za prázdným řádkem, který ho
+/// odděluje); `None` bez frontmatteru.
+fn after_frontmatter(text: &str) -> Option<usize> {
+    let frontmatter = samar_md::frontmatter_of(text)?;
+    let mut end = frontmatter.range.end.min(text.len());
+    if text[end..].starts_with("\r\n") {
+        end += 2;
+    } else if text[end..].starts_with('\n') {
+        end += 1;
+    }
+    Some(text.get(..end)?.chars().count())
+}
+
 /// Je cesta tabu pohled aplikace (domů, úkoly, graf, agent, média), ne soubor?
 pub fn is_view(path: &str) -> bool {
     matches!(
@@ -441,6 +454,20 @@ impl Workspace {
     /// a varování k chybným pravidlům.
     pub fn template_for(&self, note: &str) -> (Option<String>, Vec<String>) {
         self.config.template_for(note)
+    }
+
+    /// Složka šablon z nastavení (od kořene vaultu).
+    pub fn templates_folder(&self) -> String {
+        self.config.templates_folder()
+    }
+
+    /// Složka vaultu, která podle názvu vypadá jako šablony (`Šablony`, `Templates`…) a má
+    /// v sobě poznámky; nabídne se, když v nastavené složce žádné šablony nejsou (UX-25).
+    pub fn template_folder_guess(&self) -> Option<String> {
+        ["Šablony", "šablony", "Templates", "templates", "_templates"]
+            .into_iter()
+            .find(|name| !samar_core::template_names(&self.vault, name).is_empty())
+            .map(str::to_owned)
     }
 
     /// Názvy šablon (cesty `.md` souborů ve složce šablon bez přípony), seřazené
@@ -1542,6 +1569,116 @@ impl Workspace {
         Ok(())
     }
 
+    /// Taby a rozdělení editoru pro uložení do stavu okna (UX-01). První panel je ten první
+    /// v pořadí (vlevo, nahoře), ne nutně aktivní.
+    pub fn layout(&self) -> samar_core::VaultLayout {
+        let own = (
+            self.tabs.paths().map(str::to_owned).collect::<Vec<_>>(),
+            self.tabs.active_index().unwrap_or(0),
+        );
+        let Some(parked) = &self.parked else {
+            return samar_core::VaultLayout {
+                tabs: own.0,
+                active: own.1,
+                ..samar_core::VaultLayout::default()
+            };
+        };
+        let other = (
+            parked.tabs.paths().map(str::to_owned).collect::<Vec<_>>(),
+            parked.tabs.active_index().unwrap_or(0),
+        );
+        let (first, second) = if self.active_second {
+            (other, own)
+        } else {
+            (own, other)
+        };
+        samar_core::VaultLayout {
+            tabs: first.0,
+            active: first.1,
+            split: Some(
+                match self.split {
+                    SplitDirection::Right => "right",
+                    SplitDirection::Down => "down",
+                }
+                .to_owned(),
+            ),
+            second_tabs: second.0,
+            second_active: second.1,
+            focus_second: self.active_second,
+        }
+    }
+
+    /// Obnoví taby a rozdělení uložené při minulém ukončení (UX-01). Taby se soubory, které už
+    /// neexistují, se vynechají; nezbude-li žádný, zůstane, co je otevřené. `fresh` je prázdný
+    /// editor pro druhý panel.
+    pub fn restore_layout(
+        &mut self,
+        layout: &samar_core::VaultLayout,
+        fresh: EditorState,
+        editor: &mut EditorState,
+    ) -> Result<(), String> {
+        let first = self.existing_tabs(&layout.tabs);
+        if first.is_empty() {
+            return Ok(());
+        }
+        self.load_group(&first, layout.active, editor)?;
+        let second = self.existing_tabs(&layout.second_tabs);
+        let direction = match layout.split.as_deref() {
+            Some("right") => SplitDirection::Right,
+            Some("down") => SplitDirection::Down,
+            _ => return Ok(()),
+        };
+        if second.is_empty() || self.parked.is_some() {
+            return Ok(());
+        }
+        self.split(direction, fresh, editor)?;
+        // Aktivní tab druhého panelu může být poznámka otevřená v prvním (soubor upravený
+        // mimo Samar); pak zůstane druhý panel na domovském tabu.
+        if self
+            .load_group(&second, layout.second_active, editor)
+            .is_err()
+        {
+            return Ok(());
+        }
+        if !layout.focus_second {
+            self.focus_other_group(editor)?;
+        }
+        Ok(())
+    }
+
+    /// Cesty tabů, které jde otevřít: pohledy a existující soubory, bez opakování.
+    fn existing_tabs(&self, paths: &[String]) -> Vec<String> {
+        let mut seen = HashSet::new();
+        paths
+            .iter()
+            .filter(|path| is_view(path) || self.note_exists(path))
+            .filter(|path| seen.insert(path.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    /// Nahradí taby aktivního panelu tabům `paths` a ukáže tab `active`.
+    fn load_group(
+        &mut self,
+        paths: &[String],
+        active: usize,
+        editor: &mut EditorState,
+    ) -> Result<(), String> {
+        let active = active.min(paths.len().saturating_sub(1));
+        let Some(shown) = paths.get(active) else {
+            return Ok(());
+        };
+        self.show(shown, editor)?;
+        let mut tabs = Tabs::default();
+        for path in paths {
+            tabs.open_new(path);
+        }
+        tabs.activate(active);
+        self.tabs = tabs;
+        self.prune_tab_states();
+        Ok(())
+    }
+
     /// Panel bez tabů při rozdělení nedává smysl, zavře se.
     fn prune_empty_groups(&mut self, editor: &mut EditorState) {
         let Some(parked) = &self.parked else {
@@ -1623,7 +1760,14 @@ impl Workspace {
                     editor.replace_text(&text);
                 }
             }
-            None => editor.load_text(&text),
+            None => {
+                editor.load_text(&text);
+                // Kurzor za frontmatter: v Live Preview pak zůstane sbalený do shrnutí
+                // vlastností, místo aby byl vidět jako YAML (UX-13).
+                if let Some(at) = after_frontmatter(&editor.editor().text()) {
+                    editor.select_range(at..at);
+                }
+            }
         }
         editor.set_mode(self.mode_for(relative, &text));
         self.note = Some(OpenNote {
@@ -2021,6 +2165,13 @@ mod tests {
             kind,
             path: path.into(),
         }
+    }
+
+    #[test]
+    fn the_cursor_starts_after_the_frontmatter() {
+        assert_eq!(after_frontmatter("---\nčas: 1\n---\n\n# T"), Some(16));
+        assert_eq!(after_frontmatter("---\na: 1\n---\ntext"), Some(13));
+        assert_eq!(after_frontmatter("# Bez vlastností"), None);
     }
 
     #[cfg(unix)]

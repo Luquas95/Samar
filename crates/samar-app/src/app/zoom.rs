@@ -46,12 +46,16 @@ impl Samar {
         }
         self.apply_zoom(zoom);
         if let Some(path) = &self.ui_state_path
-            && let Err(error) = (samar_core::UiState { zoom }).save(path)
+            && let Err(error) = {
+                let mut state = samar_core::UiState::load(path);
+                state.zoom = zoom;
+                state.save(path)
+            }
         {
             self.notice = Some(format!("Zoom se neuložil: {error}"));
             return;
         }
-        self.notice = Some(format!("Zoom textu: {} %", (zoom * 100.0).round()));
+        self.inform(format!("Zoom textu: {} %", (zoom * 100.0).round()));
     }
 
     /// Obnoví uložený zoom po startu (bez oznámení).
