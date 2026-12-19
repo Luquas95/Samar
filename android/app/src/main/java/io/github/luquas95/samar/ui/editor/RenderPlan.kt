@@ -65,8 +65,10 @@ data class EmbedRun(val start: Int, val end: Int, val path: String)
 /**
  * Callout `> [!druh] Titulek`: od začátku řádku hlavičky do konce posledního řádku těla;
  * [headerEnd] = konec řádku hlavičky, [kind] = druh malými písmeny (`note`, `warning`…).
+ * [nested] = hlavička vnořeného calloutu (`> > [!druh]`) v těle jiného: jen řádek hlavičky
+ * (kreslí se ikona, pozadí a pruh má vnější callout).
  */
-data class CalloutRun(val start: Int, val end: Int, val headerEnd: Int, val kind: String)
+data class CalloutRun(val start: Int, val end: Int, val headerEnd: Int, val kind: String, val nested: Boolean = false)
 
 /** Výskyt při hledání v poznámce. */
 data class MatchRun(val start: Int, val end: Int)
@@ -166,7 +168,7 @@ class HighlightSnapshot(
                 val task = info.task
                 if (task != null && valid(task.start, task.end)) tasks += TaskRun(task.start, task.end, task.checked)
             }
-            val callouts = calloutsOf(result, ::lineStart, ::lineEnd)
+            val callouts = calloutsOf(result, ::lineStart, ::lineEnd) + nestedCalloutsOf(text, result, ::lineStart, ::lineEnd)
             val blocks =
                 result.blocks.mapNotNull { block ->
                     if (block.startLine !in starts.indices || block.endLine < block.startLine) return@mapNotNull null
@@ -224,6 +226,27 @@ fun calloutsOf(result: HighlightResult, lineStart: (Int) -> Int, lineEnd: (Int) 
         val headerEnd = lineEnd(info.line)
         if (end >= start && headerEnd >= start) out += CalloutRun(start, end, headerEnd, kind)
         index = next
+    }
+    return out
+}
+
+/** Hlavička vnořeného calloutu: aspoň dvě `>` a hned za nimi `[!druh]`. */
+private val NESTED_CALLOUT_HEADER = Regex("^[ \\t]*>[ \\t]*(?:>[ \\t]*)+\\[!([^\\]\\s]+)][+-]?")
+
+/**
+ * Hlavičky vnořených calloutů (`> > [!druh] Titulek`): jádro je hlásí jako řádky `callout-body`
+ * vnějšího calloutu, druh se proto pozná z textu řádku. Každá je jednořádkový [CalloutRun] s
+ * [CalloutRun.nested].
+ */
+fun nestedCalloutsOf(text: String, result: HighlightResult, lineStart: (Int) -> Int, lineEnd: (Int) -> Int): List<CalloutRun> {
+    val out = ArrayList<CalloutRun>()
+    for (info in result.lines) {
+        if (info.block != "callout-body") continue
+        val start = lineStart(info.line)
+        val end = lineEnd(info.line)
+        if (start !in 0..end || end > text.length) continue
+        val match = NESTED_CALLOUT_HEADER.find(text.subSequence(start, end)) ?: continue
+        out += CalloutRun(start, end, end, match.groupValues[1].lowercase(), nested = true)
     }
     return out
 }

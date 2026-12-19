@@ -77,6 +77,9 @@ private fun schemeOf(palette: SamarPalette): ColorScheme {
         surfaceContainerHighest = palette.bg,
         inverseSurface = palette.fg,
         inverseOnSurface = palette.bg,
+        // Tlačítko akce hlášky (Snackbar, např. „Otevřít“) na ploše barvy textu: barva pozadí jako
+        // text hlášky (výchozí fialová Material na zelené skoro nebyla vidět).
+        inversePrimary = palette.bg,
         outline = palette.border,
         outlineVariant = palette.border,
         error = palette.error,

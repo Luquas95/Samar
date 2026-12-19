@@ -180,7 +180,8 @@ object VaultPaths {
      * písmen ([matchCase]). Odkaz `/sdcard` se nahradí kořenem úložiště. [canonical]
      * (`File.canonicalPath`) se použije, jen když [path] v úložišti neleží: na Androidu ho
      * počítá `realpath` přes `/proc/self/fd` a na úložišti FUSE může vrátit cestu jinde (pak by se
-     * velikost písmen neopravila, jak se stalo s uloženým `…/documents/projekty`).
+     * velikost písmen neopravila). Pojistka: cesta s malými písmeny může být i správná, když se
+     * složka na disku tak opravdu jmenuje (`…/documents/projekty`).
      */
     fun realCasePath(path: String, storageRoot: String, canonical: String?, children: (String) -> List<String>?): String {
         val root = normalizeAbsolute(storageRoot)

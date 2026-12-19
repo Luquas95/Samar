@@ -131,6 +131,9 @@ class PlatformTextSource(initial: String, initialSelection: TextRange) : EditorT
     /** Výběr, který se nastaví po vložení celého textu. */
     private var pendingSelection = initialSelection
 
+    /** Zvýrazněný výskyt hledání, který se vrátí po vložení celého textu ([prepareRefill]). */
+    private var pendingMatch: Pair<Int, Int>? = null
+
     /** Text se vkládá do pole po částech (stav Compose: pole do té doby ukazuje „Načítá se“). */
     var filling by mutableStateOf(false)
         private set
@@ -263,6 +266,7 @@ class PlatformTextSource(initial: String, initialSelection: TextRange) : EditorT
         }
         history.clear()
         updateHistoryState()
+        pendingMatch = null
         pending = text
         pendingFrom = 0
         pendingSelection = selection
@@ -270,6 +274,39 @@ class PlatformTextSource(initial: String, initialSelection: TextRange) : EditorT
         fillProgress = 0f
         filling = true
         if (text.isEmpty()) finishFill()
+    }
+
+    /**
+     * Nové pole (návrat z jiné obrazovky, otočení): text, který už v [editable] je, se z něj vyjme
+     * a vloží znovu po částech ([fillStep]) jako při načtení, aby `setText` nesázel stovky kB
+     * najednou (dřív 2,1 s zamrznutí). Není to úprava: [revision] se nemění (bez „neuloženo“
+     * a automatického uložení), historie Zpět/Znovu zůstane (pozice v ní platí, text je týž)
+     * a výběr se po vložení vrátí. Prázdný text se nepřesouvá.
+     */
+    fun prepareRefill() {
+        if (editable.isEmpty()) return
+        val all = snapshot()
+        val selection = if (pending != null) pendingSelection else selectionState
+        // Nejdřív `pending`: odebrání výběru se pak nehlásí jako jeho změna (readSelection).
+        pending = all
+        pendingFrom = 0
+        pendingSelection = selection
+        selectionState = selection
+        // Zvýraznění výskytu hledání se vrátí po vložení (rozpětí by vyprázdnění textu smrštilo).
+        pendingMatch = matchSpan?.let { editable.getSpanStart(it) to editable.getSpanEnd(it) }
+        matchSpan?.let { editable.removeSpan(it) }
+        matchSpan = null
+        applyingHistory = true
+        loading = true
+        try {
+            Selection.removeSelection(editable)
+            editable.replace(0, editable.length, "")
+        } finally {
+            applyingHistory = false
+            loading = false
+        }
+        fillProgress = 0f
+        filling = true
     }
 
     /**
@@ -308,6 +345,8 @@ class PlatformTextSource(initial: String, initialSelection: TextRange) : EditorT
         filling = false
         select(pendingSelection)
         readSelection()
+        pendingMatch?.let { (start, end) -> highlightMatch(start, end) }
+        pendingMatch = null
     }
 
     override fun replace(start: Int, end: Int, replacement: String, selection: TextRange?) {

@@ -227,13 +227,37 @@ Opraveno v kódu, **na telefonu zatím neověřeno**:
   jako v běžném editoru: odkaz se otevře, když se nepíše, nebo když v něm kurzor není.
 - **Hláška obnovy z koše** se neukázala vůbec: převzetí zprávy měnilo klíč efektu, který snackbar
   ukazoval, a tím ho hned zrušilo. Snackbar teď běží ve vlastní korutině obrazovky.
-- **Cesta vaultu s malým `documents`**: `canonicalPath` (na Androidu `realpath` přes
-  `/proc/self/fd`) mohl na úložišti FUSE vrátit cestu mimo kořen úložiště a oprava velikosti
-  písmen se pak přeskočila. Teď se opravuje cesta, jak je uložená (i `/sdcard/…`), a při startu
-  i uložené nedávné vaulty a procházená složka.
+- **Cesta vaultu s malým `documents` není chyba**: složka na testovacím telefonu se opravdu
+  jmenuje `documents` (malé „d“), cesta v Nastavení je tedy správná. Oprava velikosti písmen
+  (`realCasePath`) zůstává jako pojistka: opravuje cestu, jak je uložená (i `/sdcard/…`), bez
+  spoléhání na `canonicalPath` (na úložišti FUSE může vrátit cestu mimo kořen úložiště), a při
+  startu i uložené nedávné vaulty a procházenou složku.
 - **Callouty v editoru**: ikona podle druhu na řádku titulku vpravo (když tam titulek nesahá).
 - **Ladění sazby pole Compose**: `adb shell setprop log.tag.SamarEditorLayout DEBUG` a znovu
   otevřít poznámku; logcat zapíše každou sazbu a kolikátá je od poslední změny textu.
+
+Po druhém ověření na telefonu opraveno v kódu, **na telefonu zatím neověřeno**:
+
+- **Návrat k velké poznámce bez zamrznutí.** Nové pole (návrat z odkazu nebo přehledu tagu,
+  otočení) dřív dostalo celý text najednou (`setText` 2,1 s, 254 vynechaných snímků). Teď se text
+  z pole vyjme a vloží po částech jako při otevření (`PlatformTextSource.prepareRefill`): bez
+  změny počítadla úprav (žádné „neuloženo“ ani automatické uložení), historie Zpět/Znovu, kurzor,
+  posun i zvýraznění výskytu hledání zůstanou. Pole se mezi obrazovkami nedrží: `AndroidView`
+  zaniká s cílem navigace a držet pohled mimo složení by obcházelo jeho životní cyklus.
+- **Studený start s velkou poznámkou**: vynechané snímky před připojením pole (63+32+31+32) nejsou
+  práce úměrná délce textu: stejná řada (68+34+33+35) je i při startu, který velkou poznámku
+  neotevírá. Čtení souboru i převod jsou mimo hlavní vlákno, `load` jen vyprázdní pole
+  a zapamatuje si text. Patří ke startu aplikace (vault, strom, první složení), řeší se zvlášť.
+- **Zaškrtávátko ve zjednodušeném editoru** svisle přesně na svém řádku (horní a dolní hranice
+  řádku sazby, bez rezervy) a podle místa dotyku, ne zvednutí prstu.
+- **`[?]` a `[!]` v běžném editoru**: otázka žlutá jako ve čtení (`#e5c07b`, na bílé ztmavená),
+  důležitý barvou chyby.
+- **Vnořený callout** (`> > [!question]`) má na řádku hlavičky vlastní ikonu (pozadí a pruh kreslí
+  vnější callout).
+- **Akce hlášek** („Otevřít“ po obnově z koše a všechny ostatní): barva `inversePrimary` = barva
+  pozadí, stejně kontrastní jako text hlášky na zelené (dřív výchozí barva Material).
+- **Ladění sazby**: pořadí sazby od změny textu se pozná z textu sazby; oddělené počítadlo změn
+  mohlo doběhnout až po snímku s novou sazbou, a ta se pak hlásila jako „2.“.
 
 Psaní v odstavci 20 000 znaků (`Odstavec.md`, pole Compose): rozbor bez měření, viz zpráva dávky.
 Na znak jedna sazba (`TextFieldLayoutStateCache` porovná text i styly, nové zvýraznění se stejnými

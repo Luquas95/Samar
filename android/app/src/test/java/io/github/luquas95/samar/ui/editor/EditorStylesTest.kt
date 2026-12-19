@@ -1,7 +1,10 @@
 package io.github.luquas95.samar.ui.editor
 
+import androidx.compose.ui.graphics.Color
 import io.github.luquas95.samar.ui.theme.AmoledPalette
+import io.github.luquas95.samar.ui.theme.LightPalette
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class EditorStylesTest {
@@ -13,7 +16,19 @@ class EditorStylesTest {
         assertEquals(styles.taskInProgress, styles.task('/', checked = false))
         assertEquals(styles.taskCancelled, styles.task('-', checked = false))
         assertEquals(styles.taskQuestion, styles.task('?', checked = false))
-        assertEquals(styles.taskQuestion, styles.task('!', checked = false))
+        assertEquals(styles.taskImportant, styles.task('!', checked = false))
+    }
+
+    @Test
+    fun questionAndImportantDiffer() {
+        for (palette in listOf(AmoledPalette, LightPalette)) {
+            val styles = MarkdownSpanStyles(palette)
+            assertNotEquals(styles.taskQuestion.color, styles.taskImportant.color)
+            assertNotEquals(styles.taskQuestion.color, styles.taskInProgress.color)
+            assertEquals(palette.error, styles.taskImportant.color)
+        }
+        // Na černé stejná žlutá jako ve čtení.
+        assertEquals(Color(0xFFE5C07B), MarkdownSpanStyles(AmoledPalette).taskQuestion.color)
     }
 
     @Test
