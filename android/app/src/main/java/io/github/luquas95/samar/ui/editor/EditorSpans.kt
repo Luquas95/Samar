@@ -331,18 +331,26 @@ internal interface FieldSpan
  * úpravy za jejím koncem se proto dál nepošle: obsah i rozpětí jeho odstavce jsou stejné
  * a upravený odstavec už přesázel `onTextChanged`. Vše ostatní (přidání, odebrání, změna
  * rozsahu, výběr, rozpětí klávesnice) jde beze změny.
+ *
+ * Sledovač pole navíc před každou úpravou zkopíruje celý text (`mBeforeText` pro událost
+ * přístupnosti), jakmile v systému běží jakákoli služba přístupnosti. Při vkládání načteného
+ * textu po částech ([quiet]) by to byly stovky kopií rostoucího textu (u 600 kB pětina času
+ * načtení), proto se mu `beforeTextChanged` tehdy nepošle: vkládá se jen na konec, bez výběru
+ * a rozpětí klávesnice, a pole je do té doby bez vstupu.
  */
-internal class ShiftFilter(val target: Any) :
+internal class ShiftFilter(val target: Any, private val quiet: () -> Boolean = { false }) :
     TextWatcher,
     SpanWatcher {
     private val textWatcher = target as? TextWatcher
     private val spanWatcher = target as? SpanWatcher
+    private val viewWatcher = target.javaClass.name == VIEW_WATCHER
 
     /** Konec poslední úpravy v novém textu a změna délky (z `onTextChanged`). */
     private var editEnd = Int.MAX_VALUE
     private var delta = 0
 
     override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
+        if (viewWatcher && quiet()) return
         textWatcher?.beforeTextChanged(s, start, count, after)
     }
 
@@ -382,7 +390,7 @@ internal class ShiftFilter(val target: Any) :
          * patří zaniklému rozložení a odebere se). Sledovač, který v textu není (jiná verze
          * systému), zůstane, jak je.
          */
-        fun install(text: Spannable) {
+        fun install(text: Spannable, quiet: () -> Boolean = { false }) {
             val watchers = text.getSpans(0, text.length, SpanWatcher::class.java)
             for (kind in arrayOf(LAYOUT_WATCHER, VIEW_WATCHER)) {
                 val raw = watchers.filter { it !is ShiftFilter && it.javaClass.name == kind }
@@ -394,7 +402,7 @@ internal class ShiftFilter(val target: Any) :
                     val flags = text.getSpanFlags(watcher)
                     if (start < 0 || end < start) continue
                     text.removeSpan(watcher)
-                    text.setSpan(ShiftFilter(watcher), start, end, flags)
+                    text.setSpan(ShiftFilter(watcher, quiet), start, end, flags)
                 }
             }
         }
