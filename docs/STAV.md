@@ -255,12 +255,18 @@ dávce:
   návrhů, odkaz jde otevřít opakovaně, Obnovit v hledání srovná index, VIEW na soubor z vaultu
   poznámku otevře, přečíslování seznamu, sbalený rozdíl verzí a drobnosti vzhledu.
 
-Zbývá: psaní v jednom odstavci s 20 000 znaky je pomalejší než před dávkou (p50 93–129 ms proti
-57 ms, příčina nezjištěna); hláška při obnově z koše pod jiným názvem se na telefonu neukázala;
-cesta vaultu se dál ukazuje s malým písmenem složky; řádek bez zalamování se u extrémní délky
-zalomí; odsazení tabulátorem je úzké; callouty v editoru nemají ikonu. Rozhodnutí o `EditText`
-pro velké poznámky nemá vlastní ADR. Řazení podle češtiny na desktopu pokrývají testy, v okně
-ověřené není.
+Druhé kolo (větev `android-zbytky-po-hloubkovem-testu`, PR #280), ověřené na telefonu: velká
+poznámka se do zjednodušeného editoru vkládá po částech (10 000 řádků za 4–5 s, nejdelší část
+do 31 ms, i při návratu z jiné obrazovky), klepnutí na odkaz, tag a zaškrtávátko v něm funguje,
+klávesnice se při odchodu z poznámky zavře, hláška po obnově z koše se ukáže, callouty v editoru
+mají ikonu druhu, stavy `[?]` a `[!]` se liší barvou, export HTML má zaškrtávátka i u vlastních
+stavů úkolů.
+
+Zbývá: jedna sazba textu na znak trvá v běžném editoru na ladicím buildu 100–140 ms u odstavce
+s 20 000 znaky (i krátká poznámka má p50 34–85 ms; v ostrém buildu neměřeno); zjednodušený
+editor nemá zvýraznění; řádek bez zalamování se u extrémní délky zalomí; odsazení tabulátorem
+je úzké. Cesta vaultu s malým písmenem složky není chyba (složka se tak na telefonu jmenuje).
+Rozhodnutí o `EditText` pro velké poznámky nemá vlastní ADR.
 
 ## Otevřené issues
 
