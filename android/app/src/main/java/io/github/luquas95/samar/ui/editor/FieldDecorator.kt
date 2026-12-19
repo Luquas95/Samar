@@ -114,6 +114,7 @@ internal class FieldDecorator(
     private val inlineSpans = ArrayList<CharacterStyle>()
     private val lineSpans = ArrayList<LineBackgroundSpan>()
     private val previewSpans = ArrayList<PreviewSpan>()
+    private val tabSpans = ArrayList<Array<TabSpan>>()
     private val slotItems = HashMap<String, List<PreviewItem>>()
     private var headerSpan: HeaderSpan? = null
     private var headerHeight = 0
@@ -239,6 +240,8 @@ internal class FieldDecorator(
         for (span in inlineSpans) text.removeSpan(span)
         for (span in lineSpans) text.removeSpan(span)
         for (span in previewSpans) text.removeSpan(span)
+        for (group in tabSpans) for (span in group) text.removeSpan(span)
+        tabSpans.clear()
         inlineSpans.clear()
         lineSpans.clear()
         previewSpans.clear()
@@ -266,6 +269,7 @@ internal class FieldDecorator(
             changed += applyInline(from, to, palette, removeOutside)
             changed += applyLines(from, to, palette)
             changed += applyPreviews(from, to, removeOutside)
+            changed += applyTabs(from, to, removeOutside)
         }
         refreshBlocks()
         if (logging) {
@@ -383,6 +387,51 @@ internal class FieldDecorator(
         }
         lineSpans.clear()
         lineSpans.addAll(current.values)
+        return stale.size + diff.remove.size + diff.add.size
+    }
+
+    /** Úsek odstavce s tabulátorem a šířka zarážky. */
+    private data class TabKey(val start: Int, val end: Int, val width: Int)
+
+    /**
+     * Zarážky tabulátoru ([TabSpan]) na odstavcích s tabulátorem v rozsahu. Šířka [TAB_SPACES]
+     * mezer písma pole. Mimo rozsah se při posunu nechávají (mění sazbu, jako tučné a kód).
+     */
+    private fun applyTabs(from: Int, to: Int, removeOutside: Boolean): Int {
+        val length = text.length
+        val end = to.coerceAtMost(length)
+        val width = (view.paint.measureText(" ") * TAB_SPACES).roundToInt().coerceAtLeast(1)
+        val desired = ArrayList<TabKey>()
+        var at = TextUtils.indexOf(text, '\t', from.coerceAtLeast(0), end)
+        while (at in 0 until end) {
+            val lineStart = TextUtils.lastIndexOf(text, '\n', at) + 1
+            val newline = TextUtils.indexOf(text, '\n', at)
+            val lineEnd = if (newline < 0) length else newline
+            desired += TabKey(lineStart, lineEnd, width)
+            if (newline < 0) break
+            at = TextUtils.indexOf(text, '\t', newline, end)
+        }
+        if (desired.isEmpty() && tabSpans.isEmpty()) return 0
+        val current = HashMap<TabKey, Array<TabSpan>>(tabSpans.size)
+        val stale = ArrayList<Array<TabSpan>>()
+        for (group in tabSpans) {
+            val first = group.firstOrNull() ?: continue
+            val s = text.getSpanStart(first)
+            val e = text.getSpanEnd(first)
+            if (s < 0 || e <= s || current.put(TabKey(s, e, first.widthPx), group) != null) stale += group
+        }
+        val diff = diffDecos(current.keys, desired) { key -> !removeOutside && (key.end <= from || key.start >= to) }
+        for (group in stale) for (span in group) text.removeSpan(span)
+        for (key in diff.remove) current.remove(key)?.let { group -> for (span in group) text.removeSpan(span) }
+        for (key in diff.add) {
+            if (key.start < 0 || key.end > length || key.end <= key.start) continue
+            // Zarážka je rozpětí s jednou pozicí: celá řada zarážek po šířce tabulátoru.
+            val group = Array(TAB_STOPS) { TabSpan(key.width, it + 1) }
+            for (span in group) text.setSpan(span, key.start, key.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            current[key] = group
+        }
+        tabSpans.clear()
+        tabSpans.addAll(current.values)
         return stale.size + diff.remove.size + diff.add.size
     }
 

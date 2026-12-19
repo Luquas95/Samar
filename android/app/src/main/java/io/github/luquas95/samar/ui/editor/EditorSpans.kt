@@ -19,6 +19,7 @@ import android.text.style.CharacterStyle
 import android.text.style.LineBackgroundSpan
 import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
+import android.text.style.TabStopSpan
 import android.text.style.UpdateAppearance
 import android.text.style.UpdateLayout
 import android.widget.TextView
@@ -249,6 +250,23 @@ internal class PreviewSpan(val key: String, val heightPx: Int) :
  * Místo pro panel vlastností nad prvním řádkem: zvětší horní okraj prvního řádku o [heightPx].
  * Změna výšky panelu tak přesází jen první odstavec (změna okraje pole by přesázela celý text).
  */
+/**
+ * Zarážka tabulátoru odstavce na [index]-násobku [widthPx] (šířka [TAB_SPACES] mezer, jako
+ * desktop; odstavec dostane řadu [TAB_STOPS] zarážek). Android má
+ * jinak pevné zarážky po 20 px, takže odsazení tabulátorem je skoro neviditelné. Mění sazbu
+ * (`UpdateLayout`): přidání a odebrání přesází jen svůj odstavec.
+ */
+internal class TabSpan(val widthPx: Int, index: Int) :
+    TabStopSpan.Standard(widthPx * index),
+    UpdateLayout,
+    FieldSpan
+
+/** Šířka tabulátoru v mezerách (desktop: `TAB_WIDTH` editoru). */
+internal const val TAB_SPACES = 4
+
+/** Kolik zarážek dostane odstavec s tabulátorem ([TAB_SPACES] × 16 = 64 mezer, dál po 20 px). */
+internal const val TAB_STOPS = 16
+
 internal class HeaderSpan(val heightPx: Int) :
     LineHeightSpan,
     UpdateLayout,
@@ -331,18 +349,26 @@ internal interface FieldSpan
  * úpravy za jejím koncem se proto dál nepošle: obsah i rozpětí jeho odstavce jsou stejné
  * a upravený odstavec už přesázel `onTextChanged`. Vše ostatní (přidání, odebrání, změna
  * rozsahu, výběr, rozpětí klávesnice) jde beze změny.
+ *
+ * Sledovač pole navíc před každou úpravou zkopíruje celý text (`mBeforeText` pro událost
+ * přístupnosti), jakmile v systému běží jakákoli služba přístupnosti. Při vkládání načteného
+ * textu po částech ([quiet]) by to byly stovky kopií rostoucího textu (u 600 kB pětina času
+ * načtení), proto se mu `beforeTextChanged` tehdy nepošle: vkládá se jen na konec, bez výběru
+ * a rozpětí klávesnice, a pole je do té doby bez vstupu.
  */
-internal class ShiftFilter(val target: Any) :
+internal class ShiftFilter(val target: Any, private val quiet: () -> Boolean = { false }) :
     TextWatcher,
     SpanWatcher {
     private val textWatcher = target as? TextWatcher
     private val spanWatcher = target as? SpanWatcher
+    private val viewWatcher = target.javaClass.name == VIEW_WATCHER
 
     /** Konec poslední úpravy v novém textu a změna délky (z `onTextChanged`). */
     private var editEnd = Int.MAX_VALUE
     private var delta = 0
 
     override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
+        if (viewWatcher && quiet()) return
         textWatcher?.beforeTextChanged(s, start, count, after)
     }
 
@@ -382,7 +408,7 @@ internal class ShiftFilter(val target: Any) :
          * patří zaniklému rozložení a odebere se). Sledovač, který v textu není (jiná verze
          * systému), zůstane, jak je.
          */
-        fun install(text: Spannable) {
+        fun install(text: Spannable, quiet: () -> Boolean = { false }) {
             val watchers = text.getSpans(0, text.length, SpanWatcher::class.java)
             for (kind in arrayOf(LAYOUT_WATCHER, VIEW_WATCHER)) {
                 val raw = watchers.filter { it !is ShiftFilter && it.javaClass.name == kind }
@@ -394,7 +420,7 @@ internal class ShiftFilter(val target: Any) :
                     val flags = text.getSpanFlags(watcher)
                     if (start < 0 || end < start) continue
                     text.removeSpan(watcher)
-                    text.setSpan(ShiftFilter(watcher), start, end, flags)
+                    text.setSpan(ShiftFilter(watcher, quiet), start, end, flags)
                 }
             }
         }

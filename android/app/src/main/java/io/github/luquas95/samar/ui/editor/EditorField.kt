@@ -3,6 +3,7 @@ package io.github.luquas95.samar.ui.editor
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Picture
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.SystemClock
@@ -11,6 +12,7 @@ import android.text.InputType
 import android.text.Layout
 import android.text.Selection
 import android.text.Spannable
+import android.text.TextUtils
 import android.text.method.ArrowKeyMovementMethod
 import android.text.method.Touch
 import android.util.Log
@@ -51,6 +53,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -100,6 +103,21 @@ private val MAX_TEXT_WIDTH = 760.dp
 /** Prodleva, po které se zapamatuje horní řádek okna (pro obnovení posunu). */
 private const val ANCHOR_DELAY_MS = 300L
 
+/**
+ * Od kolika oken řádků v odstavcích kolem okna kreslí pole jen viditelné řádky
+ * ([NoteEditText.drawVisibleLines]); běžné odstavce kreslí `Editor` po blocích (levný posun).
+ */
+private const val BIG_PARAGRAPH_SCREENS = 3
+
+/** Kolik textu za místem otevření musí být v poli, aby se ukázalo ještě během vkládání po částech. */
+private const val EARLY_SHOW_CHARS = 20_000
+
+/** Jak dlouho po změně textu se obří odstavec kreslí jen ve viditelných řádcích (ms). */
+private const val VISIBLE_LINES_HOLD_MS = 1_500L
+
+/** Kratší text obří odstavec mít nemůže (ani se nekontroluje). */
+private const val BIG_PARAGRAPH_MIN_CHARS = 4_000
+
 /** Značka v logcatu: každá sazba celého textu pole (má být jedna na otevření). */
 private const val LOG_TAG = "SamarEditor"
 
@@ -124,6 +142,12 @@ internal class NoteEditText(context: Context) : EditText(context) {
     /** Odložené zapamatování horního řádku (při zániku pole se zruší). */
     var anchorSaver: Runnable? = null
 
+    /** Pozice klepnutí během vkládání po částech (pole pak dostane fokus a klávesnici); -1 = žádné. */
+    var pendingTap = -1
+
+    /** Úpravy, které sledovač pole nemusí hlásit přístupnosti (vkládání po částech, [ShiftFilter]). */
+    var quietChanges: () -> Boolean = { false }
+
     /** Nápověda pro čtečku obrazovky (pole ji nekreslí). */
     var accessibilityHint: CharSequence? = null
 
@@ -131,8 +155,88 @@ internal class NoteEditText(context: Context) : EditText(context) {
 
     override fun onDraw(canvas: Canvas) {
         filterShifts()
-        super.onDraw(canvas)
+        val sinceChange = SystemClock.uptimeMillis() - changedAt
+        if (canvas.isHardwareAccelerated && sinceChange < VISIBLE_LINES_HOLD_MS && drawsVisibleLinesOnly()) {
+            drawVisibleLines(canvas)
+            // Po úpravách jednou překreslit po blocích (v klidu), pak už bloky platí.
+            removeCallbacks(backToBlocks)
+            postDelayed(backToBlocks, VISIBLE_LINES_HOLD_MS - sinceChange + 1)
+        } else {
+            super.onDraw(canvas)
+        }
         decorator?.drawPreviews(canvas)
+    }
+
+    /** Čas poslední změny textu (viz [markChanged]). */
+    private var changedAt = 0L
+
+    private val backToBlocks = Runnable { invalidate() }
+
+    /**
+     * Změnil se text: `Editor` by změněný blok nahrál celý, takže chvíli ([VISIBLE_LINES_HOLD_MS])
+     * kreslí obří odstavec jen viditelné řádky. Rozpětí od [FieldDecorator] (zvýraznění po psaní,
+     * nové okno při posunu) se nepočítají: při posunu bez psaní je levnější jednou nahrát blok než
+     * nahrávat okno s každým snímkem (rolování p50 5 ms × 6 ms, p90 7 ms × 10 ms).
+     */
+    fun markChanged() {
+        changedAt = SystemClock.uptimeMillis()
+    }
+
+    override fun onTextChanged(text: CharSequence?, start: Int, lengthBefore: Int, lengthAfter: Int) {
+        super.onTextChanged(text, start, lengthBefore, lengthAfter)
+        markChanged()
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(backToBlocks)
+        super.onDetachedFromWindow()
+    }
+
+    /** Záznam viditelných řádků (viz [drawVisibleLines]), mezi snímky se jen přepisuje. */
+    private val visibleLines = Picture()
+
+    /**
+     * Text kreslí `Editor` po blocích (`DynamicLayout` dělí text na bloky po odstavcích) a blok,
+     * který se změnil, nahraje ke kreslení **celý**, i s řádky mimo okno. Obří odstavec (tisíce
+     * znaků bez konce řádku) je jeden blok o stovkách řádků: každý znak by znovu nahrál všechny.
+     * Když okno sahá do takového odstavce a text se právě změnil, kreslí pole jen
+     * viditelné řádky: `TextView.onDraw` dostane plátno záznamu bez hardwarového kreslení, `Editor`
+     * pak kreslí přes `Layout.draw` jen řádky v ořezu (kurzor, výběr, pozadí řádků jako jinde)
+     * a záznam se přehraje do plátna pole. Bez změn (posun, bliknutí kurzoru) jsou levnější
+     * bloky `Editor`, které se znovu nenahrávají; záznam okna by se nahrával s každým snímkem.
+     *
+     * `super.onDraw` s jiným plátnem je záměr (`draw` by kreslil celý pohled znovu).
+     */
+    @SuppressLint("WrongCall")
+    private fun drawVisibleLines(canvas: Canvas) {
+        val recording = visibleLines.beginRecording(width, height)
+        // Plátno pole je posunuté o posun pole (View.updateDisplayListIfDirty), záznam stejně.
+        recording.translate(-scrollX.toFloat(), -scrollY.toFloat())
+        super.onDraw(recording)
+        visibleLines.endRecording()
+        val saved = canvas.save()
+        canvas.translate(scrollX.toFloat(), scrollY.toFloat())
+        canvas.drawPicture(visibleLines)
+        canvas.restoreToCount(saved)
+    }
+
+    /**
+     * Sahá okno do odstavce, který má výrazně víc řádků než okno ([BIG_PARAGRAPH_SCREENS])? Odstavce
+     * na okrajích okna se najdou podle konců řádků v textu (bez kopie textu).
+     */
+    private fun drawsVisibleLinesOnly(): Boolean {
+        val layout = layout ?: return false
+        val text = text ?: return false
+        if (text.length < BIG_PARAGRAPH_MIN_CHARS || height <= 0) return false
+        val top = (scrollY - totalPaddingTop).coerceAtLeast(0)
+        val first = layout.getLineForVertical(top)
+        val last = layout.getLineForVertical(top + height)
+        val visible = last - first + 1
+        val paragraphStart = TextUtils.lastIndexOf(text, '\n', (layout.getLineStart(first) - 1).coerceAtLeast(0)) + 1
+        val paragraphEnd = TextUtils.indexOf(text, '\n', layout.getLineEnd(last).coerceAtMost(text.length))
+        val firstLine = layout.getLineForOffset(paragraphStart)
+        val lastLine = layout.getLineForOffset(if (paragraphEnd < 0) text.length else paragraphEnd)
+        return lastLine - firstLine + 1 > visible * BIG_PARAGRAPH_SCREENS
     }
 
     /** Nové rozložení (nebo nově připojený text): sledovače změn znovu přes [ShiftFilter]. */
@@ -140,7 +244,7 @@ internal class NoteEditText(context: Context) : EditText(context) {
         val current = layout ?: return
         if (current === filteredLayout) return
         val spannable = text ?: return
-        ShiftFilter.install(spannable)
+        ShiftFilter.install(spannable, quietChanges)
         filteredLayout = current
     }
 
@@ -326,6 +430,13 @@ internal fun EditorField(
     val scope = rememberCoroutineScope()
     var editor by remember(source) { mutableStateOf<NoteEditText?>(null) }
     var attached by remember(source) { mutableStateOf(false) }
+
+    // Při vkládání po částech je pole vidět (čtení a posun, bez vstupu), jakmile je v něm místo,
+    // kam se otevírá ([EARLY_SHOW_CHARS] za ním).
+    var shownEarly by remember(source) { mutableStateOf(false) }
+    val ready = attached || shownEarly
+    val currentJumpTo by rememberUpdatedState(jumpTo)
+    val currentRestore by rememberUpdatedState(restoreAnchor)
     var headerOffset by remember { mutableIntStateOf(0) }
     var headerHeight by remember { mutableIntStateOf(0) }
     var zoom by remember { mutableStateOf<PreviewHit?>(null) }
@@ -353,6 +464,7 @@ internal fun EditorField(
             // Snímek s hláškou „Načítá se“ se vykreslí dřív, než sazba zabere hlavní vlákno.
             withFrameNanos { }
             awaitPosted(view) { attachText(view, source) }
+            view.filterShifts()
         }
         // Každé (i opakované, po změně souboru zvenku) načtení dlouhého textu se vkládá po částech.
         snapshotFlow { source.filling }.collect { filling ->
@@ -360,11 +472,18 @@ internal fun EditorField(
                 attached = false
                 // Do vložení celého textu pole vstup nepřijímá: bez fokusu a s ním bez klávesnice.
                 setAcceptsInput(view, false)
-                fillInChunks(source)
+                val target = (currentJumpTo ?: currentRestore ?: 0).coerceAtLeast(0)
+                fillInChunks(view, source) {
+                    if (!shownEarly && source.filledLength >= target + EARLY_SHOW_CHARS) {
+                        shownEarly = true
+                        Log.i(LOG_TAG, "text vidět během vkládání (${source.filledLength} znaků v poli)")
+                    }
+                }
             }
             setAcceptsInput(view, true)
             attached = true
             view.decorator?.onAttached()
+            focusPendingTap(view, source)
         }
     }
     // Zvýraznění, hledání a kurzor (náhledy na řádku kurzoru se skryjí) do pole.
@@ -381,23 +500,23 @@ internal fun EditorField(
         snapshotFlow { source.selection }.collect { decorator.onSelection() }
     }
     LaunchedEffect(editor, headerHeight) { editor?.let { setHeader(it, headerHeight) } }
-    // Pole je vidět až s celým textem (do té doby „Načítá se“) a ne ve čtení.
-    LaunchedEffect(hidden, attached, editor) {
-        editor?.visibility = if (hidden || !attached) View.INVISIBLE else View.VISIBLE
+    // Pole je vidět s textem v místě otevření (do té doby „Načítá se“) a ne ve čtení.
+    LaunchedEffect(hidden, ready, editor) {
+        editor?.visibility = if (hidden || !ready) View.INVISIBLE else View.VISIBLE
     }
     // Skok na pozici (hledání, osnova, odkaz na nadpis): řádek do třetiny okna.
-    LaunchedEffect(jumpTo, attached) {
+    LaunchedEffect(jumpTo, ready) {
         val target = jumpTo ?: return@LaunchedEffect
         val view = editor ?: return@LaunchedEffect
-        if (!attached) return@LaunchedEffect
+        if (!ready) return@LaunchedEffect
         awaitSettled(view)
         scrollToOffset(view, target, 0.3f)
         currentActions.onJumpConsumed()
     }
     // Obnovení posunu po otočení nebo po návratu k poznámce.
-    LaunchedEffect(attached) {
+    LaunchedEffect(ready) {
         val view = editor ?: return@LaunchedEffect
-        if (!attached || restoreAnchor == null || jumpTo != null) return@LaunchedEffect
+        if (!ready || restoreAnchor == null || jumpTo != null) return@LaunchedEffect
         awaitSettled(view)
         scrollToOffset(view, restoreAnchor, 0f)
     }
@@ -427,6 +546,7 @@ internal fun EditorField(
                         val faces = FieldFaces(context)
                         val decorator = FieldDecorator(view, source, faces, LineLook(context.resources.displayMetrics.density), scope)
                         view.decorator = decorator
+                        view.quietChanges = { source.appending }
                         setUp(
                             view = view,
                             source = source,
@@ -487,7 +607,7 @@ internal fun EditorField(
             )
         }
         // Panel vlastností nad prvním řádkem, posouvá se s textem (místo pro něj drží [HeaderSpan]).
-        if (attached && !hidden) {
+        if (ready && !hidden) {
             Box(
                 Modifier
                     .widthIn(max = MAX_TEXT_WIDTH)
@@ -502,13 +622,9 @@ internal fun EditorField(
             }
         }
         if (!attached && !hidden) {
-            val percent = (source.fillProgress * 100).toInt().coerceIn(0, 100)
-            Text(
-                text = stringResource(R.string.editor_loading) + if (percent > 0) " $percent %" else "",
-                color = palette.muted,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.align(Alignment.Center).padding(16.dp),
-            )
+            // Text už je vidět: průběh dole u okraje, jinak uprostřed prázdného pole.
+            val placement = if (shownEarly) Modifier.align(Alignment.BottomCenter).background(palette.bg) else Modifier.align(Alignment.Center)
+            LoadingProgress(source, palette.muted, placement)
         }
     }
     zoom?.let { hit ->
@@ -520,6 +636,18 @@ internal fun EditorField(
             }
         ZoomDialog(bitmap = hit.bitmap.asImageBitmap(), description = zoomDescription + label, onDismiss = { zoom = null })
     }
+}
+
+/** „Načítá se poznámka… N %“: průběh čte jen tento prvek (překresluje se jen on). */
+@Composable
+private fun LoadingProgress(source: PlatformTextSource, color: Color, modifier: Modifier) {
+    val percent = (source.fillProgress * 100).toInt().coerceIn(0, 100)
+    Text(
+        text = stringResource(R.string.editor_loading) + if (percent > 0) " $percent %" else "",
+        color = color,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = modifier.padding(16.dp),
+    )
 }
 
 /** Místo pro panel vlastností nad prvním řádkem a kurzor, který přes něj nesahá. */
@@ -643,7 +771,12 @@ private fun setUp(
                         val field = v as? TextView ?: return@post
                         if (field.layout == null || field.text !== shared) return@post
                         if (!field.hasFocus()) {
-                            if (!field.requestFocus()) return@post
+                            if (!field.requestFocus()) {
+                                // Během vkládání po částech pole vstup nepřijímá: klepnutí počká
+                                // na konec vkládání (jinak by klávesnice chtěla druhé klepnutí).
+                                if (source.filling) (field as? NoteEditText)?.pendingTap = field.getOffsetForPosition(x, y)
+                                return@post
+                            }
                             val offset = field.getOffsetForPosition(x, y)
                             if (offset >= 0) Selection.setSelection(shared, offset.coerceIn(0, shared.length))
                         }
@@ -661,7 +794,7 @@ private fun setUp(
  * Vkládá zbytek načteného textu do pole po částech: v každém snímku nejvýš [FILL_BUDGET_MS] ms,
  * velikost části podle naměřené rychlosti ([nextFillChunk]).
  */
-private suspend fun fillInChunks(source: PlatformTextSource) {
+private suspend fun fillInChunks(view: NoteEditText, source: PlatformTextSource, onFrame: () -> Unit) {
     val started = SystemClock.uptimeMillis()
     var chunk = FILL_FIRST_CHUNK
     var parts = 0
@@ -669,6 +802,8 @@ private suspend fun fillInChunks(source: PlatformTextSource) {
     var done = false
     while (!done) {
         withFrameNanos { }
+        // Nové rozložení (první část) dostane prostředníka sledovačů hned, ne až při kreslení.
+        view.filterShifts()
         val frameStart = System.nanoTime()
         do {
             val before = source.filledLength
@@ -679,11 +814,21 @@ private suspend fun fillInChunks(source: PlatformTextSource) {
             longest = max(longest, took / 1_000_000)
             chunk = nextFillChunk(chunk, source.filledLength - before, took)
         } while (!done && System.nanoTime() - frameStart < FILL_BUDGET_MS * 1_000_000)
+        onFrame()
     }
     Log.i(
         LOG_TAG,
         "text vložen po částech (${source.filledLength} znaků, $parts částí) za ${SystemClock.uptimeMillis() - started} ms, nejdelší část $longest ms",
     )
+}
+
+/** Klepnutí během vkládání po částech: po vložení celého textu kurzor na jeho místo a klávesnice. */
+private fun focusPendingTap(view: NoteEditText, source: PlatformTextSource) {
+    val offset = view.pendingTap
+    view.pendingTap = -1
+    if (offset < 0 || !view.isShown || !view.requestFocus()) return
+    Selection.setSelection(source.editable, offset.coerceIn(0, source.editable.length))
+    view.post { view.context.getSystemService(InputMethodManager::class.java)?.showSoftInput(view, 0) }
 }
 
 /** Zavře klávesnici okna a vezme poli fokus: stav klávesnice a fokusu je vždy v souladu. */
