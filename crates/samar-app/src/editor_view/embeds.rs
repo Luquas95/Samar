@@ -50,6 +50,8 @@ pub struct Embedded {
     pub text: String,
     /// Nadpis nebo blok z odkazu v poznámce není, ukazuje se celá poznámka.
     pub fragment_missing: bool,
+    /// Řádek souboru (od nuly), kterým `text` začíná (#281).
+    pub line: usize,
 }
 
 /// Dotaz na obsah embedu: zápis embedu a poznámka, ve které je (cesta ve vaultu, prázdná =
@@ -98,6 +100,10 @@ pub enum EmbedBody {
     /// Embed vede zpátky do poznámky nebo sekce, ve které už je (A → B → A).
     Cycle,
 }
+
+/// Text panelu embedu, který vede do cyklu (Live Preview i export, #281).
+pub const CYCLE_WARNING: &str =
+    "Embed vede zpátky do poznámky, ve které už je; obsah se neukazuje.";
 
 /// Jeden článek řetězu vnořených embedů: poznámka (cesta ve vaultu bez `.md`, malými
 /// písmeny) a sekce nebo blok. Podle řetězu se pozná cyklus; dvě poznámky se stejným názvem
@@ -152,30 +158,7 @@ pub fn is_cycle(chain: &[ChainLink], link: &ChainLink) -> bool {
 /// Zdroj, který se v panelu embedu vysází: bez frontmatteru, bez úvodního nadpisu, který už
 /// nese titulek panelu (`title`), a nejvýš [`MAX_SOURCE_LINES`] řádků (pak „…“).
 pub fn preview_source(text: &str, title: &str) -> String {
-    let mut lines: Vec<&str> = text.lines().collect();
-    if lines.first().is_some_and(|line| line.trim_end() == "---")
-        && let Some(end) = lines
-            .iter()
-            .skip(1)
-            .position(|line| matches!(line.trim_end(), "---" | "..."))
-    {
-        lines.drain(..end + 2);
-    }
-    fn drop_blank(lines: &mut Vec<&str>) {
-        while lines.first().is_some_and(|line| line.trim().is_empty()) {
-            lines.remove(0);
-        }
-    }
-    drop_blank(&mut lines);
-    let title = title.trim().to_lowercase();
-    if lines
-        .first()
-        .and_then(|line| heading_text(line.trim_end()))
-        .is_some_and(|heading| heading.to_lowercase() == title)
-    {
-        lines.remove(0);
-        drop_blank(&mut lines);
-    }
+    let (_, mut lines) = preview_lines(text, title);
     while lines.last().is_some_and(|line| line.trim().is_empty()) {
         lines.pop();
     }
@@ -186,6 +169,46 @@ pub fn preview_source(text: &str, title: &str) -> String {
         out.push_str("\n\n…");
     }
     out
+}
+
+/// Kolik řádků z `text` vynechá [`preview_source`] na začátku: řádek `n` náhledu je řádek
+/// `n + preview_offset` úryvku (#281, přepnutí úkolu v panelu ve zdrojové poznámce).
+pub fn preview_offset(text: &str, title: &str) -> usize {
+    preview_lines(text, title).0
+}
+
+/// Řádky úryvku bez frontmatteru, úvodních prázdných řádků a úvodního nadpisu s titulkem,
+/// a počet vynechaných řádků na začátku.
+fn preview_lines<'a>(text: &'a str, title: &str) -> (usize, Vec<&'a str>) {
+    let mut lines: Vec<&str> = text.lines().collect();
+    let mut skipped = 0;
+    if lines.first().is_some_and(|line| line.trim_end() == "---")
+        && let Some(end) = lines
+            .iter()
+            .skip(1)
+            .position(|line| matches!(line.trim_end(), "---" | "..."))
+    {
+        lines.drain(..end + 2);
+        skipped += end + 2;
+    }
+    fn drop_blank(lines: &mut Vec<&str>, skipped: &mut usize) {
+        while lines.first().is_some_and(|line| line.trim().is_empty()) {
+            lines.remove(0);
+            *skipped += 1;
+        }
+    }
+    drop_blank(&mut lines, &mut skipped);
+    let title = title.trim().to_lowercase();
+    if lines
+        .first()
+        .and_then(|line| heading_text(line.trim_end()))
+        .is_some_and(|heading| heading.to_lowercase() == title)
+    {
+        lines.remove(0);
+        skipped += 1;
+        drop_blank(&mut lines, &mut skipped);
+    }
+    (skipped, lines)
 }
 
 /// Text nadpisu ATX (`## Cíl ^id` → `Cíl`), nebo `None`, když řádek nadpis není.
@@ -482,6 +505,10 @@ mod tests {
         );
         // Jiný nadpis zůstane, oddělovač bez konce frontmatter není.
         assert_eq!(preview_source("## Cíl ^h1\ntext", "Cíl"), "text");
+        // Řádky náhledu se dají přepočítat na řádky úryvku (#281).
+        assert_eq!(preview_offset("## Cíl ^h1\n\ntext", "Cíl"), 2);
+        assert_eq!(preview_offset("---\na: 1\n---\n\n# X\ntext", "x"), 5);
+        assert_eq!(preview_offset("## Jiný\ntext", "Cíl"), 0);
         assert_eq!(preview_source("## Jiný\ntext", "Cíl"), "## Jiný\ntext");
         assert_eq!(preview_source("---\ntext", "x"), "---\ntext");
 
