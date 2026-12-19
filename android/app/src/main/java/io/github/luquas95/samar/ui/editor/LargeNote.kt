@@ -153,6 +153,28 @@ class EditHistory(private val maxEntries: Int = 500, private val mergeMillis: Lo
     /** Zaznamená úpravu: od [start] se [removed] změnilo na [inserted] v čase [now] (ms). */
     fun record(start: Int, removed: String, inserted: String, now: Long) {
         if (removed == inserted) return
+        // Klávesnice přepisuje rozepsané slovo i se znaky před kurzorem (oblast skládání začíná
+        // na začátku slova): `pisS` → `pisS5`. Společný začátek a konec se odřízne, krok je pak
+        // jen skutečná změna (vložené `5`) a sloučí se s předchozím psaním. Bez toho by takový
+        // krok začínal před minulým a Zpět by vrátil jen část psaní (první znak by zůstal).
+        val maxPrefix = minOf(removed.length, inserted.length)
+        var prefix = 0
+        while (prefix < maxPrefix && removed[prefix] == inserted[prefix]) prefix++
+        var suffix = 0
+        while (suffix < maxPrefix - prefix &&
+            removed[removed.length - 1 - suffix] == inserted[inserted.length - 1 - suffix]
+        ) {
+            suffix++
+        }
+        recordTrimmed(
+            start + prefix,
+            removed.substring(prefix, removed.length - suffix),
+            inserted.substring(prefix, inserted.length - suffix),
+            now,
+        )
+    }
+
+    private fun recordTrimmed(start: Int, removed: String, inserted: String, now: Long) {
         redoStack.clear()
         val last = undoStack.lastOrNull()
         if (last != null && mergeAllowed && canMerge(last, start, removed, inserted, now)) {

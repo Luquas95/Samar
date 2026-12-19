@@ -184,6 +184,21 @@ class LargeNoteTest {
     }
 
     @Test
+    fun recomposingWholeWordKeepsTypingInOneStep() {
+        // Klávesnice skládá celé slovo i se znaky před kurzorem: `pisS` → `pisS5` → `pisS5a`.
+        val doc = Doc("nadpis s")
+        doc.edit(6, 6, "S")
+        doc.edit(3, 7, "pisS5")
+        doc.edit(3, 8, "pisS5a")
+        assertEquals("nadpisS5a s", doc.text)
+        doc.undo()
+        assertEquals("nadpis s", doc.text)
+        assertFalse(doc.history.canUndo)
+        doc.redo()
+        assertEquals("nadpisS5a s", doc.text)
+    }
+
+    @Test
     fun backspaceInsideTypedTextMerges() {
         val doc = Doc("")
         doc.edit(0, 0, "abc")
