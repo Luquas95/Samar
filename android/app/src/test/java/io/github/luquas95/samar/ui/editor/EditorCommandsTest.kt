@@ -158,6 +158,26 @@ class EditorCommandsTest {
         assertEquals(snapshot.callouts.single().end + 2, callout.end)
     }
 
+    @Test
+    fun nestedCalloutHeaderGetsOwnIconRun() {
+        val text = "> [!note] Venku\n> > [!question] Uvnitř\n> > text"
+        val lines =
+            listOf(
+                LineInfo(0, block = "callout-header", callout = "note"),
+                LineInfo(1, block = "callout-body"),
+                LineInfo(2, block = "callout-body"),
+            )
+        val snapshot = HighlightSnapshot.from(text, HighlightResult(lines = lines))
+        val outer = snapshot.callouts.single { !it.nested }
+        assertEquals(0, outer.start)
+        assertEquals(text.length, outer.end)
+        val nested = snapshot.callouts.single { it.nested }
+        assertEquals("question", nested.kind)
+        assertEquals(text.indexOf("> > [!question]"), nested.start)
+        assertEquals(text.indexOf("\n> > text"), nested.end)
+        assertEquals(nested.end, nested.headerEnd)
+    }
+
     // --- Moduly vzorců a diagramů v plánu ---
 
     @Test

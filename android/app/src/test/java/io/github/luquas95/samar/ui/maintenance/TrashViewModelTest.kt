@@ -80,6 +80,20 @@ class TrashViewModelTest {
         }
 
     @Test
+    fun zpravaSeVezmeJenJednou() =
+        runTest(main.dispatcher) {
+            backend.restoredAs["projekty/a.md"] = "projekty/a 1.md"
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.restore(TrashItem("projekty/a.md"))
+            advanceUntilIdle()
+            // Obrazovka zprávu převezme a ukáže ve vlastní korutině; stav se vyprázdní.
+            assertEquals(TrashMessage.Restored("projekty/a 1.md", renamedFrom = "projekty/a.md"), vm.takeMessage())
+            assertNull(vm.state.value.message)
+            assertNull(vm.takeMessage())
+        }
+
+    @Test
     fun obnovaOhlasiCestuANacteZnovu() =
         runTest(main.dispatcher) {
             val vm = viewModel()

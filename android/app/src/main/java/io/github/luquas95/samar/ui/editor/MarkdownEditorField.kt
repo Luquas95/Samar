@@ -1,5 +1,6 @@
 package io.github.luquas95.samar.ui.editor
 
+import android.util.Log
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -53,7 +54,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -96,6 +103,12 @@ internal class EditorFieldActions(
     val onOpenLinkAtCursor: () -> Unit,
     val onJumpConsumed: () -> Unit,
     val onAnchorChanged: (offset: Int) -> Unit,
+    /** Velká poznámka: přepnout úkol na řádku (začátek řádku v textu, text řádku). */
+    val onToggleTaskLine: (lineStart: Int, line: String) -> Unit = { _, _ -> },
+    /** Velká poznámka: otevřít odkaz na řádku (text řádku, pozice v řádku). */
+    val onOpenLinkInLine: (line: String, offset: Int) -> Unit = { _, _ -> },
+    /** Holá adresa (velká poznámka). */
+    val onOpenUrl: (url: String) -> Unit = {},
 )
 
 /** Poměr výšky řádku k velikosti písma (Liberation Sans); upřesní se měřením rozložení. */
@@ -144,6 +157,9 @@ internal class SlotRatios {
         ratios[key] = measured
     }
 }
+
+/** Značka logcatu pro ladění sazby pole ([MarkdownEditorField]). */
+private const val LAYOUT_LOG_TAG = "SamarEditorLayout"
 
 /** Rezerva výšky místa náhledu nad změřenou výškou (zaokrouhlení výšky řádku), px na dp. */
 internal const val SLOT_RESERVE_DP = 4f
@@ -238,6 +254,8 @@ internal fun MarkdownEditorField(
     val palette = LocalSamarPalette.current
     val density = LocalDensity.current
     val styles = remember(palette) { MarkdownSpanStyles(palette) }
+    // Ikony calloutů (kreslí se na řádku titulku vpravo, [drawCalloutIcon]).
+    val calloutPainters = CalloutIcon.entries.associateWith { rememberVectorPainter(calloutIconVector(it)) }
     val ratios = remember { SlotRatios() }
     val marginPx = with(density) { (8f + SLOT_RESERVE_DP).dp.toPx() }
     // Výstup pole čte jen to, co kreslí: u velké poznámky nové zvýraznění pole znovu nesází.
@@ -330,6 +348,35 @@ internal fun MarkdownEditorField(
     suspend fun awaitLayout() {
         snapshotFlow { layout()?.takeIf { matches(it, plan.value) } }.filterNotNull().first()
         withFrameNanos { }
+    }
+
+    // Ladění sazby (`adb shell setprop log.tag.SamarEditorLayout DEBUG`, pak znovu otevřít poznámku):
+    // každá nová sazba textu pole se zapíše s počtem sazeb od poslední změny textu. Cíl: jedna
+    // sazba na změnu textu (druhá jen po novém zvýraznění s jinými styly). Bez nastavené značky
+    // se nic nesleduje.
+    val logLayouts = remember { Log.isLoggable(LAYOUT_LOG_TAG, Log.DEBUG) }
+    if (logLayouts) {
+        LaunchedEffect(state) {
+            // Změna textu se pozná z textu samotné sazby (porovnání s předchozí), ne z odděleného
+            // počítadla změn: jeho sběrač mohl doběhnout až po snímku s novou sazbou, takže sazba
+            // po změně se pak hlásila jako „2.“.
+            var last: TextLayoutResult? = null
+            var lastText: String? = null
+            var sinceChange = 0
+            while (true) {
+                withFrameNanos { }
+                val result = layout() ?: continue
+                if (result === last) continue
+                last = result
+                val text = result.layoutInput.text.text
+                if (text != lastText) {
+                    lastText = text
+                    sinceChange = 0
+                }
+                sinceChange++
+                Log.d(LAYOUT_LOG_TAG, "sazba: ${result.layoutInput.text.length} znaků, $sinceChange. od změny textu")
+            }
+        }
     }
 
     // Skok na řádek (z hledání, odkazu, Route.Editor.line).
@@ -437,8 +484,14 @@ internal fun MarkdownEditorField(
                                             val bottom = result.getLineBottom(result.getLineForOffset(last))
                                             if (bottom <= top) continue
                                             val color = styles.calloutColor(callout.kind)
-                                            drawRect(color = color.copy(alpha = 0.08f), topLeft = Offset(-gap, top), size = Size(size.width + gap, bottom - top))
-                                            drawRect(color = color, topLeft = Offset(-gap, top), size = Size(bar, bottom - top))
+                                            // Vnořený callout: jen ikona (pozadí a pruh kreslí vnější).
+                                            if (!callout.nested) {
+                                                drawRect(color = color.copy(alpha = 0.08f), topLeft = Offset(-gap, top), size = Size(size.width + gap, bottom - top))
+                                                drawRect(color = color, topLeft = Offset(-gap, top), size = Size(bar, bottom - top))
+                                            }
+                                            calloutPainters[calloutIcon(callout.kind)]?.let { painter ->
+                                                drawCalloutIcon(painter, color, result, s, size.width)
+                                            }
                                         }
                                     }.pointerInput(Unit) {
                                         awaitEachGesture {
@@ -510,6 +563,23 @@ internal fun MarkdownEditorField(
             // Místo pod textem, aby šel poslední řádek posunout výš než ke spodnímu okraji.
             Spacer(Modifier.height(with(density) { (viewport / 3).toDp() }))
         }
+    }
+}
+
+/**
+ * Ikona calloutu na řádku titulku (začíná na [headerStart] ve vykresleném textu) u pravého okraje
+ * pole ([fieldWidth]). Okraj pole se kvůli ní nemění: když titulek sahá až k ní, nekreslí se.
+ */
+private fun DrawScope.drawCalloutIcon(painter: Painter, color: Color, layout: TextLayoutResult, headerStart: Int, fieldWidth: Float) {
+    val line = layout.getLineForOffset(headerStart)
+    val top = layout.getLineTop(line)
+    val lineHeight = layout.getLineBottom(line) - top
+    val iconSize = min(18.dp.toPx(), lineHeight * 0.85f)
+    if (iconSize <= 0f) return
+    val left = fieldWidth - iconSize
+    if (layout.getLineRight(line) + 4.dp.toPx() > left) return
+    translate(left = left, top = top + (lineHeight - iconSize) / 2f) {
+        with(painter) { draw(Size(iconSize, iconSize), colorFilter = ColorFilter.tint(color)) }
     }
 }
 

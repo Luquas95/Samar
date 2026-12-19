@@ -168,4 +168,14 @@ class TrashViewModel(
     fun messageShown() {
         mutable.update { it.copy(message = null) }
     }
+
+    /** Vezme zprávu k ohlášení (jen jednou: další volání vrátí `null`, dokud nepřijde nová). */
+    fun takeMessage(): TrashMessage? {
+        var taken: TrashMessage? = null
+        mutable.update {
+            taken = it.message
+            it.copy(message = null)
+        }
+        return taken
+    }
 }

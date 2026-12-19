@@ -3,8 +3,21 @@ package io.github.luquas95.samar.ui.editor
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.State
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
@@ -66,10 +79,20 @@ internal class MarkdownSpanStyles(private val palette: SamarPalette) {
     val taskOpen = SpanStyle(color = palette.accent, fontWeight = FontWeight.Bold, fontFamily = code)
     val taskDone = SpanStyle(color = palette.muted, fontFamily = code)
 
-    // Vlastní stavy úkolů (jako Tasks v Obsidianu): rozpracovaný, zrušený, otázka.
+    // Vlastní stavy úkolů (jako Tasks v Obsidianu): rozpracovaný, zrušený, otázka, důležitý.
     val taskInProgress = SpanStyle(color = palette.warning, fontWeight = FontWeight.Bold, fontFamily = code)
     val taskCancelled = SpanStyle(color = palette.muted, fontFamily = code, textDecoration = TextDecoration.LineThrough)
-    val taskQuestion = SpanStyle(color = palette.error, fontWeight = FontWeight.Bold, fontFamily = code)
+
+    /** Otázka `[?]`: žlutá jako ve čtení (`input.task.task-question`), na bílé ztmavená. */
+    val taskQuestion =
+        SpanStyle(
+            color = Color(readableTextArgb(QUESTION_TASK_ARGB, palette.isDark).toInt()),
+            fontWeight = FontWeight.Bold,
+            fontFamily = code,
+        )
+
+    /** Důležitý `[!]`: barva chyby jako ve čtení (`input.task.task-important`). */
+    val taskImportant = SpanStyle(color = palette.error, fontWeight = FontWeight.Bold, fontFamily = code)
 
     /** Odkaz na neexistující poznámku: tlumený (Obsidian ho kreslí slaběji než platný). */
     val unresolvedLink = SpanStyle(color = palette.muted, textDecoration = TextDecoration.Underline)
@@ -79,7 +102,8 @@ internal class MarkdownSpanStyles(private val palette: SamarPalette) {
         when (status) {
             '/' -> taskInProgress
             '-' -> taskCancelled
-            '?', '!' -> taskQuestion
+            '?' -> taskQuestion
+            '!' -> taskImportant
             else -> if (checked) taskDone else taskOpen
         }
     val match = SpanStyle(background = palette.selection)
@@ -184,6 +208,9 @@ internal class MarkdownOutputTransformation(
 /** Nejvíc výskytů hledání, které se v holém textu velké poznámky zvýrazní. */
 private const val MAX_PLAIN_MATCHES = 2_000
 
+/** Barva otázky `[?]` ve čtení (`ReadingPage`, `input.task.task-question`). */
+private const val QUESTION_TASK_ARGB = 0xFFE5C07BL
+
 /**
  * Enter v seznamu, úkolu nebo citaci: pokračování prefixu (jako na desktopu). Je součástí stejné
  * úpravy jako nový řádek, takže ji „Vrátit“ vezme najednou s Enterem.
@@ -219,4 +246,23 @@ internal fun calloutColorOf(palette: SamarPalette, kind: String): Color =
         CalloutTone.ERROR -> palette.error
         CalloutTone.MUTED -> palette.muted
         CalloutTone.ACCENT -> palette.accent
+    }
+
+/** Obrázek ikony calloutu ([calloutIcon]); sada Material nemá všechny ikony Obsidianu. */
+@Suppress("DEPRECATION")
+internal fun calloutIconVector(icon: CalloutIcon): ImageVector =
+    when (icon) {
+        CalloutIcon.NOTE -> Icons.Filled.Edit
+        CalloutIcon.INFO -> Icons.Filled.Info
+        CalloutIcon.TIP -> Icons.Filled.Star
+        CalloutIcon.SUCCESS -> Icons.Filled.Done
+        CalloutIcon.QUESTION -> Icons.Filled.Search
+        CalloutIcon.WARNING -> Icons.Filled.Warning
+        CalloutIcon.FAILURE -> Icons.Filled.Close
+        CalloutIcon.DANGER -> Icons.Filled.Warning
+        CalloutIcon.BUG -> Icons.Filled.Build
+        CalloutIcon.EXAMPLE -> Icons.Filled.List
+        CalloutIcon.QUOTE -> Icons.Filled.MoreVert
+        CalloutIcon.TODO -> Icons.Filled.CheckCircle
+        CalloutIcon.ABSTRACT -> Icons.Filled.List
     }
