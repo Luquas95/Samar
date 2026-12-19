@@ -1169,6 +1169,19 @@ impl EditorState {
                     });
                     return;
                 }
+                // V Live Preview otevře prostý klik vykreslený odkaz mimo řádek s kurzorem;
+                // zdroj odkazu se upravuje kurzorem z klávesnice nebo klikem vedle (UX-07).
+                if kind == click::Kind::Single
+                    && !extend
+                    && let Some((span, source)) = self.tap_link(point)
+                {
+                    self.link_request = Some(LinkRequest {
+                        link: span.link,
+                        new_tab: false,
+                        source,
+                    });
+                    return;
+                }
                 let index = self.index_at(point);
                 // V režimu čtení se odkazy otvírají prostým klikem.
                 if self.mode() == EditorMode::Reading
@@ -2006,7 +2019,13 @@ impl EditorState {
         if line == self.editor.cursor().line {
             return None;
         }
-        self.link_at(index).map(|span| (span, String::new()))
+        // Klik vedle odkazu na konci řádku dá index uvnitř skryté syntaxe (`]]`): odkaz se
+        // otevře jen, když bod leží na jeho vykresleném textu.
+        let span = self.link_at(index)?;
+        self.range_rects(span.chars.start, span.chars.end)
+            .iter()
+            .any(|rect| rect.contains(point))
+            .then_some((span, String::new()))
     }
 
     /// Odkaz pod bodem (relativním k widgetu).
@@ -2462,6 +2481,40 @@ impl EditorState {
         }
     }
 
+    /// Čára přes přeškrtnutý text (`~~…~~`, `<s>`, `<del>`) ve viditelných řádcích: písmo
+    /// samo čáru nemá, barva `muted` by bez ní vypadala jako metadata (UX-09).
+    fn strike_decorations(&self, out: &mut Vec<Decor>) {
+        for run in self.buffer.layout_runs() {
+            if run.line_height < 2.0 {
+                continue;
+            }
+            let mut span: Option<(f32, f32)> = None;
+            let y = run.line_y - self.size * 0.3;
+            let mut flush = |span: &mut Option<(f32, f32)>| {
+                if let Some((left, right)) = span.take()
+                    && right - left > 0.5
+                {
+                    out.push(Decor::Rule(Rectangle::new(
+                        Point::new(left, y),
+                        Size::new(right - left, 1.0),
+                    )));
+                }
+            };
+            for glyph in run.glyphs {
+                // Skrytá syntaxe má nepatrnou šířku, čáru nepřeruší.
+                if glyph.metadata == super::syntax::STRIKE_META && glyph.font_size > 1.0 {
+                    let end = glyph.x + glyph.w;
+                    span = Some(span.map_or((glyph.x, end), |(left, right)| {
+                        (left.min(glyph.x), right.max(end))
+                    }));
+                } else if glyph.font_size > 1.0 {
+                    flush(&mut span);
+                }
+            }
+            flush(&mut span);
+        }
+    }
+
     /// Výsledek kontroly pravopisu.
     pub fn set_misspellings(&mut self, found: Vec<(usize, Range<usize>, String, Vec<String>)>) {
         self.misspellings = found;
@@ -2856,6 +2909,7 @@ impl EditorState {
         flush_code(&mut code_panel, &mut out);
         self.fold_decorations(&mut out);
         self.spelling_decorations(&mut out);
+        self.strike_decorations(&mut out);
         self.table_decorations(&mut out);
         self.inline_math_decorations(&mut out);
         out
