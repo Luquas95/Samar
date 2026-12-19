@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +33,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.OrphanHistory
@@ -46,22 +48,27 @@ internal fun TrashScreen(viewModel: TrashViewModel, onOpen: (String) -> Unit, on
     val resources by rememberUpdatedState(LocalResources.current)
     val currentOpen by rememberUpdatedState(onOpen)
 
+    // Hláška běží ve vlastní korutině obrazovky: převzetí zprávy ([TrashViewModel.takeMessage])
+    // změní `state.message`, a tím klíč tohoto efektu. Kdyby se snackbar ukazoval přímo v efektu,
+    // změna klíče by ho hned zrušila (hláška o obnově zmizela dřív, než se vykreslila).
+    val messageScope = rememberCoroutineScope()
     LaunchedEffect(state.message) {
-        val message = state.message ?: return@LaunchedEffect
-        viewModel.messageShown()
-        when (message) {
-            is TrashMessage.Restored -> {
-                val result =
-                    snackbar.showSnackbar(
-                        message =
-                            message.renamedFrom?.let { original ->
-                                resources.getString(R.string.maintenance_restored_renamed, message.path, original)
-                            } ?: resources.getString(R.string.maintenance_restored, message.path),
-                        actionLabel = if (message.path.endsWith(".md", ignoreCase = true)) resources.getString(R.string.maintenance_open) else null,
-                    )
-                if (result == SnackbarResult.ActionPerformed) currentOpen(message.path)
+        val message = viewModel.takeMessage() ?: return@LaunchedEffect
+        messageScope.launch {
+            when (message) {
+                is TrashMessage.Restored -> {
+                    val result =
+                        snackbar.showSnackbar(
+                            message =
+                                message.renamedFrom?.let { original ->
+                                    resources.getString(R.string.maintenance_restored_renamed, message.path, original)
+                                } ?: resources.getString(R.string.maintenance_restored, message.path),
+                            actionLabel = if (message.path.endsWith(".md", ignoreCase = true)) resources.getString(R.string.maintenance_open) else null,
+                        )
+                    if (result == SnackbarResult.ActionPerformed) currentOpen(message.path)
+                }
+                is TrashMessage.Failed -> snackbar.showSnackbar(message.text)
             }
-            is TrashMessage.Failed -> snackbar.showSnackbar(message.text)
         }
     }
 

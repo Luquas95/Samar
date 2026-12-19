@@ -74,6 +74,22 @@ class VaultPickerViewModelTest {
         }
 
     @Test
+    fun storedRecentPathsGetRealCase() =
+        runTest {
+            val stale = "$storage/documents/Stary"
+            val real = "$storage/Documents/Stary"
+            folders.real[stale] = real
+            history.addRecent(stale)
+            history.addRecent(vaultRoot)
+            history.setExpanded(stale, setOf("a"))
+            val model = viewModel()
+            model.onPermissionChecked(true)
+            assertEquals(listOf(vaultRoot, real), history.recent())
+            assertEquals(setOf("a"), history.expanded(real))
+            assertEquals(listOf(vaultRoot, real), model.uiState.value.recent.map { it.path })
+        }
+
+    @Test
     fun noAutoOpenWithoutPermission() =
         runTest {
             history.last = vaultRoot

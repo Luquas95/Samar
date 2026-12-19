@@ -57,6 +57,7 @@ class VaultPickerViewModel(
     val uiState: StateFlow<VaultPickerUiState> = state.asStateFlow()
 
     private var autoOpenTried = false
+    private var caseFixed = false
     private var browseJob: Job? = null
     private var noticeId = 0L
 
@@ -79,6 +80,43 @@ class VaultPickerViewModel(
         if (!granted) return
         if (previous != PermissionStatus.GRANTED) refreshBrowse()
         maybeAutoOpen()
+        fixStoredCase()
+    }
+
+    /**
+     * Uložené cesty (nedávné vaulty, procházená složka) se skutečnou velikostí písmen: starší verze
+     * mohla uložit třeba `…/documents/Vault` místo `…/Documents/Vault`. Jednou za život obrazovky,
+     * mimo hlavní vlákno ([LocalFolders.realPath]); pořadí nedávných i rozbalené složky zůstanou.
+     */
+    private fun fixStoredCase() {
+        if (caseFixed) return
+        caseFixed = true
+        viewModelScope.launch {
+            val recent = history.recent()
+            val fixed = recent.map { folders.realPath(it) }
+            if (fixed != recent) {
+                val last = history.last
+                for ((old, new) in recent.zip(fixed).reversed()) {
+                    if (old != new) {
+                        if (history.expanded(new).isEmpty()) history.setExpanded(new, history.expanded(old))
+                        history.removeRecent(old)
+                    }
+                    history.addRecent(new)
+                }
+                // removeRecent zapomene i naposledy otevřený vault: vrátit pod opravenou cestou
+                // (pokud ho mezitím nepřepsalo otevření vaultu).
+                val current = history.last
+                if (last != null && (current == null || current == last)) {
+                    history.last = fixed.getOrNull(recent.indexOf(last)) ?: last
+                }
+                state.update { it.copy(recent = loadRecent()) }
+            }
+            val browse = history.lastBrowse
+            if (browse != null) {
+                val real = folders.realPath(browse)
+                if (real != browse) history.lastBrowse = real
+            }
+        }
     }
 
     private fun maybeAutoOpen() {
@@ -100,7 +138,11 @@ class VaultPickerViewModel(
                 // Uloženou cestu (i starou, např. s malým `documents`) srovnat se skutečnou.
                 val real = folders.realPath(path)
                 val vault = session.open(real)
-                if (real != path) history.removeRecent(path)
+                if (real != path) {
+                    // Rozbalené složky stromu patří k cestě vaultu: převzít je pod skutečnou cestou.
+                    if (history.expanded(real).isEmpty()) history.setExpanded(real, history.expanded(path))
+                    history.removeRecent(path)
+                }
                 history.addRecent(vault.root)
                 history.last = vault.root
                 state.update { it.copy(opening = null, openedRoot = vault.root, recent = loadRecent()) }
