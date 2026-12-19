@@ -19,6 +19,7 @@ import android.text.style.CharacterStyle
 import android.text.style.LineBackgroundSpan
 import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
+import android.text.style.TabStopSpan
 import android.text.style.UpdateAppearance
 import android.text.style.UpdateLayout
 import android.widget.TextView
@@ -249,6 +250,23 @@ internal class PreviewSpan(val key: String, val heightPx: Int) :
  * Místo pro panel vlastností nad prvním řádkem: zvětší horní okraj prvního řádku o [heightPx].
  * Změna výšky panelu tak přesází jen první odstavec (změna okraje pole by přesázela celý text).
  */
+/**
+ * Zarážka tabulátoru odstavce na [index]-násobku [widthPx] (šířka [TAB_SPACES] mezer, jako
+ * desktop; odstavec dostane řadu [TAB_STOPS] zarážek). Android má
+ * jinak pevné zarážky po 20 px, takže odsazení tabulátorem je skoro neviditelné. Mění sazbu
+ * (`UpdateLayout`): přidání a odebrání přesází jen svůj odstavec.
+ */
+internal class TabSpan(val widthPx: Int, index: Int) :
+    TabStopSpan.Standard(widthPx * index),
+    UpdateLayout,
+    FieldSpan
+
+/** Šířka tabulátoru v mezerách (desktop: `TAB_WIDTH` editoru). */
+internal const val TAB_SPACES = 4
+
+/** Kolik zarážek dostane odstavec s tabulátorem ([TAB_SPACES] × 16 = 64 mezer, dál po 20 px). */
+internal const val TAB_STOPS = 16
+
 internal class HeaderSpan(val heightPx: Int) :
     LineHeightSpan,
     UpdateLayout,
