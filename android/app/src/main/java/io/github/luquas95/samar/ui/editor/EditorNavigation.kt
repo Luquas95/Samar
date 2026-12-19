@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
@@ -92,7 +93,13 @@ fun NavGraphBuilder.editorGraph(navController: NavHostController) {
             remember(navController, route.path) {
                 EditorNavigationActions(
                     back = { navController.popBackStack() },
-                    openNote = { path, line -> navController.navigate(Route.Editor(path, line)) },
+                    openNote = { path, line ->
+                        // Stejná poznámka už je nahoře (druhá událost téhož klepnutí, odkaz
+                        // doručený až po navigaci): podruhé ji do historie Zpět nedávat.
+                        val top = navController.currentBackStackEntry
+                        val sameOnTop = top != null && top.destination.hasRoute<Route.Editor>() && top.toRoute<Route.Editor>().path == path
+                        if (!sameOnTop) navController.navigate(Route.Editor(path, line))
+                    },
                     openTag = { tag -> navController.navigate(Route.Tags(tag)) },
                     openLinks = { path -> navController.navigate(Route.Links(path)) },
                     insertTemplate = { path -> navController.navigate(Route.InsertTemplate(path)) },

@@ -6,6 +6,7 @@ import io.github.luquas95.samar.core.RenderBlock
 import io.github.luquas95.samar.core.StyledSpan
 import io.github.luquas95.samar.core.TaskBox
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -132,6 +133,61 @@ class RenderPlanTest {
         assertEquals(11, plan.slots[0].anchor)
         assertEquals(listOf(PreviewItem.Formula("x", false), PreviewItem.Formula("y", false)), plan.slots[0].items)
         assertTrue(buildRenderPlan(text, base, 3, 3).slots.isEmpty())
+    }
+
+    @Test
+    fun selectionOnlyChangeReusesRunLists() {
+        // Pohyb kurzoru nepřepočítává úseky: plán s místy pro náhledy nese stejné seznamy.
+        val text = "hello world"
+        val base = buildTextPlan(text, snapshot(text, styles = listOf(StyleRun(6, 11, StyleKind.LINK, bold = false, italic = false))))
+        val a = withPreviewSlots(base, 0, 0)
+        val b = withPreviewSlots(base, 5, 5)
+        assertTrue(a.styles === b.styles)
+        assertEquals(a, b)
+    }
+
+    @Test
+    fun largeNoteIsPlain() {
+        assertTrue(shouldDecorate(1_000, 10))
+        assertFalse(shouldDecorate(PLAIN_TEXT_CHARS + 1, 0))
+        assertFalse(shouldDecorate(1_000, PLAIN_STYLE_RUNS + 1))
+        val text = "x".repeat(PLAIN_TEXT_CHARS + 1)
+        val styles = listOf(StyleRun(0, 1, StyleKind.LINK, bold = false, italic = false))
+        val math = listOf(MathRun(2, 5, "x"))
+        val plan = buildRenderPlan(text, snapshot(text, styles = styles, math = math), 0, 0)
+        assertFalse(plan.decorate)
+        // Úseky zůstanou pro klepnutí, náhledy ne.
+        assertEquals(styles, plan.styles)
+        assertTrue(plan.slots.isEmpty())
+        // Výstup pole nese jen délku a výskyty hledání.
+        val output = plan.forOutput()
+        assertTrue(output.styles.isEmpty())
+        assertEquals(plan.textLength, output.textLength)
+    }
+
+    @Test
+    fun plainOutputIgnoresNewHighlight() {
+        val text = "x".repeat(PLAIN_TEXT_CHARS + 1)
+        val before = buildRenderPlan(text, null, 0, 0).forOutput()
+        val after = buildRenderPlan(text, snapshot(text, styles = listOf(StyleRun(0, 1, StyleKind.LINK, bold = false, italic = false))), 0, 0).forOutput()
+        assertEquals(before, after)
+    }
+
+    @Test
+    fun unresolvedLinksShiftWithText() {
+        val base = HighlightSnapshot.from("a [[x]]", HighlightResult(), unresolved = listOf(MatchRun(2, 7)))
+        assertEquals(listOf(MatchRun(2, 7)), base.unresolved)
+        assertEquals(listOf(MatchRun(4, 9)), buildRenderPlan("XYa [[x]]", base, 0, 0).unresolved)
+    }
+
+    @Test
+    fun lightColorsBecomeReadable() {
+        // Žlutá #f9e2af na bílé → ztmavená na polovinu; na černé zůstane.
+        assertEquals(0xFF7C7157L, readableTextArgb(0xFFF9E2AFL, darkBackground = false))
+        assertEquals(0xFFF9E2AFL, readableTextArgb(0xFFF9E2AFL, darkBackground = true))
+        // Černá na černé zesvětlí, na bílé zůstane.
+        assertEquals(0xFF7F7F7FL, readableTextArgb(0xFF000000L, darkBackground = true))
+        assertEquals(0xFF000000L, readableTextArgb(0xFF000000L, darkBackground = false))
     }
 
     // --- Vložená místa ---

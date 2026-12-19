@@ -204,8 +204,9 @@ private fun copyToCache(context: android.content.Context, uri: Uri): File? =
         null
     }
 
-/** Text chyby jádra s radou ([hintOf]). */
+/** Text chyby jádra s radou ([hintOf]); chybějící soubor česky, ne syrovou hláškou systému. */
 private fun errorText(context: android.content.Context, error: SamarException): String {
+    if (isMissingFile(error)) return context.getString(R.string.editor_error_missing)
     val hint = hintOf(error)?.let { context.getString(it) }
     return if (hint == null) error.message.orEmpty() else "${error.message.orEmpty()} $hint"
 }
@@ -291,23 +292,33 @@ internal fun EditorScreen(
         runCommand(cmd)
     }
 
-    // Plán vykreslení: počítá se ze stavu textu, výběru, zvýraznění, hledání a výšek náhledů.
+    // Plán vykreslení ve dvou krocích: úseky zvýraznění posunuté na aktuální text (jen při změně
+    // textu, zvýraznění nebo hledání) a místa pro náhledy podle kurzoru (levné, při pohybu
+    // kurzoru se úseky nepřepočítávají a porovnání plánů projde stejné seznamy).
+    val textPlan =
+        remember(viewModel) {
+            derivedStateOf {
+                val text = viewModel.textState.text.toString()
+                val find = viewModel.find
+                val matches = if (find.open) findMatches(text, find.query, find.options) else emptyList()
+                buildTextPlan(
+                    text = text,
+                    snapshot = viewModel.highlight,
+                    matches = matches,
+                    currentMatch = if (find.current in matches.indices) find.current else -1,
+                )
+            }
+        }
     val plan =
         remember(viewModel, defaultPreviewHeight) {
             derivedStateOf(structuralEqualityPolicy()) {
-                val text = viewModel.textState.text.toString()
                 val selection = viewModel.textState.selection
-                val find = viewModel.find
-                val matches = if (find.open) findMatches(text, find.query, find.options) else emptyList()
-                buildRenderPlan(
-                    text = text,
-                    snapshot = viewModel.highlight,
+                withPreviewSlots(
+                    base = textPlan.value,
                     selStart = selection.min,
                     selEnd = selection.max,
                     heights = heights.toMap(),
                     defaultHeightPx = defaultPreviewHeight,
-                    matches = matches,
-                    currentMatch = if (find.current in matches.indices) find.current else -1,
                     diagrams = currentFeatures.mermaid,
                     formulas = currentFeatures.math,
                 )
@@ -412,6 +423,8 @@ internal fun EditorScreen(
             topBar = {
                 EditorTopBar(
                     title = noteTitle(viewModel.path),
+                    ready = ui.phase == EditorPhase.READY,
+                    failed = ui.phase == EditorPhase.FAILED,
                     save = ui.save,
                     conflict = ui.conflict != null,
                     reading = ui.reading,
@@ -589,6 +602,8 @@ private fun noteStatsOf(plan: RenderPlan, viewModel: EditorViewModel): NoteStats
 @Composable
 private fun EditorTopBar(
     title: String,
+    ready: Boolean,
+    failed: Boolean,
     save: SaveStatus,
     conflict: Boolean,
     reading: Boolean,
@@ -620,8 +635,11 @@ private fun EditorTopBar(
             title = {
                 Column {
                     Text(text = title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                    // Poznámka, která se neotevřela (jiné kódování, smazaná), není „Uložená“.
                     val status =
                         when {
+                            failed -> stringResource(R.string.editor_status_not_open)
+                            !ready -> stringResource(R.string.editor_loading)
                             conflict -> stringResource(R.string.editor_status_conflict)
                             save == SaveStatus.SAVING -> stringResource(R.string.editor_status_saving)
                             save == SaveStatus.UNSAVED -> stringResource(R.string.editor_status_unsaved)
@@ -630,12 +648,14 @@ private fun EditorTopBar(
                     Text(
                         text = status,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (conflict) palette.error else palette.muted,
+                        color = if (conflict || failed) palette.error else palette.muted,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
             },
             actions = {
+                // Bez načtené poznámky nemají čtení, hledání, informace ani nabídka smysl.
+                if (!ready) return@TopAppBar
                 // Přepínač úpravy ↔ čtení: ve čtení tužka (zpět k úpravám), v úpravách oko (číst).
                 IconButton(onClick = onReading) {
                     if (reading) {

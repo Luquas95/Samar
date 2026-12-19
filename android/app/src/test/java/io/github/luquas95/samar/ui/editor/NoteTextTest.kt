@@ -74,4 +74,21 @@ class NoteTextTest {
         assertEquals("A (konflikt s).md", conflictCopyPath("A.md", "s"))
         assertEquals("A", noteTitle("projekty/A.md"))
     }
+
+    @Test
+    fun newNoteFromLinkGoesToNewNotesFolder() {
+        assertEquals("Projekty/Nová.md", newNotePathIn("Nová", "Projekty"))
+        assertEquals("Nová.md", newNotePathIn("Nová", ""))
+        // Cíl se složkou zůstane, kde je.
+        assertEquals("jinde/Nová.md", newNotePathIn("jinde/Nová", "Projekty"))
+    }
+
+    @Test
+    fun findsWikilinksButNotEmbeds() {
+        val text = "a [[Cíl|alias]] b ![[obr.png]] [[Jiný#Nadpis]]"
+        assertEquals(
+            listOf(LinkCandidate(2, 15, "Cíl|alias"), LinkCandidate(31, 46, "Jiný#Nadpis")),
+            wikilinkCandidates(text),
+        )
+    }
 }

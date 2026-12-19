@@ -17,6 +17,7 @@ import io.github.luquas95.samar.core.CoreDates
 import io.github.luquas95.samar.core.EditorOptions
 import io.github.luquas95.samar.core.ErrorCode
 import io.github.luquas95.samar.core.ExternalState
+import io.github.luquas95.samar.core.HighlightResult
 import io.github.luquas95.samar.core.LinkTarget
 import io.github.luquas95.samar.core.NoteHeading
 import io.github.luquas95.samar.core.PropertiesResult
@@ -202,6 +203,12 @@ class EditorViewModel(
     private val embedCache = HashMap<String, String?>()
     private val noteTextCache = HashMap<String, String>()
 
+    /** Existuje cíl odkazu `[[…]]` (podle obsahu závorek)? Maže se s [embedCache]. */
+    private val linkCache = HashMap<String, Boolean>()
+
+    /** Otevírání odkazu (klepnutí); další klepnutí, než doběhne, se ignoruje (jinak dvě navigace). */
+    private var linkJob: Job? = null
+
     init {
         viewModelScope.launch { vaults.collect { onVault(it) } }
         viewModelScope.launch { snapshotFlow { textState.text.toString() }.collect { onTextChanged(it) } }
@@ -230,6 +237,7 @@ class EditorViewModel(
         backend = newBackend
         vaultRoot = repository.root
         embedCache.clear()
+        linkCache.clear()
         options = newBackend.editorOptions()
         val existing = controller
         if (existing != null) {
@@ -419,6 +427,7 @@ class EditorViewModel(
         val saver = controller ?: return
         if (!loaded || discarded) return
         embedCache.clear()
+        linkCache.clear()
         noteTextCache.clear()
         viewModelScope.launch {
             if (state.value.conflict != null) return@launch
@@ -459,14 +468,21 @@ class EditorViewModel(
         highlightRequests.trySend(Unit)
     }
 
-    /** Zvýraznění s debounce; při nepřetržitém psaní nejpozději po [HIGHLIGHT_MAX_WAIT_MS]. */
+    /**
+     * Zvýraznění s debounce; při nepřetržitém psaní nejpozději po [HIGHLIGHT_MAX_WAIT_MS]. Velká
+     * poznámka (kreslí se holá, [PLAIN_TEXT_CHARS]) se rozebírá řidčeji: zvýraznění tam slouží jen
+     * klepnutí na odkaz a zaškrtávátko.
+     */
     private suspend fun highlightWorker() {
         for (request in highlightRequests) {
+            val large = textState.text.length > PLAIN_TEXT_CHARS
+            val step = if (large) LARGE_HIGHLIGHT_DEBOUNCE_MS else HIGHLIGHT_DEBOUNCE_MS
+            val maxWait = if (large) LARGE_HIGHLIGHT_MAX_WAIT_MS else HIGHLIGHT_MAX_WAIT_MS
             var waited = 0L
             do {
-                delay(HIGHLIGHT_DEBOUNCE_MS)
-                waited += HIGHLIGHT_DEBOUNCE_MS
-            } while (highlightRequests.tryReceive().isSuccess && waited < HIGHLIGHT_MAX_WAIT_MS)
+                delay(step)
+                waited += step
+            } while (highlightRequests.tryReceive().isSuccess && waited < maxWait)
             runHighlight()
         }
     }
@@ -478,7 +494,9 @@ class EditorViewModel(
         try {
             val result = core.highlight(text)
             val embeds = resolveEmbeds(core, text)
-            highlight = HighlightSnapshot.from(text, result, embeds)
+            val unresolved = unresolvedLinks(core, text, result)
+            // Převod úseků (u velké poznámky desítky tisíc) mimo hlavní vlákno.
+            highlight = withContext(Dispatchers.Default) { HighlightSnapshot.from(text, result, embeds, unresolved) }
         } catch (error: SamarException) {
             // Bez zvýraznění jde psát dál; chyba jádra se ukáže jen jednou při prvním selhání.
             if (highlight == null) eventChannel.trySend(EditorEvent.Error(error))
@@ -491,9 +509,48 @@ class EditorViewModel(
         }
     }
 
+    /**
+     * Odkazy `[[…]]` (jen ty, které zvýrazňovač označil jako odkaz, ne v kódu), jejichž cíl ve
+     * vaultu neexistuje. Cíl se zjišťuje přes `linkAt` na samotném odkazu (ne na celém textu),
+     * s pamětí podle obsahu závorek a nejvýš [MAX_LINK_CHECKS] nových cílů najednou.
+     */
+    private suspend fun unresolvedLinks(core: EditorBackend, text: String, result: HighlightResult): List<MatchRun> {
+        if (text.length > PLAIN_TEXT_CHARS) return emptyList()
+        val candidates =
+            withContext(Dispatchers.Default) {
+                val covered = BooleanArray(text.length + 1)
+                for (span in result.spans) {
+                    if (span.style != StyleKind.LINK.wire) continue
+                    for (i in span.start.coerceAtLeast(0) until span.end.coerceAtMost(text.length)) covered[i] = true
+                }
+                wikilinkCandidates(text).filter { covered[(it.start + 2).coerceAtMost(text.length)] }
+            }
+        var checks = 0
+        val out = ArrayList<MatchRun>()
+        for (candidate in candidates) {
+            val exists =
+                linkCache[candidate.target] ?: run {
+                    if (checks >= MAX_LINK_CHECKS) return@run null
+                    checks++
+                    val target =
+                        try {
+                            core.linkAt(path, "[[${candidate.target}]]", 2)
+                        } catch (error: SamarException) {
+                            null
+                        }
+                    // Neznámý výsledek (chyba, není odkaz) se bere jako existující: nic se nezvýrazní.
+                    val value = target == null || target.external || target.resolved != null
+                    linkCache[candidate.target] = value
+                    value
+                }
+            if (exists == false) out += MatchRun(candidate.start, candidate.end)
+        }
+        return out
+    }
+
     /** Cesty vložených obrázků přes `linkAt` (s pamětí podle cíle odkazu). */
     private suspend fun resolveEmbeds(core: EditorBackend, text: String): List<EmbedRun> =
-        embedCandidates(text).take(MAX_EMBEDS).mapNotNull { candidate ->
+        withContext(Dispatchers.Default) { embedCandidates(text) }.take(MAX_EMBEDS).mapNotNull { candidate ->
             val resolved =
                 if (embedCache.containsKey(candidate.target)) {
                     embedCache[candidate.target]
@@ -576,8 +633,8 @@ class EditorViewModel(
     /** Klepnutí na odkaz: poznámka → editor, web → prohlížeč, neexistující cíl → nabídka založení. */
     fun openLinkAt(offset: Int) {
         val core = backend ?: return
-        if (!loaded) return
-        viewModelScope.launch {
+        if (!loaded || linkJob?.isActive == true) return
+        linkJob = viewModelScope.launch {
             val text = currentText
             val target =
                 try {
@@ -596,8 +653,8 @@ class EditorViewModel(
      */
     private fun openLinkSource(source: String, offset: Int) {
         val core = backend ?: return
-        if (!loaded) return
-        viewModelScope.launch {
+        if (!loaded || linkJob?.isActive == true) return
+        linkJob = viewModelScope.launch {
             val target =
                 try {
                     core.linkAt(path, source, offset)
@@ -615,7 +672,17 @@ class EditorViewModel(
         val resolved = target.resolved
         when {
             target.external -> eventChannel.trySend(EditorEvent.OpenUrl(target.target))
-            resolved == null -> state.update { it.copy(pendingCreate = newNotePath(target.target, path)) }
+            resolved == null -> {
+                // Cíl bez složky vznikne podle umístění nových poznámek (`[new-notes]`), jako
+                // tlačítko Nová poznámka; bez odpovědi jádra vedle zdrojové poznámky.
+                val folder =
+                    try {
+                        core.newNoteFolder(path)
+                    } catch (error: SamarException) {
+                        path.substringBeforeLast('/', "")
+                    }
+                state.update { it.copy(pendingCreate = newNotePathIn(target.target, folder)) }
+            }
             resolved == path -> {
                 // Odkaz na nadpis nebo blok v téže poznámce: jen posun.
                 val line = targetLine(text, target.heading, target.block) ?: return
@@ -1157,6 +1224,9 @@ class EditorViewModel(
         const val DEFAULT_READING_COLOR = 0xFF00AA00.toInt()
         const val HIGHLIGHT_DEBOUNCE_MS = 150L
         const val HIGHLIGHT_MAX_WAIT_MS = 600L
+        const val LARGE_HIGHLIGHT_DEBOUNCE_MS = 600L
+        const val LARGE_HIGHLIGHT_MAX_WAIT_MS = 3_000L
+        const val MAX_LINK_CHECKS = 200
         const val COMPLETION_DELAY_MS = 120L
         const val MAX_SUGGESTIONS = 20
         const val MAX_EMBEDS = 50

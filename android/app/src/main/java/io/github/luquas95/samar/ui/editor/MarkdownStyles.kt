@@ -65,6 +65,23 @@ internal class MarkdownSpanStyles(private val palette: SamarPalette) {
     val tag = SpanStyle(color = palette.accent)
     val taskOpen = SpanStyle(color = palette.accent, fontWeight = FontWeight.Bold, fontFamily = code)
     val taskDone = SpanStyle(color = palette.muted, fontFamily = code)
+
+    // Vlastní stavy úkolů (jako Tasks v Obsidianu): rozpracovaný, zrušený, otázka.
+    val taskInProgress = SpanStyle(color = palette.warning, fontWeight = FontWeight.Bold, fontFamily = code)
+    val taskCancelled = SpanStyle(color = palette.muted, fontFamily = code, textDecoration = TextDecoration.LineThrough)
+    val taskQuestion = SpanStyle(color = palette.error, fontWeight = FontWeight.Bold, fontFamily = code)
+
+    /** Odkaz na neexistující poznámku: tlumený (Obsidian ho kreslí slaběji než platný). */
+    val unresolvedLink = SpanStyle(color = palette.muted, textDecoration = TextDecoration.Underline)
+
+    /** Styl zaškrtávátka podle znaku stavu [status] (`x`, ` `, `/`, `-`, `?`…). */
+    fun task(status: Char, checked: Boolean): SpanStyle =
+        when (status) {
+            '/' -> taskInProgress
+            '-' -> taskCancelled
+            '?', '!' -> taskQuestion
+            else -> if (checked) taskDone else taskOpen
+        }
     val match = SpanStyle(background = palette.selection)
     val currentMatch = SpanStyle(background = palette.accent, color = palette.bg)
     private val defaultFill = SpanStyle(background = palette.highlight.yellow)
@@ -81,7 +98,8 @@ internal class MarkdownSpanStyles(private val palette: SamarPalette) {
 
     fun fill(argb: Long?): SpanStyle = if (argb == null) defaultFill else SpanStyle(background = Color(argb.toInt()))
 
-    fun tint(argb: Long): SpanStyle = SpanStyle(color = Color(argb.toInt()))
+    /** Barva textu z `<span style="color:…">`, upravená na čitelnou v tématu ([readableTextArgb]). */
+    fun tint(argb: Long): SpanStyle = SpanStyle(color = Color(readableTextArgb(argb, palette.isDark).toInt()))
 
     /** Barva pruhu a titulku calloutu podle druhu (jako desktop, [calloutTone]). */
     fun calloutColor(kind: String): Color = calloutColorOf(palette, kind)
@@ -103,7 +121,9 @@ private fun TextFieldBuffer.styleRange(style: SpanStyle, start: Int, end: Int, o
 /**
  * Zobrazení textu poznámky: styly z [plan] (čte se ze stavu, takže se pole překreslí při novém
  * zvýraznění i bez změny textu) a místa pro náhledy pod řádky. Poznámka se nemění, jen to, co
- * pole kreslí. [placeholderStyle] dá znaku nulové šířky místa výšku jeho náhledu.
+ * pole kreslí. [placeholderStyle] dá znaku nulové šířky místa výšku jeho náhledu. [plan] má být
+ * [RenderPlan.forOutput]: holý plán velké poznámky ([RenderPlan.decorate] = `false`) přidá jen
+ * výskyty hledání.
  */
 internal class MarkdownOutputTransformation(
     private val plan: State<RenderPlan>,
@@ -114,6 +134,16 @@ internal class MarkdownOutputTransformation(
         val current = plan.value
         // Plán je odvozený ze stejného stavu jako text; nesouhlasí jen během přechodu (jeden snímek).
         if (current.textLength != length) return
+        if (!current.decorate) {
+            // Velká poznámka: bez zvýraznění (sazba tisíců úseků by při každém znaku trvala
+            // sekundy), jen výskyty hledání, a to v rozumném počtu.
+            if (current.matches.size > MAX_PLAIN_MATCHES) return
+            val none = PreviewOffsets(IntArray(0))
+            current.matches.forEachIndexed { index, match ->
+                styleRange(if (index == current.currentMatch) styles.currentMatch else styles.match, match.start, match.end, none)
+            }
+            return
+        }
         val slots = current.slots
         if (slots.any { it.anchor !in 0..length }) return
         for (index in slots.indices.reversed()) {
@@ -134,7 +164,13 @@ internal class MarkdownOutputTransformation(
         for (fill in current.fills) styleRange(styles.fill(fill.argb), fill.start, fill.end, offsets)
         for (tint in current.tints) tint.argb?.let { styleRange(styles.tint(it), tint.start, tint.end, offsets) }
         for (tag in current.tags) styleRange(styles.tag, tag.start, tag.end, offsets)
-        for (task in current.tasks) styleRange(if (task.checked) styles.taskDone else styles.taskOpen, task.start, task.end, offsets)
+        for (link in current.unresolved) styleRange(styles.unresolvedLink, link.start, link.end, offsets)
+        for (task in current.tasks) {
+            // Znak stavu je uprostřed `[?]`; vložená místa náhledů leží jen na koncích řádků.
+            val at = offsets.toTransformedStart(task.start) + 1
+            val status = if (at in 0 until length) charAt(at) else ' '
+            styleRange(styles.task(status, task.checked), task.start, task.end, offsets)
+        }
         current.matches.forEachIndexed { index, match ->
             styleRange(if (index == current.currentMatch) styles.currentMatch else styles.match, match.start, match.end, offsets)
         }
@@ -144,6 +180,9 @@ internal class MarkdownOutputTransformation(
         }
     }
 }
+
+/** Nejvíc výskytů hledání, které se v holém textu velké poznámky zvýrazní. */
+private const val MAX_PLAIN_MATCHES = 2_000
 
 /**
  * Enter v seznamu, úkolu nebo citaci: pokračování prefixu (jako na desktopu). Je součástí stejné
