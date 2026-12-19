@@ -126,6 +126,7 @@ pub(crate) fn line_numbers_setting() -> Setting {
 
 pub(crate) fn core_schema() -> Vec<Setting> {
     vec![
+        super::restore::restore_setting(),
         Setting {
             key: "homepage",
             section: "general",
@@ -969,10 +970,11 @@ impl Samar {
         }
         let mut item = column![
             self.label(setting.label, colors.fg),
+            // Vysvětlivka je souvislý text, ne metadata: barva `fg` a čitelná velikost (UX-27).
             text(format!("{} · {}", setting.description, setting.key))
                 .font(self.ui_font.font)
-                .size(size * 0.8)
-                .color(style::color(colors.muted)),
+                .size(style::small_size(size))
+                .color(style::color(colors.fg)),
             // Na úzkém displeji (telefon) se odkaz „Výchozí“ zalomí pod pole, jinak by byl uříznutý.
             controls.wrap().vertical_spacing(4.0),
         ]
@@ -1054,8 +1056,8 @@ impl Samar {
                 self.label(*label, colors.fg),
                 text(format!("{description} · {key}"))
                     .font(self.ui_font.font)
-                    .size(size * 0.8)
-                    .color(style::color(colors.muted)),
+                    .size(style::small_size(size))
+                    .color(style::color(colors.fg)),
                 editor,
                 self.link_small(
                     "Uložit",
@@ -1214,15 +1216,15 @@ impl Samar {
                     ))),
                 text(format!("{} · {}", manifest.description, manifest.id))
                     .font(self.ui_font.font)
-                    .size(size * 0.8)
-                    .color(style::color(colors.muted)),
+                    .size(style::small_size(size))
+                    .color(style::color(colors.fg)),
             ]
             .spacing(2);
             if !details.is_empty() {
                 item = item.push(
                     text(details.join(" · "))
                         .font(self.ui_font.font)
-                        .size(size * 0.8)
+                        .size(style::small_size(size))
                         .color(style::color(colors.muted)),
                 );
             }
