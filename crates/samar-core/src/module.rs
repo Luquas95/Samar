@@ -666,7 +666,7 @@ pub const BUILTIN: [Manifest; 48] = [
     ),
     builtin(
         ids::NOTE_COMPOSER,
-        "Skládání poznámek",
+        "Slučování a rozdělení poznámek",
         "Sloučit poznámky, extrahovat výběr, rozdělit poznámku (Note composer).",
         &[],
     ),
