@@ -279,6 +279,64 @@ blikání (~1 snímek na znak). Delší odstavec do zjednodušeného editoru nep
 přesazuje celý změněný odstavec a blok kreslení končí jen na konci řádku, takže jeden obří
 odstavec by sázel i kreslil celý stejně jako Compose.
 
+### Výkonnostní sestavení (`perf`): cena snímku běžného editoru a první klepnutí (2026-12-19)
+
+Měřeno na výkonnostním sestavení (Redmi Note 13 5G, HyperOS, 120 Hz), `dumpsys gfxinfo` s rozpadem
+`framestats` na fáze a profil `simpleperf record --app` (vzorkovací, s voláními).
+
+- **Pevná cena ~30 ms na snímek v poli Compose (#277).** Profil klidu s blikajícím kurzorem
+  (`Základy.md`, 1 400 znaků): 93 % hlavního vlákna je `TextFieldCoreModifierNode.draw →
+  Layout.draw → TextLine.drawRun`, tedy nové nahrání **celého textu** při každém bliknutí (kurzor
+  kreslí Compose ve stejném uzlu jako text a `TextAndroidCanvas` kreslí všechny řádky). Každý úsek
+  textu (řádek × rozpětí) navíc platí háčky písma HyperOS (`TextPaint.set → checkMiuiFont`,
+  `Paint.setTypeface → useMiuiVarFont`, čtení systémových vlastností), ~42 % času kreslení.
+  Snímek bliknutí: fáze draw 23,5 ms (UI vlákno 24,5 ms), GPU 6,5 ms. Druhý zdroj: kreslení
+  calloutů (`drawBehind` na poli) četlo plán, takže každé nové zvýraznění po znaku nahrálo celý
+  text ještě jednou (2 snímky na znak i v odstavci, kde kurzor nebliká).
+
+  Oprava (`MarkdownEditorField`): pole má vlastní vrstvu; kurzor kreslí `CursorLayer` ve vlastní
+  vrstvě (pole dostane nespecifikovaný štětec, takže kurzor nekreslí ani nebliká; bliká jako
+  Compose, 500 ms), callouty jsou ve vlastní vrstvě za textem. Bliknutí ani nové zvýraznění text
+  znovu nenahrávají. Kurzor tak může blikat u každé délky (mez `CURSOR_BLINK_MAX_CHARS` zrušena).
+
+  | Měření (p50 celého snímku; UI vlákno) | před | po |
+  |---|---|---|
+  | `Základy` klid s kurzorem, 10 s | 20 sn., 34 ms; UI 24,5 ms | 20 sn., 12 ms; UI 2,5 ms |
+  | `Základy` psaní 20 znaků po jednom | 43 sn., 30 ms (2 na znak) | 27 sn., 53 ms (1 na znak) |
+  | `Základy` 40 znaků naráz | 57 sn., 32 ms | 52 sn., 38 ms |
+  | `Základy` rolování | 5 ms | 5 ms |
+  | `Odstavec` (20 000 znaků) klid | 0 sn. (nebliká) | 20 sn., 14 ms; UI 4,3 ms |
+  | `Odstavec` psaní 20 po jednom | 42 sn., 53 ms | 26 sn., 61 ms |
+  | `Odstavec` 40 naráz | 45 sn., 81 ms | 48 sn., 53 ms |
+  | `Formátování` klid | 21 sn., 34 ms; UI 23,8 ms | 20 sn., 12 ms; UI 2,3 ms |
+  | `Formátování` psaní 20 po jednom | 45 sn., 32 ms | 25 sn., 40 ms |
+  | `Formátování` 40 naráz | 53 sn., 36 ms | 49 sn., 34 ms |
+  | `Formátování` rolování | 5 ms | 5 ms |
+
+  Bliknutí stojí na UI vlákně tolik co krok rolování (2,5 vs. 2–3 ms). Celý snímek bliknutí
+  (~12 ms) je delší kvůli vykreslení okna na RenderThread v klidu (bez dotyku nízké takty: všechny
+  jeho fáze 2–6× pomalejší než při rolování), ne kvůli práci aplikace. **Psaní cíl (< 12 ms)
+  nesplňuje:** znak dál stojí sazbu celého textu (`StaticLayout`, ~35 % cyklů na znak) a nahrání
+  celého textu (~31 %), obojí v Compose vždy pro celý text a s háčky písma HyperOS na každý úsek.
+  Zmizel jen zbytečný druhý snímek na znak (cykly hlavního vlákna na znak −22 %); delší hlavní
+  snímek v tabulce je stejná práce, dřív ředěná levnými druhými snímky. Další zrychlení psaní
+  znamená jiné pole pro běžný editor (sazba jen změněného odstavce a kreslení jen viditelných
+  řádků, jako `EditText` velké poznámky, psaní p50 8 ms), to je rozhodnutí pro ADR.
+- **Zjednodušený editor: první klepnutí dalo kurzor na začátek souboru.** Při klepnutí, které
+  pole zaostří, `Editor.onFocusChanged` vrátí předchozí výběr (obnovenou pozici, u nové poznámky 0)
+  a v tu chvíli vzniká `EditorInfo` pro klávesnici; kurzor na místo klepnutí dá pole až potom
+  (`onTouchUpEvent`). Klávesnice si po připojení kurzor srovnala podle své představy
+  (`InputConnection.setSelection(1)`, pak `(0)`, ~0,5 s po klepnutí, zachyceno zásobníkem
+  v logcatu) a psaní skončilo na začátku. Nastávalo jen někdy (ve 2 ze 6 pokusů, po předchozím
+  psaní v jiném poli). Oprava: posluchač dotyku dá u nezaostřeného pole kurzor na místo klepnutí
+  ještě před zaostřením; klávesnice pak srovnává na místo klepnutí. Bez klepnutí se nic nemění
+  (obnovená pozice zůstává).
+
+Ověřeno na telefonu (výkonnostní sestavení): první klepnutí 3 ze 3 na místě klepnutí (Deset tisíc
+po psaní v jiném poli, Dva tisíce a Deset tisíc hluboko po rolování), bez klepnutí obnovená pozice.
+Běžný editor bez regrese: zaškrtávátko (klávesnice se neotevře), odkaz při psaní, kurzor na místo
+klepnutí, callouty s ikonami, náhled vzorce, doplňování `[[`.
+
 Práce se dělí na **balík R** (Rust) a **balíky A–E** (Kotlin). Balíky vlastní **disjunktní
 soubory**, takže mohou běžet souběžně a jejich kód do sebe zapadne.
 
