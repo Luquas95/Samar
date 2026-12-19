@@ -65,10 +65,10 @@ impl Samar {
         // Odkaz mimo vault a soubor, který Samar nezobrazí, otevře systém (#215). Sem se
         // dostane jen klik nebo příkaz uživatele, nikdy obsah poznámky sám.
         if samar_md::is_external(&link.target) {
-            self.notice = Some(crate::system::open_url(&link.target).map_or_else(
-                |error| error,
-                |()| format!("Otevřeno v systému: {}", link.target),
-            ));
+            match crate::system::open_url(&link.target) {
+                Ok(()) => self.inform(format!("Otevřeno v systému: {}", link.target)),
+                Err(error) => self.notice = Some(error),
+            }
             return;
         }
         if crate::system::is_foreign_file(&link.target) {
@@ -118,10 +118,10 @@ impl Samar {
             self.notice = Some("Cíl odkazu v tomto vaultu neexistuje.".into());
             return;
         };
-        self.notice = Some(match crate::system::open_file(&path) {
-            Ok(()) => format!("Otevřeno v systému: {target}"),
-            Err(error) => error,
-        });
+        match crate::system::open_file(&path) {
+            Ok(()) => self.inform(format!("Otevřeno v systému: {target}")),
+            Err(error) => self.notice = Some(error),
+        }
     }
 
     /// Poznámky se změnily: obsah embedů se načte znovu, dosavadní zůstává vidět.

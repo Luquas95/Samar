@@ -154,7 +154,7 @@ impl Samar {
         plan: BulkPlan,
     ) {
         if plan.changes.is_empty() && plan.rename.is_none() && plan.created.is_empty() {
-            self.notice = Some("Žádná poznámka se nemění.".into());
+            self.inform("Žádná poznámka se nemění.");
             return;
         }
         self.notice = None;
@@ -265,7 +265,10 @@ impl Samar {
         self.settle_autosave();
         match result {
             Ok(notice) => {
-                self.notice = notice;
+                self.notice = None;
+                if let Some(notice) = notice {
+                    self.inform(notice);
+                }
                 match action {
                     BulkAction::RenameTag { new, .. } => {
                         self.meta.renaming = None;
@@ -287,9 +290,10 @@ impl Samar {
         };
         let result = workspace.undo_bulk(&mut self.editor);
         self.settle_autosave();
-        self.notice = Some(match result {
-            Ok(notice) | Err(notice) => notice,
-        });
+        match result {
+            Ok(notice) => self.inform(notice),
+            Err(error) => self.notice = Some(error),
+        }
         self.refresh_tags();
     }
 }

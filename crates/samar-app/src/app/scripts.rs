@@ -419,7 +419,7 @@ impl Samar {
                             chrono::Local::now().naive_local(),
                         ));
                     } else {
-                        self.notice = Some("Šablony jsou vypnuté (modul Šablony).".into());
+                        self.inform("Šablony jsou vypnuté (modul Šablony).");
                     }
                 }
                 Action::Command { id } => match super::keys::message(&id) {
