@@ -134,6 +134,13 @@ sealed interface EditorEvent {
     data class Error(val error: SamarException) : EditorEvent
 }
 
+/**
+ * Smí se ukázat doplňování? Jen u načtené poznámky, s kurzorem bez výběru a když pole má fokus
+ * (uživatel píše). Kurzor v odkazu bez fokusu (návrat Zpět, obnovená pozice) lištu návrhů neukáže.
+ */
+internal fun completionAllowed(loaded: Boolean, fieldFocused: Boolean, selection: TextRange): Boolean =
+    loaded && fieldFocused && selection.collapsed
+
 /** Úklid po zavření editoru (poslední uložení) běží mimo životnost ViewModelu. */
 internal object EditorPersistence {
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -209,6 +216,13 @@ class EditorViewModel(
 
     private var autosaveJob: Job? = null
     private var completionJob: Job? = null
+
+    /**
+     * Má pole editoru fokus (uživatel v něm píše)? Bez fokusu se doplňování neukazuje: kurzor,
+     * který zůstal v odkazu po návratu Zpět nebo po obnovení pozice, by jinak ukázal lištu
+     * návrhů a první Zpět by ji jen zavřel (vypadalo to jako poznámka v historii dvakrát).
+     */
+    private var fieldFocused = false
     private val highlightRequests = Channel<Unit>(Channel.CONFLATED)
     private var lastNoteJob: Job? = null
     private var readingJob: Job? = null
@@ -847,7 +861,7 @@ class EditorViewModel(
     private suspend fun computeCompletion() {
         val core = backend ?: return
         val selection = source.selection
-        if (!loaded || !selection.collapsed) {
+        if (!completionAllowed(loaded, fieldFocused, selection)) {
             state.update { it.copy(completion = null) }
             return
         }
@@ -868,7 +882,7 @@ class EditorViewModel(
             } catch (error: SamarException) {
                 emptyList()
             }
-        if (source.selection != selection || source.length != text.length) return
+        if (source.selection != selection || source.length != text.length || !fieldFocused) return
         state.update { it.copy(completion = if (items.isEmpty()) null else CompletionUi(completion, items)) }
     }
 
@@ -923,6 +937,13 @@ class EditorViewModel(
     fun dismissCompletion() {
         completionJob?.cancel()
         state.update { it.copy(completion = null) }
+    }
+
+    /** Pole editoru získalo nebo ztratilo fokus (obrazovka; i při odchodu z obrazovky). */
+    fun setFieldFocused(focused: Boolean) {
+        if (fieldFocused == focused) return
+        fieldFocused = focused
+        if (focused) scheduleCompletion() else dismissCompletion()
     }
 
     // --- Vlastnosti a informace ------------------------------------------------------------------

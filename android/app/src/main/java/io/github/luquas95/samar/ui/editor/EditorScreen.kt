@@ -51,6 +51,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -65,6 +66,7 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -396,11 +398,22 @@ internal fun EditorScreen(
         currentNavigation.back()
     }
 
-    BackHandler(enabled = ui.reading && !viewModel.find.open && ui.completion == null && !ui.outlineOpen) { viewModel.toggleReading() }
-    BackHandler(enabled = viewModel.find.open || ui.completion != null) {
-        if (ui.completion != null) viewModel.dismissCompletion() else viewModel.closeFind()
+    val backAction =
+        editorBackAction(
+            reading = ui.reading,
+            findOpen = viewModel.find.open,
+            completionShown = ui.completion != null,
+            outlineOpen = ui.outlineOpen,
+        )
+    BackHandler(enabled = backAction != EditorBackAction.NONE) {
+        when (backAction) {
+            EditorBackAction.DISMISS_COMPLETION -> viewModel.dismissCompletion()
+            EditorBackAction.CLOSE_FIND -> viewModel.closeFind()
+            EditorBackAction.LEAVE_READING -> viewModel.toggleReading()
+            EditorBackAction.LEAVE -> leave()
+            EditorBackAction.NONE -> Unit
+        }
     }
-    BackHandler(enabled = !ui.reading && !viewModel.find.open && ui.completion == null) { leave() }
 
     val actions =
         remember(viewModel) {
@@ -525,7 +538,9 @@ internal fun EditorScreen(
                                     )
                                 }
                             }
-                            EditorPhase.READY ->
+                            EditorPhase.READY -> {
+                                // Doplňování jen s fokusem pole; pole mizí (čtení, odchod): fokus pryč.
+                                DisposableEffect(viewModel) { onDispose { viewModel.setFieldFocused(false) } }
                                 MarkdownEditorField(
                                     state = viewModel.textState,
                                     plan = plan,
@@ -538,6 +553,7 @@ internal fun EditorScreen(
                                     wrapLines = viewModel.wrapLines,
                                     focusRequester = focusRequester,
                                     actions = actions,
+                                    modifier = Modifier.onFocusChanged { viewModel.setFieldFocused(it.hasFocus) },
                                     tasksEnabled = features.tasks,
                                     header = {
                                         if (features.properties) PropertiesPanel(
@@ -548,6 +564,7 @@ internal fun EditorScreen(
                                         )
                                     },
                                 )
+                            }
                         }
                     }
                     if (wide && ui.infoOpen) {
@@ -622,6 +639,35 @@ internal fun EditorScreen(
         )
     }
 }
+
+/** Co udělá systémové Zpět v editoru ([editorBackAction]). */
+internal enum class EditorBackAction {
+    /** Zavřít lištu návrhů doplňování (jen když pole má fokus, [completionAllowed]). */
+    DISMISS_COMPLETION,
+    CLOSE_FIND,
+
+    /** Z režimu čtení zpět do úprav. */
+    LEAVE_READING,
+
+    /** Odejít z editoru (uložit a vrátit se na předchozí obrazovku). */
+    LEAVE,
+
+    /** Zpět obslouží jiný prvek (osnova ve čtení má vlastní spodní panel). */
+    NONE,
+}
+
+/**
+ * Co udělá Zpět: nejdřív zavře návrhy nebo hledání, pak opustí čtení, jinak opustí editor.
+ * Odchod z poznámky tak nikdy nespotřebuje skrytý stav: lišta návrhů je vidět, jen když pole má
+ * fokus, jinak by Zpět jen zavřel návrhy a poznámka by vypadala, jako by byla v historii dvakrát.
+ */
+internal fun editorBackAction(reading: Boolean, findOpen: Boolean, completionShown: Boolean, outlineOpen: Boolean): EditorBackAction =
+    when {
+        completionShown -> EditorBackAction.DISMISS_COMPLETION
+        findOpen -> EditorBackAction.CLOSE_FIND
+        reading -> if (outlineOpen) EditorBackAction.NONE else EditorBackAction.LEAVE_READING
+        else -> EditorBackAction.LEAVE
+    }
 
 private fun noteStatsOf(plan: RenderPlan, viewModel: EditorViewModel): NoteStats =
     noteStats(viewModel.textState.text.toString(), plan.headings.size, plan.tasks)

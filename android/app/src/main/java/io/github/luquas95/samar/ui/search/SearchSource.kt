@@ -33,6 +33,12 @@ interface SearchSource {
 
     suspend fun search(query: String, limit: Int): List<SearchHit>
 
+    /**
+     * Srovná index s diskem (FFI `syncIndex`, totéž volá strom při návratu do aplikace a tažení
+     * dolů): najde poznámky založené, změněné nebo smazané mimo aplikaci.
+     */
+    suspend fun syncIndex() {}
+
     suspend fun backlinks(path: String): List<Backlink>
 
     suspend fun outgoingLinks(path: String): List<OutgoingLink>
@@ -75,6 +81,10 @@ class VaultSearchSource(private val vault: VaultRepository) : SearchSource {
     override suspend fun quickSwitch(query: String, limit: Int): List<SwitchHit> = vault.quickSwitch(query, limit)
 
     override suspend fun search(query: String, limit: Int): List<SearchHit> = vault.search(query, limit)
+
+    override suspend fun syncIndex() {
+        vault.syncIndex()
+    }
 
     override suspend fun backlinks(path: String): List<Backlink> = vault.backlinks(path)
 
