@@ -224,7 +224,7 @@ impl Samar {
             header = header.push(
                 container(
                     text(name)
-                        .size(size * 0.8)
+                        .size(style::small_size(size))
                         .color(style::color(colors.muted)),
                 )
                 .width(Length::FillPortion(1))
@@ -280,8 +280,8 @@ impl Samar {
         }
         body = body.push(
             text("Klik na den, číslo týdne nebo měsíc otevře (nebo založí) jeho poznámku.")
-                .size(size * 0.8)
-                .color(style::color(colors.muted)),
+                .size(style::small_size(size))
+                .color(style::color(colors.fg)),
         );
         body.into()
     }
