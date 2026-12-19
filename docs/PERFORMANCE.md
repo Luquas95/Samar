@@ -6,11 +6,11 @@ v režimu `--quick` (criterion), jeden stroj (7,6 GB RAM); čísla jsou orienta�
 | Cíl | Požadavek | Naměřeno | Stav |
 |---|---|---|---|
 | Studený start indexu (1000 poznámek) | < 300 ms | 4,4 ms (nezměněno), 52 ms (10 změn), 367 ms (sestavení od nuly, na pozadí) | splněno |
-| Psaní (10 000 řádků) | < 8 ms | rope: 1,1 µs (znak + drain); v aplikaci (update + stavový řádek + tvar kurzoru, bez kreslení): ~1–2 ms, viz [Psaní v aplikaci](#psaní-v-aplikaci-včetně-sazby-228); první pohyb myši po úpravě 6,7 ms (dřív 217 ms, #272); odstavec o 20 000 znacích 16–23 ms (tvar řádku v cosmic-text, #272) | splněno pro běžné řádky, dlouhý odstavec ne |
+| Psaní (10 000 řádků) | < 8 ms | rope: 1,1 µs (znak + drain); v aplikaci (update + stavový řádek + tvar kurzoru, bez kreslení): ~1–2 ms, viz [Psaní v aplikaci](#psaní-v-aplikaci-včetně-sazby-228); první pohyb myši po úpravě 6,7 ms (dřív 217 ms, #272); odstavec o 20 000 znacích ~10 ms na méně vytíženém stroji (16–23 ms na plně vytíženém), z toho ~7 ms tvar a rozvržení řádku v cosmic-text, viz [Rozpad stisku](#rozpad-stisku-v-odstavci-o-20-000-znacích-272) | splněno pro běžné řádky, dlouhý odstavec ne |
 | Fulltext (1000 poznámek) | < 50 ms | 1,8–2,9 ms (včetně překlepu) | splněno |
 | Otevření poznámky (jeden snímek) | < 16 ms | 200 řádků: parse 0,47 ms + zvýraznění 3,1 ms; sazba a kreslení v okně neměřeny | logika splněna, celý snímek neověřen |
 | Otevření poznámky 10 000 řádků | < 16 ms | první okno zvýraznění (400 řádků) 5,1 ms; zbytek po dávkách mimo první snímek; (celé zvýraznění najednou 140 ms, parse celé poznámky 326 ms) | splněno pro zvýraznění; parse běží mimo otevření editoru (index) |
-| Paměť v klidu | < 100 MB | release, testovací vault (38 poznámek), okno 1600×1000: 96 MB s domovským tabem, 100 MB po otevření a úpravě poznámky (z toho ~27 MB vlastní paměti, zbytek namapované knihovny a ovladač GPU); měřeno 2026-12-17 | na hraně |
+| Paměť v klidu | < 100 MB | release, testovací vault, headless Sway 1600×1000 se softwarovým OpenGL (llvmpipe): 111 MB s otevřenou poznámkou (dřív 115 MB), 117 MB po úpravě; z toho ~55 MB ovladač (LLVM, gallium a jeho halda), ~32 MB kód a data binárky, Rust na haldě ~1 MB; s kreslením přes tiny-skia 52–54 MB; viz [Paměť v klidu](#paměť-v-klidu-272); měřeno 2026-12-19 | splněno bez softwarového OpenGL, s ním ne |
 
 ## Co z toho plyne
 
@@ -179,15 +179,102 @@ bloku (`run_block`, `OnceLock` s koncem limitu), nekonečná smyčka se přeruš
 kontroluje přesnou hlášku i to, že chyba nemá řádek. Ostatní testy bloků mají limit 60 s, aby
 krátký skript na vytíženém stroji neselhal na čase.
 
+## Rozpad stisku v odstavci o 20 000 znacích (#272)
+
+Měřeno 2026-12-19, release, stejný stroj, méně vytížený než 2026-12-18 (souběžně běželo jen
+sestavení jiného projektu). Benchmark `typing_frame_cost` (50 opakování) a jednorázové měření
+úseků stisku přes `Instant` (30 stisků; měřicí kód se do repozitáře nedostal). Hodnoty ze dvou až
+tří běhů, rozptyl je velký.
+
+| Úsek stisku | ms | Kde |
+|---|---|---|
+| celý stisk (`update`) | 9,7–10,0 | |
+| model, přenos řádku do sazby (`set_text`) | 0,2 | náš kód |
+| rozbor řádku pro zvýraznění (`Highlighter::update_lazy`) | 0,6 | náš kód |
+| atributy řádku (`attrs_list`: 3 200 úseků přes `AttrsList::add_span`) | 1,3 | náš kód, čas je ve vkládání do `RangeMap` v cosmic-text |
+| tvar řádku (`ShapeLine::build`, cache slov naplněná) | 5,5–7,3 | cosmic-text |
+| z toho bidi (`BidiInfo::new` nad celým řádkem) | ~1–3 | cosmic-text |
+| z toho úseky zvýraznění v klíči cache slov | ~2,5–3 | cosmic-text |
+| rozvržení řádku (`layout`) | 0,9–1,0 | cosmic-text |
+
+- **Prověřeno a v pořádku (beze změny):** řádek se tvaruje jednou za stisk (`set_text`
+  a `set_attrs_list` jen zneplatní cache, tvar spočítá až `shape_until_cursor`); `unwrap_blocks`
+  a úklid cache slov stojí pod 0,01 ms; dvojí rozvržení ani nové sestavení celé sazby při stisku
+  nenastává; zvýrazňuje se jen změněný řádek; atributy jsou po úsecích, ne po znacích.
+  `Shaping::Basic` by nepomohl: s naším zvýrazněním je pomalejší (10–12 ms místo 6–9 ms), protože
+  pro každý znak hledá atributy v `RangeMap`.
+- **Cache slov (`shape-run-cache`) dlouhý řádek nezrychlí:** tvar s cache i bez ní vychází
+  stejně (5,5 ms bez, 5,9–7,3 ms s ní). Klíč cache pro každé slovo alokuje text, kopíruje
+  atributy a hashuje je; to stojí zhruba stejně jako tvarování krátkého slova. U běžných
+  řádků (10 000 řádků) šetří zhruba dvě třetiny tvaru (0,09 → 0,03 ms).
+- **Závěr:** sazba toho jednoho řádku v cosmic-text 0.15 stojí sama ~7 ms (tvar a rozvržení),
+  tedy skoro celý cíl 8 ms; s naším zvýrazněním (~2 ms) to je ~10 ms. Bez zásahu do knihovny
+  se do cíle nevejde. Benchmark vypisuje rozpad tvaru: „tvar s cache slov bez bidi“ (`ShapeSpan`
+  nad celým řádkem, tedy bez `BidiInfo::new`) a „tvar s cache slov bez zvýraznění“ (jen výchozí
+  atributy).
+- **Návrhy (zásah do cosmic-text, rozhodnutí o forku nebo příspěvku do knihovny):** přeskočit
+  `BidiInfo::new` u řádku bez znaků psaných zprava doleva (~1–3 ms), levnější klíč cache slov bez
+  alokace textu a kopie atributů (~2–3 ms), přírůstkové tvarování jen změněných slov (zbytek tvaru).
+  Bez zásahu do knihovny by šlo dlouhý odstavec rozdělit na víc sazebních řádků, to je ale změna
+  sazby (zalamování na hranicích, kurzor, výběr) a patří do vlastního ADR.
+
 ## Paměť
 
-Cíl < 100 MB v klidu se měří v běžící aplikaci (potřebuje okno, např. Sway):
+Cíl < 100 MB v klidu se měří v běžící aplikaci (potřebuje okno, např. headless Sway podle
+`CONTRIBUTING.md`), s oddělenou konfigurací a daty:
 
 ```sh
 cargo build --release -p samar-app
-S=$(mktemp -d); cp -r fixtures/vault $S/vault
-XDG_CONFIG_HOME=$S/config target/release/samar $S/vault/README.md &
-sleep 10; grep -E 'VmRSS|VmHWM' /proc/$!/status       # klidová a nejvyšší paměť
+S=$(mktemp -d); cp -r fixtures/vault $S/vault; cd $S
+HOME=$S/home XDG_CONFIG_HOME=$S/config XDG_DATA_HOME=$S/data XDG_CACHE_HOME=$S/cache \
+  XDG_STATE_HOME=$S/state "$OLDPWD"/target/release/samar $S/vault/README.md &
+sleep 12; grep -E 'VmRSS|VmHWM|RssAnon|RssFile' /proc/$!/status   # klidová a nejvyšší paměť
+# největší položky po mapováních (binárka, knihovny, [heap]):
+awk '/^[0-9a-f]+-/{n=($6==""?"[anon]":$6)} /^Rss:/{r[n]+=$2} END{for(n in r) print r[n], n}' \
+  /proc/$!/smaps | sort -rn | head -20
 ```
 
 Pro vault s 1000 poznámkami totéž s vaultem z benchmarku `cold_start`. Naměřené hodnoty patří do tabulky výše.
+
+### Paměť v klidu (#272)
+
+Měřeno 2026-12-19, release, headless Sway 1600×1000, testovací vault, otevřená `README.md`,
+12–14 s po startu. Před a po změně se střídavě spouštěly obě binárky, pět běhů každá.
+
+| | před | po |
+|---|---|---|
+| VmRSS (medián, rozsah) | 114,6 MB (113,8–115,3) | 111,0 MB (110,3–111,9) |
+| RssAnon | 34,3–34,9 MB | 32,1–32,3 MB |
+| po úpravě poznámky (psaní přes `wtype`) | 118,1 MB | 117,2 MB |
+
+Kde paměť je (po změně, `smaps`):
+
+| Položka | MB | Poznámka |
+|---|---|---|
+| kód a data binárky `samar` | 31–33 | jen stránky, na které se sáhlo; vliv má velikost binárky |
+| `libLLVM` + `libgallium` (Mesa) | ~40 | softwarové OpenGL (llvmpipe): headless Sway nemá GPU, wgpu kreslí přes něj |
+| `[heap]` | ~19,6 | skoro celé alokace v C (Mesa/llvmpipe); Rust na haldě po otevření vaultu a poznámky ~1 MB (měřeno počítacím alokátorem v testu) |
+| ostatní `[anon]` | ~4,4 | zásobníky vláken (26 vláken), arény alokátoru |
+| ostatní knihovny | ~10 | libc, libstdc++, Vulkan, X11, ICU, … |
+
+- **S kreslením přes tiny-skia** (`ICED_BACKEND=tiny-skia`, stejně dopadne `WGPU_BACKEND=vulkan`,
+  když Vulkan v headless Swayi nenajde zařízení) je VmRSS 52–54 MB: halda 2,6 MB, místo
+  ovladače 12,5 MB sdíleného snímku (`memfd:softbuffer`). Přes 100 MB se tedy aplikace dostane
+  jen se softwarovým OpenGL; se skutečnou GPU se paměť ovladače liší podle ovladače
+  a v izolovaném testu se změřit nedá.
+- **Opraveno:** vestavěné řezy Liberation Sans se registrovaly přes `FontSystem::load_font`
+  z Icedu, který data zkopíruje na haldu (`Cow::into_owned`, 1,6 MB, kvůli velikosti v samostatných
+  anonymních mapováních). Teď je `SystemFonts::load` přidá do databáze cosmic-textu přímo jako
+  odkaz na data v binárce (jen jednou, i když se volá opakovaně).
+- **Opraveno:** `SystemFonts` kvůli `resolve` načítal vlastní databázi `fontdb` se všemi
+  systémovými písmy, tedy druhé procházení všech souborů písem při startu (929 řezů, 43 ms na
+  tomto stroji) a druhý popis řezů v paměti (0,3 MB). Teď si pamatuje jen názvy rodin
+  z databáze cosmic-textu; `fontdb` 0.24 vypadl ze závislostí.
+- **Prověřeno, beze změny:** index (SQLite) ani syntect v klidu nic podstatného nedrží (Rust
+  na haldě ~1 MB, syntect se načte až u bloku kódu). Agresivní vracení paměti alokátorem
+  (`MALLOC_TRIM_THRESHOLD_=0`, `MALLOC_MMAP_THRESHOLD_=65536`) RSS nezměnilo, halda tedy
+  není nevrácená volná paměť.
+- **Návrhy:** binárka z profilu `dist` (LTO, jedna jednotka překladu) je menší, takže i méně
+  jejích stránek bude v paměti (neměřeno, sestavení je na tomto stroji paměťově náročné). Na
+  strojích bez GPU by tiny-skia místo wgpu přes llvmpipe ušetřil ~55 MB; volba vykreslovací
+  cesty je ale rozhodnutí o technologii (ADR), ne levná úprava.
