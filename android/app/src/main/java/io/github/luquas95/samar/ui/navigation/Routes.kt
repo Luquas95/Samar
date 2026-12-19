@@ -47,6 +47,9 @@ sealed interface Route {
 
     @Serializable data object Settings : Route
 
+    /** Podstránka Nastavení ([page] = `SettingsPage.wire`: `editor`, `files`, `templates`…). */
+    @Serializable data class SettingsPage(val page: String) : Route
+
     @Serializable data object Sync : Route
 
     /** Moduly (zapnutí a vypnutí, ADR 0009). */

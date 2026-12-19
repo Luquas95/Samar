@@ -40,10 +40,47 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.luquas95.samar.R
+import io.github.luquas95.samar.core.ModuleIds
 import io.github.luquas95.samar.core.ModuleInfo
 import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import kotlinx.coroutines.flow.map
+
+/** Texty modulů pro Android (MOD-1, MOD-4); klíč je id modulu z jádra. */
+internal object ModuleTexts {
+    private val DESCRIPTIONS: Map<String, Int> =
+        mapOf(
+            ModuleIds.WORD_COUNT to R.string.settings_module_desc_word_count,
+            ModuleIds.TASKS to R.string.settings_module_desc_tasks,
+            ModuleIds.TASK_VIEWS to R.string.settings_module_desc_task_views,
+            ModuleIds.TOC to R.string.settings_module_desc_toc,
+            ModuleIds.MATH to R.string.settings_module_desc_math,
+            ModuleIds.MERMAID to R.string.settings_module_desc_mermaid,
+            ModuleIds.OUTLINE to R.string.settings_module_desc_outline,
+            ModuleIds.PROPERTIES to R.string.settings_module_desc_properties,
+            ModuleIds.TAGS to R.string.settings_module_desc_tags,
+            ModuleIds.TABLES to R.string.settings_module_desc_tables,
+            ModuleIds.HIGHLIGHTR to R.string.settings_module_desc_highlightr,
+            ModuleIds.EDIT_TOOLBAR to R.string.settings_module_desc_edit_toolbar,
+            ModuleIds.TEMPLATES to R.string.settings_module_desc_templates,
+            ModuleIds.DAILY_NOTES to R.string.settings_module_desc_daily_notes,
+            ModuleIds.CALENDAR to R.string.settings_module_desc_calendar,
+            ModuleIds.HISTORY to R.string.settings_module_desc_history,
+            ModuleIds.SYNC to R.string.settings_module_desc_sync,
+            ModuleIds.EXPORT to R.string.settings_module_desc_export,
+        )
+
+    private val NAMES: Map<String, Int> = mapOf(ModuleIds.EDIT_TOOLBAR to R.string.settings_module_name_edit_toolbar)
+
+    /** Popis modulu pro Android, `null` = modul jen na desktopu (pak text jádra přes [clean]). */
+    fun description(id: String): Int? = DESCRIPTIONS[id]
+
+    fun name(id: String): Int? = NAMES[id]
+
+    /** Text jádra bez značek Markdownu (zpětné apostrofy) a zdvojených mezer. */
+    fun clean(text: String): String =
+        text.replace("`", "").replace(Regex(" {2,}"), " ").replace(" .", ".").replace(" ,", ",").trim()
+}
 
 /** Obrazovka Moduly ([io.github.luquas95.samar.ui.navigation.Route.Modules]). */
 @Composable
@@ -170,9 +207,14 @@ private fun ModuleRow(module: ModuleInfo, state: ModulesUiState, viewModel: Modu
         } else {
             stringResource(R.string.settings_modules_depends, module.depends.joinToString(", ") { state.nameOf(it) })
         }
-    val description = listOfNotNull(module.description.takeIf { it.isNotBlank() }, depends).joinToString("\n").ifEmpty { null }
+    // Popisy z jádra jsou psané pro desktop (pravý panel, zkratky, config.toml): moduly, které
+    // Android má, mají vlastní text, ostatním se aspoň odstraní značky Markdownu (MOD-1).
+    val android = ModuleTexts.description(module.id)
+    val text = if (android != null) stringResource(android) else ModuleTexts.clean(module.description)
+    val name = ModuleTexts.name(module.id)?.let { stringResource(it) } ?: module.name
+    val description = listOfNotNull(text.takeIf { it.isNotBlank() }, depends).joinToString("\n").ifEmpty { null }
     SwitchRow(
-        title = module.name,
+        title = name,
         description = description,
         checked = module.enabled,
         onCheckedChange = { viewModel.toggle(module.id, it) },

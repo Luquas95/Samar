@@ -15,6 +15,16 @@
     <string name="settings_section_templates">Šablony</string>
     <string name="settings_section_about">O aplikaci</string>
 
+    <!-- Rozcestník Nastavení (podstránky) -->
+    <string name="settings_page_appearance_desc">Téma: AMOLED, světlé, podle systému</string>
+    <string name="settings_page_vault_desc">Otevřený vault, index, přepnutí vaultu</string>
+    <string name="settings_page_editor_desc">Ukládání, odsazení, zalamování řádků</string>
+    <string name="settings_page_files_desc">Domovská poznámka, nové poznámky, přílohy</string>
+    <string name="settings_page_tasks_desc">Datum dokončení a zrušení, opakované úkoly</string>
+    <string name="settings_page_periodic_desc">Složky, názvy a šablony podle data</string>
+    <string name="settings_page_templates_desc">Složka šablon a výchozí šablona</string>
+    <string name="settings_page_about_desc">Verze a licence</string>
+
     <!-- Téma -->
     <string name="settings_theme_system">Podle systému</string>
     <string name="settings_theme_dark">AMOLED (tmavé)</string>
@@ -23,6 +33,11 @@
     <!-- Obecné prvky voleb -->
     <string name="settings_scope_vault">Uloží se do vaultu (platí na všech zařízeních)</string>
     <string name="settings_scope_device">Jen v tomto zařízení</string>
+    <string name="settings_scope_vault_all">Tyto volby se ukládají do vaultu a platí na všech zařízeních, i na počítači.</string>
+    <string name="settings_scope_device_all">Tyto volby platí jen v tomto zařízení.</string>
+    <string name="settings_preset_custom">Vlastní: %1$d</string>
+    <string name="settings_date_preview">Náhled: %1$s</string>
+    <string name="settings_date_preview_none">Náhled jen pro čísla (YYYY, MM, DD, WW); názvy měsíců a dnů se doplní až při vytvoření.</string>
     <string name="settings_overridden_by_vault">Nastavení vaultu tuto volbu přepisuje.</string>
     <string name="settings_reset_default">Vrátit výchozí</string>
     <string name="settings_error_range">Zadejte celé číslo od %1$d do %2$d.</string>
@@ -40,10 +55,18 @@
     <string name="settings_vault_switch_action">Přepnout</string>
 
     <!-- Editor -->
-    <string name="settings_editor_autosave">Automatické uložení (ms)</string>
-    <string name="settings_editor_autosave_desc">Za kolik milisekund po poslední úpravě se poznámka uloží (200–60000).</string>
+    <string name="settings_editor_autosave">Automatické uložení</string>
+    <string name="settings_editor_autosave_desc">Jak dlouho po poslední úpravě se poznámka uloží.</string>
+    <string name="settings_editor_autosave_500">Po půl sekundě</string>
+    <string name="settings_editor_autosave_1000">Po 1 sekundě</string>
+    <string name="settings_editor_autosave_2000">Po 2 sekundách</string>
+    <string name="settings_editor_autosave_5000">Po 5 sekundách</string>
+    <string name="settings_editor_autosave_30000">Po 30 sekundách</string>
     <string name="settings_editor_indent">Odsazení</string>
-    <string name="settings_editor_indent_desc">Kolik mezer vloží odsazení; 0 = tabulátor.</string>
+    <string name="settings_editor_indent_desc">Co vloží odsazení seznamu nebo řádku.</string>
+    <string name="settings_editor_indent_tab">Tabulátor</string>
+    <string name="settings_editor_indent_2">2 mezery</string>
+    <string name="settings_editor_indent_4">4 mezery</string>
     <string name="settings_editor_wrap">Zalamování řádků</string>
     <string name="settings_editor_wrap_desc">Dlouhé řádky, tabulky a bloky kódu se zalomí do šířky editoru. Vypnuté = řádky se nezalamují a text se posouvá i do strany.</string>
 
@@ -51,7 +74,7 @@
     <string name="settings_files_homepage">Domovská poznámka</string>
     <string name="settings_files_homepage_desc">Poznámka otevřená po otevření vaultu (cesta od kořene vaultu, .md lze vynechat). Neexistující poznámka se přeskočí.</string>
     <string name="settings_files_location">Nové poznámky</string>
-    <string name="settings_files_location_desc">Kam se zakládá nová poznámka nebo složka z tlačítka a nabídky. Nabídka složky ve stromu zakládá vždy v ní. Aktivní poznámka = naposledy otevřená. Nenastavené = podle Obsidianu (.obsidian/app.json), jinak kořen.</string>
+    <string name="settings_files_location_desc">Kam se zakládá nová poznámka nebo složka z tlačítka a nabídky. Nabídka složky ve stromu zakládá vždy v ní. Aktivní poznámka = naposledy otevřená. Nenastavené = podle nastavení Obsidianu ve vaultu, jinak kořen.</string>
     <string name="settings_files_location_root">Kořen vaultu</string>
     <string name="settings_files_location_current">Složka aktivní poznámky</string>
     <string name="settings_files_location_folder">Pevná složka</string>
@@ -76,19 +99,19 @@
     <string name="settings_daily_folder">Denní: složka</string>
     <string name="settings_daily_folder_desc">Složka denních poznámek od kořene vaultu (prázdné = kořen).</string>
     <string name="settings_daily_format">Denní: formát názvu</string>
-    <string name="settings_daily_format_desc">Datum ve formátu moment.js, např. YYYY-MM-DD nebo YYYY/MM/YYYY-MM-DD.</string>
+    <string name="settings_daily_format_desc">Název podle data: YYYY = rok, MM = měsíc, DD = den, lomítko = podsložka (YYYY/MM/YYYY-MM-DD). Stejně jako v Obsidianu.</string>
     <string name="settings_daily_template">Denní: šablona</string>
     <string name="settings_daily_template_desc">Šablona nové denní poznámky (prázdné = bez šablony).</string>
     <string name="settings_weekly_folder">Týdenní: složka</string>
     <string name="settings_weekly_folder_desc">Složka týdenních poznámek od kořene vaultu (prázdné = kořen).</string>
     <string name="settings_weekly_format">Týdenní: formát názvu</string>
-    <string name="settings_weekly_format_desc">Pondělí týdne ve formátu moment.js, např. GGGG-[W]WW.</string>
+    <string name="settings_weekly_format_desc">Název podle pondělí týdne: GGGG = rok týdne, WW = číslo týdne, text v [hranatých závorkách] zůstane (GGGG-[W]WW).</string>
     <string name="settings_weekly_template">Týdenní: šablona</string>
     <string name="settings_weekly_template_desc">Šablona nové týdenní poznámky (prázdné = bez šablony).</string>
     <string name="settings_monthly_folder">Měsíční: složka</string>
     <string name="settings_monthly_folder_desc">Složka měsíčních poznámek od kořene vaultu (prázdné = kořen).</string>
     <string name="settings_monthly_format">Měsíční: formát názvu</string>
-    <string name="settings_monthly_format_desc">První den měsíce ve formátu moment.js, např. YYYY-MM.</string>
+    <string name="settings_monthly_format_desc">Název podle prvního dne měsíce: YYYY = rok, MM = měsíc (YYYY-MM).</string>
     <string name="settings_monthly_template">Měsíční: šablona</string>
     <string name="settings_monthly_template_desc">Šablona nové měsíční poznámky (prázdné = bez šablony).</string>
 
@@ -184,12 +207,12 @@
     <string name="settings_sync_encrypt_desc">Obsah se před nahráním zašifruje heslem šifrování; názvy souborů zůstanou vidět. Všechna zařízení musí mít stejné heslo. Při jeho ztrátě nejdou soubory na serveru přečíst.</string>
     <string name="settings_sync_passphrase">Heslo šifrování (aspoň 8 znaků)</string>
     <string name="settings_sync_section_background">Na pozadí</string>
-    <string name="settings_sync_interval">Automaticky</string>
+    <string name="settings_sync_interval">Synchronizovat na pozadí</string>
     <string name="settings_sync_interval_off">Jen ručně</string>
     <string name="settings_sync_interval_minutes">%1$d min</string>
     <string name="settings_sync_interval_hours">%1$d h</string>
-    <string name="settings_sync_wifi_only">Jen přes Wi-Fi</string>
-    <string name="settings_sync_wifi_only_desc">Na pozadí jen v neměřené síti. Tlačítko „Synchronizovat teď“ funguje vždy.</string>
+    <string name="settings_sync_wifi_only">Jen v neměřené síti (Wi-Fi)</string>
+    <string name="settings_sync_wifi_only_desc">Na pozadí jen v síti bez omezení dat, obvykle Wi-Fi. Tlačítko „Synchronizovat teď“ funguje vždy.</string>
     <string name="settings_sync_secret_stored">Uloženo, nové heslo ho nahradí</string>
     <string name="settings_sync_secret_empty">Není uložené</string>
     <string name="settings_sync_secret_show">Ukázat</string>
@@ -220,8 +243,8 @@
     <string name="settings_modules_title">Moduly</string>
     <string name="settings_modules_open">Zapnout a vypnout moduly</string>
     <string name="settings_modules_desc">Funkce mimo jádro, které jde vypnout. Nastavení platí pro celý vault.</string>
-    <string name="settings_modules_enabled_count">Zapnuto: %1$d</string>
-    <string name="settings_modules_intro">Vypnutý modul se nevykresluje ani nenabízí. Volba se ukládá do nastavení vaultu (.samar/config.toml), takže platí i na desktopu.</string>
+    <string name="settings_modules_enabled_count">Zapnuto %1$d z %2$d</string>
+    <string name="settings_modules_intro">Vypnuté funkce zmizí z nabídek. Volba platí pro celý vault, i na počítači.</string>
     <string name="settings_modules_android">V aplikaci pro Android</string>
     <string name="settings_modules_desktop">Jen na desktopu</string>
     <string name="settings_modules_desktop_desc">Tyto funkce aplikace pro Android nemá. Přepnutí se projeví na desktopu se stejným vaultem.</string>
@@ -232,4 +255,26 @@
     <string name="settings_module_off">Modul %1$s je vypnutý.</string>
     <string name="settings_module_off_hint">Zapnout ho jde v Nastavení → Moduly.</string>
     <string name="settings_sync_module_off">Modul Synchronizace je vypnutý. Zapnout ho jde v Nastavení → Moduly.</string>
+
+    <!-- Názvy a popisy modulů v aplikaci pro Android (MOD-1, MOD-4). Jádro má texty pro desktop
+         (pravý panel, zkratky, config.toml); tady jsou pro telefon. Klíč = id modulu (- → _). -->
+    <string name="settings_module_name_edit_toolbar">Lišta formátování nad klávesnicí</string>
+    <string name="settings_module_desc_word_count">Počet slov a znaků v Informacích o poznámce (nabídka ⋮ v editoru).</string>
+    <string name="settings_module_desc_tasks">Úkoly v poznámkách: zaškrtnutí klepnutím, stavy, opakování, priorita a dotazy na úkoly.</string>
+    <string name="settings_module_desc_task_views">Obrazovka Úkoly: dnes, nadcházející, bez data, všechny otevřené a vlastní dotaz.</string>
+    <string name="settings_module_desc_toc">Blok toc s obsahem poznámky se vykreslí v režimu čtení.</string>
+    <string name="settings_module_desc_math">Vzorce LaTeX mezi znaky $ (na řádku) a $$ (samostatně) se vykreslí přímo v poznámce.</string>
+    <string name="settings_module_desc_mermaid">Diagramy v bloku kódu mermaid se vykreslí jako obrázek (vývojové, sekvenční, třídní, Gantt a další).</string>
+    <string name="settings_module_desc_outline">Osnova poznámky: nadpisy v horní liště editoru a ve čtení, klepnutím skok na nadpis.</string>
+    <string name="settings_module_desc_properties">Vlastnosti poznámky (frontmatter) jako formulář s typy, v Odkazech poznámky.</string>
+    <string name="settings_module_desc_tags">Obrazovka Tagy: strom tagů a poznámky s tagem; klepnutí na tag v poznámce.</string>
+    <string name="settings_module_desc_tables">Vložení tabulky a zvýraznění tabulek v editoru.</string>
+    <string name="settings_module_desc_highlightr">Barevné zvýraznění textu ==takto== a barvy zvýraznění.</string>
+    <string name="settings_module_desc_edit_toolbar">Tlačítka nad klávesnicí: vrátit úpravu, tučně, kurzíva, seznam, úkol, odkaz, nadpis a další.</string>
+    <string name="settings_module_desc_templates">Šablony ze složky šablon: vložení do poznámky, proměnné a otázky při vložení.</string>
+    <string name="settings_module_desc_daily_notes">Denní, týdenní a měsíční poznámky: název podle data, složka a šablona.</string>
+    <string name="settings_module_desc_calendar">Obrazovka Kalendář: měsíc s denními a týdenními poznámkami a úkoly podle data.</string>
+    <string name="settings_module_desc_history">Historie verzí poznámek: seznam, rozdíl proti aktuální verzi a obnova, i u smazaných poznámek.</string>
+    <string name="settings_module_desc_sync">Synchronizace vaultu přes WebDAV (např. Nextcloud), i na pozadí, volitelně šifrovaná. Nastavení: Nastavení → Synchronizace.</string>
+    <string name="settings_module_desc_export">Sdílení poznámky jako text a export do HTML a PDF (nabídka ⋮ v editoru).</string>
 </resources>
