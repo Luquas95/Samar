@@ -56,6 +56,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -414,6 +415,21 @@ internal fun EditorScreen(
             )
         }
 
+    // Informace o poznámce: u velké poznámky se počty počítají mimo hlavní vlákno z jedné kopie
+    // textu (při otevření panelu), u běžné z plánu vykreslení.
+    val largeStats by produceState<NoteStats?>(null, ui.infoOpen, viewModel.largeNote) {
+        value = null
+        if (!ui.infoOpen || !viewModel.largeNote) return@produceState
+        val text = viewModel.source.snapshot()
+        value = withContext(Dispatchers.Default) { noteStats(text, headingsIn(text).size, plainTaskRuns(text)) }
+    }
+    val stats =
+        if (ui.infoOpen) {
+            if (viewModel.largeNote) largeStats ?: NoteStats(0, 0, 0, 0, 0, 0, 0, 0) else noteStatsOf(plan.value, viewModel)
+        } else {
+            NoteStats(0, 0, 0, 0, 0, 0, 0, 0)
+        }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val wide = maxWidth >= WIDE_LAYOUT
         Scaffold(
@@ -456,7 +472,7 @@ internal fun EditorScreen(
         ) { padding ->
             Column(modifier = Modifier.padding(padding).fillMaxSize()) {
                 if (viewModel.find.open && !ui.reading) {
-                    val matchCount = plan.value.matches.size
+                    val matchCount = if (viewModel.largeNote) viewModel.largeFindCount else plan.value.matches.size
                     FindReplaceBar(
                         find = viewModel.find,
                         matchCount = matchCount,
@@ -497,6 +513,18 @@ internal fun EditorScreen(
                                     )
                                 }
                             }
+                            EditorPhase.READY if viewModel.largeNote -> {
+                                val source = viewModel.source
+                                if (source is PlatformTextSource) {
+                                    LargeNoteField(
+                                        source = source,
+                                        jumpTo = ui.jump,
+                                        restoreAnchor = restoreAnchor,
+                                        wrapLines = viewModel.wrapLines,
+                                        actions = actions,
+                                    )
+                                }
+                            }
                             EditorPhase.READY ->
                                 MarkdownEditorField(
                                     state = viewModel.textState,
@@ -526,7 +554,7 @@ internal fun EditorScreen(
                         VerticalDivider(color = LocalSamarPalette.current.border)
                         NoteInfoContent(
                             path = viewModel.path,
-                            stats = noteStatsOf(plan.value, viewModel),
+                            stats = stats,
                             info = ui.info,
                             showCounts = features.wordCount,
                             onOpenLinks = { currentNavigation.openLinks(viewModel.path) },
@@ -538,8 +566,8 @@ internal fun EditorScreen(
                     ui.completion?.let { completion -> CompletionStrip(completion, onPick = viewModel::applySuggestion) }
                     if (features.toolbar) {
                         EditorToolbar(
-                            canUndo = viewModel.textState.undoState.canUndo,
-                            canRedo = viewModel.textState.undoState.canRedo,
+                            canUndo = viewModel.source.canUndo,
+                            canRedo = viewModel.source.canRedo,
                             onTool = { viewModel.onTool(it, tableHeader) },
                             hidden = features.hiddenTools,
                         )
@@ -554,7 +582,7 @@ internal fun EditorScreen(
             ModalBottomSheet(onDismissRequest = viewModel::closeInfo, sheetState = sheetState) {
                 NoteInfoContent(
                     path = viewModel.path,
-                    stats = noteStatsOf(plan.value, viewModel),
+                    stats = stats,
                     info = ui.info,
                     showCounts = features.wordCount,
                     onOpenLinks = {

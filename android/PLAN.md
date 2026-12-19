@@ -133,21 +133,38 @@ emoji ✅ (příčina nenalezena, funkčně bez vlivu); sbalitelný callout se p
 
 Opraveno v kódu, **na telefonu zatím neověřeno** (sestavení a ověření proběhne najednou):
 
-- **A1 zamrzání velké poznámky (#277, kritické).** Příčina: pole bylo vysoké jako celý text
-  uvnitř `verticalScroll` a `BasicTextField` si kreslí text do vlastní vrstvy (`clipToBounds`)
-  velikosti pole. Každé překreslení (bliknutí kurzoru, znak) tak nahrálo do vrstvy všech
-  10 000 řádků (2,6–4,9 s na snímek). Teď má pole výšku okna a posouvá text samo (vnitřní
-  posun, `scrollState`): vrstva má velikost okna, kreslí se jen viditelné řádky. Panel vlastností
-  je nad polem a při posunu nahoru se schová (`HeaderCollapse`). Plán zvýraznění se počítá ve
-  dvou krocích (posun úseků jen při změně textu, místa pro náhledy podle kurzoru), převod
-  výsledku zvýraznění běží mimo hlavní vlákno. Poznámka nad 150 000 znaků nebo 8 000 úseků se
-  kreslí holá (bez stylů, jen výskyty hledání; úseky zůstávají pro klepnutí na odkaz a
-  zaškrtávátko), protože sazba tisíců rozpětí trvá sekundy. Zbývá: Compose sází při každém znaku
-  celý text znovu (u 586 kB i holého textu stovky ms); úplná náprava by chtěla dělené pole nebo
-  `EditText` s `DynamicLayout`. Místo pod posledním řádkem (třetina okna) zmizelo.
-- **A2 ztráta znaku** při psaní do velké poznámky: text drží pole synchronně (`TextFieldState`
-  ve ViewModelu, žádný návrat přes ViewModel). Ztráta vznikala nejspíš v IME, které při
-  sekundových snímcích posílalo úpravy proti staršímu stavu; s opravou A1 by zmizet měla.
+- **A1 zamrzání velké poznámky (#277, kritické).** První pokus (pole s výškou okna a vlastním
+  posunem) na telefonu selhal a rolování zhoršil (10 000 řádků: v klidu s kurzorem snímky
+  1,6–4,4 s, psaní 6–15 s na znak a ANR, rolování p50 650 ms; 110 kB pole „zamrzlo“ ve výšce
+  s klávesnicí). Skutečné příčiny podle kódu knihoven (foundation a ui-text 1.13.1):
+  - `TextAndroidCanvas.getClipBounds` vrací výšku `Int.MAX_VALUE`, takže `Layout.draw` kreslí
+    **vždy všechny řádky** textu. Každé překreslení vrstvy pole (bliknutí kurzoru, výběr, znak, a
+    u vnitřního posunu každý krok posunu) tak stojí čas úměrný celé poznámce.
+  - Vnitřní `Box` pole má `propagateMinConstraints = true` a `measureVerticalScroll` mění jen
+    `maxHeight`, takže výška pole (`Modifier.height(výška okna)`) šla jako `minHeight` až do
+    `TextFieldLayoutStateCache`, která porovnává celé `Constraints`. Každá změna výšky okna
+    (animace klávesnice přes `safeDrawingPadding`, lišty) znamenala novou sazbu celého textu.
+  - Compose při každé změně textu sází celý text jedním `StaticLayout` (551 kB ~3 s).
+
+  Oprava: pole je zase vysoké jako text uvnitř `verticalScroll` (posun jen posouvá vrstvu,
+  omezení sazby nezávisí na výšce okna), nad 5 000 znaků kurzor nebliká (bliknutí kreslí celý
+  text) a náhledy čtou rozložení, jen když nějaké jsou. Poznámka nad 25 000 znaků
+  (`LARGE_NOTE_CHARS`, odhad z měření ~3,5 ms na 1 000 znaků) se otevře v **režimu velké
+  poznámky**: platformní `EditText` (`DynamicLayout` přesazuje jen změněný odstavec a kreslí jen
+  viditelné řádky) nad `Editable` ve ViewModelu (`PlatformTextSource`, rozhraní
+  `EditorTextSource` s implementací pro pole Compose). Text se do pole nastaví jednou, změny hlásí
+  sledovač v textu (jen počítadlo a změněný úsek pro vlastní historii Zpět/Znovu), celý text se
+  kopíruje jen při uložení a akcích. Lišta upravuje výřez kolem výběru (`applyToolInWindow`, 200
+  řádků před a 3 za výběrem), Enter v seznamu pokračuje stejně. Funguje: ukládání a konflikt,
+  Zpět/Znovu (vlastní historie, psaní ve slově jako jeden krok), hledání a nahrazení (počet
+  výskytů mimo hlavní vlákno), skok z osnovy a hledání, obnovení pozice a posunu, informace
+  (počty mimo hlavní vlákno), čtení. Nefunguje (záměrně, prostý text): zvýraznění, náhledy,
+  callouty, klepnutí na odkaz, tag a zaškrtávátko, doplňování, panel vlastností. Systémová
+  kontrola pravopisu je v poli vypnutá (tisíce rozpětí), návrhy klávesnice zůstávají. Při
+  otevření se ukáže hláška „Velká poznámka: zjednodušený editor“. **Na telefonu neověřeno.**
+- **A2 ztráta znaku** při psaní do velké poznámky: vzniká, když hlavní vlákno stojí sekundy
+  (klávesnice posílá úpravy proti staršímu stavu, část skončí v okně ANR). Režim velké poznámky
+  ji má odstranit; neověřeno.
 - **B1** zaškrtávátko v editoru reaguje jen na klepnutí ve vlastním řádku (plocha svisle bez
   přesahu, do stran 12 dp).
 - **E1** zdrojová poznámka dvakrát v historii Zpět: příčina nepotvrzená; přidány pojistky
