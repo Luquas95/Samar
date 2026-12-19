@@ -91,8 +91,13 @@ ostatní aplikace systému.
   Zpět/Znovu a doplňování jsou vlastní (sledovač změn v textu, výřez kolem kurzoru).
 - Jeden obří odstavec (desítky tisíc znaků bez konce řádku) přesází `DynamicLayout` celý při
   každém znaku a `Editor` ho celý znovu nahraje ke kreslení, protože je to jeden blok; to je
-  cena `EditText` i Obsidianu bez virtualizace řádku. Odstavec o 20 000 znacích píše za 38 ms
-  na znak (cíl 12 ms). Odstavec se kvůli tomu nedělí; známé omezení.
+  cena `EditText` i Obsidianu bez virtualizace řádku. Nahrávání obchází pole: krátce po změně
+  textu kreslí obří odstavec přes `Picture`, takže `Editor` kreslí jen viditelné řádky.
+  Sazba zůstává: odstavec o 20 000 znacích píše za 14–15 ms na znak (dřív 38 ms, cíl 12 ms),
+  z toho sazba ~13 ms. Odstavec se kvůli tomu nedělí; známé omezení.
+- Velká poznámka se vkládá po částech; sledovač `TextView` při tom nedostává
+  `beforeTextChanged` (jinak kopíruje celý text pro přístupnost) a text se ukáže, jakmile
+  pokryje první obrazovky.
 - Posunutá rozpětí nesmí přesázet text: `TextView` i `DynamicLayout` reagují na každou změnu
   rozpětí, takže pole jejich sledovače obaluje filtrem, který čisté posuny vlastních rozpětí
   zahodí (`ShiftFilter`). Závisí na názvech tříd sledovačů platformy; když je nenajde, pole
