@@ -112,6 +112,8 @@ data class FilesUiState(
     /** Operace se soubory právě běží. */
     val busy: Boolean = false,
     val dialog: FilesDialog? = null,
+    /** Naposledy otevřená poznámka (ve stromu zvýrazněná, STR-3); `null` = žádná. */
+    val activeNote: String? = null,
     val notices: List<Notice> = emptyList(),
     val target: FilesTarget? = null,
 ) {
@@ -166,6 +168,11 @@ class FilesViewModel(
             }
         }
     },
+    /**
+     * Skutečná cesta vaultu ([LocalFolders.realPath]): uložená cesta naposledy otevřeného vaultu
+     * může mít jinou velikost písmen (`…/documents/…`), Nastavení by ji tak i ukazovalo (NAS-5).
+     */
+    private val realPath: suspend (String) -> String = { it },
     private val clock: () -> LocalDateTime = LocalDateTime::now,
 ) : ViewModel() {
     private val state = MutableStateFlow(FilesUiState(sort = history.sort))
@@ -185,6 +192,15 @@ class FilesViewModel(
         }
     }
 
+    /** Historie vaultu pod skutečnou cestou [real] místo uložené [stored] (stejně jako výběr vaultu). */
+    private fun adoptRealPath(stored: String, real: String) {
+        if (history.expanded(real).isEmpty()) history.setExpanded(real, history.expanded(stored))
+        // removeRecent zapomene i naposledy otevřený vault: nastavit znovu pod skutečnou cestou.
+        history.removeRecent(stored)
+        history.addRecent(real)
+        history.last = real
+    }
+
     private fun onVault(current: VaultFiles?) {
         if (current == null) {
             vault = null
@@ -198,7 +214,9 @@ class FilesViewModel(
             state.update { it.copy(loading = true) }
             viewModelScope.launch {
                 try {
-                    session.open(last)
+                    val real = realPath(last)
+                    if (real != last) adoptRealPath(last, real)
+                    session.open(real)
                 } catch (error: SamarException) {
                     notify(UiMessage.of(error))
                     state.update { it.copy(loading = false, target = FilesTarget.VaultPicker) }
@@ -285,7 +303,9 @@ class FilesViewModel(
                 try {
                     val entries = current.tree(expanded, sort)
                     if (vault == current) {
-                        state.update { it.copy(entries = entries, loading = false, loadError = null) }
+                        state.update {
+                            it.copy(entries = entries, loading = false, loadError = null, activeNote = activeNote(current.root))
+                        }
                     }
                 } catch (error: SamarException) {
                     onLoadFailed(error)
@@ -310,7 +330,9 @@ class FilesViewModel(
                     if (vault != current) return@launch
                     val entries = current.tree(state.value.expanded, state.value.sort)
                     if (vault == current) {
-                        state.update { it.copy(entries = entries, loading = false, loadError = null) }
+                        state.update {
+                            it.copy(entries = entries, loading = false, loadError = null, activeNote = activeNote(current.root))
+                        }
                     }
                     if (rebuild) notify(UiMessage.Res(R.string.vault_index_rebuilt))
                 } catch (error: SamarException) {
@@ -344,6 +366,49 @@ class FilesViewModel(
         when (action) {
             NoticeAction.REBUILD_INDEX -> refresh(rebuild = true)
             NoticeAction.RETRY_REFRESH -> refresh()
+            is NoticeAction.UndoTrash -> undoTrash(action.path)
+            is NoticeAction.UndoMove -> undoMove(action)
+        }
+    }
+
+    /**
+     * „Vrátit“ po smazání: položka se vrátí z koše, smazaná složka celá i s podsložkami
+     * (obsazené místo = volné jméno, nic se nepřepíše; pak o tom hláška).
+     */
+    private fun undoTrash(path: String) {
+        operation { current ->
+            try {
+                val restored = current.restoreTrashed(path)
+                // Jádro po obnově zapíše do indexu jen obnovenou cestu; poznámky uvnitř obnovené
+                // složky by hledání, tagy a úkoly neviděly až do příštího srovnání indexu.
+                try {
+                    current.syncIndex(rebuild = false)
+                } catch (error: SamarException) {
+                    // Položka je zpět na disku; index se srovná při návratu do aplikace.
+                }
+                expandTo(current, restored)
+                reloadTree()
+                if (restored != path) {
+                    notify(UiMessage.Res(R.string.vault_restored_elsewhere, listOf(path, restored)))
+                }
+            } catch (error: SamarException) {
+                notify(UiMessage.of(error))
+            }
+        }
+    }
+
+    /** „Vrátit“ po přesunu: zpětný přesun, odkazy se přepíšou stejně jako při přesunu. */
+    private fun undoMove(action: NoticeAction.UndoMove) {
+        operation { current ->
+            try {
+                current.rename(action.to, action.from, action.updateLinks)
+                val expanded = VaultPaths.renameExpanded(state.value.expanded, action.to, action.from)
+                setExpanded(current, expanded + VaultPaths.ancestors(action.from))
+                reloadTree()
+            } catch (error: SamarException) {
+                notify(UiMessage.of(error))
+                if (error.code == ErrorCode.NOT_FOUND) refresh()
+            }
         }
     }
 
@@ -582,8 +647,19 @@ class FilesViewModel(
         val expanded = VaultPaths.renameExpanded(state.value.expanded, from, to)
         setExpanded(current, expanded + VaultPaths.ancestors(to))
         state.update { it.copy(dialog = null) }
-        if (result.updated.isNotEmpty()) {
+        val moved = VaultPaths.parentOf(from) != VaultPaths.parentOf(to)
+        // U přesunu jen hláška s „Vrátit“: oznámení se ukazují po jednom, takže hláška
+        // o přepsaných odkazech před ní by „Vrátit“ odsunula o několik sekund (test na tabletu).
+        // Které poznámky se přepíšou, ukázal už dialog před přesunem.
+        if (result.updated.isNotEmpty() && !moved) {
             notify(UiMessage.Plural(R.plurals.vault_links_updated, result.updated.size))
+        }
+        if (moved) {
+            val folder = VaultPaths.parentOf(to)
+            notify(
+                UiMessage.Res(R.string.vault_moved, listOf(VaultPaths.nameOf(to), folder.ifEmpty { "/" })),
+                NoticeAction.UndoMove(from = from, to = to, updateLinks = updateLinks),
+            )
         }
         reloadTree()
     }
@@ -614,7 +690,10 @@ class FilesViewModel(
                 current.trash(dialog.entry.path)
                 setExpanded(current, VaultPaths.removeExpanded(state.value.expanded, dialog.entry.path))
                 state.update { it.copy(dialog = null) }
-                notify(UiMessage.Res(R.string.vault_trashed, listOf(VaultPaths.displayName(dialog.entry.name, dialog.entry.kind))))
+                notify(
+                    UiMessage.Res(R.string.vault_trashed, listOf(VaultPaths.displayName(dialog.entry.name, dialog.entry.kind))),
+                    NoticeAction.UndoTrash(dialog.entry.path),
+                )
                 reloadTree()
             } catch (error: SamarException) {
                 state.update { it.copy(dialog = null) }

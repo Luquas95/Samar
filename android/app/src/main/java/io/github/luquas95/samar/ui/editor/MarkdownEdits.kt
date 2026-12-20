@@ -544,7 +544,9 @@ fun insertTag(text: String, selStart: Int, selEnd: Int): TextChange {
 
 /**
  * Tabulka 2 × 1 s nadpisy „[header] 1“, „[header] 2“. Na prázdném řádku ho nahradí, jinak se vloží
- * za řádek s prázdným řádkem před. Vybere se první nadpis, aby šel rovnou přepsat.
+ * za řádek. Od textu před i za ní ji oddělí prázdný řádek (jako desktop): jinak by se připojila
+ * k položce seznamu nad ní a text pod ní by se stal jejím řádkem. Vybere se první nadpis, aby šel
+ * rovnou přepsat.
  */
 fun insertTable(text: String, selStart: Int, header: String): TextChange {
     val at = selStart.coerceIn(0, text.length)
@@ -555,7 +557,10 @@ fun insertTable(text: String, selStart: Int, header: String): TextChange {
     val nextLineBlank = lineEnd >= text.length || text.substring(lineEnd + 1, lineEndAt(text, lineEnd + 1)).isBlank()
     val after = if (nextLineBlank) "" else "\n"
     return if (text.substring(lineStart, lineEnd).isBlank()) {
-        TextChange(lineStart, lineEnd, rows + after, lineStart + 2, lineStart + 2 + firstCell.length)
+        val previousFilled = lineStart > 0 && text.substring(lineStartAt(text, lineStart - 1), lineStart - 1).isNotBlank()
+        val before = if (previousFilled) "\n" else ""
+        val cell = lineStart + before.length + 2
+        TextChange(lineStart, lineEnd, before + rows + after, cell, cell + firstCell.length)
     } else {
         val before = "\n\n"
         val cell = lineEnd + before.length + 2

@@ -89,6 +89,27 @@ class QuickSwitchControllerTest {
         }
 
     @Test
+    fun clearedRecentNotesCanBeRestored() =
+        runTest {
+            source.files["a.md"] = ""
+            source.files["b.md"] = ""
+            history.notes[source.root] = listOf("a.md", "b.md")
+            val controller = QuickSwitchController(backgroundScope, { source }, history)
+            settle()
+            val previous = controller.clearRecent()
+            assertEquals(listOf("a.md", "b.md"), previous)
+            assertTrue(controller.state.value.recent.isEmpty())
+            // Mezitím otevřená poznámka zůstane navrchu, vrácené bez duplicit pod ní.
+            controller.onOpen("b.md")
+            controller.restoreRecent(previous)
+            assertEquals(listOf("b.md", "a.md"), controller.state.value.recent)
+            assertEquals(listOf("b.md", "a.md"), history.notes[source.root])
+            // Vymazání prázdné historie nic nevrací (hláška s „Vrátit“ se neukáže).
+            history.notes[source.root] = emptyList()
+            assertTrue(controller.clearRecent().isEmpty())
+        }
+
+    @Test
     fun errorsAndMissingVaultAreReported() =
         runTest {
             source.failures["quickSwitch"] = SamarException(ErrorCode.INDEX, "Index je poškozený.")
@@ -150,6 +171,41 @@ class SearchControllerTest {
             assertEquals(listOf("schůzka"), controller.state.value.history)
             controller.removeHistory("schůzka")
             assertTrue(controller.state.value.history.isEmpty())
+        }
+
+    @Test
+    fun clearedQueryHistoryCanBeRestored() =
+        runTest {
+            history.queries[source.root] = listOf("první", "druhý")
+            val controller = SearchController(backgroundScope, { source }, history)
+            val previous = controller.clearHistory()
+            assertEquals(listOf("první", "druhý"), previous)
+            assertTrue(controller.state.value.history.isEmpty())
+            assertTrue(history.queries[source.root].orEmpty().isEmpty())
+            controller.restoreHistory(previous)
+            assertEquals(listOf("první", "druhý"), controller.state.value.history)
+            assertEquals(listOf("první", "druhý"), history.queries[source.root])
+        }
+
+    @Test
+    fun resumeSearchesAgainOnlyWithQuery() =
+        runTest {
+            val controller = SearchController(backgroundScope, { source }, history, initialQuery = "projekt")
+            settle()
+            assertEquals(listOf("projekt"), source.searchQueries)
+            // První obnovení po otevření obrazovky se přeskočí (hledá se už při startu).
+            controller.onResume()
+            settle()
+            assertEquals(listOf("projekt"), source.searchQueries)
+            // Návrat z editoru: hledá se znovu.
+            controller.onResume()
+            settle()
+            assertEquals(listOf("projekt", "projekt"), source.searchQueries)
+            // Bez dotazu (historie) se nic nehledá.
+            controller.onQueryChange("")
+            controller.onResume()
+            settle()
+            assertEquals(listOf("projekt", "projekt"), source.searchQueries)
         }
 
     @Test

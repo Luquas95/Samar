@@ -28,9 +28,16 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -53,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.ui.common.hintOf
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import kotlinx.coroutines.launch
 
 /** Šířka, od které se obsah rozloží do dvou panelů (tablet, telefon na šířku). */
 internal val TwoPaneWidth: Dp = 600.dp
@@ -70,10 +78,12 @@ internal fun SearchScaffold(
     title: String,
     onBack: () -> Unit,
     actions: @Composable RowScope.() -> Unit = {},
+    snackbarHost: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val palette = LocalSamarPalette.current
     Scaffold(
+        snackbarHost = snackbarHost,
         topBar = {
             Column {
                 TopAppBar(
@@ -265,3 +275,32 @@ internal fun Modifier.screenContent(padding: PaddingValues): Modifier = this.fil
 /** Řádek s počtem výsledků; čtečka obrazovky ho ohlásí po změně. */
 internal fun Modifier.screenCount(): Modifier =
     this.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }
+
+/**
+ * Vymazání historie s hláškou „Historie je vymazaná“ a akcí „Vrátit“ (HLE-1). [clear] vymaže
+ * a vrátí seznam před vymazáním, [restore] ho po klepnutí na „Vrátit“ vrátí.
+ */
+@Composable
+internal fun rememberClearWithUndo(
+    snackbar: SnackbarHostState,
+    clear: () -> List<String>,
+    restore: (List<String>) -> Unit,
+): () -> Unit {
+    val scope = rememberCoroutineScope()
+    val message = stringResource(R.string.search_history_cleared)
+    val undo = stringResource(R.string.search_action_undo)
+    val currentClear by rememberUpdatedState(clear)
+    val currentRestore by rememberUpdatedState(restore)
+    return remember(snackbar, scope, message, undo) {
+        {
+            val previous = currentClear()
+            if (previous.isNotEmpty()) {
+                scope.launch {
+                    snackbar.currentSnackbarData?.dismiss()
+                    val result = snackbar.showSnackbar(message, actionLabel = undo, duration = SnackbarDuration.Long)
+                    if (result == SnackbarResult.ActionPerformed) currentRestore(previous)
+                }
+            }
+        }
+    }
+}

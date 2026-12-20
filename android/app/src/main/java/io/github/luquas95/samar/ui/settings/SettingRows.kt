@@ -53,6 +53,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -62,6 +63,7 @@ import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.ui.common.hintOf
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import kotlinx.coroutines.flow.collectLatest
+import java.time.LocalDate
 import kotlinx.serialization.json.JsonPrimitive
 
 /** Nejširší obsah na tabletu: řádky se nenatahují přes celou šířku. */
@@ -91,11 +93,12 @@ internal fun errorText(error: UiError): String {
 internal fun SectionHeader(title: String, modifier: Modifier = Modifier, divider: Boolean = true) {
     Column(modifier = modifier.fillMaxWidth()) {
         if (divider) HorizontalDivider(color = LocalSamarPalette.current.border)
+        // Nadpis oddílu je výraznější než volby pod ním (NAS-6): titleMedium tučně.
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp).semantics { heading() },
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp).semantics { heading() },
         )
     }
 }
@@ -269,10 +272,17 @@ internal fun ChoiceDialog(
  * [onWrite] s `null` vrátí výchozí hodnotu (volba se z `config.toml` odebere).
  */
 @Composable
-internal fun SettingRowView(row: SettingRow, onWrite: (kotlinx.serialization.json.JsonElement?) -> Unit) {
+internal fun SettingRowView(
+    row: SettingRow,
+    showScope: Boolean = true,
+    onWrite: (kotlinx.serialization.json.JsonElement?) -> Unit,
+) {
     val spec = row.spec
     val title = stringResource(spec.label)
     val description = stringResource(spec.description)
+    // Rozsah (vault × zařízení) jen tam, kde se liší od záhlaví oddílu (NAS-2).
+    val scope = if (showScope) spec.scope else null
+    val resettable = canReset(spec, row.value, row.isSet)
     when (val kind = spec.kind) {
         SettingKind.Bool -> {
             val checked = (row.value as? SettingValue.Bool)?.value ?: false
@@ -282,9 +292,41 @@ internal fun SettingRowView(row: SettingRow, onWrite: (kotlinx.serialization.jso
                 checked = checked,
                 onCheckedChange = { onWrite(JsonPrimitive(it)) },
                 enabled = !row.saving,
-                scope = spec.scope,
+                scope = scope,
                 overridden = row.overriddenByVault,
             )
+        }
+        is SettingKind.Presets -> {
+            var open by rememberSaveable(spec.key) { mutableStateOf(false) }
+            val current = (row.value as? SettingValue.Int)?.value ?: 0L
+            val custom = kind.options.none { it.value == current }
+            val customLabel = stringResource(R.string.settings_preset_custom, current)
+            val options =
+                (if (custom) listOf(current.toString() to customLabel) else emptyList()) +
+                    kind.options.map { it.value.toString() to stringResource(it.label) }
+            ClickRow(
+                title = title,
+                subtitle = options.firstOrNull { it.first == current.toString() }?.second,
+                onClick = { open = true },
+                enabled = !row.saving,
+            )
+            Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+                SettingCaption(description, scope, row.overriddenByVault)
+                ResetButton(visible = resettable, enabled = !row.saving) { onWrite(null) }
+            }
+            if (open) {
+                ChoiceDialog(
+                    title = title,
+                    options = options,
+                    selected = current.toString(),
+                    onSelect = {
+                        open = false
+                        val value = it.toLongOrNull()
+                        if (value != null && value != current) onWrite(JsonPrimitive(value))
+                    },
+                    onDismiss = { open = false },
+                )
+            }
         }
         is SettingKind.Choice -> {
             var open by rememberSaveable(spec.key) { mutableStateOf(false) }
@@ -298,8 +340,8 @@ internal fun SettingRowView(row: SettingRow, onWrite: (kotlinx.serialization.jso
                 enabled = !row.saving,
             )
             Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-                SettingCaption(description, spec.scope, row.overriddenByVault)
-                ResetButton(visible = row.isSet, enabled = !row.saving) { onWrite(null) }
+                SettingCaption(description, scope, row.overriddenByVault)
+                ResetButton(visible = resettable, enabled = !row.saving) { onWrite(null) }
             }
             if (open) {
                 ChoiceDialog(
@@ -314,7 +356,7 @@ internal fun SettingRowView(row: SettingRow, onWrite: (kotlinx.serialization.jso
                 )
             }
         }
-        SettingKind.Text, is SettingKind.Int -> TextSettingRow(row, title, description, onWrite)
+        SettingKind.Text, is SettingKind.Int -> TextSettingRow(row, title, description, scope, resettable, onWrite)
     }
 }
 
@@ -332,6 +374,8 @@ private fun TextSettingRow(
     row: SettingRow,
     title: String,
     description: String,
+    scope: ConfigScope?,
+    resettable: Boolean,
     onWrite: (kotlinx.serialization.json.JsonElement?) -> Unit,
 ) {
     val stored = inputOf(row.value)
@@ -354,6 +398,31 @@ private fun TextSettingRow(
         }
     }
     val range = invalid
+    // Formát data periodické poznámky: náhled názvu (NAS-3) místo vysvětlování syntaxe.
+    val dateFormat = DateFormatPreview.isDateFormat(row.spec.key)
+    val sample = remember(row.spec.key) { DateFormatPreview.sampleDate(row.spec.key, LocalDate.now()) }
+    val previewText =
+        if (dateFormat) {
+            val preview = DateFormatPreview.format(draft, sample)
+            if (preview != null) {
+                stringResource(R.string.settings_date_preview, preview)
+            } else {
+                stringResource(R.string.settings_date_preview_none)
+            }
+        } else {
+            null
+        }
+    val rangeText = range?.let { stringResource(R.string.settings_error_range, it.min, it.max) }
+    val supporting: (@Composable () -> Unit)? =
+        when {
+            rangeText != null -> {
+                { Text(rangeText) }
+            }
+            previewText != null -> {
+                { Text(text = previewText, color = MaterialTheme.colorScheme.onSurface) }
+            }
+            else -> null
+        }
     var hadFocus by remember { mutableStateOf(false) }
     // Pole i s hláškou pod ním musí zůstat nad klávesnicí: posuvný seznam se posune při
     // zobrazení chyby a při každé změně výšky klávesnice, dokud je pole zaostřené.
@@ -400,12 +469,7 @@ private fun TextSettingRow(
                     else -> {}
                 }
             },
-            supportingText =
-                if (range != null) {
-                    { Text(stringResource(R.string.settings_error_range, range.min, range.max)) }
-                } else {
-                    null
-                },
+            supportingText = supporting,
             modifier =
                 Modifier.fillMaxWidth().onFocusChanged { focus ->
                     // Klepnutí jinam neztratí rozepsanou hodnotu (dřív jen ✓ nebo Hotovo).
@@ -415,8 +479,8 @@ private fun TextSettingRow(
         )
         Box(modifier = Modifier.padding(top = 4.dp)) {
             Column {
-                SettingCaption(description, row.spec.scope, row.overriddenByVault)
-                ResetButton(visible = row.isSet, enabled = !row.saving) { onWrite(null) }
+                SettingCaption(description, scope, row.overriddenByVault)
+                ResetButton(visible = resettable, enabled = !row.saving) { onWrite(null) }
             }
         }
     }

@@ -178,4 +178,19 @@ class VaultPathsTest {
     fun normalizeText() {
         assertEquals("a\nb\nc", VaultPaths.normalizeText("﻿a\r\nb\rc"))
     }
+
+    @Test
+    fun storageDisplayPathDropsStorageRoot() {
+        val storage = "/storage/emulated/0"
+        assertEquals("Documents/SamarTest", VaultPaths.storageDisplayPath("/storage/emulated/0/Documents/SamarTest", storage))
+        assertEquals("Documents/SamarTest", VaultPaths.storageDisplayPath("/storage/emulated/0/Documents/SamarTest/", "$storage/"))
+        // Velikost písmen se nemění (jen zobrazení), předpona se pozná i jinak napsaná.
+        assertEquals("documents/projekty", VaultPaths.storageDisplayPath("/Storage/Emulated/0/documents/projekty", storage))
+        assertEquals("Documents/projekty", VaultPaths.storageDisplayPath("/sdcard/Documents/projekty", storage))
+        // Mimo sdílené úložiště (karta, aplikace) zůstane celá cesta.
+        assertEquals("/storage/1234-5678/Poznámky", VaultPaths.storageDisplayPath("/storage/1234-5678/Poznámky", storage))
+        assertEquals("/storage/emulated/0", VaultPaths.storageDisplayPath("/storage/emulated/0", storage))
+        // Složka jen začínající stejně jako kořen úložiště není uvnitř.
+        assertEquals("/storage/emulated/01/x", VaultPaths.storageDisplayPath("/storage/emulated/01/x", storage))
+    }
 }

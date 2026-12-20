@@ -85,6 +85,7 @@ fun NavGraphBuilder.tasksGraph(navController: NavHostController) {
                 }
                 navController.popBackStack()
             },
+            onOpenSettings = { navController.navigate(Route.SettingsPage("templates")) { launchSingleTop = true } },
         )
     }
 }

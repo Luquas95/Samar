@@ -31,7 +31,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -46,11 +45,14 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -121,9 +123,6 @@ fun CalendarScreen(
                     TextButton(onClick = viewModel::goToToday, enabled = state.hasVault) {
                         Text(stringResource(R.string.tasks_calendar_go_today))
                     }
-                    IconButton(onClick = viewModel::refresh, enabled = state.hasVault) {
-                        Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.tasks_refresh))
-                    }
                     IconButton(onClick = onOpenTasks) {
                         Icon(Icons.AutoMirrored.Filled.List, contentDescription = stringResource(R.string.tasks_title))
                     }
@@ -140,26 +139,38 @@ fun CalendarScreen(
             if (state.loading || state.busy) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                if (maxWidth >= WIDE_LAYOUT) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        Column(
-                            modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
-                        ) {
-                            CalendarPart(state, viewModel)
+            // Ruční obnova tahem dolů (UKL-1); po návratu na obrazovku se obnoví samo (onResume).
+            var pulled by remember { mutableStateOf(false) }
+            LaunchedEffect(state.loading) { if (!state.loading) pulled = false }
+            PullToRefreshBox(
+                isRefreshing = pulled && state.loading,
+                onRefresh = {
+                    pulled = true
+                    viewModel.refresh()
+                },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    if (maxWidth >= WIDE_LAYOUT) {
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            Column(
+                                modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                            ) {
+                                CalendarPart(state, viewModel)
+                            }
+                            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Column(
+                                modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                            ) {
+                                DayPanel(state, viewModel)
+                            }
                         }
-                        VerticalDivider(color = MaterialTheme.colorScheme.outline)
-                        Column(
-                            modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
-                        ) {
+                    } else {
+                        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                            CalendarPart(state, viewModel)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             DayPanel(state, viewModel)
                         }
-                    }
-                } else {
-                    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                        CalendarPart(state, viewModel)
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                        DayPanel(state, viewModel)
                     }
                 }
             }
@@ -319,7 +330,8 @@ private fun MonthGrid(
     }
 }
 
-private val WEEK_COLUMN = 40.dp
+/** Sloupec čísla týdne je klikací (týdenní poznámka): aspoň 48 dp na šířku (KAL-1, ADR 0039). */
+private val WEEK_COLUMN = 48.dp
 
 @Composable
 private fun WeekCell(week: CalendarWeek, hasNote: Boolean, enabled: Boolean, onClick: () -> Unit) {

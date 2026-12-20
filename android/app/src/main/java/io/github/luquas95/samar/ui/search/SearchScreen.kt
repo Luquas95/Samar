@@ -8,13 +8,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,6 +33,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.SearchHit
@@ -57,16 +61,18 @@ internal fun SearchScreen(
         onOpen(request)
     }
 
+    // Návrat z editoru: výsledky zadaného dotazu se načtou znovu (UKL-1), ruční obnova je tah dolů.
+    LifecycleResumeEffect(viewModel) {
+        viewModel.onResume()
+        onPauseOrDispose { }
+    }
+    val snackbar = remember { SnackbarHostState() }
+    val clearHistory = rememberClearWithUndo(snackbar, viewModel::clearHistory, viewModel::restoreHistory)
+
     SearchScaffold(
         title = stringResource(R.string.search_title_search),
         onBack = onBack,
-        actions = {
-            if (state.query.isNotBlank()) {
-                IconButton(onClick = viewModel::refresh) {
-                    Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.search_action_refresh))
-                }
-            }
-        },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         CenteredColumn(modifier = Modifier.screenContent(padding)) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -98,7 +104,7 @@ internal fun SearchScreen(
                         focusManager.clearFocus()
                     },
                     onRemoveHistory = viewModel::removeHistory,
-                    onClearHistory = viewModel::clearHistory,
+                    onClearHistory = clearHistory,
                     onRetry = viewModel::refresh,
                 )
             }
@@ -106,6 +112,7 @@ internal fun SearchScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchBody(
     state: SearchState,
@@ -132,7 +139,21 @@ private fun SearchBody(
                 text = stringResource(R.string.search_search_no_results, state.query.trim()),
                 detail = stringResource(R.string.search_search_no_results_detail),
             )
-        else -> HitList(hits, state.limited, state.removed, onOpen)
+        else -> {
+            // Ruční obnova tahem dolů: srovná index s diskem a hledá znovu (dřív tlačítko v liště).
+            var pulled by remember { mutableStateOf(false) }
+            LaunchedEffect(state.loading) { if (!state.loading) pulled = false }
+            PullToRefreshBox(
+                isRefreshing = pulled && state.loading,
+                onRefresh = {
+                    pulled = true
+                    onRetry()
+                },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                HitList(hits, state.limited, state.removed, onOpen)
+            }
+        }
     }
 }
 
