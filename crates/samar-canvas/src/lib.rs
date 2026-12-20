@@ -2,6 +2,7 @@
 //! `.excalidraw.md`) a draw.io (`.drawio`, `.drawio.svg`) jako společná [`Scene`] s úpravami.
 //! Nic tu nekreslí ani nečte z disku; kreslí `samar-app` přes Iced canvas (ADR 0037).
 
+mod card_text;
 mod color;
 mod drawing;
 mod drawio;
