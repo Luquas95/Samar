@@ -491,7 +491,7 @@ impl Workspace {
         editor: &mut EditorState,
     ) -> Result<(), String> {
         let absolute = self.vault.resolve(path).map_err(|e| e.to_string())?;
-        samar_core::write_atomic(&absolute, text.as_bytes()).map_err(|e| e.to_string())?;
+        samar_core::write_atomic(&absolute, text.as_bytes()).map_err(samar_core::io_text)?;
         let updated = [path.to_owned()];
         self.reload_updated(&updated, editor);
         self.with_parked(editor, |ws, ed| ws.reload_updated(&updated, ed));
@@ -511,7 +511,7 @@ impl Workspace {
         let name = dir.rsplit('/').next().unwrap_or(dir);
         let absolute = self.vault.resolve(&path).map_err(|e| e.to_string())?;
         samar_core::write_atomic(&absolute, format!("# {name}\n").as_bytes())
-            .map_err(|e| e.to_string())?;
+            .map_err(samar_core::io_text)?;
         self.refresh_tree();
         Ok(path)
     }
@@ -704,7 +704,7 @@ impl Workspace {
         for (path, text) in &undo.removed {
             self.vault.create_note(path).map_err(|e| e.to_string())?;
             let absolute = self.vault.resolve(path).map_err(|e| e.to_string())?;
-            samar_core::write_atomic(&absolute, text.as_bytes()).map_err(|e| e.to_string())?;
+            samar_core::write_atomic(&absolute, text.as_bytes()).map_err(samar_core::io_text)?;
         }
         self.refresh_all();
         let mut notice = format!("Vráceno: {}.", undo.label);
@@ -781,7 +781,7 @@ impl Workspace {
             .vault
             .resolve_note(relative)
             .map_err(|e| e.to_string())?;
-        let raw = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+        let raw = std::fs::read_to_string(&file).map_err(samar_core::io_text)?;
         // Úpravy vidí text jako editor (bez BOM, `\n`); soubor si podobu ponechá (#212).
         let (content, format) = samar_core::TextFormat::decode(&raw);
         let Some(new) = change(&content)? else {
@@ -791,7 +791,7 @@ impl Workspace {
             return Ok(());
         }
         let new = format.encode(&new);
-        samar_core::write_atomic(&file, new.as_bytes()).map_err(|e| e.to_string())?;
+        samar_core::write_atomic(&file, new.as_bytes()).map_err(samar_core::io_text)?;
         let updated = [relative.to_owned()];
         self.reload_updated(&updated, editor);
         self.with_parked(editor, |ws, ed| ws.reload_updated(&updated, ed));

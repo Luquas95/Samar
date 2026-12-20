@@ -121,7 +121,12 @@ impl ScriptView {
             .iter()
             .map(|node| node_height(node, text_height, width) + NODE_GAP)
             .sum();
-        let extra = (self.error.is_some() as u8 + self.note.is_some() as u8) as f32 * text_height;
+        // Chyba může mít víc řádků (český popis a text interpretu, UX-59).
+        let error_lines = self
+            .error
+            .as_deref()
+            .map_or(0, |error| error.lines().count().max(1));
+        let extra = (error_lines + usize::from(self.note.is_some())) as f32 * text_height;
         (nodes + extra).max(text_height)
     }
 }
