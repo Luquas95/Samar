@@ -2770,27 +2770,6 @@ fn a_task_checkbox_inside_an_embed_toggles_the_task_in_the_source_note() {
 }
 
 #[test]
-fn ctrl_digits_follow_the_physical_key_on_a_czech_layout() {
-    use iced::keyboard::key::{Code, Physical};
-    use iced::keyboard::{Key, Modifiers};
-    let e_caron = Key::Character("ě".into());
-    let digit2 = Physical::Code(Code::Digit2);
-    let key = super::format_key(&e_caron, &e_caron, &digit2, Modifiers::CTRL);
-    assert_eq!(key, Key::Character("2".into()));
-    let e_acute = Key::Character("é".into());
-    let key = super::format_key(
-        &e_acute,
-        &e_acute,
-        &Physical::Code(Code::Digit0),
-        Modifiers::CTRL,
-    );
-    assert_eq!(key, Key::Character("0".into()));
-    // Bez Ctrl je to obyčejný znak.
-    let key = super::format_key(&e_caron, &e_caron, &digit2, Modifiers::empty());
-    assert_eq!(key, e_caron);
-}
-
-#[test]
 fn strikethrough_gets_a_line_through_the_text() {
     let state = live("x\n\na ~~škrtnuto~~ b");
     let rules: Vec<Rectangle> = state

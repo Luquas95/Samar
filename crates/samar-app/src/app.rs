@@ -880,12 +880,7 @@ impl Samar {
                     modifiers,
                     ..
                 }) if keys::is_candidate(&key, modifiers) => Some(Message::KeyPressed {
-                    key: crate::editor_view::format_key(
-                        &key,
-                        &modified_key,
-                        &physical_key,
-                        modifiers,
-                    ),
+                    key: keys::shortcut_key(&key, &modified_key, &physical_key, modifiers),
                     modifiers,
                     // Zkratky nepřebíjejí to, co už zpracoval editor nebo textové pole.
                     handled: status == iced::event::Status::Captured,
@@ -3488,11 +3483,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn alt_shift_digits_highlight_the_selection_and_alt_shift_minus_removes_it() {
+    fn ctrl_alt_digits_highlight_the_selection_and_ctrl_alt_minus_removes_it() {
         use iced::keyboard::{Key, Modifiers};
         let (_dir, mut app) = open_with_note("první druhý třetí");
         app.editor.select_range(0..5);
-        let modifiers = Modifiers::ALT | Modifiers::SHIFT;
+        let modifiers = Modifiers::CTRL | Modifiers::ALT;
         let _ = app.update(Message::KeyPressed {
             key: Key::Character("1".into()),
             modifiers,

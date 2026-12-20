@@ -113,7 +113,7 @@ fn task_views(ctx: &mut ModuleCtx) {
     ctx.command(
         "tasks-view",
         "Úkoly: seznam, kanban, kalendář a agenda",
-        "Ctrl+Shift+U",
+        "Ctrl+Alt+U",
     );
 }
 
@@ -606,11 +606,11 @@ fn tables(ctx: &mut ModuleCtx) {
 }
 
 fn highlightr(ctx: &mut ModuleCtx) {
-    ctx.command("highlight-1", "Zvýraznit barvou 1", "Alt+Shift+1");
-    ctx.command("highlight-2", "Zvýraznit barvou 2", "Alt+Shift+2");
-    ctx.command("highlight-3", "Zvýraznit barvou 3", "Alt+Shift+3");
-    ctx.command("highlight-4", "Zvýraznit barvou 4", "Alt+Shift+4");
-    ctx.command("highlight-remove", "Odebrat zvýraznění", "Alt+Shift+-");
+    ctx.command("highlight-1", "Zvýraznit barvou 1", "Ctrl+Alt+1");
+    ctx.command("highlight-2", "Zvýraznit barvou 2", "Ctrl+Alt+2");
+    ctx.command("highlight-3", "Zvýraznit barvou 3", "Ctrl+Alt+3");
+    ctx.command("highlight-4", "Zvýraznit barvou 4", "Ctrl+Alt+4");
+    ctx.command("highlight-remove", "Odebrat zvýraznění", "Ctrl+Alt+-");
 }
 
 fn selection_toolbar(_: &mut ModuleCtx) {}
@@ -873,7 +873,7 @@ fn folding(ctx: &mut ModuleCtx) {
     ctx.command(
         "fold-toggle",
         "Sbalit nebo rozbalit nadpis či položku",
-        "Alt+F",
+        "Ctrl+Alt+F",
     );
     ctx.command("fold-all", "Sbalit všechny nadpisy", "");
     ctx.command("unfold-all", "Rozbalit vše", "");

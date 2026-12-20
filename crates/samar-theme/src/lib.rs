@@ -87,7 +87,7 @@ impl Default for Highlight {
     }
 }
 
-/// Názvy barev zvýraznění na klávesách Alt+Shift+1 až 4 (jako v Highlightru).
+/// Názvy barev zvýraznění na klávesách Ctrl+Alt+1 až 4 (barvy jako v Highlightru).
 pub const HIGHLIGHT_SLOTS: [&str; 4] = ["green", "orange", "red", "purple"];
 
 impl Highlight {
