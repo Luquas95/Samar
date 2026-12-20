@@ -1139,3 +1139,33 @@ fn colors_inside_html_tags_are_not_tags() {
     assert!(!is_html_tag("<https://example.com>"));
     assert!(is_html_tag("</div>"));
 }
+
+#[test]
+fn images_inside_a_line_are_collected_but_whole_line_images_are_not() {
+    let line =
+        "Logo ![Logo](Přílohy/logo.png) a ![[ukazka.png|64]], ne ![[Poznámka]] ani [a](b.png)";
+    let (marks, _) = analyze_line(line, State::Normal, false);
+    let found: Vec<(&str, &str, Option<u32>)> = marks
+        .images
+        .iter()
+        .map(|span| {
+            (
+                &line[span.range.clone()],
+                span.embed.target.as_str(),
+                span.embed.width,
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("![Logo](Přílohy/logo.png)", "Přílohy/logo.png", None),
+            ("![[ukazka.png|64]]", "ukazka.png", Some(64)),
+        ]
+    );
+    let (whole, _) = analyze_line("![[ukazka.png]]", State::Normal, false);
+    assert!(whole.image.is_some());
+    assert!(whole.images.is_empty());
+    let (code, _) = analyze_line("a `![[ukazka.png]]` b", State::Normal, false);
+    assert!(code.images.is_empty());
+}

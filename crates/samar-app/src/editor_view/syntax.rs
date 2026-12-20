@@ -27,7 +27,7 @@ mod tables;
 mod task_query;
 mod toc;
 
-pub(crate) use inline_math::InlineMath;
+pub(crate) use inline_math::{InlineBody, InlineMath};
 pub(crate) use script_block::{
     BOX_PAD, CHART_HEIGHT, DIAGRAM_PAD, HEAT_CELL, HEAT_GAP, MATH_PAD, NODE_GAP, ScriptResults,
     ScriptView, card_height, column_gap, column_height, column_width, diagram_font, diagram_size,
@@ -782,7 +782,7 @@ impl Styler {
 
     /// Patří řádek do bloku, jehož zdroj se skrývá a kreslí se výsledek (`toc`, `tasks`,
     /// `samar-js`)?
-    fn in_rendered_block(&self, line: usize) -> bool {
+    pub(crate) fn in_rendered_block(&self, line: usize) -> bool {
         self.in_toc(line) || self.in_task_block(line) || self.in_script_block(line)
     }
 
@@ -1404,7 +1404,9 @@ impl Styler {
         }
         // Zalomení řádků závisí na šířce, takže se přeměří i inline vzorce.
         let math_lines: Vec<usize> = (0..self.marks.len())
-            .filter(|line| !self.marks[*line].math.is_empty())
+            .filter(|line| {
+                !self.marks[*line].math.is_empty() || !self.marks[*line].images.is_empty()
+            })
             .collect();
         for line in &math_lines {
             self.mark_math(*line);
