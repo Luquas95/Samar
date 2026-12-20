@@ -127,12 +127,14 @@ pub fn create_folder(state: &VaultState, path: &str) -> FfiResult<()> {
 /// `planRename()`: náhled přejmenování s přepisem odkazů; na disku nic nemění.
 pub fn plan_rename(state: &VaultState, from: &str, to: &str) -> FfiResult<RenamePlanDto> {
     let plan = samar_index::plan_rename(&state.vault, from, to)?;
-    Ok(RenamePlanDto {
+    let dto = RenamePlanDto {
         from: from.to_owned(),
         to: to.to_owned(),
         changed_notes: plan.paths(),
-        ambiguous: plan.ambiguous,
-    })
+        ambiguous: plan.ambiguous.clone(),
+    };
+    *lock(&state.rename_plan) = Some(plan);
+    Ok(dto)
 }
 
 /// `renameEntry()`: přejmenuje nebo přesune soubor či složku; s `update_links` přepíše odkazy.
@@ -143,8 +145,16 @@ pub fn rename(
     to: &str,
     update_links: bool,
 ) -> FfiResult<RenameResult> {
+    // Plán z `planRename()` pro tytéž cesty se použije jednou; jinak (např. „Vrátit“) nový.
+    let planned = lock(&state.rename_plan)
+        .take()
+        .filter(|plan| plan.rename.as_ref() == Some(&(from.to_owned(), to.to_owned())));
     let updated = if update_links {
-        samar_index::rename_with_links(&state.vault, from, to)?.updated
+        let plan = match planned {
+            Some(plan) => plan,
+            None => samar_index::plan_rename(&state.vault, from, to)?,
+        };
+        samar_index::apply_plan(&state.vault, &plan)?.updated
     } else {
         state.vault.rename(from, to)?;
         Vec::new()
@@ -225,6 +235,29 @@ mod tests {
         );
         assert_eq!(moved_path("X/y.md", "X", "Z"), Some("Z/y.md".to_owned()));
         assert_eq!(moved_path("Xy.md", "X", "Z"), None);
+    }
+
+    #[test]
+    fn renaming_applies_the_previewed_plan_once_and_checks_it() {
+        let vault = TestVault::new(&[("a.md", "A"), ("b.md", "[[a]]")]);
+        plan_rename(&vault.state, "a.md", "x.md").expect("plán");
+        // Plán z náhledu se provede a spotřebuje (vault se podruhé nečte).
+        let result = rename(&vault.state, "a.md", "x.md", true).expect("přejmenování");
+        assert_eq!(result.updated, ["b.md"]);
+        assert!(lock(&vault.state.rename_plan).is_none());
+        assert_eq!(vault.read("b.md"), "[[x]]");
+
+        // Plán jiných cest se nepoužije: přesun si udělá vlastní.
+        plan_rename(&vault.state, "b.md", "d.md").expect("plán");
+        rename(&vault.state, "x.md", "a.md", true).expect("zpět");
+        assert_eq!(vault.read("b.md"), "[[a]]");
+
+        // Poznámka změněná mezi náhledem a provedením: nic se nepřepíše ani nepřesune.
+        plan_rename(&vault.state, "a.md", "e.md").expect("plán");
+        vault.write("b.md", "[[a]] a ještě něco");
+        let error = rename(&vault.state, "a.md", "e.md", true).expect_err("změněno");
+        assert_eq!(error.code, ErrorCode::Changed);
+        assert_eq!(vault.read("a.md"), "A");
     }
 
     #[test]

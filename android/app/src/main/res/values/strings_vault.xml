@@ -152,6 +152,7 @@
     <!-- Oznámení -->
     <string name="vault_trashed">„%1$s“ je v koši.</string>
     <string name="vault_moved">Přesunuto: „%1$s“ → „%2$s“</string>
+    <string name="vault_restored_elsewhere">Na místě „%1$s“ už něco je, nic se nepřepsalo: obnoveno jako „%2$s“.</string>
     <string name="vault_action_undo">Vrátit</string>
     <string name="vault_index_rebuilt">Index je sestavený znovu.</string>
     <plurals name="vault_links_updated">

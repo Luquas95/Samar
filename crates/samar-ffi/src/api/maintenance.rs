@@ -49,15 +49,19 @@ pub fn deleted_items(state: &VaultState) -> DeletedItemsDto {
     DeletedItemsDto { trash, orphans }
 }
 
-/// `restoreTrashed()`: vrátí položku koše na původní místo (obsazené = volný název). Vrací
-/// cestu obnovené položky.
+/// `restoreTrashed()`: vrátí naposledy smazanou položku `path` na původní místo (obsazené =
+/// volný název, nic se nepřepíše). Smazaná složka se vrátí celá i s podsložkami („Vrátit“ po
+/// smazání), i když ji výpis koše ukazuje po souborech. Vrací cestu obnovené položky.
 pub fn restore_trashed(state: &VaultState, path: &str) -> FfiResult<String> {
-    let item = deleted::list(&state.vault)
-        .into_iter()
-        .find(|item| item.path == path)
+    let item = deleted::find(&state.vault, path)
         .ok_or_else(|| not_found(format!("„{path}“ v koši není.")))?;
     let restored = deleted::restore(&state.vault, &item).map_err(io)?;
-    let _ = lock(&state.index).update_file(&restored);
+    let mut index = lock(&state.index);
+    if item.is_dir {
+        let _ = index.sync(&state.vault, &|_| {});
+    } else {
+        let _ = index.update_file(&restored);
+    }
     Ok(restored)
 }
 

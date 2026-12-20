@@ -28,6 +28,10 @@ pub struct VaultState {
     pub index: Mutex<Index>,
     /// Otevřené poznámky podle cesty (hlídání změn z jiných programů při uložení).
     pub sessions: Mutex<HashMap<String, NoteSession>>,
+    /// Poslední plán přejmenování z `planRename()`. `renameEntry()` se stejnými cestami ho
+    /// provede, místo aby celý vault četl znovu (jako desktop: náhled a provedení jsou jeden
+    /// plán; `apply_plan` ověří, že se přepisované poznámky mezitím nezměnily).
+    pub rename_plan: Mutex<Option<samar_index::BulkPlan>>,
 }
 
 /// Načtená konfigurace vaultu (sloučená globální a vaultová) s varováními.
@@ -77,6 +81,7 @@ impl VaultState {
             config: Mutex::new(loaded),
             index: Mutex::new(index),
             sessions: Mutex::new(HashMap::new()),
+            rename_plan: Mutex::new(None),
         })
     }
 

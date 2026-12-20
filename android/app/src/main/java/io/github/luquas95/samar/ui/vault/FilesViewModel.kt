@@ -371,7 +371,10 @@ class FilesViewModel(
         }
     }
 
-    /** „Vrátit“ po smazání: položka se vrátí z koše (obsazené místo = volné jméno, nic se nepřepíše). */
+    /**
+     * „Vrátit“ po smazání: položka se vrátí z koše, smazaná složka celá i s podsložkami
+     * (obsazené místo = volné jméno, nic se nepřepíše; pak o tom hláška).
+     */
     private fun undoTrash(path: String) {
         operation { current ->
             try {
@@ -385,6 +388,9 @@ class FilesViewModel(
                 }
                 expandTo(current, restored)
                 reloadTree()
+                if (restored != path) {
+                    notify(UiMessage.Res(R.string.vault_restored_elsewhere, listOf(path, restored)))
+                }
             } catch (error: SamarException) {
                 notify(UiMessage.of(error))
             }

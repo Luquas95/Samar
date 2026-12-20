@@ -419,6 +419,25 @@ class FilesViewModelTest {
         }
 
     @Test
+    fun undoTrashOfFolderNeverOverwritesWhatAppearedMeanwhile() =
+        runTest {
+            val model = viewModel()
+            model.showTrash(model.entry("Projekty"))
+            model.confirmTrash()
+            model.noticeShown(model.uiState.value.notices.single().id)
+            vault.folders += "Projekty"
+            vault.files["Projekty/Úvod.md"] = "nová\n"
+
+            model.onNoticeAction(NoticeAction.UndoTrash("Projekty"))
+            assertEquals("nová\n", vault.files["Projekty/Úvod.md"])
+            assertEquals("# Úvod\n", vault.files["Projekty 1/Úvod.md"])
+            assertEquals(
+                UiMessage.Res(R.string.vault_restored_elsewhere, listOf("Projekty", "Projekty 1")),
+                model.uiState.value.notices.single().message,
+            )
+        }
+
+    @Test
     fun undoTrashSyncsIndexForRestoredFolderContent() =
         runTest {
             val model = viewModel()

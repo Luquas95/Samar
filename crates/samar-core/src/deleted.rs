@@ -84,10 +84,78 @@ pub fn find(vault: &Vault, path: &str) -> Option<Trashed> {
             .filter(|item| item.path == path)
             .max_by(|a, b| a.deleted.cmp(&b.deleted))
     };
-    let local = newest(list_local(vault));
+    let local = newest(list_local(vault)).or_else(|| local_folder(vault, path));
     #[cfg(not(target_os = "android"))]
     let local = local.or_else(|| newest(list_system(vault)));
     local
+}
+
+/// Naposledy smazaná složka `path` v `.samar/trash` (`Složka`, při kolizi `Složka.1`…), celá
+/// i s podsložkami. Výpis koše ukazuje jen soubory (viz [`list_local`]), „Zpět“ po smazání
+/// složky ale ví, že smazal složku, a vrátí ji najednou. Nejnovější je ta, jejíž soubory mají
+/// nejpozdější čas (přesun do koše ho nastaví na čas smazání).
+fn local_folder(vault: &Vault, path: &str) -> Option<Trashed> {
+    let relative = path.trim_end_matches('/');
+    if relative.is_empty() {
+        return None;
+    }
+    let trash = crate::history::inside_samar(vault, LOCAL_TRASH).ok()?;
+    if !fs::symlink_metadata(&trash).is_ok_and(|m| m.is_dir()) {
+        return None;
+    }
+    let base = crate::history::inside_samar(vault, &format!("{LOCAL_TRASH}/{relative}")).ok()?;
+    let name = base.file_name()?.to_string_lossy().into_owned();
+    let parent = base.parent()?;
+    let candidates = std::iter::once(base.clone()).chain(
+        fs::read_dir(parent)
+            .ok()?
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .strip_prefix(&format!("{name}."))
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            })
+            .map(|entry| entry.path()),
+    );
+    candidates
+        .filter(|dir| fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()))
+        .map(|dir| (newest_inside(&dir), dir))
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(deleted, dir)| Trashed {
+            path: relative.to_owned(),
+            deleted,
+            is_dir: true,
+            place: Place::Local(dir),
+        })
+}
+
+/// Nejpozdější čas změny souboru ve složce (i v podsložkách).
+fn newest_inside(dir: &Path) -> Option<DateTime<Utc>> {
+    let mut newest = None;
+    let mut stack = vec![dir.to_owned()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if let Some(time) = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|d| DateTime::from_timestamp(i64::try_from(d.as_secs()).ok()?, 0))
+            {
+                newest = newest.max(Some(time));
+            }
+        }
+    }
+    newest
 }
 
 /// Vrátí položku na původní místo; je-li obsazené, pod volným názvem („Název 1.md“), u koše
@@ -408,6 +476,70 @@ mod tests {
         purge(&vault, &local(&vault)).unwrap();
         assert!(local(&vault).is_empty());
         assert!(!trash.join("A").exists());
+    }
+
+    #[test]
+    fn undo_restores_a_trashed_folder_whole_without_overwriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let trash = dir.path().join(LOCAL_TRASH);
+        // Smazaná složka s podsložkou a dvěma soubory (tak ji do koše přesune Android).
+        fs::create_dir_all(trash.join("H/Pod/Hlubší")).unwrap();
+        fs::write(trash.join("H/Pod/a.md"), "a").unwrap();
+        fs::write(trash.join("H/Pod/Hlubší/b.md"), "b").unwrap();
+        fs::create_dir_all(dir.path().join("H")).unwrap();
+
+        let item = find(&vault, "H/Pod").expect("složka v koši");
+        assert!(item.is_dir);
+        assert_eq!(restore(&vault, &item).unwrap(), "H/Pod");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("H/Pod/a.md")).unwrap(),
+            "a"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("H/Pod/Hlubší/b.md")).unwrap(),
+            "b"
+        );
+        assert!(!trash.join("H").exists());
+        assert!(find(&vault, "H/Pod").is_none());
+
+        // Na místě mezitím vznikla jiná složka: nic se nepřepíše, obnoví se vedle.
+        fs::create_dir_all(trash.join("H/Pod.1")).unwrap();
+        fs::write(trash.join("H/Pod.1/c.md"), "smazaná").unwrap();
+        fs::write(dir.path().join("H/Pod/c.md"), "nová").unwrap();
+        let item = find(&vault, "H/Pod").expect("druhá smazaná složka");
+        assert_eq!(restore(&vault, &item).unwrap(), "H/Pod 1");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("H/Pod/c.md")).unwrap(),
+            "nová"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("H/Pod 1/c.md")).unwrap(),
+            "smazaná"
+        );
+    }
+
+    #[test]
+    fn undo_picks_the_folder_deleted_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let trash = dir.path().join(LOCAL_TRASH);
+        fs::create_dir_all(trash.join("Pod")).unwrap();
+        fs::create_dir_all(trash.join("Pod.1")).unwrap();
+        fs::write(trash.join("Pod/starší.md"), "1").unwrap();
+        fs::write(trash.join("Pod.1/novější.md"), "2").unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        fs::File::options()
+            .write(true)
+            .open(trash.join("Pod/starší.md"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let item = find(&vault, "Pod").unwrap();
+        assert_eq!(restore(&vault, &item).unwrap(), "Pod");
+        assert!(dir.path().join("Pod/novější.md").exists());
+        // Starší smazaná složka zůstala v koši a její soubory jdou dál obnovit po jednom.
+        assert!(find(&vault, "Pod/starší.md").is_some());
     }
 
     #[test]
