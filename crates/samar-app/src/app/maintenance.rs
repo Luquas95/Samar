@@ -9,7 +9,12 @@ use super::{Message, Prompt, Samar};
 use crate::workspace::{Saved, parent_of};
 
 /// Text bez frontmatteru (tělo poznámky).
+/// Hláška u úpravy poznámky otevřené ke čtení: co s tím (režim čtení, pravidlo složky).
+const READ_ONLY: &str = "Poznámka je otevřená jen ke čtení: přepni nahoře na Live nebo Zdroj.";
+
 fn body_of(text: &str) -> &str {
+    // BOM (soubor z Poznámkového bloku) před `---` frontmatter neschová.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.split_inclusive('\n');
     if lines.next().map(str::trim_end) != Some("---") {
         return text;
@@ -56,7 +61,26 @@ impl Samar {
                 Some("Linter kresby Excalidraw a nástěnky Kanban nemění (formát pluginu).".into());
             return;
         }
+        let has_note = self
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.note().is_some());
+        if !has_note {
+            self.notice = Some("Linter: není otevřená žádná poznámka.".into());
+            return;
+        }
+        if !self.editor.is_editable() {
+            self.notice = Some(format!("Linter: {READ_ONLY}"));
+            return;
+        }
+        // Zpětná vazba jen u příkazu; linter při uložení mlčí.
+        let before = self.editor.editor().text();
         self.lint_note();
+        if self.editor.editor().text() == before {
+            self.inform("Linter: poznámka odpovídá pravidlům, nic se nezměnilo.");
+        } else {
+            self.inform("Linter: poznámka upravena (vrátit jde Ctrl+Z).");
+        }
     }
 
     /// Je otevřená poznámka souborem pluginu Obsidianu (kresba `.excalidraw.md`, nebo
@@ -134,7 +158,7 @@ impl Samar {
                 self.editor.select_range(at..at);
                 self.touch_autosave();
             }
-            Ok(_) => self.notice = Some("Poznámka je jen pro čtení.".into()),
+            Ok(_) => self.notice = Some(READ_ONLY.into()),
             Err(error) => self.notice = Some(error),
         }
     }
@@ -177,15 +201,24 @@ impl Samar {
                 target_text.replace_range(edit.range, &edit.text);
             }
         }
-        let body = body_of(&source_text).trim_end();
+        // Konce řádků těla podle cíle: poznámka z Windows (CRLF) v cíli s LF (a naopak)
+        // nenechá v souboru dva druhy konců řádků.
+        let body = body_of(&source_text).trim_end().replace("\r\n", "\n");
+        let newline = if target_text.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let body = body.replace('\n', newline);
         if !body.is_empty() {
             let trimmed = target_text.trim_end().len();
             target_text.truncate(trimmed);
             if !target_text.is_empty() {
-                target_text.push_str("\n\n");
+                target_text.push_str(newline);
+                target_text.push_str(newline);
             }
-            target_text.push_str(body);
-            target_text.push('\n');
+            target_text.push_str(&body);
+            target_text.push_str(newline);
         }
         let plan = match samar_index::plan_merge(workspace.vault(), &source, target, &target_text) {
             Ok(plan) => plan,
@@ -286,7 +319,7 @@ impl Samar {
             return;
         };
         if !self.editor.is_editable() {
-            self.notice = Some("Poznámka je jen pro čtení.".into());
+            self.notice = Some(READ_ONLY.into());
             return;
         }
         if let Err(error) = workspace.save_before_bulk(&self.editor) {
@@ -431,6 +464,14 @@ mod tests {
         );
         let _ = app.update(Message::LintNote);
         assert_eq!(app.editor.editor().text(), "xa\n");
+        assert!(app.message().contains("upravena"), "{}", app.message());
+        // Podruhé už není co měnit: hláška to řekne, místo aby se nestalo nic.
+        let _ = app.update(Message::LintNote);
+        assert!(
+            app.message().contains("nic se nezměnilo"),
+            "{}",
+            app.message()
+        );
     }
 
     #[test]
@@ -480,6 +521,29 @@ mod tests {
         let _ = app.update(Message::OverlayMove(1));
         let _ = app.update(Message::OverlayAccept);
         assert_eq!(app.editor.editor().text(), "původní\n");
+    }
+
+    #[test]
+    fn merging_a_windows_note_drops_its_bom_and_frontmatter_and_keeps_one_line_ending() {
+        let (dir, mut app) = open(&[
+            (
+                "Win.md",
+                "\u{feff}---\r\ntags: [w]\r\n---\r\n# Win\r\nřádek\r\n",
+            ),
+            ("Cíl.md", "Cíl\n"),
+        ]);
+        app.open_note("Win.md");
+        let _ = app.update(Message::OpenOverlay(OverlayKind::MergeTarget));
+        let _ = app.update(Message::OverlayInput("Cíl".into()));
+        let _ = app.update(Message::OverlayAccept);
+        let _ = app.update(Message::PromptSubmit);
+        let merged = std::fs::read_to_string(dir.path().join("Cíl.md")).unwrap();
+        assert!(
+            !merged.contains('\u{feff}') && !merged.contains('\r'),
+            "{merged:?}"
+        );
+        assert!(merged.ends_with("Cíl\n\n# Win\nřádek\n"), "{merged:?}");
+        assert_eq!(merged.matches("---").count(), 2, "{merged:?}");
     }
 
     #[test]

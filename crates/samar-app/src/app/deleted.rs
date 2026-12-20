@@ -10,6 +10,10 @@ use samar_core::history::{DiffLine, NoteHistory, Snapshot};
 use super::{Message, Samar};
 use crate::style;
 
+/// Jak dlouho pohled čeká na koš systému (UX-51): výpis prochází všechny připojené disky
+/// a nedostupný síťový disk by jinak zastavil okno.
+const SYSTEM_TRASH_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Stav pohledu.
 #[derive(Debug, Default)]
 pub(crate) struct DeletedState {
@@ -22,6 +26,8 @@ pub(crate) struct DeletedState {
     diff: Option<(String, Vec<DiffLine>)>,
     /// První klik na „Vysypat“ jen žádá potvrzení.
     confirm_empty: bool,
+    /// Koš systému při posledním načtení neodpověděl včas (nedostupný síťový disk).
+    system_unavailable: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -62,13 +68,26 @@ impl Samar {
         self.deleted_refresh();
     }
 
+    /// Po smazání nebo obnově mimo pohled: znovu načte seznam, jen když je tab „Smazané
+    /// a historie“ otevřený (výpis koše systému může trvat).
+    pub(super) fn refresh_open_deleted_view(&mut self) {
+        let open = self
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.tabs().index_of(crate::workspace::DELETED_VIEW).is_some());
+        if open {
+            self.deleted_refresh();
+        }
+    }
+
     fn deleted_refresh(&mut self) {
         let Some(workspace) = &self.workspace else {
             return;
         };
         let vault = workspace.vault();
         let state = &mut self.deleted;
-        state.trashed = samar_core::deleted::list(vault);
+        (state.trashed, state.system_unavailable) =
+            samar_core::deleted::list_bounded(vault, SYSTEM_TRASH_LIMIT);
         state.orphans = samar_core::history::orphans(vault);
         state.versions = state
             .note
@@ -224,6 +243,13 @@ impl Samar {
         let mut body = column![header].spacing(6);
 
         body = body.push(gap()).push(self.label("V koši", colors.accent));
+        if state.system_unavailable {
+            body = body.push(self.label(
+                "Koš systému neodpověděl (asi nedostupný síťový disk), seznam ukazuje jen \
+                 položky z koše vaultu. Zkus „Obnovit seznam“ později.",
+                colors.warning,
+            ));
+        }
         if state.trashed.is_empty() {
             body = body.push(self.label("Koš vaultu je prázdný.", colors.muted));
         }

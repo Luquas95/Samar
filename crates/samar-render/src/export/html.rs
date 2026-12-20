@@ -459,7 +459,9 @@ impl<'i> Mapper<'i> {
                 Event::Start(Tag::Image { dest_url, .. }) => {
                     let end = image_end(events, i);
                     let alt = text_of(&events[i + 1..end]);
-                    out.push(Event::InlineHtml(CowStr::from(self.image(dest_url, &alt))));
+                    out.push(Event::InlineHtml(CowStr::from(
+                        self.image(super::image_target(dest_url), &alt),
+                    )));
                     i = end + 1;
                     continue;
                 }

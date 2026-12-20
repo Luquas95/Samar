@@ -137,7 +137,7 @@ ukáže je jako kód.
   | Zkratka | Akce |
   |---|---|
   | `Ctrl+D` | vybrat další výskyt (další kurzor) |
-  | `Ctrl+klik`, `Ctrl+Alt+↑`/`↓` | přidat kurzor (Ctrl+klik na odkazu ho otevře) |
+  | `Ctrl+klik`, `Ctrl+Alt+↑`/`↓` | přidat kurzor (Ctrl+klik na odkazu ho otevře); `Home`/`End` pak posunou všechny kurzory |
   | `Alt+↑`, `Alt+↓` | přesunout řádek |
   | `Ctrl+Shift+D` | duplikovat řádek |
   | `Ctrl+Shift+K` | smazat řádek |
@@ -170,7 +170,10 @@ ukáže je jako kód.
   (potřebuje `wl-paste`, na X11 `xclip`); soubor přetažený z jiné aplikace se zkopíruje do vaultu
   a vloží se odkaz. Složka příloh: Nastavení → Soubory. Obrázek uprostřed řádku s textem
   (`Logo: ![[logo.png|64]]`, `![popis](cesta.png)`) Live Preview vykreslí v řádku, řádek se zvýší
-  na výšku obrázku; řádek s kurzorem ukazuje zdroj. SVG editor zatím nevykresluje. Obrázky z internetu (`![](https://…)`) se
+  na výšku obrázku; řádek s kurzorem ukazuje zdroj. Vykreslí se i SVG (bez skriptů a bez
+  načítání cizích souborů nebo adres z obrázku) a obrázek v buňce tabulky, zmenšený na výšku
+  řádku; svislici před velikostí je v tabulce potřeba escapovat (`![[logo.svg\|48]]`). Export HTML
+  a PDF obrázky z buněk tabulky vloží také. Obrázky z internetu (`![](https://…)`) se
   stahují jen se zapnutou globální volbou „Stahovat obrázky z internetu“ a nikdy z místní sítě.
 - **Tagy** `#tag`, `#projekt/podtag` a **vlastnosti** ve frontmatteru (YAML); záložky Osnova,
   Vlastnosti a Tagy jsou v pravém panelu. V záložce Tagy „Přejmenovat nebo sloučit #tag…“ přepíše
@@ -265,7 +268,8 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
 ## Údržba
 
 - **Linter:** „Linter: upravit poznámku“; s volbou „při uložení“ upraví poznámku i `Ctrl+S`
-  (automatické ukládání neformátuje). Pravidla jsou pravidla **markdownlint** se stejnými
+  (automatické ukládání neformátuje). Ve stavovém řádku řekne, jestli poznámku upravil (vrátí
+  `Ctrl+Z`), nebo jestli odpovídá pravidlům. Pravidla jsou pravidla **markdownlint** se stejnými
   výchozími hodnotami, takže poznámku jiný editor s markdownlint nepřeformátuje. Výjimkou jsou
   MD018, MD020 (`##Nadpis` bez mezery) a MD037 (`** text **`): ve výchozím stavu jsou vypnuté,
   protože Obsidian takový řádek ukazuje jako text a oprava by z něj udělala nadpis nebo tučné

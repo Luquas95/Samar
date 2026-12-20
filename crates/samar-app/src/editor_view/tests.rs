@@ -318,6 +318,28 @@ fn scrolling_moves_the_view_and_typing_brings_the_cursor_back() {
 }
 
 #[test]
+fn resizing_does_not_pull_an_off_screen_cursor_back_into_view() {
+    let mut state = state(&numbered(1000));
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::Scroll(2000.0));
+    let scrolled = state.scrollbar();
+    // Překryvné okno skryje lištu a editor se zvětší: pohled zůstane, kde byl (UX-44).
+    state.apply(Action::Resize(Size::new(400.0, 240.0)));
+    assert!(
+        state.cursor_rect().is_none(),
+        "pohled nesmí skočit ke kurzoru"
+    );
+    assert_eq!(
+        scrolled.map(|(start, _)| (start * 1000.0).round()),
+        state.scrollbar().map(|(start, _)| (start * 1000.0).round())
+    );
+    // Viditelný kurzor po zmenšení okna vidět zůstane.
+    state.apply(Action::Move(Motion::DocEnd, false));
+    state.apply(Action::Resize(Size::new(400.0, 120.0)));
+    assert!(state.cursor_rect().is_some());
+}
+
+#[test]
 fn scrolling_stops_at_the_end_of_the_document() {
     let mut state = state(&numbered(30));
     for _ in 0..50 {
@@ -601,6 +623,20 @@ fn several_cursors_are_drawn_edited_together_and_collapse_on_demand() {
     );
     state.apply(Action::CollapseCursors);
     assert_eq!(state.cursor_rects().len(), 1);
+}
+
+#[test]
+fn home_and_end_move_every_cursor() {
+    let mut state = state("jedna\ndva\ntri");
+    state.apply(Action::Move(Motion::DocEnd, false));
+    state.apply(Action::AddCursorVertical(-1));
+    state.apply(Action::AddCursorVertical(-1));
+    state.apply(Action::Move(Motion::LineStart, false));
+    state.apply(Action::Type('-'));
+    assert_eq!(state.editor().text(), "-jedna\n-dva\n-tri");
+    state.apply(Action::Move(Motion::LineEnd, false));
+    state.apply(Action::Type('.'));
+    assert_eq!(state.editor().text(), "-jedna.\n-dva.\n-tri.");
 }
 
 #[test]

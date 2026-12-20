@@ -3544,6 +3544,12 @@ impl EditorState {
             return;
         }
         let width_changed = (size.width - self.viewport.width).abs() > f32::EPSILON;
+        // Kurzor mimo pohled (uživatel odroloval kolečkem) po změně velikosti pohled nepřetáhne
+        // zpátky: jinak by každé překryvné okno, které skryje lištu, odrolovalo nahoru (UX-44).
+        let cursor_shown = self.viewport.height < 1.0
+            || self
+                .cursor_geometry(self.cursor_at(self.editor.selection().head))
+                .is_some_and(|(_, top, height)| top >= 0.0 && top + height <= self.viewport.height);
         self.viewport = size;
         // Náhledy embedů mají šířku editoru; jejich výška mění výšku řádků s embedem (#271).
         if width_changed {
@@ -3563,7 +3569,14 @@ impl EditorState {
         });
         self.styler = styler;
         self.relayout_blocks();
-        self.keep_cursor_visible();
+        if cursor_shown {
+            self.keep_cursor_visible();
+        } else {
+            self.with_buffer(|buffer, fs, _, _| {
+                clamp_scroll_line(buffer);
+                buffer.shape_until_scroll(fs, false);
+            });
+        }
     }
 
     /// Odroluje tak, aby řádek `line` byl nahoře.
@@ -3650,9 +3663,14 @@ impl EditorState {
     }
 
     fn move_cursor(&mut self, motion: Motion, extend: bool) {
+        // S více kurzory posune Home a End každý kurzor na začátek a konec jeho řádku
+        // (zalomení se tu nebere v úvahu); jinak by se kurzory slily do jednoho.
+        let multiple = self.editor.has_multiple_cursors();
         let model = match motion {
             Motion::Left => Some(Movement::Left),
             Motion::Right => Some(Movement::Right),
+            Motion::LineStart if multiple => Some(Movement::LineStart),
+            Motion::LineEnd if multiple => Some(Movement::LineEnd),
             Motion::LineStart => {
                 self.visual_home(extend);
                 self.keep_cursor_visible();

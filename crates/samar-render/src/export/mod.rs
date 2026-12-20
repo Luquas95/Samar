@@ -345,6 +345,12 @@ fn callout_default_title(kind: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Cíl obrázku bez lomítka, kterým se v tabulce escapuje svislice před šířkou
+/// (`![[obr.png\|48]]`: pulldown-cmark z toho udělá cíl `obr.png\`).
+fn image_target(dest: &str) -> &str {
+    dest.strip_suffix('\\').unwrap_or(dest)
+}
+
 /// Šířka obrázku z popisku wikilinku `![[obr.png|300]]` nebo `|300x200`.
 fn embed_width(alt: &str) -> Option<u32> {
     let size = alt.trim();
