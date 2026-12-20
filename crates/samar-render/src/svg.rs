@@ -136,17 +136,22 @@ fn references<'a>(node: roxmltree::Node<'a, '_>) -> Vec<&'a str> {
             }
             continue;
         }
-        let mut rest = value;
-        while let Some(at) = rest.find("url(") {
-            rest = &rest[at + 4..];
-            let inner = rest.trim_start().trim_start_matches(['\'', '"']);
-            if let Some(id) = inner.strip_prefix('#') {
-                let end = id.find([')', '\'', '"']).unwrap_or(id.len());
-                ids.push(id[..end].trim());
-            }
-        }
+        url_ids(value, &mut ids);
     }
     ids
+}
+
+/// Id ze všech `url(#id)` v textu (atribut, `style`, obsah `<style>`).
+fn url_ids<'a>(value: &'a str, ids: &mut Vec<&'a str>) {
+    let mut rest = value;
+    while let Some(at) = rest.find("url(") {
+        rest = &rest[at + 4..];
+        let inner = rest.trim_start().trim_start_matches(['\'', '"']);
+        if let Some(id) = inner.strip_prefix('#') {
+            let end = id.find([')', '\'', '"']).unwrap_or(id.len());
+            ids.push(id[..end].trim());
+        }
+    }
 }
 
 fn uses_filter(node: roxmltree::Node<'_, '_>) -> bool {
@@ -163,8 +168,24 @@ fn check_expansion(doc: &roxmltree::Document<'_>) -> Result<(), SvgError> {
         .descendants()
         .filter_map(|node| Some((node.attribute("id")?, node.id())))
         .collect();
+    // Pravidla v `<style>` můžou přes selektory dát `url(#…)` (vzor, filtr, maska) libovolnému
+    // prvku. Který prvek pravidlo zasáhne, se tu nezjišťuje: počítá se, jako by každý prvek
+    // odkazoval na všechny cíle z `<style>` (horní odhad).
+    let mut styled = Vec::new();
+    for style in doc.descendants().filter(|n| n.has_tag_name("style")) {
+        for text in style.descendants().filter_map(|n| n.text()) {
+            url_ids(text, &mut styled);
+        }
+    }
+    styled.sort_unstable();
+    styled.dedup();
+    let context = Context {
+        doc,
+        ids: &ids,
+        styled: &styled,
+    };
     let mut memo: HashMap<roxmltree::NodeId, Option<Cost>> = HashMap::new();
-    let cost = expanded_cost(doc, doc.root_element(), &ids, &mut memo, 0)?;
+    let cost = expanded_cost(&context, doc.root_element(), &mut memo, 0)?;
     if cost.elements > MAX_ELEMENTS {
         return Err(error("SVG má po rozbalení odkazů příliš mnoho prvků"));
     }
@@ -174,10 +195,17 @@ fn check_expansion(doc: &roxmltree::Document<'_>) -> Result<(), SvgError> {
     Ok(())
 }
 
+/// Co [`expanded_cost`] potřebuje o celém dokumentu.
+struct Context<'d, 'i> {
+    doc: &'d roxmltree::Document<'i>,
+    ids: &'d HashMap<&'d str, roxmltree::NodeId>,
+    /// Cíle `url(#…)` z pravidel `<style>`. Filtry přidané stylem spočítá až [`check_tree`].
+    styled: &'d [&'d str],
+}
+
 fn expanded_cost(
-    doc: &roxmltree::Document<'_>,
+    context: &Context<'_, '_>,
     node: roxmltree::Node<'_, '_>,
-    ids: &HashMap<&str, roxmltree::NodeId>,
     memo: &mut HashMap<roxmltree::NodeId, Option<Cost>>,
     depth: usize,
 ) -> Result<Cost, SvgError> {
@@ -196,36 +224,39 @@ fn expanded_cost(
         filters: u64::from(uses_filter(node)),
     };
     for child in node.children().filter(roxmltree::Node::is_element) {
-        cost.add(expanded_cost(doc, child, ids, memo, depth + 1)?);
+        cost.add(expanded_cost(context, child, memo, depth + 1)?);
         if cost.over() {
             break;
         }
     }
-    for id in references(node) {
+    let own = references(node);
+    for id in own.iter().chain(context.styled) {
         if cost.over() {
             break;
         }
-        if let Some(target) = ids.get(id).and_then(|id| doc.get_node(*id)) {
-            cost.add(expanded_cost(doc, target, ids, memo, depth + 1)?);
+        let target = context.ids.get(id).and_then(|id| context.doc.get_node(*id));
+        if let Some(target) = target {
+            cost.add(expanded_cost(context, target, memo, depth + 1)?);
         }
     }
     memo.insert(node.id(), Some(cost));
     Ok(cost)
 }
 
-/// Kontrola stromu po převodu `usvg`: počet uzlů (i v ořezech, maskách a vzorech) a filtrů.
+/// Kontrola stromu po převodu `usvg`: počet uzlů a filtrů včetně ořezů, masek, vzorů ve výplni
+/// a obrysu (každé použití vzoru se počítá znovu, tak jak se kreslí) a zploštělého textu.
+/// Průchod skončí, jakmile překročí limit, takže i vnořené vzory se projdou nejvýš
+/// [`MAX_ELEMENTS`]krát.
 fn check_tree(tree: &Tree) -> Result<(), SvgError> {
     let mut cost = Cost::default();
     let mut stack: Vec<&resvg::usvg::Group> = vec![tree.root()];
     while let Some(group) = stack.pop() {
         cost.elements = cost.elements.saturating_add(1);
         cost.filters = cost.filters.saturating_add(group.filters().len() as u64);
-        if cost.over() {
-            return Err(if cost.filters > MAX_FILTERS {
-                error("SVG používá příliš mnoho filtrů")
-            } else {
-                error("SVG má příliš mnoho prvků")
-            });
+        for filter in group.filters() {
+            cost.elements = cost
+                .elements
+                .saturating_add(filter.primitives().len() as u64);
         }
         if let Some(clip) = group.clip_path() {
             stack.push(clip.root());
@@ -233,19 +264,42 @@ fn check_tree(tree: &Tree) -> Result<(), SvgError> {
         if let Some(mask) = group.mask() {
             stack.push(mask.root());
         }
-        for filter in group.filters() {
-            cost.elements = cost
-                .elements
-                .saturating_add(filter.primitives().len() as u64);
-        }
         for child in group.children() {
             match child {
                 Node::Group(group) => stack.push(group),
-                _ => cost.elements = cost.elements.saturating_add(1),
+                Node::Path(path) => {
+                    cost.elements = cost.elements.saturating_add(1);
+                    stack.extend(pattern_roots(path));
+                }
+                Node::Text(text) => {
+                    cost.elements = cost.elements.saturating_add(1);
+                    stack.push(text.flattened());
+                }
+                Node::Image(_) => cost.elements = cost.elements.saturating_add(1),
             }
+        }
+        if cost.over() {
+            return Err(if cost.filters > MAX_FILTERS {
+                error("SVG používá příliš mnoho filtrů")
+            } else {
+                error("SVG má příliš mnoho prvků")
+            });
         }
     }
     Ok(())
+}
+
+/// Kořeny vzorů ve výplni a obrysu cesty.
+fn pattern_roots(path: &resvg::usvg::Path) -> impl Iterator<Item = &resvg::usvg::Group> {
+    let fill = path.fill().map(resvg::usvg::Fill::paint);
+    let stroke = path.stroke().map(resvg::usvg::Stroke::paint);
+    [fill, stroke]
+        .into_iter()
+        .flatten()
+        .filter_map(|paint| match paint {
+            resvg::usvg::Paint::Pattern(pattern) => Some(pattern.root()),
+            _ => None,
+        })
 }
 
 /// Přirozená velikost obrázku v bodech (podle `width`/`height`, jinak `viewBox`).
@@ -373,6 +427,57 @@ mod tests {
         // Odkaz sám na sebe nic nerozbalí ani nezacyklí.
         let cycle = format!("{HEAD}<g id='a'><use href='#a'/></g></svg>");
         assert!(quick("cyklus", || rasterize(cycle.as_bytes(), 1.0)).is_ok());
+    }
+
+    /// Vzor se 100 čtverci a `n` obdélníků, které ho použijí přes `style` v `<style>`.
+    fn styled_pattern(n: usize) -> String {
+        let mut svg = format!(
+            "{HEAD}<style>rect.u {{ fill: url(#p) }}</style>\
+             <defs><pattern id='p' width='10' height='10' patternUnits='userSpaceOnUse'>"
+        );
+        for _ in 0..100 {
+            svg.push_str("<rect width='1' height='1' fill='black'/>");
+        }
+        svg.push_str("</pattern></defs>");
+        for _ in 0..n {
+            svg.push_str("<rect class='u' width='100' height='100'/>");
+        }
+        svg.push_str("</svg>");
+        svg
+    }
+
+    #[test]
+    fn references_from_style_sheets_count_too() {
+        // 1000 použití vzoru o 100 prvcích přes pravidlo v `<style>`: 100 000 prvků ke kreslení.
+        let error = quick("style", || rasterize(styled_pattern(1000).as_bytes(), 1.0)).unwrap_err();
+        assert!(error.0.contains("příliš mnoho prvků"), "{error}");
+        assert!(
+            quick("style málo", || rasterize(
+                styled_pattern(3).as_bytes(),
+                1.0
+            ))
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn the_usvg_tree_check_counts_every_pattern_use_and_text() {
+        // Strom z `usvg` bez předběžné kontroly: vzory ve výplni se počítají při každém použití.
+        let tree = Tree::from_str(&styled_pattern(1000), &options()).unwrap();
+        let error = check_tree(&tree).unwrap_err();
+        assert!(error.0.contains("příliš mnoho prvků"), "{error}");
+        let tree = Tree::from_str(&styled_pattern(3), &options()).unwrap();
+        assert!(check_tree(&tree).is_ok());
+        // Text se počítá i se zploštělými glyfy.
+        let mut svg = HEAD.to_owned();
+        for _ in 0..200 {
+            svg.push_str(
+                "<text x='1' y='10' font-size='4'>dlouhý text s mnoha písmeny a glyfy</text>",
+            );
+        }
+        svg.push_str("</svg>");
+        let tree = Tree::from_str(&svg, &options()).unwrap();
+        let _ = quick("text", || check_tree(&tree));
     }
 
     #[test]
