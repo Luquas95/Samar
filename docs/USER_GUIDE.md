@@ -61,7 +61,8 @@ ukáže je jako kód.
 - **Nová poznámka** `Ctrl+N` nebo „+“ v hlavičce stromu: název se zadá v dialogu uprostřed okna
   (stejně přejmenování a potvrzení smazání); titulek dialogu říká cílovou složku. Nová poznámka
   se otevře v novém tabu (domovský tab nahradí). Kam se zakládá (kořen, složka aktivní poznámky,
-  pevná složka), určuje Nastavení → Soubory. V potvrzovacím dialogu (smazání, hromadná operace)
+  pevná složka), určuje Nastavení → Soubory. Prázdný domovský tab nabídne novou poznámku,
+  otevření poznámky, hledání a paletu příkazů. V potvrzovacím dialogu (smazání, hromadná operace)
   potvrdí hlavní tlačítko `Enter`, `Esc` zruší.
 - **Hlášky** ve stavovém řádku: informace (výsledek akce, průběh exportu) je barvou textu a za
   5 s zmizí; chyba je červeně a zůstane, dokud ji nezavře `×`. Dlouhá hláška je zkrácená, celá je
@@ -102,10 +103,11 @@ ukáže je jako kód.
 - Složky nahoře; „Změnit řazení stromu“ (paleta) přepíná A–Z, Z–A a podle změny.
 - **Klávesnice ve stromu:** klik myší na poznámku ji otevře a klávesnici dá editoru, takže jde
   rovnou psát. Klik na složku a příkaz „Strom souborů: ovládat klávesnicí“ dají klávesnici
-  stromu, řádek s fokusem je orámovaný. Šipky nahoru a dolů posouvají výběr, vpravo
-  a vlevo rozbalí a sbalí složku, `Enter` otevře poznámku (`Shift+Enter` v novém tabu), `F2`
-  přejmenuje, `Delete` smaže do koše, `Esc` vrátí klávesnici editoru. Dokud má klávesnici strom,
-  žádná klávesa nezmění poznámku.
+  stromu (zkratka `Shift+F6`), řádek s fokusem je orámovaný a strom se k němu odroluje. Šipky
+  nahoru a dolů posouvají výběr, vpravo a vlevo rozbalí a sbalí složku, `Enter` otevře poznámku
+  (`Shift+Enter` v novém tabu), `F2` přejmenuje, `Delete` smaže do koše, `Ctrl+Z` vrátí právě
+  smazanou položku, `Esc` nebo `Tab` vrátí klávesnici editoru. Dokud má klávesnici strom, žádná
+  klávesa nezmění poznámku.
 - Přesun tažením ve stromu nebo „Přesunout do…“ přepíše odkazy v ostatních poznámkách. Před
   přepsáním víc poznámek ukáže náhled. „Vrátit poslední hromadnou operaci“ (paleta) vrátí poslední
   přesun, přejmenování tagu, hromadnou úpravu vlastností, sloučení, rozdělení poznámky nebo
@@ -116,7 +118,7 @@ ukáže je jako kód.
   volba „Poznámky složek“ v Nastavení); „Poznámka složky“ v menu složky ji založí.
 - **Záložky:** „Záložka: přidat nebo odebrat u otevřené poznámky“ (paleta) nebo menu stromu.
   Záložky jsou nad stromem a na domovském tabu (`.samar/bookmarks.toml`).
-- Smazání jde do koše systému. „Smazané a historie“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
+- Smazání jde do koše systému. Hláška „Smazáno: …“ má tlačítko „Zpět“, které soubor vrátí. „Smazané a historie“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
 
 ## Psaní
 
@@ -152,7 +154,8 @@ ukáže je jako kód.
   Webový odkaz otevře `Ctrl+klik` (v režimu čtení klik) v prohlížeči.
 - **Klik na odkaz:** v Live Preview prostý klik na vykreslený odkaz (mimo řádek s kurzorem) odkaz
   otevře, `Ctrl+klik` v novém tabu. Zdroj odkazu se upravuje kurzorem z klávesnice nebo klikem
-  vedle odkazu. Našeptávač `[[` se otevře jen při psaní, ne po kliknutí.
+  vedle odkazu. Našeptávač `[[` se otevře jen při psaní, ne po kliknutí. Odkaz na poznámku,
+  která neexistuje, je tlumený.
 - **Náhled odkazu** (modul): po podržení myši nad odkazem se ukáže začátek cíle; prodleva je
   v Nastavení → Náhled odkazu.
 - **Emoji** (modul): `:` a část anglického názvu nabídne emoji (`:smile` → 😄; vypíná volba
@@ -326,7 +329,8 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 - Dvě vrstvy: **globální** (`~/.config/samar/config.toml`, platí všude) a **vault** (`.samar/config.toml`).
   Volby, které spouští programy, sahají na síť nebo obsahují hesla, berou jen globální vrstvu.
 - **Zkratky** se mění v sekci Zkratky nebo v `[keys]` (název akce = zkratka, např.
-  `graph-view = "Ctrl+Shift+G"`, prázdný text akci odpojí). `F1` ukáže přehled všech zkratek.
+  `graph-view = "Ctrl+Shift+G"`, prázdný text akci odpojí). V sekci Zkratky jde zkratku nahrát:
+  „Nahrát“ a stisk kombinace, `Esc` nahrávání zruší, `Backspace` akci odpojí. `F1` ukáže přehled všech zkratek.
 - **Téma:** AMOLED černá a zelená nebo Světlé, písma a barvy v sekci Vzhled (zapisuje se do
   `.samar/theme.toml`); ruční úprava souboru se projeví živě.
 - **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku, zalamování řádků a zpoždění

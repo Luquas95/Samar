@@ -971,7 +971,11 @@ fn two_connections_write_at_once_without_database_is_locked() {
     // na zámek, místo aby hned spadl na „database is locked“.
     let (_dir, vault) = vault();
     for i in 0..40 {
-        write(&vault, &format!("n{i}.md"), &format!("# {i}\n[[n{}]] #t\n", i + 1));
+        write(
+            &vault,
+            &format!("n{i}.md"),
+            &format!("# {i}\n[[n{}]] #t\n", i + 1),
+        );
     }
     let mut first = Index::open(&vault).unwrap();
     sync(&mut first, &vault);

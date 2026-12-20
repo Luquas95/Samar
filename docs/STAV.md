@@ -40,14 +40,14 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | přeskládaná na `main` po #276; sestavená a dvakrát ověřená na telefonu (Android 15), chyby z obou testů opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
-| `ux-desktop-davka-1` | první dávka oprav z UX auditu desktopu (#288), podrobně v oddílu [Větev `ux-desktop-davka-1`](#větev-ux-desktop-davka-1) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; nepushnuto, PR není |
+| `ux-desktop-davka-1` | první a druhá dávka oprav z UX auditu desktopu (#288), podrobně v oddílu [Větev `ux-desktop-davka-1`](#větev-ux-desktop-davka-1) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR #292 |
 | `issue-272-vykon-editoru` | zbylé body #272: rozbor stisku v odstavci o 20 000 znacích a paměť v klidu, podrobně v oddílu [Větev `issue-272-vykon-editoru`](#větev-issue-272-vykon-editoru) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a měření paměti v headless Swayi proběhly; nepushnuto, PR není |
 | `issue-281-embedy-desktop` | opravy embedů, hledání a rozdělení poznámky na desktopu (#281), podrobně v oddílu [Větev `issue-281-embedy-desktop`](#větev-issue-281-embedy-desktop) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test ve skutečném okně proběhl; nepushnuto, PR není |
 | `android-opravy-po-hloubkovem-testu` | jedna dávka oprav po závěrečném hloubkovém testu Androidu (#277, #278): zjednodušený editor velkých poznámek, historie verzí po přejmenování, řazení podle češtiny, bezpečné HTML ve čtení | sestaveno a ověřeno na telefonu (Android 15); podrobně v oddílu [Větev `android-opravy-po-hloubkovem-testu`](#větev-android-opravy-po-hloubkovem-testu) |
 
 ## Větev `ux-desktop-davka-1`
 
-První dávka oprav z UX auditu desktopu (#288), z `main`, nepushnuto, PR není. ID nálezů (UX-nn)
+Dávky oprav z UX auditu desktopu (#288), z `main`, PR #292. ID nálezů (UX-nn)
 jsou z auditu.
 
 - **Hotové:**
@@ -64,9 +64,22 @@ jsou z auditu.
   - menší opravy: tooltipy, menu stromu ve skupinách, titulky dialogů, vytvoření poznámky
     z `Ctrl+O`, nová poznámka v novém tabu, kurzor za frontmatterem, české řazení tagů, šablony
     s radou, složka exportu, panel u dokumentů, `#barva` v HTML není tag.
-- **K rozhodnutí** (návrhy v závěrečné zprávě dávky): barva `muted` (UX-27), kolize zkratek (UX-05),
-  fulltext jako panel (UX-21), Tab mezi oblastmi (UX-04), „Zpět“ v hlášce o smazání (UX-17)
-  a větší přestavby (UX-08, 10, 11, 31, 34–36).
+- **Druhá dávka (hotové):**
+  - klik myší na poznámku ve stromu dá klávesnici editoru, strom ji drží jen při ovládání
+    klávesnicí a po kliku na složku (UX-04);
+  - zápisy do indexu v `BEGIN IMMEDIATE`, nestabilní test se skripty padal na „database is
+    locked“;
+  - „Zpět“ v hlášce o smazání a `Ctrl+Z` ve stromu (UX-17); `Shift+F6`, `Tab` a odrolování stromu
+    k fokusu (UX-04);
+  - nahrávání zkratky stiskem, seznam po skupinách (UX-06); tlumené odkazy na neexistující
+    poznámky (UX-10); znak vlastního stavu úkolu v políčku (UX-11); odrolování tabů k aktivnímu
+    (UX-31); Nastavení na celou výšku (UX-35); úzké okno bez dotyku má desktopovou lištu (UX-34,
+    v souladu s ADR 0039); akce v prázdném Domů (UX-03); lišta hledání pod taby (UX-22);
+    po zavření hledání bez výběru (UX-12); popis rozdílu u verzí v historii (UX-26); velká
+    písmena měsíců a hlavičky Kanbanu bez `[ ]` (UX-30); PDF na šířku panelu (UX-37).
+- **Zbývá:** odsazení textu v bloku kódu (UX-15), klávesnicový fokus pravého panelu (UX-04),
+  UX-08 a UX-36, k rozhodnutí barva `muted` (UX-27), kolize zkratek (UX-05) a fulltext jako panel
+  (UX-21).
 - **Ověřeno v okně:** headless Sway v izolovaném HOME nad kopií `fixtures/vault`. Snímky jsou
   mimo repozitář.
 
