@@ -151,7 +151,7 @@ impl Samar {
     /// Otevře tab agenta; poznámka otevřená před přepnutím je jeho kontext.
     pub(super) fn open_agent_view(&mut self) {
         if !self.module_on(modules::AGENT) {
-            self.notice = Some("Modul AI agent je vypnutý.".to_owned());
+            self.inform("Modul AI agent je vypnutý.");
             return;
         }
         let Some(workspace) = &mut self.workspace else {
@@ -337,7 +337,7 @@ impl Samar {
 
     pub(super) fn open_media_view(&mut self) {
         if !self.module_on(modules::MEDIA_IMPORT) {
-            self.notice = Some("Modul Import médií je vypnutý.".to_owned());
+            self.inform("Modul Import médií je vypnutý.");
             return;
         }
         let Some(workspace) = &mut self.workspace else {

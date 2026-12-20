@@ -230,16 +230,28 @@ pub(crate) fn check(
         .wait()
         .map_err(|error| format!("Kontrola pravopisu: {error}"))?;
     if !status.success() || !output.starts_with("@(#)") {
-        let detail = errors
-            .lines()
-            .next()
-            .unwrap_or("hunspell skončil chybou")
-            .trim();
-        return Err(format!(
-            "Kontrola pravopisu: {detail} (slovníky: {dictionaries})."
-        ));
+        return Err(hunspell_error(&errors, dictionaries));
     }
     Ok(parse_output(&output, &lines))
+}
+
+/// Česká hláška k chybě Hunspellu (UX-24): jeho vlastní texty jsou anglické a technické.
+fn hunspell_error(errors: &str, dictionaries: &str) -> String {
+    const MISSING: &str = "dictionary named \"";
+    let missing = errors.lines().find_map(|line| {
+        let rest = &line[line.find(MISSING)? + MISSING.len()..];
+        rest.split('"').next().map(str::to_owned)
+    });
+    match missing {
+        Some(name) => format!(
+            "Slovník {name} není nainstalovaný. Nainstaluj balíček se slovníkem (např. \
+             hunspell-cs, hunspell-en_us), nebo vypni kontrolu pravopisu v Nastavení → Moduly."
+        ),
+        None => format!(
+            "Kontrola pravopisu: hunspell skončil chybou (slovníky: {dictionaries}). Vypnout ji \
+             jde v Nastavení → Moduly."
+        ),
+    }
 }
 
 /// Osobní slovník vaultu, jen když je to obyčejný soubor uvnitř vaultu (ne symlink): sdílený
@@ -539,5 +551,20 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), other.path().join(".samar")).unwrap();
         assert!(personal_file(other.path()).is_err());
         assert!(add_to_personal(other.path(), "slovo").is_err());
+    }
+
+    #[test]
+    fn hunspell_errors_are_reported_in_czech() {
+        let missing = hunspell_error(
+            "Can't open affix or dictionary files for dictionary named \"cs_CZ\".",
+            "cs_CZ,en_US",
+        );
+        assert!(
+            missing.starts_with("Slovník cs_CZ není nainstalovaný."),
+            "{missing}"
+        );
+        let other = hunspell_error("Segmentation fault", "cs_CZ");
+        assert!(!other.contains("Segmentation"), "{other}");
+        assert!(other.contains("cs_CZ"));
     }
 }

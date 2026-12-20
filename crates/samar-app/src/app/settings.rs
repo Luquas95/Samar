@@ -126,6 +126,7 @@ pub(crate) fn line_numbers_setting() -> Setting {
 
 pub(crate) fn core_schema() -> Vec<Setting> {
     vec![
+        super::restore::restore_setting(),
         Setting {
             key: "homepage",
             section: "general",
@@ -338,6 +339,8 @@ pub(crate) enum SettingsMessage {
     KeyDraft(&'static str, String),
     KeyCommit(&'static str),
     KeyReset(&'static str),
+    /// Nahrát zkratku akce stiskem (UX-06).
+    KeyRecord(&'static str),
     Module(&'static str, bool),
 }
 
@@ -350,6 +353,8 @@ pub(crate) struct SettingsWindow {
     drafts: HashMap<&'static str, String>,
     errors: HashMap<&'static str, String>,
     key_drafts: HashMap<&'static str, String>,
+    /// Akce, jejíž zkratka se právě nahrává stiskem.
+    recording: Option<&'static str>,
 }
 
 /// Volba pro pick_list.
@@ -358,6 +363,9 @@ pub(crate) struct ChoiceItem {
     value: &'static str,
     label: &'static str,
 }
+
+/// Šířka odkazů „Nahrát“ a „Výchozí“ za polem zkratky.
+const KEY_LINK_WIDTH: f32 = 72.0;
 
 impl std::fmt::Display for ChoiceItem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -651,6 +659,9 @@ impl Samar {
                 window.key_drafts.remove(action);
                 self.write_setting_at(action, &format!("keys.{action}"), Some(&value));
             }
+            SettingsMessage::KeyRecord(action) => {
+                window.recording = (window.recording != Some(action)).then_some(action);
+            }
             SettingsMessage::KeyReset(action) => {
                 window.key_drafts.remove(action);
                 self.write_setting_at(action, &format!("keys.{action}"), None);
@@ -659,6 +670,39 @@ impl Samar {
                 self.toggle_module(&ModuleToggle { id, enable });
             }
         }
+    }
+
+    /// Stisk při nahrávání zkratky (UX-06): Esc nahrávání zruší, Backspace akci odpojí, jiná
+    /// klávesa s Ctrl, Alt nebo funkční klávesa se uloží. Samotné modifikátory se čekají dál.
+    /// `false` = nic se nenahrává, stisk patří dál.
+    pub(super) fn record_key(
+        &mut self,
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+    ) -> bool {
+        use iced::keyboard::Key;
+        use iced::keyboard::key::Named;
+        let Some(window) = &mut self.settings else {
+            return false;
+        };
+        let Some(action) = window.recording else {
+            return false;
+        };
+        let text = match key {
+            Key::Named(Named::Escape) => {
+                window.recording = None;
+                return true;
+            }
+            Key::Named(Named::Backspace) if modifiers.is_empty() => String::new(),
+            _ => match keys::shortcut_of(key, modifiers) {
+                Some(shortcut) => shortcut.to_string(),
+                None => return true,
+            },
+        };
+        window.recording = None;
+        window.key_drafts.insert(action, text);
+        self.settings_message(SettingsMessage::KeyCommit(action));
+        true
     }
 
     /// Platná zkratka každé akce (z `[keys]` nebo výchozí) a varování ke kolizím.
@@ -862,8 +906,10 @@ impl Samar {
         let background = style::color(colors.bg);
         let panel = container(content)
             .padding(16)
-            .width(Length::Fixed(860.0))
-            .height(Length::Fixed(600.0))
+            // Na celou výšku okna (bez okrajů), ať se méně posouvá (UX-35).
+            .width(Length::Fill)
+            .max_width(860.0)
+            .height(Length::Fill)
             .style(move |_| container::Style {
                 background: Some(iced::Background::Color(background)),
                 border: iced::Border {
@@ -877,7 +923,7 @@ impl Samar {
             container(mouse_area(panel).on_press(Message::Noop))
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .padding([50, 0])
+                .padding([24, 16])
                 .align_x(iced::Alignment::Center),
         )
         .on_press(msg(SettingsMessage::Close))
@@ -969,10 +1015,11 @@ impl Samar {
         }
         let mut item = column![
             self.label(setting.label, colors.fg),
+            // Vysvětlivka je souvislý text, ne metadata: barva `fg` a čitelná velikost (UX-27).
             text(format!("{} · {}", setting.description, setting.key))
                 .font(self.ui_font.font)
-                .size(size * 0.8)
-                .color(style::color(colors.muted)),
+                .size(style::small_size(size))
+                .color(style::color(colors.fg)),
             // Na úzkém displeji (telefon) se odkaz „Výchozí“ zalomí pod pole, jinak by byl uříznutý.
             controls.wrap().vertical_spacing(4.0),
         ]
@@ -1054,8 +1101,8 @@ impl Samar {
                 self.label(*label, colors.fg),
                 text(format!("{description} · {key}"))
                     .font(self.ui_font.font)
-                    .size(size * 0.8)
-                    .color(style::color(colors.muted)),
+                    .size(style::small_size(size))
+                    .color(style::color(colors.fg)),
                 editor,
                 self.link_small(
                     "Uložit",
@@ -1124,11 +1171,17 @@ impl Samar {
             .map(|ws| ws.layers().merged())
             .unwrap_or_default();
         let mut list = column![self.label(
-            "Zkratka se uloží Enterem; prázdné pole akci odpojí. Kolize jsou červeně.",
+            "Zkratku nahraje „Nahrát“ a stisk, nebo ji napiš a ulož Enterem; prázdné pole akci odpojí. Kolize jsou červeně.",
             colors.muted
         )]
         .spacing(4);
-        for (action, current) in shortcuts {
+        // Pořadí jako ve výchozí mapě kláves: akce jsou tam po skupinách (navigace, taby,
+        // hledání, formátování…), ne podle abecedy identifikátorů (UX-06).
+        for (action, _) in keys::DEFAULTS {
+            let Some(current) = shortcuts.get(action).cloned() else {
+                continue;
+            };
+            let action: &'static str = action;
             let shown = window.key_drafts.get(action).cloned().unwrap_or(current);
             let mut line = row![
                 container(self.label(self.action_label(action), colors.fg)).width(Length::Fill),
@@ -1142,13 +1195,27 @@ impl Samar {
             ]
             .spacing(10)
             .align_y(iced::Alignment::Center);
-            if lookup(&merged, &format!("keys.{action}")).is_some() {
-                line = line.push(self.link_small(
-                    "Výchozí",
-                    false,
-                    msg(SettingsMessage::KeyReset(action)),
-                ));
-            }
+            let recording = window.recording == Some(action);
+            // Odkazy za polem mají pevnou šířku, aby pole byla ve všech řádcích pod sebou,
+            // ať „Výchozí“ v řádku je, nebo není.
+            line = line.push(
+                container(self.with_tip(
+                    self.link_small(
+                        if recording { "Stiskni…" } else { "Nahrát" },
+                        recording,
+                        msg(SettingsMessage::KeyRecord(action)),
+                    ),
+                    "Nahrát zkratku stiskem: Esc zruší, Backspace akci odpojí".to_owned(),
+                ))
+                .width(Length::Fixed(KEY_LINK_WIDTH)),
+            );
+            let reset: Element<'_, Message> =
+                if lookup(&merged, &format!("keys.{action}")).is_some() {
+                    self.link_small("Výchozí", false, msg(SettingsMessage::KeyReset(action)))
+                } else {
+                    Space::new().into()
+                };
+            line = line.push(container(reset).width(Length::Fixed(KEY_LINK_WIDTH)));
             list = list.push(line);
             if let Some(others) = clashes.get(action) {
                 let names: Vec<String> = others.iter().map(|a| self.action_label(a)).collect();
@@ -1214,15 +1281,15 @@ impl Samar {
                     ))),
                 text(format!("{} · {}", manifest.description, manifest.id))
                     .font(self.ui_font.font)
-                    .size(size * 0.8)
-                    .color(style::color(colors.muted)),
+                    .size(style::small_size(size))
+                    .color(style::color(colors.fg)),
             ]
             .spacing(2);
             if !details.is_empty() {
                 item = item.push(
                     text(details.join(" · "))
                         .font(self.ui_font.font)
-                        .size(size * 0.8)
+                        .size(style::small_size(size))
                         .color(style::color(colors.muted)),
                 );
             }
@@ -1561,6 +1628,39 @@ mod tests {
         assert_eq!(clashes.get("find"), Some(&vec!["quick-switcher"]));
         set(&mut app, SettingsMessage::KeyReset("find"));
         assert!(app.effective_shortcuts().1.is_empty());
+
+        // Nahrání stiskem (UX-06): modifikátor sám nic, kombinace se uloží, Esc zruší,
+        // Backspace odpojí.
+        use iced::keyboard::key::Named;
+        use iced::keyboard::{Key, Modifiers};
+        set(&mut app, SettingsMessage::KeyRecord("find"));
+        assert!(app.record_key(&Key::Named(Named::Control), Modifiers::CTRL));
+        assert!(app.record_key(
+            &Key::Character("k".into()),
+            Modifiers::CTRL | Modifiers::SHIFT
+        ));
+        assert_eq!(
+            app.effective_shortcuts().0.get("find").map(String::as_str),
+            Some("Ctrl+Shift+K")
+        );
+        assert!(
+            !app.record_key(&Key::Character("k".into()), Modifiers::CTRL),
+            "už nenahrává"
+        );
+        set(&mut app, SettingsMessage::KeyRecord("find"));
+        assert!(app.record_key(&Key::Named(Named::Escape), Modifiers::empty()));
+        assert_eq!(
+            app.effective_shortcuts().0.get("find").map(String::as_str),
+            Some("Ctrl+Shift+K"),
+            "Esc nic nezmění"
+        );
+        set(&mut app, SettingsMessage::KeyRecord("find"));
+        assert!(app.record_key(&Key::Named(Named::Backspace), Modifiers::empty()));
+        assert_eq!(
+            app.effective_shortcuts().0.get("find").map(String::as_str),
+            Some("")
+        );
+        set(&mut app, SettingsMessage::KeyReset("find"));
 
         // Moduly z okna; neplatná hodnota ručně v souboru = varování.
         set(

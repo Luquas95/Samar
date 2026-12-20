@@ -318,6 +318,28 @@ fn scrolling_moves_the_view_and_typing_brings_the_cursor_back() {
 }
 
 #[test]
+fn resizing_does_not_pull_an_off_screen_cursor_back_into_view() {
+    let mut state = state(&numbered(1000));
+    state.apply(Action::Move(Motion::DocStart, false));
+    state.apply(Action::Scroll(2000.0));
+    let scrolled = state.scrollbar();
+    // Překryvné okno skryje lištu a editor se zvětší: pohled zůstane, kde byl (UX-44).
+    state.apply(Action::Resize(Size::new(400.0, 240.0)));
+    assert!(
+        state.cursor_rect().is_none(),
+        "pohled nesmí skočit ke kurzoru"
+    );
+    assert_eq!(
+        scrolled.map(|(start, _)| (start * 1000.0).round()),
+        state.scrollbar().map(|(start, _)| (start * 1000.0).round())
+    );
+    // Viditelný kurzor po zmenšení okna vidět zůstane.
+    state.apply(Action::Move(Motion::DocEnd, false));
+    state.apply(Action::Resize(Size::new(400.0, 120.0)));
+    assert!(state.cursor_rect().is_some());
+}
+
+#[test]
 fn scrolling_stops_at_the_end_of_the_document() {
     let mut state = state(&numbered(30));
     for _ in 0..50 {
@@ -601,6 +623,20 @@ fn several_cursors_are_drawn_edited_together_and_collapse_on_demand() {
     );
     state.apply(Action::CollapseCursors);
     assert_eq!(state.cursor_rects().len(), 1);
+}
+
+#[test]
+fn home_and_end_move_every_cursor() {
+    let mut state = state("jedna\ndva\ntri");
+    state.apply(Action::Move(Motion::DocEnd, false));
+    state.apply(Action::AddCursorVertical(-1));
+    state.apply(Action::AddCursorVertical(-1));
+    state.apply(Action::Move(Motion::LineStart, false));
+    state.apply(Action::Type('-'));
+    assert_eq!(state.editor().text(), "-jedna\n-dva\n-tri");
+    state.apply(Action::Move(Motion::LineEnd, false));
+    state.apply(Action::Type('.'));
+    assert_eq!(state.editor().text(), "-jedna.\n-dva.\n-tri.");
 }
 
 #[test]
@@ -893,6 +929,68 @@ fn an_image_line_reserves_its_height_and_is_drawn_until_the_cursor_enters_it() {
     assert_eq!(state.layout_line_height(1), normal);
 }
 
+fn inline_pictures(state: &EditorState) -> Vec<Rectangle> {
+    state
+        .decorations()
+        .into_iter()
+        .filter_map(|decor| match decor {
+            Decor::Picture { rect, .. } => Some(rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_image_inside_a_line_is_drawn_over_its_hidden_source_until_the_cursor_enters_it() {
+    let (_dir, mut state) = with_image(
+        "úvod
+
+Logo: ![Logo](a.png) a ![[a.png|20]] konec
+
+konec",
+        40,
+        30,
+    );
+    let normal = state.line_height();
+    let drawn = inline_pictures(&state);
+    assert_eq!(drawn.len(), 2, "{drawn:?}");
+    assert_eq!((drawn[0].width, drawn[0].height), (40.0, 30.0));
+    assert_eq!((drawn[1].width, drawn[1].height), (20.0, 15.0));
+    // Obrázky jsou za textem „Logo:“ a druhý vpravo od prvního.
+    assert!(drawn[0].x > 10.0, "{drawn:?}");
+    assert!(drawn[1].x >= drawn[0].x + drawn[0].width, "{drawn:?}");
+    // Řádek je vysoký jako obrázek, aby nepřekryl sousední řádky.
+    assert!(
+        state.layout_line_height(2) >= 30.0,
+        "{}",
+        state.layout_line_height(2)
+    );
+    assert!(drawn[0].y >= 2.0 * normal - 0.5);
+
+    // Kurzor na řádku ukáže zdroj a obrázky zmizí.
+    state.apply(Action::GotoLine(2));
+    assert!(inline_pictures(&state).is_empty());
+    state.apply(Action::GotoLine(0));
+    assert_eq!(inline_pictures(&state).len(), 2);
+    // Ve zdroji se nekreslí.
+    state.set_mode(EditorMode::Source);
+    assert!(inline_pictures(&state).is_empty());
+}
+
+#[test]
+fn a_missing_image_inside_a_line_stays_as_source() {
+    let (_dir, state) = with_image(
+        "úvod
+
+text ![[chybi.png]] text
+",
+        40,
+        30,
+    );
+    assert!(inline_pictures(&state).is_empty());
+    assert_eq!(state.layout_line_height(2), state.line_height());
+}
+
 #[test]
 fn wide_images_shrink_with_the_editor_width_and_missing_ones_stay_as_text() {
     let (_dir, mut state) = with_image("x\n![[a.png]]\n\n![[chybi.png]]\n![[a.png|50]]", 800, 400);
@@ -981,6 +1079,25 @@ fn a_code_block_gets_a_frame_and_thin_fences_and_expands_as_a_whole() {
     assert_eq!(count(&state, is_panel), 0);
     assert_eq!(state.layout_line_height(1), state.line_height());
     assert_eq!(state.layout_line_height(4), state.line_height());
+}
+
+#[test]
+fn code_text_keeps_a_gap_from_the_frame_of_its_block() {
+    let state = live("x\n```rust\nlet a = 1;\n```\ny\n\n    odsazený kód\n\nz");
+    let panels: Vec<Rectangle> = state
+        .decorations()
+        .into_iter()
+        .filter_map(|decor| match decor {
+            Decor::Panel(rect) => Some(rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(panels.len(), 2, "{panels:?}");
+    // Text kódu začíná na x = 0, rámeček je o odstup vlevo a končí u pravého okraje (UX-15).
+    for panel in panels {
+        assert!(panel.x <= -super::state::CODE_TEXT_PAD + 1.0, "{panel:?}");
+        assert!((panel.x + panel.width - (state.viewport().width - 0.5)).abs() < 0.01);
+    }
 }
 
 fn copy_buttons(state: &EditorState) -> Vec<(String, usize, bool)> {
@@ -1269,6 +1386,37 @@ fn tapping_a_rendered_link_follows_it_in_live_preview() {
     state.select_range(0..0);
     state.set_mode(EditorMode::Source);
     assert!(state.tap_link(on_link).is_none());
+}
+
+#[test]
+fn plain_click_on_a_rendered_link_follows_it_in_live_preview_but_not_beside_it() {
+    let text = "abcdefghij\nViz [[Samar]]";
+    let mut state = state(text);
+    let x0 = point_of(&mut state, 0).x;
+    let width = point_of(&mut state, 1).x - x0;
+    let y = point_of(&mut state, 12).y;
+    state.select_range(0..0);
+    let click = |state: &mut EditorState, x: f32| {
+        state.apply(Action::Click {
+            point: Point::new(x, y),
+            kind: click::Kind::Single,
+            extend: false,
+        });
+    };
+    // Klik daleko vpravo od odkazu na konci řádku přesune kurzor, odkaz neotevře.
+    click(&mut state, x0 + width * 40.0);
+    assert!(state.take_link_request().is_none());
+    assert_eq!(state.editor().cursor().line, 1);
+
+    // Kurzor zpátky na první řádek: klik na vykreslený odkaz ho otevře ve stejném tabu.
+    state.select_range(0..0);
+    click(&mut state, x0 + width * 5.5);
+    let request = state
+        .take_link_request()
+        .expect("klik na odkaz v Live Preview");
+    assert!(!request.new_tab);
+    assert_eq!(request.link.target, "Samar");
+    assert_eq!(state.editor().cursor().line, 0, "kurzor se nehne");
 }
 
 #[test]
@@ -2619,4 +2767,57 @@ fn a_task_checkbox_inside_an_embed_toggles_the_task_in_the_source_note() {
     assert_eq!(state.editor().selection(), cursor);
     assert_eq!(state.scrollbar(), scroll);
     assert_eq!(state.editor().text(), "úvod\n\n![[Plán]]\n\nkonec");
+}
+
+#[test]
+fn ctrl_digits_follow_the_physical_key_on_a_czech_layout() {
+    use iced::keyboard::key::{Code, Physical};
+    use iced::keyboard::{Key, Modifiers};
+    let e_caron = Key::Character("ě".into());
+    let digit2 = Physical::Code(Code::Digit2);
+    let key = super::format_key(&e_caron, &e_caron, &digit2, Modifiers::CTRL);
+    assert_eq!(key, Key::Character("2".into()));
+    let e_acute = Key::Character("é".into());
+    let key = super::format_key(
+        &e_acute,
+        &e_acute,
+        &Physical::Code(Code::Digit0),
+        Modifiers::CTRL,
+    );
+    assert_eq!(key, Key::Character("0".into()));
+    // Bez Ctrl je to obyčejný znak.
+    let key = super::format_key(&e_caron, &e_caron, &digit2, Modifiers::empty());
+    assert_eq!(key, e_caron);
+}
+
+#[test]
+fn strikethrough_gets_a_line_through_the_text() {
+    let state = live("x\n\na ~~škrtnuto~~ b");
+    let rules: Vec<Rectangle> = state
+        .decorations()
+        .into_iter()
+        .filter_map(|decor| match decor {
+            Decor::Rule(rect) if rect.height <= 1.0 => Some(rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rules.len(), 1, "{rules:?}");
+    assert!(rules[0].width > 10.0);
+}
+
+#[test]
+fn links_to_missing_notes_are_drawn_dimmed() {
+    let missing: std::collections::HashSet<String> = ["nikde".to_owned()].into();
+    let line = "viz [[Nikde|tam]], [[Je]] a ![[Nikde]]";
+    assert_eq!(
+        super::syntax::missing_link_ranges(line, &missing),
+        vec![4..17],
+        "jen odkaz na chybějící cíl, ne embed"
+    );
+
+    let mut state = live("x\n\nviz [[Nikde]] a [[Je]]");
+    let before = state.style_at(2, 7);
+    assert_eq!(before, state.style_at(2, 18), "bez údajů stejné barvy");
+    state.set_missing_links(missing);
+    assert_ne!(state.style_at(2, 7), state.style_at(2, 18));
 }

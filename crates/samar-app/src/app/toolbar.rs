@@ -64,6 +64,7 @@ fn shortcut_action(action: BarAction) -> Option<&'static str> {
         BarAction::Code => "format-code",
         BarAction::Task => "task-toggle",
         BarAction::Table => "table-insert",
+        BarAction::NewNote => "new-note",
         _ => return None,
     })
 }
@@ -138,7 +139,7 @@ impl Samar {
             .map(ToString::to_string)
             .or_else(|| fixed_shortcut(action).map(str::to_owned));
         match shortcut {
-            Some(shortcut) => format!("{label} ({shortcut})"),
+            Some(shortcut) => format!("{label} ({})", super::keys::readable(&shortcut)),
             None => label.to_owned(),
         }
     }
@@ -569,8 +570,9 @@ mod tests {
         assert_eq!(app.tool_tip("Vrátit", BarAction::Undo), "Vrátit (Ctrl+Z)");
         assert_eq!(
             app.tool_tip("Nová poznámka", BarAction::NewNote),
-            "Nová poznámka"
+            "Nová poznámka (Ctrl+N)"
         );
+        assert_eq!(app.tool_tip("Zpět", BarAction::Back), "Zpět (Alt+Vlevo)");
     }
 
     #[test]

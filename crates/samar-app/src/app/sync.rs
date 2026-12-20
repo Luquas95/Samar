@@ -273,7 +273,7 @@ impl Samar {
     pub(super) fn sync_start(&mut self, manual: bool) {
         if !self.module_on(modules::SYNC) {
             if manual {
-                self.notice = Some("Modul Synchronizace je vypnutý.".to_owned());
+                self.inform("Modul Synchronizace je vypnutý.");
             }
             return;
         }

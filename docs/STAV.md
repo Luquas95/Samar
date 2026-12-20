@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-20**, `main` = merge PR #293. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Co je na `main`
 
@@ -40,9 +40,106 @@ Aktuální ke **2026-12-18**, `main` = merge PR #268. Podrobnosti jsou vždy v i
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | přeskládaná na `main` po #276; sestavená a dvakrát ověřená na telefonu (Android 15), chyby z obou testů opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
+| `ux-desktop-davka-3` | čtvrtá dávka (#288): SVG a obrázky v tabulkách, průchod míst, která první audit nepokryl, opravy nálezů UX-41 až UX-56, podrobně v oddílu [Větev `ux-desktop-davka-3`](#větev-ux-desktop-davka-3) | z `main` po PR #293; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR není |
+| `ux-desktop-davka-2` | třetí dávka oprav z UX auditu desktopu (#288) na `main` po PR #292, podrobně v oddílu [Větev `ux-desktop-davka-2`](#větev-ux-desktop-davka-2) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR není |
 | `issue-272-vykon-editoru` | zbylé body #272: rozbor stisku v odstavci o 20 000 znacích a paměť v klidu, podrobně v oddílu [Větev `issue-272-vykon-editoru`](#větev-issue-272-vykon-editoru) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a měření paměti v headless Swayi proběhly; nepushnuto, PR není |
 | `issue-281-embedy-desktop` | opravy embedů, hledání a rozdělení poznámky na desktopu (#281), podrobně v oddílu [Větev `issue-281-embedy-desktop`](#větev-issue-281-embedy-desktop) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test ve skutečném okně proběhl; nepushnuto, PR není |
 | `android-opravy-po-hloubkovem-testu` | jedna dávka oprav po závěrečném hloubkovém testu Androidu (#277, #278): zjednodušený editor velkých poznámek, historie verzí po přejmenování, řazení podle češtiny, bezpečné HTML ve čtení | sestaveno a ověřeno na telefonu (Android 15); podrobně v oddílu [Větev `android-opravy-po-hloubkovem-testu`](#větev-android-opravy-po-hloubkovem-testu) |
+
+## Větev `ux-desktop-davka-3`
+
+Čtvrtá dávka k #288, z `main` po PR #293. Druhý audit (nálezy UX-41 až UX-62) prošel místa
+z kapitoly 6 prvního auditu; nálezy UX-41 až UX-56 jsou opravené, UX-57 až UX-62 zapsané.
+
+- **Hotové:**
+  - SVG v Live Preview (UX-41): `samar-render::svg` nad `resvg` (bez nové závislosti), bez
+    načítání souborů a adres z obrázku, jen vložené `data:` rastry; strop 8 MiB a 4096 px;
+  - obrázky v buňkách tabulky (UX-42) v Live Preview zmenšené, v exportu HTML a PDF se cíl
+    `x.svg\` (escapovaná svislice) už nebere jako odkaz; ukázka v `fixtures/vault/Tabulky.md`;
+  - editor: `Home`/`End` s více kurzory (UX-43), paleta, dialog ani pole skriptu neodrolují
+    editor na začátek (UX-44, kořen pohledu je vždy `Stack`);
+  - soubory: „Přesunout do…“ s názvem a hláškou (UX-45), předvybraný název při přejmenování
+    (UX-47), odkaz do složky šablon není „(neexistuje)“ (UX-49), pohled Smazané se obnoví
+    (UX-50) a nezamrzne na nedostupném síťovém disku (UX-51, výpis koše systému s limitem 2 s),
+    sloučení poznámky s BOM a CRLF (UX-52);
+  - hlášky: linter (UX-46), tisk bez zombie `xdg-open` a bez slibu otevřeného okna (UX-48),
+    titulky dialogů `fg` (UX-53), rada u poznámky jen ke čtení (UX-54);
+  - světlé téma: kód v blocích ztmavený na kontrast WCAG AA jako tagy, paleta beze změny (UX-55,
+    `docs/DESIGN.md`), popisky na mapě na pozadí tématu (UX-56).
+- **Zbývá (zapsáno v auditu):** rozdíl verzí bez sbalení kontextu (UX-57), anglické systémové
+  chyby v hláškách (UX-58), anglické chyby skriptů (UX-59), mizející editační lišta (UX-60),
+  „Jira: obnovit bloky“ mimo poznámku (UX-61), fokus stromu po obnovení (UX-62).
+- **Neprošlo:** odeslání zadání AI agentovi (spustilo by skutečný program se sítí), synchronizace
+  a import médií se sítí, drag & drop, pravopis se slovníkem.
+- **Ověřeno v okně:** headless Sway v izolovaném HOME nad kopií `fixtures/vault`; export obrázku
+  z tabulky do HTML/PDF jen testem. Snímky jsou mimo repozitář.
+
+## Větev `ux-desktop-davka-2`
+
+Třetí dávka oprav z UX auditu desktopu (#288), z `main` po PR #292 (první dvě dávky jsou
+na `main`). ID nálezů (UX-nn) jsou z auditu.
+
+- **Hotové:**
+  - obrázek uprostřed řádku v Live Preview (UX-08): `samar-md` hlásí obrázky v řádku
+    (`LineMarks::images`), editor je kreslí stejným trikem jako inline vzorce (průhledný zdroj,
+    šířka přes `letter_spacing`, řádek vysoký jako obrázek); chybějící obrázek a obrázek, který
+    by se zalomil, zůstanou zdrojem. SVG editor nekreslí ani na samostatném řádku;
+  - blok kódu (UX-15): rámeček kódu je 8 bodů vlevo od textu, sazba nechává vpravo místo pro
+    posuvník, text ani tlačítko „Kopírovat“ pod posuvník nezajedou;
+  - karty plátna (UX-36): Markdown bez značek podle rozboru Live Preview (`samar-canvas`
+    `card_text`, závislost na `samar-md`), nadpisy větší a tučné, písmo 16, co se nevejde, utne „…“;
+  - klávesnice v pravém panelu (UX-04): `Shift+F6` dokola editor → strom → panel → editor,
+    orámovaná položka, šipky po odkazech a osnově, vlevo a vpravo záložky, `Enter`, `Esc`, `Tab`;
+  - plovoucí lišta nad výběrem nezakryje výběr ani řádek nad ním, jinak je pod výběrem (UX-12);
+  - drobnosti: lišta tabů se po změně velikosti okna znovu odroluje k aktivnímu tabu, pole
+    zkratek v Nastavení jsou pod sebou i v řádku s „Výchozí“.
+- **Neověřeno / nenalezeno:** „po `Esc` z hledání kurzor na jiné shodě, než ukazuje čítač“ se
+  v okně nepodařilo zopakovat (lišta hledání s `Enter`, hledání z fulltextu s `F3`; kurzor vždy
+  skončil za shodou z čítače). Kód zavření (`close_find`) i stepování pracují se stejnými
+  znakovými indexy. Kdyby se chyba vrátila, je potřeba přesný postup.
+- **Zbývá:** k rozhodnutí barva `muted` (UX-27), kolize zkratek (UX-05) a fulltext jako panel
+  (UX-21); z kapitoly 6 auditu prošel jen výběr emoji (bez chyby), ostatní (Přesunout do…,
+  export HTML, linter, zoom, více kurzorů) zůstává.
+- **Ověřeno v okně:** headless Sway v izolovaném HOME nad kopií `fixtures/vault`. Snímky jsou
+  mimo repozitář.
+
+## Větev `ux-desktop-davka-1`
+
+Dávky oprav z UX auditu desktopu (#288), z `main`, PR #292. ID nálezů (UX-nn)
+jsou z auditu.
+
+- **Hotové:**
+  - poslední vault a taby i rozdělení se obnoví po startu, volba „Obnovit poslední vault“ (UX-01);
+  - klávesnice ve stromu (šipky, Enter, F2, Delete, Esc), viditelný fokus, Enter v potvrzovacích
+    dialozích, editor nedostane klávesy, dokud pracuje strom (UX-04);
+  - ovládání uvítací obrazovky klávesnicí (UX-02);
+  - prostý klik na vykreslený odkaz v Live Preview ho otevře, našeptávač jen při psaní (UX-07,
+    doplněk ADR 0014);
+  - hlášky podle typu: informace zmizí po 5 s, chyba zůstane s `×`, česká chyba slovníku
+    (UX-23, UX-24);
+  - skok na shodu po otevření výsledku fulltextu a `F3` (UX-21);
+  - čára u přeškrtnutí, číslice s Ctrl podle fyzické klávesy;
+  - menší opravy: tooltipy, menu stromu ve skupinách, titulky dialogů, vytvoření poznámky
+    z `Ctrl+O`, nová poznámka v novém tabu, kurzor za frontmatterem, české řazení tagů, šablony
+    s radou, složka exportu, panel u dokumentů, `#barva` v HTML není tag.
+- **Druhá dávka (hotové):**
+  - klik myší na poznámku ve stromu dá klávesnici editoru, strom ji drží jen při ovládání
+    klávesnicí a po kliku na složku (UX-04);
+  - zápisy do indexu v `BEGIN IMMEDIATE`, nestabilní test se skripty padal na „database is
+    locked“;
+  - „Zpět“ v hlášce o smazání a `Ctrl+Z` ve stromu (UX-17); `Shift+F6`, `Tab` a odrolování stromu
+    k fokusu (UX-04);
+  - nahrávání zkratky stiskem, seznam po skupinách (UX-06); tlumené odkazy na neexistující
+    poznámky (UX-10); znak vlastního stavu úkolu v políčku (UX-11); odrolování tabů k aktivnímu
+    (UX-31); Nastavení na celou výšku (UX-35); úzké okno bez dotyku má desktopovou lištu (UX-34,
+    v souladu s ADR 0039); akce v prázdném Domů (UX-03); lišta hledání pod taby (UX-22);
+    po zavření hledání bez výběru (UX-12); popis rozdílu u verzí v historii (UX-26); velká
+    písmena měsíců a hlavičky Kanbanu bez `[ ]` (UX-30); PDF na šířku panelu (UX-37).
+- **Zbývá:** odsazení textu v bloku kódu (UX-15), klávesnicový fokus pravého panelu (UX-04),
+  UX-08 a UX-36, k rozhodnutí barva `muted` (UX-27), kolize zkratek (UX-05) a fulltext jako panel
+  (UX-21).
+- **Ověřeno v okně:** headless Sway v izolovaném HOME nad kopií `fixtures/vault`. Snímky jsou
+  mimo repozitář.
 
 ## Větev `issue-272-vykon-editoru`
 

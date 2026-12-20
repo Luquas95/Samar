@@ -72,6 +72,8 @@ pub struct Shape {
     pub opacity: f32,
     /// Prvek se dá vybrat a přesunout (popisky hran a podobně ne).
     pub selectable: bool,
+    /// Text se kreslí tučně (nadpis v kartě plátna).
+    pub bold: bool,
 }
 
 impl Shape {
@@ -88,6 +90,7 @@ impl Shape {
             angle: 0.0,
             opacity: 1.0,
             selectable: true,
+            bold: false,
         }
     }
 

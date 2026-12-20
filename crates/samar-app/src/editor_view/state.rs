@@ -267,7 +267,7 @@ pub enum Decor {
         /// Velikost písma, při které se diagram sází.
         size: f32,
     },
-    /// Obrázek grafu ze skriptu.
+    /// Obrázek: graf ze skriptu nebo obrázek uprostřed řádku (UX-08).
     Picture {
         rect: Rectangle,
         handle: iced::widget::image::Handle,
@@ -309,8 +309,19 @@ const CALLOUT_BAR: f32 = 2.0;
 const CALLOUT_INSET: f32 = 8.0;
 /// Odsazení jazyka a tlačítka „kopírovat“ od okraje bloku kódu.
 pub(crate) const CODE_INSET: f32 = 8.0;
+/// Rámeček bloku kódu začíná tolik vlevo od textu, aby kód nebyl nalepený na čáru (UX-15).
+/// Widget pro to kreslí dekorace i kousek vlevo od plochy textu.
+pub(crate) const CODE_TEXT_PAD: f32 = 8.0;
 /// Odsazení obsahu bloku `toc` od horního okraje (polovina vnitřního okraje bloku).
 const TOC_PAD: f32 = 3.0;
+
+/// Rámeček bloku kódu od `top` do `bottom`: vlevo s odstupem [`CODE_TEXT_PAD`] od textu.
+fn code_panel_rect(width: f32, top: f32, bottom: f32) -> Rectangle {
+    Rectangle::new(
+        Point::new(0.5 - CODE_TEXT_PAD, top),
+        Size::new(width - 1.0 + CODE_TEXT_PAD, bottom - top),
+    )
+}
 
 /// Zaškrtávátko úkolu vykreslené v sazbě.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -509,6 +520,8 @@ pub struct EditorState {
     scripts: Arc<ScriptResults>,
     /// Jazyky bloků Wasm rozšíření.
     extensions: Arc<BTreeSet<String>>,
+    /// Cíle odkazů, které nikam nevedou (malými písmeny, UX-10).
+    missing_links: Arc<HashSet<String>>,
 }
 
 /// Požadavek z výsledku bloku `tasks` na úkol v poznámce `path` na řádku `line`.
@@ -636,6 +649,7 @@ impl EditorState {
                 extensions: extensions.clone(),
                 scroll_blocks: true,
                 find_current: None,
+                missing_links: Arc::default(),
             };
             styler.rehighlight_lazy(&mut buffer, &env, 0, super::syntax::FIRST_WINDOW);
             styler.align_tables(&mut buffer, fs, &env);
@@ -687,6 +701,7 @@ impl EditorState {
             blocks,
             scripts,
             extensions,
+            missing_links: Arc::default(),
         };
         state.refresh_look();
         state
@@ -766,7 +781,18 @@ impl EditorState {
             extensions: self.extensions.clone(),
             scroll_blocks: self.wrap,
             find_current: self.find_current(),
+            missing_links: self.missing_links.clone(),
         }
+    }
+
+    /// Nastaví cíle odkazů otevřené poznámky, které nikam nevedou; v Live Preview a čtení se
+    /// kreslí tlumeně (UX-10).
+    pub fn set_missing_links(&mut self, missing: HashSet<String>) {
+        if *self.missing_links == missing {
+            return;
+        }
+        self.missing_links = Arc::new(missing);
+        self.restyle();
     }
 
     /// Aktuální shoda hledání jako řádek a bajtový rozsah v něm (u shody přes víc řádků jen
@@ -1161,6 +1187,19 @@ impl EditorState {
                 if kind == click::Kind::Single
                     && !extend
                     && let Some((span, source)) = self.embed_link_at(point)
+                {
+                    self.link_request = Some(LinkRequest {
+                        link: span.link,
+                        new_tab: false,
+                        source,
+                    });
+                    return;
+                }
+                // V Live Preview otevře prostý klik vykreslený odkaz mimo řádek s kurzorem;
+                // zdroj odkazu se upravuje kurzorem z klávesnice nebo klikem vedle (UX-07).
+                if kind == click::Kind::Single
+                    && !extend
+                    && let Some((span, source)) = self.tap_link(point)
                 {
                     self.link_request = Some(LinkRequest {
                         link: span.link,
@@ -2006,7 +2045,13 @@ impl EditorState {
         if line == self.editor.cursor().line {
             return None;
         }
-        self.link_at(index).map(|span| (span, String::new()))
+        // Klik vedle odkazu na konci řádku dá index uvnitř skryté syntaxe (`]]`): odkaz se
+        // otevře jen, když bod leží na jeho vykresleném textu.
+        let span = self.link_at(index)?;
+        self.range_rects(span.chars.start, span.chars.end)
+            .iter()
+            .any(|rect| rect.contains(point))
+            .then_some((span, String::new()))
     }
 
     /// Odkaz pod bodem (relativním k widgetu).
@@ -2245,6 +2290,17 @@ impl EditorState {
 
     // ---- geometrie pro kreslení ----
 
+    /// Horní okraj viditelného vizuálního řádku těsně nad `y` (relativně k widgetu), nebo
+    /// `None`, když nad ním žádný viditelný řádek není. Plovoucí lišta nad výběrem podle něj
+    /// nezakryje řádek nad výběrem (UX-12).
+    pub fn row_top_above(&self, y: f32) -> Option<f32> {
+        self.buffer
+            .layout_runs()
+            .filter(|run| run.line_height >= 1.0 && run.line_top + run.line_height <= y + 0.5)
+            .map(|run| run.line_top)
+            .reduce(f32::max)
+    }
+
     /// Obdélníky výběrů (všech kurzorů) relativní k widgetu.
     pub fn selection_rects(&self) -> Vec<Rectangle> {
         self.editor
@@ -2462,6 +2518,40 @@ impl EditorState {
         }
     }
 
+    /// Čára přes přeškrtnutý text (`~~…~~`, `<s>`, `<del>`) ve viditelných řádcích: písmo
+    /// samo čáru nemá, barva `muted` by bez ní vypadala jako metadata (UX-09).
+    fn strike_decorations(&self, out: &mut Vec<Decor>) {
+        for run in self.buffer.layout_runs() {
+            if run.line_height < 2.0 {
+                continue;
+            }
+            let mut span: Option<(f32, f32)> = None;
+            let y = run.line_y - self.size * 0.3;
+            let mut flush = |span: &mut Option<(f32, f32)>| {
+                if let Some((left, right)) = span.take()
+                    && right - left > 0.5
+                {
+                    out.push(Decor::Rule(Rectangle::new(
+                        Point::new(left, y),
+                        Size::new(right - left, 1.0),
+                    )));
+                }
+            };
+            for glyph in run.glyphs {
+                // Skrytá syntaxe má nepatrnou šířku, čáru nepřeruší.
+                if glyph.metadata == super::syntax::STRIKE_META && glyph.font_size > 1.0 {
+                    let end = glyph.x + glyph.w;
+                    span = Some(span.map_or((glyph.x, end), |(left, right)| {
+                        (left.min(glyph.x), right.max(end))
+                    }));
+                } else if glyph.font_size > 1.0 {
+                    flush(&mut span);
+                }
+            }
+            flush(&mut span);
+        }
+    }
+
     /// Výsledek kontroly pravopisu.
     pub fn set_misspellings(&mut self, found: Vec<(usize, Range<usize>, String, Vec<String>)>) {
         self.misspellings = found;
@@ -2535,9 +2625,10 @@ impl EditorState {
                 None => *panel = Some((top, bottom)),
             }
         } else if let Some((panel_top, panel_bottom)) = panel.take() {
-            out.push(Decor::Panel(Rectangle::new(
-                Point::new(0.5, panel_top),
-                Size::new(self.viewport.width - 1.0, panel_bottom - panel_top),
+            out.push(Decor::Panel(code_panel_rect(
+                self.viewport.width,
+                panel_top,
+                panel_bottom,
             )));
         }
         let glyph_x = |at: usize| {
@@ -2599,11 +2690,14 @@ impl EditorState {
         let mut panel: Option<(usize, f32, f32)> = None;
         let mut bar: Option<(usize, f32, f32, Tone)> = None;
         let flush_panel = |panel: &mut Option<(usize, f32, f32)>, out: &mut Vec<Decor>| {
-            if let Some((_, top, bottom)) = panel.take() {
-                out.push(Decor::Panel(Rectangle::new(
-                    Point::new(0.5, top),
-                    Size::new(width - 1.0, bottom - top),
-                )));
+            if let Some((start, top, bottom)) = panel.take() {
+                // Kód má rámeček s odstupem od textu, vykreslený blok (obsah, úkoly, skript)
+                // má vlastní odsazení obsahu.
+                out.push(Decor::Panel(if self.styler.in_rendered_block(start) {
+                    Rectangle::new(Point::new(0.5, top), Size::new(width - 1.0, bottom - top))
+                } else {
+                    code_panel_rect(width, top, bottom)
+                }));
             }
         };
         let flush_bar = |bar: &mut Option<(usize, f32, f32, Tone)>, out: &mut Vec<Decor>| {
@@ -2618,10 +2712,7 @@ impl EditorState {
         let mut code_panel: Option<(f32, f32)> = None;
         let flush_code = |panel: &mut Option<(f32, f32)>, out: &mut Vec<Decor>| {
             if let Some((top, bottom)) = panel.take() {
-                out.push(Decor::Panel(Rectangle::new(
-                    Point::new(0.5, top),
-                    Size::new(width - 1.0, bottom - top),
-                )));
+                out.push(Decor::Panel(code_panel_rect(width, top, bottom)));
             }
         };
         let text_height = self.size * LINE_HEIGHT_FACTOR;
@@ -2769,6 +2860,8 @@ impl EditorState {
                 Some(LineBlock::FenceOpen) => {
                     let text_height = run.line_height;
                     let inset = CODE_INSET;
+                    // Jazyk začíná nad prvním znakem kódu.
+                    let label_x = 0.0;
                     if let Some(language) = self
                         .styler
                         .marks(line)
@@ -2781,7 +2874,7 @@ impl EditorState {
                         };
                         out.push(Decor::Label {
                             rect: Rectangle::new(
-                                Point::new(inset, top),
+                                Point::new(label_x, top),
                                 Size::new(width / 2.0, text_height),
                             ),
                             text: language,
@@ -2856,12 +2949,14 @@ impl EditorState {
         flush_code(&mut code_panel, &mut out);
         self.fold_decorations(&mut out);
         self.spelling_decorations(&mut out);
+        self.strike_decorations(&mut out);
         self.table_decorations(&mut out);
         self.inline_math_decorations(&mut out);
         out
     }
 
-    /// Inline vzorce `$…$` na viditelných řádcích: obrázek se kreslí přes (průhledný) zdroj,
+    /// Inline vzorce `$…$` a obrázky uprostřed řádku (UX-08) na viditelných řádcích: obrázek
+    /// se kreslí přes (průhledný) zdroj,
     /// vodorovně podle prvního glyfu a svisle na střed řádku.
     fn inline_math_decorations(&self, out: &mut Vec<Decor>) {
         let style = self.size;
@@ -2876,14 +2971,22 @@ impl EditorState {
                 let Some(left) = left else {
                     continue;
                 };
-                out.push(Decor::Math {
-                    rect: Rectangle::new(
-                        Point::new(left, run.line_top + (run.line_height - math.height) / 2.0),
-                        Size::new(math.width, math.height),
-                    ),
-                    latex: math.latex.clone(),
-                    display: false,
-                    size: super::syntax::math_style(false, style * LINE_HEIGHT_FACTOR, [0; 3]).size,
+                let rect = Rectangle::new(
+                    Point::new(left, run.line_top + (run.line_height - math.height) / 2.0),
+                    Size::new(math.width, math.height),
+                );
+                out.push(match &math.body {
+                    super::syntax::InlineBody::Math(latex) => Decor::Math {
+                        rect,
+                        latex: latex.clone(),
+                        display: false,
+                        size: super::syntax::math_style(false, style * LINE_HEIGHT_FACTOR, [0; 3])
+                            .size,
+                    },
+                    super::syntax::InlineBody::Image(image) => Decor::Picture {
+                        rect,
+                        handle: image.handle.clone(),
+                    },
                 });
             }
         }
@@ -3441,6 +3544,12 @@ impl EditorState {
             return;
         }
         let width_changed = (size.width - self.viewport.width).abs() > f32::EPSILON;
+        // Kurzor mimo pohled (uživatel odroloval kolečkem) po změně velikosti pohled nepřetáhne
+        // zpátky: jinak by každé překryvné okno, které skryje lištu, odrolovalo nahoru (UX-44).
+        let cursor_shown = self.viewport.height < 1.0
+            || self
+                .cursor_geometry(self.cursor_at(self.editor.selection().head))
+                .is_some_and(|(_, top, height)| top >= 0.0 && top + height <= self.viewport.height);
         self.viewport = size;
         // Náhledy embedů mají šířku editoru; jejich výška mění výšku řádků s embedem (#271).
         if width_changed {
@@ -3460,7 +3569,14 @@ impl EditorState {
         });
         self.styler = styler;
         self.relayout_blocks();
-        self.keep_cursor_visible();
+        if cursor_shown {
+            self.keep_cursor_visible();
+        } else {
+            self.with_buffer(|buffer, fs, _, _| {
+                clamp_scroll_line(buffer);
+                buffer.shape_until_scroll(fs, false);
+            });
+        }
     }
 
     /// Odroluje tak, aby řádek `line` byl nahoře.
@@ -3547,9 +3663,14 @@ impl EditorState {
     }
 
     fn move_cursor(&mut self, motion: Motion, extend: bool) {
+        // S více kurzory posune Home a End každý kurzor na začátek a konec jeho řádku
+        // (zalomení se tu nebere v úvahu); jinak by se kurzory slily do jednoho.
+        let multiple = self.editor.has_multiple_cursors();
         let model = match motion {
             Motion::Left => Some(Movement::Left),
             Motion::Right => Some(Movement::Right),
+            Motion::LineStart if multiple => Some(Movement::LineStart),
+            Motion::LineEnd if multiple => Some(Movement::LineEnd),
             Motion::LineStart => {
                 self.visual_home(extend);
                 self.keep_cursor_visible();

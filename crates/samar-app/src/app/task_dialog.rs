@@ -514,6 +514,12 @@ impl Samar {
             .as_deref()
             .and_then(|d| NaiveDate::parse_from_str(d, DATE_FORMAT).ok());
         let name = MONTHS[month.month0() as usize];
+        // Velké písmeno jako v ostatních kalendářích (UX-30).
+        let mut chars = name.chars();
+        let name: String = chars
+            .next()
+            .map(|first| first.to_uppercase().chain(chars).collect())
+            .unwrap_or_default();
         let mut grid = column![
             row![
                 self.link_small("‹", false, msg(DialogMessage::Month(-1))),

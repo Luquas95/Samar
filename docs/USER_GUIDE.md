@@ -14,7 +14,12 @@ samar ~/poznamky                            # rovnou otevře složku jako vault
 samar ~/poznamky/Nápad.md                   # otevře vault se složkou souboru a v něm poznámku
 ```
 
-Bez otevřeného vaultu ukáže Samar uvítací obrazovku:
+Spuštění bez argumentu otevře naposledy otevřený vault a obnoví v něm taby a rozdělení editoru
+z minula (volba „Obnovit poslední vault“ v Nastavení → Obecné, jen v globálním nastavení). Taby se
+smazanými soubory se vynechají. Vault, který už neexistuje, se přeskočí.
+
+Bez otevřeného vaultu ukáže Samar uvítací obrazovku. Akci vybírají šipky nebo `Tab`, `Enter` ji
+spustí, číslice `1`–`4` rovnou:
 
 - **Vytvořit nový vault** založí složku `~/samar` s poznámkou `Vítej.md` (základy a zkratky)
   a otevře ji. Existující složku nepřepíše, jen ji otevře.
@@ -54,8 +59,14 @@ ukáže je jako kód.
 - **Panely:** levý `Ctrl+Shift+B`, pravý `Ctrl+Shift+R`; rozdělení vpravo a dolů a zavření panelu
   jsou v liště a v paletě.
 - **Nová poznámka** `Ctrl+N` nebo „+“ v hlavičce stromu: název se zadá v dialogu uprostřed okna
-  (stejně přejmenování a potvrzení smazání). Kam se zakládá (kořen, složka aktivní poznámky, pevná
-  složka), určuje Nastavení → Soubory.
+  (stejně přejmenování a potvrzení smazání); titulek dialogu říká cílovou složku. Nová poznámka
+  se otevře v novém tabu (domovský tab nahradí). Kam se zakládá (kořen, složka aktivní poznámky,
+  pevná složka), určuje Nastavení → Soubory. Prázdný domovský tab nabídne novou poznámku,
+  otevření poznámky, hledání a paletu příkazů. V potvrzovacím dialogu (smazání, hromadná operace)
+  potvrdí hlavní tlačítko `Enter`, `Esc` zruší.
+- **Hlášky** ve stavovém řádku: informace (výsledek akce, průběh exportu) je barvou textu a za
+  5 s zmizí; chyba je červeně a zůstane, dokud ji nezavře `×`. Dlouhá hláška je zkrácená, celá je
+  v nápovědě po najetí myší.
 - **Kontextové menu** pravým tlačítkem:
   - v editoru: schránka, „vložit jako prostý text“, vybrat vše, formátování, sbalení sekce,
     návrhy pravopisu;
@@ -70,7 +81,9 @@ ukáže je jako kód.
 - **Posuvník** vpravo v editoru jde táhnout i kliknout do dráhy; při tažení výběru k okraji se roluje.
 - **Příkazová paleta** `Ctrl+P`: všechny příkazy, i ty bez zkratky, a zapnutí či vypnutí modulů
   („Modul: zapnout/vypnout …“). **Otevřít poznámku** `Ctrl+O`, **hledat v poznámkách**
-  `Ctrl+Shift+F` (snese i překlep), **nastavení** `Ctrl+,`.
+  `Ctrl+Shift+F` (snese i překlep; otevřený výsledek skočí na shodu a `F3`, `Shift+F3` přejdou
+  na další a předchozí), **nastavení** `Ctrl+,`. Když `Ctrl+O` nic nenajde, nabídne „Vytvořit
+  poznámku „…““.
 - **Taby** (`Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+W`, domovský tab `Ctrl+T`), **zpět a vpřed**
   v historii (`Alt+←`, `Alt+→`, boční tlačítka myši), **druhý panel** (`F6`). Každý tab si pamatuje
   kurzor, rolování a historii úprav.
@@ -88,6 +101,18 @@ ukáže je jako kód.
 ## Strom souborů a záložky
 
 - Složky nahoře; „Změnit řazení stromu“ (paleta) přepíná A–Z, Z–A a podle změny.
+- **Klávesnice ve stromu:** klik myší na poznámku ji otevře a klávesnici dá editoru, takže jde
+  rovnou psát. Klik na složku a příkaz „Klávesnice dál: strom, pravý panel, editor“ dají
+  klávesnici stromu (zkratka `Shift+F6`), řádek s fokusem je orámovaný a strom se k němu odroluje. Šipky
+  nahoru a dolů posouvají výběr, vpravo a vlevo rozbalí a sbalí složku, `Enter` otevře poznámku
+  (`Shift+Enter` v novém tabu), `F2` přejmenuje, `Delete` smaže do koše, `Ctrl+Z` vrátí právě
+  smazanou položku, `Esc` nebo `Tab` vrátí klávesnici editoru. Dokud má klávesnici strom, žádná
+  klávesa nezmění poznámku.
+- **Klávesnice v pravém panelu:** další `Shift+F6` ze stromu dá klávesnici pravému panelu
+  a třetí ji vrátí editoru (cyklus editor → strom → panel → editor). Položka s fokusem je
+  orámovaná. Šipky nahoru a dolů (`Home`, `End`) chodí po zpětných, nepropojených a odchozích
+  odkazech nebo po nadpisech osnovy, vlevo a vpravo přepínají záložky, `Enter` položku otevře
+  (nadpis osnovy: skok na něj) a vrátí klávesnici editoru, `Esc` nebo `Tab` ji vrátí hned.
 - Přesun tažením ve stromu nebo „Přesunout do…“ přepíše odkazy v ostatních poznámkách. Před
   přepsáním víc poznámek ukáže náhled. „Vrátit poslední hromadnou operaci“ (paleta) vrátí poslední
   přesun, přejmenování tagu, hromadnou úpravu vlastností, sloučení, rozdělení poznámky nebo
@@ -98,7 +123,7 @@ ukáže je jako kód.
   volba „Poznámky složek“ v Nastavení); „Poznámka složky“ v menu složky ji založí.
 - **Záložky:** „Záložka: přidat nebo odebrat u otevřené poznámky“ (paleta) nebo menu stromu.
   Záložky jsou nad stromem a na domovském tabu (`.samar/bookmarks.toml`).
-- Smazání jde do koše systému. „Smazané a historie“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
+- Smazání jde do koše systému. Hláška „Smazáno: …“ má tlačítko „Zpět“, které soubor vrátí. „Smazané a historie“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
 
 ## Psaní
 
@@ -112,12 +137,12 @@ ukáže je jako kód.
   | Zkratka | Akce |
   |---|---|
   | `Ctrl+D` | vybrat další výskyt (další kurzor) |
-  | `Ctrl+klik`, `Ctrl+Alt+↑`/`↓` | přidat kurzor (Ctrl+klik na odkazu ho otevře) |
+  | `Ctrl+klik`, `Ctrl+Alt+↑`/`↓` | přidat kurzor (Ctrl+klik na odkazu ho otevře); `Home`/`End` pak posunou všechny kurzory |
   | `Alt+↑`, `Alt+↓` | přesunout řádek |
   | `Ctrl+Shift+D` | duplikovat řádek |
   | `Ctrl+Shift+K` | smazat řádek |
   | `Ctrl+/` | komentář `%% %%` |
-  | `Ctrl+1` … `Ctrl+6` | nadpis 1–6 |
+  | `Ctrl+1` … `Ctrl+6` | nadpis 1–6 (podle klávesy, i na české klávesnici) |
   | `Ctrl+Shift+L` | vložit odkaz `[text](url)` (adresa ve schránce obalí výběr) |
   | `Ctrl+Shift+V` | vložit text beze změny (bez převodu tabulky) |
   | `Tab`, `Shift+Tab` | odsadit; v tabulce přejít na další a předchozí buňku |
@@ -132,6 +157,10 @@ ukáže je jako kód.
   úrovní; embed, který vede zpátky (A vkládá B a B vkládá A), se nevnořuje a panel to napíše.
   Úkoly v panelu se zaškrtávají ve vložené poznámce, ne v panelu.
   Webový odkaz otevře `Ctrl+klik` (v režimu čtení klik) v prohlížeči.
+- **Klik na odkaz:** v Live Preview prostý klik na vykreslený odkaz (mimo řádek s kurzorem) odkaz
+  otevře, `Ctrl+klik` v novém tabu. Zdroj odkazu se upravuje kurzorem z klávesnice nebo klikem
+  vedle odkazu. Našeptávač `[[` se otevře jen při psaní, ne po kliknutí. Odkaz na poznámku,
+  která neexistuje, je tlumený.
 - **Náhled odkazu** (modul): po podržení myši nad odkazem se ukáže začátek cíle; prodleva je
   v Nastavení → Náhled odkazu.
 - **Emoji** (modul): `:` a část anglického názvu nabídne emoji (`:smile` → 😄; vypíná volba
@@ -139,7 +168,12 @@ ukáže je jako kód.
   `Ctrl+Shift+J`.
 - **Přílohy:** `Ctrl+V` s obrázkem ve schránce ho uloží do složky příloh a vloží odkaz
   (potřebuje `wl-paste`, na X11 `xclip`); soubor přetažený z jiné aplikace se zkopíruje do vaultu
-  a vloží se odkaz. Složka příloh: Nastavení → Soubory. Obrázky z internetu (`![](https://…)`) se
+  a vloží se odkaz. Složka příloh: Nastavení → Soubory. Obrázek uprostřed řádku s textem
+  (`Logo: ![[logo.png|64]]`, `![popis](cesta.png)`) Live Preview vykreslí v řádku, řádek se zvýší
+  na výšku obrázku; řádek s kurzorem ukazuje zdroj. Vykreslí se i SVG (bez skriptů a bez
+  načítání cizích souborů nebo adres z obrázku) a obrázek v buňce tabulky, zmenšený na výšku
+  řádku; svislici před velikostí je v tabulce potřeba escapovat (`![[logo.svg\|48]]`). Export HTML
+  a PDF obrázky z buněk tabulky vloží také. Obrázky z internetu (`![](https://…)`) se
   stahují jen se zapnutou globální volbou „Stahovat obrázky z internetu“ a nikdy z místní sítě.
 - **Tagy** `#tag`, `#projekt/podtag` a **vlastnosti** ve frontmatteru (YAML); záložky Osnova,
   Vlastnosti a Tagy jsou v pravém panelu. V záložce Tagy „Přejmenovat nebo sloučit #tag…“ přepíše
@@ -226,13 +260,16 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
 - **Graf** (`Ctrl+Shift+G`): graf odkazů, lokální graf a radar podle témat a priority.
 - **Plátno, kresby, diagramy:** soubory `.canvas`, `.excalidraw(.md)` a `.drawio(.svg)` se otevřou
   jako taby; kreslí se nástroji v liště (výběr, obdélník, elipsa, čára, šipka, tužka, text), změny
-  se ukládají hned a jdou vrátit. „Nové plátno“ a podobně: paleta příkazů.
+  se ukládají hned a jdou vrátit. „Nové plátno“ a podobně: paleta příkazů. Karty plátna ukazují
+  Markdown bez značek: nadpisy větším tučným písmem, odrážky jako tečky, úkoly jako zaškrtávátka,
+  z odkazů jen text; co se do karty nevejde, utne „…“.
 - **Čtečka:** `.pdf` a `.epub`; anotace se ukládají do poznámky `<soubor>.anotace.md`.
 
 ## Údržba
 
 - **Linter:** „Linter: upravit poznámku“; s volbou „při uložení“ upraví poznámku i `Ctrl+S`
-  (automatické ukládání neformátuje). Pravidla jsou pravidla **markdownlint** se stejnými
+  (automatické ukládání neformátuje). Ve stavovém řádku řekne, jestli poznámku upravil (vrátí
+  `Ctrl+Z`), nebo jestli odpovídá pravidlům. Pravidla jsou pravidla **markdownlint** se stejnými
   výchozími hodnotami, takže poznámku jiný editor s markdownlint nepřeformátuje. Výjimkou jsou
   MD018, MD020 (`##Nadpis` bez mezery) a MD037 (`** text **`): ve výchozím stavu jsou vypnuté,
   protože Obsidian takový řádek ukazuje jako text a oprava by z něj udělala nadpis nebo tučné
@@ -252,7 +289,7 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
   „Vysypat…“ po potvrzení smaže vše. Smazanou poznámku jde obnovit i z historie verzí a u verzí
   poznámky ukázat rozdíl proti aktuálnímu textu. Historie jde s poznámkou při přejmenování;
   historie smazaných poznámek zmizí po „Držet dní“.
-- **Skládání poznámek:** „Poznámka: sloučit do jiné…“ připojí otevřenou poznámku na konec jiné
+- **Slučování a rozdělení poznámek:** „Poznámka: sloučit do jiné…“ připojí otevřenou poznámku na konec jiné
   a přesměruje na ni odkazy; „Poznámka: extrahovat výběr do nové…“ udělá z výběru novou poznámku
   a nahradí ho odkazem. „Poznámka: rozdělit podle nadpisů nebo v místě kurzoru…“ rozdělí otevřenou
   poznámku podle nadpisů zvolené úrovně nebo v místě kurzoru; části se přesunou do nových poznámek
@@ -305,7 +342,8 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 - Dvě vrstvy: **globální** (`~/.config/samar/config.toml`, platí všude) a **vault** (`.samar/config.toml`).
   Volby, které spouští programy, sahají na síť nebo obsahují hesla, berou jen globální vrstvu.
 - **Zkratky** se mění v sekci Zkratky nebo v `[keys]` (název akce = zkratka, např.
-  `graph-view = "Ctrl+Shift+G"`, prázdný text akci odpojí). `F1` ukáže přehled všech zkratek.
+  `graph-view = "Ctrl+Shift+G"`, prázdný text akci odpojí). V sekci Zkratky jde zkratku nahrát:
+  „Nahrát“ a stisk kombinace, `Esc` nahrávání zruší, `Backspace` akci odpojí. `F1` ukáže přehled všech zkratek.
 - **Téma:** AMOLED černá a zelená nebo Světlé, písma a barvy v sekci Vzhled (zapisuje se do
   `.samar/theme.toml`); ruční úprava souboru se projeví živě.
 - **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku, zalamování řádků a zpoždění

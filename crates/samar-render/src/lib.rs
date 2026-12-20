@@ -4,3 +4,4 @@ pub mod export;
 pub mod map;
 pub mod math;
 pub mod mermaid;
+pub mod svg;

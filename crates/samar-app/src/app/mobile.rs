@@ -194,8 +194,15 @@ impl Samar {
         } else {
             bar.into()
         };
+        // Velká dotyková lišta jen při dotyku; úzké okno desktopu ovládané myší má běžnou
+        // editační lištu (UX-34). Šuplíky zůstávají (ADR 0039).
+        let edit_bar = if self.touch_ui() {
+            self.touch_edit_bar()
+        } else {
+            self.edit_toolbar_view()
+        };
         let main: Element<'_, Message> = column![bar, self.area_view(Area::Editor)]
-            .push(self.touch_edit_bar())
+            .push(edit_bar)
             .width(Length::Fill)
             .height(Length::Fill)
             .into();
