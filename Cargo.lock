@@ -5715,6 +5715,7 @@ dependencies = [
  "flate2",
  "lz-str",
  "roxmltree",
+ "samar-md",
  "serde_json",
  "tempfile",
 ]

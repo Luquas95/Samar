@@ -102,12 +102,17 @@ ukáže je jako kód.
 
 - Složky nahoře; „Změnit řazení stromu“ (paleta) přepíná A–Z, Z–A a podle změny.
 - **Klávesnice ve stromu:** klik myší na poznámku ji otevře a klávesnici dá editoru, takže jde
-  rovnou psát. Klik na složku a příkaz „Strom souborů: ovládat klávesnicí“ dají klávesnici
-  stromu (zkratka `Shift+F6`), řádek s fokusem je orámovaný a strom se k němu odroluje. Šipky
+  rovnou psát. Klik na složku a příkaz „Klávesnice dál: strom, pravý panel, editor“ dají
+  klávesnici stromu (zkratka `Shift+F6`), řádek s fokusem je orámovaný a strom se k němu odroluje. Šipky
   nahoru a dolů posouvají výběr, vpravo a vlevo rozbalí a sbalí složku, `Enter` otevře poznámku
   (`Shift+Enter` v novém tabu), `F2` přejmenuje, `Delete` smaže do koše, `Ctrl+Z` vrátí právě
   smazanou položku, `Esc` nebo `Tab` vrátí klávesnici editoru. Dokud má klávesnici strom, žádná
   klávesa nezmění poznámku.
+- **Klávesnice v pravém panelu:** další `Shift+F6` ze stromu dá klávesnici pravému panelu
+  a třetí ji vrátí editoru (cyklus editor → strom → panel → editor). Položka s fokusem je
+  orámovaná. Šipky nahoru a dolů (`Home`, `End`) chodí po zpětných, nepropojených a odchozích
+  odkazech nebo po nadpisech osnovy, vlevo a vpravo přepínají záložky, `Enter` položku otevře
+  (nadpis osnovy: skok na něj) a vrátí klávesnici editoru, `Esc` nebo `Tab` ji vrátí hned.
 - Přesun tažením ve stromu nebo „Přesunout do…“ přepíše odkazy v ostatních poznámkách. Před
   přepsáním víc poznámek ukáže náhled. „Vrátit poslední hromadnou operaci“ (paleta) vrátí poslední
   přesun, přejmenování tagu, hromadnou úpravu vlastností, sloučení, rozdělení poznámky nebo
@@ -163,7 +168,9 @@ ukáže je jako kód.
   `Ctrl+Shift+J`.
 - **Přílohy:** `Ctrl+V` s obrázkem ve schránce ho uloží do složky příloh a vloží odkaz
   (potřebuje `wl-paste`, na X11 `xclip`); soubor přetažený z jiné aplikace se zkopíruje do vaultu
-  a vloží se odkaz. Složka příloh: Nastavení → Soubory. Obrázky z internetu (`![](https://…)`) se
+  a vloží se odkaz. Složka příloh: Nastavení → Soubory. Obrázek uprostřed řádku s textem
+  (`Logo: ![[logo.png|64]]`, `![popis](cesta.png)`) Live Preview vykreslí v řádku, řádek se zvýší
+  na výšku obrázku; řádek s kurzorem ukazuje zdroj. SVG editor zatím nevykresluje. Obrázky z internetu (`![](https://…)`) se
   stahují jen se zapnutou globální volbou „Stahovat obrázky z internetu“ a nikdy z místní sítě.
 - **Tagy** `#tag`, `#projekt/podtag` a **vlastnosti** ve frontmatteru (YAML); záložky Osnova,
   Vlastnosti a Tagy jsou v pravém panelu. V záložce Tagy „Přejmenovat nebo sloučit #tag…“ přepíše
@@ -250,7 +257,9 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
 - **Graf** (`Ctrl+Shift+G`): graf odkazů, lokální graf a radar podle témat a priority.
 - **Plátno, kresby, diagramy:** soubory `.canvas`, `.excalidraw(.md)` a `.drawio(.svg)` se otevřou
   jako taby; kreslí se nástroji v liště (výběr, obdélník, elipsa, čára, šipka, tužka, text), změny
-  se ukládají hned a jdou vrátit. „Nové plátno“ a podobně: paleta příkazů.
+  se ukládají hned a jdou vrátit. „Nové plátno“ a podobně: paleta příkazů. Karty plátna ukazují
+  Markdown bez značek: nadpisy větším tučným písmem, odrážky jako tečky, úkoly jako zaškrtávátka,
+  z odkazů jen text; co se do karty nevejde, utne „…“.
 - **Čtečka:** `.pdf` a `.epub`; anotace se ukládají do poznámky `<soubor>.anotace.md`.
 
 ## Údržba

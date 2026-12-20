@@ -5,6 +5,7 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::card_text::{CardLine, card_lines};
 use crate::color::{self, Rgba};
 use crate::drawing::{Drawing, Tool, new_id};
 use crate::scene::{Align, Geometry, Scene, Shape, fit_text};
@@ -12,6 +13,10 @@ use crate::scene::{Align, Geometry, Scene, Shape, fit_text};
 const DEFAULT_WIDTH: f32 = 250.0;
 const DEFAULT_HEIGHT: f32 = 60.0;
 const TEXT_SIZE: f32 = 14.0;
+/// Písmo textu v kartě (Obsidian sází karty šestnáctkou).
+const CARD_TEXT_SIZE: f32 = 16.0;
+/// Výška řádku jako násobek písma (stejně jako `Shape::bounds`).
+const LINE_FACTOR: f32 = 1.25;
 const PADDING: f32 = 10.0;
 const MIN_SIDE: f32 = 40.0;
 
@@ -249,36 +254,27 @@ impl CanvasDoc {
         shape.width = 2.0;
         out.push(shape);
 
-        let columns = ((w - 2.0 * PADDING) / (TEXT_SIZE * 0.55)).floor().max(1.0) as usize;
-        let lines = ((h - 2.0 * PADDING) / (TEXT_SIZE * 1.25)).floor().max(1.0) as usize;
-        let body = match kind {
+        let lines: Vec<CardLine> = match kind {
             "file" => {
                 let path = string(node, "file").unwrap_or_default();
                 let name = path.rsplit('/').next().unwrap_or(path);
                 let title = name.strip_suffix(".md").unwrap_or(name);
-                match preview(path) {
-                    Some(excerpt) if !excerpt.trim().is_empty() => {
-                        format!("{title}\n\n{}", excerpt.trim())
-                    }
-                    _ => title.to_owned(),
+                let mut lines = vec![CardLine {
+                    text: title.to_owned(),
+                    heading: Some(4),
+                }];
+                if let Some(excerpt) = preview(path).filter(|e| !e.trim().is_empty()) {
+                    lines.extend(card_lines(excerpt.trim()));
                 }
+                lines
             }
-            "link" => string(node, "url").unwrap_or_default().to_owned(),
-            _ => string(node, "text").unwrap_or_default().to_owned(),
+            "link" => vec![CardLine {
+                text: string(node, "url").unwrap_or_default().to_owned(),
+                heading: None,
+            }],
+            _ => card_lines(string(node, "text").unwrap_or_default()),
         };
-        let mut text = Shape::new(
-            format!("{id}#text"),
-            Geometry::Text {
-                x: x1 + PADDING,
-                y: y1 + PADDING,
-                w: w - 2.0 * PADDING,
-                text: fit_text(&body, columns, lines),
-                size: TEXT_SIZE,
-                align: Align::Left,
-            },
-        );
-        text.selectable = false;
-        out.push(text);
+        card_text(&id, [x1, y1, x2, y2], &lines, out);
     }
 
     fn edge(&self, edge: &Value, out: &mut Vec<Shape>) {
@@ -557,6 +553,88 @@ impl Drawing for CanvasDoc {
     }
 }
 
+/// Velikost písma řádku karty: nadpisy jsou větší.
+fn card_font(heading: Option<u8>) -> f32 {
+    CARD_TEXT_SIZE
+        * match heading {
+            Some(1) => 1.5,
+            Some(2) => 1.3,
+            Some(3) => 1.15,
+            _ => 1.0,
+        }
+}
+
+/// Vysází řádky textu karty pod sebe do obdélníku `[x1, y1, x2, y2]` s vnitřním okrajem; každý
+/// řádek je vlastní text (nadpis větší a tučný). Co se nevejde, utne `…`. První text má id
+/// `{id}#text`, další `{id}#text1`, `{id}#text2`…
+fn card_text(id: &str, [x1, y1, x2, y2]: [f32; 4], lines: &[CardLine], out: &mut Vec<Shape>) {
+    let width = (x2 - x1 - 2.0 * PADDING).max(1.0);
+    let bottom = y2 - PADDING;
+    let mut y = y1 + PADDING;
+    let mut count = 0;
+    for line in lines {
+        let size = card_font(line.heading);
+        let step = size * LINE_FACTOR;
+        // Prázdný řádek je jen poloviční mezera mezi odstavci.
+        if line.text.is_empty() {
+            y += step / 2.0;
+            continue;
+        }
+        let room = ((bottom - y) / step).floor();
+        if room < 1.0 {
+            mark_cut(out, id, count);
+            break;
+        }
+        let columns = (width / (size * 0.55)).floor().max(1.0) as usize;
+        let wrapped = fit_text(&line.text, columns, usize::MAX);
+        let total = wrapped.lines().count();
+        let shown = fit_text(&line.text, columns, room as usize);
+        let mut text = Shape::new(
+            if count == 0 {
+                format!("{id}#text")
+            } else {
+                format!("{id}#text{count}")
+            },
+            Geometry::Text {
+                x: x1 + PADDING,
+                y,
+                w: width,
+                text: shown,
+                size,
+                align: Align::Left,
+            },
+        );
+        text.selectable = false;
+        text.bold = line.heading.is_some();
+        out.push(text);
+        count += 1;
+        if total > room as usize {
+            break;
+        }
+        y += total as f32 * step;
+    }
+}
+
+/// Poslední text karty končí `…`: další řádky se do karty nevešly.
+fn mark_cut(out: &mut [Shape], id: &str, count: usize) {
+    if count == 0 {
+        return;
+    }
+    let last = if count == 1 {
+        format!("{id}#text")
+    } else {
+        format!("{id}#text{}", count - 1)
+    };
+    if let Some(Shape {
+        geometry: Geometry::Text { text, .. },
+        ..
+    }) = out.iter_mut().rev().find(|shape| shape.id == last)
+        && !text.ends_with('…')
+    {
+        text.push('…');
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,8 +679,44 @@ mod tests {
         let Geometry::Text { text, .. } = &scene.find("b#text").expect("text").geometry else {
             panic!("text");
         };
-        assert!(text.starts_with("Plán\n"));
+        assert_eq!(text, "Plán");
+        assert!(scene.find("b#text").expect("titulek").bold);
+        let Geometry::Text { text, .. } = &scene.find("b#text1").expect("náhled").geometry else {
+            panic!("text");
+        };
         assert!(text.contains("Obsah plánu"));
+    }
+
+    #[test]
+    fn text_cards_show_markdown_without_marks_and_cut_what_does_not_fit() {
+        let canvas = CanvasDoc::parse(
+            r##"{"nodes":[{"id":"t","type":"text","text":"# Nápad\nJe to **tučně** a [[Cíl|odkaz]]\n- a\n- b\n- c\n- d\n- e\n- f","x":0,"y":0,"width":260,"height":120}]}"##,
+        )
+        .expect("platné");
+        let scene = canvas.scene(&|_| None);
+        let text = |id: &str| match &scene.find(id).expect(id).geometry {
+            Geometry::Text { text, size, .. } => (text.clone(), *size),
+            _ => panic!("text"),
+        };
+        let (title, title_size) = text("t#text");
+        assert_eq!(title, "Nápad");
+        assert!(scene.find("t#text").expect("nadpis").bold);
+        let (body, body_size) = text("t#text1");
+        assert_eq!(body, "Je to tučně a odkaz");
+        assert!(title_size > body_size && body_size >= 16.0);
+        // Karta je nízká: seznam se utne a poslední vysázený řádek končí `…`.
+        let last = scene
+            .shapes
+            .iter()
+            .filter(|shape| shape.id.starts_with("t#text"))
+            .filter_map(|shape| match &shape.geometry {
+                Geometry::Text { text, y, size, .. } => Some((text.clone(), *y, *size)),
+                _ => None,
+            })
+            .next_back()
+            .expect("text");
+        assert!(last.0.ends_with('…'), "{last:?}");
+        assert!(last.1 + last.2 * 1.25 <= 120.0 - PADDING + 0.01, "{last:?}");
     }
 
     #[test]
