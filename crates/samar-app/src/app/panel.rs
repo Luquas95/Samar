@@ -78,7 +78,16 @@ impl Samar {
         match (part, answer) {
             (Part::Backlinks, Answer::Backlinks(links)) => self.panel.backlinks = links,
             (Part::Mentions, Answer::Mentions(mentions)) => self.panel.mentions = mentions,
-            (Part::Outgoing, Answer::Outgoing(links)) => self.panel.outgoing = links,
+            (Part::Outgoing, Answer::Outgoing(links)) => {
+                // Neexistující cíle editor kreslí tlumeně (UX-10).
+                let missing = links
+                    .iter()
+                    .filter(|link| link.resolved.is_none() && link.kind != "embed")
+                    .map(|link| link.target.trim().to_lowercase())
+                    .collect();
+                self.editor.set_missing_links(missing);
+                self.panel.outgoing = links;
+            }
             _ => {}
         }
     }
@@ -106,10 +115,20 @@ impl Samar {
             .as_ref()
             .and_then(|ws| ws.tabs().active_path())
             .is_none_or(|path| path.is_empty() || crate::workspace::is_view(path));
+        // Dokument (kresba, PDF, plátno) poznámka není a vlastnosti nemá (UX-33).
+        let document_active = !view_active
+            && self
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| ws.note().is_none());
         let content = match self.panel_tab {
             PanelTab::Links | PanelTab::Outline | PanelTab::Properties if view_active => {
                 self.label("Aktivní tab není poznámka.", self.theme.colors.muted)
             }
+            PanelTab::Outline | PanelTab::Properties if document_active => self.label(
+                "Tento soubor není poznámka, osnovu ani vlastnosti nemá.",
+                self.theme.colors.muted,
+            ),
             PanelTab::Links => self.links_panel(),
             PanelTab::Outline => self.outline_view(),
             PanelTab::Properties => self.properties_view(),

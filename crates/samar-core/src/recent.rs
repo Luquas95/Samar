@@ -81,19 +81,42 @@ fn state_file(name: &str) -> Option<PathBuf> {
     Some(state_dir.join("samar").join(name))
 }
 
-/// Stav okna, který přežije restart (zoom textu editoru). Stejně jako nedávné vaulty je to jen
-/// pohodlí uživatele, ne nastavení: patří do stavové složky, ne do `config.toml`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// Stav okna, který přežije restart (zoom textu editoru, rozložení tabů vaultů). Stejně jako
+/// nedávné vaulty je to jen pohodlí uživatele, ne nastavení: patří do stavové složky, ne do
+/// `config.toml`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiState {
     /// Násobek velikosti písma editoru (modul `zoom`), 1.0 = velikost z tématu.
     pub zoom: f32,
+    /// Taby a rozdělení editoru podle cesty vaultu (UX-01).
+    pub layouts: std::collections::BTreeMap<String, VaultLayout>,
 }
 
 impl Default for UiState {
     fn default() -> Self {
-        Self { zoom: 1.0 }
+        Self {
+            zoom: 1.0,
+            layouts: std::collections::BTreeMap::new(),
+        }
     }
+}
+
+/// Taby a rozdělení editoru jednoho vaultu: cesty tabů relativní k vaultu (pohledy mají své
+/// pseudo-cesty), index aktivního tabu a druhý panel, je-li editor rozdělený.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VaultLayout {
+    pub tabs: Vec<String>,
+    pub active: usize,
+    /// Směr rozdělení (`right`, `down`); chybí = editor není rozdělený.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub split: Option<String>,
+    /// Taby druhého panelu (vpravo, dole).
+    pub second_tabs: Vec<String>,
+    pub second_active: usize,
+    /// Je aktivní druhý panel?
+    pub focus_second: bool,
 }
 
 impl UiState {
@@ -131,8 +154,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("stav").join("ui-state.toml");
         assert_eq!(UiState::load(&file), UiState::default());
-        UiState { zoom: 1.3 }.save(&file).unwrap();
-        assert!((UiState::load(&file).zoom - 1.3).abs() < 1e-6);
+        let mut state = UiState {
+            zoom: 1.3,
+            ..UiState::default()
+        };
+        state.layouts.insert(
+            "/home/user/Žluťoučký vault".to_owned(),
+            VaultLayout {
+                tabs: vec!["Základy.md".to_owned(), ":graf".to_owned()],
+                active: 1,
+                split: Some("right".to_owned()),
+                second_tabs: vec![String::new()],
+                second_active: 0,
+                focus_second: true,
+            },
+        );
+        state.save(&file).unwrap();
+        let loaded = UiState::load(&file);
+        assert!((loaded.zoom - 1.3).abs() < 1e-6);
+        assert_eq!(loaded.layouts, state.layouts);
         fs::write(&file, "zoom = \"velký\"").unwrap();
         assert_eq!(UiState::load(&file), UiState::default());
     }
