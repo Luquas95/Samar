@@ -31,6 +31,11 @@ pub const MAX_ELEMENTS: u64 = 50_000;
 pub const MAX_FILTERS: u64 = 32;
 /// Nejhlubší vnoření prvků včetně řetězu odkazů (rekurzivní převod by jinak mohl přetéct zásobník).
 pub const MAX_DEPTH: usize = 128;
+/// Nejvíc různých cílů `url(#…)` v pravidlech `<style>`.
+pub const MAX_STYLED_TARGETS: usize = 256;
+/// Krokový rozpočet celé kontroly (navštívený uzel, vyhledání id): čas kontroly je shora
+/// omezený bez ohledu na tvar vstupu.
+pub const MAX_STEPS: u64 = 1_000_000;
 /// Nejdelší strana výsledku v pixelech.
 const MAX_SIDE: f32 = 4096.0;
 
@@ -99,11 +104,30 @@ fn parse(data: &[u8]) -> Result<Tree, SvgError> {
         roxmltree::Error::NodesLimitReached => error("SVG má příliš mnoho prvků"),
         e => SvgError(format!("neplatné SVG: {e}")),
     })?;
-    check_expansion(&doc)?;
+    let budget = Budget::new();
+    check_expansion(&doc, &budget)?;
     let tree =
         Tree::from_xmltree(&doc, &options()).map_err(|e| SvgError(format!("neplatné SVG: {e}")))?;
-    check_tree(&tree)?;
+    check_tree(&tree, &budget)?;
     Ok(tree)
+}
+
+/// Krokový rozpočet sdílený všemi průchody kontroly ([`MAX_STEPS`]).
+struct Budget(std::cell::Cell<u64>);
+
+impl Budget {
+    fn new() -> Self {
+        Self(std::cell::Cell::new(MAX_STEPS))
+    }
+
+    fn step(&self) -> Result<(), SvgError> {
+        let left = self.0.get();
+        if left == 0 {
+            return Err(error("SVG je na kontrolu příliš složité"));
+        }
+        self.0.set(left - 1);
+        Ok(())
+    }
 }
 
 /// Odhad práce po rozbalení: počet prvků a použití filtrů.
@@ -163,28 +187,45 @@ fn uses_filter(node: roxmltree::Node<'_, '_>) -> bool {
 
 /// Spočítá prvky a filtry po rozbalení odkazů (s pamětí pro každý prvek, takže i řetěz
 /// `<use>` s exponenciálním rozbalením se spočítá lineárně) a odmítne obrázek nad limity.
-fn check_expansion(doc: &roxmltree::Document<'_>) -> Result<(), SvgError> {
+fn check_expansion(doc: &roxmltree::Document<'_>, budget: &Budget) -> Result<(), SvgError> {
     let ids: HashMap<&str, roxmltree::NodeId> = doc
         .descendants()
         .filter_map(|node| Some((node.attribute("id")?, node.id())))
         .collect();
     // Pravidla v `<style>` můžou přes selektory dát `url(#…)` (vzor, filtr, maska) libovolnému
     // prvku. Který prvek pravidlo zasáhne, se tu nezjišťuje: počítá se, jako by každý prvek
-    // odkazoval na všechny cíle z `<style>` (horní odhad).
+    // odkazoval na všechny cíle z `<style>` (horní odhad). Cena cílů se spočítá jednou.
     let mut styled = Vec::new();
     for style in doc.descendants().filter(|n| n.has_tag_name("style")) {
         for text in style.descendants().filter_map(|n| n.text()) {
             url_ids(text, &mut styled);
         }
     }
+    styled.retain(|id| ids.contains_key(id));
     styled.sort_unstable();
     styled.dedup();
-    let context = Context {
+    if styled.len() > MAX_STYLED_TARGETS {
+        return Err(error("SVG má ve stylech příliš mnoho odkazů"));
+    }
+    let mut context = Context {
         doc,
         ids: &ids,
-        styled: &styled,
+        styled: Cost::default(),
+        budget,
     };
     let mut memo: HashMap<roxmltree::NodeId, Option<Cost>> = HashMap::new();
+    let mut styled_cost = Cost::default();
+    for id in &styled {
+        budget.step()?;
+        if let Some(target) = ids.get(id).and_then(|id| doc.get_node(*id)) {
+            styled_cost.add(expanded_cost(&context, target, &mut memo, 0)?);
+        }
+        if styled_cost.over() {
+            return Err(error("SVG má po rozbalení odkazů příliš mnoho prvků"));
+        }
+    }
+    context.styled = styled_cost;
+    memo.clear();
     let cost = expanded_cost(&context, doc.root_element(), &mut memo, 0)?;
     if cost.elements > MAX_ELEMENTS {
         return Err(error("SVG má po rozbalení odkazů příliš mnoho prvků"));
@@ -199,8 +240,10 @@ fn check_expansion(doc: &roxmltree::Document<'_>) -> Result<(), SvgError> {
 struct Context<'d, 'i> {
     doc: &'d roxmltree::Document<'i>,
     ids: &'d HashMap<&'d str, roxmltree::NodeId>,
-    /// Cíle `url(#…)` z pravidel `<style>`. Filtry přidané stylem spočítá až [`check_tree`].
-    styled: &'d [&'d str],
+    /// Cena všech cílů `url(#…)` z pravidel `<style>`, přičítá se ke každému prvku. Filtry
+    /// přidané stylem spočítá až [`check_tree`].
+    styled: Cost,
+    budget: &'d Budget,
 }
 
 fn expanded_cost(
@@ -209,6 +252,7 @@ fn expanded_cost(
     memo: &mut HashMap<roxmltree::NodeId, Option<Cost>>,
     depth: usize,
 ) -> Result<Cost, SvgError> {
+    context.budget.step()?;
     if depth > MAX_DEPTH {
         return Err(error("SVG je příliš hluboko vnořené"));
     }
@@ -223,17 +267,18 @@ fn expanded_cost(
         elements: 1,
         filters: u64::from(uses_filter(node)),
     };
+    cost.add(context.styled);
     for child in node.children().filter(roxmltree::Node::is_element) {
+        if cost.over() {
+            break;
+        }
         cost.add(expanded_cost(context, child, memo, depth + 1)?);
-        if cost.over() {
-            break;
-        }
     }
-    let own = references(node);
-    for id in own.iter().chain(context.styled) {
+    for id in references(node) {
         if cost.over() {
             break;
         }
+        context.budget.step()?;
         let target = context.ids.get(id).and_then(|id| context.doc.get_node(*id));
         if let Some(target) = target {
             cost.add(expanded_cost(context, target, memo, depth + 1)?);
@@ -247,10 +292,11 @@ fn expanded_cost(
 /// a obrysu (každé použití vzoru se počítá znovu, tak jak se kreslí) a zploštělého textu.
 /// Průchod skončí, jakmile překročí limit, takže i vnořené vzory se projdou nejvýš
 /// [`MAX_ELEMENTS`]krát.
-fn check_tree(tree: &Tree) -> Result<(), SvgError> {
+fn check_tree(tree: &Tree, budget: &Budget) -> Result<(), SvgError> {
     let mut cost = Cost::default();
     let mut stack: Vec<&resvg::usvg::Group> = vec![tree.root()];
     while let Some(group) = stack.pop() {
+        budget.step()?;
         cost.elements = cost.elements.saturating_add(1);
         cost.filters = cost.filters.saturating_add(group.filters().len() as u64);
         for filter in group.filters() {
@@ -265,6 +311,7 @@ fn check_tree(tree: &Tree) -> Result<(), SvgError> {
             stack.push(mask.root());
         }
         for child in group.children() {
+            budget.step()?;
             match child {
                 Node::Group(group) => stack.push(group),
                 Node::Path(path) => {
@@ -461,13 +508,72 @@ mod tests {
     }
 
     #[test]
+    fn thousands_of_style_references_are_checked_quickly() {
+        // Tisíce prvků i tisíce stylových odkazů: kontrola nesmí mít složitost prvky × odkazy.
+        let mut svg = HEAD.to_owned();
+        svg.push_str("<style>");
+        for i in 0..3000 {
+            svg.push_str(&format!(".c{i} {{ fill: url(#g{i}) }} "));
+        }
+        svg.push_str("</style><defs>");
+        for i in 0..3000 {
+            svg.push_str(&format!("<linearGradient id='g{i}'/>"));
+        }
+        svg.push_str("</defs>");
+        for i in 0..3000 {
+            svg.push_str(&format!("<rect class='c{i}' width='1' height='1'/>"));
+        }
+        svg.push_str("</svg>");
+        let start = std::time::Instant::now();
+        let error = rasterize(svg.as_bytes(), 1.0).unwrap_err();
+        assert!(
+            start.elapsed() < std::time::Duration::from_millis(100),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(error.0.contains("ve stylech"), "{error}");
+        // Pod limitem cílů, ale s mnoha prvky: projde rychle, nebo se odmítne rychle.
+        let mut svg = HEAD.to_owned();
+        svg.push_str("<style>");
+        for i in 0..200 {
+            svg.push_str(&format!(".c{i} {{ fill: url(#g{i}) }} "));
+        }
+        svg.push_str("</style><defs>");
+        for i in 0..200 {
+            svg.push_str(&format!("<linearGradient id='g{i}'/>"));
+        }
+        svg.push_str("</defs>");
+        for _ in 0..5000 {
+            svg.push_str("<rect class='c1' width='1' height='1'/>");
+        }
+        svg.push_str("</svg>");
+        let start = std::time::Instant::now();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let _ = check_expansion(&doc, &Budget::new());
+        assert!(
+            start.elapsed() < std::time::Duration::from_millis(100),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn the_step_budget_bounds_the_whole_check() {
+        let budget = Budget::new();
+        for _ in 0..MAX_STEPS {
+            budget.step().unwrap();
+        }
+        assert!(budget.step().unwrap_err().0.contains("příliš složité"));
+    }
+
+    #[test]
     fn the_usvg_tree_check_counts_every_pattern_use_and_text() {
         // Strom z `usvg` bez předběžné kontroly: vzory ve výplni se počítají při každém použití.
         let tree = Tree::from_str(&styled_pattern(1000), &options()).unwrap();
-        let error = check_tree(&tree).unwrap_err();
+        let error = check_tree(&tree, &Budget::new()).unwrap_err();
         assert!(error.0.contains("příliš mnoho prvků"), "{error}");
         let tree = Tree::from_str(&styled_pattern(3), &options()).unwrap();
-        assert!(check_tree(&tree).is_ok());
+        assert!(check_tree(&tree, &Budget::new()).is_ok());
         // Text se počítá i se zploštělými glyfy.
         let mut svg = HEAD.to_owned();
         for _ in 0..200 {
@@ -477,7 +583,7 @@ mod tests {
         }
         svg.push_str("</svg>");
         let tree = Tree::from_str(&svg, &options()).unwrap();
-        let _ = quick("text", || check_tree(&tree));
+        let _ = quick("text", || check_tree(&tree, &Budget::new()));
     }
 
     #[test]
