@@ -1247,7 +1247,24 @@ impl Samar {
             }
             Message::OpenMediaView => self.open_media_view(),
             Message::OpenDeletedView => self.open_deleted_view(),
-            Message::Deleted(message) => self.deleted_message(message),
+            Message::Deleted(message) => {
+                let shows_diff = matches!(
+                    message,
+                    deleted::DeletedMessage::ShowVersion(_)
+                        | deleted::DeletedMessage::ShowOrphan(..)
+                );
+                self.deleted_message(message);
+                // Rozdíl je nahoře v pohledu (UX-57).
+                if shows_diff {
+                    return iced::widget::operation::snap_to(
+                        deleted::deleted_scroll_id(),
+                        iced::widget::operation::RelativeOffset {
+                            x: None,
+                            y: Some(0.0),
+                        },
+                    );
+                }
+            }
             Message::AgentRewrite => self.agent_rewrite(),
             Message::JiraRefresh => self.jira_refresh(),
             Message::Integration(message) => return self.integration_message(message),
