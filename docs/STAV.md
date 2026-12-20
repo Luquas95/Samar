@@ -40,11 +40,35 @@ Aktuální ke **2026-12-20**, `main` = merge PR #294. Podrobnosti jsou vždy v i
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | přeskládaná na `main` po #276; sestavená a dvakrát ověřená na telefonu (Android 15), chyby z obou testů opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
+| `ux-desktop-zkratky` | výchozí zkratky kolidující se systémem (#288, UX-05) a zkratky s číslicemi na českém rozložení, podrobně v oddílu [Větev `ux-desktop-zkratky`](#větev-ux-desktop-zkratky) | z `main` po PR #295; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi (i s rozložením `cz`) proběhl; pushnuto, PR není |
 | `ux-desktop-davka-4` | pátá dávka (#288): zbylé nálezy UX-57 až UX-62 druhého auditu, odolnost vykreslení SVG (bezpečnostní revize PR #294) a průchod denní cestou, podrobně v oddílu [Větev `ux-desktop-davka-4`](#větev-ux-desktop-davka-4) | z `main` po PR #294; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR není |
 | `ux-desktop-davka-2` | třetí dávka oprav z UX auditu desktopu (#288) na `main` po PR #292, podrobně v oddílu [Větev `ux-desktop-davka-2`](#větev-ux-desktop-davka-2) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR není |
 | `issue-272-vykon-editoru` | zbylé body #272: rozbor stisku v odstavci o 20 000 znacích a paměť v klidu, podrobně v oddílu [Větev `issue-272-vykon-editoru`](#větev-issue-272-vykon-editoru) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a měření paměti v headless Swayi proběhly; nepushnuto, PR není |
 | `issue-281-embedy-desktop` | opravy embedů, hledání a rozdělení poznámky na desktopu (#281), podrobně v oddílu [Větev `issue-281-embedy-desktop`](#větev-issue-281-embedy-desktop) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test ve skutečném okně proběhl; nepushnuto, PR není |
 | `android-opravy-po-hloubkovem-testu` | jedna dávka oprav po závěrečném hloubkovém testu Androidu (#277, #278): zjednodušený editor velkých poznámek, historie verzí po přejmenování, řazení podle češtiny, bezpečné HTML ve čtení | sestaveno a ověřeno na telefonu (Android 15); podrobně v oddílu [Větev `android-opravy-po-hloubkovem-testu`](#větev-android-opravy-po-hloubkovem-testu) |
+
+## Větev `ux-desktop-zkratky`
+
+Nález UX-05 z #288, z `main` po PR #295. Mění jen výchozí zkratky, které kolidují se systémem;
+zvyklosti z Obsidianu (Ctrl+K, Ctrl+D, Ctrl+T, Ctrl+Shift+T, Ctrl+Shift+G) zůstaly. Zkratky
+přepsané v `[keys]` se nemění.
+
+- **Hotové:**
+  - `tasks-view` Ctrl+Shift+U → Ctrl+Alt+U (Ctrl+Shift+U je zadávání Unicode v IBus a GTK);
+  - `highlight-1…4` Alt+Shift+1…4 → Ctrl+Alt+1…4, `highlight-remove` Alt+Shift+- → Ctrl+Alt+-
+    (Alt+Shift přepíná rozložení);
+  - `fold-toggle` Alt+F → Ctrl+Alt+F (Alt+F otevírá menu); nové zkratky s žádnou výchozí
+    nekolidují;
+  - `app::keys::shortcut_key` (dřív `editor_view::format_key`): s Ctrl nebo Alt rozhoduje u řady
+    číslic fyzická klávesa, u mínus a rovná se jen tehdy, když logická klávesa není znak ASCII.
+    Platí pro zkratky aplikace, editor i nahrávání zkratky v Nastavení. AltGr zkratku nespustí;
+  - doplněk ADR 0015, dokumentace a ukázky ve `fixtures/vault`.
+- **Ověřeno v okně:** headless Sway v izolovaném HOME nad kopií `fixtures/vault`: Ctrl+Alt+U,
+  Ctrl+Alt+1 a 3, Ctrl+Alt+F, Ctrl+2, přehled zkratek (F1). Na rozložení `cz` (virtuální
+  klávesnice s mapou `cz`): Ctrl+ě (nadpis 2), Ctrl+Alt+š (zvýraznění 3), Ctrl+Alt+- (odebrání),
+  Ctrl+= a Ctrl+é (zoom); AltGr+ě/š/ú/) dál píše `@#[]`. Snímky jsou mimo repozitář.
+- **Zbývá:** na Windows se AltGr hlásí jako Ctrl+Alt a skutečné Ctrl+Alt od AltGr nejde odlišit,
+  proto tam Ctrl+Alt+číslice na rozložení s AltGr zkratkou není; neověřeno (desktop je Linux).
 
 ## Větev `ux-desktop-davka-4`
 

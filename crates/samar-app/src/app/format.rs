@@ -1,4 +1,4 @@
-//! Formátování výběru: barevné zvýraznění (Alt+Shift+1–4, Alt+Shift+-) a barevný text.
+//! Formátování výběru: barevné zvýraznění (Ctrl+Alt+1–4, Ctrl+Alt+-) a barevný text.
 //! Úprava textu je čistá funkce v `samar_md::decorate`; tady se jen převádí mezi znaky
 //! editoru a bajty textu a výsledek se použije jako jedna úprava (jedno undo).
 
@@ -12,7 +12,7 @@ use super::Samar;
 /// Co se s výběrem udělá.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FormatAction {
-    /// Zvýraznění barvou na klávesách Alt+Shift+1–4 (číslo 1–4).
+    /// Zvýraznění barvou na klávesách Ctrl+Alt+1–4 (číslo 1–4).
     Highlight(u8),
     RemoveHighlight,
     /// Barva textu podle pořadí v `Highlight::all` (0–8).

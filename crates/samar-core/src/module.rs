@@ -581,7 +581,7 @@ pub const BUILTIN: [Manifest; 48] = [
     builtin(
         ids::HIGHLIGHTR,
         "Barevné zvýraznění",
-        "Zvýraznění a barva textu výběru (Highlightr), Alt+Shift+1–4.",
+        "Zvýraznění a barva textu výběru (Highlightr), Ctrl+Alt+1–4.",
         &[],
     ),
     builtin(
