@@ -791,6 +791,11 @@ impl<Message> EditorWidget<'_, Message> {
                         color
                     }
                     Paint::Rgb(color) => color,
+                    Paint::Background(alpha) => {
+                        let mut color = self.colors.background;
+                        color.a *= alpha;
+                        color
+                    }
                 };
                 renderer.fill_quad(
                     Quad {

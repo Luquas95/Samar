@@ -59,17 +59,30 @@ pub fn syntax_colors(
 /// Barvy zvýrazněného kódu z palety `[highlight]` motivu; komentáře a operátory tlumeně.
 fn token_colors(theme: &samar_theme::Theme) -> crate::editor_view::TokenColors {
     let h = &theme.highlight;
+    let bg = theme.colors.bg;
     crate::editor_view::TokenColors {
-        keyword: color(h.purple),
-        function: color(h.blue),
-        type_: color(h.cyan),
-        constant: color(h.orange),
-        number: color(h.orange),
-        string: color(h.green),
+        keyword: token_color(h.purple, bg),
+        function: token_color(h.blue, bg),
+        type_: token_color(h.cyan, bg),
+        constant: token_color(h.orange, bg),
+        number: token_color(h.orange, bg),
+        string: token_color(h.green, bg),
         comment: color(theme.colors.muted),
         operator: color(theme.colors.muted),
-        property: color(h.yellow),
-        variable: color(h.pink),
+        property: token_color(h.yellow, bg),
+        variable: token_color(h.pink, bg),
+    }
+}
+
+/// Barva kódu z palety `[highlight]` čitelná proti pozadí. Pastelové barvy palety jsou dělané
+/// pro černé pozadí; na světlém by text skoro zmizel, proto se jako barvy tagů ztmaví na
+/// kontrast WCAG AA (a bez průhlednosti). Barva s dost kontrastem zůstane, jak je.
+fn token_color(highlight: Rgba, bg: Rgba) -> Color {
+    let readable = samar_theme::ensure_contrast(highlight, bg, samar_theme::MIN_CONTRAST);
+    if readable == highlight {
+        color(highlight)
+    } else {
+        color(Rgba::new(readable.r, readable.g, readable.b, 255))
     }
 }
 
@@ -191,5 +204,29 @@ pub fn checkbox(
             radius: 3.0.into(),
         },
         text_color: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_colors_stay_on_amoled_and_darken_on_the_light_preset() {
+        let amoled = samar_theme::Theme::amoled();
+        assert_eq!(
+            token_colors(&amoled).keyword,
+            color(amoled.highlight.purple)
+        );
+        let light = samar_theme::Theme::from_toml("preset = \"light\"\n").unwrap();
+        let keyword = token_colors(&light).keyword;
+        let rgba = Rgba::new(
+            (keyword.r * 255.0).round() as u8,
+            (keyword.g * 255.0).round() as u8,
+            (keyword.b * 255.0).round() as u8,
+            255,
+        );
+        assert!(samar_theme::contrast_ratio(rgba, light.colors.bg) >= samar_theme::MIN_CONTRAST);
+        assert!((keyword.a - 1.0).abs() < f32::EPSILON);
     }
 }

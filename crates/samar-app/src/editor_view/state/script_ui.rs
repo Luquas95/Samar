@@ -42,6 +42,8 @@ const CHART_CACHE: usize = 64;
 pub enum Paint {
     Tone(Tone, f32),
     Rgb(Color),
+    /// Pozadí editoru s průhledností (podklad popisků nad mapou, čitelný v každém tématu).
+    Background(f32),
 }
 
 /// Zarovnání textu ve výstupu skriptu.
@@ -725,7 +727,9 @@ impl Layout<'_> {
                     Point::new(point.x + pin, point.y - th / 2.0),
                     Size::new(label_width, th),
                 );
-                self.fill(label, Paint::Rgb(Color::from_rgba(0.0, 0.0, 0.0, 0.75)));
+                // Podklad barvy pozadí: text barvy `fg` na něm je čitelný v tmavém
+                // i světlém tématu (černý podklad by ve světlém tématu text schoval).
+                self.fill(label, Paint::Background(0.85));
                 self.text(
                     Rectangle::new(
                         Point::new(label.x + 4.0, label.y),
