@@ -10,6 +10,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -133,6 +134,7 @@ fun FilesScreen(
                             hasIncoming = { IncomingIntents.pending.value != null },
                             saved = createSavedStateHandle(),
                             lastNotes = PrefsLastNoteStore(app),
+                            realPath = DiskFolders()::realPath,
                         )
                     }
                 },
@@ -382,10 +384,12 @@ private fun TreeList(state: FilesUiState, viewModel: FilesViewModel) {
         // by odroloval i tehdy, když je poznámka po obnovení posunu vidět.
         val layout = snapshotFlow { listState.layoutInfo }.first { it.totalItemsCount > index }
         val visible = layout.visibleItemsInfo
-        val end = layout.viewportEndOffset
+        // Řádek pod tlačítkem Nová poznámka (spodní odsazení seznamu) není celý vidět.
+        val end = layout.viewportEndOffset - layout.afterContentPadding
         if (visible.none { it.index == index && it.offset >= 0 && it.offset + it.size <= end }) listState.scrollToItem(index)
     }
-    LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
+    // Spodní odsazení, aby tlačítko Nová poznámka nezakrylo poslední řádky stromu (STR-4).
+    LazyColumn(modifier = Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = TreeBottomPadding)) {
         if (state.warnings.isNotEmpty()) {
             item(key = "warnings") {
                 ListItem(
@@ -961,3 +965,6 @@ private fun ShareTextDialog(dialog: FilesDialog.ShareText, busy: Boolean, viewMo
         },
     )
 }
+
+/** Výška tlačítka Nová poznámka (56 dp) s okrajem Scaffoldu (16 dp) a mezerou nad ním (16 dp). */
+private val TreeBottomPadding = 88.dp

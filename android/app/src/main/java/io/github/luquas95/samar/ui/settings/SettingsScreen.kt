@@ -1,5 +1,6 @@
 package io.github.luquas95.samar.ui.settings
 
+import android.os.Environment
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -58,6 +59,7 @@ import io.github.luquas95.samar.sync.RecordKind
 import io.github.luquas95.samar.sync.SyncServices
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.ThemeMode
+import io.github.luquas95.samar.ui.vault.VaultPaths
 import kotlinx.coroutines.flow.map
 
 /**
@@ -373,7 +375,9 @@ private fun VaultSection(
         else -> {
             val vault = state.vault
             if (vault != null) {
-                InfoRow(title = vault.name, value = vault.root)
+                // Cesta bez předpony sdíleného úložiště, např. „Documents/Poznámky“ (NAS-5).
+                val storageRoot = remember { Environment.getExternalStorageDirectory().absolutePath }
+                InfoRow(title = vault.name, value = VaultPaths.storageDisplayPath(vault.root, storageRoot))
             }
             if (state.warnings.isNotEmpty()) {
                 Column(

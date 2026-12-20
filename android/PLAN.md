@@ -520,6 +520,23 @@ Revize kódu celé dávky (bez zařízení). Opraveno:
 Plná kontrola `assembleDebug testDebugUnitTest lintDebug` projde (495 testů bez selhání, lint bez
 chyb, 43 varování).
 
+Zbytek nálezů bez telefonu (2026-12-20):
+
+- **STR-4**: strom má spodní odsazení 88 dp, tlačítko Nová poznámka nezakryje poslední řádky;
+  odrolování na poslední poznámku bere odsazení v úvahu.
+- **VLT-1**: vysvětlení, co je vault, je jedna věta pod záložkami (na šířku nad oběma panely);
+  v prohlížeči úložiště je vedle „Otevřít … jako vault“ tlačítko s textem „Nová složka“
+  (místo ikony v řádku cesty).
+- **NAS-5**: cesta vaultu v Nastavení a v Naposledy otevřených se ukazuje bez předpony
+  sdíleného úložiště („Documents/SamarTest“, `VaultPaths.storageDisplayPath`, jen zobrazení).
+  Malá písmena pocházela z uložené cesty naposledy otevřeného vaultu: výběr vaultu ji už
+  srovnával se skutečnou (`realPath`), ale znovuotevření při startu ze stromu ne. Teď ji srovná
+  i strom a převezme pod ní historii (nedávné, rozbalené složky).
+- **GLOB-8**: světlé téma má barvy předvolby `light` z `docs/DESIGN.md` (i diagramy).
+- **ED-3**: přechod na okraji lišty formátování (do `bg`, jen když je co posouvat) už v kódu je.
+- Beze změny: **GLOB-1** (barva `muted` čeká na návrh uživatele), **GLOB-9** a **HLE-2** jsou
+  jen poznámky auditu (systémový prvek HyperOS, rozdíl proti Obsidianu), ne chyby.
+
 Nové testy bez zařízení: každý `R.string`/`R.plurals` v kódu existuje a volání předává tolik
 argumentů, kolik má text zástupných znaků; žádný text nemíchá `%1$s` a `%s`; `values-cs/` jen
 opravuje texty knihoven; každá volba schématu je na některé podstránce Nastavení (každý oddíl
@@ -561,6 +578,14 @@ Hledání v Nastavení neexistovalo ani předtím.
    liště, nabídka ⋮ se skupinami, „Vrátit úpravu“ po „Načíst z disku“ v dialogu konfliktu.
 10. **Světlé téma**: lišta záložek, aktivní řádek stromu, obrysy polí a tlačítko Nová poznámka
     čitelné; tah dolů pro obnovení v Úkolech, Kalendáři a Hledání.
+11. **Světlé téma podle DESIGN.md**: aplikace má nově barvy předvolby `light` z `docs/DESIGN.md`;
+    zkontrolovat čitelnost v Nastavení, editoru (zvýraznění, callouty), čtení a diagramech.
+12. **Výběr vaultu**: titulek „Vyberte vault“, věta o vaultu pod záložkami na jednom řádku;
+    v Procházet úložiště tlačítka „Nová složka“ a „Otevřít … jako vault“ vedle sebe, dlouhý název
+    složky se zkrátí jen u hlavního tlačítka. Na šířku věta nad oběma panely.
+13. **Cesta vaultu**: Nastavení → Vault a Naposledy otevřené ukazují „Documents/…“ se skutečnou
+    velikostí písmen (i po restartu aplikace, kdy se vault otevře rovnou ze stromu).
+14. **Konec stromu**: poslední řádek dlouhého stromu jde odrolovat nad tlačítko Nová poznámka.
 
 ## Funkce desktopu × Android
 

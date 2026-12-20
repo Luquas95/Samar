@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -29,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -117,17 +120,18 @@ fun VaultPickerScreen(onOpened: () -> Unit) {
 
 @Composable
 private fun PickerContent(state: VaultPickerUiState, viewModel: VaultPickerViewModel, modifier: Modifier) {
-    val palette = LocalSamarPalette.current
-    // Jedna věta pro nového uživatele, co je vault (VLT-1).
-    Column(modifier = modifier) {
-        Text(
-            text = stringResource(R.string.vault_picker_intro),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
-        PickerPanes(state, viewModel, palette, Modifier.weight(1f).fillMaxWidth())
-    }
+    PickerPanes(state, viewModel, LocalSamarPalette.current, modifier.fillMaxWidth())
+}
+
+/** Jedna věta pro nového uživatele, co je vault (VLT-1): pod záložkami, na šířku nad oběma panely. */
+@Composable
+private fun PickerIntro() {
+    Text(
+        text = stringResource(R.string.vault_picker_intro),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    )
 }
 
 @Composable
@@ -139,15 +143,19 @@ private fun PickerPanes(
 ) {
     BoxWithConstraints(modifier = modifier) {
         if (maxWidth >= WideLayoutMinWidth) {
-            Row(Modifier.fillMaxSize()) {
-                Column(Modifier.weight(1f).fillMaxHeight()) {
-                    SectionTitle(stringResource(R.string.vault_picker_recent))
-                    RecentList(state, viewModel, Modifier.weight(1f))
-                }
-                VerticalDivider(color = palette.border)
-                Column(Modifier.weight(1.4f).fillMaxHeight()) {
-                    SectionTitle(stringResource(R.string.vault_picker_browse))
-                    FolderBrowser(state, viewModel, Modifier.weight(1f))
+            Column(Modifier.fillMaxSize()) {
+                PickerIntro()
+                HorizontalDivider(color = palette.border)
+                Row(Modifier.fillMaxWidth().weight(1f)) {
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        SectionTitle(stringResource(R.string.vault_picker_recent))
+                        RecentList(state, viewModel, Modifier.weight(1f))
+                    }
+                    VerticalDivider(color = palette.border)
+                    Column(Modifier.weight(1.4f).fillMaxHeight()) {
+                        SectionTitle(stringResource(R.string.vault_picker_browse))
+                        FolderBrowser(state, viewModel, Modifier.weight(1f))
+                    }
                 }
             }
         } else {
@@ -168,6 +176,7 @@ private fun PickerPanes(
                     )
                 }
                 HorizontalDivider(color = palette.border)
+                PickerIntro()
                 if (tab == 0) {
                     RecentList(state, viewModel, Modifier.weight(1f), onBrowse = { tab = 1 })
                 } else {
@@ -214,7 +223,10 @@ private fun RecentList(
                 headlineContent = { Text(vault.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingContent = {
                     Text(
-                        text = if (vault.available) vault.path else "$unavailable · ${vault.path}",
+                        text =
+                            VaultPaths.storageDisplayPath(vault.path, state.storageRoot).let { path ->
+                                if (vault.available) path else "$unavailable · $path"
+                            },
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         color = if (vault.available) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
@@ -268,9 +280,6 @@ private fun FolderBrowser(state: VaultPickerUiState, viewModel: VaultPickerViewM
             IconButton(onClick = viewModel::refreshBrowse) {
                 Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.vault_action_refresh))
             }
-            IconButton(onClick = viewModel::showNewFolder) {
-                Icon(VaultIcons.NewFolder, contentDescription = stringResource(R.string.vault_action_new_folder))
-            }
         }
         HorizontalDivider(color = palette.border)
         Column(Modifier.weight(1f)) {
@@ -297,21 +306,33 @@ private fun FolderBrowser(state: VaultPickerUiState, viewModel: VaultPickerViewM
             }
         }
         HorizontalDivider(color = palette.border)
-        Button(
-            onClick = { viewModel.openVault(state.browsePath) },
-            enabled = !state.atStorageRoot,
-            modifier = Modifier.fillMaxWidth().padding(16.dp).heightIn(min = TouchTarget),
+        // Založení složky jako tlačítko s textem vedle hlavní volby (VLT-1), ne jen ikona v řádku cesty.
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text =
-                    if (state.atStorageRoot) {
-                        stringResource(R.string.vault_picker_choose_folder)
-                    } else {
-                        stringResource(R.string.vault_picker_open_here, state.browseName)
-                    },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            OutlinedButton(onClick = viewModel::showNewFolder, modifier = Modifier.heightIn(min = TouchTarget)) {
+                Icon(VaultIcons.NewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.vault_action_new_folder), maxLines = 1)
+            }
+            Button(
+                onClick = { viewModel.openVault(state.browsePath) },
+                enabled = !state.atStorageRoot,
+                modifier = Modifier.weight(1f).heightIn(min = TouchTarget),
+            ) {
+                Text(
+                    text =
+                        if (state.atStorageRoot) {
+                            stringResource(R.string.vault_picker_choose_folder)
+                        } else {
+                            stringResource(R.string.vault_picker_open_here, state.browseName)
+                        },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
