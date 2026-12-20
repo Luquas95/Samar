@@ -65,3 +65,14 @@ v něm není atribut písma, ale překryv.
 - Barvy tagů se mění s pozadím tématu, ale ne s pořadím tagů ve vaultu, takže zůstávají stabilní.
 - Seznam emoji roste s verzemi Unicode jen aktualizací crate; české názvy nejsou.
 - Závislost `emojis` přidává asi 300 kB do binárky.
+
+## Doplněk 2026-12-20
+
+Výchozí zkratky zvýraznění jsou **Ctrl+Alt+1–4** a **Ctrl+Alt+-** (dříve Alt+Shift+1–4
+a Alt+Shift+-, issue #288, nález UX-05). Alt+Shift na Linuxu běžně přepíná rozložení klávesnice,
+takže stisk zkratky zároveň přepnul jazyk. Ze stejného důvodu se změnily i jiné výchozí zkratky
+kolidující se systémem: `tasks-view` je Ctrl+Alt+U (Ctrl+Shift+U je v IBus a GTK zadávání znaku
+Unicode) a `fold-toggle` Ctrl+Alt+F (Alt+F otevírá menu). Zkratky převzaté z Obsidianu zůstaly.
+Kdo má zkratku přepsanou v `[keys]`, toho se změna netýká. Fyzickou klávesu určuje
+`app::keys::shortcut_key` pro každou zkratku s Ctrl nebo Alt, nejen pro Alt+Shift; AltGr
+zkratku nespustí.
