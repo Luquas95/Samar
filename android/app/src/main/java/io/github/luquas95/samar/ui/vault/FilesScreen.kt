@@ -59,6 +59,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -101,6 +102,7 @@ import io.github.luquas95.samar.ui.maintenance.MaintenanceIcons
 import io.github.luquas95.samar.ui.navigation.Route
 import io.github.luquas95.samar.ui.search.PrefsHistoryStore
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import kotlinx.coroutines.flow.first
 
 /** Nejhlubší odsazení stromu (hlubší složky se už neodsazují, aby se jméno vešlo). */
 private const val MAX_INDENT = 8
@@ -376,8 +378,12 @@ private fun TreeList(state: FilesUiState, viewModel: FilesViewModel) {
     // Po návratu z editoru odrolovat na naposledy otevřenou poznámku, je-li mimo obrazovku (STR-3).
     LaunchedEffect(state.activeNote) {
         val index = activeRowIndex(state.entries.map { it.path }, state.activeNote, state.warnings.isNotEmpty()) ?: return@LaunchedEffect
-        val visible = listState.layoutInfo.visibleItemsInfo
-        if (visible.none { it.index == index && it.offset >= 0 }) listState.scrollToItem(index)
+        // Počkat na první rozvržení seznamu: před ním je seznam viditelných řádků prázdný a strom
+        // by odroloval i tehdy, když je poznámka po obnovení posunu vidět.
+        val layout = snapshotFlow { listState.layoutInfo }.first { it.totalItemsCount > index }
+        val visible = layout.visibleItemsInfo
+        val end = layout.viewportEndOffset
+        if (visible.none { it.index == index && it.offset >= 0 && it.offset + it.size <= end }) listState.scrollToItem(index)
     }
     LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
         if (state.warnings.isNotEmpty()) {

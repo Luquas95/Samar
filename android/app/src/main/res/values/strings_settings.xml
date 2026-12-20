@@ -141,7 +141,6 @@
     <string name="settings_license_font_text">SIL Open Font License 1.1</string>
 
     <!-- Vstup do synchronizace z Nastavení -->
-    <string name="settings_sync_open">Synchronizace WebDAV</string>
     <string name="settings_sync_desc">Adresa serveru, přihlášení, běh na pozadí</string>
 
     <!-- Synchronizace: stav -->
@@ -241,7 +240,6 @@
 
     <!-- Moduly (ADR 0009) -->
     <string name="settings_modules_title">Moduly</string>
-    <string name="settings_modules_open">Zapnout a vypnout moduly</string>
     <string name="settings_modules_desc">Funkce mimo jádro, které jde vypnout. Nastavení platí pro celý vault.</string>
     <string name="settings_modules_enabled_count">Zapnuto %1$d z %2$d</string>
     <string name="settings_modules_intro">Vypnuté funkce zmizí z nabídek. Volba platí pro celý vault, i na počítači.</string>

@@ -360,6 +360,13 @@ class FilesViewModel(
         operation { current ->
             try {
                 val restored = current.restoreTrashed(path)
+                // Jádro po obnově zapíše do indexu jen obnovenou cestu; poznámky uvnitř obnovené
+                // složky by hledání, tagy a úkoly neviděly až do příštího srovnání indexu.
+                try {
+                    current.syncIndex(rebuild = false)
+                } catch (error: SamarException) {
+                    // Položka je zpět na disku; index se srovná při návratu do aplikace.
+                }
                 expandTo(current, restored)
                 reloadTree()
             } catch (error: SamarException) {
