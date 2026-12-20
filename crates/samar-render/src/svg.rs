@@ -162,7 +162,7 @@ impl Cost {
 
 /// Id cílů odkazů prvku: `href="#id"` (`<use>`, přechody, vzory) a `url(#id)` v atributech
 /// a ve `style` (výplň, obrys, filtr, ořez, maska, značky).
-fn references<'a>(node: roxmltree::Node<'a, '_>) -> Vec<&'a str> {
+fn references<'a>(node: roxmltree::Node<'a, '_>) -> Result<Vec<&'a str>, SvgError> {
     let mut ids = Vec::new();
     for attribute in node.attributes() {
         let value = attribute.value();
@@ -172,22 +172,51 @@ fn references<'a>(node: roxmltree::Node<'a, '_>) -> Vec<&'a str> {
             }
             continue;
         }
-        url_ids(value, &mut ids);
+        url_ids(value, &mut ids)?;
     }
-    ids
+    Ok(ids)
 }
 
-/// Id ze všech `url(#id)` v textu (atribut, `style`, obsah `<style>`).
-fn url_ids<'a>(value: &'a str, ids: &mut Vec<&'a str>) {
-    let mut rest = value;
-    while let Some(at) = rest.find("url(") {
-        rest = &rest[at + 4..];
-        let inner = rest.trim_start().trim_start_matches(['\'', '"']);
-        if let Some(id) = inner.strip_prefix('#') {
-            let end = id.find([')', '\'', '"']).unwrap_or(id.len());
-            ids.push(id[..end].trim());
+/// Id ze všech `url(…)` v textu (atribut, `style`, obsah `<style>`). Přijme jen přesně
+/// `url(#id)`, `url("#id")` a `url('#id')` s bílými znaky kolem uvnitř závorky a id
+/// z `[A-Za-z0-9_.:-]`; každý jiný výskyt `url(` (i `URL(`, escape, komentář, adresa) se
+/// odmítne, aby se naše čtení nemohlo lišit od `usvg`.
+fn url_ids<'a>(value: &'a str, ids: &mut Vec<&'a str>) -> Result<(), SvgError> {
+    let unreadable = || error("SVG má nečitelný odkaz url(…)");
+    let lower = value.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find("url(") {
+        let start = from + at;
+        if &value[start..start + 4] != "url(" {
+            return Err(unreadable());
         }
+        let rest = &value[start + 4..];
+        let inner = rest.trim_start_matches(is_space);
+        let (quote, inner) = match inner.chars().next() {
+            Some(q @ ('"' | '\'')) => (Some(q), &inner[1..]),
+            _ => (None, inner),
+        };
+        let id_text = inner.strip_prefix('#').ok_or_else(unreadable)?;
+        let len = id_text
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-')))
+            .unwrap_or(id_text.len());
+        if len == 0 {
+            return Err(unreadable());
+        }
+        let mut tail = &id_text[len..];
+        if let Some(q) = quote {
+            tail = tail.strip_prefix(q).ok_or_else(unreadable)?;
+        }
+        let tail = tail.trim_start_matches(is_space);
+        let after = tail.strip_prefix(')').ok_or_else(unreadable)?;
+        ids.push(&id_text[..len]);
+        from = value.len() - after.len();
     }
+    Ok(())
+}
+
+fn is_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0C')
 }
 
 fn uses_filter(node: roxmltree::Node<'_, '_>) -> bool {
@@ -226,6 +255,13 @@ fn check_expansion(doc: &roxmltree::Document<'_>, budget: &Budget) -> Result<(),
     let mut foreign: HashSet<&str> = HashSet::new();
     for node in doc.descendants().filter(roxmltree::Node::is_element) {
         budget.step()?;
+        // `usvg` čte `id` i se jmenným prostorem jinak než my: takový prvek se odmítne.
+        if node
+            .attributes()
+            .any(|a| a.name() == "id" && a.namespace().is_some())
+        {
+            return Err(error("SVG má id se jmenným prostorem"));
+        }
         let Some(id) = node.attribute("id") else {
             continue;
         };
@@ -241,7 +277,14 @@ fn check_expansion(doc: &roxmltree::Document<'_>, budget: &Budget) -> Result<(),
     let mut styled = Vec::new();
     for style in doc.descendants().filter(|n| n.has_tag_name("style")) {
         for text in style.descendants().filter_map(|n| n.text()) {
-            url_ids(text, &mut styled);
+            let lower = text.to_ascii_lowercase();
+            if ["\\", "/*", "@import", "<![cdata["]
+                .iter()
+                .any(|bad| lower.contains(bad))
+            {
+                return Err(error("SVG má styl, který nejde jednoznačně přečíst"));
+            }
+            url_ids(text, &mut styled)?;
         }
     }
     for id in styled {
@@ -250,7 +293,7 @@ fn check_expansion(doc: &roxmltree::Document<'_>, budget: &Budget) -> Result<(),
             return Err(error("SVG odkazuje ze stylu na prvek mimo SVG"));
         }
         let target = ids.get(id).and_then(|id| doc.get_node(*id));
-        if target.is_some_and(|target| !is_gradient(target)) {
+        if !target.is_some_and(is_gradient) {
             return Err(error("SVG odkazuje ze stylu na jiný prvek než přechod"));
         }
     }
@@ -310,7 +353,7 @@ fn expanded_cost(
         }
         inner.add(expanded_cost(context, child, memo, depth + 1)?);
     }
-    for id in references(node) {
+    for id in references(node)? {
         if inner.over() {
             break;
         }
@@ -560,11 +603,57 @@ mod tests {
         }
         // Velká „bomba“ přes styl se odmítne hned.
         assert!(quick("style", || rasterize(styled_pattern(1000).as_bytes(), 1.0)).is_err());
-        // Neexistující id se ignoruje.
+        // Neexistující id ve stylu se odmítne.
         let svg = format!(
             "{HEAD}<style>rect {{ fill: url(#nic) }}</style><rect width='9' height='9'/></svg>"
         );
-        assert!(rasterize(svg.as_bytes(), 1.0).is_ok());
+        assert!(rasterize(svg.as_bytes(), 1.0).is_err());
+    }
+
+    #[test]
+    fn unreadable_references_are_refused() {
+        let grad = "<defs><linearGradient id='p'><stop offset='0' stop-color='#0a0'/></linearGradient></defs>";
+        let svg = |style: &str, attr: &str| {
+            format!("{HEAD}<style>{style}</style>{grad}<rect {attr} width='9' height='9'/></svg>")
+        };
+        for style in [
+            "rect { fill: url( \"  #p\") }",
+            "rect { fill: url(\\23 p) }",
+            "rect { fill: url(#p/**/) }",
+            "rect { fill: URL(#p) }",
+            "@import 'x.css'; rect { fill: url(#p) }",
+            "rect { fill: url(#neni) }",
+            "rect { fill: url(x.svg#p) }",
+        ] {
+            assert!(
+                rasterize(svg(style, "").as_bytes(), 1.0).is_err(),
+                "{style}"
+            );
+        }
+        for attr in [
+            "fill='URL(#p)'",
+            "style='fill: url(#p/**/)'",
+            "fill='url(\"#p)'",
+        ] {
+            assert!(rasterize(svg("", attr).as_bytes(), 1.0).is_err(), "{attr}");
+        }
+        // `xml:id` i vlastní prefix.
+        for id in [
+            "xml:id='q'",
+            "xmlns:s='http://www.w3.org/2000/svg' s:id='q'",
+        ] {
+            let doc = format!("{HEAD}<rect {id} width='9' height='9'/></svg>");
+            assert!(rasterize(doc.as_bytes(), 1.0).is_err(), "{id}");
+        }
+        // Přesné tvary se vykreslí, s uvozovkami i bez nich a s mezerami kolem.
+        for style in [
+            "rect { fill: url(#p) }",
+            "rect { fill: url( \"#p\" ) }",
+            "rect { fill:url('#p');stroke:url(#p) }",
+        ] {
+            assert!(rasterize(svg(style, "").as_bytes(), 1.0).is_ok(), "{style}");
+        }
+        assert!(rasterize(svg("", "fill='url( #p )'").as_bytes(), 1.0).is_ok());
     }
 
     #[test]
