@@ -34,9 +34,9 @@ pub use code::{Code, Token};
 pub use format::{Decoration, TextEdit, decorate};
 pub use frontmatter::{Frontmatter, Property};
 pub use highlight::{
-    Class, Fill, Fold, FootnoteKind, FootnoteSpan, Highlighter, ImageEmbed, LineBlock, LineMarks,
-    MATH_LANGUAGE, MERMAID_LANGUAGE, MathSpan, NoteEmbed, Segment, State, Style, TagSpan, TaskBox,
-    Tint, analyze_line, foreign_block_note, highlight_line, parse_color,
+    Class, Fill, Fold, FootnoteKind, FootnoteSpan, Highlighter, ImageEmbed, ImageSpan, LineBlock,
+    LineMarks, MATH_LANGUAGE, MERMAID_LANGUAGE, MathSpan, NoteEmbed, Segment, State, Style,
+    TagSpan, TaskBox, Tint, analyze_line, foreign_block_note, highlight_line, parse_color,
 };
 pub use inline::is_external;
 pub use kanban::{

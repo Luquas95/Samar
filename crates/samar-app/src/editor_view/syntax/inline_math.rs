@@ -6,6 +6,10 @@
 //! Obrázek se pak kreslí přes pozice glyfů (`EditorState::inline_math_decorations`). Řádek
 //! s kurzorem ukazuje zdroj. Vzorec, který se nevysází nebo se zalomí přes dva řádky, zůstane
 //! jako zdroj.
+//!
+//! Stejně se kreslí obrázek uprostřed řádku s dalším textem (`text ![[obr.png]] text`, UX-08):
+//! zdroj zprůhlední, srovná se na šířku obrázku a řádek se zvýší na jeho výšku. Obrázek, který
+//! tvoří celý řádek, kreslí `EditorState::image_rects` místo řádku.
 
 use std::ops::Range;
 
@@ -14,19 +18,29 @@ use samar_md::MATH_LANGUAGE;
 use samar_render::math::measure;
 
 use super::{Env, LINE_HEIGHT_FACTOR, Styler, math_style};
+use crate::editor_view::images::{self, LoadedImage};
 
 /// Vykreslený inline vzorec: kde je ve zdroji řádku a jak je velký.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct InlineMath {
-    /// Rozsah včetně obou `$`.
+    /// Rozsah včetně obou `$` (u obrázku celý zápis `![[…]]`, `![…](…)`).
     pub range: Range<usize>,
-    pub latex: String,
+    pub body: InlineBody,
     /// Rozměry vysázeného vzorce v bodech.
     pub width: f32,
     pub height: f32,
     /// Mezera za každým znakem zdroje (em, může být záporná), kterou se jeho šířka srovná
     /// na šířku vzorce.
     pub spacing: f32,
+}
+
+/// Co se kreslí přes skrytý zdroj.
+#[derive(Debug, Clone)]
+pub(crate) enum InlineBody {
+    /// Vzorec v LaTeXu.
+    Math(String),
+    /// Obrázek z vaultu nebo z internetu.
+    Image(LoadedImage),
 }
 
 /// Co sazba řádku potřebuje vědět o skrytém zdroji vzorce.
@@ -64,15 +78,16 @@ impl Styler {
         self.math_pending.borrow_mut().insert(line);
     }
 
-    /// Řádek má ukazovat vykreslené vzorce, ne zdroj.
+    /// Řádek má ukazovat vykreslené vzorce a obrázky, ne zdroj.
     fn shows_math(&self, buffer: &Buffer, env: &Env, line: usize) -> bool {
         self.rendered(line)
-            && env.blocks.contains(MATH_LANGUAGE)
             && line < buffer.lines.len()
             && self.marks.get(line).is_some_and(|marks| {
+                let math = env.blocks.contains(MATH_LANGUAGE) && !marks.math.is_empty();
+                let images = env.images.is_some() && !marks.images.is_empty();
                 // Řádek se vzorci tabulky (`<!-- TBLFM: … $2*$3 -->`) je skrytý, `$` v něm
                 // nejsou matematika (#213).
-                !marks.math.is_empty()
+                (math || images)
                     && marks.block.is_none()
                     && (marks.table.is_none() || self.tables_off)
                     && !marks.table_formula
@@ -114,22 +129,40 @@ impl Styler {
                         && range.end <= segment.range.end
                 })
             };
-            marks
+            let maths = marks
                 .math
                 .iter()
+                .filter(|_| env.blocks.contains(MATH_LANGUAGE))
                 .filter(|math| !in_comment(&math.range))
                 .filter_map(|math| {
                     let (width, height) =
                         measure(&math.latex, math_style(false, text_height, [255; 3]))?;
                     Some(InlineMath {
                         range: math.range.clone(),
-                        latex: math.latex.clone(),
+                        body: InlineBody::Math(math.latex.clone()),
                         width,
                         height,
                         spacing: 0.0,
                     })
-                })
-                .collect()
+                });
+            let pictures = marks
+                .images
+                .iter()
+                .filter(|image| !in_comment(&image.range))
+                .filter_map(|image| {
+                    let loaded = env.images.as_ref()?.get(&image.embed.target)?;
+                    let size = images::display_size(&image.embed, &loaded, env.view);
+                    Some(InlineMath {
+                        range: image.range.clone(),
+                        body: InlineBody::Image(loaded),
+                        width: size.width,
+                        height: size.height,
+                        spacing: 0.0,
+                    })
+                });
+            let mut spans: Vec<InlineMath> = maths.chain(pictures).collect();
+            spans.sort_by_key(|span| span.range.start);
+            spans
         } else {
             Vec::new()
         };

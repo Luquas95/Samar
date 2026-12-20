@@ -59,6 +59,23 @@ const SELECTION_BUTTONS: [(&str, Wrap, &str, &str); 6] = [
     ("[[ ]]", Wrap::Link, "Odkaz", "format-link"),
 ];
 
+/// Mezera mezi plovoucí lištou a textem.
+const SELECTION_BAR_GAP: f32 = 6.0;
+
+/// Horní okraj plovoucí lišty nad výběrem (UX-12): nad řádkem nad výběrem s odstupem, aby
+/// lišta nezakryla výběr ani řádek nad ním. Když se tam nevejde, je pod výběrem.
+/// `row_above` je horní okraj řádku nad výběrem (u výběru na prvním viditelném řádku jeho
+/// vlastní horní okraj), `selection_bottom` spodní okraj výběru.
+fn selection_bar_top(row_above: f32, selection_bottom: f32, viewport_height: f32) -> f32 {
+    let above = row_above - SELECTION_BAR_HEIGHT - SELECTION_BAR_GAP;
+    if above >= 0.0 {
+        above
+    } else {
+        (selection_bottom + SELECTION_BAR_GAP)
+            .min((viewport_height - SELECTION_BAR_HEIGHT).max(0.0))
+    }
+}
+
 /// Český tvar podle počtu: 1 slovo, 2–4 slova, 0 a 5+ slov.
 pub(crate) fn plural(count: usize, one: &str, few: &str, many: &str) -> String {
     let form = match count {
@@ -213,12 +230,11 @@ impl Samar {
         let last = rects.last()?;
         let viewport = self.editor.viewport();
         let width = SELECTION_BUTTONS.len() as f32 * 44.0 + 8.0;
-        let above = first.y - SELECTION_BAR_HEIGHT - 4.0;
-        let top = if above >= 0.0 {
-            above
-        } else {
-            (last.y + last.height + 4.0).min((viewport.height - SELECTION_BAR_HEIGHT).max(0.0))
-        };
+        let top = selection_bar_top(
+            self.editor.row_top_above(first.y).unwrap_or(first.y),
+            last.y + last.height,
+            viewport.height,
+        );
         let left = first.x.min((viewport.width - width).max(0.0)).max(0.0);
 
         let mut bar = row![].spacing(2);
@@ -317,11 +333,14 @@ impl Samar {
                 title
             };
             list = list.push(
-                container(self.link(label, current == Some(index), Message::GotoLine(line)))
-                    .padding(Padding {
-                        left: indent,
-                        ..Padding::ZERO
-                    }),
+                container(self.panel_focus_frame(
+                    self.link(label, current == Some(index), Message::GotoLine(line)),
+                    index,
+                ))
+                .padding(Padding {
+                    left: indent,
+                    ..Padding::ZERO
+                }),
             );
         }
         list.into()
@@ -330,7 +349,20 @@ impl Samar {
 
 #[cfg(test)]
 mod tests {
-    use super::plural;
+    use super::{SELECTION_BAR_GAP, SELECTION_BAR_HEIGHT, plural, selection_bar_top};
+
+    #[test]
+    fn selection_bar_stays_above_the_row_above_or_goes_below() {
+        // Výběr na řádku 100–120, řádek nad ním začíná na 80: lišta končí nad ním.
+        let top = selection_bar_top(80.0, 120.0, 600.0);
+        assert!(top + SELECTION_BAR_HEIGHT + SELECTION_BAR_GAP <= 80.0 + 0.01);
+        // Nahoře není místo: lišta je pod výběrem, nezakryje ho.
+        let top = selection_bar_top(10.0, 40.0, 600.0);
+        assert!(top >= 40.0, "{top}");
+        // Ani u spodního okraje nevyjede z editoru.
+        let top = selection_bar_top(5.0, 590.0, 600.0);
+        assert!(top + SELECTION_BAR_HEIGHT <= 600.0 + 0.01);
+    }
 
     #[test]
     fn czech_plurals() {

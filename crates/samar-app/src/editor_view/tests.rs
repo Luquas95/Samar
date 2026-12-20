@@ -893,6 +893,68 @@ fn an_image_line_reserves_its_height_and_is_drawn_until_the_cursor_enters_it() {
     assert_eq!(state.layout_line_height(1), normal);
 }
 
+fn inline_pictures(state: &EditorState) -> Vec<Rectangle> {
+    state
+        .decorations()
+        .into_iter()
+        .filter_map(|decor| match decor {
+            Decor::Picture { rect, .. } => Some(rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_image_inside_a_line_is_drawn_over_its_hidden_source_until_the_cursor_enters_it() {
+    let (_dir, mut state) = with_image(
+        "úvod
+
+Logo: ![Logo](a.png) a ![[a.png|20]] konec
+
+konec",
+        40,
+        30,
+    );
+    let normal = state.line_height();
+    let drawn = inline_pictures(&state);
+    assert_eq!(drawn.len(), 2, "{drawn:?}");
+    assert_eq!((drawn[0].width, drawn[0].height), (40.0, 30.0));
+    assert_eq!((drawn[1].width, drawn[1].height), (20.0, 15.0));
+    // Obrázky jsou za textem „Logo:“ a druhý vpravo od prvního.
+    assert!(drawn[0].x > 10.0, "{drawn:?}");
+    assert!(drawn[1].x >= drawn[0].x + drawn[0].width, "{drawn:?}");
+    // Řádek je vysoký jako obrázek, aby nepřekryl sousední řádky.
+    assert!(
+        state.layout_line_height(2) >= 30.0,
+        "{}",
+        state.layout_line_height(2)
+    );
+    assert!(drawn[0].y >= 2.0 * normal - 0.5);
+
+    // Kurzor na řádku ukáže zdroj a obrázky zmizí.
+    state.apply(Action::GotoLine(2));
+    assert!(inline_pictures(&state).is_empty());
+    state.apply(Action::GotoLine(0));
+    assert_eq!(inline_pictures(&state).len(), 2);
+    // Ve zdroji se nekreslí.
+    state.set_mode(EditorMode::Source);
+    assert!(inline_pictures(&state).is_empty());
+}
+
+#[test]
+fn a_missing_image_inside_a_line_stays_as_source() {
+    let (_dir, state) = with_image(
+        "úvod
+
+text ![[chybi.png]] text
+",
+        40,
+        30,
+    );
+    assert!(inline_pictures(&state).is_empty());
+    assert_eq!(state.layout_line_height(2), state.line_height());
+}
+
 #[test]
 fn wide_images_shrink_with_the_editor_width_and_missing_ones_stay_as_text() {
     let (_dir, mut state) = with_image("x\n![[a.png]]\n\n![[chybi.png]]\n![[a.png|50]]", 800, 400);
@@ -981,6 +1043,25 @@ fn a_code_block_gets_a_frame_and_thin_fences_and_expands_as_a_whole() {
     assert_eq!(count(&state, is_panel), 0);
     assert_eq!(state.layout_line_height(1), state.line_height());
     assert_eq!(state.layout_line_height(4), state.line_height());
+}
+
+#[test]
+fn code_text_keeps_a_gap_from_the_frame_of_its_block() {
+    let state = live("x\n```rust\nlet a = 1;\n```\ny\n\n    odsazený kód\n\nz");
+    let panels: Vec<Rectangle> = state
+        .decorations()
+        .into_iter()
+        .filter_map(|decor| match decor {
+            Decor::Panel(rect) => Some(rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(panels.len(), 2, "{panels:?}");
+    // Text kódu začíná na x = 0, rámeček je o odstup vlevo a končí u pravého okraje (UX-15).
+    for panel in panels {
+        assert!(panel.x <= -super::state::CODE_TEXT_PAD + 1.0, "{panel:?}");
+        assert!((panel.x + panel.width - (state.viewport().width - 0.5)).abs() < 0.01);
+    }
 }
 
 fn copy_buttons(state: &EditorState) -> Vec<(String, usize, bool)> {
