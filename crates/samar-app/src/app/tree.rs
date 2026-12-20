@@ -388,6 +388,27 @@ impl Samar {
         self.editor.set_suspended(true);
     }
 
+    /// Po obnovení z koše (UX-62): rámeček fokusu stromu přejde podle cesty na obnovenou
+    /// položku, nebo na nejbližší viditelnou nadřazenou složku, když je sbalená.
+    pub(super) fn tree_cursor_to_restored(&mut self, path: &str) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let rows = workspace.rows();
+        let mut candidate = path;
+        loop {
+            if rows.iter().any(|row| row.path == candidate) {
+                self.tree_cursor = Some(candidate.to_owned());
+                return;
+            }
+            let parent = parent_of(candidate);
+            if parent.is_empty() || parent == candidate {
+                return;
+            }
+            candidate = parent;
+        }
+    }
+
     /// Má strom klávesnici? Jen dokud ji nevzal editor (klik do něj) ani nic nad ním.
     pub(crate) fn tree_has_focus(&self) -> bool {
         self.tree_focus

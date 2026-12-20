@@ -3180,6 +3180,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn restoring_from_the_deleted_view_moves_the_tree_focus_to_the_restored_row() {
+        // Koš ve vaultu (`.samar/trash`), koše systému se test nedotkne. Stav po smazání
+        // `a.md` ze stromu: rámeček je na dalším řádku.
+        let dir = vault_dir(&[("b.md", "B"), ("c.md", "C"), (".samar/trash/d/a.md", "A")]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        let _ = app.update(Message::FocusTree);
+        app.tree_cursor = Some("b.md".into());
+        let _ = app.update(Message::OpenDeletedView);
+        let index = app
+            .deleted_items()
+            .iter()
+            .position(|path| path == "d/a.md")
+            .expect("d/a.md v koši");
+        let _ = app.update(Message::Deleted(deleted::DeletedMessage::Restore(index)));
+        assert!(dir.path().join("d/a.md").is_file());
+        // Složka `d` je sbalená: rámeček přejde na ni, ne na řádek, který tu byl předtím.
+        let expanded = app.workspace.as_ref().is_some_and(|ws| ws.is_expanded("d"));
+        let expected = if expanded { "d/a.md" } else { "d" };
+        assert_eq!(app.tree_cursor.as_deref(), Some(expected));
+    }
+
+    #[test]
     fn shortcuts_come_from_config_and_the_palette_shows_them() {
         use iced::keyboard::{Key, Modifiers};
         let dir = vault_dir(&[

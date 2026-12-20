@@ -125,6 +125,16 @@ impl Samar {
         state.confirm_empty = false;
     }
 
+    /// Cesty položek v koši, jak je pohled ukazuje (pro testy).
+    #[cfg(test)]
+    pub(crate) fn deleted_items(&self) -> Vec<String> {
+        self.deleted
+            .trashed
+            .iter()
+            .map(|item| item.path.clone())
+            .collect()
+    }
+
     pub(super) fn deleted_message(&mut self, message: DeletedMessage) {
         let Some(workspace) = &mut self.workspace else {
             return;
@@ -245,6 +255,8 @@ impl Samar {
         self.deleted_refresh();
         // Pohled zůstane otevřený (obnovuje se často víc položek); poznámka je ve stromu.
         if let Some(path) = restored {
+            // Rámeček fokusu stromu nezůstane na řádku, kam se posunul po smazání (UX-62).
+            self.tree_cursor_to_restored(&path);
             self.inform(format!("Obnoveno: {path}"));
         }
     }
