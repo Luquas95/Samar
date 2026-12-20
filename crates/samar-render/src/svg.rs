@@ -12,7 +12,7 @@
 //!   se prvky spočítají znovu (značky `marker` se rozbalí až v `usvg`). Komprimované SVGZ se
 //!   nerozbaluje (mohlo by být „bomba“).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -31,8 +31,6 @@ pub const MAX_ELEMENTS: u64 = 50_000;
 pub const MAX_FILTERS: u64 = 32;
 /// Nejhlubší vnoření prvků včetně řetězu odkazů (rekurzivní převod by jinak mohl přetéct zásobník).
 pub const MAX_DEPTH: usize = 128;
-/// Nejvíc různých cílů `url(#…)` v pravidlech `<style>`.
-pub const MAX_STYLED_TARGETS: usize = 256;
 /// Krokový rozpočet celé kontroly (navštívený uzel, vyhledání id): čas kontroly je shora
 /// omezený bez ohledu na tvar vstupu.
 pub const MAX_STEPS: u64 = 1_000_000;
@@ -199,33 +197,12 @@ fn uses_filter(node: roxmltree::Node<'_, '_>) -> bool {
             .is_some_and(|s| s.contains("filter") && s.contains("url("))
 }
 
-/// Prvky, které samy kreslí nebo obsahují kreslené prvky; jen k nim se přičítá cena odkazů
-/// z pravidel `<style>` (zarážka přechodu ani primitivum filtru výplň nekreslí).
-fn can_draw(node: roxmltree::Node<'_, '_>) -> bool {
-    matches!(
-        node.tag_name().name(),
-        "svg"
-            | "g"
-            | "a"
-            | "switch"
-            | "use"
-            | "image"
-            | "rect"
-            | "circle"
-            | "ellipse"
-            | "line"
-            | "polyline"
-            | "polygon"
-            | "path"
-            | "text"
-            | "tspan"
-            | "textPath"
-    )
-}
+const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
-/// Přechod nerozbaluje žádnou geometrii: odkaz na něj ze stylu nic nestojí.
+/// Přechod ve jmenném prostoru SVG: jediný povolený cíl odkazu z `<style>`.
 fn is_gradient(node: roxmltree::Node<'_, '_>) -> bool {
-    matches!(node.tag_name().name(), "linearGradient" | "radialGradient")
+    node.tag_name().namespace() == Some(SVG_NS)
+        && matches!(node.tag_name().name(), "linearGradient" | "radialGradient")
 }
 
 /// Spočítá prvky, filtry a hloubku po rozbalení odkazů (s pamětí pro každý prvek, takže
@@ -240,70 +217,50 @@ fn is_gradient(node: roxmltree::Node<'_, '_>) -> bool {
 /// Vykreslení běží mimo vlákno UI ve frontě s omezeným souběhem, takže zbytkové riziko je
 /// zaměstnané pracovní vlákno, ne zaseknuté okno.
 ///
-/// Pravidla v `<style>` můžou přes selektory dát `url(#…)` libovolnému prvku a tady se
-/// nezjišťuje, kterému. Cena *obsahových* stylových cílů (vzor, maska, ořez, značka, filtr,
-/// symbol, cokoli kromě přechodu) se proto přičte ke každému kreslicímu prvku a počítá se
-/// k pevnému bodu: `styled₀ = 0`, `styledₖ₊₁ = Σ cena(cíl, styledₖ)`, nejvýš [`MAX_DEPTH`]
-/// kol, každé kolo prodlouží řetěz o jednu úroveň. Obsahový cíl, který sám obsahuje kreslicí
-/// prvek, tak dostane vlastní cenu znovu, hodnota v každém kole roste a SVG se odmítne.
-/// Je to záměrně přísné: z pravidel se nedá bez vyhodnocení selektorů poznat, že řetěz končí,
-/// a takové soubory (vzor nebo maska přes třídu) jsou v exportech poznámek vzácné. Běžný
-/// případ, přechod přes třídu, nic nestojí.
+/// Přes `<style>` smí `url(#…)` mířit jen na přechody: který prvek pravidlo zasáhne, se bez
+/// vyhodnocení selektorů nedá zjistit, a přechod jako jediný cíl žádnou geometrii nerozbaluje,
+/// takže jeho cena nezávisí na tom, kolik prvků ho použije. Duplicitní `id` a `id` mimo
+/// jmenný prostor SVG se odmítnou, aby se náš výklad odkazů nemohl lišit od `usvg`.
 fn check_expansion(doc: &roxmltree::Document<'_>, budget: &Budget) -> Result<(), SvgError> {
-    let ids: HashMap<&str, roxmltree::NodeId> = doc
-        .descendants()
-        .filter_map(|node| Some((node.attribute("id")?, node.id())))
-        .collect();
+    let mut ids: HashMap<&str, roxmltree::NodeId> = HashMap::new();
+    let mut foreign: HashSet<&str> = HashSet::new();
+    for node in doc.descendants().filter(roxmltree::Node::is_element) {
+        budget.step()?;
+        let Some(id) = node.attribute("id") else {
+            continue;
+        };
+        if ids.contains_key(id) || foreign.contains(id) {
+            return Err(error("SVG má víc prvků se stejným id"));
+        }
+        if node.tag_name().namespace() == Some(SVG_NS) {
+            ids.insert(id, node.id());
+        } else {
+            foreign.insert(id);
+        }
+    }
     let mut styled = Vec::new();
     for style in doc.descendants().filter(|n| n.has_tag_name("style")) {
         for text in style.descendants().filter_map(|n| n.text()) {
             url_ids(text, &mut styled);
         }
     }
-    styled.retain(|id| ids.contains_key(id));
-    styled.sort_unstable();
-    styled.dedup();
-    if styled.len() > MAX_STYLED_TARGETS {
-        return Err(error("SVG má ve stylech příliš mnoho odkazů"));
+    for id in styled {
+        budget.step()?;
+        if foreign.contains(id) {
+            return Err(error("SVG odkazuje ze stylu na prvek mimo SVG"));
+        }
+        let target = ids.get(id).and_then(|id| doc.get_node(*id));
+        if target.is_some_and(|target| !is_gradient(target)) {
+            return Err(error("SVG odkazuje ze stylu na jiný prvek než přechod"));
+        }
     }
-    let targets: Vec<roxmltree::Node<'_, '_>> = styled
-        .iter()
-        .filter_map(|id| ids.get(id).and_then(|id| doc.get_node(*id)))
-        .filter(|node| !is_gradient(*node))
-        .collect();
-    let mut context = Context {
+    let context = Context {
         doc,
         ids: &ids,
-        styled: Cost::default(),
+        foreign: &foreign,
         budget,
     };
     let mut memo: HashMap<roxmltree::NodeId, Option<Cost>> = HashMap::new();
-    let mut converged = targets.is_empty();
-    for _ in 0..MAX_DEPTH {
-        if converged {
-            break;
-        }
-        memo.clear();
-        let mut next = Cost::default();
-        for target in &targets {
-            budget.step()?;
-            next.add(expanded_cost(&context, *target, &mut memo, 1)?);
-            if next.over() {
-                return Err(next.refuse());
-            }
-        }
-        // Odkaz ze stylu je o úroveň hlouběji než prvek, který ho má.
-        next.depth = next.depth.saturating_add(1);
-        if next.over() {
-            return Err(next.refuse());
-        }
-        converged = next == context.styled;
-        context.styled = next;
-    }
-    if !converged {
-        return Err(error("SVG má ve stylech odkazy bez konce"));
-    }
-    memo.clear();
     let cost = expanded_cost(&context, doc.root_element(), &mut memo, 0)?;
     if cost.over() {
         return Err(cost.refuse());
@@ -314,10 +271,10 @@ fn check_expansion(doc: &roxmltree::Document<'_>, budget: &Budget) -> Result<(),
 /// Co [`expanded_cost`] potřebuje o celém dokumentu.
 struct Context<'d, 'i> {
     doc: &'d roxmltree::Document<'i>,
+    /// Id prvků ve jmenném prostoru SVG.
     ids: &'d HashMap<&'d str, roxmltree::NodeId>,
-    /// Cena obsahových cílů `url(#…)` z pravidel `<style>`, přičítá se ke každému kreslicímu
-    /// prvku. Filtry přidané stylem spočítá až [`check_tree`].
-    styled: Cost,
+    /// Id prvků mimo jmenný prostor SVG; odkaz na ně SVG odmítne.
+    foreign: &'d HashSet<&'d str>,
     budget: &'d Budget,
 }
 
@@ -347,9 +304,6 @@ fn expanded_cost(
     }
     memo.insert(node.id(), None);
     let mut inner = Cost::default();
-    if can_draw(node) {
-        inner.add(context.styled);
-    }
     for child in node.children().filter(roxmltree::Node::is_element) {
         if inner.over() {
             break;
@@ -361,6 +315,9 @@ fn expanded_cost(
             break;
         }
         context.budget.step()?;
+        if context.foreign.contains(id) {
+            return Err(error("SVG odkazuje na prvek mimo SVG"));
+        }
         let target = context.ids.get(id).and_then(|id| context.doc.get_node(*id));
         if let Some(target) = target {
             inner.add(expanded_cost(context, target, memo, depth + 1)?);
@@ -584,18 +541,53 @@ mod tests {
     }
 
     #[test]
-    fn references_from_style_sheets_count_too() {
-        // 1000 použití vzoru o 100 prvcích přes pravidlo v `<style>`: 100 000 prvků ke kreslení.
-        let error = quick("style", || rasterize(styled_pattern(1000).as_bytes(), 1.0)).unwrap_err();
-        assert!(error.0.contains("příliš mnoho prvků"), "{error}");
-        // Vzor s tvarem přes `<style>` se odmítne vždy (záměrně přísné, viz `check_expansion`).
-        assert!(
-            quick("style málo", || rasterize(
-                styled_pattern(3).as_bytes(),
-                1.0
-            ))
-            .is_err()
+    fn style_sheets_may_point_only_at_gradients() {
+        let refused = |target: &str, url: &str| {
+            let svg = format!(
+                "{HEAD}<style>rect {{ {url} }}</style><defs>{target}</defs><rect width='9' height='9'/></svg>"
+            );
+            quick(url, || rasterize(svg.as_bytes(), 1.0)).unwrap_err()
+        };
+        let pattern = "<pattern id='x' width='4' height='4'><rect width='2' height='2'/></pattern>";
+        let mask = "<mask id='x'><rect width='2' height='2' fill='white'/></mask>";
+        let filter = "<filter id='x'><feGaussianBlur stdDeviation='2'/></filter>";
+        for (target, url) in [
+            (pattern, "fill: url(#x)"),
+            (mask, "mask: url('#x')"),
+            (filter, "filter: url(\"#x\")"),
+        ] {
+            assert!(refused(target, url).0.contains("jiný prvek než přechod"));
+        }
+        // Velká „bomba“ přes styl se odmítne hned.
+        assert!(quick("style", || rasterize(styled_pattern(1000).as_bytes(), 1.0)).is_err());
+        // Neexistující id se ignoruje.
+        let svg = format!(
+            "{HEAD}<style>rect {{ fill: url(#nic) }}</style><rect width='9' height='9'/></svg>"
         );
+        assert!(rasterize(svg.as_bytes(), 1.0).is_ok());
+    }
+
+    #[test]
+    fn duplicate_and_foreign_ids_are_refused() {
+        let svg = format!(
+            "{HEAD}<defs><linearGradient id='g'/><pattern id='g' width='1' height='1'/></defs>\
+             <rect fill='url(#g)' width='9' height='9'/></svg>"
+        );
+        let error = rasterize(svg.as_bytes(), 1.0).unwrap_err();
+        assert!(error.0.contains("stejným id"), "{error}");
+        // Prvek s id v cizím jmenném prostoru, na který míří styl.
+        let svg = format!(
+            "{HEAD}<style>rect {{ fill: url(#g) }}</style>\
+             <x:linearGradient xmlns:x='urn:cizi' id='g'/><rect width='9' height='9'/></svg>"
+        );
+        let error = rasterize(svg.as_bytes(), 1.0).unwrap_err();
+        assert!(error.0.contains("mimo SVG"), "{error}");
+        // … i atributem.
+        let svg = format!(
+            "{HEAD}<x:pattern xmlns:x='urn:cizi' id='p'/><rect fill='url(#p)' width='9' height='9'/></svg>"
+        );
+        let error = rasterize(svg.as_bytes(), 1.0).unwrap_err();
+        assert!(error.0.contains("mimo SVG"), "{error}");
     }
 
     #[test]
@@ -621,39 +613,8 @@ mod tests {
     }
 
     #[test]
-    fn chains_of_styled_patterns_are_refused_quickly() {
-        // Vzor p1 obsahuje tvar s třídou, která odkazuje na vzor p2 atd.
-        let chain = |n: usize| {
-            let mut svg = format!("{HEAD}<style>");
-            for i in 0..n {
-                svg.push_str(&format!(".c{i} {{ fill: url(#p{}) }} ", i + 1));
-            }
-            svg.push_str("</style><defs>");
-            for i in 1..=n {
-                svg.push_str(&format!(
-                    "<pattern id='p{i}' width='4' height='4' patternUnits='userSpaceOnUse'>\
-                     <rect class='c{i}' width='2' height='2'/></pattern>"
-                ));
-            }
-            svg.push_str("</defs><rect class='c0' width='100' height='100'/></svg>");
-            svg
-        };
-        assert!(quick("řetěz", || rasterize(chain(2).as_bytes(), 1.0)).is_err());
-        // Hluboký řetěz: odmítne se bez přetečení zásobníku (test běží na malém zásobníku).
-        let deep = chain(255);
-        let error = std::thread::Builder::new()
-            .stack_size(1024 * 1024)
-            .spawn(move || quick("hluboký řetěz", || rasterize(deep.as_bytes(), 1.0)))
-            .unwrap()
-            .join()
-            .unwrap()
-            .unwrap_err();
-        assert!(!error.0.is_empty());
-    }
-
-    #[test]
     fn thousands_of_style_references_are_checked_quickly() {
-        // Tisíce prvků i tisíce stylových odkazů: kontrola nesmí mít složitost prvky × odkazy.
+        // Tisíce prvků i tisíce stylových odkazů na přechody: kontrola je lineární.
         let mut svg = HEAD.to_owned();
         svg.push_str("<style>");
         for i in 0..3000 {
@@ -668,32 +629,9 @@ mod tests {
             svg.push_str(&format!("<rect class='c{i}' width='1' height='1'/>"));
         }
         svg.push_str("</svg>");
-        let start = std::time::Instant::now();
-        let error = rasterize(svg.as_bytes(), 1.0).unwrap_err();
-        assert!(
-            start.elapsed() < std::time::Duration::from_millis(100),
-            "{:?}",
-            start.elapsed()
-        );
-        assert!(error.0.contains("ve stylech"), "{error}");
-        // Pod limitem cílů, ale s mnoha prvky: projde rychle, nebo se odmítne rychle.
-        let mut svg = HEAD.to_owned();
-        svg.push_str("<style>");
-        for i in 0..200 {
-            svg.push_str(&format!(".c{i} {{ fill: url(#g{i}) }} "));
-        }
-        svg.push_str("</style><defs>");
-        for i in 0..200 {
-            svg.push_str(&format!("<linearGradient id='g{i}'/>"));
-        }
-        svg.push_str("</defs>");
-        for _ in 0..5000 {
-            svg.push_str("<rect class='c1' width='1' height='1'/>");
-        }
-        svg.push_str("</svg>");
-        let start = std::time::Instant::now();
         let doc = roxmltree::Document::parse(&svg).unwrap();
-        let _ = check_expansion(&doc, &Budget::new());
+        let start = std::time::Instant::now();
+        assert!(check_expansion(&doc, &Budget::new()).is_ok());
         assert!(
             start.elapsed() < std::time::Duration::from_millis(100),
             "{:?}",
