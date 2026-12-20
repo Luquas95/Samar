@@ -271,6 +271,8 @@ impl Samar {
                     out.push_str(&format!("*{note}*\n"));
                 }
                 if let Some(error) = &view.error {
+                    // Víc řádků chyby by ukončilo citaci.
+                    let error = error.replace('\n', " ");
                     out.push_str(&format!("\n> **Chyba bloku `{language}`:** {error}\n"));
                 }
                 (!out.trim().is_empty()).then_some(out)
