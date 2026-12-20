@@ -176,6 +176,9 @@ pub struct LineMarks {
     pub footnotes: Vec<FootnoteSpan>,
     /// Inline vzorce `$…$` (mimo kód).
     pub math: Vec<MathSpan>,
+    /// Obrázky uvnitř řádku s dalším textem (`text ![[obr.png]] text`, UX-08). Řádek, který je
+    /// celý jeden obrázek, je v `image` a tady nic nemá.
+    pub images: Vec<ImageSpan>,
     /// Celý řádek je komentář `%% %%` (nebo prázdný řádek uvnitř víceřádkového); v čtení zmizí.
     pub comment_line: bool,
     /// Řádek může být řádkem tabulky (má svislice); zda tabulku tvoří, určí sousední řádky.
@@ -254,6 +257,14 @@ pub struct ImageEmbed {
     /// Požadovaná šířka a výška v bodech (`|300`, `|300x200`).
     pub width: Option<u32>,
     pub height: Option<u32>,
+}
+
+/// Obrázek uprostřed řádku: kde je ve zdroji a co se má vykreslit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageSpan {
+    /// Bajtový rozsah celého zápisu (`![[…]]`, `![…](…)`).
+    pub range: Range<usize>,
+    pub embed: ImageEmbed,
 }
 
 /// Embed poznámky, sekce nebo bloku, který tvoří celý řádek.
@@ -531,6 +542,10 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
     }
     if marks.image.is_some() || marks.note_embed.is_some() {
         marks.paragraph = false;
+    }
+    // Obrázek, který tvoří celý řádek, se kreslí místo řádku (`image`), ne uvnitř textu.
+    if marks.image.is_some() || !state.is_flow() || marks.block.is_some() || marks.table.is_some() {
+        marks.images.clear();
     }
     (marks, next)
 }
@@ -961,6 +976,7 @@ struct Paint<'a> {
     tags: Vec<TagSpan>,
     footnotes: Vec<FootnoteSpan>,
     math: Vec<MathSpan>,
+    images: Vec<ImageSpan>,
     /// Řádek je položka seznamu.
     list: bool,
     bullet: Option<Range<usize>>,
@@ -985,6 +1001,7 @@ impl<'a> Paint<'a> {
             tags: Vec::new(),
             footnotes: Vec::new(),
             math: Vec::new(),
+            images: Vec::new(),
             list: false,
             bullet: None,
             quote: 0,
@@ -1145,7 +1162,9 @@ impl<'a> Paint<'a> {
             if let Some(found) = line[open..to].find("]]") {
                 let end = open + found + 2;
                 self.range(i..end, Style::of(Class::Link));
-                if !embed {
+                if embed {
+                    self.image(i..end);
+                } else {
                     // `[[cíl|text]]` ukáže jen text, `[[cíl]]` jen cíl.
                     let target = &line[open..open + found];
                     let shown = target.find('|').map_or(open, |bar| open + bar + 1);
@@ -1195,11 +1214,21 @@ impl<'a> Paint<'a> {
                     self.hide(text_end..end);
                 }
                 self.scan(bracket + 1, text_end, Style::of(Class::Link));
+                if bracket > i {
+                    self.image(i..end);
+                }
                 let _ = base;
                 return end;
             }
         }
         i + 1
+    }
+
+    /// Zapamatuje obrázek v řádku, je-li zápis na `range` obrázek, který umí editor vykreslit.
+    fn image(&mut self, range: Range<usize>) {
+        if let Some(embed) = image_embed(&self.line[range.clone()]) {
+            self.images.push(ImageSpan { range, embed });
+        }
     }
 
     /// Konec autolinku `<https://…>` nebo `<adresa@domena.cz>` začínajícího na `i`, jinak `i`.
@@ -1552,6 +1581,7 @@ impl<'a> Paint<'a> {
             tags: self.tags,
             footnotes: self.footnotes,
             math: self.math,
+            images: self.images,
             comment_line,
             table: None,
             table_formula: false,

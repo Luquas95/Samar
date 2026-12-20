@@ -480,6 +480,13 @@ impl<Message> EditorWidget<'_, Message> {
 
 /// Šířka posuvníku u pravého okraje editoru.
 const SCROLLBAR_WIDTH: f32 = 8.0;
+/// Mezera mezi textem a posuvníkem: posuvník nepřekryje text ani tlačítko „Kopírovat“ (UX-15).
+const SCROLLBAR_GAP: f32 = SCROLLBAR_WIDTH + 4.0;
+
+/// Plocha sazby: šířka widgetu bez pruhu posuvníku vpravo.
+fn text_area(size: Size) -> Size {
+    Size::new((size.width - SCROLLBAR_GAP).max(1.0), size.height)
+}
 /// Nejmenší výška jezdce posuvníku.
 const MIN_THUMB: f32 = 24.0;
 /// Výška ukazatele polohy posouvané tabulky nebo bloku kódu (ADR 0053).
@@ -1106,8 +1113,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                         shell.request_redraw_at(due);
                     }
                 }
-                if bounds.size() != self.state.viewport() {
-                    publish(shell, Action::Resize(bounds.size()));
+                let text_area = text_area(bounds.size());
+                if text_area != self.state.viewport() {
+                    publish(shell, Action::Resize(text_area));
                 }
                 // Obrázek z internetu se stáhl: sazba se přepočítá, aby se ukázal.
                 let generation = super::remote::generation();
@@ -1476,7 +1484,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
         // Tabulky a bloky kódu posunuté každý zvlášť (ADR 0053): obdélníky se do nich přenesou.
         let bands = self.state.scroll_bands();
         let place = |rect: Rectangle| self.state.place(&bands, rect);
-        renderer.with_layer(bounds, |renderer| {
+        // Rámeček bloku kódu sahá kousek vlevo od textu (UX-15); text se ořezává na `bounds`.
+        let decor_bounds = Rectangle::new(
+            Point::new(bounds.x - super::state::CODE_TEXT_PAD, bounds.y),
+            Size::new(bounds.width + super::state::CODE_TEXT_PAD, bounds.height),
+        );
+        renderer.with_layer(decor_bounds, |renderer| {
             let found: Vec<(Rectangle, bool)> = self
                 .state
                 .highlight_rects()
@@ -1530,8 +1543,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
             fill_found(renderer, true);
             // Text mimo posunuté pásy se kreslí s ořezem na úseky mezi nimi, každý posunutý pás
             // z téže sazby znovu, posunutý o svůj posun a oříznutý na sebe.
+            // Text končí před posuvníkem, i když je řádek širší (UX-15).
+            let text_bounds = Rectangle::new(bounds.position(), text_area(bounds.size()));
             let text = |renderer: &mut iced::Renderer, dx: f32, clip: Rectangle| {
-                if let Some(clip) = clip.intersection(&bounds) {
+                if let Some(clip) = clip.intersection(&text_bounds) {
                     renderer.fill_raw(Raw {
                         buffer: self.state.raw_buffer(),
                         position: Point::new(bounds.x - shift - dx, bounds.y),
