@@ -30,6 +30,10 @@ fn note_name(path: &str) -> &str {
     name.strip_suffix(".md").unwrap_or(name)
 }
 
+/// Identifikátor lišty tabů aktivní skupiny (odrolování k aktivnímu tabu, UX-31).
+pub(crate) fn tab_bar_id() -> iced::widget::Id {
+    iced::widget::Id::new("tab-bar")
+}
 impl Samar {
     pub(crate) fn area_view(&self, area: Area) -> Element<'_, Message> {
         match area {
@@ -263,6 +267,7 @@ impl Samar {
                 let base = self.theme();
                 body = body.push(
                     scrollable(rows)
+                        .id(tree::tree_scroll_id())
                         .width(Length::Fill)
                         .height(Length::Fill)
                         .style(move |_, status| style::scroll(&theme, &base, status)),
@@ -758,11 +763,7 @@ impl Samar {
             None => self.welcome_view(),
         };
 
-        let find_bar = self
-            .find_bar()
-            .unwrap_or_else(|| Space::new().height(Length::Shrink).into());
         column![
-            find_bar,
             container(body).width(Length::Fill).height(Length::Fill),
             container(self.status_row())
                 .padding([6, 12])
@@ -854,8 +855,16 @@ impl Samar {
                 .flatten()
                 .unwrap_or_else(|| Space::new().height(Length::Shrink).into())
         };
+        // Lišta hledání je pod taby aktivní skupiny, taby neposkočí (UX-22). Místo ní je vždy
+        // prázdný prvek, aby editor zůstal na stejném místě ve stromu prvků (jinak by Iced
+        // založil nový stav editoru).
+        let find_bar = is_active
+            .then(|| self.find_bar())
+            .flatten()
+            .unwrap_or_else(|| Space::new().height(Length::Shrink).into());
         column![
             self.tab_bar(tabs, is_active),
+            find_bar,
             toolbar,
             container(main)
                 .padding(12)
@@ -956,6 +965,20 @@ impl Samar {
         let Some(workspace) = &self.workspace else {
             return self.padded(body);
         };
+        // Co jde dělat, i když ještě nic nedávného není (UX-03).
+        let mut actions = column![self.label("Začít", colors.muted)].spacing(2);
+        for (label, action) in [
+            ("Nová poznámka", "new-note"),
+            ("Otevřít poznámku", "quick-switcher"),
+            ("Hledat v poznámkách", "search"),
+            ("Paleta příkazů", "command-palette"),
+        ] {
+            if let Some(message) = keys::message(action) {
+                actions =
+                    actions.push(self.link(keys::tip(&self.keymap, label, action), false, message));
+            }
+        }
+        body = body.push(actions);
         for (title, paths) in [
             ("Nedávné", workspace.recent()),
             ("Záložky", workspace.bookmarks()),
@@ -1080,6 +1103,11 @@ impl Samar {
         let base = self.theme();
         bar = bar.push(
             scrollable(list)
+                .id(if is_active {
+                    tab_bar_id()
+                } else {
+                    iced::widget::Id::new("tab-bar-other")
+                })
                 .direction(scrollable::Direction::Horizontal(
                     scrollable::Scrollbar::new().width(2).scroller_width(2),
                 ))

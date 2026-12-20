@@ -225,3 +225,15 @@ fn the_line_numbers_setting_adds_a_gutter_and_is_written_to_config() {
     type_into_editor(&mut app, Point::new(700.0, 120.0), "x");
     assert!(app.editor.editor().text().contains('x'));
 }
+
+#[test]
+fn an_empty_home_offers_what_to_do() {
+    let dir = vault_dir(&[("a.md", "x")]);
+    let mut app = app();
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    // Domů bez nedávných poznámek nabídne akce se zkratkami (UX-03).
+    assert!(shows(&app, "Nová poznámka (Ctrl+N)"));
+    assert!(shows(&app, "Otevřít poznámku (Ctrl+O)"));
+    click(&mut app, "Otevřít poznámku (Ctrl+O)");
+    assert!(app.overlay.is_some());
+}

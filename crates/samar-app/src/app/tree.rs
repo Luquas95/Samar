@@ -26,6 +26,11 @@ pub(crate) fn prompt_id() -> Id {
     Id::new("tree-prompt")
 }
 
+/// Identifikátor posuvné části stromu (odrolování k řádku s fokusem).
+pub(crate) fn tree_scroll_id() -> Id {
+    Id::new("tree-scroll")
+}
+
 impl Samar {
     pub(super) fn is_dir(&self, path: &str) -> bool {
         path.is_empty()
@@ -231,11 +236,22 @@ impl Samar {
             self.vault_replace_preview(state);
             return Task::none();
         }
+        // Řádek mazané položky: kurzor stromu pak přejde na položku, která se na něj posune.
+        let trashed_row = match &prompt {
+            Prompt::ConfirmTrash { path, .. } => self
+                .workspace
+                .as_ref()
+                .and_then(|ws| ws.rows().iter().position(|row| row.path == *path)),
+            _ => None,
+        };
         if let Prompt::Rename { path } = &prompt {
             match crate::workspace::Workspace::rename_target(path, &name) {
                 Ok(target) => match self.relocate_or_confirm(path, &target, false) {
                     Ok(()) => {
-                        if !matches!(self.prompt, Some(Prompt::ConfirmBulk { .. })) {
+                        if self.tree_focus {
+                            // Přejmenování ze stromu (F2): klávesnice zůstane stromu.
+                            self.tree_cursor = Some(target);
+                        } else if !matches!(self.prompt, Some(Prompt::ConfirmBulk { .. })) {
                             self.editor.request_focus();
                         }
                     }
@@ -279,11 +295,21 @@ impl Samar {
                 self.notice = None;
                 // Smazání potvrdí hláška s cestou k obnovení (UX-17).
                 if let Prompt::ConfirmTrash { path, .. } = &prompt {
-                    self.inform(format!(
-                        "Přesunuto do koše: {path}. Obnovit jde v paletě: „Smazané a historie“."
-                    ));
+                    self.inform_trashed(path);
                 }
-                self.editor.request_focus();
+                // Smazání ze stromu nechá klávesnici stromu (Ctrl+Z, šipky).
+                let from_tree = self.tree_focus && matches!(prompt, Prompt::ConfirmTrash { .. });
+                if from_tree {
+                    // Smazání mohlo vyměnit stav editoru (zavřený tab): klávesnice zůstane stromu.
+                    self.editor.set_suspended(true);
+                    if let (Some(row), Some(ws)) = (trashed_row, &self.workspace) {
+                        let rows = ws.rows();
+                        let next = row.min(rows.len().saturating_sub(1));
+                        self.tree_cursor = rows.get(next).map(|r| r.path.clone());
+                    }
+                } else {
+                    self.editor.request_focus();
+                }
                 if let Some(path) = open {
                     // Nová poznámka dostane vlastní tab, rozepsaná zůstane otevřená (UX-18);
                     // domovský tab se jen nahradí.
@@ -383,8 +409,19 @@ impl Samar {
     ) -> Option<Task<Message>> {
         use iced::keyboard::Key;
         use iced::keyboard::key::Named;
-        if !self.tree_has_focus() || modifiers.command() || modifiers.alt() {
+        if !self.tree_has_focus() || modifiers.alt() {
             return None;
+        }
+        // Ctrl+Z ve stromu vrátí právě smazanou položku (UX-17).
+        if modifiers.command() {
+            let undo = self.info.as_ref().and_then(|info| info.undo_trash.clone());
+            return match (key.as_ref(), undo) {
+                (Key::Character("z" | "Z"), Some(path)) if !modifiers.shift() => {
+                    self.undo_trash(&path);
+                    Some(Task::none())
+                }
+                _ => None,
+            };
         }
         let Key::Named(named) = key else {
             return None;
@@ -421,10 +458,21 @@ impl Samar {
             _ => None,
         };
         if let Some(delta) = delta {
-            if let Some(path) = step(delta) {
-                self.tree_cursor = Some(path);
-            }
-            return Some(Task::none());
+            let Some(path) = step(delta) else {
+                return Some(Task::none());
+            };
+            // Strom se odroluje k řádku s fokusem (UX-04). Poměrná poloha řádku v seznamu
+            // drží řádek vždy ve viditelné části, ať je strom jakkoli vysoký.
+            let index = rows.iter().position(|(p, ..)| *p == path).unwrap_or(0);
+            let fraction = index as f32 / rows.len().saturating_sub(1).max(1) as f32;
+            self.tree_cursor = Some(path);
+            return Some(iced::widget::operation::snap_to(
+                tree_scroll_id(),
+                iced::widget::operation::RelativeOffset {
+                    x: None,
+                    y: Some(fraction),
+                },
+            ));
         }
         match named {
             Named::ArrowRight if is_dir => self.toggle_dir(&cursor),
@@ -459,7 +507,8 @@ impl Samar {
             }
             Named::F2 => return Some(self.menu_pick(MenuItem::Rename, cursor)),
             Named::Delete => return Some(self.menu_pick(MenuItem::Trash, cursor)),
-            Named::Escape => {
+            // Esc i Tab vrátí klávesnici editoru (Shift+F6 ji zase dá stromu).
+            Named::Escape | Named::Tab => {
                 self.tree_focus = false;
                 self.editor.request_focus();
             }
