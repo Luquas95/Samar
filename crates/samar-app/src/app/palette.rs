@@ -760,13 +760,24 @@ impl Samar {
                     self.inform("Poznámka zatím nemá uložené verze.");
                     return Task::none();
                 }
+                // Každá verze řekne, čím se liší od aktuálního textu (UX-26).
+                let current = self.editor.editor().text();
                 versions
                     .into_iter()
                     .map(|snapshot| {
                         let detail = snapshot
                             .read()
                             .map(|t| {
-                                super::bars::plural(t.chars().count(), "znak", "znaky", "znaků")
+                                format!(
+                                    "{} · {}",
+                                    super::bars::plural(
+                                        t.chars().count(),
+                                        "znak",
+                                        "znaky",
+                                        "znaků"
+                                    ),
+                                    version_change(&t, &current)
+                                )
                             })
                             .unwrap_or_default();
                         Entry {
@@ -1304,6 +1315,36 @@ fn wheel_rows(delta: iced::mouse::ScrollDelta, line: f32) -> isize {
     rows.round() as isize
 }
 
+/// Shrnutí rozdílu verze proti aktuálnímu textu: počty řádků a první změněný řádek.
+fn version_change(version: &str, current: &str) -> String {
+    use samar_core::history::DiffLine;
+    let diff = samar_core::history::diff(version, current);
+    let removed = diff
+        .iter()
+        .filter(|line| matches!(line, DiffLine::Added(_)))
+        .count();
+    let restored = diff
+        .iter()
+        .filter(|line| matches!(line, DiffLine::Removed(_)))
+        .count();
+    if removed == 0 && restored == 0 {
+        return "stejná jako aktuální text".to_owned();
+    }
+    let first = diff.iter().find_map(|line| match line {
+        DiffLine::Removed(text) | DiffLine::Added(text) if !text.trim().is_empty() => {
+            Some(text.trim())
+        }
+        _ => None,
+    });
+    let mut summary = format!("obnovení vrátí {restored} a odebere {removed} řádků");
+    if let Some(first) = first {
+        let short: String = first.chars().take(50).collect();
+        let more = if short.len() < first.len() { "…" } else { "" };
+        summary.push_str(&format!(" · „{short}{more}“"));
+    }
+    summary
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1343,6 +1384,15 @@ mod tests {
                 Target::Split(at) => format!("{at:?}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_version_says_how_it_differs_from_the_current_text() {
+        assert_eq!(version_change("a\nb", "a\nb"), "stejná jako aktuální text");
+        assert_eq!(
+            version_change("a\nstarý\n", "a\nnový\npřidaný\n"),
+            "obnovení vrátí 1 a odebere 2 řádků · „starý“"
+        );
     }
 
     #[test]
