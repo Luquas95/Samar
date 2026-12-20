@@ -57,12 +57,13 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("daily-note", ""),
     ("weekly-note", ""),
     ("monthly-note", ""),
-    // Zvýraznění výběru (Highlightr): barvy zelená, oranžová, červená, fialová.
-    ("highlight-1", "Alt+Shift+1"),
-    ("highlight-2", "Alt+Shift+2"),
-    ("highlight-3", "Alt+Shift+3"),
-    ("highlight-4", "Alt+Shift+4"),
-    ("highlight-remove", "Alt+Shift+-"),
+    // Zvýraznění výběru (Highlightr): barvy zelená, oranžová, červená, fialová. Ctrl+Alt, ne
+    // Alt+Shift jako v Highlightru: Alt+Shift na Linuxu přepíná rozložení klávesnice (UX-05).
+    ("highlight-1", "Ctrl+Alt+1"),
+    ("highlight-2", "Ctrl+Alt+2"),
+    ("highlight-3", "Ctrl+Alt+3"),
+    ("highlight-4", "Ctrl+Alt+4"),
+    ("highlight-remove", "Ctrl+Alt+-"),
     // Značky kolem výběru (plovoucí lišta nad výběrem).
     ("format-bold", "Ctrl+B"),
     ("format-italic", "Ctrl+I"),
@@ -88,8 +89,9 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("table-align-right", ""),
     ("table-align-none", ""),
     ("table-formulas", ""),
-    // Úkoly na řádku kurzoru.
-    ("tasks-view", "Ctrl+Shift+U"),
+    // Úkoly na řádku kurzoru. Pohled Úkoly je Ctrl+Alt+U: Ctrl+Shift+U je v IBus a GTK zadávání
+    // znaku Unicode (UX-05).
+    ("tasks-view", "Ctrl+Alt+U"),
     ("graph-view", "Ctrl+Shift+G"),
     ("agent-view", ""),
     ("sync-now", ""),
@@ -140,7 +142,7 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("zoom-in", "Ctrl+="),
     ("zoom-out", "Ctrl+-"),
     ("zoom-reset", "Ctrl+0"),
-    ("fold-toggle", "Alt+F"),
+    ("fold-toggle", "Ctrl+Alt+F"),
     ("fold-all", ""),
     ("unfold-all", ""),
     ("note-split", ""),
@@ -255,6 +257,64 @@ pub(crate) fn message(action: &str) -> Option<Message> {
     })
 }
 
+/// Klávesa pro zkratku nezávisle na rozložení (UX-05). S Ctrl nebo Alt rozhoduje u řady číslic
+/// fyzická klávesa: na české klávesnici je tam bez Shiftu `+ ě š č ř ž ý á í é`, takže Ctrl+1…6
+/// (nadpisy), Ctrl+0 (zoom) nebo Ctrl+Alt+1…4 (zvýraznění) by jinak nefungovaly. Klávesy mínus
+/// a rovná se se berou podle fyzické polohy jen tehdy, když logická klávesa není znak ASCII
+/// (na české klávesnici je na místě `=` mrtvá čárka); jinak platí popisek klávesy (české `-`
+/// i `=` leží jinde než na anglické).
+///
+/// Psaní přes AltGr zkratkou není: na Linuxu AltGr nehlásí Ctrl ani Alt (je to `ISO_Level3_Shift`)
+/// a klávesa zůstane znakem. Na Windows se AltGr hlásí jako Ctrl+Alt; poznat ho jde podle toho,
+/// že znak s modifikátory (`@`) je jiný než bez nich (`ě`). Takový stisk se nepřevádí.
+pub(crate) fn shortcut_key(
+    key: &Key,
+    modified_key: &Key,
+    physical: &iced::keyboard::key::Physical,
+    modifiers: Modifiers,
+) -> Key {
+    use iced::keyboard::key::{Code, Physical};
+    if !(modifiers.command() || modifiers.alt()) || altgr_typing(key, modified_key, modifiers) {
+        return key.clone();
+    }
+    let Physical::Code(code) = physical else {
+        return key.clone();
+    };
+    // Numerický blok ne: bez Num Locku jsou jeho klávesy Home, End a šipky (Ctrl+Home atd.).
+    let digit = match code {
+        Code::Digit0 => "0",
+        Code::Digit1 => "1",
+        Code::Digit2 => "2",
+        Code::Digit3 => "3",
+        Code::Digit4 => "4",
+        Code::Digit5 => "5",
+        Code::Digit6 => "6",
+        Code::Digit7 => "7",
+        Code::Digit8 => "8",
+        Code::Digit9 => "9",
+        Code::Minus | Code::Equal if is_ascii_character(key) => return key.clone(),
+        Code::Minus => "-",
+        Code::Equal => "=",
+        _ => return key.clone(),
+    };
+    Key::Character(digit.into())
+}
+
+/// Ctrl+Alt bez Shiftu, který dal jiný znak než samotná klávesa: AltGr na Windows, tedy psaní.
+fn altgr_typing(key: &Key, modified_key: &Key, modifiers: Modifiers) -> bool {
+    modifiers.control()
+        && modifiers.alt()
+        && !modifiers.shift()
+        && matches!(
+            (key, modified_key),
+            (Key::Character(plain), Key::Character(typed)) if plain.to_lowercase() != typed.to_lowercase()
+        )
+}
+
+fn is_ascii_character(key: &Key) -> bool {
+    matches!(key, Key::Character(c) if c.is_ascii())
+}
+
 /// Stisk klávesy jako zkratka; `None` pro klávesy, které zkratkou být nemohou.
 pub(crate) fn shortcut_of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
     let mut shift = modifiers.shift();
@@ -345,6 +405,7 @@ pub(super) fn mouse_button(button: Button) -> Option<Message> {
 
 #[cfg(test)]
 mod tests {
+    use iced::keyboard::key::{Code, Physical};
     use samar_core::Keymap;
 
     use super::*;
@@ -377,9 +438,57 @@ mod tests {
         }
     }
 
+    /// Stisk na české klávesnici: logický znak bez modifikátorů, znak s modifikátory a fyzická
+    /// klávesa, jak je hlásí Iced. Vrací akci podle výchozí mapy kláves.
+    fn press(plain: &str, typed: &str, code: Code, modifiers: Modifiers) -> Option<Message> {
+        let key = shortcut_key(
+            &character(plain),
+            &character(typed),
+            &Physical::Code(code),
+            modifiers,
+        );
+        action(&key, modifiers)
+    }
+
     #[test]
-    fn highlight_shortcuts_follow_alt_shift_digits() {
-        let modifiers = Modifiers::ALT | Modifiers::SHIFT;
+    fn system_colliding_defaults_moved_to_ctrl_alt() {
+        let keymap = keymap();
+        for (id, text) in [
+            ("tasks-view", "Ctrl+Alt+U"),
+            ("highlight-1", "Ctrl+Alt+1"),
+            ("highlight-2", "Ctrl+Alt+2"),
+            ("highlight-3", "Ctrl+Alt+3"),
+            ("highlight-4", "Ctrl+Alt+4"),
+            ("highlight-remove", "Ctrl+Alt+-"),
+            ("fold-toggle", "Ctrl+Alt+F"),
+        ] {
+            assert_eq!(keymap.shortcut(id).cloned(), Shortcut::parse(text), "{id}");
+        }
+        // Žádná výchozí zkratka nesmí být Alt+Shift (přepnutí rozložení) ani Ctrl+Shift+U
+        // (zadávání Unicode v IBus a GTK).
+        for (id, text) in DEFAULTS.iter().filter(|(_, text)| !text.is_empty()) {
+            let shortcut = Shortcut::parse(text).unwrap();
+            assert!(
+                !(shortcut.alt && shortcut.shift && !shortcut.ctrl),
+                "{id}: {text}"
+            );
+            assert_ne!(Some(shortcut), Shortcut::parse("Ctrl+Shift+U"), "{id}");
+        }
+        // Zvyklosti z Obsidianu zůstaly.
+        for (id, text) in [
+            ("code-block", "Ctrl+K"),
+            ("select-next", "Ctrl+D"),
+            ("home", "Ctrl+T"),
+            ("task-edit", "Ctrl+Shift+T"),
+            ("graph-view", "Ctrl+Shift+G"),
+        ] {
+            assert_eq!(keymap.shortcut(id).cloned(), Shortcut::parse(text), "{id}");
+        }
+    }
+
+    #[test]
+    fn highlight_shortcuts_follow_ctrl_alt_digits() {
+        let modifiers = Modifiers::CTRL | Modifiers::ALT;
         for (digit, slot) in [("1", 1), ("2", 2), ("3", 3), ("4", 4)] {
             assert!(matches!(
                 action(&character(digit), modifiers),
@@ -391,6 +500,134 @@ mod tests {
             Some(Message::Format(FormatAction::RemoveHighlight))
         ));
         assert!(action(&character("1"), Modifiers::ALT).is_none());
+        assert!(action(&character("1"), Modifiers::ALT | Modifiers::SHIFT).is_none());
+        assert!(matches!(
+            action(&character("u"), modifiers),
+            Some(Message::OpenTasksView)
+        ));
+        assert!(action(&character("u"), Modifiers::CTRL | Modifiers::SHIFT).is_none());
+        assert!(matches!(
+            action(&character("f"), modifiers),
+            Some(Message::Editor(Action::FoldAtCursor))
+        ));
+        assert!(action(&character("f"), Modifiers::ALT).is_none());
+    }
+
+    #[test]
+    fn digits_follow_the_physical_key_on_a_czech_layout() {
+        // Česká horní řada bez Shiftu: + ě š č ř ž ý á í é.
+        let ctrl = Modifiers::CTRL;
+        assert!(matches!(
+            press("+", "+", Code::Digit1, ctrl),
+            Some(Message::Editor(Action::Heading(1)))
+        ));
+        assert!(matches!(
+            press("ě", "ě", Code::Digit2, ctrl),
+            Some(Message::Editor(Action::Heading(2)))
+        ));
+        assert!(matches!(
+            press("ž", "ž", Code::Digit6, ctrl),
+            Some(Message::Editor(Action::Heading(6)))
+        ));
+        assert!(matches!(
+            press("é", "é", Code::Digit0, ctrl),
+            Some(Message::Zoom(0))
+        ));
+        let ctrl_alt = Modifiers::CTRL | Modifiers::ALT;
+        assert!(matches!(
+            press("š", "š", Code::Digit3, ctrl_alt),
+            Some(Message::Format(FormatAction::Highlight(3)))
+        ));
+        // Česká `-` je na místě anglického `/`, `=` na místě `-`: platí popisek klávesy.
+        assert!(matches!(
+            press("-", "-", Code::Slash, ctrl_alt),
+            Some(Message::Format(FormatAction::RemoveHighlight))
+        ));
+        assert!(matches!(
+            press("-", "-", Code::Slash, ctrl),
+            Some(Message::Zoom(-1))
+        ));
+        assert!(matches!(
+            press("=", "=", Code::Minus, ctrl),
+            Some(Message::Zoom(1))
+        ));
+        // Mrtvá čárka na místě anglického `=` dává zkratku podle fyzické klávesy.
+        assert!(matches!(
+            press("´", "´", Code::Equal, ctrl),
+            Some(Message::Zoom(1))
+        ));
+        // Anglické rozložení: beze změny.
+        assert!(matches!(
+            press("2", "2", Code::Digit2, ctrl),
+            Some(Message::Editor(Action::Heading(2)))
+        ));
+        assert!(matches!(
+            press("-", "-", Code::Minus, ctrl),
+            Some(Message::Zoom(-1))
+        ));
+        // Shift s Ctrl: číslice podle fyzické klávesy, Shift zůstává ve zkratce.
+        let key = shortcut_key(
+            &character("ě"),
+            &character("2"),
+            &Physical::Code(Code::Digit2),
+            Modifiers::CTRL | Modifiers::SHIFT,
+        );
+        assert_eq!(key, character("2"));
+    }
+
+    #[test]
+    fn plain_typing_and_numpad_keep_the_logical_key() {
+        // Bez Ctrl a Alt je to obyčejný znak.
+        let key = shortcut_key(
+            &character("ě"),
+            &character("ě"),
+            &Physical::Code(Code::Digit2),
+            Modifiers::empty(),
+        );
+        assert_eq!(key, character("ě"));
+        // Numerický blok bez Num Locku jsou Home, End a šipky, ne číslice.
+        let home = Key::Named(Named::Home);
+        let key = shortcut_key(
+            &home,
+            &home,
+            &Physical::Code(Code::Numpad7),
+            Modifiers::CTRL,
+        );
+        assert_eq!(key, home);
+    }
+
+    #[test]
+    fn altgr_typing_never_triggers_a_shortcut() {
+        // Linux (xkb): AltGr je ISO_Level3_Shift, Iced nehlásí Ctrl ani Alt. AltGr+ě dává `@`,
+        // AltGr+š `#`; klávesa zůstane znakem a zkratkou není.
+        for (plain, typed, code) in [
+            ("ě", "@", Code::Digit2),
+            ("š", "#", Code::Digit3),
+            ("ú", "[", Code::BracketLeft),
+            ("v", "@", Code::KeyV),
+        ] {
+            let modifiers = Modifiers::empty();
+            let key = shortcut_key(
+                &character(plain),
+                &character(typed),
+                &Physical::Code(code),
+                modifiers,
+            );
+            assert_eq!(key, character(plain), "{typed}");
+            assert!(!is_candidate(&key, modifiers), "{typed}");
+            assert!(action(&key, modifiers).is_none(), "{typed}");
+        }
+        // Windows: AltGr se hlásí jako Ctrl+Alt. Znak s modifikátory je jiný než bez nich,
+        // takže jde o psaní a Ctrl+Alt+2 (zvýraznění) se nespustí.
+        let ctrl_alt = Modifiers::CTRL | Modifiers::ALT;
+        assert!(press("ě", "@", Code::Digit2, ctrl_alt).is_none());
+        assert!(press("š", "#", Code::Digit3, ctrl_alt).is_none());
+        assert!(press("´", "}", Code::Equal, ctrl_alt).is_none());
+        // Skutečné Ctrl+Alt+ě na Linuxu dá stejný znak jako bez modifikátorů: zkratka.
+        assert!(matches!(
+            press("ě", "ě", Code::Digit2, ctrl_alt),
+            Some(Message::Format(FormatAction::Highlight(2)))
+        ));
     }
 
     #[test]

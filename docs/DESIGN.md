@@ -64,7 +64,7 @@ warning   = "#f9e2af"
 error     = "#f38ba8"
 selection = "#003300"
 
-[highlight]          # převzato z Highlightru; Alt+Shift+1..4 = green, orange, red, purple
+[highlight]          # převzato z Highlightru; Ctrl+Alt+1..4 = green, orange, red, purple
 pink   = "#FFB8EBA6"
 red    = "#FF5582A6"
 orange = "#FFB86CA6"

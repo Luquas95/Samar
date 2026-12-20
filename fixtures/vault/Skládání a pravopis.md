@@ -8,7 +8,7 @@ Ukázka modulů Skládání, Kontrola pravopisu a Zoom textu (#218).
 
 ## Sbalitelná sekce
 
-Alt+F na nadpisu sbalí sekci až po další nadpis stejné nebo vyšší úrovně. Za sbaleným
+Ctrl+Alt+F na nadpisu sbalí sekci až po další nadpis stejné nebo vyšší úrovně. Za sbaleným
 nadpisem je `⋯`, klik na něj sekci rozbalí.
 
 ### Podsekce

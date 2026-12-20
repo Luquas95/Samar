@@ -132,8 +132,9 @@ ukáže je jako kód.
 
 - Formátování: `Ctrl+B` tučně, `Ctrl+I` kurzívou, tabulky, úkoly `- [ ]`, callouty `> [!note]`,
   kód v ohradách (`Ctrl+K` vloží blok kódu), `$$ vzorce $$`, diagramy ` ```mermaid `.
-- **Barevné zvýraznění** (modul Barevné zvýraznění): `Alt+Shift+1…4` obalí výběr barvou
-  (zelená, oranžová, červená, fialová), `Alt+Shift+-` zvýraznění odebere. `==text==` má barvu
+- **Barevné zvýraznění** (modul Barevné zvýraznění): `Ctrl+Alt+1…4` obalí výběr barvou
+  (zelená, oranžová, červená, fialová), `Ctrl+Alt+-` zvýraznění odebere. Číslice platí podle
+  klávesy, i na české klávesnici. `==text==` má barvu
   z volby „Barva ==zvýraznění==“. V paletě jsou i „Zvýraznit výběr: …“ a „Barva textu: …“.
 - **Editační zkratky:**
 
@@ -188,7 +189,7 @@ ukáže je jako kód.
 
 ## Skládání, zoom a pravopis
 
-- **Skládání** (modul): `Alt+F` sbalí nebo rozbalí nadpis s jeho sekcí nebo položku seznamu
+- **Skládání** (modul): `Ctrl+Alt+F` sbalí nebo rozbalí nadpis s jeho sekcí nebo položku seznamu
   s vnořenými položkami (paleta „Skládání: sbalit nebo rozbalit nadpis či položku“, kontextové
   menu). „Skládání: sbalit všechny nadpisy“ a „Skládání: rozbalit vše“ jsou v paletě. Za sbaleným
   řádkem je `⋯`, klik na něj rozbalí. Šipka u nadpisu v okraji není.
@@ -206,7 +207,7 @@ ukáže je jako kód.
 
 - `Ctrl+L` přepne stav úkolu, `Ctrl+Shift+T` otevře dialog úkolu (vytvořit nebo upravit). Odložení
   o den a týden a změna priority jsou v paletě.
-- „Úkoly: seznam, kanban, kalendář a agenda“ (`Ctrl+Shift+U`) ukáže úkoly celého vaultu.
+- „Úkoly: seznam, kanban, kalendář a agenda“ (`Ctrl+Alt+U`) ukáže úkoly celého vaultu.
 - Blok ` ```tasks ` v poznámce ukáže výsledek dotazu v jazyce pluginu Tasks (`not done`,
   `due before tomorrow`, `group by`…).
 - „Čas: Pomodoro a měření času“: časovač a měření času u úkolů („Úkol: měřit čas“).

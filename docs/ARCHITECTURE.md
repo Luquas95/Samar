@@ -174,7 +174,7 @@ Sloupec „Volby“ jsou klíče v `config.toml`; volby označené † platí je
 |---|---|---|---|---|---|
 | `word-count` | Počet slov | | | stavový řádek | |
 | `tasks` | Úkoly | | `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L), `task-postpone-day`, `task-postpone-week`, `task-priority-up`, `task-priority-down` | blok `tasks` | `tasks.done-date`, `tasks.cancelled-date`, `tasks.recurrence-position`; seznam `[[tasks.status]]` |
-| `task-views` | Pohledy na úkoly | `tasks` | `tasks-view` (Ctrl+Shift+U) | tab Úkoly | |
+| `task-views` | Pohledy na úkoly | `tasks` | `tasks-view` (Ctrl+Alt+U) | tab Úkoly | |
 | `time` | Čas | `tasks`, `task-views` | `time-view`, `task-track` | pohled Čas | `pomodoro.work`, `pomodoro.short-break`, `pomodoro.long-break`, `pomodoro.long-break-every` |
 | `kanban` | Nástěnka Kanban | | | nástěnka z poznámky s `kanban-plugin` | |
 | `toc` | Obsah | | | blok `toc` | |
@@ -197,7 +197,7 @@ Sloupec „Volby“ jsou klíče v `config.toml`; volby označené † platí je
 | `properties` | Vlastnosti | | | záložka Vlastnosti | |
 | `tags` | Tagy | | | záložka Tagy | |
 | `tables` | Tabulky | | 17 příkazů `table-*` (viz [Tabulky](#tabulky)) | mřížka tabulky v Live Preview, Tab/Enter v tabulce, převod tabulky ze schránky | |
-| `highlightr` | Barevné zvýraznění | | `highlight-1` až `highlight-4` (Alt+Shift+1–4), `highlight-remove` (Alt+Shift+-) | | |
+| `highlightr` | Barevné zvýraznění | | `highlight-1` až `highlight-4` (Ctrl+Alt+1–4), `highlight-remove` (Ctrl+Alt+-) | | |
 | `toolbar` | Lišta nástrojů | | | horní lišta | |
 | `edit-toolbar` | Editační lišta | | | lišta pod editorem | |
 | `selection-toolbar` | Lišta nad výběrem | | | plovoucí lišta | |
@@ -217,7 +217,7 @@ Sloupec „Volby“ jsou klíče v `config.toml`; volby označené † platí je
 | `declarative` | Deklarativní bloky | `scripts` | | bloky `query`, `base`, `progress`, `heatmap`, `button`, `dataview`, `dataviewjs` | |
 | `extensions` | Rozšíření | `scripts` | | bloky Wasm rozšíření | seznam `[extensions.název]` (oprávnění †) |
 | `zoom` | Zoom textu | | `zoom-in` (Ctrl+=), `zoom-out` (Ctrl+-), `zoom-reset` (Ctrl+0) | | |
-| `folding` | Skládání | | `fold-toggle` (Alt+F), `fold-all`, `unfold-all` | | |
+| `folding` | Skládání | | `fold-toggle` (Ctrl+Alt+F), `fold-all`, `unfold-all` | | |
 | `spellcheck` | Kontrola pravopisu | | | | `spellcheck.languages` |
 | `export` | Export a tisk | | `export-pdf`, `export-html`, `copy-html`, `print-note` | | |
 
@@ -510,7 +510,7 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
   zpracovává widget editoru v `samar-app/src/editor_view`. Na Androidu přicházejí přes
   GameActivity a upravený winit (ADR 0042); preedit tam v editoru zatím vidět není (#109).
 - **Chování:** doplňování `[[`, Tab/Enter v tabulkách, pokračování seznamů, tlačítko
-  kopírovat u kódu, Ctrl+K vloží blok kódu, barevné zvýraznění Alt+Shift+1–4.
+  kopírovat u kódu, Ctrl+K vloží blok kódu, barevné zvýraznění Ctrl+Alt+1–4.
 - **Zoom, skládání, pravopis** (#218, [ADR 0045](adr/0045-pravopis-hunspell-skladani-a-zoom.md)):
   - *Zoom* (`app/zoom.rs`): Ctrl+kolečko (`Action::Zoom`), Ctrl+=/Ctrl++, Ctrl+- a Ctrl+0 mění
     `Samar::zoom`, násobek velikosti písma z tématu pro všechny editory. Zoom je stav okna,
@@ -520,7 +520,7 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
   - *Skládání* (`Styler::section_range`, `list_range`, sbalené řádky v poli `section_folds`): nadpis skryje sekci
     do dalšího nadpisu stejné nebo vyšší úrovně, položka seznamu víc odsazené řádky. Skryté
     řádky mají výšku `COLLAPSED` ve všech režimech. Za sbaleným řádkem je `⋯` (klik rozbalí).
-    Kurzor ve skrytém řádku sbalení zruší (`unfold_around`). Ovládání: Alt+F (`fold-toggle`),
+    Kurzor ve skrytém řádku sbalení zruší (`unfold_around`). Ovládání: Ctrl+Alt+F (`fold-toggle`),
     `fold-all`, `unfold-all` a kontextové menu. Šipka u nadpisu v okraji editoru není.
   - *Pravopis* (`app/spell.rs`): externí program `hunspell -a` a slovníky ze systému (bez nich
     kontrola neběží a Samar to ohlásí) s jazyky ze `spellcheck.languages`
@@ -685,6 +685,12 @@ a měřením v okně. Známé odchylky a jejich stav po #272 jsou v PERFORMANCE.
   dojedou na konec a začátek. Stisk, který má akci v mapě kláves (`[keys]`), widget nezpracuje
   (`editor_view::editor` dostává `Keymap`), takže vlastní zkratka platí i s fokusem v editoru.
   Ctrl+K (`code-block`) a Ctrl+D (`select-next`) jsou v mapě kláves. Alt+písmeno nic nevloží.
+  Zkratky s Ctrl nebo Alt berou číslice podle fyzické klávesy (`keys::shortcut_key`), takže
+  Ctrl+1–6, Ctrl+0 a Ctrl+Alt+1–4 fungují i na českém rozložení; mínus a rovná se podle fyzické
+  klávesy jen tehdy, když logická klávesa není znak ASCII. AltGr zkratku nespustí (na Linuxu
+  nehlásí Ctrl ani Alt, na Windows se pozná podle jiného znaku s modifikátory). Výchozí zkratky
+  nekolidují se systémem (UX-05, #288): žádné Alt+Shift (přepíná rozložení) ani Ctrl+Shift+U
+  (zadávání Unicode v IBus).
 - **Editační příkazy** (#214, `samar-editor/src/editor/lines.rs`): přesun řádků (Alt+↑/↓),
   duplikace (Ctrl+Shift+D), smazání (Ctrl+Shift+K), komentář `%% %%` (Ctrl+/), nadpis 1–6
   (Ctrl+1–6), odrážky, číslování a úkoly, vložení odkazu (Ctrl+Shift+L; adresa ve schránce obalí
@@ -1020,7 +1026,7 @@ Rozhodnutí v [ADR 0020](adr/0020-syntaxe-ukolu-stavy-opakovani-zavislosti.md).
 - **Příkazy** (paleta a `[keys]`): `task-edit` (Ctrl+Shift+T), `task-toggle` (Ctrl+L),
   `task-postpone-day`, `task-postpone-week`, `task-priority-up`, `task-priority-down`.
 - **Pohledy** ([ADR 0022](adr/0022-pohledy-na-ukoly-a-nastenka-kanban.md), `app/views.rs`): tab
-  „Úkoly“ (`tasks-view`, Ctrl+Shift+U, pseudo-cesta `:úkoly`) s přepínačem Seznam | Kanban |
+  „Úkoly“ (`tasks-view`, Ctrl+Alt+U, pseudo-cesta `:úkoly`) s přepínačem Seznam | Kanban |
   Kalendář | Agenda a filtrem v jazyce dotazů (pokyny oddělené `;`). Kanban má sloupce podle
   stavu, tagu nebo nadpisu, kalendář měsíc a týden, agenda sekce Po termínu, Dnes, Zítra
   a Příštích 7 dní. Přetažení karty změní stav, tag, sekci nebo termín přímo v poznámce
@@ -1061,8 +1067,8 @@ next = "/"                       # stav po kliknutí
 Rozhodnutí v [ADR 0015](adr/0015-formatovani-html-znacky-barvy-tagu-a-emoji.md).
 
 - **Zvýraznění:** `==text==` (výchozí barva) a `<mark style="background: #RRGGBBAA;">text</mark>`
-  (Highlightr). Alt+Shift+1–4 obalí výběr barvou zelená, oranžová, červená, fialová, výběr uvnitř
-  zvýraznění ho přebarví, Alt+Shift+- značky odstraní. Akce `highlight-1` až `highlight-4` a
+  (Highlightr). Ctrl+Alt+1–4 obalí výběr barvou zelená, oranžová, červená, fialová, výběr uvnitř
+  zvýraznění ho přebarví, Ctrl+Alt+- značky odstraní. Akce `highlight-1` až `highlight-4` a
   `highlight-remove` jdou přepsat v `[keys]`; v paletě jsou i „Zvýraznit výběr: …“ a
   „Barva textu: …“. Úpravu počítá `samar_md::decorate` (čistá funkce, jedno undo), podbarvení
   kreslí widget pod sazbou (`EditorState::fill_rects`), písmo na něm je černé nebo bílé podle kontrastu.
