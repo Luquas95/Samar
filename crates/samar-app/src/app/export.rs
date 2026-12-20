@@ -173,7 +173,9 @@ impl Samar {
             Ok(Exported::Saved(path)) => self.inform(format!("Exportováno do {}", path.display())),
             Ok(Exported::Copied) => self.inform("Poznámka je ve schránce jako HTML."),
             Ok(Exported::Printing(path)) => self.inform(format!(
-                "PDF k tisku je otevřené v prohlížeči PDF ({}).",
+                // Systém otevření jen převezme (přes portál uspěje, i když prohlížeč PDF
+                // chybí); hláška proto neslibuje otevřené okno a říká, kde PDF najít.
+                "PDF k tisku předáno prohlížeči PDF; kdyby se neotevřelo, je v {}.",
                 path.display()
             )),
             Ok(Exported::Cancelled) => self.info = None,

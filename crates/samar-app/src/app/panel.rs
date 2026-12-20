@@ -92,7 +92,26 @@ impl Samar {
         match (part, answer) {
             (Part::Backlinks, Answer::Backlinks(links)) => self.panel.backlinks = links,
             (Part::Mentions, Answer::Mentions(mentions)) => self.panel.mentions = mentions,
-            (Part::Outgoing, Answer::Outgoing(links)) => {
+            (Part::Outgoing, Answer::Outgoing(mut links)) => {
+                // Index vynechává složku šablon (a `[index] exclude`): odkaz na takovou
+                // poznámku zadaný celou cestou (`[[Šablony/kniha]]`) není neexistující.
+                if let Some(workspace) = &self.workspace {
+                    let vault = workspace.vault();
+                    for link in links.iter_mut().filter(|link| link.resolved.is_none()) {
+                        let target = link.target.trim();
+                        if target.is_empty() {
+                            continue;
+                        }
+                        let note = if target.to_lowercase().ends_with(".md") {
+                            target.to_owned()
+                        } else {
+                            format!("{target}.md")
+                        };
+                        if vault.resolve(&note).is_ok_and(|path| path.is_file()) {
+                            link.resolved = Some(note);
+                        }
+                    }
+                }
                 // Neexistující cíle editor kreslí tlumeně (UX-10).
                 let missing = links
                     .iter()
