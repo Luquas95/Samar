@@ -302,11 +302,22 @@ fn paint_shape(
             } else {
                 palette.text
             };
+            // Nadpis v kartě plátna je tučný (UX-36); výška řádku odpovídá sazbě scény.
+            let font = if shape.bold {
+                iced::Font {
+                    weight: iced::font::Weight::Bold,
+                    ..iced::Font::DEFAULT
+                }
+            } else {
+                iced::Font::DEFAULT
+            };
             frame.fill_text(Text {
                 content: text.clone(),
                 position,
                 color,
                 size: pixels.into(),
+                line_height: text::LineHeight::Relative(1.25),
+                font,
                 align_x: align_x.into(),
                 ..Text::default()
             });
