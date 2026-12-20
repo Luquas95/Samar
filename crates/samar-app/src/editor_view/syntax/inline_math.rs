@@ -9,7 +9,8 @@
 //!
 //! Stejně se kreslí obrázek uprostřed řádku s dalším textem (`text ![[obr.png]] text`, UX-08):
 //! zdroj zprůhlední, srovná se na šířku obrázku a řádek se zvýší na jeho výšku. Obrázek, který
-//! tvoří celý řádek, kreslí `EditorState::image_rects` místo řádku.
+//! tvoří celý řádek, kreslí `EditorState::image_rects` místo řádku. Obrázek v buňce vykreslené
+//! tabulky se srovná dřív než sloupce (`align_table`), aby sloupec znal jeho šířku.
 
 use std::ops::Range;
 
@@ -19,6 +20,11 @@ use samar_render::math::measure;
 
 use super::{Env, LINE_HEIGHT_FACTOR, Styler, math_style};
 use crate::editor_view::images::{self, LoadedImage};
+
+/// Obrázek v buňce tabulky je nejvýš tak široký jako tato část editoru…
+const TABLE_IMAGE_WIDTH: f32 = 0.4;
+/// …a nejvýš tak vysoký jako tolik velikostí písma (`display_size` bere 80 % výšky pohledu).
+const TABLE_IMAGE_HEIGHT: f32 = 12.0;
 
 /// Vykreslený inline vzorec: kde je ve zdroji řádku a jak je velký.
 #[derive(Debug, Clone)]
@@ -78,19 +84,27 @@ impl Styler {
         self.math_pending.borrow_mut().insert(line);
     }
 
-    /// Řádek má ukazovat vykreslené vzorce a obrázky, ne zdroj.
+    /// Řádek vykreslené tabulky: jeho obrázky zarovnává tabulka (`align_table`), protože šířka
+    /// obrázku mění šířku sloupce.
+    pub(super) fn is_table_row(&self, line: usize) -> bool {
+        !self.tables_off
+            && self
+                .marks
+                .get(line)
+                .is_some_and(|marks| marks.table.is_some())
+    }
+
+    /// Řádek má ukazovat vykreslené vzorce a obrázky, ne zdroj. V tabulce jen obrázky.
     fn shows_math(&self, buffer: &Buffer, env: &Env, line: usize) -> bool {
+        let table = self.is_table_row(line);
         self.rendered(line)
             && line < buffer.lines.len()
             && self.marks.get(line).is_some_and(|marks| {
-                let math = env.blocks.contains(MATH_LANGUAGE) && !marks.math.is_empty();
+                let math = !table && env.blocks.contains(MATH_LANGUAGE) && !marks.math.is_empty();
                 let images = env.images.is_some() && !marks.images.is_empty();
                 // Řádek se vzorci tabulky (`<!-- TBLFM: … $2*$3 -->`) je skrytý, `$` v něm
                 // nejsou matematika (#213).
-                (math || images)
-                    && marks.block.is_none()
-                    && (marks.table.is_none() || self.tables_off)
-                    && !marks.table_formula
+                (math || images) && marks.block.is_none() && !marks.table_formula
             })
     }
 
@@ -103,6 +117,10 @@ impl Styler {
         }
         let mut changed = false;
         for line in pending {
+            // Řádky tabulek zarovnala tabulka, i s obrázky v buňkách.
+            if self.is_table_row(line) {
+                continue;
+            }
             changed |= self.align_math_line(buffer, fs, env, line);
         }
         // Řádky se při zarovnání samy zapsaly mezi čekající.
@@ -110,7 +128,7 @@ impl Styler {
         changed
     }
 
-    fn align_math_line(
+    pub(super) fn align_math_line(
         &mut self,
         buffer: &mut Buffer,
         fs: &mut FontSystem,
@@ -129,10 +147,20 @@ impl Styler {
                         && range.end <= segment.range.end
                 })
             };
+            let table = self.is_table_row(line);
+            // Obrázek v buňce tabulky je menší, aby tabulka zůstala čitelná.
+            let view = if table {
+                iced::Size::new(
+                    env.view.width * TABLE_IMAGE_WIDTH,
+                    TABLE_IMAGE_HEIGHT * env.size,
+                )
+            } else {
+                env.view
+            };
             let maths = marks
                 .math
                 .iter()
-                .filter(|_| env.blocks.contains(MATH_LANGUAGE))
+                .filter(|_| !table && env.blocks.contains(MATH_LANGUAGE))
                 .filter(|math| !in_comment(&math.range))
                 .filter_map(|math| {
                     let (width, height) =
@@ -151,7 +179,7 @@ impl Styler {
                 .filter(|image| !in_comment(&image.range))
                 .filter_map(|image| {
                     let loaded = env.images.as_ref()?.get(&image.embed.target)?;
-                    let size = images::display_size(&image.embed, &loaded, env.view);
+                    let size = images::display_size(&image.embed, &loaded, view);
                     Some(InlineMath {
                         range: image.range.clone(),
                         body: InlineBody::Image(loaded),
