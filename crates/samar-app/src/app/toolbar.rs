@@ -151,9 +151,27 @@ impl Samar {
         active: bool,
         tip: &str,
     ) -> Element<'_, Message> {
+        self.tool_button_enabled(face, action, active, tip, true)
+    }
+
+    /// Tlačítko lišty; neaktivní je tlumené a na klik nereaguje (UX-60).
+    fn tool_button_enabled(
+        &self,
+        face: Face,
+        action: BarAction,
+        active: bool,
+        tip: &str,
+        enabled: bool,
+    ) -> Element<'_, Message> {
         let colors = &self.theme.colors;
         let side = self.tool_size();
-        let fg = style::color(if active { colors.accent } else { colors.fg });
+        let fg = style::color(if !enabled {
+            colors.muted
+        } else if active {
+            colors.accent
+        } else {
+            colors.fg
+        });
         let content: Element<'_, Message> = match face {
             Face::Icon(icon) => icons::glyph(icon, fg, (side * 0.62).round()),
             Face::Text(label) => {
@@ -176,14 +194,18 @@ impl Samar {
         let theme = self.theme.clone();
         let pressable: Element<'_, Message> = if self.touch_ui() {
             // Dotyk: reakce už na položení prstu, editor si fokus nechá (viz touch_bar).
-            mouse_area(cell)
-                .on_press(Message::Bar(action))
-                .interaction(iced::mouse::Interaction::Pointer)
-                .into()
+            let area = mouse_area(cell);
+            if enabled {
+                area.on_press(Message::Bar(action))
+                    .interaction(iced::mouse::Interaction::Pointer)
+                    .into()
+            } else {
+                area.into()
+            }
         } else {
             button(cell)
                 .padding(0)
-                .on_press(Message::Bar(action))
+                .on_press_maybe(enabled.then_some(Message::Bar(action)))
                 .style(move |_, status| {
                     let mut style = style::flat_button(&theme, active, status);
                     if matches!(status, button::Status::Hovered | button::Status::Pressed) {
@@ -351,14 +373,17 @@ impl Samar {
         self.toolbar_frame(bar.into())
     }
 
-    /// Editační lišta pod editorem v širokém okně; jen když jde psát do otevřené poznámky.
+    /// Editační lišta pod editorem v širokém okně. Stojí pořád na svém místě, aby se rozložení
+    /// pod ní (stavový řádek) neposouvalo; když nejde psát do otevřené poznámky (fokus ve
+    /// stromu, panelu, pohled místo poznámky), jsou tlačítka jen neaktivní (UX-60).
     pub(crate) fn edit_toolbar_view(&self) -> Option<Element<'_, Message>> {
-        if !self.module_on(EDIT_TOOLBAR) || !self.can_edit_from_bar() {
+        if !self.module_on(EDIT_TOOLBAR) || self.workspace.is_none() {
             return None;
         }
+        let enabled = self.can_edit_from_bar();
         let mut bar = row![].spacing(2).align_y(Alignment::Center);
         for (face, action, tip) in self.edit_tools() {
-            bar = bar.push(self.tool_button(face, action, false, tip));
+            bar = bar.push(self.tool_button_enabled(face, action, false, tip, enabled));
         }
         Some(self.toolbar_frame(bar.wrap().into()))
     }
@@ -590,6 +615,16 @@ mod tests {
         }));
         assert!(!app.toolbar_shown());
         assert!(app.edit_toolbar_view().is_none());
+    }
+
+    #[test]
+    fn the_edit_bar_stays_in_place_when_the_editor_loses_focus() {
+        let (_dir, mut app) = with_note("A");
+        assert!(app.can_edit_from_bar());
+        let _ = app.update(Message::FocusTree);
+        // Fokus ve stromu: tlačítka nejdou použít, ale lišta drží své místo (UX-60).
+        assert!(!app.can_edit_from_bar());
+        assert!(app.edit_toolbar_view().is_some());
     }
 
     fn has_table_button(app: &Samar) -> bool {
