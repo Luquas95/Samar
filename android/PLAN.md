@@ -587,6 +587,26 @@ Hledání v Nastavení neexistovalo ani předtím.
     velikostí písmen (i po restartu aplikace, kdy se vault otevře rovnou ze stromu).
 14. **Konec stromu**: poslední řádek dlouhého stromu jde odrolovat nad tlačítko Nová poznámka.
 
+#### Opravy po testu na tabletu (2026-12-20)
+
+Opraveno v kódu, **na tabletu zatím neověřeno**: APK je na tabletu nainstalované, ale v popředí
+byla po celou dobu jiná aplikace, takže test nezačal.
+
+1. **„Vrátit“ po smazání složky**: hláška psala „… v koši není“, protože výpis `.samar/trash`
+   zná jen soubory. Jádro (`deleted::find`) teď najde i smazanou složku (při více smazáních tu
+   poslední) a obnoví ji celou. Když na jejím místě mezitím něco vzniklo, nic se nepřepíše:
+   složka se obnoví pod volným názvem („Složka 1“) a hláška to řekne. Ověřit: smazat složku
+   s podsložkou a soubory v `Hloubka/`, „Vrátit“, vše zpět.
+2. **Tabulka za položkou seznamu**: na prázdném řádku hned pod textem se teď před tabulku vloží
+   prázdný řádek (za ní už byl). Desktop neodděloval ani text pod tabulkou, opraveno taky.
+   Ověřit: úkol, Enter dvakrát, Tabulka, ve čtení je tabulka samostatně.
+3. **„Nová složka“ ve výběru vaultu**: obrys v barvě akcentu jako text (obrys `muted` vypadal
+   neaktivně).
+4. **Hláška „Vrátit“ po přesunu**: přesun četl celý vault dvakrát (náhled a provedení). Provede
+   se teď plán z náhledu, jako na desktopu, a `apply_plan` ověří, že se přepisované poznámky
+   mezitím nezměnily. Index se dál srovná ještě před hláškou (procházení vaultu). Ověřit
+   rychlost na velkém vaultu.
+
 ## Funkce desktopu × Android
 
 Stav kódu na větvi k 2026-12-18. **Hotovo** = funkce je v aplikaci pro Android; položky

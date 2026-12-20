@@ -3,6 +3,7 @@
 package io.github.luquas95.samar.ui.vault
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -312,7 +314,14 @@ private fun FolderBrowser(state: VaultPickerUiState, viewModel: VaultPickerViewM
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedButton(onClick = viewModel::showNewFolder, modifier = Modifier.heightIn(min = TouchTarget)) {
+            // Obrys v barvě akcentu jako text: s obrysem `muted` (výchozí `outline`) tlačítko vedle
+            // plného „Otevřít … jako vault“ vypadalo neaktivní.
+            OutlinedButton(
+                onClick = viewModel::showNewFolder,
+                modifier = Modifier.heightIn(min = TouchTarget),
+                border = BorderStroke(1.dp, palette.accent),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.accent),
+            ) {
                 Icon(VaultIcons.NewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.vault_action_new_folder), maxLines = 1)

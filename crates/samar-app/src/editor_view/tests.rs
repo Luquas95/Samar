@@ -1980,6 +1980,29 @@ fn insert_table_puts_the_cursor_into_the_header() {
 }
 
 #[test]
+fn an_inserted_table_is_separated_from_a_list_item_and_following_text() {
+    // Prázdný řádek hned pod úkolem: tabulka se od úkolu oddělí prázdným řádkem.
+    let mut state = live("- [ ] úkol\n\ndál");
+    state.apply(Action::Move(Motion::Down, false));
+    state.insert_table();
+    assert_eq!(
+        state.editor().text(),
+        "- [ ] úkol\n\n|     |     |\n| --- | --- |\n|     |     |\n\ndál"
+    );
+    assert_eq!(state.editor().cursor().line, 2);
+    assert_eq!(state.editor().cursor().column, 2);
+
+    // Z řádku s textem: prázdný řádek před tabulkou i za ní, když pod ní pokračuje text.
+    let mut state = live("- [ ] úkol\ndál");
+    state.insert_table();
+    assert_eq!(
+        state.editor().text(),
+        "- [ ] úkol\n\n|     |     |\n| --- | --- |\n|     |     |\n\ndál"
+    );
+    assert_eq!(state.editor().cursor().line, 2);
+}
+
+#[test]
 fn reading_mode_renders_tables_and_ignores_table_keys() {
     let mut state = live(TABLE);
     state.set_mode(EditorMode::Reading);

@@ -141,10 +141,12 @@ class FakeVault(override val root: String = "/storage/emulated/0/projekty") : Va
         call("restoreTrashed")
         val (removedFiles, removedFolders) =
             trashed.remove(path) ?: throw SamarException(ErrorCode.NOT_FOUND, "„$path“ v koši není.")
-        if (path in files || path in folders) throw SamarException(ErrorCode.ALREADY_EXISTS, "$path už existuje.")
-        folders += removedFolders + VaultPaths.ancestors(path)
-        files.putAll(removedFiles)
-        return path
+        // Jako jádro: obsazené místo = volné jméno („Složka 1“), nic se nepřepíše.
+        val target = if (path in files || path in folders) "$path 1" else path
+        val moved = { p: String -> target + p.removePrefix(path) }
+        folders += removedFolders.map(moved) + VaultPaths.ancestors(target)
+        removedFiles.forEach { (p, text) -> files[moved(p)] = text }
+        return target
     }
 
     override suspend fun readNote(path: String): NoteContent {

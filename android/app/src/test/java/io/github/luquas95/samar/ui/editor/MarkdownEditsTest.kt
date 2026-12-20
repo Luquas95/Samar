@@ -304,6 +304,21 @@ class MarkdownEditsTest {
     }
 
     @Test
+    fun tableOnEmptyLineRightAfterListItemIsSeparated() {
+        val text = "- [ ] úkol\n\ndál"
+        val change = insertTable(text, text.indexOf("\n") + 1, "S")
+        assertEquals("- [ ] úkol\n\n| S 1 | S 2 |\n| --- | --- |\n|  |  |\n\ndál", change.applyTo(text))
+        assertEquals("S 1", change.applyTo(text).substring(change.selectionStart, change.selectionEnd))
+    }
+
+    @Test
+    fun tableOnEmptyLineAfterBlankLineAddsNothingBefore() {
+        val text = "úkol\n\n"
+        val change = insertTable(text, text.length, "S")
+        assertEquals("úkol\n\n| S 1 | S 2 |\n| --- | --- |\n|  |  |", change.applyTo(text))
+    }
+
+    @Test
     fun tableBeforeTextKeepsItSeparate() {
         val text = "\nnext"
         val result = insertTable(text, 0, "S").applyTo(text)
