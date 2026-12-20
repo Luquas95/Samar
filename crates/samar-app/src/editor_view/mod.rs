@@ -28,7 +28,7 @@ pub use state::{Action, EditorState, Motion, ScriptHit, TabState, TaskRequest, T
 pub(crate) use syntax::{ScriptResults, ScriptView};
 pub use syntax::{SyntaxColors, TokenColors};
 pub use tiles::{configure as configure_tiles, default_dir as tiles_dir};
-pub use widget::{Colors, editor, format_key};
+pub use widget::{Colors, editor};
 
 #[cfg(test)]
 mod tests;

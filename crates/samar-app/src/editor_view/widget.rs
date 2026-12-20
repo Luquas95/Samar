@@ -1402,7 +1402,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 ..
             }) if local.focused => {
                 local.shift = modifiers.shift();
-                let key = &format_key(key, modified_key, physical_key, *modifiers);
+                let key =
+                    &crate::app::keys::shortcut_key(key, modified_key, physical_key, *modifiers);
                 // Otevřená nabídka doplňování si bere navigační klávesy; app je zpracuje sama.
                 if self.state.intercepts_keys()
                     && matches!(
@@ -1745,56 +1746,6 @@ enum Shortcut {
     PastePlain,
 }
 
-/// Převede stisk klávesy na akci; `clipboard` obslouží zkratky se schránkou.
-/// Klávesa pro zkratky formátování (Alt+Shift+1–4 a Alt+Shift+-) nezávisle na rozložení: na české
-/// klávesnici číslice vyžadují Shift, takže logická klávesa je jiný znak. Číslici proto
-/// určuje fyzická klávesa, pomlčku znak. Ostatní klávesy se vrací beze změny.
-pub fn format_key(
-    key: &Key,
-    modified_key: &Key,
-    physical: &keyboard::key::Physical,
-    modifiers: keyboard::Modifiers,
-) -> Key {
-    use keyboard::key::{Code, Physical};
-    // Ctrl+číslice podle fyzické klávesy: na české klávesnici je v řadě číslic `+ ě š č…`
-    // a Ctrl+1…6 (nadpisy) nebo Ctrl+0 (zoom) by jinak nefungovaly (UX-05).
-    if modifiers.control() && !modifiers.alt() {
-        let digit = match physical {
-            Physical::Code(Code::Digit0) => Some("0"),
-            Physical::Code(Code::Digit1) => Some("1"),
-            Physical::Code(Code::Digit2) => Some("2"),
-            Physical::Code(Code::Digit3) => Some("3"),
-            Physical::Code(Code::Digit4) => Some("4"),
-            Physical::Code(Code::Digit5) => Some("5"),
-            Physical::Code(Code::Digit6) => Some("6"),
-            Physical::Code(Code::Digit7) => Some("7"),
-            Physical::Code(Code::Digit8) => Some("8"),
-            Physical::Code(Code::Digit9) => Some("9"),
-            _ => None,
-        };
-        return digit.map_or_else(|| key.clone(), |digit| Key::Character(digit.into()));
-    }
-    if !(modifiers.alt() && modifiers.shift() && !modifiers.control()) {
-        return key.clone();
-    }
-    let digit = match physical {
-        Physical::Code(Code::Digit1 | Code::Numpad1) => Some("1"),
-        Physical::Code(Code::Digit2 | Code::Numpad2) => Some("2"),
-        Physical::Code(Code::Digit3 | Code::Numpad3) => Some("3"),
-        Physical::Code(Code::Digit4 | Code::Numpad4) => Some("4"),
-        _ => None,
-    };
-    if let Some(digit) = digit {
-        return Key::Character(digit.into());
-    }
-    let minus = |key: &Key| matches!(key, Key::Character(c) if c.as_str() == "-");
-    if minus(key) || minus(modified_key) || matches!(physical, Physical::Code(Code::NumpadSubtract))
-    {
-        return Key::Character("-".into());
-    }
-    key.clone()
-}
-
 /// Akce pro hotový text z IME. Nový řádek je `Newline` jako u klávesy Enter (pokračování seznamu)
 /// a samotný tabulátor `Indent` jako klávesa Tab: softwarová klávesnice na Androidu posílá obě
 /// klávesy jako text (ADR 0042).
@@ -1814,6 +1765,7 @@ fn commit_actions(text: &str) -> Vec<Action> {
     actions
 }
 
+/// Převede stisk klávesy na akci; `clipboard` obslouží zkratky se schránkou.
 fn key_action(
     key: &Key,
     modifiers: keyboard::Modifiers,
@@ -1858,7 +1810,8 @@ fn key_action(
         };
     }
 
-    // Alt+Shift+1–4 a Alt+Shift+- jsou zkratky formátování, ne psaní.
+    // Alt+Shift+1–4 a Alt+Shift+- nejsou psaní: dřívější výchozí zkratky zvýraznění, které může
+    // mít uživatel v `[keys]` (Alt+Shift na Linuxu přepíná rozložení, proto jsou teď Ctrl+Alt).
     if modifiers.alt()
         && modifiers.shift()
         && matches!(key, Key::Character(c) if matches!(c.as_str(), "1" | "2" | "3" | "4" | "-"))
