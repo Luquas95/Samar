@@ -295,7 +295,8 @@ impl Default for Local {
     fn default() -> Self {
         // Editor je jediný vstupní prvek, takže píše hned po startu.
         Self {
-            remote_images: super::remote::generation(),
+            remote_images: super::remote::generation()
+                .wrapping_add(super::images::svg_generation()),
             focused: true,
             dragging: false,
             last_click: None,
@@ -1123,13 +1124,15 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                     publish(shell, Action::Resize(text_area));
                 }
                 // Obrázek z internetu se stáhl: sazba se přepočítá, aby se ukázal.
-                let generation = super::remote::generation();
+                // Stejně po dokončení SVG vykresleného na pozadí.
+                let generation =
+                    super::remote::generation().wrapping_add(super::images::svg_generation());
                 if generation != local.remote_images {
                     local.remote_images = generation;
                     publish(shell, Action::RefreshImages);
                 }
                 // Dlaždice map a obrázky se stahují na pozadí: do dokončení se kreslí znovu.
-                if super::tiles::busy() || super::remote::busy() {
+                if super::tiles::busy() || super::remote::busy() || super::images::svg_busy() {
                     shell.request_redraw_at(*now + std::time::Duration::from_millis(200));
                 }
                 if local.focused && !self.state.is_suspended() && self.state.is_editable() {

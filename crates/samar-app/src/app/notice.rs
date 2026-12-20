@@ -78,7 +78,7 @@ impl Samar {
         match result {
             Ok(restored) => {
                 self.inform(format!("Obnoveno: {restored}"));
-                self.tree_cursor = Some(restored);
+                self.tree_cursor_to_restored(&restored);
             }
             Err(error) => {
                 self.info = None;

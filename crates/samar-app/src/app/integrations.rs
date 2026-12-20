@@ -492,6 +492,19 @@ impl Samar {
     pub(super) fn jira_refresh(&mut self) {
         self.integ.jira.borrow_mut().cache.clear();
         self.scripts.forget_language("jira");
+        // Bez hlášky by příkaz mimo poznámku s blokem nic neřekl (UX-61).
+        let open_note = self
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.note().is_some());
+        let has_block = open_note && has_fenced_block(&self.editor.editor().text(), "jira");
+        self.inform(if has_block {
+            "Bloky jira se načítají znovu."
+        } else if open_note {
+            "Otevřená poznámka nemá blok jira. Ostatní poznámky načtou bloky znovu při otevření."
+        } else {
+            "Není otevřená poznámka. Bloky jira se načtou znovu při otevření poznámky."
+        });
     }
 
     // ---- Zprávy ------------------------------------------------------------------------
@@ -557,6 +570,18 @@ impl Samar {
 
 /// Zapíše poznámku do vaultu a nikdy nejde přes symbolický odkaz: žádný existující předek cesty ani
 /// cíl nesmí být symlink a složka musí po vytvoření ležet uvnitř vaultu.
+/// Obsahuje text blok kódu v jazyce `language` (```` ```jira ```` nebo `~~~jira`)?
+fn has_fenced_block(text: &str, language: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim_start();
+        let rest = line
+            .strip_prefix("```")
+            .or_else(|| line.strip_prefix("~~~"))
+            .map(|rest| rest.trim_start_matches(['`', '~']).trim());
+        rest.is_some_and(|rest| rest.split_whitespace().next() == Some(language))
+    })
+}
+
 fn write_media_note(vault: &samar_core::Vault, target: &str, text: &str) -> Result<(), String> {
     let absolute = vault.resolve_note(target).map_err(|e| e.to_string())?;
     for ancestor in absolute.ancestors() {
@@ -571,11 +596,11 @@ fn write_media_note(vault: &samar_core::Vault, target: &str, text: &str) -> Resu
         }
     }
     if let Some(parent) = absolute.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(parent).map_err(samar_core::io_text)?;
     }
     // Znovu po vytvoření složek: kanonická cesta rodiče musí ležet ve vaultu.
     let absolute = vault.resolve_note(target).map_err(|e| e.to_string())?;
-    samar_core::write_atomic(&absolute, text.as_bytes()).map_err(|e| e.to_string())
+    samar_core::write_atomic(&absolute, text.as_bytes()).map_err(samar_core::io_text)
 }
 
 fn loading_view() -> ScriptView {
@@ -610,6 +635,24 @@ mod tests {
         assert!(app.integ.jira.borrow().queue.is_empty());
         let bad = app.jira_view("key: nic");
         assert!(bad.error.is_some());
+    }
+
+    #[test]
+    fn jira_refresh_says_when_the_note_has_no_jira_block() {
+        assert!(has_fenced_block("a\n```jira\nkey: A-1\n```", "jira"));
+        assert!(has_fenced_block("~~~ jira\n~~~", "jira"));
+        assert!(!has_fenced_block("```jirax\n```\njira", "jira"));
+        let (_dir, mut app) = open();
+        app.open_note("a.md");
+        let _ = app.update(Message::JiraRefresh);
+        assert!(
+            app.message().contains("nemá blok jira"),
+            "{}",
+            app.message()
+        );
+        app.editor.replace_text("```jira\nkey: A-1\n```\n");
+        let _ = app.update(Message::JiraRefresh);
+        assert_eq!(app.message(), "Bloky jira se načítají znovu.");
     }
 
     #[test]

@@ -79,7 +79,7 @@ impl Host for VaultHost {
             .resolve(&format!("{SCRIPTS_FOLDER}/{name}"))
             .map_err(|e| e.to_string())?;
         // Symbolický odkaz by mohl vést mimo vault.
-        let root = std::fs::canonicalize(self.vault.root()).map_err(|e| e.to_string())?;
+        let root = std::fs::canonicalize(self.vault.root()).map_err(samar_core::io_text)?;
         let real = std::fs::canonicalize(&path).map_err(|_| missing())?;
         let link = std::fs::symlink_metadata(&path).map_err(|_| missing())?;
         if link.file_type().is_symlink() || !real.starts_with(root) {
@@ -157,7 +157,12 @@ fn view_of(output: BlockOutput, open: Option<usize>) -> ScriptView {
             (Some(line), None) => format!("Chyba na řádku {line} bloku: "),
             (None, _) => "Chyba skriptu: ".to_owned(),
         };
-        format!("{place}{}", error.message)
+        // Český popis druhu chyby; text interpretu na dalším řádku v uvozovkách (UX-59), aby se
+        // dlouhá hláška neořízla.
+        match error.kind_cs() {
+            Some(kind) => format!("{place}{kind}.\nInterpret hlásí: „{}“", error.message),
+            None => format!("{place}{}", error.message),
+        }
     });
     let note =
         (output.nodes.is_empty() && error.is_none()).then(|| "Skript nic nevypsal.".to_owned());
@@ -596,7 +601,10 @@ mod tests {
         let out = rows(&app);
         assert_eq!(out[0], "a");
         assert!(
-            out[1].starts_with("Chyba na řádku 2 bloku (4. řádek poznámky): ReferenceError"),
+            out[1].starts_with(
+                "Chyba na řádku 2 bloku (4. řádek poznámky): neznámý název (proměnná nebo \
+                 funkce neexistuje).\nInterpret hlásí: „ReferenceError"
+            ),
             "{out:?}"
         );
 
