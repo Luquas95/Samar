@@ -195,7 +195,11 @@ impl Samar {
             .into()
         };
 
-        let title = samar_template::format_date(month.and_time(NaiveTime::MIN), "MMMM YYYY");
+        // Velké písmeno jako v kalendáři Úkolů („Prosinec 2026“, UX-30).
+        let title = capitalize(&samar_template::format_date(
+            month.and_time(NaiveTime::MIN),
+            "MMMM YYYY",
+        ));
         let title_color = if self.calendar.month_note {
             colors.accent
         } else {
@@ -287,6 +291,14 @@ impl Samar {
     }
 }
 
+/// První písmeno velké.
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,6 +307,12 @@ mod tests {
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    #[test]
+    fn month_titles_start_with_a_capital_letter() {
+        assert_eq!(capitalize("červenec 2026"), "Červenec 2026");
+        assert_eq!(capitalize(""), "");
     }
 
     #[test]
