@@ -6,9 +6,9 @@
 //! zdrojem a po dokončení se sazba přepočítá ([`svg_generation`]). Pixely SVG drží cache
 //! načtených obrázků nejvýš do [`SVG_CACHE_BYTES`], nejstarší se zahodí.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,13 +25,139 @@ const MAX_HEIGHT_FACTOR: f32 = 0.8;
 pub(super) const GAP: f32 = 6.0;
 /// SVG, které nešlo vykreslit (nad limity, poškozené), se zkusí znovu nejdřív po této době.
 const SVG_RETRY_AFTER: Duration = Duration::from_secs(30);
-/// Nejvíc bajtů pixelů vykreslených SVG v cache (jeden obrázek má nejvýš 4096² × 4 = 64 MiB).
-const SVG_CACHE_BYTES: usize = 256 * 1024 * 1024;
+/// Nejvíc bajtů pixelů SVG v paměti: vykreslené v cache plus rezervace rozpracovaných
+/// ([`SVG_JOB_BYTES`] na každé). Jeden obrázek má nejvýš 4096² × 4 = 64 MiB.
+const SVG_CACHE_BYTES: usize = 384 * 1024 * 1024;
+/// Rezervace paměti pro jedno rozpracované SVG: nejhorší případ, bitmapa 64 MiB a její
+/// nepředmultiplikovaná kopie.
+const SVG_JOB_BYTES: usize = 2 * 4096 * 4096 * 4;
+/// Nejvíc SVG vykreslovaných najednou; ostatní čekají ve frontě.
+const SVG_WORKERS: usize = 2;
 
 /// SVG, která se právě vykreslují na pozadí.
 static SVG_PENDING: AtomicUsize = AtomicUsize::new(0);
 /// Počet dokončených vykreslení SVG; změna znamená, že se má sazba přepočítat.
 static SVG_GENERATION: AtomicUsize = AtomicUsize::new(0);
+/// Paměť rezervovaná pro rozpracovaná SVG (bajty).
+static SVG_RESERVED: AtomicUsize = AtomicUsize::new(0);
+/// Fronta SVG čekajících na vykreslení a počet běžících pracovních vláken.
+static SVG_QUEUE: Mutex<SvgQueue> = Mutex::new(SvgQueue {
+    jobs: VecDeque::new(),
+    workers: 0,
+});
+
+/// Vykreslení SVG do pixelů (v testech jde podstrčit jiné).
+type Render = fn(&Path) -> Result<LoadedImage, String>;
+
+struct SvgJob {
+    inner: Arc<Inner>,
+    target: String,
+    path: PathBuf,
+    render: Render,
+}
+
+struct SvgQueue {
+    jobs: VecDeque<SvgJob>,
+    workers: usize,
+}
+
+fn svg_queue() -> std::sync::MutexGuard<'static, SvgQueue> {
+    SVG_QUEUE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Dokončení úlohy SVG i při panice nebo zahození (`Drop`): sníží čítač rozpracovaných,
+/// vrátí rezervaci paměti a položku, která nedoběhla, nechá jako neúspěch (obrázek zůstane
+/// zdrojem), aby navždy „nečekala“.
+struct JobGuard {
+    inner: Arc<Inner>,
+    target: String,
+    reserved: usize,
+    finished: bool,
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            eprintln!(
+                "Obrázek {} se nezobrazí: vykreslení SVG selhalo",
+                self.target
+            );
+            let mut cache = self
+                .inner
+                .cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            cache.insert(self.target.clone(), Cached::new(None, 0, SVG_RETRY_AFTER));
+        }
+        SVG_RESERVED.fetch_sub(self.reserved, Ordering::Relaxed);
+        SVG_GENERATION.fetch_add(1, Ordering::Relaxed);
+        SVG_PENDING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Pracovní vlákno: bere úlohy z fronty, dokud nějaké jsou.
+fn svg_worker() {
+    loop {
+        let job = {
+            let mut queue = svg_queue();
+            match queue.jobs.pop_front() {
+                Some(job) => job,
+                None => {
+                    queue.workers -= 1;
+                    return;
+                }
+            }
+        };
+        // Panika v úloze nesmí ukončit vlákno: fronta by se zastavila.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_svg_job(job)));
+    }
+}
+
+fn run_svg_job(job: SvgJob) {
+    SVG_RESERVED.fetch_add(SVG_JOB_BYTES, Ordering::Relaxed);
+    let mut guard = JobGuard {
+        inner: Arc::clone(&job.inner),
+        target: job.target.clone(),
+        reserved: SVG_JOB_BYTES,
+        finished: false,
+    };
+    // Rozpracovaná bitmapa se do rozpočtu započítá před vykreslením: cache uvolní místo.
+    {
+        let mut cache = job
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        trim_svg_cache(&mut cache, "", SVG_RESERVED.load(Ordering::Relaxed));
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (job.render)(&job.path)))
+        .unwrap_or_else(|_| Err("vykreslení SVG selhalo".to_owned()));
+    if let Err(error) = &result {
+        eprintln!("Obrázek {} se nezobrazí: {error}", job.target);
+    }
+    let image = result.ok();
+    // Pixely jsou SVG_SCALE× větší než body, nejvýš 4096 na stranu.
+    let pixels = |side: u32| (side as f32 * SVG_SCALE).min(4096.0) as usize;
+    let bytes = image
+        .as_ref()
+        .map_or(0, |image| pixels(image.width) * pixels(image.height) * 4);
+    let mut cache = job
+        .inner
+        .cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache.insert(
+        job.target.clone(),
+        Cached::new(image, bytes, SVG_RETRY_AFTER),
+    );
+    let reserved = SVG_RESERVED
+        .load(Ordering::Relaxed)
+        .saturating_sub(SVG_JOB_BYTES);
+    trim_svg_cache(&mut cache, &job.target, reserved);
+    guard.finished = true;
+}
 
 /// Vykresluje se nějaké SVG? Editor se pak překresluje, dokud neskončí.
 pub fn svg_busy() -> bool {
@@ -143,44 +269,49 @@ impl ImageLoader {
         image
     }
 
-    /// Vykreslí SVG ve vlákně na pozadí a výsledek uloží do cache (UX bezpečnostní revize #294).
+    /// Zařadí SVG do fronty vykreslení na pozadí (nejvýš [`SVG_WORKERS`] najednou), výsledek
+    /// přijde do cache (bezpečnostní revize PR #294).
     fn render_svg_in_background(&self, target: String, path: PathBuf) {
-        let inner = Arc::clone(&self.inner);
+        self.queue_svg(target, path, load_svg);
+    }
+
+    fn queue_svg(&self, target: String, path: PathBuf, render: Render) {
         SVG_PENDING.fetch_add(1, Ordering::Relaxed);
-        let job = move || {
-            let result = load_svg(&path);
-            if let Err(error) = &result {
-                eprintln!("Obrázek {target} se nezobrazí: {error}");
-            }
-            let image = result.ok();
-            // Pixely jsou SVG_SCALE× větší než body, nejvýš 4096 na stranu.
-            let pixels = |side: u32| (side as f32 * SVG_SCALE).min(4096.0) as usize;
-            let bytes = image
-                .as_ref()
-                .map_or(0, |image| pixels(image.width) * pixels(image.height) * 4);
-            let mut cache = inner
-                .cache
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            cache.insert(target.clone(), Cached::new(image, bytes, SVG_RETRY_AFTER));
-            trim_svg_cache(&mut cache, &target);
-            drop(cache);
-            SVG_GENERATION.fetch_add(1, Ordering::Relaxed);
-            SVG_PENDING.fetch_sub(1, Ordering::Relaxed);
-        };
+        let mut queue = svg_queue();
+        queue.jobs.push_back(SvgJob {
+            inner: Arc::clone(&self.inner),
+            target,
+            path,
+            render,
+        });
+        if queue.workers >= SVG_WORKERS {
+            return;
+        }
+        queue.workers += 1;
         let spawned = std::thread::Builder::new()
             .name("samar-svg".to_owned())
-            .spawn(job);
+            .spawn(svg_worker);
         if spawned.is_err() {
-            SVG_PENDING.fetch_sub(1, Ordering::Relaxed);
+            queue.workers -= 1;
+            if queue.workers == 0 {
+                // Bez vlákna by úlohy čekaly navždy: zůstanou zdrojem.
+                for job in queue.jobs.drain(..) {
+                    drop(JobGuard {
+                        inner: job.inner,
+                        target: job.target,
+                        reserved: 0,
+                        finished: false,
+                    });
+                }
+            }
         }
     }
 }
 
-/// Zahodí nejstarší vykreslená SVG, dokud jejich pixely nepřesahují [`SVG_CACHE_BYTES`];
-/// právě vložené `keep` zůstane.
-fn trim_svg_cache(cache: &mut HashMap<String, Cached>, keep: &str) {
-    let mut total: usize = cache.values().map(|cached| cached.bytes).sum();
+/// Zahodí nejstarší vykreslená SVG, dokud jejich pixely spolu s rezervací `reserved` pro
+/// rozpracovaná SVG nepřesahují [`SVG_CACHE_BYTES`]; právě vložené `keep` zůstane.
+fn trim_svg_cache(cache: &mut HashMap<String, Cached>, keep: &str, reserved: usize) {
+    let mut total: usize = cache.values().map(|cached| cached.bytes).sum::<usize>() + reserved;
     while total > SVG_CACHE_BYTES {
         let oldest = cache
             .iter()
@@ -196,7 +327,7 @@ fn trim_svg_cache(cache: &mut HashMap<String, Cached>, keep: &str) {
     }
 }
 
-fn is_svg(path: &std::path::Path) -> bool {
+fn is_svg(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
@@ -207,7 +338,7 @@ const SVG_SCALE: f32 = 2.0;
 
 /// Vykreslí SVG do pixelů přes `samar_render::svg` (bez přístupu k jiným souborům a síti,
 /// s limity velikosti a počtu prvků). Chyba je česká hláška.
-fn load_svg(path: &std::path::Path) -> Result<LoadedImage, String> {
+fn load_svg(path: &Path) -> Result<LoadedImage, String> {
     let len = std::fs::metadata(path).map_err(samar_core::io_text)?.len();
     if len > samar_render::svg::MAX_BYTES as u64 {
         return Err("obrázek SVG je příliš velký (víc než 5 MB)".to_owned());
@@ -369,6 +500,70 @@ mod tests {
         assert!(!loader.inner.cache.lock().unwrap()["bomba.svg"].pending);
     }
 
+    fn panics(_: &Path) -> Result<LoadedImage, String> {
+        panic!("zkouška paniky při vykreslení SVG")
+    }
+
+    fn slow(_: &Path) -> Result<LoadedImage, String> {
+        std::thread::sleep(Duration::from_millis(20));
+        Err("pomalé".to_owned())
+    }
+
+    fn pending_entry(loader: &ImageLoader, target: &str) {
+        let mut entry = Cached::new(None, 0, SVG_RETRY_AFTER);
+        entry.pending = true;
+        loader
+            .inner
+            .cache
+            .lock()
+            .unwrap()
+            .insert(target.to_owned(), entry);
+    }
+
+    fn wait_done(loader: &ImageLoader, targets: &[String]) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            let cache = loader.inner.cache.lock().unwrap();
+            if targets
+                .iter()
+                .all(|t| cache.get(t).is_some_and(|c| !c.pending))
+            {
+                return;
+            }
+            drop(cache);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("SVG se nedokreslila");
+    }
+
+    #[test]
+    fn a_panicking_render_leaves_the_source_and_never_hangs() {
+        let loader = ImageLoader::new(|_| None);
+        pending_entry(&loader, "panika.svg");
+        loader.queue_svg("panika.svg".into(), PathBuf::from("panika.svg"), panics);
+        wait_done(&loader, &["panika.svg".to_owned()]);
+        let cache = loader.inner.cache.lock().unwrap();
+        assert!(cache["panika.svg"].image.is_none());
+        drop(cache);
+        // Fronta po panice dál běží.
+        pending_entry(&loader, "dalsi.svg");
+        loader.queue_svg("dalsi.svg".into(), PathBuf::from("dalsi.svg"), slow);
+        wait_done(&loader, &["dalsi.svg".to_owned()]);
+    }
+
+    #[test]
+    fn many_svgs_share_a_bounded_queue() {
+        let loader = ImageLoader::new(|_| None);
+        let targets: Vec<String> = (0..40).map(|i| format!("q{i}.svg")).collect();
+        for target in &targets {
+            pending_entry(&loader, target);
+            loader.queue_svg(target.clone(), PathBuf::from(target), slow);
+            assert!(svg_queue().workers <= SVG_WORKERS);
+        }
+        wait_done(&loader, &targets);
+        assert!(svg_queue().workers <= SVG_WORKERS);
+    }
+
     #[test]
     fn the_svg_cache_drops_the_oldest_pixels_over_its_budget() {
         let mut cache = HashMap::new();
@@ -382,10 +577,13 @@ mod tests {
             "rastr".to_owned(),
             Cached::new(Some(loaded(1, 1)), 0, RETRY_AFTER),
         );
-        trim_svg_cache(&mut cache, "a");
+        trim_svg_cache(&mut cache, "a", 0);
         // „a“ je právě vložené, zahodí se nejstarší z ostatních („b“); rastr zůstává.
         assert!(cache.contains_key("a") && cache.contains_key("c") && cache.contains_key("rastr"));
         assert!(!cache.contains_key("b"));
+        // Rezervace rozpracovaných SVG se počítá do rozpočtu: uvolní místo i po „c“.
+        trim_svg_cache(&mut cache, "a", SVG_JOB_BYTES * 2);
+        assert!(cache.contains_key("a") && !cache.contains_key("c"));
     }
 
     #[test]
