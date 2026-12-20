@@ -10,7 +10,7 @@ import java.text.Normalizer
 data class MarkedText(val text: String, val marks: List<IntRange>)
 
 /**
- * Souvislé úseky z pozic znaků [positions] v [text] (rychlé přepínání). Pozice mimo text se
+ * Souvislé úseky z pozic znaků [positions] v [text] (rychlé otevření). Pozice mimo text se
  * vynechají, sousední se spojí. Znak mimo BMP (dvojice náhradních znaků) se označí celý.
  */
 fun rangesOf(text: String, positions: List<Int>): List<IntRange> {

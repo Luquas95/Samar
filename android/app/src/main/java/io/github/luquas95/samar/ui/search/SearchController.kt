@@ -74,7 +74,7 @@ class SearchController(
     }
 
     /**
-     * Tlačítko Obnovit: nejdřív srovná index s diskem (stejně jako strom při návratu do aplikace
+     * Ruční obnova (tah dolů, Zkusit znovu): nejdřív srovná index s diskem (stejně jako strom při návratu do aplikace
      * a tažení dolů), aby se našly i poznámky založené nebo změněné mimo aplikaci, pak hledá znovu.
      */
     fun refresh() = submit(mutableState.value.query, immediate = true, syncIndex = true)
@@ -93,10 +93,37 @@ class SearchController(
         mutableState.update { it.copy(history = updated) }
     }
 
-    fun clearHistory() {
-        val vault = source() ?: return
+    /** Vymaže poslední hledání; vrátí seznam před vymazáním pro [restoreHistory] (prázdný = nic). */
+    fun clearHistory(): List<String> {
+        val vault = source() ?: return emptyList()
+        val previous = history.recentQueries(vault.root)
         history.saveRecentQueries(vault.root, emptyList())
         mutableState.update { it.copy(history = emptyList()) }
+        return previous
+    }
+
+    /** Akce „Vrátit“ po [clearHistory]: vrátí [previous], dotazy zadané mezitím zůstanou navrchu. */
+    fun restoreHistory(previous: List<String>) {
+        if (previous.isEmpty()) return
+        val vault = source() ?: return
+        val updated = RecentList.restore(history.recentQueries(vault.root), previous, RecentList.MAX_QUERIES)
+        history.saveRecentQueries(vault.root, updated)
+        mutableState.update { it.copy(history = updated) }
+    }
+
+    private var resumed = false
+
+    /**
+     * Návrat na obrazovku (z editoru): výsledky zadaného dotazu se načtou znovu, protože se
+     * poznámky mohly změnit. První volání po otevření obrazovky se přeskočí (hledá `init`).
+     */
+    fun onResume() {
+        if (!resumed) {
+            resumed = true
+            return
+        }
+        val query = mutableState.value.query
+        if (query.trim().length >= MIN_LENGTH) submit(query, immediate = true)
     }
 
     /** Otevře výsledek: zapíše dotaz do historie a dohledá řádek úryvku. */
@@ -125,7 +152,6 @@ class SearchController(
     fun onOpened() {
         mutableState.update { it.copy(open = null) }
     }
-
 
     private fun rememberQuery(query: String) {
         if (query.trim().length < MIN_LENGTH) return
@@ -217,7 +243,11 @@ class SearchViewModel(
 
     fun removeHistory(query: String) = controller.removeHistory(query)
 
-    fun clearHistory() = controller.clearHistory()
+    fun clearHistory(): List<String> = controller.clearHistory()
+
+    fun restoreHistory(previous: List<String>) = controller.restoreHistory(previous)
+
+    fun onResume() = controller.onResume()
 
     fun open(hit: SearchHit) = controller.open(hit)
 

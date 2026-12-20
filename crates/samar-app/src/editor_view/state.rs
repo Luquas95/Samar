@@ -1879,7 +1879,8 @@ impl EditorState {
     }
 
     /// Vloží prázdnou tabulku (2 sloupce, 1 řádek) na prázdný řádek nebo pod aktuální řádek a
-    /// kurzor dá do první buňky záhlaví.
+    /// kurzor dá do první buňky záhlaví. Od textu před i za ní ji oddělí prázdný řádek: jinak by
+    /// se připojila k položce seznamu nad ní a text pod ní by se stal jejím dalším řádkem.
     pub fn insert_table(&mut self) {
         if !self.is_editable() {
             return;
@@ -1889,11 +1890,22 @@ impl EditorState {
         let buffer = self.editor.buffer();
         let start = buffer.line_start(line);
         let end = start + buffer.line_len_chars(line);
-        let empty = buffer.line_text(line).trim().is_empty();
-        let (range, text, caret) = if empty {
-            (start..end, table, start + 2)
+        let filled =
+            |line: usize| line < buffer.len_lines() && !buffer.line_text(line).trim().is_empty();
+        let after = if filled(line + 1) { "\n" } else { "" };
+        let (range, text, caret) = if !filled(line) {
+            let before = if line > 0 && filled(line - 1) {
+                "\n"
+            } else {
+                ""
+            };
+            (
+                start..end,
+                format!("{before}{table}{after}"),
+                start + before.len() + 2,
+            )
         } else {
-            (end..end, format!("\n\n{table}"), end + 4)
+            (end..end, format!("\n\n{table}{after}"), end + 4)
         };
         self.edit(|editor| {
             editor.replace_range(range, &text);

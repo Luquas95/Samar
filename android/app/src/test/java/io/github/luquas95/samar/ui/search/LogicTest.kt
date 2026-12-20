@@ -128,4 +128,12 @@ class RecentListTest {
         assertEquals(listOf("Projekt", "jiné"), RecentList.pushQuery(listOf("projekt", "jiné"), "  Projekt "))
         assertEquals(listOf("x"), RecentList.pushQuery(listOf("x"), "   "))
     }
+
+    @Test
+    fun restoreKeepsNewerOnTopWithoutDuplicates() {
+        assertEquals(listOf("n", "a", "b"), RecentList.restore(listOf("n"), listOf("a", "b"), 5))
+        assertEquals(listOf("b", "a"), RecentList.restore(listOf("b"), listOf("a", "b"), 5))
+        assertEquals(listOf("n", "a"), RecentList.restore(listOf("n"), listOf("a", "b"), 2))
+        assertEquals(listOf("a", "b"), RecentList.restore(emptyList(), listOf("a", "b"), 5))
+    }
 }

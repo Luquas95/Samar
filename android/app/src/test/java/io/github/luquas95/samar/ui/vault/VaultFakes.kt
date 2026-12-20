@@ -124,11 +124,29 @@ class FakeVault(override val root: String = "/storage/emulated/0/projekty") : Va
         return RenameResult(if (updateLinks) linkedFrom[from].orEmpty() else emptyList())
     }
 
+    /** Koš: původní cesta → smazané soubory (s textem) a složky. */
+    val trashed = mutableMapOf<String, Pair<Map<String, String>, Set<String>>>()
+
     override suspend fun trash(path: String) {
         call("trash")
         if (path !in files && path !in folders) throw SamarException(ErrorCode.NOT_FOUND, "$path neexistuje.")
-        files.keys.filter { VaultPaths.isSameOrInside(it, path) }.forEach { files.remove(it) }
-        folders.removeAll(folders.filter { VaultPaths.isSameOrInside(it, path) }.toSet())
+        val removedFiles = files.filterKeys { VaultPaths.isSameOrInside(it, path) }
+        val removedFolders = folders.filter { VaultPaths.isSameOrInside(it, path) }.toSet()
+        removedFiles.keys.forEach { files.remove(it) }
+        folders.removeAll(removedFolders)
+        trashed[path] = removedFiles to removedFolders
+    }
+
+    override suspend fun restoreTrashed(path: String): String {
+        call("restoreTrashed")
+        val (removedFiles, removedFolders) =
+            trashed.remove(path) ?: throw SamarException(ErrorCode.NOT_FOUND, "„$path“ v koši není.")
+        // Jako jádro: obsazené místo = volné jméno („Složka 1“), nic se nepřepíše.
+        val target = if (path in files || path in folders) "$path 1" else path
+        val moved = { p: String -> target + p.removePrefix(path) }
+        folders += removedFolders.map(moved) + VaultPaths.ancestors(target)
+        removedFiles.forEach { (p, text) -> files[moved(p)] = text }
+        return target
     }
 
     override suspend fun readNote(path: String): NoteContent {

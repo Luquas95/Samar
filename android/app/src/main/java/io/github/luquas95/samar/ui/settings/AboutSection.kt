@@ -76,7 +76,7 @@ private const val FONT_LICENSE_ASSET = "licenses/LICENSE-Liberation.txt"
 
 /** Oddíl „O aplikaci“: verze aplikace a jádra, licence. */
 @Composable
-internal fun AboutSection() {
+internal fun AboutSection(header: Boolean = true) {
     val context = LocalContext.current
     val version = remember(context) { appVersion(context) }
     val core by produceState<CoreVersion>(CoreVersion.Loading) {
@@ -91,7 +91,7 @@ internal fun AboutSection() {
     var licenses by rememberSaveable { mutableStateOf(false) }
     var fontLicense by rememberSaveable { mutableStateOf(false) }
 
-    SectionHeader(stringResource(R.string.settings_section_about))
+    if (header) SectionHeader(stringResource(R.string.settings_section_about))
     InfoRow(
         title = stringResource(R.string.settings_about_version),
         value = version ?: stringResource(R.string.settings_about_unknown),

@@ -1,6 +1,7 @@
 package io.github.luquas95.samar.ui.editor
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -9,8 +10,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -36,49 +40,84 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 
-/** Tlačítko lišty: značka (text), popis pro čtečku, cíl nejméně 48 × 48 dp (ADR 0039). */
+/**
+ * Tlačítko lišty: ikona Material ([icon]), nebo značka [label] tam, kde vhodná ikona není
+ * (tag „#“, zvýraznění „==“); popis pro čtečku, cíl nejméně 48 × 48 dp (ADR 0039).
+ */
 private data class ToolSpec(
     val tool: EditorTool,
-    val label: String,
     @StringRes val description: Int,
+    val icon: ImageVector? = null,
+    val label: String = "",
 )
 
-private val TOOLS =
+/** Pořadí podle četnosti použití: nejčastější vlevo, vidět i bez posunu lišty. */
+internal val TOOLBAR_ORDER: List<EditorTool> =
     listOf(
-        ToolSpec(EditorTool.UNDO, "↶", R.string.editor_tool_undo),
-        ToolSpec(EditorTool.REDO, "↷", R.string.editor_tool_redo),
-        ToolSpec(EditorTool.BOLD, "B", R.string.editor_tool_bold),
-        ToolSpec(EditorTool.ITALIC, "I", R.string.editor_tool_italic),
-        ToolSpec(EditorTool.HEADING, "H", R.string.editor_tool_heading),
-        ToolSpec(EditorTool.BULLET, "•", R.string.editor_tool_list),
-        ToolSpec(EditorTool.TASK, "☐", R.string.editor_tool_task),
-        ToolSpec(EditorTool.WIKILINK, "[[ ]]", R.string.editor_tool_link),
-        ToolSpec(EditorTool.TAG, "#", R.string.editor_tool_tag),
-        ToolSpec(EditorTool.CODE, "</>", R.string.editor_tool_code),
-        ToolSpec(EditorTool.TABLE, "▦", R.string.editor_tool_table),
-        ToolSpec(EditorTool.OUTDENT, "⇤", R.string.editor_tool_outdent),
-        ToolSpec(EditorTool.INDENT, "⇥", R.string.editor_tool_indent),
-        ToolSpec(EditorTool.NUMBERED, "1.", R.string.editor_tool_numbered),
-        ToolSpec(EditorTool.STRIKE, "S", R.string.editor_tool_strike),
-        ToolSpec(EditorTool.HIGHLIGHT, "==", R.string.editor_tool_highlight),
-        ToolSpec(EditorTool.MATH, "∑", R.string.editor_tool_math),
+        EditorTool.UNDO,
+        EditorTool.REDO,
+        EditorTool.BOLD,
+        EditorTool.ITALIC,
+        EditorTool.BULLET,
+        EditorTool.TASK,
+        EditorTool.WIKILINK,
+        EditorTool.HEADING,
+        EditorTool.TAG,
+        EditorTool.NUMBERED,
+        EditorTool.INDENT,
+        EditorTool.OUTDENT,
+        EditorTool.STRIKE,
+        EditorTool.HIGHLIGHT,
+        EditorTool.CODE,
+        EditorTool.TABLE,
+        EditorTool.MATH,
     )
 
-/** Lišta nad klávesnicí; vodorovně posuvná, oddělená čarou (žádná šedá plocha). */
+private fun specOf(tool: EditorTool): ToolSpec =
+    when (tool) {
+        EditorTool.UNDO -> ToolSpec(tool, R.string.editor_tool_undo, EditorIcons.Undo)
+        EditorTool.REDO -> ToolSpec(tool, R.string.editor_tool_redo, EditorIcons.Redo)
+        EditorTool.BOLD -> ToolSpec(tool, R.string.editor_tool_bold, EditorIcons.Bold)
+        EditorTool.ITALIC -> ToolSpec(tool, R.string.editor_tool_italic, EditorIcons.Italic)
+        EditorTool.HEADING -> ToolSpec(tool, R.string.editor_tool_heading, EditorIcons.Title)
+        EditorTool.BULLET -> ToolSpec(tool, R.string.editor_tool_list, EditorIcons.Bullet)
+        EditorTool.TASK -> ToolSpec(tool, R.string.editor_tool_task, EditorIcons.Task)
+        EditorTool.WIKILINK -> ToolSpec(tool, R.string.editor_tool_link, EditorIcons.Link)
+        EditorTool.TAG -> ToolSpec(tool, R.string.editor_tool_tag, label = "#")
+        EditorTool.CODE -> ToolSpec(tool, R.string.editor_tool_code, EditorIcons.Code)
+        EditorTool.TABLE -> ToolSpec(tool, R.string.editor_tool_table, EditorIcons.Table)
+        EditorTool.OUTDENT -> ToolSpec(tool, R.string.editor_tool_outdent, EditorIcons.Outdent)
+        EditorTool.INDENT -> ToolSpec(tool, R.string.editor_tool_indent, EditorIcons.Indent)
+        EditorTool.NUMBERED -> ToolSpec(tool, R.string.editor_tool_numbered, EditorIcons.Numbered)
+        EditorTool.STRIKE -> ToolSpec(tool, R.string.editor_tool_strike, EditorIcons.Strike)
+        EditorTool.HIGHLIGHT -> ToolSpec(tool, R.string.editor_tool_highlight, label = "==")
+        EditorTool.MATH -> ToolSpec(tool, R.string.editor_tool_math, EditorIcons.Functions)
+    }
+
+private val TOOLS: List<ToolSpec> by lazy { TOOLBAR_ORDER.map(::specOf) }
+
+/** Šířka přechodu na okraji lišty, který naznačuje, že jde posunout. */
+private val FadeWidth = 32.dp
+
+/**
+ * Lišta nad klávesnicí; vodorovně posuvná, oddělená čarou (žádná šedá plocha). Když přetéká,
+ * okraj, za kterým jsou další tlačítka, slábne do pozadí.
+ */
 @Composable
 internal fun EditorToolbar(
     canUndo: Boolean,
@@ -90,54 +129,77 @@ internal fun EditorToolbar(
 ) {
     val palette = LocalSamarPalette.current
     val toolbarDescription = stringResource(R.string.editor_toolbar_description)
+    val scroll = rememberScrollState()
     Column(modifier = modifier.fillMaxWidth()) {
         HorizontalDivider(color = palette.border)
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .semantics { contentDescription = toolbarDescription },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            for (spec in TOOLS) {
-                if (spec.tool in hidden) continue
-                val enabled =
-                    when (spec.tool) {
-                        EditorTool.UNDO -> canUndo
-                        EditorTool.REDO -> canRedo
-                        else -> true
-                    }
-                ToolButton(spec, enabled) { onTool(spec.tool) }
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(scroll)
+                        .semantics { contentDescription = toolbarDescription },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (spec in TOOLS) {
+                    if (spec.tool in hidden) continue
+                    val enabled =
+                        when (spec.tool) {
+                            EditorTool.UNDO -> canUndo
+                            EditorTool.REDO -> canRedo
+                            else -> true
+                        }
+                    ToolButton(spec, enabled) { onTool(spec.tool) }
+                }
+            }
+            if (scroll.canScrollForward) {
+                EdgeFade(palette.bg, toEnd = true, modifier = Modifier.align(Alignment.CenterEnd))
+            }
+            if (scroll.canScrollBackward) {
+                EdgeFade(palette.bg, toEnd = false, modifier = Modifier.align(Alignment.CenterStart))
             }
         }
     }
+}
+
+/** Přechod z průhledné do [background] u okraje lišty (jen kresba, klepnutí propouští). */
+@Composable
+private fun EdgeFade(background: Color, toEnd: Boolean, modifier: Modifier = Modifier) {
+    val colors = if (toEnd) listOf(Color.Transparent, background) else listOf(background, Color.Transparent)
+    Box(
+        modifier =
+            modifier
+                .width(FadeWidth)
+                .height(48.dp)
+                .background(Brush.horizontalGradient(colors)),
+    )
 }
 
 @Composable
 private fun ToolButton(spec: ToolSpec, enabled: Boolean, onClick: () -> Unit) {
     val palette = LocalSamarPalette.current
     val description = stringResource(spec.description)
+    // Neaktivní (nejde vrátit/zopakovat) výrazně slabší než aktivní: `muted` a poloviční průhlednost.
+    val color = if (enabled) palette.fg else palette.muted.copy(alpha = 0.5f)
     Box(
         modifier =
             Modifier
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 .clickable(enabled = enabled, role = Role.Button, onClickLabel = description, onClick = onClick)
                 .semantics { contentDescription = description }
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = spec.label,
-            color = if (enabled) palette.fg else palette.muted,
-            style =
-                MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = if (spec.tool == EditorTool.BOLD) FontWeight.Bold else FontWeight.Medium,
-                    fontStyle = if (spec.tool == EditorTool.ITALIC) FontStyle.Italic else FontStyle.Normal,
-                    textDecoration = if (spec.tool == EditorTool.STRIKE) TextDecoration.LineThrough else TextDecoration.None,
-                    fontFamily = if (spec.tool == EditorTool.CODE || spec.tool == EditorTool.WIKILINK) FontFamily.Monospace else null,
-                ),
-        )
+        val icon = spec.icon
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+        } else {
+            Text(
+                text = spec.label,
+                color = color,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace),
+            )
+        }
     }
 }
 

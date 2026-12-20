@@ -12,6 +12,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,7 +34,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.SwitchHit
 
-/** Rychlé přepínání: fuzzy hledání poznámky podle cesty, prázdný dotaz = nedávné poznámky. */
+/** Rychlé otevření: fuzzy hledání poznámky podle cesty, prázdný dotaz = nedávné poznámky. */
 @Composable
 internal fun QuickSwitchScreen(
     viewModel: QuickSwitchViewModel,
@@ -56,7 +58,14 @@ internal fun QuickSwitchScreen(
         onOpen(path)
     }
 
-    SearchScaffold(title = stringResource(R.string.search_title_quick_switch), onBack = onBack) { padding ->
+    val snackbar = remember { SnackbarHostState() }
+    val clearRecent = rememberClearWithUndo(snackbar, viewModel::clearRecent, viewModel::restoreRecent)
+
+    SearchScaffold(
+        title = stringResource(R.string.search_title_quick_switch),
+        onBack = onBack,
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
         CenteredColumn(modifier = Modifier.screenContent(padding)) {
             Column(modifier = Modifier.fillMaxSize()) {
                 QueryField(
@@ -75,7 +84,7 @@ internal fun QuickSwitchScreen(
                     state = state,
                     onOpen = open,
                     onRemoveRecent = viewModel::removeRecent,
-                    onClearRecent = viewModel::clearRecent,
+                    onClearRecent = clearRecent,
                     onRetry = viewModel::refresh,
                 )
             }

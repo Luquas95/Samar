@@ -8,7 +8,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
 /**
- * Naposledy otevřené poznámky (rychlé přepínání) a poslední dotazy (hledání), zvlášť pro každý
+ * Naposledy otevřené poznámky (rychlé otevření) a poslední dotazy (hledání), zvlášť pro každý
  * vault. Seznamy jsou seřazené od nejnovějšího.
  */
 interface HistoryStore {
@@ -31,6 +31,13 @@ object RecentList {
         if (item.isBlank()) return list.take(max)
         return (listOf(item) + list.filter { it != item }).take(max)
     }
+
+    /**
+     * Vrácení vymazané historie (akce „Vrátit“ v hlášce): [previous] = seznam před vymazáním,
+     * [current] = co přibylo mezitím (zůstane navrchu). Bez duplicit, nejvýš [max] položek.
+     */
+    fun restore(current: List<String>, previous: List<String>, max: Int): List<String> =
+        (current + previous.filter { it !in current }).take(max)
 
     /** Dotaz se porovnává bez okrajových mezer a bez ohledu na velikost písmen. */
     fun pushQuery(list: List<String>, query: String, max: Int = MAX_QUERIES): List<String> {
@@ -88,7 +95,7 @@ class PrefsHistoryStore(context: Context) : HistoryStore {
 
 /**
  * Zapíše poznámku [path] vaultu [root] mezi naposledy otevřené. Mohou ho volat i jiné balíky
- * (editor při otevření poznámky), aby rychlé přepínání ukazovalo skutečně poslední poznámky.
+ * (editor při otevření poznámky), aby rychlé otevření ukazovalo skutečně poslední poznámky.
  */
 fun recordRecentNote(context: Context, root: String, path: String) {
     val store = PrefsHistoryStore(context)

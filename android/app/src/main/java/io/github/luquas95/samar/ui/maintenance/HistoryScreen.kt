@@ -253,12 +253,22 @@ private fun DiffList(diff: List<DiffLine>) {
     val rows = remember(diff, expanded) { foldDiff(diff, context = DIFF_CONTEXT, expanded = expanded) }
     val mono = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
     Column(modifier = Modifier.fillMaxSize()) {
-        Text(
-            stringResource(R.string.maintenance_diff_legend),
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.muted,
+        // Legenda v barvách řádků rozdílu (UDR-1): odebrané `error`, přidané `accent`.
+        Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                stringResource(R.string.maintenance_diff_legend_removed),
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.error,
+            )
+            Text(
+                stringResource(R.string.maintenance_diff_legend_added),
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.accent,
+            )
+        }
         LazyColumn(modifier = Modifier.fillMaxSize().horizontalScroll(horizontal).padding(vertical = 4.dp)) {
             items(rows, key = { it.key }, contentType = { if (it is DiffRow.Folded) 1 else 0 }) { row ->
                 when (row) {

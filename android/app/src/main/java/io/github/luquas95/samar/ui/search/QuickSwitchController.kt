@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-/** Stav rychlého přepínání. Prázdný dotaz ukazuje [recent], jinak [hits]. */
+/** Stav rychlého otevření. Prázdný dotaz ukazuje [recent], jinak [hits]. */
 data class QuickSwitchState(
     val query: String = "",
     val loading: Boolean = false,
@@ -27,7 +27,7 @@ data class QuickSwitchState(
 }
 
 /**
- * Logika rychlého přepínání (fuzzy podle cesty). Dotaz se posílá jádru po [debounceMillis]
+ * Logika rychlého otevření (fuzzy podle cesty). Dotaz se posílá jádru po [debounceMillis]
  * od posledního znaku; nový dotaz předchozí zruší.
  */
 class QuickSwitchController(
@@ -71,10 +71,22 @@ class QuickSwitchController(
         mutableState.update { it.copy(recent = updated) }
     }
 
-    fun clearRecent() {
-        val vault = source() ?: return
+    /** Vymaže nedávné poznámky; vrátí seznam před vymazáním pro [restoreRecent] (prázdný = nic). */
+    fun clearRecent(): List<String> {
+        val vault = source() ?: return emptyList()
+        val previous = history.recentNotes(vault.root)
         history.saveRecentNotes(vault.root, emptyList())
         mutableState.update { it.copy(recent = emptyList()) }
+        return previous
+    }
+
+    /** Akce „Vrátit“ po [clearRecent]: vrátí [previous], poznámky otevřené mezitím zůstanou navrchu. */
+    fun restoreRecent(previous: List<String>) {
+        if (previous.isEmpty()) return
+        val vault = source() ?: return
+        val updated = RecentList.restore(history.recentNotes(vault.root), previous, RecentList.MAX_NOTES)
+        history.saveRecentNotes(vault.root, updated)
+        mutableState.update { it.copy(recent = updated) }
     }
 
     private fun submit(query: String, immediate: Boolean) {
@@ -124,7 +136,7 @@ class QuickSwitchController(
     }
 }
 
-/** ViewModel rychlého přepínání; dotaz přežije i ukončení procesu ([SavedStateHandle]). */
+/** ViewModel rychlého otevření; dotaz přežije i ukončení procesu ([SavedStateHandle]). */
 class QuickSwitchViewModel(
     source: () -> SearchSource?,
     history: HistoryStore,
@@ -146,7 +158,9 @@ class QuickSwitchViewModel(
 
     fun removeRecent(path: String) = controller.removeRecent(path)
 
-    fun clearRecent() = controller.clearRecent()
+    fun clearRecent(): List<String> = controller.clearRecent()
+
+    fun restoreRecent(previous: List<String>) = controller.restoreRecent(previous)
 
     private companion object {
         const val KEY_QUERY = "query"

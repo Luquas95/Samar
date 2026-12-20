@@ -8,7 +8,6 @@
     <!-- Společné -->
     <string name="tasks_no_vault">Není otevřený žádný vault.</string>
     <string name="tasks_not_ready">Zatím není hotové</string>
-    <string name="tasks_refresh">Obnovit</string>
     <string name="tasks_open_note">otevřít poznámku</string>
 
     <!-- Úkoly: pohledy, hledání, seskupení -->
@@ -29,8 +28,8 @@
     <string name="tasks_group_priority">Podle priority</string>
     <string name="tasks_group_status">Podle stavu</string>
     <string name="tasks_group_unnamed">Ostatní</string>
-    <string name="tasks_custom_label">Dotaz tasks</string>
-    <string name="tasks_custom_help">Jeden pokyn na řádek, např. not done, due before tomorrow, sort by priority.</string>
+    <string name="tasks_custom_label">Vlastní dotaz (jazyk pluginu Tasks)</string>
+    <string name="tasks_custom_help">Dotaz na úkoly v jazyce pluginu Tasks: jeden pokyn na řádek, např. not done, due before tomorrow, sort by priority.</string>
     <string name="tasks_custom_run">Spustit dotaz</string>
     <string name="tasks_query_errors">Chyby v dotazu</string>
     <string name="tasks_query_explain">Vysvětlení dotazu</string>
@@ -101,7 +100,7 @@
     <string name="tasks_calendar_next_month">Další měsíc</string>
     <string name="tasks_calendar_open_month_note">otevřít měsíční poznámku</string>
     <string name="tasks_calendar_open_week_note">otevřít týdenní poznámku</string>
-    <string name="tasks_calendar_week_short">Týd.</string>
+    <string name="tasks_calendar_week_short">Týden</string>
     <string name="tasks_calendar_week_with_note">Týden %1$d, týdenní poznámka existuje</string>
     <string name="tasks_calendar_week_without_note">Týden %1$d, bez týdenní poznámky</string>
     <string name="tasks_calendar_note_exists">poznámka existuje</string>
@@ -167,7 +166,8 @@
 
     <!-- Šablony -->
     <string name="tasks_template_filter">Hledat šablonu</string>
-    <string name="tasks_template_empty">Ve složce šablon nejsou žádné šablony. Složku určuje nastavení templates.folder.</string>
+    <string name="tasks_template_empty">Ve složce šablon nejsou žádné šablony. Složku nastavíte v Nastavení → Šablony → Složka šablon.</string>
+    <string name="tasks_template_open_settings">Otevřít Nastavení</string>
     <string name="tasks_template_no_match">Hledanému textu žádná šablona neodpovídá.</string>
     <string name="tasks_template_choose">vložit šablonu</string>
     <string name="tasks_template_questions_title">Šablona %1$s</string>

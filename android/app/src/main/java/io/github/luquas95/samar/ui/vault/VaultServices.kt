@@ -45,6 +45,9 @@ interface VaultFiles {
 
     suspend fun trash(path: String)
 
+    /** Vrátí položku z koše na původní místo (obsazené = volné jméno); vrátí její cestu. */
+    suspend fun restoreTrashed(path: String): String
+
     suspend fun readNote(path: String): NoteContent
 
     suspend fun saveNote(path: String, text: String, overwrite: Boolean): SaveResult
@@ -102,6 +105,8 @@ internal data class RepositoryVaultFiles(private val repository: VaultRepository
     override suspend fun trash(path: String) {
         repository.trash(path)
     }
+
+    override suspend fun restoreTrashed(path: String): String = repository.restoreTrashed(path)
 
     override suspend fun readNote(path: String): NoteContent = repository.readNote(path)
 

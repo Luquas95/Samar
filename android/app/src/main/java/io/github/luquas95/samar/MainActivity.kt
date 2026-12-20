@@ -7,15 +7,28 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import io.github.luquas95.samar.ui.editor.editorGraph
 import io.github.luquas95.samar.ui.maintenance.maintenanceGraph
@@ -24,8 +37,14 @@ import io.github.luquas95.samar.ui.palette.paletteGraph
 import io.github.luquas95.samar.ui.search.searchGraph
 import io.github.luquas95.samar.ui.settings.settingsGraph
 import io.github.luquas95.samar.ui.tasks.tasksGraph
+import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.SamarTheme
 import io.github.luquas95.samar.ui.theme.isDarkTheme
+import io.github.luquas95.samar.ui.vault.RootTab
+import io.github.luquas95.samar.ui.vault.RootTabBar
+import io.github.luquas95.samar.ui.vault.RootTabRail
+import io.github.luquas95.samar.ui.vault.openRootTab
+import io.github.luquas95.samar.ui.vault.rememberStoragePermissionState
 import io.github.luquas95.samar.ui.vault.vaultGraph
 
 /**
@@ -69,18 +88,45 @@ class MainActivity : ComponentActivity() {
                         navController.popBackStack(Route.Files, inclusive = false)
                     }
                     // Bez otevřeného vaultu začíná výběr vaultu; balík A po otevření přejde na Files.
-                    NavHost(
-                        navController = navController,
-                        startDestination = Route.VaultPicker,
-                        modifier = Modifier.fillMaxSize().safeDrawingPadding(),
-                    ) {
-                        vaultGraph(navController)
-                        editorGraph(navController)
-                        searchGraph(navController)
-                        tasksGraph(navController)
-                        settingsGraph(navController)
-                        maintenanceGraph(navController)
-                        paletteGraph(navController)
+                    // Kořenové cíle (strom, hledání, úkoly, kalendář) mají společnou lištu záložek
+                    // (STR-2): na telefonu dole, na tabletu (≥ 600 dp) vlevo.
+                    val backStack by navController.currentBackStackEntryAsState()
+                    val modules by app.vaultManager.modules.collectAsStateWithLifecycle()
+                    val permission = rememberStoragePermissionState()
+                    val tab = RootTab.of(backStack?.destination)?.takeIf { permission.granted }
+                    val tabs = RootTab.visible(modules)
+                    // Na šířku od 600 dp (tablet, telefon na šířku) je lišta vlevo. NavHost je vždy na
+                    // stejném místě stromu složení: při změně šířky (otočení) by jinak zahodil
+                    // uložený stav obrazovek (rememberSaveable se váže na pozici ve stromu).
+                    val density = LocalDensity.current
+                    val wide = with(density) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
+                    // Spodní lišta nad otevřenou klávesnicí (pole hledání, dotaz úkolů, dialogy) by
+                    // zabírala místo obsahu; s klávesnicí se schová. Boční lišta zůstává.
+                    // Odvozený stav: složení se přepočítá jen při otevření a zavření, ne v každém
+                    // snímku animace klávesnice.
+                    val ime = WindowInsets.ime
+                    val imeOpen by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
+                    Row(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        if (wide && tab != null) {
+                            RootTabRail(tabs, tab, navController::openRootTab)
+                            VerticalDivider(color = LocalSamarPalette.current.border)
+                        }
+                        Column(Modifier.weight(1f).fillMaxHeight()) {
+                            NavHost(
+                                navController = navController,
+                                startDestination = Route.VaultPicker,
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                            ) {
+                                vaultGraph(navController)
+                                editorGraph(navController)
+                                searchGraph(navController)
+                                tasksGraph(navController)
+                                settingsGraph(navController)
+                                maintenanceGraph(navController)
+                                paletteGraph(navController)
+                            }
+                            if (!wide && tab != null && !imeOpen) RootTabBar(tabs, tab, navController::openRootTab)
+                        }
                     }
                 }
             }

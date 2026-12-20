@@ -403,6 +403,145 @@ class FilesViewModelTest {
         }
 
     @Test
+    fun trashOffersUndoThatRestoresFromTrash() =
+        runTest {
+            val model = viewModel()
+            model.showTrash(model.entry("Projekty"))
+            model.confirmTrash()
+            val notice = model.uiState.value.notices.single()
+            assertEquals(NoticeAction.UndoTrash("Projekty"), notice.action)
+            model.noticeShown(notice.id)
+
+            model.onNoticeAction(NoticeAction.UndoTrash("Projekty"))
+            assertTrue("Projekty/Úvod.md" in vault.files)
+            assertEquals("# Úvod\n", vault.files["Projekty/Úvod.md"])
+            assertTrue(model.uiState.value.entries.any { it.path == "Projekty" })
+        }
+
+    @Test
+    fun undoTrashOfFolderNeverOverwritesWhatAppearedMeanwhile() =
+        runTest {
+            val model = viewModel()
+            model.showTrash(model.entry("Projekty"))
+            model.confirmTrash()
+            model.noticeShown(model.uiState.value.notices.single().id)
+            vault.folders += "Projekty"
+            vault.files["Projekty/Úvod.md"] = "nová\n"
+
+            model.onNoticeAction(NoticeAction.UndoTrash("Projekty"))
+            assertEquals("nová\n", vault.files["Projekty/Úvod.md"])
+            assertEquals("# Úvod\n", vault.files["Projekty 1/Úvod.md"])
+            assertEquals(
+                UiMessage.Res(R.string.vault_restored_elsewhere, listOf("Projekty", "Projekty 1")),
+                model.uiState.value.notices.single().message,
+            )
+        }
+
+    @Test
+    fun undoTrashSyncsIndexForRestoredFolderContent() =
+        runTest {
+            val model = viewModel()
+            model.showTrash(model.entry("Projekty"))
+            model.confirmTrash()
+            vault.calls.clear()
+            model.onNoticeAction(NoticeAction.UndoTrash("Projekty"))
+            // Poznámky uvnitř obnovené složky musí být zase v indexu (hledání, tagy, úkoly).
+            assertEquals(listOf("restoreTrashed", "syncIndex"), vault.calls.filter { it == "restoreTrashed" || it == "syncIndex" })
+        }
+
+    @Test
+    fun undoTrashSurvivesIndexError() =
+        runTest {
+            val model = viewModel()
+            model.showTrash(model.entry("denik.md"))
+            model.confirmTrash()
+            model.noticeShown(model.uiState.value.notices.single().id)
+            vault.failures["syncIndex"] = SamarException(ErrorCode.INDEX, "index")
+            model.onNoticeAction(NoticeAction.UndoTrash("denik.md"))
+            assertTrue("denik.md" in vault.files)
+            assertTrue(model.uiState.value.entries.any { it.path == "denik.md" })
+            assertTrue(model.uiState.value.notices.isEmpty())
+        }
+
+    @Test
+    fun undoTrashErrorIsReported() =
+        runTest {
+            val model = viewModel()
+            model.onNoticeAction(NoticeAction.UndoTrash("nic.md"))
+            assertEquals(UiMessage.Core("„nic.md“ v koši není.", null), model.uiState.value.notices.single().message)
+        }
+
+    @Test
+    fun moveOffersUndoThatMovesBack() =
+        runTest {
+            val model = viewModel()
+            model.showMove(model.entry("denik.md"))
+            model.confirmMove("Prázdná")
+            val notice = model.uiState.value.notices.single()
+            assertEquals(UiMessage.Res(R.string.vault_moved, listOf("denik.md", "Prázdná")), notice.message)
+            assertEquals(NoticeAction.UndoMove(from = "denik.md", to = "Prázdná/denik.md", updateLinks = true), notice.action)
+
+            model.onNoticeAction(notice.action!!)
+            assertTrue("denik.md" in vault.files)
+            assertFalse("Prázdná/denik.md" in vault.files)
+            assertEquals(Triple("Prázdná/denik.md", "denik.md", true), vault.renameCalls.last())
+        }
+
+    @Test
+    fun moveWithLinksShowsOnlyTheUndoNotice() =
+        runTest {
+            vault.linkedFrom["denik.md"] = listOf("Projekty/Úvod.md")
+            val model = viewModel()
+            model.showMove(model.entry("denik.md"))
+            model.confirmMove("Prázdná")
+            model.confirmRename()
+            // Hláška o přepsaných odkazech by „Vrátit“ odsunula (oznámení jdou po jednom).
+            val notice = model.uiState.value.notices.single()
+            assertEquals(UiMessage.Res(R.string.vault_moved, listOf("denik.md", "Prázdná")), notice.message)
+            assertEquals(NoticeAction.UndoMove(from = "denik.md", to = "Prázdná/denik.md", updateLinks = true), notice.action)
+        }
+
+    @Test
+    fun renameInPlaceHasNoUndoNotice() =
+        runTest {
+            val model = viewModel()
+            model.showRename(model.entry("denik.md"))
+            model.onNameChange("Deník 2026")
+            model.confirmName()
+            assertTrue(model.uiState.value.notices.isEmpty())
+        }
+
+    @Test
+    fun activeNoteIsMarkedAfterLoad() =
+        runTest {
+            activeNote = "denik.md"
+            val model = viewModel()
+            assertEquals("denik.md", model.uiState.value.activeNote)
+            activeNote = "Projekty/Úvod.md"
+            model.onResume()
+            assertEquals("Projekty/Úvod.md", model.uiState.value.activeNote)
+        }
+
+    @Test
+    fun activeRowIndexCountsTheWarningRow() {
+        val paths = listOf("a", "b.md", "c.md")
+        assertEquals(1, activeRowIndex(paths, "b.md", hasWarnings = false))
+        assertEquals(2, activeRowIndex(paths, "b.md", hasWarnings = true))
+        assertNull(activeRowIndex(paths, "x.md", hasWarnings = false))
+        assertNull(activeRowIndex(paths, null, hasWarnings = false))
+    }
+
+    @Test
+    fun rootTabsFollowModules() {
+        assertEquals(RootTab.entries.toList(), RootTab.visible(null))
+        assertEquals(
+            listOf(RootTab.FILES, RootTab.SEARCH, RootTab.CALENDAR),
+            RootTab.visible(setOf("tasks", "calendar", "daily-notes")),
+        )
+        assertEquals(listOf(RootTab.FILES, RootTab.SEARCH, RootTab.TASKS), RootTab.visible(setOf("tasks", "task-views")))
+    }
+
+    @Test
     fun trashErrorIsReported() =
         runTest {
             val model = viewModel()
@@ -448,6 +587,30 @@ class FilesViewModelTest {
             assertEquals(listOf(vault.root), session.opened)
             assertTrue(model.uiState.value.hasVault)
             assertNull(model.uiState.value.target)
+        }
+
+    @Test
+    fun reopensLastVaultUnderRealCasePath() =
+        runTest {
+            val stored = vault.root.replace("emulated", "Emulated")
+            session.state.value = null
+            session.openable[vault.root] = vault
+            history.last = stored
+            history.addRecent(stored)
+            history.setExpanded(stored, setOf("Projekty"))
+            val model =
+                FilesViewModel(
+                    session,
+                    history,
+                    importer,
+                    saved = SavedStateHandle(),
+                    realPath = { path -> if (path == stored) vault.root else path },
+                ) { now }
+            assertEquals(listOf(vault.root), session.opened)
+            assertTrue(model.uiState.value.hasVault)
+            assertEquals(vault.root, history.last)
+            assertEquals(listOf(vault.root), history.recent())
+            assertEquals(setOf("Projekty"), history.expanded(vault.root))
         }
 
     @Test

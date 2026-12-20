@@ -465,6 +465,152 @@ z `main` měřené ve stejném sezení.
 - Formátování v klidu bez klávesnice: 14 ms p50, UI 2,9 ms, kreslení 1,0 ms; navíc se nic
   nekreslí (stejné jako s klávesnicí).
 
+## Nálezy auditu UI a UX, dávka 1 (2026-12-19, #289)
+
+Opravy v kódu bez telefonu (nic z toho není ověřené na zařízení). Přehled podle ID nálezů
+z auditu; co zbývá, je v issue #289.
+
+- **Navigace (STR-1, STR-2, STR-5, STR-7, STR-8)**: kořenové cíle Soubory, Hledat, Úkoly
+  a Kalendář mají společnou lištu záložek (`ui/vault/RootTabs.kt`, kreslí ji `MainActivity`:
+  dole na telefonu, vlevo od 600 dp), aktivní záložka je zvýrazněná, Zpět ze záložky vede na
+  strom. Tagy, Paleta příkazů a Nastavení jsou v nabídce ⋮ stromu. Rychlé otevření má ikonu
+  dokumentu se šipkou (lupa patří hledání), index má ikonu klíče, paleta ikonu příkazové řádky.
+  Nabídka poznámky ve stromu má Historii verzí; název vaultu nabízí přepnutí vaultu.
+- **Strom (STR-3, STR-6, GLOB-3)**: naposledy otevřená poznámka je zvýrazněná a strom na ni
+  po návratu odroluje. Smazání do koše a přesun mají ve snackbaru „Vrátit“ (obnova z koše
+  přes `restoreTrashed`, zpětný přesun). Tlačítko Nová poznámka je černé s obrysem `accent`;
+  téma mapuje `surfaceTint` na `bg` (tónová šeď Material zmizí i z nabídek a dialogů).
+- **Téma (GLOB-2)**: `outline` = `muted` (obrys polí 3,6:1), `outlineVariant` = `border`.
+- **Editor (ED-1 až ED-6, GLOB-4)**: ikony Material místo emoji a znaků na liště formátování
+  (`ui/editor/EditorIcons.kt`), přechod na okraji přetékající lišty, Osnova v horní liště
+  a Informace v ⋮, skupiny v nabídce ⋮, stav uložení barvou `fg`, bezpečnější hlavní volba
+  v dialogu konfliktu, „Vrátit úpravu“ místo dvojznačného „Zpět“.
+- **Nastavení (NAS-1 až NAS-4, NAS-6, MOD-1 až MOD-4, SYN-1, SYN-2)**: rozcestník oddílů
+  a podstránky (`Route.SettingsPage`), rozsah volby jednou v záhlaví oddílu, předvolby pro
+  automatické uložení a odsazení, náhled názvu u formátů data, „Vrátit výchozí“ jen u změněné
+  hodnoty, popisy modulů pro Android (`ModuleTexts`), počet zapnutých jen z modulů Androidu.
+- **Ostatní (UKL-1, UKL-2, KAL-1, KAL-2, HLE-1, UDR-1, UDR-2, SAB-1, CT-1, GLOB-5 až
+  GLOB-7, VLT-1, VLT-2)**: tah dolů místo tlačítka Obnovit, sloupec týdnů 48 dp, „Vrátit“ po
+  vymazání historie, barevná legenda rozdílu, cesty v aplikaci místo klíčů konfigurace,
+  kontrast citací a tabulek ve čtení, jednotné pojmy (glosář) a neosobní načítací texty.
+
+`./gradlew assembleDebug testDebugUnitTest lintDebug` projde (481 testů bez selhání, lint bez
+chyb, 45 varování). Na telefonu zatím neověřeno.
+
+### Kontrola dávky 1 bez telefonu (2026-12-20)
+
+Revize kódu celé dávky (bez zařízení). Opraveno:
+
+- **Ztráta stavu obrazovek při otočení**: `MainActivity` skládal `NavHost` jednou v `Row`
+  (šířka ≥ 600 dp, tedy i telefon na šířku) a jednou v `Column`. Po otočení byl na jiném místě
+  stromu složení a `rememberSaveable` všech obrazovek (posun, rozepsané texty, otevřené dialogy)
+  se neobnovil. `NavHost` je teď vždy na stejném místě; šířka se bere z `LocalWindowInfo`.
+- **Lišta záložek nad klávesnicí**: na záložkách s polem (Hledat, vlastní dotaz Úkolů, dialogy
+  stromu) vyjela spodní lišta nad klávesnici a brala 80 dp obsahu. S otevřenou klávesnicí se
+  schová (boční lišta na šířku zůstává).
+- **Odrolování stromu na poslední poznámku** se spouštělo před prvním rozvržením seznamu
+  (prázdný seznam viditelných řádků), takže strom poskočil i tehdy, když poznámka byla vidět.
+  Teď počká na rozvržení a roluje, jen když řádek není celý vidět.
+- **„Vrátit“ po smazání složky**: jádro po obnově zapíše do indexu jen cestu složky, poznámky
+  uvnitř by hledání, tagy a úkoly neviděly. Po obnově se index srovná (chyba srovnání obnovu
+  nezruší).
+- **Moduly**: dvě stejná varování jádra by měla v seznamu stejný klíč a seznam by spadl.
+- Nepoužité texty `settings_sync_open`, `settings_modules_open`.
+
+Plná kontrola `assembleDebug testDebugUnitTest lintDebug` projde (495 testů bez selhání, lint bez
+chyb, 43 varování).
+
+Zbytek nálezů bez telefonu (2026-12-20):
+
+- **STR-4**: strom má spodní odsazení 88 dp, tlačítko Nová poznámka nezakryje poslední řádky;
+  odrolování na poslední poznámku bere odsazení v úvahu.
+- **VLT-1**: vysvětlení, co je vault, je jedna věta pod záložkami (na šířku nad oběma panely);
+  v prohlížeči úložiště je vedle „Otevřít … jako vault“ tlačítko s textem „Nová složka“
+  (místo ikony v řádku cesty).
+- **NAS-5**: cesta vaultu v Nastavení a v Naposledy otevřených se ukazuje bez předpony
+  sdíleného úložiště („Documents/SamarTest“, `VaultPaths.storageDisplayPath`, jen zobrazení).
+  Malá písmena pocházela z uložené cesty naposledy otevřeného vaultu: výběr vaultu ji už
+  srovnával se skutečnou (`realPath`), ale znovuotevření při startu ze stromu ne. Teď ji srovná
+  i strom a převezme pod ní historii (nedávné, rozbalené složky).
+- **GLOB-8**: světlé téma má barvy předvolby `light` z `docs/DESIGN.md` (i diagramy).
+- **ED-3**: přechod na okraji lišty formátování (do `bg`, jen když je co posouvat) už v kódu je.
+- Beze změny: **GLOB-1** (barva `muted` čeká na návrh uživatele), **GLOB-9** a **HLE-2** jsou
+  jen poznámky auditu (systémový prvek HyperOS, rozdíl proti Obsidianu), ne chyby.
+
+Nové testy bez zařízení: každý `R.string`/`R.plurals` v kódu existuje a volání předává tolik
+argumentů, kolik má text zástupných znaků; žádný text nemíchá `%1$s` a `%s`; `values-cs/` jen
+opravuje texty knihoven; každá volba schématu je na některé podstránce Nastavení (každý oddíl
+právě jedna podstránka); výchozí hodnoty předvoleb jsou mezi předvolbami a hodnota mimo
+předvolby se čte beze změny; id modulů Androidu existují v jádře (`samar-core/src/module.rs`)
+a každý modul Androidu má popis; všechny vlastní ikony (cesty SVG) se sestaví; „Vrátit“
+smazání srovná index i při chybě indexu. Robolectric ani testy UI Compose na JVM projekt nemá
+(žádná závislost), kouřový test složení obrazovek tedy chybí.
+
+Záměrně beze změny: záložky si stav nepamatují (přepnutí vrátí zásobník ke stromu a záložka
+začne znovu; dotaz hledání se tím ztratí). Uložení stavu záložek (`saveState`/`restoreState`)
+by po přepnutí vaultu obnovilo obrazovky starého vaultu, chtělo by mazat uložené zásobníky.
+Hledání v Nastavení neexistovalo ani předtím.
+
+#### Ráno zkontrolovat na telefonu
+
+1. **Záložky**: Soubory → Hledat → Úkoly → Kalendář a zpět; aktivní záložka zvýrazněná, žádná
+   obrazovka dvakrát (Zpět ze záložky vede na strom, Zpět ze stromu ukončí aplikaci). Z Úkolů
+   tlačítkem Kalendář: lišta ukazuje Kalendář, Zpět vede na Úkoly (ne na strom).
+2. **Klávesnice na záložce Hledat**: lišta záložek zmizí, pole a výsledky nad klávesnicí, po
+   zavření klávesnice se lišta vrátí bez skoku obsahu pod ni. Totéž dialog Nová poznámka ve stromu.
+3. **Otočení** (na tabletu nebo telefonu na šířku): lišta vlevo, editor bez lišty; po otočení
+   zůstane posun stromu, rozepsaný dotaz a otevřený dialog. Pozor: telefon na šířku má už lištu
+   vlevo (šířka ≥ 600 dp).
+4. **Spodní okraj**: lišta záložek nad systémovou navigační lištou bez dvojí mezery (gesta
+   i tři tlačítka), tlačítko Nová poznámka a hláška nad lištou záložek.
+5. **Vrátit po smazání**: poznámky i složky s obsahem; po „Vrátit“ je složka v hledání. Hláška
+   s „Vrátit“ se po odchodu ze stromu (otevření poznámky) a návratu ukáže znovu: ověřit, že to
+   nepůsobí zmateně.
+6. **Vrátit po přesunu** do jiné složky (s přepisem odkazů): odkazy se vrátí; když se mezitím na
+   původní místo vytvoří soubor stejného jména, hláška chyby, nic se nepřepíše.
+7. **Strom po návratu z editoru**: naposledy otevřená poznámka zvýrazněná a strom na ni odroluje
+   jen tehdy, když není vidět.
+8. **Nastavení**: rozcestník → každá podstránka → Zpět vede na rozcestník; „Zapnuto N z M“
+   u Modulů; z Vložení šablony „Otevřít Nastavení“ → podstránka Šablony → Zpět do Vložení.
+   Automatické uložení a odsazení jako výběr; ruční hodnota v `config.toml` (např. 1500) se
+   ukáže jako „Vlastní: 1500“ a výběr jiné hodnoty ji změní, zavření dialogu ne.
+9. **Editor**: ikony lišty formátování, přechod na okraji při posunu lišty, Osnova v horní
+   liště, nabídka ⋮ se skupinami, „Vrátit úpravu“ po „Načíst z disku“ v dialogu konfliktu.
+10. **Světlé téma**: lišta záložek, aktivní řádek stromu, obrysy polí a tlačítko Nová poznámka
+    čitelné; tah dolů pro obnovení v Úkolech, Kalendáři a Hledání.
+11. **Světlé téma podle DESIGN.md**: aplikace má nově barvy předvolby `light` z `docs/DESIGN.md`;
+    zkontrolovat čitelnost v Nastavení, editoru (zvýraznění, callouty), čtení a diagramech.
+12. **Výběr vaultu**: titulek „Vyberte vault“, věta o vaultu pod záložkami na jednom řádku;
+    v Procházet úložiště tlačítka „Nová složka“ a „Otevřít … jako vault“ vedle sebe, dlouhý název
+    složky se zkrátí jen u hlavního tlačítka. Na šířku věta nad oběma panely.
+13. **Cesta vaultu**: Nastavení → Vault a Naposledy otevřené ukazují „Documents/…“ se skutečnou
+    velikostí písmen (i po restartu aplikace, kdy se vault otevře rovnou ze stromu).
+14. **Konec stromu**: poslední řádek dlouhého stromu jde odrolovat nad tlačítko Nová poznámka.
+
+#### Opravy po testu na tabletu (2026-12-20)
+
+Ověřeno na tabletu (Lenovo TB-Q706F, AMOLED; logcat procesu bez chyb):
+
+1. **„Vrátit“ po smazání složky**: hláška psala „… v koši není“, protože výpis `.samar/trash`
+   zná jen soubory. Jádro (`deleted::find`) teď najde i smazanou složku (při více smazáních tu
+   poslední) a obnoví ji celou. Když na jejím místě mezitím něco vzniklo, nic se nepřepíše:
+   složka se obnoví pod volným názvem („Složka 1“) a hláška to řekne. **Ověřeno**: složka
+   s podsložkou a dvěma soubory v `Hloubka/` je po „Vrátit“ celá zpět; v koši byla starší
+   smazaná složka téhož jména a vrátila se ta novější. Obnova pod volným názvem jen v testech.
+2. **Tabulka za položkou seznamu**: na prázdném řádku hned pod textem se teď před tabulku vloží
+   prázdný řádek (za ní už byl). Desktop neodděloval ani text pod tabulkou, opraveno taky.
+   **Ověřeno**: úkol, Enter dvakrát, Tabulka; ve čtení je tabulka samostatně.
+3. **„Nová složka“ ve výběru vaultu**: obrys v barvě akcentu jako text (obrys `muted` vypadal
+   neaktivně). Na tabletu neověřeno (výběr vaultu = opustit vault).
+4. **Hláška „Vrátit“ po přesunu**: skutečná příčina zpoždění byla fronta oznámení: hláška
+   „Odkazy přepsány…“ (krátká, asi 4 s) šla před hláškou s „Vrátit“. U přesunu se teď ukáže
+   jen hláška s „Vrátit“ (dotčené poznámky ukázal dialog). Navíc přesun neprovádí druhé čtení
+   celého vaultu (provede plán z náhledu, jako desktop). **Ověřeno**: hláška do 1,3–1,5 s po
+   potvrzení (předtím 5–7,5 s).
+5. Navíc ověřeno: Vložit šablonu → Otevřít Nastavení → Šablony → Zpět vede do Vložit šablonu.
+   „Vlastní: 1500“ u automatického uložení neověřeno (chtělo by ruční zápis do nastavení
+   mimo testovací složky).
+
 ## Funkce desktopu × Android
 
 Stav kódu na větvi k 2026-12-18. **Hotovo** = funkce je v aplikaci pro Android; položky
