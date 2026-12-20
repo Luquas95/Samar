@@ -211,7 +211,7 @@ Sloupec „Volby“ jsou klíče v `config.toml`; volby označené † platí je
 | `linter` | Linter | | `lint-note` | | `linter.on-save`, `linter.modified-property` a jedna volba na pravidlo markdownlint (`samar_md::RULES`, např. `linter.trailing-spaces`, `linter.list-marker`) |
 | `history` | Historie verzí | | `history-restore` | | `history.interval`, `history.keep-days`, `history.max-mb` |
 | `meta-edit` | Úprava vlastností | | `meta-edit` | | |
-| `note-composer` | Skládání poznámek | | `note-merge`, `note-extract`, `note-split` | | |
+| `note-composer` | Slučování a rozdělení poznámek | | `note-merge`, `note-extract`, `note-split` | | |
 | `importer` | Import JSON/CSV | | `import-data` | | |
 | `scripts` | Skripty | | | blok `samar-js` | |
 | `declarative` | Deklarativní bloky | `scripts` | | bloky `query`, `base`, `progress`, `heatmap`, `button`, `dataview`, `dataviewjs` | |

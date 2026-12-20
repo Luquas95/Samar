@@ -48,6 +48,21 @@ pub fn list(vault: &Vault) -> Vec<Trashed> {
     items
 }
 
+/// Naposledy smazaná položka s původní cestou `path` („Zpět“ po smazání). Koš ve vaultu se
+/// prohledá první, koš systému (pomalejší výpis) jen když tam není.
+pub fn find(vault: &Vault, path: &str) -> Option<Trashed> {
+    let newest = |items: Vec<Trashed>| {
+        items
+            .into_iter()
+            .filter(|item| item.path == path)
+            .max_by(|a, b| a.deleted.cmp(&b.deleted))
+    };
+    let local = newest(list_local(vault));
+    #[cfg(not(target_os = "android"))]
+    let local = local.or_else(|| newest(list_system(vault)));
+    local
+}
+
 /// Vrátí položku na původní místo; je-li obsazené, pod volným názvem („Název 1.md“), u koše
 /// systému s chybou. Vrací cestu obnovené položky.
 pub fn restore(vault: &Vault, item: &Trashed) -> Result<String, String> {

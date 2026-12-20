@@ -156,6 +156,34 @@ impl Samar {
     }
 
     /// Položka plovoucího menu; bez zprávy je zašedlá a nejde zvolit.
+    /// Položka nabídky, která maže: barva `error` (UX-16).
+    pub(crate) fn danger_menu_item<'a>(
+        &self,
+        label: impl text::IntoFragment<'a>,
+        message: Option<Message>,
+    ) -> Element<'a, Message> {
+        let theme = self.theme.clone();
+        let mut entry = button(
+            text(label)
+                .font(self.ui_font.font)
+                .size(self.theme.font.size),
+        )
+        .padding([4, 10])
+        .width(Length::Fill)
+        .style(move |_, status| {
+            let mut style = style::flat_button(&theme, false, status);
+            if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                style.background = Some(style::color(theme.colors.selection).into());
+            }
+            style.text_color = style::color(theme.colors.error);
+            style
+        });
+        if let Some(message) = message {
+            entry = entry.on_press(message);
+        }
+        entry.into()
+    }
+
     pub(crate) fn menu_item<'a>(
         &self,
         label: impl text::IntoFragment<'a>,

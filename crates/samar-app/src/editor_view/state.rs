@@ -509,6 +509,8 @@ pub struct EditorState {
     scripts: Arc<ScriptResults>,
     /// Jazyky bloků Wasm rozšíření.
     extensions: Arc<BTreeSet<String>>,
+    /// Cíle odkazů, které nikam nevedou (malými písmeny, UX-10).
+    missing_links: Arc<HashSet<String>>,
 }
 
 /// Požadavek z výsledku bloku `tasks` na úkol v poznámce `path` na řádku `line`.
@@ -636,6 +638,7 @@ impl EditorState {
                 extensions: extensions.clone(),
                 scroll_blocks: true,
                 find_current: None,
+                missing_links: Arc::default(),
             };
             styler.rehighlight_lazy(&mut buffer, &env, 0, super::syntax::FIRST_WINDOW);
             styler.align_tables(&mut buffer, fs, &env);
@@ -687,6 +690,7 @@ impl EditorState {
             blocks,
             scripts,
             extensions,
+            missing_links: Arc::default(),
         };
         state.refresh_look();
         state
@@ -766,7 +770,18 @@ impl EditorState {
             extensions: self.extensions.clone(),
             scroll_blocks: self.wrap,
             find_current: self.find_current(),
+            missing_links: self.missing_links.clone(),
         }
+    }
+
+    /// Nastaví cíle odkazů otevřené poznámky, které nikam nevedou; v Live Preview a čtení se
+    /// kreslí tlumeně (UX-10).
+    pub fn set_missing_links(&mut self, missing: HashSet<String>) {
+        if *self.missing_links == missing {
+            return;
+        }
+        self.missing_links = Arc::new(missing);
+        self.restyle();
     }
 
     /// Aktuální shoda hledání jako řádek a bajtový rozsah v něm (u shody přes víc řádků jen
@@ -1161,6 +1176,19 @@ impl EditorState {
                 if kind == click::Kind::Single
                     && !extend
                     && let Some((span, source)) = self.embed_link_at(point)
+                {
+                    self.link_request = Some(LinkRequest {
+                        link: span.link,
+                        new_tab: false,
+                        source,
+                    });
+                    return;
+                }
+                // V Live Preview otevře prostý klik vykreslený odkaz mimo řádek s kurzorem;
+                // zdroj odkazu se upravuje kurzorem z klávesnice nebo klikem vedle (UX-07).
+                if kind == click::Kind::Single
+                    && !extend
+                    && let Some((span, source)) = self.tap_link(point)
                 {
                     self.link_request = Some(LinkRequest {
                         link: span.link,
@@ -2006,7 +2034,13 @@ impl EditorState {
         if line == self.editor.cursor().line {
             return None;
         }
-        self.link_at(index).map(|span| (span, String::new()))
+        // Klik vedle odkazu na konci řádku dá index uvnitř skryté syntaxe (`]]`): odkaz se
+        // otevře jen, když bod leží na jeho vykresleném textu.
+        let span = self.link_at(index)?;
+        self.range_rects(span.chars.start, span.chars.end)
+            .iter()
+            .any(|rect| rect.contains(point))
+            .then_some((span, String::new()))
     }
 
     /// Odkaz pod bodem (relativním k widgetu).
@@ -2462,6 +2496,40 @@ impl EditorState {
         }
     }
 
+    /// Čára přes přeškrtnutý text (`~~…~~`, `<s>`, `<del>`) ve viditelných řádcích: písmo
+    /// samo čáru nemá, barva `muted` by bez ní vypadala jako metadata (UX-09).
+    fn strike_decorations(&self, out: &mut Vec<Decor>) {
+        for run in self.buffer.layout_runs() {
+            if run.line_height < 2.0 {
+                continue;
+            }
+            let mut span: Option<(f32, f32)> = None;
+            let y = run.line_y - self.size * 0.3;
+            let mut flush = |span: &mut Option<(f32, f32)>| {
+                if let Some((left, right)) = span.take()
+                    && right - left > 0.5
+                {
+                    out.push(Decor::Rule(Rectangle::new(
+                        Point::new(left, y),
+                        Size::new(right - left, 1.0),
+                    )));
+                }
+            };
+            for glyph in run.glyphs {
+                // Skrytá syntaxe má nepatrnou šířku, čáru nepřeruší.
+                if glyph.metadata == super::syntax::STRIKE_META && glyph.font_size > 1.0 {
+                    let end = glyph.x + glyph.w;
+                    span = Some(span.map_or((glyph.x, end), |(left, right)| {
+                        (left.min(glyph.x), right.max(end))
+                    }));
+                } else if glyph.font_size > 1.0 {
+                    flush(&mut span);
+                }
+            }
+            flush(&mut span);
+        }
+    }
+
     /// Výsledek kontroly pravopisu.
     pub fn set_misspellings(&mut self, found: Vec<(usize, Range<usize>, String, Vec<String>)>) {
         self.misspellings = found;
@@ -2856,6 +2924,7 @@ impl EditorState {
         flush_code(&mut code_panel, &mut out);
         self.fold_decorations(&mut out);
         self.spelling_decorations(&mut out);
+        self.strike_decorations(&mut out);
         self.table_decorations(&mut out);
         self.inline_math_decorations(&mut out);
         out

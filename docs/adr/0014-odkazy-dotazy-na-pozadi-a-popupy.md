@@ -55,3 +55,12 @@ Varianta 3.
   (omezeno na 200 kandidátů z fulltextu).
 - Nepropojené zmínky hledají celá slova bez ohledu na velikost písmen a přeskakují zmínky uvnitř
   odkazů a poznámky, které už na cíl odkazují.
+
+## Doplněk (2026-12, UX-07)
+
+- V Live Preview otevře vykreslený odkaz i prostý klik, ne jen Ctrl+klik. Platí jen mimo řádek
+  s kurzorem (tam je vidět zdroj a klik patří úpravám) a jen na vykresleném textu odkazu, ne na
+  prázdném místě vedle. Úprava zdroje odkazu jde kurzorem z klávesnice nebo klikem vedle odkazu.
+  Ctrl+klik dál otevírá v novém tabu, Ctrl+klik mimo odkaz přidává kurzor.
+- Nabídka doplňování `[[` se otevře jen po úpravě textu, ne po přesunu kurzoru klikem nebo
+  šipkami do existujícího odkazu. Otevřenou nabídku pohyb kurzoru dál přepočítá nebo zavře.

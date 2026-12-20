@@ -554,6 +554,7 @@ pub(crate) fn global_only(key: &str) -> bool {
             key,
             "map.network"
                 | "images.network"
+                | super::restore::RESTORE_KEY
                 | "media-import.network"
                 | "agent.command"
                 | "agent.trust-vault-config"

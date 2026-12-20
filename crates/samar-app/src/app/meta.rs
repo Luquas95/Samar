@@ -106,7 +106,10 @@ pub(crate) fn tag_tree(tags: &[TagCount]) -> Vec<TagNode> {
             *totals.entry(key).or_default() += tag.files;
         }
     }
-    let keys: Vec<&String> = totals.keys().collect();
+    // Česky jako strom souborů: „čeština“ hned za „c…“, ne za „w…“ (UX-20); po úrovních, aby
+    // podtagy zůstaly hned za rodičem.
+    let mut keys: Vec<&String> = totals.keys().collect();
+    keys.sort_by(|a, b| samar_core::compare_paths(a, b));
     keys.iter()
         .enumerate()
         .map(|(index, key)| {
@@ -565,5 +568,12 @@ mod tests {
                 ("x", "x", 0, 4, false),
             ]
         );
+    }
+
+    #[test]
+    fn tags_are_sorted_the_czech_way() {
+        let nodes = tag_tree(&[tag("windows", 1), tag("čeština", 1), tag("cesta", 1)]);
+        let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, vec!["cesta", "čeština", "windows"]);
     }
 }

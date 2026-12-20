@@ -196,7 +196,7 @@ impl Samar {
     /// Otevře tab s pohledy na úkoly.
     pub(super) fn open_tasks_view(&mut self) {
         if !self.module_on(super::modules::TASK_VIEWS) {
-            self.notice = Some("Modul Pohledy na úkoly je vypnutý.".to_owned());
+            self.inform("Modul Pohledy na úkoly je vypnutý.");
             return;
         }
         let Some(workspace) = &mut self.workspace else {
@@ -370,6 +370,16 @@ impl Samar {
         ]
         .spacing(8);
         if !matches!(self.views.kind, ViewKind::Agenda | ViewKind::Time) {
+            // Popisek: předvyplněný dotaz je v angličtině pluginu Tasks (UX-38).
+            header = header.push(
+                row![
+                    text("Dotaz (syntaxe pluginu Tasks, např. not done; due before tomorrow)")
+                        .font(self.ui_font.font)
+                        .size(style::small_size(self.theme.font.size))
+                        .color(style::color(colors.fg)),
+                ]
+                .spacing(6),
+            );
             header = header.push(filter);
         }
         let body = match self.filtered_tasks() {
@@ -466,7 +476,7 @@ impl Samar {
             content = content.push(
                 text(meta.join(" · "))
                     .font(self.ui_font.font)
-                    .size(size * 0.8)
+                    .size(style::small_size(size))
                     .color(style::color(colors.muted)),
             );
         }
@@ -638,7 +648,8 @@ impl Samar {
             let title = match &target {
                 DropTarget::Status(symbol) => {
                     let status = statuses.get(*symbol);
-                    format!("{} [{}]", status.name, status.symbol)
+                    // Jen název stavu; syntaxi `[ ]` ukazuje tooltip karty, ne hlavička (UX-30).
+                    status.name.clone()
                 }
                 DropTarget::Tag(Some(tag)) => format!("#{tag}"),
                 DropTarget::Tag(None) => "(bez tagu)".to_owned(),

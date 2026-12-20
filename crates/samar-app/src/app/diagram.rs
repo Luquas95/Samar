@@ -139,7 +139,7 @@ impl Samar {
     /// Výsledek uložení exportu: oznámení o cestě nebo o chybě.
     pub(super) fn diagram_exported(&mut self, result: Result<Option<PathBuf>, String>) {
         match result {
-            Ok(Some(path)) => self.notice = Some(format!("Diagram uložen: {}", path.display())),
+            Ok(Some(path)) => self.inform(format!("Diagram uložen: {}", path.display())),
             Ok(None) => {}
             Err(error) => self.notice = Some(error),
         }

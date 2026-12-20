@@ -185,6 +185,8 @@ pub(crate) struct PdfState {
     pub pdf: Pdf,
     pub page: usize,
     pub zoom: f32,
+    /// Stránka na šířku panelu (výchozí, UX-37); `−` a `+` přepnou na pevný zoom.
+    pub fit: bool,
     pub image: Option<PdfImage>,
     pub loading: bool,
     pub notes: Notes,
@@ -273,6 +275,8 @@ pub(crate) enum DocMessage {
     // Čtečka.
     GoPage(usize),
     PdfZoom(f32),
+    /// Stránka na šířku panelu.
+    PdfFit,
     PdfRendered {
         path: String,
         page: usize,
@@ -342,6 +346,7 @@ fn load_content(vault: &Vault, path: &str) -> Content {
                 pdf,
                 page: 0,
                 zoom: 1.0,
+                fit: true,
                 image: None,
                 loading: false,
                 notes: notes(),
@@ -736,6 +741,14 @@ impl Samar {
             DocMessage::PdfZoom(zoom) => {
                 if let Some(Content::Pdf(state)) = self.docs.docs.get_mut(&path) {
                     state.zoom = zoom.clamp(0.4, 3.0);
+                    state.fit = false;
+                }
+                return self.render_pdf(&path);
+            }
+            DocMessage::PdfFit => {
+                if let Some(Content::Pdf(state)) = self.docs.docs.get_mut(&path) {
+                    state.fit = true;
+                    state.zoom = 1.0;
                 }
                 return self.render_pdf(&path);
             }
@@ -820,7 +833,7 @@ impl Samar {
                     .notes_mut(&path)
                     .is_some_and(|n| n.annotations.is_empty())
                 {
-                    self.notice = Some("Dokument zatím nemá žádné anotace.".to_owned());
+                    self.inform("Dokument zatím nemá žádné anotace.");
                 } else {
                     self.open_note(&note);
                 }
@@ -957,7 +970,7 @@ impl Samar {
     pub(super) fn new_document(&mut self, kind: DocumentKind) {
         let module = Self::document_module(kind);
         if !self.module_on(module) {
-            self.notice = Some("Modul tohoto dokumentu je vypnutý.".to_owned());
+            self.inform("Modul tohoto dokumentu je vypnutý.");
             return;
         }
         let Some(workspace) = &mut self.workspace else {

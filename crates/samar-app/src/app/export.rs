@@ -159,26 +159,29 @@ impl Samar {
             "pdf"
         };
         let name = default_name(Some(&note), extension);
-        self.notice = Some(match kind {
-            NoteExport::Print => "Připravuji tisk…".into(),
-            NoteExport::CopyHtml => "Kopíruji jako HTML…".into(),
-            _ => "Exportuji poznámku…".into(),
+        self.inform(match kind {
+            NoteExport::Print => "Připravuji tisk…",
+            NoteExport::CopyHtml => "Kopíruji jako HTML…",
+            _ => "Exportuji poznámku…",
         });
         Task::perform(run(kind, text, title, vault, name), Message::NoteExported)
     }
 
     /// Oznámení o výsledku exportu.
     pub(super) fn note_exported(&mut self, result: Result<Exported, String>) {
-        self.notice = match result {
-            Ok(Exported::Saved(path)) => Some(format!("Exportováno do {}", path.display())),
-            Ok(Exported::Copied) => Some("Poznámka je ve schránce jako HTML.".into()),
-            Ok(Exported::Printing(path)) => Some(format!(
+        match result {
+            Ok(Exported::Saved(path)) => self.inform(format!("Exportováno do {}", path.display())),
+            Ok(Exported::Copied) => self.inform("Poznámka je ve schránce jako HTML."),
+            Ok(Exported::Printing(path)) => self.inform(format!(
                 "PDF k tisku je otevřené v prohlížeči PDF ({}).",
                 path.display()
             )),
-            Ok(Exported::Cancelled) => None,
-            Err(error) => Some(error),
-        };
+            Ok(Exported::Cancelled) => self.info = None,
+            Err(error) => {
+                self.info = None;
+                self.notice = Some(error);
+            }
+        }
     }
 }
 
