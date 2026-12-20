@@ -6,17 +6,31 @@
 //! - `<image>` smí jen vložená rastrová data (`data:image/png;base64,…`); odkaz na soubor nebo
 //!   adresu (`file:`, `http:`, relativní cesta) se zahodí, takže SVG nic nenačte z disku ani sítě;
 //! - písma jsou jen vestavěná (Liberation Sans), systémová ani webová se nenačítají;
-//! - velikost souboru i výsledku je omezená (ochrana před zahlcením).
+//! - velikost souboru i výsledku je omezená (ochrana před zahlcením);
+//! - před převodem `usvg` se spočítá, kolik prvků by vzniklo po rozbalení odkazů (`<use>`,
+//!   `url(#…)`), a obrázek nad limitem prvků, filtrů nebo hloubky vnoření se odmítne; po převodu
+//!   se prvky spočítají znovu (značky `marker` se rozbalí až v `usvg`). Komprimované SVGZ se
+//!   nerozbaluje (mohlo by být „bomba“).
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use resvg::usvg::{ImageHrefResolver, ImageKind, Options, Tree};
+use resvg::usvg::roxmltree;
+use resvg::usvg::{ImageHrefResolver, ImageKind, Node, Options, Tree};
 
 use crate::mermaid::{FONT_FAMILY, fontdb, unpremultiply};
 
 /// Největší soubor SVG, který se vykreslí (bajty).
-pub const MAX_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_BYTES: usize = 5 * 1024 * 1024;
+/// Nejvíc uzlů XML, které se vůbec načtou (prvky, text, komentáře).
+const MAX_XML_NODES: u32 = 200_000;
+/// Nejvíc prvků kresby po rozbalení odkazů (`<use>`, `url(#…)`) i ve stromu `usvg`.
+pub const MAX_ELEMENTS: u64 = 50_000;
+/// Nejvíc použití filtrů (`filter="url(#…)"`) po rozbalení odkazů; každý filtr je drahý.
+pub const MAX_FILTERS: u64 = 32;
+/// Nejhlubší vnoření prvků včetně řetězu odkazů (rekurzivní převod by jinak mohl přetéct zásobník).
+pub const MAX_DEPTH: usize = 128;
 /// Nejdelší strana výsledku v pixelech.
 const MAX_SIDE: f32 = 4096.0;
 
@@ -64,11 +78,174 @@ fn options() -> Options<'static> {
     }
 }
 
+fn error(message: &str) -> SvgError {
+    SvgError(message.to_owned())
+}
+
 fn parse(data: &[u8]) -> Result<Tree, SvgError> {
     if data.len() > MAX_BYTES {
-        return Err(SvgError("obrázek SVG je příliš velký".to_owned()));
+        return Err(error("obrázek SVG je příliš velký (víc než 5 MB)"));
     }
-    Tree::from_data(data, &options()).map_err(|e| SvgError(format!("neplatné SVG: {e}")))
+    if data.starts_with(&[0x1f, 0x8b]) {
+        return Err(error("komprimované SVG (SVGZ) se nezobrazuje"));
+    }
+    let text = std::str::from_utf8(data).map_err(|_| error("SVG není text v UTF-8"))?;
+    let xml = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        nodes_limit: MAX_XML_NODES,
+        ..roxmltree::ParsingOptions::default()
+    };
+    let doc = roxmltree::Document::parse_with_options(text, xml).map_err(|e| match e {
+        roxmltree::Error::NodesLimitReached => error("SVG má příliš mnoho prvků"),
+        e => SvgError(format!("neplatné SVG: {e}")),
+    })?;
+    check_expansion(&doc)?;
+    let tree =
+        Tree::from_xmltree(&doc, &options()).map_err(|e| SvgError(format!("neplatné SVG: {e}")))?;
+    check_tree(&tree)?;
+    Ok(tree)
+}
+
+/// Odhad práce po rozbalení: počet prvků a použití filtrů.
+#[derive(Clone, Copy, Default)]
+struct Cost {
+    elements: u64,
+    filters: u64,
+}
+
+impl Cost {
+    fn add(&mut self, other: Cost) {
+        self.elements = self.elements.saturating_add(other.elements);
+        self.filters = self.filters.saturating_add(other.filters);
+    }
+
+    fn over(self) -> bool {
+        self.elements > MAX_ELEMENTS || self.filters > MAX_FILTERS
+    }
+}
+
+/// Id cílů odkazů prvku: `href="#id"` (`<use>`, přechody, vzory) a `url(#id)` v atributech
+/// a ve `style` (výplň, obrys, filtr, ořez, maska, značky).
+fn references<'a>(node: roxmltree::Node<'a, '_>) -> Vec<&'a str> {
+    let mut ids = Vec::new();
+    for attribute in node.attributes() {
+        let value = attribute.value();
+        if attribute.name() == "href" {
+            if let Some(id) = value.trim().strip_prefix('#') {
+                ids.push(id);
+            }
+            continue;
+        }
+        let mut rest = value;
+        while let Some(at) = rest.find("url(") {
+            rest = &rest[at + 4..];
+            let inner = rest.trim_start().trim_start_matches(['\'', '"']);
+            if let Some(id) = inner.strip_prefix('#') {
+                let end = id.find([')', '\'', '"']).unwrap_or(id.len());
+                ids.push(id[..end].trim());
+            }
+        }
+    }
+    ids
+}
+
+fn uses_filter(node: roxmltree::Node<'_, '_>) -> bool {
+    node.attribute("filter").is_some_and(|f| f.contains("url("))
+        || node
+            .attribute("style")
+            .is_some_and(|s| s.contains("filter") && s.contains("url("))
+}
+
+/// Spočítá prvky a filtry po rozbalení odkazů (s pamětí pro každý prvek, takže i řetěz
+/// `<use>` s exponenciálním rozbalením se spočítá lineárně) a odmítne obrázek nad limity.
+fn check_expansion(doc: &roxmltree::Document<'_>) -> Result<(), SvgError> {
+    let ids: HashMap<&str, roxmltree::NodeId> = doc
+        .descendants()
+        .filter_map(|node| Some((node.attribute("id")?, node.id())))
+        .collect();
+    let mut memo: HashMap<roxmltree::NodeId, Option<Cost>> = HashMap::new();
+    let cost = expanded_cost(doc, doc.root_element(), &ids, &mut memo, 0)?;
+    if cost.elements > MAX_ELEMENTS {
+        return Err(error("SVG má po rozbalení odkazů příliš mnoho prvků"));
+    }
+    if cost.filters > MAX_FILTERS {
+        return Err(error("SVG používá příliš mnoho filtrů"));
+    }
+    Ok(())
+}
+
+fn expanded_cost(
+    doc: &roxmltree::Document<'_>,
+    node: roxmltree::Node<'_, '_>,
+    ids: &HashMap<&str, roxmltree::NodeId>,
+    memo: &mut HashMap<roxmltree::NodeId, Option<Cost>>,
+    depth: usize,
+) -> Result<Cost, SvgError> {
+    if depth > MAX_DEPTH {
+        return Err(error("SVG je příliš hluboko vnořené"));
+    }
+    match memo.get(&node.id()) {
+        Some(Some(cost)) => return Ok(*cost),
+        // Odkaz sám na sebe (cyklus) `usvg` vynechá.
+        Some(None) => return Ok(Cost::default()),
+        None => {}
+    }
+    memo.insert(node.id(), None);
+    let mut cost = Cost {
+        elements: 1,
+        filters: u64::from(uses_filter(node)),
+    };
+    for child in node.children().filter(roxmltree::Node::is_element) {
+        cost.add(expanded_cost(doc, child, ids, memo, depth + 1)?);
+        if cost.over() {
+            break;
+        }
+    }
+    for id in references(node) {
+        if cost.over() {
+            break;
+        }
+        if let Some(target) = ids.get(id).and_then(|id| doc.get_node(*id)) {
+            cost.add(expanded_cost(doc, target, ids, memo, depth + 1)?);
+        }
+    }
+    memo.insert(node.id(), Some(cost));
+    Ok(cost)
+}
+
+/// Kontrola stromu po převodu `usvg`: počet uzlů (i v ořezech, maskách a vzorech) a filtrů.
+fn check_tree(tree: &Tree) -> Result<(), SvgError> {
+    let mut cost = Cost::default();
+    let mut stack: Vec<&resvg::usvg::Group> = vec![tree.root()];
+    while let Some(group) = stack.pop() {
+        cost.elements = cost.elements.saturating_add(1);
+        cost.filters = cost.filters.saturating_add(group.filters().len() as u64);
+        if cost.over() {
+            return Err(if cost.filters > MAX_FILTERS {
+                error("SVG používá příliš mnoho filtrů")
+            } else {
+                error("SVG má příliš mnoho prvků")
+            });
+        }
+        if let Some(clip) = group.clip_path() {
+            stack.push(clip.root());
+        }
+        if let Some(mask) = group.mask() {
+            stack.push(mask.root());
+        }
+        for filter in group.filters() {
+            cost.elements = cost
+                .elements
+                .saturating_add(filter.primitives().len() as u64);
+        }
+        for child in group.children() {
+            match child {
+                Node::Group(group) => stack.push(group),
+                _ => cost.elements = cost.elements.saturating_add(1),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Přirozená velikost obrázku v bodech (podle `width`/`height`, jinak `viewBox`).
@@ -83,13 +260,17 @@ pub fn rasterize(data: &[u8], scale: f32) -> Result<SvgImage, SvgError> {
     let tree = parse(data)?;
     let (width, height) = (tree.size().width(), tree.size().height());
     if !(width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0) {
-        return Err(SvgError("SVG nemá rozměry".to_owned()));
+        return Err(error("SVG nemá rozměry"));
     }
+    // NaN ani nekonečno z volajícího neprojdou: `max` NaN zahodí, `min` srazí na strop.
     let scale = scale.max(0.25).min(MAX_SIDE / width.max(height));
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(error("neplatný rozměr obrázku"));
+    }
     let pixel_width = (width * scale).ceil().max(1.0) as u32;
     let pixel_height = (height * scale).ceil().max(1.0) as u32;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(pixel_width, pixel_height)
-        .ok_or_else(|| SvgError("neplatný rozměr obrázku".to_owned()))?;
+        .ok_or_else(|| error("neplatný rozměr obrázku"))?;
     resvg::render(
         &tree,
         resvg::tiny_skia::Transform::from_scale(scale, scale),
@@ -137,6 +318,126 @@ mod tests {
         assert_eq!((image.pixel_width, image.pixel_height), (4096, 2048));
         assert!(rasterize(b"neni svg", 1.0).is_err());
         assert!(rasterize(&vec![b' '; MAX_BYTES + 1], 1.0).is_err());
+    }
+
+    /// Spustí `f` a ověří, že skončil rychle (ochrana před zahlcením).
+    fn quick<T>(what: &str, f: impl FnOnce() -> T) -> T {
+        let start = std::time::Instant::now();
+        let out = f();
+        let took = start.elapsed();
+        // Ladicí sestavení je pomalé; i tak musí odmítnutí trvat jen zlomek sekundy.
+        assert!(
+            took < std::time::Duration::from_millis(800),
+            "{what}: {took:?}"
+        );
+        out
+    }
+
+    const HEAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="100">"#;
+
+    #[test]
+    fn millions_of_elements_are_refused() {
+        // 60 000 prvků se do 5 MB vejde, ale přesáhne strop prvků.
+        let mut svg = HEAD.to_owned();
+        for _ in 0..60_000 {
+            svg.push_str("<rect width='1' height='1'/>");
+        }
+        svg.push_str("</svg>");
+        assert!(svg.len() < MAX_BYTES);
+        let error = quick("prvky", || rasterize(svg.as_bytes(), 2.0)).unwrap_err();
+        assert!(error.0.contains("příliš mnoho prvků"), "{error}");
+        // Pod stropem se kreslí.
+        let mut ok = HEAD.to_owned();
+        for _ in 0..1_000 {
+            ok.push_str("<rect width='1' height='1'/>");
+        }
+        ok.push_str("</svg>");
+        assert!(quick("1000 prvků", || rasterize(ok.as_bytes(), 2.0)).is_ok());
+    }
+
+    #[test]
+    fn exponentially_nested_use_is_refused_quickly() {
+        // Každá úroveň použije předchozí desetkrát: 10^12 prvků po rozbalení.
+        let mut svg = HEAD.to_owned();
+        svg.push_str("<defs><rect id='l0' width='1' height='1'/>");
+        for level in 1..=12 {
+            svg.push_str(&format!("<g id='l{level}'>"));
+            for _ in 0..10 {
+                svg.push_str(&format!("<use xlink:href='#l{}'/>", level - 1));
+            }
+            svg.push_str("</g>");
+        }
+        svg.push_str("</defs><use xlink:href='#l12'/></svg>");
+        let error = quick("use", || rasterize(svg.as_bytes(), 2.0)).unwrap_err();
+        assert!(error.0.contains("po rozbalení"), "{error}");
+        // Odkaz sám na sebe nic nerozbalí ani nezacyklí.
+        let cycle = format!("{HEAD}<g id='a'><use href='#a'/></g></svg>");
+        assert!(quick("cyklus", || rasterize(cycle.as_bytes(), 1.0)).is_ok());
+    }
+
+    #[test]
+    fn deep_nesting_and_many_filters_are_refused() {
+        let depth = MAX_DEPTH + 10;
+        let svg = format!(
+            "{HEAD}{}{}</svg>",
+            "<g>".repeat(depth),
+            "</g>".repeat(depth)
+        );
+        let error = quick("vnoření", || rasterize(svg.as_bytes(), 1.0)).unwrap_err();
+        assert!(error.0.contains("hluboko"), "{error}");
+        let mut svg = format!(
+            "{HEAD}<defs><filter id='f'><feGaussianBlur stdDeviation='50'/></filter></defs>"
+        );
+        for _ in 0..(MAX_FILTERS + 1) {
+            svg.push_str("<rect width='100' height='100' filter='url(#f)'/>");
+        }
+        svg.push_str("</svg>");
+        let error = quick("filtry", || rasterize(svg.as_bytes(), 2.0)).unwrap_err();
+        assert!(error.0.contains("filtrů"), "{error}");
+    }
+
+    #[test]
+    fn extreme_sizes_stay_within_the_pixel_limit() {
+        for (w, h) in [
+            ("1000000000", "1"),
+            ("1", "1000000000"),
+            ("0.0001", "0.0001"),
+        ] {
+            let svg =
+                format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"/>"#);
+            let image = quick("rozměr", || rasterize(svg.as_bytes(), 2.0)).unwrap();
+            assert!(image.pixel_width <= 4096 && image.pixel_height <= 4096);
+            assert!(image.pixel_width >= 1 && image.pixel_height >= 1);
+        }
+        for scale in [f32::NAN, f32::INFINITY, -1.0, 0.0] {
+            let image = rasterize(SQUARE.as_bytes(), scale).unwrap();
+            assert!(
+                image.pixel_width <= 4096 && image.pixel_height <= 4096,
+                "{scale}"
+            );
+        }
+        // Nulové a záporné rozměry: chyba, ne pád.
+        for size in [
+            r#"width="0" height="0""#,
+            r#"width="-5" height="10""#,
+            r#"width="NaN" height="NaN""#,
+        ] {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" {size}/>"#);
+            let _ = quick("nulový rozměr", || rasterize(svg.as_bytes(), 1.0));
+        }
+    }
+
+    #[test]
+    fn empty_broken_and_compressed_files_are_errors() {
+        for data in [
+            &b""[..],
+            b"<svg",
+            b"<svg xmlns='http://www.w3.org/2000/svg'><g></svg>",
+            b"\xff\xfe<svg/>",
+            b"\x1f\x8b\x08\x00",
+        ] {
+            assert!(quick("poškozené", || rasterize(data, 1.0)).is_err());
+        }
     }
 
     #[test]
