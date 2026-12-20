@@ -964,3 +964,32 @@ fn measure_single_update_in_a_large_vault() {
     }
     println!("úprava jedné poznámky: {:?} průměrně", start.elapsed() / 20);
 }
+
+#[test]
+fn two_connections_write_at_once_without_database_is_locked() {
+    // Dvě spojení zapisují souběžně (indexer aplikace vedle příkazu nebo testu): zápis čeká
+    // na zámek, místo aby hned spadl na „database is locked“.
+    let (_dir, vault) = vault();
+    for i in 0..40 {
+        write(&vault, &format!("n{i}.md"), &format!("# {i}\n[[n{}]] #t\n", i + 1));
+    }
+    let mut first = Index::open(&vault).unwrap();
+    sync(&mut first, &vault);
+    let mut second = Index::open(&vault).unwrap();
+    std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            for i in 0..20 {
+                first.update_file(&format!("n{i}.md")).unwrap();
+            }
+        });
+        let b = scope.spawn(|| {
+            for i in 20..40 {
+                write(&vault, &format!("n{i}.md"), &format!("# {i} nový\n#u\n"));
+                second.update_file(&format!("n{i}.md")).unwrap();
+            }
+            sync(&mut second, &vault);
+        });
+        a.join().unwrap();
+        b.join().unwrap();
+    });
+}
