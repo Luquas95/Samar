@@ -509,6 +509,8 @@ pub struct EditorState {
     scripts: Arc<ScriptResults>,
     /// Jazyky bloků Wasm rozšíření.
     extensions: Arc<BTreeSet<String>>,
+    /// Cíle odkazů, které nikam nevedou (malými písmeny, UX-10).
+    missing_links: Arc<HashSet<String>>,
 }
 
 /// Požadavek z výsledku bloku `tasks` na úkol v poznámce `path` na řádku `line`.
@@ -636,6 +638,7 @@ impl EditorState {
                 extensions: extensions.clone(),
                 scroll_blocks: true,
                 find_current: None,
+                missing_links: Arc::default(),
             };
             styler.rehighlight_lazy(&mut buffer, &env, 0, super::syntax::FIRST_WINDOW);
             styler.align_tables(&mut buffer, fs, &env);
@@ -687,6 +690,7 @@ impl EditorState {
             blocks,
             scripts,
             extensions,
+            missing_links: Arc::default(),
         };
         state.refresh_look();
         state
@@ -766,7 +770,18 @@ impl EditorState {
             extensions: self.extensions.clone(),
             scroll_blocks: self.wrap,
             find_current: self.find_current(),
+            missing_links: self.missing_links.clone(),
         }
+    }
+
+    /// Nastaví cíle odkazů otevřené poznámky, které nikam nevedou; v Live Preview a čtení se
+    /// kreslí tlumeně (UX-10).
+    pub fn set_missing_links(&mut self, missing: HashSet<String>) {
+        if *self.missing_links == missing {
+            return;
+        }
+        self.missing_links = Arc::new(missing);
+        self.restyle();
     }
 
     /// Aktuální shoda hledání jako řádek a bajtový rozsah v něm (u shody přes víc řádků jen

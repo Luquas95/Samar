@@ -78,7 +78,16 @@ impl Samar {
         match (part, answer) {
             (Part::Backlinks, Answer::Backlinks(links)) => self.panel.backlinks = links,
             (Part::Mentions, Answer::Mentions(mentions)) => self.panel.mentions = mentions,
-            (Part::Outgoing, Answer::Outgoing(links)) => self.panel.outgoing = links,
+            (Part::Outgoing, Answer::Outgoing(links)) => {
+                // Neexistující cíle editor kreslí tlumeně (UX-10).
+                let missing = links
+                    .iter()
+                    .filter(|link| link.resolved.is_none() && link.kind != "embed")
+                    .map(|link| link.target.trim().to_lowercase())
+                    .collect();
+                self.editor.set_missing_links(missing);
+                self.panel.outgoing = links;
+            }
             _ => {}
         }
     }

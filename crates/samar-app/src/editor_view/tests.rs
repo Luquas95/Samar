@@ -2687,3 +2687,20 @@ fn strikethrough_gets_a_line_through_the_text() {
     assert_eq!(rules.len(), 1, "{rules:?}");
     assert!(rules[0].width > 10.0);
 }
+
+#[test]
+fn links_to_missing_notes_are_drawn_dimmed() {
+    let missing: std::collections::HashSet<String> = ["nikde".to_owned()].into();
+    let line = "viz [[Nikde|tam]], [[Je]] a ![[Nikde]]";
+    assert_eq!(
+        super::syntax::missing_link_ranges(line, &missing),
+        vec![4..17],
+        "jen odkaz na chybějící cíl, ne embed"
+    );
+
+    let mut state = live("x\n\nviz [[Nikde]] a [[Je]]");
+    let before = state.style_at(2, 7);
+    assert_eq!(before, state.style_at(2, 18), "bez údajů stejné barvy");
+    state.set_missing_links(missing);
+    assert_ne!(state.style_at(2, 7), state.style_at(2, 18));
+}
