@@ -72,20 +72,17 @@ val AmoledPalette =
         isDark = true,
     )
 
-/**
- * Světlé téma: tmavě zelená na bílé. Odvozené od AMOLED (stejná role barev, kontrast WCAG AA);
- * stejné barvy používá světlé téma diagramů v `crates/samar-ffi/src/api/render.rs`.
- */
+/** Světlé téma: stejné hodnoty jako předvolba `light` na desktopu (`docs/DESIGN.md`, Předvolby). */
 val LightPalette =
     SamarPalette(
         bg = Color(0xFFFFFFFF),
-        fg = Color(0xFF1B5E20),
-        accent = Color(0xFF007A00),
-        border = Color(0xFFC8E6C9),
-        muted = Color(0xFF4F7A4F),
-        warning = Color(0xFF8A6D00),
-        error = Color(0xFFB3261E),
-        selection = Color(0xFFC8F0C8),
+        fg = Color(0xFF1F1F1F),
+        accent = Color(0xFF006E00),
+        border = Color(0xFFD4D4D4),
+        muted = Color(0xFF6A6A6A),
+        warning = Color(0xFF8A6200),
+        error = Color(0xFFB00020),
+        selection = Color(0xFFCFE8CF),
         highlight = DefaultHighlight,
         isDark = false,
     )
