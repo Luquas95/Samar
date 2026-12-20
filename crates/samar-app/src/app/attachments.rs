@@ -53,7 +53,7 @@ impl Samar {
         match attachments::store_bytes(workspace.vault(), &folder, &stem, extension, &bytes) {
             Ok(relative) => {
                 let embed = workspace.embed(&relative);
-                self.notice = Some(format!("Obrázek uložen: {relative}"));
+                self.inform(format!("Obrázek uložen: {relative}"));
                 self.update(Message::Editor(Action::Insert(embed)))
             }
             Err(error) => {
@@ -83,7 +83,7 @@ impl Samar {
         match stored {
             Ok(relative) => {
                 let text = workspace.embed(&relative);
-                self.notice = Some(format!("Příloha vložena: {relative}"));
+                self.inform(format!("Příloha vložena: {relative}"));
                 self.update(Message::Editor(Action::PastePrimary { point, text }))
             }
             Err(error) => {
@@ -107,15 +107,13 @@ impl Samar {
             self.notice = Some("Soubor už ve vaultu je.".into());
             return;
         }
-        self.notice = Some(
-            match attachments::copy_into(workspace.vault(), &folder, &path) {
-                Ok(relative) => {
-                    workspace.refresh_tree();
-                    format!("Zkopírováno do vaultu: {relative}")
-                }
-                Err(error) => error.to_string(),
-            },
-        );
+        match attachments::copy_into(workspace.vault(), &folder, &path) {
+            Ok(relative) => {
+                workspace.refresh_tree();
+                self.inform(format!("Zkopírováno do vaultu: {relative}"));
+            }
+            Err(error) => self.notice = Some(error.to_string()),
+        }
     }
 }
 

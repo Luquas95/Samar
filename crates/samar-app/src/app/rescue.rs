@@ -246,7 +246,7 @@ impl Samar {
             let total = self.editor.editor().text().chars().count();
             self.editor.replace_keeping_selection(0..total, &text);
             self.touch_autosave();
-            self.notice = Some(format!("Obnoven neuložený text „{path}“."));
+            self.inform(format!("Obnoven neuložený text „{path}“."));
         }
         self.editor.request_focus();
         self.offer_rescue();

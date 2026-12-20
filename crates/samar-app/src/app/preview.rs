@@ -114,7 +114,14 @@ impl Samar {
             }
             body = body.push(label);
         }
-        let height = (lines.len() + 1) as f32 * size * 1.4 + 20.0;
+        // Jak odkaz otevřít, nikde jinde v rozhraní napsané není (UX-07).
+        body = body.push(
+            text("Klik otevře · Ctrl+klik v novém tabu")
+                .font(self.ui_font.font)
+                .size(style::small_size(size))
+                .color(style::color(colors.muted)),
+        );
+        let height = (lines.len() + 2) as f32 * size * 1.4 + 20.0;
         let below = preview.anchor.y + self.editor.line_height() + 4.0;
         let top = if below + height > viewport.height {
             (preview.anchor.y - height - 4.0).max(0.0)

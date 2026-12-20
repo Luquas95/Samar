@@ -269,7 +269,8 @@ fn theme_key(theme: &Theme) -> Vec<u8> {
     key
 }
 
-fn fontdb() -> Arc<resvg::usvg::fontdb::Database> {
+/// Písma pro `resvg`: jen vestavěné Liberation Sans, žádné systémové (stejné všude, rychlé).
+pub(crate) fn fontdb() -> Arc<resvg::usvg::fontdb::Database> {
     static DB: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
     DB.get_or_init(|| {
         let mut db = resvg::usvg::fontdb::Database::new();
@@ -281,6 +282,9 @@ fn fontdb() -> Arc<resvg::usvg::fontdb::Database> {
     })
     .clone()
 }
+
+/// Rodina vestavěného písma (pro SVG z vaultu).
+pub(crate) const FONT_FAMILY: &str = text::FAMILY;
 
 fn pixmap(svg: &str, scale: f32) -> Result<resvg::tiny_skia::Pixmap, MermaidError> {
     let options = resvg::usvg::Options {
@@ -323,7 +327,8 @@ pub fn render_png(source: &str, theme: &Theme, scale: f32) -> Result<Vec<u8>, Me
         .map_err(|e| MermaidError::Raster(e.to_string()))
 }
 
-fn unpremultiply(data: &[u8]) -> Vec<u8> {
+/// Předmultiplikované RGBA z `tiny-skia` na obyčejné.
+pub(crate) fn unpremultiply(data: &[u8]) -> Vec<u8> {
     data.as_chunks::<4>()
         .0
         .iter()

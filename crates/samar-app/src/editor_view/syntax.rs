@@ -27,7 +27,7 @@ mod tables;
 mod task_query;
 mod toc;
 
-pub(crate) use inline_math::InlineMath;
+pub(crate) use inline_math::{InlineBody, InlineMath};
 pub(crate) use script_block::{
     BOX_PAD, CHART_HEIGHT, DIAGRAM_PAD, HEAT_CELL, HEAT_GAP, MATH_PAD, NODE_GAP, ScriptResults,
     ScriptView, card_height, column_gap, column_height, column_width, diagram_font, diagram_size,
@@ -184,6 +184,35 @@ fn text_color(color: Color) -> TextColor {
 
 /// Přebarví písmo v bajtovém rozsahu `range` řádku na `color`; ostatní atributy úseků
 /// (tučné, velikost) zůstanou. Skryté značky (průhledné písmo) zůstanou skryté.
+/// Bajtové rozsahy wikilinků `[[cíl…]]` na řádku, jejichž cíl je v `missing` (ne embedy).
+pub(super) fn missing_link_ranges(
+    line: &str,
+    missing: &std::collections::HashSet<String>,
+) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut from = 0;
+    while let Some(found) = line[from..].find("[[") {
+        let start = from + found;
+        let Some(close) = line[start + 2..].find("]]") else {
+            break;
+        };
+        let end = start + 2 + close + 2;
+        let inner = &line[start + 2..end - 2];
+        let target = inner
+            .split(['|', '#', '^'])
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
+        let embed = line[..start].ends_with('!');
+        if !embed && !target.is_empty() && missing.contains(&target) {
+            ranges.push(start..end);
+        }
+        from = end;
+    }
+    ranges
+}
+
 fn recolor(list: AttrsList, range: &std::ops::Range<usize>, color: TextColor) -> AttrsList {
     let mut cuts: Vec<usize> = vec![range.start, range.end];
     for (span, _) in list.spans_iter() {
@@ -274,6 +303,9 @@ pub(super) struct Env {
     /// Aktuální shoda hledání (řádek a bajtový rozsah v něm): kreslí se na plném podbarvení
     /// barvou zvýraznění, písmo dostane čitelnou barvu proti němu (#281).
     pub find_current: Option<(usize, std::ops::Range<usize>)>,
+    /// Cíle wikilinků otevřené poznámky, které nikam nevedou (malými písmeny); kreslí se
+    /// tlumeně (UX-10).
+    pub missing_links: std::sync::Arc<std::collections::HashSet<String>>,
 }
 
 /// Panel vykresleného embedu poznámky: titulek a řádky obsahu.
@@ -290,6 +322,8 @@ pub(super) struct EmbedView {
 
 /// Vnitřní okraj panelu embedu nahoře a dole dohromady.
 pub(super) const EMBED_PAD: f32 = 8.0;
+/// Značka (`Attrs::metadata`) přeškrtnutého textu: editor přes jeho glyfy nakreslí čáru (UX-09).
+pub(super) const STRIKE_META: usize = 1;
 /// Odsazení obsahu embedu od levého okraje (pruh + mezera).
 pub(super) const EMBED_INSET: f32 = 12.0;
 
@@ -359,6 +393,9 @@ fn attrs_list(
         }
         if style.italic {
             attrs = attrs.style(FontStyle::Italic);
+        }
+        if style.class == Class::Strike {
+            attrs = attrs.metadata(STRIKE_META);
         }
         list.add_span(range.clone(), &attrs);
     }
@@ -745,7 +782,7 @@ impl Styler {
 
     /// Patří řádek do bloku, jehož zdroj se skrývá a kreslí se výsledek (`toc`, `tasks`,
     /// `samar-js`)?
-    fn in_rendered_block(&self, line: usize) -> bool {
+    pub(crate) fn in_rendered_block(&self, line: usize) -> bool {
         self.in_toc(line) || self.in_task_block(line) || self.in_script_block(line)
     }
 
@@ -1222,6 +1259,17 @@ impl Styler {
             spacing,
             &self.math_hides(line),
         );
+        let list = if self.is_rendering() && !env.missing_links.is_empty() && !self.is_active(line)
+        {
+            let text = buffer.lines[line].text();
+            missing_link_ranges(text, &env.missing_links)
+                .into_iter()
+                .fold(list, |list, range| {
+                    recolor(list, &range, text_color(colors.marker))
+                })
+        } else {
+            list
+        };
         let list = match &env.find_current {
             Some((found, range)) if *found == line => recolor(
                 list,
@@ -1356,7 +1404,9 @@ impl Styler {
         }
         // Zalomení řádků závisí na šířce, takže se přeměří i inline vzorce.
         let math_lines: Vec<usize> = (0..self.marks.len())
-            .filter(|line| !self.marks[*line].math.is_empty())
+            .filter(|line| {
+                !self.marks[*line].math.is_empty() || !self.marks[*line].images.is_empty()
+            })
             .collect();
         for line in &math_lines {
             self.mark_math(*line);

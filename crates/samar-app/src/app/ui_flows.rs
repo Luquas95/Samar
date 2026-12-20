@@ -64,9 +64,14 @@ fn shows(app: &Samar, label: &str) -> bool {
 
 /// Klik do editoru na bod (v okně) a napsání `text` v témže snímku, ať editor drží fokus.
 fn type_into_editor(app: &mut Samar, at: Point, text: &str) {
+    // Klik a psaní zvlášť: klik do editoru mu teprve vrátí klávesnici (po kliknutí do stromu
+    // ji má strom, UX-04), a to až po zpracování zprávy kliku.
     with_ui(app, |ui| {
         ui.point_at(at);
         let _ = ui.simulate(iced_test::simulator::click());
+    });
+    with_ui(app, |ui| {
+        ui.point_at(at);
         let _ = ui.typewrite(text);
     });
 }
@@ -145,10 +150,10 @@ fn new_note_rename_with_links_and_delete() {
 
     // Přejmenování z menu stromu; odkaz v jiné poznámce se přepíše po potvrzení náhledu.
     let _ = app.update(Message::ContextMenu("Nápad.md".into()));
-    click(&mut app, "Přejmenovat");
+    click(&mut app, "Přejmenovat (F2)");
     let _ = app.update(Message::PromptInput("Plán".into()));
     click(&mut app, "OK");
-    click(&mut app, "Provést");
+    click(&mut app, "Provést (Enter)");
     assert!(dir.path().join("Plán.md").is_file());
     assert!(!dir.path().join("Nápad.md").exists());
     assert_eq!(
@@ -157,8 +162,8 @@ fn new_note_rename_with_links_and_delete() {
     );
 
     let _ = app.update(Message::ContextMenu("Plán.md".into()));
-    click(&mut app, "Smazat (do koše)");
-    click(&mut app, "Smazat");
+    click(&mut app, "Smazat (do koše) (Delete)");
+    click(&mut app, "Smazat (Enter)");
     assert!(!dir.path().join("Plán.md").exists());
     assert!(!shows(&app, "Plán"));
 }
@@ -219,4 +224,16 @@ fn the_line_numbers_setting_adds_a_gutter_and_is_written_to_config() {
     let _ = app.update(Message::Settings(super::settings::SettingsMessage::Close));
     type_into_editor(&mut app, Point::new(700.0, 120.0), "x");
     assert!(app.editor.editor().text().contains('x'));
+}
+
+#[test]
+fn an_empty_home_offers_what_to_do() {
+    let dir = vault_dir(&[("a.md", "x")]);
+    let mut app = app();
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    // Domů bez nedávných poznámek nabídne akce se zkratkami (UX-03).
+    assert!(shows(&app, "Nová poznámka (Ctrl+N)"));
+    assert!(shows(&app, "Otevřít poznámku (Ctrl+O)"));
+    click(&mut app, "Otevřít poznámku (Ctrl+O)");
+    assert!(app.overlay.is_some());
 }

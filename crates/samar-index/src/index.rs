@@ -225,7 +225,7 @@ impl Index {
         if !report.changed() {
             return Ok(report);
         }
-        let tx = self.conn.transaction()?;
+        let tx = self.write_transaction()?;
         for path in removed {
             delete_file(&tx, path)?;
         }
@@ -245,7 +245,7 @@ impl Index {
         let parsed = (inside && !self.options.excludes(relative))
             .then(|| read_and_parse(&self.root, relative))
             .flatten();
-        let tx = self.conn.transaction()?;
+        let tx = self.write_transaction()?;
         let before = note_shape(&tx, relative)?;
         match &parsed {
             Some(note) => store(&tx, note)?,
@@ -262,9 +262,18 @@ impl Index {
         Ok(())
     }
 
+    /// Zapisovací transakce: zámek pro zápis bere hned (`BEGIN IMMEDIATE`). Odložená transakce,
+    /// která nejdřív čte a pak zapisuje, dostane od SQLite „database is locked“ hned, bez čekání
+    /// podle `busy_timeout`, když mezitím zapsalo jiné spojení (indexer na pozadí vedle
+    /// příkazu nebo testu).
+    fn write_transaction(&mut self) -> rusqlite::Result<Transaction<'_>> {
+        self.conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+    }
+
     /// Odstraní poznámku z indexu.
     pub fn remove_file(&mut self, relative: &str) -> Result<(), IndexError> {
-        let tx = self.conn.transaction()?;
+        let tx = self.write_transaction()?;
         delete_file(&tx, relative)?;
         resolve::links(&tx)?;
         tx.commit()?;

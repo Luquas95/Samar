@@ -506,7 +506,7 @@ mod tests {
             ],
         );
         assert_eq!(read("d.md"), "---\n---\n");
-        let notice = app.notice.clone().unwrap_or_default();
+        let notice = app.message();
         assert!(notice.contains("upraveno 1 poznámka"), "{notice}");
     }
 }

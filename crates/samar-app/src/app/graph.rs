@@ -674,9 +674,14 @@ impl GraphCanvas<'_> {
                 }
             }
         });
-        let mut line = self.palette.line;
-        line.a = 0.55;
-        frame.stroke(&edges, Stroke::default().with_width(1.0).with_color(line));
+        // Hrany barvou `muted`: tmavá `border` měla proti černé kontrast 1,1:1 a graf se
+        // rozpadal na tečky (UX-28); `muted` má 3,6:1, nad hranicí 3:1 pro grafické prvky.
+        frame.stroke(
+            &edges,
+            Stroke::default()
+                .with_width(1.0)
+                .with_color(self.palette.muted),
+        );
         if let Some(h) = hover {
             let linked = Path::new(|b| {
                 for &(a, c) in &state.graph.edges {
@@ -974,7 +979,7 @@ impl Samar {
     /// Otevře tab s grafem a načte data z indexu.
     pub(super) fn open_graph_view(&mut self) {
         if !self.module_on(super::modules::GRAPH) {
-            self.notice = Some("Modul Graf je vypnutý.".to_owned());
+            self.inform("Modul Graf je vypnutý.");
             return;
         }
         let Some(workspace) = &mut self.workspace else {

@@ -549,6 +549,15 @@ fn image(line: &str) -> Option<(String, Option<u32>, Option<u32>)> {
 #[test]
 fn a_line_with_just_an_image_is_recognized_in_both_syntaxes() {
     assert_eq!(image("![[obr.png]]"), Some(("obr.png".into(), None, None)));
+    // SVG kreslí editor přes `samar_render::svg`.
+    assert_eq!(
+        image("![Logo](Přílohy/samar.svg)"),
+        Some(("Přílohy/samar.svg".into(), None, None))
+    );
+    assert_eq!(
+        image("![[samar.svg|64]]"),
+        Some(("samar.svg".into(), Some(64), None))
+    );
     assert_eq!(
         image("  ![[Přílohy/foto.JPG|300]]  "),
         Some(("Přílohy/foto.JPG".into(), Some(300), None))
@@ -587,7 +596,7 @@ fn a_line_with_just_an_image_is_recognized_in_both_syntaxes() {
 #[test]
 fn other_lines_are_not_image_widgets() {
     assert_eq!(image("![[poznámka]]"), None);
-    assert_eq!(image("![[plán.svg]]"), None);
+    assert_eq!(image("![[plán.pdf]]"), None);
     assert_eq!(image("![x](ftp://example.com/a.png)"), None);
     assert_eq!(image("text ![[a.png]] a dál"), None);
     assert_eq!(image("![[a.png]] ![[b.png]]"), None);
@@ -1128,4 +1137,60 @@ fn templater_commands_look_like_code_and_dataview_blocks_carry_a_note() {
     );
     assert!(foreign_block_note("DataviewJS").is_some());
     assert_eq!(foreign_block_note("rust"), None);
+}
+
+#[test]
+fn colors_inside_html_tags_are_not_tags() {
+    let line = "<div style=\"border: 1px solid #00aa00\">text #tag</div>";
+    let names: Vec<String> = marks(line).tags.into_iter().map(|t| t.name).collect();
+    assert_eq!(names, vec!["tag".to_owned()]);
+    // Automatický odkaz značka HTML není.
+    assert!(!is_html_tag("<https://example.com>"));
+    assert!(is_html_tag("</div>"));
+}
+
+#[test]
+fn images_inside_a_line_are_collected_but_whole_line_images_are_not() {
+    let line =
+        "Logo ![Logo](Přílohy/logo.png) a ![[ukazka.png|64]], ne ![[Poznámka]] ani [a](b.png)";
+    let (marks, _) = analyze_line(line, State::Normal, false);
+    let found: Vec<(&str, &str, Option<u32>)> = marks
+        .images
+        .iter()
+        .map(|span| {
+            (
+                &line[span.range.clone()],
+                span.embed.target.as_str(),
+                span.embed.width,
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("![Logo](Přílohy/logo.png)", "Přílohy/logo.png", None),
+            ("![[ukazka.png|64]]", "ukazka.png", Some(64)),
+        ]
+    );
+    let (whole, _) = analyze_line("![[ukazka.png]]", State::Normal, false);
+    assert!(whole.image.is_some());
+    assert!(whole.images.is_empty());
+    let (code, _) = analyze_line("a `![[ukazka.png]]` b", State::Normal, false);
+    assert!(code.images.is_empty());
+}
+
+#[test]
+fn images_in_table_cells_are_collected() {
+    let line = r"| Logo | ![[samar.svg\|32]] | ![a](Přílohy/ukazka.png) |";
+    let (marks, _) = analyze_line(line, State::Normal, false);
+    assert!(marks.table.is_some());
+    let found: Vec<(&str, Option<u32>)> = marks
+        .images
+        .iter()
+        .map(|span| (span.embed.target.as_str(), span.embed.width))
+        .collect();
+    assert_eq!(
+        found,
+        vec![("samar.svg", Some(32)), ("Přílohy/ukazka.png", None)]
+    );
 }

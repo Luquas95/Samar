@@ -44,8 +44,50 @@ pub fn list(vault: &Vault) -> Vec<Trashed> {
     let mut items = list_local(vault);
     #[cfg(not(target_os = "android"))]
     items.extend(list_system(vault));
-    items.sort_by(|a, b| b.deleted.cmp(&a.deleted).then_with(|| a.path.cmp(&b.path)));
+    sort_newest_first(&mut items);
     items
+}
+
+/// Jako [`list`], ale na výpis koše systému čeká nejvýš `limit` (okno aplikace nesmí zamrznout).
+/// Výpis prochází koše na všech připojených discích a nedostupný síťový disk (SMB, NFS) ho
+/// zdrží na sekundy až minuty. Druhá hodnota říká, že koš systému včas neodpověděl a seznam
+/// je jen z koše ve vaultu.
+pub fn list_bounded(vault: &Vault, limit: std::time::Duration) -> (Vec<Trashed>, bool) {
+    let mut items = list_local(vault);
+    #[cfg(not(target_os = "android"))]
+    let unavailable = match system_entries(limit) {
+        Some(entries) => {
+            items.extend(system_items(vault, entries));
+            false
+        }
+        None => true,
+    };
+    #[cfg(target_os = "android")]
+    let unavailable = {
+        let _ = limit;
+        false
+    };
+    sort_newest_first(&mut items);
+    (items, unavailable)
+}
+
+fn sort_newest_first(items: &mut [Trashed]) {
+    items.sort_by(|a, b| b.deleted.cmp(&a.deleted).then_with(|| a.path.cmp(&b.path)));
+}
+
+/// Naposledy smazaná položka s původní cestou `path` („Zpět“ po smazání). Koš ve vaultu se
+/// prohledá první, koš systému (pomalejší výpis) jen když tam není.
+pub fn find(vault: &Vault, path: &str) -> Option<Trashed> {
+    let newest = |items: Vec<Trashed>| {
+        items
+            .into_iter()
+            .filter(|item| item.path == path)
+            .max_by(|a, b| a.deleted.cmp(&b.deleted))
+    };
+    let local = newest(list_local(vault));
+    #[cfg(not(target_os = "android"))]
+    let local = local.or_else(|| newest(list_system(vault)));
+    local
 }
 
 /// Vrátí položku na původní místo; je-li obsazené, pod volným názvem („Název 1.md“), u koše
@@ -258,12 +300,56 @@ fn remove_empty_dirs(dir: &Path) {
     }
 }
 
+/// Výpis koše systému přetáhl limit a pořád visí (nedostupný disk): další omezený výpis se
+/// nespouští, dokud nedoběhne. Souběžné výpisy, které stihnou limit, se navzájem neblokují.
+#[cfg(not(target_os = "android"))]
+static SYSTEM_HUNG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Položky koše systému, nebo `None`, když výpis nedoběhne do `limit`. Výpis běží ve vlastním
+/// vlákně; visící vlákno se nechá doběhnout.
+#[cfg(not(target_os = "android"))]
+fn system_entries(limit: std::time::Duration) -> Option<Vec<trash::TrashItem>> {
+    use std::sync::atomic::Ordering;
+    if SYSTEM_HUNG.load(Ordering::Acquire) {
+        return None;
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let finished = std::sync::Arc::clone(&done);
+    std::thread::Builder::new()
+        .name("samar-trash-list".into())
+        .spawn(move || {
+            let entries = trash::os_limited::list();
+            finished.store(true, Ordering::Release);
+            // Výpis, který přetáhl limit, po doběhnutí uvolní další výpisy.
+            SYSTEM_HUNG.store(false, Ordering::Release);
+            let _ = sender.send(entries);
+        })
+        .ok()?;
+    let entries = receiver.recv_timeout(limit).ok();
+    if entries.is_none() {
+        // Nejdřív příznak, pak kontrola: když vlákno mezitím doběhlo, příznak se hned zruší,
+        // jinak ho zruší vlákno samo.
+        SYSTEM_HUNG.store(true, Ordering::Release);
+        if done.load(Ordering::Acquire) {
+            SYSTEM_HUNG.store(false, Ordering::Release);
+        }
+    }
+    // Chyba výpisu (koš neexistuje) je prázdný koš, ne nedostupný.
+    Some(entries?.unwrap_or_default())
+}
+
 /// Položky koše systému smazané z tohoto vaultu.
 #[cfg(not(target_os = "android"))]
 fn list_system(vault: &Vault) -> Vec<Trashed> {
-    let Ok(entries) = trash::os_limited::list() else {
-        return Vec::new();
-    };
+    trash::os_limited::list()
+        .map(|entries| system_items(vault, entries))
+        .unwrap_or_default()
+}
+
+/// Z položek koše systému ty, které pocházejí z tohoto vaultu.
+#[cfg(not(target_os = "android"))]
+fn system_items(vault: &Vault, entries: Vec<trash::TrashItem>) -> Vec<Trashed> {
     entries
         .into_iter()
         .filter_map(|entry| {
@@ -321,6 +407,22 @@ mod tests {
         purge(&vault, &local(&vault)).unwrap();
         assert!(local(&vault).is_empty());
         assert!(!trash.join("A").exists());
+    }
+
+    #[test]
+    fn a_bounded_listing_keeps_the_vault_trash_even_without_the_system_trash() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let trash = dir.path().join(LOCAL_TRASH);
+        fs::create_dir_all(&trash).unwrap();
+        fs::write(trash.join("b.md"), "b").unwrap();
+        // Nulový limit: koš systému nestihne odpovědět, koš vaultu se ukáže stejně.
+        let (items, _) = list_bounded(&vault, std::time::Duration::ZERO);
+        assert!(
+            items
+                .iter()
+                .any(|i| i.path == "b.md" && !i.in_system_trash())
+        );
     }
 
     #[test]

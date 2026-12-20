@@ -154,7 +154,7 @@ impl Samar {
         plan: BulkPlan,
     ) {
         if plan.changes.is_empty() && plan.rename.is_none() && plan.created.is_empty() {
-            self.notice = Some("Žádná poznámka se nemění.".into());
+            self.inform("Žádná poznámka se nemění.");
             return;
         }
         self.notice = None;
@@ -191,11 +191,14 @@ impl Samar {
                     if let (true, Some(to)) = (reveal, &to) {
                         workspace.reveal(to);
                     }
-                    (count > 0).then(|| {
+                    // Zpětná vazba i bez přepsaných odkazů: kam se položka přesunula.
+                    Some(if count > 0 {
                         format!(
                             "{done}, odkazy přepsány v {}.",
                             plural(count, "poznámce", "poznámkách", "poznámkách")
                         )
+                    } else {
+                        format!("{done}: {}", to.as_deref().unwrap_or_default())
                     })
                 })
             }
@@ -265,7 +268,10 @@ impl Samar {
         self.settle_autosave();
         match result {
             Ok(notice) => {
-                self.notice = notice;
+                self.notice = None;
+                if let Some(notice) = notice {
+                    self.inform(notice);
+                }
                 match action {
                     BulkAction::RenameTag { new, .. } => {
                         self.meta.renaming = None;
@@ -287,9 +293,10 @@ impl Samar {
         };
         let result = workspace.undo_bulk(&mut self.editor);
         self.settle_autosave();
-        self.notice = Some(match result {
-            Ok(notice) | Err(notice) => notice,
-        });
+        match result {
+            Ok(notice) => self.inform(notice),
+            Err(error) => self.notice = Some(error),
+        }
         self.refresh_tags();
     }
 }

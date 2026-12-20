@@ -5715,6 +5715,7 @@ dependencies = [
  "flate2",
  "lz-str",
  "roxmltree",
+ "samar-md",
  "serde_json",
  "tempfile",
 ]
@@ -5835,6 +5836,7 @@ dependencies = [
  "regex",
  "resvg",
  "serde_json",
+ "tempfile",
  "ttf-parser",
  "typst",
  "typst-assets",
