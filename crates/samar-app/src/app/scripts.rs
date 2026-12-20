@@ -79,7 +79,7 @@ impl Host for VaultHost {
             .resolve(&format!("{SCRIPTS_FOLDER}/{name}"))
             .map_err(|e| e.to_string())?;
         // Symbolický odkaz by mohl vést mimo vault.
-        let root = std::fs::canonicalize(self.vault.root()).map_err(|e| e.to_string())?;
+        let root = std::fs::canonicalize(self.vault.root()).map_err(samar_core::io_text)?;
         let real = std::fs::canonicalize(&path).map_err(|_| missing())?;
         let link = std::fs::symlink_metadata(&path).map_err(|_| missing())?;
         if link.file_type().is_symlink() || !real.starts_with(root) {

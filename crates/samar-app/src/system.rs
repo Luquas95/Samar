@@ -146,7 +146,8 @@ pub(crate) fn clipboard_image() -> Result<(String, Vec<u8>), String> {
     else {
         return Err("Ve schránce není text ani obrázek.".into());
     };
-    let output = run(&read(mime)).map_err(|e| format!("Nejde spustit {program}: {e}"))?;
+    let output = run(&read(mime))
+        .map_err(|e| format!("Nejde spustit {program}: {}", samar_core::io_message(&e)))?;
     if !output.status.success() || output.stdout.is_empty() {
         return Err("Obrázek ze schránky se nepodařilo přečíst.".into());
     }
@@ -187,12 +188,12 @@ pub(crate) fn copy_html(html: &str) -> Result<(), String> {
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(html.as_bytes())
-            .map_err(|e| format!("Nejde zapsat do {program}: {e}"))?;
+            .map_err(|e| format!("Nejde zapsat do {program}: {}", samar_core::io_message(&e)))?;
     }
     // `wl-copy` po přečtení vstupu přejde do pozadí a nadřazený proces skončí.
     let status = child
         .wait()
-        .map_err(|e| format!("{program} neskončil: {e}"))?;
+        .map_err(|e| format!("{program} neskončil: {}", samar_core::io_message(&e)))?;
     if status.success() {
         Ok(())
     } else {
@@ -257,7 +258,7 @@ fn spawn_open(target: &std::ffi::OsStr) -> Result<std::process::Child, String> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map_err(|e| format!("Nejde spustit {program}: {e}"))
+        .map_err(|e| format!("Nejde spustit {program}: {}", samar_core::io_message(&e)))
 }
 
 /// Android: adresa se otevře přes `Intent.ACTION_VIEW` (prohlížeč, pošta, telefon…), bez `unsafe`.

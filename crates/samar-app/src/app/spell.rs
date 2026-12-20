@@ -228,7 +228,7 @@ pub(crate) fn check(
     let _ = writer.join();
     let status = child
         .wait()
-        .map_err(|error| format!("Kontrola pravopisu: {error}"))?;
+        .map_err(|error| format!("Kontrola pravopisu: {}", samar_core::io_message(&error)))?;
     if !status.success() || !output.starts_with("@(#)") {
         return Err(hunspell_error(&errors, dictionaries));
     }
@@ -268,8 +268,8 @@ pub(crate) fn personal_file(vault: &Path) -> Result<Option<PathBuf>, String> {
             Err(_) => return Ok(None),
         }
     }
-    let root = vault.canonicalize().map_err(|error| error.to_string())?;
-    let real = file.canonicalize().map_err(|error| error.to_string())?;
+    let root = vault.canonicalize().map_err(samar_core::io_text)?;
+    let real = file.canonicalize().map_err(samar_core::io_text)?;
     if !real.starts_with(&root) || !real.is_file() {
         return Err(refused());
     }
@@ -284,7 +284,7 @@ pub(crate) fn add_to_personal(vault: &Path, word: &str) -> Result<(), String> {
     if std::fs::symlink_metadata(&folder).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return Err("složka .samar je odkaz mimo vault".to_owned());
     }
-    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(&folder).map_err(samar_core::io_text)?;
     let file = vault.join(PERSONAL);
     if std::fs::symlink_metadata(&file).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return Err("slovník je odkaz mimo vault".to_owned());
@@ -301,7 +301,7 @@ pub(crate) fn add_to_personal(vault: &Path, word: &str) -> Result<(), String> {
         // Odkaz podstrčený mezi kontrolou a zápisem se neotevře.
         options.custom_flags(libc::O_NOFOLLOW);
     }
-    let mut handle = options.open(&file).map_err(|error| error.to_string())?;
+    let mut handle = options.open(&file).map_err(samar_core::io_text)?;
     let mut line = String::new();
     if !existing.is_empty() && !existing.ends_with('\n') {
         line.push('\n');
@@ -310,7 +310,7 @@ pub(crate) fn add_to_personal(vault: &Path, word: &str) -> Result<(), String> {
     line.push('\n');
     handle
         .write_all(line.as_bytes())
-        .map_err(|error| error.to_string())
+        .map_err(samar_core::io_text)
 }
 
 impl Samar {
