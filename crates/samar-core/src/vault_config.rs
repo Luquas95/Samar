@@ -492,7 +492,7 @@ pub fn write_module(vault: &Vault, id: &str, enabled: bool) -> Result<(), String
             return Ok(());
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(format!("{}: {error}", path.display())),
+        Err(error) => return Err(format!("{}: {}", path.display(), crate::io_message(&error))),
     };
     let mut document: toml_edit::DocumentMut = text
         .parse()
@@ -511,10 +511,11 @@ pub fn write_module(vault: &Vault, id: &str, enabled: bool) -> Result<(), String
         modules.insert(id, toml_edit::value(enabled));
     }
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        fs::create_dir_all(dir)
+            .map_err(|e| format!("{}: {}", dir.display(), crate::io_message(&e)))?;
     }
     crate::atomic::write_atomic(&path, document.to_string().as_bytes())
-        .map_err(|e| format!("{}: {e}", path.display()))
+        .map_err(|e| format!("{}: {}", path.display(), crate::io_message(&e)))
 }
 
 /// Sekce `[pomodoro]`: délky fází v minutách.

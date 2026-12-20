@@ -1242,14 +1242,17 @@ fn draw_view(layout: &mut Layout<'_>, view: &ScriptView, x: f32, y: &mut f32, wi
         *y += node_height(node, th, width) + NODE_GAP;
     }
     if let Some(error) = &view.error {
-        layout.text(
-            Rectangle::new(Point::new(x, *y), Size::new(width, th)),
-            error,
-            Tone::Error,
-            1.0,
-            false,
-        );
-        *y += th;
+        // Každý řádek chyby zvlášť (výšku počítá `ScriptView::height`).
+        for line in error.lines() {
+            layout.text(
+                Rectangle::new(Point::new(x, *y), Size::new(width, th)),
+                line,
+                Tone::Error,
+                1.0,
+                false,
+            );
+            *y += th;
+        }
     }
     if let Some(note) = &view.note {
         layout.text(

@@ -26,9 +26,11 @@ pub fn write(vault: &Vault, relative: &str, text: &str) -> Result<(), String> {
 /// není po ruce).
 pub fn write_file(file: &Path, text: &str) -> Result<(), String> {
     if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("{}: {}", parent.display(), crate::io_message(&e)))?;
     }
-    write_atomic(file, text.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))
+    write_atomic(file, text.as_bytes())
+        .map_err(|e| format!("{}: {}", file.display(), crate::io_message(&e)))
 }
 
 /// Text záchranné kopie poznámky `relative`.

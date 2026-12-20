@@ -49,7 +49,8 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn read(&self) -> Result<String, String> {
-        fs::read_to_string(&self.file).map_err(|e| format!("{}: {e}", self.file.display()))
+        fs::read_to_string(&self.file)
+            .map_err(|e| format!("{}: {}", self.file.display(), crate::io_message(&e)))
     }
 }
 
@@ -117,9 +118,11 @@ pub fn record(
     let dir = dir_of(vault, relative)?;
     let existing = snapshots(vault, relative);
     let write = |time: NaiveDateTime, content: &str| -> Result<(), String> {
-        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("{}: {}", dir.display(), crate::io_message(&e)))?;
         let file = dir.join(format!("{}.md", time.format(STAMP)));
-        write_atomic(&file, content.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))
+        write_atomic(&file, content.as_bytes())
+            .map_err(|e| format!("{}: {}", file.display(), crate::io_message(&e)))
     };
     let mut created = false;
     match existing.first() {
@@ -169,7 +172,8 @@ pub fn move_history(vault: &Vault, from: &str, to: &str) -> Result<(), String> {
 }
 
 fn merge_dir(source: &Path, target: &Path) -> Result<(), String> {
-    let io = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    let io =
+        |path: &Path, e: std::io::Error| format!("{}: {}", path.display(), crate::io_message(&e));
     if fs::symlink_metadata(target).is_err() {
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
@@ -336,7 +340,8 @@ fn remove_empty_dirs(dir: &Path) {
 pub fn forget(vault: &Vault, path: &str) -> Result<(), String> {
     let dir = dir_of(vault, path)?;
     for snapshot in snapshots(vault, path) {
-        fs::remove_file(&snapshot.file).map_err(|e| format!("{}: {e}", snapshot.file.display()))?;
+        fs::remove_file(&snapshot.file)
+            .map_err(|e| format!("{}: {}", snapshot.file.display(), crate::io_message(&e)))?;
     }
     let _ = fs::remove_dir(&dir);
     if let Some(root) = root_of(vault) {
@@ -352,15 +357,16 @@ pub fn restore_deleted(vault: &Vault, path: &str, snapshot: &Snapshot) -> Result
     let target = crate::deleted::free_path(vault, path)?;
     let file = crate::deleted::restore_target(vault, &target)?;
     if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("{}: {}", parent.display(), crate::io_message(&e)))?;
     }
     let mut output = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&file)
-        .map_err(|e| format!("{}: {e}", file.display()))?;
+        .map_err(|e| format!("{}: {}", file.display(), crate::io_message(&e)))?;
     std::io::Write::write_all(&mut output, text.as_bytes())
-        .map_err(|e| format!("{}: {e}", file.display()))?;
+        .map_err(|e| format!("{}: {}", file.display(), crate::io_message(&e)))?;
     if target != path {
         let _ = move_history(vault, path, &target);
     }
@@ -429,6 +435,77 @@ pub fn diff(old: &str, new: &str) -> Vec<DiffLine> {
             .map(|l| DiffLine::Same((*l).to_owned())),
     );
     out
+}
+
+/// Řádek zobrazeného rozdílu po sbalení (UX-57): řádek z [`diff`] nebo úsek beze změn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffRow {
+    /// Řádek na pozici `.0` v seznamu z [`diff`].
+    Line(usize),
+    /// `count` nezměněných řádků od pozice `start`; po rozbalení se ukážou celé.
+    Folded { start: usize, count: usize },
+}
+
+impl DiffLine {
+    /// Řádek přidaný nebo odebraný (ne shodný).
+    pub fn is_change(&self) -> bool {
+        !matches!(self, DiffLine::Same(_))
+    }
+}
+
+/// Počet přidaných a odebraných řádků rozdílu.
+pub fn diff_stats(lines: &[DiffLine]) -> (usize, usize) {
+    lines
+        .iter()
+        .fold((0, 0), |(added, removed), line| match line {
+            DiffLine::Added(_) => (added + 1, removed),
+            DiffLine::Removed(_) => (added, removed + 1),
+            DiffLine::Same(_) => (added, removed),
+        })
+}
+
+/// Sbalení rozdílu (UX-57, stejně jako `DiffFolding.kt` na Androidu): kolem změn zůstane
+/// `context` nezměněných řádků, delší úseky beze změn nahradí jeden [`DiffRow::Folded`].
+/// Úseky začínající na pozicích z `expanded` zůstanou rozbalené. Úsek o jediném řádku se
+/// nesbaluje (zabral by stejně místa). Bez změn se vrátí celý text.
+pub fn fold_diff(
+    lines: &[DiffLine],
+    context: usize,
+    expanded: &std::collections::BTreeSet<usize>,
+) -> Vec<DiffRow> {
+    if !lines.iter().any(DiffLine::is_change) {
+        return (0..lines.len()).map(DiffRow::Line).collect();
+    }
+    let mut rows = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        if lines[index].is_change() {
+            rows.push(DiffRow::Line(index));
+            index += 1;
+            continue;
+        }
+        let mut end = index;
+        while end < lines.len() && !lines[end].is_change() {
+            end += 1;
+        }
+        // Úsek beze změn [index, end): kontext za předchozí změnou a před další změnou.
+        let keep_start = if index == 0 { 0 } else { context };
+        let keep_end = if end == lines.len() { 0 } else { context };
+        let hidden_from = index + keep_start;
+        let hidden_to = end.saturating_sub(keep_end);
+        if hidden_to > hidden_from + 1 && !expanded.contains(&hidden_from) {
+            rows.extend((index..hidden_from).map(DiffRow::Line));
+            rows.push(DiffRow::Folded {
+                start: hidden_from,
+                count: hidden_to - hidden_from,
+            });
+            rows.extend((hidden_to..end).map(DiffRow::Line));
+        } else {
+            rows.extend((index..end).map(DiffRow::Line));
+        }
+        index = end;
+    }
+    rows
 }
 
 #[cfg(test)]
@@ -618,5 +695,77 @@ mod tests {
         );
         assert!(result.is_err());
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+
+    /// Zápis řádků jako text: `=N` beze změn, `+`/`-` změna, `…N@S` sbalený úsek (jako na Androidu).
+    fn render(lines: &[DiffLine], rows: &[DiffRow]) -> String {
+        rows.iter()
+            .map(|row| match row {
+                DiffRow::Folded { start, count } => format!("…{count}@{start}"),
+                DiffRow::Line(i) => match &lines[*i] {
+                    DiffLine::Added(_) => format!("+{i}"),
+                    DiffLine::Removed(_) => format!("-{i}"),
+                    DiffLine::Same(_) => format!("={i}"),
+                },
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn same(count: usize) -> Vec<DiffLine> {
+        (0..count)
+            .map(|i| DiffLine::Same(format!("r{i}")))
+            .collect()
+    }
+
+    fn fold(lines: &[DiffLine], expanded: &[usize]) -> String {
+        render(
+            lines,
+            &fold_diff(lines, 3, &expanded.iter().copied().collect()),
+        )
+    }
+
+    #[test]
+    fn fold_keeps_context_around_a_change_in_a_large_note() {
+        let mut lines = same(139);
+        lines.push(DiffLine::Removed("staré".into()));
+        lines.push(DiffLine::Added("nové".into()));
+        lines.extend(same(9860));
+        assert_eq!(
+            fold(&lines, &[]),
+            "…136@0 =136 =137 =138 -139 +140 =141 =142 =143 …9857@144"
+        );
+        assert_eq!(diff_stats(&lines), (1, 1));
+    }
+
+    #[test]
+    fn fold_between_changes_keeps_context_on_both_sides() {
+        let mut lines = vec![DiffLine::Added("a".into())];
+        lines.extend(same(10));
+        lines.push(DiffLine::Removed("b".into()));
+        assert_eq!(fold(&lines, &[]), "+0 =1 =2 =3 …4@4 =8 =9 =10 -11");
+    }
+
+    #[test]
+    fn fold_does_not_hide_a_single_line() {
+        let mut lines = vec![DiffLine::Added("a".into())];
+        lines.extend(same(7));
+        lines.push(DiffLine::Added("b".into()));
+        assert_eq!(fold(&lines, &[]), "+0 =1 =2 =3 =4 =5 =6 =7 +8");
+        assert_eq!(diff_stats(&lines), (2, 0));
+    }
+
+    #[test]
+    fn expanded_run_stays_expanded() {
+        let mut lines = same(10);
+        lines.push(DiffLine::Added("a".into()));
+        assert_eq!(fold(&lines, &[]), "…7@0 =7 =8 =9 +10");
+        assert_eq!(fold(&lines, &[0]), "=0 =1 =2 =3 =4 =5 =6 =7 =8 =9 +10");
+    }
+
+    #[test]
+    fn unchanged_text_is_not_folded() {
+        assert_eq!(fold(&same(2), &[]), "=0 =1");
+        assert_eq!(fold(&[], &[]), "");
     }
 }

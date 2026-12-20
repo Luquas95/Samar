@@ -148,7 +148,7 @@ pub fn read_table(path: &Path) -> Result<toml::Table, String> {
             .parse::<toml::Table>()
             .map_err(|e| format!("{}: {e}", path.display())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(toml::Table::new()),
-        Err(error) => Err(format!("{}: {error}", path.display())),
+        Err(error) => Err(format!("{}: {}", path.display(), crate::io_message(&error))),
     }
 }
 
@@ -240,7 +240,7 @@ pub fn read_block(path: &Path, key: &str) -> Result<String, String> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(error) => return Err(format!("{}: {error}", path.display())),
+        Err(error) => return Err(format!("{}: {}", path.display(), crate::io_message(&error))),
     };
     let document: toml_edit::DocumentMut = text
         .parse()
@@ -334,7 +334,7 @@ fn edit_document(
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(format!("{}: {error}", path.display())),
+        Err(error) => return Err(format!("{}: {}", path.display(), crate::io_message(&error))),
     };
     let mut document: toml_edit::DocumentMut = text
         .parse()
@@ -345,10 +345,11 @@ fn edit_document(
         return Ok(());
     }
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        fs::create_dir_all(dir)
+            .map_err(|e| format!("{}: {}", dir.display(), crate::io_message(&e)))?;
     }
     crate::atomic::write_atomic(path, new.as_bytes())
-        .map_err(|e| format!("{}: {e}", path.display()))
+        .map_err(|e| format!("{}: {}", path.display(), crate::io_message(&e)))
 }
 
 /// Přejmenované volby: starý klíč → nový. Při načtení se starý klíč přepíše na nový (pokud nový
