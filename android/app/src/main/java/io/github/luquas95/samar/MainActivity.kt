@@ -7,19 +7,23 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -91,13 +95,27 @@ class MainActivity : ComponentActivity() {
                     val permission = rememberStoragePermissionState()
                     val tab = RootTab.of(backStack?.destination)?.takeIf { permission.granted }
                     val tabs = RootTab.visible(modules)
-                    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-                        val wide = maxWidth >= 600.dp
-                        val host: @Composable (Modifier) -> Unit = { modifier ->
+                    // Na šířku od 600 dp (tablet, telefon na šířku) je lišta vlevo. NavHost je vždy na
+                    // stejném místě stromu složení: při změně šířky (otočení) by jinak zahodil
+                    // uložený stav obrazovek (rememberSaveable se váže na pozici ve stromu).
+                    val density = LocalDensity.current
+                    val wide = with(density) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
+                    // Spodní lišta nad otevřenou klávesnicí (pole hledání, dotaz úkolů, dialogy) by
+                    // zabírala místo obsahu; s klávesnicí se schová. Boční lišta zůstává.
+                    // Odvozený stav: složení se přepočítá jen při otevření a zavření, ne v každém
+                    // snímku animace klávesnice.
+                    val ime = WindowInsets.ime
+                    val imeOpen by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
+                    Row(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        if (wide && tab != null) {
+                            RootTabRail(tabs, tab, navController::openRootTab)
+                            VerticalDivider(color = LocalSamarPalette.current.border)
+                        }
+                        Column(Modifier.weight(1f).fillMaxHeight()) {
                             NavHost(
                                 navController = navController,
                                 startDestination = Route.VaultPicker,
-                                modifier = modifier,
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
                             ) {
                                 vaultGraph(navController)
                                 editorGraph(navController)
@@ -107,20 +125,7 @@ class MainActivity : ComponentActivity() {
                                 maintenanceGraph(navController)
                                 paletteGraph(navController)
                             }
-                        }
-                        if (wide) {
-                            Row(Modifier.fillMaxSize()) {
-                                if (tab != null) {
-                                    RootTabRail(tabs, tab, navController::openRootTab)
-                                    VerticalDivider(color = LocalSamarPalette.current.border)
-                                }
-                                host(Modifier.weight(1f).fillMaxHeight())
-                            }
-                        } else {
-                            Column(Modifier.fillMaxSize()) {
-                                host(Modifier.weight(1f).fillMaxWidth())
-                                if (tab != null) RootTabBar(tabs, tab, navController::openRootTab)
-                            }
+                            if (!wide && tab != null && !imeOpen) RootTabBar(tabs, tab, navController::openRootTab)
                         }
                     }
                 }

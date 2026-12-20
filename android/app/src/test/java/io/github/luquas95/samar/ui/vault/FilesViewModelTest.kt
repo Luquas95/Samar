@@ -419,6 +419,32 @@ class FilesViewModelTest {
         }
 
     @Test
+    fun undoTrashSyncsIndexForRestoredFolderContent() =
+        runTest {
+            val model = viewModel()
+            model.showTrash(model.entry("Projekty"))
+            model.confirmTrash()
+            vault.calls.clear()
+            model.onNoticeAction(NoticeAction.UndoTrash("Projekty"))
+            // Poznámky uvnitř obnovené složky musí být zase v indexu (hledání, tagy, úkoly).
+            assertEquals(listOf("restoreTrashed", "syncIndex"), vault.calls.filter { it == "restoreTrashed" || it == "syncIndex" })
+        }
+
+    @Test
+    fun undoTrashSurvivesIndexError() =
+        runTest {
+            val model = viewModel()
+            model.showTrash(model.entry("denik.md"))
+            model.confirmTrash()
+            model.noticeShown(model.uiState.value.notices.single().id)
+            vault.failures["syncIndex"] = SamarException(ErrorCode.INDEX, "index")
+            model.onNoticeAction(NoticeAction.UndoTrash("denik.md"))
+            assertTrue("denik.md" in vault.files)
+            assertTrue(model.uiState.value.entries.any { it.path == "denik.md" })
+            assertTrue(model.uiState.value.notices.isEmpty())
+        }
+
+    @Test
     fun undoTrashErrorIsReported() =
         runTest {
             val model = viewModel()

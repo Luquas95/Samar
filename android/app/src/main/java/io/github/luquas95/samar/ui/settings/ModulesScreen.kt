@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -160,7 +161,8 @@ private fun ModulesScreen(state: ModulesUiState, viewModel: ModulesViewModel, on
                             )
                         }
                         if (state.warnings.isNotEmpty()) {
-                            items(state.warnings, key = { "warning-$it" }) { warning ->
+                            // Klíč s pořadím: dvě stejná varování by se stejným klíčem shodila seznam.
+                            itemsIndexed(state.warnings, key = { index, _ -> "warning-$index" }) { _, warning ->
                                 Text(
                                     text = warning,
                                     style = MaterialTheme.typography.bodySmall,

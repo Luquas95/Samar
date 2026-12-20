@@ -497,6 +497,71 @@ z auditu; co zbývá, je v issue #289.
 `./gradlew assembleDebug testDebugUnitTest lintDebug` projde (481 testů bez selhání, lint bez
 chyb, 45 varování). Na telefonu zatím neověřeno.
 
+### Kontrola dávky 1 bez telefonu (2026-12-20)
+
+Revize kódu celé dávky (bez zařízení). Opraveno:
+
+- **Ztráta stavu obrazovek při otočení**: `MainActivity` skládal `NavHost` jednou v `Row`
+  (šířka ≥ 600 dp, tedy i telefon na šířku) a jednou v `Column`. Po otočení byl na jiném místě
+  stromu složení a `rememberSaveable` všech obrazovek (posun, rozepsané texty, otevřené dialogy)
+  se neobnovil. `NavHost` je teď vždy na stejném místě; šířka se bere z `LocalWindowInfo`.
+- **Lišta záložek nad klávesnicí**: na záložkách s polem (Hledat, vlastní dotaz Úkolů, dialogy
+  stromu) vyjela spodní lišta nad klávesnici a brala 80 dp obsahu. S otevřenou klávesnicí se
+  schová (boční lišta na šířku zůstává).
+- **Odrolování stromu na poslední poznámku** se spouštělo před prvním rozvržením seznamu
+  (prázdný seznam viditelných řádků), takže strom poskočil i tehdy, když poznámka byla vidět.
+  Teď počká na rozvržení a roluje, jen když řádek není celý vidět.
+- **„Vrátit“ po smazání složky**: jádro po obnově zapíše do indexu jen cestu složky, poznámky
+  uvnitř by hledání, tagy a úkoly neviděly. Po obnově se index srovná (chyba srovnání obnovu
+  nezruší).
+- **Moduly**: dvě stejná varování jádra by měla v seznamu stejný klíč a seznam by spadl.
+- Nepoužité texty `settings_sync_open`, `settings_modules_open`.
+
+Plná kontrola `assembleDebug testDebugUnitTest lintDebug` projde (495 testů bez selhání, lint bez
+chyb, 43 varování).
+
+Nové testy bez zařízení: každý `R.string`/`R.plurals` v kódu existuje a volání předává tolik
+argumentů, kolik má text zástupných znaků; žádný text nemíchá `%1$s` a `%s`; `values-cs/` jen
+opravuje texty knihoven; každá volba schématu je na některé podstránce Nastavení (každý oddíl
+právě jedna podstránka); výchozí hodnoty předvoleb jsou mezi předvolbami a hodnota mimo
+předvolby se čte beze změny; id modulů Androidu existují v jádře (`samar-core/src/module.rs`)
+a každý modul Androidu má popis; všechny vlastní ikony (cesty SVG) se sestaví; „Vrátit“
+smazání srovná index i při chybě indexu. Robolectric ani testy UI Compose na JVM projekt nemá
+(žádná závislost), kouřový test složení obrazovek tedy chybí.
+
+Záměrně beze změny: záložky si stav nepamatují (přepnutí vrátí zásobník ke stromu a záložka
+začne znovu; dotaz hledání se tím ztratí). Uložení stavu záložek (`saveState`/`restoreState`)
+by po přepnutí vaultu obnovilo obrazovky starého vaultu, chtělo by mazat uložené zásobníky.
+Hledání v Nastavení neexistovalo ani předtím.
+
+#### Ráno zkontrolovat na telefonu
+
+1. **Záložky**: Soubory → Hledat → Úkoly → Kalendář a zpět; aktivní záložka zvýrazněná, žádná
+   obrazovka dvakrát (Zpět ze záložky vede na strom, Zpět ze stromu ukončí aplikaci). Z Úkolů
+   tlačítkem Kalendář: lišta ukazuje Kalendář, Zpět vede na Úkoly (ne na strom).
+2. **Klávesnice na záložce Hledat**: lišta záložek zmizí, pole a výsledky nad klávesnicí, po
+   zavření klávesnice se lišta vrátí bez skoku obsahu pod ni. Totéž dialog Nová poznámka ve stromu.
+3. **Otočení** (na tabletu nebo telefonu na šířku): lišta vlevo, editor bez lišty; po otočení
+   zůstane posun stromu, rozepsaný dotaz a otevřený dialog. Pozor: telefon na šířku má už lištu
+   vlevo (šířka ≥ 600 dp).
+4. **Spodní okraj**: lišta záložek nad systémovou navigační lištou bez dvojí mezery (gesta
+   i tři tlačítka), tlačítko Nová poznámka a hláška nad lištou záložek.
+5. **Vrátit po smazání**: poznámky i složky s obsahem; po „Vrátit“ je složka v hledání. Hláška
+   s „Vrátit“ se po odchodu ze stromu (otevření poznámky) a návratu ukáže znovu: ověřit, že to
+   nepůsobí zmateně.
+6. **Vrátit po přesunu** do jiné složky (s přepisem odkazů): odkazy se vrátí; když se mezitím na
+   původní místo vytvoří soubor stejného jména, hláška chyby, nic se nepřepíše.
+7. **Strom po návratu z editoru**: naposledy otevřená poznámka zvýrazněná a strom na ni odroluje
+   jen tehdy, když není vidět.
+8. **Nastavení**: rozcestník → každá podstránka → Zpět vede na rozcestník; „Zapnuto N z M“
+   u Modulů; z Vložení šablony „Otevřít Nastavení“ → podstránka Šablony → Zpět do Vložení.
+   Automatické uložení a odsazení jako výběr; ruční hodnota v `config.toml` (např. 1500) se
+   ukáže jako „Vlastní: 1500“ a výběr jiné hodnoty ji změní, zavření dialogu ne.
+9. **Editor**: ikony lišty formátování, přechod na okraji při posunu lišty, Osnova v horní
+   liště, nabídka ⋮ se skupinami, „Vrátit úpravu“ po „Načíst z disku“ v dialogu konfliktu.
+10. **Světlé téma**: lišta záložek, aktivní řádek stromu, obrysy polí a tlačítko Nová poznámka
+    čitelné; tah dolů pro obnovení v Úkolech, Kalendáři a Hledání.
+
 ## Funkce desktopu × Android
 
 Stav kódu na větvi k 2026-12-18. **Hotovo** = funkce je v aplikaci pro Android; položky
