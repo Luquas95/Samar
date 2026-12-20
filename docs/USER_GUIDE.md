@@ -176,7 +176,7 @@ ukáže je jako kód.
   na výšku obrázku; řádek s kurzorem ukazuje zdroj. Vykreslí se i SVG (bez skriptů a bez
   načítání cizích souborů nebo adres z obrázku, na pozadí, takže editor nečeká). SVG větší než
   5 MB, s víc než 50 000 prvky po rozbalení odkazů, víc než 32 filtry nebo vnořené hlouběji než
-  128 úrovní zůstane zdrojem, stejně jako SVG, jehož pravidla v `<style>` odkazují přes `url(#…)` na něco jiného než přechod, nebo SVG s duplicitním `id`; komprimované SVGZ se nezobrazuje. Dále se vykreslí obrázek v buňce tabulky, zmenšený na výšku
+  128 úrovní zůstane zdrojem, stejně jako SVG, jehož pravidla v `<style>` odkazují přes `url(#…)` na něco jiného než existující přechod nebo obsahují escape, komentář či `@import`, a SVG s duplicitním `id` nebo nečitelným odkazem `url(…)`; komprimované SVGZ se nezobrazuje. Dále se vykreslí obrázek v buňce tabulky, zmenšený na výšku
   řádku; svislici před velikostí je v tabulce potřeba escapovat (`![[logo.svg\|48]]`). Export HTML
   a PDF obrázky z buněk tabulky vloží také. Obrázky z internetu (`![](https://…)`) se
   stahují jen se zapnutou globální volbou „Stahovat obrázky z internetu“ a nikdy z místní sítě.
