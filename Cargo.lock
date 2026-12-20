@@ -5836,6 +5836,7 @@ dependencies = [
  "regex",
  "resvg",
  "serde_json",
+ "tempfile",
  "ttf-parser",
  "typst",
  "typst-assets",

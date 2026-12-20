@@ -191,11 +191,14 @@ impl Samar {
                     if let (true, Some(to)) = (reveal, &to) {
                         workspace.reveal(to);
                     }
-                    (count > 0).then(|| {
+                    // Zpětná vazba i bez přepsaných odkazů: kam se položka přesunula.
+                    Some(if count > 0 {
                         format!(
                             "{done}, odkazy přepsány v {}.",
                             plural(count, "poznámce", "poznámkách", "poznámkách")
                         )
+                    } else {
+                        format!("{done}: {}", to.as_deref().unwrap_or_default())
                     })
                 })
             }

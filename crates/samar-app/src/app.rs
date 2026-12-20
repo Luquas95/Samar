@@ -2026,37 +2026,32 @@ impl Samar {
         } else {
             self.wide_panes()
         };
-        if let Some(menu) = &self.editor_menu {
-            return stack![panes, self.editor_menu_view(menu)].into();
-        }
-        if let Some(path) = &self.menu {
-            return stack![panes, self.tree_menu_view(path)].into();
-        }
-        if let Some(overlay) = &self.overlay {
-            return stack![panes, self.overlay_view(overlay)].into();
-        }
-        if let Some(prompt) = &self.prompt {
-            return stack![panes, self.prompt_view(prompt)].into();
-        }
-        if let Some(window) = &self.settings {
-            return stack![panes, self.settings_view(window)].into();
-        }
-        if let Some(dialog) = &self.template_dialog {
-            return stack![panes, self.template_dialog_view(dialog)].into();
-        }
-        if let Some(dialog) = &self.script_input {
-            return stack![panes, self.script_input_view(dialog)].into();
-        }
-        if let Some(dialog) = &self.meta_edit {
-            return stack![panes, self.meta_edit_view(dialog)].into();
-        }
-        if let Some(dialog) = &self.importer {
-            return stack![panes, self.importer_view(dialog)].into();
-        }
-        match &self.task_dialog {
-            Some(dialog) => stack![panes, self.task_dialog_view(dialog)].into(),
-            None => panes,
-        }
+        // Překryvné okno je vždy druhá vrstva nad panely: kořen stromu widgetů zůstává stejný,
+        // takže otevření nabídky nebo palety nezahodí stav panelů (posun stromu, seznamů, UX-44).
+        let overlay: Option<Element<'_, Message>> = if let Some(menu) = &self.editor_menu {
+            Some(self.editor_menu_view(menu))
+        } else if let Some(path) = &self.menu {
+            Some(self.tree_menu_view(path))
+        } else if let Some(overlay) = &self.overlay {
+            Some(self.overlay_view(overlay))
+        } else if let Some(prompt) = &self.prompt {
+            Some(self.prompt_view(prompt))
+        } else if let Some(window) = &self.settings {
+            Some(self.settings_view(window))
+        } else if let Some(dialog) = &self.template_dialog {
+            Some(self.template_dialog_view(dialog))
+        } else if let Some(dialog) = &self.script_input {
+            Some(self.script_input_view(dialog))
+        } else if let Some(dialog) = &self.meta_edit {
+            Some(self.meta_edit_view(dialog))
+        } else if let Some(dialog) = &self.importer {
+            Some(self.importer_view(dialog))
+        } else {
+            self.task_dialog
+                .as_ref()
+                .map(|dialog| self.task_dialog_view(dialog))
+        };
+        stack![panes].push(overlay).into()
     }
 }
 

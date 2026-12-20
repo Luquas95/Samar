@@ -69,6 +69,20 @@ fn html_document_has_a_title_and_style() {
 }
 
 #[test]
+fn image_in_a_table_cell_with_an_escaped_size_is_embedded() {
+    let note = "| Obr | Popis |\n|---|---|\n| ![[obr.png\\|50]] | logo |\n";
+    let html = to_html_fragment(note, &images);
+    assert!(
+        html.contains("<td><img src=\"data:image/png;base64,"),
+        "{html}"
+    );
+    assert!(html.contains("width=\"50\""), "{html}");
+    let (source, files) = to_typst(note, "x", &images);
+    assert!(source.contains("#image("), "{source}");
+    assert_eq!(files.len(), 1);
+}
+
+#[test]
 fn mermaid_becomes_inline_svg() {
     let html = to_html_fragment("```mermaid\ngraph TD\nA-->B\n```\n", &no_images);
     assert!(html.contains("<figure class=\"mermaid\">"), "{html}");

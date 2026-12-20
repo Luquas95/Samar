@@ -58,6 +58,8 @@ impl Samar {
             until: Instant::now() + INFO_FOR * 2,
             undo_trash: Some(path.to_owned()),
         });
+        // Otevřený pohled „Smazané a historie“ ukáže novou položku koše hned.
+        self.refresh_open_deleted_view();
     }
 
     /// Vrátí z koše položku `path` smazanou naposledy („Zpět“ v hlášce, Ctrl+Z ve stromu).
@@ -72,6 +74,7 @@ impl Samar {
             None => Err(format!("„{path}“ už v koši není.")),
         };
         workspace.refresh_tree();
+        self.refresh_open_deleted_view();
         match result {
             Ok(restored) => {
                 self.inform(format!("Obnoveno: {restored}"));

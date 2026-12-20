@@ -705,6 +705,28 @@ fn note_label(path: &str) -> String {
 }
 
 impl Samar {
+    /// Výzva v poli překryvného okna; u „Přesunout do…“ i s tím, co se přesouvá.
+    fn overlay_placeholder(&self, kind: OverlayKind) -> String {
+        match (kind, &self.moving) {
+            (OverlayKind::MoveTarget, Some(path)) => {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                format!("Přesunout „{name}“ do složky…")
+            }
+            (OverlayKind::MergeTarget, _) => {
+                match self.workspace.as_ref().and_then(|ws| ws.note()) {
+                    Some(note) => {
+                        let path = note.relative();
+                        let name = path.rsplit('/').next().unwrap_or(path);
+                        let name = name.strip_suffix(".md").unwrap_or(name);
+                        format!("Sloučit „{name}“ do poznámky…")
+                    }
+                    None => kind.placeholder().to_owned(),
+                }
+            }
+            _ => kind.placeholder().to_owned(),
+        }
+    }
+
     /// Otevře okno, nebo ho zavře, když už je otevřené stejného druhu.
     pub(super) fn open_overlay(&mut self, kind: OverlayKind) -> Task<Message> {
         if self.overlay.as_ref().is_some_and(|o| o.kind == kind) {
@@ -1262,7 +1284,7 @@ impl Samar {
         let background = style::color(colors.bg);
         let panel = container(
             column![
-                text_input(overlay.kind.placeholder(), &overlay.query)
+                text_input(&self.overlay_placeholder(overlay.kind), &overlay.query)
                     .id(input_id())
                     .font(self.ui_font.font)
                     .size(size)

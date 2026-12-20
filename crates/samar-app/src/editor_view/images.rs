@@ -1,7 +1,8 @@
 //! Obrázky v Live Preview: dohledání souboru, zjištění rozměrů z hlavičky a velikost na obrazovce.
 //!
-//! Obrázek se nedekóduje při sazbě: stačí rozměry z hlavičky souboru (`image_dimensions`), pixely
-//! načte renderer líně podle [`Handle`] a drží je ve vlastní cache.
+//! Rastrový obrázek se nedekóduje při sazbě: stačí rozměry z hlavičky souboru (`image_dimensions`),
+//! pixely načte renderer líně podle [`Handle`] a drží je ve vlastní cache. SVG se vykreslí do pixelů
+//! hned (`samar_render::svg`), výsledek drží cache načtených obrázků.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -85,14 +86,7 @@ impl ImageLoader {
         {
             return cached.image.clone();
         }
-        let image = (self.inner.resolve)(target).and_then(|path| {
-            let (width, height) = ::image::image_dimensions(&path).ok()?;
-            (width > 0 && height > 0).then(|| LoadedImage {
-                handle: Handle::from_path(path),
-                width,
-                height,
-            })
-        });
+        let image = (self.inner.resolve)(target).and_then(load);
         cache.insert(
             target.to_owned(),
             Cached {
@@ -102,6 +96,37 @@ impl ImageLoader {
         );
         image
     }
+}
+
+/// Pixely na bod u SVG: ostré i na HiDPI a po zvětšení textu.
+const SVG_SCALE: f32 = 2.0;
+
+/// Načte obrázek ze souboru. Rastr jen podle hlavičky (pixely načte renderer líně), SVG se hned
+/// vykreslí do pixelů přes `samar_render::svg` (bez přístupu k jiným souborům a síti).
+fn load(path: PathBuf) -> Option<LoadedImage> {
+    let svg = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
+    if svg {
+        let len = std::fs::metadata(&path).ok()?.len();
+        if len > samar_render::svg::MAX_BYTES as u64 {
+            return None;
+        }
+        let data = std::fs::read(&path).ok()?;
+        let image = samar_render::svg::rasterize(&data, SVG_SCALE).ok()?;
+        return Some(LoadedImage {
+            handle: Handle::from_rgba(image.pixel_width, image.pixel_height, image.rgba),
+            width: (image.width.ceil() as u32).max(1),
+            height: (image.height.ceil() as u32).max(1),
+        });
+    }
+    let (width, height) = ::image::image_dimensions(&path).ok()?;
+    (width > 0 && height > 0).then(|| LoadedImage {
+        handle: Handle::from_path(path),
+        width,
+        height,
+    })
 }
 
 /// Velikost obrázku na obrazovce: požadovaná šířka a výška z embedu (`|300`, `|300x200`), jinak
@@ -175,6 +200,25 @@ mod tests {
             display_size(&embed(Some(120), Some(80)), &loaded(600, 300), view),
             Size::new(120.0, 80.0)
         );
+    }
+
+    #[test]
+    fn svg_images_are_rendered_at_their_natural_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("logo.SVG");
+        std::fs::write(
+            &path,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="12"><rect width="30" height="12"/></svg>"#,
+        )
+        .unwrap();
+        let target = path.clone();
+        let loader = ImageLoader::new(move |_| Some(target.clone()));
+        let image = loader.get("logo.SVG").expect("SVG");
+        assert_eq!((image.width, image.height), (30, 12));
+        // Poškozené SVG zůstane zdrojem.
+        std::fs::write(&path, "<svg").unwrap();
+        loader.inner.cache.lock().unwrap().clear();
+        assert!(loader.get("logo.SVG").is_none());
     }
 
     #[test]

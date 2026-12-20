@@ -37,6 +37,8 @@ Pravidla:
 - Zvýrazněný kód v blocích s jazykem bere barvy z `[highlight]`: klíčová slova `purple`, funkce `blue`,
   typy `cyan`, čísla a konstanty `orange`, řetězce `green`, klíče a vlastnosti `yellow`, proměnné `pink`;
   komentáře a operátory jsou `muted`, ostatní text má barvu `fg`. Blok bez jazyka zůstává `warning`.
+  Na pozadí, proti kterému by barva palety neměla kontrast WCAG AA (světlé téma), se text kódu
+  ztmaví stejně jako barvy tagů; paleta sama se nemění.
 - Live Preview používá jen barvy z tabulky: zaškrtávátka a callouty typu poznámka jsou `accent`,
   varování `warning`, nebezpečí a chyby `error`, citace `muted`; čára je `muted`, orámování bloku
   kódu `border`. Bloky se odlišují čarou a pruhem, ne plochou (žádné šedé pozadí).

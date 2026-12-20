@@ -319,8 +319,8 @@ fn note_embed(line: &str) -> Option<NoteEmbed> {
     })
 }
 
-/// Přípony obrázků, které umí editor vykreslit.
-const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+/// Přípony obrázků, které umí editor vykreslit (SVG přes `samar_render::svg`).
+const IMAGE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"];
 
 /// Rozpozná řádek, který je jen obrázek: Obsidianův embed `![[obr.png|300x200]]` nebo
 /// Markdown `![alt|300](cesta/obr.png)`. Adresa `http(s)://` se pozná bez ohledu na příponu
@@ -333,8 +333,9 @@ fn image_embed(line: &str) -> Option<ImageEmbed> {
                 return None;
             }
             match inner.split_once('|') {
+                // V tabulce se svislice escapuje: `![[obr.png\|100]]`.
                 Some((target, rest)) => (
-                    target.trim().to_owned(),
+                    target.trim().trim_end_matches('\\').trim_end().to_owned(),
                     rest.rsplit('|').next().map(str::to_owned),
                 ),
                 None => (inner.trim().to_owned(), None),
@@ -544,7 +545,8 @@ pub fn analyze_line(line: &str, state: State, first: bool) -> (LineMarks, State)
         marks.paragraph = false;
     }
     // Obrázek, který tvoří celý řádek, se kreslí místo řádku (`image`), ne uvnitř textu.
-    if marks.image.is_some() || !state.is_flow() || marks.block.is_some() || marks.table.is_some() {
+    // Obrázky v buňkách tabulky zůstávají: editor je kreslí uvnitř vykreslené tabulky.
+    if marks.image.is_some() || !state.is_flow() || marks.block.is_some() {
         marks.images.clear();
     }
     (marks, next)
