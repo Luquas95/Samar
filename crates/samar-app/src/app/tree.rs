@@ -377,6 +377,7 @@ impl Samar {
             .or_else(|| rows.first().map(|row| row.path.clone()));
         self.tree_cursor = path;
         self.tree_focus = true;
+        self.panel_cursor = None;
         self.editor.set_suspended(true);
     }
 
@@ -507,7 +508,7 @@ impl Samar {
             }
             Named::F2 => return Some(self.menu_pick(MenuItem::Rename, cursor)),
             Named::Delete => return Some(self.menu_pick(MenuItem::Trash, cursor)),
-            // Esc i Tab vrátí klávesnici editoru (Shift+F6 ji zase dá stromu).
+            // Esc i Tab vrátí klávesnici editoru (Shift+F6 ji dá dál pravému panelu).
             Named::Escape | Named::Tab => {
                 self.tree_focus = false;
                 self.editor.request_focus();

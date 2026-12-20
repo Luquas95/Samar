@@ -598,6 +598,8 @@ pub(crate) struct Samar {
     pub(crate) tree_cursor: Option<String>,
     /// Má strom klávesnici (klik do stromu); klik do editoru ji vrátí editoru.
     tree_focus: bool,
+    /// Položka pravého panelu s fokusem klávesnice; `Some` = panel má klávesnici (UX-04).
+    pub(crate) panel_cursor: Option<usize>,
     /// Zkratky navigace: výchozí s přepsáním z `[keys]` v `config.toml` otevřeného vaultu.
     pub(crate) keymap: Keymap,
     /// Obsah pravého panelu: zpětné odkazy, zmínky a odchozí odkazy.
@@ -752,6 +754,7 @@ impl Samar {
             welcome_selected: 0,
             tree_cursor: None,
             tree_focus: false,
+            panel_cursor: None,
             overlay: None,
             task_dialog: None,
             template_dialog: None,
@@ -975,6 +978,9 @@ impl Samar {
         if self.tree_focus && !self.editor.is_suspended() {
             self.tree_focus = false;
         }
+        if self.panel_cursor.is_some() && !self.editor.is_suspended() {
+            self.panel_cursor = None;
+        }
         match self.snap_tab_bar() {
             Some(snap) => Task::batch([task, snap]),
             None => task,
@@ -1001,6 +1007,16 @@ impl Samar {
     }
 
     fn update_message(&mut self, message: Message) -> Task<Message> {
+        // Po změně velikosti okna nebo panelů se lišta tabů znovu odroluje k aktivnímu tabu
+        // (UX-31): poměrná poloha platí jen pro šířku, při které se spočítala.
+        if matches!(
+            message,
+            Message::Resized(_)
+                | Message::Editor(Action::Resize(_))
+                | Message::OtherEditor(Action::Resize(_))
+        ) {
+            self.tab_snap = None;
+        }
         match message {
             Message::Resized(pane_grid::ResizeEvent { split, ratio }) => {
                 self.panes.resize(split, ratio);
@@ -1439,7 +1455,22 @@ impl Samar {
             // záchranné kopie a okno se zeptá.
             Message::CloseRequested => return self.close_requested(),
             Message::DismissNotice => self.notice = None,
-            Message::FocusTree => self.focus_tree(None),
+            // Shift+F6 posílá klávesnici dokola: editor → strom → pravý panel → editor (UX-04).
+            Message::FocusTree => {
+                if self.tree_has_focus() {
+                    self.tree_focus = false;
+                    if self.side_panel_shown(Area::RightPanel) {
+                        self.focus_panel();
+                    } else {
+                        self.editor.request_focus();
+                    }
+                } else if self.panel_has_focus() {
+                    self.leave_panel();
+                } else {
+                    self.panel_cursor = None;
+                    self.focus_tree(None);
+                }
+            }
             Message::UndoTrash(path) => self.undo_trash(&path),
             Message::Terminate => return self.terminate(),
             Message::RescueDiscard(path) => self.discard_rescue(&path),
@@ -1686,6 +1717,9 @@ impl Samar {
         if !handled && let Some(task) = self.tree_key(key, modifiers) {
             return task;
         }
+        if !handled && let Some(task) = self.panel_key(key, modifiers) {
+            return task;
+        }
         if !handled && let Some(task) = self.welcome_key(key, modifiers) {
             return task;
         }
@@ -1772,7 +1806,7 @@ impl Samar {
         });
         // Úprava textu zkratkou patří editoru jen tehdy, když má vstup (ne pole hledání).
         // Ve stromu nesmí zkratka upravit poznámku (UX-04).
-        let tree = self.tree_has_focus();
+        let tree = self.tree_has_focus() || self.panel_has_focus();
         let message = message.filter(|m| {
             let edits = matches!(m, Message::Editor(_))
                 || (tree
@@ -3052,6 +3086,59 @@ pub(crate) mod tests {
         named(&mut app, Named::ArrowDown, Modifiers::empty());
         let below = if expanded { "d/c.md" } else { "a.md" };
         assert_eq!(app.tree_cursor.as_deref(), Some(below));
+    }
+
+    #[test]
+    fn shift_f6_cycles_the_keyboard_through_the_tree_the_panel_and_the_editor() {
+        use iced::keyboard::key::Named;
+        use iced::keyboard::{Key, Modifiers};
+        let dir = vault_dir(&[("a.md", "# A\n\n## B\n\ntext\n\n## C\n")]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        app.open_note("a.md");
+        let _ = app.update(Message::PanelTab(bars::PanelTab::Outline));
+        assert!(app.side_panel_shown(Area::RightPanel));
+
+        let _ = app.update(Message::FocusTree);
+        assert!(app.tree_has_focus());
+        let _ = app.update(Message::FocusTree);
+        assert!(!app.tree_has_focus());
+        assert!(app.panel_has_focus());
+        assert!(app.editor.is_suspended(), "editor klávesy nedostane");
+        assert_eq!(app.panel_items().len(), 3);
+
+        let named = |app: &mut Samar, key: Named| press(app, Key::Named(key), Modifiers::empty());
+        named(&mut app, Named::ArrowDown);
+        named(&mut app, Named::ArrowDown);
+        named(&mut app, Named::ArrowDown);
+        assert_eq!(app.panel_cursor, Some(2), "za poslední položku ne");
+        named(&mut app, Named::ArrowUp);
+        assert_eq!(app.panel_cursor, Some(1));
+        // Text poznámky se šipkami nezměnil.
+        assert_eq!(app.editor.editor().text(), "# A\n\n## B\n\ntext\n\n## C\n");
+
+        // Enter přejde na nadpis a vrátí klávesnici editoru.
+        named(&mut app, Named::Enter);
+        assert_eq!(app.editor.editor().cursor().line, 2);
+        assert!(!app.panel_has_focus());
+        assert!(!app.editor.is_suspended());
+
+        // Šipky vlevo a vpravo přepínají záložky, Escape vrací klávesnici editoru.
+        let _ = app.update(Message::FocusTree);
+        let _ = app.update(Message::FocusTree);
+        named(&mut app, Named::ArrowLeft);
+        assert_eq!(app.panel_tab, bars::PanelTab::Links);
+        assert!(app.panel_has_focus());
+        named(&mut app, Named::Escape);
+        assert!(!app.panel_has_focus());
+        assert!(!app.editor.is_suspended());
+
+        // Třetí Shift+F6 z panelu vrátí klávesnici editoru.
+        let _ = app.update(Message::FocusTree);
+        let _ = app.update(Message::FocusTree);
+        let _ = app.update(Message::FocusTree);
+        assert!(!app.panel_has_focus() && !app.tree_has_focus());
+        assert!(!app.editor.is_suspended());
     }
 
     #[test]

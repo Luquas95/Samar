@@ -364,6 +364,9 @@ pub(crate) struct ChoiceItem {
     label: &'static str,
 }
 
+/// Šířka odkazů „Nahrát“ a „Výchozí“ za polem zkratky.
+const KEY_LINK_WIDTH: f32 = 72.0;
+
 impl std::fmt::Display for ChoiceItem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.label)
@@ -1193,21 +1196,26 @@ impl Samar {
             .spacing(10)
             .align_y(iced::Alignment::Center);
             let recording = window.recording == Some(action);
-            line = line.push(self.with_tip(
-                self.link_small(
-                    if recording { "Stiskni…" } else { "Nahrát" },
-                    recording,
-                    msg(SettingsMessage::KeyRecord(action)),
-                ),
-                "Nahrát zkratku stiskem: Esc zruší, Backspace akci odpojí".to_owned(),
-            ));
-            if lookup(&merged, &format!("keys.{action}")).is_some() {
-                line = line.push(self.link_small(
-                    "Výchozí",
-                    false,
-                    msg(SettingsMessage::KeyReset(action)),
-                ));
-            }
+            // Odkazy za polem mají pevnou šířku, aby pole byla ve všech řádcích pod sebou,
+            // ať „Výchozí“ v řádku je, nebo není.
+            line = line.push(
+                container(self.with_tip(
+                    self.link_small(
+                        if recording { "Stiskni…" } else { "Nahrát" },
+                        recording,
+                        msg(SettingsMessage::KeyRecord(action)),
+                    ),
+                    "Nahrát zkratku stiskem: Esc zruší, Backspace akci odpojí".to_owned(),
+                ))
+                .width(Length::Fixed(KEY_LINK_WIDTH)),
+            );
+            let reset: Element<'_, Message> =
+                if lookup(&merged, &format!("keys.{action}")).is_some() {
+                    self.link_small("Výchozí", false, msg(SettingsMessage::KeyReset(action)))
+                } else {
+                    Space::new().into()
+                };
+            line = line.push(container(reset).width(Length::Fixed(KEY_LINK_WIDTH)));
             list = list.push(line);
             if let Some(others) = clashes.get(action) {
                 let names: Vec<String> = others.iter().map(|a| self.action_label(a)).collect();
