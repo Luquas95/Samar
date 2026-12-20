@@ -55,7 +55,8 @@ ukáže je jako kód.
   (Zdroj / Live / Čtení, aktivní je zvýrazněný), rozdělení editoru, pravý panel a nastavení. Každé
   tlačítko má nápovědu se zkratkou.
 - **Editační lišta** pod editorem: vrátit, znovu, tučně, kurzíva, nadpis, odrážka, úkol, odkaz, kód
-  a tabulka. Obě lišty i plovoucí lišta nad výběrem jdou vypnout v Nastavení → Moduly.
+  a tabulka. Lišta stojí pořád na svém místě; když nejde psát do poznámky (klávesnice je ve
+  stromu nebo v panelu, otevřený je pohled), jsou tlačítka jen tlumená a nereagují. Obě lišty i plovoucí lišta nad výběrem jdou vypnout v Nastavení → Moduly.
 - **Panely:** levý `Ctrl+Shift+B`, pravý `Ctrl+Shift+R`; rozdělení vpravo a dolů a zavření panelu
   jsou v liště a v paletě.
 - **Nová poznámka** `Ctrl+N` nebo „+“ v hlavičce stromu: název se zadá v dialogu uprostřed okna
@@ -66,7 +67,9 @@ ukáže je jako kód.
   potvrdí hlavní tlačítko `Enter`, `Esc` zruší.
 - **Hlášky** ve stavovém řádku: informace (výsledek akce, průběh exportu) je barvou textu a za
   5 s zmizí; chyba je červeně a zůstane, dokud ji nezavře `×`. Dlouhá hláška je zkrácená, celá je
-  v nápovědě po najetí myší.
+  v nápovědě po najetí myší. Chyby systému jsou česky („chybí oprávnění“, „soubor nebo složka
+  neexistuje“, „na disku není místo“…); vzácné druhy mají český úvod „systémová chyba:“ a za ním
+  text systému.
 - **Kontextové menu** pravým tlačítkem:
   - v editoru: schránka, „vložit jako prostý text“, vybrat vše, formátování, sbalení sekce,
     návrhy pravopisu;
@@ -171,7 +174,9 @@ ukáže je jako kód.
   a vloží se odkaz. Složka příloh: Nastavení → Soubory. Obrázek uprostřed řádku s textem
   (`Logo: ![[logo.png|64]]`, `![popis](cesta.png)`) Live Preview vykreslí v řádku, řádek se zvýší
   na výšku obrázku; řádek s kurzorem ukazuje zdroj. Vykreslí se i SVG (bez skriptů a bez
-  načítání cizích souborů nebo adres z obrázku) a obrázek v buňce tabulky, zmenšený na výšku
+  načítání cizích souborů nebo adres z obrázku, na pozadí, takže editor nečeká). SVG větší než
+  5 MB, s víc než 50 000 prvky po rozbalení odkazů, víc než 32 filtry nebo vnořené hlouběji než
+  128 úrovní zůstane zdrojem; komprimované SVGZ se nezobrazuje. Dále se vykreslí obrázek v buňce tabulky, zmenšený na výšku
   řádku; svislici před velikostí je v tabulce potřeba escapovat (`![[logo.svg\|48]]`). Export HTML
   a PDF obrázky z buněk tabulky vloží také. Obrázky z internetu (`![](https://…)`) se
   stahují jen se zapnutou globální volbou „Stahovat obrázky z internetu“ a nikdy z místní sítě.
@@ -241,6 +246,10 @@ Skript běží v QuickJS bez sítě a bez disku mimo vault, s limitem času a pa
 
 Sdílené moduly jdou importovat z `.samar/scripts/`.
 
+Chyba ve skriptu se ukáže místo výstupu: řádek v bloku i v poznámce, český popis druhu chyby
+(„neznámý název“, „chyba v zápisu kódu“, „hodnota nemá očekávaný typ“…) a na dalším řádku
+v uvozovkách původní text interpretu, např. `Interpret hlásí: „ReferenceError: x is not defined“`.
+
 ### Wasm rozšíření
 
 Rozšíření (`.wasm` komponenta) v `.samar/extensions/` přidá vlastní typ bloku. Ukázka je
@@ -287,7 +296,9 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
   a strop velikosti v Nastavení → Historie verzí).
 - **Smazané a historie** (paleta): co je v koši z tohoto vaultu, jde obnovit nebo smazat natrvalo,
   „Vysypat…“ po potvrzení smaže vše. Smazanou poznámku jde obnovit i z historie verzí a u verzí
-  poznámky ukázat rozdíl proti aktuálnímu textu. Historie jde s poznámkou při přejmenování;
+  poznámky ukázat rozdíl proti aktuálnímu textu. Rozdíl je nahoře v pohledu a ukazuje jen změněné
+  řádky se třemi řádky okolí a počtem přidaných (+) a odebraných (−) řádků; nezměněné úseky jsou
+  sbalené („… 40 řádků beze změn (rozbalit)“) a klik je rozbalí. Historie jde s poznámkou při přejmenování;
   historie smazaných poznámek zmizí po „Držet dní“.
 - **Slučování a rozdělení poznámek:** „Poznámka: sloučit do jiné…“ připojí otevřenou poznámku na konec jiné
   a přesměruje na ni odkazy; „Poznámka: extrahovat výběr do nové…“ udělá z výběru novou poznámku
@@ -324,6 +335,9 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 - **AI agent:** panel „AI agent“ spustí Claude Code, Codex nebo OpenCode s vaultem jako pracovním adresářem;
   „AI: upravit výběr agentem…“ pošle vybraný text. Příkaz jde změnit (`agent.command`).
 - **Jira:** `[jira] url`, `email`, `token`; blok ` ```jira ` s `key: PROJ-1` nebo `jql: …`.
+  „Jira: obnovit bloky“ zahodí stažené výsledky; hláška řekne, jestli otevřená poznámka blok
+  `jira` má, nebo že žádná poznámka otevřená není (ostatní poznámky načtou bloky znovu při
+  otevření).
 - **Import médií:** tab „Média“, hledání seriálů, filmů, alb a her (`media-import.network`).
 - **Synchronizace (WebDAV/Nextcloud):** `[sync] url`, `user`, `password`; „Synchronizovat vault
   (WebDAV) teď“ nebo po minutách (`sync.interval`). První běh ukáže plán a víc mazání najednou

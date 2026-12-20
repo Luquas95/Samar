@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-20**, `main` = merge PR #293. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-20**, `main` = merge PR #294. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Co je na `main`
 
@@ -40,15 +40,51 @@ Aktuální ke **2026-12-20**, `main` = merge PR #293. Podrobnosti jsou vždy v i
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | přeskládaná na `main` po #276; sestavená a dvakrát ověřená na telefonu (Android 15), chyby z obou testů opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
-| `ux-desktop-davka-3` | čtvrtá dávka (#288): SVG a obrázky v tabulkách, průchod míst, která první audit nepokryl, opravy nálezů UX-41 až UX-56, podrobně v oddílu [Větev `ux-desktop-davka-3`](#větev-ux-desktop-davka-3) | z `main` po PR #293; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR není |
+| `ux-desktop-davka-4` | pátá dávka (#288): zbylé nálezy UX-57 až UX-62 druhého auditu, odolnost vykreslení SVG (bezpečnostní revize PR #294) a průchod denní cestou, podrobně v oddílu [Větev `ux-desktop-davka-4`](#větev-ux-desktop-davka-4) | z `main` po PR #294; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR není |
 | `ux-desktop-davka-2` | třetí dávka oprav z UX auditu desktopu (#288) na `main` po PR #292, podrobně v oddílu [Větev `ux-desktop-davka-2`](#větev-ux-desktop-davka-2) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR není |
 | `issue-272-vykon-editoru` | zbylé body #272: rozbor stisku v odstavci o 20 000 znacích a paměť v klidu, podrobně v oddílu [Větev `issue-272-vykon-editoru`](#větev-issue-272-vykon-editoru) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a měření paměti v headless Swayi proběhly; nepushnuto, PR není |
 | `issue-281-embedy-desktop` | opravy embedů, hledání a rozdělení poznámky na desktopu (#281), podrobně v oddílu [Větev `issue-281-embedy-desktop`](#větev-issue-281-embedy-desktop) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test ve skutečném okně proběhl; nepushnuto, PR není |
 | `android-opravy-po-hloubkovem-testu` | jedna dávka oprav po závěrečném hloubkovém testu Androidu (#277, #278): zjednodušený editor velkých poznámek, historie verzí po přejmenování, řazení podle češtiny, bezpečné HTML ve čtení | sestaveno a ověřeno na telefonu (Android 15); podrobně v oddílu [Větev `android-opravy-po-hloubkovem-testu`](#větev-android-opravy-po-hloubkovem-testu) |
 
+## Větev `ux-desktop-davka-4`
+
+Pátá dávka k #288, z `main` po PR #294 (čtvrtá dávka `ux-desktop-davka-3` je na `main`).
+Opravuje zbylé nálezy druhého auditu UX-57 až UX-62 a bod z bezpečnostní revize PR #294.
+
+- **Hotové:**
+  - rozdíl verzí (UX-57): jen změněné řádky se třemi řádky okolí, nezměněné úseky sbalené
+    a rozbalitelné, počet přidaných a odebraných řádků; rozdíl je nahoře v pohledu. Logika
+    `samar_core::history::fold_diff` a `diff_stats` je stejná jako `DiffFolding.kt` na Androidu
+    (testy převzaté z Kotlinu);
+  - české systémové chyby (UX-58): `samar_core::io_message` / `io_text` podle `io::ErrorKind`,
+    vlastní zprávy (`io::Error::other`) zůstávají, neznámé mají úvod „systémová chyba:“;
+    použité ve `VaultError::Io` a ve všech `map_err` nad `std::fs`, procesy a klíčenkou
+    v `samar-core` a `samar-app`;
+  - chyby skriptů (UX-59): `ScriptError::kind_cs` dá český popis podle názvu chyby JS, původní
+    text je na dalším řádku v uvozovkách za „Interpret hlásí:“ (dlouhá hláška se neořízne);
+  - editační lišta (UX-60) stojí pořád na místě, bez možnosti psát má tlumená neaktivní tlačítka;
+  - „Jira: obnovit bloky“ (UX-61) vždy ohlásí výsledek, i když poznámka blok `jira` nemá;
+  - fokus stromu po obnovení z koše (UX-62) přejde podle cesty na obnovenou položku (nebo na
+    její nejbližší viditelnou složku), stejně v pohledu „Smazané a historie“ i u „Zpět“;
+  - SVG (bezpečnostní revize PR #294): strop 5 MB, 200 000 uzlů XML, 50 000 prvků po rozbalení
+    `<use>` a `url(#…)` (počítáno s pamětí, takže exponenciální `use` se odmítne hned; odkazy
+    z pravidel `<style>`, nejvýš 256 existujících cílů, se spočítají jednou a přičtou ke každému prvku; celá kontrola má krokový rozpočet 1 000 000 kroků) i ve stromu `usvg` (včetně
+    ořezů, masek, vzorů ve výplni a obrysu při každém použití a zploštělého textu), 32 filtrů,
+    hloubka 128, SVGZ se nerozbaluje; nad limitem zůstane zdroj a chyba jde do logu.
+    Rasterizace běží ve frontě na pozadí, nejvýš 2 SVG najednou; sazba se přepočítá po
+    dokončení. Pixely SVG v cache plus rezerva 128 MiB na každé rozpracované mají strop
+    384 MiB (nejstarší se zahodí). Panika při vykreslení nechá obrázek jako zdroj a frontu
+    nezastaví (strážce `Drop`).
+- **Zbývá:** chyby synchronizace (`samar-sync`) a spuštění agenta (`samar-integrations`) skládají
+  text `io::Error` samy, crates na `samar-core` nezávisí; chyba koše systému (crate `trash`) má
+  jen český úvod „přesun do koše selhal“. Chyba SVG nad limitem se v okně neukazuje (stejně
+  jako u chybějícího obrázku zůstane zdroj), jen v logu.
+- **Ověřeno v okně:** headless Sway v izolovaném HOME nad kopií `fixtures/vault`. Snímky jsou mimo
+  repozitář.
+
 ## Větev `ux-desktop-davka-3`
 
-Čtvrtá dávka k #288, z `main` po PR #293. Druhý audit (nálezy UX-41 až UX-62) prošel místa
+Čtvrtá dávka k #288, z `main` po PR #293; sloučená v PR #294. Druhý audit (nálezy UX-41 až UX-62) prošel místa
 z kapitoly 6 prvního auditu; nálezy UX-41 až UX-56 jsou opravené, UX-57 až UX-62 zapsané.
 
 - **Hotové:**
