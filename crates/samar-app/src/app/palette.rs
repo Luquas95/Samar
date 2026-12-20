@@ -214,7 +214,9 @@ impl Command {
             Self::ToggleMode => "Přepnout Zdroj a Live Preview",
             Self::ToggleReading => "Přepnout režim čtení",
             Self::ToggleLeftPanel => "Skrýt nebo ukázat levý panel",
-            Self::FocusTree => "Strom souborů: ovládat klávesnicí (šipky, Enter, F2, Delete, Esc)",
+            Self::FocusTree => {
+                "Klávesnice dál: strom, pravý panel, editor (šipky, Enter, F2, Delete, Esc)"
+            }
             Self::ToggleRightPanel => "Skrýt nebo ukázat pravý panel",
             Self::SplitRight => "Rozdělit editor vedle sebe",
             Self::SplitDown => "Rozdělit editor pod sebe",
