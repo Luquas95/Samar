@@ -488,12 +488,16 @@ impl Samar {
                 {
                     self.open_note(&note);
                 }
+                // Klik na složku nechá klávesnici stromu (šipky pak pokračují od ní).
+                self.focus_tree(Some(source));
             } else {
+                // Klik myší na poznámku ji otevře a klávesnici dá editoru: uživatel rovnou
+                // píše (jako v Obsidianu). Strom si pamatuje řádek pro pozdější šipky.
                 self.open_note(&source);
+                self.tree_focus = false;
+                self.tree_cursor = Some(source);
+                self.editor.request_focus();
             }
-            // Otevřená poznámka má vlastní stav editoru: klávesnice ale zůstává stromu, dokud
-            // uživatel neklikne do editoru nebo nestiskne Enter či Escape (UX-04).
-            self.focus_tree(Some(source));
             return;
         }
         let dir = self.folder_of(&target);
