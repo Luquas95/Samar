@@ -205,6 +205,24 @@ object VaultPaths {
     private val SDCARD_ALIASES = listOf("/sdcard", "/mnt/sdcard", "/storage/self/primary")
 
     /**
+     * Cesta vaultu pro zobrazení (NAS-5): ve sdíleném úložišti [storageRoot] (i přes odkaz
+     * `/sdcard`) bez jeho předpony, tedy `Documents/Poznámky` místo
+     * `/storage/emulated/0/Documents/Poznámky`. Velikost písmen zůstane, jak je v [path]
+     * (opravuje ji [realCasePath] při otevření); cesta jinde (karta, kořen úložiště) se jen
+     * normalizuje. Slouží jen k zobrazení, k porovnání cest se nepoužívá.
+     */
+    fun storageDisplayPath(path: String, storageRoot: String): String {
+        val root = normalizeAbsolute(storageRoot)
+        val normalized = normalizeAbsolute(path)
+        if (root == "/") return normalized
+        val prefixes = listOf(root) + SDCARD_ALIASES
+        for (prefix in prefixes) {
+            if (normalized.startsWith("$prefix/", ignoreCase = true)) return normalized.substring(prefix.length + 1)
+        }
+        return normalized
+    }
+
+    /**
      * Skutečná cesta souboru z adresy `content://`, když ji jde poznat: dokument poskytovatele
      * sdíleného úložiště (`primary:projekty/a.md`), nebo cesta obsahující [storageRoot]
      * (poskytovatelé souborů správců souborů). Jinak `null` (soubor se zkopíruje).

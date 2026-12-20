@@ -557,6 +557,30 @@ class FilesViewModelTest {
         }
 
     @Test
+    fun reopensLastVaultUnderRealCasePath() =
+        runTest {
+            val stored = vault.root.replace("emulated", "Emulated")
+            session.state.value = null
+            session.openable[vault.root] = vault
+            history.last = stored
+            history.addRecent(stored)
+            history.setExpanded(stored, setOf("Projekty"))
+            val model =
+                FilesViewModel(
+                    session,
+                    history,
+                    importer,
+                    saved = SavedStateHandle(),
+                    realPath = { path -> if (path == stored) vault.root else path },
+                ) { now }
+            assertEquals(listOf(vault.root), session.opened)
+            assertTrue(model.uiState.value.hasVault)
+            assertEquals(vault.root, history.last)
+            assertEquals(listOf(vault.root), history.recent())
+            assertEquals(setOf("Projekty"), history.expanded(vault.root))
+        }
+
+    @Test
     fun goesToPickerWhenReopenFails() =
         runTest {
             session.state.value = null

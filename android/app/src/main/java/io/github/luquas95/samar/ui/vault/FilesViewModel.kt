@@ -168,6 +168,11 @@ class FilesViewModel(
             }
         }
     },
+    /**
+     * Skutečná cesta vaultu ([LocalFolders.realPath]): uložená cesta naposledy otevřeného vaultu
+     * může mít jinou velikost písmen (`…/documents/…`), Nastavení by ji tak i ukazovalo (NAS-5).
+     */
+    private val realPath: suspend (String) -> String = { it },
     private val clock: () -> LocalDateTime = LocalDateTime::now,
 ) : ViewModel() {
     private val state = MutableStateFlow(FilesUiState(sort = history.sort))
@@ -187,6 +192,15 @@ class FilesViewModel(
         }
     }
 
+    /** Historie vaultu pod skutečnou cestou [real] místo uložené [stored] (stejně jako výběr vaultu). */
+    private fun adoptRealPath(stored: String, real: String) {
+        if (history.expanded(real).isEmpty()) history.setExpanded(real, history.expanded(stored))
+        // removeRecent zapomene i naposledy otevřený vault: nastavit znovu pod skutečnou cestou.
+        history.removeRecent(stored)
+        history.addRecent(real)
+        history.last = real
+    }
+
     private fun onVault(current: VaultFiles?) {
         if (current == null) {
             vault = null
@@ -200,7 +214,9 @@ class FilesViewModel(
             state.update { it.copy(loading = true) }
             viewModelScope.launch {
                 try {
-                    session.open(last)
+                    val real = realPath(last)
+                    if (real != last) adoptRealPath(last, real)
+                    session.open(real)
                 } catch (error: SamarException) {
                     notify(UiMessage.of(error))
                     state.update { it.copy(loading = false, target = FilesTarget.VaultPicker) }
