@@ -811,10 +811,21 @@ impl Samar {
                 self.small_link("−", false, msg(DocMessage::PdfZoom(state.zoom / 1.25))),
                 "Zmenšit".to_owned()
             ),
-            self.label(format!("{:.0} %", state.zoom * 100.0), colors.muted),
+            self.label(
+                if state.fit {
+                    "na šířku".to_owned()
+                } else {
+                    format!("{:.0} %", state.zoom * 100.0)
+                },
+                colors.muted
+            ),
             self.with_tip(
                 self.small_link("+", false, msg(DocMessage::PdfZoom(state.zoom * 1.25))),
                 "Zvětšit".to_owned()
+            ),
+            self.with_tip(
+                self.small_link("Šířka", state.fit, msg(DocMessage::PdfFit)),
+                "Stránka na šířku panelu".to_owned()
             ),
             self.with_tip(
                 self.small_link("Původní", false, msg(DocMessage::PdfZoom(1.0))),
@@ -824,6 +835,16 @@ impl Samar {
         .spacing(10)
         .align_y(iced::Alignment::Center);
         let page: Element<'_, Message> = match &state.image {
+            Some(page) if state.fit => {
+                // Na šířku: obrázek se zmenší (nebo zvětší) na šířku panelu, poměr stran drží.
+                let picture = image(page.handle.clone())
+                    .width(Length::Fill)
+                    .content_fit(iced::ContentFit::Contain);
+                scrollable(container(picture).padding(8))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+            }
             Some(page) => {
                 let picture = image(page.handle.clone())
                     .width(Length::Fixed(page.size.width))
