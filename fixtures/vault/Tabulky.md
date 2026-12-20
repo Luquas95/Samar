@@ -19,6 +19,13 @@ Wikilink s aliasem v tabulce (svislice musí být escapovaná):
 |---|
 | [[Základy\|základy]] |
 
+Obrázky v buňkách (vykreslí se zmenšené, svislice před velikostí je escapovaná):
+
+| Obrázek | Popis |
+|---|---|
+| ![[samar.svg\|48]] | logo (SVG) |
+| ![Ukázka](Přílohy/ukazka.png) | rastr (PNG) |
+
 Vzorce (Advanced Tables): příkaz „Tabulka: přepočítat vzorce“ přepíše sloupec Celkem a součet.
 
 | Položka | Kusů | Cena | Celkem |

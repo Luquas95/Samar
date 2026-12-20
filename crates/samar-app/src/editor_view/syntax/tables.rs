@@ -166,14 +166,17 @@ impl Styler {
             let mut had = false;
             for line in &rows {
                 had |= self.spacing.remove(line).is_some();
+                had |= self.align_math_line(buffer, fs, env, *line);
             }
             return had;
         }
 
-        // 1. Sazba bez mezer a změření obsahu buněk.
+        // 1. Sazba bez mezer (obrázky v buňkách už na své šířce) a změření obsahu buněk.
         for line in &rows {
             self.spacing.remove(line);
-            self.apply(buffer, env, *line);
+            if !self.align_math_line(buffer, fs, env, *line) {
+                self.apply(buffer, env, *line);
+            }
         }
         let mut widths: Vec<f32> = Vec::new();
         let mut measured: Vec<(usize, Vec<(f32, f32)>)> = Vec::new();
