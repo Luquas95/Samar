@@ -133,7 +133,7 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("new-folder", ""),
     ("toggle-left-panel", "Ctrl+Shift+B"),
     ("toggle-right-panel", "Ctrl+Shift+R"),
-    ("focus-tree", ""),
+    ("focus-tree", "Shift+F6"),
     ("split-right", ""),
     ("split-down", ""),
     ("close-group", ""),

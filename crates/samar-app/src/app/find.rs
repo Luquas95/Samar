@@ -133,10 +133,17 @@ impl Samar {
         self.editor.request_focus();
     }
 
-    /// Zavře lištu; kurzor skončí na aktuální shodě (psaní dotazu výběr nemění).
+    /// Zavře lištu; kurzor skončí za aktuální shodou bez výběru, takže nevyskočí lišta nad
+    /// výběrem (UX-12). Psaní dotazu výběr nemění.
     pub(super) fn close_find(&mut self) {
         if self.find.is_some() {
-            self.select_current_match();
+            let end = self
+                .find
+                .as_ref()
+                .and_then(|find| find.current.map(|i| find.matches[i].end));
+            if let Some(end) = end {
+                self.editor.select_range(end..end);
+            }
             self.find = None;
             self.editor.set_highlights(Vec::new(), None);
         }

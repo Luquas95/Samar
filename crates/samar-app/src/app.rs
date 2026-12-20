@@ -201,6 +201,8 @@ pub(crate) enum Message {
     DismissNotice,
     /// Přesune klávesnici do stromu souborů (UX-04).
     FocusTree,
+    /// „Zpět“ v hlášce o smazání: vrátí položku z koše.
+    UndoTrash(String),
     /// SIGTERM, SIGINT nebo SIGHUP: uložit a skončit (#222).
     Terminate,
     /// Zahodit záchrannou kopii poznámky (text zůstane v historii verzí).
@@ -636,6 +638,8 @@ pub(crate) struct Samar {
     extensions: extensions::ExtensionState,
     /// Naposledy uložené rozložení tabů vaultu (UX-01), aby se stav okna nepsal zbytečně.
     saved_layout: Option<samar_core::VaultLayout>,
+    /// Aktivní tab a počet tabů aktivní skupiny při posledním odrolování lišty tabů (UX-31).
+    tab_snap: Option<(usize, usize)>,
 }
 
 impl Samar {
@@ -758,6 +762,7 @@ impl Samar {
             script_input: None,
             extensions: extensions::ExtensionState::default(),
             saved_layout: None,
+            tab_snap: None,
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
             find: None,
             completion: None,
@@ -970,7 +975,29 @@ impl Samar {
         if self.tree_focus && !self.editor.is_suspended() {
             self.tree_focus = false;
         }
-        task
+        match self.snap_tab_bar() {
+            Some(snap) => Task::batch([task, snap]),
+            None => task,
+        }
+    }
+
+    /// Lišta tabů se při změně aktivního tabu odroluje tak, aby byl vidět (UX-31): poměrná
+    /// poloha tabu v řadě ho drží ve viditelné části.
+    fn snap_tab_bar(&mut self) -> Option<Task<Message>> {
+        let tabs = self.workspace.as_ref()?.tabs();
+        let now = (tabs.active_index()?, tabs.len());
+        if self.tab_snap == Some(now) {
+            return None;
+        }
+        self.tab_snap = Some(now);
+        let fraction = now.0 as f32 / now.1.saturating_sub(1).max(1) as f32;
+        Some(iced::widget::operation::snap_to(
+            crate::view::tab_bar_id(),
+            iced::widget::operation::RelativeOffset {
+                x: Some(fraction),
+                y: None,
+            },
+        ))
     }
 
     fn update_message(&mut self, message: Message) -> Task<Message> {
@@ -1413,6 +1440,7 @@ impl Samar {
             Message::CloseRequested => return self.close_requested(),
             Message::DismissNotice => self.notice = None,
             Message::FocusTree => self.focus_tree(None),
+            Message::UndoTrash(path) => self.undo_trash(&path),
             Message::Terminate => return self.terminate(),
             Message::RescueDiscard(path) => self.discard_rescue(&path),
         }
@@ -1652,6 +1680,9 @@ impl Samar {
     ) -> Task<Message> {
         use iced::keyboard::Key;
         use iced::keyboard::key::Named;
+        if self.record_key(key, modifiers) {
+            return Task::none();
+        }
         if !handled && let Some(task) = self.tree_key(key, modifiers) {
             return task;
         }
@@ -3024,6 +3055,32 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn undo_in_the_trash_notice_and_ctrl_z_in_the_tree_restore_the_file() {
+        use iced::keyboard::{Key, Modifiers};
+        // Koš ve vaultu (`.samar/trash`) se chová stejně jako koš systému, test na něj nesahá.
+        let dir = vault_dir(&[("b.md", "B"), (".samar/trash/a.md", "A")]);
+        let mut app = app();
+        let _ = app.open_vault(dir.path());
+        app.inform_trashed("a.md");
+        assert!(app.message().starts_with("Smazáno: a.md"));
+        let _ = app.update(Message::UndoTrash("a.md".into()));
+        assert_eq!(fs::read_to_string(dir.path().join("a.md")).unwrap(), "A");
+        assert_eq!(app.message(), "Obnoveno: a.md");
+
+        fs::create_dir_all(dir.path().join(".samar/trash")).unwrap();
+        fs::rename(
+            dir.path().join("a.md"),
+            dir.path().join(".samar/trash/a.md"),
+        )
+        .unwrap();
+        let _ = app.update(Message::FocusTree);
+        app.inform_trashed("a.md");
+        press(&mut app, Key::Character("z".into()), Modifiers::CTRL);
+        assert!(dir.path().join("a.md").is_file());
+        assert!(app.tree_has_focus(), "strom má klávesnici dál");
+    }
+
+    #[test]
     fn shortcuts_come_from_config_and_the_palette_shows_them() {
         use iced::keyboard::{Key, Modifiers};
         let dir = vault_dir(&[
@@ -3178,8 +3235,8 @@ pub(crate) mod tests {
         assert_eq!(find_state(&app).0, 1);
         let _ = app.update(Message::CloseFind);
         assert!(app.find.is_none());
-        // Zavření nechá kurzor na aktuální shodě.
-        assert_eq!(app.editor.editor().selection().range(), 0..3);
+        // Zavření nechá kurzor za aktuální shodou, bez výběru (UX-12).
+        assert_eq!(app.editor.editor().selection().range(), 3..3);
     }
 
     #[test]

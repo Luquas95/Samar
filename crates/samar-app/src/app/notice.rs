@@ -27,6 +27,8 @@ const MAX_CHARS: usize = 90;
 pub(crate) struct Info {
     pub(crate) text: String,
     until: Instant,
+    /// Cesta právě smazané položky: hláška nabídne „Zpět“, které ji vrátí z koše (UX-17).
+    pub(crate) undo_trash: Option<String>,
 }
 
 impl Samar {
@@ -45,7 +47,41 @@ impl Samar {
         self.info = Some(Info {
             text: message.into(),
             until: Instant::now() + INFO_FOR,
+            undo_trash: None,
         });
+    }
+
+    /// Hláška o smazání do koše s tlačítkem „Zpět“; vydrží déle než běžná informace.
+    pub(crate) fn inform_trashed(&mut self, path: &str) {
+        self.info = Some(Info {
+            text: format!("Smazáno: {path}"),
+            until: Instant::now() + INFO_FOR * 2,
+            undo_trash: Some(path.to_owned()),
+        });
+    }
+
+    /// Vrátí z koše položku `path` smazanou naposledy („Zpět“ v hlášce, Ctrl+Z ve stromu).
+    pub(super) fn undo_trash(&mut self, path: &str) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let vault = workspace.vault().clone();
+        let item = samar_core::deleted::find(&vault, path);
+        let result = match item {
+            Some(item) => samar_core::deleted::restore(&vault, &item),
+            None => Err(format!("„{path}“ už v koši není.")),
+        };
+        workspace.refresh_tree();
+        match result {
+            Ok(restored) => {
+                self.inform(format!("Obnoveno: {restored}"));
+                self.tree_cursor = Some(restored);
+            }
+            Err(error) => {
+                self.info = None;
+                self.notice = Some(error);
+            }
+        }
     }
 
     /// Skryje informaci, které vypršel čas.
@@ -61,6 +97,14 @@ impl Samar {
         let mut items = Vec::new();
         if let Some(info) = &self.info {
             items.push(self.one_line(&info.text, style::color(colors.fg), font, size));
+            if let Some(path) = &info.undo_trash {
+                let theme = self.theme.clone();
+                let undo = button(text("Zpět").font(font).size(size))
+                    .padding([0, 6])
+                    .on_press(Message::UndoTrash(path.clone()))
+                    .style(move |_, status| style::primary_button(&theme, status));
+                items.push(self.with_tip(undo, "Vrátit z koše (Ctrl+Z ve stromu)".to_owned()));
+            }
         }
         if let Some(error) = &self.notice {
             let theme = self.theme.clone();
