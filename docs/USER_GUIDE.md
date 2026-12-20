@@ -100,8 +100,9 @@ ukáže je jako kód.
 ## Strom souborů a záložky
 
 - Složky nahoře; „Změnit řazení stromu“ (paleta) přepíná A–Z, Z–A a podle změny.
-- **Klávesnice ve stromu:** klik do stromu (nebo příkaz „Strom souborů: ovládat klávesnicí“)
-  mu dá klávesnici, řádek s fokusem je orámovaný. Šipky nahoru a dolů posouvají výběr, vpravo
+- **Klávesnice ve stromu:** klik myší na poznámku ji otevře a klávesnici dá editoru, takže jde
+  rovnou psát. Klik na složku a příkaz „Strom souborů: ovládat klávesnicí“ dají klávesnici
+  stromu, řádek s fokusem je orámovaný. Šipky nahoru a dolů posouvají výběr, vpravo
   a vlevo rozbalí a sbalí složku, `Enter` otevře poznámku (`Shift+Enter` v novém tabu), `F2`
   přejmenuje, `Delete` smaže do koše, `Esc` vrátí klávesnici editoru. Dokud má klávesnici strom,
   žádná klávesa nezmění poznámku.

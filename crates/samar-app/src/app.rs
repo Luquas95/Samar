@@ -3006,13 +3006,21 @@ pub(crate) mod tests {
         assert!(!app.tree_has_focus());
         assert!(!app.editor.is_suspended());
 
-        // Klik na poznámku ve stromu ji otevře, ale klávesnice zůstane stromu.
+        // Klik myší na poznámku ji otevře a klávesnici dá editoru.
         drag(&mut app, "a.md", "a.md");
         assert_eq!(app.editor.editor().text(), "A");
+        assert!(!app.tree_has_focus());
+        assert!(!app.editor.is_suspended());
+
+        // Klik na složku nechá klávesnici stromu a šipky pokračují od ní.
+        drag(&mut app, "d", "d");
         assert!(app.tree_has_focus());
         assert!(app.editor.is_suspended());
+        assert_eq!(app.tree_cursor.as_deref(), Some("d"));
+        let expanded = app.workspace.as_ref().is_some_and(|ws| ws.is_expanded("d"));
         named(&mut app, Named::ArrowDown, Modifiers::empty());
-        assert_eq!(app.tree_cursor.as_deref(), Some("b.md"));
+        let below = if expanded { "d/c.md" } else { "a.md" };
+        assert_eq!(app.tree_cursor.as_deref(), Some(below));
     }
 
     #[test]
