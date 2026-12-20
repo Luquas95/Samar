@@ -28,7 +28,7 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 | Canvas | nekonečné plátno | **základ**: karty souborů jen úryvek, nejde měnit barvy karet |
 | Bases | pohledy nad poznámkami (tabulka, karty, kanban, kalendář) | **základ**: jen blok `base` (tabulka, karty), chybí soubory `.base`, kanban, kalendář |
 | Kontrola pravopisu (Editor) | modul `spellcheck`: Hunspell ze systému, návrhy v kontextovém menu, `.samar/slovnik.txt` | **náhrada**, potřebuje nainstalovaný program `hunspell` a slovníky (`spellcheck.languages`) |
-| Skládání nadpisů a seznamů (Editor) | modul `folding`: Alt+F, `⋯` za sbaleným řádkem, kontextové menu | **náhrada**; šipka u nadpisu v okraji chybí (sbalí Alt+F, paleta nebo menu) |
+| Skládání nadpisů a seznamů (Editor) | modul `folding`: Ctrl+Alt+F, `⋯` za sbaleným řádkem, kontextové menu | **náhrada**; šipka u nadpisu v okraji chybí (sbalí Ctrl+Alt+F, paleta nebo menu) |
 | Zoom (Ctrl+kolečko, Ctrl+=/-/0) | modul `zoom`: velikost písma editoru, pamatuje si ji i po restartu | **náhrada** |
 | Export to PDF, Print, Copy as HTML | modul `export`: PDF přes typst, HTML soubor i do schránky, tisk přes PDF; vlastní bloky a embedy jako jejich výsledek | **základ**: „tisk“ otevře PDF v systémovém prohlížeči (`xdg-open`), tiskový dialog Samar nemá |
 | Čísla řádků (Editor) | volba Nastavení → Editor → Čísla řádků | **náhrada** |
@@ -43,7 +43,7 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 | Recent Files | panel nedávných souborů | **základ**: chybí samostatný panel, nedávné jen na Domů a v přepínači |
 | Iconize, File Color | ikony a barvy souborů a složek ve stromu | **základ**: jen 10 pevných ikon, chybí sady ikon a vlastní ikona |
 | Current View | výchozí režim (zdroj/live/čtení) podle složky, vzoru nebo frontmatteru (`samar-mode`) | **náhrada** |
-| Highlightr | barevné `==zvýraznění==`, Alt+Shift+1–4 | **náhrada** |
+| Highlightr | barevné `==zvýraznění==`, Ctrl+Alt+1–4 | **náhrada** |
 | Colored Text | barevný text | **náhrada** |
 | Colored Tags | automaticky barevné tagy, vnořené tagy míchají barvu | **náhrada** |
 | Easy Codeblock | Ctrl+K vloží blok kódu, tlačítko kopírovat, zvýraznění syntaxe | **náhrada** |

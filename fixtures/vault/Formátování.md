@@ -17,7 +17,7 @@ Barevné zvýraznění (formát Highlightru):
 
 Barevný text: <span style="color: #f9e2af">žlutý</span>, <font color="#f38ba8">růžový</font>.
 
-Zvýraznění barvou z klávesové zkratky: vyber text a stiskni Alt+Shift+1 až 4, Alt+Shift+- ho odstraní.
+Zvýraznění barvou z klávesové zkratky: vyber text a stiskni Ctrl+Alt+1 až 4, Ctrl+Alt+- ho odstraní.
 
 ## Tagy
 

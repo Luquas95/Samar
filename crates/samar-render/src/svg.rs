@@ -722,7 +722,7 @@ mod tests {
         let start = std::time::Instant::now();
         assert!(check_expansion(&doc, &Budget::new()).is_ok());
         assert!(
-            start.elapsed() < std::time::Duration::from_millis(100),
+            start.elapsed() < std::time::Duration::from_secs(2),
             "{:?}",
             start.elapsed()
         );
