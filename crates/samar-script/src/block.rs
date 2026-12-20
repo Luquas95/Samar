@@ -266,6 +266,35 @@ pub struct ScriptError {
     pub message: String,
 }
 
+impl ScriptError {
+    /// Česky, o jakou chybu interpretu jde (UX-59), podle názvu chyby JavaScriptu na začátku
+    /// zprávy (`ReferenceError: …`). Vlastní české zprávy (limit času, chyby dotazů) nic nevrátí.
+    pub fn kind_cs(&self) -> Option<&'static str> {
+        let name = self.message.split(':').next()?.trim();
+        Some(match name {
+            "ReferenceError" => "neznámý název (proměnná nebo funkce neexistuje)",
+            "SyntaxError" => "chyba v zápisu kódu",
+            "TypeError" => "hodnota nemá očekávaný typ",
+            "RangeError" => "hodnota je mimo povolený rozsah",
+            "InternalError" => "vnitřní chyba interpretu (třeba příliš hluboké volání)",
+            "URIError" => "chybná adresa",
+            "EvalError" => "chyba při vyhodnocení kódu",
+            "AggregateError" => "několik chyb najednou",
+            "Error" => "skript ohlásil chybu",
+            _ => return None,
+        })
+    }
+
+    /// Text pro uživatele: český popis a za ním původní zpráva interpretu v uvozovkách;
+    /// bez známého druhu jen zpráva.
+    pub fn describe(&self) -> String {
+        match self.kind_cs() {
+            Some(kind) => format!("{kind}. Interpret hlásí: „{}“", self.message),
+            None => self.message.clone(),
+        }
+    }
+}
+
 /// Výsledek běhu bloku: výstup (i částečný, když skript spadl), chyba a akce.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BlockOutput {
@@ -633,6 +662,27 @@ ui.text(vault.pages(p => p.props.stav === "").map(p => p.link));
         assert_eq!(error.line, Some(2));
         let out = run("throw 'jen text';");
         assert!(out.error.unwrap().message.contains("jen text"));
+    }
+
+    #[test]
+    fn interpreter_errors_get_a_czech_description() {
+        let error = run("neexistujici_funkce();").error.unwrap();
+        assert_eq!(
+            error.kind_cs(),
+            Some("neznámý název (proměnná nebo funkce neexistuje)")
+        );
+        let text = error.describe();
+        assert!(text.starts_with("neznámý název"), "{text}");
+        assert!(text.contains("„ReferenceError: "), "{text}");
+        let error = run("const x = 1;\nconst x = 2;").error.unwrap();
+        assert!(error.describe().starts_with("chyba v zápisu kódu. "));
+        // Vlastní české zprávy zůstanou beze změny.
+        let own = ScriptError {
+            line: None,
+            message: "skript běžel déle než 500 ms".into(),
+        };
+        assert_eq!(own.kind_cs(), None);
+        assert_eq!(own.describe(), "skript běžel déle než 500 ms");
     }
 
     #[test]

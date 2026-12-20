@@ -60,13 +60,16 @@ pub(crate) fn store(key: &str, label: &str, secret: &str) -> Result<(), String> 
         .spawn()
         .map_err(|e| unavailable(&e))?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(secret.as_bytes())
-            .map_err(|e| format!("Heslo nejde předat klíčence: {e}"))?;
+        stdin.write_all(secret.as_bytes()).map_err(|e| {
+            format!(
+                "Heslo nejde předat klíčence: {}",
+                samar_core::io_message(&e)
+            )
+        })?;
     }
     let output = child
         .wait_with_output()
-        .map_err(|e| format!("Klíčenka neodpověděla: {e}"))?;
+        .map_err(|e| format!("Klíčenka neodpověděla: {}", samar_core::io_message(&e)))?;
     if output.status.success() {
         Ok(())
     } else {

@@ -123,7 +123,7 @@ pub fn purge(vault: &Vault, items: &[Trashed]) -> Result<(), String> {
                 } else {
                     fs::remove_file(&file)
                 };
-                removed.map_err(|e| format!("{}: {e}", file.display()))?;
+                removed.map_err(|e| format!("{}: {}", file.display(), crate::io_message(&e)))?;
             }
             #[cfg(not(target_os = "android"))]
             Place::System(entry) => system.push(entry.clone()),
@@ -280,9 +280,10 @@ fn restore_local(vault: &Vault, file: &Path, original: &str) -> Result<String, S
     let target = free_path(vault, original)?;
     let to = restore_target(vault, &target)?;
     if let Some(parent) = to.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("{}: {}", parent.display(), crate::io_message(&e)))?;
     }
-    fs::rename(&file, &to).map_err(|e| format!("{}: {e}", file.display()))?;
+    fs::rename(&file, &to).map_err(|e| format!("{}: {}", file.display(), crate::io_message(&e)))?;
     remove_trash_dirs(vault);
     Ok(target)
 }

@@ -82,7 +82,12 @@ async fn save(
         return Ok(None);
     };
     let path = with_single_extension(path, extension);
-    std::fs::write(&path, bytes).map_err(|e| format!("Diagram se nepodařilo uložit: {e}"))?;
+    std::fs::write(&path, bytes).map_err(|e| {
+        format!(
+            "Diagram se nepodařilo uložit: {}",
+            samar_core::io_message(&e)
+        )
+    })?;
     Ok(Some(path))
 }
 

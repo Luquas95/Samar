@@ -54,7 +54,7 @@ impl ExtensionHost for VaultExtensionHost {
 
     fn write(&self, path: &str, text: &str) -> Result<(), String> {
         let file = self.vault.resolve_note(path).map_err(|e| e.to_string())?;
-        let root = std::fs::canonicalize(self.vault.root()).map_err(|e| e.to_string())?;
+        let root = std::fs::canonicalize(self.vault.root()).map_err(samar_core::io_text)?;
         let outside = || format!("{path}: mimo vault");
         let parent = file.parent().ok_or_else(outside)?;
         // Nejhlubší existující předek musí být ve vaultu (žádný symbolický odkaz ven) ještě
@@ -63,18 +63,18 @@ impl ExtensionHost for VaultExtensionHost {
             .ancestors()
             .find(|p| p.exists())
             .ok_or_else(outside)?;
-        let real = std::fs::canonicalize(existing).map_err(|e| e.to_string())?;
+        let real = std::fs::canonicalize(existing).map_err(samar_core::io_text)?;
         if !real.starts_with(&root) {
             return Err(outside());
         }
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let real = std::fs::canonicalize(parent).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(parent).map_err(samar_core::io_text)?;
+        let real = std::fs::canonicalize(parent).map_err(samar_core::io_text)?;
         if !real.starts_with(&root)
             || std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink())
         {
             return Err(outside());
         }
-        samar_core::write_atomic(&file, text.as_bytes()).map_err(|e| e.to_string())
+        samar_core::write_atomic(&file, text.as_bytes()).map_err(samar_core::io_text)
     }
 }
 
