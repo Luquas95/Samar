@@ -538,7 +538,7 @@ impl Samar {
                     Prompt::Rename { path } => format!("Přejmenovat „{path}“"),
                     _ => String::new(),
                 };
-                body = body.push(self.label(title, colors.muted));
+                body = body.push(self.label(title, colors.fg));
                 body = body.push(
                     text_input("Název", &self.prompt_input)
                         .id(tree::prompt_id())
@@ -568,7 +568,7 @@ impl Samar {
                 ]);
             }
             Prompt::Rescue { path, more } => {
-                body = body.push(self.label("Obnovit neuložený text?", colors.muted));
+                body = body.push(self.label("Obnovit neuložený text?", colors.fg));
                 let mut line =
                     format!("Při minulém ukončení zůstal neuložený text poznámky „{path}“.");
                 if *more > 0 {
@@ -658,7 +658,7 @@ impl Samar {
             }
             Prompt::VaultReplace(state) => body = body.push(self.vault_replace_view(state)),
             Prompt::ConfirmBulk { title, lines, .. } => {
-                body = body.push(self.label(title.clone(), colors.muted));
+                body = body.push(self.label(title.clone(), colors.fg));
                 for line in lines {
                     body = body.push(self.label(line.clone(), colors.fg));
                 }

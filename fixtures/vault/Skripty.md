@@ -10,7 +10,7 @@ ve `.samar/scripts/` (`import { x } from "util"`).
 
 ```samar-js
 const pages = vault.pages({ folder: "Projekty" });
-ui.text(`Projekty: ${pages.length} poznámek`);
+ui.text(`Poznámky ve složce Projekty: ${pages.length}`);
 for (const p of pages) ui.text(`• ${p.name} (${p.tags.join(", ") || "bez tagů"})`);
 const open = tasks.filter(t => !t.done && !t.cancelled);
 ui.text(`Otevřené úkoly ve vaultu: ${open.length}, s termínem: ${open.filter(t => t.due).length}`);

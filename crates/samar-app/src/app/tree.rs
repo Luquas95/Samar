@@ -179,10 +179,17 @@ impl Samar {
     }
 
     fn open_prompt(&mut self, prompt: Prompt, text_prompt: bool) -> Task<Message> {
+        // Přejmenování nabídne celý dosavadní název vybraný: psaní ho nahradí (UX-47).
+        let rename = matches!(prompt, Prompt::Rename { .. });
         self.prompt = Some(prompt);
         // Dialog je uprostřed okna nad editorem: klávesy patří jemu, ne poznámce pod ním.
         self.editor.set_suspended(true);
-        if text_prompt {
+        if text_prompt && rename {
+            // Fokus a výběr jako jedna řada operací: kdyby výběr doběhl před fokusem,
+            // fokus by kurzor posunul na konec a výběr zrušil.
+            iced::widget::operation::focus(prompt_id())
+                .chain(iced::widget::operation::select_all(prompt_id()))
+        } else if text_prompt {
             Task::done(Message::Focus(prompt_id()))
         } else {
             Task::none()

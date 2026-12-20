@@ -200,10 +200,30 @@ pub(crate) fn copy_html(html: &str) -> Result<(), String> {
     }
 }
 
-/// Otevře soubor, který Samar sám vytvořil (PDF k tisku), ve výchozí aplikaci.
+/// Otevře soubor, který Samar sám vytvořil (PDF k tisku), ve výchozí aplikaci. Blokuje až
+/// [`OPEN_CHECK`]: když `xdg-open` mezitím skončí chybou (žádná aplikace pro PDF), vrátí chybu,
+/// místo aby hláška tvrdila, že je PDF otevřené. Volá se mimo hlavní vlákno.
 pub(crate) fn open_generated(path: &Path) -> Result<(), String> {
-    open_with_system(path.as_os_str())
+    let mut child = spawn_open(path.as_os_str())?;
+    let start = std::time::Instant::now();
+    while start.elapsed() < OPEN_CHECK {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) => {
+                return Err(
+                    "Soubor nejde otevřít: v systému není aplikace pro PDF (xdg-open).".into(),
+                );
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(_) => break,
+        }
+    }
+    reap(child);
+    Ok(())
 }
+
+/// Jak dlouho se čeká, zda otevření souboru hned neselže.
+const OPEN_CHECK: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Otevře adresu nebo soubor ve výchozí aplikaci systému (prohlížeč u `https://`).
 pub(crate) fn open_target(target: &str) -> Result<(), String> {
@@ -211,6 +231,17 @@ pub(crate) fn open_target(target: &str) -> Result<(), String> {
 }
 
 fn open_with_system(target: &std::ffi::OsStr) -> Result<(), String> {
+    spawn_open(target).map(reap)
+}
+
+/// Počká na konec spuštěného programu ve vlastním vlákně, aby po něm nezůstal zombie proces.
+fn reap(mut child: std::process::Child) {
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+}
+
+fn spawn_open(target: &std::ffi::OsStr) -> Result<std::process::Child, String> {
     let program = if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(target_os = "windows") {
@@ -226,7 +257,6 @@ fn open_with_system(target: &std::ffi::OsStr) -> Result<(), String> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map(drop)
         .map_err(|e| format!("Nejde spustit {program}: {e}"))
 }
 
