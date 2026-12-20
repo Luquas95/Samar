@@ -5,7 +5,7 @@
 use iced::widget::{Space, column, container, row, scrollable, text};
 use iced::{Element, Length};
 use samar_core::deleted::Trashed;
-use samar_core::history::{DiffLine, NoteHistory, Snapshot};
+use samar_core::history::{DiffLine, DiffRow, NoteHistory, Snapshot};
 
 use super::{Message, Samar};
 use crate::style;
@@ -22,12 +22,38 @@ pub(crate) struct DeletedState {
     /// Poznámka, jejíž verze pohled ukazuje (aktivní při otevření pohledu).
     note: Option<String>,
     versions: Vec<Snapshot>,
-    /// Nadpis a řádky zobrazeného rozdílu.
-    diff: Option<(String, Vec<DiffLine>)>,
+    /// Zobrazený rozdíl.
+    diff: Option<DiffView>,
     /// První klik na „Vysypat“ jen žádá potvrzení.
     confirm_empty: bool,
     /// Koš systému při posledním načtení neodpověděl včas (nedostupný síťový disk).
     system_unavailable: bool,
+}
+
+/// Řádky kontextu kolem změny v rozdílu (UX-57, stejně jako na Androidu).
+const DIFF_CONTEXT: usize = 3;
+
+/// Zobrazený rozdíl: nadpis, řádky a rozbalené úseky beze změn (UX-57).
+#[derive(Debug)]
+struct DiffView {
+    title: String,
+    lines: Vec<DiffLine>,
+    expanded: std::collections::BTreeSet<usize>,
+}
+
+impl DiffView {
+    fn new(title: String, lines: Vec<DiffLine>) -> Self {
+        Self {
+            title,
+            lines,
+            expanded: std::collections::BTreeSet::new(),
+        }
+    }
+}
+
+/// Id posuvníku pohledu: po otevření rozdílu se odroluje nahoru, kde rozdíl je.
+pub(crate) fn deleted_scroll_id() -> iced::widget::Id {
+    iced::widget::Id::new("deleted-view")
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +71,8 @@ pub(crate) enum DeletedMessage {
     ShowVersion(usize),
     RestoreVersion(usize),
     CloseDiff,
+    /// Rozbalí sbalený úsek rozdílu začínající na daném řádku.
+    ExpandDiff(usize),
 }
 
 /// Čas pro popisek (UTC → místní).
@@ -110,6 +138,12 @@ impl Samar {
                 state.diff = None;
                 return;
             }
+            DeletedMessage::ExpandDiff(start) => {
+                if let Some(diff) = &mut state.diff {
+                    diff.expanded.insert(start);
+                }
+                return;
+            }
             DeletedMessage::CancelEmpty => {
                 state.confirm_empty = false;
                 return;
@@ -151,7 +185,7 @@ impl Samar {
                         history.path,
                         history.versions[version].time.format("%Y-%m-%d %H:%M")
                     );
-                    state.diff = Some((
+                    state.diff = Some(DiffView::new(
                         title,
                         samar_core::history::diff(&text(version + 1), &text(version)),
                     ));
@@ -184,7 +218,10 @@ impl Samar {
                         "{note} · verze {} → aktuální text",
                         version.time.format("%Y-%m-%d %H:%M")
                     );
-                    state.diff = Some((title, samar_core::history::diff(&old, &current)));
+                    state.diff = Some(DiffView::new(
+                        title,
+                        samar_core::history::diff(&old, &current),
+                    ));
                 }
                 return;
             }
@@ -241,6 +278,10 @@ impl Samar {
         }
 
         let mut body = column![header].spacing(6);
+        // Rozdíl je nahoře (UX-57): seznamy koše a verzí můžou být dlouhé.
+        if let Some(diff) = &state.diff {
+            body = body.push(gap()).push(self.diff_view(diff));
+        }
 
         body = body.push(gap()).push(self.label("V koši", colors.accent));
         if state.system_unavailable {
@@ -343,39 +384,67 @@ impl Samar {
             }
         }
 
-        if let Some((title, lines)) = &state.diff {
-            body = body.push(gap()).push(
-                row![
-                    self.label(title.clone(), colors.accent),
-                    self.small_link("Zavřít rozdíl", false, msg(DeletedMessage::CloseDiff)),
-                ]
-                .spacing(14),
-            );
-            let mut diff = column![].spacing(0);
-            let changed = lines.iter().any(|l| !matches!(l, DiffLine::Same(_)));
-            if !changed {
-                diff = diff.push(self.label("Beze změn.", colors.muted));
-            }
-            for line in lines {
-                let (sign, content, color) = match line {
-                    DiffLine::Same(l) => ("  ", l, colors.muted),
-                    DiffLine::Added(l) => ("+ ", l, colors.accent),
-                    DiffLine::Removed(l) => ("− ", l, colors.error),
-                };
-                diff = diff.push(
-                    text(format!("{sign}{content}"))
-                        .font(iced::Font::MONOSPACE)
-                        .size(self.theme.font.size)
-                        .color(style::color(color)),
-                );
-            }
-            body = body.push(container(diff).padding([6, 10]));
-        }
+        container(
+            scrollable(body.padding([0, 4]).width(Length::Fill))
+                .id(deleted_scroll_id())
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .padding(12)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    }
 
-        container(scrollable(body.padding([0, 4])).height(Length::Fill))
-            .padding(12)
-            .width(Length::Fill)
-            .height(Length::Fill)
+    /// Rozdíl verzí se sbalenými úseky beze změn a počtem přidaných a odebraných řádků (UX-57).
+    fn diff_view(&self, diff: &DiffView) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        let msg = Message::Deleted;
+        let (added, removed) = samar_core::history::diff_stats(&diff.lines);
+        let mut head = row![self.label(diff.title.clone(), colors.accent)]
+            .spacing(14)
+            .align_y(iced::Alignment::Center);
+        if added + removed > 0 {
+            head = head
+                .push(self.label(format!("+{added}"), colors.accent))
+                .push(self.label(format!("−{removed}"), colors.error));
+        }
+        head = head.push(self.small_link("Zavřít rozdíl", false, msg(DeletedMessage::CloseDiff)));
+        let mut lines = column![].spacing(0);
+        if added + removed == 0 {
+            lines = lines.push(self.label("Beze změn.", colors.muted));
+        }
+        let mono = |content: String, color| {
+            text(content)
+                .font(iced::Font::MONOSPACE)
+                .size(self.theme.font.size)
+                .color(style::color(color))
+        };
+        for row in samar_core::history::fold_diff(&diff.lines, DIFF_CONTEXT, &diff.expanded) {
+            match row {
+                DiffRow::Line(index) => {
+                    let (sign, content, color) = match &diff.lines[index] {
+                        DiffLine::Same(l) => ("  ", l, colors.muted),
+                        DiffLine::Added(l) => ("+ ", l, colors.accent),
+                        DiffLine::Removed(l) => ("− ", l, colors.error),
+                    };
+                    lines = lines.push(mono(format!("{sign}{content}"), color));
+                }
+                DiffRow::Folded { start, count } => {
+                    let label = format!(
+                        "  … {} beze změn (rozbalit)",
+                        super::bars::plural(count, "řádek", "řádky", "řádků")
+                    );
+                    lines = lines.push(self.small_link(
+                        &label,
+                        false,
+                        msg(DeletedMessage::ExpandDiff(start)),
+                    ));
+                }
+            }
+        }
+        column![head, container(lines).padding([6, 10])]
+            .spacing(6)
             .into()
     }
 }
