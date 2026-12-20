@@ -648,7 +648,8 @@ impl Samar {
             let title = match &target {
                 DropTarget::Status(symbol) => {
                     let status = statuses.get(*symbol);
-                    format!("{} [{}]", status.name, status.symbol)
+                    // Jen název stavu; syntaxi `[ ]` ukazuje tooltip karty, ne hlavička (UX-30).
+                    status.name.clone()
                 }
                 DropTarget::Tag(Some(tag)) => format!("#{tag}"),
                 DropTarget::Tag(None) => "(bez tagu)".to_owned(),
