@@ -68,7 +68,7 @@ Opravuje zbylé nálezy druhého auditu UX-57 až UX-62 a bod z bezpečnostní r
     její nejbližší viditelnou složku), stejně v pohledu „Smazané a historie“ i u „Zpět“;
   - SVG (bezpečnostní revize PR #294): strop 5 MB, 200 000 uzlů XML, 50 000 prvků po rozbalení
     `<use>` a `url(#…)` (počítáno s pamětí, takže exponenciální `use` se odmítne hned; odkazy
-    z pravidel `<style>`, nejvýš 256 existujících cílů, se spočítají jednou a přičtou ke každému prvku; celá kontrola má krokový rozpočet 1 000 000 kroků) i ve stromu `usvg` (včetně
+    z pravidel `<style>`: nejvýš 256 existujících cílů, přechody nic nestojí, cena obsahových cílů (vzor, maska, ořez…) se počítá k pevnému bodu s hloubkou a přičte se ke každému kreslicímu prvku, takže vzor nebo maska s tvarem přes třídu se záměrně odmítne; celá kontrola má krokový rozpočet 1 000 000 kroků) i ve stromu `usvg` (včetně
     ořezů, masek, vzorů ve výplni a obrysu při každém použití a zploštělého textu), 32 filtrů,
     hloubka 128, SVGZ se nerozbaluje; nad limitem zůstane zdroj a chyba jde do logu.
     Rasterizace běží ve frontě na pozadí, nejvýš 2 SVG najednou; sazba se přepočítá po
