@@ -571,11 +571,11 @@ fn write_media_note(vault: &samar_core::Vault, target: &str, text: &str) -> Resu
         }
     }
     if let Some(parent) = absolute.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(parent).map_err(samar_core::io_text)?;
     }
     // Znovu po vytvoření složek: kanonická cesta rodiče musí ležet ve vaultu.
     let absolute = vault.resolve_note(target).map_err(|e| e.to_string())?;
-    samar_core::write_atomic(&absolute, text.as_bytes()).map_err(|e| e.to_string())
+    samar_core::write_atomic(&absolute, text.as_bytes()).map_err(samar_core::io_text)
 }
 
 fn loading_view() -> ScriptView {

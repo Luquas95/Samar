@@ -42,7 +42,7 @@ pub use autosave::Autosave;
 pub use collate::{compare_names, compare_paths};
 pub use document::DocumentKind;
 pub use emoji::{EmojiHit, search_emoji};
-pub use error::VaultError;
+pub use error::{VaultError, io_message, io_text};
 pub use file_watch::{FileWatcher, watch_files};
 pub use fuzzy::{Match, fold_text, fuzzy_match, rank};
 pub use keymap::{Keymap, Shortcut};

@@ -111,7 +111,7 @@ impl Samar {
                 let records = match ImportFormat::from_path(file) {
                     None => Err("Soubor musí mít příponu .json, .csv nebo .tsv.".to_owned()),
                     Some(format) => std::fs::read_to_string(&path)
-                        .map_err(|e| format!("{file}: {e}"))
+                        .map_err(|e| format!("{file}: {}", samar_core::io_message(&e)))
                         .and_then(|text| parse_records(&text, format)),
                 };
                 if let (Ok(records), true) = (&records, dialog.name.trim().is_empty()) {

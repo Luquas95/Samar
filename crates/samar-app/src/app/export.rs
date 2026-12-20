@@ -117,8 +117,12 @@ async fn run(
                 return Ok(Exported::Cancelled);
             };
             let path = with_single_extension(path, extension);
-            std::fs::write(&path, bytes)
-                .map_err(|e| format!("Export se nepodařilo uložit: {e}"))?;
+            std::fs::write(&path, bytes).map_err(|e| {
+                format!(
+                    "Export se nepodařilo uložit: {}",
+                    samar_core::io_message(&e)
+                )
+            })?;
             Ok(Exported::Saved(path))
         }
         NoteExport::CopyHtml => {
@@ -127,7 +131,8 @@ async fn run(
             Ok(Exported::Copied)
         }
         NoteExport::Print => {
-            let path = print_file(&name, &bytes).map_err(|e| format!("Tisk: {e}"))?;
+            let path = print_file(&name, &bytes)
+                .map_err(|e| format!("Tisk: {}", samar_core::io_message(&e)))?;
             crate::system::open_generated(&path)?;
             Ok(Exported::Printing(path))
         }

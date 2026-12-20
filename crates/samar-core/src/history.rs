@@ -49,7 +49,8 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn read(&self) -> Result<String, String> {
-        fs::read_to_string(&self.file).map_err(|e| format!("{}: {e}", self.file.display()))
+        fs::read_to_string(&self.file)
+            .map_err(|e| format!("{}: {}", self.file.display(), crate::io_message(&e)))
     }
 }
 
@@ -117,9 +118,11 @@ pub fn record(
     let dir = dir_of(vault, relative)?;
     let existing = snapshots(vault, relative);
     let write = |time: NaiveDateTime, content: &str| -> Result<(), String> {
-        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("{}: {}", dir.display(), crate::io_message(&e)))?;
         let file = dir.join(format!("{}.md", time.format(STAMP)));
-        write_atomic(&file, content.as_bytes()).map_err(|e| format!("{}: {e}", file.display()))
+        write_atomic(&file, content.as_bytes())
+            .map_err(|e| format!("{}: {}", file.display(), crate::io_message(&e)))
     };
     let mut created = false;
     match existing.first() {
@@ -169,7 +172,8 @@ pub fn move_history(vault: &Vault, from: &str, to: &str) -> Result<(), String> {
 }
 
 fn merge_dir(source: &Path, target: &Path) -> Result<(), String> {
-    let io = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    let io =
+        |path: &Path, e: std::io::Error| format!("{}: {}", path.display(), crate::io_message(&e));
     if fs::symlink_metadata(target).is_err() {
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
@@ -336,7 +340,8 @@ fn remove_empty_dirs(dir: &Path) {
 pub fn forget(vault: &Vault, path: &str) -> Result<(), String> {
     let dir = dir_of(vault, path)?;
     for snapshot in snapshots(vault, path) {
-        fs::remove_file(&snapshot.file).map_err(|e| format!("{}: {e}", snapshot.file.display()))?;
+        fs::remove_file(&snapshot.file)
+            .map_err(|e| format!("{}: {}", snapshot.file.display(), crate::io_message(&e)))?;
     }
     let _ = fs::remove_dir(&dir);
     if let Some(root) = root_of(vault) {
@@ -352,15 +357,16 @@ pub fn restore_deleted(vault: &Vault, path: &str, snapshot: &Snapshot) -> Result
     let target = crate::deleted::free_path(vault, path)?;
     let file = crate::deleted::restore_target(vault, &target)?;
     if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("{}: {}", parent.display(), crate::io_message(&e)))?;
     }
     let mut output = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&file)
-        .map_err(|e| format!("{}: {e}", file.display()))?;
+        .map_err(|e| format!("{}: {}", file.display(), crate::io_message(&e)))?;
     std::io::Write::write_all(&mut output, text.as_bytes())
-        .map_err(|e| format!("{}: {e}", file.display()))?;
+        .map_err(|e| format!("{}: {}", file.display(), crate::io_message(&e)))?;
     if target != path {
         let _ = move_history(vault, path, &target);
     }

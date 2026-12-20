@@ -181,7 +181,8 @@ impl Samar {
         }
         let read = |path: &str| -> Result<String, String> {
             let absolute = workspace.vault().resolve(path).map_err(|e| e.to_string())?;
-            std::fs::read_to_string(absolute).map_err(|e| format!("{path}: {e}"))
+            std::fs::read_to_string(absolute)
+                .map_err(|e| format!("{path}: {}", samar_core::io_message(&e)))
         };
         let (source_text, mut target_text) = match (read(&source), read(target)) {
             (Ok(s), Ok(t)) => (s, t),
@@ -330,8 +331,10 @@ impl Samar {
             .vault()
             .resolve(&source)
             .map_err(|e| e.to_string())
-            .and_then(|p| std::fs::read_to_string(p).map_err(|e| format!("{source}: {e}")))
-        {
+            .and_then(|p| {
+                std::fs::read_to_string(p)
+                    .map_err(|e| format!("{source}: {}", samar_core::io_message(&e)))
+            }) {
             Ok(raw) => raw,
             Err(error) => {
                 self.notice = Some(error);
