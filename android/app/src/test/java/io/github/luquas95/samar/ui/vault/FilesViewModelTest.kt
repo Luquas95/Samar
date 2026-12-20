@@ -488,6 +488,20 @@ class FilesViewModelTest {
         }
 
     @Test
+    fun moveWithLinksShowsOnlyTheUndoNotice() =
+        runTest {
+            vault.linkedFrom["denik.md"] = listOf("Projekty/Úvod.md")
+            val model = viewModel()
+            model.showMove(model.entry("denik.md"))
+            model.confirmMove("Prázdná")
+            model.confirmRename()
+            // Hláška o přepsaných odkazech by „Vrátit“ odsunula (oznámení jdou po jednom).
+            val notice = model.uiState.value.notices.single()
+            assertEquals(UiMessage.Res(R.string.vault_moved, listOf("denik.md", "Prázdná")), notice.message)
+            assertEquals(NoticeAction.UndoMove(from = "denik.md", to = "Prázdná/denik.md", updateLinks = true), notice.action)
+        }
+
+    @Test
     fun renameInPlaceHasNoUndoNotice() =
         runTest {
             val model = viewModel()

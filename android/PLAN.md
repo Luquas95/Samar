@@ -589,23 +589,27 @@ Hledání v Nastavení neexistovalo ani předtím.
 
 #### Opravy po testu na tabletu (2026-12-20)
 
-Opraveno v kódu, **na tabletu zatím neověřeno**: APK je na tabletu nainstalované, ale v popředí
-byla po celou dobu jiná aplikace, takže test nezačal.
+Ověřeno na tabletu (Lenovo TB-Q706F, AMOLED; logcat procesu bez chyb):
 
 1. **„Vrátit“ po smazání složky**: hláška psala „… v koši není“, protože výpis `.samar/trash`
    zná jen soubory. Jádro (`deleted::find`) teď najde i smazanou složku (při více smazáních tu
    poslední) a obnoví ji celou. Když na jejím místě mezitím něco vzniklo, nic se nepřepíše:
-   složka se obnoví pod volným názvem („Složka 1“) a hláška to řekne. Ověřit: smazat složku
-   s podsložkou a soubory v `Hloubka/`, „Vrátit“, vše zpět.
+   složka se obnoví pod volným názvem („Složka 1“) a hláška to řekne. **Ověřeno**: složka
+   s podsložkou a dvěma soubory v `Hloubka/` je po „Vrátit“ celá zpět; v koši byla starší
+   smazaná složka téhož jména a vrátila se ta novější. Obnova pod volným názvem jen v testech.
 2. **Tabulka za položkou seznamu**: na prázdném řádku hned pod textem se teď před tabulku vloží
    prázdný řádek (za ní už byl). Desktop neodděloval ani text pod tabulkou, opraveno taky.
-   Ověřit: úkol, Enter dvakrát, Tabulka, ve čtení je tabulka samostatně.
+   **Ověřeno**: úkol, Enter dvakrát, Tabulka; ve čtení je tabulka samostatně.
 3. **„Nová složka“ ve výběru vaultu**: obrys v barvě akcentu jako text (obrys `muted` vypadal
-   neaktivně).
-4. **Hláška „Vrátit“ po přesunu**: přesun četl celý vault dvakrát (náhled a provedení). Provede
-   se teď plán z náhledu, jako na desktopu, a `apply_plan` ověří, že se přepisované poznámky
-   mezitím nezměnily. Index se dál srovná ještě před hláškou (procházení vaultu). Ověřit
-   rychlost na velkém vaultu.
+   neaktivně). Na tabletu neověřeno (výběr vaultu = opustit vault).
+4. **Hláška „Vrátit“ po přesunu**: skutečná příčina zpoždění byla fronta oznámení: hláška
+   „Odkazy přepsány…“ (krátká, asi 4 s) šla před hláškou s „Vrátit“. U přesunu se teď ukáže
+   jen hláška s „Vrátit“ (dotčené poznámky ukázal dialog). Navíc přesun neprovádí druhé čtení
+   celého vaultu (provede plán z náhledu, jako desktop). **Ověřeno**: hláška do 1,3–1,5 s po
+   potvrzení (předtím 5–7,5 s).
+5. Navíc ověřeno: Vložit šablonu → Otevřít Nastavení → Šablony → Zpět vede do Vložit šablonu.
+   „Vlastní: 1500“ u automatického uložení neověřeno (chtělo by ruční zápis do nastavení
+   mimo testovací složky).
 
 ## Funkce desktopu × Android
 

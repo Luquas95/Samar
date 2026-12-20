@@ -647,10 +647,14 @@ class FilesViewModel(
         val expanded = VaultPaths.renameExpanded(state.value.expanded, from, to)
         setExpanded(current, expanded + VaultPaths.ancestors(to))
         state.update { it.copy(dialog = null) }
-        if (result.updated.isNotEmpty()) {
+        val moved = VaultPaths.parentOf(from) != VaultPaths.parentOf(to)
+        // U přesunu jen hláška s „Vrátit“: oznámení se ukazují po jednom, takže hláška
+        // o přepsaných odkazech před ní by „Vrátit“ odsunula o několik sekund (test na tabletu).
+        // Které poznámky se přepíšou, ukázal už dialog před přesunem.
+        if (result.updated.isNotEmpty() && !moved) {
             notify(UiMessage.Plural(R.plurals.vault_links_updated, result.updated.size))
         }
-        if (VaultPaths.parentOf(from) != VaultPaths.parentOf(to)) {
+        if (moved) {
             val folder = VaultPaths.parentOf(to)
             notify(
                 UiMessage.Res(R.string.vault_moved, listOf(VaultPaths.nameOf(to), folder.ifEmpty { "/" })),
