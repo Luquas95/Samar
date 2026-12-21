@@ -11,7 +11,8 @@ import androidx.compose.ui.graphics.luminance
  * [surface] plochy (panel, nabídky, dialogy), [border] linky, [fg] text, [heading] nadpisy,
  * [muted] tlumený text, [accent] zvýraznění, [onAccent] text na zvýraznění, [selection] výběr.
  * Varování a chyba jsou dopočítané tak, aby měly na [bg] kontrast aspoň 4,5 : 1 ([readableOn]).
- * Další barvy ([highlight]) jen pro zvýraznění, barevné tagy a zvýrazněný kód.
+ * Další barvy ([highlight]) jen pro zvýraznění, barevné tagy a zvýrazněný kód. [effects] jsou
+ * efekty tématu, [skin] volitelná sada ikon a ilustrací (`Skin.kt`, jen UFO).
  */
 @Immutable
 data class SamarPalette(
@@ -30,6 +31,7 @@ data class SamarPalette(
     val highlight: HighlightColors,
     val isDark: Boolean,
     val effects: ThemeEffects = ThemeEffects.None,
+    val skin: ThemeSkin? = null,
 )
 
 /**
@@ -122,6 +124,7 @@ private fun palette(
     selection: Long,
     isDark: Boolean,
     effects: ThemeEffects = ThemeEffects.None,
+    skin: ThemeSkin? = null,
 ): SamarPalette {
     val background = Color(bg)
     return SamarPalette(
@@ -140,6 +143,7 @@ private fun palette(
         highlight = DefaultHighlight,
         isDark = isDark,
         effects = effects,
+        skin = skin,
     )
 }
 
@@ -175,13 +179,17 @@ val XPalette =
         accent = 0xFFFF9000, onAccent = 0xFF000000, selection = 0xFF2B1F0A, isDark = true,
     )
 
-/** UFO: tmavě fialové téma se zelenou září, tažným paprskem a hvězdným pozadím. */
+/**
+ * UFO: tmavě fialové téma se zelenou září, tažným paprskem, hvězdným pozadím a kresleným skinem
+ * (ikony sekcí a ilustrace, [UfoSkin]).
+ */
 val UfoPalette =
     palette(
         bg = 0xFF07060F, bars = 0xFF0C0A1A, surface = 0xFF110E24, border = 0xFF2A2452,
         fg = 0xFFBDB8E0, heading = 0xFFF2F0FF, muted = 0xFF7A74A8,
         accent = 0xFFA6FF3D, onAccent = 0xFF0B1500, selection = 0xFF221B47, isDark = true,
         effects = ThemeEffects(glow = Color(0xFFA6FF3D), beam = true, stars = true),
+        skin = UfoSkin,
     )
 
 /**
