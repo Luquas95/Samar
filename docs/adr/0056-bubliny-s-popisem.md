@@ -2,7 +2,7 @@
 
 - **Stav:** Přijato
 - **Datum:** 2026-12-21
-- **Souvisí:** [0009](0009-vestavene-moduly.md), [0010](0010-nastaveni-ze-schematu.md), [0051](0051-android-kotlin-nad-jadrem-v-rustu.md), issue #298, #297
+- **Souvisí:** [0009](0009-vestavene-moduly.md), [0010](0010-nastaveni.md), [0051](0051-android-kotlin-nad-jadrem-v-rustu.md), issue #298, #297
 
 ## Kontext
 
