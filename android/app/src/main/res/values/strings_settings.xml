@@ -16,7 +16,7 @@
     <string name="settings_section_about">O aplikaci</string>
 
     <!-- Rozcestník Nastavení (podstránky) -->
-    <string name="settings_page_appearance_desc">Téma: AMOLED, světlé, podle systému</string>
+    <string name="settings_page_appearance_desc">Téma (Default, Dark, Ocean, X, UFO, AMOLED, Systém) a animace</string>
     <string name="settings_page_vault_desc">Otevřený vault, index, přepnutí vaultu</string>
     <string name="settings_page_editor_desc">Ukládání, odsazení, zalamování řádků</string>
     <string name="settings_page_files_desc">Domovská poznámka, nové poznámky, přílohy</string>
@@ -25,10 +25,26 @@
     <string name="settings_page_templates_desc">Složka šablon a výchozí šablona</string>
     <string name="settings_page_about_desc">Verze a licence</string>
 
-    <!-- Téma -->
-    <string name="settings_theme_system">Podle systému</string>
-    <string name="settings_theme_dark">AMOLED (tmavé)</string>
-    <string name="settings_theme_light">Světlé</string>
+    <!-- Téma (volba theme.preset, issue #300) -->
+    <string name="settings_theme_title">Téma</string>
+    <string name="settings_theme_selected">Vybrané</string>
+    <string name="settings_theme_default">Default</string>
+    <string name="settings_theme_default_desc">Výchozí světlé téma: teplé pozadí, cihlové zvýraznění</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_theme_dark_desc">Tmavé téma se zeleným zvýrazněním</string>
+    <string name="settings_theme_ocean">Ocean</string>
+    <string name="settings_theme_ocean_desc">Tmavě modré téma s tyrkysovým zvýrazněním</string>
+    <string name="settings_theme_x">X</string>
+    <string name="settings_theme_x_desc">Černé téma s oranžovým zvýrazněním</string>
+    <string name="settings_theme_ufo">UFO</string>
+    <string name="settings_theme_ufo_desc">Tmavě fialové téma se zelenou září, tažným paprskem a hvězdami</string>
+    <string name="settings_theme_amoled">AMOLED</string>
+    <string name="settings_theme_amoled_desc">Zelená na čistě černé, dosavadní tmavý vzhled</string>
+    <string name="settings_theme_system">Systém</string>
+    <string name="settings_theme_system_desc">Podle systému: světlý Default, tmavý Dark</string>
+    <string name="settings_motion_title">Animace</string>
+    <string name="settings_reduce_motion">Omezit animace</string>
+    <string name="settings_reduce_motion_desc">Vypne přechody a efekty tématu (platí i systémové „Odstranit animace“)</string>
 
     <!-- Obecné prvky voleb -->
     <string name="settings_scope_vault">Uloží se do vaultu (platí na všech zařízeních)</string>
@@ -128,7 +144,8 @@
     <string name="settings_about_core_value">%1$s (kontrakt %2$d)</string>
     <string name="settings_about_licenses">Licence</string>
     <string name="settings_about_licenses_desc">Samar a knihovny, ze kterých se skládá</string>
-    <string name="settings_about_font_license">Licence písma Liberation Sans</string>
+    <string name="settings_about_font_license">Licence písma Figtree</string>
+    <string name="settings_about_icons_license">Licence ikon Lucide</string>
     <string name="settings_about_license_missing">Text licence chybí v balíčku aplikace.</string>
     <string name="settings_license_samar">Samar</string>
     <string name="settings_license_samar_text">MIT nebo Apache-2.0, podle vaší volby</string>
@@ -137,8 +154,10 @@
     <string name="settings_license_androidx">AndroidX, Jetpack Compose, Material 3, WorkManager</string>
     <string name="settings_license_kotlin">Kotlin, kotlinx.coroutines, kotlinx.serialization</string>
     <string name="settings_license_apache">Apache-2.0</string>
-    <string name="settings_license_font">Písmo Liberation Sans</string>
+    <string name="settings_license_font">Písmo Figtree</string>
     <string name="settings_license_font_text">SIL Open Font License 1.1</string>
+    <string name="settings_license_icons">Ikony Lucide</string>
+    <string name="settings_license_icons_text">ISC License (část ikon MIT, z projektu Feather)</string>
 
     <!-- Vstup do synchronizace z Nastavení -->
     <string name="settings_sync_desc">Adresa serveru, přihlášení, běh na pozadí</string>

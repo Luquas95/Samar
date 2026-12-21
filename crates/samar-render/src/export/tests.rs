@@ -265,6 +265,7 @@ fn reading<'a>(images: Images<'a>, code: Option<CodeHighlight<'a>>) -> Reading<'
     Reading {
         images,
         dark: true,
+        diagram_theme: None,
         text_color: [0, 170, 0],
         mermaid: true,
         math: true,

@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -33,12 +30,13 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.OrphanHistory
 import io.github.luquas95.samar.core.TrashItem
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.Lucide
+import kotlinx.coroutines.launch
 
 /** Koš vaultu a historie smazaných poznámek. [onOpen] otevře obnovenou poznámku v editoru. */
 @Composable
@@ -78,11 +76,11 @@ internal fun TrashScreen(viewModel: TrashViewModel, onOpen: (String) -> Unit, on
         snackbar = snackbar,
         actions = {
             IconButton(onClick = viewModel::reload) {
-                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.maintenance_refresh))
+                Icon(Lucide.RefreshCw, contentDescription = stringResource(R.string.maintenance_refresh))
             }
             if (state.phase == MaintenancePhase.READY && !state.isEmpty) {
                 IconButton(onClick = viewModel::askEmpty, enabled = !state.busy) {
-                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.maintenance_empty_all))
+                    Icon(Lucide.Trash, contentDescription = stringResource(R.string.maintenance_empty_all))
                 }
             }
         },

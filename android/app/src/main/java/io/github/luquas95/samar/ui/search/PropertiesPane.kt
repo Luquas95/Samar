@@ -19,10 +19,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -56,6 +52,7 @@ import io.github.luquas95.samar.core.CoreDates
 import io.github.luquas95.samar.core.Property
 import io.github.luquas95.samar.core.PropertyKind
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.Lucide
 
 /** Typy, které jde zvolit u nové vlastnosti. */
 private val EditableKinds =
@@ -212,7 +209,7 @@ private fun PropertyList(
             val label = stringResource(R.string.search_property_add)
             ListItem(
                 headlineContent = { Text(label, color = MaterialTheme.colorScheme.primary) },
-                leadingContent = { Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                leadingContent = { Icon(Lucide.Plus, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                 modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onAdd),
             )
         }
@@ -232,7 +229,7 @@ private fun PropertyRow(property: Property, enabled: Boolean, onEdit: () -> Unit
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
                     IconButton(onClick = onEdit, enabled = enabled) {
-                        Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.search_property_edit, property.key))
+                        Icon(Lucide.Pencil, contentDescription = stringResource(R.string.search_property_edit, property.key))
                     }
                 }
             },
@@ -372,7 +369,7 @@ private fun PropertyDialog(
                                 .clickable(role = Role.Button, onClick = onRemove),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                        Icon(Lucide.Trash, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                         Text(
                             text = stringResource(R.string.search_property_remove),
                             modifier = Modifier.padding(start = 12.dp),

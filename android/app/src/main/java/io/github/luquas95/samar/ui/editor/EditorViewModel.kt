@@ -14,6 +14,7 @@ import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.Completion
 import io.github.luquas95.samar.core.CompletionKind
 import io.github.luquas95.samar.core.CoreDates
+import io.github.luquas95.samar.core.DiagramTheme
 import io.github.luquas95.samar.core.EditorOptions
 import io.github.luquas95.samar.core.ErrorCode
 import io.github.luquas95.samar.core.ExternalState
@@ -228,7 +229,7 @@ class EditorViewModel(
     private var readingJob: Job? = null
 
     /** Téma pro HTML čtení (tmavé, barva textu); nastavuje obrazovka. */
-    private var readingTheme: Pair<Boolean, Int>? = null
+    private var readingTheme: Pair<DiagramTheme, Int>? = null
     private val embedCache = HashMap<String, String?>()
     private val noteTextCache = HashMap<String, String>()
 
@@ -1196,8 +1197,8 @@ class EditorViewModel(
     // --- Režim čtení -----------------------------------------------------------------------------
 
     /** Téma pro HTML čtení; změna tématu vykreslí čtení znovu. */
-    fun setReadingTheme(dark: Boolean, colorArgb: Int) {
-        val theme = dark to colorArgb
+    fun setReadingTheme(diagrams: DiagramTheme, colorArgb: Int) {
+        val theme = diagrams to colorArgb
         if (readingTheme == theme) return
         readingTheme = theme
         if (state.value.reading) renderReading()
@@ -1217,13 +1218,13 @@ class EditorViewModel(
     private fun renderReading(debounce: Boolean = false) {
         val core = backend ?: return
         if (!loaded) return
-        val (dark, color) = readingTheme ?: (true to DEFAULT_READING_COLOR)
+        val (diagrams, color) = readingTheme ?: (DEFAULT_DIAGRAM_THEME to DEFAULT_READING_COLOR)
         readingJob?.cancel()
         readingJob =
             viewModelScope.launch {
                 if (debounce) delay(HIGHLIGHT_DEBOUNCE_MS)
                 try {
-                    val html = core.readingHtml(path, currentText, dark, color)
+                    val html = core.readingHtml(path, currentText, diagrams, color)
                     state.update { if (it.reading) it.copy(readingHtml = html.html) else it }
                 } catch (error: SamarException) {
                     // Čtení nejde vykreslit: zpět na zdroj, chyba v hlášce.
@@ -1356,6 +1357,10 @@ class EditorViewModel(
 
         /** Barva textu čtení, než obrazovka dodá téma (zelená AMOLED). */
         const val DEFAULT_READING_COLOR = 0xFF00AA00.toInt()
+
+        /** Téma diagramů do první kompozice (AMOLED); obrazovka ho hned nastaví podle palety. */
+        val DEFAULT_DIAGRAM_THEME =
+            DiagramTheme(dark = true, background = 0xFF000000.toInt(), text = DEFAULT_READING_COLOR, muted = 0xFF007700.toInt(), accent = 0xFF00FF00.toInt())
         const val HIGHLIGHT_DEBOUNCE_MS = 150L
         const val HIGHLIGHT_MAX_WAIT_MS = 600L
         const val LARGE_HIGHLIGHT_DEBOUNCE_MS = 600L

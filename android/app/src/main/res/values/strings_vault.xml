@@ -61,14 +61,12 @@
     </plurals>
 
     <!-- Panel a nabídka -->
-    <string name="vault_nav_files">Soubory</string>
     <string name="vault_nav_search">Hledat</string>
     <string name="vault_nav_quick_switch">Rychlé otevření</string>
     <string name="vault_nav_tasks">Úkoly</string>
     <string name="vault_nav_calendar">Kalendář</string>
     <string name="vault_nav_tags">Tagy</string>
     <string name="vault_nav_settings">Nastavení</string>
-    <string name="vault_menu_more">Další možnosti</string>
     <string name="vault_action_new_note">Nová poznámka</string>
     <string name="vault_action_new_folder">Nová složka</string>
     <string name="vault_action_new_note_here">Nová poznámka ve složce</string>
@@ -88,7 +86,6 @@
     <string name="vault_action_palette">Paleta příkazů</string>
     <string name="vault_action_history">Historie verzí</string>
     <string name="vault_switch_vault">Přepnout vault</string>
-    <string name="vault_action_open_trash">Koš</string>
     <string name="vault_sort_name_asc">Podle jména (A–Z)</string>
     <string name="vault_sort_name_desc">Podle jména (Z–A)</string>
     <string name="vault_sort_modified">Podle poslední změny</string>
@@ -161,4 +158,20 @@
         <item quantity="many">Odkazy přepsány v %d poznámky.</item>
         <item quantity="other">Odkazy přepsány v %d poznámkách.</item>
     </plurals>
+
+    <!-- Levý panel (issue #300) -->
+    <string name="panel_title">Panel</string>
+    <string name="panel_show">Zobrazit panel</string>
+    <string name="panel_hide">Skrýt panel</string>
+    <string name="panel_home">Domů</string>
+    <string name="panel_home_title">Domů</string>
+    <string name="panel_home_text">Poznámky a složky vaultu jsou v panelu vlevo.</string>
+    <string name="panel_vault_menu">Nabídka vaultu</string>
+    <string name="panel_filter">Filtrovat soubory…</string>
+    <string name="panel_filter_clear">Vymazat filtr</string>
+    <string name="panel_filter_empty">Žádná poznámka neodpovídá.</string>
+    <string name="panel_files_header">SOUBORY · %d</string>
+    <string name="panel_trash">Koš</string>
+    <string name="panel_open_folder">Otevřít složku vaultu ›</string>
+    <string name="panel_open_folder_failed">Složku vaultu nejde otevřít ve správci souborů.</string>
 </resources>
