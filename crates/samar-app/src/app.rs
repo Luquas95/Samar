@@ -1212,6 +1212,8 @@ impl Samar {
                 #[cfg(target_os = "android")]
                 self.mobile.set_insets(iced_winit::android_insets());
                 self.mobile.resized(size);
+                // Jiný monitor může mít jinou hustotu (ilustrace tématu, #303).
+                return Self::scale_factor_task();
             }
             Message::Drawer(side) => self.mobile.drawer = side,
             Message::TouchStarted(point, at) => {

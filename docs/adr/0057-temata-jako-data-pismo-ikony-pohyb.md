@@ -68,3 +68,48 @@ malé prvky, které si snímky řídí samy.
   AMOLED se vrátí volbou v Nastavení.
 - Aplikace je větší o písmo (asi 0,35 MB) a SVG ikon (desítky kB).
 - Zavírání tabů a dialogů zatím animaci nemá (prvek zmizí hned); doplní se později.
+
+## Doplněk 2026-12-21: skin tématu (sada ikon a ilustrace, #303)
+
+### Kontext doplňku
+
+Téma UFO dostává kreslený skin: vlastní ikony sekcí (sada Phosphor) a ilustrace v prázdných
+místech rozhraní. Ostatní témata nic z toho nemají. Skin nesmí vést k výjimkám typu „když je
+téma UFO“ roztroušeným po kódu a Android ho musí převzít bez kódu z `samar-app`.
+
+### Rozhodnutí doplňku
+
+**Téma = paleta + efekty + skin.** Skin je třetí část dat tématu, tabulka `[skin]`
+v `theme.toml` (`samar_theme::Skin`):
+
+- `icons`: sada ikon sekcí, `lucide` (výchozí) nebo `space`. Sada říká pro každé místo
+  (`SectionIcon`: `Home`, `Search`, `Tasks`, `Calendar`, `Graph`, `Modules`, `Pinned`,
+  `Settings`) název ikony Phosphor (`IconSet::phosphor`); `lucide` nemění nic. Ostatní ikony
+  jsou vždy Lucide.
+- `illustrations`: sada ilustrací, `none` (výchozí) nebo `ufo`. Sada říká pro každé místo
+  (`ArtSlot`: `PanelBottom`, `HomeHorizon`, `HomeBadge`, `SidePanel`, `EmptyHome`,
+  `EmptySearch`, `EmptyTrash`) název obrázku (`Illustrations::file`); obrázky jsou
+  `<název>.png` a `<název>@2x.png`.
+- Předvolba `ufo` má `icons = "space"` a `illustrations = "ufo"`, ostatní předvolby výchozí
+  hodnoty. Obojí jde v `theme.toml` přepsat jako barvy a efekty. Při prolnutí témat se skin
+  nemísí, platí hned skin nového tématu.
+
+Aplikace se ptá jen „má téma pro toto místo ikonu nebo obrázek?“, nikdy na název tématu.
+
+**Ilustrace jen ve volném místě.** Obrázek je v prvku, který dostane jen zbytek plochy po
+obsahu, a ukáže se, jen když se do něj vejde celý; jinak není vidět. Nikdy neubere místo
+obsahu, nikdy se neořízne a nikdy není pod textem poznámky. Ilustrace jsou rastry PNG
+s průhledným pozadím ve dvou hustotách (výběr podle měřítka okna a zobrazené šířky).
+
+**Pohyb:** ilustrace se nehýbou. „Omezit animace“ nově hvězdy nevypíná, jen zastaví jejich
+blikání (issue #303: „vypne pohyb, obrázky zůstanou“). Ostatní efekty se chovají jako dřív.
+
+**Licence (ADR 0008):** Phosphor je MIT, přibaluje se jen osm použitých SVG s licencí vedle
+nich. Ilustrace jsou vygenerované nástrojem pro návrh rozhraní, pozadí odstraněno skriptem.
+
+### Důsledky doplňku
+
+- Nové téma se skinem = nová sada ikon nebo ilustrací v `samar-theme` (názvy) a soubory
+  v `assets/`, žádný kód vykreslení.
+- Android převezme stejné klíče `[skin]`, hodnoty sad, názvy míst a souborů.
+- Aplikace je větší o PNG ilustrací (asi 0,25 MB) a SVG Phosphor (asi 8 kB).

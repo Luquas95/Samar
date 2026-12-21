@@ -2,7 +2,9 @@
 //! Hodnoty jsou ze zadání issue #300; varování a chyba se dopočítají z výchozích barev tak,
 //! aby měly proti pozadí kontrast aspoň 4,5 : 1 (ADR 0057).
 
-use crate::{Colors, Effects, MIN_CONTRAST, Rgba, ensure_contrast, system_dark};
+use crate::{
+    Colors, Effects, IconSet, Illustrations, MIN_CONTRAST, Rgba, Skin, ensure_contrast, system_dark,
+};
 
 /// Předvolby tématu pro `preset` v `theme.toml` a volbu Téma v Nastavení: hodnota a popisek.
 /// Pořadí je pořadí ve výběru. Starší `light` se čte jako `default`, ve výběru není.
@@ -137,15 +139,29 @@ pub fn preset_effects(name: &str) -> Effects {
     }
 }
 
+/// Skin předvolby: jen UFO má vesmírné ikony sekcí a ilustrace.
+pub fn preset_skin(name: &str) -> Skin {
+    if name.trim() == "ufo" {
+        Skin {
+            icons: IconSet::Space,
+            illustrations: Illustrations::Ufo,
+        }
+    } else {
+        Skin::default()
+    }
+}
+
 /// Předvolba jako text `theme.toml` (barvy a efekty), do kterého se vloží hodnoty ze souboru.
 pub(crate) fn preset_source(name: &str) -> Option<String> {
     let c = preset_colors(name)?;
     let e = preset_effects(name);
+    let s = preset_skin(name);
     Some(format!(
         "[colors]\nbg = \"{}\"\nbars = \"{}\"\nsurface = \"{}\"\nborder = \"{}\"\nfg = \"{}\"\n\
          heading = \"{}\"\nmuted = \"{}\"\naccent = \"{}\"\non_accent = \"{}\"\n\
          selection = \"{}\"\nwarning = \"{}\"\nerror = \"{}\"\n\
-         [effects]\nglow = {}\nbreathe = {}\nbeam = {}\nstars = {}\n",
+         [effects]\nglow = {}\nbreathe = {}\nbeam = {}\nstars = {}\n\
+         [skin]\nicons = \"{}\"\nillustrations = \"{}\"\n",
         c.bg,
         c.bars,
         c.surface,
@@ -162,6 +178,8 @@ pub(crate) fn preset_source(name: &str) -> Option<String> {
         e.breathe,
         e.beam,
         e.stars,
+        s.icons.name(),
+        s.illustrations.name(),
     ))
 }
 
