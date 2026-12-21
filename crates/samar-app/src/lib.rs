@@ -4,13 +4,16 @@
 //! Jediný crate závislý na UI frameworku; veškerá logika žije v ostatních `samar-*` crates.
 
 mod app;
+mod bubble;
 mod dialogs;
 mod editor_view;
 mod fonts;
 mod icon;
 mod icons;
 mod logo;
+mod motion;
 mod pointer;
+mod scenery;
 mod secrets;
 mod style;
 mod system;

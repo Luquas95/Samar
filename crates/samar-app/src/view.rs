@@ -248,146 +248,53 @@ impl Samar {
             .into()
     }
 
-    fn left_panel(&self) -> Element<'_, Message> {
+    /// Jeden řádek stromu: odsazení, šipka rozbalení, ikona, název v barvě položky a u složky
+    /// počet poznámek. Aktivní poznámka má podbarvení, které se prolne (ADR 0057).
+    pub(crate) fn tree_row(&self, entry: &TreeEntry, active: bool) -> Element<'_, Message> {
         let colors = &self.theme.colors;
-        let mut body = column![].spacing(4);
-
-        match &self.workspace {
-            Some(workspace) => {
-                body = body.push(self.tree_header(workspace.vault().name()));
-                let active = workspace.note().map(|note| note.relative());
-                if !workspace.bookmarks().is_empty() {
-                    body = body.push(self.bookmarks_view(workspace.bookmarks()));
-                }
-                let mut rows = column![];
-                for entry in workspace.rows() {
-                    rows = rows.push(self.tree_row(entry, active == Some(entry.path.as_str())));
-                }
-                let theme = self.theme.clone();
-                let base = self.theme();
-                body = body.push(
-                    scrollable(rows)
-                        .id(tree::tree_scroll_id())
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .style(move |_, status| style::scroll(&theme, &base, status)),
-                );
-                if crate::dialogs::HAS_FOLDER_PICKER {
-                    body = body.push(self.link(
-                        "Otevřít jinou složku…".into(),
-                        false,
-                        Message::PickVault,
-                    ));
-                }
-            }
-            None => {
-                body = body.push(self.label("Žádný vault", colors.muted));
-                if crate::dialogs::HAS_FOLDER_PICKER {
-                    body = body.push(self.link("Otevřít složku…".into(), true, Message::PickVault));
-                }
-                if !self.recent.paths().is_empty() {
-                    body = body.push(self.label("Nedávné", colors.muted));
-                    for path in self.recent.paths() {
-                        let name = path.file_name().map_or_else(
-                            || path.display().to_string(),
-                            |n| n.to_string_lossy().into_owned(),
-                        );
-                        body = body.push(self.link(name, false, Message::OpenVault(path.clone())));
-                    }
-                }
-            }
-        }
-        self.padded(body)
-    }
-
-    /// Hlavička stromu: název vaultu (cíl pro přesun do kořene, pravé tlačítko = menu) a řazení.
-    fn tree_header(&self, name: String) -> Element<'_, Message> {
-        let colors = &self.theme.colors;
-        let dropping = self.drag.is_some() && self.hover.as_deref() == Some("");
-        let title = mouse_area(
-            container(self.label(name, colors.accent))
-                .width(Length::Fill)
-                .style(move |_| self.drop_highlight(dropping)),
-        )
-        .on_enter(Message::HoverEnter(String::new()))
-        .on_exit(Message::HoverLeave(String::new()))
-        .on_right_press(Message::ContextMenu(String::new()));
-        let sort = self
-            .workspace
-            .as_ref()
-            .map_or("", |workspace| workspace.sort().label());
-        let sort_button = button(
-            text(sort)
-                .font(self.ui_font.font)
-                .size(self.theme.font.size),
-        )
-        .padding(0)
-        .on_press(Message::CycleSort)
-        .style({
-            let theme = self.theme.clone();
-            move |_, status| style::flat_button(&theme, false, status)
-        });
-        let plus = |label: &'static str, note: bool| {
-            button(
-                text(label)
-                    .font(self.ui_font.font)
-                    .size(self.theme.font.size),
-            )
-            .padding(0)
-            .on_press(Message::NewEntry(note))
-            .style({
-                let theme = self.theme.clone();
-                move |_, status| style::flat_button(&theme, false, status)
-            })
-        };
-        let new_note_tip = match self.keymap.shortcut("new-note") {
-            Some(shortcut) => format!("Nová poznámka ({shortcut})"),
-            None => "Nová poznámka".to_owned(),
-        };
-        row![
-            title,
-            self.with_tip(plus("+", true), new_note_tip),
-            self.with_tip(plus("+▸", false), "Nová složka".to_owned()),
-            self.with_tip(
-                sort_button,
-                format!("Řazení stromu: {sort} (kliknutím změnit)")
-            ),
-        ]
-        .spacing(8)
-        .into()
-    }
-
-    fn drop_highlight(&self, active: bool) -> container::Style {
-        container::Style {
-            background: active
-                .then(|| Background::Color(style::color(self.theme.colors.selection))),
-            ..container::Style::default()
-        }
-    }
-
-    /// Jeden řádek stromu: odsazení, značka rozbalení, ikona a název v barvě položky.
-    fn tree_row(&self, entry: &TreeEntry, active: bool) -> Element<'_, Message> {
-        let colors = &self.theme.colors;
+        let size = self.theme.font.size;
         let workspace = self.workspace.as_ref();
         let styled = workspace.and_then(|ws| ws.style().rgb(&entry.path));
-        let color = match (active, styled) {
-            (true, _) => style::color(colors.accent),
-            (false, Some((r, g, b))) => Color::from_rgb8(r, g, b),
-            (false, None) => style::color(colors.fg),
+        let color = crate::app::sidebar::row_color(&self.theme, active, styled);
+        let muted = style::color(colors.muted);
+        let expanded = workspace.is_some_and(|ws| ws.is_expanded(&entry.path));
+        let chevron: Element<'_, Message> = if entry.is_dir {
+            icons::glyph(
+                if expanded {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronRight
+                },
+                muted,
+                (size * 0.9).round(),
+            )
+        } else {
+            Space::new().width((size * 0.9).round()).into()
         };
-        let marker = match (
-            entry.is_dir,
-            workspace.is_some_and(|ws| ws.is_expanded(&entry.path)),
-        ) {
-            (true, true) => "▾ ",
-            (true, false) => "▸ ",
-            (false, _) => "  ",
-        };
-        let icon = workspace
-            .and_then(|ws| ws.style().icon(&entry.path))
-            .map(|icon| format!("{icon} "))
-            .unwrap_or_default();
-        let label = format!("{marker}{icon}{}", entry.name);
+        let icon: Option<Element<'_, Message>> =
+            match workspace.and_then(|ws| ws.style().icon(&entry.path)) {
+                Some(icon) => Some(text(icon.to_owned()).size(size).into()),
+                None if entry.is_dir => None,
+                None => Some(icons::glyph(
+                    if entry.name.ends_with(".md") || !entry.name.contains('.') {
+                        Icon::Note
+                    } else {
+                        Icon::File
+                    },
+                    muted,
+                    size.round(),
+                )),
+            };
+        let count = entry
+            .is_dir
+            .then(|| workspace.map_or(0, |ws| ws.note_count(&entry.path)))
+            .filter(|count| *count > 0)
+            .map(|count| {
+                text(count.to_string())
+                    .font(self.ui_font.font)
+                    .size(size - 2.0)
+                    .color(muted)
+            });
         let dropping = self
             .drag
             .as_ref()
@@ -402,27 +309,37 @@ impl Samar {
 
         let content = row![
             Space::new().width(Length::Fixed(14.0 * entry.depth as f32)),
-            text(label)
+            chevron,
+        ]
+        .push(icon)
+        .push(
+            text(entry.name.clone())
                 .font(self.ui_font.font)
-                .size(self.theme.font.size)
+                .size(size)
                 .color(color)
-        ];
-        mouse_area(
-            container(content)
-                .padding([2, 0])
-                .width(Length::Fill)
-                .style(move |_| {
-                    let mut style = self.drop_highlight(marked);
-                    if focused {
-                        style.border = iced::Border {
-                            color: accent,
-                            width: 1.0,
-                            radius: 2.0.into(),
-                        };
-                    }
-                    style
-                }),
+                .width(Length::Fill),
         )
+        .push(count)
+        .spacing(6)
+        .align_y(iced::Alignment::Center);
+        let lit = crate::motion::Highlight::new(
+            container(content).padding([3, 6]).width(Length::Fill),
+            active || marked,
+            self.highlight_style(style::RADIUS_ROW),
+            self.look.short(),
+            self.look.epoch,
+        );
+        mouse_area(container(lit).width(Length::Fill).style(move |_| {
+            let mut style = container::Style::default();
+            if focused {
+                style.border = iced::Border {
+                    color: accent,
+                    width: 1.0,
+                    radius: style::RADIUS_ROW.into(),
+                };
+            }
+            style
+        }))
         .on_press(Message::DragStart(entry.path.clone()))
         .on_enter(Message::HoverEnter(entry.path.clone()))
         .on_exit(Message::HoverLeave(entry.path.clone()))
@@ -431,13 +348,17 @@ impl Samar {
         .into()
     }
 
-    /// Editor omezený na šířku řádku z `[editor] line-width`, vycentrovaný v panelu.
+    /// Editor omezený na šířku řádku z `[editor] line-width`, vycentrovaný v panelu. Hvězdy
+    /// tématu UFO jsou jen po stranách sloupce textu.
     fn readable<'a>(&self, editor: Element<'a, Message>) -> Element<'a, Message> {
         match self.line_width {
-            Some(width) => container(container(editor).max_width(width))
-                .center_x(Length::Fill)
-                .height(Length::Fill)
-                .into(),
+            Some(width) => self.with_stars(
+                container(container(editor).max_width(width))
+                    .center_x(Length::Fill)
+                    .height(Length::Fill)
+                    .into(),
+                crate::scenery::Clear::Center(width),
+            ),
             None => editor,
         }
     }
@@ -815,7 +736,7 @@ impl Samar {
         {
             self.doc_view(path)
         } else if !has_note && self.workspace.is_some() {
-            self.home_view()
+            self.with_stars(self.home_view(), crate::scenery::Clear::Span(0.0, 600.0))
         } else if is_active && has_note && self.board_note().is_some() {
             self.board_view()
         } else {
@@ -862,8 +783,14 @@ impl Samar {
             .then(|| self.find_bar())
             .flatten()
             .unwrap_or_else(|| Space::new().height(Length::Shrink).into());
+        // Lišta formátování pod taby aktivní skupiny (s myší; dotyk ji má velkou dole).
+        let edit_bar = (is_active && !self.touch_ui() && !self.mobile.compact())
+            .then(|| self.edit_toolbar_view())
+            .flatten()
+            .unwrap_or_else(|| Space::new().height(Length::Shrink).into());
         column![
             self.tab_bar(tabs, is_active),
+            edit_bar,
             find_bar,
             toolbar,
             container(main)
@@ -933,19 +860,6 @@ impl Samar {
             .into()
     }
 
-    /// Záložky nad stromem; kliknutí poznámku otevře.
-    fn bookmarks_view<'a>(&'a self, bookmarks: &'a [String]) -> Element<'a, Message> {
-        let mut list = column![self.label("Záložky", self.theme.colors.muted)].spacing(2);
-        for path in bookmarks {
-            list = list.push(self.link(
-                format!("★ {}", note_name(path)),
-                false,
-                Message::OpenNote(path.clone()),
-            ));
-        }
-        list.into()
-    }
-
     /// Domovský tab: hledání, nedávné poznámky a záložky.
     fn home_view(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
@@ -1004,9 +918,7 @@ impl Samar {
         let Some(workspace) = &self.workspace else {
             return Space::new().height(Length::Shrink).into();
         };
-        if tabs.is_empty() {
-            return Space::new().height(Length::Shrink).into();
-        }
+        // I bez tabů lišta zůstane: nese tlačítko skrytého panelu a ovládání.
         let colors = &self.theme.colors;
         let size = self.theme.font.size;
         let font = self.ui_font.font;
@@ -1023,22 +935,31 @@ impl Samar {
             };
             self.with_tip(button, tip)
         };
-        let mut bar = row![
-            history(
+        // Skrytý levý panel: tlačítko pro jeho ukázání je na začátku lišty první skupiny.
+        let first = match workspace.parked() {
+            Some(_) => is_active != workspace.active_second(),
+            None => true,
+        };
+        let toggle = (first
+            && !self.mobile.compact()
+            && (!self.side_panel_shown(Area::LeftPanel) || self.panel_closing(Area::LeftPanel)))
+        .then(|| self.left_panel_toggle());
+        let mut bar = row![]
+            .push(toggle)
+            .push(history(
                 Icon::Back,
                 keys::tip(&self.keymap, "Zpět v historii", "history-back"),
                 is_active && tabs.can_go_back(),
-                Message::HistoryBack
-            ),
-            history(
+                Message::HistoryBack,
+            ))
+            .push(history(
                 Icon::Forward,
                 keys::tip(&self.keymap, "Vpřed v historii", "history-forward"),
                 is_active && tabs.can_go_forward(),
-                Message::HistoryForward
-            ),
-        ]
-        .spacing(2)
-        .align_y(iced::Alignment::Center);
+                Message::HistoryForward,
+            ))
+            .spacing(2)
+            .align_y(iced::Alignment::Center);
 
         let mut list = row![].spacing(4).align_y(iced::Alignment::Center);
         for (index, path) in tabs.paths().enumerate() {
@@ -1097,7 +1018,27 @@ impl Samar {
                 path.to_owned()
             };
             let open = self.with_tip(open, tip);
-            list = list.push(row![open, close].align_y(iced::Alignment::Center));
+            // Aktivní tab má plochu barvy editoru a čáru barvy zvýraznění, obojí se prolne;
+            // nový tab krátce dojede na své místo (ADR 0057).
+            let tab = crate::motion::Highlight::new(
+                row![open, close].align_y(iced::Alignment::Center),
+                active,
+                crate::motion::HighlightStyle {
+                    fill: style::color(colors.bg),
+                    underline: Some(style::color(colors.accent)),
+                    ..self.highlight_style(style::RADIUS_ROW)
+                },
+                self.look.short(),
+                self.look.epoch,
+            );
+            list = list.push(crate::motion::Appear::new(
+                tab,
+                crate::motion::AppearStyle {
+                    cover: None,
+                    slide: 4.0,
+                },
+                self.look.short(),
+            ));
         }
         let theme = self.theme.clone();
         let base = self.theme();
@@ -1114,9 +1055,14 @@ impl Samar {
                 .width(Length::Fill)
                 .style(move |_, status| style::scroll(&theme, &base, status)),
         );
+        if is_active {
+            bar = bar.push(self.tab_controls());
+        }
+        let theme = self.theme.clone();
         container(bar.spacing(8))
             .padding([4, 12])
             .width(Length::Fill)
+            .style(move |_| style::bar(&theme))
             .into()
     }
 
@@ -1251,7 +1197,7 @@ impl Samar {
             if !resolved.found && !warned.contains(&name.as_str()) {
                 warned.push(name);
                 items.push(part(
-                    format!("Font „{name}“ není nainstalovaný, používám Liberation Sans."),
+                    format!("Font „{name}“ není nainstalovaný, používám Figtree."),
                     style::color(colors.warning),
                 ));
             }

@@ -168,6 +168,10 @@ pub struct Workspace {
     expanded: HashSet<String>,
     sort: SortMode,
     rows: Vec<TreeEntry>,
+    /// Všechny poznámky vaultu z posledního přečtení stromu (filtr stromu, počty ve složkách).
+    notes: Vec<String>,
+    /// Počet poznámek ve složce včetně podsložek (cesta složky → počet).
+    counts: HashMap<String, usize>,
     style: TreeStyle,
     /// Typy vlastností frontmatteru (`.samar/types.toml`).
     property_types: samar_core::PropertyTypes,
@@ -298,6 +302,8 @@ impl Workspace {
             edit_modes: BTreeMap::new(),
             sort: SortMode::default(),
             rows: Vec::new(),
+            notes: Vec::new(),
+            counts: HashMap::new(),
             style,
         };
         workspace.refresh_tree();
@@ -335,6 +341,21 @@ impl Workspace {
             }
             self.rows = rows;
         }
+        // Seznam poznámek pro filtr stromu a počty ve složkách (issue #300).
+        if let Ok(notes) = self.vault.list_notes() {
+            self.counts = folder_counts(&notes);
+            self.notes = notes;
+        }
+    }
+
+    /// Všechny poznámky vaultu (relativní cesty) z posledního přečtení stromu.
+    pub fn notes(&self) -> &[String] {
+        &self.notes
+    }
+
+    /// Počet poznámek ve složce `dir` včetně podsložek.
+    pub fn note_count(&self, dir: &str) -> usize {
+        self.counts.get(dir).copied().unwrap_or(0)
     }
 
     /// Typ vlastnosti z `types.toml`, je-li zapsaný.
@@ -2112,8 +2133,54 @@ impl Workspace {
     }
 }
 
+/// Počty poznámek ve složkách včetně podsložek (`"a"` i `"a/b"` pro `a/b/c.md`).
+fn folder_counts(notes: &[String]) -> HashMap<String, usize> {
+    let mut counts = HashMap::new();
+    for note in notes {
+        let mut end = 0;
+        while let Some(slash) = note[end..].find('/') {
+            end += slash;
+            *counts.entry(note[..end].to_owned()).or_insert(0) += 1;
+            end += 1;
+        }
+    }
+    counts
+}
+
+/// Poznámky, jejichž cesta obsahuje všechna slova filtru (bez ohledu na velikost písmen).
+pub fn filter_notes<'a>(notes: &'a [String], filter: &str) -> Vec<&'a str> {
+    let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    notes
+        .iter()
+        .filter(|note| {
+            let lower = note.to_lowercase();
+            words.iter().all(|word| lower.contains(word.as_str()))
+        })
+        .map(String::as_str)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn folders_count_notes_in_subfolders_and_the_filter_matches_all_words() {
+        let notes: Vec<String> = ["a.md", "Projekty/x.md", "Projekty/Samar/y.md"]
+            .map(String::from)
+            .to_vec();
+        let counts = folder_counts(&notes);
+        assert_eq!(counts.get("Projekty"), Some(&2));
+        assert_eq!(counts.get("Projekty/Samar"), Some(&1));
+        assert_eq!(counts.get(""), None);
+        assert_eq!(
+            filter_notes(&notes, "proj SAM"),
+            vec!["Projekty/Samar/y.md"]
+        );
+        assert!(filter_notes(&notes, "  ").is_empty());
+    }
+
     use std::fs;
 
     use iced::Font;

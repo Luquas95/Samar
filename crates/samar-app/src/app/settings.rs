@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use iced::widget::{
-    Space, checkbox, column, container, mouse_area, pick_list, row, scrollable, text, text_input,
+    Space, button, column, container, mouse_area, pick_list, row, scrollable, text, text_input,
 };
 use iced::{Element, Length};
 use samar_core::Shortcut;
@@ -125,7 +125,7 @@ pub(crate) fn line_numbers_setting() -> Setting {
 }
 
 pub(crate) fn core_schema() -> Vec<Setting> {
-    vec![
+    let mut schema = vec![
         super::restore::restore_setting(),
         Setting {
             key: "homepage",
@@ -239,9 +239,9 @@ pub(crate) fn core_schema() -> Vec<Setting> {
             key: "theme.preset",
             section: "appearance",
             label: "Téma",
-            description: "Výchozí barvy; vlastní barvy níže je přepíšou. Zapisuje se do theme.toml vaultu.",
+            description: "Barvy rozhraní i poznámek; vlastní barvy níže je přepíšou. „Podle systému“ střídá Default a Dark podle světlého či tmavého vzhledu systému. Zapisuje se do theme.toml vaultu.",
             kind: Kind::Choice(samar_theme::PRESETS),
-            default: Value::Text("amoled".to_owned()),
+            default: Value::Text("default".to_owned()),
         },
         Setting {
             key: "theme.font.ui",
@@ -249,7 +249,7 @@ pub(crate) fn core_schema() -> Vec<Setting> {
             label: "Písmo rozhraní",
             description: "Název rodiny písma nainstalované v systému.",
             kind: Kind::Text,
-            default: Value::Text("Liberation Sans".to_owned()),
+            default: Value::Text("Figtree".to_owned()),
         },
         Setting {
             key: "theme.font.editor",
@@ -257,7 +257,7 @@ pub(crate) fn core_schema() -> Vec<Setting> {
             label: "Písmo editoru",
             description: "Název rodiny písma pro text poznámek.",
             kind: Kind::Text,
-            default: Value::Text("Liberation Sans".to_owned()),
+            default: Value::Text("Figtree".to_owned()),
         },
         Setting {
             key: "theme.font.size",
@@ -271,7 +271,7 @@ pub(crate) fn core_schema() -> Vec<Setting> {
             key: "theme.colors.accent",
             section: "appearance",
             label: "Barva zvýraznění",
-            description: "Aktivní prvky a nadpisy, zápis #rrggbb (prázdné = podle tématu).",
+            description: "Aktivní prvky, odkazy a kurzor, zápis #rrggbb (prázdné = podle tématu).",
             kind: Kind::Text,
             default: Value::Text(String::new()),
         },
@@ -307,7 +307,10 @@ pub(crate) fn core_schema() -> Vec<Setting> {
             kind: Kind::Choice(HIGHLIGHTS),
             default: Value::Text("yellow".to_owned()),
         },
-    ]
+    ];
+    // Volby vzhledu v pohybu (ADR 0057).
+    schema.extend(super::look::look_settings());
+    schema
 }
 
 /// Kam se změny zapisují.
@@ -415,6 +418,8 @@ impl Samar {
     /// Přenačte nastavení z disku a promítne ho do celé aplikace (okno Nastavení, ruční úprava).
     pub(super) fn reload_config(&mut self) {
         let Some(workspace) = &mut self.workspace else {
+            // Bez vaultu platí jen globální volby; vzhled v pohybu se převezme i tak.
+            self.apply_look_settings();
             return;
         };
         workspace.reload_config();
@@ -955,13 +960,14 @@ impl Samar {
             layers.value(setting)
         };
         let field: Element<'a, Message> = match setting.kind {
-            Kind::Bool => {
-                let theme = self.theme.clone();
-                checkbox(value == Value::Bool(true))
-                    .style(move |_, status| style::checkbox(&theme, status))
-                    .on_toggle(move |on| msg(SettingsMessage::Set(key, Value::Bool(on))))
-                    .into()
-            }
+            Kind::Bool => crate::motion::Switch::new(
+                value == Value::Bool(true),
+                self.switch_style(),
+                self.look.short(),
+            )
+            .on_toggle(move |on| msg(SettingsMessage::Set(key, Value::Bool(on))))
+            .into(),
+            Kind::Choice(choices) if key == "theme.preset" => self.theme_picker(choices, &value),
             Kind::Choice(choices) => {
                 let items: Vec<ChoiceItem> = choices
                     .iter()
@@ -1270,15 +1276,18 @@ impl Samar {
             if !dependents.is_empty() {
                 details.push(format!("Potřebují ho: {}", dependents.join(", ")));
             }
+            let switch = crate::motion::Switch::new(on, self.switch_style(), self.look.short())
+                .on_toggle(move |enable| Message::Settings(SettingsMessage::Module(id, enable)));
             let mut item = column![
-                checkbox(on)
-                    .label(manifest.name)
-                    .font(self.ui_font.font)
-                    .text_size(size)
-                    .style(move |_, status| style::checkbox(&theme, status))
-                    .on_toggle(move |enable| Message::Settings(SettingsMessage::Module(
-                        id, enable
-                    ))),
+                row![
+                    switch,
+                    text(manifest.name)
+                        .font(self.ui_font.font)
+                        .size(size)
+                        .color(style::color(theme.colors.fg)),
+                ]
+                .spacing(8)
+                .align_y(iced::Alignment::Center),
                 text(format!("{} · {}", manifest.description, manifest.id))
                     .font(self.ui_font.font)
                     .size(style::small_size(size))
@@ -1301,6 +1310,100 @@ impl Samar {
 
 pub(crate) fn search_id() -> iced::widget::Id {
     iced::widget::Id::new("settings-search")
+}
+
+/// Barvy náhledu tématu v nabídce: pozadí, plocha, text, nadpis a zvýraznění.
+fn swatch_colors(name: &str) -> Vec<samar_theme::Rgba> {
+    let pick = |name: &str| {
+        samar_theme::preset_colors(name).map(|c| [c.bg, c.surface, c.fg, c.heading, c.accent])
+    };
+    match name {
+        // Podle systému: půlka světlého a půlka tmavého tématu.
+        "system" => pick("default")
+            .into_iter()
+            .flat_map(|c| c.into_iter().take(3))
+            .chain(pick("dark").into_iter().flat_map(|c| c.into_iter().skip(2)))
+            .collect(),
+        _ => pick(name).map(Vec::from).unwrap_or_default(),
+    }
+}
+
+impl Samar {
+    /// Výběr tématu: dlaždice s náhledem barev, ne řada přepínacích tlačítek (issue #300).
+    fn theme_picker<'a>(
+        &'a self,
+        choices: &'static [(&'static str, &'static str)],
+        value: &Value,
+    ) -> Element<'a, Message> {
+        let size = self.theme.font.size;
+        let mut tiles = row![].spacing(8);
+        for (name, label) in choices {
+            let active = *value == Value::Text((*name).to_owned());
+            let mut strip = row![].spacing(0);
+            for color in swatch_colors(name) {
+                strip = strip.push(
+                    container(Space::new())
+                        .width(Length::Fixed(16.0))
+                        .height(Length::Fixed(22.0))
+                        .style(move |_| container::Style {
+                            background: Some(style::color(color).into()),
+                            ..container::Style::default()
+                        }),
+                );
+            }
+            let border = style::color(self.theme.colors.border);
+            let swatch = container(strip)
+                .clip(true)
+                .style(move |_| container::Style {
+                    border: iced::Border {
+                        color: border,
+                        width: 1.0,
+                        radius: style::RADIUS_ROW.into(),
+                    },
+                    ..container::Style::default()
+                });
+            let theme = self.theme.clone();
+            let tile = button(
+                column![
+                    swatch,
+                    text(*label)
+                        .font(self.ui_font.font)
+                        .size(size - 1.0)
+                        .color(style::color(if active {
+                            self.theme.colors.heading
+                        } else {
+                            self.theme.colors.fg
+                        })),
+                ]
+                .spacing(6),
+            )
+            .padding(6)
+            .on_press(Message::Settings(SettingsMessage::Set(
+                "theme.preset",
+                Value::Text((*name).to_owned()),
+            )))
+            .style(move |_, status| {
+                let c = &theme.colors;
+                let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+                button::Style {
+                    background: (active || hovered).then(|| style::color(c.selection).into()),
+                    border: iced::Border {
+                        color: style::color(if active { c.accent } else { c.border }),
+                        width: if active { 2.0 } else { 1.0 },
+                        radius: style::RADIUS_TILE.into(),
+                    },
+                    shadow: if active {
+                        style::glow(&theme, 0.8)
+                    } else {
+                        iced::Shadow::default()
+                    },
+                    ..button::Style::default()
+                }
+            });
+            tiles = tiles.push(tile);
+        }
+        tiles.wrap().vertical_spacing(8).into()
+    }
 }
 
 #[cfg(test)]
@@ -1443,10 +1546,9 @@ mod tests {
             &mut app,
             SettingsMessage::Set("theme.preset", Value::Text("light".into())),
         );
-        assert_eq!(
-            app.theme.colors.bg,
-            samar_theme::Rgba::rgb(0xff, 0xff, 0xff)
-        );
+        // „light“ je starý název tématu Default; nové barvy platí hned (prolnutí je v testech
+        // vypnuté).
+        assert_eq!(app.theme.colors.bg, samar_theme::Rgba::hex(0xFBF7F0));
         set(
             &mut app,
             SettingsMessage::Draft("theme.colors.accent", "zelená".into()),

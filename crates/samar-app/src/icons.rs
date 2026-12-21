@@ -1,14 +1,19 @@
-//! Ikony lišt nástrojů (#205) kreslené na `canvas`: nezávisí na tom, které znaky má písmo
-//! rozhraní (Liberation Sans nemá šipky, ozubené kolo ani symboly panelů).
+//! Ikony rozhraní ze sady Lucide (ISC, `assets/icons/lucide/`, ADR 0057) kreslené na `canvas`.
 //!
-//! Každá ikona je pár čar v prostoru 16 × 16 jednotek, škáluje se na velikost tlačítka.
+//! SVG se při prvním použití převede přes `usvg` na úsečky a křivky v prostoru 24 × 24
+//! jednotek a pak se jen obtahuje v barvě tématu. Barva tedy nevyžaduje nové vykreslení
+//! obrázku (prolnutí tématu, najetí myší) a ikony nezávisí na písmu rozhraní.
 
-use iced::widget::canvas::{self, Frame, Path, Stroke, path::Builder};
+use std::sync::OnceLock;
+
+use iced::widget::canvas::{self, Frame, LineCap, LineJoin, Path, Stroke, path::Builder};
 use iced::{Color, Point, Rectangle, mouse};
+use resvg::tiny_skia::PathSegment;
+use resvg::usvg;
 
 use crate::app::Message;
 
-/// Kterou ikonu nakreslit.
+/// Kterou ikonu nakreslit. Pořadí odpovídá [`SOURCES`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Icon {
     PanelLeft,
@@ -16,8 +21,8 @@ pub(crate) enum Icon {
     Back,
     Forward,
     NewNote,
+    NewFolder,
     Search,
-    Commands,
     Settings,
     SplitRight,
     SplitDown,
@@ -28,6 +33,181 @@ pub(crate) enum Icon {
     Task,
     Link,
     Table,
+    Home,
+    Tasks,
+    Calendar,
+    Graph,
+    Modules,
+    ChevronDown,
+    ChevronRight,
+    Note,
+    File,
+    Pin,
+    Trash,
+    FolderOpen,
+    Code,
+}
+
+/// Všechny ikony v pořadí [`SOURCES`] (pro testy).
+#[cfg(test)]
+const ALL: [Icon; 30] = [
+    Icon::PanelLeft,
+    Icon::PanelRight,
+    Icon::Back,
+    Icon::Forward,
+    Icon::NewNote,
+    Icon::NewFolder,
+    Icon::Search,
+    Icon::Settings,
+    Icon::SplitRight,
+    Icon::SplitDown,
+    Icon::Close,
+    Icon::Undo,
+    Icon::Redo,
+    Icon::List,
+    Icon::Task,
+    Icon::Link,
+    Icon::Table,
+    Icon::Home,
+    Icon::Tasks,
+    Icon::Calendar,
+    Icon::Graph,
+    Icon::Modules,
+    Icon::ChevronDown,
+    Icon::ChevronRight,
+    Icon::Note,
+    Icon::File,
+    Icon::Pin,
+    Icon::Trash,
+    Icon::FolderOpen,
+    Icon::Code,
+];
+
+/// SVG ikon v pořadí výčtu `Icon`.
+const SOURCES: [&str; 30] = [
+    include_str!("../assets/icons/lucide/panel-left.svg"),
+    include_str!("../assets/icons/lucide/panel-right.svg"),
+    include_str!("../assets/icons/lucide/arrow-left.svg"),
+    include_str!("../assets/icons/lucide/arrow-right.svg"),
+    include_str!("../assets/icons/lucide/file-plus.svg"),
+    include_str!("../assets/icons/lucide/folder-plus.svg"),
+    include_str!("../assets/icons/lucide/search.svg"),
+    include_str!("../assets/icons/lucide/settings.svg"),
+    include_str!("../assets/icons/lucide/columns-2.svg"),
+    include_str!("../assets/icons/lucide/rows-2.svg"),
+    include_str!("../assets/icons/lucide/x.svg"),
+    include_str!("../assets/icons/lucide/undo-2.svg"),
+    include_str!("../assets/icons/lucide/redo-2.svg"),
+    include_str!("../assets/icons/lucide/list.svg"),
+    include_str!("../assets/icons/lucide/square-check.svg"),
+    include_str!("../assets/icons/lucide/link.svg"),
+    include_str!("../assets/icons/lucide/table.svg"),
+    include_str!("../assets/icons/lucide/house.svg"),
+    include_str!("../assets/icons/lucide/circle-check.svg"),
+    include_str!("../assets/icons/lucide/calendar.svg"),
+    include_str!("../assets/icons/lucide/waypoints.svg"),
+    include_str!("../assets/icons/lucide/blocks.svg"),
+    include_str!("../assets/icons/lucide/chevron-down.svg"),
+    include_str!("../assets/icons/lucide/chevron-right.svg"),
+    include_str!("../assets/icons/lucide/file-text.svg"),
+    include_str!("../assets/icons/lucide/file.svg"),
+    include_str!("../assets/icons/lucide/pin.svg"),
+    include_str!("../assets/icons/lucide/trash.svg"),
+    include_str!("../assets/icons/lucide/folder-open.svg"),
+    include_str!("../assets/icons/lucide/code.svg"),
+];
+
+/// Strana prostoru ikon Lucide (`viewBox="0 0 24 24"`).
+const GRID: f32 = 24.0;
+
+/// Úsek obrysu ikony v prostoru 24 × 24.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Segment {
+    Move(f32, f32),
+    Line(f32, f32),
+    Quad(f32, f32, f32, f32),
+    Cubic(f32, f32, f32, f32, f32, f32),
+    Close,
+}
+
+/// Obrysy všech ikon, převedené jednou při prvním použití.
+fn outlines() -> &'static [Vec<Segment>] {
+    static OUTLINES: OnceLock<Vec<Vec<Segment>>> = OnceLock::new();
+    OUTLINES.get_or_init(|| SOURCES.iter().map(|source| outline(source)).collect())
+}
+
+/// Úseky všech cest SVG (bez výplní; ikony Lucide jsou jen obtažené čáry).
+fn outline(source: &str) -> Vec<Segment> {
+    let Ok(tree) = usvg::Tree::from_str(source, &usvg::Options::default()) else {
+        return Vec::new();
+    };
+    let mut segments = Vec::new();
+    collect(tree.root(), &mut segments);
+    segments
+}
+
+fn collect(group: &usvg::Group, out: &mut Vec<Segment>) {
+    for node in group.children() {
+        match node {
+            usvg::Node::Group(inner) => collect(inner, out),
+            usvg::Node::Path(path) => {
+                let t = path.abs_transform();
+                let map = |p: resvg::tiny_skia::Point| {
+                    (
+                        t.sx * p.x + t.kx * p.y + t.tx,
+                        t.ky * p.x + t.sy * p.y + t.ty,
+                    )
+                };
+                for segment in path.data().segments() {
+                    out.push(match segment {
+                        PathSegment::MoveTo(p) => {
+                            let (x, y) = map(p);
+                            Segment::Move(x, y)
+                        }
+                        PathSegment::LineTo(p) => {
+                            let (x, y) = map(p);
+                            Segment::Line(x, y)
+                        }
+                        PathSegment::QuadTo(c, p) => {
+                            let ((cx, cy), (x, y)) = (map(c), map(p));
+                            Segment::Quad(cx, cy, x, y)
+                        }
+                        PathSegment::CubicTo(c1, c2, p) => {
+                            let ((ax, ay), (bx, by), (x, y)) = (map(c1), map(c2), map(p));
+                            Segment::Cubic(ax, ay, bx, by, x, y)
+                        }
+                        PathSegment::Close => Segment::Close,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Icon {
+    fn segments(self) -> &'static [Segment] {
+        outlines()
+            .get(self as usize)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// Obrys ikony posunutý o `(x, y)` a zvětšený `scale`krát.
+    fn trace(self, builder: &mut Builder, x: f32, y: f32, scale: f32) {
+        let p = |px: f32, py: f32| Point::new(x + px * scale, y + py * scale);
+        for segment in self.segments() {
+            match *segment {
+                Segment::Move(px, py) => builder.move_to(p(px, py)),
+                Segment::Line(px, py) => builder.line_to(p(px, py)),
+                Segment::Quad(cx, cy, px, py) => builder.quadratic_curve_to(p(cx, cy), p(px, py)),
+                Segment::Cubic(ax, ay, bx, by, px, py) => {
+                    builder.bezier_curve_to(p(ax, ay), p(bx, by), p(px, py));
+                }
+                Segment::Close => builder.close(),
+            }
+        }
+    }
 }
 
 /// Ikona jako prvek canvasu dané barvy.
@@ -35,161 +215,6 @@ pub(crate) enum Icon {
 pub(crate) struct Glyph {
     pub icon: Icon,
     pub color: Color,
-}
-
-/// Bod v prostoru ikony (16 × 16) převedený do rámu.
-struct Space {
-    x: f32,
-    y: f32,
-    scale: f32,
-}
-
-impl Space {
-    fn p(&self, x: f32, y: f32) -> Point {
-        Point::new(self.x + x * self.scale, self.y + y * self.scale)
-    }
-
-    fn line(&self, b: &mut Builder, from: (f32, f32), to: (f32, f32)) {
-        b.move_to(self.p(from.0, from.1));
-        b.line_to(self.p(to.0, to.1));
-    }
-
-    fn polyline(&self, b: &mut Builder, points: &[(f32, f32)]) {
-        if let Some((first, rest)) = points.split_first() {
-            b.move_to(self.p(first.0, first.1));
-            for point in rest {
-                b.line_to(self.p(point.0, point.1));
-            }
-        }
-    }
-
-    fn rect(&self, b: &mut Builder, x: f32, y: f32, w: f32, h: f32) {
-        self.polyline(b, &[(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]);
-    }
-
-    fn circle(&self, b: &mut Builder, x: f32, y: f32, r: f32) {
-        b.circle(self.p(x, y), r * self.scale);
-    }
-
-    /// Oblouk se středem `(x, y)` od úhlu `from` do `to` (radiány, 0 = vpravo, po směru hodin).
-    fn arc(&self, b: &mut Builder, x: f32, y: f32, r: f32, from: f32, to: f32) {
-        let (sin, cos) = from.sin_cos();
-        b.move_to(self.p(x + r * cos, y + r * sin));
-        b.arc(canvas::path::Arc {
-            center: self.p(x, y),
-            radius: r * self.scale,
-            start_angle: iced::Radians(from),
-            end_angle: iced::Radians(to),
-        });
-    }
-}
-
-impl Icon {
-    fn trace(self, s: &Space, b: &mut Builder) {
-        use std::f32::consts::PI;
-        match self {
-            Self::PanelLeft | Self::PanelRight => {
-                s.rect(b, 1.5, 2.5, 13.0, 11.0);
-                let x = if self == Self::PanelLeft { 5.5 } else { 10.5 };
-                s.line(b, (x, 2.5), (x, 13.5));
-            }
-            Self::Back => {
-                s.line(b, (13.5, 8.0), (2.5, 8.0));
-                s.polyline(b, &[(7.0, 3.5), (2.5, 8.0), (7.0, 12.5)]);
-            }
-            Self::Forward => {
-                s.line(b, (2.5, 8.0), (13.5, 8.0));
-                s.polyline(b, &[(9.0, 3.5), (13.5, 8.0), (9.0, 12.5)]);
-            }
-            Self::NewNote => {
-                s.polyline(
-                    b,
-                    &[
-                        (9.5, 1.5),
-                        (3.0, 1.5),
-                        (3.0, 14.5),
-                        (13.0, 14.5),
-                        (13.0, 5.0),
-                    ],
-                );
-                s.polyline(b, &[(9.5, 1.5), (9.5, 5.0), (13.0, 5.0), (9.5, 1.5)]);
-                s.line(b, (8.0, 7.5), (8.0, 12.5));
-                s.line(b, (5.5, 10.0), (10.5, 10.0));
-            }
-            Self::Search => {
-                s.circle(b, 6.5, 6.5, 4.5);
-                s.line(b, (10.0, 10.0), (14.5, 14.5));
-            }
-            Self::Commands => {
-                s.rect(b, 1.5, 2.5, 13.0, 11.0);
-                s.polyline(b, &[(4.0, 6.0), (6.5, 8.0), (4.0, 10.0)]);
-                s.line(b, (8.0, 10.5), (12.0, 10.5));
-            }
-            Self::Settings => {
-                s.circle(b, 8.0, 8.0, 2.2);
-                s.circle(b, 8.0, 8.0, 5.0);
-                for i in 0..8 {
-                    let angle = i as f32 * PI / 4.0;
-                    let (sin, cos) = angle.sin_cos();
-                    s.line(
-                        b,
-                        (8.0 + 5.0 * cos, 8.0 + 5.0 * sin),
-                        (8.0 + 7.0 * cos, 8.0 + 7.0 * sin),
-                    );
-                }
-            }
-            Self::SplitRight => {
-                s.rect(b, 1.5, 2.5, 13.0, 11.0);
-                s.line(b, (8.0, 2.5), (8.0, 13.5));
-            }
-            Self::SplitDown => {
-                s.rect(b, 1.5, 2.5, 13.0, 11.0);
-                s.line(b, (1.5, 8.0), (14.5, 8.0));
-            }
-            Self::Close => {
-                s.line(b, (3.5, 3.5), (12.5, 12.5));
-                s.line(b, (12.5, 3.5), (3.5, 12.5));
-            }
-            Self::Undo => {
-                s.arc(b, 9.0, 9.0, 4.5, -PI / 2.0, PI / 2.0);
-                s.line(b, (9.0, 13.5), (5.0, 13.5));
-                s.line(b, (9.0, 4.5), (2.5, 4.5));
-                s.polyline(b, &[(5.5, 1.5), (2.5, 4.5), (5.5, 7.5)]);
-            }
-            Self::Redo => {
-                s.arc(b, 7.0, 9.0, 4.5, PI / 2.0, PI * 1.5);
-                s.line(b, (7.0, 13.5), (11.0, 13.5));
-                s.line(b, (7.0, 4.5), (13.5, 4.5));
-                s.polyline(b, &[(10.5, 1.5), (13.5, 4.5), (10.5, 7.5)]);
-            }
-            Self::List => {
-                for y in [4.0, 8.0, 12.0] {
-                    s.circle(b, 3.0, y, 0.8);
-                    s.line(b, (6.0, y), (14.5, y));
-                }
-            }
-            Self::Task => {
-                s.rect(b, 2.0, 2.0, 12.0, 12.0);
-                s.polyline(b, &[(4.5, 8.0), (7.0, 10.5), (11.5, 5.0)]);
-            }
-            Self::Link => {
-                s.polyline(b, &[(6.5, 4.5), (4.5, 4.5)]);
-                s.arc(b, 4.5, 8.0, 3.5, PI / 2.0, PI * 1.5);
-                s.polyline(b, &[(4.5, 11.5), (6.5, 11.5)]);
-                s.polyline(b, &[(9.5, 4.5), (11.5, 4.5)]);
-                s.arc(b, 11.5, 8.0, 3.5, -PI / 2.0, PI / 2.0);
-                s.polyline(b, &[(11.5, 11.5), (9.5, 11.5)]);
-                s.line(b, (5.0, 8.0), (11.0, 8.0));
-            }
-            Self::Table => {
-                s.rect(b, 1.5, 2.5, 13.0, 11.0);
-                s.line(b, (1.5, 6.0), (14.5, 6.0));
-                s.line(b, (1.5, 10.0), (14.5, 10.0));
-                s.line(b, (6.0, 2.5), (6.0, 13.5));
-                s.line(b, (10.5, 2.5), (10.5, 13.5));
-            }
-        }
-    }
 }
 
 impl canvas::Program<Message> for Glyph {
@@ -205,17 +230,17 @@ impl canvas::Program<Message> for Glyph {
     ) -> Vec<canvas::Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
         let side = bounds.width.min(bounds.height);
-        let space = Space {
-            x: (bounds.width - side) / 2.0,
-            y: (bounds.height - side) / 2.0,
-            scale: side / 16.0,
-        };
-        let path = Path::new(|b| self.icon.trace(&space, b));
+        let scale = side / GRID;
+        let (x, y) = ((bounds.width - side) / 2.0, (bounds.height - side) / 2.0);
+        let path = Path::new(|b| self.icon.trace(b, x, y, scale));
+        // Lucide má čáru 2 jednotky; u malých ikon nejméně 1,25 px, aby nezmizela.
         frame.stroke(
             &path,
             Stroke::default()
                 .with_color(self.color)
-                .with_width((side / 12.0).max(1.2)),
+                .with_width((2.0 * scale).max(1.25))
+                .with_line_cap(LineCap::Round)
+                .with_line_join(LineJoin::Round),
         );
         vec![frame.into_geometry()]
     }
@@ -234,37 +259,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_icon_builds_a_path() {
-        let space = Space {
-            x: 0.0,
-            y: 0.0,
-            scale: 1.0,
-        };
-        for icon in [
-            Icon::PanelLeft,
-            Icon::PanelRight,
-            Icon::Back,
-            Icon::Forward,
-            Icon::NewNote,
-            Icon::Search,
-            Icon::Commands,
-            Icon::Settings,
-            Icon::SplitRight,
-            Icon::SplitDown,
-            Icon::Close,
-            Icon::Undo,
-            Icon::Redo,
-            Icon::List,
-            Icon::Task,
-            Icon::Link,
-            Icon::Table,
-        ] {
-            let mut segments = 0;
-            let _ = Path::new(|b| {
-                icon.trace(&space, b);
-                segments += 1;
-            });
-            assert_eq!(segments, 1, "{icon:?}");
+    fn every_icon_has_an_outline_inside_its_grid() {
+        assert_eq!(ALL.len(), SOURCES.len());
+        for (index, icon) in ALL.iter().enumerate() {
+            assert_eq!(*icon as usize, index, "pořadí {icon:?}");
+            let segments = icon.segments();
+            assert!(segments.len() > 1, "{icon:?} nemá obrys");
+            for segment in segments {
+                let points: Vec<(f32, f32)> = match *segment {
+                    Segment::Move(x, y) | Segment::Line(x, y) => vec![(x, y)],
+                    Segment::Quad(a, b, x, y) => vec![(a, b), (x, y)],
+                    Segment::Cubic(a, b, c, d, x, y) => vec![(a, b), (c, d), (x, y)],
+                    Segment::Close => vec![],
+                };
+                for (x, y) in points {
+                    assert!(
+                        (-0.5..=GRID + 0.5).contains(&x) && (-0.5..=GRID + 0.5).contains(&y),
+                        "{icon:?}: bod ({x}, {y}) mimo mřížku"
+                    );
+                }
+            }
         }
+    }
+
+    #[test]
+    fn icons_are_lucide_svgs_with_a_licence() {
+        for source in SOURCES {
+            assert!(source.contains("viewBox=\"0 0 24 24\""));
+            assert!(source.contains("stroke=\"currentColor\""));
+        }
+        let licence = include_str!("../assets/icons/lucide/LICENSE-Lucide.txt");
+        assert!(licence.starts_with("ISC License"));
     }
 }

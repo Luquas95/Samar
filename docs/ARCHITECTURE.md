@@ -42,7 +42,7 @@ samar/
 │  │                 #   statblock kreslí samar-app, resp. uzly ze samar-script)
 │  ├─ samar-script   # QuickJS runtime + Wasm host, společné API pro skripty
 │  ├─ samar-template # šablony: proměnné, prompty, JS v šabloně
-│  ├─ samar-theme    # načítání tématu (TOML), živý reload
+│  ├─ samar-theme    # témata jako data (role barev, efekty), načítání TOML, živý reload
 │  ├─ samar-ffi      # jádro pro Android v Kotlinu: libsamar_ffi.so, exporty JNI, JSON (bez UI)
 │  └─ samar-app      # Iced aplikace: okna, panely, příkazy, zkratky
 ├─ android/          # aplikace pro Android v Kotlinu (Jetpack Compose, Gradle) nad samar-ffi
@@ -236,7 +236,11 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
   - Sekce: Obecné, Editor, Vzhled, Zkratky, Moduly, Šablony, Soubory, Seznamy, O aplikaci
     a sekce zapnutých modulů. Hledání najde volby i moduly.
   - Vzhled (`theme.preset`, `theme.font.*`, `theme.colors.*`) se zapisuje do `theme.toml`
-    vaultu, ne do `config.toml`; předvolby `samar_theme::PRESETS` (`amoled`, `light`).
+    vaultu, ne do `config.toml`; předvolby `samar_theme::PRESETS` (`default`, `dark`,
+    `ocean`, `x`, `ufo`, `amoled`, `system`), vybírané z dlaždic s náhledem barev.
+    Pravdivostní volby mají přepínač s jezdcem (`motion::Switch`), ne zaškrtávátko.
+  - Vzhled v pohybu (`app/look.rs`, ADR 0057): `appearance.reduce-motion`,
+    `appearance.tooltip-delay`, `appearance.tooltip-shortcuts`.
   - Seznamy: volby s polem tabulek (`toolbar.item`, `editor.rule`, `templates.rule`,
     `tasks.status`, `extensions`) se upravují jako TOML v okně
     (`samar_core::settings::read_block`/`write_block`).
@@ -375,6 +379,35 @@ table-blank-lines = true      # MD058
 interval = 5                  # minuty mezi verzemi
 keep-days = 7
 ```
+
+## Vzhled a levý panel
+
+Rozhodnutí v [ADR 0057](adr/0057-temata-jako-data-pismo-ikony-pohyb.md), barvy a pravidla
+v [DESIGN.md](DESIGN.md).
+
+- **Témata** (`samar-theme`): `Colors` s rolemi `bg`, `bars`, `surface`, `border`, `fg`,
+  `heading`, `muted`, `accent`, `on_accent`, `selection`, `warning`, `error`; `Effects`
+  (`glow`, `breathe`, `beam`, `stars`). Palety předvoleb jsou v `palettes.rs`, `warning`
+  a `error` se dopočítají na kontrast 4,5 : 1. Předvolba `system` čte `set_system_dark`, který
+  nastavuje aplikace podle `iced::system::theme`.
+- **Písmo a ikony:** `fonts.rs` přibaluje Figtree (výchozí) a Liberation Sans (záloha).
+  `icons.rs` čte SVG Lucide (`assets/icons/lucide/`) přes `usvg` a kreslí obrysy na plátně.
+- **Pohyb:** prvky v `motion.rs` (`Highlight` podbarvení aktivní položky, `Switch`, `Appear`
+  objevení prvku), `bubble.rs` (bublina s popisem, ADR 0056) a `scenery.rs` (hvězdy a tažný
+  paprsek UFO) si o snímky řeknou samy jen během animace (`request_redraw_at`). Aplikace
+  (`app/look.rs`) se přihlásí k `window::frames()` jen při vysouvání panelu (poměr dělení
+  `pane_grid`, `min_size` je při tom 0) a prolnutí tématu (`Theme::blend`). „Omezit animace“
+  nebo vypnutý pohyb v systému (GNOME `enable-animations`) dá všem délku nula.
+- **Levý panel** (`app/sidebar.rs`): řada ikon (skrýt panel, Domů, Hledat, Úkoly, Kalendář,
+  Graf, Moduly; sekce vypnutého modulu chybí), hlavička vaultu s výběrem nedávných vaultů,
+  nová poznámka a složka, pole „Filtrovat soubory…“ (`workspace::filter_notes` nad seznamem
+  poznámek z posledního čtení stromu), připnuté položky (záložky), strom s počty poznámek ve
+  složkách (`Workspace::note_count`, řádky v `keyed_column`, aby se nově rozbalené objevily),
+  patička (Koš, Otevřít složku vaultu) a Nastavení dole. Skrytý panel ukazuje tlačítko na
+  začátku lišty tabů první skupiny (`toggle-left-panel`, Ctrl+Shift+B).
+- **Lišta tabů** nese na konci aktivní skupiny ovládání modulu `toolbar` (režim editoru,
+  rozdělení, pravý panel); lišta úprav (`edit-toolbar`) je pod taby. Samostatná horní lišta
+  na počítači už není.
 
 ## Strom souborů
 
