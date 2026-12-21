@@ -1,68 +1,111 @@
-# Vzhled: AMOLED téma
+# Vzhled: témata, písmo, ikony a pohyb
 
-Výchozí téma (předvolba `amoled`): zelený text na čistě černém pozadí, laděný do stejných barev
-jako terminál a panel na ploše. Druhá vestavěná předvolba je `light` (světlé téma), viz
-[níže](#předvolby).
+Samar má sedm vestavěných témat; výchozí je **Default** (teplé světlé). Témata jsou data:
+paleta barev a volitelné efekty, žádný kód navíc pro každé téma (ADR 0057). Téma se vybírá
+v Nastavení → Vzhled → Téma z dlaždic s náhledem barev a zapisuje se do `theme.toml` vaultu.
 
-## Barvy
+## Témata a barvy
 
-`bg`, `fg`, `accent`, `warning` a `error` jsou základní barvy tématu.
-`border`, `muted` a `selection` jsou odvozené od zelené (schváleno).
+Každé téma má deset rolí barev. Hodnoty z issue #300:
 
-| Token | Hodnota | Použití |
-|---|---|---|
-| `bg` | `#000000` | pozadí všeho: editor, panely, dialogy |
-| `fg` | `#00aa00` | běžný text |
-| `accent` | `#00ff00` | aktivní prvek, kurzor, výběr v seznamech, odkazy pod myší |
-| `border` | `#0f2a0f` | tenké oddělovače panelů (místo šedých ploch) |
-| `muted` | `#007700` | méně důležitý text: cesty, data, metadata |
-| `warning` | `#f9e2af` | varování |
-| `error` | `#f38ba8` | chyby |
-| `selection` | `#003300` | výběr textu |
+| Role (`[colors]`) | Default | Dark | Ocean | X | UFO |
+|---|---|---|---|---|---|
+| pozadí `bg` | `#FBF7F0` | `#0B0F0E` | `#0A1B26` | `#000000` | `#07060F` |
+| lišty `bars` | `#F3ECE0` | `#111816` | `#0F2633` | `#151515` | `#0C0A1A` |
+| plochy `surface` | `#FFFFFF` | `#111816` | `#0F2633` | `#1B1B1B` | `#110E24` |
+| linky `border` | `#E2D8C7` | `#1F2A26` | `#1D3C4C` | `#2E2E2E` | `#2A2452` |
+| text `fg` | `#4A4038` | `#B7C4BE` | `#B4CBD6` | `#C6C6C6` | `#BDB8E0` |
+| nadpisy `heading` | `#2B2622` | `#E9F2EE` | `#EAF6FA` | `#FFFFFF` | `#F2F0FF` |
+| tlumený `muted` | `#8F8272` | `#74857D` | `#6F8E9C` | `#8A8A8A` | `#7A74A8` |
+| zvýraznění `accent` | `#C2552D` | `#3DDC97` | `#35C6D9` | `#FF9000` | `#A6FF3D` |
+| text na zvýraznění `on_accent` | `#FFF8F0` | `#04140D` | `#03202A` | `#000000` | `#0B1500` |
+| výběr `selection` | `#F6E3D6` | `#14261F` | `#133645` | `#2B1F0A` | `#221B47` |
 
-Pravidla:
+- **`warning` a `error`** se nezadávají ručně: z výchozí žluté a červené (u světlého tématu
+  tmavší odstíny) se pro každé téma dopočítají tak, aby proti pozadí měly kontrast aspoň
+  4,5 : 1 (WCAG AA, `samar_theme::ensure_contrast`).
+- **AMOLED** zůstává beze změny: zelený text `#00aa00` na čistě černém `#000000`, zvýraznění
+  `#00ff00`, linky `#0f2a0f`, tlumený `#007700`, výběr `#003300`, varování `#f9e2af`,
+  chyby `#f38ba8`. Lišty a plochy jsou také černé, nadpisy mají barvu zvýraznění, text na
+  zvýraznění je černý. Panely se tu odlišují čarou, ne plochou, aby pixely OLED zůstaly vypnuté.
+- **Podle systému** (`system`) střídá Default a Dark podle světlého nebo tmavého vzhledu
+  systému a při jeho změně se přepne samo.
+- Kde se která role používá: `bg` editor a okolí obsahu; `bars` lišta tabů, lišta úprav;
+  `surface` levý a pravý panel, rozbalovací nabídky; `border` oddělovače a rámečky; `fg`
+  běžný text; `heading` nadpisy v poznámce, název vaultu, aktivní řádek stromu, bublina;
+  `muted` cesty, počty, šipky stromu, ikony souborů; `accent` aktivní ikona, kurzor, odkazy,
+  čára pod aktivním tabem, zapnutý přepínač; `on_accent` jezdec zapnutého přepínače;
+  `selection` výběr textu a podbarvení aktivní položky.
+- Témata platí i pro vykreslenou poznámku v aplikaci (Live Preview, režim čtení, náhled odkazu),
+  protože ta bere barvy ze stejného `Theme`. Export do HTML a PDF má dál vlastní papírový vzhled.
 
-- **Žádné šedé plochy.** Panely se odlišují čarou, ne barvou pozadí, protože na OLED tak zůstávají
-  pixely vypnuté.
-- **Výjimka: obsah dokumentů.** Stránky PDF a kresby Excalidraw a draw.io mají své pozadí (obvykle bílé),
-  protože je součástí obsahu: kresba s černými tahy by na černém pozadí zmizela a soubor musí v Obsidianu
-  i jinde vypadat stejně. Bílá je jen plocha stránky nebo kresby, okolí, lišty a panely zůstávají černé.
-  Nová kresba Excalidraw vzniká s bílým pozadím jako v Obsidianu; plátna `.canvas` a diagramy Mermaid
-  používají pozadí tématu.
-- Nadpisy, tučné písmo a odkazy se liší jasem a řezem zelené, ne jinými barvami.
-- Zvýraznění syntaxe ve zdrojovém režimu používá jen barvy z tabulky: značky (`#`, `**`, `-`, `>`), citace,
-  komentáře a frontmatter jsou `muted`, nadpisy, odkazy a poznámky pod čarou `accent` (nadpisy tučně),
-  kód `warning`. `==zvýraznění==` a `<mark>` mají podbarvení z `[highlight]` (výchozí `yellow`) a písmo
-  černé nebo bílé podle kontrastu; tagy mají každý svou barvu z názvu (kontrast WCAG AA proti `bg`).
+Pravidla, která platí dál:
+
+- **Výjimka: obsah dokumentů.** Stránky PDF a kresby Excalidraw a draw.io mají své pozadí (obvykle
+  bílé), protože je součástí obsahu. Nová kresba Excalidraw vzniká s bílým pozadím jako v Obsidianu;
+  plátna `.canvas` a diagramy Mermaid používají pozadí tématu.
+- Zvýraznění syntaxe ve zdrojovém režimu používá jen barvy tématu: značky (`#`, `**`, `-`, `>`),
+  citace, komentáře a frontmatter jsou `muted`, nadpisy `heading` (tučně), odkazy a poznámky pod
+  čarou `accent`, kód `warning`. `==zvýraznění==` a `<mark>` mají podbarvení z `[highlight]` (výchozí
+  `yellow`) a písmo černé nebo bílé podle kontrastu; tagy mají každý svou barvu z názvu (kontrast
+  WCAG AA proti `bg`).
 - Zvýrazněný kód v blocích s jazykem bere barvy z `[highlight]`: klíčová slova `purple`, funkce `blue`,
   typy `cyan`, čísla a konstanty `orange`, řetězce `green`, klíče a vlastnosti `yellow`, proměnné `pink`;
   komentáře a operátory jsou `muted`, ostatní text má barvu `fg`. Blok bez jazyka zůstává `warning`.
-  Na pozadí, proti kterému by barva palety neměla kontrast WCAG AA (světlé téma), se text kódu
-  ztmaví stejně jako barvy tagů; paleta sama se nemění.
-- Live Preview používá jen barvy z tabulky: zaškrtávátka a callouty typu poznámka jsou `accent`,
-  varování `warning`, nebezpečí a chyby `error`, citace `muted`; čára je `muted`, orámování bloku
-  kódu `border`. Bloky se odlišují čarou a pruhem, ne plochou (žádné šedé pozadí).
+  Kde by barva palety neměla proti pozadí kontrast WCAG AA (světlá témata), text kódu se ztmaví.
+- Live Preview: zaškrtávátka a callouty typu poznámka jsou `accent`, varování `warning`, nebezpečí
+  a chyby `error`, citace `muted`; čára je `muted`, orámování bloku kódu `border`.
 - Barevné zvýraznění (`==text==` a barvy 1–4), barevné tagy a zvýrazněný kód jsou jediné místo,
   kde se objevují další barvy. Výjimkou je logo aplikace, které je záměrně barevné (#147).
 
-## Fonty
+## Tvary
 
-- Editor i UI: Liberation Sans (SIL OFL), je součástí aplikace, takže funguje na každém systému (včetně Androidu). Velikost je nastavitelná. V `theme.toml` jde nahradit libovolným nainstalovaným fontem, nenalezený font se nahradí Liberation Sans.
-- `[font]` má jen `ui`, `editor` a `size` (`samar_theme::FontSettings`). Zvláštní font pro režim
-  čtení není; čtení používá font editoru. Bloky kódu a zdroj tabulky mají neproporcionální písmo.
+- Zaoblení: dlaždice 14 px, tlačítka a pole 8 px, řádky 6 px (`style::RADIUS_TILE`,
+  `RADIUS_CONTROL`, `RADIUS_ROW`).
+- Aktivní položka (ikona sekce, řádek stromu) má podbarvení `selection`, aktivní tab plochu
+  barvy `bg` a čáru `accent` dole.
+
+## Efekty tématu (`[effects]`)
+
+Efekty má zapnuté jen UFO; v `theme.toml` jdou zapnout nebo vypnout u každého tématu.
+
+| Klíč | Co dělá | S „Omezit animace“ |
+|---|---|---|
+| `glow` | zelená záře kolem aktivní ikony sekce, hlavních tlačítek, bublin a zapnutých přepínačů | zůstane (statická) |
+| `breathe` | záře aktivní ikony pomalu „dýchá“ | vypnuto |
+| `beam` | tažný paprsek: krátký kužel světla pod ikonou sekce při najetí a při vysunutí panelu; zůstane v pásu řady ikon, na hlavičku vaultu, filtr ani strom nedosáhne | vypnuto |
+| `stars` | hvězdy blikající v prázdných plochách (domovský tab, okraje vedle sloupce textu poznámky s omezenou šířkou řádku); nikdy pod textem poznámky | vypnuto |
+
+## Písmo a ikony
+
+- Rozhraní i editor: **Figtree** (SIL OFL 1.1), součást aplikace (řezy Regular, Italic, Medium,
+  SemiBold, Bold, BoldItalic). Znaky, které Figtree nemá, doplní přibalená Liberation Sans.
+  V `theme.toml` jde nahradit libovolným nainstalovaným fontem; nenalezený font se nahradí
+  Figtree. Bloky kódu a zkratky v bublinách mají neproporcionální písmo.
+- Ikony: **Lucide** (ISC) jako SVG v `crates/samar-app/assets/icons/lucide/`, kreslené obrysem
+  v barvě textu. Tučné, kurzíva a nadpis v liště úprav jsou písmena B, I, H.
+
+## Pohyb (ADR 0057)
+
+- Animace trvají 120–220 ms s náběhem i doběhem (ease-in-out): vysunutí a zasunutí panelu,
+  prolnutí barev při změně tématu, podbarvení aktivní položky, přepínač, rozbalení složky,
+  nový tab, otevření nabídky a dialogu, bublina.
+- Když se nic nehýbe, nic se nepřekresluje: snímky běží jen během animace.
+- **Omezit animace** (`appearance.reduce-motion`) vše vypne, změny jsou okamžité; stejně se chová
+  vypnutý pohyb v systému (GNOME `enable-animations = false`).
+- Bublina s popisem (ADR 0056) se objeví po `appearance.tooltip-delay` ms (výchozí 450), zkratku
+  ukazuje, dokud není vypnutá volba `appearance.tooltip-shortcuts`.
 
 ## `theme.toml`
 
 ```toml
+preset = "ufo"
+
 [colors]
-bg        = "#000000"
-fg        = "#00aa00"
-accent    = "#00ff00"
-border    = "#0f2a0f"
-muted     = "#007700"
-warning   = "#f9e2af"
-error     = "#f38ba8"
-selection = "#003300"
+accent = "#A6FF3D"   # přepíše jen tuto barvu předvolby
+
+[effects]
+stars = false        # UFO bez hvězd
 
 [highlight]          # převzato z Highlightru; Ctrl+Alt+1..4 = green, orange, red, purple
 pink   = "#FFB8EBA6"
@@ -76,29 +119,15 @@ purple = "#D2B3FFA6"
 grey   = "#CACFD9A6"
 
 [font]
-ui     = "Liberation Sans"
-editor = "Liberation Sans"
+ui     = "Figtree"
+editor = "Figtree"
 size   = 13
 ```
 
-Téma se při uložení souboru živě přenačte. Chybějící hodnoty se doplní z výchozího tématu.
-
-## Předvolby
-
-Klíč `preset` na začátku `theme.toml` vybere výchozí barvy (`samar_theme::PRESETS`); hodnoty
-v souboru je přepíšou. V Nastavení → Vzhled je to volba „Téma“.
-
-| `preset` | Barvy |
-|---|---|
-| `amoled` (výchozí) | tabulka výše |
-| `light` | `bg` `#ffffff`, `fg` `#1f1f1f`, `accent` `#006e00`, `border` `#d4d4d4`, `muted` `#6a6a6a`, `warning` `#8a6200`, `error` `#b00020`, `selection` `#cfe8cf` |
-
-```toml
-preset = "light"
-
-[colors]
-accent = "#0055aa"   # přepíše jen tuto barvu předvolby
-```
+Klíč `preset` vybere téma (`samar_theme::PRESETS`: `default`, `dark`, `ocean`, `x`, `ufo`,
+`amoled`, `system`; `light` je starý název pro `default`). Chybí-li, platí `default`. Hodnoty
+v `[colors]` a `[effects]` předvolbu přepíšou. Téma se při uložení souboru živě přenačte a barvy
+se do nového tématu prolnou.
 
 ## Android
 

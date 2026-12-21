@@ -24,8 +24,8 @@ pub fn iced_theme(theme: &samar_theme::Theme) -> Theme {
     )
 }
 
-/// Barvy zvýraznění Markdownu odvozené z barev motivu: značky tlumeně, nadpisy a odkazy
-/// zvýrazněnou zelenou, kód a zvýraznění varovnou barvou.
+/// Barvy zvýraznění Markdownu odvozené z barev motivu: značky tlumeně, nadpisy barvou nadpisů
+/// (`heading`), odkazy barvou zvýraznění, kód a zvýraznění varovnou barvou.
 pub fn syntax_colors(
     theme: &samar_theme::Theme,
     formatting: &crate::app::Formatting,
@@ -33,7 +33,7 @@ pub fn syntax_colors(
     let c = &theme.colors;
     crate::editor_view::SyntaxColors {
         marker: color(c.muted),
-        heading: color(c.accent),
+        heading: color(c.heading),
         quote: color(c.muted),
         code: color(c.warning),
         link: color(c.accent),
@@ -98,6 +98,69 @@ pub fn panel(theme: &samar_theme::Theme) -> container::Style {
     }
 }
 
+/// Boční panel: plocha barvy `surface` a tenký rámeček (AMOLED má `surface` černou, takže
+/// vypadá jako dřív).
+pub fn side_panel(theme: &samar_theme::Theme) -> container::Style {
+    container::Style {
+        background: Some(color(theme.colors.surface).into()),
+        ..panel(theme)
+    }
+}
+
+/// Lišta (taby, stavový řádek, lišta úprav): plocha barvy `bars`, čára dole.
+pub fn bar(theme: &samar_theme::Theme) -> container::Style {
+    container::Style {
+        background: Some(color(theme.colors.bars).into()),
+        ..container::Style::default()
+    }
+}
+
+/// Zaoblení podle zadání vzhledu (issue #300): dlaždice, tlačítka a pole, řádky.
+pub const RADIUS_TILE: f32 = 14.0;
+pub const RADIUS_CONTROL: f32 = 8.0;
+pub const RADIUS_ROW: f32 = 6.0;
+
+/// Záře barvy `accent` u hlavních prvků tématu s efektem `glow` (UFO), jinak žádný stín.
+pub fn glow(theme: &samar_theme::Theme, strength: f32) -> iced::Shadow {
+    if !theme.effects.glow {
+        return iced::Shadow::default();
+    }
+    iced::Shadow {
+        color: Color {
+            a: 0.55 * strength,
+            ..color(theme.colors.accent)
+        },
+        offset: iced::Vector::ZERO,
+        blur_radius: 10.0,
+    }
+}
+
+/// Vstupní pole se zaoblením a rámečkem barvy `border`, při fokusu `accent`.
+pub fn field(
+    theme: &samar_theme::Theme,
+    status: iced::widget::text_input::Status,
+) -> iced::widget::text_input::Style {
+    use iced::widget::text_input::Status;
+    let c = &theme.colors;
+    let border = match status {
+        Status::Focused { .. } => color(c.accent),
+        Status::Hovered => color(c.muted),
+        _ => color(c.border),
+    };
+    iced::widget::text_input::Style {
+        background: color(c.bg).into(),
+        border: Border {
+            color: border,
+            width: 1.0,
+            radius: RADIUS_CONTROL.into(),
+        },
+        icon: color(c.muted),
+        placeholder: color(c.muted),
+        value: color(c.fg),
+        selection: color(c.selection),
+    }
+}
+
 /// Dělicí lišty mezi panely: při najetí a tažení svítí `accent`.
 pub fn splits(theme: &samar_theme::Theme) -> pane_grid::Style {
     let accent = color(theme.colors.accent);
@@ -153,8 +216,9 @@ pub fn primary_button(theme: &samar_theme::Theme, status: button::Status) -> but
     style.border = Border {
         color: color(theme.colors.accent),
         width: 1.0,
-        radius: 3.0.into(),
+        radius: RADIUS_CONTROL.into(),
     };
+    style.shadow = glow(theme, 1.0);
     style
 }
 

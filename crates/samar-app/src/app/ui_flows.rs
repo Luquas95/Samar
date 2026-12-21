@@ -175,6 +175,8 @@ fn palette_search_and_a_setting_written_to_config() {
     click(&mut app, "Příkazy");
     assert!(app.overlay.is_some());
     let _ = app.update(Message::OverlayInput("nastavení".into()));
+    // „Nastavení“ je i dole v levém panelu (pod paletou); klikne se na položku palety.
+    let _ = app.update(Message::ToggleSidePanel(super::Area::LeftPanel));
     click(&mut app, "Nastavení");
     assert!(app.settings.is_some());
 

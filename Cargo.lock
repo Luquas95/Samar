@@ -5682,6 +5682,7 @@ dependencies = [
  "image",
  "jni",
  "libc",
+ "resvg",
  "rfd",
  "samar-canvas",
  "samar-core",
