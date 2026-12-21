@@ -223,10 +223,14 @@ class VaultRepository private constructor(
     suspend fun readingHtml(
         path: String,
         text: String,
-        dark: Boolean,
+        theme: DiagramTheme,
         colorArgb: Int,
         today: LocalDate = LocalDate.now(),
-    ): ReadingHtml = io { decode(SamarCore.readingHtml(handle, path, text, dark, colorArgb, CoreDates.date(today))) }
+    ): ReadingHtml =
+        io {
+            val themeJson = CoreJson.encodeToString(DiagramTheme.serializer(), theme)
+            decode(SamarCore.readingHtml(handle, path, text, themeJson, colorArgb, CoreDates.date(today)))
+        }
 
     /** Samostatný dokument HTML (světlý, pro sdílení a export). */
     suspend fun exportHtml(path: String, text: String, today: LocalDate = LocalDate.now()): String =

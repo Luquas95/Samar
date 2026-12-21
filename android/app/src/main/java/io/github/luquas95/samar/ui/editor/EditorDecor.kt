@@ -219,6 +219,7 @@ fun slotRunsOf(text: String, blocks: List<BlockRun>, math: List<MathRun>, embeds
 data class DecoPalette(
     val bg: Int,
     val fg: Int,
+    val heading: Int,
     val accent: Int,
     val border: Int,
     val muted: Int,
@@ -238,6 +239,7 @@ data class DecoPalette(
             return DecoPalette(
                 bg = palette.bg.toArgb(),
                 fg = palette.fg.toArgb(),
+                heading = palette.heading.toArgb(),
                 accent = palette.accent.toArgb(),
                 border = palette.border.toArgb(),
                 muted = palette.muted.toArgb(),
@@ -345,7 +347,7 @@ fun styleOf(paint: RunPaint, layer: Int, palette: DecoPalette, status: Char = ' 
             val merged = base.copy(bold = base.bold || paint.bold, italic = base.italic || paint.italic)
             if (merged == DecoStyle(layer)) null else merged
         }
-        is RunPaint.Heading -> DecoStyle(layer, fg = p.accent, bold = true, scale = HEADING_SCALES[(paint.level - 1).coerceIn(0, HEADING_SCALES.lastIndex)])
+        is RunPaint.Heading -> DecoStyle(layer, fg = p.heading, bold = true, scale = HEADING_SCALES[(paint.level - 1).coerceIn(0, HEADING_SCALES.lastIndex)])
         is RunPaint.CalloutHeader -> DecoStyle(layer, fg = calloutArgb(p, paint.kind), bold = true)
         is RunPaint.Fill -> {
             val fill = paint.argb?.toInt() ?: p.yellow

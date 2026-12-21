@@ -13,7 +13,7 @@ use samar_md::{Code, Token};
 use samar_query::tasks::{Context, TaskQuery, stem_of, task_line};
 use samar_render::export::{self, Image, LINE_MARK_END, LINE_MARK_START, Reading, Special};
 
-use crate::dto::{HeadingDto, ReadingHtmlDto};
+use crate::dto::{DiagramThemeDto, HeadingDto, ReadingHtmlDto};
 use crate::error::{ErrorCode, FfiError, FfiResult};
 use crate::handle::{VaultState, lock};
 use crate::text::parse_date;
@@ -337,13 +337,13 @@ fn expansion(state: &VaultState, today: Option<chrono::NaiveDate>) -> Expansion<
     }
 }
 
-/// `readingHtml()`: poznámka jako fragment HTML pro režim čtení. `color` = ARGB barvy textu
-/// (vzorce), `today` = `YYYY-MM-DD` pro bloky `tasks`.
+/// `readingHtml()`: poznámka jako fragment HTML pro režim čtení. `theme` = barvy tématu aplikace
+/// (diagramy), `color` = ARGB barvy textu (vzorce), `today` = `YYYY-MM-DD` pro bloky `tasks`.
 pub fn reading_html(
     state: &VaultState,
     path: &str,
     text: &str,
-    dark: bool,
+    theme: &DiagramThemeDto,
     color: i32,
     today: &str,
 ) -> FfiResult<ReadingHtmlDto> {
@@ -356,7 +356,8 @@ pub fn reading_html(
     let highlight = |language: &str, source: &str| highlight_code(language, source);
     let reading = Reading {
         images: &images,
-        dark,
+        dark: theme.dark,
+        diagram_theme: Some(crate::api::render::theme_of(theme)),
         text_color: [r, g, b],
         mermaid: expansion.on(module_ids::MERMAID),
         math: expansion.on(module_ids::MATH),
@@ -413,6 +414,22 @@ mod tests {
     use super::*;
     use crate::test_support::TestVault;
 
+    const AMOLED: DiagramThemeDto = DiagramThemeDto {
+        dark: true,
+        background: 0xFF00_0000_u32 as i32,
+        text: 0xFF00_AA00_u32 as i32,
+        muted: 0xFF00_7700_u32 as i32,
+        accent: 0xFF00_FF00_u32 as i32,
+    };
+
+    const LIGHT: DiagramThemeDto = DiagramThemeDto {
+        dark: false,
+        background: 0xFFFB_F7F0_u32 as i32,
+        text: 0xFF4A_4038_u32 as i32,
+        muted: 0xFF8F_8272_u32 as i32,
+        accent: 0xFFC2_552D_u32 as i32,
+    };
+
     fn m(line: usize) -> String {
         line_mark(line)
     }
@@ -448,7 +465,7 @@ mod tests {
             &vault.state,
             "a.md",
             text,
-            true,
+            &AMOLED,
             0xFF00_AA00_u32 as i32,
             "2026-12-18",
         )
@@ -470,7 +487,7 @@ mod tests {
         let vault = TestVault::new(&[("a.md", "")]);
         vault.configure("[modules]\ntoc = false\nmermaid = false\n");
         let text = "```toc\n```\n\n```mermaid\ngraph TD\n  A-->B\n```\n";
-        let html = reading_html(&vault.state, "a.md", text, false, 0, "2026-12-18")
+        let html = reading_html(&vault.state, "a.md", text, &LIGHT, 0, "2026-12-18")
             .expect("čtení")
             .html;
         assert!(html.contains("Blok <code>toc</code>"), "{html}");

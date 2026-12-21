@@ -44,8 +44,8 @@ object CoreTools {
         coreCall(Dispatchers.Default) { decode(SamarCore.diffLines(old, new)) }
 
     /** PNG diagramu Mermaid; [scale] = `LocalDensity.current.density`. */
-    suspend fun renderMermaid(source: String, dark: Boolean, scale: Float): ByteArray =
-        coreCall(Dispatchers.Default) { SamarCore.renderMermaid(source, dark, scale) }
+    suspend fun renderMermaid(source: String, theme: DiagramTheme, scale: Float): ByteArray =
+        coreCall(Dispatchers.Default) { SamarCore.renderMermaid(source, CoreJson.encodeToString(DiagramTheme.serializer(), theme), scale) }
 
     /** PNG vzorce; [fontSize] v bodech, [colorArgb] = `Color.toArgb()`. */
     suspend fun renderMath(

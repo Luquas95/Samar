@@ -72,7 +72,9 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.ui.render.ZoomDialog
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.LocalThemePalette
 import io.github.luquas95.samar.ui.theme.SamarPalette
+import io.github.luquas95.samar.ui.theme.diagramTheme
 import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.max
@@ -418,7 +420,8 @@ internal fun EditorField(
     focusOnStart: Boolean = false,
     header: @Composable () -> Unit = {},
 ) {
-    val palette = LocalSamarPalette.current
+    // Ustálená paleta (ne prolínaná při přepnutí tématu): zvýraznění se přepočítá jen jednou.
+    val palette = LocalThemePalette.current
     val density = LocalDensity.current
     val style = MaterialTheme.typography.bodyLarge
     val description = stringResource(R.string.editor_text_a11y)
@@ -446,7 +449,7 @@ internal fun EditorField(
     val fontSize = if (style.fontSize.isSp) style.fontSize.value else 16f
     val env =
         PreviewEnv(
-            dark = palette.isDark,
+            diagrams = palette.diagramTheme(),
             density = density.density,
             fontScale = density.fontScale,
             fontSizeSp = fontSize,

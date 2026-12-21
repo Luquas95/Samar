@@ -22,9 +22,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -62,8 +59,10 @@ import io.github.luquas95.samar.core.ConfigScope
 import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.ui.common.hintOf
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
-import kotlinx.coroutines.flow.collectLatest
+import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.themeGlow
 import java.time.LocalDate
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.serialization.json.JsonPrimitive
 
 /** Nejširší obsah na tabletu: řádky se nenatahují přes celou šířku. */
@@ -159,7 +158,7 @@ internal fun SwitchRow(
             SettingCaption(description, scope, overridden)
         }
         // Stav čte čtečka z řádku (toggleable), přepínač sám klik nepřijímá.
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled, modifier = Modifier.themeGlow(enabled = checked, cornerRadius = 16.dp))
     }
 }
 
@@ -202,7 +201,7 @@ internal fun ClickRow(
             trailing()
         } else if (showArrow) {
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                imageVector = Lucide.ChevronRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -464,7 +463,7 @@ private fun TextSettingRow(
                     row.saving -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                     dirty ->
                         IconButton(onClick = { commit() }) {
-                            Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.action_save))
+                            Icon(Lucide.Check, contentDescription = stringResource(R.string.action_save))
                         }
                     else -> {}
                 }

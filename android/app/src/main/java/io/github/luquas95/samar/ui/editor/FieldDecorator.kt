@@ -14,6 +14,7 @@ import android.util.Log
 import android.widget.TextView
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.graphics.withTranslation
+import io.github.luquas95.samar.core.DiagramTheme
 import io.github.luquas95.samar.ui.render.DiagramCache
 import io.github.luquas95.samar.ui.render.DiagramKey
 import io.github.luquas95.samar.ui.render.DiagramKind
@@ -39,7 +40,7 @@ class FindDecor(val matches: List<MatchRun>, val current: Int, val mark: EditMar
 
 /** Prostředí náhledů: téma, hustota a písmo (klíč obrázku v [DiagramCache]), kořen vaultu. */
 internal data class PreviewEnv(
-    val dark: Boolean,
+    val diagrams: DiagramTheme,
     val density: Float,
     val fontScale: Float,
     val fontSizeSp: Float,
@@ -576,10 +577,10 @@ internal class FieldDecorator(
 
     private suspend fun load(item: PreviewItem, env: PreviewEnv, maxWidth: Int): ItemState =
         when (item) {
-            is PreviewItem.Diagram -> diagram(DiagramKey(DiagramKind.MERMAID, item.source, env.dark, clampScale(env.density)), env.density)
+            is PreviewItem.Diagram -> diagram(DiagramKey(DiagramKind.MERMAID, item.source, env.diagrams, clampScale(env.density)), env.density)
             is PreviewItem.Formula -> {
                 val wanted = env.density * env.fontScale
-                diagram(DiagramKey(DiagramKind.MATH, item.latex, env.dark, clampScale(wanted), item.display, env.fontSizeSp, env.fg), wanted)
+                diagram(DiagramKey(DiagramKind.MATH, item.latex, env.diagrams, clampScale(wanted), item.display, env.fontSizeSp, env.fg), wanted)
             }
             is PreviewItem.Picture -> {
                 val root = env.vaultRoot

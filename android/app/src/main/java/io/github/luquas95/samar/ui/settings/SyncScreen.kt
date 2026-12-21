@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -67,7 +65,10 @@ import io.github.luquas95.samar.sync.SyncScheduler
 import io.github.luquas95.samar.sync.SyncServices
 import io.github.luquas95.samar.sync.planGroups
 import io.github.luquas95.samar.sync.summaryOf
+import io.github.luquas95.samar.ui.shell.TopBarNavigation
+import io.github.luquas95.samar.ui.shell.samarTopBarColors
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.Lucide
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -142,12 +143,9 @@ private fun SyncScreen(state: SyncUiState, viewModel: SyncViewModel, onBack: () 
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = samarTopBarColors(),
                 title = { Text(stringResource(R.string.settings_title_sync)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
-                    }
-                },
+                navigationIcon = { TopBarNavigation(onBack = onBack) },
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },

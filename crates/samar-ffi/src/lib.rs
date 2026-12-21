@@ -27,4 +27,4 @@ mod test_support;
 
 /// Verze kontraktu (`android/FFI.md`). Zvýší se při každé nekompatibilní změně funkcí nebo
 /// tvarů JSON; Kotlin ji ověří při startu (`SamarCore.CONTRACT_VERSION`).
-pub const CONTRACT_VERSION: u32 = 1;
+pub const CONTRACT_VERSION: u32 = 2;

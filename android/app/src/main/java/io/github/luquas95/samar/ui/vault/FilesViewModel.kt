@@ -452,6 +452,11 @@ class FilesViewModel(
         state.update { it.copy(target = null) }
     }
 
+    /** Poznámka otevřená v editoru: panel ji ve stromu zvýrazní (jen když už je jiná). */
+    fun showActive(path: String) {
+        if (state.value.activeNote != path) state.update { it.copy(activeNote = path) }
+    }
+
     /** Obrazovka nedokázala soubor otevřít v jiné aplikaci. */
     fun onExternalOpenFailed() {
         notify(UiMessage.Res(R.string.vault_open_external_failed))

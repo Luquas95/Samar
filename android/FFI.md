@@ -9,7 +9,8 @@ promítne na třech místech zároveň:
 3. tento soubor.
 
 Nekompatibilní změna zvýší `CONTRACT_VERSION` (Rust `samar_ffi::CONTRACT_VERSION`, Kotlin
-`SamarCore.CONTRACT_VERSION`). Verze kontraktu je teď **1**.
+`SamarCore.CONTRACT_VERSION`). Verze kontraktu je teď **2** (2: téma diagramů v `renderMermaid`
+a `readingHtml`, počty poznámek ve složkách v `tree`; issue #300).
 
 ## Obecná pravidla
 
@@ -235,7 +236,7 @@ Verze kontraktu a jádra. `VaultManager.open` ji ověří před otevřením vaul
 (`CoreTools.version`): když kontrakt nesedí, vyhodí `internal`.
 
 ```json
-{"contract":1,"core":"0.1.0"}
+{"contract":2,"core":"0.1.0"}
 ```
 
 Rust: `vault::version`. Jádro: `CARGO_PKG_VERSION`. Chyby: žádné.
@@ -299,11 +300,12 @@ Rust: `vault::sync_index`. Jádro: `Index::sync`, `Index::rebuild`. Chyby: `inde
 Řádky stromu v pořadí zobrazení: obsah složky je jen u rozbalených. `expandedJson` je JSON
 pole cest rozbalených složek (`["Projekty","Projekty/2026"]`). `sort` je `name-asc`,
 `name-desc` nebo `modified`. Složky jsou vždy první. Skryté a vyloučené položky
-(`.samar`, `.git`) se vynechávají.
+(`.samar`, `.git`) se vynechávají. Složka má navíc `count`: počet poznámek v ní včetně
+podsložek (panel ho ukazuje vpravo u složky).
 
 ```json
 [
-  {"path":"Projekty","name":"Projekty","depth":0,"kind":"folder"},
+  {"path":"Projekty","name":"Projekty","depth":0,"kind":"folder","count":1},
   {"path":"Projekty/Úvod.md","name":"Úvod","depth":1,"kind":"note"},
   {"path":"denik.md","name":"denik","depth":0,"kind":"note"},
   {"path":"obr.png","name":"obr.png","depth":0,"kind":"attachment"}
@@ -867,13 +869,16 @@ vaultu neexistuje).
 
 ### Vykreslení
 
-#### 40. `renderMermaid(source, dark: Boolean, scale: Float): ByteArray`
+#### 40. `renderMermaid(source, themeJson: String, scale: Float): ByteArray`
 
-PNG diagramu Mermaid v barvách tématu (AMOLED, nebo světlé při `dark = false`). `scale` je
-hustota displeje (`LocalDensity.current.density`), rozsah (0, 8]. Výsledek si balík E ukládá
-do cache podle `(source, dark, scale)`.
+PNG diagramu Mermaid v barvách tématu aplikace. `themeJson` je `DiagramTheme`
+(`{"dark":true,"background":-16777216,"text":-16733696,"muted":-16746752,"accent":-16711936}`,
+barvy ARGB z `Color.toArgb()`): čáry a obrysy mají barvu textu, skupiny tlumenou, výplň uzlů
+barvu pozadí; `dark` vybírá tmavou nebo světlou sadu barev řad. Z palety AMOLED vyjde přesně
+`Theme::amoled`. `scale` je hustota displeje (`LocalDensity.current.density`), rozsah (0, 8].
+Výsledek si aplikace ukládá do cache podle `(source, téma, scale)`.
 
-Rust: `render::mermaid`. Jádro: `samar_render::render_png`, `Theme::amoled`. Chyby: `render`
+Rust: `render::mermaid`, `render::theme_of`. Jádro: `samar_render::render_png`. Chyby: `render`
 (chyba syntaxe diagramu), `invalid_argument` (měřítko).
 
 #### 41. `renderMath(latex, display: Boolean, fontSize: Float, colorArgb: Int, scale: Float): ByteArray`
@@ -961,7 +966,9 @@ Chyby: `config`.
 
 ### Čtení, osnova a export
 
-#### 56. `readingHtml(handle, path, text, dark: Boolean, colorArgb: Int, today): String` → `ReadingHtml`
+#### 56. `readingHtml(handle, path, text, themeJson: String, colorArgb: Int, today): String` → `ReadingHtml`
+
+`themeJson` je `DiagramTheme` jako u `renderMermaid` (barvy diagramů ve čtení).
 
 `{"html":"<h1 data-line=\"0\">…"}`: fragment HTML pro režim čtení (styl a skript přidá
 aplikace). Vlastní bloky se rozbalí jako v exportu (`toc`, `tasks` s dneškem `today`, `math`,

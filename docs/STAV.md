@@ -35,6 +35,7 @@ Aktuální ke **2026-12-20**, `main` = merge PR #294. Podrobnosti jsou vždy v i
 
 | Větev | Co | Stav |
 |---|---|---|
+| `issue-300-novy-vzhled-android` | Android část #300: sedm témat, Figtree a Lucide, jeden výsuvný panel místo spodní lišty, animace s volbou „Omezit animace“, efekty UFO, bubliny s popisem; podrobně v `android/PLAN.md`, oddíl „Nový vzhled, etapa 1“ | z `main`; viz PR |
 | `android-editor-nad-edittext` | editor Androidu nad platformním `EditText` pro všechny poznámky, zvýraznění jen viditelné části (ADR 0055, #284, #277); podrobně v `android/PLAN.md`, oddíl „Editor nad `EditText` pro všechny poznámky“ | Kotlin, `assembleDebug`, testy a lint prošly; ověřeno na telefonu včetně měření; otevřené: dlouhý odstavec nad cílem 12 ms, přístupnost pole, posuvník vlevo; nepushnuto, PR není |
 | `opravy-po-revizi` | opravy chyb z auditu a soulad dokumentace s kódem, podrobně v oddílu [Větev `opravy-po-revizi`](#větev-opravy-po-revizi) | přeloženo; `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |

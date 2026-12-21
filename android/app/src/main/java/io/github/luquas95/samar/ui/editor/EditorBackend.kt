@@ -4,6 +4,7 @@ import io.github.luquas95.samar.core.Backlink
 import io.github.luquas95.samar.core.Completion
 import io.github.luquas95.samar.core.CoreTools
 import io.github.luquas95.samar.core.CreatedNote
+import io.github.luquas95.samar.core.DiagramTheme
 import io.github.luquas95.samar.core.EditorOptions
 import io.github.luquas95.samar.core.ExternalState
 import io.github.luquas95.samar.core.HighlightResult
@@ -72,7 +73,7 @@ interface EditorBackend : NoteFiles {
     suspend fun headings(text: String): List<NoteHeading>
 
     /** Poznámka jako HTML pro režim čtení. */
-    suspend fun readingHtml(path: String, text: String, dark: Boolean, colorArgb: Int): ReadingHtml
+    suspend fun readingHtml(path: String, text: String, theme: DiagramTheme, colorArgb: Int): ReadingHtml
 
     /** Verze do historie po uložení (modul `history`); `false` = nevznikla nebo chyba. */
     suspend fun recordVersion(path: String, previous: String?, text: String): Boolean
@@ -133,8 +134,8 @@ class VaultEditorBackend(private val vault: VaultRepository) : EditorBackend {
 
     override suspend fun headings(text: String): List<NoteHeading> = CoreTools.headings(text)
 
-    override suspend fun readingHtml(path: String, text: String, dark: Boolean, colorArgb: Int): ReadingHtml =
-        vault.readingHtml(path, text, dark, colorArgb)
+    override suspend fun readingHtml(path: String, text: String, theme: DiagramTheme, colorArgb: Int): ReadingHtml =
+        vault.readingHtml(path, text, theme, colorArgb)
 
     override suspend fun recordVersion(path: String, previous: String?, text: String): Boolean =
         try {

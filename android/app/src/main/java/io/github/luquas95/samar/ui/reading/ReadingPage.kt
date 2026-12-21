@@ -11,6 +11,7 @@ import java.util.Base64
 data class ReadingColors(
     val bg: String,
     val fg: String,
+    val heading: String,
     val accent: String,
     val muted: String,
     val border: String,
@@ -25,6 +26,7 @@ data class ReadingColors(
             ReadingColors(
                 bg = css(palette.bg),
                 fg = css(palette.fg),
+                heading = css(palette.heading),
                 accent = css(palette.accent),
                 muted = css(palette.muted),
                 border = css(palette.border),
@@ -198,13 +200,13 @@ fun readingDocument(
 
 private fun css(c: ReadingColors): String =
     """
-    :root{--bg:${c.bg};--fg:${c.fg};--accent:${c.accent};--muted:${c.muted};--border:${c.border};--sel:${c.selection};--mark:${c.mark};--error:${c.error}}
+    :root{--bg:${c.bg};--fg:${c.fg};--heading:${c.heading};--accent:${c.accent};--muted:${c.muted};--border:${c.border};--sel:${c.selection};--mark:${c.mark};--error:${c.error}}
     ${fontFaces()}
     html,body{margin:0;padding:0;background:var(--bg);color:var(--fg)}
-    body{font:16px/1.6 'Liberation Sans',sans-serif;-webkit-text-size-adjust:100%;overflow-wrap:anywhere}
+    body{font:16px/1.6 'Figtree',sans-serif;-webkit-text-size-adjust:100%;overflow-wrap:anywhere}
     main{padding:12px 16px 48px;max-width:960px;margin:0 auto}
     ::selection{background:var(--sel)}
-    h1,h2,h3,h4,h5,h6{color:var(--accent);line-height:1.3;margin:1.2em 0 .5em}
+    h1,h2,h3,h4,h5,h6{color:var(--heading);font-weight:700;line-height:1.3;margin:1.2em 0 .5em}
     h1{font-size:1.7em}h2{font-size:1.45em}h3{font-size:1.25em}h4{font-size:1.1em}h5,h6{font-size:1em}
     a{color:var(--accent);text-decoration:underline}
     a.internal-link{text-decoration:none;border-bottom:1px solid var(--accent)}
@@ -212,8 +214,8 @@ private fun css(c: ReadingColors): String =
     a.tag{text-decoration:none;border:1px solid var(--border);border-radius:1em;padding:0 .5em;white-space:nowrap}
     hr{border:0;border-top:1px solid var(--border);margin:1.5em 0}
     blockquote{margin:1em 0;padding:0 0 0 12px;border-left:3px solid var(--muted);color:var(--fg)}
-    code{font-family:monospace;font-size:.92em;border:1px solid var(--muted);border-radius:4px;padding:0 .25em}
-    pre{border:1px solid var(--muted);border-radius:6px;padding:10px 12px;overflow-x:auto;line-height:1.45}
+    code{font-family:monospace;font-size:.92em;border:1px solid var(--muted);border-radius:6px;padding:0 .25em}
+    pre{border:1px solid var(--muted);border-radius:8px;padding:10px 12px;overflow-x:auto;line-height:1.45}
     pre code{border:0;padding:0;font-size:.88em}
     table{border-collapse:collapse;display:block;overflow-x:auto;max-width:100%;margin:1em 0}
     th,td{border:1px solid var(--muted);padding:6px 10px;vertical-align:top}
@@ -250,7 +252,7 @@ private fun css(c: ReadingColors): String =
     li:has(>input.task:checked){color:var(--muted)}
     li:has(>input.task:checked)>:not(ul):not(ol){text-decoration:line-through}
     .task-done{text-decoration:line-through}
-    .callout{--callout-color:var(--accent);border:1px solid var(--border);border-left:4px solid var(--callout-color);border-radius:6px;padding:8px 12px;margin:1em 0}
+    .callout{--callout-color:var(--accent);border:1px solid var(--border);border-left:4px solid var(--callout-color);border-radius:8px;padding:8px 12px;margin:1em 0}
     .callout-title{color:var(--callout-color);font-weight:600;display:flex;gap:.4em;align-items:center}
     .callout-title svg,.callout-icon svg{width:1.1em;height:1.1em;flex:none}
     .callout-content>:first-child{margin-top:.4em}.callout-content>:last-child{margin-bottom:0}
@@ -270,17 +272,19 @@ private fun css(c: ReadingColors): String =
     """.trimIndent()
 
 /**
- * Písmo Liberation Sans z prostředků aplikace (`res/font`), stejné jako v editoru a na desktopu.
+ * Písmo Figtree z prostředků aplikace (`res/font`), stejné jako v editoru a na desktopu.
  * Bez něj by WebView vzal systémové `sans-serif`, které si výrobce nebo motiv telefonu mění.
  */
 private fun fontFaces(): String =
     listOf(
-        Triple("liberation_sans_regular", "normal", "normal"),
-        Triple("liberation_sans_bold", "bold", "normal"),
-        Triple("liberation_sans_italic", "normal", "italic"),
-        Triple("liberation_sans_bold_italic", "bold", "italic"),
+        Triple("figtree_regular", "400", "normal"),
+        Triple("figtree_italic", "400", "italic"),
+        Triple("figtree_medium", "500", "normal"),
+        Triple("figtree_semibold", "600", "normal"),
+        Triple("figtree_bold", "700", "normal"),
+        Triple("figtree_bold_italic", "700", "italic"),
     ).joinToString("") { (file, weight, style) ->
-        "@font-face{font-family:'Liberation Sans';src:url('file:///android_res/font/$file.ttf');" +
+        "@font-face{font-family:'Figtree';src:url('file:///android_res/font/$file.ttf');" +
             "font-weight:$weight;font-style:$style}"
     }
 

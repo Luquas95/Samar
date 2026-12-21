@@ -25,11 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Create
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -95,7 +90,12 @@ import io.github.luquas95.samar.ui.common.openExternally
 import io.github.luquas95.samar.ui.common.shareFile
 import io.github.luquas95.samar.ui.common.sharedCacheDir
 import io.github.luquas95.samar.ui.reading.ReadingView
+import io.github.luquas95.samar.ui.shell.TopBarNavigation
+import io.github.luquas95.samar.ui.shell.samarTopBarColors
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.LocalThemePalette
+import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.diagramTheme
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -240,8 +240,8 @@ internal fun EditorScreen(
     var menuOpen by remember { mutableStateOf(false) }
 
     // Téma HTML čtení podle palety (AMOLED černá = tmavé).
-    val palette = LocalSamarPalette.current
-    LaunchedEffect(palette) { viewModel.setReadingTheme(palette.isDark, palette.fg.toArgb()) }
+    val palette = LocalThemePalette.current
+    LaunchedEffect(palette) { viewModel.setReadingTheme(palette.diagramTheme(), palette.fg.toArgb()) }
 
     // Výběr přílohy: kopie do mezipaměti mimo hlavní vlákno, pak jádro uloží do složky příloh.
     val attachmentPicker =
@@ -633,12 +633,8 @@ private fun EditorTopBar(
     Column {
         TopAppBar(
             windowInsets = WindowInsets(0, 0, 0, 0),
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = palette.bg, titleContentColor = palette.fg),
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
-                }
-            },
+            colors = samarTopBarColors(),
+            navigationIcon = { TopBarNavigation(onBack = onBack) },
             title = {
                 Column {
                     Text(text = title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
@@ -667,14 +663,14 @@ private fun EditorTopBar(
                 // Přepínač úpravy ↔ čtení: ve čtení tužka (zpět k úpravám), v úpravách oko (číst).
                 IconButton(onClick = onReading) {
                     if (reading) {
-                        Icon(Icons.Filled.Create, contentDescription = stringResource(R.string.editor_menu_edit))
+                        Icon(Lucide.Pencil, contentDescription = stringResource(R.string.editor_menu_edit))
                     } else {
                         Icon(EditorIcons.Visibility, contentDescription = stringResource(R.string.editor_menu_reading))
                     }
                 }
                 if (!reading) {
                     IconButton(onClick = onFind) {
-                        Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.editor_menu_find))
+                        Icon(Lucide.Search, contentDescription = stringResource(R.string.editor_menu_find))
                     }
                 }
                 // Osnova je denní akce, proto v liště; Informace o poznámce jsou v nabídce.
@@ -685,7 +681,7 @@ private fun EditorTopBar(
                 }
                 Box {
                     IconButton(onClick = { onMenu(true) }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.editor_menu_more))
+                        Icon(Lucide.EllipsisVertical, contentDescription = stringResource(R.string.editor_menu_more))
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenu(false) }) {
                         editorMenuGroups(features, reading).forEachIndexed { index, group ->
