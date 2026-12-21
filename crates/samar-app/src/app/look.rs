@@ -34,7 +34,7 @@ pub(crate) fn look_settings() -> [Setting; 3] {
             key: REDUCE_MOTION,
             section: "appearance",
             label: "Omezit animace",
-            description: "Vypne animace rozhraní (panel, bubliny, přepínače, rozbalení složky, prolnutí tématu) a pohyblivé efekty tématu UFO; zůstane jen statická záře. Omezení pohybu v systému se respektuje i bez této volby.",
+            description: "Vypne animace rozhraní (panel, bubliny, přepínače, rozbalení složky, prolnutí tématu) a pohyblivé efekty tématu UFO; zůstane statická záře, hvězdy bez blikání a ilustrace. Omezení pohybu v systému se respektuje i bez této volby.",
             kind: Kind::Bool,
             default: Value::Bool(false),
         },
@@ -87,6 +87,8 @@ pub(crate) enum LookMessage {
     ToggleVaultMenu,
     /// Otevřít složku vaultu ve správci souborů.
     OpenVaultFolder,
+    /// Měřítko okna (hustota obrazovky) pro výběr velikosti ilustrací.
+    ScaleFactor(f32),
 }
 
 /// Prolnutí tématu: barvy se mísí od `from` k `to`.
@@ -130,6 +132,8 @@ pub(crate) struct Look {
     pub(crate) filter: String,
     /// Je otevřený výběr vaultu v hlavičce panelu?
     pub(crate) vault_menu: bool,
+    /// Měřítko okna: ilustrace se při 2 a víc berou ve dvojnásobné hustotě.
+    pub(crate) scale: f32,
 }
 
 impl Default for Look {
@@ -147,6 +151,7 @@ impl Default for Look {
             beam: None,
             filter: String::new(),
             vault_menu: false,
+            scale: 1.0,
         }
     }
 }
@@ -210,7 +215,14 @@ impl Samar {
         let motion = Task::perform(async move { rx.await.unwrap_or(false) }, |reduce| {
             Message::Look(LookMessage::SystemMotion(reduce))
         });
-        Task::batch([theme, motion])
+        Task::batch([theme, motion, Self::scale_factor_task()])
+    }
+
+    /// Zjistí měřítko okna (při startu a po změně velikosti, třeba přesunu na jiný monitor).
+    pub(super) fn scale_factor_task() -> Task<Message> {
+        iced::window::latest()
+            .and_then(iced::window::scale_factor)
+            .map(|scale| Message::Look(LookMessage::ScaleFactor(scale)))
     }
 
     /// Přihlášení k snímkům (jen během animace) a ke změnám vzhledu systému.
@@ -289,6 +301,11 @@ impl Samar {
                 }
             }
             LookMessage::TreeFilter(filter) => self.look.filter = filter,
+            LookMessage::ScaleFactor(scale) => {
+                if scale.is_finite() && scale > 0.0 {
+                    self.look.scale = scale;
+                }
+            }
             LookMessage::ToggleVaultMenu => self.look.vault_menu = !self.look.vault_menu,
             LookMessage::OpenVaultFolder => {
                 if let Some(workspace) = &self.workspace
@@ -546,12 +563,13 @@ impl Samar {
     }
 
     /// Pod prázdnými plochami tématu UFO blikají hvězdy, nikdy pod textem poznámky (`clear`).
+    /// S volbou „Omezit animace“ hvězdy zůstanou, jen neblikají (#303).
     pub(crate) fn with_stars<'a>(
         &self,
         content: Element<'a, Message>,
         clear: crate::scenery::Clear,
     ) -> Element<'a, Message> {
-        if !self.ufo_motion().stars {
+        if !self.theme.effects.stars {
             return content;
         }
         let stars = crate::scenery::Stars {
@@ -561,6 +579,7 @@ impl Samar {
             },
             keep_clear: Some(clear),
             epoch: self.look.epoch,
+            still: !self.ufo_motion().stars,
         };
         iced::widget::stack![
             iced::widget::canvas(stars)
@@ -569,6 +588,32 @@ impl Samar {
             content,
         ]
         .into()
+    }
+
+    /// Ilustrace skinu tématu pro místo `slot` (jen téma s ilustracemi, tedy UFO).
+    pub(crate) fn art(&self, slot: samar_theme::ArtSlot) -> Option<crate::art::Art> {
+        crate::art::Art::of(self.theme.skin.illustrations, slot)
+    }
+
+    /// Ilustrace pro `slot` s velikostí a zarovnáním, má-li ji téma.
+    pub(crate) fn placed(
+        &self,
+        slot: samar_theme::ArtSlot,
+        fit: crate::art::Fit,
+        align: iced::alignment::Horizontal,
+    ) -> Option<crate::art::Placed> {
+        self.art(slot)
+            .map(|art| crate::art::Placed { art, fit, align })
+    }
+
+    /// Volné místo s ilustracemi nahoře (`top`) a dole (`bottom`): zabere jen to, co obsahu
+    /// zbylo, a obrázek ukáže, jen když se vejde (`crate::art::spare`).
+    pub(crate) fn spare_art<'a>(
+        &self,
+        top: Option<crate::art::Placed>,
+        bottom: Option<crate::art::Placed>,
+    ) -> Element<'a, Message> {
+        crate::art::spare(top, bottom, self.look.scale)
     }
 
     /// Vzhled přepínače s jezdcem.

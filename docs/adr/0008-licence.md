@@ -51,3 +51,11 @@ Aplikace přibaluje soubory s vlastní licencí; text licence leží vždy vedle
 
 OFL dovoluje písmo přibalit k aplikaci pod jinou licencí, pokud se písmo samo neprodává a jeho
 licence se šíří s ním. ISC a MIT jsou s licencí projektu slučitelné.
+
+## Doplněk 2026-12-21: skin tématu UFO (#303)
+
+- **Phosphor** (MIT), jen osm použitých ikon sekcí (řez regular) z oficiálního repozitáře
+  `phosphor-icons/core`, `crates/samar-app/assets/icons/phosphor/LICENSE-Phosphor.txt`.
+- **Ilustrace UFO** (`crates/samar-app/assets/art/ufo/`, PNG v běžné a dvojnásobné hustotě):
+  vygenerováno nástrojem pro návrh rozhraní, pozadí odstraněno skriptem. Jsou součástí
+  projektu a šíří se pod jeho licencí (MIT OR Apache-2.0).

@@ -1,7 +1,7 @@
 //! Efekty tématu UFO (ADR 0057): hvězdné pozadí v prázdných plochách a tažný paprsek pod
 //! ikonou sekce. Oba prvky jsou `canvas`, který si další snímky vyžádá sám a jen pomalu
 //! (hvězdy), nebo jen po krátkou dobu po spuštění (paprsek); pohled se kvůli nim znovu
-//! nesestavuje. S volbou „Omezit animace“ se nevykreslují vůbec.
+//! nesestavuje. S volbou „Omezit animace“ paprsek není a hvězdy stojí (neblikají).
 
 use std::time::{Duration, Instant};
 
@@ -57,6 +57,8 @@ pub(crate) struct Stars {
     pub color: Color,
     pub keep_clear: Option<Clear>,
     pub epoch: Instant,
+    /// Hvězdy stojí (Omezit animace): žádné další snímky, stálý jas.
+    pub still: bool,
 }
 
 /// Poslední čas snímku, podle kterého hvězdy blikají.
@@ -99,6 +101,7 @@ impl canvas::Program<Message> for Stars {
         _cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Message>> {
         match event {
+            canvas::Event::Window(window::Event::RedrawRequested(_)) if self.still => None,
             canvas::Event::Window(window::Event::RedrawRequested(now)) => {
                 state.now = Some(*now);
                 Some(canvas::Action::request_redraw_at(*now + TWINKLE_STEP))
@@ -122,7 +125,11 @@ impl canvas::Program<Message> for Stars {
             .saturating_duration_since(self.epoch)
             .as_secs_f32();
         for (center, radius, phase, speed) in self.layout(bounds.size()) {
-            let alpha = 0.25 + 0.45 * (0.5 + 0.5 * (time * speed + phase).sin());
+            let alpha = if self.still {
+                0.25 + 0.45 * (0.5 + 0.5 * phase.sin())
+            } else {
+                0.25 + 0.45 * (0.5 + 0.5 * (time * speed + phase).sin())
+            };
             frame.fill(
                 &Path::circle(center, radius),
                 Color {
@@ -238,6 +245,7 @@ mod tests {
             color: Color::WHITE,
             keep_clear: Some(Clear::Span(200.0, 600.0)),
             epoch: Instant::now(),
+            still: false,
         };
         let size = Size::new(800.0, 600.0);
         let first = stars.layout(size);

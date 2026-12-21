@@ -8,7 +8,9 @@ use samar_core::deleted::Trashed;
 use samar_core::history::{DiffLine, DiffRow, NoteHistory, Snapshot};
 
 use super::{Message, Samar};
+use crate::art::Fit;
 use crate::style;
+use samar_theme::ArtSlot;
 
 /// Jak dlouho pohled čeká na koš systému (UX-51): výpis prochází všechny připojené disky
 /// a nedostupný síťový disk by jinak zastavil okno.
@@ -396,16 +398,38 @@ impl Samar {
             }
         }
 
-        container(
-            scrollable(body.padding([0, 4]).width(Length::Fill))
-                .id(deleted_scroll_id())
-                .width(Length::Fill)
-                .height(Length::Fill),
-        )
-        .padding(12)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        // Prázdný koš (ani historie smazaných, ani rozdíl): v tématu s ilustracemi (UFO) pod
+        // textem mimozemšťan u koše, jen když se do volného místa vejde.
+        let art = (state.trashed.is_empty()
+            && state.orphans.is_empty()
+            && state.diff.is_none()
+            && state.versions.is_empty())
+        .then(|| {
+            self.placed(
+                ArtSlot::EmptyTrash,
+                Fit::Natural(1.0),
+                iced::alignment::Horizontal::Center,
+            )
+        })
+        .flatten();
+        let list = scrollable(body.padding([0, 4]).width(Length::Fill))
+            .id(deleted_scroll_id())
+            .width(Length::Fill)
+            .height(if art.is_some() {
+                Length::Shrink
+            } else {
+                Length::Fill
+            });
+        let content: Element<'_, Message> = if art.is_some() {
+            column![list, Space::new().height(24), self.spare_art(art, None)].into()
+        } else {
+            list.into()
+        };
+        container(content)
+            .padding(12)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 
     /// Rozdíl verzí se sbalenými úseky beze změn a počtem přidaných a odebraných řádků (UX-57).

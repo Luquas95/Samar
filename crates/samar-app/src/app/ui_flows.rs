@@ -239,3 +239,24 @@ fn an_empty_home_offers_what_to_do() {
     click(&mut app, "Otevřít poznámku (Ctrl+O)");
     assert!(app.overlay.is_some());
 }
+
+#[test]
+fn ufo_illustrations_never_hide_content_in_a_small_window() {
+    let names: Vec<String> = (0..30).map(|i| format!("p{i:02}.md")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "x")).collect();
+    let dir = vault_dir(&files);
+    let mut app = app();
+    app.theme = samar_theme::Theme::preset("ufo").unwrap_or_default();
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    // Velké i malé okno: obsah domovského tabu a panelu je vidět, ilustrace se jen vynechají
+    // (vejdou se jen do volného místa).
+    for size in [WINDOW, Size::new(720.0, 420.0)] {
+        let mut ui = Simulator::with_size(Settings::default(), size, app.view());
+        for label in ["Domů", "Nová poznámka (Ctrl+N)", "Koš", "Nastavení", "p00"] {
+            let target = ui
+                .find(text(label))
+                .unwrap_or_else(|error| panic!("{label:?} v okně {size:?} není: {error:?}"));
+            assert!(target.visible_bounds().is_some(), "{label:?} v {size:?}");
+        }
+    }
+}

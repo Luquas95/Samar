@@ -8,7 +8,9 @@ use samar_index::{Answer, Backlink, Lookup, Mention, OutgoingLink};
 use super::bars::PanelTab;
 use super::links::Pending;
 use super::{Message, Samar};
+use crate::art::Fit;
 use crate::style;
+use samar_theme::ArtSlot;
 
 /// Posuvná část pravého panelu: klávesnice k ní odroluje řádek s fokusem (UX-04).
 pub(crate) fn panel_scroll_id() -> Id {
@@ -164,17 +166,37 @@ impl Samar {
         };
         let theme = self.theme.clone();
         let base = self.theme();
-        self.padded_panel(column![
+        // U poznámky může být pod obsahem ilustrace tématu (UFO), jen ve volném místě: obsah
+        // dostane místo první, obrázek se ukáže, jen když se do zbytku vejde.
+        let art = (!view_active && !document_active)
+            .then(|| {
+                self.placed(
+                    ArtSlot::SidePanel,
+                    Fit::Natural(0.75),
+                    iced::alignment::Horizontal::Right,
+                )
+            })
+            .flatten();
+        let list = scrollable(content)
+            .id(panel_scroll_id())
+            .width(Length::Fill)
+            .height(if art.is_some() {
+                Length::Shrink
+            } else {
+                Length::Fill
+            })
+            .style(move |_, status| style::scroll(&theme, &base, status));
+        let mut panel = column![
             container(tabs.wrap().vertical_spacing(2.0)).padding(Padding {
                 bottom: 8.0,
                 ..Padding::ZERO
             }),
-            scrollable(content)
-                .id(panel_scroll_id())
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(move |_, status| style::scroll(&theme, &base, status)),
-        ])
+            list,
+        ];
+        if art.is_some() {
+            panel = panel.push(self.spare_art(None, art));
+        }
+        self.padded_panel(panel)
     }
 
     /// Zpětné odkazy, nepropojené zmínky a odchozí odkazy otevřené poznámky.
