@@ -1,4 +1,6 @@
 //! Ikony rozhraní ze sady Lucide (ISC, `assets/icons/lucide/`, ADR 0057) kreslené na `canvas`.
+//! Téma se skinem (UFO) má pro ikony sekcí vlastní sadu: Phosphor (MIT,
+//! `assets/icons/phosphor/`), které jsou vyplněné obrysy v prostoru 256 × 256 (issue #303).
 //!
 //! SVG se při prvním použití převede přes `usvg` na úsečky a křivky v prostoru 24 × 24
 //! jednotek a pak se jen obtahuje v barvě tématu. Barva tedy nevyžaduje nové vykreslení
@@ -6,10 +8,11 @@
 
 use std::sync::OnceLock;
 
-use iced::widget::canvas::{self, Frame, LineCap, LineJoin, Path, Stroke, path::Builder};
+use iced::widget::canvas::{self, Fill, Frame, LineCap, LineJoin, Path, Stroke, path::Builder};
 use iced::{Color, Point, Rectangle, mouse};
 use resvg::tiny_skia::PathSegment;
 use resvg::usvg;
+use samar_theme::{IconSet, SectionIcon};
 
 use crate::app::Message;
 
@@ -120,6 +123,43 @@ const SOURCES: [&str; 30] = [
 /// Strana prostoru ikon Lucide (`viewBox="0 0 24 24"`).
 const GRID: f32 = 24.0;
 
+/// Ikony sekcí ze sady Phosphor (řez regular) podle názvu, jak je uvádí
+/// `samar_theme::IconSet::phosphor`.
+const PHOSPHOR: [(&str, &str); 8] = [
+    (
+        "planet",
+        include_str!("../assets/icons/phosphor/planet.svg"),
+    ),
+    (
+        "binoculars",
+        include_str!("../assets/icons/phosphor/binoculars.svg"),
+    ),
+    (
+        "rocket-launch",
+        include_str!("../assets/icons/phosphor/rocket-launch.svg"),
+    ),
+    (
+        "moon-stars",
+        include_str!("../assets/icons/phosphor/moon-stars.svg"),
+    ),
+    ("atom", include_str!("../assets/icons/phosphor/atom.svg")),
+    (
+        "flying-saucer",
+        include_str!("../assets/icons/phosphor/flying-saucer.svg"),
+    ),
+    (
+        "sparkle",
+        include_str!("../assets/icons/phosphor/sparkle.svg"),
+    ),
+    (
+        "gear-six",
+        include_str!("../assets/icons/phosphor/gear-six.svg"),
+    ),
+];
+
+/// Strana prostoru ikon Phosphor (`viewBox="0 0 256 256"`).
+const PHOSPHOR_GRID: f32 = 256.0;
+
 /// Úsek obrysu ikony v prostoru 24 × 24.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Segment {
@@ -136,7 +176,13 @@ fn outlines() -> &'static [Vec<Segment>] {
     OUTLINES.get_or_init(|| SOURCES.iter().map(|source| outline(source)).collect())
 }
 
-/// Úseky všech cest SVG (bez výplní; ikony Lucide jsou jen obtažené čáry).
+/// Obrysy ikon Phosphor v pořadí [`PHOSPHOR`].
+fn phosphor_outlines() -> &'static [Vec<Segment>] {
+    static OUTLINES: OnceLock<Vec<Vec<Segment>>> = OnceLock::new();
+    OUTLINES.get_or_init(|| PHOSPHOR.iter().map(|(_, source)| outline(source)).collect())
+}
+
+/// Úseky všech cest SVG (Lucide se obtahuje, Phosphor vyplňuje; barvu určuje aplikace).
 fn outline(source: &str) -> Vec<Segment> {
     let Ok(tree) = usvg::Tree::from_str(source, &usvg::Options::default()) else {
         return Vec::new();
@@ -186,11 +232,60 @@ fn collect(group: &usvg::Group, out: &mut Vec<Segment>) {
 }
 
 impl Icon {
+    /// Místo, pro které může mít téma vlastní ikonu (skin); ostatní ikony jsou vždy Lucide.
+    fn section(self) -> Option<SectionIcon> {
+        Some(match self {
+            Self::Home => SectionIcon::Home,
+            Self::Search => SectionIcon::Search,
+            Self::Tasks => SectionIcon::Tasks,
+            Self::Calendar => SectionIcon::Calendar,
+            Self::Graph => SectionIcon::Graph,
+            Self::Modules => SectionIcon::Modules,
+            Self::Pin => SectionIcon::Pinned,
+            Self::Settings => SectionIcon::Settings,
+            _ => return None,
+        })
+    }
+
     fn segments(self) -> &'static [Segment] {
         outlines()
             .get(self as usize)
             .map(Vec::as_slice)
             .unwrap_or_default()
+    }
+}
+
+/// Tvar ikony: obtažená ikona Lucide, nebo vyplněná ikona Phosphor (index do [`PHOSPHOR`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Stroke(Icon),
+    Fill(usize),
+}
+
+impl Shape {
+    /// Tvar ikony `icon` ve skinu `set`: ikona sekce ze sady tématu, jinak Lucide.
+    fn of(icon: Icon, set: IconSet) -> Self {
+        icon.section()
+            .and_then(|section| set.phosphor(section))
+            .and_then(|name| PHOSPHOR.iter().position(|(n, _)| *n == name))
+            .map_or(Self::Stroke(icon), Self::Fill)
+    }
+
+    fn segments(self) -> &'static [Segment] {
+        match self {
+            Self::Stroke(icon) => icon.segments(),
+            Self::Fill(index) => phosphor_outlines()
+                .get(index)
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+        }
+    }
+
+    fn grid(self) -> f32 {
+        match self {
+            Self::Stroke(_) => GRID,
+            Self::Fill(_) => PHOSPHOR_GRID,
+        }
     }
 
     /// Obrys ikony posunutý o `(x, y)` a zvětšený `scale`krát.
@@ -212,9 +307,9 @@ impl Icon {
 
 /// Ikona jako prvek canvasu dané barvy.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Glyph {
-    pub icon: Icon,
-    pub color: Color,
+struct Glyph {
+    shape: Shape,
+    color: Color,
 }
 
 impl canvas::Program<Message> for Glyph {
@@ -230,9 +325,14 @@ impl canvas::Program<Message> for Glyph {
     ) -> Vec<canvas::Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
         let side = bounds.width.min(bounds.height);
-        let scale = side / GRID;
+        let scale = side / self.shape.grid();
         let (x, y) = ((bounds.width - side) / 2.0, (bounds.height - side) / 2.0);
-        let path = Path::new(|b| self.icon.trace(b, x, y, scale));
+        let path = Path::new(|b| self.shape.trace(b, x, y, scale));
+        if let Shape::Fill(_) = self.shape {
+            // Phosphor: obrysy čar jsou už v cestě, stačí je vyplnit (pravidlo nonzero jako SVG).
+            frame.fill(&path, Fill::from(self.color));
+            return vec![frame.into_geometry()];
+        }
         // Lucide má čáru 2 jednotky; u malých ikon nejméně 1,25 px, aby nezmizela.
         frame.stroke(
             &path,
@@ -248,10 +348,23 @@ impl canvas::Program<Message> for Glyph {
 
 /// Ikona o straně `side` pixelů.
 pub(crate) fn glyph<'a>(icon: Icon, color: Color, side: f32) -> iced::Element<'a, Message> {
-    canvas::Canvas::new(Glyph { icon, color })
-        .width(iced::Length::Fixed(side))
-        .height(iced::Length::Fixed(side))
-        .into()
+    themed_glyph(icon, IconSet::Lucide, color, side)
+}
+
+/// Ikona o straně `side` pixelů; ikony sekcí podle sady ikon tématu (`[skin] icons`).
+pub(crate) fn themed_glyph<'a>(
+    icon: Icon,
+    set: IconSet,
+    color: Color,
+    side: f32,
+) -> iced::Element<'a, Message> {
+    canvas::Canvas::new(Glyph {
+        shape: Shape::of(icon, set),
+        color,
+    })
+    .width(iced::Length::Fixed(side))
+    .height(iced::Length::Fixed(side))
+    .into()
 }
 
 #[cfg(test)]
@@ -279,6 +392,48 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_space_set_swaps_only_section_icons_for_phosphor() {
+        for section in SectionIcon::ALL {
+            let name = IconSet::Space.phosphor(section).unwrap();
+            assert!(PHOSPHOR.iter().any(|(n, _)| *n == name), "{name} chybí");
+        }
+        for (index, (name, _)) in PHOSPHOR.iter().enumerate() {
+            let segments = Shape::Fill(index).segments();
+            assert!(segments.len() > 4, "{name} nemá obrys");
+            for segment in segments {
+                if let Segment::Move(x, y) | Segment::Line(x, y) = *segment {
+                    assert!(
+                        (-1.0..=PHOSPHOR_GRID + 1.0).contains(&x)
+                            && (-1.0..=PHOSPHOR_GRID + 1.0).contains(&y),
+                        "{name}: bod ({x}, {y}) mimo mřížku"
+                    );
+                }
+            }
+        }
+        assert!(matches!(
+            Shape::of(Icon::Home, IconSet::Space),
+            Shape::Fill(_)
+        ));
+        assert!(matches!(
+            Shape::of(Icon::Pin, IconSet::Space),
+            Shape::Fill(_)
+        ));
+        assert_eq!(
+            Shape::of(Icon::Trash, IconSet::Space),
+            Shape::Stroke(Icon::Trash)
+        );
+        assert_eq!(
+            Shape::of(Icon::Home, IconSet::Lucide),
+            Shape::Stroke(Icon::Home)
+        );
+        let licence = include_str!("../assets/icons/phosphor/LICENSE-Phosphor.txt");
+        assert!(licence.starts_with("MIT License"));
+        for (_, source) in PHOSPHOR {
+            assert!(source.contains("viewBox=\"0 0 256 256\""));
         }
     }
 

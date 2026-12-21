@@ -1248,6 +1248,19 @@ impl Samar {
                 _ => "Nic nenalezeno",
             };
             list = list.push(container(self.label(message, colors.muted)).padding([2, 8]));
+            // Hledání bez výsledků: v tématu s ilustracemi (UFO) mimozemšťan s lupou, jen když
+            // okno má pod oknem hledání dost místa (okraje 2 × 80 a pole s odkazem nahoře).
+            if matches!(overlay.kind, OverlayKind::Search | OverlayKind::Switcher)
+                && message == "Nic nenalezeno"
+                && let Some(art) = crate::art::sized(
+                    self.art(samar_theme::ArtSlot::EmptySearch),
+                    1.0,
+                    iced::Size::new(536.0, self.mobile.window.height - 160.0 - 140.0),
+                    self.look.scale,
+                )
+            {
+                list = list.push(container(art).center_x(Length::Fill));
+            }
         }
         let start = overlay.window_start();
         for (index, entry) in overlay.results.iter().enumerate().skip(start).take(VISIBLE) {

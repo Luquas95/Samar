@@ -4,6 +4,7 @@
 //! Jediný crate závislý na UI frameworku; veškerá logika žije v ostatních `samar-*` crates.
 
 mod app;
+mod art;
 mod bubble;
 mod dialogs;
 mod editor_view;
