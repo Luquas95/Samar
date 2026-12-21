@@ -71,10 +71,13 @@ private val COMPONENTS =
         R.string.settings_license_kotlin to R.string.settings_license_apache,
         R.string.settings_license_font to R.string.settings_license_font_text,
         R.string.settings_license_icons to R.string.settings_license_icons_text,
+        R.string.settings_license_phosphor to R.string.settings_license_phosphor_text,
+        R.string.settings_license_art to R.string.settings_license_art_text,
     )
 
 private const val FONT_LICENSE_ASSET = "licenses/LICENSE-Figtree.txt"
 private const val ICONS_LICENSE_ASSET = "licenses/LICENSE-Lucide.txt"
+private const val PHOSPHOR_LICENSE_ASSET = "licenses/LICENSE-Phosphor.txt"
 
 /** Oddíl „O aplikaci“: verze aplikace a jádra, licence. */
 @Composable
@@ -93,6 +96,7 @@ internal fun AboutSection(header: Boolean = true) {
     var licenses by rememberSaveable { mutableStateOf(false) }
     var fontLicense by rememberSaveable { mutableStateOf(false) }
     var iconsLicense by rememberSaveable { mutableStateOf(false) }
+    var phosphorLicense by rememberSaveable { mutableStateOf(false) }
 
     if (header) SectionHeader(stringResource(R.string.settings_section_about))
     InfoRow(
@@ -124,6 +128,11 @@ internal fun AboutSection(header: Boolean = true) {
         title = stringResource(R.string.settings_about_icons_license),
         subtitle = stringResource(R.string.settings_license_icons_text),
         onClick = { iconsLicense = true },
+    )
+    ClickRow(
+        title = stringResource(R.string.settings_about_phosphor_license),
+        subtitle = stringResource(R.string.settings_license_phosphor_text),
+        onClick = { phosphorLicense = true },
     )
 
     if (licenses) {
@@ -158,9 +167,12 @@ internal fun AboutSection(header: Boolean = true) {
     if (iconsLicense) {
         LicenseDialog(R.string.settings_about_icons_license, ICONS_LICENSE_ASSET, onDismiss = { iconsLicense = false })
     }
+    if (phosphorLicense) {
+        LicenseDialog(R.string.settings_about_phosphor_license, PHOSPHOR_LICENSE_ASSET, onDismiss = { phosphorLicense = false })
+    }
 }
 
-/** Plný text licence ([asset] z `assets/licenses`: písmo SIL OFL, ikony ISC). */
+/** Plný text licence ([asset] z `assets/licenses`: písmo SIL OFL, ikony Lucide ISC, Phosphor MIT). */
 @Composable
 private fun LicenseDialog(title: Int, asset: String, onDismiss: () -> Unit) {
     val context = LocalContext.current

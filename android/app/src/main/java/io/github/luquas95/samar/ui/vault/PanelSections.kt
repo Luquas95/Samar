@@ -8,6 +8,7 @@ import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.ModuleIds
 import io.github.luquas95.samar.ui.navigation.Route
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.SkinIcon
 
 /**
  * Sekce v řadě ikon panelu (issue #300): Domů, Hledat, Úkoly, Kalendář, Moduly. Vypnutý modul
@@ -30,6 +31,17 @@ enum class PanelSection(val route: Route, val modules: List<String>, val label: 
                 TASKS -> Lucide.CircleCheck
                 CALENDAR -> Lucide.Calendar
                 MODULES -> Lucide.Blocks
+            }
+
+    /** Místo ikony ve skinu tématu (UFO má vlastní sadu, ostatní témata [icon]). */
+    val skinIcon: SkinIcon
+        get() =
+            when (this) {
+                HOME -> SkinIcon.HOME
+                SEARCH -> SkinIcon.SEARCH
+                TASKS -> SkinIcon.TASKS
+                CALENDAR -> SkinIcon.CALENDAR
+                MODULES -> SkinIcon.MODULES
             }
 
     companion object {

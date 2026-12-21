@@ -36,6 +36,7 @@ import io.github.luquas95.samar.core.OrphanHistory
 import io.github.luquas95.samar.core.TrashItem
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.SkinSpot
 import kotlinx.coroutines.launch
 
 /** Koš vaultu a historie smazaných poznámek. [onOpen] otevře obnovenou poznámku v editoru. */
@@ -98,7 +99,7 @@ internal fun TrashScreen(viewModel: TrashViewModel, onOpen: (String) -> Unit, on
                 )
             MaintenancePhase.READY ->
                 if (state.isEmpty) {
-                    CenteredInfo(stringResource(R.string.maintenance_trash_empty), modifier = modifier)
+                    CenteredInfo(stringResource(R.string.maintenance_trash_empty), modifier = modifier, art = SkinSpot.EMPTY_TRASH)
                 } else {
                     TrashList(state, viewModel, modifier)
                 }
