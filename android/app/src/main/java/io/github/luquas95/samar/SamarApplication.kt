@@ -6,7 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import io.github.luquas95.samar.core.VaultManager
 import io.github.luquas95.samar.sync.SyncServices
-import io.github.luquas95.samar.ui.theme.ThemeModeStore
+import io.github.luquas95.samar.ui.theme.ThemeStore
 
 /**
  * Sdílené služby aplikace (jednoduchý kontejner bez knihovny DI). Obrazovky je berou přes
@@ -16,8 +16,8 @@ class SamarApplication : Application() {
     /** Otevřený vault (balík Vault ho otevírá, ostatní čtou `vaultManager.current`). */
     val vaultManager: VaultManager by lazy { VaultManager(this) }
 
-    /** Volba tématu (mění balík Nastavení). */
-    val themeStore: ThemeModeStore by lazy { ThemeModeStore(this) }
+    /** Téma a omezení animací (mění balík Nastavení). */
+    val themeStore: ThemeStore by lazy { ThemeStore(this) }
 
     override fun onCreate() {
         super.onCreate()

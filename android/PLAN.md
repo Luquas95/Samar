@@ -611,6 +611,38 @@ Ověřeno na tabletu (Lenovo TB-Q706F, AMOLED; logcat procesu bez chyb):
    „Vlastní: 1500“ u automatického uložení neověřeno (chtělo by ruční zápis do nastavení
    mimo testovací složky).
 
+## Nový vzhled, etapa 1 (2026-12-21, #300)
+
+Android část issue #300 (desktop řeší samostatná větev; ADR píše ona).
+
+- **Témata**: Default (výchozí), Dark, Ocean, X, UFO, AMOLED (dosavadní tmavé barvy beze změny)
+  a Systém (světlý Default, tmavý Dark). Barvy podle tabulky v issue (`ui/theme/Color.kt`),
+  varování a chyba dopočtené na kontrast aspoň 4,5 : 1. Volba se ukládá na zařízení
+  (`ThemeStore`, SharedPreferences `ui`, klíč `theme.preset` s hodnotami `default`, `dark`,
+  `ocean`, `x`, `ufo`, `amoled`, `system`); stará hodnota klíče `theme` se převede (`dark` →
+  `amoled`, `light` → `default`). Dynamické barvy tapety jsou vypnuté, Material 3 je jen
+  stavebnice. Stejné barvy má režim čtení (CSS proměnné včetně `--heading`) a diagramy Mermaid
+  (`renderMermaid`/`readingHtml` berou `DiagramTheme`, kontrakt FFI 2).
+- **Písmo a ikony**: Figtree (OFL 1.1) místo Liberation Sans v UI, editoru i čtení; ikony Lucide
+  (ISC) jako `ImageVector` (`ui/theme/Lucide.kt`, generuje `android/tools/lucide_icons.py`
+  z balíku `lucide-static`), knihovna ikon Material je pryč. Licence jsou v Nastavení → O aplikaci.
+- **Jeden panel**: spodní lišta a boční lišta záložek zmizely. Vlevo je výsuvný panel
+  (`ui/shell/SidePanel.kt`): řada ikon (skrýt panel, Domů, Hledat, Úkoly, Kalendář, Moduly),
+  hlavička vaultu (název s nabídkou, nová poznámka, nová složka), pole „Filtrovat soubory…“,
+  strom s počty poznámek ve složkách, Koš, „Otevřít složku vaultu“ a Nastavení úplně dole.
+  Od 600 dp je panel vedle obsahu, na telefonu se vysune přes obsah se scrimem (klepnutí nebo
+  Zpět ho zavře). Ikona panelu je vždy vlevo nahoře (Ctrl+B z klávesnice). Strom, dialogy
+  a příchozí intenty obsluhuje jeden `FilesViewModel` vázaný na cíl Domů (`VaultHost`).
+  Domů je zatím jednoduchá obrazovka (plocha s dlaždicemi je etapa 3).
+- **Animace**: 120–220 ms (`ui/theme/Motion.kt`), přechod tématu, vysunutí panelu, rozbalení
+  stromu, přechody obrazovek. Volba „Omezit animace“ (`appearance.reduce-motion`) i systémové
+  „Odstranit animace“ je vypnou.
+- **UFO**: záře zvýraznění (dýchá), tažný paprsek pod ikonou panelu a hvězdy na prázdné ploše
+  Domů; s omezenými animacemi zůstane jen statická záře.
+- **Bubliny s popisem** (ADR 0056): ikonová tlačítka mají `Hint` (dlouhý stisk) a stejný text
+  jako `contentDescription`.
+- Chybí: Připnuté poznámky (Android ani jádro je nemají) a Graf (na Androidu není).
+
 ## Funkce desktopu × Android
 
 Stav kódu na větvi k 2026-12-18. **Hotovo** = funkce je v aplikaci pro Android; položky
@@ -672,7 +704,7 @@ Vypnutý modul (Nastavení → Moduly*) se na Androidu nevykresluje ani nenabíz
 | `android/FFI.md`, `core/*` | kontrakt a obálky jádra |
 | `MainActivity.kt`, `SamarApplication.kt`, `IncomingIntent.kt` | aktivita, služby, příchozí intenty |
 | `ui/navigation/Routes.kt` | všechny cíle navigace |
-| `ui/theme/*` | barvy, téma, písmo, `ThemeModeStore` |
+| `ui/theme/*` | barvy, téma, písmo, ikony Lucide, animace, `ThemeStore` |
 | `ui/common/*` | `hintOf` (chybové rady), `openExternally`, `createNoteWithTemplate` |
 | `ui/navigation/NavResults.kt` | klíče výsledků mezi obrazovkami |
 | `res/values/strings.xml`, `themes.xml`, `colors.xml`, `AndroidManifest.xml` | sdílené zdroje |
@@ -928,7 +960,7 @@ Obsah:
 
 - **Nastavení**: schéma voleb pro mobil v Kotlinu (seznam `SettingSpec(key, scope, typ,
   popisek, výchozí)`; podle ADR 0010 se UI generuje ze schématu).
-  - Volby: téma (`ThemeModeStore`, ne config), úkoly (`tasks.done-date`, `tasks.created-date`,
+  - Volby: téma a omezení animací (`ThemeStore`, ne config), úkoly (`tasks.done-date`, `tasks.created-date`,
     …), denní poznámky (`daily.*`), šablony (`templates.folder`), synchronizace.
   - Hodnoty se čtou z `readConfig(MERGED)` a zapisují do `VAULT` nebo `GLOBAL` podle schématu.
   - Varování z `writeSetting` se ukáží.

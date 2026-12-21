@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.luquas95.samar.core.CoreTools
+import io.github.luquas95.samar.core.DiagramTheme
 import io.github.luquas95.samar.core.ErrorCode
 import io.github.luquas95.samar.core.SamarException
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +27,7 @@ internal enum class DiagramKind {
 internal data class DiagramKey(
     val kind: DiagramKind,
     val source: String,
-    val dark: Boolean,
+    val theme: DiagramTheme,
     val scale: Float,
     val display: Boolean = false,
     val fontSize: Float = 0f,
@@ -80,7 +81,7 @@ internal object DiagramCache {
         try {
             val png =
                 when (key.kind) {
-                    DiagramKind.MERMAID -> CoreTools.renderMermaid(key.source, key.dark, key.scale)
+                    DiagramKind.MERMAID -> CoreTools.renderMermaid(key.source, key.theme, key.scale)
                     DiagramKind.MATH -> CoreTools.renderMath(key.source, key.display, key.fontSize, key.color, key.scale)
                 }
             val bitmap = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(png, 0, png.size) }

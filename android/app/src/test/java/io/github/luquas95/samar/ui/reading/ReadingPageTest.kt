@@ -2,7 +2,7 @@ package io.github.luquas95.samar.ui.reading
 
 import androidx.compose.ui.graphics.Color
 import io.github.luquas95.samar.ui.theme.AmoledPalette
-import io.github.luquas95.samar.ui.theme.LightPalette
+import io.github.luquas95.samar.ui.theme.DefaultPalette
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -53,7 +53,7 @@ class ReadingPageTest {
         val dark = ReadingColors.from(AmoledPalette)
         assertEquals("#000000", dark.bg)
         assertTrue(dark.dark)
-        assertFalse(ReadingColors.from(LightPalette).dark)
+        assertFalse(ReadingColors.from(DefaultPalette).dark)
     }
 
     @Test
@@ -76,9 +76,9 @@ class ReadingPageTest {
     fun pismoAplikaceSbalitelneCalloutyAHotoveUkoly() {
         val page = readingDocument("", ReadingColors.from(AmoledPalette), restoreScrollY = 0, nonce = "n")
         assertTrue("font-src data: file:;" in page)
-        assertTrue("src:url('file:///android_res/font/liberation_sans_regular.ttf')" in page)
-        assertTrue("src:url('file:///android_res/font/liberation_sans_bold.ttf');font-weight:bold;font-style:normal" in page)
-        assertTrue("font:16px/1.6 'Liberation Sans',sans-serif" in page)
+        assertTrue("src:url('file:///android_res/font/figtree_regular.ttf')" in page)
+        assertTrue("src:url('file:///android_res/font/figtree_bold.ttf');font-weight:700;font-style:normal" in page)
+        assertTrue("font:16px/1.6 'Figtree',sans-serif" in page)
         assertTrue(".callout.is-collapsed>:not(.callout-title){display:none}" in page)
         assertTrue("classList.toggle('is-collapsed')" in page)
         assertTrue(".task-done{text-decoration:line-through}" in page)
@@ -118,7 +118,7 @@ class ReadingPageTest {
 
     @Test
     fun zapornyPosunSeOrizne() {
-        val page = readingDocument("", ReadingColors.from(LightPalette), restoreScrollY = -5, nonce = "n")
+        val page = readingDocument("", ReadingColors.from(DefaultPalette), restoreScrollY = -5, nonce = "n")
         assertTrue("var y=0;" in page)
         assertTrue("content=\"light\"" in page)
     }

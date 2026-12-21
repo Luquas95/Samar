@@ -659,12 +659,13 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_renderMermai
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,
     source: JString<'local>,
-    dark: jboolean,
+    theme_json: JString<'local>,
     scale: jfloat,
 ) -> JByteArray<'local> {
     bridge::bytes(&mut env, |env| {
         let source = bridge::string(env, &source)?;
-        api::render::mermaid(&source, dark, scale)
+        let theme: crate::dto::DiagramThemeDto = bridge::from_json(env, &theme_json)?;
+        api::render::mermaid(&source, &theme, scale)
     })
 }
 
@@ -869,19 +870,20 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_readingHtml<
     handle: jlong,
     path: JString<'local>,
     text: JString<'local>,
-    dark: jboolean,
+    theme_json: JString<'local>,
     color_argb: jint,
     today: JString<'local>,
 ) -> JString<'local> {
     bridge::json(&mut env, |env| {
         let path = bridge::string(env, &path)?;
         let text = bridge::string(env, &text)?;
+        let theme: crate::dto::DiagramThemeDto = bridge::from_json(env, &theme_json)?;
         let today = bridge::string(env, &today)?;
         api::reading::reading_html(
             &*handle::get(handle)?,
             &path,
             &text,
-            dark,
+            &theme,
             color_argb,
             &today,
         )

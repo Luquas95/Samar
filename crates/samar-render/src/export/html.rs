@@ -87,6 +87,8 @@ pub struct Reading<'a> {
     pub images: Images<'a>,
     /// Tmavé téma: diagramy v barvách AMOLED, jinak na bílém papíře.
     pub dark: bool,
+    /// Barvy diagramů podle tématu aplikace; `None` = podle [`Reading::dark`].
+    pub diagram_theme: Option<mermaid::Theme>,
     /// Barva textu vzorců.
     pub text_color: [u8; 3],
     /// Vykreslit diagramy mermaid (modul `mermaid`); jinak zůstanou kódem.
@@ -369,6 +371,10 @@ impl<'i> Mapper<'i> {
                     let end = block_end(events, i);
                     let source: String = text_of(&events[i + 1..end]);
                     let theme = match self.reading {
+                        Some(Reading {
+                            diagram_theme: Some(theme),
+                            ..
+                        }) => theme.clone(),
                         Some(reading) if reading.dark => mermaid::Theme::amoled(),
                         _ => paper_theme(),
                     };

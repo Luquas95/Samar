@@ -99,3 +99,9 @@ preset = "light"
 [colors]
 accent = "#0055aa"   # přepíše jen tuto barvu předvolby
 ```
+
+## Android
+
+Aplikace pro Android (`android/`) má od #300 vlastní sadu témat: Default (výchozí), Dark, Ocean,
+X, UFO, AMOLED (barvy z tabulky výše) a Systém. Barvy jsou v `ui/theme/Color.kt`, popis
+v `android/PLAN.md`, oddíl „Nový vzhled, etapa 1“. Písmo je Figtree, ikony Lucide.

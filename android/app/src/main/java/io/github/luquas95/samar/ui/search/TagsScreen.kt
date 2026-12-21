@@ -13,10 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -45,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.Lucide
 
 /**
  * Tagy: strom tagů s počty poznámek, klepnutí ukáže poznámky s tagem (včetně vnořených).
@@ -66,7 +63,7 @@ internal fun TagsScreen(
         onBack = onBack,
         actions = {
             IconButton(onClick = viewModel::refresh) {
-                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.search_action_refresh))
+                Icon(Lucide.RefreshCw, contentDescription = stringResource(R.string.search_action_refresh))
             }
         },
     ) { padding ->
@@ -199,7 +196,7 @@ private fun TagRowItem(row: TagRow, selected: Boolean, onToggle: () -> Unit, onS
                         modifier = Modifier.semantics { stateDescription = expandedState },
                     ) {
                         Icon(
-                            if (row.expanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            if (row.expanded) Lucide.ChevronDown else Lucide.ChevronRight,
                             contentDescription = expandLabel,
                         )
                     }
