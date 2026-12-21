@@ -1,18 +1,22 @@
-//! Načítání tématu z theme.toml a výchozí AMOLED téma.
+//! Načítání tématu z theme.toml a vestavěná témata (Default, Dark, Ocean, X, UFO, AMOLED).
 //!
 //! Crate nezná žádný UI framework: barvy jsou prosté RGBA bajty a o převod do konkrétního
-//! frameworku se stará `samar-app`. Formát souboru je popsán v `docs/DESIGN.md`.
+//! frameworku se stará `samar-app`. Formát souboru je popsán v `docs/DESIGN.md`, témata jako
+//! data (paleta rolí a volitelné efekty) v ADR 0057.
 
 mod color;
+mod palettes;
 mod tags;
 mod watch;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{fs, io};
 
 use serde::Deserialize;
 
 pub use color::{ParseColorError, Rgba};
+pub use palettes::{PRESETS, preset_colors, preset_effects};
 pub use tags::{MIN_CONTRAST, contrast_ratio, ensure_contrast, luminance, tag_color};
 pub use watch::{ThemeWatcher, watch};
 
@@ -27,32 +31,64 @@ pub enum ThemeError {
     Watch(#[from] notify::Error),
 }
 
-/// Základní barvy rozhraní (tabulka `[colors]`).
+/// Barvy rozhraní podle rolí (tabulka `[colors]`). Názvy rolí jsou stejné na počítači
+/// i na Androidu (ADR 0057).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Colors {
+    /// Pozadí: editor, okolí obsahu.
     pub bg: Rgba,
-    pub fg: Rgba,
-    pub accent: Rgba,
+    /// Lišty: taby, stavový řádek, lišta úprav.
+    pub bars: Rgba,
+    /// Plochy: levý panel, dlaždice, dialogy, bubliny.
+    pub surface: Rgba,
+    /// Linky: oddělovače a rámečky.
     pub border: Rgba,
+    /// Běžný text.
+    pub fg: Rgba,
+    /// Nadpisy a názvy.
+    pub heading: Rgba,
+    /// Tlumený text: cesty, data, počty.
     pub muted: Rgba,
+    /// Zvýraznění: aktivní prvek, kurzor, odkazy.
+    pub accent: Rgba,
+    /// Text a ikony na ploše barvy `accent`.
+    pub on_accent: Rgba,
+    /// Výběr textu a podbarvení aktivního řádku.
+    pub selection: Rgba,
     pub warning: Rgba,
     pub error: Rgba,
-    pub selection: Rgba,
 }
 
 impl Default for Colors {
     fn default() -> Self {
+        palettes::default_colors()
+    }
+}
+
+impl Colors {
+    /// Prolnutí dvou palet: `t` = 0 je `self`, 1 je `other`.
+    pub fn blend(&self, other: &Self, t: f32) -> Self {
+        let mix = |a: Rgba, b: Rgba| a.mix(b, t);
         Self {
-            bg: Rgba::rgb(0x00, 0x00, 0x00),
-            fg: Rgba::rgb(0x00, 0xaa, 0x00),
-            accent: Rgba::rgb(0x00, 0xff, 0x00),
-            border: Rgba::rgb(0x0f, 0x2a, 0x0f),
-            muted: Rgba::rgb(0x00, 0x77, 0x00),
-            warning: Rgba::rgb(0xf9, 0xe2, 0xaf),
-            error: Rgba::rgb(0xf3, 0x8b, 0xa8),
-            selection: Rgba::rgb(0x00, 0x33, 0x00),
+            bg: mix(self.bg, other.bg),
+            bars: mix(self.bars, other.bars),
+            surface: mix(self.surface, other.surface),
+            border: mix(self.border, other.border),
+            fg: mix(self.fg, other.fg),
+            heading: mix(self.heading, other.heading),
+            muted: mix(self.muted, other.muted),
+            accent: mix(self.accent, other.accent),
+            on_accent: mix(self.on_accent, other.on_accent),
+            selection: mix(self.selection, other.selection),
+            warning: mix(self.warning, other.warning),
+            error: mix(self.error, other.error),
         }
+    }
+
+    /// Je téma tmavé (pozadí tmavší než střední šedá)?
+    pub fn is_dark(&self) -> bool {
+        luminance(self.bg) < 0.18
     }
 }
 
@@ -123,6 +159,9 @@ impl Highlight {
     }
 }
 
+/// Výchozí písmo rozhraní i textu (přibalené v aplikaci, licence OFL 1.1).
+pub const DEFAULT_FONT: &str = "Figtree";
+
 /// Fonty a jejich velikost (tabulka `[font]`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
@@ -135,37 +174,89 @@ pub struct FontSettings {
 impl Default for FontSettings {
     fn default() -> Self {
         Self {
-            ui: "Liberation Sans".into(),
-            editor: "Liberation Sans".into(),
+            ui: DEFAULT_FONT.into(),
+            editor: DEFAULT_FONT.into(),
             size: 13.0,
         }
     }
 }
 
-/// Celé téma. Chybějící hodnoty v `theme.toml` se doplní z výchozího AMOLED tématu.
+/// Volitelné efekty tématu (tabulka `[effects]`). Všechny vypne volba „Omezit animace“
+/// kromě statické záře (ADR 0057).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Effects {
+    /// Záře barvy `accent` kolem aktivních a hlavních prvků.
+    pub glow: bool,
+    /// Záře aktivního prvku pomalu „dýchá“.
+    pub breathe: bool,
+    /// Tažný paprsek: kužel světla pod ikonou sekce při najetí a otevření panelu.
+    pub beam: bool,
+    /// Hvězdné pozadí v prázdných plochách, pomalu poblikává.
+    pub stars: bool,
+}
+
+/// Celé téma. Chybějící hodnoty v `theme.toml` se doplní z tématu Default.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Theme {
     pub colors: Colors,
     pub highlight: Highlight,
     pub font: FontSettings,
+    pub effects: Effects,
+}
+
+/// Má systém tmavý vzhled? Řídí předvolbu `system` (Podle systému); nastavuje ho aplikace
+/// po zjištění vzhledu systému, výchozí je světlý.
+static SYSTEM_DARK: AtomicBool = AtomicBool::new(false);
+
+/// Nastaví, jaký vzhled má systém (pro předvolbu `system`).
+pub fn set_system_dark(dark: bool) {
+    SYSTEM_DARK.store(dark, Ordering::Relaxed);
+}
+
+/// Vzhled systému, jak ho naposledy nastavila aplikace.
+pub fn system_dark() -> bool {
+    SYSTEM_DARK.load(Ordering::Relaxed)
 }
 
 impl Theme {
-    /// Výchozí černo-zelené AMOLED téma.
+    /// Černo-zelené AMOLED téma (dřívější výchozí vzhled, barvy se nemění).
     pub fn amoled() -> Self {
-        Self::default()
+        Self::preset("amoled").unwrap_or_default()
     }
 
-    /// Načte téma z textu ve formátu `theme.toml`. Klíč `preset` (`amoled`, `light`) vybere
-    /// výchozí barvy; hodnoty v souboru je přepíšou.
+    /// Vestavěné téma podle názvu předvolby (`default`, `dark`, `ocean`, `x`, `ufo`,
+    /// `amoled`, `system`; `light` je starší název pro `default`).
+    pub fn preset(name: &str) -> Option<Self> {
+        let colors = preset_colors(name)?;
+        Some(Self {
+            colors,
+            effects: preset_effects(name),
+            ..Self::default()
+        })
+    }
+
+    /// Prolnutí dvou témat (přepnutí tématu): barvy se mísí, písmo a efekty jsou z `other`.
+    pub fn blend(&self, other: &Self, t: f32) -> Self {
+        Self {
+            colors: self.colors.blend(&other.colors, t),
+            highlight: other.highlight.clone(),
+            font: other.font.clone(),
+            effects: other.effects,
+        }
+    }
+
+    /// Načte téma z textu ve formátu `theme.toml`. Klíč `preset` vybere výchozí barvy
+    /// (bez něj `default`); hodnoty v souboru je přepíšou.
     pub fn from_toml(source: &str) -> Result<Self, ThemeError> {
         let mut table: toml::Table = toml::from_str(source)?;
         let preset = table
             .remove("preset")
-            .and_then(|value| value.as_str().map(str::to_owned));
-        if let Some(base) = preset.as_deref().and_then(preset_source) {
-            let mut merged: toml::Table = toml::from_str(base)?;
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "default".to_owned());
+        if let Some(base) = palettes::preset_source(&preset) {
+            let mut merged: toml::Table = toml::from_str(&base)?;
             merge(&mut merged, table);
             table = merged;
         }
@@ -181,36 +272,14 @@ impl Theme {
         Self::from_toml(&source)
     }
 
-    /// Jako [`Theme::load`], ale neexistující soubor vrátí výchozí téma.
+    /// Jako [`Theme::load`], ale neexistující soubor vrátí výchozí téma (Default).
     pub fn load_or_default(path: &Path) -> Result<Self, ThemeError> {
         match Self::load(path) {
             Err(ThemeError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
-                Ok(Self::amoled())
+                Ok(Self::default())
             }
             result => result,
         }
-    }
-}
-
-/// Předvolby tématu pro `preset` v `theme.toml`: hodnota a popisek.
-pub const PRESETS: &[(&str, &str)] = &[("amoled", "AMOLED (černá a zelená)"), ("light", "Světlé")];
-
-/// Barvy předvolby jako text `theme.toml`; `amoled` je výchozí téma, nic nemění.
-fn preset_source(name: &str) -> Option<&'static str> {
-    match name.trim() {
-        "amoled" => Some(""),
-        "light" => Some(
-            "[colors]\n\
-             bg = \"#ffffff\"\n\
-             fg = \"#1f1f1f\"\n\
-             accent = \"#006e00\"\n\
-             border = \"#d4d4d4\"\n\
-             muted = \"#6a6a6a\"\n\
-             warning = \"#8a6200\"\n\
-             error = \"#b00020\"\n\
-             selection = \"#cfe8cf\"\n",
-        ),
-        _ => None,
     }
 }
 
@@ -242,39 +311,69 @@ mod tests {
 
     #[test]
     fn a_preset_supplies_colors_and_the_file_overrides_them() {
-        let light = Theme::from_toml("preset = \"light\"\n").unwrap();
-        assert_eq!(light.colors.bg, Rgba::rgb(0xff, 0xff, 0xff));
+        let ocean = Theme::from_toml("preset = \"ocean\"\n").unwrap();
+        assert_eq!(ocean.colors.bg, Rgba::rgb(0x0a, 0x1b, 0x26));
         let custom =
-            Theme::from_toml("preset = \"light\"\n[colors]\naccent = \"#123456\"\n").unwrap();
+            Theme::from_toml("preset = \"ocean\"\n[colors]\naccent = \"#123456\"\n").unwrap();
         assert_eq!(custom.colors.accent, Rgba::rgb(0x12, 0x34, 0x56));
-        assert_eq!(custom.colors.bg, Rgba::rgb(0xff, 0xff, 0xff));
+        assert_eq!(custom.colors.bg, Rgba::rgb(0x0a, 0x1b, 0x26));
         assert_eq!(
             Theme::from_toml("preset = \"amoled\"").unwrap(),
             Theme::amoled()
         );
+        // Starší název světlého tématu.
+        assert_eq!(
+            Theme::from_toml("preset = \"light\"").unwrap(),
+            Theme::default()
+        );
     }
 
     #[test]
-    fn default_theme_matches_design_doc() {
+    fn default_theme_is_the_default_preset() {
+        let theme = Theme::default();
+        assert_eq!(theme.colors.bg, Rgba::rgb(0xfb, 0xf7, 0xf0));
+        assert_eq!(theme.colors.accent, Rgba::rgb(0xc2, 0x55, 0x2d));
+        assert_eq!(theme.font.ui, "Figtree");
+        assert_eq!(theme.font.size, 13.0);
+        assert_eq!(Theme::from_toml("").unwrap(), theme);
+        assert_eq!(Theme::preset("default"), Some(theme));
+    }
+
+    #[test]
+    fn amoled_keeps_its_colors() {
         let theme = Theme::amoled();
         assert_eq!(theme.colors.bg, Rgba::rgb(0, 0, 0));
         assert_eq!(theme.colors.fg, Rgba::rgb(0x00, 0xaa, 0x00));
         assert_eq!(theme.colors.accent, Rgba::rgb(0x00, 0xff, 0x00));
-        assert_eq!(theme.font.size, 13.0);
+        assert_eq!(theme.colors.border, Rgba::rgb(0x0f, 0x2a, 0x0f));
+        assert_eq!(theme.colors.muted, Rgba::rgb(0x00, 0x77, 0x00));
+        assert_eq!(theme.colors.warning, Rgba::rgb(0xf9, 0xe2, 0xaf));
+        assert_eq!(theme.colors.error, Rgba::rgb(0xf3, 0x8b, 0xa8));
+        assert_eq!(theme.colors.selection, Rgba::rgb(0x00, 0x33, 0x00));
+        // Nové role AMOLED nemění vzhled: plochy a lišty jsou černé, nadpisy jako dřív.
+        assert_eq!(theme.colors.bars, theme.colors.bg);
+        assert_eq!(theme.colors.surface, theme.colors.bg);
+        assert_eq!(theme.colors.heading, theme.colors.accent);
+        assert_eq!(theme.colors.on_accent, theme.colors.bg);
+        assert_eq!(theme.effects, Effects::default());
     }
 
     #[test]
-    fn design_doc_example_parses_to_default_theme() {
+    fn design_doc_example_parses() {
         let source = r##"
+            preset = "default"
+
             [colors]
-            bg        = "#000000"
-            fg        = "#00aa00"
-            accent    = "#00ff00"
-            border    = "#0f2a0f"
-            muted     = "#007700"
-            warning   = "#f9e2af"
-            error     = "#f38ba8"
-            selection = "#003300"
+            bg        = "#FBF7F0"
+            bars      = "#F3ECE0"
+            surface   = "#FFFFFF"
+            border    = "#E2D8C7"
+            fg        = "#4A4038"
+            heading   = "#2B2622"
+            muted     = "#8F8272"
+            accent    = "#C2552D"
+            on_accent = "#FFF8F0"
+            selection = "#F6E3D6"
 
             [highlight]
             pink   = "#FFB8EBA6"
@@ -288,24 +387,66 @@ mod tests {
             grey   = "#CACFD9A6"
 
             [font]
-            ui     = "Liberation Sans"
-            editor = "Liberation Sans"
+            ui     = "Figtree"
+            editor = "Figtree"
             size   = 13
+
+            [effects]
+            glow    = false
+            breathe = false
+            beam    = false
+            stars   = false
         "##;
-        assert_eq!(Theme::from_toml(source).unwrap(), Theme::amoled());
+        assert_eq!(Theme::from_toml(source).unwrap(), Theme::default());
     }
 
     #[test]
-    fn missing_values_fall_back_to_defaults() {
-        let theme = Theme::from_toml("[colors]\nfg = \"#112233\"\n").unwrap();
+    fn missing_values_fall_back_to_the_preset() {
+        let theme = Theme::from_toml("preset = \"dark\"\n[colors]\nfg = \"#112233\"\n").unwrap();
         assert_eq!(theme.colors.fg, Rgba::rgb(0x11, 0x22, 0x33));
-        assert_eq!(theme.colors.bg, Colors::default().bg);
+        assert_eq!(theme.colors.bg, Rgba::rgb(0x0b, 0x0f, 0x0e));
         assert_eq!(theme.font, FontSettings::default());
     }
 
     #[test]
+    fn ufo_has_effects_and_others_do_not() {
+        let ufo = Theme::from_toml("preset = \"ufo\"").unwrap();
+        assert!(ufo.effects.glow && ufo.effects.beam && ufo.effects.stars && ufo.effects.breathe);
+        let off = Theme::from_toml("preset = \"ufo\"\n[effects]\nstars = false\n").unwrap();
+        assert!(!off.effects.stars && off.effects.glow);
+        for name in ["default", "dark", "ocean", "x", "amoled"] {
+            assert_eq!(
+                Theme::preset(name).unwrap().effects,
+                Effects::default(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn system_preset_follows_the_system_appearance() {
+        set_system_dark(true);
+        let dark = Theme::from_toml("preset = \"system\"").unwrap();
+        set_system_dark(false);
+        let light = Theme::from_toml("preset = \"system\"").unwrap();
+        assert_eq!(dark.colors, Theme::preset("dark").unwrap().colors);
+        assert_eq!(light.colors, Theme::default().colors);
+    }
+
+    #[test]
+    fn blending_mixes_colors_from_one_theme_to_the_other() {
+        let from = Theme::amoled();
+        let to = Theme::default();
+        assert_eq!(from.blend(&to, 0.0).colors, from.colors);
+        assert_eq!(from.blend(&to, 1.0).colors, to.colors);
+        let half = from.blend(&to, 0.5).colors.bg;
+        assert!(half.r > 0x70 && half.r < 0x80, "{half:?}");
+        assert_eq!(from.blend(&to, 0.3).font, to.font);
+    }
+
+    #[test]
     fn empty_file_is_default_theme() {
-        assert_eq!(Theme::from_toml("").unwrap(), Theme::amoled());
+        assert_eq!(Theme::from_toml("").unwrap(), Theme::default());
     }
 
     #[test]
@@ -318,6 +459,6 @@ mod tests {
     fn missing_file_loads_default_only_via_load_or_default() {
         let path = std::env::temp_dir().join("samar-theme-test-does-not-exist.toml");
         assert!(matches!(Theme::load(&path), Err(ThemeError::Read { .. })));
-        assert_eq!(Theme::load_or_default(&path).unwrap(), Theme::amoled());
+        assert_eq!(Theme::load_or_default(&path).unwrap(), Theme::default());
     }
 }

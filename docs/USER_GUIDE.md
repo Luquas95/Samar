@@ -51,10 +51,14 @@ ukáže je jako kód.
 
 ## Základy
 
-- **Horní lišta:** levý panel, zpět a vpřed, nová poznámka, hledání, příkazy, přepínač režimu
-  (Zdroj / Live / Čtení, aktivní je zvýrazněný), rozdělení editoru, pravý panel a nastavení. Každé
-  tlačítko má nápovědu se zkratkou.
-- **Editační lišta** pod editorem: vrátit, znovu, tučně, kurzíva, nadpis, odrážka, úkol, odkaz, kód
+- **Levý panel:** nahoře řada ikon (skrýt panel, Domů, Hledat, Úkoly, Kalendář, Graf, Moduly),
+  pod ní název vaultu s výběrem jiného vaultu, nová poznámka a složka, pole „Filtrovat soubory…“,
+  připnuté poznámky, strom s počty poznámek ve složkách, Koš, „Otevřít složku vaultu“ a úplně
+  dole Nastavení. Skrytý panel vrátí tlačítko na začátku lišty tabů. Každý prvek má bublinu
+  s popisem a zkratkou.
+- **Lišta tabů:** zpět a vpřed, taby a na konci přepínač režimu (Zdroj / Live / Čtení), rozdělení
+  editoru a pravý panel.
+- **Editační lišta** pod taby: vrátit, znovu, tučně, kurzíva, nadpis, odrážka, úkol, odkaz, kód
   a tabulka. Lišta stojí pořád na svém místě; když nejde psát do poznámky (klávesnice je ve
   stromu nebo v panelu, otevřený je pohled), jsou tlačítka jen tlumená a nereagují. Obě lišty i plovoucí lišta nad výběrem jdou vypnout v Nastavení → Moduly.
 - **Panely:** levý `Ctrl+Shift+B`, pravý `Ctrl+Shift+R`; rozdělení vpravo a dolů a zavření panelu
@@ -359,8 +363,11 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 - **Zkratky** se mění v sekci Zkratky nebo v `[keys]` (název akce = zkratka, např.
   `graph-view = "Ctrl+Shift+G"`, prázdný text akci odpojí). V sekci Zkratky jde zkratku nahrát:
   „Nahrát“ a stisk kombinace, `Esc` nahrávání zruší, `Backspace` akci odpojí. `F1` ukáže přehled všech zkratek.
-- **Téma:** AMOLED černá a zelená nebo Světlé, písma a barvy v sekci Vzhled (zapisuje se do
-  `.samar/theme.toml`); ruční úprava souboru se projeví živě.
+- **Téma:** Default (výchozí, světlé), Dark, Ocean, X, UFO (se září a hvězdami), AMOLED nebo
+  Podle systému, vybírané z dlaždic s náhledem barev; písma a barvy v sekci Vzhled (zapisuje se
+  do `.samar/theme.toml`); ruční úprava souboru se projeví živě.
+- **Omezit animace:** vypne animace rozhraní a pohyblivé efekty UFO; vypnutý pohyb v systému
+  platí i bez volby. Ve Vzhledu je i zpoždění bubliny a zda bublina ukazuje zkratku.
 - **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku, zalamování řádků a zpoždění
   automatického uložení. Po vypnutí **Zalamování řádků** (`[editor] wrap = false`) zůstanou dlouhé
   řádky, tabulky a bloky kódu na jednom řádku a editor roluje do strany: Shift+kolečko, vodorovný

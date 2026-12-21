@@ -1,0 +1,642 @@
+//! Levý panel (issue #300, ADR 0057): shora řada ikon sekcí, hlavička vaultu s výběrem,
+//! filtr souborů, připnuté položky, strom souborů s počty ve složkách, patička (Koš, složka
+//! vaultu) a úplně dole Nastavení.
+//!
+//! Ikona sekce vypnutého modulu v řadě není. Tlačítko skrytí panelu je vždy vidět: tady vlevo
+//! od Domů, při skrytém panelu na začátku lišty tabů (`view::tab_bar`).
+
+use std::hash::{Hash, Hasher};
+
+use iced::widget::{
+    Space, button, canvas, column, container, keyed_column, mouse_area, row, scrollable, stack,
+    text, text_input,
+};
+use iced::{Alignment, Color, Element, Length};
+
+use super::bars::PanelTab;
+use super::look::{LookMessage, Section};
+use super::modules::{CALENDAR, GRAPH, TASK_VIEWS};
+use super::{Area, Message, Samar, keys, tree};
+use crate::icons::{self, Icon};
+use crate::motion::{Appear, AppearStyle, Highlight};
+use crate::scenery::Beam;
+use crate::style;
+
+/// Strana čtvercové buňky ikony v řadě sekcí.
+pub(crate) const ICON_CELL: f32 = 32.0;
+/// Mezera mezi ikonami v řadě.
+const ICON_GAP: f32 = 2.0;
+/// Mezera pod řadou ikon; do ní ještě dosvítí tažný paprsek.
+const BEAM_DROP: f32 = 4.0;
+/// Vnitřní okraj panelu.
+const PANEL_PAD: f32 = 10.0;
+/// Nejvýš tolik výsledků filtru se vykreslí.
+const FILTER_LIMIT: usize = 200;
+
+/// Sekce v řadě ikon: sekce, ikona, popis a akce, jejíž zkratku bublina ukáže.
+const SECTIONS: [(Section, Icon, &str, &str); 6] = [
+    (Section::Home, Icon::Home, "Domů", "home"),
+    (Section::Search, Icon::Search, "Hledat", "search"),
+    (Section::Tasks, Icon::Tasks, "Úkoly", "tasks-view"),
+    (Section::Calendar, Icon::Calendar, "Kalendář", ""),
+    (Section::Graph, Icon::Graph, "Graf", "graph-view"),
+    (Section::Modules, Icon::Modules, "Moduly", ""),
+];
+
+/// Id pole „Filtrovat soubory…“.
+pub(crate) fn tree_filter_id() -> iced::widget::Id {
+    iced::widget::Id::new("tree-filter")
+}
+
+/// Vodorovný střed buňky v řadě ikon (0 = tlačítko skrytí panelu), pro tažný paprsek.
+pub(crate) fn icon_center(slot: usize) -> f32 {
+    slot as f32 * (ICON_CELL + ICON_GAP) + ICON_CELL / 2.0
+}
+
+/// Klíč řádku stromu: rozbalená složka dostane nové řádky s vlastním stavem (objeví se).
+fn row_key(path: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Název poznámky bez složky a přípony.
+fn note_name(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.strip_suffix(".md").unwrap_or(name)
+}
+
+impl Samar {
+    /// Má sekce ikonu? Sekce vypnutého modulu v řadě není (ADR 0009).
+    fn section_on(&self, section: Section) -> bool {
+        match section {
+            Section::Tasks => self.module_on(TASK_VIEWS),
+            Section::Calendar => self.module_on(CALENDAR),
+            Section::Graph => self.module_on(GRAPH),
+            Section::Home | Section::Search | Section::Modules => true,
+        }
+    }
+
+    /// Je sekce právě otevřená (aktivní tab nebo kalendář v pravém panelu)?
+    fn section_active(&self, section: Section) -> bool {
+        let Some(workspace) = &self.workspace else {
+            return false;
+        };
+        let path = workspace.tabs().active_path();
+        match section {
+            Section::Home => workspace.note().is_none() && path == Some(""),
+            Section::Tasks => path == Some(crate::workspace::TASKS_VIEW),
+            Section::Graph => path == Some(crate::workspace::GRAPH_VIEW),
+            Section::Calendar => {
+                self.side_panel_shown(Area::RightPanel) && self.panel_tab == PanelTab::Calendar
+            }
+            Section::Search | Section::Modules => false,
+        }
+    }
+
+    /// Čtvercová buňka s ikonou a podbarvením; `active` ji zvýrazní (u UFO záře).
+    fn icon_cell<'a>(
+        &'a self,
+        icon: Icon,
+        active: bool,
+        message: Message,
+        tip: String,
+        slot: Option<usize>,
+    ) -> Element<'a, Message> {
+        let c = &self.theme.colors;
+        let fg = style::color(if active { c.accent } else { c.fg });
+        let cell = container(icons::glyph(icon, fg, 18.0))
+            .center_x(Length::Fixed(ICON_CELL))
+            .center_y(Length::Fixed(ICON_CELL));
+        let style = if slot.is_some() {
+            self.section_style()
+        } else {
+            self.highlight_style(style::RADIUS_ROW)
+        };
+        let lit = Highlight::new(cell, active, style, self.look.short(), self.look.epoch);
+        let pressable = button(lit)
+            .padding(0)
+            .on_press(message)
+            .style(|_, _| button::Style::default());
+        // Najetí na ikonu sekce rozsvítí tažný paprsek (jen UFO s animacemi; jinak by každé
+        // najetí zbytečně překreslovalo).
+        let element: Element<'a, Message> = match slot.filter(|_| self.ufo_motion().beam) {
+            Some(slot) => mouse_area(pressable)
+                .on_enter(Message::Look(LookMessage::SectionHover(slot)))
+                .into(),
+            None => pressable.into(),
+        };
+        self.with_tip(element, tip)
+    }
+
+    /// Řada ikon: skrytí panelu, pak sekce zapnutých modulů.
+    fn section_row(&self) -> Element<'_, Message> {
+        let hide = if self.mobile.compact() {
+            Message::Drawer(None)
+        } else {
+            Message::ToggleSidePanel(Area::LeftPanel)
+        };
+        let mut icons = row![self.icon_cell(
+            Icon::PanelLeft,
+            false,
+            hide,
+            keys::tip(&self.keymap, "Skrýt panel", "toggle-left-panel"),
+            None,
+        )]
+        .spacing(ICON_GAP)
+        .align_y(Alignment::Center);
+        let mut slot = 0;
+        for (section, icon, label, action) in SECTIONS {
+            if !self.section_on(section) {
+                continue;
+            }
+            slot += 1;
+            let tip = if action.is_empty() {
+                label.to_owned()
+            } else {
+                keys::tip(&self.keymap, label, action)
+            };
+            icons = icons.push(self.icon_cell(
+                icon,
+                self.section_active(section),
+                Message::Look(LookMessage::Section(section)),
+                tip,
+                Some(slot),
+            ));
+        }
+        icons.into()
+    }
+
+    /// Malý nadpis skupiny (PŘIPNUTÉ, SOUBORY).
+    fn caption<'a>(&self, label: String) -> Element<'a, Message> {
+        let mut font = self.ui_font.font;
+        font.weight = iced::font::Weight::Semibold;
+        text(label)
+            .font(font)
+            .size(self.theme.font.size - 2.0)
+            .color(style::color(self.theme.colors.muted))
+            .into()
+    }
+
+    /// Plochý řádek s ikonou a textem (připnuté, výsledky filtru, patička).
+    fn icon_row<'a>(
+        &self,
+        icon: Icon,
+        label: String,
+        color: samar_theme::Rgba,
+        message: Message,
+    ) -> Element<'a, Message> {
+        let size = self.theme.font.size;
+        let theme = self.theme.clone();
+        button(
+            row![
+                icons::glyph(icon, style::color(self.theme.colors.muted), size.round()),
+                text(label)
+                    .font(self.ui_font.font)
+                    .size(size)
+                    .color(style::color(color)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([3, 6])
+        .width(Length::Fill)
+        .on_press(message)
+        .style(move |_, status| {
+            let mut style = style::flat_button(&theme, false, status);
+            if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                style.background = Some(style::color(theme.colors.selection).into());
+            }
+            style.border.radius = style::RADIUS_ROW.into();
+            style
+        })
+        .into()
+    }
+
+    /// Hlavička vaultu: název s výběrem vaultu (cíl pro přesun do kořene, pravé tlačítko =
+    /// menu), nová poznámka a nová složka.
+    fn vault_header(&self, name: String) -> Element<'_, Message> {
+        let c = &self.theme.colors;
+        let size = self.theme.font.size;
+        let dropping = self.drag.is_some() && self.hover.as_deref() == Some("");
+        let mut font = self.ui_font.font;
+        font.weight = iced::font::Weight::Bold;
+        let theme = self.theme.clone();
+        let picker = button(
+            row![
+                text(name)
+                    .font(font)
+                    .size(size + 2.0)
+                    .color(style::color(c.heading)),
+                icons::glyph(
+                    if self.look.vault_menu {
+                        Icon::ChevronDown
+                    } else {
+                        Icon::ChevronRight
+                    },
+                    style::color(c.muted),
+                    (size * 0.9).round(),
+                ),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding([4, 6])
+        .on_press(Message::Look(LookMessage::ToggleVaultMenu))
+        .style(move |_, status| {
+            let mut style = style::flat_button(&theme, false, status);
+            if dropping || matches!(status, button::Status::Hovered) {
+                style.background = Some(style::color(theme.colors.selection).into());
+            }
+            style.border.radius = style::RADIUS_CONTROL.into();
+            style
+        });
+        let picker = self.with_tip(picker, "Vybrat vault".to_owned());
+        let title = mouse_area(container(picker).width(Length::Fill))
+            .on_enter(Message::HoverEnter(String::new()))
+            .on_exit(Message::HoverLeave(String::new()))
+            .on_right_press(Message::ContextMenu(String::new()));
+        row![
+            title,
+            self.icon_cell(
+                Icon::NewNote,
+                false,
+                Message::NewEntry(true),
+                keys::tip(&self.keymap, "Nová poznámka", "new-note"),
+                None,
+            ),
+            self.icon_cell(
+                Icon::NewFolder,
+                false,
+                Message::NewEntry(false),
+                "Nová složka".to_owned(),
+                None,
+            ),
+        ]
+        .spacing(ICON_GAP)
+        .align_y(Alignment::Center)
+        .into()
+    }
+
+    /// Výběr vaultu pod hlavičkou: nedávné vaulty a otevření jiné složky.
+    fn vault_menu(&self) -> Element<'_, Message> {
+        let c = &self.theme.colors;
+        let current = self
+            .workspace
+            .as_ref()
+            .map(|workspace| workspace.vault().root().to_owned());
+        let mut list = column![].spacing(2);
+        for path in self.recent.paths() {
+            if current.as_deref() == Some(path.as_path()) {
+                continue;
+            }
+            let name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            list = list.push(self.icon_row(
+                Icon::FolderOpen,
+                name,
+                c.fg,
+                Message::OpenVault(path.clone()),
+            ));
+        }
+        if crate::dialogs::HAS_FOLDER_PICKER {
+            list = list.push(self.icon_row(
+                Icon::FolderOpen,
+                "Otevřít jinou složku…".to_owned(),
+                c.accent,
+                Message::PickVault,
+            ));
+        }
+        let theme = self.theme.clone();
+        let menu = container(list)
+            .padding(4)
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(style::color(theme.colors.bg).into()),
+                border: iced::Border {
+                    color: style::color(theme.colors.border),
+                    width: 1.0,
+                    radius: style::RADIUS_CONTROL.into(),
+                },
+                shadow: style::glow(&theme, 0.6),
+                ..container::Style::default()
+            });
+        Appear::new(
+            menu,
+            AppearStyle {
+                cover: None,
+                slide: 6.0,
+            },
+            self.look.short(),
+        )
+        .into()
+    }
+
+    /// Pole „Filtrovat soubory…“.
+    fn tree_filter(&self) -> Element<'_, Message> {
+        let theme = self.theme.clone();
+        text_input("Filtrovat soubory…", &self.look.filter)
+            .id(tree_filter_id())
+            .font(self.ui_font.font)
+            .size(self.theme.font.size)
+            .padding([5, 8])
+            .on_input(|filter| Message::Look(LookMessage::TreeFilter(filter)))
+            .style(move |_, status| style::field(&theme, status))
+            .into()
+    }
+
+    /// Připnuté položky (záložky vaultu).
+    fn pinned<'a>(&'a self, bookmarks: &'a [String]) -> Element<'a, Message> {
+        let mut list = column![self.caption("PŘIPNUTÉ".to_owned())].spacing(2);
+        for path in bookmarks {
+            list = list.push(self.icon_row(
+                Icon::Pin,
+                note_name(path).to_owned(),
+                self.theme.colors.fg,
+                Message::OpenNote(path.clone()),
+            ));
+        }
+        list.into()
+    }
+
+    /// Nadpis stromu: počet poznámek a přepínač řazení.
+    fn files_caption(&self, count: usize, sort: &str) -> Element<'_, Message> {
+        let theme = self.theme.clone();
+        let sort_button = button(
+            text(sort.to_owned())
+                .font(self.ui_font.font)
+                .size(self.theme.font.size - 2.0)
+                .color(style::color(self.theme.colors.muted)),
+        )
+        .padding([0, 4])
+        .on_press(Message::CycleSort)
+        .style(move |_, status| style::flat_button(&theme, false, status));
+        row![
+            self.caption(format!("SOUBORY · {count}")),
+            Space::new().width(Length::Fill),
+            self.with_tip(
+                sort_button,
+                format!("Řazení stromu: {sort} (kliknutím změnit)")
+            ),
+        ]
+        .align_y(Alignment::Center)
+        .into()
+    }
+
+    /// Strom souborů, nebo při vyplněném filtru seznam odpovídajících poznámek.
+    fn tree_list(&self) -> Element<'_, Message> {
+        let Some(workspace) = &self.workspace else {
+            return Space::new().into();
+        };
+        let theme = self.theme.clone();
+        let base = self.theme();
+        let content: Element<'_, Message> = if self.look.filter.trim().is_empty() {
+            let active = workspace.note().map(|note| note.relative());
+            let cover = style::color(self.theme.colors.surface);
+            let rows = workspace.rows().iter().map(|entry| {
+                let row = self.tree_row(entry, active == Some(entry.path.as_str()));
+                let row: Element<'_, Message> = Appear::new(
+                    row,
+                    AppearStyle {
+                        cover: Some(cover),
+                        slide: 4.0,
+                    },
+                    self.look.short(),
+                )
+                .into();
+                (row_key(&entry.path), row)
+            });
+            keyed_column(rows).into()
+        } else {
+            let found = crate::workspace::filter_notes(workspace.notes(), &self.look.filter);
+            let mut list = column![].spacing(1);
+            if found.is_empty() {
+                list = list.push(self.label("Nic neodpovídá.", self.theme.colors.muted));
+            }
+            for path in found.into_iter().take(FILTER_LIMIT) {
+                list = list.push(self.icon_row(
+                    Icon::Note,
+                    path.strip_suffix(".md").unwrap_or(path).to_owned(),
+                    self.theme.colors.fg,
+                    Message::OpenNote(path.to_owned()),
+                ));
+            }
+            list.into()
+        };
+        // Místo vpravo pro posuvník, aby nepřekryl počty ve složkách.
+        scrollable(container(content).padding(iced::Padding {
+            right: 12.0,
+            ..iced::Padding::ZERO
+        }))
+        .id(tree::tree_scroll_id())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_, status| style::scroll(&theme, &base, status))
+        .into()
+    }
+
+    /// Patička: Koš a otevření složky vaultu ve správci souborů.
+    fn panel_footer(&self) -> Element<'_, Message> {
+        let c = &self.theme.colors;
+        let mut footer = row![self.icon_row(
+            Icon::Trash,
+            "Koš".to_owned(),
+            c.fg,
+            Message::OpenDeletedView
+        )]
+        .spacing(4)
+        .align_y(Alignment::Center);
+        if crate::system::HAS_FILE_MANAGER {
+            let theme = self.theme.clone();
+            footer = footer.push(
+                button(
+                    text("Otevřít složku vaultu ›")
+                        .font(self.ui_font.font)
+                        .size(self.theme.font.size - 1.0)
+                        .color(style::color(c.muted)),
+                )
+                .padding([3, 6])
+                .on_press(Message::Look(LookMessage::OpenVaultFolder))
+                .style(move |_, status| style::flat_button(&theme, false, status)),
+            );
+        }
+        footer.into()
+    }
+
+    /// Nastavení úplně dole, samostatně pod čarou.
+    fn panel_settings(&self) -> Element<'_, Message> {
+        let line = style::color(self.theme.colors.border);
+        let settings = Message::Bar(super::touch_bar::BarAction::Settings);
+        let label = keys::tip(&self.keymap, "Nastavení", "settings");
+        let row = self.icon_row(
+            Icon::Settings,
+            "Nastavení".to_owned(),
+            self.theme.colors.fg,
+            settings,
+        );
+        column![
+            container(Space::new().height(1))
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(line.into()),
+                    ..container::Style::default()
+                }),
+            self.with_tip(row, label),
+        ]
+        .spacing(6)
+        .into()
+    }
+
+    /// Řada ikon s tažným paprskem (UFO): krátce vzplane pod ikonou, na kterou ukazatel najel.
+    /// Paprsek zůstane v pásu řady ikon a mezery pod ní, na hlavičku vaultu nedosáhne.
+    fn section_row_with_beam(&self) -> Element<'_, Message> {
+        let beam = Beam {
+            color: style::color(self.theme.colors.accent),
+            origin: self.look.beam.map_or(0.0, |(slot, _)| icon_center(slot)),
+            from: ICON_CELL / 2.0 + 7.0,
+            since: self
+                .look
+                .beam
+                .filter(|_| self.ufo_motion().beam)
+                .map(|(_, since)| since),
+        };
+        // Plátno je nahoře, ale ukazatel nezachytí, takže najetí na ikonu dál funguje.
+        stack![
+            column![self.section_row(), Space::new().height(BEAM_DROP)],
+            canvas(beam).width(Length::Fill).height(Length::Fill),
+        ]
+        .into()
+    }
+
+    /// Celý levý panel.
+    pub(crate) fn left_panel(&self) -> Element<'_, Message> {
+        let Some(workspace) = &self.workspace else {
+            return self.left_panel_without_vault();
+        };
+        let mut body = column![
+            self.vault_header(workspace.vault().name()),
+            if self.look.vault_menu {
+                self.vault_menu()
+            } else {
+                Space::new().height(Length::Shrink).into()
+            },
+            self.tree_filter(),
+        ]
+        .spacing(8);
+        if !workspace.bookmarks().is_empty() && self.look.filter.trim().is_empty() {
+            body = body.push(self.pinned(workspace.bookmarks()));
+        }
+        body = body
+            .push(self.files_caption(workspace.notes().len(), workspace.sort().label()))
+            .push(self.tree_list())
+            .push(self.panel_footer())
+            .push(self.panel_settings());
+        let content = column![
+            self.section_row_with_beam(),
+            container(body).padding([8, 0]),
+        ];
+        container(content)
+            .padding(PANEL_PAD)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+
+    /// Panel bez vaultu (úzké okno): otevření složky a nedávné vaulty.
+    fn left_panel_without_vault(&self) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        let mut body = column![self.label("Žádný vault", colors.muted)].spacing(4);
+        if crate::dialogs::HAS_FOLDER_PICKER {
+            body = body.push(self.link("Otevřít složku…".into(), true, Message::PickVault));
+        }
+        if !self.recent.paths().is_empty() {
+            body = body.push(self.label("Nedávné", colors.muted));
+            for path in self.recent.paths() {
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                );
+                body = body.push(self.link(name, false, Message::OpenVault(path.clone())));
+            }
+        }
+        container(body)
+            .padding(12)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+}
+
+/// Barva textu řádku stromu: aktivní nadpisovou barvou, jinak barvou z `.samar/tree.toml`.
+pub(crate) fn row_color(
+    theme: &samar_theme::Theme,
+    active: bool,
+    styled: Option<(u8, u8, u8)>,
+) -> Color {
+    match (active, styled) {
+        (true, _) => style::color(theme.colors.heading),
+        (false, Some((r, g, b))) => Color::from_rgb8(r, g, b),
+        (false, None) => style::color(theme.colors.fg),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::modules::ModuleToggle;
+    use crate::app::tests::{app, vault_dir};
+
+    #[test]
+    fn a_disabled_module_has_no_section_icon() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        assert!(app.section_on(Section::Graph));
+        let _ = app.update(Message::ToggleModule(ModuleToggle {
+            id: GRAPH,
+            enable: false,
+        }));
+        assert!(!app.section_on(Section::Graph));
+        assert!(app.section_on(Section::Home));
+    }
+
+    #[test]
+    fn home_section_opens_the_home_tab_and_modules_open_settings() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        let _ = app.update(Message::Look(LookMessage::Section(Section::Home)));
+        assert!(app.section_active(Section::Home));
+        let _ = app.update(Message::Look(LookMessage::Section(Section::Modules)));
+        assert!(app.settings.is_some());
+    }
+
+    #[test]
+    fn the_filter_narrows_the_tree_to_matching_notes() {
+        let dir = vault_dir(&[("Projekty/Samar.md", "x"), ("Deník.md", "y")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let workspace = app.workspace.as_ref().map(|w| w.notes().to_vec());
+        assert_eq!(workspace.map(|n| n.len()), Some(2));
+        let _ = app.update(Message::Look(LookMessage::TreeFilter("sam".into())));
+        let notes = app
+            .workspace
+            .as_ref()
+            .map(|w| crate::workspace::filter_notes(w.notes(), &app.look.filter).len());
+        assert_eq!(notes, Some(1));
+        assert_eq!(
+            app.workspace.as_ref().map(|w| w.note_count("Projekty")),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn beam_slots_sit_under_the_icons() {
+        assert!(icon_center(1) > icon_center(0));
+        assert!((icon_center(1) - icon_center(0) - (ICON_CELL + ICON_GAP)).abs() < 1e-3);
+        assert!((icon_center(0) - ICON_CELL / 2.0).abs() < 1e-3);
+    }
+}

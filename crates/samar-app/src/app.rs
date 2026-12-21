@@ -42,6 +42,7 @@ mod integrations;
 mod integrations_view;
 pub(crate) mod keys;
 mod links;
+pub(crate) mod look;
 mod maintenance;
 mod meta;
 mod meta_edit;
@@ -56,6 +57,7 @@ mod restore;
 mod scripts;
 mod settings;
 mod shifted;
+pub(crate) mod sidebar;
 mod spell;
 mod sync;
 mod table;
@@ -149,6 +151,8 @@ pub(crate) enum Message {
     LearnWord(String),
     /// Soubor tématu se změnil; chyba je text, aby zprávu šlo klonovat.
     ThemeReloaded(Result<samar_theme::Theme, String>),
+    /// Vzhled v pohybu: snímky animací, vzhled systému, řada ikon levého panelu (ADR 0057).
+    Look(look::LookMessage),
     /// Otevře dialog pro výběr složky vaultu.
     PickVault,
     VaultPicked(Option<PathBuf>),
@@ -642,6 +646,8 @@ pub(crate) struct Samar {
     saved_layout: Option<samar_core::VaultLayout>,
     /// Aktivní tab a počet tabů aktivní skupiny při posledním odrolování lišty tabů (UX-31).
     tab_snap: Option<(usize, usize)>,
+    /// Animace, volby bublin a efekty tématu (ADR 0057).
+    pub(crate) look: look::Look,
 }
 
 impl Samar {
@@ -653,6 +659,7 @@ impl Samar {
         let (mut app, _) = Self::with_theme_path(theme_path, "");
         app.theme_override = theme_env.is_some();
         app.global_config = samar_core::settings::global_config_path();
+        app.apply_look_settings();
 
         app.recent_path = RecentVaults::default_path();
         if let Some(Ok(mut recent)) = app.recent_path.as_deref().map(RecentVaults::load) {
@@ -673,7 +680,8 @@ impl Samar {
             Some(arg) => app.open_from_argument(Path::new(&arg)),
             None => app.open_last_vault(),
         };
-        (app, task)
+        let startup = app.look_startup();
+        (app, Task::batch([startup, task]))
     }
 
     /// Sestaví aplikaci bez vaultu; `text` je obsah odkládací plochy v editoru.
@@ -688,8 +696,8 @@ impl Samar {
             .map(samar_theme::Theme::load_or_default)
         {
             Some(Ok(theme)) => (theme, None),
-            Some(Err(error)) => (samar_theme::Theme::amoled(), Some(error.to_string())),
-            None => (samar_theme::Theme::amoled(), None),
+            Some(Err(error)) => (samar_theme::Theme::default(), Some(error.to_string())),
+            None => (samar_theme::Theme::default(), None),
         };
 
         let system_fonts = SystemFonts::load();
@@ -766,6 +774,7 @@ impl Samar {
             extensions: extensions::ExtensionState::default(),
             saved_layout: None,
             tab_snap: None,
+            look: look::Look::default(),
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
             find: None,
             completion: None,
@@ -839,6 +848,7 @@ impl Samar {
             Subscription::run_with((), rescue::signals),
             window::resize_events().map(|(_, size)| Message::WindowSized(size)),
         ];
+        subscriptions.extend(self.look_subscriptions());
         if let Some(path) = &self.theme_path {
             subscriptions.push(Subscription::run_with(path.clone(), watch_theme));
         }
@@ -1012,6 +1022,10 @@ impl Samar {
         ) {
             self.tab_snap = None;
         }
+        // Výběr vaultu v levém panelu se po volbě zavře.
+        if matches!(message, Message::OpenVault(_) | Message::PickVault) {
+            self.look.vault_menu = false;
+        }
         match message {
             Message::Resized(pane_grid::ResizeEvent { split, ratio }) => {
                 self.panes.resize(split, ratio);
@@ -1099,6 +1113,7 @@ impl Samar {
                 }
             }
             Message::ThemeReloaded(theme) => self.apply_theme(theme),
+            Message::Look(message) => return self.look_message(message),
             Message::PickVault => {
                 return Task::perform(pick_folder(), Message::VaultPicked);
             }
@@ -1506,9 +1521,10 @@ impl Samar {
                 {
                     editor.set_font(self.editor_font.font, size);
                 }
-                self.theme = theme;
+                // Text editoru má hned nové barvy, okolí se do nich prolne (ADR 0057).
+                let syntax = Some(style::syntax_colors(&theme, &self.formatting));
+                self.theme = self.fade_theme(theme);
                 self.theme_error = None;
-                let syntax = Some(style::syntax_colors(&self.theme, &self.formatting));
                 self.editor.set_syntax(syntax);
                 if let Some(editor) = self
                     .workspace
@@ -1944,6 +1960,7 @@ impl Samar {
         self.line_width = line_width;
         self.autosave.set_delay(autosave);
         self.set_editor_mode(mode);
+        self.apply_look_settings();
     }
 
     /// Načte zkratky vaultu; chyby v `[keys]` ohlásí upozorněním a platí výchozí zkratky.
@@ -2006,10 +2023,24 @@ impl Samar {
     /// Široké rozložení: levý panel | editor | pravý panel.
     fn wide_panes(&self) -> Element<'_, Message> {
         pane_grid(&self.panes, |_, area, _| {
-            pane_grid::Content::new(self.area_view(*area)).style(|_| style::panel(&self.theme))
+            // Ořez: při vysouvání panelu je obsah chvíli užší, než by se vešel.
+            let content = container(self.area_view(*area))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .clip(true);
+            let area = *area;
+            pane_grid::Content::new(content).style(move |_| match area {
+                Area::LeftPanel | Area::RightPanel => style::side_panel(&self.theme),
+                _ => style::panel(&self.theme),
+            })
         })
         .spacing(1)
-        .min_size(MIN_PANEL_WIDTH)
+        // Během vysouvání panel začíná na nulové šířce.
+        .min_size(if self.look.panel.is_some() {
+            0.0
+        } else {
+            MIN_PANEL_WIDTH
+        })
         .on_resize(SPLIT_GRAB_LEEWAY, Message::Resized)
         .style(|_| style::splits(&self.theme))
         .width(Length::Fill)
@@ -2023,20 +2054,18 @@ impl Samar {
         } else if self.workspace.is_none() {
             // Bez vaultu jen uvítání: boční panely a lišty by byly prázdné (UX-02).
             self.welcome_screen()
-        } else if self.toolbar_shown() || self.workspace.is_some() {
+        } else {
+            // Lišta úprav je s myší nad editorem (`view`), na dotykovém displeji velká dole.
             let edit_bar = if self.touch_ui() {
                 self.touch_edit_bar()
             } else {
-                self.edit_toolbar_view()
+                None
             };
             column![]
-                .push(self.toolbar_shown().then(|| self.toolbar_view()))
                 .push(self.wide_panes())
                 .push(edit_bar)
                 .height(Length::Fill)
                 .into()
-        } else {
-            self.wide_panes()
         };
         // Překryvné okno je vždy druhá vrstva nad panely: kořen stromu widgetů zůstává stejný,
         // takže otevření nabídky nebo palety nezahodí stav panelů (posun stromu, seznamů, UX-44).
@@ -2063,6 +2092,18 @@ impl Samar {
                 .as_ref()
                 .map(|dialog| self.task_dialog_view(dialog))
         };
+        // Nabídka nebo dialog při otevření krátce dojede na své místo (ADR 0057).
+        let overlay = overlay.map(|overlay| -> Element<'_, Message> {
+            crate::motion::Appear::new(
+                overlay,
+                crate::motion::AppearStyle {
+                    cover: None,
+                    slide: 8.0,
+                },
+                self.look.short(),
+            )
+            .into()
+        });
         stack![panes].push(overlay).into()
     }
 }
@@ -2235,7 +2276,11 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn app() -> Samar {
-        Samar::with_theme_path(None, "").0
+        let mut app = Samar::with_theme_path(None, "").0;
+        // Bez animací: panel se skryje hned a téma se nepřelívá, jako dřív (testy animací si
+        // je zapnou samy).
+        app.look.reduce_system = true;
+        app
     }
 
     fn type_text(app: &mut Samar, text: &str) {
