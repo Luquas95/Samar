@@ -2,10 +2,11 @@
 //!
 //! Crate nezná žádný UI framework: barvy jsou prosté RGBA bajty a o převod do konkrétního
 //! frameworku se stará `samar-app`. Formát souboru je popsán v `docs/DESIGN.md`, témata jako
-//! data (paleta rolí a volitelné efekty) v ADR 0057.
+//! data (paleta rolí, volitelné efekty a skin: sada ikon sekcí a ilustrace) v ADR 0057.
 
 mod color;
 mod palettes;
+mod skin;
 mod tags;
 mod watch;
 
@@ -16,7 +17,8 @@ use std::{fs, io};
 use serde::Deserialize;
 
 pub use color::{ParseColorError, Rgba};
-pub use palettes::{PRESETS, preset_colors, preset_effects};
+pub use palettes::{PRESETS, preset_colors, preset_effects, preset_skin};
+pub use skin::{ArtSlot, IconSet, Illustrations, SectionIcon, Skin};
 pub use tags::{MIN_CONTRAST, contrast_ratio, ensure_contrast, luminance, tag_color};
 pub use watch::{ThemeWatcher, watch};
 
@@ -204,6 +206,8 @@ pub struct Theme {
     pub highlight: Highlight,
     pub font: FontSettings,
     pub effects: Effects,
+    /// Sada ikon sekcí a ilustrace (jen UFO).
+    pub skin: Skin,
 }
 
 /// Má systém tmavý vzhled? Řídí předvolbu `system` (Podle systému); nastavuje ho aplikace
@@ -233,17 +237,20 @@ impl Theme {
         Some(Self {
             colors,
             effects: preset_effects(name),
+            skin: preset_skin(name),
             ..Self::default()
         })
     }
 
-    /// Prolnutí dvou témat (přepnutí tématu): barvy se mísí, písmo a efekty jsou z `other`.
+    /// Prolnutí dvou témat (přepnutí tématu): barvy se mísí, písmo, efekty a skin jsou
+    /// z `other`.
     pub fn blend(&self, other: &Self, t: f32) -> Self {
         Self {
             colors: self.colors.blend(&other.colors, t),
             highlight: other.highlight.clone(),
             font: other.font.clone(),
             effects: other.effects,
+            skin: other.skin,
         }
     }
 
@@ -421,6 +428,28 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn only_ufo_has_a_skin_and_the_file_can_switch_it_off() {
+        let ufo = Theme::from_toml("preset = \"ufo\"").unwrap();
+        assert_eq!(ufo.skin.icons, IconSet::Space);
+        assert_eq!(ufo.skin.illustrations, Illustrations::Ufo);
+        let plain =
+            Theme::from_toml("preset = \"ufo\"\n[skin]\nillustrations = \"none\"\n").unwrap();
+        assert_eq!(plain.skin.illustrations, Illustrations::None);
+        assert_eq!(plain.skin.icons, IconSet::Space);
+        let dark = Theme::from_toml("preset = \"dark\"\n[skin]\nicons = \"space\"\n").unwrap();
+        assert_eq!(dark.skin.icons, IconSet::Space);
+        for name in ["default", "dark", "ocean", "x", "amoled", "system"] {
+            assert_eq!(Theme::preset(name).unwrap().skin, Skin::default(), "{name}");
+        }
+        assert!(Theme::from_toml("[skin]\nicons = \"neznámá\"\n").is_err());
+        assert_eq!(
+            Theme::default().blend(&ufo, 0.1).skin,
+            ufo.skin,
+            "skin se při prolnutí nemísí"
+        );
     }
 
     #[test]

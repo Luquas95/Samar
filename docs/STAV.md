@@ -42,12 +42,32 @@ Aktuální ke **2026-12-21**, `main` = merge PR #301. Podrobnosti jsou vždy v i
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | přeskládaná na `main` po #276; sestavená a dvakrát ověřená na telefonu (Android 15), chyby z obou testů opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
+| `issue-303-ufo-skin-pc` | kreslený skin tématu UFO na počítači (#303, doplněk ADR 0057): vesmírné ikony sekcí (Phosphor), ilustrace v panelu, na Domů, v pravém panelu a v prázdných stavech, jen ve volném místě; podrobně v oddílu [Větev `issue-303-ufo-skin-pc`](#větev-issue-303-ufo-skin-pc) | `fmt`, `clippy` a testy viz PR; ruční test v headless Swayi proběhl |
 | `ux-desktop-zkratky` | výchozí zkratky kolidující se systémem (#288, UX-05) a zkratky s číslicemi na českém rozložení, podrobně v oddílu [Větev `ux-desktop-zkratky`](#větev-ux-desktop-zkratky) | z `main` po PR #295; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi (i s rozložením `cz`) proběhl; pushnuto, PR není |
 | `ux-desktop-davka-4` | pátá dávka (#288): zbylé nálezy UX-57 až UX-62 druhého auditu, odolnost vykreslení SVG (bezpečnostní revize PR #294) a průchod denní cestou, podrobně v oddílu [Větev `ux-desktop-davka-4`](#větev-ux-desktop-davka-4) | z `main` po PR #294; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR není |
 | `ux-desktop-davka-2` | třetí dávka oprav z UX auditu desktopu (#288) na `main` po PR #292, podrobně v oddílu [Větev `ux-desktop-davka-2`](#větev-ux-desktop-davka-2) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR není |
 | `issue-272-vykon-editoru` | zbylé body #272: rozbor stisku v odstavci o 20 000 znacích a paměť v klidu, podrobně v oddílu [Větev `issue-272-vykon-editoru`](#větev-issue-272-vykon-editoru) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a měření paměti v headless Swayi proběhly; nepushnuto, PR není |
 | `issue-281-embedy-desktop` | opravy embedů, hledání a rozdělení poznámky na desktopu (#281), podrobně v oddílu [Větev `issue-281-embedy-desktop`](#větev-issue-281-embedy-desktop) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test ve skutečném okně proběhl; nepushnuto, PR není |
 | `android-opravy-po-hloubkovem-testu` | jedna dávka oprav po závěrečném hloubkovém testu Androidu (#277, #278): zjednodušený editor velkých poznámek, historie verzí po přejmenování, řazení podle češtiny, bezpečné HTML ve čtení | sestaveno a ověřeno na telefonu (Android 15); podrobně v oddílu [Větev `android-opravy-po-hloubkovem-testu`](#větev-android-opravy-po-hloubkovem-testu) |
+
+## Větev `issue-303-ufo-skin-pc`
+
+Počítačová část #303 (kreslený skin tématu UFO), doplněk ADR 0057. Android dělá jiná větev.
+
+- **Hotové a ověřené v okně** (headless Sway, izolovaný `HOME`/`XDG_*`, kopie `fixtures/vault`
+  a malý vault se třemi poznámkami): skin jako data tématu (`[skin]`: `icons`, `illustrations`,
+  jen předvolba `ufo`), ikony sekcí Phosphor v řadě ikon, u připnutých a u Nastavení,
+  ilustrace v panelu pod stromem, obzor a malý talíř na Domů, talíř v prázdném domovském tabu,
+  mimozemšťan v pravém panelu u poznámky, v hledání bez výsledků a v prázdném koši. V malém
+  okně a pod dlouhým stromem ilustrace zmizí, obsah ani patička panelu se neořízne. Jiné téma
+  (Dark) skin nemá. „Omezit animace“: hvězdy stojí (dva snímky po 2 s jsou shodné), ilustrace
+  zůstanou. Snímky v `screenshots/303-*.png`.
+- **Neověřené:** výběr dvojnásobné hustoty na skutečném HiDPI monitoru (headless Sway má
+  měřítko 1; logika je v testu `art.rs`); skupina bez tabů (prázdný editor) v okně.
+- **Nehotové:** vznášení talíře (ilustrace jsou statické, pohyb není). Hvězdy jsou dál jen na
+  domovském tabu a vedle sloupce textu poznámky, ne v panelech.
+- **Známé, nesouvisí s #303:** v úzkém levém panelu (okno pod ~950 px) se popisek „Koš“
+  v patičce stlačí na nulu (stejně v ostatních tématech).
 
 ## Větev `issue-300-novy-vzhled-pc`
 

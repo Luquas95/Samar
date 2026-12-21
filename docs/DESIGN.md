@@ -74,7 +74,42 @@ Efekty má zapnuté jen UFO; v `theme.toml` jdou zapnout nebo vypnout u každéh
 | `glow` | zelená záře kolem aktivní ikony sekce, hlavních tlačítek, bublin a zapnutých přepínačů | zůstane (statická) |
 | `breathe` | záře aktivní ikony pomalu „dýchá“ | vypnuto |
 | `beam` | tažný paprsek: krátký kužel světla pod ikonou sekce při najetí a při vysunutí panelu; zůstane v pásu řady ikon, na hlavičku vaultu, filtr ani strom nedosáhne | vypnuto |
-| `stars` | hvězdy blikající v prázdných plochách (domovský tab, okraje vedle sloupce textu poznámky s omezenou šířkou řádku); nikdy pod textem poznámky | vypnuto |
+| `stars` | hvězdy blikající v prázdných plochách (domovský tab, okraje vedle sloupce textu poznámky s omezenou šířkou řádku); nikdy pod textem poznámky | zůstanou, neblikají |
+
+## Skin tématu (`[skin]`, #303)
+
+Skin má zapnutý jen UFO: vlastní ikony sekcí a kreslené ilustrace. Obojí jsou data tématu
+(`samar_theme::Skin`), kód kreslí podle místa, nikdy podle názvu tématu.
+
+| Klíč | Hodnoty | UFO | Ostatní |
+|---|---|---|---|
+| `icons` | `lucide`, `space` | `space` | `lucide` |
+| `illustrations` | `none`, `ufo` | `ufo` | `none` |
+
+**Ikony sekcí** (`icons = "space"`, sada Phosphor, řez regular, vyplněné obrysy v barvě textu):
+Domů `planet`, Hledat `binoculars`, Úkoly `rocket-launch`, Kalendář `moon-stars`, Graf `atom`,
+Moduly `flying-saucer`, připnuté `sparkle`, Nastavení `gear-six`. Ostatní ikony jsou dál
+Lucide; význam drží bublina s popisem (ADR 0056).
+
+**Ilustrace** (`illustrations = "ufo"`, PNG s průhledným pozadím v `assets/art/ufo/`, běžná
+a dvojnásobná hustota podle měřítka okna):
+
+| Místo (`ArtSlot`) | Obrázek | Kde |
+|---|---|---|
+| `PanelBottom` | `krajina-panel` | levý panel dole nad košem, na šířku panelu |
+| `HomeHorizon` | `krajina-pas` | domovský tab dole, na šířku tabu |
+| `HomeBadge` | `talir-maly` | vedle nadpisu Domů, výška řádku nadpisu |
+| `SidePanel` | `lupa` | pravý panel pod obsahem, jen u poznámky |
+| `EmptyHome` | `talir` | domovský tab bez nedávných poznámek a záložek, skupina bez tabů |
+| `EmptySearch` | `lupa` | hledání a rychlé otevření bez výsledků |
+| `EmptyTrash` | `kos` | prázdný koš (ani historie smazaných poznámek) |
+
+Pravidla:
+
+- Ilustrace je jen ve volném místě. Obsah dostane místo první a obrázek se ukáže, jen když se
+  do zbytku vejde celý; jinak není vidět (malé okno, dlouhý strom, dlouhý seznam). Nikdy se
+  neořezává, nezmenšuje pod svou velikost ani nekreslí pod text poznámky.
+- Ilustrace se nehýbou; „Omezit animace“ je nechá, jen hvězdy přestanou blikat.
 
 ## Písmo a ikony
 
@@ -83,7 +118,10 @@ Efekty má zapnuté jen UFO; v `theme.toml` jdou zapnout nebo vypnout u každéh
   V `theme.toml` jde nahradit libovolným nainstalovaným fontem; nenalezený font se nahradí
   Figtree. Bloky kódu a zkratky v bublinách mají neproporcionální písmo.
 - Ikony: **Lucide** (ISC) jako SVG v `crates/samar-app/assets/icons/lucide/`, kreslené obrysem
-  v barvě textu. Tučné, kurzíva a nadpis v liště úprav jsou písmena B, I, H.
+  v barvě textu. Tučné, kurzíva a nadpis v liště úprav jsou písmena B, I, H. Téma se skinem
+  (UFO) má ikony sekcí ze sady **Phosphor** (MIT, `assets/icons/phosphor/`), viz výše.
+- Přehled licencí přibalených souborů (písma, ikony, původ ilustrací) je v
+  [ADR 0008](adr/0008-licence.md).
 
 ## Pohyb (ADR 0057)
 
@@ -92,7 +130,8 @@ Efekty má zapnuté jen UFO; v `theme.toml` jdou zapnout nebo vypnout u každéh
   nový tab, otevření nabídky a dialogu, bublina.
 - Když se nic nehýbe, nic se nepřekresluje: snímky běží jen během animace.
 - **Omezit animace** (`appearance.reduce-motion`) vše vypne, změny jsou okamžité; stejně se chová
-  vypnutý pohyb v systému (GNOME `enable-animations = false`).
+  vypnutý pohyb v systému (GNOME `enable-animations = false`). Statická záře, hvězdy (bez
+  blikání) a ilustrace zůstanou.
 - Bublina s popisem (ADR 0056) se objeví po `appearance.tooltip-delay` ms (výchozí 450), zkratku
   ukazuje, dokud není vypnutá volba `appearance.tooltip-shortcuts`.
 
@@ -106,6 +145,9 @@ accent = "#A6FF3D"   # přepíše jen tuto barvu předvolby
 
 [effects]
 stars = false        # UFO bez hvězd
+
+[skin]
+illustrations = "none"   # UFO bez ilustrací, ikony sekcí zůstanou vesmírné
 
 [highlight]          # převzato z Highlightru; Ctrl+Alt+1..4 = green, orange, red, purple
 pink   = "#FFB8EBA6"
@@ -126,7 +168,7 @@ size   = 13
 
 Klíč `preset` vybere téma (`samar_theme::PRESETS`: `default`, `dark`, `ocean`, `x`, `ufo`,
 `amoled`, `system`; `light` je starý název pro `default`). Chybí-li, platí `default`. Hodnoty
-v `[colors]` a `[effects]` předvolbu přepíšou. Téma se při uložení souboru živě přenačte a barvy
+v `[colors]`, `[effects]` a `[skin]` předvolbu přepíšou. Téma se při uložení souboru živě přenačte a barvy
 se do nového tématu prolnou.
 
 ## Android

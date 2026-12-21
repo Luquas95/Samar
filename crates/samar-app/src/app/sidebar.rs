@@ -7,16 +7,19 @@
 
 use std::hash::{Hash, Hasher};
 
+use iced::alignment::Horizontal;
 use iced::widget::{
-    Space, button, canvas, column, container, keyed_column, mouse_area, row, scrollable, stack,
-    text, text_input,
+    Space, button, canvas, column, container, keyed_column, mouse_area, responsive, row,
+    scrollable, stack, text, text_input,
 };
 use iced::{Alignment, Color, Element, Length};
+use samar_theme::ArtSlot;
 
 use super::bars::PanelTab;
 use super::look::{LookMessage, Section};
 use super::modules::{CALENDAR, GRAPH, TASK_VIEWS};
 use super::{Area, Message, Samar, keys, tree};
+use crate::art::Fit;
 use crate::icons::{self, Icon};
 use crate::motion::{Appear, AppearStyle, Highlight};
 use crate::scenery::Beam;
@@ -105,7 +108,8 @@ impl Samar {
     ) -> Element<'a, Message> {
         let c = &self.theme.colors;
         let fg = style::color(if active { c.accent } else { c.fg });
-        let cell = container(icons::glyph(icon, fg, 18.0))
+        // Ikony sekcí podle sady tématu (UFO: vesmírné ikony Phosphor), ostatní Lucide.
+        let cell = container(icons::themed_glyph(icon, self.theme.skin.icons, fg, 18.0))
             .center_x(Length::Fixed(ICON_CELL))
             .center_y(Length::Fixed(ICON_CELL));
         let style = if slot.is_some() {
@@ -190,7 +194,12 @@ impl Samar {
         let theme = self.theme.clone();
         button(
             row![
-                icons::glyph(icon, style::color(self.theme.colors.muted), size.round()),
+                icons::themed_glyph(
+                    icon,
+                    self.theme.skin.icons,
+                    style::color(self.theme.colors.muted),
+                    size.round()
+                ),
                 text(label)
                     .font(self.ui_font.font)
                     .size(size)
@@ -385,8 +394,9 @@ impl Samar {
         .into()
     }
 
-    /// Strom souborů, nebo při vyplněném filtru seznam odpovídajících poznámek.
-    fn tree_list(&self) -> Element<'_, Message> {
+    /// Strom souborů, nebo při vyplněném filtru seznam odpovídajících poznámek. `height`
+    /// je `Fill`, nebo `Shrink`, když pod stromem může být ilustrace tématu (zbytek místa).
+    fn tree_list(&self, height: Length) -> Element<'_, Message> {
         let Some(workspace) = &self.workspace else {
             return Space::new().into();
         };
@@ -432,7 +442,7 @@ impl Samar {
         }))
         .id(tree::tree_scroll_id())
         .width(Length::Fill)
-        .height(Length::Fill)
+        .height(height)
         .style(move |_, status| style::scroll(&theme, &base, status))
         .into()
     }
@@ -528,11 +538,28 @@ impl Samar {
         if !workspace.bookmarks().is_empty() && self.look.filter.trim().is_empty() {
             body = body.push(self.pinned(workspace.bookmarks()));
         }
-        body = body
-            .push(self.files_caption(workspace.notes().len(), workspace.sort().label()))
-            .push(self.tree_list())
-            .push(self.panel_footer())
-            .push(self.panel_settings());
+        // Ilustrace tématu (UFO) jen ve volném místě pod stromem: strom dostane místo první
+        // a obrázek se ukáže, jen když se do zbytku vejde celý. Strom s ilustrací je uvnitř
+        // `responsive`, aby strom nepřebral místo patičce, která následuje (ta se rozloží
+        // dřív než plocha `Fill`).
+        let art = self.placed(
+            ArtSlot::PanelBottom,
+            Fit::Width { max: 480.0 },
+            Horizontal::Center,
+        );
+        body = body.push(self.files_caption(workspace.notes().len(), workspace.sort().label()));
+        body = match art {
+            Some(art) => body.push(responsive(move |_| {
+                column![
+                    self.tree_list(Length::Shrink),
+                    self.spare_art(None, Some(art))
+                ]
+                .spacing(8)
+                .into()
+            })),
+            None => body.push(self.tree_list(Length::Fill)),
+        };
+        body = body.push(self.panel_footer()).push(self.panel_settings());
         let content = column![
             self.section_row_with_beam(),
             container(body).padding([8, 0]),

@@ -387,11 +387,14 @@ v [DESIGN.md](DESIGN.md).
 
 - **Témata** (`samar-theme`): `Colors` s rolemi `bg`, `bars`, `surface`, `border`, `fg`,
   `heading`, `muted`, `accent`, `on_accent`, `selection`, `warning`, `error`; `Effects`
-  (`glow`, `breathe`, `beam`, `stars`). Palety předvoleb jsou v `palettes.rs`, `warning`
+  (`glow`, `breathe`, `beam`, `stars`); `Skin` (`icons`: `IconSet`, `illustrations`:
+  `Illustrations`) s názvy ikon sekcí (`SectionIcon`) a obrázků pro místa (`ArtSlot`). Palety předvoleb jsou v `palettes.rs`, `warning`
   a `error` se dopočítají na kontrast 4,5 : 1. Předvolba `system` čte `set_system_dark`, který
   nastavuje aplikace podle `iced::system::theme`.
 - **Písmo a ikony:** `fonts.rs` přibaluje Figtree (výchozí) a Liberation Sans (záloha).
-  `icons.rs` čte SVG Lucide (`assets/icons/lucide/`) přes `usvg` a kreslí obrysy na plátně.
+  `icons.rs` čte SVG Lucide (`assets/icons/lucide/`) přes `usvg` a kreslí obrysy na plátně;
+  ikony sekcí skinu (Phosphor, `assets/icons/phosphor/`) vyplňuje. `art.rs` přibaluje
+  ilustrace skinu (`assets/art/`) a prvkem `spare` je ukáže jen ve volném místě.
 - **Pohyb:** prvky v `motion.rs` (`Highlight` podbarvení aktivní položky, `Switch`, `Appear`
   objevení prvku), `bubble.rs` (bublina s popisem, ADR 0056) a `scenery.rs` (hvězdy a tažný
   paprsek UFO) si o snímky řeknou samy jen během animace (`request_redraw_at`). Aplikace
