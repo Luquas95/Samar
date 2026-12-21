@@ -57,7 +57,10 @@ import io.github.luquas95.samar.R
 import io.github.luquas95.samar.ui.common.hintOf
 import io.github.luquas95.samar.ui.shell.TopBarNavigation
 import io.github.luquas95.samar.ui.shell.samarTopBarColors
+import io.github.luquas95.samar.ui.theme.ArtLayout
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.SkinSpot
+import io.github.luquas95.samar.ui.theme.skinArt
 import io.github.luquas95.samar.ui.theme.Lucide
 import kotlinx.coroutines.launch
 
@@ -178,9 +181,30 @@ internal fun MessageState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     isError: Boolean = false,
+    art: SkinSpot? = null,
+) {
+    // Skin tématu (UFO): ilustrace nad zprávou a hvězdy, jen když se vejdou vedle textu.
+    val skin = art?.let { skinArt(it) }
+    if (skin == null) {
+        MessageBody(text, modifier.fillMaxSize(), detail, actionLabel, onAction, isError)
+    } else {
+        ArtLayout(hero = skin, modifier = modifier.fillMaxSize(), stars = true) {
+            MessageBody(text, Modifier, detail, actionLabel, onAction, isError)
+        }
+    }
+}
+
+@Composable
+private fun MessageBody(
+    text: String,
+    modifier: Modifier,
+    detail: String?,
+    actionLabel: String?,
+    onAction: (() -> Unit)?,
+    isError: Boolean,
 ) {
     Column(
-        modifier = modifier.fillMaxSize().padding(24.dp).semantics(mergeDescendants = true) {
+        modifier = modifier.padding(24.dp).semantics(mergeDescendants = true) {
             liveRegion = LiveRegionMode.Polite
         },
         verticalArrangement = Arrangement.Center,

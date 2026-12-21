@@ -109,7 +109,11 @@ import io.github.luquas95.samar.ui.theme.LocalMotion
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.MotionDurations
+import io.github.luquas95.samar.ui.theme.ArtLayout
+import io.github.luquas95.samar.ui.theme.ListFootArt
+import io.github.luquas95.samar.ui.theme.SkinSpot
 import io.github.luquas95.samar.ui.theme.Starfield
+import io.github.luquas95.samar.ui.theme.skinArt
 import io.github.luquas95.samar.ui.theme.themeGlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -245,45 +249,54 @@ fun FilesScreen(onNavigate: (Route) -> Unit) {
             if (!permission.granted) {
                 PermissionRequiredContent(permission)
             } else {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                // Skin tématu (UFO): talíř nad textem a krajina dole, jen když se vejdou vedle obsahu.
+                val hero = skinArt(SkinSpot.EMPTY_HOME)
+                ArtLayout(
+                    hero = hero,
+                    bandWide = skinArt(SkinSpot.HOME_BAND_WIDE),
+                    bandNarrow = skinArt(SkinSpot.HOME_BAND_NARROW),
+                    modifier = Modifier.fillMaxSize(),
                 ) {
-                    Icon(Lucide.House, contentDescription = null, tint = palette.muted, modifier = Modifier.size(40.dp))
-                    Text(
-                        text = stringResource(R.string.panel_home_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = palette.heading,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text = stringResource(R.string.panel_home_text),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.muted,
-                    )
-                    Spacer(Modifier.size(4.dp))
-                    Button(
-                        onClick = { viewModel.showNewNote() },
-                        enabled = state.hasVault,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.heightIn(min = TouchTarget).themeGlow(cornerRadius = 8.dp),
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                     ) {
-                        Icon(VaultIcons.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.vault_action_new_note))
-                    }
-                    OutlinedButton(
-                        onClick = { onNavigate(Route.QuickSwitch) },
-                        enabled = state.hasVault,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.heightIn(min = TouchTarget),
-                    ) {
-                        Text(stringResource(R.string.vault_nav_quick_switch))
-                    }
-                    if (panel != null && !panel.open) {
-                        TextButton(onClick = { panel.open = true }, modifier = Modifier.heightIn(min = TouchTarget)) {
-                            Text(stringResource(R.string.panel_show))
+                        if (hero == null) Icon(Lucide.House, contentDescription = null, tint = palette.muted, modifier = Modifier.size(40.dp))
+                        Text(
+                            text = stringResource(R.string.panel_home_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = palette.heading,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(
+                            text = stringResource(R.string.panel_home_text),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.muted,
+                        )
+                        Spacer(Modifier.size(4.dp))
+                        Button(
+                            onClick = { viewModel.showNewNote() },
+                            enabled = state.hasVault,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.heightIn(min = TouchTarget).themeGlow(cornerRadius = 8.dp),
+                        ) {
+                            Icon(VaultIcons.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.vault_action_new_note))
+                        }
+                        OutlinedButton(
+                            onClick = { onNavigate(Route.QuickSwitch) },
+                            enabled = state.hasVault,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.heightIn(min = TouchTarget),
+                        ) {
+                            Text(stringResource(R.string.vault_nav_quick_switch))
+                        }
+                        if (panel != null && !panel.open) {
+                            TextButton(onClick = { panel.open = true }, modifier = Modifier.heightIn(min = TouchTarget)) {
+                                Text(stringResource(R.string.panel_show))
+                            }
                         }
                     }
                 }
@@ -580,53 +593,57 @@ private fun TreeList(state: FilesUiState, viewModel: FilesViewModel) {
         if (visible.none { it.index == index + 1 && it.offset >= 0 && it.offset + it.size <= end }) listState.scrollToItem(index + 1)
     }
     val total = remember(state.entries) { totalNotes(state.entries) }
-    LazyColumn(modifier = Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 8.dp)) {
-        item(key = "files-header") {
-            Text(
-                text = stringResource(R.string.panel_files_header, total),
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.muted,
-                modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp).semantics { heading() },
-            )
-        }
-        if (state.warnings.isNotEmpty()) {
-            item(key = "warnings") {
-                ListItem(
-                    headlineContent = {
-                        Text(pluralStringResource(R.plurals.vault_warnings_banner, state.warnings.size, state.warnings.size))
-                    },
-                    leadingContent = { Icon(Lucide.TriangleAlert, contentDescription = null, tint = palette.warning) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier =
-                        Modifier
-                            .heightIn(min = TouchTarget)
-                            .clickable(onClickLabel = stringResource(R.string.vault_warnings_show)) { viewModel.showWarnings() },
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(modifier = Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 8.dp)) {
+            item(key = "files-header") {
+                Text(
+                    text = stringResource(R.string.panel_files_header, total),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.muted,
+                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp).semantics { heading() },
                 )
-                HorizontalDivider(color = palette.border)
+            }
+            if (state.warnings.isNotEmpty()) {
+                item(key = "warnings") {
+                    ListItem(
+                        headlineContent = {
+                            Text(pluralStringResource(R.plurals.vault_warnings_banner, state.warnings.size, state.warnings.size))
+                        },
+                        leadingContent = { Icon(Lucide.TriangleAlert, contentDescription = null, tint = palette.warning) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier =
+                            Modifier
+                                .heightIn(min = TouchTarget)
+                                .clickable(onClickLabel = stringResource(R.string.vault_warnings_show)) { viewModel.showWarnings() },
+                    )
+                    HorizontalDivider(color = palette.border)
+                }
+            }
+            // Stabilní klíč a jeden typ obsahu: při rolování se kompozice řádků znovu použijí.
+            items(state.entries, key = { it.path }, contentType = { TREE_ROW }) { entry ->
+                TreeRow(
+                    entry = entry,
+                    expanded = entry.path in state.expanded,
+                    active = entry.path == state.activeNote,
+                    labels = labels,
+                    onClick = { viewModel.openEntry(entry) },
+                    onLongClick = { viewModel.showEntryMenu(entry) },
+                    // Rozbalení složky: řádky plynule naběhnou a posunou se (bez animace při omezení).
+                    modifier =
+                        if (motion.reduced) {
+                            Modifier
+                        } else {
+                            Modifier.animateItem(
+                                fadeInSpec = motion.spec(MotionDurations.MEDIUM),
+                                placementSpec = motion.spec(MotionDurations.MEDIUM),
+                                fadeOutSpec = motion.spec(MotionDurations.SHORT),
+                            )
+                        },
+                )
             }
         }
-        // Stabilní klíč a jeden typ obsahu: při rolování se kompozice řádků znovu použijí.
-        items(state.entries, key = { it.path }, contentType = { TREE_ROW }) { entry ->
-            TreeRow(
-                entry = entry,
-                expanded = entry.path in state.expanded,
-                active = entry.path == state.activeNote,
-                labels = labels,
-                onClick = { viewModel.openEntry(entry) },
-                onLongClick = { viewModel.showEntryMenu(entry) },
-                // Rozbalení složky: řádky plynule naběhnou a posunou se (bez animace při omezení).
-                modifier =
-                    if (motion.reduced) {
-                        Modifier
-                    } else {
-                        Modifier.animateItem(
-                            fadeInSpec = motion.spec(MotionDurations.MEDIUM),
-                            placementSpec = motion.spec(MotionDurations.MEDIUM),
-                            fadeOutSpec = motion.spec(MotionDurations.SHORT),
-                        )
-                    },
-            )
-        }
+        // Skin tématu: krajina se zaparkovaným talířem, jen když je pod stromem volné místo.
+        ListFootArt(listState, SkinSpot.PANEL_FOOT)
     }
 }
 

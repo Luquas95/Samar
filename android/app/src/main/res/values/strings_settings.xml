@@ -146,6 +146,7 @@
     <string name="settings_about_licenses_desc">Samar a knihovny, ze kterých se skládá</string>
     <string name="settings_about_font_license">Licence písma Figtree</string>
     <string name="settings_about_icons_license">Licence ikon Lucide</string>
+    <string name="settings_about_phosphor_license">Licence ikon Phosphor</string>
     <string name="settings_about_license_missing">Text licence chybí v balíčku aplikace.</string>
     <string name="settings_license_samar">Samar</string>
     <string name="settings_license_samar_text">MIT nebo Apache-2.0, podle vaší volby</string>
@@ -158,6 +159,10 @@
     <string name="settings_license_font_text">SIL Open Font License 1.1</string>
     <string name="settings_license_icons">Ikony Lucide</string>
     <string name="settings_license_icons_text">ISC License (část ikon MIT, z projektu Feather)</string>
+    <string name="settings_license_phosphor">Ikony Phosphor (téma UFO)</string>
+    <string name="settings_license_phosphor_text">MIT License</string>
+    <string name="settings_license_art">Ilustrace tématu UFO</string>
+    <string name="settings_license_art_text">Součást projektu Samar (MIT nebo Apache-2.0). Vygenerované nástrojem pro návrh, pozadí odstraněné skriptem.</string>
 
     <!-- Vstup do synchronizace z Nastavení -->
     <string name="settings_sync_desc">Adresa serveru, přihlášení, běh na pozadí</string>

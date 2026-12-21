@@ -134,3 +134,7 @@ se do nového tématu prolnou.
 Aplikace pro Android (`android/`) má od #300 vlastní sadu témat: Default (výchozí), Dark, Ocean,
 X, UFO, AMOLED (barvy z tabulky výše) a Systém. Barvy jsou v `ui/theme/Color.kt`, popis
 v `android/PLAN.md`, oddíl „Nový vzhled, etapa 1“. Písmo je Figtree, ikony Lucide.
+
+Téma UFO má na Androidu kreslený skin (#303): ikony sekcí Phosphor (MIT) a ilustrace v panelu,
+na Domů a v prázdných stavech hledání a koše. Ilustrace dostanou jen místo, které obsah
+nepotřebuje, jinak se nezobrazí; popis v `android/PLAN.md`, oddíl „Kreslený skin UFO“.
