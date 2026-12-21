@@ -70,9 +70,11 @@ private val COMPONENTS =
         R.string.settings_license_androidx to R.string.settings_license_apache,
         R.string.settings_license_kotlin to R.string.settings_license_apache,
         R.string.settings_license_font to R.string.settings_license_font_text,
+        R.string.settings_license_icons to R.string.settings_license_icons_text,
     )
 
-private const val FONT_LICENSE_ASSET = "licenses/LICENSE-Liberation.txt"
+private const val FONT_LICENSE_ASSET = "licenses/LICENSE-Figtree.txt"
+private const val ICONS_LICENSE_ASSET = "licenses/LICENSE-Lucide.txt"
 
 /** Oddíl „O aplikaci“: verze aplikace a jádra, licence. */
 @Composable
@@ -90,6 +92,7 @@ internal fun AboutSection(header: Boolean = true) {
     }
     var licenses by rememberSaveable { mutableStateOf(false) }
     var fontLicense by rememberSaveable { mutableStateOf(false) }
+    var iconsLicense by rememberSaveable { mutableStateOf(false) }
 
     if (header) SectionHeader(stringResource(R.string.settings_section_about))
     InfoRow(
@@ -116,6 +119,11 @@ internal fun AboutSection(header: Boolean = true) {
         title = stringResource(R.string.settings_about_font_license),
         subtitle = stringResource(R.string.settings_license_font_text),
         onClick = { fontLicense = true },
+    )
+    ClickRow(
+        title = stringResource(R.string.settings_about_icons_license),
+        subtitle = stringResource(R.string.settings_license_icons_text),
+        onClick = { iconsLicense = true },
     )
 
     if (licenses) {
@@ -145,20 +153,23 @@ internal fun AboutSection(header: Boolean = true) {
         )
     }
     if (fontLicense) {
-        FontLicenseDialog(onDismiss = { fontLicense = false })
+        LicenseDialog(R.string.settings_about_font_license, FONT_LICENSE_ASSET, onDismiss = { fontLicense = false })
+    }
+    if (iconsLicense) {
+        LicenseDialog(R.string.settings_about_icons_license, ICONS_LICENSE_ASSET, onDismiss = { iconsLicense = false })
     }
 }
 
-/** Plný text licence písma (SIL OFL) z `assets/licenses`. */
+/** Plný text licence ([asset] z `assets/licenses`: písmo SIL OFL, ikony ISC). */
 @Composable
-private fun FontLicenseDialog(onDismiss: () -> Unit) {
+private fun LicenseDialog(title: Int, asset: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.6f).dp
-    val text by produceState<String?>(null, context) {
+    val text by produceState<String?>(null, context, asset) {
         value =
             withContext(Dispatchers.IO) {
                 try {
-                    context.assets.open(FONT_LICENSE_ASSET).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    context.assets.open(asset).bufferedReader(Charsets.UTF_8).use { it.readText() }
                 } catch (error: IOException) {
                     ""
                 }
@@ -168,7 +179,7 @@ private fun FontLicenseDialog(onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = stringResource(R.string.settings_about_font_license),
+                text = stringResource(title),
                 modifier = Modifier.semantics { heading() },
             )
         },

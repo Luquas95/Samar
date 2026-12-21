@@ -128,3 +128,9 @@ Klíč `preset` vybere téma (`samar_theme::PRESETS`: `default`, `dark`, `ocean`
 `amoled`, `system`; `light` je starý název pro `default`). Chybí-li, platí `default`. Hodnoty
 v `[colors]` a `[effects]` předvolbu přepíšou. Téma se při uložení souboru živě přenačte a barvy
 se do nového tématu prolnou.
+
+## Android
+
+Aplikace pro Android (`android/`) má od #300 vlastní sadu témat: Default (výchozí), Dark, Ocean,
+X, UFO, AMOLED (barvy z tabulky výše) a Systém. Barvy jsou v `ui/theme/Color.kt`, popis
+v `android/PLAN.md`, oddíl „Nový vzhled, etapa 1“. Písmo je Figtree, ikony Lucide.

@@ -15,10 +15,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Create
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.samarApp
+import io.github.luquas95.samar.ui.theme.Lucide
 
 /**
  * Obrazovka Vložit šablonu do poznámky [notePath]: výběr šablony, otázky šablony a vyplnění.
@@ -162,11 +159,11 @@ private fun TemplateList(state: InsertTemplateUiState, viewModel: InsertTemplate
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             singleLine = true,
             label = { Text(stringResource(R.string.tasks_template_filter)) },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            leadingIcon = { Icon(Lucide.Search, contentDescription = null) },
             trailingIcon = {
                 if (state.filter.isNotEmpty()) {
                     IconButton(onClick = { viewModel.setFilter("") }) {
-                        Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.tasks_search_clear))
+                        Icon(Lucide.X, contentDescription = stringResource(R.string.tasks_search_clear))
                     }
                 }
             },
@@ -183,7 +180,7 @@ private fun TemplateList(state: InsertTemplateUiState, viewModel: InsertTemplate
         items(visible, key = { it }) { name ->
             ListItem(
                 headlineContent = { Text(name) },
-                leadingContent = { Icon(Icons.Filled.Create, contentDescription = null) },
+                leadingContent = { Icon(Lucide.Pencil, contentDescription = null) },
                 modifier =
                     Modifier
                         .fillMaxWidth()

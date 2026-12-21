@@ -532,13 +532,16 @@ class FilesViewModelTest {
     }
 
     @Test
-    fun rootTabsFollowModules() {
-        assertEquals(RootTab.entries.toList(), RootTab.visible(null))
+    fun panelSectionsFollowModules() {
+        assertEquals(PanelSection.entries.toList(), PanelSection.visible(null))
         assertEquals(
-            listOf(RootTab.FILES, RootTab.SEARCH, RootTab.CALENDAR),
-            RootTab.visible(setOf("tasks", "calendar", "daily-notes")),
+            listOf(PanelSection.HOME, PanelSection.SEARCH, PanelSection.CALENDAR, PanelSection.MODULES),
+            PanelSection.visible(setOf("tasks", "calendar", "daily-notes")),
         )
-        assertEquals(listOf(RootTab.FILES, RootTab.SEARCH, RootTab.TASKS), RootTab.visible(setOf("tasks", "task-views")))
+        assertEquals(
+            listOf(PanelSection.HOME, PanelSection.SEARCH, PanelSection.TASKS, PanelSection.MODULES),
+            PanelSection.visible(setOf("tasks", "task-views")),
+        )
     }
 
     @Test

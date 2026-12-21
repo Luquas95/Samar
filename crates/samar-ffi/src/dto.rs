@@ -78,6 +78,9 @@ pub struct TreeEntryDto {
     pub depth: usize,
     /// `folder`, `note`, `document` (plátno, kresba, PDF, EPUB), `attachment` (obrázek, zvuk…).
     pub kind: String,
+    /// U složky počet poznámek v ní včetně podsložek, jinak chybí.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
 }
 
 /// `readNote()`.
@@ -233,6 +236,19 @@ pub struct LineInfo {
     pub callout: Option<String>,
     /// Jazyk bloku kódu u `fence-open`.
     pub code_language: Option<String>,
+}
+
+/// Barvy tématu aplikace pro diagramy Mermaid (`renderMermaid`, `readingHtml`). Barvy jsou ARGB
+/// z Kotlinu (`Color.toArgb()`), průhlednost se ignoruje.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagramThemeDto {
+    /// Tmavé téma (barvy řad z tmavé sady, jinak ze světlé).
+    pub dark: bool,
+    pub background: i32,
+    pub text: i32,
+    pub muted: i32,
+    pub accent: i32,
 }
 
 /// Blok, který mobil ukazuje jako obrázek (diagram Mermaid, blok matematiky).

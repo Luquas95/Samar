@@ -19,10 +19,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -60,6 +56,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.Task
 import io.github.luquas95.samar.samarApp
+import io.github.luquas95.samar.ui.theme.Lucide
 
 /** Šířka, od které se obrazovka dělí na panel voleb a seznam (tablet, telefon na šířku). */
 internal val WIDE_LAYOUT = 600.dp
@@ -120,7 +117,7 @@ fun TasksScreen(
                 onBack = onBack,
                 actions = {
                     IconButton(onClick = onOpenCalendar) {
-                        Icon(Icons.Filled.DateRange, contentDescription = stringResource(R.string.tasks_title_calendar))
+                        Icon(Lucide.Calendar, contentDescription = stringResource(R.string.tasks_title_calendar))
                     }
                 },
             )
@@ -259,11 +256,11 @@ private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mod
         singleLine = true,
         label = { Text(stringResource(R.string.tasks_search_label)) },
         placeholder = { Text(stringResource(R.string.tasks_search_placeholder)) },
-        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        leadingIcon = { Icon(Lucide.Search, contentDescription = null) },
         trailingIcon = {
             if (value.isNotEmpty()) {
                 IconButton(onClick = { onChange("") }) {
-                    Icon(Icons.Filled.Clear, contentDescription = stringResource(R.string.tasks_search_clear))
+                    Icon(Lucide.X, contentDescription = stringResource(R.string.tasks_search_clear))
                 }
             }
         },

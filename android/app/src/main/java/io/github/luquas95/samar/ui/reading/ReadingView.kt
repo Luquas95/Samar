@@ -21,6 +21,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.LocalThemePalette
+import io.github.luquas95.samar.ui.theme.diagramTheme
 
 /**
  * Režim čtení: vykreslená poznámka ve WebView. [html] = fragment z jádra (`readingHtml`),
@@ -41,7 +43,7 @@ fun ReadingView(
     modifier: Modifier = Modifier,
     baseUrl: String? = null,
 ) {
-    val palette = LocalSamarPalette.current
+    val palette = LocalThemePalette.current
     val colors = remember(palette) { ReadingColors.from(palette) }
     val background = palette.bg.toArgb()
     val description = stringResource(R.string.reading_description)

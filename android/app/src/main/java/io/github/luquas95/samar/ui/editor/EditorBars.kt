@@ -20,10 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.Lucide
 
 /**
  * Tlačítko lišty: ikona Material ([icon]), nebo značka [label] tam, kde vhodná ikona není
@@ -280,13 +277,13 @@ internal fun FindReplaceBar(
                 color = palette.muted,
             )
             IconButton(onClick = onPrevious, enabled = matchCount > 0) {
-                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.editor_find_prev))
+                Icon(Lucide.ChevronUp, contentDescription = stringResource(R.string.editor_find_prev))
             }
             IconButton(onClick = onNext, enabled = matchCount > 0) {
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.editor_find_next))
+                Icon(Lucide.ChevronDown, contentDescription = stringResource(R.string.editor_find_next))
             }
             IconButton(onClick = onClose) {
-                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.editor_find_close))
+                Icon(Lucide.X, contentDescription = stringResource(R.string.editor_find_close))
             }
         }
         Row(

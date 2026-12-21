@@ -1,6 +1,6 @@
 //! Vault: otevření, informace, index, strom a složky.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use samar_core::{DocumentKind, SortMode};
 use samar_index::Index;
@@ -70,9 +70,19 @@ pub fn tree(state: &VaultState, expanded: Vec<String>, sort: &str) -> FfiResult<
     };
     let expanded: HashSet<String> = expanded.into_iter().collect();
     let rows = state.vault.tree(&expanded, sort)?;
+    // Počty poznámek ve složkách jen tehdy, když strom nějakou složku ukazuje.
+    let notes = if rows.iter().any(|row| row.is_dir) {
+        state.vault.list_notes()?
+    } else {
+        Vec::new()
+    };
+    let counts = note_counts(&notes);
     Ok(rows
         .into_iter()
         .map(|row| {
+            let count = row
+                .is_dir
+                .then(|| counts.get(row.path.as_str()).copied().unwrap_or(0));
             let kind = if row.is_dir {
                 "folder"
             } else if row.path.to_lowercase().ends_with(".md") {
@@ -87,9 +97,23 @@ pub fn tree(state: &VaultState, expanded: Vec<String>, sort: &str) -> FfiResult<
                 name: row.name,
                 depth: row.depth,
                 kind: kind.to_owned(),
+                count,
             }
         })
         .collect())
+}
+
+/// Počet poznámek v každé složce včetně podsložek (cesty relativní k vaultu, oddělovač `/`).
+fn note_counts(notes: &[String]) -> HashMap<&str, usize> {
+    let mut counts = HashMap::new();
+    for note in notes {
+        let mut rest = note.as_str();
+        while let Some(slash) = rest.rfind('/') {
+            rest = &rest[..slash];
+            *counts.entry(rest).or_insert(0) += 1;
+        }
+    }
+    counts
 }
 
 /// `listFolders()`: všechny složky (bez kořene), řazené podle názvu.
@@ -119,7 +143,18 @@ mod tests {
                 ("obr.png", "attachment"),
             ]
         );
+        assert_eq!(rows[0].count, Some(1));
+        assert_eq!(rows[1].count, None);
         assert!(tree(&vault.state, Vec::new(), "nahodne").is_err());
+    }
+
+    #[test]
+    fn folder_counts_include_subfolders() {
+        let notes = ["a/b/c.md", "a/d.md", "e.md"].map(String::from);
+        let counts = note_counts(&notes);
+        assert_eq!(counts.get("a"), Some(&2));
+        assert_eq!(counts.get("a/b"), Some(&1));
+        assert_eq!(counts.get("e.md"), None);
     }
 
     #[test]

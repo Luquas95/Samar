@@ -16,8 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -51,6 +49,7 @@ import io.github.luquas95.samar.core.DiffKind
 import io.github.luquas95.samar.core.DiffLine
 import io.github.luquas95.samar.core.NoteVersion
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.SamarPalette
 
 /**
@@ -87,7 +86,7 @@ internal fun HistoryScreen(
         actions = {
             if (detail == null) {
                 IconButton(onClick = viewModel::reload) {
-                    Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.maintenance_refresh))
+                    Icon(Lucide.RefreshCw, contentDescription = stringResource(R.string.maintenance_refresh))
                 }
             }
         },

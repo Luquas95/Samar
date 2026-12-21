@@ -27,10 +27,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -75,6 +71,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.Lucide
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -124,7 +121,7 @@ fun CalendarScreen(
                         Text(stringResource(R.string.tasks_calendar_go_today))
                     }
                     IconButton(onClick = onOpenTasks) {
-                        Icon(Icons.AutoMirrored.Filled.List, contentDescription = stringResource(R.string.tasks_title))
+                        Icon(Lucide.List, contentDescription = stringResource(R.string.tasks_title))
                     }
                 },
             )
@@ -229,7 +226,7 @@ private fun MonthHeader(state: CalendarUiState, viewModel: CalendarViewModel) {
     ) {
         IconButton(onClick = viewModel::previousMonth) {
             Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                Lucide.ChevronLeft,
                 contentDescription = stringResource(R.string.tasks_calendar_previous_month),
             )
         }
@@ -254,7 +251,7 @@ private fun MonthHeader(state: CalendarUiState, viewModel: CalendarViewModel) {
         }
         IconButton(onClick = viewModel::nextMonth) {
             Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                Lucide.ChevronRight,
                 contentDescription = stringResource(R.string.tasks_calendar_next_month),
             )
         }

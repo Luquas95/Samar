@@ -65,6 +65,21 @@ data class TreeEntry(
     val name: String,
     val depth: Int,
     val kind: EntryKind = EntryKind.UNKNOWN,
+    /** U složky počet poznámek v ní včetně podsložek, jinak `null`. */
+    val count: Int? = null,
+)
+
+/**
+ * Barvy tématu aplikace pro diagramy Mermaid (`renderMermaid`, `readingHtml`); ARGB
+ * (`Color.toArgb()`). [dark] vybírá tmavou nebo světlou sadu barev řad.
+ */
+@Serializable
+data class DiagramTheme(
+    val dark: Boolean,
+    val background: Int,
+    val text: Int,
+    val muted: Int,
+    val accent: Int,
 )
 
 // --- Poznámky -----------------------------------------------------------------------------------
