@@ -28,8 +28,11 @@ import androidx.compose.ui.unit.dp
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.ui.shell.TopBarNavigation
 import io.github.luquas95.samar.ui.shell.samarTopBarColors
+import io.github.luquas95.samar.ui.theme.ArtLayout
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.SkinSpot
+import io.github.luquas95.samar.ui.theme.skinArt
 
 /** Kostra obrazovky údržby: lišta s tlačítkem Zpět, akcemi a hláškami, oddělená čarou. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,10 +84,24 @@ internal fun CenteredInfo(
     action: String? = null,
     onAction: () -> Unit = {},
     modifier: Modifier = Modifier,
+    art: SkinSpot? = null,
 ) {
+    // Skin tématu (UFO): ilustrace nad zprávou a hvězdy, jen když se vejdou vedle textu.
+    val skin = art?.let { skinArt(it) }
+    if (skin == null) {
+        InfoBody(text, progress, action, onAction, modifier.fillMaxSize())
+    } else {
+        ArtLayout(hero = skin, modifier = modifier.fillMaxSize(), stars = true) {
+            InfoBody(text, progress, action, onAction, Modifier)
+        }
+    }
+}
+
+@Composable
+private fun InfoBody(text: String, progress: Boolean, action: String?, onAction: () -> Unit, modifier: Modifier) {
     val palette = LocalSamarPalette.current
     Column(
-        modifier = modifier.fillMaxSize().padding(24.dp),
+        modifier = modifier.padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

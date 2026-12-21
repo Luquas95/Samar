@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.SearchHit
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.SkinSpot
 
 /** Fulltextové hledání: výsledky s úryvkem, klepnutí otevře poznámku na řádku shody. */
 @Composable
@@ -137,6 +138,7 @@ private fun SearchBody(
             MessageState(
                 text = stringResource(R.string.search_search_no_results, state.query.trim()),
                 detail = stringResource(R.string.search_search_no_results_detail),
+                art = SkinSpot.EMPTY_SEARCH,
             )
         else -> {
             // Ruční obnova tahem dolů: srovná index s diskem a hledá znovu (dřív tlačítko v liště).

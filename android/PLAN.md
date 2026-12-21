@@ -643,6 +643,29 @@ Android část issue #300 (desktop řeší samostatná větev; ADR píše ona).
   jako `contentDescription`.
 - Chybí: Připnuté poznámky (Android ani jádro je nemají) a Graf (na Androidu není).
 
+## Kreslený skin UFO (2026-12-21, #303)
+
+Android část issue #303 (desktop a doplněk ADR 0057 řeší samostatná větev).
+
+- **Skin jako data**: `SamarPalette.skin` (`ui/theme/Skin.kt`) = sada ikon (`SkinIcon`) a ilustrací
+  (`SkinSpot`); má ho jen UFO (`UfoSkin`). Obrazovky se ptají na místo (`skinIcon`, `skinArt`),
+  ne na téma; bez skinu se kreslí jako dřív.
+- **Ikony sekcí** v UFO ze sady Phosphor 2.1.1 (MIT, váha regular): Domů `planet`, Hledat
+  `binoculars`, Úkoly `rocket-launch`, Kalendář `moon-stars`, Moduly `flying-saucer`, Nastavení
+  `gear-six`. Vector drawables `res/drawable/ic_phosphor_*.xml` vyrábí `android/tools/phosphor_icons.py`
+  ze souborů `assets/regular` repozitáře `phosphor-icons/core`. Graf a připnuté poznámky na Androidu
+  nejsou, proto `atom` a `sparkle` chybí.
+- **Ilustrace** (WebP v `res/drawable-nodpi`, celkem asi 150 kB): panel dole pod stromem
+  (`ufo_krajina_panel`), Domů talíř nad textem (`ufo_talir`, vznáší se) a krajina dole
+  (`ufo_krajina_pas` od šířky 600 dp, jinak `ufo_krajina_panel`), hledání bez výsledků
+  (`ufo_lupa`) a prázdný koš (`ufo_kos`), u obou prázdných stavů i hvězdy.
+- **Pravidlo místa** (`ui/theme/SkinViews.kt`): obsah se změří první, ilustrace dostane jen zbytek
+  (`planArt`, obrázek 96–220 dp, má přednost před pásem dole); v panelu je krajina jen tehdy,
+  když je pod poslední položkou stromu volné místo (`ListFootArt`). Co se nevejde, se ani nesloží.
+- „Omezit animace“ zastaví vznášení talíře, obrázky zůstanou.
+- Malý talíř u data v hlavičce Domů (`talir-maly`) a mimozemšťan v pravém panelu editoru nejsou:
+  Domů na Androidu zatím hlavičku s datem nemá (plocha je etapa 3) a editor pravý panel nemá.
+
 ## Funkce desktopu × Android
 
 Stav kódu na větvi k 2026-12-18. **Hotovo** = funkce je v aplikaci pro Android; položky

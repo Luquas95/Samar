@@ -73,6 +73,8 @@ import io.github.luquas95.samar.ui.theme.LocalMotion
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.MotionDurations
+import io.github.luquas95.samar.ui.theme.SkinIcon
+import io.github.luquas95.samar.ui.theme.skinIcon
 import io.github.luquas95.samar.ui.theme.themeGlow
 import io.github.luquas95.samar.ui.theme.tractorBeam
 import io.github.luquas95.samar.ui.vault.PanelSection
@@ -322,7 +324,7 @@ private fun SectionIcon(
                             onClick = onClick,
                         ).semantics { contentDescription = label },
             ) {
-                Icon(section.icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+                Icon(skinIcon(section.skinIcon, section.icon), contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
             }
         }
     }
@@ -345,7 +347,7 @@ fun PanelFooter(onTrash: () -> Unit, onOpenFolder: () -> Unit, onSettings: () ->
     }
     HorizontalDivider(color = palette.border)
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        HintIconButton(icon = Lucide.Settings, label = stringResource(R.string.vault_nav_settings), onClick = onSettings)
+        HintIconButton(icon = skinIcon(SkinIcon.SETTINGS, Lucide.Settings), label = stringResource(R.string.vault_nav_settings), onClick = onSettings)
         Spacer(Modifier.weight(1f))
     }
 }
