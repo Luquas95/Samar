@@ -1,10 +1,10 @@
-//! Lišta nástrojů a editační lišta v širokém okně (#205): navigace, režim editoru, rozdělení
-//! a panely nahoře, formátování pod editorem. Na dotykovém zařízení mají tlačítka plochu pro
-//! prst ([`TOUCH_TARGET`]), s myší jsou kompaktní a mají nápovědu se zkratkou.
+//! Ovládání v širokém okně (#205, #300): režim editoru, rozdělení a pravý panel na konci
+//! lišty tabů, formátování pod taby. Na dotykovém zařízení mají tlačítka plochu pro prst
+//! ([`TOUCH_TARGET`]), s myší jsou kompaktní a mají bublinu s popisem a zkratkou.
 //!
 //! Obě lišty jsou vypínatelné moduly (ADR 0009): `toolbar` a `edit-toolbar`.
 
-use iced::widget::{Space, button, container, mouse_area, pane_grid, row, text, tooltip};
+use iced::widget::{Space, button, container, mouse_area, pane_grid, row, text};
 use iced::{Alignment, Element, Length, Task};
 use samar_core::EditorMode;
 
@@ -34,7 +34,7 @@ const EDIT_TOOLS: [(Face, BarAction, &str); 10] = [
     (Face::Icon(Icon::List), BarAction::List, "Odrážka"),
     (Face::Icon(Icon::Task), BarAction::Task, "Úkol"),
     (Face::Icon(Icon::Link), BarAction::Link, "Odkaz [[ ]]"),
-    (Face::Text("</>"), BarAction::Code, "Kód"),
+    (Face::Icon(Icon::Code), BarAction::Code, "Kód"),
     (Face::Icon(Icon::Table), BarAction::Table, "Vložit tabulku"),
 ];
 
@@ -86,7 +86,7 @@ impl Samar {
 
     /// Skryje nebo znovu ukáže levý či pravý panel.
     pub(super) fn toggle_side_panel(&mut self, area: Area) {
-        if area == Area::Editor {
+        if area == Area::Editor || self.panel_sliding() {
             return;
         }
         let shown = self
@@ -95,7 +95,10 @@ impl Samar {
             .find(|(_, a)| **a == area)
             .map(|(pane, _)| *pane);
         if let Some(pane) = shown {
-            let _ = self.panes.close(pane);
+            // S animacemi panel nejdřív zajede, zavře se po dojetí (`look`).
+            if !self.slide_out(area) {
+                let _ = self.panes.close(pane);
+            }
             return;
         }
         let Some(editor) = self
@@ -109,13 +112,21 @@ impl Samar {
         let Some((new, split)) = self.panes.split(pane_grid::Axis::Vertical, editor, area) else {
             return;
         };
-        if area == Area::LeftPanel {
+        let target = if area == Area::LeftPanel {
             // Nový panel vzniká vpravo od editoru; levý se s ním prohodí.
             self.panes.swap(new, editor);
-            self.panes.resize(split, LEFT_RATIO);
+            LEFT_RATIO
         } else {
-            self.panes.resize(split, EDITOR_RATIO);
-        }
+            EDITOR_RATIO
+        };
+        self.panes.resize(split, target);
+        let start = self.slide_in(area, target);
+        self.panes.resize(split, start);
+    }
+
+    /// Běží vysouvání nebo zasouvání panelu? Další přepnutí počká, až dojede.
+    fn panel_sliding(&self) -> bool {
+        self.look.panel.is_some()
     }
 
     /// Ukazovat lištu nástrojů v širokém okně?
@@ -211,7 +222,7 @@ impl Samar {
                     if matches!(status, button::Status::Hovered | button::Status::Pressed) {
                         style.background = Some(style::color(theme.colors.selection).into());
                     }
-                    style.border.radius = 4.0.into();
+                    style.border.radius = style::RADIUS_CONTROL.into();
                     style
                 })
                 .into()
@@ -219,28 +230,38 @@ impl Samar {
         self.with_tip(pressable, self.tool_tip(tip, action))
     }
 
-    /// Prvek s nápovědou pod ním (styl lišty nástrojů).
+    /// Prvek s bublinou s popisem (ADR 0056, 0057). Zkratka na konci popisu v závorce
+    /// („Hledat (Ctrl+Shift+F)“) se v bublině ukáže zvlášť písmem s pevnou šířkou.
     pub(crate) fn with_tip<'a>(
         &'a self,
         content: impl Into<Element<'a, Message>>,
         tip: String,
     ) -> Element<'a, Message> {
-        // Prst nemá „najetí“: nápověda by po klepnutí zůstala viset nad tlačítkem.
+        let (label, shortcut) = split_shortcut(&tip);
+        self.with_bubble(content, label.to_owned(), shortcut.map(str::to_owned))
+    }
+
+    /// Prvek s bublinou: popis a volitelná zkratka. Jediné místo, kde bubliny vznikají.
+    pub(crate) fn with_bubble<'a>(
+        &'a self,
+        content: impl Into<Element<'a, Message>>,
+        label: String,
+        shortcut: Option<String>,
+    ) -> Element<'a, Message> {
+        // Prst nemá „najetí“: bublina by po klepnutí zůstala viset nad tlačítkem.
         if self.touch_ui() {
             return content.into();
         }
-        tooltip(
+        let shortcut = shortcut.filter(|_| self.look.tip_shortcuts);
+        crate::bubble::Bubble::new(
             content,
-            container(
-                text(tip)
-                    .font(self.ui_font.font)
-                    .size(self.theme.font.size - 1.0),
-            )
-            .padding([3, 6])
-            .style(|_| tip_style(&self.theme)),
-            tooltip::Position::Bottom,
+            label,
+            shortcut,
+            self.ui_font.font,
+            self.theme.font.size - 1.0,
+            self.bubble_style(),
+            self.tip_timing(),
         )
-        .gap(4)
         .into()
     }
 
@@ -284,15 +305,19 @@ impl Samar {
                 border: iced::Border {
                     color: border,
                     width: 1.0,
-                    radius: 4.0.into(),
+                    radius: style::RADIUS_CONTROL.into(),
                 },
                 ..container::Style::default()
             })
             .into()
     }
 
-    /// Horní lišta v širokém okně.
-    pub(crate) fn toolbar_view(&self) -> Element<'_, Message> {
+    /// Ovládání na konci lišty tabů aktivní skupiny (modul `toolbar`): režim editoru,
+    /// rozdělení a pravý panel. Hledání, paleta, nová poznámka a Nastavení jsou v levém panelu.
+    pub(crate) fn tab_controls(&self) -> Option<Element<'_, Message>> {
+        if !self.toolbar_shown() || self.mobile.compact() {
+            return None;
+        }
         let split = self
             .workspace
             .as_ref()
@@ -301,37 +326,7 @@ impl Samar {
             .workspace
             .as_ref()
             .is_some_and(|workspace| workspace.note().is_some());
-        let mut bar = row![
-            self.tool_button(
-                Face::Icon(Icon::PanelLeft),
-                BarAction::Tree,
-                self.side_panel_shown(Area::LeftPanel),
-                "Levý panel",
-            ),
-            self.tool_button(Face::Icon(Icon::Back), BarAction::Back, false, "Zpět"),
-            self.tool_button(
-                Face::Icon(Icon::Forward),
-                BarAction::Forward,
-                false,
-                "Vpřed"
-            ),
-            self.tool_button(
-                Face::Icon(Icon::NewNote),
-                BarAction::NewNote,
-                false,
-                "Nová poznámka",
-            ),
-            self.tool_button(Face::Icon(Icon::Search), BarAction::Search, false, "Hledat"),
-            self.tool_button(
-                Face::Icon(Icon::Commands),
-                BarAction::Commands,
-                false,
-                "Paleta příkazů",
-            ),
-            Space::new().width(Length::Fill),
-        ]
-        .spacing(2)
-        .align_y(Alignment::Center);
+        let mut bar = row![].spacing(2).align_y(Alignment::Center);
         if note {
             bar = bar.push(self.mode_switch());
             bar = bar.push(Space::new().width(8));
@@ -357,24 +352,29 @@ impl Samar {
                 "Zavřít panel editoru",
             ));
         }
-        bar = bar
-            .push(self.tool_button(
-                Face::Icon(Icon::Settings),
-                BarAction::Settings,
-                false,
-                "Nastavení",
-            ))
-            .push(self.tool_button(
-                Face::Icon(Icon::PanelRight),
-                BarAction::Panel,
-                self.side_panel_shown(Area::RightPanel),
-                "Pravý panel",
-            ));
-        self.toolbar_frame(bar.into())
+        bar = bar.push(self.tool_button(
+            Face::Icon(Icon::PanelRight),
+            BarAction::Panel,
+            self.side_panel_shown(Area::RightPanel),
+            "Pravý panel",
+        ));
+        Some(bar.into())
     }
 
-    /// Editační lišta pod editorem v širokém okně. Stojí pořád na svém místě, aby se rozložení
-    /// pod ní (stavový řádek) neposouvalo; když nejde psát do otevřené poznámky (fokus ve
+    /// Tlačítko skrytí a ukázání levého panelu (je vždy vidět: v panelu vlevo od Domů, při
+    /// skrytém panelu na začátku lišty tabů).
+    pub(crate) fn left_panel_toggle(&self) -> Element<'_, Message> {
+        let shown = self.side_panel_shown(Area::LeftPanel) && !self.panel_closing(Area::LeftPanel);
+        let tip = if shown {
+            "Skrýt panel"
+        } else {
+            "Ukázat panel"
+        };
+        self.tool_button(Face::Icon(Icon::PanelLeft), BarAction::Tree, false, tip)
+    }
+
+    /// Editační lišta pod taby aktivní skupiny v širokém okně. Stojí pořád na svém místě, aby se
+    /// editor pod ní neposouval; když nejde psát do otevřené poznámky (fokus ve
     /// stromu, panelu, pohled místo poznámky), jsou tlačítka jen neaktivní (UX-60).
     pub(crate) fn edit_toolbar_view(&self) -> Option<Element<'_, Message>> {
         if !self.module_on(EDIT_TOOLBAR) || self.workspace.is_none() {
@@ -397,7 +397,7 @@ impl Samar {
 
     fn toolbar_frame<'a>(&self, content: Element<'a, Message>) -> Element<'a, Message> {
         let border = style::color(self.theme.colors.border);
-        let background = style::color(self.theme.colors.bg);
+        let background = style::color(self.theme.colors.bars);
         container(content)
             .padding([2, 6])
             .width(Length::Fill)
@@ -405,7 +405,7 @@ impl Samar {
                 background: Some(background.into()),
                 border: iced::Border {
                     color: border,
-                    width: 1.0,
+                    width: 0.0,
                     radius: 0.0.into(),
                 },
                 ..container::Style::default()
@@ -467,16 +467,28 @@ fn as_task(body: &str) -> String {
     format!("{indent}- [ ] {text}")
 }
 
-fn tip_style(theme: &samar_theme::Theme) -> container::Style {
-    container::Style {
-        background: Some(style::color(theme.colors.bg).into()),
-        text_color: Some(style::color(theme.colors.fg)),
-        border: iced::Border {
-            color: style::color(theme.colors.border),
-            width: 1.0,
-            radius: 4.0.into(),
-        },
-        ..container::Style::default()
+/// Rozdělí popis „Akce (Ctrl+X)“ na popis a zkratku. Závorka, která zkratkou není
+/// („Řazení stromu: název (kliknutím změnit)“), zůstane součástí popisu.
+fn split_shortcut(tip: &str) -> (&str, Option<&str>) {
+    let Some(inner) = tip.strip_suffix(')') else {
+        return (tip, None);
+    };
+    let Some(open) = inner.rfind(" (") else {
+        return (tip, None);
+    };
+    let shortcut = &inner[open + 2..];
+    let is_key = |part: &str| {
+        matches!(
+            part,
+            "Ctrl" | "Alt" | "Shift" | "Super" | "Esc" | "Enter" | "Tab"
+        ) || part
+            .strip_prefix('F')
+            .is_some_and(|number| number.parse::<u8>().is_ok())
+    };
+    if shortcut.split('+').any(is_key) {
+        (&inner[..open], Some(shortcut))
+    } else {
+        (tip, None)
     }
 }
 
@@ -484,7 +496,7 @@ fn segment_style(theme: &samar_theme::Theme, active: bool) -> container::Style {
     container::Style {
         background: active.then(|| style::color(theme.colors.accent).into()),
         border: iced::Border {
-            radius: 3.0.into(),
+            radius: style::RADIUS_CONTROL.into(),
             ..iced::Border::default()
         },
         ..container::Style::default()

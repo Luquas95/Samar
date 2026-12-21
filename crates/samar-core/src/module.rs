@@ -587,15 +587,14 @@ pub const BUILTIN: [Manifest; 48] = [
     builtin(
         ids::TOOLBAR,
         "Lišta nástrojů",
-        "Horní lišta: panely, historie, nová poznámka, hledání, příkazy, režim \
-                     editoru, rozdělení a nastavení.",
+        "Ovládání na konci lišty tabů: režim editoru, rozdělení a pravý panel.",
         &[],
     ),
     builtin(
         ids::EDIT_TOOLBAR,
         "Editační lišta",
-        "Lišta pod editorem: vrátit, znovu, tučně, kurzíva, nadpis, odrážka, úkol, \
-                     odkaz, kód a tabulka (na dotykovém zařízení i schránka).",
+        "Lišta pod taby (na dotykovém zařízení dole): vrátit, znovu, tučně, kurzíva, \
+                     nadpis, odrážka, úkol, odkaz, kód a tabulka (na dotyku i schránka).",
         &[],
     ),
     builtin(

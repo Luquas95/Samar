@@ -39,3 +39,15 @@ permisivní, nebo mají permisivní variantu, a s MIT OR Apache-2.0 jsou slučit
   používají ve variantě Apache-2.0 nebo MIT.
 
 Nová závislost s jinou licencí se posuzuje předem (viz `CLAUDE.md`).
+
+## Doplněk 2026-12-21: přibalená písma a ikony
+
+Aplikace přibaluje soubory s vlastní licencí; text licence leží vždy vedle nich:
+
+- **Liberation Sans** (SIL OFL 1.1), `crates/samar-app/assets/fonts/LICENSE-Liberation.txt`.
+- **Figtree** (SIL OFL 1.1), `crates/samar-app/assets/fonts/LICENSE-Figtree.txt` (ADR 0057).
+- **Lucide** (ISC, ikony odvozené z Feather pod MIT),
+  `crates/samar-app/assets/icons/lucide/LICENSE-Lucide.txt` (ADR 0057).
+
+OFL dovoluje písmo přibalit k aplikaci pod jinou licencí, pokud se písmo samo neprodává a jeho
+licence se šíří s ním. ISC a MIT jsou s licencí projektu slučitelné.

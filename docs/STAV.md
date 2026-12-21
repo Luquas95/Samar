@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-20**, `main` = merge PR #294. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-21**, `main` = merge PR #294. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Co je na `main`
 
@@ -37,6 +37,7 @@ Aktuální ke **2026-12-20**, `main` = merge PR #294. Podrobnosti jsou vždy v i
 |---|---|---|
 | `android-editor-nad-edittext` | editor Androidu nad platformním `EditText` pro všechny poznámky, zvýraznění jen viditelné části (ADR 0055, #284, #277); podrobně v `android/PLAN.md`, oddíl „Editor nad `EditText` pro všechny poznámky“ | Kotlin, `assembleDebug`, testy a lint prošly; ověřeno na telefonu včetně měření; otevřené: dlouhý odstavec nad cílem 12 ms, přístupnost pole, posuvník vlevo; nepushnuto, PR není |
 | `opravy-po-revizi` | opravy chyb z auditu a soulad dokumentace s kódem, podrobně v oddílu [Větev `opravy-po-revizi`](#větev-opravy-po-revizi) | přeloženo; `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
+| `issue-300-novy-vzhled-pc` | nový vzhled na počítači, etapa 1 (#300, ADR 0057): sedm témat jako data, výběr tématu z dlaždic, Figtree a ikony Lucide, jeden levý panel s řadou ikon, animace a „Omezit animace“, efekty UFO, bubliny přes společný prvek; podrobně v oddílu [Větev `issue-300-novy-vzhled-pc`](#větev-issue-300-novy-vzhled-pc) | `fmt`, `clippy` a testy prošly; ruční test ve skutečném okně viz oddíl; PR otevřený |
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | přeskládaná na `main` po #276; sestavená a dvakrát ověřená na telefonu (Android 15), chyby z obou testů opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
@@ -46,6 +47,26 @@ Aktuální ke **2026-12-20**, `main` = merge PR #294. Podrobnosti jsou vždy v i
 | `issue-272-vykon-editoru` | zbylé body #272: rozbor stisku v odstavci o 20 000 znacích a paměť v klidu, podrobně v oddílu [Větev `issue-272-vykon-editoru`](#větev-issue-272-vykon-editoru) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a měření paměti v headless Swayi proběhly; nepushnuto, PR není |
 | `issue-281-embedy-desktop` | opravy embedů, hledání a rozdělení poznámky na desktopu (#281), podrobně v oddílu [Větev `issue-281-embedy-desktop`](#větev-issue-281-embedy-desktop) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test ve skutečném okně proběhl; nepushnuto, PR není |
 | `android-opravy-po-hloubkovem-testu` | jedna dávka oprav po závěrečném hloubkovém testu Androidu (#277, #278): zjednodušený editor velkých poznámek, historie verzí po přejmenování, řazení podle češtiny, bezpečné HTML ve čtení | sestaveno a ověřeno na telefonu (Android 15); podrobně v oddílu [Větev `android-opravy-po-hloubkovem-testu`](#větev-android-opravy-po-hloubkovem-testu) |
+
+## Větev `issue-300-novy-vzhled-pc`
+
+Počítačová část #300 (etapa 1 nového vzhledu), ADR 0057. Android dělá jiná větev.
+
+- **Hotové a ověřené v okně** (headless Sway, izolovaný `HOME`/`XDG_*`, kopie `fixtures/vault`):
+  sedm témat (Default výchozí, Dark, Ocean, X, UFO, AMOLED beze změny, Podle systému), výběr
+  tématu z dlaždic s náhledem barev (Nastavení → Vzhled), prolnutí barev při změně, Figtree
+  a ikony Lucide, levý panel (řada ikon, hlavička vaultu, filtr, připnuté, strom s počty,
+  Koš, Otevřít složku vaultu, Nastavení dole), tlačítko skrytého panelu na začátku lišty tabů,
+  vysouvání panelu (mezisnímek po 40 ms), bubliny se zkratkou písmem s pevnou šířkou, efekty
+  UFO (záře, paprsek, hvězdy na domovském tabu) a „Omezit animace“ (panel zmizí hned, zůstane
+  jen statická záře). Snímky jsou v `screenshots/300-*.png`.
+- **Neověřené v okně:** dýchání záře (je vidět jen v čase), změna vzhledu systému za běhu
+  (headless Sway hlásí tmavý vzhled, Podle systému tedy ukazuje Dark), čtení GNOME
+  `enable-animations` (v sezení není GNOME), výběr vaultu z hlavičky s víc nedávnými vaulty
+  (izolované prostředí zná jen jeden; filtr souborů a nabídka „Otevřít jinou složku…“ ověřené).
+- **Nehotové:** animace zavření tabu a dialogu (prvek zmizí hned); export HTML/PDF má dál
+  vlastní papírový vzhled. Zkratka skrytí panelu zůstala Ctrl+Shift+B (Ctrl+B je tučné písmo).
+- **Pozor:** bez `preset` v `theme.toml` je teď téma Default, ne AMOLED.
 
 ## Větev `ux-desktop-zkratky`
 

@@ -1,4 +1,5 @@
-//! Výběr fontů z tématu: vestavěný Liberation Sans, jinak font ze systému, jinak Liberation Sans.
+//! Výběr fontů z tématu: vestavěný Figtree (a Liberation Sans), jinak font ze systému, jinak
+//! Figtree.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -7,17 +8,31 @@ use iced::Font;
 use iced::advanced::graphics::text::cosmic_text::fontdb::Source;
 use iced::advanced::graphics::text::font_system;
 
-/// Výchozí font, který je součástí aplikace (Liberation Sans, licence SIL OFL).
-pub const DEFAULT_FAMILY: &str = "Liberation Sans";
+/// Výchozí font, který je součástí aplikace (Figtree, licence SIL OFL 1.1, ADR 0057).
+pub const DEFAULT_FAMILY: &str = samar_theme::DEFAULT_FONT;
 
-/// Vestavěné řezy Liberation Sans; licence je v `assets/fonts/LICENSE-Liberation.txt`.
-pub const BUNDLED: [&[u8]; 4] = [
+/// Dřívější výchozí font, zůstává přibalený pro starší `theme.toml` a pro znaky, které
+/// Figtree nemá.
+pub const FALLBACK_FAMILY: &str = "Liberation Sans";
+
+/// Vestavěné řezy Figtree (licence v `assets/fonts/LICENSE-Figtree.txt`) a Liberation Sans
+/// (`assets/fonts/LICENSE-Liberation.txt`).
+pub const BUNDLED: [&[u8]; 10] = [
+    include_bytes!("../assets/fonts/Figtree-Regular.ttf"),
+    include_bytes!("../assets/fonts/Figtree-Italic.ttf"),
+    include_bytes!("../assets/fonts/Figtree-Medium.ttf"),
+    include_bytes!("../assets/fonts/Figtree-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Figtree-Bold.ttf"),
+    include_bytes!("../assets/fonts/Figtree-BoldItalic.ttf"),
     include_bytes!("../assets/fonts/LiberationSans-Regular.ttf"),
     include_bytes!("../assets/fonts/LiberationSans-Bold.ttf"),
     include_bytes!("../assets/fonts/LiberationSans-Italic.ttf"),
     include_bytes!("../assets/fonts/LiberationSans-BoldItalic.ttf"),
 ];
 
+/// Počet řezů Figtree na začátku [`BUNDLED`].
+#[cfg(test)]
+const FIGTREE_FACES: usize = 6;
 /// Složka systémových písem Androidu (Roboto, Noto včetně symbolů a emoji).
 #[cfg(target_os = "android")]
 const ANDROID_FONTS: &str = "/system/fonts";
@@ -77,7 +92,7 @@ impl SystemFonts {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let db = system.raw().db_mut();
         // Vestavěné řezy se odkazují přímo na data v binárce. `FontSystem::load_font` z Icedu by
-        // je zkopíroval na haldu (`Cow::into_owned`, 1,6 MB), takže se přidají do databáze
+        // je zkopíroval na haldu (`Cow::into_owned`, 2 MB), takže se přidají do databáze
         // cosmic-textu přímo, a to jen jednou. Načítají se při startu, než se cokoli vysází.
         let loaded = db.faces().any(|face| {
             face.families
@@ -91,7 +106,7 @@ impl SystemFonts {
             }
         }
         // Na Androidu `load_system_fonts` nic nenajde a cosmic-text nemá záložní seznam, takže
-        // znaky mimo Liberation Sans (šipky, emoji úkolů) by byly prázdné obdélníky (#121).
+        // znaky mimo vestavěná písma (šipky, emoji úkolů) by byly prázdné obdélníky (#121).
         // Písma ze systému se jen namapují, nenačítají se celá do paměti.
         #[cfg(target_os = "android")]
         for path in android_font_files() {
@@ -108,6 +123,12 @@ impl SystemFonts {
         if family.eq_ignore_ascii_case(DEFAULT_FAMILY) {
             return Resolved {
                 font: default_font(),
+                found: true,
+            };
+        }
+        if family.eq_ignore_ascii_case(FALLBACK_FAMILY) {
+            return Resolved {
+                font: Font::with_name(FALLBACK_FAMILY),
                 found: true,
             };
         }
@@ -170,13 +191,16 @@ mod tests {
     }
 
     #[test]
-    fn bundled_default_is_always_found() {
+    fn bundled_fonts_are_always_found() {
         let fonts = SystemFonts {
             families: HashSet::new(),
         };
-        let resolved = fonts.resolve("liberation sans");
+        let resolved = fonts.resolve("figtree");
         assert!(resolved.found);
         assert_eq!(resolved.font, default_font());
+        let older = fonts.resolve("liberation sans");
+        assert!(older.found);
+        assert_eq!(older.font, Font::with_name(FALLBACK_FAMILY));
     }
 
     #[test]
@@ -184,6 +208,7 @@ mod tests {
         let fonts = SystemFonts::load();
         let _ = SystemFonts::load();
         assert!(fonts.resolve("Liberation Sans").found);
+        assert!(fonts.resolve("Figtree").found);
         // Rodina z databáze cosmic-textu (písmo ikon Icedu), bez ohledu na velikost písmen.
         assert!(fonts.resolve("ICED-ICONS").found);
         assert!(!fonts.resolve("Neexistující Font").found);
@@ -196,23 +221,29 @@ mod tests {
             .faces()
             .filter(|face| {
                 matches!(face.source, Source::Binary(_))
-                    && face.families.iter().any(|(name, _)| name == DEFAULT_FAMILY)
+                    && face
+                        .families
+                        .iter()
+                        .any(|(name, _)| name == DEFAULT_FAMILY || name == FALLBACK_FAMILY)
             })
             .count();
         assert_eq!(bundled, BUNDLED.len());
     }
 
     #[test]
-    fn bundled_fonts_are_valid_and_named_liberation_sans() {
+    fn bundled_fonts_are_valid_and_named_figtree_and_liberation_sans() {
         let mut db = Database::new();
         for bytes in BUNDLED {
             db.load_font_data(bytes.to_vec());
         }
         assert_eq!(db.faces().count(), BUNDLED.len());
-        assert!(
+        let named = |family: &str| {
             db.faces()
-                .all(|face| face.families.iter().any(|(name, _)| name == DEFAULT_FAMILY))
-        );
+                .filter(|face| face.families.iter().any(|(name, _)| name == family))
+                .count()
+        };
+        assert_eq!(named(DEFAULT_FAMILY), FIGTREE_FACES);
+        assert_eq!(named(FALLBACK_FAMILY), BUNDLED.len() - FIGTREE_FACES);
     }
 
     #[test]

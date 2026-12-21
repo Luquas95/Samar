@@ -60,6 +60,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0054](0054-linter-podle-markdownlint.md) | Linter podle markdownlint | Přijato |
 | [0055](0055-android-editor-nad-edittext.md) | Android: editor nad platformním `EditText` se zvýrazněním jen viditelné části | Navrženo |
 | [0056](0056-bubliny-s-popisem.md) | Bublina s popisem u každého ovládacího prvku | Přijato |
+| [0057](0057-temata-jako-data-pismo-ikony-pohyb.md) | Témata jako data, přibalené písmo a ikony, zásady pohybu | Navrženo |
 
 ## Jak přidat ADR
 

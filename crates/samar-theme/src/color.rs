@@ -20,6 +20,39 @@ impl Rgba {
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self::new(r, g, b, 0xff)
     }
+
+    /// Barva ze zápisu `0xRRGGBB` (palety vestavěných témat).
+    pub const fn hex(value: u32) -> Self {
+        Self::rgb((value >> 16) as u8, (value >> 8) as u8, value as u8)
+    }
+
+    /// Lineární smíšení po kanálech: `t` = 0 je `self`, 1 je `other` (mimo rozsah se ořízne).
+    pub fn mix(self, other: Self, t: f32) -> Self {
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let channel =
+            |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+        Self::new(
+            channel(self.r, other.r),
+            channel(self.g, other.g),
+            channel(self.b, other.b),
+            channel(self.a, other.a),
+        )
+    }
+}
+
+/// Zápis `#rrggbb`, s průhledností `#rrggbbaa` (jako v `theme.toml`).
+impl std::fmt::Display for Rgba {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "#{:02x}{:02x}{:02x}", self.r, self.g, self.b)?;
+        if self.a != 0xff {
+            write!(f, "{:02x}", self.a)?;
+        }
+        Ok(())
+    }
 }
 
 /// Barva není ve tvaru `#RRGGBB` nebo `#RRGGBBAA`.
@@ -62,6 +95,20 @@ mod tests {
     fn parses_rgb_and_rgba() {
         assert_eq!("#00ff00".parse(), Ok(Rgba::rgb(0, 0xff, 0)));
         assert_eq!("#FFB8EBA6".parse(), Ok(Rgba::new(0xff, 0xb8, 0xeb, 0xa6)));
+    }
+
+    #[test]
+    fn hex_display_and_mixing() {
+        assert_eq!(Rgba::hex(0x0a1b26), Rgba::rgb(0x0a, 0x1b, 0x26));
+        assert_eq!(Rgba::hex(0x0a1b26).to_string(), "#0a1b26");
+        assert_eq!(Rgba::new(1, 2, 3, 4).to_string(), "#01020304");
+        let black = Rgba::rgb(0, 0, 0);
+        let white = Rgba::rgb(255, 255, 255);
+        assert_eq!(black.mix(white, 0.0), black);
+        assert_eq!(black.mix(white, 1.0), white);
+        assert_eq!(black.mix(white, 0.5), Rgba::rgb(128, 128, 128));
+        assert_eq!(black.mix(white, 7.0), white);
+        assert_eq!(black.mix(white, f32::NAN), white);
     }
 
     #[test]
