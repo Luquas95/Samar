@@ -73,7 +73,7 @@ Efekty má zapnuté jen UFO; v `theme.toml` jdou zapnout nebo vypnout u každéh
 |---|---|---|
 | `glow` | zelená záře kolem aktivní ikony sekce, hlavních tlačítek, bublin a zapnutých přepínačů | zůstane (statická) |
 | `breathe` | záře aktivní ikony pomalu „dýchá“ | vypnuto |
-| `beam` | tažný paprsek: kužel světla pod ikonou sekce při najetí a při vysunutí panelu | vypnuto |
+| `beam` | tažný paprsek: krátký kužel světla pod ikonou sekce při najetí a při vysunutí panelu; zůstane v pásu řady ikon, na hlavičku vaultu, filtr ani strom nedosáhne | vypnuto |
 | `stars` | hvězdy blikající v prázdných plochách (domovský tab, okraje vedle sloupce textu poznámky s omezenou šířkou řádku); nikdy pod textem poznámky | vypnuto |
 
 ## Písmo a ikony

@@ -141,6 +141,8 @@ impl canvas::Program<Message> for Stars {
 pub(crate) struct Beam {
     pub color: Color,
     pub origin: f32,
+    /// Svislá poloha, odkud paprsek svítí (spodní okraj ikony); dolů sahá po okraj plátna.
+    pub from: f32,
     pub since: Option<Instant>,
 }
 
@@ -195,21 +197,22 @@ impl canvas::Program<Message> for Beam {
             return Vec::new();
         }
         let mut frame = Frame::new(renderer, bounds.size());
+        // Krátký úzký kužel jen pod ikonou: od jejího spodního okraje po okraj plátna.
+        let from = self.from.min(bounds.height);
         let top = 3.0;
-        // Úzký, jemný kužel: pod ikonou je vidět, text pod ním zůstane čitelný.
-        let bottom = 28.0 + bounds.height * 0.06;
+        let bottom = 3.0 + (bounds.height - from);
         let cone = Path::new(|b| {
-            b.move_to(Point::new(self.origin - top, 0.0));
-            b.line_to(Point::new(self.origin + top, 0.0));
+            b.move_to(Point::new(self.origin - top, from));
+            b.line_to(Point::new(self.origin + top, from));
             b.line_to(Point::new(self.origin + bottom, bounds.height));
             b.line_to(Point::new(self.origin - bottom, bounds.height));
             b.close();
         });
-        let light = gradient::Linear::new(Point::ORIGIN, Point::new(0.0, bounds.height * 0.6))
+        let light = gradient::Linear::new(Point::new(0.0, from), Point::new(0.0, bounds.height))
             .add_stop(
                 0.0,
                 Color {
-                    a: 0.28 * glow,
+                    a: 0.7 * glow,
                     ..self.color
                 },
             )
