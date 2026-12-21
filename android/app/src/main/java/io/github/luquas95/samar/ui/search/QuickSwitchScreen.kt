@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -33,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.SwitchHit
+import io.github.luquas95.samar.ui.theme.Lucide
 
 /** Rychlé otevření: fuzzy hledání poznámky podle cesty, prázdný dotaz = nedávné poznámky. */
 @Composable
@@ -145,7 +144,7 @@ private fun RecentNotesList(
                 trailing = {
                     IconButton(onClick = { onRemove(path) }) {
                         Icon(
-                            Icons.Filled.Close,
+                            Lucide.X,
                             contentDescription = stringResource(R.string.search_action_remove_recent, titleOf(path)),
                         )
                     }

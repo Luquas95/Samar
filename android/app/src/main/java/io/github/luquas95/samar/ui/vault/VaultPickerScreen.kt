@@ -19,10 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,7 +60,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.samarApp
+import io.github.luquas95.samar.ui.shell.samarTopBarColors
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.Lucide
 
 /** Výběr vaultu ([io.github.luquas95.samar.ui.navigation.Route.VaultPicker]). */
 @Composable
@@ -96,7 +94,7 @@ fun VaultPickerScreen(onOpened: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.vault_title_picker)) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                colors = samarTopBarColors(),
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -243,7 +241,7 @@ private fun RecentList(
                 },
                 trailingContent = {
                     IconButton(onClick = { viewModel.removeRecent(vault.path) }) {
-                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.vault_picker_remove_recent, vault.name))
+                        Icon(Lucide.X, contentDescription = stringResource(R.string.vault_picker_remove_recent, vault.name))
                     }
                 },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
@@ -270,7 +268,7 @@ private fun FolderBrowser(state: VaultPickerUiState, viewModel: VaultPickerViewM
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = { viewModel.browseUp() }, enabled = !state.atStorageRoot) {
-                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.vault_picker_up))
+                Icon(Lucide.ChevronUp, contentDescription = stringResource(R.string.vault_picker_up))
             }
             Text(
                 text = displayPath(state),
@@ -280,7 +278,7 @@ private fun FolderBrowser(state: VaultPickerUiState, viewModel: VaultPickerViewM
                 modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
             )
             IconButton(onClick = viewModel::refreshBrowse) {
-                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.vault_action_refresh))
+                Icon(Lucide.RefreshCw, contentDescription = stringResource(R.string.vault_action_refresh))
             }
         }
         HorizontalDivider(color = palette.border)

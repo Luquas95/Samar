@@ -21,15 +21,7 @@ fun NavGraphBuilder.vaultGraph(navController: NavHostController) {
         )
     }
     composable<Route.Files> {
-        FilesScreen(
-            onOpenNote = { path -> navController.navigate(Route.Editor(path)) },
-            onNavigate = { route -> navController.navigate(route) { launchSingleTop = true } },
-            onVaultClosed = {
-                navController.navigate(Route.VaultPicker) {
-                    popUpTo(Route.Files) { inclusive = true }
-                    launchSingleTop = true
-                }
-            },
-        )
+        // Domů. Strom, dialogy a příchozí intenty obsluhuje panel a VaultHost v MainActivity.
+        FilesScreen(onNavigate = { route -> navController.navigate(route) { launchSingleTop = true } })
     }
 }

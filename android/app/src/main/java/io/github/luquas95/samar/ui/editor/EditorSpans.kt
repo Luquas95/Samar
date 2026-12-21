@@ -48,7 +48,7 @@ internal fun spanFlags(layer: Int): Int =
     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or ((200 - layer * 10).coerceIn(1, 255) shl Spanned.SPAN_PRIORITY_SHIFT)
 
 /**
- * Řezy písma pole: Liberation Sans (jako desktop) a písmo s pevnou šířkou, obojí ve čtyřech
+ * Řezy písma pole: Figtree (jako rozhraní a desktop) a písmo s pevnou šířkou, obojí ve čtyřech
  * řezech (index = bity [Typeface.BOLD] a [Typeface.ITALIC]). Rozpětí řez skládají: tučné
  * v kódu zůstane kódem a naopak.
  */
@@ -66,10 +66,10 @@ internal class FieldFaces(context: Context) {
             }
         sans =
             arrayOf(
-                font(R.font.liberation_sans_regular, Typeface.NORMAL),
-                font(R.font.liberation_sans_bold, Typeface.BOLD),
-                font(R.font.liberation_sans_italic, Typeface.ITALIC),
-                font(R.font.liberation_sans_bold_italic, Typeface.BOLD_ITALIC),
+                font(R.font.figtree_regular, Typeface.NORMAL),
+                font(R.font.figtree_bold, Typeface.BOLD),
+                font(R.font.figtree_italic, Typeface.ITALIC),
+                font(R.font.figtree_bold_italic, Typeface.BOLD_ITALIC),
             )
         sans.forEachIndexed { bits, face -> known[face] = bits }
         mono.forEachIndexed { bits, face -> known[face] = bits or MONO_BIT }

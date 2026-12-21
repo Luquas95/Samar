@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +35,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.SearchHit
+import io.github.luquas95.samar.ui.theme.Lucide
 
 /** Fulltextové hledání: výsledky s úryvkem, klepnutí otevře poznámku na řádku shody. */
 @Composable
@@ -186,7 +185,7 @@ private fun HistoryList(
                 headlineContent = { Text(query, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 trailingContent = {
                     IconButton(onClick = { onRemove(query) }) {
-                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.search_action_remove_query, query))
+                        Icon(Lucide.X, contentDescription = stringResource(R.string.search_action_remove_query, query))
                     }
                 },
                 modifier = Modifier.clickable(onClickLabel = label, role = Role.Button) { onUse(query) },

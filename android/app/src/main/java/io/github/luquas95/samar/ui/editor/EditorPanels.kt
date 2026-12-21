@@ -14,12 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -53,6 +47,7 @@ import io.github.luquas95.samar.core.PropertiesResult
 import io.github.luquas95.samar.core.Property
 import io.github.luquas95.samar.core.PropertyKind
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.Lucide
 
 private val EDITABLE_KINDS = listOf(PropertyKind.TEXT, PropertyKind.NUMBER, PropertyKind.DATE, PropertyKind.LIST, PropertyKind.CHECKBOX)
 
@@ -102,7 +97,7 @@ internal fun PropertiesPanel(
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
             Icon(
-                imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                imageVector = if (expanded) Lucide.ChevronUp else Lucide.ChevronDown,
                 contentDescription = null,
                 tint = palette.muted,
             )
@@ -148,7 +143,7 @@ private fun PropertyRow(property: Property, onSet: (String, PropertyKind, String
             }
         }
         IconButton(onClick = { onSet(property.key, kind, null) }) {
-            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.editor_property_remove, property.key))
+            Icon(Lucide.X, contentDescription = stringResource(R.string.editor_property_remove, property.key))
         }
     }
 }
@@ -214,7 +209,7 @@ private fun AddPropertyRow(onAdd: (String, PropertyKind) -> Unit) {
         Box {
             OutlinedButton(onClick = { menu = true }, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
                 Text(kindLabel(kind))
-                Icon(Icons.Filled.ArrowDropDown, contentDescription = stringResource(R.string.editor_property_kind))
+                Icon(Lucide.ChevronDown, contentDescription = stringResource(R.string.editor_property_kind))
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 for (option in EDITABLE_KINDS) {
@@ -229,7 +224,7 @@ private fun AddPropertyRow(onAdd: (String, PropertyKind) -> Unit) {
             }
         }
         IconButton(onClick = { add() }, enabled = key.isNotBlank()) {
-            Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.editor_property_add))
+            Icon(Lucide.Plus, contentDescription = stringResource(R.string.editor_property_add))
         }
     }
 }

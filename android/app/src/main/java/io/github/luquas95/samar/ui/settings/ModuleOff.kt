@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -20,6 +18,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.luquas95.samar.R
+import io.github.luquas95.samar.ui.shell.TopBarNavigation
+import io.github.luquas95.samar.ui.shell.samarTopBarColors
+import io.github.luquas95.samar.ui.theme.Lucide
 
 /**
  * Obrazovka vypnutého modulu (ADR 0009): na cíl se dá dostat přímou navigací (paleta, odkaz),
@@ -32,12 +33,9 @@ fun ModuleOffScreen(title: String, moduleName: String, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = samarTopBarColors(),
                 title = { Text(title) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
-                    }
-                },
+                navigationIcon = { TopBarNavigation(onBack = onBack) },
             )
         },
     ) { padding ->

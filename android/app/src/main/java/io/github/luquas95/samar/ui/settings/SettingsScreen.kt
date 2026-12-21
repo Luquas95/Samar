@@ -14,9 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,8 +54,11 @@ import io.github.luquas95.samar.core.ModuleIds
 import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.sync.RecordKind
 import io.github.luquas95.samar.sync.SyncServices
+import io.github.luquas95.samar.ui.shell.TopBarNavigation
+import io.github.luquas95.samar.ui.shell.samarTopBarColors
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
-import io.github.luquas95.samar.ui.theme.ThemeMode
+import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.ThemeId
 import io.github.luquas95.samar.ui.vault.VaultPaths
 import kotlinx.coroutines.flow.map
 
@@ -125,14 +125,17 @@ fun SettingsRoute(
                 },
         )
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val theme by app.themeStore.mode.collectAsStateWithLifecycle()
+    val theme by app.themeStore.theme.collectAsStateWithLifecycle()
+    val reduceMotion by app.themeStore.reduceMotion.collectAsStateWithLifecycle()
     val modules by app.vaultManager.modules.collectAsStateWithLifecycle()
     SettingsScreen(
         page = page,
         onOpenPage = onOpenPage,
         state = state,
         theme = theme,
-        onTheme = app.themeStore::set,
+        onTheme = app.themeStore::setTheme,
+        reduceMotion = reduceMotion,
+        onReduceMotion = app.themeStore::setReduceMotion,
         onWrite = viewModel::write,
         onRetry = viewModel::reload,
         onRebuildIndex = viewModel::rebuildIndex,
@@ -152,8 +155,10 @@ fun SettingsScreen(
     page: SettingsPage? = null,
     onOpenPage: (SettingsPage) -> Unit = {},
     state: SettingsUiState,
-    theme: ThemeMode,
-    onTheme: (ThemeMode) -> Unit,
+    theme: ThemeId,
+    onTheme: (ThemeId) -> Unit,
+    reduceMotion: Boolean = false,
+    onReduceMotion: (Boolean) -> Unit = {},
     onWrite: (SettingSpec, kotlinx.serialization.json.JsonElement?) -> Unit,
     onRetry: () -> Unit,
     onRebuildIndex: () -> Unit,
@@ -197,12 +202,9 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = samarTopBarColors(),
                 title = { Text(stringResource(page?.title ?: R.string.settings_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
-                    }
-                },
+                navigationIcon = { TopBarNavigation(onBack = onBack) },
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -250,7 +252,7 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    SettingsPage.APPEARANCE -> item(key = "theme") { Column { ThemeSection(theme, onTheme) } }
+                    SettingsPage.APPEARANCE -> item(key = "theme") { Column { ThemeSection(theme, onTheme, reduceMotion, onReduceMotion) } }
                     SettingsPage.VAULT ->
                         item(key = "vault") {
                             Column {
@@ -310,32 +312,6 @@ fun SettingsScreen(
     }
 }
 
-/** Téma: AMOLED, světlé nebo podle systému (ukládá `ThemeModeStore`, ne `config.toml`). */
-@Composable
-private fun ThemeSection(theme: ThemeMode, onTheme: (ThemeMode) -> Unit) {
-    Column(modifier = Modifier.selectableGroup()) {
-        listOf(
-            ThemeMode.SYSTEM to R.string.settings_theme_system,
-            ThemeMode.DARK to R.string.settings_theme_dark,
-            ThemeMode.LIGHT to R.string.settings_theme_light,
-        ).forEach { (mode, label) ->
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = RowMinHeight)
-                        .selectable(selected = theme == mode, role = Role.RadioButton) { onTheme(mode) }
-                        .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                RadioButton(selected = theme == mode, onClick = null)
-                Text(text = stringResource(label), style = MaterialTheme.typography.bodyLarge)
-            }
-        }
-    }
-}
-
 /** Vault: název, cesta, varování nastavení, znovusestavení indexu, přepnutí. */
 @Composable
 private fun VaultSection(
@@ -385,7 +361,7 @@ private fun VaultSection(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Warning, contentDescription = null, tint = LocalSamarPalette.current.warning)
+                        Icon(Lucide.TriangleAlert, contentDescription = null, tint = LocalSamarPalette.current.warning)
                         Text(
                             text = stringResource(R.string.settings_warnings),
                             style = MaterialTheme.typography.titleSmall,

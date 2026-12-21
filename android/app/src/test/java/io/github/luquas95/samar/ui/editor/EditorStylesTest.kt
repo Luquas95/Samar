@@ -3,7 +3,7 @@ package io.github.luquas95.samar.ui.editor
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import io.github.luquas95.samar.ui.theme.AmoledPalette
-import io.github.luquas95.samar.ui.theme.LightPalette
+import io.github.luquas95.samar.ui.theme.DefaultPalette
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -24,7 +24,7 @@ class EditorStylesTest {
 
     @Test
     fun questionAndImportantDiffer() {
-        for (palette in listOf(AmoledPalette, LightPalette)) {
+        for (palette in listOf(AmoledPalette, DefaultPalette)) {
             val p = DecoPalette.of(palette)
             assertNotEquals(task(p, '?')?.fg, task(p, '!')?.fg)
             assertNotEquals(task(p, '?')?.fg, task(p, '/')?.fg)
@@ -68,7 +68,7 @@ class EditorStylesTest {
         assertEquals(white, textOnArgb(0xA6FF5582.toInt(), black))
         // Stejné podbarvení na bílém pozadí je světlejší, písmo zůstane černé.
         assertEquals(black, textOnArgb(0xA6BBFABB.toInt(), white))
-        for (palette in listOf(AmoledPalette, LightPalette)) {
+        for (palette in listOf(AmoledPalette, DefaultPalette)) {
             val p = DecoPalette.of(palette)
             val style = styleOf(RunPaint.Fill(null), DecoLayer.FILL, p)
             assertEquals(p.yellow, style?.bg)
