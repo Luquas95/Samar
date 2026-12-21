@@ -26,6 +26,8 @@ use crate::style;
 pub(crate) const ICON_CELL: f32 = 32.0;
 /// Mezera mezi ikonami v řadě.
 const ICON_GAP: f32 = 2.0;
+/// Mezera pod řadou ikon; do ní ještě dosvítí tažný paprsek.
+const BEAM_DROP: f32 = 4.0;
 /// Vnitřní okraj panelu.
 const PANEL_PAD: f32 = 10.0;
 /// Nejvýš tolik výsledků filtru se vykreslí.
@@ -48,7 +50,7 @@ pub(crate) fn tree_filter_id() -> iced::widget::Id {
 
 /// Vodorovný střed buňky v řadě ikon (0 = tlačítko skrytí panelu), pro tažný paprsek.
 pub(crate) fn icon_center(slot: usize) -> f32 {
-    PANEL_PAD + slot as f32 * (ICON_CELL + ICON_GAP) + ICON_CELL / 2.0
+    slot as f32 * (ICON_CELL + ICON_GAP) + ICON_CELL / 2.0
 }
 
 /// Klíč řádku stromu: rozbalená složka dostane nové řádky s vlastním stavem (objeví se).
@@ -487,18 +489,25 @@ impl Samar {
         .into()
     }
 
-    /// Tažný paprsek pod řadou ikon (UFO): krátce vzplane pod ikonou, na kterou ukazatel najel.
-    fn beam_canvas(&self) -> Element<'_, Message> {
+    /// Řada ikon s tažným paprskem (UFO): krátce vzplane pod ikonou, na kterou ukazatel najel.
+    /// Paprsek zůstane v pásu řady ikon a mezery pod ní, na hlavičku vaultu nedosáhne.
+    fn section_row_with_beam(&self) -> Element<'_, Message> {
         let beam = Beam {
             color: style::color(self.theme.colors.accent),
             origin: self.look.beam.map_or(0.0, |(slot, _)| icon_center(slot)),
+            from: ICON_CELL / 2.0 + 7.0,
             since: self
                 .look
                 .beam
                 .filter(|_| self.ufo_motion().beam)
                 .map(|(_, since)| since),
         };
-        canvas(beam).width(Length::Fill).height(Length::Fill).into()
+        // Plátno je nahoře, ale ukazatel nezachytí, takže najetí na ikonu dál funguje.
+        stack![
+            column![self.section_row(), Space::new().height(BEAM_DROP)],
+            canvas(beam).width(Length::Fill).height(Length::Fill),
+        ]
+        .into()
     }
 
     /// Celý levý panel.
@@ -525,10 +534,9 @@ impl Samar {
             .push(self.panel_footer())
             .push(self.panel_settings());
         let content = column![
-            self.section_row(),
-            stack![self.beam_canvas(), container(body).padding([8, 0])],
-        ]
-        .spacing(4);
+            self.section_row_with_beam(),
+            container(body).padding([8, 0]),
+        ];
         container(content)
             .padding(PANEL_PAD)
             .width(Length::Fill)
@@ -629,5 +637,6 @@ mod tests {
     fn beam_slots_sit_under_the_icons() {
         assert!(icon_center(1) > icon_center(0));
         assert!((icon_center(1) - icon_center(0) - (ICON_CELL + ICON_GAP)).abs() < 1e-3);
+        assert!((icon_center(0) - ICON_CELL / 2.0).abs() < 1e-3);
     }
 }
