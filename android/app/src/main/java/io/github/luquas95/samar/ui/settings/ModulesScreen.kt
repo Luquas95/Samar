@@ -10,11 +10,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,7 +42,10 @@ import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.ModuleIds
 import io.github.luquas95.samar.core.ModuleInfo
 import io.github.luquas95.samar.samarApp
+import io.github.luquas95.samar.ui.shell.TopBarNavigation
+import io.github.luquas95.samar.ui.shell.samarTopBarColors
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.Lucide
 import kotlinx.coroutines.flow.map
 
 /** Texty modulů pro Android (MOD-1, MOD-4); klíč je id modulu z jádra. */
@@ -116,12 +117,9 @@ private fun ModulesScreen(state: ModulesUiState, viewModel: ModulesViewModel, on
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = samarTopBarColors(),
                 title = { Text(stringResource(R.string.settings_modules_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
-                    }
-                },
+                navigationIcon = { TopBarNavigation(onBack = onBack) },
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },

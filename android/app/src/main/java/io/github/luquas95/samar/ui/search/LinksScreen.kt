@@ -12,8 +12,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,8 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -45,6 +43,7 @@ import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.Backlink
 import io.github.luquas95.samar.core.Mention
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.Lucide
 
 /** Karty obrazovky Odkazy (na úzkém displeji). */
 private enum class LinksTab { BACKLINKS, MENTIONS, OUTGOING, PROPERTIES }
@@ -85,7 +84,7 @@ internal fun LinksScreen(
                     properties.refresh()
                 },
             ) {
-                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.search_action_refresh))
+                Icon(Lucide.RefreshCw, contentDescription = stringResource(R.string.search_action_refresh))
             }
         },
     ) { padding ->

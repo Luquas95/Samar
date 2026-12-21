@@ -3,6 +3,7 @@
 use samar_render::math::{MathStyle, render_math_png};
 use samar_render::mermaid::{Theme, render_png};
 
+use crate::dto::DiagramThemeDto;
 use crate::error::{ErrorCode, FfiError, FfiResult};
 
 /// Měřítko (pixely na bod, typicky `displayMetrics.density`): kladné a rozumně malé.
@@ -42,11 +43,48 @@ fn light_theme() -> Theme {
     }
 }
 
-/// `renderMermaid()`: PNG diagramu v tmavém (AMOLED) nebo světlém tématu.
-pub fn mermaid(source: &str, dark: bool, scale: f32) -> FfiResult<Vec<u8>> {
+/// RGB z ARGB z Kotlinu.
+fn rgb(argb: i32) -> [u8; 3] {
+    let [_, r, g, b] = argb.to_be_bytes();
+    [r, g, b]
+}
+
+/// Téma diagramů z barev tématu aplikace. Čáry a obrysy mají barvu textu, skupiny tlumenou,
+/// výplň uzlů barvu pozadí (jako `Theme::amoled()`, které z palety AMOLED vyjde stejně).
+/// Barvy řad jsou z tmavé nebo světlé sady; první řada má barvu textu (tmavé) nebo zvýraznění.
+pub(crate) fn theme_of(colors: &DiagramThemeDto) -> Theme {
+    let base = if colors.dark {
+        Theme::amoled()
+    } else {
+        light_theme()
+    };
+    let text = rgb(colors.text);
+    let mut palette = base.palette.clone();
+    if let Some(first) = palette.first_mut() {
+        *first = if colors.dark {
+            text
+        } else {
+            rgb(colors.accent)
+        };
+    }
+    Theme {
+        text,
+        muted: rgb(colors.muted),
+        line: text,
+        node_fill: rgb(colors.background),
+        node_stroke: text,
+        accent: rgb(colors.accent),
+        cluster_stroke: rgb(colors.muted),
+        background: rgb(colors.background),
+        palette,
+        ..base
+    }
+}
+
+/// `renderMermaid()`: PNG diagramu v barvách tématu aplikace.
+pub fn mermaid(source: &str, colors: &DiagramThemeDto, scale: f32) -> FfiResult<Vec<u8>> {
     let scale = check_scale(scale)?;
-    let theme = if dark { Theme::amoled() } else { light_theme() };
-    render_png(source, &theme, scale)
+    render_png(source, &theme_of(colors), scale)
         .map_err(|error| FfiError::new(ErrorCode::Render, error.to_string()))
 }
 
@@ -82,20 +120,47 @@ mod tests {
 
     const PNG: &[u8] = b"\x89PNG";
 
+    /// Paleta AMOLED z Kotlinu (`AmoledPalette`).
+    const AMOLED: DiagramThemeDto = DiagramThemeDto {
+        dark: true,
+        background: 0xFF00_0000_u32 as i32,
+        text: 0xFF00_AA00_u32 as i32,
+        muted: 0xFF00_7700_u32 as i32,
+        accent: 0xFF00_FF00_u32 as i32,
+    };
+
+    /// Paleta Default z Kotlinu (`DefaultPalette`).
+    const DEFAULT: DiagramThemeDto = DiagramThemeDto {
+        dark: false,
+        background: 0xFFFB_F7F0_u32 as i32,
+        text: 0xFF4A_4038_u32 as i32,
+        muted: 0xFF8F_8272_u32 as i32,
+        accent: 0xFFC2_552D_u32 as i32,
+    };
+
+    #[test]
+    fn amoled_colors_give_the_unchanged_amoled_theme() {
+        assert_eq!(theme_of(&AMOLED), Theme::amoled());
+        let light = theme_of(&DEFAULT);
+        assert_eq!(light.background, [0xFB, 0xF7, 0xF0]);
+        assert_eq!(light.accent, [0xC2, 0x55, 0x2D]);
+        assert_eq!(light.palette.first(), Some(&[0xC2, 0x55, 0x2D]));
+    }
+
     #[test]
     fn diagrams_and_formulas_render_to_png() {
-        let png = mermaid("graph TD\nA-->B", true, 1.0).expect("diagram");
+        let png = mermaid("graph TD\nA-->B", &AMOLED, 1.0).expect("diagram");
         assert!(png.starts_with(PNG));
         assert!(
-            mermaid("graph TD\nA-->B", false, 1.0)
+            mermaid("graph TD\nA-->B", &DEFAULT, 1.0)
                 .expect("světlý")
                 .starts_with(PNG)
         );
         let formula = math("x^2", false, 16.0, 0xFF00AA00_u32 as i32, 1.0).expect("vzorec");
         assert!(formula.starts_with(PNG));
-        assert!(mermaid("graph TD\nA-->B", true, 0.0).is_err());
+        assert!(mermaid("graph TD\nA-->B", &AMOLED, 0.0).is_err());
         assert_eq!(
-            mermaid("neznamy", true, 1.0).map_err(|e| e.code).err(),
+            mermaid("neznamy", &AMOLED, 1.0).map_err(|e| e.code).err(),
             Some(ErrorCode::Render)
         );
     }

@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +45,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.luquas95.samar.R
+import io.github.luquas95.samar.ui.theme.Lucide
 
 /**
  * Oprávnění ke sdílenému úložišti: na Androidu 11+ „Přístup ke všem souborům“
@@ -167,7 +166,7 @@ fun PermissionRequiredContent(state: StoragePermissionState, modifier: Modifier 
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
     ) {
         Icon(
-            imageVector = Icons.Filled.Lock,
+            imageVector = Lucide.Lock,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(48.dp),

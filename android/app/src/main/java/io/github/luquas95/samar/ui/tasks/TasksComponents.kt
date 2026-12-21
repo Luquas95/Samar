@@ -20,8 +20,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,10 +48,10 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.CoreDates
@@ -63,7 +61,10 @@ import io.github.luquas95.samar.core.StatusKind
 import io.github.luquas95.samar.core.Task
 import io.github.luquas95.samar.core.TaskStatus
 import io.github.luquas95.samar.ui.common.hintOf
+import io.github.luquas95.samar.ui.shell.TopBarNavigation
+import io.github.luquas95.samar.ui.shell.samarTopBarColors
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.Lucide
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -79,6 +80,7 @@ internal fun TasksTopBar(
     actions: @Composable () -> Unit = {},
 ) {
     TopAppBar(
+        colors = samarTopBarColors(),
         title = {
             Column {
                 Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -93,11 +95,7 @@ internal fun TasksTopBar(
                 }
             }
         },
-        navigationIcon = {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
-            }
-        },
+        navigationIcon = { TopBarNavigation(onBack = onBack) },
         actions = { actions() },
     )
 }

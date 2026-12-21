@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +49,9 @@ import androidx.compose.ui.window.DialogProperties
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.ErrorCode
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
+import io.github.luquas95.samar.ui.theme.LocalThemePalette
+import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.diagramTheme
 
 // Veřejné API balíku E pro vykreslené obrázky (Mermaid, LaTeX). Balík B (editor) ho jen volá;
 // signatury jsou pevné. Obrázek vykreslí jádro (CoreTools.renderMermaid / renderMath) na pozadí,
@@ -65,9 +66,9 @@ private const val DEFAULT_MATH_SIZE = 16f
 /** Diagram Mermaid jako obrázek; chyba vykreslení = zdroj s hláškou. */
 @Composable
 fun MermaidImage(source: String, modifier: Modifier = Modifier) {
-    val dark = LocalSamarPalette.current.isDark
+    val theme = LocalThemePalette.current.diagramTheme()
     val density = LocalDensity.current.density
-    val key = remember(source, dark, density) { DiagramKey(DiagramKind.MERMAID, source, dark, clampScale(density)) }
+    val key = remember(source, theme, density) { DiagramKey(DiagramKind.MERMAID, source, theme, clampScale(density)) }
     val description = stringResource(R.string.settings_render_mermaid, source.take(DESCRIPTION_SOURCE_LENGTH))
     DiagramView(
         key = key,
@@ -82,7 +83,7 @@ fun MermaidImage(source: String, modifier: Modifier = Modifier) {
 /** Vzorec LaTeX; [display] = blokový (`$$…$$`), jinak řádkový (`$…$`). */
 @Composable
 fun MathImage(latex: String, display: Boolean, modifier: Modifier = Modifier) {
-    val palette = LocalSamarPalette.current
+    val palette = LocalThemePalette.current
     val density = LocalDensity.current
     val style = LocalTextStyle.current
     val fontSize = if (style.fontSize.isSpecified && style.fontSize.isSp) style.fontSize.value else DEFAULT_MATH_SIZE
@@ -90,8 +91,8 @@ fun MathImage(latex: String, display: Boolean, modifier: Modifier = Modifier) {
     // Měřítko včetně velikosti písma systému, aby vzorec ladil s okolním textem (sp).
     val wanted = density.density * density.fontScale
     val key =
-        remember(latex, display, fontSize, color, wanted, palette.isDark) {
-            DiagramKey(DiagramKind.MATH, latex, palette.isDark, clampScale(wanted), display, fontSize, color)
+        remember(latex, display, fontSize, color, wanted, palette) {
+            DiagramKey(DiagramKind.MATH, latex, palette.diagramTheme(), clampScale(wanted), display, fontSize, color)
         }
     val description = stringResource(R.string.settings_render_math, latex.take(DESCRIPTION_SOURCE_LENGTH))
     DiagramView(
@@ -230,7 +231,7 @@ internal fun ZoomDialog(bitmap: androidx.compose.ui.graphics.ImageBitmap, descri
             Row(modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                 IconButton(onClick = onDismiss) {
                     Icon(
-                        imageVector = Icons.Filled.Close,
+                        imageVector = Lucide.X,
                         contentDescription = stringResource(R.string.action_close),
                         tint = MaterialTheme.colorScheme.onBackground,
                     )

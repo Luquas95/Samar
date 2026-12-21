@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-21**, `main` = merge PR #294. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-21**, `main` = merge PR #301. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Co je na `main`
 
@@ -35,6 +35,7 @@ Aktuální ke **2026-12-21**, `main` = merge PR #294. Podrobnosti jsou vždy v i
 
 | Větev | Co | Stav |
 |---|---|---|
+| `issue-300-novy-vzhled-android` | Android část #300: sedm témat, Figtree a Lucide, jeden výsuvný panel místo spodní lišty, animace s volbou „Omezit animace“, efekty UFO, bubliny s popisem; podrobně v `android/PLAN.md`, oddíl „Nový vzhled, etapa 1“ | sloučeno do `main` (PR #301) |
 | `android-editor-nad-edittext` | editor Androidu nad platformním `EditText` pro všechny poznámky, zvýraznění jen viditelné části (ADR 0055, #284, #277); podrobně v `android/PLAN.md`, oddíl „Editor nad `EditText` pro všechny poznámky“ | Kotlin, `assembleDebug`, testy a lint prošly; ověřeno na telefonu včetně měření; otevřené: dlouhý odstavec nad cílem 12 ms, přístupnost pole, posuvník vlevo; nepushnuto, PR není |
 | `opravy-po-revizi` | opravy chyb z auditu a soulad dokumentace s kódem, podrobně v oddílu [Větev `opravy-po-revizi`](#větev-opravy-po-revizi) | přeloženo; `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-300-novy-vzhled-pc` | nový vzhled na počítači, etapa 1 (#300, ADR 0057): sedm témat jako data, výběr tématu z dlaždic, Figtree a ikony Lucide, jeden levý panel s řadou ikon, animace a „Omezit animace“, efekty UFO, bubliny přes společný prvek; podrobně v oddílu [Větev `issue-300-novy-vzhled-pc`](#větev-issue-300-novy-vzhled-pc) | `fmt`, `clippy` a testy prošly; ruční test ve skutečném okně viz oddíl; PR #302 |

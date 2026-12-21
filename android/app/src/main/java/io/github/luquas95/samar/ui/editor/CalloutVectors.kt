@@ -1,34 +1,22 @@
 package io.github.luquas95.samar.ui.editor
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Done
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.ui.graphics.vector.ImageVector
+import io.github.luquas95.samar.ui.theme.Lucide
 
-/** Obrázek ikony calloutu ([calloutIcon]); sada Material nemá všechny ikony Obsidianu. */
-@Suppress("DEPRECATION")
+/** Obrázek ikony calloutu ([calloutIcon]): stejné ikony Lucide jako v Obsidianu. */
 internal fun calloutIconVector(icon: CalloutIcon): ImageVector =
     when (icon) {
-        CalloutIcon.NOTE -> Icons.Filled.Edit
-        CalloutIcon.INFO -> Icons.Filled.Info
-        CalloutIcon.TIP -> Icons.Filled.Star
-        CalloutIcon.SUCCESS -> Icons.Filled.Done
-        CalloutIcon.QUESTION -> Icons.Filled.Search
-        CalloutIcon.WARNING -> Icons.Filled.Warning
-        CalloutIcon.FAILURE -> Icons.Filled.Close
-        CalloutIcon.DANGER -> Icons.Filled.Warning
-        CalloutIcon.BUG -> Icons.Filled.Build
-        CalloutIcon.EXAMPLE -> Icons.Filled.List
-        CalloutIcon.QUOTE -> Icons.Filled.MoreVert
-        CalloutIcon.TODO -> Icons.Filled.CheckCircle
-        CalloutIcon.ABSTRACT -> Icons.Filled.List
+        CalloutIcon.NOTE -> Lucide.Pencil
+        CalloutIcon.INFO -> Lucide.Info
+        CalloutIcon.TIP -> Lucide.Flame
+        CalloutIcon.SUCCESS -> Lucide.Check
+        CalloutIcon.QUESTION -> Lucide.CircleHelp
+        CalloutIcon.WARNING -> Lucide.TriangleAlert
+        CalloutIcon.FAILURE -> Lucide.X
+        CalloutIcon.DANGER -> Lucide.Zap
+        CalloutIcon.BUG -> Lucide.Bug
+        CalloutIcon.EXAMPLE -> Lucide.List
+        CalloutIcon.QUOTE -> Lucide.Quote
+        CalloutIcon.TODO -> Lucide.CircleCheck
+        CalloutIcon.ABSTRACT -> Lucide.ClipboardList
     }

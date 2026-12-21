@@ -17,7 +17,7 @@ package io.github.luquas95.samar.core
  */
 object SamarCore {
     /** Verze kontraktu, se kterou je tento soubor napsaný; musí se rovnat `version().contract`. */
-    const val CONTRACT_VERSION = 1
+    const val CONTRACT_VERSION = 2
 
     init {
         System.loadLibrary("samar_ffi")
@@ -25,7 +25,7 @@ object SamarCore {
 
     // --- Vault a index ---------------------------------------------------------------------
 
-    /** `{"contract":1,"core":"0.1.0"}` → [VersionInfo]. */
+    /** `{"contract":2,"core":"0.1.0"}` → [VersionInfo]. */
     @JvmStatic external fun version(): String
 
     /** Otevře vault ve složce [root]; index v [cacheDir], globální nastavení v souboru [globalConfig]. Vrací handle. */
@@ -172,8 +172,8 @@ object SamarCore {
 
     // --- Vykreslení ------------------------------------------------------------------------
 
-    /** PNG diagramu Mermaid. */
-    @JvmStatic external fun renderMermaid(source: String, dark: Boolean, scale: Float): ByteArray
+    /** PNG diagramu Mermaid; [themeJson] = [DiagramTheme] (barvy tématu aplikace). */
+    @JvmStatic external fun renderMermaid(source: String, themeJson: String, scale: Float): ByteArray
 
     /** PNG vzorce LaTeX; [colorArgb] = `Color.toArgb()`. */
     @JvmStatic external fun renderMath(
@@ -227,10 +227,10 @@ object SamarCore {
     // --- Čtení, osnova, export (56–59) ------------------------------------------------------
 
     /**
-     * Poznámka jako HTML pro režim čtení → [ReadingHtml]; [colorArgb] = barva textu tématu,
-     * [today] = `YYYY-MM-DD` pro bloky `tasks`.
+     * Poznámka jako HTML pro režim čtení → [ReadingHtml]; [themeJson] = [DiagramTheme] (barvy
+     * diagramů), [colorArgb] = barva textu tématu, [today] = `YYYY-MM-DD` pro bloky `tasks`.
      */
-    @JvmStatic external fun readingHtml(handle: Long, path: String, text: String, dark: Boolean, colorArgb: Int, today: String): String
+    @JvmStatic external fun readingHtml(handle: Long, path: String, text: String, themeJson: String, colorArgb: Int, today: String): String
 
     /** → `List<NoteHeading>` (osnova). Bez vaultu. */
     @JvmStatic external fun headings(text: String): String
