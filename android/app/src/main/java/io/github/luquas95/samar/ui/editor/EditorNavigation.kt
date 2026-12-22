@@ -21,7 +21,7 @@ import io.github.luquas95.samar.ui.navigation.Route
 import io.github.luquas95.samar.ui.search.recordRecentNote
 
 /**
- * Cíle balíku B (android/PLAN.md). Registrované v MainActivity; balík mění jen tělo
+ * Cíle balíku B (interní plán Androidu). Registrované v MainActivity; balík mění jen tělo
  * této funkce a soubory ve svém adresáři. Parametry cíle: `entry.toRoute<Route.X>()`.
  */
 fun NavGraphBuilder.editorGraph(navController: NavHostController) {

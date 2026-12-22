@@ -3,13 +3,13 @@ package io.github.luquas95.samar.core
 /**
  * Nativní funkce jádra v Rustu (`libsamar_ffi.so`, crate `crates/samar-ffi`).
  *
- * Přesný kontrakt je v `android/FFI.md`; jména, parametry a pořadí tu musí sedět s exporty
+ * Přesný kontrakt je v interním dokumentu FFI; jména, parametry a pořadí tu musí sedět s exporty
  * v `crates/samar-ffi/src/exports.rs` (`Java_io_github_luquas95_samar_core_SamarCore_<jméno>`).
  *
  * Pravidla:
  * - Funkce **blokují** volající vlákno. Obrazovky je nevolají přímo, ale přes [VaultRepository]
  *   a [CoreTools] (korutiny na `Dispatchers.IO` / `Dispatchers.Default`).
- * - Výsledek je JSON (`String`) podle `FFI.md`, PNG (`ByteArray`), handle (`Long`) nebo nic.
+ * - Výsledek je JSON (`String`) podle dokumentu FFI, PNG (`ByteArray`), handle (`Long`) nebo nic.
  * - Chyba = výjimka [SamarException] (kód + český text). Při selhání samotného JNI může přijít
  *   `RuntimeException`; obálky ji převedou na [SamarException] s kódem [ErrorCode.INTERNAL].
  * - Pozice v textu jsou v jednotkách UTF-16 (indexy `String` v Kotlinu), řádky od 0.

@@ -1,4 +1,4 @@
-//! Studený start indexu u vaultu s 1000 poznámkami (cíl: pod 300 ms, viz `docs/ARCHITECTURE.md`).
+//! Studený start indexu u vaultu s 1000 poznámkami (cíl: pod 300 ms, viz interní dokument Architektura).
 //!
 //! - `cold_start`: otevření existujícího indexu a porovnání mtime + velikost, nic se nemění;
 //! - `cold_start_10_changed`: totéž, když se mezitím změnilo 10 poznámek;

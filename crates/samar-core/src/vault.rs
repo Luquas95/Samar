@@ -30,7 +30,7 @@ fn cache_key(root: &Path) -> String {
     format!("{name}-{hash:016x}")
 }
 
-/// Vault: složka s poznámkami. Konfigurace aplikace je ve `.samar/` (viz `docs/ARCHITECTURE.md`).
+/// Vault: složka s poznámkami. Konfigurace aplikace je ve `.samar/` (viz interní dokument Architektura).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vault {
     root: PathBuf,

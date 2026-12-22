@@ -1,7 +1,7 @@
 //! Rozhraní jádra pro Android (ADR 0051): knihovna `libsamar_ffi.so`, kterou volá aplikace
 //! v Kotlinu přes JNI.
 //!
-//! Kontrakt je v `android/FFI.md` (funkce, tvary JSON, chyby, vlákna). Stručně:
+//! Kontrakt je v interním dokumentu FFI (funkce, tvary JSON, chyby, vlákna). Stručně:
 //!
 //! - **Hrubé API:** desítky funkcí s řetězci, čísly a JSON, žádné objekty Javy.
 //! - **Handle:** otevřený vault je neprůhledné číslo `Long` ([`handle`]).
@@ -25,6 +25,6 @@ pub mod text;
 #[cfg(test)]
 mod test_support;
 
-/// Verze kontraktu (`android/FFI.md`). Zvýší se při každé nekompatibilní změně funkcí nebo
+/// Verze kontraktu (interní dokument FFI). Zvýší se při každé nekompatibilní změně funkcí nebo
 /// tvarů JSON; Kotlin ji ověří při startu (`SamarCore.CONTRACT_VERSION`).
 pub const CONTRACT_VERSION: u32 = 2;

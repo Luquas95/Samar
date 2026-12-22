@@ -19,7 +19,7 @@ import java.time.LocalDateTime
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** Vault v paměti: složky a poznámky s textem. Chování podle `android/FFI.md`. */
+/** Vault v paměti: složky a poznámky s textem. Chování podle interního dokumentu FFI. */
 class FakeVault(override val root: String = "/storage/emulated/0/projekty") : VaultFiles {
     val folders = sortedSetOf<String>()
     val files = sortedMapOf<String, String>()

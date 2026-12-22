@@ -5,13 +5,9 @@ Primárně Linux. Android: nová aplikace v Kotlinu (Jetpack Compose) v `android
 
 ## Kde co najít
 
-- `docs/ARCHITECTURE.md`: aktuální architektura, crates, moduly, nastavení
-- `docs/adr/`: proč se co rozhodlo (ADR 0001–…). Než navrhneš změnu technologie nebo formátu, přečti příslušné ADR.
-- `docs/ROADMAP.md`: fáze a úkoly. Stav práce je na GitHubu (issues + milníky), ne v tomto souboru.
+- **Interní dokumentace není v tomto repozitáři.** Architektura, ADR (proč se co rozhodlo), roadmapa, design, glosář, výkon, stav práce (předávka), plán Androidu a kontrakt FFI jsou v interním repozitáři dokumentace, ve složce `Samar`, anglicky. Než navrhneš změnu technologie nebo formátu, přečti tam příslušné ADR; na začátku práce si přečti stav práce a po dokončení kroku ho tam aktualizuj. Do tohoto repozitáře interní dokumenty nepřidávej.
 - `docs/FEATURES.md`: které funkce nahrazují které pluginy Obsidianu
-- `docs/DESIGN.md`: AMOLED téma (černá `#000000`, zelená `#00aa00`)
-- `docs/GLOSSARY.md`: pojmy. Používej je jednotně v kódu, dokumentaci i issues.
-- `docs/STAV.md`: předávka rozpracované práce (co je hotové, co neověřené, další kroky). Na začátku práce si ji přečti, po dokončení kroku ji aktualizuj.
+- `docs/USER_GUIDE.md`: uživatelská příručka
 - `fixtures/vault/`: testovací vault se všemi podporovanými syntaxemi
 
 ## Příkazy
@@ -39,7 +35,7 @@ Před každým commitem musí projít fmt, clippy i testy. Stejné kontroly bě�
   testy, benchmarky a ukázky je povolují atributem `#![allow]`). Zámky se zotavují z otrávení
   (`unwrap_or_else(PoisonError::into_inner)`), regulární výrazy v mermaidu jdou přes `Pattern`.
   Kopie ve `vendor/` pravidla workspace nemají.
-- Zásadní rozhodnutí (technologie, datový formát, veřejné API, licence) = nové ADR v `docs/adr/`.
+- Zásadní rozhodnutí (technologie, datový formát, veřejné API, licence) = nové ADR v interní dokumentaci (ne v tomto repozitáři).
 - Nová syntaxe = ukázka ve `fixtures/vault/` + test.
 - Závislosti: jen licence kompatibilní s MIT OR Apache-2.0. GPL a podobné předem konzultovat.
 

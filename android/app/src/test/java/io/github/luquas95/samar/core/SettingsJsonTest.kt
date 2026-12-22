@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Tvary JSON voleb z jádra (`editorOptions`, `homepage`, `newNoteFolder`, android/FFI.md). */
+/** Tvary JSON voleb z jádra (`editorOptions`, `homepage`, `newNoteFolder`, interní dokument FFI). */
 class SettingsJsonTest {
     @Test
     fun editorOptionsDecodeFromCore() {

@@ -8,8 +8,6 @@ platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-ice
 - **základ**: funguje, ale podstatné části chybí (uvedeny);
 - **kostra**: jen základ kódu bez použitelného UI.
 
-Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
-
 ## Jádro Obsidianu (core plugins)
 
 | Obsidian | Samar | Stav |
