@@ -56,7 +56,7 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// Výchozí AMOLED téma (`docs/DESIGN.md`).
+    /// Výchozí AMOLED téma (interní dokument Design).
     pub fn amoled() -> Self {
         Self {
             text: [0, 170, 0],

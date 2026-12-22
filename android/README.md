@@ -1,14 +1,13 @@
 # Samar pro Android
 
-Nativní aplikace v Kotlinu (Jetpack Compose) nad jádrem v Rustu (ADR 0051). Rozhraní je
+Nativní aplikace v Kotlinu (Jetpack Compose) nad jádrem v Rustu. Rozhraní je
 v Kotlinu, veškerá logika (index, hledání, zvýraznění, úkoly, šablony, synchronizace,
 vykreslení diagramů) je v Rustu v knihovně `libsamar_ffi.so` (crate `crates/samar-ffi`).
-Kontrakt mezi Kotlinem a Rustem je v [`FFI.md`](FFI.md), rozdělení práce a stav v
-[`PLAN.md`](PLAN.md).
+Kontrakt mezi Kotlinem a Rustem, rozdělení práce a stav jsou v interní dokumentaci mimo
+tento repozitář.
 
 > Stav: aplikace se sestavuje (`assembleDebug`, `testDebugUnitTest` a `lintDebug` projdou)
-> a 2026-12-18 prošla ručním testem na telefonu s Androidem 15. Co je ověřené a co ne, je
-> v [`PLAN.md`](PLAN.md#ověření-na-telefonu-2026-12-18). V emulátoru se nezkoušela.
+> a 2026-12-18 prošla ručním testem na telefonu s Androidem 15. V emulátoru se nezkoušela.
 
 ## Co aplikace umí
 

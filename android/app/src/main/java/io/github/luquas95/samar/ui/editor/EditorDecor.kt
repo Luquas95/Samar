@@ -313,7 +313,7 @@ fun calloutArgb(palette: DecoPalette, kind: String): Int =
     }
 
 /**
- * Styl úseku [paint] v barvách [palette] (`docs/DESIGN.md`); [status] = znak stavu zaškrtávátka
+ * Styl úseku [paint] v barvách [palette] (interní dokument Design); [status] = znak stavu zaškrtávátka
  * (`x`, ` `, `/`, `-`, `?`, `!`). Obyčejný text styl nemá (`null`).
  */
 fun styleOf(paint: RunPaint, layer: Int, palette: DecoPalette, status: Char = ' '): DecoStyle? {
@@ -351,7 +351,7 @@ fun styleOf(paint: RunPaint, layer: Int, palette: DecoPalette, status: Char = ' 
         is RunPaint.CalloutHeader -> DecoStyle(layer, fg = calloutArgb(p, paint.kind), bold = true)
         is RunPaint.Fill -> {
             val fill = paint.argb?.toInt() ?: p.yellow
-            // Písmo černé nebo bílé podle kontrastu s podbarvením (`docs/DESIGN.md`, jako desktop).
+            // Písmo černé nebo bílé podle kontrastu s podbarvením (interní dokument Design, jako desktop).
             DecoStyle(layer, fg = textOnArgb(fill, p.bg), bg = fill)
         }
         is RunPaint.Tint -> DecoStyle(layer, fg = readableTextArgb(paint.argb, p.isDark).toInt())

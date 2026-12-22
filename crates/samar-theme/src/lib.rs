@@ -1,7 +1,7 @@
 //! Načítání tématu z theme.toml a vestavěná témata (Default, Dark, Ocean, X, UFO, AMOLED).
 //!
 //! Crate nezná žádný UI framework: barvy jsou prosté RGBA bajty a o převod do konkrétního
-//! frameworku se stará `samar-app`. Formát souboru je popsán v `docs/DESIGN.md`, témata jako
+//! frameworku se stará `samar-app`. Formát souboru je popsán v interním dokumentu Design, témata jako
 //! data (paleta rolí, volitelné efekty a skin: sada ikon sekcí a ilustrace) v ADR 0057.
 
 mod color;

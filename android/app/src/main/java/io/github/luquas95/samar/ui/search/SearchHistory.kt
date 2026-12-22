@@ -82,7 +82,7 @@ class PrefsHistoryStore(context: Context) : HistoryStore {
     }
 
     companion object {
-        /** Jméno souboru SharedPreferences (android/PLAN.md, balík C). */
+        /** Jméno souboru SharedPreferences (interní plán Androidu, balík C). */
         const val PREFS = "recent"
 
         private val serializer = ListSerializer(String.serializer())

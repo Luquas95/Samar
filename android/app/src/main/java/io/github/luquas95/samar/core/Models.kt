@@ -3,7 +3,7 @@ package io.github.luquas95.samar.core
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-// Datové tvary hranice s jádrem v Rustu. Zrcadlí `crates/samar-ffi/src/dto.rs` a `android/FFI.md`.
+// Datové tvary hranice s jádrem v Rustu. Zrcadlí `crates/samar-ffi/src/dto.rs` a interní dokument FFI.
 // Pozice v textu jsou v UTF-16 (indexy String), řádky od 0. Výčty mají výchozí hodnotu UNKNOWN,
 // aby novější jádro s novou hodnotou aplikaci neshodilo (CoreJson.coerceInputValues).
 

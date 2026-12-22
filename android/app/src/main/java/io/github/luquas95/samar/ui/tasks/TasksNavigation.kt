@@ -15,7 +15,7 @@ import io.github.luquas95.samar.ui.navigation.Route
 import io.github.luquas95.samar.ui.settings.ModuleOffScreen
 
 /**
- * Cíle balíku D (android/PLAN.md). Registrované v MainActivity; balík mění jen tělo
+ * Cíle balíku D (interní plán Androidu). Registrované v MainActivity; balík mění jen tělo
  * této funkce a soubory ve svém adresáři. Parametry cíle: `entry.toRoute<Route.X>()`.
  */
 fun NavGraphBuilder.tasksGraph(navController: NavHostController) {

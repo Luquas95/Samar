@@ -3,7 +3,7 @@
 //!
 //! Každý export jen přečte argumenty a zavolá čistou funkci z [`crate::api`] přes obal
 //! z [`crate::bridge`] (převod výsledku, výjimka `SamarException`, ochrana před panikou).
-//! Pořadí a jména odpovídají `android/FFI.md`.
+//! Pořadí a jména odpovídají internímu dokumentu FFI.
 //!
 //! **Výjimka z `unsafe_code = "deny"`:** JVM hledá nativní metody podle nezměněného jména
 //! symbolu, takže exporty potřebují `#[unsafe(no_mangle)]` (v edici 2024 nebezpečný atribut,
