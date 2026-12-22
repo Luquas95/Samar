@@ -56,6 +56,7 @@ mod rescue;
 mod restore;
 mod scripts;
 mod settings;
+mod settings_view;
 mod shifted;
 pub(crate) mod sidebar;
 mod spell;
@@ -972,6 +973,8 @@ impl Samar {
         self.sync_find();
         // Nové bloky `samar-js` se spočítají (hotové výsledky jsou v paměti).
         self.sync_scripts();
+        // Živý náhled v Nastavení převezme změněné téma, písmo a režim (#306).
+        self.sync_settings_preview();
         let note = self
             .workspace
             .as_ref()
@@ -1304,7 +1307,7 @@ impl Samar {
                     self.notice = Some(error);
                 }
             }
-            Message::Settings(message) => self.settings_message(message),
+            Message::Settings(message) => return self.settings_update(message),
             Message::ConfigChanged => self.reload_config(),
             Message::OpenTimeView => {
                 self.open_tasks_view();
@@ -1787,6 +1790,13 @@ impl Samar {
             {
                 Some(Message::PromptSubmit)
             }
+            // Šipky v Nastavení přepínají oddíly navigace (#306).
+            Key::Named(Named::ArrowUp) if !handled && self.settings_navigable() => Some(
+                Message::Settings(settings::SettingsMessage::MoveSection(-1)),
+            ),
+            Key::Named(Named::ArrowDown) if !handled && self.settings_navigable() => {
+                Some(Message::Settings(settings::SettingsMessage::MoveSection(1)))
+            }
             Key::Named(Named::Escape) if self.settings.is_some() && self.overlay.is_none() => {
                 Some(Message::Settings(settings::SettingsMessage::Close))
             }
@@ -2079,8 +2089,6 @@ impl Samar {
             Some(self.overlay_view(overlay))
         } else if let Some(prompt) = &self.prompt {
             Some(self.prompt_view(prompt))
-        } else if let Some(window) = &self.settings {
-            Some(self.settings_view(window))
         } else if let Some(dialog) = &self.template_dialog {
             Some(self.template_dialog_view(dialog))
         } else if let Some(dialog) = &self.script_input {
@@ -2106,7 +2114,12 @@ impl Samar {
             )
             .into()
         });
-        stack![panes].push(overlay).into()
+        // Nastavení zakryje celé okno (#306); dialogy a nabídky jsou nad ním.
+        let settings = self
+            .settings
+            .as_ref()
+            .map(|window| self.settings_view(window));
+        stack![panes].push(settings).push(overlay).into()
     }
 }
 

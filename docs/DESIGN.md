@@ -111,6 +111,36 @@ Pravidla:
   neořezává, nezmenšuje pod svou velikost ani nekreslí pod text poznámky.
 - Ilustrace se nehýbou; „Omezit animace“ je nechá, jen hvězdy přestanou blikat.
 
+## Nastavení (#306)
+
+Nastavení zakryje celé okno a má tři sloupce:
+
+- **Navigace** v místě levého panelu (plocha `surface`, šířka panelu): nahoře stejná řada ikon
+  jako v panelu, pod ní pole „Hledat v nastavení…“ s lupou, skupina **SAMAR** (Obecné, Vzhled,
+  Plocha Domů, Editor, Soubory a vault, Zkratky, Seznamy, O aplikaci) a skupina
+  **MODULY · N Z M ZAPNUTO** (nadpisy skupin malými verzálkami barvou `muted`). Položka má
+  ikonu Lucide a název; aktivní má podbarvení `selection`, ikonu `accent` a text `heading`.
+  Modul má vpravo tečku stavu: zapnutý `accent` (u UFO se září), vypnutý `border`. Na konci
+  „Všechny moduly…“. Dole pod čarou zvýrazněná ikona Nastavení (zavře ho).
+- **Sloupec voleb** (nejvýš 820 px, okraj 32 px): nadpis oddílu tučně barvou `heading`, pod
+  ním „Změny se projeví hned. Nic se neukládá tlačítkem.“ barvou `muted`, vpravo segmentový
+  přepínač **tento vault / všechny vaulty**. Volby jsou řádky oddělené linkou `border`: vlevo
+  název (`heading`, řez Medium) a popis (`muted`, drobné písmo), vpravo prvek. Změněná volba
+  má pod popisem „Změněno oproti výchozí hodnotě.“ a vlevo od prvku odkaz **Vrátit výchozí**
+  barvou `accent`. Volba otevřená z hledání má podbarvení `selection` a rámeček `accent`.
+- **Živý náhled** (u Vzhledu a Editoru): nadpis ŽIVÝ NÁHLED a karta s ukázkovou poznámkou
+  (plocha `bg`, rámeček `border`, zaoblení 14 px), vykreslená editorem aplikace. Pod ní
+  písmo, velikost a šířka řádku.
+
+Prvky: přepínač s jezdcem (`accent`, jezdec `on_accent`), segmenty (aktivní plocha `accent`,
+text `on_accent`), výběr, krokování − číslo + (tlačítko na mezi je tlumené), barevné tečky
+(vybraná má rámeček `heading`) s polem pro #rrggbb, dlaždice témat. Podbarvení položek
+a segmentů se prolne, přepínač přejede a nový oddíl krátce dojede na místo; „Omezit animace“
+vše zastaví. Každý prvek bez popisku má bublinu (ADR 0056), název volby má v bublině klíč.
+
+Úzké okno: náhled se ukáže, jen když vedle něj zbude sloupci voleb aspoň 480 px; pod šířkou
+obsahu 540 px jde prvek pod název volby a „Vrátit výchozí“ pod popis. Nic se neořízne.
+
 ## Písmo a ikony
 
 - Rozhraní i editor: **Figtree** (SIL OFL 1.1), součást aplikace (řezy Regular, Italic, Medium,
