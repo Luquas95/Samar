@@ -505,7 +505,13 @@ impl Samar {
                     .module
                     .is_none_or(|module| self.module_on(module));
                 if available {
-                    let index = self.home.dashboard.add(kind);
+                    let Some(index) = self.home.dashboard.add(kind) else {
+                        self.notice = Some(format!(
+                            "Plocha má nejvýš {} widgetů.",
+                            dashboard::MAX_WIDGETS
+                        ));
+                        return iced::Task::none();
+                    };
                     // Widget, který potřebuje vybrat poznámku, má rovnou otevřené nastavení.
                     if matches!(kind, WidgetKind::Note | WidgetKind::Block) {
                         self.home.gear = Some(index);
