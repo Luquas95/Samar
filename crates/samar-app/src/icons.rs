@@ -61,11 +61,14 @@ pub(crate) enum Icon {
     History,
     Minus,
     Plus,
+    Zap,
+    Grip,
+    Check,
 }
 
 /// Všechny ikony v pořadí [`SOURCES`] (pro testy).
 #[cfg(test)]
-const ALL: [Icon; 42] = [
+const ALL: [Icon; 45] = [
     Icon::PanelLeft,
     Icon::PanelRight,
     Icon::Back,
@@ -108,10 +111,13 @@ const ALL: [Icon; 42] = [
     Icon::History,
     Icon::Minus,
     Icon::Plus,
+    Icon::Zap,
+    Icon::Grip,
+    Icon::Check,
 ];
 
 /// SVG ikon v pořadí výčtu `Icon`.
-const SOURCES: [&str; 42] = [
+const SOURCES: [&str; 45] = [
     include_str!("../assets/icons/lucide/panel-left.svg"),
     include_str!("../assets/icons/lucide/panel-right.svg"),
     include_str!("../assets/icons/lucide/arrow-left.svg"),
@@ -154,6 +160,9 @@ const SOURCES: [&str; 42] = [
     include_str!("../assets/icons/lucide/history.svg"),
     include_str!("../assets/icons/lucide/minus.svg"),
     include_str!("../assets/icons/lucide/plus.svg"),
+    include_str!("../assets/icons/lucide/zap.svg"),
+    include_str!("../assets/icons/lucide/grip-vertical.svg"),
+    include_str!("../assets/icons/lucide/check.svg"),
 ];
 
 /// Strana prostoru ikon Lucide (`viewBox="0 0 24 24"`).

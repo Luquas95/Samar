@@ -477,7 +477,7 @@ impl Samar {
     }
 
     /// Segmentový přepínač: aktivní segment má plochu barvy zvýraznění, změna se prolne.
-    fn segmented<'a>(
+    pub(super) fn segmented<'a>(
         &'a self,
         segments: Vec<(String, bool, Message, Option<String>)>,
     ) -> Element<'a, Message> {

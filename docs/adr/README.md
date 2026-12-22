@@ -61,6 +61,7 @@ Zásadní rozhodnutí o architektuře Samaru. Formát vychází z [MADR](https:/
 | [0055](0055-android-editor-nad-edittext.md) | Android: editor nad platformním `EditText` se zvýrazněním jen viditelné části | Navrženo |
 | [0056](0056-bubliny-s-popisem.md) | Bublina s popisem u každého ovládacího prvku | Přijato |
 | [0057](0057-temata-jako-data-pismo-ikony-pohyb.md) | Témata jako data, přibalené písmo a ikony, zásady pohybu | Navrženo |
+| [0058](0058-plocha-domu-z-widgetu.md) | Plocha Domů z widgetů: soubor ve vaultu, mřížka a rozhraní widgetu | Navrženo |
 
 ## Jak přidat ADR
 

@@ -17,7 +17,7 @@ pub use error::IndexError;
 pub use index::{Index, IndexOptions, MAX_NOTE_BYTES, Progress, SyncReport};
 pub use indexer::{Answer, IndexEvent, Indexer, Lookup};
 pub use links::{BlockSuggestion, Excerpt, Mention, NoteSuggestion, OutgoingLink, Outline};
-pub use query::{Backlink, IndexedTask, PageInfo, SearchHit, TagCount};
+pub use query::{Backlink, IndexedTask, PageInfo, RecentNote, SearchHit, TagCount};
 pub use rename::{
     BulkPlan, FileChange, RenameReport, apply_plan, plan_edit_notes, plan_merge, plan_rename,
     plan_rename_tag, plan_retarget, rename_tag, rename_with_links, retarget_links, revert_plan,

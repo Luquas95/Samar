@@ -63,11 +63,22 @@ ukáže je jako kód.
   stromu nebo v panelu, otevřený je pohled), jsou tlačítka jen tlumená a nereagují. Obě lišty i plovoucí lišta nad výběrem jdou vypnout v Nastavení → Všechny moduly.
 - **Panely:** levý `Ctrl+Shift+B`, pravý `Ctrl+Shift+R`; rozdělení vpravo a dolů a zavření panelu
   jsou v liště a v paletě.
+- **Plocha Domů** (ikona Domů, `Ctrl+T`): datum, souhrn dne, hledání, nová poznámka a widgety
+  v mřížce 12 sloupců: Denní poznámka („Otevřít a psát“, „Včera“), Úkoly (dnes, týden nebo
+  vlastní filtr, odškrtnutí přímo), Kalendář, Nedávné poznámky, Graf okolí poznámky, Poznámka
+  (celá nebo oddíl), Blok (blok kódu z poznámky, např. mermaid nebo `tasks`), Hledání (pole nebo
+  uložený dotaz) a Rychlý zápis (připíše text na konec dnešní denní nebo zvolené poznámky).
+  Ozubené kolo u widgetu otevře jeho nastavení. „Upravit plochu“: widget přesunete za hlavičku,
+  velikost změníte za roh, křížek ho odebere, nabídka vpravo přidá další; „Vrátit výchozí“
+  a „Hotovo“ jsou v pruhu nahoře. Rozložení se ukládá do `.samar/dashboards/home.toml` ve vaultu
+  (jde upravit i ručně, viz ADR 0058); další plochy založí „Nová plocha“. **Při spuštění otevřít**
+  (Nastavení → Plocha Domů, nebo dole v nabídce „Přidat widget“): plochu Domů, poslední poznámku,
+  dnešní denní poznámku nebo vybranou poznámku; taby z minula se obnoví a zvolená stránka se
+  otevře nad nimi.
 - **Nová poznámka** `Ctrl+N` nebo „+“ v hlavičce stromu: název se zadá v dialogu uprostřed okna
   (stejně přejmenování a potvrzení smazání); titulek dialogu říká cílovou složku. Nová poznámka
   se otevře v novém tabu (domovský tab nahradí). Kam se zakládá (kořen, složka aktivní poznámky,
-  pevná složka), určuje Nastavení → Soubory a vault. Prázdný domovský tab nabídne novou poznámku,
-  otevření poznámky, hledání a paletu příkazů. V potvrzovacím dialogu (smazání, hromadná operace)
+  pevná složka), určuje Nastavení → Soubory a vault. V potvrzovacím dialogu (smazání, hromadná operace)
   potvrdí hlavní tlačítko `Enter`, `Esc` zruší.
 - **Hlášky** ve stavovém řádku: informace (výsledek akce, průběh exportu) je barvou textu a za
   5 s zmizí; chyba je červeně a zůstane, dokud ji nezavře `×`. Dlouhá hláška je zkrácená, celá je
@@ -129,7 +140,7 @@ ukáže je jako kód.
 - **Poznámky složek** (modul): klik na složku otevře `Složka/Složka.md` (nebo `Složka.md` vedle ní,
   volba „Poznámky složek“ v Nastavení); „Poznámka složky“ v menu složky ji založí.
 - **Záložky:** „Záložka: přidat nebo odebrat u otevřené poznámky“ (paleta) nebo menu stromu.
-  Záložky jsou nad stromem a na domovském tabu (`.samar/bookmarks.toml`).
+  Záložky jsou nad stromem (`.samar/bookmarks.toml`).
 - Smazání jde do koše systému. Hláška „Smazáno: …“ má tlačítko „Zpět“, které soubor vrátí. „Smazané a historie“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
 
 ## Psaní

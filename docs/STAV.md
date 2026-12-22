@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-21**, `main` = merge PR #301. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-22**, `main` = merge PR #301. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Co je na `main`
 
@@ -44,6 +44,7 @@ Aktuální ke **2026-12-21**, `main` = merge PR #301. Podrobnosti jsou vždy v i
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | přeskládaná na `main` po #276; sestavená a dvakrát ověřená na telefonu (Android 15), chyby z obou testů opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
 | `issue-303-ufo-skin-pc` | kreslený skin tématu UFO na počítači (#303, doplněk ADR 0057): vesmírné ikony sekcí (Phosphor), ilustrace v panelu, na Domů, v pravém panelu a v prázdných stavech, jen ve volném místě; podrobně v oddílu [Větev `issue-303-ufo-skin-pc`](#větev-issue-303-ufo-skin-pc) | `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; PR #305 |
+| `issue-297-plocha-domu-pc` | plocha Domů z widgetů na počítači (#297, etapa 3 nového vzhledu, ADR 0058): mřížka 12 sloupců, devět druhů widgetů, režim úprav s nabídkou „Přidat widget“, soubor plochy ve vaultu, volba „Při spuštění otevřít“; podrobně v oddílu [Větev `issue-297-plocha-domu-pc`](#větev-issue-297-plocha-domu-pc) | `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; PR #308 (čeká na sloučení) |
 | `issue-306-nastaveni-pc` | nové Nastavení na počítači (#306, etapa 2 nového vzhledu): navigace se skupinami Samar a Moduly, hledání, řádky voleb ze schématu, Vrátit výchozí, přepínač tento vault / všechny vaulty, živý náhled; podrobně v oddílu [Větev `issue-306-nastaveni-pc`](#větev-issue-306-nastaveni-pc) | `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; PR #307 |
 | `ux-desktop-zkratky` | výchozí zkratky kolidující se systémem (#288, UX-05) a zkratky s číslicemi na českém rozložení, podrobně v oddílu [Větev `ux-desktop-zkratky`](#větev-ux-desktop-zkratky) | z `main` po PR #295; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi (i s rozložením `cz`) proběhl; pushnuto, PR není |
 | `ux-desktop-davka-4` | pátá dávka (#288): zbylé nálezy UX-57 až UX-62 druhého auditu, odolnost vykreslení SVG (bezpečnostní revize PR #294) a průchod denní cestou, podrobně v oddílu [Větev `ux-desktop-davka-4`](#větev-ux-desktop-davka-4) | z `main` po PR #294; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR není |
@@ -51,6 +52,38 @@ Aktuální ke **2026-12-21**, `main` = merge PR #301. Podrobnosti jsou vždy v i
 | `issue-272-vykon-editoru` | zbylé body #272: rozbor stisku v odstavci o 20 000 znacích a paměť v klidu, podrobně v oddílu [Větev `issue-272-vykon-editoru`](#větev-issue-272-vykon-editoru) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a měření paměti v headless Swayi proběhly; nepushnuto, PR není |
 | `issue-281-embedy-desktop` | opravy embedů, hledání a rozdělení poznámky na desktopu (#281), podrobně v oddílu [Větev `issue-281-embedy-desktop`](#větev-issue-281-embedy-desktop) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test ve skutečném okně proběhl; nepushnuto, PR není |
 | `android-opravy-po-hloubkovem-testu` | jedna dávka oprav po závěrečném hloubkovém testu Androidu (#277, #278): zjednodušený editor velkých poznámek, historie verzí po přejmenování, řazení podle češtiny, bezpečné HTML ve čtení | sestaveno a ověřeno na telefonu (Android 15); podrobně v oddílu [Větev `android-opravy-po-hloubkovem-testu`](#větev-android-opravy-po-hloubkovem-testu) |
+
+## Větev `issue-297-plocha-domu-pc`
+
+Počítačová část #297 (etapa 3 nového vzhledu): plocha Domů z widgetů místo domovského tabu.
+Android dělá jiná větev; model a soubor plochy jsou v jádře (`samar_core::dashboard`), aby je
+převzal. Rozhodnutí v [ADR 0058](adr/0058-plocha-domu-z-widgetu.md) a doplňku ADR 0009.
+
+- **Hotové a ověřené v okně** (headless Sway 1600×1000, izolovaný `HOME`/`XDG_*`, kopie
+  `fixtures/vault`, snímky `screenshots/297-…`):
+  - výchozí plocha (Denní poznámka, Úkoly dnes, Nedávné poznámky, Kalendář, Rychlý zápis)
+    v tématech Default, Dark, Ocean, X, UFO a AMOLED; soubor plochy vznikne až při úpravě;
+  - režim úprav: pruh nahoře, čárkované dlaždice, přesun myší za hlavičku (ostatní uhnou,
+    vodítka sloupců), změna velikosti za roh s popiskem „3 sloupce × 7 řádků“, přidání
+    z nabídky vpravo, odebrání křížkem, „Vrátit výchozí“, „Hotovo“; zápis do
+    `.samar/dashboards/home.toml`; pravý panel se na dobu úprav schová a vrátí;
+  - všechny druhy widgetů s daty na ukázkové ploše `fixtures/vault/.samar/dashboards/ukazka.toml`
+    (výběr plochy v pruhu úprav), odškrtnutí úkolu z widgetu, rychlý zápis do zvolené poznámky,
+    nastavení widgetu ozubeným kolem (graf 2 kroky), neznámý widget;
+  - úzké okno 900 a 700 px: widgety pod sebou, režim úprav s pruhem na dva řádky;
+  - vypnutý modul: widget ukáže „Zapnout modul“, nabídka místo „+“ nabízí zapnutí; zapnutí
+    z nabídky;
+  - „Při spuštění otevřít: Denní“ po restartu otevře dnešní denní poznámku;
+  - poškozený `home.toml`: výchozí plocha a hláška, soubor se nezmění; po úpravě odložen jako
+    `home.toml.poskozeny`;
+  - pole „Hledat…“ v hlavičce otevře hledání v poznámkách.
+- **Hotové, v okně neověřené:** plochy navíc přes „Nová plocha“ (jen v testech modelu), widget
+  Blok s blokem `tasks` (ověřen jen mermaid), volby „Poslední“ a „Vybranou…“ po restartu (jen
+  testy), prázdné stavy všech widgetů v okně (prázdný vault), téma Podle systému.
+- **Známé mezery:** názvy v úzkých dlaždicích se ořízne bez „…“; nový widget se přidá na první
+  volné místo a plocha k němu nesjede; plocha se vejde bez rolování až zhruba od 1440 × 900
+  s pravým panelem schovaným. `wtype` v headless Swayi ztrácí první znak (známá past), proto je
+  v rychlém zápisu „yšlenka“.
 
 ## Větev `issue-306-nastaveni-pc`
 
