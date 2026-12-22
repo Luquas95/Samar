@@ -1969,7 +1969,7 @@ impl Samar {
             return;
         };
         self.formatting = workspace.formatting();
-        let syntax = Some(style::syntax_colors(&self.theme, &self.formatting));
+        let syntax = Some(self.syntax_colors());
         self.editor.set_syntax(syntax);
         if let Some(editor) = self
             .workspace
@@ -2628,6 +2628,28 @@ pub(crate) mod tests {
             app.theme.colors.fg,
             samar_theme::Rgba::rgb(0x12, 0x34, 0x56)
         );
+    }
+
+    #[test]
+    fn the_editor_takes_the_vault_theme_colors_even_while_the_theme_fades_in() {
+        let dir = vault_dir(&[
+            (".samar/theme.toml", "preset = \"ufo\"\n"),
+            ("a.md", "# Nadpis\n"),
+        ]);
+        let mut app = app();
+        // S animacemi: okolí se do tématu vaultu teprve prolíná, editor ho má mít hned.
+        app.look.reduce_system = false;
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let ufo = samar_theme::Theme::preset("ufo").unwrap();
+        let expected = style::syntax_colors(&ufo, &app.formatting);
+        assert_eq!(app.editor.syntax(), Some(expected));
+        // Nadpis nezůstal v barvě tématu Default (tmavý na tmavém pozadí UFO).
+        assert_eq!(
+            expected.heading,
+            style::color(ufo.colors.heading),
+            "nadpis UFO má sám dost kontrastu"
+        );
+        assert_eq!(app.fresh_editor().syntax(), Some(expected));
     }
 
     #[test]

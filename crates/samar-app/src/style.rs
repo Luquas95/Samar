@@ -25,25 +25,34 @@ pub fn iced_theme(theme: &samar_theme::Theme) -> Theme {
 }
 
 /// Barvy zvýraznění Markdownu odvozené z barev motivu: značky tlumeně, nadpisy barvou nadpisů
-/// (`heading`), odkazy barvou zvýraznění, kód a zvýraznění varovnou barvou.
+/// (`heading`), odkazy barvou zvýraznění, kód a zvýraznění varovnou barvou. Každá má proti
+/// pozadí editoru kontrast aspoň 4,5 : 1 (WCAG AA): značky na řádku s kurzorem jsou vidět
+/// a tlumená barva rozhraní, dělaná pro popisky, se pro text případně ztmaví či zesvětlí.
 pub fn syntax_colors(
     theme: &samar_theme::Theme,
     formatting: &crate::app::Formatting,
 ) -> crate::editor_view::SyntaxColors {
     let c = &theme.colors;
+    let readable = |rgba: Rgba| {
+        color(samar_theme::ensure_contrast(
+            rgba,
+            c.bg,
+            samar_theme::MIN_CONTRAST,
+        ))
+    };
     crate::editor_view::SyntaxColors {
-        marker: color(c.muted),
-        heading: color(c.heading),
-        quote: color(c.muted),
-        code: color(c.warning),
-        link: color(c.accent),
-        tag: color(c.accent),
-        highlight: color(c.warning),
-        comment: color(c.muted),
-        strike: color(c.muted),
-        frontmatter: color(c.muted),
-        footnote: color(c.accent),
-        task_meta: color(c.muted),
+        marker: readable(c.muted),
+        heading: readable(c.heading),
+        quote: readable(c.muted),
+        code: readable(c.warning),
+        link: readable(c.accent),
+        tag: readable(c.accent),
+        highlight: readable(c.warning),
+        comment: readable(c.muted),
+        strike: readable(c.muted),
+        frontmatter: readable(c.muted),
+        footnote: readable(c.accent),
+        task_meta: readable(c.muted),
         tokens: token_colors(theme),
         background: color(c.bg),
         default_fill: color(
@@ -67,8 +76,8 @@ fn token_colors(theme: &samar_theme::Theme) -> crate::editor_view::TokenColors {
         constant: token_color(h.orange, bg),
         number: token_color(h.orange, bg),
         string: token_color(h.green, bg),
-        comment: color(theme.colors.muted),
-        operator: color(theme.colors.muted),
+        comment: token_color(theme.colors.muted, bg),
+        operator: token_color(theme.colors.muted, bg),
         property: token_color(h.yellow, bg),
         variable: token_color(h.pink, bg),
     }
@@ -292,5 +301,66 @@ mod tests {
         );
         assert!(samar_theme::contrast_ratio(rgba, light.colors.bg) >= samar_theme::MIN_CONTRAST);
         assert!((keyword.a - 1.0).abs() < f32::EPSILON);
+    }
+
+    /// Text na řádku s kurzorem (Live Preview ukazuje zdroj) má v každé předvolbě proti pozadí
+    /// editoru kontrast aspoň 4,5 : 1: nadpisy všech úrovní, běžný text i značky syntaxe.
+    #[test]
+    fn text_on_the_cursor_line_is_readable_in_every_preset() {
+        use crate::editor_view::{Action, EditorState};
+        let lines = [
+            "# Nadpis 1",
+            "## Nadpis 2",
+            "### Nadpis 3",
+            "#### Nadpis 4",
+            "##### Nadpis 5",
+            "###### Nadpis 6",
+            "Text **tučně** *kurzíva* ~~škrt~~ ==zvýraznění== `kód` [[Odkaz]] #tag [^1]",
+            "> citát s [odkazem](https://example.com)",
+            "- [ ] úkol 📅 2026-11-01",
+            "%%komentář%%",
+        ];
+        let text = lines.join("\n");
+        for (name, _) in samar_theme::PRESETS {
+            let theme = samar_theme::Theme::preset(name).unwrap();
+            let c = &theme.colors;
+            let mut state = EditorState::new(&text, iced::Font::DEFAULT, 14.0);
+            state.apply(Action::Resize(iced::Size::new(900.0, 600.0)));
+            state.set_syntax(Some(syntax_colors(
+                &theme,
+                &crate::app::Formatting::default(),
+            )));
+            assert_eq!(state.mode(), samar_core::EditorMode::LivePreview);
+            let mut start = 0;
+            for (line, content) in lines.iter().enumerate() {
+                state.select_range(start..start);
+                assert_eq!(state.cursor_line(), line);
+                for (byte, _) in content.char_indices() {
+                    // Bez vlastní barvy má písmo barvu textu widgetu (`fg`, `view.rs`).
+                    let rgb = state
+                        .style_at(line, byte)
+                        .0
+                        .map_or(c.fg, |(r, g, b)| Rgba::rgb(r, g, b));
+                    // Podkladem je pozadí editoru, u `==zvýraznění==` podbarvení smíchané s ním.
+                    let under = state.fill_at(line, byte).map_or(c.bg, |fill| {
+                        let mix = |top: f32, bottom: u8| {
+                            let bottom = f32::from(bottom) / 255.0;
+                            ((top * fill.a + bottom * (1.0 - fill.a)) * 255.0).round() as u8
+                        };
+                        Rgba::rgb(
+                            mix(fill.r, c.bg.r),
+                            mix(fill.g, c.bg.g),
+                            mix(fill.b, c.bg.b),
+                        )
+                    });
+                    let ratio = samar_theme::contrast_ratio(rgb, under);
+                    assert!(
+                        ratio >= samar_theme::MIN_CONTRAST,
+                        "{name}: řádek {line} ({content:?}), bajt {byte}: {rgb} na {under} má jen {ratio:.2} : 1"
+                    );
+                }
+                start += content.len() + 1;
+            }
+        }
     }
 }
