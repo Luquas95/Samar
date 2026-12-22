@@ -22,14 +22,11 @@ use crate::editor_view::{Action, EditorState};
 use crate::icons::Icon;
 use crate::style;
 
-/// Předpona voleb, které se zapisují do `theme.toml` místo `config.toml`.
-pub(super) const THEME_PREFIX: &str = "theme.";
-
-/// Oddíl s přehledem všech modulů („Všechny moduly…“).
-pub(super) const ALL_MODULES: &str = "modules";
+pub(super) use samar_settings::{ALL_MODULES, PREVIEW_NOTE, PREVIEW_SECTIONS, THEME_PREFIX};
 
 /// Oddíly skupiny Samar v navigaci (id, název, ikona). Volby mají id oddílu v `Setting::section`;
-/// moduly mají oddíl se svým id.
+/// moduly mají oddíl se svým id. Id a názvy jsou stejné jako ve sdíleném
+/// `samar_settings::SECTIONS` (hlídá to test), tady jsou navíc ikony.
 pub(super) const SAMAR_SECTIONS: [(&str, &str, Icon); 8] = [
     ("general", "Obecné", Icon::Sliders),
     ("appearance", "Vzhled", Icon::Palette),
@@ -40,12 +37,6 @@ pub(super) const SAMAR_SECTIONS: [(&str, &str, Icon); 8] = [
     ("lists", "Seznamy", Icon::List),
     ("about", "O aplikaci", Icon::Info),
 ];
-
-/// Oddíly, u kterých má smysl živý náhled poznámky.
-pub(super) const PREVIEW_SECTIONS: [&str; 2] = ["appearance", "editor"];
-
-/// Ukázková poznámka živého náhledu: nadpis, odstavec, podnadpis, odrážky a úkoly.
-pub(super) const PREVIEW_NOTE: &str = "# Základy\n\nSamar ukládá poznámky jako obyčejné soubory Markdown. Tahle poznámka ukazuje základní zápis: nadpisy, ==zvýraznění==, **tučné písmo**, seznamy a #štítky.\n\n## Seznamy\n\n- odrážka\n- odrážka s *formátováním*\n- [x] Fáze 0: základy\n- [ ] Projít šablony denních poznámek\n";
 
 /// Volby se seznamem položek, které se upravují jako TOML: klíč, název a popis s ukázkou.
 pub(crate) const BLOCKS: &[(&str, &str, &str)] = &[
@@ -76,31 +67,6 @@ pub(crate) const BLOCKS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-const MODES: &[(&str, &str)] = &[
-    ("live-preview", "Live Preview"),
-    ("source", "Zdroj"),
-    ("reading", "Čtení"),
-];
-
-const HIGHLIGHTS: &[(&str, &str)] = &[
-    ("yellow", "Žlutá"),
-    ("green", "Zelená"),
-    ("orange", "Oranžová"),
-    ("red", "Červená"),
-    ("purple", "Fialová"),
-    ("pink", "Růžová"),
-    ("cyan", "Tyrkysová"),
-    ("blue", "Modrá"),
-    ("grey", "Šedá"),
-];
-
-/// Kam se zakládá nová poznámka (`[new-notes] location`).
-const NEW_NOTE_LOCATIONS: &[(&str, &str)] = &[
-    ("root", "Kořen vaultu"),
-    ("current", "Složka aktivní poznámky"),
-    ("folder", "Pevná složka"),
-];
-
 /// Popisky akcí jádra, které nemají příkaz v paletě.
 const CORE_LABELS: [(&str, &str); 5] = [
     ("command-palette", "Paleta příkazů"),
@@ -110,220 +76,8 @@ const CORE_LABELS: [(&str, &str); 5] = [
     ("settings", "Nastavení…"),
 ];
 
-/// Volby jádra.
-/// Stahování obrázků z internetu (`![](https://…)`); výchozí vypnuto, jen v globálním nastavení.
-pub(crate) fn images_network_setting() -> Setting {
-    Setting {
-        key: "images.network",
-        section: "files",
-        label: "Stahovat obrázky z internetu",
-        description: "Obrázky s adresou http(s):// se stáhnou do cache a ukážou v poznámce. Platí jen v globálním nastavení, ne v config.toml vaultu. Vypnuto: ukazují se jen už stažené obrázky. Adresy v místní síti (localhost, 192.168.…, 10.…) se nestahují nikdy.",
-        kind: Kind::Bool,
-        default: Value::Bool(false),
-    }
-}
-
-/// Čísla řádků vlevo od editoru (ve zdroji i v Live Preview); výchozí vypnuto.
-pub(crate) fn line_numbers_setting() -> Setting {
-    Setting {
-        key: "editor.line-numbers",
-        section: "editor",
-        label: "Čísla řádků",
-        description: "Vlevo od textu se ukazují čísla řádků poznámky (ve zdroji i v Live Preview, ne v režimu čtení). Zalomený řádek má číslo jen jednou.",
-        kind: Kind::Bool,
-        default: Value::Bool(false),
-    }
-}
-
-pub(crate) fn core_schema() -> Vec<Setting> {
-    let mut schema = vec![
-        super::restore::restore_setting(),
-        super::home::startup_setting(),
-        Setting {
-            key: "homepage",
-            section: "home",
-            label: "Vybraná poznámka",
-            description: "Poznámka pro „Při spuštění otevřít: Vybraná poznámka“ (cesta od kořene vaultu, .md lze vynechat). Starší vault bez volby výše ji otevře při startu, je-li vyplněná.",
-            kind: Kind::Text,
-            default: Value::Text(String::new()),
-        },
-        Setting {
-            key: "editor.mode",
-            section: "editor",
-            label: "Výchozí režim",
-            description: "Režim, ve kterém se poznámky otevírají (pravidla [[editor.rule]] mají přednost).",
-            kind: Kind::Choice(MODES),
-            default: Value::Text("live-preview".to_owned()),
-        },
-        Setting {
-            key: "new-notes.location",
-            section: "files",
-            label: "Nové poznámky",
-            description: "Kam se zakládá nová poznámka z lišty, palety nebo Ctrl+N. Kontextové menu stromu zakládá vždy ve složce, na kterou se kliklo. Nenastavené = podle Obsidianu (.obsidian/app.json), jinak kořen.",
-            kind: Kind::Choice(NEW_NOTE_LOCATIONS),
-            default: Value::Text("root".to_owned()),
-        },
-        Setting {
-            key: "new-notes.folder",
-            section: "files",
-            label: "Složka nových poznámek",
-            description: "Cesta od kořene vaultu pro volbu „Pevná složka“; chybějící složka se založí.",
-            kind: Kind::Text,
-            default: Value::Text(String::new()),
-        },
-        Setting {
-            key: "new-notes.link-format",
-            section: "files",
-            label: "Formát odkazů",
-            description: "Jak Samar vkládá odkaz na poznámku nebo přílohu (např. po vyjmutí výběru do nové poznámky). Nenastavené = podle Obsidianu, jinak wikilink.",
-            kind: Kind::Choice(&[
-                ("wiki", "Wikilink [[Název]]"),
-                ("markdown", "Markdown [Název](cesta.md)"),
-            ]),
-            default: Value::Text("wiki".to_owned()),
-        },
-        Setting {
-            key: "new-notes.link-path",
-            section: "files",
-            label: "Cesta v odkazech",
-            description: "Jak se ve vkládaném odkazu zapíše cesta. Nejkratší: jen název, je-li jednoznačný (Markdown odkaz vždy s cestou od kořene). Nenastavené = podle Obsidianu, jinak nejkratší.",
-            kind: Kind::Choice(&[
-                ("shortest", "Nejkratší"),
-                ("relative", "Relativní k poznámce (../složka/x.md)"),
-                ("absolute", "Od kořene vaultu"),
-            ]),
-            default: Value::Text("shortest".to_owned()),
-        },
-        images_network_setting(),
-        Setting {
-            key: "index.exclude",
-            section: "files",
-            label: "Vynechat z indexu",
-            description: "Složky (cesty od kořene, oddělené čárkou), které se neindexují: nejsou v hledání, grafu ani Úkolech. Složka šablon a node_modules se vynechávají vždy.",
-            kind: Kind::Text,
-            default: Value::Text(String::new()),
-        },
-        Setting {
-            key: "attachments.folder",
-            section: "files",
-            label: "Složka příloh",
-            description: "Kam se ukládá obrázek ze schránky a soubor přetažený do poznámky. „/“ = kořen vaultu, „./“ = složka poznámky, „./Obrázky“ = její podsložka, jinak cesta od kořene. Prázdné = podle Obsidianu (.obsidian/app.json), jinak „Přílohy“.",
-            kind: Kind::Text,
-            default: Value::Text(String::new()),
-        },
-        Setting {
-            key: "editor.indent",
-            section: "editor",
-            label: "Odsazení",
-            description: "Kolik mezer vloží Tab; 0 = tabulátor.",
-            kind: Kind::Int { min: 0, max: 8 },
-            default: Value::Int(0),
-        },
-        Setting {
-            key: "editor.line-width",
-            section: "editor",
-            label: "Šířka řádku",
-            description: "Nejširší řádek textu v pixelech, editor se vycentruje; 0 = celá šířka panelu (méně než 200 také).",
-            kind: Kind::Int { min: 0, max: 4000 },
-            default: Value::Int(0),
-        },
-        Setting {
-            key: "editor.wrap",
-            section: "editor",
-            label: "Zalamování řádků",
-            description: "Dlouhé řádky, tabulky a bloky kódu se zalomí do šířky editoru. Vypnuté = řádky se nezalamují a editor roluje i do strany (Shift+kolečko, touchpad, posuvník dole).",
-            kind: Kind::Bool,
-            default: Value::Bool(true),
-        },
-        line_numbers_setting(),
-        Setting {
-            key: "editor.autosave-delay",
-            section: "editor",
-            label: "Automatické uložení",
-            description: "Za kolik milisekund po poslední úpravě se poznámka uloží (200–60000).",
-            kind: Kind::Int {
-                min: 200,
-                max: 60_000,
-            },
-            default: Value::Int(1000),
-        },
-        Setting {
-            key: "theme.preset",
-            section: "appearance",
-            label: "Téma",
-            description: "Barvy rozhraní i poznámek; vlastní barvy níže je přepíšou. „Podle systému“ střídá Default a Dark podle světlého či tmavého vzhledu systému. Zapisuje se do theme.toml vaultu.",
-            kind: Kind::Choice(samar_theme::PRESETS),
-            default: Value::Text("default".to_owned()),
-        },
-        Setting {
-            key: "theme.font.ui",
-            section: "appearance",
-            label: "Písmo rozhraní",
-            description: "Název rodiny písma nainstalované v systému.",
-            kind: Kind::Text,
-            default: Value::Text("Figtree".to_owned()),
-        },
-        Setting {
-            key: "theme.font.editor",
-            section: "appearance",
-            label: "Písmo editoru",
-            description: "Název rodiny písma pro text poznámek.",
-            kind: Kind::Text,
-            default: Value::Text("Figtree".to_owned()),
-        },
-        Setting {
-            key: "theme.font.size",
-            section: "appearance",
-            label: "Velikost písma",
-            description: "Velikost písma rozhraní i editoru v pixelech.",
-            kind: Kind::Int { min: 8, max: 40 },
-            default: Value::Int(13),
-        },
-        Setting {
-            key: "theme.colors.accent",
-            section: "appearance",
-            label: "Barva zvýraznění",
-            description: "Aktivní prvky, odkazy a kurzor, zápis #rrggbb (prázdné = podle tématu).",
-            kind: Kind::Text,
-            default: Value::Text(String::new()),
-        },
-        Setting {
-            key: "theme.colors.fg",
-            section: "appearance",
-            label: "Barva textu",
-            description: "Zápis #rrggbb (prázdné = podle tématu).",
-            kind: Kind::Text,
-            default: Value::Text(String::new()),
-        },
-        Setting {
-            key: "theme.colors.bg",
-            section: "appearance",
-            label: "Barva pozadí",
-            description: "Zápis #rrggbb (prázdné = podle tématu).",
-            kind: Kind::Text,
-            default: Value::Text(String::new()),
-        },
-        Setting {
-            key: "formatting.colored-tags",
-            section: "appearance",
-            label: "Barevné tagy",
-            description: "Každý tag má vlastní barvu odvozenou z názvu.",
-            kind: Kind::Bool,
-            default: Value::Bool(true),
-        },
-        Setting {
-            key: "formatting.default-highlight",
-            section: "appearance",
-            label: "Barva ==zvýraznění==",
-            description: "Barva z palety tématu pro zvýraznění bez vlastní barvy.",
-            kind: Kind::Choice(HIGHLIGHTS),
-            default: Value::Text("yellow".to_owned()),
-        },
-    ];
-    // Volby vzhledu v pohybu (ADR 0057).
-    schema.extend(super::look::look_settings());
-    schema
-}
+/// Volby jádra jsou ve sdíleném schématu (`samar-settings`), stejné na Androidu.
+pub(crate) use samar_settings::{core_schema, images_network_setting, line_numbers_setting};
 
 /// Kam se změny zapisují.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1434,6 +1188,15 @@ mod tests {
     use super::*;
     use crate::app::tests::{app, vault_dir};
     use std::fs;
+
+    #[test]
+    fn samar_sections_match_shared_schema() {
+        let local: Vec<(&str, &str)> = SAMAR_SECTIONS
+            .iter()
+            .map(|(id, name, _)| (*id, *name))
+            .collect();
+        assert_eq!(local, samar_settings::SECTIONS.to_vec());
+    }
 
     #[test]
     fn tab_moves_focus_only_in_open_settings() {

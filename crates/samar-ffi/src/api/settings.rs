@@ -1,6 +1,7 @@
 //! Nastavení: čtení vrstev `config.toml` a zápis jedné volby (ADR 0010).
 //!
-//! Schéma voleb mobilní verze drží Kotlin (`ui/settings`); jádro čte a zapisuje hodnoty
+//! Schéma voleb (oddíly, názvy, typy, výchozí hodnoty) je sdílené s počítačem (`samar-settings`)
+//! a Kotlin ho dostává přes `settingsSchema` i s platnými hodnotami; jádro čte a zapisuje hodnoty
 //! se zachováním komentářů (`samar_core::settings::write_value`). Volby synchronizace (`sync.*`)
 //! se čtou jen z globální vrstvy (ADR 0038), stejně jako na desktopu.
 //!
@@ -9,9 +10,11 @@
 //! (`samar_core::VaultConfig`), aby se Kotlin a desktop nerozešly v mezích a výchozích hodnotách.
 
 use samar_core::NewNoteLocation;
-use samar_core::settings::{Value, write_value};
+use samar_core::settings::{Kind, Source, Value, write_value};
 
-use crate::dto::EditorOptions;
+use crate::dto::{
+    EditorOptions, SchemaChoiceDto, SchemaSectionDto, SchemaSettingDto, SettingsSchemaDto,
+};
 use crate::error::{ErrorCode, FfiError, FfiResult};
 use crate::handle::{VaultState, lock};
 
@@ -109,6 +112,87 @@ pub fn new_note_folder(state: &VaultState, current: Option<&str>) -> String {
             .map(|(parent, _)| parent.to_owned())
             .unwrap_or_default(),
         NewNoteLocation::Folder(folder) => folder,
+    }
+}
+
+/// Hodnota volby jako JSON (bool, číslo, text).
+fn json_of(value: &Value) -> serde_json::Value {
+    match value {
+        Value::Bool(flag) => serde_json::Value::Bool(*flag),
+        Value::Int(number) => serde_json::Value::from(*number),
+        Value::Text(text) => serde_json::Value::String(text.clone()),
+    }
+}
+
+/// `settingsSchema()`: oddíly a volby ze sdíleného schématu (`samar_settings`, stejné jako okno
+/// Nastavení na počítači) s platnou hodnotou a jejím původem. Hodnotu počítá jádro stejně jako
+/// počítač: vault má přednost před globální vrstvou, volby jen globální (`global_only`) se čtou
+/// jen z globální vrstvy, neplatná hodnota v souboru = výchozí. Volby vzhledu `theme.*` patří na
+/// počítači do `theme.toml`; tady mají výchozí hodnotu (Android drží téma na zařízení).
+pub fn settings_schema(state: &VaultState) -> SettingsSchemaDto {
+    let loaded = lock(&state.config);
+    let settings = samar_settings::full_schema()
+        .into_iter()
+        .map(|setting| {
+            let (value, source) = if setting.key.starts_with(samar_settings::THEME_PREFIX) {
+                (setting.default.clone(), Source::Default)
+            } else if samar_settings::global_only(setting.key) {
+                loaded.layers.global_value(&setting)
+            } else {
+                loaded.layers.value(&setting)
+            };
+            let (kind, min, max, choices) = match setting.kind {
+                Kind::Bool => ("bool", None, None, Vec::new()),
+                Kind::Int { min, max } => ("int", Some(min), Some(max), Vec::new()),
+                Kind::Text => ("text", None, None, Vec::new()),
+                Kind::Choice(choices) => (
+                    "choice",
+                    None,
+                    None,
+                    choices
+                        .iter()
+                        .map(|(value, label)| SchemaChoiceDto {
+                            value: (*value).to_owned(),
+                            label: (*label).to_owned(),
+                        })
+                        .collect(),
+                ),
+            };
+            SchemaSettingDto {
+                key: setting.key.to_owned(),
+                section: setting.section.to_owned(),
+                label: setting.label.to_owned(),
+                description: setting.description.to_owned(),
+                kind: kind.to_owned(),
+                min,
+                max,
+                choices,
+                default: json_of(&setting.default),
+                value: json_of(&value),
+                source: match source {
+                    Source::Default => "default",
+                    Source::Global => "global",
+                    Source::Vault => "vault",
+                }
+                .to_owned(),
+                global_only: samar_settings::global_only(setting.key),
+            }
+        })
+        .collect();
+    SettingsSchemaDto {
+        sections: samar_settings::SECTIONS
+            .iter()
+            .map(|(id, name)| SchemaSectionDto {
+                id: (*id).to_owned(),
+                name: (*name).to_owned(),
+            })
+            .collect(),
+        preview_sections: samar_settings::PREVIEW_SECTIONS
+            .iter()
+            .map(|id| (*id).to_owned())
+            .collect(),
+        preview_note: samar_settings::PREVIEW_NOTE.to_owned(),
+        settings,
     }
 }
 
@@ -210,6 +294,103 @@ mod tests {
         // Pevná složka s `..` nebo prázdná = kořen (jako desktop).
         set("new-notes.folder", "../mimo");
         assert_eq!(new_note_folder(&vault.state, None), "");
+    }
+
+    #[test]
+    fn schema_has_sections_values_and_sources() {
+        let vault = TestVault::new(&[]);
+        let schema = settings_schema(&vault.state);
+        assert_eq!(schema.sections.len(), samar_settings::SECTIONS.len());
+        assert_eq!(schema.sections[0].id, "general");
+        assert_eq!(schema.preview_sections, vec!["appearance", "editor"]);
+        assert!(schema.preview_note.starts_with("# Základy"));
+        let find = |schema: &SettingsSchemaDto, key: &str| {
+            schema
+                .settings
+                .iter()
+                .find(|s| s.key == key)
+                .cloned()
+                .expect("volba ve schématu")
+        };
+        // Výchozí hodnota, typ a meze.
+        let indent = find(&schema, "editor.indent");
+        assert_eq!(indent.kind, "int");
+        assert_eq!((indent.min, indent.max), (Some(0), Some(8)));
+        assert_eq!(indent.value, serde_json::json!(0));
+        assert_eq!(indent.source, "default");
+        let recurrence = find(&schema, "tasks.recurrence-position");
+        assert_eq!(recurrence.section, "tasks");
+        assert_eq!(recurrence.choices[0].value, "above");
+        assert!(find(&schema, "sync.url").global_only);
+        // Zápis do vaultu a do globální vrstvy, vault má přednost.
+        write_setting(
+            &vault.state,
+            "global",
+            "editor.wrap",
+            &serde_json::json!(false),
+        )
+        .expect("globální");
+        let schema = settings_schema(&vault.state);
+        let wrap = find(&schema, "editor.wrap");
+        assert_eq!(
+            (wrap.value.clone(), wrap.source.as_str()),
+            (serde_json::json!(false), "global")
+        );
+        write_setting(
+            &vault.state,
+            "vault",
+            "editor.wrap",
+            &serde_json::json!(true),
+        )
+        .expect("vault");
+        let wrap = find(&settings_schema(&vault.state), "editor.wrap");
+        assert_eq!(
+            (wrap.value.clone(), wrap.source.as_str()),
+            (serde_json::json!(true), "vault")
+        );
+        // Vrácení výchozí: odebrání z vrstvy, odkud hodnota je.
+        write_setting(
+            &vault.state,
+            "vault",
+            "editor.wrap",
+            &serde_json::Value::Null,
+        )
+        .expect("vrácení");
+        write_setting(
+            &vault.state,
+            "global",
+            "editor.wrap",
+            &serde_json::Value::Null,
+        )
+        .expect("vrácení");
+        let wrap = find(&settings_schema(&vault.state), "editor.wrap");
+        assert_eq!(
+            (wrap.value, wrap.source.as_str()),
+            (serde_json::json!(true), "default")
+        );
+        // Volba jen globální: hodnota z vaultu se ignoruje.
+        write_setting(
+            &vault.state,
+            "vault",
+            "sync.interval",
+            &serde_json::json!(5),
+        )
+        .expect("vault");
+        let interval = find(&settings_schema(&vault.state), "sync.interval");
+        assert_eq!(interval.source, "default");
+        // Neplatná hodnota v souboru = výchozí.
+        write_setting(
+            &vault.state,
+            "vault",
+            "editor.indent",
+            &serde_json::json!(99),
+        )
+        .expect("zápis");
+        let indent = find(&settings_schema(&vault.state), "editor.indent");
+        assert_eq!(
+            (indent.value, indent.source.as_str()),
+            (serde_json::json!(0), "default")
+        );
     }
 
     #[test]

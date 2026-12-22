@@ -29,8 +29,14 @@ tento repozitář.
   a odchozí odkazy, strom tagů.
 - **Úkoly a kalendář**: přednastavené pohledy a vlastní dotaz `tasks`, zaškrtávání v souboru,
   kalendář s denními, týdenními a měsíčními poznámkami (založení se šablonou a otázkami).
-- **Nastavení**: téma (AMOLED / světlé / podle systému), volby úkolů, denních poznámek
-  a šablon; zápis do nastavení vaultu nebo globálního nastavení aplikace.
+- **Nastavení**: stejné členění a názvy jako na počítači (Obecné, Vzhled, Plocha Domů, Editor,
+  Soubory a vault, O aplikaci a oddíly modulů), hledání podle názvu, popisu i klíče volby,
+  „Vrátit výchozí“ u změněné volby, přepínač tento vault / všechny vaulty, zapnutí modulů
+  a živý náhled ukázkové poznámky u Vzhledu a Editoru. Na tabletu je navigace nastavení
+  v levém panelu a náhled vpravo, na telefonu seznam oddílů a náhled jako sbalitelná karta.
+  Volby, popisy a výchozí hodnoty dává jádro (`settingsSchema`, crate `samar-settings`); které
+  z nich Android ukazuje, určuje `ui/settings/SettingsModel.kt` (`AndroidSettings`). Téma
+  a „Omezit animace“ se ukládají na zařízení.
 - **Synchronizace WebDAV**: na pozadí (WorkManager) i ručně, šifrování, potvrzení prvního
   běhu a mazání; hesla jsou zašifrovaná klíčem v Android Keystore, ne v `config.toml`.
 
@@ -113,7 +119,7 @@ $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D --defined
     build/apk-lib/lib/arm64-v8a/libsamar_ffi.so | grep -c ' T Java_io_github_luquas95_samar_core_SamarCore_'
 ```
 
-Číslo musí odpovídat počtu `external fun` v `core/SamarCore.kt` (teď 44).
+Číslo musí odpovídat počtu `external fun` v `core/SamarCore.kt` (teď 62).
 
 ## Testy
 
