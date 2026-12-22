@@ -31,31 +31,29 @@ pre-commit install --hook-type pre-commit --hook-type pre-push
 
 ## Struktura
 
-Popis crates a jejich odpovědností je v [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 Základní pravidla:
 
 - Na Iced smí záviset jen `samar-app`, ostatní crates jsou čistá logika.
-- Každá funkce mimo jádro je vypínatelný modul se sekcí v Nastavení ([ADR 0009](docs/adr/0009-vestavene-moduly.md)):
+- Každá funkce mimo jádro je vypínatelný modul se sekcí v Nastavení:
   manifest a registrace v `crates/samar-app/src/app/modules.rs`, kontrola `module_on` tam, kde se
   funkce ukazuje. Vzor je modul `word-count`.
-- Zásadní rozhodnutí (technologie, datový formát, veřejné API) potřebuje ADR v `docs/adr/`
-  ([jak na to](docs/adr/README.md)).
+- Zásadní rozhodnutí (technologie, datový formát, veřejné API) potřebuje záznam o rozhodnutí
+  (ADR). ADR a ostatní interní dokumentace (architektura, plány, stav práce) se vedou mimo
+  tento repozitář; zásadní změnu proto nejdřív navrhni v issue.
 
 ## Postup práce
 
 1. Práce se plánuje v [issues](https://github.com/Luquas95/Samar/issues) podle
-   [milníků](https://github.com/Luquas95/Samar/milestones) (fáze z [docs/ROADMAP.md](docs/ROADMAP.md)).
+   [milníků](https://github.com/Luquas95/Samar/milestones) (fáze vývoje).
 2. Pro každé issue vlastní větev: `issue-<číslo>-<krátký-popis>`, např. `issue-1-workspace`.
 3. Commity v češtině, první řádek stručně v rozkazovacím způsobu („Přidej parser wikilinků“).
 4. Pull request do `main` s `Closes #<číslo>` v popisu, s milníkem a štítky.
 5. Nejdřív se píše kód celého kroku, sestavení, testy a CI se pouštějí až na konci (sestavení
    je pomalé). Před PR musí projít `fmt`, `clippy` i testy.
-6. Bod v [ROADMAP](docs/ROADMAP.md) nebo v checklistu issue se odškrtává **až s důkazem** v PR:
-   test, měření (číslo a postup v [PERFORMANCE.md](docs/PERFORMANCE.md)) nebo screenshot
+6. Bod v checklistu issue se odškrtává **až s důkazem** v PR:
+   test, měření (číslo a postup) nebo screenshot
    z okna. Co ověřené není (chybí zařízení, účet, skutečná data), zůstává neodškrtnuté, nebo se
    u bodu výslovně napíše, co ověřeno není.
-
-Pojmy používej podle [glosáře](docs/GLOSSARY.md).
 
 ## Štítky
 
@@ -199,16 +197,16 @@ Pasti:
 ## Android
 
 Dnešní verze pro Android je `samar-app` v Icedu v `GameActivity` a dostává jen opravy. Nová
-aplikace v Kotlinu nad jádrem v Rustu ([ADR 0051](docs/adr/0051-android-kotlin-nad-jadrem-v-rustu.md))
+aplikace v Kotlinu nad jádrem v Rustu
 je rozpracovaná ve větvi `issue-34-android-kotlin`; její sestavení popíše až její PR.
 
-Sestavení APK pro `arm64-v8a` (Android 9+, [ADR 0041](docs/adr/0041-android-sestaveni.md)). Potřeba je:
+Sestavení APK pro `arm64-v8a` (Android 9+). Potřeba je:
 
 - cíl Rustu: `rustup target add aarch64-linux-android`,
 - Android SDK v `$ANDROID_HOME` (výchozí `~/Android/Sdk`) s `build-tools` a `platforms;android-35` nebo novější,
 - Android NDK r23 nebo novější. Bez `ANDROID_NDK_HOME` se vezme nejnovější `$ANDROID_HOME/ndk/*`
   (`sdkmanager "ndk;28.2.13676358"`),
-- JDK (`javac`, `jar`), `curl` a `unzip`: GameActivity a její Java knihovny AndroidX ([ADR 0042](docs/adr/0042-android-ime.md))
+- JDK (`javac`, `jar`), `curl` a `unzip`: GameActivity a její Java knihovny AndroidX
   se při prvním sestavení stáhnou podle `packaging/android/maven.lock` do `target/android-maven` (s kontrolou
   SHA-256) a převedou přes `d8` na `classes.dex`,
 - `python3` (balení APK) a ladicí klíč `~/.android/debug.keystore`. Bez Android Studia ho vytvoří:

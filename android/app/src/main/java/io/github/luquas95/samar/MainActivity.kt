@@ -85,7 +85,7 @@ private fun NavHostController.filesEntry(): NavBackStackEntry? =
     }
 
 /**
- * Jediná aktivita: téma, navigace, levý panel a příchozí intenty. Sdílený soubor (android/PLAN.md):
+ * Jediná aktivita: téma, navigace, levý panel a příchozí intenty. Sdílený soubor (interní plán Androidu):
  * cíle obrazovek registrují balíky ve svých `NavGraphBuilder.*Graph`.
  */
 class MainActivity : ComponentActivity() {

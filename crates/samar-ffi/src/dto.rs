@@ -1,8 +1,8 @@
-//! Tvary JSON, které jdou přes hranici (kontrakt `android/FFI.md`, oddíl „Datové tvary“).
+//! Tvary JSON, které jdou přes hranici (kontrakt, interní dokument FFI, oddíl „Datové tvary“).
 //!
 //! Názvy polí jsou v camelCase jako v Kotlinu (`android/app/.../core/Models.kt`). Volitelná pole
 //! se posílají jako `null`, nevynechávají se. Pozice v textu jsou v UTF-16, řádky od 0.
-//! Změna tvaru = změna kontraktu: upravit zároveň `Models.kt` a `FFI.md` a zvýšit
+//! Změna tvaru = změna kontraktu: upravit zároveň `Models.kt` a dokument FFI a zvýšit
 //! [`crate::CONTRACT_VERSION`].
 
 use serde::{Deserialize, Serialize};

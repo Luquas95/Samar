@@ -41,7 +41,7 @@ internal sealed interface DiagramResult {
     data class Failed(val message: String, val code: ErrorCode) : DiagramResult
 }
 
-/** Měřítko pro jádro: rozsah (0, 8] podle kontraktu (`FFI.md`, funkce 40 a 41). */
+/** Měřítko pro jádro: rozsah (0, 8] podle kontraktu (dokument FFI, funkce 40 a 41). */
 internal fun clampScale(scale: Float): Float = if (scale.isNaN() || scale <= 0f) 1f else scale.coerceAtMost(8f)
 
 /**

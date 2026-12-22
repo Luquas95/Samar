@@ -428,4 +428,4 @@ lišta, šuplíky se stromem a pravým panelem (švihnutí), editační lišta n
   aplikace (klíčenka chybí);
 - rozepsané slovo z klávesnice (preedit) není v editoru vidět, dokud se nepotvrdí.
 
-Nová aplikace pro Android v Kotlinu je rozpracovaná ([ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md)).
+Nová aplikace pro Android v Kotlinu je rozpracovaná.

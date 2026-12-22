@@ -7,8 +7,7 @@ Alternativa k Obsidianu, Joplinu, Notesnooku, Notionu nebo Evernote, která **ne
 všechno potřebné je vestavěné, rychlé a laděné do jednoho vzhledu.
 
 - **Nativní:** Rust + [Iced](https://iced.rs), žádný Electron ani WebView. Android dostane
-  vlastní rozhraní v Kotlinu nad stejným jádrem v Rustu ([ADR 0051](docs/adr/0051-android-kotlin-nad-jadrem-v-rustu.md),
-  rozpracováno); do té doby běží zkušební verze v Icedu s omezeními (vault jen v úložišti aplikace,
+  vlastní rozhraní v Kotlinu nad stejným jádrem v Rustu (rozpracováno); do té doby běží zkušební verze v Icedu s omezeními (vault jen v úložišti aplikace,
   bez exportu a importu)
 - **Data jsou čisté soubory:** `.md` + YAML frontmatter na disku, žádná databáze jako zdroj pravdy
 - **AMOLED:** černé pozadí `#000000`, zelený text `#00aa00`
@@ -19,13 +18,7 @@ všechno potřebné je vestavěné, rychlé a laděné do jednoho vzhledu.
 Dokumentace:
 
 - [Uživatelská příručka](docs/USER_GUIDE.md)
-- [Architektura](docs/ARCHITECTURE.md)
-- [Výkon a benchmarky](docs/PERFORMANCE.md)
-- [Rozhodnutí (ADR)](docs/adr/README.md)
-- [Glosář pojmů](docs/GLOSSARY.md)
 - [Funkce (náhrada pluginů)](docs/FEATURES.md)
-- [Roadmapa](docs/ROADMAP.md)
-- [Vzhled (AMOLED téma)](docs/DESIGN.md)
 - [Jak přispívat](CONTRIBUTING.md)
 
 ## Build

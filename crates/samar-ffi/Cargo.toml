@@ -35,7 +35,7 @@ toml = "1.1.8"
 tempfile = "3.27.0"
 
 [features]
-# Výchozí stav: šablony s `{{js: … }}` fungují i na Androidu (QuickJS, `android/PLAN.md`, R4).
+# Výchozí stav: šablony s `{{js: … }}` fungují i na Androidu (QuickJS, interní plán Androidu, R4).
 # Bez ní (`cargo ndk … --no-default-features`) se QuickJS nepřeloží a `.so` je menší;
 # značka `{{js: … }}` pak ve `renderTemplate` skončí v `errors`.
 default = ["js"]

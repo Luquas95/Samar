@@ -3,7 +3,7 @@ package io.github.luquas95.samar.core
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** Strojový kód chyby jádra (`android/FFI.md`, oddíl „Chyby“; `crates/samar-ffi/src/error.rs`). */
+/** Strojový kód chyby jádra (interní dokument FFI, oddíl „Chyby“; `crates/samar-ffi/src/error.rs`). */
 @Serializable
 enum class ErrorCode {
     @SerialName("invalid_argument") INVALID_ARGUMENT,
