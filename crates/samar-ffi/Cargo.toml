@@ -23,6 +23,7 @@ samar-index.workspace = true
 samar-md.workspace = true
 samar-query.workspace = true
 samar-render.workspace = true
+samar-settings.workspace = true
 samar-sync.workspace = true
 # Bez výchozích features, aby šlo QuickJS vypnout (`--no-default-features`, feature `js` níže).
 # Cesta místo `workspace = true`: zděděná závislost nejde zúžit o výchozí features.

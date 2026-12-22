@@ -10,52 +10,15 @@ use std::time::{Duration, Instant};
 
 use iced::widget::pane_grid;
 use iced::{Color, Element, Subscription, Task};
-use samar_core::settings::{Kind, Setting, Value, lookup, read_table};
+use samar_core::settings::{Setting, Value, lookup, read_table};
 
 use super::{Area, Message, Samar};
 use crate::bubble::{BubbleStyle, Timing};
 use crate::motion::{self, HighlightStyle, SwitchStyle};
 use crate::style;
 
-/// Klíč volby „Omezit animace“.
-pub(crate) const REDUCE_MOTION: &str = "appearance.reduce-motion";
-/// Klíč prodlevy bubliny v milisekundách.
-pub(crate) const TIP_DELAY: &str = "appearance.tooltip-delay";
-/// Klíč volby, zda bubliny ukazují klávesovou zkratku.
-pub(crate) const TIP_SHORTCUTS: &str = "appearance.tooltip-shortcuts";
-
-/// Výchozí prodleva bubliny.
-const DEFAULT_TIP_DELAY: u64 = 450;
-
-/// Volby vzhledu v pohybu (schéma nastavení, ADR 0010).
-pub(crate) fn look_settings() -> [Setting; 3] {
-    [
-        Setting {
-            key: REDUCE_MOTION,
-            section: "appearance",
-            label: "Omezit animace",
-            description: "Vypne animace rozhraní (panel, bubliny, přepínače, rozbalení složky, prolnutí tématu) a pohyblivé efekty tématu UFO; zůstane statická záře, hvězdy bez blikání a ilustrace. Omezení pohybu v systému se respektuje i bez této volby.",
-            kind: Kind::Bool,
-            default: Value::Bool(false),
-        },
-        Setting {
-            key: TIP_DELAY,
-            section: "appearance",
-            label: "Zpoždění bubliny",
-            description: "Za kolik milisekund po najetí myší se ukáže bublina s popisem (0–3000).",
-            kind: Kind::Int { min: 0, max: 3000 },
-            default: Value::Int(DEFAULT_TIP_DELAY as i64),
-        },
-        Setting {
-            key: TIP_SHORTCUTS,
-            section: "appearance",
-            label: "Zkratky v bublinách",
-            description: "Bublina s popisem ukazuje i klávesovou zkratku akce.",
-            kind: Kind::Bool,
-            default: Value::Bool(true),
-        },
-    ]
-}
+// Klíče a volby vzhledu v pohybu jsou ve sdíleném schématu (`samar-settings`).
+use samar_settings::{DEFAULT_TIP_DELAY, look_settings};
 
 /// Sekce v řadě ikon levého panelu (issue #300).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -778,6 +741,7 @@ mod tests {
 
     #[test]
     fn look_settings_are_in_the_schema() {
+        use samar_settings::{REDUCE_MOTION, TIP_DELAY, TIP_SHORTCUTS};
         let app = app();
         let schema = app.schema();
         for key in [REDUCE_MOTION, TIP_DELAY, TIP_SHORTCUTS] {

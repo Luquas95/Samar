@@ -611,6 +611,18 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_editorOption
 
 #[allow(unsafe_code, non_snake_case)]
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_settingsSchema<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) -> JString<'local> {
+    bridge::json(&mut env, |_env| {
+        Ok(api::settings::settings_schema(&*handle::get(handle)?))
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_homepage<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,

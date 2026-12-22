@@ -7,54 +7,26 @@
 
     <!-- Oddíly -->
     <string name="settings_section_appearance">Vzhled</string>
-    <string name="settings_section_vault">Vault</string>
-    <string name="settings_section_editor">Editor</string>
-    <string name="settings_section_files">Soubory</string>
-    <string name="settings_section_tasks">Úkoly</string>
-    <string name="settings_section_periodic">Denní, týdenní a měsíční poznámky</string>
-    <string name="settings_section_templates">Šablony</string>
     <string name="settings_section_about">O aplikaci</string>
 
     <!-- Rozcestník Nastavení (podstránky) -->
-    <string name="settings_page_appearance_desc">Téma (Default, Dark, Ocean, X, UFO, AMOLED, Systém) a animace</string>
-    <string name="settings_page_vault_desc">Otevřený vault, index, přepnutí vaultu</string>
-    <string name="settings_page_editor_desc">Ukládání, odsazení, zalamování řádků</string>
-    <string name="settings_page_files_desc">Domovská poznámka, nové poznámky, přílohy</string>
-    <string name="settings_page_tasks_desc">Datum dokončení a zrušení, opakované úkoly</string>
-    <string name="settings_page_periodic_desc">Složky, názvy a šablony podle data</string>
-    <string name="settings_page_templates_desc">Složka šablon a výchozí šablona</string>
-    <string name="settings_page_about_desc">Verze a licence</string>
 
     <!-- Téma (volba theme.preset, issue #300) -->
     <string name="settings_theme_title">Téma</string>
     <string name="settings_theme_selected">Vybrané</string>
     <string name="settings_theme_default">Default</string>
-    <string name="settings_theme_default_desc">Výchozí světlé téma: teplé pozadí, cihlové zvýraznění</string>
     <string name="settings_theme_dark">Dark</string>
-    <string name="settings_theme_dark_desc">Tmavé téma se zeleným zvýrazněním</string>
     <string name="settings_theme_ocean">Ocean</string>
-    <string name="settings_theme_ocean_desc">Tmavě modré téma s tyrkysovým zvýrazněním</string>
     <string name="settings_theme_x">X</string>
-    <string name="settings_theme_x_desc">Černé téma s oranžovým zvýrazněním</string>
     <string name="settings_theme_ufo">UFO</string>
-    <string name="settings_theme_ufo_desc">Tmavě fialové téma se zelenou září, tažným paprskem a hvězdami</string>
     <string name="settings_theme_amoled">AMOLED</string>
-    <string name="settings_theme_amoled_desc">Zelená na čistě černé, dosavadní tmavý vzhled</string>
     <string name="settings_theme_system">Systém</string>
-    <string name="settings_theme_system_desc">Podle systému: světlý Default, tmavý Dark</string>
-    <string name="settings_motion_title">Animace</string>
     <string name="settings_reduce_motion">Omezit animace</string>
     <string name="settings_reduce_motion_desc">Vypne přechody a efekty tématu (platí i systémové „Odstranit animace“)</string>
 
     <!-- Obecné prvky voleb -->
-    <string name="settings_scope_vault">Uloží se do vaultu (platí na všech zařízeních)</string>
-    <string name="settings_scope_device">Jen v tomto zařízení</string>
-    <string name="settings_scope_vault_all">Tyto volby se ukládají do vaultu a platí na všech zařízeních, i na počítači.</string>
-    <string name="settings_scope_device_all">Tyto volby platí jen v tomto zařízení.</string>
-    <string name="settings_preset_custom">Vlastní: %1$d</string>
     <string name="settings_date_preview">Náhled: %1$s</string>
     <string name="settings_date_preview_none">Náhled jen pro čísla (YYYY, MM, DD, WW); názvy měsíců a dnů se doplní až při vytvoření.</string>
-    <string name="settings_overridden_by_vault">Nastavení vaultu tuto volbu přepisuje.</string>
     <string name="settings_reset_default">Vrátit výchozí</string>
     <string name="settings_error_range">Zadejte celé číslo od %1$d do %2$d.</string>
     <string name="settings_warnings">Varování nastavení</string>
@@ -71,71 +43,14 @@
     <string name="settings_vault_switch_action">Přepnout</string>
 
     <!-- Editor -->
-    <string name="settings_editor_autosave">Automatické uložení</string>
-    <string name="settings_editor_autosave_desc">Jak dlouho po poslední úpravě se poznámka uloží.</string>
-    <string name="settings_editor_autosave_500">Po půl sekundě</string>
-    <string name="settings_editor_autosave_1000">Po 1 sekundě</string>
-    <string name="settings_editor_autosave_2000">Po 2 sekundách</string>
-    <string name="settings_editor_autosave_5000">Po 5 sekundách</string>
-    <string name="settings_editor_autosave_30000">Po 30 sekundách</string>
-    <string name="settings_editor_indent">Odsazení</string>
-    <string name="settings_editor_indent_desc">Co vloží odsazení seznamu nebo řádku.</string>
-    <string name="settings_editor_indent_tab">Tabulátor</string>
-    <string name="settings_editor_indent_2">2 mezery</string>
-    <string name="settings_editor_indent_4">4 mezery</string>
-    <string name="settings_editor_wrap">Zalamování řádků</string>
-    <string name="settings_editor_wrap_desc">Dlouhé řádky, tabulky a bloky kódu se zalomí do šířky editoru. Vypnuté = řádky se nezalamují a text se posouvá i do strany.</string>
 
     <!-- Soubory -->
-    <string name="settings_files_homepage">Domovská poznámka</string>
-    <string name="settings_files_homepage_desc">Poznámka otevřená po otevření vaultu (cesta od kořene vaultu, .md lze vynechat). Neexistující poznámka se přeskočí.</string>
-    <string name="settings_files_location">Nové poznámky</string>
-    <string name="settings_files_location_desc">Kam se zakládá nová poznámka nebo složka z tlačítka a nabídky. Nabídka složky ve stromu zakládá vždy v ní. Aktivní poznámka = naposledy otevřená. Nenastavené = podle nastavení Obsidianu ve vaultu, jinak kořen.</string>
-    <string name="settings_files_location_root">Kořen vaultu</string>
-    <string name="settings_files_location_current">Složka aktivní poznámky</string>
-    <string name="settings_files_location_folder">Pevná složka</string>
-    <string name="settings_files_folder">Složka nových poznámek</string>
-    <string name="settings_files_folder_desc">Cesta od kořene vaultu pro volbu „Pevná složka“; chybějící složka se založí.</string>
-    <string name="settings_files_attachments">Složka příloh</string>
-    <string name="settings_files_attachments_desc">„/“ = kořen vaultu, „./“ = složka poznámky, „./Obrázky“ = její podsložka, jinak cesta od kořene. Prázdné = podle Obsidianu, jinak „Přílohy“.</string>
-    <string name="settings_files_exclude">Vynechat z indexu</string>
-    <string name="settings_files_exclude_desc">Složky (cesty od kořene, oddělené čárkou), které se neindexují: nejsou v hledání ani v úkolech.</string>
 
     <!-- Úkoly -->
-    <string name="settings_tasks_done_date">Datum dokončení</string>
-    <string name="settings_tasks_done_date_desc">Při dokončení úkolu doplnit ✅ s dnešním datem.</string>
-    <string name="settings_tasks_cancelled_date">Datum zrušení</string>
-    <string name="settings_tasks_cancelled_date_desc">Při zrušení úkolu doplnit ❌ s dnešním datem.</string>
-    <string name="settings_tasks_recurrence">Nová instance opakovaného úkolu</string>
-    <string name="settings_tasks_recurrence_desc">Kam vložit novou instanci po dokončení opakovaného úkolu.</string>
-    <string name="settings_tasks_recurrence_above">Nad dokončený</string>
-    <string name="settings_tasks_recurrence_below">Pod dokončený</string>
 
     <!-- Periodické poznámky -->
-    <string name="settings_daily_folder">Denní: složka</string>
-    <string name="settings_daily_folder_desc">Složka denních poznámek od kořene vaultu (prázdné = kořen).</string>
-    <string name="settings_daily_format">Denní: formát názvu</string>
-    <string name="settings_daily_format_desc">Název podle data: YYYY = rok, MM = měsíc, DD = den, lomítko = podsložka (YYYY/MM/YYYY-MM-DD). Stejně jako v Obsidianu.</string>
-    <string name="settings_daily_template">Denní: šablona</string>
-    <string name="settings_daily_template_desc">Šablona nové denní poznámky (prázdné = bez šablony).</string>
-    <string name="settings_weekly_folder">Týdenní: složka</string>
-    <string name="settings_weekly_folder_desc">Složka týdenních poznámek od kořene vaultu (prázdné = kořen).</string>
-    <string name="settings_weekly_format">Týdenní: formát názvu</string>
-    <string name="settings_weekly_format_desc">Název podle pondělí týdne: GGGG = rok týdne, WW = číslo týdne, text v [hranatých závorkách] zůstane (GGGG-[W]WW).</string>
-    <string name="settings_weekly_template">Týdenní: šablona</string>
-    <string name="settings_weekly_template_desc">Šablona nové týdenní poznámky (prázdné = bez šablony).</string>
-    <string name="settings_monthly_folder">Měsíční: složka</string>
-    <string name="settings_monthly_folder_desc">Složka měsíčních poznámek od kořene vaultu (prázdné = kořen).</string>
-    <string name="settings_monthly_format">Měsíční: formát názvu</string>
-    <string name="settings_monthly_format_desc">Název podle prvního dne měsíce: YYYY = rok, MM = měsíc (YYYY-MM).</string>
-    <string name="settings_monthly_template">Měsíční: šablona</string>
-    <string name="settings_monthly_template_desc">Šablona nové měsíční poznámky (prázdné = bez šablony).</string>
 
     <!-- Šablony -->
-    <string name="settings_templates_folder">Složka šablon</string>
-    <string name="settings_templates_folder_desc">Složka se šablonami od kořene vaultu.</string>
-    <string name="settings_templates_default">Výchozí šablona</string>
-    <string name="settings_templates_default_desc">Šablona nové poznámky, na kterou neplatí žádné pravidlo šablon (prázdné = žádná).</string>
 
     <!-- O aplikaci -->
     <string name="settings_about_version">Verze aplikace</string>
@@ -264,8 +179,6 @@
 
     <!-- Moduly (ADR 0009) -->
     <string name="settings_modules_title">Moduly</string>
-    <string name="settings_modules_desc">Funkce mimo jádro, které jde vypnout. Nastavení platí pro celý vault.</string>
-    <string name="settings_modules_enabled_count">Zapnuto %1$d z %2$d</string>
     <string name="settings_modules_intro">Vypnuté funkce zmizí z nabídek. Volba platí pro celý vault, i na počítači.</string>
     <string name="settings_modules_android">V aplikaci pro Android</string>
     <string name="settings_modules_desktop">Jen na desktopu</string>
@@ -276,7 +189,6 @@
     <string name="settings_modules_confirm_action">Vypnout</string>
     <string name="settings_module_off">Modul %1$s je vypnutý.</string>
     <string name="settings_module_off_hint">Zapnout ho jde v Nastavení → Moduly.</string>
-    <string name="settings_sync_module_off">Modul Synchronizace je vypnutý. Zapnout ho jde v Nastavení → Moduly.</string>
 
     <!-- Názvy a popisy modulů v aplikaci pro Android (MOD-1, MOD-4). Jádro má texty pro desktop
          (pravý panel, zkratky, config.toml); tady jsou pro telefon. Klíč = id modulu (- → _). -->
@@ -299,4 +211,46 @@
     <string name="settings_module_desc_history">Historie verzí poznámek: seznam, rozdíl proti aktuální verzi a obnova, i u smazaných poznámek.</string>
     <string name="settings_module_desc_sync">Synchronizace vaultu přes WebDAV (např. Nextcloud), i na pozadí, volitelně šifrovaná. Nastavení: Nastavení → Synchronizace.</string>
     <string name="settings_module_desc_export">Sdílení poznámky jako text a export do HTML a PDF (nabídka ⋮ v editoru).</string>
+
+    <!-- Nové Nastavení (issue #306): stejné texty jako na počítači (settings_view.rs). -->
+    <string name="settings_search_hint">Hledat v nastavení…</string>
+    <string name="settings_search_clear">Smazat hledání</string>
+    <string name="settings_group_samar">SAMAR</string>
+    <string name="settings_group_modules">MODULY · %1$d Z %2$d ZAPNUTO</string>
+    <string name="settings_all_modules_link">Všechny moduly…</string>
+    <string name="settings_all_modules">Všechny moduly</string>
+    <string name="settings_instant">Změny se projeví hned. Nic se neukládá tlačítkem.</string>
+    <string name="settings_scope_this_vault">tento vault</string>
+    <string name="settings_scope_all_vaults">všechny vaulty</string>
+    <string name="settings_scope_this_vault_tip">Změny platí jen v tomto vaultu (.samar/config.toml ve vaultu)</string>
+    <string name="settings_scope_all_vaults_tip">Změny platí ve všech vaultech na tomto zařízení (globální config.toml); vault je může přepsat</string>
+    <string name="settings_changed">Změněno oproti výchozí hodnotě.</string>
+    <string name="settings_reset_tip">Odebrat volbu z nastavení (%1$s); pak platí výchozí hodnota</string>
+    <string name="settings_origin_vault">vault</string>
+    <string name="settings_origin_global">globální</string>
+    <string name="settings_origin_device">toto zařízení</string>
+    <string name="settings_global_only">Platí jen v globálním nastavení (všechny vaulty).</string>
+    <string name="settings_device_only">Ukládá se jen v tomto zařízení.</string>
+    <string name="settings_module_enabled">Modul zapnutý</string>
+    <string name="settings_module_enabled_scope">Zapnutí platí pro tento vault.</string>
+    <string name="settings_module_no_options">Modul nemá další volby.</string>
+    <string name="settings_module_options_after">Volby modulu se ukážou po jeho zapnutí.</string>
+    <string name="settings_module_state_on">zapnutý</string>
+    <string name="settings_module_state_off">vypnutý</string>
+    <string name="settings_nav_section_tip">Otevřít oddíl %1$s</string>
+    <string name="settings_nav_module_tip">Otevřít oddíl modulu %1$s</string>
+    <string name="settings_search_title">Hledání</string>
+    <string name="settings_search_desc">Volby a moduly, které odpovídají „%1$s“.</string>
+    <string name="settings_search_none">Nic nenalezeno.</string>
+    <string name="settings_search_place">%1$s ›</string>
+    <string name="settings_search_place_tip">Přejít na volbu v oddílu %1$s</string>
+    <string name="settings_preview">Živý náhled</string>
+    <string name="settings_preview_show">Ukázat živý náhled</string>
+    <string name="settings_preview_hide">Skrýt živý náhled</string>
+    <string name="settings_step_down">Snížit o %1$d (nejméně %2$d)</string>
+    <string name="settings_step_up">Zvýšit o %1$d (nejvýš %2$d)</string>
+    <string name="settings_value_field">%1$s, rozsah %2$d–%3$d</string>
+    <string name="settings_text_save">Uložit</string>
+    <string name="settings_theme_desc_android">Barvy rozhraní i poznámek. „Podle systému“ střídá Default a Dark podle světlého či tmavého vzhledu systému.</string>
+    <string name="settings_homepage_desc_android">Poznámka, která se otevře po otevření vaultu (cesta od kořene vaultu, .md lze vynechat). Prázdné = žádná.</string>
 </resources>

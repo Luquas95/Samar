@@ -17,7 +17,7 @@ package io.github.luquas95.samar.core
  */
 object SamarCore {
     /** Verze kontraktu, se kterou je tento soubor napsaný; musí se rovnat `version().contract`. */
-    const val CONTRACT_VERSION = 2
+    const val CONTRACT_VERSION = 3
 
     init {
         System.loadLibrary("samar_ffi")
@@ -25,7 +25,7 @@ object SamarCore {
 
     // --- Vault a index ---------------------------------------------------------------------
 
-    /** `{"contract":2,"core":"0.1.0"}` → [VersionInfo]. */
+    /** `{"contract":3,"core":"0.1.0"}` → [VersionInfo]. */
     @JvmStatic external fun version(): String
 
     /** Otevře vault ve složce [root]; index v [cacheDir], globální nastavení v souboru [globalConfig]. Vrací handle. */
@@ -158,6 +158,9 @@ object SamarCore {
 
     /** → [EditorOptions] (odsazení, zalamování, prodleva uložení; meze jako na desktopu). */
     @JvmStatic external fun editorOptions(handle: Long): String
+
+    /** → [SettingsSchema]: oddíly a volby sdílené s počítačem s platnými hodnotami (kontrakt 3). */
+    @JvmStatic external fun settingsSchema(handle: Long): String
 
     /** → `String?` (JSON): domovská poznámka, jen když existuje; jinak `null`. */
     @JvmStatic external fun homepage(handle: Long): String

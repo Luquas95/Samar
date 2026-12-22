@@ -15,7 +15,7 @@ use iced::Point;
 use iced::widget::text_editor;
 use samar_core::Period;
 use samar_core::dashboard::{self, Dashboard, FileState, Rect, WidgetKind};
-use samar_core::settings::{Kind, Setting, Value, write_value};
+use samar_core::settings::{Value, write_value};
 use samar_index::{Answer, Excerpt, Lookup, RecentNote, SearchHit};
 use samar_query::tasks::{Context, TaskQuery};
 
@@ -25,14 +25,8 @@ use super::{Message, Samar};
 use crate::editor_view::{EditorState, ScriptResults, TaskRequest};
 use crate::workspace::HOME;
 
-/// Volba „Při spuštění otevřít“ (rozšiřuje `homepage`, ADR 0058).
-pub(crate) const STARTUP_KEY: &str = "startup";
-pub(crate) const STARTUP_CHOICES: &[(&str, &str)] = &[
-    ("home", "Plocha Domů"),
-    ("last", "Poslední poznámka"),
-    ("daily", "Denní poznámka"),
-    ("note", "Vybraná poznámka"),
-];
+/// Volba „Při spuštění otevřít“ (rozšiřuje `homepage`, ADR 0058) je ve sdíleném schématu.
+pub(crate) use samar_settings::{STARTUP_CHOICES, STARTUP_KEY, startup_setting};
 
 /// Kolik nedávných poznámek se čte z indexu (widget i souhrn v hlavičce).
 const RECENT_LIMIT: usize = 40;
@@ -40,17 +34,6 @@ const RECENT_LIMIT: usize = 40;
 const SEARCH_LIMIT: usize = 8;
 /// Nejvíc kroků, než se rozložení grafu ve widgetu ustálí.
 const GRAPH_STEPS: usize = 400;
-
-pub(crate) fn startup_setting() -> Setting {
-    Setting {
-        key: STARTUP_KEY,
-        section: "home",
-        label: "Při spuštění otevřít",
-        description: "Co se ukáže po otevření vaultu: plocha Domů, poslední poznámka (taby z minula), dnešní denní poznámka, nebo vybraná poznámka z volby níže. Bez nastavení platí vybraná poznámka, je-li vyplněná, jinak plocha Domů.",
-        kind: Kind::Choice(STARTUP_CHOICES),
-        default: Value::Text("home".to_owned()),
-    }
-}
 
 /// Roh dlaždice, za který se mění velikost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

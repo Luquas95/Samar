@@ -6,24 +6,13 @@
 use std::path::Path;
 
 use iced::Task;
-use samar_core::settings::{Kind, Setting, Value, lookup, read_table};
+use samar_core::settings::{Value, lookup, read_table};
 
 use super::{Message, Samar, modules};
 use crate::editor_view::EditorState;
 
-/// Klíč volby v globálním `config.toml`.
-pub(crate) const RESTORE_KEY: &str = "start.restore-last-vault";
-
-pub(crate) fn restore_setting() -> Setting {
-    Setting {
-        key: RESTORE_KEY,
-        section: "general",
-        label: "Obnovit poslední vault",
-        description: "Při spuštění bez argumentu se otevře naposledy otevřený vault a v něm taby a rozdělení editoru z minula. Vault, který už neexistuje, se přeskočí a ukáže se uvítání. Platí jen v globálním nastavení.",
-        kind: Kind::Bool,
-        default: Value::Bool(true),
-    }
-}
+/// Klíč a volba obnovy jsou ve sdíleném schématu (`samar-settings`).
+pub(crate) use samar_settings::{RESTORE_KEY, restore_setting};
 
 impl Samar {
     /// Je obnova zapnutá? Čte se jen z globálního nastavení (při startu ještě žádný vault není).
