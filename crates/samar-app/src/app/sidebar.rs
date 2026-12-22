@@ -98,7 +98,7 @@ impl Samar {
     }
 
     /// Čtvercová buňka s ikonou a podbarvením; `active` ji zvýrazní (u UFO záře).
-    fn icon_cell<'a>(
+    pub(super) fn icon_cell<'a>(
         &'a self,
         icon: Icon,
         active: bool,
@@ -172,7 +172,7 @@ impl Samar {
     }
 
     /// Malý nadpis skupiny (PŘIPNUTÉ, SOUBORY).
-    fn caption<'a>(&self, label: String) -> Element<'a, Message> {
+    pub(super) fn caption<'a>(&self, label: String) -> Element<'a, Message> {
         let mut font = self.ui_font.font;
         font.weight = iced::font::Weight::Semibold;
         text(label)
@@ -501,7 +501,7 @@ impl Samar {
 
     /// Řada ikon s tažným paprskem (UFO): krátce vzplane pod ikonou, na kterou ukazatel najel.
     /// Paprsek zůstane v pásu řady ikon a mezery pod ní, na hlavičku vaultu nedosáhne.
-    fn section_row_with_beam(&self) -> Element<'_, Message> {
+    pub(super) fn section_row_with_beam(&self) -> Element<'_, Message> {
         let beam = Beam {
             color: style::color(self.theme.colors.accent),
             origin: self.look.beam.map_or(0.0, |(slot, _)| icon_center(slot)),
