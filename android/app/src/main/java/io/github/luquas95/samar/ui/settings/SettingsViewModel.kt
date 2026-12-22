@@ -5,8 +5,13 @@ import androidx.lifecycle.viewModelScope
 import io.github.luquas95.samar.core.ConfigScope
 import io.github.luquas95.samar.core.ErrorCode
 import io.github.luquas95.samar.core.IndexReport
+import io.github.luquas95.samar.core.ModuleInfo
+import io.github.luquas95.samar.core.ModuleToggleResult
 import io.github.luquas95.samar.core.SamarException
+import io.github.luquas95.samar.core.SettingsSchema
+import io.github.luquas95.samar.core.ToggleStatus
 import io.github.luquas95.samar.core.VaultInfo
+import io.github.luquas95.samar.core.VaultManager
 import io.github.luquas95.samar.core.VaultRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -20,20 +25,32 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 
-/** Co obrazovka Nastavení potřebuje od otevřeného vaultu (rozhraní kvůli testům). */
+/** Co Nastavení potřebuje od otevřeného vaultu (rozhraní kvůli testům bez JNI). */
 interface SettingsBackend {
     suspend fun info(): VaultInfo
 
+    suspend fun schema(): SettingsSchema
+
+    /** Vrstva nastavení jako JSON (Synchronizace předvyplní formulář z globální vrstvy). */
     suspend fun readConfig(scope: ConfigScope): JsonObject
 
     suspend fun writeSetting(scope: ConfigScope, key: String, value: JsonElement): List<String>
 
     suspend fun rebuildIndex(): IndexReport
+
+    suspend fun modules(): List<ModuleInfo>
+
+    suspend fun setModule(id: String, enabled: Boolean, force: Boolean): ModuleToggleResult
+
+    /** Po změně modulů: ať se projeví v celé aplikaci ([VaultManager.refreshModules]). */
+    suspend fun modulesApplied()
 }
 
 /** [SettingsBackend] nad otevřeným vaultem. */
-class VaultSettingsBackend(private val vault: VaultRepository) : SettingsBackend {
+class VaultSettingsBackend(private val vault: VaultRepository, private val manager: VaultManager? = null) : SettingsBackend {
     override suspend fun info(): VaultInfo = vault.info()
+
+    override suspend fun schema(): SettingsSchema = vault.settingsSchema()
 
     override suspend fun readConfig(scope: ConfigScope): JsonObject = vault.readConfig(scope)
 
@@ -41,6 +58,15 @@ class VaultSettingsBackend(private val vault: VaultRepository) : SettingsBackend
         vault.writeSetting(scope, key, value)
 
     override suspend fun rebuildIndex(): IndexReport = vault.syncIndex(rebuild = true)
+
+    override suspend fun modules(): List<ModuleInfo> = vault.modules()
+
+    override suspend fun setModule(id: String, enabled: Boolean, force: Boolean): ModuleToggleResult =
+        vault.setModule(id, enabled, force)
+
+    override suspend fun modulesApplied() {
+        manager?.refreshModules()
+    }
 }
 
 /** Chyba pro zobrazení: text z jádra a kód (podle něj rada, `hintOf`). */
@@ -61,59 +87,49 @@ sealed interface RebuildState {
     data class Failed(val error: UiError) : RebuildState
 }
 
-private val EMPTY = JsonObject(emptyMap())
+/** Dotaz na vypnutí modulu [id], na kterém závisí zapnuté moduly [dependents] (jména). */
+data class ModuleConfirm(val id: String, val name: String, val dependents: List<String>)
 
-/** Stav obrazovky Nastavení. */
+/** Stav Nastavení. */
 data class SettingsUiState(
     val loading: Boolean = true,
     /** Je otevřený vault? Bez něj jsou vidět jen volby zařízení (téma, O aplikaci). */
     val hasVault: Boolean = false,
     val vault: VaultInfo? = null,
-    val merged: JsonObject = EMPTY,
-    val vaultLayer: JsonObject = EMPTY,
-    val globalLayer: JsonObject = EMPTY,
+    val schema: SettingsSchema = SettingsSchema(),
+    val modules: List<ModuleInfo> = emptyList(),
     /** Varování nastavení (z `vaultInfo` a po každém zápisu). */
     val warnings: List<String> = emptyList(),
     val loadError: UiError? = null,
-    /** Klíče, které se právě zapisují. */
+    /** Otevřený oddíl; `null` = seznam oddílů (telefon), na tabletu se pak ukáže Obecné. */
+    val section: String? = null,
+    /** Text v poli „Hledat v nastavení…“. */
+    val query: String = "",
+    /** Kam se zapisují volby, které rozsah mají. */
+    val scope: ConfigScope = ConfigScope.VAULT,
+    /** Volba zvýrazněná po přechodu z výsledku hledání. */
+    val focus: String? = null,
+    /** Klíče (a id modulů), které se právě zapisují. */
     val saving: Set<String> = emptySet(),
     /** Chyba posledního zápisu (ukáže se jednou). */
     val writeError: UiError? = null,
     val rebuild: RebuildState = RebuildState.Idle,
-)
+    val confirm: ModuleConfirm? = null,
+) {
+    /** Jméno modulu podle id (pro závislosti), neznámý = id. */
+    fun nameOf(id: String): String = modules.firstOrNull { it.id == id }?.name ?: id
 
-/** Řádek nastavení pro zobrazení. */
-data class SettingRow(
-    val spec: SettingSpec,
-    val value: SettingValue,
-    /** Je volba zapsaná ve vrstvě [SettingSpec.scope] (jde vrátit na výchozí)? */
-    val isSet: Boolean,
-    /** Volba zařízení, kterou přebíjí `config.toml` vaultu. */
-    val overriddenByVault: Boolean,
-    val saving: Boolean,
-)
-
-/** Řádky oddílu z aktuálního stavu. */
-fun rowsOf(state: SettingsUiState, section: SettingSection): List<SettingRow> =
-    SettingsSchema.all
-        .filter { it.section == section }
-        .map { spec ->
-            val layer = if (spec.scope == ConfigScope.VAULT) state.vaultLayer else state.globalLayer
-            SettingRow(
-                spec = spec,
-                value = valueOf(spec, state.merged),
-                isSet = isSet(layer, spec.key),
-                overriddenByVault = spec.scope == ConfigScope.GLOBAL && isSet(state.vaultLayer, spec.key),
-                saving = spec.key in state.saving,
-            )
-        }
+    val searching: Boolean get() = query.isNotBlank()
+}
 
 /**
- * Nastavení: čte vrstvy `config.toml` otevřeného vaultu a zapisuje volby podle [SettingsSchema].
- * [vaults] = otevřený vault (`VaultManager.current`), při výměně vaultu se vše načte znovu.
+ * Nastavení (issue #306): schéma a hodnoty z jádra (`settingsSchema`), moduly (`modules`), zápis
+ * volby (`writeSetting`, `null` = vrátit výchozí), zapnutí modulu s potvrzením závislých,
+ * oddíl, hledání a rozsah zápisu. [vaults] = otevřený vault, při výměně se vše načte znovu.
+ * [initialSection] = oddíl, se kterým se Nastavení otevřelo (cíl z jiné obrazovky).
  */
-class SettingsViewModel(vaults: Flow<SettingsBackend?>) : ViewModel() {
-    private val mutable = MutableStateFlow(SettingsUiState())
+class SettingsViewModel(vaults: Flow<SettingsBackend?>, initialSection: String? = null) : ViewModel() {
+    private val mutable = MutableStateFlow(SettingsUiState(section = initialSection))
     val state: StateFlow<SettingsUiState> = mutable.asStateFlow()
 
     private var backend: SettingsBackend? = null
@@ -128,7 +144,7 @@ class SettingsViewModel(vaults: Flow<SettingsBackend?>) : ViewModel() {
         }
     }
 
-    /** Načte nastavení znovu (po chybě, po návratu na obrazovku). */
+    /** Načte nastavení znovu (po chybě). */
     fun reload() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch { load(backend) }
@@ -136,56 +152,71 @@ class SettingsViewModel(vaults: Flow<SettingsBackend?>) : ViewModel() {
 
     private suspend fun load(target: SettingsBackend?) {
         if (target == null) {
-            mutable.value = SettingsUiState(loading = false, hasVault = false)
+            mutable.update {
+                it.copy(loading = false, hasVault = false, vault = null, schema = SettingsSchema(), modules = emptyList(), warnings = emptyList())
+            }
             return
         }
-        mutable.update { it.copy(loading = true, hasVault = true, loadError = null) }
+        // Znovunačtení nechá dosavadní obsah vidět (žádné bliknutí na „Načítám…“).
+        mutable.update { it.copy(loading = it.schema.settings.isEmpty(), hasVault = true, loadError = null) }
         try {
             val info = target.info()
-            val layers = readLayers(target)
+            val schema = target.schema()
+            val modules = target.modules()
             mutable.update {
-                it.copy(
-                    loading = false,
-                    vault = info,
-                    merged = layers.first,
-                    vaultLayer = layers.second,
-                    globalLayer = layers.third,
-                    warnings = info.warnings,
-                )
+                it.copy(loading = false, vault = info, schema = schema, modules = modules, warnings = info.warnings)
             }
         } catch (error: SamarException) {
             mutable.update { it.copy(loading = false, loadError = UiError.of(error)) }
         }
     }
 
-    private suspend fun readLayers(target: SettingsBackend): Triple<JsonObject, JsonObject, JsonObject> =
-        Triple(
-            target.readConfig(ConfigScope.MERGED),
-            target.readConfig(ConfigScope.VAULT),
-            target.readConfig(ConfigScope.GLOBAL),
-        )
+    /** Otevře oddíl ([section] `null` = seznam oddílů); zruší hledání i zvýraznění. */
+    fun openSection(section: String?) {
+        mutable.update { it.copy(section = section, query = "", focus = null) }
+    }
 
-    /** Zapíše volbu [spec]; [value] `null` ji odebere (platí výchozí hodnota). */
-    fun write(spec: SettingSpec, value: JsonElement?) {
+    fun search(query: String) {
+        mutable.update { it.copy(query = query) }
+    }
+
+    /** Výsledek hledání: přejde na oddíl volby a zvýrazní ji. */
+    fun gotoSetting(key: String) {
+        val section = mutable.value.schema.settings.firstOrNull { it.key == key }?.section ?: return
+        mutable.update { it.copy(section = section, query = "", focus = key) }
+    }
+
+    /** Přepínač „tento vault / všechny vaulty“. */
+    fun setScope(scope: ConfigScope) {
+        if (scope == ConfigScope.MERGED) return
+        mutable.update { it.copy(scope = scope) }
+    }
+
+    /** Zapíše volbu [key] (do vrstvy podle rozsahu, viz [writeScope]); [value] `null` = odebrat. */
+    fun write(key: String, value: JsonElement?) {
+        val setting = mutable.value.schema.settings.firstOrNull { it.key == key } ?: return
+        commit(key, writeScope(setting, mutable.value.scope), value)
+    }
+
+    /** „Vrátit výchozí“: odebere volbu z vrstvy, odkud hodnota je. */
+    fun reset(row: OptionRow) {
+        val scope = row.resetScope ?: return
+        commit(row.key, scope, null)
+    }
+
+    private fun commit(key: String, scope: ConfigScope, value: JsonElement?) {
         val target = backend ?: return
-        if (spec.key in mutable.value.saving) return
-        mutable.update { it.copy(saving = it.saving + spec.key, writeError = null) }
+        if (key in mutable.value.saving) return
+        mutable.update { it.copy(saving = it.saving + key, writeError = null) }
         viewModelScope.launch {
             try {
-                val warnings = target.writeSetting(spec.scope, spec.key, value ?: JsonNull)
-                val layers = readLayers(target)
-                mutable.update {
-                    it.copy(
-                        merged = layers.first,
-                        vaultLayer = layers.second,
-                        globalLayer = layers.third,
-                        warnings = warnings,
-                    )
-                }
+                val warnings = target.writeSetting(scope, key, value ?: JsonNull)
+                val schema = target.schema()
+                mutable.update { it.copy(schema = schema, warnings = warnings) }
             } catch (error: SamarException) {
                 mutable.update { it.copy(writeError = UiError.of(error)) }
             } finally {
-                mutable.update { it.copy(saving = it.saving - spec.key) }
+                mutable.update { it.copy(saving = it.saving - key) }
             }
         }
     }
@@ -193,6 +224,49 @@ class SettingsViewModel(vaults: Flow<SettingsBackend?>) : ViewModel() {
     /** Chyba zápisu se ukázala. */
     fun writeErrorShown() {
         mutable.update { it.copy(writeError = null) }
+    }
+
+    /** Přepínač modulu [id]. */
+    fun toggleModule(id: String, enabled: Boolean) {
+        changeModule(id, enabled, force = false)
+    }
+
+    /** Potvrzené vypnutí i se závislými moduly. */
+    fun confirmModuleOff() {
+        val confirm = mutable.value.confirm ?: return
+        mutable.update { it.copy(confirm = null) }
+        changeModule(confirm.id, enabled = false, force = true)
+    }
+
+    fun dismissConfirm() {
+        mutable.update { it.copy(confirm = null) }
+    }
+
+    private fun changeModule(id: String, enabled: Boolean, force: Boolean) {
+        val target = backend ?: return
+        val busy = "module:$id"
+        if (mutable.value.saving.any { it.startsWith("module:") }) return
+        mutable.update { it.copy(saving = it.saving + busy, writeError = null) }
+        viewModelScope.launch {
+            try {
+                val result = target.setModule(id, enabled, force)
+                when (result.status) {
+                    ToggleStatus.NEEDS_CONFIRMATION ->
+                        mutable.update { s -> s.copy(confirm = ModuleConfirm(id, s.nameOf(id), result.dependents.map(s::nameOf))) }
+                    ToggleStatus.DONE -> {
+                        target.modulesApplied()
+                        val modules = target.modules()
+                        val schema = target.schema()
+                        mutable.update { it.copy(modules = modules, schema = schema, warnings = result.warnings) }
+                    }
+                    ToggleStatus.UNKNOWN_MODULE, ToggleStatus.UNKNOWN -> load(target)
+                }
+            } catch (error: SamarException) {
+                mutable.update { it.copy(writeError = UiError.of(error)) }
+            } finally {
+                mutable.update { it.copy(saving = it.saving - busy) }
+            }
+        }
     }
 
     /** Zahodí index a sestaví ho znovu ze souborů (ADR 0004: index je jen cache). */

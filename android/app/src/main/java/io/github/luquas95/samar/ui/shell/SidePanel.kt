@@ -334,7 +334,7 @@ private fun SectionIcon(
  * Patička panelu: Koš a „Otevřít složku vaultu“, pod nimi samostatně Nastavení (úplně dole).
  */
 @Composable
-fun PanelFooter(onTrash: () -> Unit, onOpenFolder: () -> Unit, onSettings: () -> Unit) {
+fun PanelFooter(onTrash: () -> Unit, onOpenFolder: () -> Unit, onSettings: () -> Unit, settingsOpen: Boolean = false) {
     val palette = LocalSamarPalette.current
     HorizontalDivider(color = palette.border)
     Row(
@@ -347,7 +347,13 @@ fun PanelFooter(onTrash: () -> Unit, onOpenFolder: () -> Unit, onSettings: () ->
     }
     HorizontalDivider(color = palette.border)
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        HintIconButton(icon = skinIcon(SkinIcon.SETTINGS, Lucide.Settings), label = stringResource(R.string.vault_nav_settings), onClick = onSettings)
+        // Otevřené Nastavení: ikona svítí zvýrazněním (jako aktivní sekce v řadě ikon).
+        HintIconButton(
+            icon = skinIcon(SkinIcon.SETTINGS, Lucide.Settings),
+            label = stringResource(R.string.vault_nav_settings),
+            onClick = onSettings,
+            tint = if (settingsOpen) palette.accent else Color.Unspecified,
+        )
         Spacer(Modifier.weight(1f))
     }
 }

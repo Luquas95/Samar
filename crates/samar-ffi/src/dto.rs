@@ -605,6 +605,62 @@ pub struct DiffLineDto {
     pub text: String,
 }
 
+/// `settingsSchema()`: schéma voleb Nastavení sdílené s počítačem (`samar-settings`) s platnými
+/// hodnotami otevřeného vaultu.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsSchemaDto {
+    /// Oddíly skupiny Samar v pořadí navigace (i ty, které Android nemá; filtruje Kotlin).
+    pub sections: Vec<SchemaSectionDto>,
+    /// Oddíly s živým náhledem.
+    pub preview_sections: Vec<String>,
+    /// Ukázková poznámka živého náhledu.
+    pub preview_note: String,
+    /// Volby jádra a všech vestavěných modulů (oddíl modulu = jeho id).
+    pub settings: Vec<SchemaSettingDto>,
+}
+
+/// Oddíl skupiny Samar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SchemaSectionDto {
+    pub id: String,
+    pub name: String,
+}
+
+/// Možnost výběru (`kind` = `choice`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SchemaChoiceDto {
+    pub value: String,
+    pub label: String,
+}
+
+/// Jedna volba schématu s platnou hodnotou.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaSettingDto {
+    pub key: String,
+    pub section: String,
+    pub label: String,
+    pub description: String,
+    /// `bool`, `int`, `text`, `choice`.
+    pub kind: String,
+    /// Meze čísla (`int`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<i64>,
+    /// Možnosti výběru (`choice`), jinak prázdné.
+    pub choices: Vec<SchemaChoiceDto>,
+    /// Výchozí hodnota (bool, číslo, text).
+    pub default: serde_json::Value,
+    /// Platná hodnota (neplatná v souboru = výchozí).
+    pub value: serde_json::Value,
+    /// Odkud hodnota je: `default`, `global`, `vault`.
+    pub source: String,
+    /// Volba platí jen z globální vrstvy (síť, přihlášení, spouštění programů).
+    pub global_only: bool,
+}
+
 /// Vestavěný modul se stavem (`modules()`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

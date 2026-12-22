@@ -1,0 +1,16 @@
+[package]
+name = "samar-settings"
+description = "Schéma voleb Nastavení sdílené počítačem a Androidem (oddíly, volby jádra a modulů)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+samar-core.workspace = true
+samar-md.workspace = true
+samar-theme.workspace = true

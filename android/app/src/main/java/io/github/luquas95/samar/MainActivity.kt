@@ -51,6 +51,8 @@ import io.github.luquas95.samar.ui.maintenance.maintenanceGraph
 import io.github.luquas95.samar.ui.navigation.Route
 import io.github.luquas95.samar.ui.palette.paletteGraph
 import io.github.luquas95.samar.ui.search.searchGraph
+import io.github.luquas95.samar.ui.settings.SettingsPanelNav
+import io.github.luquas95.samar.ui.settings.isSettingsEntry
 import io.github.luquas95.samar.ui.settings.settingsGraph
 import io.github.luquas95.samar.ui.shell.LocalSidePanel
 import io.github.luquas95.samar.ui.shell.PanelFooter
@@ -185,8 +187,15 @@ class MainActivity : ComponentActivity() {
                             active = PanelSection.of(backStack?.destination),
                             onSelect = { section -> navigateFromPanel(section.route) },
                         )
-                        VaultPanelBody(owner = owner, onNavigate = navigateFromPanel)
+                        // Nastavení na tabletu: v panelu navigace oddílů místo stromu (jako na počítači).
+                        val settingsEntry = backStack?.takeIf { panel.docked && isSettingsEntry(it) }
+                        if (settingsEntry != null) {
+                            SettingsPanelNav(settingsEntry, Modifier.weight(1f))
+                        } else {
+                            VaultPanelBody(owner = owner, onNavigate = navigateFromPanel)
+                        }
                         PanelFooter(
+                            settingsOpen = isSettingsEntry(backStack),
                             onTrash = { navigateFromPanel(Route.Trash) },
                             onOpenFolder = {
                                 val root = app.vaultManager.current.value?.root

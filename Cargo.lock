@@ -5695,6 +5695,7 @@ dependencies = [
  "samar-reader",
  "samar-render",
  "samar-script",
+ "samar-settings",
  "samar-sync",
  "samar-template",
  "samar-theme",
@@ -5759,6 +5760,7 @@ dependencies = [
  "samar-md",
  "samar-query",
  "samar-render",
+ "samar-settings",
  "samar-sync",
  "samar-template",
  "serde",
@@ -5857,6 +5859,15 @@ dependencies = [
  "tempfile",
  "wasmtime",
  "wasmtime-wasi",
+]
+
+[[package]]
+name = "samar-settings"
+version = "0.1.0"
+dependencies = [
+ "samar-core",
+ "samar-md",
+ "samar-theme",
 ]
 
 [[package]]
