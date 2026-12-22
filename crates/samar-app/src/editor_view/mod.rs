@@ -16,6 +16,7 @@ mod tiles;
 mod touch;
 mod widget;
 
+pub(crate) use diagram_cache::Diagram;
 pub use embeds::{
     CYCLE_WARNING, ChainLink, EmbedKey, EmbedQuery, Embedded, display_lines, drop_leading_title,
     is_cycle,

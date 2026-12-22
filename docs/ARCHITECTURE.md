@@ -151,7 +151,7 @@ pub trait Module {
   závisí jiný zapnutý modul, si vyžádá potvrzení v dialogu a po potvrzení vypne i závislé
   moduly.
 - **Bez modulu** (jádro, nejdou vypnout): strom souborů včetně ikon a barev, záložky, nedávné
-  soubory, domovský tab, fulltext, koš a pohled „Smazané a historie“, záchranné kopie, přílohy
+  soubory, plocha Domů (dřív domovský tab, ADR 0058), fulltext, koš a pohled „Smazané a historie“, záchranné kopie, přílohy
   (schránka, přetažení), obrázky z internetu (`images.network`), hromadné operace a jejich
   vrácení, lišta nad klávesnicí na dotykových zařízeních. Viz doplněk ADR 0009.
 
@@ -279,7 +279,8 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
   `migrate`), logika `app/settings.rs`, vykreslení `app/settings_view.rs`. Soubory sleduje
   `samar_core::watch_files`.
 - **Volby jádra** (`app/settings.rs`, oddíl v závorce): `start.restore-last-vault` † (Obecné);
-  `homepage` (Plocha Domů, název „Při spuštění otevřít“); `editor.mode`,
+  `startup` (Plocha Domů, „Při spuštění otevřít“: `home`, `last`, `daily`, `note`) a `homepage`
+  (Plocha Domů, „Vybraná poznámka“); `editor.mode`,
   `editor.indent`, `editor.line-width`, `editor.wrap`, `editor.line-numbers`,
   `editor.autosave-delay` (Editor);
   `theme.preset`, `theme.font.ui`, `theme.font.editor`, `theme.font.size`, `theme.colors.accent`,
@@ -440,6 +441,34 @@ v [DESIGN.md](DESIGN.md).
 - **Lišta tabů** nese na konci aktivní skupiny ovládání modulu `toolbar` (režim editoru,
   rozdělení, pravý panel); lišta úprav (`edit-toolbar`) je pod taby. Samostatná horní lišta
   na počítači už není.
+
+## Plocha Domů
+
+Plocha z widgetů (ADR 0058, #297) nahradila domovský tab: ukazuje se v editoru, když je aktivní
+tab Domů (cesta `""`) nebo skupina bez tabů.
+
+- **Model** (`samar_core::dashboard`, bez UI, pro Android stejný): `Dashboard` (název, widgety,
+  neznámé klíče), `Widget` (`kind`, `Rect` v buňkách, `options`), `KINDS` (druhy: id, název,
+  popis, modul, výchozí a nejmenší velikost), čtení `read` s `FileState` (chybí, načteno,
+  poškozený soubor), zápis `write` (poškozený soubor odloží jako `.toml.poskozeny`), pravidla
+  mřížky `place`, `place_pinned`, `add`, `remove`, `order` (pořadí pod sebou).
+- **Soubor:** `.samar/dashboards/<název>.toml`, plocha Domů je `home.toml`; bez souboru platí
+  `default_home()` a soubor vznikne až při první úpravě.
+- **Stav a logika** (`app/home.rs`): `Home` (zobrazená plocha, režim úprav, tažení s náhledem,
+  rozepsaný rychlý zápis, data widgetů z indexu), `HomeMessage`, `sync_home` po každé zprávě
+  (při ukázání plochy znovu přečte soubor a načte data jen pro její widgety), `refresh_home`
+  (dotazy `Lookup::Recent`, `Excerpt`, `Pages`/`LinkPairs` pro graf, fulltext pro Hledání),
+  `apply_startup` (volba `startup`).
+- **Vykreslení** (`app/home_view.rs`): hlavička (datum, souhrn, hledání, „Upravit plochu“,
+  „Nová poznámka“), mřížka jako `Stack` s dlaždicemi na pozicích (`pin`), řádek 72 px, mezera
+  16 px (10 px v režimu úprav a pod 900 px); pod 720 px (v režimu úprav 520 px) widgety pod
+  sebou. Režim úprav: pruh nahoře, čárkované dlaždice (`canvas`), úchyt v hlavičce a čtyři rohy
+  (`mouse_area`), poloha ukazatele jen v tomto režimu, nabídka „Přidat widget“ vpravo (pravý
+  panel se na dobu úprav schová a pak vrátí). Obsah widgetů kreslí existující kód: úryvky jako
+  náhled odkazu (`display_lines`), `daily_calendar_view`, `graph_canvas`, dotaz `samar_query`
+  na úkoly, diagram mermaid (`editor_view::Diagram`).
+- **Index:** `Index::recent_notes` a `Lookup::Recent` (poznámky podle `mtime_ns`, index
+  `files_mtime`, schéma verze 5).
 
 ## Strom souborů
 

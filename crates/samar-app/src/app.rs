@@ -37,6 +37,8 @@ mod find;
 mod format;
 mod gpu;
 mod graph;
+mod home;
+mod home_view;
 mod importer;
 mod integrations;
 mod integrations_view;
@@ -247,8 +249,10 @@ pub(crate) enum Message {
     },
     /// Otevře poznámku z přehledu (nedávné, záložky) v aktivním tabu.
     OpenNote(String),
-    /// Otevře domovský tab.
+    /// Otevře plochu Domů.
     OpenHome,
+    /// Zpráva plochy Domů (režim úprav, widgety).
+    Home(home::HomeMessage),
     /// Rozdělí editor na dva panely.
     Split(SplitDirection),
     /// Přepne na druhý panel.
@@ -262,8 +266,6 @@ pub(crate) enum Message {
     OtherCloseTab(usize),
     /// Totéž pro právě otevřenou poznámku (příkaz z palety).
     ToggleCurrentBookmark,
-    /// Dotaz z pole na domovském tabu: otevře fulltext s tímto dotazem.
-    HomeSearch(String),
     OpenOverlay(palette::OverlayKind),
     OverlayInput(String),
     /// Posune výběr ve výsledcích o `delta`.
@@ -633,6 +635,8 @@ pub(crate) struct Samar {
     pub(crate) template_dialog: Option<templates::TemplateDialog>,
     /// Kalendář denních poznámek v pravém panelu.
     calendar: daily::Calendar,
+    /// Plocha Domů (ADR 0058).
+    home: home::Home,
     /// Otevřený dialog úpravy vlastností (MetaEdit).
     pub(crate) meta_edit: Option<meta_edit::MetaEdit>,
     /// Otevřený dialog importu.
@@ -768,6 +772,7 @@ impl Samar {
             task_dialog: None,
             template_dialog: None,
             calendar: daily::Calendar::default(),
+            home: home::Home::default(),
             meta_edit: None,
             importer: None,
             scripts: scripts::Scripts::default(),
@@ -982,6 +987,7 @@ impl Samar {
             .map(|note| note.relative().to_owned());
         self.editor.set_note_path(note.as_deref());
         self.persist_layout();
+        self.sync_home();
         // Editor vzal klávesnici (klik do něj): strom ji tím ztrácí.
         if self.tree_focus && !self.editor.is_suspended() {
             self.tree_focus = false;
@@ -1202,7 +1208,10 @@ impl Samar {
                 }
             }
             Message::PointerReleased => {
-                if !self.view_pointer_released() && !self.board_pointer_released() {
+                if !self.view_pointer_released()
+                    && !self.board_pointer_released()
+                    && !self.home_pointer_released()
+                {
                     self.pointer_released();
                 }
             }
@@ -1351,7 +1360,8 @@ impl Samar {
             Message::ReplaceAll => self.replace_all_matches(),
             Message::CloseFind => self.close_find(),
             Message::OpenNote(path) => self.open_note(&path),
-            Message::OpenHome => self.navigate(Workspace::open_home),
+            Message::OpenHome => self.open_home(),
+            Message::Home(message) => return self.home_message(message),
             Message::Split(direction) => {
                 let fresh = self.fresh_editor();
                 self.navigate(|ws, editor| ws.split(direction, fresh, editor));
@@ -1399,11 +1409,6 @@ impl Samar {
                 if let Some(path) = current {
                     self.toggle_bookmark(&path);
                 }
-            }
-            Message::HomeSearch(query) => {
-                let focus = self.open_overlay(palette::OverlayKind::Search);
-                self.overlay_input(query);
-                return focus;
             }
             Message::OpenOverlay(kind) => return self.open_overlay(kind),
             Message::OverlayInput(query) => self.overlay_input(query),
@@ -1653,7 +1658,7 @@ impl Samar {
                 self.apply_vault_editor_mode();
                 self.apply_vault_formatting();
                 self.apply_vault_images();
-                self.show_start_page();
+                self.home = home::Home::default();
                 self.saved_layout = None;
                 self.restore_layout();
                 self.load_keymap();
@@ -1676,7 +1681,9 @@ impl Samar {
                 }
                 self.rescue_offered.clear();
                 self.offer_rescue();
-                Task::run(rx, Message::Index)
+                // Co se ukáže po otevření, až jsou známé moduly a obnovené taby (ADR 0058).
+                let start = self.apply_startup();
+                Task::batch([Task::run(rx, Message::Index), start])
             }
             Err(error) => {
                 self.recent.remove(path);
@@ -1700,6 +1707,7 @@ impl Samar {
                 self.refresh_tasks();
                 self.refresh_pages();
                 self.refresh_graph_if_open();
+                self.refresh_home();
             }
             // Dílčí aktualizace po změně souboru nezdržuje: obnoví počet, embedy a pravý panel.
             IndexEvent::Updated(files) => {
@@ -1712,6 +1720,7 @@ impl Samar {
                 self.refresh_tasks();
                 self.refresh_pages();
                 self.refresh_graph_if_open();
+                self.refresh_home();
             }
             IndexEvent::Found { id, hits } => self.search_found(id, hits),
             IndexEvent::Answered { id, answer } => self.index_answered(id, answer),
@@ -1867,18 +1876,6 @@ impl Samar {
             return;
         };
         self.notice = workspace.toggle_bookmark(path).err();
-    }
-
-    /// Při otevření vaultu se ukáže homepage z `config.toml`, jinak domovský tab.
-    fn show_start_page(&mut self) {
-        let Some(workspace) = &mut self.workspace else {
-            return;
-        };
-        let result = match workspace.homepage_note() {
-            Some(path) => workspace.open_note(&path, &mut self.editor),
-            None => workspace.open_home(&mut self.editor),
-        };
-        self.notice = result.err();
     }
 
     /// Přepne režim poznámky v aktivním panelu; ostatní poznámky zůstávají ve svém režimu.

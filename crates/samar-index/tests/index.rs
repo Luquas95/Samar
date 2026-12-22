@@ -182,6 +182,27 @@ fn update_and_remove_single_files() {
 }
 
 #[test]
+fn recent_notes_come_newest_first() {
+    let (_dir, vault) = vault();
+    for (name, seconds) in [("stara.md", 100), ("nova.md", 300), ("prostredni.md", 200)] {
+        write(&vault, name, "text");
+        let file = fs::File::options()
+            .write(true)
+            .open(vault.root().join(name))
+            .unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    }
+    let mut index = Index::open(&vault).unwrap();
+    sync(&mut index, &vault);
+    let recent = index.recent_notes(2).unwrap();
+    let paths: Vec<&str> = recent.iter().map(|n| n.path.as_str()).collect();
+    assert_eq!(paths, ["nova.md", "prostredni.md"]);
+    assert_eq!(recent[0].mtime_ns, 300_000_000_000);
+    assert_eq!(index.recent_notes(10).unwrap().len(), 3);
+}
+
+#[test]
 fn full_text_search_ignores_diacritics_and_case() {
     let (_dir, vault) = vault();
     write(
