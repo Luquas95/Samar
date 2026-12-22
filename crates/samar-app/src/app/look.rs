@@ -132,6 +132,8 @@ pub(crate) struct Look {
     pub(crate) filter: String,
     /// Je otevřený výběr vaultu v hlavičce panelu?
     pub(crate) vault_menu: bool,
+    /// Kdy se výběr vaultu zavřel (doběh zavírání, ADR 0057).
+    pub(crate) vault_menu_closed: Option<Instant>,
     /// Měřítko okna: ilustrace se při 2 a víc berou ve dvojnásobné hustotě.
     pub(crate) scale: f32,
 }
@@ -151,6 +153,7 @@ impl Default for Look {
             beam: None,
             filter: String::new(),
             vault_menu: false,
+            vault_menu_closed: None,
             scale: 1.0,
         }
     }
@@ -306,7 +309,12 @@ impl Samar {
                     self.look.scale = scale;
                 }
             }
-            LookMessage::ToggleVaultMenu => self.look.vault_menu = !self.look.vault_menu,
+            LookMessage::ToggleVaultMenu => {
+                self.look.vault_menu = !self.look.vault_menu;
+                // Zavřený výběr se ještě sroluje (ADR 0057).
+                self.look.vault_menu_closed =
+                    (!self.look.vault_menu && !self.look.reduced()).then(Instant::now);
+            }
             LookMessage::OpenVaultFolder => {
                 if let Some(workspace) = &self.workspace
                     && let Err(error) =
@@ -473,6 +481,11 @@ impl Samar {
 
     /// Klik na ikonu sekce v levém panelu.
     fn open_section(&mut self, section: Section) -> Task<Message> {
+        // Ikona Hledat otevřené hledání v panelu zavře a vrátí strom.
+        if section == Section::Search && self.side_search_open() {
+            self.side_search = None;
+            return Task::none();
+        }
         let message = match section {
             Section::Home => Message::OpenHome,
             Section::Search => Message::OpenOverlay(super::palette::OverlayKind::Search),
@@ -499,8 +512,16 @@ impl Samar {
             effects.breathe = false;
             effects.beam = false;
             effects.stars = false;
+            effects.float = false;
         }
         effects
+    }
+
+    /// Vznáší se ilustrace místa `slot`? Jen talíř tématu s efektem `float` a bez omezení
+    /// animací; vrací počátek času pohybu.
+    pub(crate) fn art_float(&self, slot: samar_theme::ArtSlot) -> Option<Instant> {
+        (self.ufo_motion().float && self.theme.skin.illustrations.floats(slot))
+            .then_some(self.look.epoch)
     }
 
     /// Barva záře tématu, má-li ho (UFO).
@@ -602,8 +623,12 @@ impl Samar {
         fit: crate::art::Fit,
         align: iced::alignment::Horizontal,
     ) -> Option<crate::art::Placed> {
-        self.art(slot)
-            .map(|art| crate::art::Placed { art, fit, align })
+        self.art(slot).map(|art| crate::art::Placed {
+            art,
+            fit,
+            align,
+            float: self.art_float(slot),
+        })
     }
 
     /// Volné místo s ilustracemi nahoře (`top`) a dole (`bottom`): zabere jen to, co obsahu
@@ -614,6 +639,44 @@ impl Samar {
         bottom: Option<crate::art::Placed>,
     ) -> Element<'a, Message> {
         crate::art::spare(top, bottom, self.look.scale)
+    }
+
+    /// Volné místo pod obsahem bočního panelu: ilustrace `art` (jen když se vejde) a pod ní
+    /// hvězdy tématu (UFO). Hvězdy jsou jen tady, ve zbytku panelu pod posledním řádkem, nikdy
+    /// pod textem řádků. `None`, když téma nemá ani ilustraci, ani hvězdy: obsah pak dostane
+    /// celou výšku.
+    pub(crate) fn panel_spare<'a>(
+        &self,
+        art: Option<crate::art::Placed>,
+    ) -> Option<Element<'a, Message>> {
+        let stars = self.theme.effects.stars;
+        if art.is_none() && !stars {
+            return None;
+        }
+        let spare = self.spare_art(None, art);
+        if !stars {
+            return Some(spare);
+        }
+        let stars = crate::scenery::Stars {
+            color: Color {
+                a: 0.8,
+                ..style::color(self.theme.colors.heading)
+            },
+            keep_clear: None,
+            epoch: self.look.epoch,
+            still: !self.ufo_motion().stars,
+        };
+        Some(
+            iced::widget::stack![
+                iced::widget::canvas(stars)
+                    .width(iced::Length::Fill)
+                    .height(iced::Length::Fill),
+                spare,
+            ]
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill)
+            .into(),
+        )
     }
 
     /// Vzhled přepínače s jezdcem.
@@ -646,6 +709,12 @@ mod tests {
         app.theme = samar_theme::Theme::preset("ufo").unwrap_or_default();
         let effects = app.ufo_motion();
         assert!(effects.glow && !effects.beam && !effects.stars && !effects.breathe);
+        assert!(!effects.float);
+        assert!(app.art_float(samar_theme::ArtSlot::EmptyHome).is_none());
+        app.look.reduce_setting = false;
+        app.look.reduce_system = false;
+        assert!(app.art_float(samar_theme::ArtSlot::EmptyHome).is_some());
+        assert!(app.art_float(samar_theme::ArtSlot::PanelBottom).is_none());
     }
 
     #[test]

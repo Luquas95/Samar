@@ -90,7 +90,8 @@ pub(crate) fn default_colors() -> Colors {
 }
 
 /// AMOLED: dřívější výchozí téma, barvy beze změny. Nové role nemění vzhled: lišty a plochy
-/// jsou černé, nadpisy mají barvu zvýraznění jako dřív.
+/// jsou černé, nadpisy mají barvu zvýraznění jako dřív. Jediná změna je tlumený text: dřívější
+/// `#007700` měl na černé kontrast jen 3,64 : 1, `#008F00` má 4,9 : 1 (WCAG AA, #288 UX-27).
 fn amoled() -> Colors {
     let bg = Rgba::hex(0x000000);
     let accent = Rgba::hex(0x00FF00);
@@ -101,7 +102,7 @@ fn amoled() -> Colors {
         border: Rgba::hex(0x0F2A0F),
         fg: Rgba::hex(0x00AA00),
         heading: accent,
-        muted: Rgba::hex(0x007700),
+        muted: Rgba::hex(0x008F00),
         accent,
         on_accent: bg,
         selection: Rgba::hex(0x003300),
@@ -133,6 +134,7 @@ pub fn preset_effects(name: &str) -> Effects {
             breathe: true,
             beam: true,
             stars: true,
+            float: true,
         }
     } else {
         Effects::default()
@@ -160,7 +162,7 @@ pub(crate) fn preset_source(name: &str) -> Option<String> {
         "[colors]\nbg = \"{}\"\nbars = \"{}\"\nsurface = \"{}\"\nborder = \"{}\"\nfg = \"{}\"\n\
          heading = \"{}\"\nmuted = \"{}\"\naccent = \"{}\"\non_accent = \"{}\"\n\
          selection = \"{}\"\nwarning = \"{}\"\nerror = \"{}\"\n\
-         [effects]\nglow = {}\nbreathe = {}\nbeam = {}\nstars = {}\n\
+         [effects]\nglow = {}\nbreathe = {}\nbeam = {}\nstars = {}\nfloat = {}\n\
          [skin]\nicons = \"{}\"\nillustrations = \"{}\"\n",
         c.bg,
         c.bars,
@@ -178,6 +180,7 @@ pub(crate) fn preset_source(name: &str) -> Option<String> {
         e.breathe,
         e.beam,
         e.stars,
+        e.float,
         s.icons.name(),
         s.illustrations.name(),
     ))

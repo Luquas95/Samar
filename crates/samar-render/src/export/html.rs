@@ -43,13 +43,82 @@ li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.3em; }
 @media print { article { margin: 0; max-width: none; } }
 "#;
 
+/// Barvy stránky pro export v barvách tématu aplikace (místo papírového vzhledu). Barvy jsou
+/// `[r, g, b]`; diagramy a vzorce se vykreslí v týchž barvách.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Page {
+    /// Pozadí stránky.
+    pub background: [u8; 3],
+    /// Běžný text.
+    pub text: [u8; 3],
+    /// Nadpisy.
+    pub heading: [u8; 3],
+    /// Tlumený text (citace).
+    pub muted: [u8; 3],
+    /// Odkazy.
+    pub accent: [u8; 3],
+    /// Čáry a rámečky tabulek.
+    pub border: [u8; 3],
+    /// Podklad kódu, záhlaví tabulek a calloutů.
+    pub surface: [u8; 3],
+    /// Barvy diagramů mermaid.
+    pub diagram: mermaid::Theme,
+}
+
+fn hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+impl Page {
+    /// Styl, který přepíše barvy papírového stylu barvami tématu.
+    fn style(&self) -> String {
+        let (bg, fg, heading, muted, accent, border, surface) = (
+            hex(self.background),
+            hex(self.text),
+            hex(self.heading),
+            hex(self.muted),
+            hex(self.accent),
+            hex(self.border),
+            hex(self.surface),
+        );
+        format!(
+            "\nbody {{ background: {bg}; color: {fg}; }}\n\
+             h1, h2, h3, h4, h5, h6 {{ color: {heading}; }}\n\
+             a, .internal-link {{ color: {accent}; }}\n\
+             code, pre, th, .callout {{ background: {surface}; }}\n\
+             pre code {{ background: none; }}\n\
+             blockquote {{ border-left-color: {border}; color: {muted}; }}\n\
+             th, td {{ border-color: {border}; }}\n\
+             hr {{ border-top-color: {border}; }}\n\
+             mark {{ color: #222; }}\n"
+        )
+    }
+}
+
 /// Celý HTML dokument s titulkem a stylem.
 pub fn to_html_document(markdown: &str, title: &str, images: Images<'_>) -> String {
-    let body = to_html_fragment(markdown, images);
+    to_html_page(markdown, title, images, None)
+}
+
+/// Celý HTML dokument s titulkem; `page` = v barvách tématu, `None` = papírový vzhled.
+pub fn to_html_page(
+    markdown: &str,
+    title: &str,
+    images: Images<'_>,
+    page: Option<&Page>,
+) -> String {
+    let prepared = prepare(markdown);
+    let source = events(&prepared);
+    let mut mapper = Mapper::new(images, None);
+    mapper.page = page;
+    let mapped = mapper.map(&source);
+    let mut body = String::new();
+    pulldown_cmark::html::push_html(&mut body, mapped.into_iter());
+    let themed = page.map(Page::style).unwrap_or_default();
     format!(
         "<!DOCTYPE html>\n<html lang=\"cs\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <title>{}</title>\n<style>{STYLE}</style>\n</head>\n<body>\n<article>\n{body}</article>\n\
+         <title>{}</title>\n<style>{STYLE}{themed}</style>\n</head>\n<body>\n<article>\n{body}</article>\n\
          </body>\n</html>\n",
         escape(title)
     )
@@ -258,6 +327,8 @@ struct Mapper<'i> {
     images: Images<'i>,
     /// Režim čtení (klikací odkazy, tagy, úkoly), `None` = export.
     reading: Option<&'i Reading<'i>>,
+    /// Export v barvách tématu (vzorce a diagramy v jeho barvách).
+    page: Option<&'i Page>,
     /// Pro každou otevřenou citaci: je to callout?
     quotes: Vec<bool>,
     /// Pro každý otevřený odkaz: vlastní konec (`</span>`, `</a>`), `None` = běžný odkaz.
@@ -269,6 +340,7 @@ impl<'i> Mapper<'i> {
         Self {
             images,
             reading,
+            page: None,
             quotes: Vec::new(),
             links: Vec::new(),
         }
@@ -376,7 +448,10 @@ impl<'i> Mapper<'i> {
                             ..
                         }) => theme.clone(),
                         Some(reading) if reading.dark => mermaid::Theme::amoled(),
-                        _ => paper_theme(),
+                        _ => match self.page {
+                            Some(page) => page.diagram.clone(),
+                            None => paper_theme(),
+                        },
                     };
                     match mermaid::render_svg(&source, &theme) {
                         Ok(diagram) => {
@@ -548,7 +623,11 @@ impl<'i> Mapper<'i> {
 
     /// Barva vzorců: v režimu čtení podle tématu, v exportu černá.
     fn math_color(&self) -> [u8; 3] {
-        self.reading.map_or([0, 0, 0], |r| r.text_color)
+        match (self.reading, self.page) {
+            (Some(reading), _) => reading.text_color,
+            (None, Some(page)) => page.text,
+            (None, None) => [0, 0, 0],
+        }
     }
 
     /// `<img>` s obrázkem z vaultu jako `data:` URI; adresa z internetu zůstane odkazem.

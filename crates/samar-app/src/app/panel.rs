@@ -177,25 +177,25 @@ impl Samar {
                 )
             })
             .flatten();
+        // Pod obsahem ilustrace a hvězdy tématu, jen ve volném místě.
+        let spare = self.panel_spare(art);
         let list = scrollable(content)
             .id(panel_scroll_id())
             .width(Length::Fill)
-            .height(if art.is_some() {
+            .height(if spare.is_some() {
                 Length::Shrink
             } else {
                 Length::Fill
             })
             .style(move |_, status| style::scroll(&theme, &base, status));
-        let mut panel = column![
+        let panel = column![
             container(tabs.wrap().vertical_spacing(2.0)).padding(Padding {
                 bottom: 8.0,
                 ..Padding::ZERO
             }),
             list,
-        ];
-        if art.is_some() {
-            panel = panel.push(self.spare_art(None, art));
-        }
+        ]
+        .push(spare);
         self.padded_panel(panel)
     }
 
