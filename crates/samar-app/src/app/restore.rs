@@ -10,7 +10,6 @@ use samar_core::settings::{Kind, Setting, Value, lookup, read_table};
 
 use super::{Message, Samar, modules};
 use crate::editor_view::EditorState;
-use crate::style;
 
 /// Klíč volby v globálním `config.toml`.
 pub(crate) const RESTORE_KEY: &str = "start.restore-last-vault";
@@ -60,7 +59,7 @@ impl Samar {
         fresh.set_wheel_zoom(self.module_on(modules::ZOOM));
         fresh.set_tables(self.module_on(modules::TABLES));
         fresh.set_wrap(self.editor.wraps());
-        fresh.set_syntax(Some(style::syntax_colors(&self.theme, &self.formatting)));
+        fresh.set_syntax(Some(self.syntax_colors()));
         fresh.set_mode(self.editor_mode);
         fresh.set_images(self.images.clone());
         fresh.set_preview_delay(self.link_preview);

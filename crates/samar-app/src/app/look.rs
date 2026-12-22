@@ -370,6 +370,22 @@ impl Samar {
         }
     }
 
+    /// Téma, které platí: během prolnutí to, do kterého se prolíná, jinak aktuální. Text
+    /// editoru má jeho barvy hned (`apply_theme`), okolí se do nich teprve prolne.
+    pub(super) fn target_theme(&self) -> &samar_theme::Theme {
+        self.look
+            .theme_fade
+            .as_ref()
+            .map_or(&self.theme, |fade| &fade.to)
+    }
+
+    /// Barvy syntaxe editoru z platného tématu. Z `self.theme` během prolnutí ne: na jeho
+    /// začátku má ještě barvy předchozího tématu a editor by je podržel (nadpisy tématu
+    /// Default na tmavém pozadí UFO).
+    pub(super) fn syntax_colors(&self) -> crate::editor_view::SyntaxColors {
+        style::syntax_colors(self.target_theme(), &self.formatting)
+    }
+
     /// Nové téma: s animacemi se barvy prolnou z dosavadních, jinak se použije hned.
     /// Vrací téma, které se má ukázat teď.
     pub(super) fn fade_theme(&mut self, theme: samar_theme::Theme) -> samar_theme::Theme {
