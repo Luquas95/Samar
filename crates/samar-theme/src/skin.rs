@@ -125,6 +125,15 @@ impl Illustrations {
             }),
         }
     }
+
+    /// Vznáší se obrázek místa `slot` (efekt `float`)? U UFO talíř: malý u nadpisu Domů
+    /// a velký v prázdném domovském tabu; zaparkovaný talíř v krajině stojí.
+    pub fn floats(self, slot: ArtSlot) -> bool {
+        match self {
+            Self::None => false,
+            Self::Ufo => matches!(slot, ArtSlot::HomeBadge | ArtSlot::EmptyHome),
+        }
+    }
 }
 
 /// Skin tématu (tabulka `[skin]`): sada ikon sekcí a ilustrace. Výchozí je obojí vypnuté.
@@ -194,5 +203,11 @@ mod tests {
                 .iter()
                 .all(|slot| Illustrations::Ufo.file(*slot).is_some())
         );
+        let floating: Vec<_> = ArtSlot::ALL
+            .into_iter()
+            .filter(|slot| Illustrations::Ufo.floats(*slot))
+            .collect();
+        assert_eq!(floating, [ArtSlot::HomeBadge, ArtSlot::EmptyHome]);
+        assert!(!Illustrations::None.floats(ArtSlot::EmptyHome));
     }
 }

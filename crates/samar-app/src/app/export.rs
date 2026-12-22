@@ -54,13 +54,20 @@ fn vault_image(vault: &Vault, target: &str) -> Option<Image> {
     Some(Image { bytes, extension })
 }
 
-/// Vysází poznámku podle druhu exportu (blokuje, volá se mimo hlavní vlákno).
-fn render(kind: NoteExport, text: &str, title: &str, vault: &Vault) -> Result<Vec<u8>, String> {
+/// Vysází poznámku podle druhu exportu (blokuje, volá se mimo hlavní vlákno). `page` = HTML
+/// v barvách tématu, jinak papírově.
+fn render(
+    kind: NoteExport,
+    text: &str,
+    title: &str,
+    vault: &Vault,
+    page: Option<&export::Page>,
+) -> Result<Vec<u8>, String> {
     let images = |target: &str| vault_image(vault, target);
     match kind {
         NoteExport::Pdf | NoteExport::Print => export::to_pdf(text, title, &images)
             .map_err(|e| format!("PDF se nepodařilo vysázet: {e}")),
-        NoteExport::Html => Ok(export::to_html_document(text, title, &images).into_bytes()),
+        NoteExport::Html => Ok(export::to_html_page(text, title, &images, page).into_bytes()),
         NoteExport::CopyHtml => Ok(export::to_html_fragment(text, &images).into_bytes()),
     }
 }
@@ -102,8 +109,9 @@ async fn run(
     title: String,
     vault: Vault,
     name: String,
+    page: Option<export::Page>,
 ) -> Result<Exported, String> {
-    let bytes = render(kind, &text, &title, &vault)?;
+    let bytes = render(kind, &text, &title, &vault, page.as_ref())?;
     match kind {
         NoteExport::Pdf | NoteExport::Html => {
             let extension = if kind == NoteExport::Pdf {
@@ -169,7 +177,39 @@ impl Samar {
             NoteExport::CopyHtml => "Kopíruji jako HTML…",
             _ => "Exportuji poznámku…",
         });
-        Task::perform(run(kind, text, title, vault, name), Message::NoteExported)
+        let page =
+            (kind == NoteExport::Html && self.html_in_theme_colors()).then(|| self.export_page());
+        Task::perform(
+            run(kind, text, title, vault, name, page),
+            Message::NoteExported,
+        )
+    }
+
+    /// Má se HTML exportovat v barvách tématu (`export.html-theme`)?
+    fn html_in_theme_colors(&self) -> bool {
+        self.workspace.as_ref().is_some_and(|workspace| {
+            workspace
+                .layers()
+                .value(&super::modules::html_theme_setting())
+                .0
+                == samar_core::settings::Value::Bool(true)
+        })
+    }
+
+    /// Barvy stránky HTML z aktuálního tématu.
+    pub(super) fn export_page(&self) -> export::Page {
+        let colors = &self.theme.colors;
+        let rgb = |c: samar_theme::Rgba| [c.r, c.g, c.b];
+        export::Page {
+            background: rgb(colors.bg),
+            text: rgb(colors.fg),
+            heading: rgb(colors.heading),
+            muted: rgb(colors.muted),
+            accent: rgb(colors.accent),
+            border: rgb(colors.border),
+            surface: rgb(colors.surface),
+            diagram: self.diagram_theme(),
+        }
     }
 
     /// Oznámení o výsledku exportu.
@@ -816,13 +856,38 @@ mod tests {
     fn exports_render_html_and_pdf() {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::open(dir.path()).unwrap();
-        let html = render(NoteExport::Html, "# A\n\ntext", "A", &vault).unwrap();
+        let html = render(NoteExport::Html, "# A\n\ntext", "A", &vault, None).unwrap();
         assert!(
             String::from_utf8(html)
                 .unwrap()
                 .contains("<title>A</title>")
         );
-        let pdf = render(NoteExport::Pdf, "# A\n\ntext", "A", &vault).unwrap();
+        let pdf = render(NoteExport::Pdf, "# A\n\ntext", "A", &vault, None).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+    }
+
+    #[test]
+    fn html_follows_the_theme_only_when_the_setting_is_on() {
+        let dir = crate::app::tests::vault_dir(&[("a.md", "# A")]);
+        let mut app = crate::app::tests::app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        assert!(!app.html_in_theme_colors());
+        std::fs::create_dir_all(dir.path().join(".samar")).unwrap();
+        std::fs::write(
+            dir.path().join(".samar/config.toml"),
+            "[export]\nhtml-theme = true\n",
+        )
+        .unwrap();
+        app.reload_config();
+        assert!(app.html_in_theme_colors());
+        app.theme = samar_theme::Theme::preset("ufo").unwrap();
+        let page = app.export_page();
+        assert_eq!(page.background, [0x07, 0x06, 0x0F]);
+        let vault = Vault::open(dir.path()).unwrap();
+        let html = render(NoteExport::Html, "# A", "A", &vault, Some(&page)).unwrap();
+        assert!(String::from_utf8(html).unwrap().contains("#07060f"));
+        // PDF zůstává papírové i se zapnutou volbou.
+        let pdf = render(NoteExport::Pdf, "# A", "A", &vault, Some(&page)).unwrap();
         assert!(pdf.starts_with(b"%PDF-"));
     }
 }

@@ -257,7 +257,8 @@ fn the_home_header_offers_a_new_note_and_search() {
         ui.point_at(Point::new(bounds.x - 140.0, bounds.center_y()));
         let _ = ui.simulate(iced_test::simulator::click());
     });
-    assert!(app.overlay.is_some());
+    // Na počítači se hledání otevře v levém panelu (UX-21).
+    assert!(app.side_search_open());
 }
 
 #[test]
@@ -558,13 +559,25 @@ fn edit_mode_adds_removes_and_restores_widgets_and_saves_the_file() {
     assert!(!app.home.editing);
 }
 
+/// Hlavička dlaždice Úkoly dnes: popisek velikosti „4 × 4“ (název může být v úzké dlaždici
+/// zkrácený s výpustkou).
+fn tasks_title() -> impl FnMut(Candidate<'_>) -> Option<Target> + Send {
+    |candidate| match candidate {
+        Candidate::Text {
+            content: "4\u{a0}×\u{a0}4",
+            ..
+        } => Some(Target::from(candidate)),
+        _ => None,
+    }
+}
+
 #[test]
 fn dragging_the_header_moves_a_widget_and_others_make_room() {
     let (dir, mut app) = home_in(&[("a.md", "A")]);
     home(&mut app, HomeMessage::Edit(true));
     // Stisk na hlavičce Úkolů a tažení doleva: widget se posune o sloupce vlevo.
     with_ui(&mut app, |ui| {
-        let target = ui.find(text("Úkoly dnes")).unwrap();
+        let target = ui.find(tasks_title()).unwrap();
         let at = target.visible_bounds().unwrap().center();
         ui.point_at(at);
         let _ = ui.simulate([iced::Event::Mouse(iced::mouse::Event::CursorMoved {
@@ -576,7 +589,7 @@ fn dragging_the_header_moves_a_widget_and_others_make_room() {
     });
     assert!(app.home.drag.is_some(), "stisk na hlavičce začne tažení");
     with_ui(&mut app, |ui| {
-        let target = ui.find(text("Úkoly dnes")).unwrap();
+        let target = ui.find(tasks_title()).unwrap();
         let from = target.visible_bounds().unwrap().center();
         let to = Point::new((from.x - 500.0).max(320.0), from.y);
         ui.point_at(to);

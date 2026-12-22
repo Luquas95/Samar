@@ -196,6 +196,8 @@ pub struct Effects {
     pub beam: bool,
     /// Hvězdné pozadí v prázdných plochách, pomalu poblikává.
     pub stars: bool,
+    /// Ilustrace talíře se pomalu vznáší (pár pixelů nahoru a dolů).
+    pub float: bool,
 }
 
 /// Celé téma. Chybějící hodnoty v `theme.toml` se doplní z tématu Default.
@@ -353,7 +355,9 @@ mod tests {
         assert_eq!(theme.colors.fg, Rgba::rgb(0x00, 0xaa, 0x00));
         assert_eq!(theme.colors.accent, Rgba::rgb(0x00, 0xff, 0x00));
         assert_eq!(theme.colors.border, Rgba::rgb(0x0f, 0x2a, 0x0f));
-        assert_eq!(theme.colors.muted, Rgba::rgb(0x00, 0x77, 0x00));
+        // Tlumený text je světlejší kvůli kontrastu (UX-27), ostatní barvy zůstaly.
+        assert_eq!(theme.colors.muted, Rgba::rgb(0x00, 0x8f, 0x00));
+        assert!(contrast_ratio(theme.colors.muted, theme.colors.bg) >= MIN_CONTRAST);
         assert_eq!(theme.colors.warning, Rgba::rgb(0xf9, 0xe2, 0xaf));
         assert_eq!(theme.colors.error, Rgba::rgb(0xf3, 0x8b, 0xa8));
         assert_eq!(theme.colors.selection, Rgba::rgb(0x00, 0x33, 0x00));
@@ -419,6 +423,7 @@ mod tests {
     fn ufo_has_effects_and_others_do_not() {
         let ufo = Theme::from_toml("preset = \"ufo\"").unwrap();
         assert!(ufo.effects.glow && ufo.effects.beam && ufo.effects.stars && ufo.effects.breathe);
+        assert!(ufo.effects.float);
         let off = Theme::from_toml("preset = \"ufo\"\n[effects]\nstars = false\n").unwrap();
         assert!(!off.effects.stars && off.effects.glow);
         for name in ["default", "dark", "ocean", "x", "amoled"] {

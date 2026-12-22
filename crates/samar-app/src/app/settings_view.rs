@@ -240,7 +240,7 @@ impl Samar {
         let c = &self.theme.colors;
         let size = self.theme.font.size;
         let mut content = row![
-            icons::themed_glyph(
+            icons::themed_decor(
                 icon,
                 self.theme.skin.icons,
                 style::color(if active { c.accent } else { c.muted }),
@@ -321,7 +321,7 @@ impl Samar {
             .on_input(|query| msg(SettingsMessage::Search(query)))
             .on_submit(msg(SettingsMessage::SearchSubmit))
             .style(move |_, status| style::field(&theme, status));
-        let glass = container(icons::glyph(
+        let glass = container(icons::decor(
             Icon::Search,
             style::color(self.theme.colors.muted),
             size.round(),
@@ -735,7 +735,7 @@ impl Samar {
                     .unwrap_or_else(|| value.as_text());
                 let theme = self.theme.clone();
                 let field = text_input(&setting.default.as_text(), &shown)
-                    .secure(crate::secrets::is_secret(key))
+                    .secure(crate::secrets::is_masked(key))
                     .font(self.ui_font.font)
                     .size(size)
                     .padding([5, 8])

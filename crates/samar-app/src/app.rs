@@ -24,6 +24,7 @@ mod attachments;
 mod bars;
 mod board;
 mod bulk;
+mod closing;
 mod completion;
 mod daily;
 mod deleted;
@@ -57,6 +58,7 @@ mod preview;
 mod rescue;
 mod restore;
 mod scripts;
+mod search_panel;
 mod settings;
 mod settings_view;
 mod shifted;
@@ -68,6 +70,8 @@ mod task_dialog;
 mod tasks;
 mod templates;
 mod time;
+#[cfg(test)]
+mod tip_audit;
 mod toolbar;
 mod touch_bar;
 pub(crate) mod tree;
@@ -156,6 +160,8 @@ pub(crate) enum Message {
     ThemeReloaded(Result<samar_theme::Theme, String>),
     /// Vzhled v pohybu: snímky animací, vzhled systému, řada ikon levého panelu (ADR 0057).
     Look(look::LookMessage),
+    /// Fulltext v levém panelu (UX-21).
+    SideSearch(search_panel::SearchMessage),
     /// Otevře dialog pro výběr složky vaultu.
     PickVault,
     VaultPicked(Option<PathBuf>),
@@ -653,6 +659,12 @@ pub(crate) struct Samar {
     tab_snap: Option<(usize, usize)>,
     /// Animace, volby bublin a efekty tématu (ADR 0057).
     pub(crate) look: look::Look,
+    /// Zavřené překryvné okno, které ještě dobíhá, a kdy se zavřelo (ADR 0057).
+    pub(crate) closing: Option<(closing::Closing, Instant)>,
+    /// Zavřený tab, který ještě dobíhá.
+    pub(crate) closing_tab: Option<closing::ClosingTab>,
+    /// Fulltext v levém panelu místo stromu (UX-21).
+    pub(crate) side_search: Option<search_panel::SideSearch>,
 }
 
 impl Samar {
@@ -781,6 +793,9 @@ impl Samar {
             saved_layout: None,
             tab_snap: None,
             look: look::Look::default(),
+            closing: None,
+            closing_tab: None,
+            side_search: None,
             keymap: Keymap::build(keys::DEFAULTS, &BTreeMap::new()).0,
             find: None,
             completion: None,
@@ -963,7 +978,11 @@ impl Samar {
     fn update(&mut self, message: Message) -> Task<Message> {
         // Výběr poznámky nebo tabu zavře vysunutý šuplík.
         let tab_before = self.mobile.drawer.is_some().then(|| self.active_tab());
+        // Kopie otevřeného okna a seznam tabů pro doběh zavírání (ADR 0057).
+        let overlay_before = self.closing_snapshot();
+        let tabs_before = self.tab_lists();
         let task = self.update_message(message);
+        self.track_closing(overlay_before, tabs_before);
         if let Some(before) = tab_before
             && self.active_tab() != before
         {
@@ -1137,7 +1156,15 @@ impl Samar {
                 return self.create_vault(&path);
             }
             Message::OpenSampleVault => return self.open_sample_vault(),
+            Message::Index(IndexEvent::Found { id, hits }) => {
+                // Odpověď pro hledání v panelu dopočítá řádky se shodou na pozadí.
+                if let Some(task) = self.side_search_found(id, &hits) {
+                    return task;
+                }
+                self.search_found(id, hits);
+            }
             Message::Index(event) => self.apply_index_event(event),
+            Message::SideSearch(message) => return self.side_search_message(message),
             Message::VaultEvents(events) => {
                 if let Some(indexer) = &self.indexer {
                     indexer.apply(&events);
@@ -1756,6 +1783,10 @@ impl Samar {
         if self.record_key(key, modifiers) {
             return Task::none();
         }
+        // Tab v Nastavení přechází mezi poli dřív, než by ho vzal strom nebo panel.
+        if let Some(task) = self.settings_tab(key, modifiers) {
+            return task;
+        }
         if !handled && let Some(task) = self.tree_key(key, modifiers) {
             return task;
         }
@@ -2099,7 +2130,8 @@ impl Samar {
                 .as_ref()
                 .map(|dialog| self.task_dialog_view(dialog))
         };
-        // Nabídka nebo dialog při otevření krátce dojede na své místo (ADR 0057).
+        // Nabídka nebo dialog při otevření krátce dojede na své místo, zavřený ještě dobíhá
+        // (ADR 0057).
         let overlay = overlay.map(|overlay| -> Element<'_, Message> {
             crate::motion::Appear::new(
                 overlay,
@@ -2111,6 +2143,7 @@ impl Samar {
             )
             .into()
         });
+        let overlay = overlay.or_else(|| self.closing_view());
         // Nastavení zakryje celé okno (#306); dialogy a nabídky jsou nad ním.
         let settings = self
             .settings
@@ -3279,7 +3312,8 @@ pub(crate) mod tests {
             Key::Character("F".into()),
             Modifiers::CTRL | Modifiers::SHIFT,
         );
-        assert!(app.overlay.is_some());
+        // Fulltext se na počítači otevře v levém panelu (UX-21).
+        assert!(app.side_search_open());
     }
 
     #[test]

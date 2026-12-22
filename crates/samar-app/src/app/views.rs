@@ -728,9 +728,15 @@ impl Samar {
                 msg(ViewMessage::CalendarMode(CalendarMode::Week))
             ),
             Space::new().width(Length::Fixed(16.0)),
-            self.small_link("‹", false, msg(ViewMessage::CalendarShift(-1))),
+            self.with_tip(
+                self.small_link("‹", false, msg(ViewMessage::CalendarShift(-1))),
+                "Předchozí období".to_owned(),
+            ),
             self.small_link("Dnes", false, msg(ViewMessage::CalendarShift(0))),
-            self.small_link("›", false, msg(ViewMessage::CalendarShift(1))),
+            self.with_tip(
+                self.small_link("›", false, msg(ViewMessage::CalendarShift(1))),
+                "Další období".to_owned(),
+            ),
             Space::new().width(Length::Fixed(16.0)),
             self.label(title, colors.accent),
         ]

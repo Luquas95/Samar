@@ -35,17 +35,18 @@ Aktuální ke **2026-12-22**, `main` = merge PR #301. Podrobnosti jsou vždy v i
 
 | Větev | Co | Stav |
 |---|---|---|
+| `pc-dodelky-vzhledu` | dodělky nového vzhledu na počítači po #300 a #303 a zbytek #298 a #288 (UX-21, UX-27): doběh zavírání, vznášení talíře, hvězdy v panelech, patička v úzkém panelu, fulltext v panelu, HTML v barvách tématu, kontrola bublin; podrobně v oddílu [Větev `pc-dodelky-vzhledu`](#větev-pc-dodelky-vzhledu) | viz oddíl |
 | `issue-300-novy-vzhled-android` | Android část #300: sedm témat, Figtree a Lucide, jeden výsuvný panel místo spodní lišty, animace s volbou „Omezit animace“, efekty UFO, bubliny s popisem; podrobně v `android/PLAN.md`, oddíl „Nový vzhled, etapa 1“ | sloučeno do `main` (PR #301) |
 | `issue-303-ufo-skin-android` | Android část #303: kreslený skin tématu UFO jako data (ikony sekcí Phosphor, ilustrace v panelu, na Domů, v hledání bez výsledků a v prázdném koši, jen když se vejdou); podrobně v `android/PLAN.md`, oddíl „Kreslený skin UFO“ | `assembleDebug`, testy a lint prošly; ověřeno na tabletu (Domů, hledání, panel s dlouhým stromem, Omezit animace); neověřené: telefon, prázdný koš, krajina v krátkém stromu; PR #304 |
 | `android-editor-nad-edittext` | editor Androidu nad platformním `EditText` pro všechny poznámky, zvýraznění jen viditelné části (ADR 0055, #284, #277); podrobně v `android/PLAN.md`, oddíl „Editor nad `EditText` pro všechny poznámky“ | Kotlin, `assembleDebug`, testy a lint prošly; ověřeno na telefonu včetně měření; otevřené: dlouhý odstavec nad cílem 12 ms, přístupnost pole, posuvník vlevo; nepushnuto, PR není |
 | `opravy-po-revizi` | opravy chyb z auditu a soulad dokumentace s kódem, podrobně v oddílu [Větev `opravy-po-revizi`](#větev-opravy-po-revizi) | přeloženo; `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
-| `issue-300-novy-vzhled-pc` | nový vzhled na počítači, etapa 1 (#300, ADR 0057): sedm témat jako data, výběr tématu z dlaždic, Figtree a ikony Lucide, jeden levý panel s řadou ikon, animace a „Omezit animace“, efekty UFO, bubliny přes společný prvek; podrobně v oddílu [Větev `issue-300-novy-vzhled-pc`](#větev-issue-300-novy-vzhled-pc) | `fmt`, `clippy` a testy prošly; ruční test ve skutečném okně viz oddíl; PR #302 |
+| `issue-300-novy-vzhled-pc` | nový vzhled na počítači, etapa 1 (#300, ADR 0057): sedm témat jako data, výběr tématu z dlaždic, Figtree a ikony Lucide, jeden levý panel s řadou ikon, animace a „Omezit animace“, efekty UFO, bubliny přes společný prvek; podrobně v oddílu [Větev `issue-300-novy-vzhled-pc`](#větev-issue-300-novy-vzhled-pc) | sloučeno do `main` (PR #302) |
 | `desktop-mezery-editoru` | rozdělení poznámky, uložení zoomu, nahrazování napříč vaultem, čísla řádků, export vlastních bloků a embedů (bloky vypnutých modulů zůstanou zdrojem), podrobně v oddílu [Větev `desktop-mezery-editoru`](#větev-desktop-mezery-editoru) | postavené na `opravy-po-revizi`; přeloženo, `fmt`, `clippy` a testy prošly, ruční test ve skutečném okně proběhl; čeká na PR |
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | přeskládaná na `main` po #276; sestavená a dvakrát ověřená na telefonu (Android 15), chyby z obou testů opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
-| `issue-303-ufo-skin-pc` | kreslený skin tématu UFO na počítači (#303, doplněk ADR 0057): vesmírné ikony sekcí (Phosphor), ilustrace v panelu, na Domů, v pravém panelu a v prázdných stavech, jen ve volném místě; podrobně v oddílu [Větev `issue-303-ufo-skin-pc`](#větev-issue-303-ufo-skin-pc) | `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; PR #305 |
-| `issue-297-plocha-domu-pc` | plocha Domů z widgetů na počítači (#297, etapa 3 nového vzhledu, ADR 0058): mřížka 12 sloupců, devět druhů widgetů, režim úprav s nabídkou „Přidat widget“, soubor plochy ve vaultu, volba „Při spuštění otevřít“; podrobně v oddílu [Větev `issue-297-plocha-domu-pc`](#větev-issue-297-plocha-domu-pc) | `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; PR #308 (čeká na sloučení) |
-| `issue-306-nastaveni-pc` | nové Nastavení na počítači (#306, etapa 2 nového vzhledu): navigace se skupinami Samar a Moduly, hledání, řádky voleb ze schématu, Vrátit výchozí, přepínač tento vault / všechny vaulty, živý náhled; podrobně v oddílu [Větev `issue-306-nastaveni-pc`](#větev-issue-306-nastaveni-pc) | `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; PR #307 |
+| `issue-303-ufo-skin-pc` | kreslený skin tématu UFO na počítači (#303, doplněk ADR 0057): vesmírné ikony sekcí (Phosphor), ilustrace v panelu, na Domů, v pravém panelu a v prázdných stavech, jen ve volném místě; podrobně v oddílu [Větev `issue-303-ufo-skin-pc`](#větev-issue-303-ufo-skin-pc) | sloučeno do `main` (PR #305) |
+| `issue-297-plocha-domu-pc` | plocha Domů z widgetů na počítači (#297, etapa 3 nového vzhledu, ADR 0058): mřížka 12 sloupců, devět druhů widgetů, režim úprav s nabídkou „Přidat widget“, soubor plochy ve vaultu, volba „Při spuštění otevřít“; podrobně v oddílu [Větev `issue-297-plocha-domu-pc`](#větev-issue-297-plocha-domu-pc) | sloučeno do `main` (PR #308) |
+| `issue-306-nastaveni-pc` | nové Nastavení na počítači (#306, etapa 2 nového vzhledu): navigace se skupinami Samar a Moduly, hledání, řádky voleb ze schématu, Vrátit výchozí, přepínač tento vault / všechny vaulty, živý náhled; podrobně v oddílu [Větev `issue-306-nastaveni-pc`](#větev-issue-306-nastaveni-pc) | sloučeno do `main` (PR #307) |
 | `ux-desktop-zkratky` | výchozí zkratky kolidující se systémem (#288, UX-05) a zkratky s číslicemi na českém rozložení, podrobně v oddílu [Větev `ux-desktop-zkratky`](#větev-ux-desktop-zkratky) | z `main` po PR #295; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi (i s rozložením `cz`) proběhl; pushnuto, PR není |
 | `ux-desktop-davka-4` | pátá dávka (#288): zbylé nálezy UX-57 až UX-62 druhého auditu, odolnost vykreslení SVG (bezpečnostní revize PR #294) a průchod denní cestou, podrobně v oddílu [Větev `ux-desktop-davka-4`](#větev-ux-desktop-davka-4) | z `main` po PR #294; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR není |
 | `ux-desktop-davka-2` | třetí dávka oprav z UX auditu desktopu (#288) na `main` po PR #292, podrobně v oddílu [Větev `ux-desktop-davka-2`](#větev-ux-desktop-davka-2) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR není |
@@ -53,6 +54,45 @@ Aktuální ke **2026-12-22**, `main` = merge PR #301. Podrobnosti jsou vždy v i
 | `issue-281-embedy-desktop` | opravy embedů, hledání a rozdělení poznámky na desktopu (#281), podrobně v oddílu [Větev `issue-281-embedy-desktop`](#větev-issue-281-embedy-desktop) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test ve skutečném okně proběhl; nepushnuto, PR není |
 | `android-opravy-po-hloubkovem-testu` | jedna dávka oprav po závěrečném hloubkovém testu Androidu (#277, #278): zjednodušený editor velkých poznámek, historie verzí po přejmenování, řazení podle češtiny, bezpečné HTML ve čtení | sestaveno a ověřeno na telefonu (Android 15); podrobně v oddílu [Větev `android-opravy-po-hloubkovem-testu`](#větev-android-opravy-po-hloubkovem-testu) |
 
+## Větev `pc-dodelky-vzhledu`
+
+Dodělky nového vzhledu na počítači (#300, #303) a zbylé body #298 a #288. Android se nemění.
+
+- **Doběh zavírání** (#300, doplněk ADR 0057): zavřený dialog, paleta, nabídka nebo okno
+  160 ms odjíždí nahoru a sroluje se (`motion::Vanish`), zavřený tab se zúží na nulu
+  (`motion::Collapse`), výběr vaultu se sroluje. Kopie stavu v `app/closing.rs`, bez „Omezit
+  animace“.
+- **Talíř se vznáší** (#303): efekt `float` (jen UFO), malý talíř na Domů a velký v prázdném
+  tabu, ±3 px, 4,2 s; snímky jen když je vidět; „Omezit animace“ ho zastaví.
+- **Hvězdy a ilustrace ve volném místě panelů** (#303): levý i pravý panel (`panel_spare`).
+- **Patička v úzkém panelu**: „Otevřít složku vaultu“ se změní na ikonu s bublinou dřív, než by
+  se „Koš“ stlačil (měří skutečnou šířku textu).
+- **Fulltext v panelu** (#288 UX-21): Ctrl+Shift+F, ikona Hledat i pole na Domů otevřou
+  hledání v levém panelu místo stromu; výsledky s počtem shod a řádky, klik otevře poznámku
+  a vybere shodu (F3 další). V mobilním rozložení zůstává plovoucí okno.
+- **AMOLED tlumený text** `#008f00` (4,9 : 1, #288 UX-27). Android má dál `#007700`.
+- **Export**: volba `export.html-theme` (HTML v barvách tématu, výchozí papír); PDF a tisk
+  zůstávají papírové. Režim čtení témata respektuje.
+- **Bubliny** (#298): test `app/tip_audit.rs` (ikona nebo symbol bez bubliny = chyba),
+  ozdobné ikony přes `icons::decor`, řádek stromu má v bublině celou cestu.
+- **Drobnosti nových obrazovek** (po sloučení #307 a #308): hlavička úzké dlaždice se
+  nezalomí (popisek velikosti na jednom řádku, název s výpustkou), řádky Nedávných s výpustkou,
+  lišta formátování jen u poznámky, Tab a Shift+Tab v Nastavení přechází mezi poli (přepínače
+  a tlačítka fokus v Icedu 0.14 nemají, ty Tab přeskočí).
+- **Bezpečnost: token Jiry** (`jira.token`) patří do klíčenky jako hesla synchronizace
+  (`secrets::SECRET_KEYS`); starý token v globálním `config.toml` platí dál jako záloha
+  a do klíčenky se přesune při uložení v Nastavení, je-li klíčenka. Blok `jira` čte token
+  z klíčenky jednou (do další změny konfigurace). Nastavení skrývá každou volbu
+  s přihlašovacím údajem (`secrets::is_masked`, test `every_credential_setting_is_masked`).
+- **Ověřeno v headless Swayi** (izolovaný `HOME`/`XDG_*`, kopie `fixtures/vault`): vznášení
+  obou talířů (poloha se mezi snímky mění o 1–5 px), hvězdy a ilustrace v obou panelech,
+  patička v okně 900 px s bublinou, doběh zavření palety (snímky po ~55 ms), zúžení
+  zavřeného tabu bez zbytku, skupina bez tabů v UFO i Default, hledání v panelu a skok na
+  shodu, AMOLED tlumený `#008f00` v editoru i čtení, výpustka v dlaždici, skrytá lišta
+  formátování na ploše, Tab mezi poli Nastavení. Snímky `screenshots/dodelky-pc-*.png`.
+- **Neověřeno v okně:** export HTML v barvách tématu (dialog uložení; pokrývá test).
+- **Známé, neopravené:** v UFO je v Live Preview nadpis na řádku s kurzorem skoro neviditelný
+  (tmavý na tmavém); v úzkém levém panelu se řada ikon sekcí ořízne vpravo.
 ## Větev `issue-297-plocha-domu-pc`
 
 Počítačová část #297 (etapa 3 nového vzhledu): plocha Domů z widgetů místo domovského tabu.

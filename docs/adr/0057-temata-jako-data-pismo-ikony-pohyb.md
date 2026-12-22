@@ -67,7 +67,8 @@ malé prvky, které si snímky řídí samy.
 - Výchozí téma se mění z AMOLED na Default: kdo neměl `preset` v `theme.toml`, uvidí Default;
   AMOLED se vrátí volbou v Nastavení.
 - Aplikace je větší o písmo (asi 0,35 MB) a SVG ikon (desítky kB).
-- Zavírání tabů a dialogů zatím animaci nemá (prvek zmizí hned); doplní se později.
+- Zavírání tabů a dialogů zatím animaci nemá (prvek zmizí hned); doplní se později (doplněno
+  2026-12-22, viz druhý doplněk).
 
 ## Doplněk 2026-12-21: skin tématu (sada ikon a ilustrace, #303)
 
@@ -113,3 +114,37 @@ nich. Ilustrace jsou vygenerované nástrojem pro návrh rozhraní, pozadí odst
   v `assets/`, žádný kód vykreslení.
 - Android převezme stejné klíče `[skin]`, hodnoty sad, názvy míst a souborů.
 - Aplikace je větší o PNG ilustrací (asi 0,25 MB) a SVG Phosphor (asi 8 kB).
+
+## Doplněk 2026-12-22: doběh zavírání, vznášení talíře, HTML v barvách tématu
+
+### Kontext druhého doplňku
+
+Po první etapě (#300, #303) zůstalo otevřené: zavírání tabu, dialogů a nabídek bez animace,
+statický talíř (issue #303 chce, aby se vznášel) a export, o kterém issue #300 říká „stejná
+témata platí i pro vykreslené poznámky (režim čtení, export náhledu)“.
+
+### Rozhodnutí druhého doplňku
+
+- **Doběh zavírání.** Stav zavřeného okna v aplikaci už není, proto se před každou zprávou
+  vezme kopie právě otevřeného překryvného okna (jen když nějaké je; u palety bez seznamu
+  kandidátů) a seznam tabů. Když po zprávě okno nebo jeden tab zmizí, kopie se ještě 160 ms
+  kreslí v prvku, který na vstup nereaguje a operace (fokus) se ho netýkají: okno odjede
+  o 8 px nahoru a sroluje se odspodu (`motion::Vanish`, Iced nemá průhlednost vrstvy), tab se
+  na svém místě zúží na nulu (`motion::Collapse`). Zavřené je okno hned, doběh je jen obraz.
+  „Omezit animace“ kopii nebere vůbec.
+- **Vznášení talíře** je nový efekt `float` v `[effects]` (zapnutý jen u UFO). Které místo se
+  vznáší, říká skin (`Illustrations::floats`: malý talíř u data na ploše Domů a velký na prázdné
+  ploše Domů), ne kód podle tématu. Obrázek má v místě rezervu na rozkmit (2 × 3 px), takže
+  se kvůli pohybu neořízne; když se i s rezervou nevejde, není vidět. Snímky si prvek říká jen
+  tehdy, když je ve viditelné části okna, asi 15 za sekundu. „Omezit animace“ ho zastaví.
+  Tím se mění věta prvního doplňku „ilustrace se nehýbou“: hýbe se jen talíř.
+- **Export.** Režim čtení a Live Preview témata respektují (stejné `Theme`). PDF a tisk zůstávají
+  papírové (tisk na bílý papír). Export do HTML dostal volbu `export.html-theme` (výchozí
+  vypnuto, chování se nemění): zapnutá použije barvy aktuálního tématu včetně diagramů
+  a vzorců. Kopírování jako HTML do schránky zůstává bez stylu.
+
+### Důsledky druhého doplňku
+
+- Každá zpráva s otevřeným dialogem udělá jednu malou kopii jeho stavu (bez seznamů
+  kandidátů palety).
+- Android `float` zatím nečte (vlastní téma v Kotlinu) a tlumený text AMOLED má dál `#007700`.

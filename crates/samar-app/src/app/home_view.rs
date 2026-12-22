@@ -304,10 +304,18 @@ impl Samar {
             .color(style::color(c.heading));
         // Talíř u nadpisu je vysoký jako řádek nadpisu, řádek se kvůli němu nezvětší (UFO).
         let line = (title_size * 1.3).floor();
+        // Vznášející se talíř je o rozkmit menší, aby se i s ním vešel do řádku.
+        let float = self.art_float(ArtSlot::HomeBadge);
+        let swing = if float.is_some() {
+            2.0 * crate::art::FLOAT_AMPLITUDE
+        } else {
+            0.0
+        };
         let badge = self.art(ArtSlot::HomeBadge).map(|art| Placed {
-            fit: Fit::Natural(line / art.natural_height()),
+            fit: Fit::Natural((line - swing) / art.natural_height()),
             art,
             align: iced::alignment::Horizontal::Left,
+            float,
         });
         let title: Element<'_, Message> = match badge {
             Some(badge) => row![
@@ -725,7 +733,7 @@ impl Samar {
         let dragged = self.home.drag.filter(|drag| drag.index == index);
         let grid = width.is_some();
 
-        let icon_tile = container(icons::glyph(
+        let icon_tile = container(icons::decor(
             kind_icon(kind),
             style::color(c.accent),
             (size * 0.95).round(),
@@ -746,6 +754,38 @@ impl Samar {
                 ..container::Style::default()
             }
         });
+        // Hlavička se nikdy nezalomí: v úzké dlaždici se název zkrátí s výpustkou a údaj
+        // vpravo zmizí dřív, než by se název nebo popisek velikosti stlačil.
+        let small = style::small_size(size);
+        let title_size = size * 1.05;
+        let mut title = self.widget_title(widget);
+        let mut info = self.widget_info(widget);
+        let dims = editing.then(|| format!("{}\u{a0}×\u{a0}{}", widget.rect.w, widget.rect.h));
+        if let Some(width) = width {
+            let font = self.ui_font.font;
+            let button = (size * 0.95).round() + 6.0 + 10.0;
+            // Okraje dlaždice, ikona druhu a mezery řady včetně mezery u výplně, s rezervou.
+            let mut fixed = 16.0 * 2.0 + 28.0 + 10.0 + 10.0 + 8.0;
+            if editing {
+                // Úchyt, popisek velikosti a tlačítko Odebrat.
+                fixed += size.round() + 10.0 + button;
+            }
+            if kind.is_some() {
+                fixed += button;
+            }
+            if let Some(dims) = &dims {
+                fixed += super::sidebar::text_width(dims, font, small) + 10.0;
+            }
+            let title_full = super::sidebar::text_width(&title, bold, title_size);
+            let info_width = info.as_deref().map_or(0.0, |info| {
+                super::sidebar::text_width(info, font, small) + 10.0
+            });
+            if title_full + info_width > width - fixed {
+                info = None;
+            }
+            let room = (width - fixed).max(0.0);
+            title = super::sidebar::ellipsize(&title, bold, title_size, room);
+        }
         let mut header = row![].spacing(10).align_y(Alignment::Center);
         if editing && grid {
             header = header.push(self.with_tip(
@@ -756,27 +796,27 @@ impl Samar {
         header = header
             .push(icon_tile)
             .push(
-                text(self.widget_title(widget))
+                text(title)
                     .font(bold)
-                    .size(size * 1.05)
+                    .size(title_size)
                     .color(style::color(c.heading))
                     .wrapping(text::Wrapping::None),
             )
             .push(Space::new().width(Length::Fill));
-        if let Some(info) = self.widget_info(widget) {
+        if let Some(info) = info {
             header = header.push(
                 text(info)
                     .font(self.ui_font.font)
-                    .size(style::small_size(size))
+                    .size(small)
                     .color(style::color(c.muted))
                     .wrapping(text::Wrapping::None),
             );
         }
-        if editing {
+        if let Some(dims) = dims {
             header = header.push(
-                text(format!("{} × {}", widget.rect.w, widget.rect.h))
+                text(dims)
                     .font(self.ui_font.font)
-                    .size(style::small_size(size))
+                    .size(small)
                     .color(style::color(c.muted))
                     .wrapping(text::Wrapping::None),
             );
@@ -1209,27 +1249,56 @@ impl Samar {
         let mut list = column![].spacing(2);
         for note in self.home.recent.iter().take(count) {
             let theme = self.theme.clone();
-            let line = row![
-                icons::glyph(Icon::Note, style::color(c.muted), size.round()),
-                text(note_name(&note.path).to_owned())
-                    .font(bold)
-                    .size(size)
-                    .color(style::color(c.fg))
-                    .wrapping(text::Wrapping::None),
-                text(folder_of(&note.path).to_owned())
-                    .font(self.ui_font.font)
-                    .size(style::small_size(size))
-                    .color(style::color(c.muted))
-                    .wrapping(text::Wrapping::None),
-                Space::new().width(Length::Fill),
-                text(when(note.mtime_ns, today))
-                    .font(self.ui_font.font)
-                    .size(style::small_size(size))
-                    .color(style::color(c.muted))
-                    .wrapping(text::Wrapping::None),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center);
+            let font = self.ui_font.font;
+            let small = style::small_size(size);
+            let (fg, muted) = (style::color(c.fg), style::color(c.muted));
+            let name = note_name(&note.path).to_owned();
+            let folder = folder_of(&note.path).to_owned();
+            let date = when(note.mtime_ns, today);
+            // V úzké dlaždici zmizí nejdřív složka a název se zkrátí s výpustkou.
+            let line = responsive(move |room| {
+                let width =
+                    |content: &str, font, size| super::sidebar::text_width(content, font, size);
+                let fixed = size.round() + 8.0 + 8.0 + width(&date, font, small) + 8.0;
+                let name_full = width(&name, bold, size);
+                let folder_width = if folder.is_empty() {
+                    0.0
+                } else {
+                    width(&folder, font, small) + 8.0
+                };
+                let show_folder = name_full + folder_width + fixed <= room.width;
+                let shown =
+                    super::sidebar::ellipsize(&name, bold, size, (room.width - fixed).max(0.0));
+                let mut line = row![
+                    icons::decor(Icon::Note, muted, size.round()),
+                    text(shown)
+                        .font(bold)
+                        .size(size)
+                        .color(fg)
+                        .wrapping(text::Wrapping::None),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center);
+                if show_folder {
+                    line = line.push(
+                        text(folder.clone())
+                            .font(font)
+                            .size(small)
+                            .color(muted)
+                            .wrapping(text::Wrapping::None),
+                    );
+                }
+                line.push(Space::new().width(Length::Fill))
+                    .push(
+                        text(date.clone())
+                            .font(font)
+                            .size(small)
+                            .color(muted)
+                            .wrapping(text::Wrapping::None),
+                    )
+                    .into()
+            })
+            .height(Length::Shrink);
             let open = button(line)
                 .padding([6, 4])
                 .width(Length::Fill)

@@ -484,9 +484,15 @@ impl Samar {
                     colors.accent
                 ),
                 Space::new().width(Length::Fixed(16.0)),
-                self.link_small("‹", false, msg(TimeMessage::Week(-1))),
+                self.with_tip(
+                    self.link_small("‹", false, msg(TimeMessage::Week(-1))),
+                    "Předchozí týden".to_owned(),
+                ),
                 self.link_small("Tento", false, msg(TimeMessage::Week(0))),
-                self.link_small("›", false, msg(TimeMessage::Week(1))),
+                self.with_tip(
+                    self.link_small("›", false, msg(TimeMessage::Week(1))),
+                    "Další týden".to_owned(),
+                ),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center)
