@@ -66,15 +66,16 @@ ukáže je jako kód.
 - **Plocha Domů** (ikona Domů, `Ctrl+T`): datum, souhrn dne, hledání, nová poznámka a widgety
   v mřížce 12 sloupců: Denní poznámka („Otevřít a psát“, „Včera“), Úkoly (dnes, týden nebo
   vlastní filtr, odškrtnutí přímo), Kalendář, Nedávné poznámky, Graf okolí poznámky, Poznámka
-  (celá nebo oddíl), Blok (blok kódu z poznámky, např. mermaid nebo `tasks`), Hledání (pole nebo
+  (celá nebo oddíl), Blok (blok kódu z poznámky: mermaid, `tasks`, `base`, `button`, `samar-js`…
+  s výsledkem jako v poznámce; klik do výsledku otevře poznámku s blokem), Hledání (pole nebo
   uložený dotaz) a Rychlý zápis (připíše text na konec dnešní denní nebo zvolené poznámky).
   Ozubené kolo u widgetu otevře jeho nastavení. „Upravit plochu“: widget přesunete za hlavičku,
   velikost změníte za roh, křížek ho odebere, nabídka vpravo přidá další; „Vrátit výchozí“
   a „Hotovo“ jsou v pruhu nahoře. Rozložení se ukládá do `.samar/dashboards/home.toml` ve vaultu
   (jde upravit i ručně, viz ADR 0058); další plochy založí „Nová plocha“. **Při spuštění otevřít**
   (Nastavení → Plocha Domů, nebo dole v nabídce „Přidat widget“): plochu Domů, poslední poznámku,
-  dnešní denní poznámku nebo vybranou poznámku; taby z minula se obnoví a zvolená stránka se
-  otevře nad nimi.
+  dnešní denní poznámku nebo vybranou poznámku (u „Vybranou…“ se pod volbou napíše, kterou);
+  taby z minula se obnoví a zvolená stránka se otevře nad nimi.
 - **Nová poznámka** `Ctrl+N` nebo „+“ v hlavičce stromu: název se zadá v dialogu uprostřed okna
   (stejně přejmenování a potvrzení smazání); titulek dialogu říká cílovou složku. Nová poznámka
   se otevře v novém tabu (domovský tab nahradí). Kam se zakládá (kořen, složka aktivní poznámky,

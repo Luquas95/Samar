@@ -108,6 +108,8 @@ enum State {
         since: Instant,
         leaving: Option<Instant>,
     },
+    /// Na prvek se kliklo: bublina se znovu neukáže, dokud ukazatel neodejde.
+    Pressed,
 }
 
 /// Plynulý náběh i doběh (ease-in-out, kubický).
@@ -132,7 +134,7 @@ impl State {
     /// Viditelnost bubliny (0–1) v čase `now`.
     fn opacity(self, now: Instant, fade: Duration) -> f32 {
         match self {
-            Self::Idle | Self::Waiting { .. } => 0.0,
+            Self::Idle | Self::Waiting { .. } | Self::Pressed => 0.0,
             Self::Shown { since, leaving } => {
                 let shown = ease(progress(since, now, fade));
                 match leaving {
@@ -149,6 +151,8 @@ impl State {
         let fade = timing.fade;
         match (self, hovered) {
             (Self::Idle, false) => (self, None),
+            (Self::Pressed, true) => (self, None),
+            (Self::Pressed, false) => (Self::Idle, None),
             (Self::Idle, true) if timing.delay.is_zero() => (
                 Self::Shown {
                     since: now,
@@ -262,14 +266,17 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Bubble<'_> {
         if let Event::Mouse(_) | Event::Window(window::Event::RedrawRequested(_)) = event {
             let state = tree.state.downcast_mut::<State>();
             let now = Instant::now();
-            // Klik bublinu schová: akce proběhla, popis by jen překážel.
+            // Klik bublinu schová a do odchodu ukazatele ji neukáže: akce proběhla, popis by
+            // jen překážel (a po přestavbě rozložení by vyskočil nad jiným prvkem).
             let pressed = matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_)));
-            let hovered = cursor.is_over(layout.bounds()) && !pressed;
+            let over = cursor.is_over(layout.bounds());
             let before = *state;
-            let (next, redraw) = if pressed && before != State::Idle {
+            let (next, redraw) = if pressed && over {
+                (State::Pressed, None)
+            } else if pressed {
                 (State::Idle, None)
             } else {
-                before.step(hovered, now, self.timing)
+                before.step(over, now, self.timing)
             };
             let was_open = matches!(before, State::Shown { .. });
             let is_open = matches!(next, State::Shown { .. });
@@ -595,6 +602,18 @@ mod tests {
         let (state, redraw) = state.step(false, ms(1000), TIMING);
         assert_eq!(state, State::Idle);
         assert_eq!(redraw, None);
+    }
+
+    #[test]
+    fn after_a_click_the_bubble_waits_until_the_pointer_leaves() {
+        let start = Instant::now();
+        let ms = |n: u64| start + Duration::from_millis(n);
+        let (state, redraw) = State::Pressed.step(true, ms(2000), TIMING);
+        assert_eq!((state, redraw), (State::Pressed, None));
+        let (state, _) = state.step(false, ms(2100), TIMING);
+        assert_eq!(state, State::Idle);
+        let (state, _) = state.step(true, ms(2200), TIMING);
+        assert!(matches!(state, State::Waiting { .. }));
     }
 
     #[test]

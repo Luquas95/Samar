@@ -18,12 +18,28 @@ pub(crate) fn panel_scroll_id() -> Id {
 }
 
 /// Pořadí záložek panelu (šipky vlevo a vpravo mezi nimi přepínají).
-const TABS: [(PanelTab, &str); 5] = [
-    (PanelTab::Links, "Odkazy"),
-    (PanelTab::Outline, "Osnova"),
-    (PanelTab::Properties, "Vlastnosti"),
-    (PanelTab::Tags, "Tagy"),
-    (PanelTab::Calendar, "Kalendář"),
+const TABS: [(PanelTab, &str, &str); 5] = [
+    (
+        PanelTab::Links,
+        "Odkazy",
+        "Zpětné a odchozí odkazy a nepropojené zmínky poznámky",
+    ),
+    (
+        PanelTab::Outline,
+        "Osnova",
+        "Nadpisy poznámky; kliknutí skočí na nadpis",
+    ),
+    (
+        PanelTab::Properties,
+        "Vlastnosti",
+        "Vlastnosti poznámky (frontmatter)",
+    ),
+    (PanelTab::Tags, "Tagy", "Tagy ve vaultu s počty poznámek"),
+    (
+        PanelTab::Calendar,
+        "Kalendář",
+        "Kalendář s denními poznámkami",
+    ),
 ];
 
 /// Nejvíc nepropojených zmínek v panelu.
@@ -131,10 +147,12 @@ impl Samar {
     pub(crate) fn right_panel(&self) -> Element<'_, Message> {
         // Záložky vypnutých modulů (osnova, vlastnosti, tagy) se neukazují.
         let mut tabs = row![].spacing(10);
-        for (tab, name) in TABS {
+        for (tab, name, tip) in TABS {
             if self.panel_tab_enabled(tab) {
-                tabs =
-                    tabs.push(self.link_small(name, self.panel_tab == tab, Message::PanelTab(tab)));
+                tabs = tabs.push(self.with_tip(
+                    self.link_small(name, self.panel_tab == tab, Message::PanelTab(tab)),
+                    tip.to_owned(),
+                ));
             }
         }
         // Tab Úkoly, Graf nebo Domů nejsou poznámka: odkazy, osnova a vlastnosti poslední
@@ -406,7 +424,7 @@ impl Samar {
             Named::ArrowLeft | Named::ArrowRight => {
                 let enabled: Vec<PanelTab> = TABS
                     .iter()
-                    .map(|(tab, _)| *tab)
+                    .map(|(tab, ..)| *tab)
                     .filter(|tab| self.panel_tab_enabled(*tab))
                     .collect();
                 let current = enabled

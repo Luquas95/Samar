@@ -535,7 +535,7 @@ impl Samar {
             }
         });
         let intro = row![
-            icons::glyph(Icon::LayoutGrid, style::color(c.accent), size.round()),
+            icons::decor(Icon::LayoutGrid, style::color(c.accent), size.round()),
             text(format!("Upravujete plochu {name}."))
                 .font(bold)
                 .size(size)
@@ -660,7 +660,7 @@ impl Samar {
             // Místo pro nový widget pod posledním řádkem.
             let drop = container(
                 row![
-                    icons::glyph(
+                    icons::decor(
                         Icon::Plus,
                         style::color(self.theme.colors.accent),
                         self.theme.font.size.round()
@@ -760,6 +760,11 @@ impl Samar {
         let title_size = size * 1.05;
         let mut title = self.widget_title(widget);
         let mut info = self.widget_info(widget);
+        // Celé znění pro bublinu: v úzké dlaždici se název zkrátí a údaj vpravo zmizí.
+        let full_title = match &info {
+            Some(info) => format!("{title} · {info}"),
+            None => title.clone(),
+        };
         let dims = editing.then(|| format!("{}\u{a0}×\u{a0}{}", widget.rect.w, widget.rect.h));
         if let Some(width) = width {
             let font = self.ui_font.font;
@@ -796,11 +801,15 @@ impl Samar {
         header = header
             .push(icon_tile)
             .push(
-                text(title)
-                    .font(bold)
-                    .size(title_size)
-                    .color(style::color(c.heading))
-                    .wrapping(text::Wrapping::None),
+                self.with_bubble(
+                    text(title)
+                        .font(bold)
+                        .size(title_size)
+                        .color(style::color(c.heading))
+                        .wrapping(text::Wrapping::None),
+                    full_title,
+                    None,
+                ),
             )
             .push(Space::new().width(Length::Fill));
         if let Some(info) = info {
@@ -1393,25 +1402,21 @@ impl Samar {
                 }
                 .into()
             }
-            language => column![
-                text(block.source.clone())
+            _ => match self.home.block_views.get(&(path.clone(), number)) {
+                // Výsledek bloku jako v poznámce (režim čtení); klik do něj otevře poznámku.
+                Some(view) => {
+                    let colors = self.editor_colors(c.fg, Color::TRANSPARENT);
+                    let key = path.clone();
+                    crate::editor_view::editor(view, colors, &self.keymap, move |action| {
+                        msg(HomeMessage::BlockView(key.clone(), number, action))
+                    })
+                }
+                None => text(block.source.clone())
                     .font(iced::Font::MONOSPACE)
                     .size(style::small_size(size))
-                    .color(style::color(c.fg)),
-                self.label(
-                    format!(
-                        "Výsledek bloku {} ukazuje editor; tady je jeho zdroj.",
-                        if language.is_empty() {
-                            "kódu"
-                        } else {
-                            language
-                        }
-                    ),
-                    c.muted,
-                ),
-            ]
-            .spacing(8)
-            .into(),
+                    .color(style::color(c.fg))
+                    .into(),
+            },
         };
         column![container(result).height(Length::Fill).clip(true), open]
             .spacing(6)
@@ -1547,17 +1552,21 @@ impl Samar {
                     .font(self.ui_font.font)
                     .size(style::small_size(size))
                     .color(style::color(c.muted)),
-                text_input(placeholder, widget.text(key))
-                    .font(self.ui_font.font)
-                    .size(size)
-                    .padding([5, 8])
-                    .on_input(move |value| msg(HomeMessage::SetOption(index, key, value)))
-                    .style(move |_, status| style::field(&theme, status)),
+                self.with_bubble(
+                    text_input(placeholder, widget.text(key))
+                        .font(self.ui_font.font)
+                        .size(size)
+                        .padding([5, 8])
+                        .on_input(move |value| msg(HomeMessage::SetOption(index, key, value)))
+                        .style(move |_, status| style::field(&theme, status)),
+                    format!("{label}; změna se uloží hned"),
+                    None,
+                ),
             ]
             .spacing(4)
             .into()
         };
-        let choice = |key: &'static str, current: String, options: &[(&str, &str)]| {
+        let choice = |key: &'static str, current: String, options: &[(&str, &str)], what: &str| {
             self.segmented(
                 options
                     .iter()
@@ -1566,7 +1575,7 @@ impl Samar {
                             (*label).to_owned(),
                             current == *value,
                             msg(HomeMessage::SetOption(index, key, (*value).to_owned())),
-                            None,
+                            Some(format!("{what}: {label}")),
                         )
                     })
                     .collect(),
@@ -1587,6 +1596,7 @@ impl Samar {
                         ("week", "Týden"),
                         ("custom", "Vlastní filtr"),
                     ],
+                    "Které úkoly ukázat",
                 ));
                 if filter == "custom" {
                     form = form.push(field(
@@ -1607,6 +1617,7 @@ impl Samar {
                         "depth",
                         widget.int("depth").unwrap_or(1).to_string(),
                         &[("1", "Sousedé"), ("2", "2 kroky"), ("3", "3 kroky")],
+                        "Hloubka okolí",
                     ));
             }
             Some(WidgetKind::Note) => {
@@ -1672,6 +1683,7 @@ impl Samar {
                         ("daily", "Dnešní denní poznámka"),
                         ("note", "Zvolená poznámka"),
                     ],
+                    "Kam se zápis uloží",
                 ));
                 if target == "note" {
                     form = form.push(field("Poznámka", "note", "Inbox"));
@@ -1682,6 +1694,7 @@ impl Samar {
                     "count",
                     widget.int("count").unwrap_or(8).to_string(),
                     &[("5", "5"), ("8", "8"), ("12", "12"), ("20", "20")],
+                    "Počet poznámek",
                 ));
             }
             _ => {
@@ -1723,6 +1736,7 @@ impl Samar {
             .padding(iced::Padding::ZERO.left(9))
             .center_y(Length::Fill),
         ];
+        let search = self.with_tip(search, "Hledat widget podle názvu nebo popisu".to_owned());
         let query = samar_core::fold_text(self.home.catalog.trim());
         let matches = |info: &KindInfo| {
             query.is_empty()
@@ -1885,7 +1899,7 @@ impl Samar {
             ("daily", "Denní"),
             ("note", "Vybranou…"),
         ];
-        self.segmented(
+        let segments = self.segmented(
             short
                 .iter()
                 .map(|(value, label)| {
@@ -1901,13 +1915,65 @@ impl Samar {
                     )
                 })
                 .collect(),
-        )
+        );
+        if current != "note" {
+            return segments;
+        }
+        // „Vybranou…“: která poznámka. Bez ní se při spuštění otevře plocha Domů.
+        let note = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| {
+                super::settings::core_schema()
+                    .into_iter()
+                    .find(|s| s.key == super::home::HOMEPAGE_KEY)
+                    .map(|setting| workspace.layers().value(&setting).0.as_text())
+            })
+            .unwrap_or_default();
+        let found = self
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.homepage_note())
+            .is_some();
+        let c = &self.theme.colors;
+        let size = self.theme.font.size;
+        let theme = self.theme.clone();
+        let hint = match (note.trim().is_empty(), found) {
+            (true, _) => "Napište poznámku; bez ní se otevře plocha Domů.",
+            (false, false) => "Taková poznámka není; otevře se plocha Domů.",
+            (false, true) => "Tahle poznámka se otevře při spuštění.",
+        };
+        column![
+            segments,
+            self.with_bubble(
+                text_input("Poznámka, např. Projekty/Plán", &note)
+                    .font(self.ui_font.font)
+                    .size(size)
+                    .padding([5, 8])
+                    .on_input(|value| Message::Home(HomeMessage::Homepage(value)))
+                    .style(move |_, status| style::field(&theme, status)),
+                "Poznámka otevřená při spuštění (cesta od kořene vaultu, .md lze vynechat)"
+                    .to_owned(),
+                None,
+            ),
+            text(hint)
+                .font(self.ui_font.font)
+                .size(style::small_size(size))
+                .color(style::color(if found { c.muted } else { c.warning })),
+        ]
+        .spacing(6)
+        .into()
     }
 }
 
 /// Rolování plochy.
 pub(crate) fn home_scroll_id() -> iced::widget::Id {
     iced::widget::Id::new("home-scroll")
+}
+
+/// Posun plochy v režimu úprav, při kterém je řádek mřížky `row` nahoře (s okrajem nad ním).
+pub(crate) fn widget_scroll_top(row: u16) -> f32 {
+    HEADER + f32::from(row) * (ROW + EDIT_GAP)
 }
 
 #[cfg(test)]

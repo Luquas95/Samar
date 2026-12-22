@@ -40,6 +40,8 @@ const PAD_X: f32 = 32.0;
 const SIDE_BY_SIDE: f32 = 540.0;
 /// Výška karty s ukázkovou poznámkou.
 const PREVIEW_HEIGHT: f32 = 380.0;
+/// Id obalu ovládacího prvku volby: kontrola bublin (`tip_audit`) ověří, že má bublinu.
+pub(crate) const OPTION_CONTROL: &str = "samar-option-control";
 
 fn msg(message: SettingsMessage) -> Message {
     Message::Settings(message)
@@ -276,7 +278,7 @@ impl Samar {
                 item,
                 format!("{label}: modul {}", if on { "zapnutý" } else { "vypnutý" }),
             ),
-            None => item.into(),
+            None => self.with_tip(item, format!("Otevřít oddíl {label}")),
         }
     }
 
@@ -328,7 +330,10 @@ impl Samar {
         ))
         .padding(iced::Padding::ZERO.left(8))
         .center_y(Length::Fill);
-        stack![input, glass].into()
+        self.with_tip(
+            stack![input, glass],
+            "Hledat volbu podle názvu, popisu nebo klíče; Enter otevře první výsledek".to_owned(),
+        )
     }
 
     /// Volby oddílu (nebo výsledky hledání) a vpravo živý náhled, je-li pro něj místo.
@@ -357,7 +362,8 @@ impl Samar {
                     slide: 6.0,
                 },
                 self.look.short(),
-            );
+            )
+            .key(key);
             let mut layout = row![keyed_column([(key, page.into())]).width(Length::Fill)];
             if preview {
                 layout = layout.push(self.settings_preview(window));
@@ -586,6 +592,10 @@ impl Samar {
             ));
         }
         let (control, below) = self.option_control(window, setting, &value);
+        // Značka ovládacího prvku pro kontrolu bublin (`tip_audit`).
+        let control: Element<'a, Message> = container(control)
+            .id(iced::widget::Id::new(OPTION_CONTROL))
+            .into();
         let changed = source != Source::Default;
         let side_by_side = wide && !below;
         let origin = match source {
@@ -697,7 +707,7 @@ impl Samar {
                             (*text).to_owned(),
                             *value == Value::Text((*choice).to_owned()),
                             msg(SettingsMessage::Set(key, Value::Text((*choice).to_owned()))),
-                            None,
+                            Some(format!("{label}: {text}")),
                         )
                     })
                     .collect();
@@ -712,6 +722,7 @@ impl Samar {
                     .iter()
                     .find(|i| Value::Text(i.value.to_owned()) == *value)
                     .cloned();
+                let shown = current.as_ref().map_or("", |item| item.label);
                 let list = pick_list(items, current, move |item: ChoiceItem| {
                     msg(SettingsMessage::Set(
                         key,
@@ -721,7 +732,10 @@ impl Samar {
                 .font(self.ui_font.font)
                 .text_size(size)
                 .padding([4, 10]);
-                (list.into(), false)
+                (
+                    self.with_tip(list, format!("{label}: {shown} (kliknutím vybrat jinou)")),
+                    false,
+                )
             }
             Kind::Int { min, max } => (self.stepper(window, key, value, min, max), false),
             Kind::Text if key.starts_with("theme.colors.") => {
@@ -1054,10 +1068,14 @@ impl Samar {
             return self.label("Nic nenalezeno.", c.muted);
         }
         for section in hits.sections {
-            list = list.push(self.link_small(
-                &format!("Oddíl {} ›", self.section_title(section)),
-                true,
-                msg(SettingsMessage::Section(section)),
+            let title = self.section_title(section);
+            list = list.push(self.with_tip(
+                self.link_small(
+                    &format!("Oddíl {title} ›"),
+                    true,
+                    msg(SettingsMessage::Section(section)),
+                ),
+                format!("Otevřít oddíl {title}"),
             ));
         }
         for setting in &hits.settings {

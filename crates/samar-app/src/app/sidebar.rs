@@ -304,18 +304,36 @@ impl Samar {
     /// Hlavička vaultu: název s výběrem vaultu (cíl pro přesun do kořene, pravé tlačítko =
     /// menu), nová poznámka a nová složka.
     fn vault_header(&self, name: String) -> Element<'_, Message> {
+        responsive(move |room| self.vault_header_row(&name, room.width))
+            .height(Length::Shrink)
+            .into()
+    }
+
+    /// Hlavička vaultu v panelu širokém `width`.
+    fn vault_header_row(&self, name: &str, width: f32) -> Element<'_, Message> {
         let c = &self.theme.colors;
         let size = self.theme.font.size;
         let dropping = self.drag.is_some() && self.hover.as_deref() == Some("");
         let mut font = self.ui_font.font;
         font.weight = iced::font::Weight::Bold;
         let theme = self.theme.clone();
+        // V úzkém panelu se název zkrátí s výpustkou, aby nenarazil na ikony vpravo; celé
+        // znění je v bublině.
+        let chevron = (size * 0.9).round();
+        let room = (width - 2.0 * (ICON_CELL + ICON_GAP) - 12.0 - 6.0 - chevron - 4.0).max(0.0);
+        let shown = ellipsize(name, font, size + 2.0, room);
+        let tip = if shown == name {
+            "Vybrat vault".to_owned()
+        } else {
+            format!("{name} · vybrat vault")
+        };
         let picker = button(
             row![
-                text(name)
+                text(shown)
                     .font(font)
                     .size(size + 2.0)
-                    .color(style::color(c.heading)),
+                    .color(style::color(c.heading))
+                    .wrapping(text::Wrapping::None),
                 icons::decor(
                     if self.look.vault_menu {
                         Icon::ChevronDown
@@ -323,7 +341,7 @@ impl Samar {
                         Icon::ChevronRight
                     },
                     style::color(c.muted),
-                    (size * 0.9).round(),
+                    chevron,
                 ),
             ]
             .spacing(6)
@@ -339,7 +357,7 @@ impl Samar {
             style.border.radius = style::RADIUS_CONTROL.into();
             style
         });
-        let picker = self.with_tip(picker, "Vybrat vault".to_owned());
+        let picker = self.with_tip(picker, tip);
         let title = mouse_area(container(picker).width(Length::Fill))
             .on_enter(Message::HoverEnter(String::new()))
             .on_exit(Message::HoverLeave(String::new()))
@@ -408,20 +426,23 @@ impl Samar {
                 || path.display().to_string(),
                 |n| n.to_string_lossy().into_owned(),
             );
-            list = list.push(self.icon_row(
+            let row = self.icon_row(
                 Icon::FolderOpen,
                 name,
                 c.fg,
                 Message::OpenVault(path.clone()),
-            ));
+            );
+            list = list.push(self.with_tip(row, format!("Otevřít vault {}", path.display())));
         }
         if crate::dialogs::HAS_FOLDER_PICKER {
-            list = list.push(self.icon_row(
+            let row = self.icon_row(
                 Icon::FolderOpen,
                 "Otevřít jinou složku…".to_owned(),
                 c.accent,
                 Message::PickVault,
-            ));
+            );
+            list =
+                list.push(self.with_tip(row, "Vybrat složku a otevřít ji jako vault".to_owned()));
         }
         let theme = self.theme.clone();
         let menu = container(list)
@@ -443,44 +464,75 @@ impl Samar {
     /// Pole „Filtrovat soubory…“.
     fn tree_filter(&self) -> Element<'_, Message> {
         let theme = self.theme.clone();
-        text_input("Filtrovat soubory…", &self.look.filter)
+        let field = text_input("Filtrovat soubory…", &self.look.filter)
             .id(tree_filter_id())
             .font(self.ui_font.font)
             .size(self.theme.font.size)
             .padding([5, 8])
             .on_input(|filter| Message::Look(LookMessage::TreeFilter(filter)))
-            .style(move |_, status| style::field(&theme, status))
-            .into()
+            .style(move |_, status| style::field(&theme, status));
+        self.with_tip(
+            field,
+            "Ukázat jen poznámky, jejichž cesta obsahuje text".to_owned(),
+        )
     }
 
     /// Připnuté položky (záložky vaultu).
     fn pinned<'a>(&'a self, bookmarks: &'a [String]) -> Element<'a, Message> {
         let mut list = column![self.caption("PŘIPNUTÉ".to_owned())].spacing(2);
         for path in bookmarks {
-            list = list.push(self.icon_row(
+            let row = self.icon_row(
                 Icon::Pin,
                 note_name(path).to_owned(),
                 self.theme.colors.fg,
                 Message::OpenNote(path.clone()),
-            ));
+            );
+            list = list.push(self.with_bubble(row, path.clone(), None));
         }
         list.into()
     }
 
     /// Nadpis stromu: počet poznámek a přepínač řazení.
-    fn files_caption(&self, count: usize, sort: &str) -> Element<'_, Message> {
+    fn files_caption(&self, count: usize, sort: &'static str) -> Element<'_, Message> {
+        responsive(move |room| self.files_caption_row(count, sort, room.width))
+            .height(Length::Shrink)
+            .into()
+    }
+
+    /// Nadpis stromu v panelu širokém `width`. Přepínač řazení se nikdy nezalomí; když se
+    /// vedle něj nadpis nevejde, zkrátí se s výpustkou a celý je v bublině.
+    fn files_caption_row(&self, count: usize, sort: &str, width: f32) -> Element<'_, Message> {
         let theme = self.theme.clone();
+        let small = self.theme.font.size - 2.0;
         let sort_button = button(
             text(sort.to_owned())
                 .font(self.ui_font.font)
-                .size(self.theme.font.size - 2.0)
-                .color(style::color(self.theme.colors.muted)),
+                .size(small)
+                .color(style::color(self.theme.colors.muted))
+                .wrapping(text::Wrapping::None),
         )
         .padding([0, 4])
         .on_press(Message::CycleSort)
         .style(move |_, status| style::flat_button(&theme, false, status));
+        let caption = format!("SOUBORY · {count}");
+        let mut font = self.ui_font.font;
+        font.weight = iced::font::Weight::Semibold;
+        let room = (width - text_width(sort, self.ui_font.font, small) - 8.0 - 6.0).max(0.0);
+        let shown = ellipsize(&caption, font, small, room);
+        let title: Element<'_, Message> = if shown == caption {
+            self.caption(caption)
+        } else {
+            self.with_tip(
+                text(shown)
+                    .font(font)
+                    .size(small)
+                    .color(style::color(self.theme.colors.muted))
+                    .wrapping(text::Wrapping::None),
+                format!("Soubory: {count} poznámek"),
+            )
+        };
         row![
-            self.caption(format!("SOUBORY · {count}")),
+            title,
             Space::new().width(Length::Fill),
             self.with_tip(
                 sort_button,
@@ -523,12 +575,13 @@ impl Samar {
                 list = list.push(self.label("Nic neodpovídá.", self.theme.colors.muted));
             }
             for path in found.into_iter().take(FILTER_LIMIT) {
-                list = list.push(self.icon_row(
+                let row = self.icon_row(
                     Icon::Note,
                     path.strip_suffix(".md").unwrap_or(path).to_owned(),
                     self.theme.colors.fg,
                     Message::OpenNote(path.to_owned()),
-                ));
+                );
+                list = list.push(self.with_bubble(row, path.to_owned(), None));
             }
             list.into()
         };
@@ -584,7 +637,7 @@ impl Samar {
     /// Odkaz „Otevřít složku vaultu ›“ s textem.
     fn vault_folder_link(&self) -> Element<'_, Message> {
         let theme = self.theme.clone();
-        button(
+        let link = button(
             text(format!("{VAULT_FOLDER} ›"))
                 .font(self.ui_font.font)
                 .size(self.theme.font.size - 1.0)
@@ -593,8 +646,8 @@ impl Samar {
         )
         .padding([3, 6])
         .on_press(Message::Look(LookMessage::OpenVaultFolder))
-        .style(move |_, status| style::flat_button(&theme, false, status))
-        .into()
+        .style(move |_, status| style::flat_button(&theme, false, status));
+        self.with_tip(link, "Otevřít složku vaultu ve správci souborů".to_owned())
     }
 
     /// Nastavení úplně dole, samostatně pod čarou.
