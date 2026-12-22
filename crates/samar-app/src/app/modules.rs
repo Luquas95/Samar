@@ -395,7 +395,7 @@ pub(crate) fn jira_settings() -> Vec<Setting> {
         text(
             "jira.token",
             "API token Jiry",
-            "Token z id.atlassian.com. Ukládá se jen do globálního config.toml (nikdy do vaultu) a nevypisuje se.",
+            "Token z id.atlassian.com. Ukládá se do systémové klíčenky; bez ní do globálního config.toml (nikdy do vaultu). V Nastavení je skrytý.",
         ),
     ]
 }

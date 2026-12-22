@@ -735,7 +735,7 @@ impl Samar {
                     .unwrap_or_else(|| value.as_text());
                 let theme = self.theme.clone();
                 let field = text_input(&setting.default.as_text(), &shown)
-                    .secure(crate::secrets::is_secret(key))
+                    .secure(crate::secrets::is_masked(key))
                     .font(self.ui_font.font)
                     .size(size)
                     .padding([5, 8])
