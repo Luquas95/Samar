@@ -2185,7 +2185,7 @@ async fn pick_new_folder() -> Option<PathBuf> {
     crate::dialogs::pick_folder("Vybrat složku pro nový vault").await
 }
 
-/// Levý panel | editor | pravý panel (pojmy podle docs/GLOSSARY.md).
+/// Levý panel | editor | pravý panel (pojmy podle interního glosáře).
 fn layout() -> pane_grid::Configuration<Area> {
     pane_grid::Configuration::Split {
         axis: pane_grid::Axis::Vertical,

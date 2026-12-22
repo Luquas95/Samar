@@ -22,5 +22,5 @@ samar-script = { path = "../samar-script", default-features = false, optional = 
 [features]
 default = ["js"]
 # Skripty `{{js: … }}` v šablonách (QuickJS). Bez ní se značka nevyhodnotí a ohlásí chybu;
-# sestavení pro Android tak může QuickJS vynechat (`android/PLAN.md`, R4).
+# sestavení pro Android tak může QuickJS vynechat (interní plán Androidu, R4).
 js = ["dep:samar-script"]

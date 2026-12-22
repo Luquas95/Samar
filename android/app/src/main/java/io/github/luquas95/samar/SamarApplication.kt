@@ -10,7 +10,7 @@ import io.github.luquas95.samar.ui.theme.ThemeStore
 
 /**
  * Sdílené služby aplikace (jednoduchý kontejner bez knihovny DI). Obrazovky je berou přes
- * [samarApp]; nové služby přidává jen správce sdílených souborů (android/PLAN.md).
+ * [samarApp]; nové služby přidává jen správce sdílených souborů (interní plán Androidu).
  */
 class SamarApplication : Application() {
     /** Otevřený vault (balík Vault ho otevírá, ostatní čtou `vaultManager.current`). */

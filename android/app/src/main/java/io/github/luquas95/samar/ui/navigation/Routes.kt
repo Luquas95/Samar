@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 /**
  * Cíle navigace (type-safe navigation-compose). Sdílený soubor: cíle přidává a mění jen
- * správce sdílených souborů, aby na sebe balíky mohly navigovat (android/PLAN.md).
+ * správce sdílených souborů, aby na sebe balíky mohly navigovat (interní plán Androidu).
  * Cesty v parametrech jsou relativní k vaultu, oddělovač `/`.
  */
 sealed interface Route {

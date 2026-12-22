@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sestaví podepsané APK Samaru pro aarch64 (Android 9+). Vyžaduje Rust s cílem aarch64-linux-android,
 # Android NDK (r23+), Android SDK (build-tools, platforms) a JDK (javac), viz CONTRIBUTING.md → „Android“,
-# docs/adr/0041-android-sestaveni.md a docs/adr/0042-android-ime.md (GameActivity a její Java knihovny
+# ADR 0041 a 0042 v interní dokumentaci (GameActivity a její Java knihovny
 # z maven.lock, stažené jednou do $CARGO_TARGET_DIR/android-maven).
 #
 # Použití: packaging/android/build-apk.sh [--debuggable] [--key SOUBOR.jks]

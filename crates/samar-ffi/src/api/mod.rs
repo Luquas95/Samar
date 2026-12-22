@@ -1,7 +1,7 @@
 //! Čisté funkce hranice: argumenty a výsledky v typech Rustu ([`crate::dto`]), bez JNI.
 //! Exporty v [`crate::exports`] je jen obalí; testy volají tyto funkce přímo.
 //!
-//! Rozdělení odpovídá oddílům `android/FFI.md`.
+//! Rozdělení odpovídá oddílům interního dokumentu FFI.
 
 pub mod attachments;
 pub mod editor;

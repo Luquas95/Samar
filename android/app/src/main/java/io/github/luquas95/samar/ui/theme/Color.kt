@@ -7,7 +7,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 
 /**
- * Barvy tématu (issue #300, `docs/DESIGN.md`). Role: [bg] pozadí obsahu, [bars] horní lišty,
+ * Barvy tématu (issue #300, interní dokument Design). Role: [bg] pozadí obsahu, [bars] horní lišty,
  * [surface] plochy (panel, nabídky, dialogy), [border] linky, [fg] text, [heading] nadpisy,
  * [muted] tlumený text, [accent] zvýraznění, [onAccent] text na zvýraznění, [selection] výběr.
  * Varování a chyba jsou dopočítané tak, aby měly na [bg] kontrast aspoň 4,5 : 1 ([readableOn]).

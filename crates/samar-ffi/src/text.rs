@@ -1,7 +1,7 @@
 //! Převody pozic a dat mezi Rustem a Kotlinem.
 //!
 //! Rust počítá pozice v textu v bajtech UTF-8, Kotlin (`String`, `TextFieldValue`) v jednotkách
-//! UTF-16. **Všechny pozice, které jdou přes hranici, jsou v UTF-16** (kontrakt, `android/FFI.md`);
+//! UTF-16. **Všechny pozice, které jdou přes hranici, jsou v UTF-16** (kontrakt, interní dokument FFI);
 //! převádí se jen tady. Řádky se číslují od 0.
 
 use chrono::{NaiveDate, NaiveDateTime};

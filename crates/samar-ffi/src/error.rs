@@ -1,4 +1,4 @@
-//! Jednotný model chyb hranice (viz `android/FFI.md`, oddíl „Chyby“).
+//! Jednotný model chyb hranice (viz interní dokument FFI, oddíl „Chyby“).
 //!
 //! Každá chyba má stálý strojový kód ([`ErrorCode`]) a český text pro uživatele. Přes hranici jde
 //! jako JSON `{"code":"not_found","message":"…"}` ve zprávě výjimky `SamarException`.
@@ -44,7 +44,7 @@ pub enum ErrorCode {
     Sync,
     /// Diagram nebo vzorec nejde vykreslit.
     Render,
-    /// Funkce hranice zatím nemá tělo (rozpracované, viz `android/PLAN.md`).
+    /// Funkce hranice zatím nemá tělo (rozpracované, viz interní plán Androidu).
     NotImplemented,
     /// Panika v Rustu zachycená na hranici (chyba v jádru).
     Panic,
@@ -76,7 +76,7 @@ impl FfiError {
     }
 
     /// Jednotná chyba funkce, která ještě nemá tělo. Jediné místo, kde vzniká
-    /// [`ErrorCode::NotImplemented`]; podle jména funkce se dá dohledat v `android/PLAN.md`.
+    /// [`ErrorCode::NotImplemented`]; podle jména funkce se dá dohledat v interním plánu Androidu.
     pub fn not_implemented(function: &str) -> Self {
         Self::new(
             ErrorCode::NotImplemented,
