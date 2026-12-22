@@ -22,7 +22,12 @@ pub const COLUMNS: u16 = 12;
 /// Nejvyšší výška widgetu v řádcích mřížky (ochrana před nesmyslem z ručně upraveného souboru).
 pub const MAX_ROWS: u16 = 24;
 /// Nejnižší řádek, kam může widget začínat (ochrana před nesmyslem v ručně upraveném souboru).
-const MAX_Y: u16 = 1000;
+pub const MAX_Y: u16 = 1000;
+/// Nejvyšší počet widgetů na jedné ploše. Soubor s víc widgety je poškozený (ADR 0058).
+pub const MAX_WIDGETS: usize = 200;
+/// Nejnižší řádek, kam smí widget při setřesení dojet: `MAX_Y` plus všechny widgety pod sebou
+/// v nejvyšší výšce. Při dodržení `MAX_WIDGETS` se tam vejde vždy; víc znamená chybu.
+pub const MAX_BOARD_ROWS: u32 = MAX_Y as u32 + MAX_WIDGETS as u32 * MAX_ROWS as u32;
 /// Verze formátu souboru plochy.
 pub const VERSION: i64 = 1;
 /// Název souboru (bez přípony) plochy Domů.
@@ -189,17 +194,31 @@ impl Rect {
 
     /// Překrývají se dva obdélníky?
     pub fn overlaps(&self, other: &Rect) -> bool {
-        self.x < other.x + other.w
-            && other.x < self.x + self.w
-            && self.y < other.y + other.h
-            && other.y < self.y + self.h
+        self.columns_overlap(other)
+            && u32::from(self.y) < other.bottom()
+            && u32::from(other.y) < self.bottom()
+    }
+
+    /// Řádek pod spodním okrajem (počítáno v `u32`, aby součet nepřetekl).
+    pub fn bottom(&self) -> u32 {
+        u32::from(self.y) + u32::from(self.h)
+    }
+
+    /// Sloupec za pravým okrajem (počítáno v `u32`, aby součet nepřetekl).
+    pub fn right(&self) -> u32 {
+        u32::from(self.x) + u32::from(self.w)
+    }
+
+    /// Mají obdélníky společný aspoň jeden sloupec?
+    fn columns_overlap(&self, other: &Rect) -> bool {
+        u32::from(self.x) < other.right() && u32::from(other.x) < self.right()
     }
 
     /// Obdélník posunutý a zmenšený tak, aby se vešel do mřížky a měl aspoň `min`.
     pub fn clamped(self, min: (u16, u16)) -> Self {
         let min_w = min.0.clamp(1, COLUMNS);
         let w = self.w.clamp(min_w, COLUMNS);
-        let x = self.x.min(COLUMNS - w);
+        let x = self.x.min(COLUMNS.saturating_sub(w));
         let h = self.h.clamp(min.1.clamp(1, MAX_ROWS), MAX_ROWS);
         Self {
             x,
@@ -408,6 +427,12 @@ pub fn parse(text: &str) -> Result<Dashboard, String> {
     };
     let widgets = match table.remove("widget") {
         None => Vec::new(),
+        Some(Value::Array(items)) if items.len() > MAX_WIDGETS => {
+            return Err(format!(
+                "plocha má {} widgetů, nejvýš jde {MAX_WIDGETS}",
+                items.len()
+            ));
+        }
         Some(Value::Array(items)) => items
             .into_iter()
             .enumerate()
@@ -420,7 +445,7 @@ pub fn parse(text: &str) -> Result<Dashboard, String> {
         widgets,
         extra: table,
     };
-    board.settle(None);
+    board.settle(None)?;
     Ok(board)
 }
 
@@ -432,11 +457,12 @@ fn parse_widget(item: Value) -> Result<Widget, String> {
         Some(Value::String(kind)) if !kind.trim().is_empty() => kind,
         _ => return Err("chybí „kind“ (druh widgetu)".to_owned()),
     };
+    // Čísla mimo mřížku (záporná, obří) se bezpečně oříznou do mezí, viz `Rect::clamped`.
     let mut number = |key: &str, default: u16| -> Result<u16, String> {
         match table.remove(key) {
             None => Ok(default),
             Some(Value::Integer(n)) => {
-                u16::try_from(n.max(0)).map_err(|_| format!("„{key}“ je mimo rozsah"))
+                Ok(u16::try_from(n.clamp(0, i64::from(MAX_Y))).unwrap_or(MAX_Y))
             }
             Some(_) => Err(format!("„{key}“ musí být celé číslo")),
         }
@@ -523,11 +549,18 @@ impl Dashboard {
 
     /// Počet řádků, které plocha zabírá.
     pub fn rows(&self) -> u16 {
-        self.widgets
+        let rows = self
+            .widgets
             .iter()
-            .map(|w| w.rect.y + w.rect.h)
+            .map(|w| w.rect.bottom())
             .max()
-            .unwrap_or(0)
+            .unwrap_or(0);
+        u16::try_from(rows).unwrap_or(u16::MAX)
+    }
+
+    /// Lze přidat další widget (strop `MAX_WIDGETS`)?
+    pub fn is_full(&self) -> bool {
+        self.widgets.len() >= MAX_WIDGETS
     }
 
     /// Je na ploše widget daného druhu?
@@ -538,63 +571,90 @@ impl Dashboard {
     /// Přesune nebo změní velikost widgetu `index`: obdélník se zarovná do mřížky, widgety,
     /// do kterých narazí, se odsunou dolů a celá plocha se setřese nahoru.
     pub fn place(&mut self, index: usize, rect: Rect) {
+        let before = self.widgets.clone();
         let Some(widget) = self.widgets.get_mut(index) else {
             return;
         };
         widget.rect = rect.clamped(widget.min_size());
-        self.settle(Some(index));
-        self.settle(None);
+        if self
+            .settle(Some(index))
+            .and_then(|()| self.settle(None))
+            .is_err()
+        {
+            self.widgets = before;
+        }
     }
 
     /// Jako [`Dashboard::place`], ale bez závěrečného setřesení: náhled během tažení, kdy
     /// tažený widget zůstává tam, kde je ukazatel.
     pub fn place_pinned(&mut self, index: usize, rect: Rect) {
+        let before = self.widgets.clone();
         let Some(widget) = self.widgets.get_mut(index) else {
             return;
         };
         widget.rect = rect.clamped(widget.min_size());
-        self.settle(Some(index));
+        if self.settle(Some(index)).is_err() {
+            self.widgets = before;
+        }
     }
 
-    /// Přidá widget do prvního volného místa (od shora, zleva) a vrátí jeho pořadí.
-    pub fn add(&mut self, kind: WidgetKind) -> usize {
+    /// Přidá widget do prvního volného místa (od shora, zleva) a vrátí jeho pořadí. Plná plocha
+    /// (`MAX_WIDGETS`) nebo místo pod `MAX_BOARD_ROWS` vrátí `None` a plochu nezmění.
+    pub fn add(&mut self, kind: WidgetKind) -> Option<usize> {
+        if self.is_full() {
+            return None;
+        }
         let mut widget = Widget::new(kind, 0, 0);
         if kind == WidgetKind::Tasks {
             widget.set_text("filter", "today");
         }
-        widget.rect = self.free_spot(widget.rect.w, widget.rect.h);
+        widget.rect = self.free_spot(widget.rect.w, widget.rect.h)?;
+        let before = self.widgets.clone();
         self.widgets.push(widget);
         let index = self.widgets.len() - 1;
-        self.settle(None);
-        index
+        if self.settle(None).is_err() {
+            self.widgets = before;
+            return None;
+        }
+        Some(index)
     }
 
     /// Odebere widget.
     pub fn remove(&mut self, index: usize) {
         if index < self.widgets.len() {
             self.widgets.remove(index);
-            self.settle(None);
+            // Odebrání plochu jen zmenší; setřesení nahoru proto selhat nemůže.
+            let _ = self.settle(None);
         }
     }
 
     /// První místo, kam se vejde obdélník `w` × `h` bez překrytí.
-    fn free_spot(&self, w: u16, h: u16) -> Rect {
+    fn free_spot(&self, w: u16, h: u16) -> Option<Rect> {
         let w = w.clamp(1, COLUMNS);
-        for y in 0..=self.rows() {
-            for x in 0..=(COLUMNS - w) {
+        // Kandidáti na řádek: začátek plochy a spodní okraje widgetů (jinde se volné místo
+        // poprvé neobjeví), takže hledání nezávisí na výšce plochy.
+        let mut rows: Vec<u32> = std::iter::once(0)
+            .chain(self.widgets.iter().map(|other| other.rect.bottom()))
+            .filter(|&y| y <= MAX_BOARD_ROWS)
+            .collect();
+        rows.sort_unstable();
+        rows.dedup();
+        for y in rows {
+            let y = u16::try_from(y).ok()?;
+            for x in 0..=COLUMNS.saturating_sub(w) {
                 let rect = Rect::new(x, y, w, h);
                 if !self.widgets.iter().any(|other| other.rect.overlaps(&rect)) {
-                    return rect;
+                    return Some(rect);
                 }
             }
         }
-        Rect::new(0, self.rows(), w, h)
+        None
     }
 
     /// Odstraní překryvy a setřese widgety nahoru. `pinned` zůstane, kde je, ostatní se mu
     /// vyhnou; bez něj se setřesou všechny. Widgety se zpracují v pořadí čtení: každý se nejdřív
     /// odsune dolů, dokud se s něčím překrývá, a pak vyjede nahoru, kam až může.
-    fn settle(&mut self, pinned: Option<usize>) {
+    fn settle(&mut self, pinned: Option<usize>) -> Result<(), String> {
         let mut placed: Vec<Rect> = Vec::new();
         if let Some(rect) = pinned.and_then(|i| self.widgets.get(i)).map(|w| w.rect) {
             placed.push(rect);
@@ -604,22 +664,36 @@ impl Dashboard {
                 continue;
             }
             let mut rect = self.widgets[index].rect;
-            while placed.iter().any(|other| other.overlaps(&rect)) {
-                rect.y += 1;
+            // Dolů: skok pod spodní okraj překážky. Každý skok y zvětší aspoň na spodek jednoho
+            // z umístěných, takže skoků je nejvýš tolik, kolik je umístěných widgetů.
+            while let Some(bottom) = placed
+                .iter()
+                .filter(|other| other.overlaps(&rect))
+                .map(Rect::bottom)
+                .max()
+            {
+                rect.y = u16::try_from(bottom)
+                    .ok()
+                    .filter(|&y| u32::from(y) <= MAX_BOARD_ROWS)
+                    .ok_or_else(|| {
+                        format!(
+                            "widget „{}“ se nevejde nad řádek {MAX_BOARD_ROWS}",
+                            self.widgets[index].kind
+                        )
+                    })?;
             }
-            while rect.y > 0 {
-                let up = Rect {
-                    y: rect.y - 1,
-                    ..rect
-                };
-                if placed.iter().any(|other| other.overlaps(&up)) {
-                    break;
-                }
-                rect = up;
-            }
+            // Nahoru: těsně pod nejnižší widget nad ním ve stejných sloupcích, jinak na řádek 0.
+            let top = placed
+                .iter()
+                .filter(|other| other.columns_overlap(&rect) && other.bottom() <= u32::from(rect.y))
+                .map(Rect::bottom)
+                .max()
+                .unwrap_or(0);
+            rect.y = u16::try_from(top).unwrap_or(rect.y);
             self.widgets[index].rect = rect;
             placed.push(rect);
         }
+        Ok(())
     }
 }
 
@@ -773,10 +847,10 @@ mod tests {
     #[test]
     fn adding_finds_the_first_free_spot_and_removing_closes_the_gap() {
         let mut board = Dashboard::empty("Test");
-        let a = board.add(WidgetKind::Search);
-        let b = board.add(WidgetKind::Search);
-        let c = board.add(WidgetKind::Search);
-        let d = board.add(WidgetKind::Search);
+        let a = board.add(WidgetKind::Search).unwrap();
+        let b = board.add(WidgetKind::Search).unwrap();
+        let c = board.add(WidgetKind::Search).unwrap();
+        let d = board.add(WidgetKind::Search).unwrap();
         assert_eq!(board.widgets[a].rect, Rect::new(0, 0, 4, 3));
         assert_eq!(board.widgets[b].rect, Rect::new(4, 0, 4, 3));
         assert_eq!(board.widgets[c].rect, Rect::new(8, 0, 4, 3));
@@ -784,7 +858,7 @@ mod tests {
         board.remove(a);
         // Widget pod odebraným vyjede nahoru.
         assert_eq!(board.widgets[2].rect, Rect::new(0, 0, 4, 3));
-        assert_eq!(board.add(WidgetKind::Tasks), 3);
+        assert_eq!(board.add(WidgetKind::Tasks), Some(3));
         assert_eq!(board.widgets[3].text("filter"), "today");
     }
 
@@ -868,5 +942,88 @@ mod tests {
             }
         }
         assert_eq!(parse(&board.to_toml()).unwrap(), board);
+    }
+
+    fn widget_toml(x: &str, y: &str, w: &str, h: &str) -> String {
+        format!("[[widget]]\nkind = \"search\"\nx = {x}\ny = {y}\nw = {w}\nh = {h}\n")
+    }
+
+    #[test]
+    fn huge_and_zero_sizes_are_clipped_into_the_grid() {
+        let max = u32::MAX.to_string();
+        let huge = i64::MAX.to_string();
+        let text = [
+            widget_toml(&max, &max, &max, &max),
+            widget_toml(&huge, &huge, &huge, &huge),
+            widget_toml("-5", "-5", "0", "0"),
+            widget_toml("65535", "65535", "65535", "65535"),
+            widget_toml("11", "999", "12", "24"),
+        ]
+        .concat();
+        let board = parse(&text).unwrap();
+        assert_eq!(board.widgets.len(), 5);
+        for widget in &board.widgets {
+            let rect = widget.rect;
+            assert!(rect.w >= 1 && rect.h >= 1, "{rect:?}");
+            assert!(rect.right() <= u32::from(COLUMNS), "{rect:?}");
+            assert!(rect.h <= MAX_ROWS, "{rect:?}");
+            assert!(rect.bottom() <= MAX_BOARD_ROWS, "{rect:?}");
+        }
+        assert!(no_overlaps(&board));
+        // Geometrie nepřeteče ani u obdélníku na samém kraji `u16`.
+        let edge = Rect::new(u16::MAX, u16::MAX, u16::MAX, u16::MAX);
+        assert!(edge.overlaps(&edge));
+        assert_eq!(edge.bottom(), 2 * u32::from(u16::MAX));
+        assert_eq!(edge.clamped((0, 0)).right(), u32::from(COLUMNS));
+    }
+
+    #[test]
+    fn too_many_widgets_make_the_file_corrupt() {
+        let text = widget_toml("0", "0", "12", "24").repeat(MAX_WIDGETS + 1);
+        let error = parse(&text).unwrap_err();
+        assert!(error.contains("nejvýš"), "{error}");
+        // Strop sám o sobě projde: plné widgety pod sebou se vejdou nad `MAX_BOARD_ROWS`.
+        let text = widget_toml("0", &MAX_Y.to_string(), "12", "24").repeat(MAX_WIDGETS);
+        let board = parse(&text).unwrap();
+        assert_eq!(board.widgets.len(), MAX_WIDGETS);
+        assert!(
+            board
+                .widgets
+                .iter()
+                .all(|w| w.rect.bottom() <= MAX_BOARD_ROWS)
+        );
+        assert!(no_overlaps(&board));
+    }
+
+    #[test]
+    fn thousands_of_widgets_are_rejected_quickly() {
+        let text = widget_toml("0", "0", "1", "1").repeat(5000);
+        let started = std::time::Instant::now();
+        assert!(parse(&text).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_full_board_refuses_more_widgets_and_stays_fast() {
+        let mut board = Dashboard::empty("Test");
+        let started = std::time::Instant::now();
+        for _ in 0..MAX_WIDGETS {
+            assert!(board.add(WidgetKind::Calendar).is_some());
+        }
+        assert!(board.is_full());
+        assert_eq!(board.add(WidgetKind::Search), None);
+        assert_eq!(board.widgets.len(), MAX_WIDGETS);
+        assert!(no_overlaps(&board));
+        // Přesun přes celou plochu proběhne bez přetečení a v rozumném čase.
+        board.place(0, Rect::new(0, u16::MAX, 12, u16::MAX));
+        board.place(MAX_WIDGETS - 1, Rect::new(0, 0, 12, 24));
+        assert!(no_overlaps(&board));
+        assert!(
+            board
+                .widgets
+                .iter()
+                .all(|w| w.rect.bottom() <= MAX_BOARD_ROWS)
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }

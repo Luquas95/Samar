@@ -63,6 +63,16 @@ filter = "today"
   nikdy tiše nepřepíše: aplikace ukáže výchozí plochu a hlášku s důvodem a místem chyby.
   Až uživatel plochu upraví, poškozený soubor se před zápisem odloží vedle
   (`home.toml.poskozeny`, další `…-2`) a aplikace to ohlásí.
+- **Meze proti ručně upravenému nebo podvrženému souboru.** Plocha má nejvýš
+  `MAX_WIDGETS` = 200 widgetů; soubor s víc widgety je poškozený (výchozí plocha + hláška,
+  bez tichého přepisu), protože jde o zjevný nesmysl a ořezáním by se ztratila data. Pozice
+  a rozměry mimo mřížku se naopak **bezpečně oříznou** (běžný překlep při ruční úpravě):
+  záporná čísla na 0, `x + w` ≤ 12, `w` 1–12, `h` 1–24 (aspoň minimum druhu), začátek
+  `y` ≤ 1000; i obří hodnoty (`u32::MAX`, `i64::MAX`). Geometrie počítá součty v `u32`
+  bez přetečení a setřesení skáče po okrajích widgetů (žádná smyčka po jednom řádku), takže
+  je omezené počtem widgetů. Kdyby widget nešel umístit nad řádek
+  `MAX_BOARD_ROWS` (1000 + 200 × 24), čtení skončí chybou (soubor poškozený) a úprava
+  v aplikaci se nepoužije; přidání na plnou plochu aplikace odmítne hláškou.
 - **Bez souboru** platí výchozí plocha (podle návrhu: Denní poznámka 8 × 4, Úkoly dnes 4 × 4,
   Nedávné poznámky 5 × 5, Kalendář 4 × 5, Rychlý zápis 3 × 5). Soubor vznikne až při první
   úpravě, nový vault tedy nic nezapisuje.
