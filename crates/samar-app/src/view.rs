@@ -809,7 +809,7 @@ impl Samar {
     }
 
     /// Čísla řádků vlevo od editoru (`editor.line-numbers`), mimo režim čtení.
-    fn with_line_numbers<'a>(
+    pub(crate) fn with_line_numbers<'a>(
         &self,
         state: &'a EditorState,
         editor: Element<'a, Message>,
@@ -827,7 +827,11 @@ impl Samar {
 
     /// Barvy editoru z tématu; shody hledání jsou tlumeně žluté, aktuální plně barvou
     /// zvýraznění a písmo v ní je černé nebo bílé podle kontrastu (`SyntaxColors::text_on`, #281).
-    fn editor_colors(&self, text: samar_theme::Rgba, cursor: Color) -> editor_view::Colors {
+    pub(crate) fn editor_colors(
+        &self,
+        text: samar_theme::Rgba,
+        cursor: Color,
+    ) -> editor_view::Colors {
         let colors = &self.theme.colors;
         let tint = |rgba: samar_theme::Rgba, alpha: f32| Color {
             a: alpha,

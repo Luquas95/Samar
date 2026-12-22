@@ -39,7 +39,7 @@ vestavěnou synchronizací Samaru i `.samar/sync-state.json`, `.samar/sync-base`
 `.samar/sync-trash` (patří jen jednomu zařízení).
 
 Vault z Obsidianu se otevře beze změny. Ze souboru `.obsidian/app.json` se převezme složka příloh,
-umístění nových poznámek a tvar nových odkazů (Nastavení → Soubory má přednost). Relativní
+umístění nových poznámek a tvar nových odkazů (Nastavení → Soubory a vault má přednost). Relativní
 odkazy `[x](../složka/x.md)` fungují a přesun je opraví. Bloky Dataview se vykreslí bez přepsání
 souboru (modul Deklarativní bloky): ` ```dataview ` umí `TABLE`/`LIST` (i `WITHOUT ID`), `FROM`
 se složkou v uvozovkách nebo `#tagem`, `WHERE`, `SORT`, `GROUP BY` (s `key` a `rows`, např.
@@ -60,13 +60,13 @@ ukáže je jako kód.
   editoru a pravý panel.
 - **Editační lišta** pod taby: vrátit, znovu, tučně, kurzíva, nadpis, odrážka, úkol, odkaz, kód
   a tabulka. Lišta stojí pořád na svém místě; když nejde psát do poznámky (klávesnice je ve
-  stromu nebo v panelu, otevřený je pohled), jsou tlačítka jen tlumená a nereagují. Obě lišty i plovoucí lišta nad výběrem jdou vypnout v Nastavení → Moduly.
+  stromu nebo v panelu, otevřený je pohled), jsou tlačítka jen tlumená a nereagují. Obě lišty i plovoucí lišta nad výběrem jdou vypnout v Nastavení → Všechny moduly.
 - **Panely:** levý `Ctrl+Shift+B`, pravý `Ctrl+Shift+R`; rozdělení vpravo a dolů a zavření panelu
   jsou v liště a v paletě.
 - **Nová poznámka** `Ctrl+N` nebo „+“ v hlavičce stromu: název se zadá v dialogu uprostřed okna
   (stejně přejmenování a potvrzení smazání); titulek dialogu říká cílovou složku. Nová poznámka
   se otevře v novém tabu (domovský tab nahradí). Kam se zakládá (kořen, složka aktivní poznámky,
-  pevná složka), určuje Nastavení → Soubory. Prázdný domovský tab nabídne novou poznámku,
+  pevná složka), určuje Nastavení → Soubory a vault. Prázdný domovský tab nabídne novou poznámku,
   otevření poznámky, hledání a paletu příkazů. V potvrzovacím dialogu (smazání, hromadná operace)
   potvrdí hlavní tlačítko `Enter`, `Esc` zruší.
 - **Hlášky** ve stavovém řádku: informace (výsledek akce, průběh exportu) je barvou textu a za
@@ -176,7 +176,7 @@ ukáže je jako kód.
   `Ctrl+Shift+J`.
 - **Přílohy:** `Ctrl+V` s obrázkem ve schránce ho uloží do složky příloh a vloží odkaz
   (potřebuje `wl-paste`, na X11 `xclip`); soubor přetažený z jiné aplikace se zkopíruje do vaultu
-  a vloží se odkaz. Složka příloh: Nastavení → Soubory. Obrázek uprostřed řádku s textem
+  a vloží se odkaz. Složka příloh: Nastavení → Soubory a vault. Obrázek uprostřed řádku s textem
   (`Logo: ![[logo.png|64]]`, `![popis](cesta.png)`) Live Preview vykreslí v řádku, řádek se zvýší
   na výšku obrázku; řádek s kurzorem ukazuje zdroj. Vykreslí se i SVG (bez skriptů a bez
   načítání cizích souborů nebo adres z obrázku, na pozadí, takže editor nečeká). SVG větší než
@@ -396,7 +396,7 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 - Index poznámek je jen cache: příkaz palety „Sestavit index znovu“ ho zahodí a sestaví od nuly
   (stejně jako smazání `~/.cache/samar/vaults/<název vaultu>-…/`).
 - Index vynechává složku šablon, složky `node_modules` a složky z volby „Vynechat z indexu“
-  (Nastavení → Soubory, v `config.toml` `[index] exclude = "Export, Archiv/Staré"`). Z obří poznámky čte
+  (Nastavení → Soubory a vault, v `config.toml` `[index] exclude = "Export, Archiv/Staré"`). Z obří poznámky čte
   prvních 8 MiB. Graf pojmenovává uzly názvem souboru jako strom.
 - Poznámka se neuloží: stavový řádek ukáže důvod (konflikt s diskem, práva).
 - Kontrola pravopisu nic nepodtrhává: chybí `hunspell` nebo slovníky pro zvolené jazyky.

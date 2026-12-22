@@ -49,11 +49,23 @@ pub(crate) enum Icon {
     Trash,
     FolderOpen,
     Code,
+    Sliders,
+    Palette,
+    LayoutGrid,
+    PenLine,
+    FolderCog,
+    Keyboard,
+    Info,
+    LayoutTemplate,
+    Refresh,
+    History,
+    Minus,
+    Plus,
 }
 
 /// Všechny ikony v pořadí [`SOURCES`] (pro testy).
 #[cfg(test)]
-const ALL: [Icon; 30] = [
+const ALL: [Icon; 42] = [
     Icon::PanelLeft,
     Icon::PanelRight,
     Icon::Back,
@@ -84,10 +96,22 @@ const ALL: [Icon; 30] = [
     Icon::Trash,
     Icon::FolderOpen,
     Icon::Code,
+    Icon::Sliders,
+    Icon::Palette,
+    Icon::LayoutGrid,
+    Icon::PenLine,
+    Icon::FolderCog,
+    Icon::Keyboard,
+    Icon::Info,
+    Icon::LayoutTemplate,
+    Icon::Refresh,
+    Icon::History,
+    Icon::Minus,
+    Icon::Plus,
 ];
 
 /// SVG ikon v pořadí výčtu `Icon`.
-const SOURCES: [&str; 30] = [
+const SOURCES: [&str; 42] = [
     include_str!("../assets/icons/lucide/panel-left.svg"),
     include_str!("../assets/icons/lucide/panel-right.svg"),
     include_str!("../assets/icons/lucide/arrow-left.svg"),
@@ -118,6 +142,18 @@ const SOURCES: [&str; 30] = [
     include_str!("../assets/icons/lucide/trash.svg"),
     include_str!("../assets/icons/lucide/folder-open.svg"),
     include_str!("../assets/icons/lucide/code.svg"),
+    include_str!("../assets/icons/lucide/sliders-horizontal.svg"),
+    include_str!("../assets/icons/lucide/palette.svg"),
+    include_str!("../assets/icons/lucide/layout-grid.svg"),
+    include_str!("../assets/icons/lucide/pen-line.svg"),
+    include_str!("../assets/icons/lucide/folder-cog.svg"),
+    include_str!("../assets/icons/lucide/keyboard.svg"),
+    include_str!("../assets/icons/lucide/info.svg"),
+    include_str!("../assets/icons/lucide/layout-template.svg"),
+    include_str!("../assets/icons/lucide/refresh-cw.svg"),
+    include_str!("../assets/icons/lucide/history.svg"),
+    include_str!("../assets/icons/lucide/minus.svg"),
+    include_str!("../assets/icons/lucide/plus.svg"),
 ];
 
 /// Strana prostoru ikon Lucide (`viewBox="0 0 24 24"`).

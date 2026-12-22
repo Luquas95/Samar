@@ -473,6 +473,10 @@ impl Samar {
 
     /// Klik na ikonu sekce v levém panelu.
     fn open_section(&mut self, section: Section) -> Task<Message> {
+        if section != Section::Modules {
+            // Z Nastavení vede řada ikon pryč: Nastavení se zavře (#306).
+            self.close_settings();
+        }
         let message = match section {
             Section::Home => Message::OpenHome,
             Section::Search => Message::OpenOverlay(super::palette::OverlayKind::Search),
