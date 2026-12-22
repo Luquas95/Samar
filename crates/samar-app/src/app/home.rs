@@ -22,7 +22,7 @@ use samar_query::tasks::{Context, TaskQuery};
 use super::graph::{GraphMessage, GraphState, Mode};
 use super::links::Pending;
 use super::{Message, Samar};
-use crate::editor_view::TaskRequest;
+use crate::editor_view::{EditorState, ScriptResults, TaskRequest};
 use crate::workspace::HOME;
 
 /// Volba „Při spuštění otevřít“ (rozšiřuje `homepage`, ADR 0058).
@@ -94,6 +94,8 @@ pub(crate) enum HomeMessage {
     Catalog(String),
     /// Ozubené kolo: otevřít nebo zavřít nastavení widgetu.
     Gear(usize),
+    /// Akce editoru, který kreslí výsledek bloku (cesta, pořadí bloku): posun a velikost.
+    BlockView(String, usize, crate::editor_view::Action),
     /// Změna volby widgetu (klíč, hodnota; prázdná hodnota volbu odebere).
     SetOption(usize, &'static str, String),
     /// Psaní do rychlého zápisu a jeho uložení.
@@ -109,6 +111,8 @@ pub(crate) enum HomeMessage {
     Graph(GraphMessage),
     /// Volba „Při spuštění otevřít“ z nabídky „Přidat widget“.
     Startup(&'static str),
+    /// Poznámka pro volbu „Vybranou…“ (`homepage`), psaná v nabídce „Přidat widget“.
+    Homepage(String),
 }
 
 /// Rozpracované tažení dlaždice.
@@ -160,6 +164,9 @@ pub(crate) struct Home {
     excerpt_requests: HashMap<u64, (String, String)>,
     /// Bloky poznámek (cesta, pořadí bloku od 1); `None` = blok tam není.
     pub blocks: HashMap<(String, usize), Option<BlockSource>>,
+    /// Výsledek bloku (`base`, `button`, `samar-js`…) vykreslený editorem v režimu čtení,
+    /// stejně jako v poznámce; úkoly a mermaid kreslí widget sám.
+    pub block_views: HashMap<(String, usize), EditorState>,
     /// Graf okolí poznámky pro widget Graf.
     pub graph: GraphState,
     graph_request: (u64, u64),
@@ -191,6 +198,7 @@ impl Default for Home {
             excerpts: HashMap::new(),
             excerpt_requests: HashMap::new(),
             blocks: HashMap::new(),
+            block_views: HashMap::new(),
             graph: GraphState::default(),
             graph_request: (0, 0),
             hits: HashMap::new(),
@@ -246,6 +254,64 @@ fn dragged(origin: Rect, grab: Grab, dx: i32, dy: i32) -> Rect {
         }
     }
     rect
+}
+
+/// Kreslí blok jazyka `language` editor (výsledek jako v poznámce)? Úkoly a mermaid kreslí
+/// widget sám.
+pub(crate) fn drawn_by_editor(language: &str) -> bool {
+    !matches!(language, "tasks" | "mermaid")
+}
+
+impl Samar {
+    /// Editor v režimu čtení s jedním blokem `block` poznámky `path` a výsledky jeho skriptů
+    /// (`samar-js`, `base`, `button`… spočítané nad poznámkou, odkud blok je).
+    fn block_view(&self, path: &str, block: &BlockSource) -> EditorState {
+        let mut state = self.fresh_editor();
+        let fence = if block.source.contains("```") {
+            "~~~~"
+        } else {
+            "```"
+        };
+        state.load_text(&format!(
+            "{fence}{}\n{}\n{fence}\n",
+            block.language,
+            block.source.trim_end_matches('\n')
+        ));
+        // Widget nebere klávesnici a blok se v něm neupravuje.
+        state.set_suspended(true);
+        state.set_syntax(Some(self.syntax_colors()));
+        state.set_mode(samar_core::EditorMode::Reading);
+        state.set_wrap(true);
+        let mut results = ScriptResults::new();
+        for key in state.script_sources() {
+            let view = self.script_output(path, &key);
+            results.insert(key, view);
+        }
+        state.set_scripts(std::sync::Arc::new(results));
+        state
+    }
+
+    /// Spočítá výsledky bloků na ploše znovu (přišly stránky nebo úkoly vaultu).
+    pub(super) fn rerun_home_blocks(&mut self) {
+        let updates: Vec<((String, usize), ScriptResults)> = self
+            .home
+            .block_views
+            .iter()
+            .map(|((path, number), view)| {
+                let mut results = ScriptResults::new();
+                for key in view.script_sources() {
+                    let output = self.script_output(path, &key);
+                    results.insert(key, output);
+                }
+                ((path.clone(), *number), results)
+            })
+            .collect();
+        for (key, results) in updates {
+            if let Some(view) = self.home.block_views.get_mut(&key) {
+                view.set_scripts(std::sync::Arc::new(results));
+            }
+        }
+    }
 }
 
 /// Dotaz na úkoly widgetu podle volby `filter` (dnes, týden, vlastní `query`).
@@ -518,6 +584,16 @@ impl Samar {
                     }
                     self.save_home();
                     self.refresh_home();
+                    // Nový widget bývá pod spodním okrajem: plocha k němu odroluje.
+                    if let Some(widget) = self.home.dashboard.widgets.get(index) {
+                        return iced::widget::operation::scroll_to(
+                            super::home_view::home_scroll_id(),
+                            iced::widget::operation::AbsoluteOffset {
+                                x: None,
+                                y: Some(super::home_view::widget_scroll_top(widget.rect.y)),
+                            },
+                        );
+                    }
                 }
             }
             HomeMessage::EnableModule(id) => {
@@ -527,6 +603,26 @@ impl Samar {
                 }));
             }
             HomeMessage::Catalog(query) => self.home.catalog = query,
+            HomeMessage::BlockView(path, number, action) => {
+                use crate::editor_view::Action;
+                match action {
+                    // Klik do výsledku (tlačítko, odkaz, pole) otevře poznámku s blokem, kde
+                    // blok plně funguje.
+                    Action::Script(_) | Action::FollowLink(_) | Action::QueryOpen { .. } => {
+                        self.open_note(&path);
+                    }
+                    Action::Resize(_)
+                    | Action::Scroll(_)
+                    | Action::ScrollHorizontal(_)
+                    | Action::ScrollBlock { .. }
+                    | Action::ScrollTo(_) => {
+                        if let Some(view) = self.home.block_views.get_mut(&(path, number)) {
+                            view.apply(action);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             HomeMessage::Gear(index) => {
                 self.home.gear = (self.home.gear != Some(index)).then_some(index);
             }
@@ -560,6 +656,23 @@ impl Samar {
             }
             HomeMessage::Startup(value) => {
                 self.set_startup(value);
+            }
+            HomeMessage::Homepage(note) => {
+                let result = self.workspace.as_ref().map(|workspace| {
+                    let value = note.trim();
+                    write_value(
+                        &workspace.vault().config_file(),
+                        HOMEPAGE_KEY,
+                        (!value.is_empty())
+                            .then(|| Value::Text(value.to_owned()))
+                            .as_ref(),
+                    )
+                });
+                match result {
+                    Some(Ok(())) => self.reload_config(),
+                    Some(Err(error)) => self.notice = Some(error),
+                    None => {}
+                }
             }
         }
         self.ensure_quick();
@@ -717,6 +830,15 @@ impl Samar {
                             .and_then(|ws| ws.vault().resolve_note(&path).ok())
                             .and_then(|file| std::fs::read_to_string(file).ok())
                             .and_then(|text| find_block(&text, number));
+                        match block.as_ref().filter(|b| drawn_by_editor(&b.language)) {
+                            Some(block) => {
+                                let view = self.block_view(&path, block);
+                                self.home.block_views.insert((path.clone(), number), view);
+                            }
+                            None => {
+                                self.home.block_views.remove(&(path.clone(), number));
+                            }
+                        }
                         self.home.blocks.insert((path, number), block);
                     }
                 }
@@ -921,6 +1043,9 @@ impl Samar {
         }
     }
 }
+
+/// Klíč poznámky pro volbu „Při spuštění otevřít: Vybranou…“.
+pub(crate) const HOMEPAGE_KEY: &str = "homepage";
 
 /// Cesta poznámky z volby widgetu: `.md` se smí vynechat.
 pub(crate) fn note_path(note: &str) -> String {

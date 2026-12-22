@@ -293,10 +293,7 @@ impl Samar {
                     .style(|_, _| button::Style::default())
                     .into()
             };
-            let tip = match self.keymap.shortcut(action) {
-                Some(shortcut) => format!("Režim {label} ({shortcut})"),
-                None => format!("Režim {label}"),
-            };
+            let tip = super::keys::tip(&self.keymap, &format!("Režim {label}"), action);
             switch = switch.push(self.with_tip(segment, tip));
         }
         let border = style::color(colors.border);
