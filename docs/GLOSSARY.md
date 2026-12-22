@@ -57,6 +57,9 @@ Kde pojem v kódu vlastní typ nemá, je u něj kurzívou *doporučený název* 
 | **Nastavení** | `Layers` | Hodnoty voleb z `config.toml` (globální + vault). |
 | **Schéma nastavení** | `Setting` (seznam voleb) | Definice voleb (typ, výchozí hodnota, popis), ze které se generuje okno Nastavení. |
 | **Téma** | `Theme` | Barvy a fonty z `theme.toml`. |
+| **Plocha** | `Dashboard` (`samar_core::dashboard`) | Úvodní obrazovka z widgetů v mřížce 12 sloupců, soubor `.samar/dashboards/<název>.toml` ve vaultu (ADR 0058). Hlavní plocha je **plocha Domů** (`home.toml`); nahradila domovský tab. |
+| **Widget** | `Widget`, `WidgetKind` | Dlaždice plochy s obsahem jednoho druhu (denní poznámka, úkoly, kalendář, nedávné poznámky, graf, poznámka, blok, hledání, rychlý zápis). Widget modulu se řídí modulem. |
+| **Režim úprav plochy** | `Home::editing` | Úprava rozložení plochy: přesun za hlavičku, velikost za roh, odebrání, „Přidat widget“ v nabídce vpravo. |
 
 ## Režimy editoru
 

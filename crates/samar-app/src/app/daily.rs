@@ -116,7 +116,13 @@ impl Samar {
 
     /// Přepočítá, které poznámky zobrazeného měsíce existují (jen když je kalendář vidět).
     pub(super) fn refresh_calendar(&mut self) {
-        if self.panel_tab != super::bars::PanelTab::Calendar {
+        // Kalendář je v pravém panelu, nebo jako widget na ploše Domů.
+        let on_home = self.home_visible()
+            && self
+                .home
+                .dashboard
+                .contains(samar_core::dashboard::WidgetKind::Calendar);
+        if self.panel_tab != super::bars::PanelTab::Calendar && !on_home {
             return;
         }
         let month = self.calendar_month();

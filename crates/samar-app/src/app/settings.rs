@@ -138,11 +138,12 @@ pub(crate) fn line_numbers_setting() -> Setting {
 pub(crate) fn core_schema() -> Vec<Setting> {
     let mut schema = vec![
         super::restore::restore_setting(),
+        super::home::startup_setting(),
         Setting {
             key: "homepage",
             section: "home",
-            label: "Při spuštění otevřít",
-            description: "Poznámka otevřená při startu (cesta od kořene vaultu, .md lze vynechat). Prázdné = plocha Domů, případně taby z minula.",
+            label: "Vybraná poznámka",
+            description: "Poznámka pro „Při spuštění otevřít: Vybraná poznámka“ (cesta od kořene vaultu, .md lze vynechat). Starší vault bez volby výše ji otevře při startu, je-li vyplněná.",
             kind: Kind::Text,
             default: Value::Text(String::new()),
         },

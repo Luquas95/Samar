@@ -1,0 +1,872 @@
+//! Plocha (ADR 0058): úvodní obrazovka složená z widgetů v mřížce o 12 sloupcích.
+//!
+//! Plocha je soubor TOML ve vaultu (`.samar/dashboards/<název>.toml`), zdrojem pravdy je
+//! soubor. Tento modul zná jen model (typ widgetu, poloha, velikost, nastavení), čtení a zápis
+//! souboru a pravidla mřížky (srážky, setřesení nahoru, poskládání pod sebe). Vykreslení widgetů
+//! je věc aplikace, která model používá na počítači i na Androidu.
+//!
+//! Neznámý typ widgetu (třeba z novější verze) se při čtení zachová i s nastavením a při
+//! zápisu se vrátí beze změny; neznámé klíče souboru i widgetu také. Poškozený soubor se nikdy
+//! tiše nepřepíše: aplikace ukáže výchozí plochu a před prvním zápisem soubor odloží vedle.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use toml::{Table, Value};
+
+use crate::module::ids;
+
+/// Počet sloupců mřížky.
+pub const COLUMNS: u16 = 12;
+/// Nejvyšší výška widgetu v řádcích mřížky (ochrana před nesmyslem z ručně upraveného souboru).
+pub const MAX_ROWS: u16 = 24;
+/// Nejnižší řádek, kam může widget začínat (ochrana před nesmyslem v ručně upraveném souboru).
+const MAX_Y: u16 = 1000;
+/// Verze formátu souboru plochy.
+pub const VERSION: i64 = 1;
+/// Název souboru (bez přípony) plochy Domů.
+pub const HOME: &str = "home";
+/// Složka ploch ve `.samar/` vaultu.
+pub const DIR: &str = "dashboards";
+
+/// Druhy widgetů, které Samar zná. Neznámý druh zůstane jako text v [`Widget::kind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidgetKind {
+    /// Náhled dnešní denní poznámky (modul Denní poznámky).
+    DailyNote,
+    /// Úkoly: dnes, tento týden, nebo vlastní filtr (modul Úkoly).
+    Tasks,
+    /// Měsíc s denními poznámkami (modul Kalendář).
+    Calendar,
+    /// Poznámky podle data poslední úpravy.
+    Recent,
+    /// Okolí vybrané poznámky v grafu odkazů (modul Graf).
+    Graph,
+    /// Poznámka nebo její oddíl v režimu čtení.
+    Note,
+    /// Jeden blok z poznámky (`base`, úkoly, `button`, mermaid, `samar-js`).
+    Block,
+    /// Pole hledání nebo uložený dotaz.
+    Search,
+    /// Rychlý zápis na konec denní nebo zvolené poznámky.
+    QuickNote,
+}
+
+/// Údaje o druhu widgetu pro nabídku „Přidat widget“.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KindInfo {
+    pub kind: WidgetKind,
+    /// Hodnota `kind` v souboru.
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    /// Modul, bez kterého widget nemá smysl (vypnutý modul widget nenabízí).
+    pub module: Option<&'static str>,
+    /// Výchozí šířka a výška v buňkách mřížky.
+    pub size: (u16, u16),
+    /// Nejmenší šířka a výška.
+    pub min: (u16, u16),
+}
+
+/// Všechny známé druhy v pořadí nabídky: nejdřív widgety modulů, pak vlastní obsah.
+pub const KINDS: [KindInfo; 9] = [
+    KindInfo {
+        kind: WidgetKind::DailyNote,
+        id: "daily-note",
+        name: "Denní poznámka",
+        description: "Dnešní poznámka s možností psát",
+        module: Some(ids::DAILY_NOTES),
+        size: (8, 4),
+        min: (3, 2),
+    },
+    KindInfo {
+        kind: WidgetKind::Tasks,
+        id: "tasks",
+        name: "Úkoly",
+        description: "Dnes, tento týden nebo vlastní filtr",
+        module: Some(ids::TASKS),
+        size: (4, 4),
+        min: (3, 2),
+    },
+    KindInfo {
+        kind: WidgetKind::Calendar,
+        id: "calendar",
+        name: "Kalendář",
+        description: "Měsíc s denními poznámkami",
+        module: Some(ids::CALENDAR),
+        size: (4, 5),
+        min: (3, 4),
+    },
+    KindInfo {
+        kind: WidgetKind::Recent,
+        id: "recent",
+        name: "Nedávné poznámky",
+        description: "Naposledy upravené",
+        module: None,
+        size: (5, 5),
+        min: (3, 2),
+    },
+    KindInfo {
+        kind: WidgetKind::Graph,
+        id: "graph",
+        name: "Graf",
+        description: "Okolí vybrané poznámky",
+        module: Some(ids::GRAPH),
+        size: (4, 4),
+        min: (3, 3),
+    },
+    KindInfo {
+        kind: WidgetKind::Note,
+        id: "note",
+        name: "Poznámka",
+        description: "Libovolná poznámka nebo její oddíl",
+        module: None,
+        size: (6, 3),
+        min: (2, 2),
+    },
+    KindInfo {
+        kind: WidgetKind::Block,
+        id: "block",
+        name: "Blok",
+        description: "base, úkoly, button, mermaid nebo samar-js",
+        module: None,
+        size: (5, 3),
+        min: (3, 2),
+    },
+    KindInfo {
+        kind: WidgetKind::Search,
+        id: "search",
+        name: "Hledání",
+        description: "Pole hledání nebo uložený dotaz",
+        module: None,
+        size: (4, 3),
+        min: (3, 1),
+    },
+    KindInfo {
+        kind: WidgetKind::QuickNote,
+        id: "quick-note",
+        name: "Rychlý zápis",
+        description: "Připíše text do zvolené poznámky",
+        module: None,
+        size: (3, 5),
+        min: (2, 2),
+    },
+];
+
+impl WidgetKind {
+    /// Druh podle hodnoty `kind` v souboru.
+    pub fn from_id(id: &str) -> Option<Self> {
+        KINDS
+            .iter()
+            .find(|info| info.id == id)
+            .map(|info| info.kind)
+    }
+
+    pub fn info(self) -> &'static KindInfo {
+        // Každý druh v `KINDS` je; pořadí výčtu odpovídá pořadí pole.
+        &KINDS[self as usize]
+    }
+
+    pub fn id(self) -> &'static str {
+        self.info().id
+    }
+}
+
+/// Obdélník v mřížce: sloupec a řádek levého horního rohu (od 0), šířka a výška v buňkách.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+impl Rect {
+    pub fn new(x: u16, y: u16, w: u16, h: u16) -> Self {
+        Self { x, y, w, h }
+    }
+
+    /// Překrývají se dva obdélníky?
+    pub fn overlaps(&self, other: &Rect) -> bool {
+        self.x < other.x + other.w
+            && other.x < self.x + self.w
+            && self.y < other.y + other.h
+            && other.y < self.y + self.h
+    }
+
+    /// Obdélník posunutý a zmenšený tak, aby se vešel do mřížky a měl aspoň `min`.
+    pub fn clamped(self, min: (u16, u16)) -> Self {
+        let min_w = min.0.clamp(1, COLUMNS);
+        let w = self.w.clamp(min_w, COLUMNS);
+        let x = self.x.min(COLUMNS - w);
+        let h = self.h.clamp(min.1.clamp(1, MAX_ROWS), MAX_ROWS);
+        Self {
+            x,
+            y: self.y.min(MAX_Y),
+            w,
+            h,
+        }
+    }
+}
+
+/// Jeden widget plochy.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Widget {
+    /// Hodnota `kind` ze souboru; neznámý druh zůstane, jak byl.
+    pub kind: String,
+    pub rect: Rect,
+    /// Nastavení widgetu (`[widget.options]`), u neznámého druhu beze změny.
+    pub options: Table,
+    /// Klíče widgetu, kterým Samar nerozumí; při zápisu se vrátí.
+    extra: Table,
+}
+
+impl Widget {
+    /// Nový widget známého druhu ve výchozí velikosti na místě `x`, `y`.
+    pub fn new(kind: WidgetKind, x: u16, y: u16) -> Self {
+        let info = kind.info();
+        Self {
+            kind: info.id.to_owned(),
+            rect: Rect::new(x, y, info.size.0, info.size.1).clamped(info.min),
+            options: Table::new(),
+            extra: Table::new(),
+        }
+    }
+
+    /// Známý druh, nebo `None` u widgetu z jiné verze.
+    pub fn known(&self) -> Option<WidgetKind> {
+        WidgetKind::from_id(&self.kind)
+    }
+
+    /// Nejmenší velikost: u známého druhu podle něj, u neznámého 1 × 1.
+    pub fn min_size(&self) -> (u16, u16) {
+        self.known().map_or((1, 1), |kind| kind.info().min)
+    }
+
+    /// Textová volba (prázdný text, když chybí nebo není text).
+    pub fn text(&self, key: &str) -> &str {
+        self.options
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    }
+
+    /// Celočíselná volba.
+    pub fn int(&self, key: &str) -> Option<i64> {
+        self.options.get(key).and_then(Value::as_integer)
+    }
+
+    /// Nastaví textovou volbu; prázdný text ji odebere.
+    pub fn set_text(&mut self, key: &str, value: &str) {
+        if value.is_empty() {
+            self.options.remove(key);
+        } else {
+            self.options
+                .insert(key.to_owned(), Value::String(value.to_owned()));
+        }
+    }
+
+    pub fn set_int(&mut self, key: &str, value: i64) {
+        self.options.insert(key.to_owned(), Value::Integer(value));
+    }
+}
+
+/// Plocha: název a widgety.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dashboard {
+    pub name: String,
+    pub widgets: Vec<Widget>,
+    /// Klíče souboru, kterým Samar nerozumí.
+    extra: Table,
+}
+
+/// Výchozí plocha Domů podle návrhu: denní poznámka a úkoly nahoře, pod nimi nedávné
+/// poznámky, kalendář a rychlý zápis.
+pub fn default_home() -> Dashboard {
+    let widget = |kind: WidgetKind, x, y, w, h| Widget {
+        rect: Rect::new(x, y, w, h),
+        ..Widget::new(kind, x, y)
+    };
+    let mut tasks = widget(WidgetKind::Tasks, 8, 0, 4, 4);
+    tasks.set_text("filter", "today");
+    Dashboard {
+        name: "Domů".to_owned(),
+        widgets: vec![
+            widget(WidgetKind::DailyNote, 0, 0, 8, 4),
+            tasks,
+            widget(WidgetKind::Recent, 0, 4, 5, 5),
+            widget(WidgetKind::Calendar, 5, 4, 4, 5),
+            widget(WidgetKind::QuickNote, 9, 4, 3, 5),
+        ],
+        extra: Table::new(),
+    }
+}
+
+/// Stav souboru plochy po čtení.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileState {
+    /// Soubor není: platí výchozí plocha, soubor vznikne až při první úpravě.
+    Missing,
+    /// Soubor se přečetl.
+    Loaded,
+    /// Soubor nejde přečíst nebo rozebrat (důvod); platí výchozí plocha, soubor se nepřepíše
+    /// bez odložení.
+    Corrupt(String),
+}
+
+/// Cesta souboru plochy `name` ve vaultu.
+pub fn path(vault: &crate::Vault, name: &str) -> PathBuf {
+    vault.samar_dir().join(DIR).join(format!("{name}.toml"))
+}
+
+/// Plochy vaultu: názvy souborů bez přípony a názvy ploch. Domů je vždy první (i bez souboru).
+pub fn list(vault: &crate::Vault) -> Vec<(String, String)> {
+    let mut boards: Vec<(String, String)> = fs::read_dir(vault.samar_dir().join(DIR))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+                return None;
+            }
+            let stem = path.file_stem()?.to_str()?.to_owned();
+            if stem.starts_with('.') || stem == HOME {
+                return None;
+            }
+            let name = fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| parse(&text).ok())
+                .map_or_else(|| stem.clone(), |board| board.name);
+            Some((stem, name))
+        })
+        .collect();
+    boards.sort_by(|a, b| crate::compare_names(&a.1, &b.1));
+    let home = read(&path(vault, HOME)).0.name;
+    boards.insert(0, (HOME.to_owned(), home));
+    boards
+}
+
+/// Přečte soubor plochy. Bez souboru nebo s poškozeným vrátí výchozí plochu Domů a stav.
+pub fn read(path: &Path) -> (Dashboard, FileState) {
+    match fs::read_to_string(path) {
+        Ok(text) => match parse(&text) {
+            Ok(board) => (board, FileState::Loaded),
+            Err(error) => (default_home(), FileState::Corrupt(error)),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            (default_home(), FileState::Missing)
+        }
+        Err(error) => (
+            default_home(),
+            FileState::Corrupt(crate::io_message(&error)),
+        ),
+    }
+}
+
+/// Zapíše plochu atomicky (složku založí). Je-li `state` poškozený soubor, nejdřív ho odloží
+/// vedle s příponou `.poskozeny` (s pořadím, kdyby už byl) a vrátí cestu odložené kopie.
+pub fn write(path: &Path, board: &Dashboard, state: &FileState) -> io::Result<Option<PathBuf>> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut backup = None;
+    if matches!(state, FileState::Corrupt(_)) && path.exists() {
+        let mut target = path.with_extension("toml.poskozeny");
+        let mut n = 2;
+        while target.exists() {
+            target = path.with_extension(format!("toml.poskozeny-{n}"));
+            n += 1;
+        }
+        fs::rename(path, &target)?;
+        backup = Some(target);
+    }
+    crate::write_atomic(path, board.to_toml().as_bytes())?;
+    Ok(backup)
+}
+
+/// Rozebere text souboru plochy. Chyba je česky a říká, kde je problém.
+pub fn parse(text: &str) -> Result<Dashboard, String> {
+    let mut table: Table = text
+        .parse()
+        .map_err(|error: toml::de::Error| format!("chyba TOML: {}", error.message()))?;
+    let version = match table.remove("version") {
+        None => VERSION,
+        Some(Value::Integer(n)) => n,
+        Some(_) => return Err("„version“ musí být číslo".to_owned()),
+    };
+    if version > VERSION {
+        return Err(format!(
+            "soubor má verzi {version}, tato verze Samaru zná nejvýš {VERSION}"
+        ));
+    }
+    let name = match table.remove("name") {
+        None => "Plocha".to_owned(),
+        Some(Value::String(name)) => name,
+        Some(_) => return Err("„name“ musí být text".to_owned()),
+    };
+    let widgets = match table.remove("widget") {
+        None => Vec::new(),
+        Some(Value::Array(items)) => items
+            .into_iter()
+            .enumerate()
+            .map(|(i, item)| parse_widget(item).map_err(|e| format!("widget č. {}: {e}", i + 1)))
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(_) => return Err("„widget“ musí být seznam [[widget]]".to_owned()),
+    };
+    let mut board = Dashboard {
+        name,
+        widgets,
+        extra: table,
+    };
+    board.settle(None);
+    Ok(board)
+}
+
+fn parse_widget(item: Value) -> Result<Widget, String> {
+    let Value::Table(mut table) = item else {
+        return Err("není tabulka".to_owned());
+    };
+    let kind = match table.remove("kind") {
+        Some(Value::String(kind)) if !kind.trim().is_empty() => kind,
+        _ => return Err("chybí „kind“ (druh widgetu)".to_owned()),
+    };
+    let mut number = |key: &str, default: u16| -> Result<u16, String> {
+        match table.remove(key) {
+            None => Ok(default),
+            Some(Value::Integer(n)) => {
+                u16::try_from(n.max(0)).map_err(|_| format!("„{key}“ je mimo rozsah"))
+            }
+            Some(_) => Err(format!("„{key}“ musí být celé číslo")),
+        }
+    };
+    let (default_w, default_h) = WidgetKind::from_id(&kind).map_or((4, 3), |k| k.info().size);
+    let rect = Rect::new(
+        number("x", 0)?,
+        number("y", 0)?,
+        number("w", default_w)?,
+        number("h", default_h)?,
+    );
+    let options = match table.remove("options") {
+        None => Table::new(),
+        Some(Value::Table(options)) => options,
+        Some(_) => return Err("„options“ musí být tabulka".to_owned()),
+    };
+    let mut widget = Widget {
+        kind,
+        rect,
+        options,
+        extra: table,
+    };
+    widget.rect = widget.rect.clamped(widget.min_size());
+    Ok(widget)
+}
+
+impl Dashboard {
+    /// Prázdná plocha s názvem.
+    pub fn empty(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            widgets: Vec::new(),
+            extra: Table::new(),
+        }
+    }
+
+    /// Text souboru: hlavička s popisem formátu, pak widgety v pořadí čtení.
+    pub fn to_toml(&self) -> String {
+        let mut table = self.extra.clone();
+        table.insert("version".to_owned(), Value::Integer(VERSION));
+        table.insert("name".to_owned(), Value::String(self.name.clone()));
+        let widgets = self
+            .order()
+            .into_iter()
+            .filter_map(|i| self.widgets.get(i))
+            .map(|widget| {
+                let mut item = Table::new();
+                item.insert("kind".to_owned(), Value::String(widget.kind.clone()));
+                for (key, value) in [
+                    ("x", widget.rect.x),
+                    ("y", widget.rect.y),
+                    ("w", widget.rect.w),
+                    ("h", widget.rect.h),
+                ] {
+                    item.insert(key.to_owned(), Value::Integer(i64::from(value)));
+                }
+                for (key, value) in &widget.extra {
+                    item.insert(key.clone(), value.clone());
+                }
+                if !widget.options.is_empty() {
+                    item.insert("options".to_owned(), Value::Table(widget.options.clone()));
+                }
+                Value::Table(item)
+            })
+            .collect();
+        table.insert("widget".to_owned(), Value::Array(widgets));
+        let body = toml::to_string(&table).unwrap_or_default();
+        format!(
+            "# Plocha Samaru (ADR 0058). Mřížka má {COLUMNS} sloupců: x a y jsou sloupec a řádek\n\
+             # levého horního rohu (od 0), w a h šířka a výška v buňkách. Komentáře Samar při\n\
+             # uložení z aplikace nezachová.\n\n{body}"
+        )
+    }
+
+    /// Pořadí widgetů po řádcích a sloupcích (pořadí čtení, poskládání pod sebe na telefonu).
+    pub fn order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.widgets.len()).collect();
+        order.sort_by_key(|&i| {
+            let rect = self.widgets[i].rect;
+            (rect.y, rect.x)
+        });
+        order
+    }
+
+    /// Počet řádků, které plocha zabírá.
+    pub fn rows(&self) -> u16 {
+        self.widgets
+            .iter()
+            .map(|w| w.rect.y + w.rect.h)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Je na ploše widget daného druhu?
+    pub fn contains(&self, kind: WidgetKind) -> bool {
+        self.widgets.iter().any(|w| w.known() == Some(kind))
+    }
+
+    /// Přesune nebo změní velikost widgetu `index`: obdélník se zarovná do mřížky, widgety,
+    /// do kterých narazí, se odsunou dolů a celá plocha se setřese nahoru.
+    pub fn place(&mut self, index: usize, rect: Rect) {
+        let Some(widget) = self.widgets.get_mut(index) else {
+            return;
+        };
+        widget.rect = rect.clamped(widget.min_size());
+        self.settle(Some(index));
+        self.settle(None);
+    }
+
+    /// Jako [`Dashboard::place`], ale bez závěrečného setřesení: náhled během tažení, kdy
+    /// tažený widget zůstává tam, kde je ukazatel.
+    pub fn place_pinned(&mut self, index: usize, rect: Rect) {
+        let Some(widget) = self.widgets.get_mut(index) else {
+            return;
+        };
+        widget.rect = rect.clamped(widget.min_size());
+        self.settle(Some(index));
+    }
+
+    /// Přidá widget do prvního volného místa (od shora, zleva) a vrátí jeho pořadí.
+    pub fn add(&mut self, kind: WidgetKind) -> usize {
+        let mut widget = Widget::new(kind, 0, 0);
+        if kind == WidgetKind::Tasks {
+            widget.set_text("filter", "today");
+        }
+        widget.rect = self.free_spot(widget.rect.w, widget.rect.h);
+        self.widgets.push(widget);
+        let index = self.widgets.len() - 1;
+        self.settle(None);
+        index
+    }
+
+    /// Odebere widget.
+    pub fn remove(&mut self, index: usize) {
+        if index < self.widgets.len() {
+            self.widgets.remove(index);
+            self.settle(None);
+        }
+    }
+
+    /// První místo, kam se vejde obdélník `w` × `h` bez překrytí.
+    fn free_spot(&self, w: u16, h: u16) -> Rect {
+        let w = w.clamp(1, COLUMNS);
+        for y in 0..=self.rows() {
+            for x in 0..=(COLUMNS - w) {
+                let rect = Rect::new(x, y, w, h);
+                if !self.widgets.iter().any(|other| other.rect.overlaps(&rect)) {
+                    return rect;
+                }
+            }
+        }
+        Rect::new(0, self.rows(), w, h)
+    }
+
+    /// Odstraní překryvy a setřese widgety nahoru. `pinned` zůstane, kde je, ostatní se mu
+    /// vyhnou; bez něj se setřesou všechny. Widgety se zpracují v pořadí čtení: každý se nejdřív
+    /// odsune dolů, dokud se s něčím překrývá, a pak vyjede nahoru, kam až může.
+    fn settle(&mut self, pinned: Option<usize>) {
+        let mut placed: Vec<Rect> = Vec::new();
+        if let Some(rect) = pinned.and_then(|i| self.widgets.get(i)).map(|w| w.rect) {
+            placed.push(rect);
+        }
+        for index in self.order() {
+            if Some(index) == pinned {
+                continue;
+            }
+            let mut rect = self.widgets[index].rect;
+            while placed.iter().any(|other| other.overlaps(&rect)) {
+                rect.y += 1;
+            }
+            while rect.y > 0 {
+                let up = Rect {
+                    y: rect.y - 1,
+                    ..rect
+                };
+                if placed.iter().any(|other| other.overlaps(&up)) {
+                    break;
+                }
+                rect = up;
+            }
+            self.widgets[index].rect = rect;
+            placed.push(rect);
+        }
+    }
+}
+
+/// „4 sloupce × 3 řádky“ pro popisek při změně velikosti.
+pub fn size_label(w: u16, h: u16) -> String {
+    let plural = |n: u16, one: &str, few: &str, many: &str| -> String {
+        let word = match n {
+            1 => one,
+            2..=4 => few,
+            _ => many,
+        };
+        format!("{n} {word}")
+    };
+    format!(
+        "{} × {}",
+        plural(w, "sloupec", "sloupce", "sloupců"),
+        plural(h, "řádek", "řádky", "řádků")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rects(board: &Dashboard) -> Vec<(u16, u16, u16, u16)> {
+        board
+            .widgets
+            .iter()
+            .map(|w| (w.rect.x, w.rect.y, w.rect.w, w.rect.h))
+            .collect()
+    }
+
+    fn no_overlaps(board: &Dashboard) -> bool {
+        board.widgets.iter().enumerate().all(|(i, a)| {
+            board
+                .widgets
+                .iter()
+                .skip(i + 1)
+                .all(|b| !a.rect.overlaps(&b.rect))
+        })
+    }
+
+    #[test]
+    fn kinds_match_their_table() {
+        for (i, info) in KINDS.iter().enumerate() {
+            assert_eq!(info.kind as usize, i);
+            assert_eq!(WidgetKind::from_id(info.id), Some(info.kind));
+            assert!(info.size.0 >= info.min.0 && info.size.1 >= info.min.1);
+        }
+        assert_eq!(WidgetKind::from_id("pocasi"), None);
+    }
+
+    #[test]
+    fn the_default_home_fits_the_grid_and_round_trips() {
+        let board = default_home();
+        assert!(no_overlaps(&board));
+        assert!(board.widgets.iter().all(|w| w.rect.x + w.rect.w <= COLUMNS));
+        let kinds: Vec<_> = board.widgets.iter().filter_map(Widget::known).collect();
+        assert_eq!(
+            kinds,
+            [
+                WidgetKind::DailyNote,
+                WidgetKind::Tasks,
+                WidgetKind::Recent,
+                WidgetKind::Calendar,
+                WidgetKind::QuickNote
+            ]
+        );
+        let text = board.to_toml();
+        assert!(text.starts_with("# Plocha Samaru"));
+        assert_eq!(parse(&text), Ok(board));
+    }
+
+    #[test]
+    fn unknown_widgets_and_keys_survive_reading_and_writing() {
+        let text = "version = 1\nname = \"Moje\"\nbarva = \"modrá\"\n\n\
+                    [[widget]]\nkind = \"pocasi\"\nx = 2\ny = 0\nw = 3\nh = 2\nnovinka = true\n\
+                    [widget.options]\nmesto = \"Brno\"\n\n\
+                    [[widget]]\nkind = \"recent\"\nx = 0\ny = 2\nw = 4\nh = 3\n";
+        let board = parse(text).unwrap();
+        assert_eq!(board.name, "Moje");
+        assert_eq!(board.widgets[0].kind, "pocasi");
+        assert_eq!(board.widgets[0].known(), None);
+        assert_eq!(board.widgets[0].text("mesto"), "Brno");
+        let again = parse(&board.to_toml()).unwrap();
+        assert_eq!(again, board);
+        let written = board.to_toml();
+        assert!(written.contains("barva = \"modrá\""), "{written}");
+        assert!(written.contains("novinka = true"), "{written}");
+        assert!(written.contains("mesto = \"Brno\""), "{written}");
+    }
+
+    #[test]
+    fn broken_files_report_where_the_problem_is() {
+        assert!(parse("name = ").unwrap_err().starts_with("chyba TOML"));
+        assert_eq!(
+            parse("[[widget]]\nx = 1\n").unwrap_err(),
+            "widget č. 1: chybí „kind“ (druh widgetu)"
+        );
+        assert_eq!(
+            parse("[[widget]]\nkind = \"recent\"\nx = \"vlevo\"\n").unwrap_err(),
+            "widget č. 1: „x“ musí být celé číslo"
+        );
+        assert!(parse("version = 9\n").unwrap_err().contains("verzi 9"));
+        assert!(parse("widget = 3\n").is_err());
+        // Prázdný soubor je prázdná plocha, ne chyba.
+        assert_eq!(parse("").unwrap().widgets.len(), 0);
+    }
+
+    #[test]
+    fn hand_edited_positions_are_clamped_and_overlaps_resolved() {
+        let text = "[[widget]]\nkind = \"recent\"\nx = 10\ny = 0\nw = 5\nh = 3\n\
+                    [[widget]]\nkind = \"note\"\nx = 7\ny = 0\nw = 40\nh = 0\n\
+                    [[widget]]\nkind = \"search\"\nx = 0\ny = 50\nw = 4\nh = 2\n";
+        let board = parse(text).unwrap();
+        assert!(no_overlaps(&board));
+        // Šířka nejvýš celá mřížka (a sloupec se posune na začátek), výška aspoň minimum druhu.
+        assert_eq!(board.widgets[1].rect, Rect::new(0, 0, 12, 2));
+        // Šířka 5 od sloupce 10 by přetekla: widget se posune doleva a srážka ho odsune dolů.
+        assert_eq!(board.widgets[0].rect, Rect::new(7, 2, 5, 3));
+        // Díra nad widgetem se setřese.
+        assert_eq!(board.widgets[2].rect, Rect::new(0, 2, 4, 2));
+    }
+
+    #[test]
+    fn moving_a_widget_pushes_the_ones_it_hits_down() {
+        let mut board = default_home();
+        // Úkoly (8, 0) doleva na místo denní poznámky.
+        board.place(1, Rect::new(0, 0, 4, 4));
+        assert!(no_overlaps(&board));
+        assert_eq!(board.widgets[1].rect, Rect::new(0, 0, 4, 4));
+        assert_eq!(board.widgets[0].rect.y, 4, "{:?}", rects(&board));
+        // Náhled během tažení nechá tažený widget i pod volným místem.
+        let mut preview = default_home();
+        preview.place_pinned(4, Rect::new(9, 12, 3, 5));
+        assert_eq!(preview.widgets[4].rect, Rect::new(9, 12, 3, 5));
+        preview.place(4, Rect::new(9, 12, 3, 5));
+        assert_eq!(preview.widgets[4].rect.y, 4);
+    }
+
+    #[test]
+    fn resizing_respects_the_grid_and_the_minimum() {
+        let mut board = default_home();
+        board.place(0, Rect::new(0, 0, 30, 1));
+        assert_eq!(board.widgets[0].rect, Rect::new(0, 0, 12, 2));
+        assert!(no_overlaps(&board));
+        // Úkoly už se vedle nevejdou, jsou pod ní.
+        assert_eq!(board.widgets[1].rect.y, 2);
+    }
+
+    #[test]
+    fn adding_finds_the_first_free_spot_and_removing_closes_the_gap() {
+        let mut board = Dashboard::empty("Test");
+        let a = board.add(WidgetKind::Search);
+        let b = board.add(WidgetKind::Search);
+        let c = board.add(WidgetKind::Search);
+        let d = board.add(WidgetKind::Search);
+        assert_eq!(board.widgets[a].rect, Rect::new(0, 0, 4, 3));
+        assert_eq!(board.widgets[b].rect, Rect::new(4, 0, 4, 3));
+        assert_eq!(board.widgets[c].rect, Rect::new(8, 0, 4, 3));
+        assert_eq!(board.widgets[d].rect, Rect::new(0, 3, 4, 3));
+        board.remove(a);
+        // Widget pod odebraným vyjede nahoru.
+        assert_eq!(board.widgets[2].rect, Rect::new(0, 0, 4, 3));
+        assert_eq!(board.add(WidgetKind::Tasks), 3);
+        assert_eq!(board.widgets[3].text("filter"), "today");
+    }
+
+    #[test]
+    fn the_stacked_order_follows_rows_then_columns() {
+        let board = default_home();
+        assert_eq!(board.order(), [0, 1, 2, 3, 4]);
+        assert_eq!(board.rows(), 9);
+    }
+
+    #[test]
+    fn files_are_read_written_and_a_broken_file_is_kept_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(DIR).join("home.toml");
+        let (board, state) = read(&file);
+        assert_eq!(state, FileState::Missing);
+        assert_eq!(board, default_home());
+        assert!(!file.exists(), "bez úpravy se soubor nezakládá");
+
+        assert_eq!(write(&file, &board, &state).unwrap(), None);
+        let (again, state) = read(&file);
+        assert_eq!((again, state), (board.clone(), FileState::Loaded));
+
+        fs::write(&file, "[[widget]\nnesmysl").unwrap();
+        let (shown, state) = read(&file);
+        assert_eq!(shown, default_home());
+        assert!(matches!(state, FileState::Corrupt(_)));
+        let backup = write(&file, &shown, &state).unwrap().unwrap();
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "[[widget]\nnesmysl");
+        assert_eq!(read(&file).1, FileState::Loaded);
+        // Druhá odložená kopie nepřepíše první.
+        fs::write(&file, "x = ").unwrap();
+        let second = write(&file, &shown, &read(&file).1).unwrap().unwrap();
+        assert_ne!(second, backup);
+        assert!(backup.exists() && second.exists());
+    }
+
+    #[test]
+    fn boards_are_listed_with_home_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = crate::Vault::open(dir.path()).unwrap();
+        assert_eq!(list(&vault), [(HOME.to_owned(), "Domů".to_owned())]);
+        let board = Dashboard::empty("Práce");
+        write(&path(&vault, "prace"), &board, &FileState::Missing).unwrap();
+        fs::write(path(&vault, "rozbita"), "x = ").unwrap();
+        assert_eq!(
+            list(&vault),
+            [
+                (HOME.to_owned(), "Domů".to_owned()),
+                ("prace".to_owned(), "Práce".to_owned()),
+                ("rozbita".to_owned(), "rozbita".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn size_labels_use_czech_plurals() {
+        assert_eq!(size_label(4, 3), "4 sloupce × 3 řádky");
+        assert_eq!(size_label(1, 1), "1 sloupec × 1 řádek");
+        assert_eq!(size_label(12, 5), "12 sloupců × 5 řádků");
+    }
+
+    #[test]
+    fn the_sample_board_in_fixtures_has_every_kind_and_keeps_the_unknown_one() {
+        let text = include_str!("../../../fixtures/vault/.samar/dashboards/ukazka.toml");
+        let board = parse(text).unwrap();
+        assert_eq!(board.name, "Ukázka");
+        for info in &KINDS {
+            assert!(board.contains(info.kind), "{}", info.id);
+        }
+        let unknown: Vec<&Widget> = board
+            .widgets
+            .iter()
+            .filter(|w| w.known().is_none())
+            .collect();
+        assert_eq!(unknown.len(), 1);
+        // Nic se nepřekrývá a po zápisu a čtení je plocha stejná.
+        for (i, a) in board.widgets.iter().enumerate() {
+            for b in &board.widgets[i + 1..] {
+                assert!(!a.rect.overlaps(&b.rect), "{:?} × {:?}", a.rect, b.rect);
+            }
+        }
+        assert_eq!(parse(&board.to_toml()).unwrap(), board);
+    }
+}

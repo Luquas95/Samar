@@ -311,6 +311,24 @@ impl GraphState {
         self.camera.pan - self.drawn_pan
     }
 
+    /// Nechá rozložení ustálit hned (nejvýš `limit` kroků) a kameru nastaví na celý graf.
+    /// Widget plochy se pak nehýbe a nepotřebuje časovač.
+    pub fn settle(&mut self, limit: usize) {
+        let mut steps = 0;
+        while self.is_animating() && steps < limit {
+            self.layout.step();
+            steps += 1;
+        }
+        self.camera = Camera::fit(self.layout.positions(), self.canvas_size);
+        self.follow = true;
+        self.redraw();
+    }
+
+    /// Ukazuje graf něco (data přišla a výsledek není prázdný)?
+    pub fn has_nodes(&self) -> bool {
+        self.ready() && self.counts().0 > 0
+    }
+
     /// Jeden krok animace (volá se z časovače).
     pub fn tick(&mut self) {
         if self.is_animating() {
@@ -635,6 +653,8 @@ pub(crate) struct Interaction {
 struct GraphCanvas<'a> {
     state: &'a GraphState,
     palette: Palette,
+    /// Zpráva aplikace pro zprávu grafu (pohled Graf, nebo widget plochy).
+    route: fn(GraphMessage) -> Message,
 }
 
 impl GraphCanvas<'_> {
@@ -868,7 +888,8 @@ impl canvas::Program<Message> for GraphCanvas<'_> {
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Message>> {
         let size = bounds.size();
-        let publish = |m: GraphMessage| Some(canvas::Action::publish(Message::Graph(m)));
+        let route = self.route;
+        let publish = |m: GraphMessage| Some(canvas::Action::publish(route(m)));
         let radar = self.state.mode == Mode::Radar;
         if size != self.state.canvas_size {
             return publish(GraphMessage::CanvasSize(size));
@@ -890,7 +911,7 @@ impl canvas::Program<Message> for GraphCanvas<'_> {
                 }
                 let hover = self.hit(at, size);
                 (hover != self.state.hover)
-                    .then(|| canvas::Action::publish(Message::Graph(GraphMessage::Hover(hover))))
+                    .then(|| canvas::Action::publish(route(GraphMessage::Hover(hover))))
             }
             canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let at = cursor.position_in(bounds)?;
@@ -1073,6 +1094,34 @@ impl Samar {
                 .is_some_and(|w| w.tabs().active_path() == Some(GRAPH_VIEW))
     }
 
+    /// Plátno grafu `state` v barvách tématu; zprávy plátna jdou přes `route` (pohled Graf,
+    /// widget plochy Domů).
+    pub(crate) fn graph_canvas<'a>(
+        &self,
+        state: &'a GraphState,
+        route: fn(GraphMessage) -> Message,
+    ) -> Element<'a, Message> {
+        let colors = &self.theme.colors;
+        let palette = Palette {
+            node: style::color(colors.fg),
+            line: style::color(colors.border),
+            text: style::color(colors.fg),
+            accent: style::color(colors.accent),
+            muted: style::color(colors.muted),
+        };
+        Shifted::new(
+            state.pan_offset(),
+            canvas::Canvas::new(GraphCanvas {
+                state,
+                palette,
+                route,
+            })
+            .width(Length::Fill)
+            .height(Length::Fill),
+        )
+        .into()
+    }
+
     pub(crate) fn graph_view(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
         if !self.module_on(super::modules::GRAPH) {
@@ -1179,13 +1228,6 @@ impl Samar {
         } else {
             format!("{nodes} poznámek, {edges} odkazů")
         };
-        let palette = Palette {
-            node: style::color(colors.fg),
-            line: style::color(colors.border),
-            text: style::color(colors.fg),
-            accent: style::color(colors.accent),
-            muted: style::color(colors.muted),
-        };
         let body: Element<'_, Message> = if !state.ready() {
             self.label("Načítám graf…", colors.muted)
         } else if state.counts().0 == 0 {
@@ -1196,13 +1238,7 @@ impl Samar {
             };
             self.label(hint, colors.muted)
         } else {
-            Shifted::new(
-                state.pan_offset(),
-                canvas::Canvas::new(GraphCanvas { state, palette })
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-            )
-            .into()
+            self.graph_canvas(state, Message::Graph)
         };
         // V úzkém panelu se lišty zalomí po celých prvcích, ne uprostřed popisku.
         container(
