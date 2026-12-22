@@ -978,7 +978,13 @@ impl Samar {
                 Message::OtherCloseTab(index)
             })
             .style(move |_, status| style::flat_button(&theme, false, status));
-            let close = self.with_tip(close, "Zavřít tab (Ctrl+W)".to_owned());
+            // Zkratka zavře aktivní tab, proto ji bublina ukáže jen u něj (z mapy kláves).
+            let close_tip = if is_active && active {
+                keys::tip(&self.keymap, "Zavřít tab", "close-tab")
+            } else {
+                "Zavřít tab".to_owned()
+            };
+            let close = self.with_tip(close, close_tip);
             // Celá cesta v tooltipu rozliší stejně pojmenované taby; pohled aplikace má popis
             // místo cesty (UX-31).
             let tip = if crate::workspace::is_view(path) {
@@ -1046,13 +1052,19 @@ impl Samar {
         let part = |message: String, color: Color| -> Element<'_, Message> {
             text(message).font(font).size(size).color(color).into()
         };
-        let action = |label: &str, resolution: Resolution| -> Element<'_, Message> {
+        let action = |label: &str, resolution: Resolution, tip: &str| -> Element<'_, Message> {
             let theme = self.theme.clone();
-            button(text(label.to_owned()).font(font).size(size))
-                .padding(0)
-                .on_press(Message::Resolve(resolution))
-                .style(move |_, status| style::flat_button(&theme, true, status))
-                .into()
+            self.with_tip(
+                button(text(label.to_owned()).font(font).size(size))
+                    .padding(0)
+                    .on_press(Message::Resolve(resolution))
+                    .style(move |_, status| style::flat_button(&theme, true, status)),
+                tip.to_owned(),
+            )
+        };
+        // Údaj stavového řádku s bublinou, která ho vysvětlí (ADR 0056).
+        let tipped = |message: String, color: Color, tip: String| -> Element<'_, Message> {
+            self.with_tip(text(message).font(font).size(size).color(color), tip)
         };
 
         let cursor = self.editor.editor().cursor();
@@ -1061,13 +1073,15 @@ impl Samar {
         if self.workspace.is_some() {
             let theme = self.theme.clone();
             items.push(
-                button(text("Příkazy").font(font).size(size))
-                    .padding(0)
-                    .on_press(Message::OpenOverlay(
-                        crate::app::palette::OverlayKind::Palette,
-                    ))
-                    .style(move |_, status| style::flat_button(&theme, true, status))
-                    .into(),
+                self.with_tip(
+                    button(text("Příkazy").font(font).size(size))
+                        .padding(0)
+                        .on_press(Message::OpenOverlay(
+                            crate::app::palette::OverlayKind::Palette,
+                        ))
+                        .style(move |_, status| style::flat_button(&theme, true, status)),
+                    keys::tip(&self.keymap, "Paleta příkazů", "command-palette"),
+                ),
             );
         }
         // Údaje o kurzoru a počet slov jen u otevřené poznámky, ne na Domů, v grafu ani
@@ -1085,7 +1099,11 @@ impl Samar {
                 format!("Řádek {}, sloupec {}", cursor.line + 1, cursor.column + 1),
             ));
             if let Some(count) = self.word_count_text() {
-                items.push(part(count, style::color(colors.muted)));
+                items.push(tipped(
+                    count,
+                    style::color(colors.muted),
+                    "Počet slov a znaků poznámky (s výběrem jen výběru)".to_owned(),
+                ));
             }
         }
 
@@ -1098,15 +1116,27 @@ impl Samar {
                                 "Soubor se změnil na disku, neukládám.".into(),
                                 style::color(colors.warning),
                             ));
-                            items.push(action("Načíst z disku", Resolution::LoadFromDisk));
-                            items.push(action("Přepsat disk", Resolution::OverwriteDisk));
+                            items.push(action(
+                                "Načíst z disku",
+                                Resolution::LoadFromDisk,
+                                "Zahodit změny v editoru a načíst soubor z disku",
+                            ));
+                            items.push(action(
+                                "Přepsat disk",
+                                Resolution::OverwriteDisk,
+                                "Uložit text z editoru přes změněný soubor na disku",
+                            ));
                         }
                         Some(Problem::Conflict(Conflict::Deleted)) => {
                             items.push(part(
                                 "Soubor byl na disku smazán.".into(),
                                 style::color(colors.warning),
                             ));
-                            items.push(action("Uložit znovu", Resolution::OverwriteDisk));
+                            items.push(action(
+                                "Uložit znovu",
+                                Resolution::OverwriteDisk,
+                                "Znovu vytvořit smazaný soubor s textem z editoru",
+                            ));
                         }
                         Some(Problem::Failed(error)) => {
                             items.push(part(
@@ -1115,9 +1145,21 @@ impl Samar {
                             ));
                         }
                         None if workspace.is_dirty(&self.editor) => {
-                            items.push(part("● neuloženo".into(), style::color(colors.accent)));
+                            items.push(tipped(
+                                "● neuloženo".into(),
+                                style::color(colors.accent),
+                                keys::tip(
+                                    &self.keymap,
+                                    "Změny se za chvíli uloží samy; uložit hned",
+                                    "save",
+                                ),
+                            ));
                         }
-                        None => items.push(part("uloženo".into(), style::color(colors.muted))),
+                        None => items.push(tipped(
+                            "uloženo".into(),
+                            style::color(colors.muted),
+                            "Poznámka je uložená na disku".to_owned(),
+                        )),
                     }
                 }
             }
@@ -1136,9 +1178,10 @@ impl Samar {
                 format!("Indexuji {}/{}", progress.done, progress.total),
                 style::color(colors.muted),
             )),
-            IndexStatus::Ready(count) => items.push(part(
+            IndexStatus::Ready(count) => items.push(tipped(
                 format!("Index: {count} poznámek"),
                 style::color(colors.muted),
+                "Index pro hledání, odkazy a úkoly je aktuální".to_owned(),
             )),
             IndexStatus::Failed(error) => items.push(part(
                 format!("Index selhal: {error}"),

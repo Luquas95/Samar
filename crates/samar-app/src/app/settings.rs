@@ -1173,10 +1173,13 @@ impl Samar {
                     .size(style::small_size(size))
                     .color(style::color(colors.fg)),
                 editor,
-                self.link_small(
-                    "Uložit",
-                    true,
-                    Message::Settings(SettingsMessage::BlockSave(key))
+                self.with_tip(
+                    self.link_small(
+                        "Uložit",
+                        true,
+                        Message::Settings(SettingsMessage::BlockSave(key))
+                    ),
+                    format!("Zkontrolovat a uložit seznam {key}"),
                 ),
             ]
             .spacing(4);
@@ -1218,13 +1221,18 @@ impl Samar {
         if let Some(theme) = &self.theme_path {
             body = body.push(self.label(format!("Téma: {}", theme.display()), colors.muted));
         }
-        body = body.push(self.link_small(
-            "Přehled klávesových zkratek",
-            false,
-            Message::Settings(SettingsMessage::Section("keys")),
+        body = body.push(self.with_tip(
+            self.link_small(
+                "Přehled klávesových zkratek",
+                false,
+                Message::Settings(SettingsMessage::Section("keys")),
+            ),
+            keys::tip(&self.keymap, "Otevřít oddíl Zkratky", "help-shortcuts"),
         ));
-        body =
-            body.push(self.link_small("Uživatelská příručka (README)", false, Message::OpenHelp));
+        body = body.push(self.with_tip(
+            self.link_small("Uživatelská příručka (README)", false, Message::OpenHelp),
+            keys::tip(&self.keymap, "Otevřít uživatelskou příručku", "user-guide"),
+        ));
         body.into()
     }
 
@@ -1252,15 +1260,20 @@ impl Samar {
             };
             let action: &'static str = action;
             let shown = window.key_drafts.get(action).cloned().unwrap_or(current);
+            let name = self.action_label(action);
+            let field = text_input("bez zkratky", &shown)
+                .font(self.ui_font.font)
+                .size(size)
+                .padding([2, 6])
+                .width(Length::Fixed(170.0))
+                .on_input(move |v| msg(SettingsMessage::KeyDraft(action, v)))
+                .on_submit(msg(SettingsMessage::KeyCommit(action)));
             let mut line = row![
-                container(self.label(self.action_label(action), colors.fg)).width(Length::Fill),
-                text_input("bez zkratky", &shown)
-                    .font(self.ui_font.font)
-                    .size(size)
-                    .padding([2, 6])
-                    .width(Length::Fixed(170.0))
-                    .on_input(move |v| msg(SettingsMessage::KeyDraft(action, v)))
-                    .on_submit(msg(SettingsMessage::KeyCommit(action))),
+                container(self.label(name.clone(), colors.fg)).width(Length::Fill),
+                self.with_tip(
+                    field,
+                    format!("Zkratka akce „{name}“; uložit Enterem, prázdné pole ji odpojí"),
+                ),
             ]
             .spacing(10)
             .align_y(iced::Alignment::Center);
@@ -1280,7 +1293,16 @@ impl Samar {
             );
             let reset: Element<'_, Message> =
                 if lookup(&merged, &format!("keys.{action}")).is_some() {
-                    self.link_small("Výchozí", false, msg(SettingsMessage::KeyReset(action)))
+                    self.with_tip(
+                        self.link_small("Výchozí", false, msg(SettingsMessage::KeyReset(action))),
+                        format!(
+                            "Vrátit výchozí zkratku ({})",
+                            keys::DEFAULTS.iter().find(|(id, _)| *id == action).map_or(
+                                "bez zkratky",
+                                |(_, keys)| if keys.is_empty() { "bez zkratky" } else { keys }
+                            )
+                        ),
+                    )
                 } else {
                     Space::new().into()
                 };
@@ -1396,7 +1418,12 @@ impl Samar {
                     ..button::Style::default()
                 }
             });
-            tiles = tiles.push(tile);
+            let tip = if active {
+                format!("Téma {label} (používá se)")
+            } else {
+                format!("Použít téma {label}")
+            };
+            tiles = tiles.push(self.with_tip(tile, tip));
         }
         tiles.wrap().vertical_spacing(8).into()
     }

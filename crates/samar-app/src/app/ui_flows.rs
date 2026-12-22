@@ -691,6 +691,62 @@ fn a_broken_home_file_shows_the_default_and_is_kept_aside_on_edit() {
 }
 
 #[test]
+fn the_block_widget_shows_the_result_of_a_script_block_not_its_source() {
+    let (_dir, mut app) = home_in(&[
+        ("a.md", "A"),
+        (
+            "Skripty.md",
+            "# Skripty\n\n```samar-js\nui.text(\"Výsledek skriptu\")\n```\n",
+        ),
+    ]);
+    home(&mut app, HomeMessage::Edit(true));
+    home(&mut app, HomeMessage::Add(WidgetKind::Block));
+    let index = app.home.dashboard.widgets.len() - 1;
+    home(
+        &mut app,
+        HomeMessage::SetOption(index, "note", "Skripty".into()),
+    );
+    home(&mut app, HomeMessage::Edit(false));
+    let view = app
+        .home
+        .block_views
+        .get(&("Skripty.md".to_owned(), 1))
+        .expect("blok se kreslí editorem");
+    let results = view.scripts();
+    assert_eq!(results.len(), 1, "{results:?}");
+    let output = results.values().next().unwrap();
+    assert!(output.error.is_none(), "{output:?}");
+    assert!(
+        format!("{:?}", output.nodes).contains("Výsledek skriptu"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn the_chosen_startup_note_is_typed_next_to_the_choice() {
+    let (dir, mut app) = home_in(&[("a.md", "A"), ("Plán.md", "# Plán")]);
+    home(&mut app, HomeMessage::Edit(true));
+    assert!(!shows(
+        &app,
+        "Napište poznámku; bez ní se otevře plocha Domů."
+    ));
+    home(&mut app, HomeMessage::Startup("note"));
+    assert!(shows(
+        &app,
+        "Napište poznámku; bez ní se otevře plocha Domů."
+    ));
+    home(&mut app, HomeMessage::Homepage("Plá".into()));
+    assert!(shows(&app, "Taková poznámka není; otevře se plocha Domů."));
+    home(&mut app, HomeMessage::Homepage("Plán".into()));
+    assert!(shows(&app, "Tahle poznámka se otevře při spuštění."));
+    let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
+    assert!(
+        config.contains("startup = \"note\"") && config.contains("homepage = \"Plán\""),
+        "{config}"
+    );
+}
+
+#[test]
 fn unknown_widgets_stay_in_the_file() {
     let file = "name = \"Domů\"\n[[widget]]\nkind = \"pocasi\"\nx = 0\ny = 0\nw = 4\nh = 2\n\
                 [widget.options]\nmesto = \"Brno\"\n";
@@ -848,10 +904,24 @@ fn the_section_icons_wrap_instead_of_being_cut_off_in_a_narrow_panel() {
         }));
         // Šířka levého panelu (nejmenší je 120 px, `MIN_PANEL_WIDTH`).
         let panel = (WINDOW.width * ratio).max(120.0);
-        // Řada ikon sekcí je nad hlavičkou vaultu (ta má vlastní dvě ikony).
+        // Řada ikon sekcí je nad hlavičkou vaultu (ta má vlastní dvě ikony). V úzkém panelu
+        // je název vaultu zkrácený na „začátek…“.
         let header = {
             let mut ui = Simulator::with_size(Settings::default(), WINDOW, app.view());
-            ui.find(text(&vault)).unwrap().bounds().y
+            ui.find(|candidate: Candidate<'_>| match candidate {
+                Candidate::Text { content, .. }
+                    if content == vault
+                        || content
+                            .strip_suffix('…')
+                            .is_some_and(|start| vault.starts_with(start)) =>
+                {
+                    Some(Target::from(candidate))
+                }
+                _ => None,
+            })
+            .unwrap()
+            .bounds()
+            .y
         };
         let row = icons_in(&app, WINDOW, panel, header);
         assert_eq!(row.len(), CELLS, "poměr {ratio}: {row:?}");

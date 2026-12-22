@@ -220,6 +220,7 @@ impl Samar {
     pub(super) fn rerun_scripts(&mut self) {
         self.scripts.results.clear();
         self.sync_scripts();
+        self.rerun_home_blocks();
     }
 
     /// Spočítá bloky `samar-js` otevřené poznámky, které ještě nemají výsledek, a předá výsledky

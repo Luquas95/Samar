@@ -1484,7 +1484,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
         _style: &renderer::Style,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
         // Bez zalamování je obsah posunutý doleva o vodorovný posun; posuvníky ne.
@@ -1498,7 +1498,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
             Point::new(bounds.x - super::state::CODE_TEXT_PAD, bounds.y),
             Size::new(bounds.width + super::state::CODE_TEXT_PAD, bounds.height),
         );
-        renderer.with_layer(decor_bounds, |renderer| {
+        // Vrstva ořezává jen na své meze, ne na meze rodiče: editor částečně mimo viditelnou
+        // část (výsledek bloku na ploše Domů pod okrajem rolování) se ořízne na `viewport`.
+        let visible = |rect: Rectangle| {
+            rect.intersection(viewport)
+                .unwrap_or(Rectangle::new(rect.position(), Size::ZERO))
+        };
+        renderer.with_layer(visible(decor_bounds), |renderer| {
             let found: Vec<(Rectangle, bool)> = self
                 .state
                 .highlight_rects()
@@ -1616,7 +1622,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 self.draw_decor(renderer, decor, bounds, offset);
             }
             for part in parts {
-                renderer.with_layer(bounds, |renderer| {
+                renderer.with_layer(visible(bounds), |renderer| {
                     for decor in part {
                         self.draw_decor(renderer, decor, bounds, offset);
                     }

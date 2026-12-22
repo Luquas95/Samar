@@ -3,6 +3,8 @@
 //! strom prvků: každá ikona ovládacího prvku (`icons::glyph`, značka `ICON_ID`) a každé
 //! tlačítko jen se symbolem (×, ▲, +…) musí ležet uvnitř prvku s bublinou (značka
 //! `BUBBLE_ID`). Ozdobné ikony vedle viditelného popisku se kreslí přes `icons::decor`.
+//! Ovládací prvek každé volby v Nastavení (značka `OPTION_CONTROL`: přepínač, segmenty,
+//! výběr, krokování, barevné tečky, pole) musí mít bublinu také, i když má text.
 
 use std::sync::{Arc, Mutex};
 
@@ -11,6 +13,12 @@ use iced::{Rectangle, Settings, Size};
 use iced_test::Simulator;
 use iced_test::selector::{Candidate, Target};
 
+use samar_core::dashboard::KINDS;
+use samar_core::settings::{Kind, Value};
+
+use super::home::HomeMessage;
+use super::settings::{ALL_MODULES, SAMAR_SECTIONS, SettingsMessage};
+use super::settings_view::OPTION_CONTROL;
 use super::tests::{app, vault_dir};
 use super::{Message, Samar, palette};
 use crate::bubble::BUBBLE_ID;
@@ -25,6 +33,8 @@ enum Seen {
     Icon(Rectangle),
     /// Text jen ze symbolů (ikona napsaná znakem).
     Symbol(String, Rectangle),
+    /// Ovládací prvek volby v Nastavení.
+    Control(Rectangle),
 }
 
 /// Je text jen symbolem (žádné písmeno ani číslice), tedy ikonou bez popisku?
@@ -47,6 +57,7 @@ fn missing_in(element: iced::Element<'_, Message>) -> Vec<String> {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let bubble = Id::new(BUBBLE_ID);
     let icon = Id::new(ICON_ID);
+    let control = Id::new(OPTION_CONTROL);
     {
         let seen = Arc::clone(&seen);
         let mut ui = Simulator::with_size(Settings::default(), WINDOW, element);
@@ -62,6 +73,11 @@ fn missing_in(element: iced::Element<'_, Message>) -> Vec<String> {
                     bounds,
                     ..
                 } if *id == icon => Some(Seen::Icon(bounds)),
+                Candidate::Container {
+                    id: Some(id),
+                    bounds,
+                    ..
+                } if *id == control => Some(Seen::Control(bounds)),
                 Candidate::Text {
                     content, bounds, ..
                 } if symbol_only(content) => Some(Seen::Symbol(content.to_owned(), bounds)),
@@ -94,11 +110,24 @@ fn missing_in(element: iced::Element<'_, Message>) -> Vec<String> {
                 && r.y + r.height <= b.y + b.height + 0.5
         })
     };
+    // Ovládací prvek volby má bublinu kolem sebe, nebo (segmenty, krokování) uvnitř.
+    let tipped = |r: &Rectangle| {
+        covered(r)
+            || bubbles.iter().any(|b| {
+                b.x >= r.x - 0.5
+                    && b.y >= r.y - 0.5
+                    && b.x + b.width <= r.x + r.width + 0.5
+                    && b.y + b.height <= r.y + r.height + 0.5
+            })
+    };
     seen.iter()
         .filter_map(|s| match s {
             Seen::Icon(r) if !covered(r) => Some(format!("ikona na {:?}", (r.x, r.y))),
             Seen::Symbol(text, r) if !covered(r) => {
                 Some(format!("symbol „{text}“ na {:?}", (r.x, r.y)))
+            }
+            Seen::Control(r) if !tipped(r) => {
+                Some(format!("ovládací prvek volby na {:?}", (r.x, r.y)))
             }
             _ => None,
         })
@@ -149,6 +178,92 @@ fn every_icon_control_has_a_tip() {
 }
 
 #[test]
+fn every_home_control_has_a_tip_also_in_edit_mode() {
+    let dir = vault_dir(&[
+        (
+            "Základy.md",
+            "# Základy\n\n## Oddíl\n\nText.\n\n- [ ] úkol\n",
+        ),
+        ("Odkaz.md", "Odkaz [[Základy]]"),
+    ]);
+    let mut app = app();
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    let _ = app.update(Message::OpenHome);
+    assert_all_tipped(&app, "Domů");
+    let _ = app.update(Message::Home(HomeMessage::Edit(true)));
+    assert_all_tipped(&app, "Domů v režimu úprav");
+    // Každý druh widgetu na ploše, pak nastavení (ozubené kolo) každého z nich.
+    for info in KINDS {
+        let _ = app.update(Message::Home(HomeMessage::Add(info.kind)));
+    }
+    app.home.gear = None;
+    assert_all_tipped(&app, "Domů se všemi widgety");
+    for index in 0..app.home.dashboard.widgets.len() {
+        let _ = app.update(Message::Home(HomeMessage::Gear(index)));
+        let kind = app.home.dashboard.widgets[index].kind.clone();
+        assert_all_tipped(&app, &format!("nastavení widgetu {kind}"));
+        app.home.gear = None;
+    }
+    let _ = app.update(Message::Home(HomeMessage::Edit(false)));
+    assert_all_tipped(&app, "Domů se všemi widgety mimo úpravy");
+}
+
+#[test]
+fn every_settings_control_has_a_tip_in_every_section() {
+    let dir = vault_dir(&[("a.md", "A")]);
+    let mut app = app();
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    let _ = app.update(Message::OpenSettings);
+    // Změněná volba ukáže „Vrátit výchozí“; ten musí mít bublinu také.
+    let changed = app
+        .schema()
+        .into_iter()
+        .find(|s| s.section == "editor" && matches!(s.kind, Kind::Bool));
+    if let Some(setting) = changed {
+        let flipped = Value::Bool(setting.default != Value::Bool(true));
+        let _ = app.update(Message::Settings(SettingsMessage::Set(
+            setting.key,
+            flipped,
+        )));
+    }
+    let mut sections: Vec<&'static str> = SAMAR_SECTIONS.iter().map(|(id, ..)| *id).collect();
+    sections.extend(app.modules.manifests().map(|m| m.id));
+    sections.push(ALL_MODULES);
+    let mut controls = 0;
+    for section in sections {
+        let _ = app.update(Message::Settings(SettingsMessage::Section(section)));
+        assert_all_tipped(&app, &format!("Nastavení → {section}"));
+        controls += count_controls(&app);
+    }
+    // Kontrola opravdu prošla volby (značka obalu prvku se nevytratila).
+    assert!(controls > 20, "{controls}");
+    let _ = app.update(Message::Settings(SettingsMessage::Search("barva".into())));
+    assert_all_tipped(&app, "hledání v Nastavení");
+}
+
+/// Počet ovládacích prvků voleb na obrazovce.
+fn count_controls(app: &Samar) -> usize {
+    let count = Arc::new(Mutex::new(0usize));
+    let control = Id::new(OPTION_CONTROL);
+    {
+        let count = Arc::clone(&count);
+        let mut ui = Simulator::with_size(Settings::default(), WINDOW, app.view());
+        let _ = ui.find(move |candidate: Candidate<'_>| -> Option<Target> {
+            if matches!(candidate, Candidate::Container { id: Some(id), .. } if *id == control) {
+                *count
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+            }
+            None
+        });
+    }
+    let total = count
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *total
+}
+
+#[test]
 fn the_audit_catches_an_icon_without_a_tip() {
     // Kontrola sama: ikona bez bubliny se najde, ikona v bublině ani ozdobná ne.
     let app = app();
@@ -165,6 +280,18 @@ fn the_audit_catches_an_icon_without_a_tip() {
     ]
     .into();
     assert!(missing_in(decor).is_empty());
+    // Ovládací prvek volby bez bubliny se najde, s bublinou ne.
+    let bare_control = iced::widget::container(iced::widget::button(iced::widget::text("Zapnout")))
+        .id(Id::new(OPTION_CONTROL))
+        .into();
+    assert_eq!(missing_in(bare_control).len(), 1);
+    let tipped_control = iced::widget::container(app.with_tip(
+        iced::widget::button(iced::widget::text("Zapnout")),
+        "Zapnout volbu".to_owned(),
+    ))
+    .id(Id::new(OPTION_CONTROL))
+    .into();
+    assert!(missing_in(tipped_control).is_empty());
     assert!(symbol_only("×") && symbol_only("▲") && symbol_only("+"));
     assert!(!symbol_only("Aa") && !symbol_only("·") && !symbol_only("Koš"));
 }
