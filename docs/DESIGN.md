@@ -83,8 +83,29 @@ Efekty má zapnuté jen UFO; v `theme.toml` jdou zapnout nebo vypnout u každéh
 | `glow` | zelená záře kolem aktivní ikony sekce, hlavních tlačítek, bublin a zapnutých přepínačů | zůstane (statická) |
 | `breathe` | záře aktivní ikony pomalu „dýchá“ | vypnuto |
 | `beam` | tažný paprsek: krátký kužel světla pod ikonou sekce při najetí a při vysunutí panelu; zůstane v pásu řady ikon, na hlavičku vaultu, filtr ani strom nedosáhne | vypnuto |
-| `stars` | hvězdy blikající v prázdných plochách (domovský tab, okraje vedle sloupce textu poznámky s omezenou šířkou řádku, volné místo v levém a pravém panelu pod posledním řádkem); nikdy pod textem poznámky ani pod řádky panelů | zůstanou, neblikají |
-| `float` | talíř (malý u nadpisu Domů, velký v prázdném domovském tabu) se pomalu vznáší o 3 px nahoru a dolů, perioda 4,2 s; snímky jen když je vidět, asi 15 za sekundu | vypnuto (talíř stojí) |
+| `stars` | hvězdy blikající v prázdných plochách (plocha Domů, okraje vedle sloupce textu poznámky s omezenou šířkou řádku, volné místo v levém a pravém panelu pod posledním řádkem); nikdy pod textem poznámky ani pod řádky panelů | zůstanou, neblikají |
+| `float` | talíř (malý u data na ploše Domů, velký na prázdné ploše Domů) se pomalu vznáší o 3 px nahoru a dolů, perioda 4,2 s; snímky jen když je vidět, asi 15 za sekundu | vypnuto (talíř stojí) |
+
+## Plocha Domů (#297, ADR 0058)
+
+- Hlavička: datum velkým tučným písmem („Pondělí 21. prosince“, barva `heading`), pod ním
+  souhrn barvou `muted` („3 úkoly na dnešek · 2 poznámky upravené včera“). Vpravo pole
+  Hledat…, „Upravit plochu“ (obrys) a „Nová poznámka“ (plná `accent`, text `on_accent`, záře).
+- Dlaždice: `surface`, rámeček `border`, zaoblení 14 px (`RADIUS_TILE`), okraj 16 px. Hlavička
+  dlaždice: ikona druhu v zaobleném čtverci s 14% `accent`, název tučně, vpravo údaj (`muted`)
+  a ozubené kolo. Dlaždice se objeví krátkým vysunutím (`Appear`, s „Omezit animace“ bez pohybu).
+- Mřížka 12 sloupců, řádek 72 px, mezera 16 px (10 px v režimu úprav a v užším okně). Pod 720 px
+  plochy jsou widgety pod sebou na celou šířku.
+- Režim úprav: pruh nahoře s 10% `accent`, dlaždice s čárkovaným rámečkem `muted` (tažená plná
+  `accent` se září), úchyt v hlavičce, čtverečky v rozích (`accent` obrys), popisek
+  „4 sloupce × 3 řádky“ během změny velikosti, slabé pruhy sloupců a čárkované místo pro nový
+  widget pod posledním řádkem. Nabídka „Přidat widget“ je panel vpravo (300 px, `surface`)
+  se skupinami „Z MODULŮ“ a „VLASTNÍ OBSAH“ a stavem „Na ploše“ / „+“ / „Zapnout modul“.
+- Ilustrace UFO (`HomeHorizon`, `EmptyHome`) jen ve volném místě pod mřížkou, nikdy přes dlaždice.
+- Hlavička dlaždice se nezalomí: v úzké dlaždici zmizí nejdřív údaj vpravo a název se zkrátí
+  s výpustkou „…“; popisek velikosti („3 × 5“) zůstane na jednom řádku. Stejně řádky Nedávných:
+  nejdřív zmizí složka, název se zkrátí s výpustkou.
+- Na ploše Domů (a v ostatních tabech, které nejsou poznámka) lišta formátování není.
 
 ## Skin tématu (`[skin]`, #303)
 
@@ -107,10 +128,10 @@ a dvojnásobná hustota podle měřítka okna):
 | Místo (`ArtSlot`) | Obrázek | Kde |
 |---|---|---|
 | `PanelBottom` | `krajina-panel` | levý panel dole nad košem, na šířku panelu |
-| `HomeHorizon` | `krajina-pas` | domovský tab dole, na šířku tabu |
-| `HomeBadge` | `talir-maly` | vedle nadpisu Domů, výška řádku nadpisu |
+| `HomeHorizon` | `krajina-pas` | plocha Domů dole pod mřížkou, jen když pod ní zbude místo (mimo režim úprav) |
+| `HomeBadge` | `talir-maly` | vedle data v hlavičce plochy Domů, výška řádku nadpisu |
 | `SidePanel` | `lupa` | pravý panel pod obsahem, jen u poznámky |
-| `EmptyHome` | `talir` | domovský tab bez nedávných poznámek a záložek, skupina bez tabů |
+| `EmptyHome` | `talir` | plocha Domů bez widgetů, pod mřížkou |
 | `EmptySearch` | `lupa` | hledání a rychlé otevření bez výsledků |
 | `EmptyTrash` | `kos` | prázdný koš (ani historie smazaných poznámek) |
 
@@ -122,6 +143,36 @@ Pravidla:
 - Hýbe se jen talíř (efekt `float`, místa podle `Illustrations::floats`): v místě má rezervu
   na rozkmit, takže se kvůli pohybu nic neořízne ani neposune. „Omezit animace“ ilustrace
   nechá, talíř zastaví a hvězdy přestanou blikat.
+
+## Nastavení (#306)
+
+Nastavení zakryje celé okno a má tři sloupce:
+
+- **Navigace** v místě levého panelu (plocha `surface`, šířka panelu): nahoře stejná řada ikon
+  jako v panelu, pod ní pole „Hledat v nastavení…“ s lupou, skupina **SAMAR** (Obecné, Vzhled,
+  Plocha Domů, Editor, Soubory a vault, Zkratky, Seznamy, O aplikaci) a skupina
+  **MODULY · N Z M ZAPNUTO** (nadpisy skupin malými verzálkami barvou `muted`). Položka má
+  ikonu Lucide a název; aktivní má podbarvení `selection`, ikonu `accent` a text `heading`.
+  Modul má vpravo tečku stavu: zapnutý `accent` (u UFO se září), vypnutý `border`. Na konci
+  „Všechny moduly…“. Dole pod čarou zvýrazněná ikona Nastavení (zavře ho).
+- **Sloupec voleb** (nejvýš 820 px, okraj 32 px): nadpis oddílu tučně barvou `heading`, pod
+  ním „Změny se projeví hned. Nic se neukládá tlačítkem.“ barvou `muted`, vpravo segmentový
+  přepínač **tento vault / všechny vaulty**. Volby jsou řádky oddělené linkou `border`: vlevo
+  název (`heading`, řez Medium) a popis (`muted`, drobné písmo), vpravo prvek. Změněná volba
+  má pod popisem „Změněno oproti výchozí hodnotě.“ a vlevo od prvku odkaz **Vrátit výchozí**
+  barvou `accent`. Volba otevřená z hledání má podbarvení `selection` a rámeček `accent`.
+- **Živý náhled** (u Vzhledu a Editoru): nadpis ŽIVÝ NÁHLED a karta s ukázkovou poznámkou
+  (plocha `bg`, rámeček `border`, zaoblení 14 px), vykreslená editorem aplikace. Pod ní
+  písmo, velikost a šířka řádku.
+
+Prvky: přepínač s jezdcem (`accent`, jezdec `on_accent`), segmenty (aktivní plocha `accent`,
+text `on_accent`), výběr, krokování − číslo + (tlačítko na mezi je tlumené), barevné tečky
+(vybraná má rámeček `heading`) s polem pro #rrggbb, dlaždice témat. Podbarvení položek
+a segmentů se prolne, přepínač přejede a nový oddíl krátce dojede na místo; „Omezit animace“
+vše zastaví. Každý prvek bez popisku má bublinu (ADR 0056), název volby má v bublině klíč.
+
+Úzké okno: náhled se ukáže, jen když vedle něj zbude sloupci voleb aspoň 480 px; pod šířkou
+obsahu 540 px jde prvek pod název volby a „Vrátit výchozí“ pod popis. Nic se neořízne.
 
 ## Písmo a ikony
 

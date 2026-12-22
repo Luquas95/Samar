@@ -1091,6 +1091,9 @@ impl Samar {
 
     /// Odpověď indexu na fulltext; platí jen ta na poslední dotaz.
     pub(super) fn search_found(&mut self, id: u64, hits: Result<Vec<SearchHit>, String>) {
+        if self.home_search_found(id, &hits) {
+            return;
+        }
         let Some(overlay) = &mut self.overlay else {
             return;
         };

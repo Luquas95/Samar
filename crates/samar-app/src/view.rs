@@ -5,10 +5,8 @@ use iced::widget::{
 };
 use iced::{Background, Color, Element, Length};
 use samar_core::{Conflict, TreeEntry};
-use samar_theme::ArtSlot;
 
 use crate::app::{Area, IndexStatus, MenuItem, Message, Prompt, Samar, keys, tree};
-use crate::art::{Fit, Placed};
 use crate::editor_view;
 use crate::editor_view::EditorState;
 use crate::icons::{self, Icon};
@@ -26,7 +24,6 @@ fn tilde(path: &std::path::Path) -> String {
     }
 }
 
-/// Název poznámky bez složek a přípony.
 /// Název tabu: pohled aplikace svým názvem, poznámka bez složky a bez `.md`.
 pub(crate) fn tab_name(path: &str) -> &str {
     if path.is_empty() {
@@ -48,11 +45,6 @@ pub(crate) fn tab_name(path: &str) -> &str {
     }
 }
 
-fn note_name(path: &str) -> &str {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    name.strip_suffix(".md").unwrap_or(name)
-}
-
 /// Identifikátor lišty tabů aktivní skupiny (odrolování k aktivnímu tabu, UX-31).
 pub(crate) fn tab_bar_id() -> iced::widget::Id {
     iced::widget::Id::new("tab-bar")
@@ -66,14 +58,6 @@ impl Samar {
             Area::Editor => self.editor_area(),
             Area::RightPanel => self.right_panel(),
         }
-    }
-
-    fn padded<'a>(&self, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-        container(content)
-            .padding(12)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
     }
 
     pub(crate) fn label<'a>(
@@ -831,7 +815,7 @@ impl Samar {
     }
 
     /// Čísla řádků vlevo od editoru (`editor.line-numbers`), mimo režim čtení.
-    fn with_line_numbers<'a>(
+    pub(crate) fn with_line_numbers<'a>(
         &self,
         state: &'a EditorState,
         editor: Element<'a, Message>,
@@ -849,7 +833,11 @@ impl Samar {
 
     /// Barvy editoru z tématu; shody hledání jsou tlumeně žluté, aktuální plně barvou
     /// zvýraznění a písmo v ní je černé nebo bílé podle kontrastu (`SyntaxColors::text_on`, #281).
-    fn editor_colors(&self, text: samar_theme::Rgba, cursor: Color) -> editor_view::Colors {
+    pub(crate) fn editor_colors(
+        &self,
+        text: samar_theme::Rgba,
+        cursor: Color,
+    ) -> editor_view::Colors {
         let colors = &self.theme.colors;
         let tint = |rgba: samar_theme::Rgba, alpha: f32| Color {
             a: alpha,
@@ -885,113 +873,6 @@ impl Samar {
                 ..container::Style::default()
             })
             .into()
-    }
-
-    /// Domovský tab: hledání, nedávné poznámky a záložky. `no_tabs` = skupina bez tabů
-    /// (prázdný editor), kterou domovský tab zastupuje.
-    ///
-    /// Téma s ilustracemi (UFO) má u nadpisu malý talíř a dole obzor planety; bez nedávných
-    /// poznámek a záložek nebo bez tabů pod akcemi talíř unášející poznámku. Všechno jen ve
-    /// volném místě, obsahu se nic neubere.
-    fn home_view(&self, no_tabs: bool) -> Element<'_, Message> {
-        let colors = &self.theme.colors;
-        let size = self.theme.font.size;
-        let title = text("Domů")
-            .font(self.ui_font.font)
-            .size(size * 1.6)
-            .color(style::color(colors.accent));
-        // Talíř u nadpisu je vysoký jako řádek nadpisu, řádek se kvůli němu nezvětší.
-        let line = (size * 1.6 * 1.3).floor();
-        // Vznášející se talíř je o rozkmit menší, aby se i s ním vešel do řádku.
-        let float = self.art_float(ArtSlot::HomeBadge);
-        let swing = if float.is_some() {
-            2.0 * crate::art::FLOAT_AMPLITUDE
-        } else {
-            0.0
-        };
-        let badge = self.art(ArtSlot::HomeBadge).map(|art| Placed {
-            fit: Fit::Natural((line - swing) / art.natural_height()),
-            art,
-            align: iced::alignment::Horizontal::Left,
-            float,
-        });
-        let title: Element<'_, Message> = match badge {
-            Some(badge) => row![
-                title,
-                container(self.spare_art(Some(badge), None))
-                    .padding(iced::Padding {
-                        left: 16.0,
-                        ..iced::Padding::ZERO
-                    })
-                    .width(Length::Fill)
-                    .height(Length::Fixed(line)),
-            ]
-            .align_y(iced::Alignment::Center)
-            .into(),
-            None => title.into(),
-        };
-        let mut body = column![
-            title,
-            text_input("Hledat v poznámkách…", "")
-                .font(self.ui_font.font)
-                .size(size)
-                .on_input(Message::HomeSearch),
-        ]
-        .spacing(12)
-        .max_width(560);
-        let Some(workspace) = &self.workspace else {
-            return self.padded(body);
-        };
-        let empty = no_tabs || (workspace.recent().is_empty() && workspace.bookmarks().is_empty());
-        // Co jde dělat, i když ještě nic nedávného není (UX-03).
-        let mut actions = column![self.label("Začít", colors.muted)].spacing(2);
-        for (label, action) in [
-            ("Nová poznámka", "new-note"),
-            ("Otevřít poznámku", "quick-switcher"),
-            ("Hledat v poznámkách", "search"),
-            ("Paleta příkazů", "command-palette"),
-        ] {
-            if let Some(message) = keys::message(action) {
-                actions =
-                    actions.push(self.link(keys::tip(&self.keymap, label, action), false, message));
-            }
-        }
-        body = body.push(actions);
-        for (title, paths) in [
-            ("Nedávné", workspace.recent()),
-            ("Záložky", workspace.bookmarks()),
-        ] {
-            if paths.is_empty() {
-                continue;
-            }
-            let mut list = column![self.label(title, colors.muted)].spacing(2);
-            for path in paths.iter().take(10) {
-                list = list.push(self.link(
-                    note_name(path).to_owned(),
-                    false,
-                    Message::OpenNote(path.clone()),
-                ));
-            }
-            body = body.push(list);
-        }
-        let saucer = empty
-            .then(|| {
-                self.placed(
-                    ArtSlot::EmptyHome,
-                    Fit::Natural(1.0),
-                    iced::alignment::Horizontal::Center,
-                )
-            })
-            .flatten();
-        let horizon = self.placed(
-            ArtSlot::HomeHorizon,
-            Fit::Width { max: 1584.0 },
-            iced::alignment::Horizontal::Center,
-        );
-        if saucer.is_none() && horizon.is_none() {
-            return body.into();
-        }
-        column![body, self.spare_art(saucer, horizon)].into()
     }
 
     /// Lišta tabů s tlačítky historie zpět a vpřed; bez otevřeného vaultu a tabů je prázdná.

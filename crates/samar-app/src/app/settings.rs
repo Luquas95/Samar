@@ -1,40 +1,51 @@
-//! Okno Nastavení (Ctrl+,, ADR 0010): generuje se ze schématu voleb jádra a zapnutých modulů.
+//! Nastavení (Ctrl+,, ADR 0010): generuje se ze schématu voleb jádra a zapnutých modulů.
 //!
-//! Sekce Obecné, Editor, Vzhled, Zkratky, Moduly, Šablony, Soubory, Seznamy, O aplikaci a sekce
-//! zapnutých modulů, které mají volby. Hledání prochází popisky, popisy a klíče všech voleb.
+//! Rozložení z issue #306 (`settings_view.rs`): levý panel je navigace nastavení (skupina
+//! Samar s pevnými oddíly a skupina Moduly s oddílem každého modulu, který má volby, a přehledem
+//! „Všechny moduly…“), uprostřed řádky voleb vygenerované ze schématu a vpravo živý náhled.
+//! Hledání prochází popisky, popisy a klíče všech voleb a výsledek vede na volbu.
 //! Změna se hned zapíše do `config.toml` (vaultu, nebo globálního) přes `toml_edit`
-//! a konfigurace se přenačte; „Výchozí“ volbu ze souboru odebere. Zkratky mají vlastní editor
-//! s detekcí kolizí, moduly přepínače s popisem a závislostmi, Seznamy (`BLOCKS`) upravují
-//! seznamové volby jako text TOML.
+//! a konfigurace se přenačte; „Vrátit výchozí“ volbu ze souboru odebere. Zkratky mají vlastní
+//! editor s detekcí kolizí, moduly přepínače s popisem a závislostmi, Seznamy (`BLOCKS`)
+//! upravují seznamové volby jako text TOML.
 
 use std::collections::{BTreeMap, HashMap};
 
-use iced::widget::{
-    Space, button, column, container, mouse_area, pick_list, row, scrollable, text, text_input,
-};
-use iced::{Element, Length};
+use iced::widget::{Space, button, column, container, row, text, text_input};
+use iced::{Element, Length, Task};
 use samar_core::Shortcut;
 use samar_core::settings::{Kind, Setting, Source, Value, lookup, validate, write_value};
 
 use super::modules::ModuleToggle;
 use super::{Message, Samar, keys};
+use crate::editor_view::{Action, EditorState};
+use crate::icons::Icon;
 use crate::style;
 
 /// Předpona voleb, které se zapisují do `theme.toml` místo `config.toml`.
-const THEME_PREFIX: &str = "theme.";
+pub(super) const THEME_PREFIX: &str = "theme.";
 
-/// Pevné sekce okna (id, název).
-const SECTIONS: [(&str, &str); 9] = [
-    ("general", "Obecné"),
-    ("editor", "Editor"),
-    ("appearance", "Vzhled"),
-    ("keys", "Zkratky"),
-    ("modules", "Moduly"),
-    ("templates", "Šablony"),
-    ("files", "Soubory"),
-    ("lists", "Seznamy"),
-    ("about", "O aplikaci"),
+/// Oddíl s přehledem všech modulů („Všechny moduly…“).
+pub(super) const ALL_MODULES: &str = "modules";
+
+/// Oddíly skupiny Samar v navigaci (id, název, ikona). Volby mají id oddílu v `Setting::section`;
+/// moduly mají oddíl se svým id.
+pub(super) const SAMAR_SECTIONS: [(&str, &str, Icon); 8] = [
+    ("general", "Obecné", Icon::Sliders),
+    ("appearance", "Vzhled", Icon::Palette),
+    ("home", "Plocha Domů", Icon::LayoutGrid),
+    ("editor", "Editor", Icon::PenLine),
+    ("files", "Soubory a vault", Icon::FolderCog),
+    ("keys", "Zkratky", Icon::Keyboard),
+    ("lists", "Seznamy", Icon::List),
+    ("about", "O aplikaci", Icon::Info),
 ];
+
+/// Oddíly, u kterých má smysl živý náhled poznámky.
+pub(super) const PREVIEW_SECTIONS: [&str; 2] = ["appearance", "editor"];
+
+/// Ukázková poznámka živého náhledu: nadpis, odstavec, podnadpis, odrážky a úkoly.
+pub(super) const PREVIEW_NOTE: &str = "# Základy\n\nSamar ukládá poznámky jako obyčejné soubory Markdown. Tahle poznámka ukazuje základní zápis: nadpisy, ==zvýraznění==, **tučné písmo**, seznamy a #štítky.\n\n## Seznamy\n\n- odrážka\n- odrážka s *formátováním*\n- [x] Fáze 0: základy\n- [ ] Projít šablony denních poznámek\n";
 
 /// Volby se seznamem položek, které se upravují jako TOML: klíč, název a popis s ukázkou.
 pub(crate) const BLOCKS: &[(&str, &str, &str)] = &[
@@ -127,11 +138,12 @@ pub(crate) fn line_numbers_setting() -> Setting {
 pub(crate) fn core_schema() -> Vec<Setting> {
     let mut schema = vec![
         super::restore::restore_setting(),
+        super::home::startup_setting(),
         Setting {
             key: "homepage",
-            section: "general",
-            label: "Domovská poznámka",
-            description: "Poznámka otevřená při startu (cesta od kořene vaultu, .md lze vynechat).",
+            section: "home",
+            label: "Vybraná poznámka",
+            description: "Poznámka pro „Při spuštění otevřít: Vybraná poznámka“ (cesta od kořene vaultu, .md lze vynechat). Starší vault bez volby výše ji otevře při startu, je-li vyplněná.",
             kind: Kind::Text,
             default: Value::Text(String::new()),
         },
@@ -345,26 +357,62 @@ pub(crate) enum SettingsMessage {
     /// Nahrát zkratku akce stiskem (UX-06).
     KeyRecord(&'static str),
     Module(&'static str, bool),
+    /// Enter v poli hledání: přejde na první výsledek.
+    SearchSubmit,
+    /// Přejde na oddíl volby `key` a zvýrazní ji (výsledek hledání).
+    Goto(&'static str),
+    /// Předchozí (`-1`) nebo další (`1`) oddíl navigace (šipky).
+    MoveSection(i8),
+    /// Krok číselné volby o `i64` (tlačítka − a +).
+    Step(&'static str, i64),
+    /// Akce widgetu živého náhledu (změna velikosti, posun); úpravy textu se ignorují.
+    Preview(Action),
+    /// Malé okno (telefon): ukázat seznam oddílů místo voleb.
+    ShowNav,
 }
 
 /// Stav otevřeného okna.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct SettingsWindow {
-    section: &'static str,
-    search: String,
-    scope: Scope,
-    drafts: HashMap<&'static str, String>,
-    errors: HashMap<&'static str, String>,
-    key_drafts: HashMap<&'static str, String>,
+    pub(super) section: &'static str,
+    pub(super) search: String,
+    pub(super) scope: Scope,
+    pub(super) drafts: HashMap<&'static str, String>,
+    pub(super) errors: HashMap<&'static str, String>,
+    pub(super) key_drafts: HashMap<&'static str, String>,
     /// Akce, jejíž zkratka se právě nahrává stiskem.
-    recording: Option<&'static str>,
+    pub(super) recording: Option<&'static str>,
+    /// Volba zvýrazněná po přechodu z výsledku hledání.
+    pub(super) focus: Option<&'static str>,
+    /// Posun obsahu oddílu (zlomek) k zvýrazněné volbě, provede se po překreslení.
+    scroll: Option<f32>,
+    /// Malé okno (telefon): místo voleb je vidět seznam oddílů.
+    pub(super) nav_open: bool,
+    /// Živý náhled: ukázková poznámka v editoru aplikace (režim čtení nebo zdroj).
+    pub(super) preview: Option<EditorState>,
+    /// Písmo a velikost, se kterými náhled vznikl (při změně se postaví znovu).
+    preview_font: Option<(iced::Font, f32)>,
+}
+
+/// Výsledky hledání v Nastavení.
+#[derive(Debug, Default)]
+pub(super) struct SearchHits {
+    pub(super) settings: Vec<Setting>,
+    pub(super) modules: Vec<&'static str>,
+    pub(super) sections: Vec<&'static str>,
+}
+
+impl SearchHits {
+    pub(super) fn is_empty(&self) -> bool {
+        self.settings.is_empty() && self.modules.is_empty() && self.sections.is_empty()
+    }
 }
 
 /// Volba pro pick_list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ChoiceItem {
-    value: &'static str,
-    label: &'static str,
+    pub(super) value: &'static str,
+    pub(super) label: &'static str,
 }
 
 /// Šířka odkazů „Nahrát“ a „Výchozí“ za polem zkratky.
@@ -384,20 +432,230 @@ impl Samar {
         schema
     }
 
-    pub(super) fn open_settings(&mut self) -> iced::Task<Message> {
+    pub(super) fn open_settings(&mut self) -> Task<Message> {
         self.overlay = None;
         self.task_dialog = None;
-        self.settings = Some(SettingsWindow {
-            section: "general",
-            scope: if self.workspace.is_some() {
-                Scope::Vault
-            } else {
-                Scope::Global
-            },
-            ..SettingsWindow::default()
-        });
+        // Otevřené Nastavení si nechá oddíl a rozepsané hodnoty (ikona Moduly, Ctrl+,).
+        if self.settings.is_none() {
+            self.settings = Some(SettingsWindow {
+                section: "general",
+                scope: if self.workspace.is_some() {
+                    Scope::Vault
+                } else {
+                    Scope::Global
+                },
+                nav_open: true,
+                ..SettingsWindow::default()
+            });
+        }
         self.editor.set_suspended(true);
         iced::widget::operation::focus(search_id())
+    }
+
+    /// Zavře Nastavení a vrátí klávesnici editoru.
+    pub(super) fn close_settings(&mut self) {
+        if self.settings.take().is_some() {
+            self.editor.request_focus();
+        }
+    }
+
+    /// Mají šipky přepínat oddíly Nastavení? Jen bez dialogu, nabídky a rozepsaného hledání.
+    pub(super) fn settings_navigable(&self) -> bool {
+        self.settings
+            .as_ref()
+            .is_some_and(|window| window.search.trim().is_empty() && window.recording.is_none())
+            && self.overlay.is_none()
+            && self.prompt.is_none()
+            && self.menu.is_none()
+            && self.editor_menu.is_none()
+    }
+
+    /// Tab a Shift+Tab v Nastavení: fokus na další nebo předchozí pole (hledání, čísla, texty).
+    /// Bez otevřeného Nastavení, s dialogem nebo při záznamu zkratky nic nedělá.
+    pub(super) fn settings_tab(
+        &self,
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+    ) -> Option<Task<Message>> {
+        use iced::keyboard::Key;
+        use iced::keyboard::key::Named;
+        let open = self
+            .settings
+            .as_ref()
+            .is_some_and(|window| window.recording.is_none())
+            && self.overlay.is_none()
+            && self.prompt.is_none()
+            && self.menu.is_none()
+            && self.editor_menu.is_none();
+        if !open || !matches!(key, Key::Named(Named::Tab)) || modifiers.command() || modifiers.alt()
+        {
+            return None;
+        }
+        Some(if modifiers.shift() {
+            iced::widget::operation::focus_previous()
+        } else {
+            iced::widget::operation::focus_next()
+        })
+    }
+
+    /// Moduly, které mají v navigaci vlastní položku: ty s volbami, v pořadí registru.
+    pub(super) fn nav_modules(&self) -> Vec<(&'static str, &'static str)> {
+        self.modules
+            .manifests()
+            .filter(|manifest| {
+                self.modules
+                    .all_settings()
+                    .any(|setting| setting.section == manifest.id)
+            })
+            .map(|manifest| (manifest.id, manifest.name))
+            .collect()
+    }
+
+    /// Pořadí oddílů v navigaci: Samar, moduly s volbami (a právě otevřený modul bez nich),
+    /// Všechny moduly.
+    pub(super) fn nav_order(&self, current: &'static str) -> Vec<&'static str> {
+        let mut order: Vec<&'static str> = SAMAR_SECTIONS.iter().map(|(id, _, _)| *id).collect();
+        order.extend(self.nav_modules().into_iter().map(|(id, _)| id));
+        if self.modules.manifest(current).is_some() && !order.contains(&current) {
+            order.push(current);
+        }
+        order.push(ALL_MODULES);
+        order
+    }
+
+    /// Název oddílu pro nadpis a výsledky hledání.
+    pub(super) fn section_title(&self, section: &str) -> String {
+        if section == ALL_MODULES {
+            return "Všechny moduly".to_owned();
+        }
+        SAMAR_SECTIONS
+            .iter()
+            .find(|(id, _, _)| *id == section)
+            .map(|(_, name, _)| (*name).to_owned())
+            .or_else(|| self.modules.manifest(section).map(|m| m.name.to_owned()))
+            .unwrap_or_else(|| section.to_owned())
+    }
+
+    /// Platná hodnota volby a odkud je: vzhled z `theme.toml`, volby jen globální jen
+    /// z globálního souboru (hodnota z vaultu se nepoužije, #136).
+    pub(super) fn setting_value(&self, setting: &Setting) -> (Value, Source) {
+        let key = setting.key;
+        if let Some(theme_key) = key.strip_prefix(THEME_PREFIX) {
+            return self.theme_value(setting, theme_key);
+        }
+        let Some(workspace) = &self.workspace else {
+            return (setting.default.clone(), Source::Default);
+        };
+        if super::modules::global_only(key) {
+            workspace.layers().global_value(setting)
+        } else {
+            workspace.layers().value(setting)
+        }
+    }
+
+    /// Výsledky hledání `query` (malými písmeny) v názvech, popisech a klíčích.
+    pub(super) fn settings_hits(&self, query: &str) -> SearchHits {
+        let matches = |texts: &[&str]| texts.iter().any(|t| t.to_lowercase().contains(query));
+        SearchHits {
+            settings: self
+                .schema()
+                .into_iter()
+                .filter(|s| matches(&[s.label, s.description, s.key]))
+                .collect(),
+            modules: self
+                .modules
+                .manifests()
+                .filter(|m| matches(&[m.name, m.description, m.id]))
+                .map(|m| m.id)
+                .collect(),
+            sections: SAMAR_SECTIONS
+                .iter()
+                .filter(|(id, name, _)| matches(&[name, id]))
+                .map(|(id, _, _)| *id)
+                .collect(),
+        }
+    }
+
+    /// Zpráva Nastavení a případný posun obsahu k zvýrazněné volbě.
+    pub(super) fn settings_update(&mut self, message: SettingsMessage) -> Task<Message> {
+        self.settings_message(message);
+        let Some(fraction) = self.settings.as_mut().and_then(|w| w.scroll.take()) else {
+            return Task::none();
+        };
+        iced::widget::operation::snap_to(
+            settings_body_id(),
+            iced::widget::operation::RelativeOffset {
+                x: None,
+                y: Some(fraction),
+            },
+        )
+    }
+
+    /// Živý náhled převezme téma, zvýraznění, písmo, velikost a režim editoru. Volá se po
+    /// každé zprávě; nová sazba vzniká jen při změně písma, ostatní změny jsou levné.
+    pub(super) fn sync_settings_preview(&mut self) {
+        let Some(window) = &self.settings else {
+            return;
+        };
+        let font = (self.editor_font.font, self.editor_size());
+        let fresh = (window.preview.is_none() || window.preview_font != Some(font)).then(|| {
+            let mut state = self.fresh_editor();
+            state.load_text(PREVIEW_NOTE);
+            // Náhled nebere klávesnici a nedá se upravovat.
+            state.set_suspended(true);
+            state
+        });
+        let syntax = style::syntax_colors(&self.theme, &self.formatting);
+        // Live Preview bez kurzoru v textu vypadá jako čtení; zdroj ukazuje značky.
+        let mode = match self.editor_mode {
+            samar_core::EditorMode::Source => samar_core::EditorMode::Source,
+            _ => samar_core::EditorMode::Reading,
+        };
+        let wrap = self.editor.wraps();
+        let Some(window) = &mut self.settings else {
+            return;
+        };
+        if let Some(fresh) = fresh {
+            window.preview = Some(fresh);
+            window.preview_font = Some(font);
+        }
+        if let Some(preview) = &mut window.preview {
+            preview.set_syntax(Some(syntax));
+            preview.set_mode(mode);
+            preview.set_wrap(wrap);
+        }
+    }
+
+    /// Přepne oddíl: zruší hledání i zvýraznění a obsah začne nahoře.
+    fn go_to_section(&mut self, section: &'static str) {
+        let Some(window) = &mut self.settings else {
+            return;
+        };
+        window.section = section;
+        window.search.clear();
+        window.focus = None;
+        window.nav_open = false;
+        if section == "lists" {
+            self.load_blocks();
+        }
+    }
+
+    /// Přejde na oddíl volby `key`, zvýrazní ji a odroluje k ní (výsledek hledání).
+    fn goto_setting(&mut self, key: &'static str, schema: &[Setting]) {
+        let Some(section) = schema.iter().find(|s| s.key == key).map(|s| s.section) else {
+            return;
+        };
+        self.go_to_section(section);
+        let rows: Vec<&str> = schema
+            .iter()
+            .filter(|s| s.section == section)
+            .map(|s| s.key)
+            .collect();
+        let index = rows.iter().position(|k| *k == key).unwrap_or(0);
+        if let Some(window) = &mut self.settings {
+            window.focus = Some(key);
+            window.scroll = Some(index as f32 / rows.len().saturating_sub(1).max(1) as f32);
+        }
     }
 
     /// Varování k nastavení otevřeného vaultu: chyby souborů, migrace a neplatné hodnoty.
@@ -473,6 +731,17 @@ impl Samar {
     }
 
     fn write_setting_at(&mut self, key: &'static str, path: &str, value: Option<&Value>) {
+        self.write_setting_in(key, path, value, None);
+    }
+
+    /// Zapíše volbu do souboru rozsahu `scope` (bez něj do zvoleného v přepínači).
+    fn write_setting_in(
+        &mut self,
+        key: &'static str,
+        path: &str,
+        value: Option<&Value>,
+        scope: Option<Scope>,
+    ) {
         let Some(window) = &self.settings else {
             return;
         };
@@ -512,7 +781,7 @@ impl Samar {
         let scope = if super::modules::global_only(key) {
             Scope::Global
         } else {
-            window.scope
+            scope.unwrap_or(window.scope)
         };
         let result = self
             .settings_target(scope)
@@ -602,18 +871,69 @@ impl Samar {
             return;
         };
         match message {
-            SettingsMessage::Close => {
-                self.settings = None;
-                self.editor.request_focus();
+            SettingsMessage::Close => self.close_settings(),
+            SettingsMessage::Section(section) => self.go_to_section(section),
+            SettingsMessage::Search(query) => {
+                window.search = query;
+                window.focus = None;
             }
-            SettingsMessage::Section(section) => {
-                window.section = section;
-                window.search.clear();
-                if section == "lists" {
-                    self.load_blocks();
+            SettingsMessage::SearchSubmit => {
+                let query = window.search.trim().to_lowercase();
+                if query.is_empty() {
+                    return;
+                }
+                let hits = self.settings_hits(&query);
+                if let Some(setting) = hits.settings.first() {
+                    self.goto_setting(setting.key, &schema);
+                } else if let Some(section) =
+                    hits.modules.first().or(hits.sections.first()).copied()
+                {
+                    self.go_to_section(section);
                 }
             }
-            SettingsMessage::Search(query) => window.search = query,
+            SettingsMessage::Goto(key) => self.goto_setting(key, &schema),
+            SettingsMessage::MoveSection(step) => {
+                let current = window.section;
+                let order = self.nav_order(current);
+                let index = order.iter().position(|id| *id == current).unwrap_or(0);
+                let next = index
+                    .saturating_add_signed(isize::from(step))
+                    .min(order.len().saturating_sub(1));
+                if let Some(section) = order.get(next).copied() {
+                    self.go_to_section(section);
+                }
+            }
+            SettingsMessage::ShowNav => window.nav_open = true,
+            SettingsMessage::Preview(action) => {
+                // Náhled se jen přizpůsobí místu a posouvá; text se v něm neupravuje.
+                if matches!(
+                    action,
+                    Action::Resize(_)
+                        | Action::Scroll(_)
+                        | Action::ScrollHorizontal(_)
+                        | Action::ScrollBlock { .. }
+                        | Action::ScrollTo(_)
+                ) && let Some(preview) = &mut window.preview
+                {
+                    preview.apply(action);
+                }
+            }
+            SettingsMessage::Step(key, delta) => {
+                let Some(setting) = schema.iter().find(|s| s.key == key) else {
+                    return;
+                };
+                let Kind::Int { min, max } = setting.kind else {
+                    return;
+                };
+                let current = match self.setting_value(setting).0 {
+                    Value::Int(value) => value,
+                    _ => min,
+                };
+                let value = current.saturating_add(delta).clamp(min, max);
+                if value != current {
+                    self.write_setting(key, Some(&Value::Int(value)));
+                }
+            }
             SettingsMessage::Scope(scope) => {
                 window.scope = scope;
                 if window.section == "lists" {
@@ -646,7 +966,18 @@ impl Samar {
                 }
             }
             SettingsMessage::Set(key, value) => self.write_setting(key, Some(&value)),
-            SettingsMessage::Reset(key) => self.write_setting(key, None),
+            SettingsMessage::Reset(key) => {
+                // Odebere se z vrstvy, ze které hodnota platí; po ní případně platí hodnota
+                // z druhé vrstvy (vault přes globální).
+                let scope = schema.iter().find(|s| s.key == key).and_then(|setting| {
+                    match self.setting_value(setting).1 {
+                        Source::Vault => Some(Scope::Vault),
+                        Source::Global => Some(Scope::Global),
+                        Source::Default => None,
+                    }
+                });
+                self.write_setting_in(key, key, None, scope);
+            }
             SettingsMessage::KeyDraft(action, value) => {
                 window.key_drafts.insert(action, value);
             }
@@ -767,275 +1098,6 @@ impl Samar {
             .unwrap_or_else(|| action.to_owned())
     }
 
-    pub(crate) fn settings_view<'a>(&'a self, window: &'a SettingsWindow) -> Element<'a, Message> {
-        let colors = &self.theme.colors;
-        let size = self.theme.font.size;
-        let msg = |m: SettingsMessage| Message::Settings(m);
-
-        // Sekce: pevné a zapnuté moduly s volbami.
-        let schema = self.schema();
-        let mut sections: Vec<(&'static str, String)> = SECTIONS
-            .iter()
-            .map(|(id, name)| (*id, (*name).to_owned()))
-            .collect();
-        for manifest in self.modules.manifests() {
-            if self.modules.is_enabled(manifest.id)
-                && schema.iter().any(|s| s.section == manifest.id)
-                && !sections.iter().any(|(id, _)| *id == manifest.id)
-            {
-                sections.push((manifest.id, manifest.name.to_owned()));
-            }
-        }
-        let mut nav = column![].spacing(2).width(Length::Fixed(170.0));
-        for (id, name) in &sections {
-            nav = nav.push(self.link(
-                name.clone(),
-                window.search.is_empty() && window.section == *id,
-                msg(SettingsMessage::Section(id)),
-            ));
-        }
-
-        let mut body = column![].spacing(10);
-        let search = window.search.trim().to_lowercase();
-        if search.is_empty() {
-            let title = sections
-                .iter()
-                .find(|(id, _)| *id == window.section)
-                .map_or_else(String::new, |(_, n)| n.clone());
-            body = body.push(
-                text(title)
-                    .font(self.ui_font.font)
-                    .size(size * 1.3)
-                    .color(style::color(colors.accent)),
-            );
-            match window.section {
-                "keys" => body = body.push(self.keys_editor(window)),
-                "modules" => body = body.push(self.modules_editor()),
-                "lists" => body = body.push(self.blocks_editor(window)),
-                "about" => body = body.push(self.about_view()),
-                section => {
-                    let items: Vec<&Setting> =
-                        schema.iter().filter(|s| s.section == section).collect();
-                    if items.is_empty() {
-                        let note = match section {
-                            "templates" => "Modul Šablony je vypnutý (sekce Moduly).",
-                            _ => "Žádné volby.",
-                        };
-                        body = body.push(self.label(note, colors.muted));
-                    }
-                    for setting in items {
-                        body = body.push(self.setting_row(window, setting));
-                    }
-                }
-            }
-        } else {
-            let found: Vec<&Setting> = schema
-                .iter()
-                .filter(|s| {
-                    [s.label, s.description, s.key]
-                        .iter()
-                        .any(|t| t.to_lowercase().contains(&search))
-                })
-                .collect();
-            body = body.push(self.label(format!("Nalezeno: {}", found.len()), colors.muted));
-            for setting in found {
-                body = body.push(self.setting_row(window, setting));
-            }
-            // Moduly se zapínají v sekci Moduly; hledání je najde také (#205).
-            let modules = self
-                .modules
-                .manifests()
-                .filter(|manifest| {
-                    [manifest.name, manifest.description, manifest.id]
-                        .iter()
-                        .any(|text| text.to_lowercase().contains(&search))
-                })
-                .count();
-            if modules > 0 {
-                body = body.push(self.label(format!("Moduly: {modules}"), colors.accent));
-                body = body.push(self.module_list(&search));
-            }
-        }
-
-        let scope_switch = row![
-            self.label("Ukládat do:", colors.muted),
-            self.link_small(
-                "vaultu",
-                window.scope == Scope::Vault,
-                msg(SettingsMessage::Scope(Scope::Vault))
-            ),
-            self.link_small(
-                "globálního nastavení",
-                window.scope == Scope::Global,
-                msg(SettingsMessage::Scope(Scope::Global))
-            ),
-            Space::new().width(Length::Fill),
-            self.link_small("Zavřít", true, msg(SettingsMessage::Close)),
-        ]
-        .spacing(10)
-        .align_y(iced::Alignment::Center);
-        let header = column![
-            row![
-                text("Nastavení")
-                    .font(self.ui_font.font)
-                    .size(size * 1.4)
-                    .color(style::color(colors.accent)),
-                Space::new().width(Length::Fixed(24.0)),
-                text_input("Hledat v nastavení…", &window.search)
-                    .id(search_id())
-                    .font(self.ui_font.font)
-                    .size(size)
-                    .padding([3, 6])
-                    .on_input(move |v| msg(SettingsMessage::Search(v))),
-            ]
-            .align_y(iced::Alignment::Center),
-            scope_switch,
-        ]
-        .spacing(8);
-        let theme = self.theme.clone();
-        let base = self.theme();
-        let content = column![
-            header,
-            row![
-                nav,
-                scrollable(body.padding(iced::Padding::ZERO.right(14)))
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .style(move |_, status| style::scroll(&theme, &base, status)),
-            ]
-            .spacing(16)
-            .height(Length::Fill),
-        ]
-        .spacing(12);
-        let border = style::color(colors.border);
-        let background = style::color(colors.bg);
-        let panel = container(content)
-            .padding(16)
-            // Na celou výšku okna (bez okrajů), ať se méně posouvá (UX-35).
-            .width(Length::Fill)
-            .max_width(860.0)
-            .height(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(iced::Background::Color(background)),
-                border: iced::Border {
-                    color: border,
-                    width: 1.0,
-                    radius: 0.0.into(),
-                },
-                ..container::Style::default()
-            });
-        mouse_area(
-            container(mouse_area(panel).on_press(Message::Noop))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .padding([24, 16])
-                .align_x(iced::Alignment::Center),
-        )
-        .on_press(msg(SettingsMessage::Close))
-        .into()
-    }
-
-    /// Řádek volby: popisek, popis, pole podle typu, původ hodnoty a „Výchozí“.
-    fn setting_row<'a>(
-        &'a self,
-        window: &'a SettingsWindow,
-        setting: &Setting,
-    ) -> Element<'a, Message> {
-        let colors = &self.theme.colors;
-        let size = self.theme.font.size;
-        let msg = |m: SettingsMessage| Message::Settings(m);
-        let layers = self
-            .workspace
-            .as_ref()
-            .map(|ws| ws.layers().clone())
-            .unwrap_or_default();
-        let key = setting.key;
-        let global_only = super::modules::global_only(key);
-        // Volba platná jen globálně: hodnota z vaultu se nezobrazí, protože se nepoužije (#136).
-        let (value, source) = if let Some(theme_key) = key.strip_prefix(THEME_PREFIX) {
-            self.theme_value(setting, theme_key)
-        } else if global_only {
-            layers.global_value(setting)
-        } else {
-            layers.value(setting)
-        };
-        let field: Element<'a, Message> = match setting.kind {
-            Kind::Bool => crate::motion::Switch::new(
-                value == Value::Bool(true),
-                self.switch_style(),
-                self.look.short(),
-            )
-            .on_toggle(move |on| msg(SettingsMessage::Set(key, Value::Bool(on))))
-            .into(),
-            Kind::Choice(choices) if key == "theme.preset" => self.theme_picker(choices, &value),
-            Kind::Choice(choices) => {
-                let items: Vec<ChoiceItem> = choices
-                    .iter()
-                    .map(|(value, label)| ChoiceItem { value, label })
-                    .collect();
-                let current = items
-                    .iter()
-                    .find(|i| Value::Text(i.value.to_owned()) == value)
-                    .cloned();
-                pick_list(items, current, move |item: ChoiceItem| {
-                    msg(SettingsMessage::Set(
-                        key,
-                        Value::Text(item.value.to_owned()),
-                    ))
-                })
-                .font(self.ui_font.font)
-                .text_size(size)
-                .padding([2, 6])
-                .into()
-            }
-            Kind::Int { .. } | Kind::Text => {
-                let shown = window
-                    .drafts
-                    .get(key)
-                    .cloned()
-                    .unwrap_or_else(|| value.as_text());
-                text_input(&setting.default.as_text(), &shown)
-                    .secure(crate::secrets::is_secret(key))
-                    .font(self.ui_font.font)
-                    .size(size)
-                    .padding([3, 6])
-                    .width(Length::Fixed(260.0))
-                    .on_input(move |v| msg(SettingsMessage::Draft(key, v)))
-                    .on_submit(msg(SettingsMessage::Commit(key)))
-                    .into()
-            }
-        };
-        let origin = match source {
-            Source::Default if global_only => "výchozí · jen globální",
-            Source::Global if global_only => "globální · jen globální",
-            Source::Default => "výchozí",
-            Source::Global => "globální",
-            Source::Vault => "vault",
-        };
-        let mut controls = row![field, self.label(origin, colors.muted)]
-            .spacing(10)
-            .align_y(iced::Alignment::Center);
-        if source != Source::Default {
-            controls =
-                controls.push(self.link_small("Výchozí", false, msg(SettingsMessage::Reset(key))));
-        }
-        let mut item = column![
-            self.label(setting.label, colors.fg),
-            // Vysvětlivka je souvislý text, ne metadata: barva `fg` a čitelná velikost (UX-27).
-            text(format!("{} · {}", setting.description, setting.key))
-                .font(self.ui_font.font)
-                .size(style::small_size(size))
-                .color(style::color(colors.fg)),
-            // Na úzkém displeji (telefon) se odkaz „Výchozí“ zalomí pod pole, jinak by byl uříznutý.
-            controls.wrap().vertical_spacing(4.0),
-        ]
-        .spacing(3);
-        if let Some(error) = window.errors.get(key) {
-            item = item.push(self.label(error.clone(), colors.error));
-        }
-        item.into()
-    }
-
     /// Načte text seznamových voleb ze souboru zvoleného cíle (vault, nebo globální).
     fn load_blocks(&mut self) {
         let Some(scope) = self.settings.as_ref().map(|window| window.scope) else {
@@ -1084,7 +1146,7 @@ impl Samar {
     }
 
     /// Sekce Seznamy: víceřádková pole s TOML pro volby se seznamem položek.
-    fn blocks_editor<'a>(&'a self, window: &'a SettingsWindow) -> Element<'a, Message> {
+    pub(super) fn blocks_editor<'a>(&'a self, window: &'a SettingsWindow) -> Element<'a, Message> {
         let colors = &self.theme.colors;
         let size = self.theme.font.size;
         let mut body = column![self.label(
@@ -1126,7 +1188,7 @@ impl Samar {
     }
 
     /// Sekce O aplikaci: verze, licence a cesty ke konfiguraci.
-    fn about_view(&self) -> Element<'_, Message> {
+    pub(super) fn about_view(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
         let mut body = column![
             self.label(
@@ -1166,7 +1228,7 @@ impl Samar {
     }
 
     /// Editor zkratek: akce zapnutých modulů a jádra, pole se zkratkou, kolize.
-    fn keys_editor<'a>(&'a self, window: &'a SettingsWindow) -> Element<'a, Message> {
+    pub(super) fn keys_editor<'a>(&'a self, window: &'a SettingsWindow) -> Element<'a, Message> {
         let colors = &self.theme.colors;
         let size = self.theme.font.size;
         let msg = |m: SettingsMessage| Message::Settings(m);
@@ -1234,82 +1296,15 @@ impl Samar {
         }
         list.into()
     }
-
-    /// Sekce Moduly: přepínač, popis a závislosti každého modulu.
-    fn modules_editor(&self) -> Element<'_, Message> {
-        let colors = &self.theme.colors;
-        let intro = self.label(
-            "Vypnutý modul se neinicializuje: jeho příkazy, panely a bloky zmizí. Vypnutí vypne i moduly, které na něm závisí.",
-            colors.muted,
-        );
-        column![intro, self.module_list("")].spacing(10).into()
-    }
-
-    /// Přepínače modulů, jejichž název, popis nebo id obsahuje `search` (malými písmeny).
-    fn module_list(&self, search: &str) -> Element<'_, Message> {
-        let colors = &self.theme.colors;
-        let size = self.theme.font.size;
-        let mut list = column![].spacing(10);
-        for manifest in self.modules.manifests().filter(|manifest| {
-            [manifest.name, manifest.description, manifest.id]
-                .iter()
-                .any(|text| text.to_lowercase().contains(search))
-        }) {
-            let on = self.modules.is_enabled(manifest.id);
-            let id = manifest.id;
-            let theme = self.theme.clone();
-            let mut details: Vec<String> = Vec::new();
-            if !manifest.depends.is_empty() {
-                let names: Vec<&str> = manifest
-                    .depends
-                    .iter()
-                    .filter_map(|d| self.modules.manifest(d).map(|m| m.name))
-                    .collect();
-                details.push(format!("Závisí na: {}", names.join(", ")));
-            }
-            let dependents: Vec<&str> = self
-                .modules
-                .dependents(id)
-                .iter()
-                .filter_map(|d| self.modules.manifest(d).map(|m| m.name))
-                .collect();
-            if !dependents.is_empty() {
-                details.push(format!("Potřebují ho: {}", dependents.join(", ")));
-            }
-            let switch = crate::motion::Switch::new(on, self.switch_style(), self.look.short())
-                .on_toggle(move |enable| Message::Settings(SettingsMessage::Module(id, enable)));
-            let mut item = column![
-                row![
-                    switch,
-                    text(manifest.name)
-                        .font(self.ui_font.font)
-                        .size(size)
-                        .color(style::color(theme.colors.fg)),
-                ]
-                .spacing(8)
-                .align_y(iced::Alignment::Center),
-                text(format!("{} · {}", manifest.description, manifest.id))
-                    .font(self.ui_font.font)
-                    .size(style::small_size(size))
-                    .color(style::color(colors.fg)),
-            ]
-            .spacing(2);
-            if !details.is_empty() {
-                item = item.push(
-                    text(details.join(" · "))
-                        .font(self.ui_font.font)
-                        .size(style::small_size(size))
-                        .color(style::color(colors.muted)),
-                );
-            }
-            list = list.push(item);
-        }
-        list.into()
-    }
 }
 
 pub(crate) fn search_id() -> iced::widget::Id {
     iced::widget::Id::new("settings-search")
+}
+
+/// Id posuvné plochy s volbami oddílu (posun k volbě z výsledku hledání).
+pub(crate) fn settings_body_id() -> iced::widget::Id {
+    iced::widget::Id::new("settings-body")
 }
 
 /// Barvy náhledu tématu v nabídce: pozadí, plocha, text, nadpis a zvýraznění.
@@ -1330,7 +1325,7 @@ fn swatch_colors(name: &str) -> Vec<samar_theme::Rgba> {
 
 impl Samar {
     /// Výběr tématu: dlaždice s náhledem barev, ne řada přepínacích tlačítek (issue #300).
-    fn theme_picker<'a>(
+    pub(super) fn theme_picker<'a>(
         &'a self,
         choices: &'static [(&'static str, &'static str)],
         value: &Value,
@@ -1411,6 +1406,22 @@ mod tests {
     use super::*;
     use crate::app::tests::{app, vault_dir};
     use std::fs;
+
+    #[test]
+    fn tab_moves_focus_only_in_open_settings() {
+        use iced::keyboard::{Key, Modifiers, key::Named};
+        let tab = Key::Named(Named::Tab);
+        let dir = vault_dir(&[("a.md", "A")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        assert!(app.settings_tab(&tab, Modifiers::empty()).is_none());
+        let _ = app.update(Message::OpenSettings);
+        assert!(app.settings_tab(&tab, Modifiers::empty()).is_some());
+        assert!(app.settings_tab(&tab, Modifiers::SHIFT).is_some());
+        assert!(app.settings_tab(&tab, Modifiers::CTRL).is_none());
+        let enter = Key::Named(Named::Enter);
+        assert!(app.settings_tab(&enter, Modifiers::empty()).is_none());
+    }
 
     /// Ukázka v nápovědě položky lišty poznámky projde parserem `[[toolbar.item]]`.
     #[test]
@@ -1613,7 +1624,7 @@ mod tests {
         let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
         assert!(config.contains("wrap = false"), "{config}");
         let _ = app.update(Message::OpenNote("a.md".into()));
-        app.editor.apply(crate::editor_view::Action::Indent);
+        app.editor.apply(Action::Indent);
         assert!(
             app.editor.editor().text().starts_with("  "),
             "{:?}",

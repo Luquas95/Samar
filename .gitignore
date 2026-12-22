@@ -11,8 +11,11 @@
 *~
 .DS_Store
 
-# Konfigurace vaultu vzniká při otevření testovacího vaultu
-fixtures/vault/.samar/
+# Konfigurace vaultu vzniká při otevření testovacího vaultu; ukázková plocha (ADR 0058) je v repu
+fixtures/vault/.samar/*
+!fixtures/vault/.samar/dashboards/
+fixtures/vault/.samar/dashboards/*
+!fixtures/vault/.samar/dashboards/ukazka.toml
 
 # Sestavení ukázkových rozšíření
 extensions/*/target/

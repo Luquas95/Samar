@@ -47,6 +47,15 @@ pub struct PageInfo {
     pub props: Vec<(String, String)>,
 }
 
+/// Poznámka s časem poslední úpravy (widget Nedávné poznámky).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentNote {
+    pub path: String,
+    pub title: String,
+    /// Čas změny souboru v nanosekundách od epochy Unixu.
+    pub mtime_ns: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexedTask {
     pub path: String,
@@ -325,6 +334,23 @@ impl Index {
              ORDER BY s.path, d.path",
         )?;
         let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Nejvýš `limit` poznámek podle data poslední úpravy (nejnovější první); stejný čas řadí
+    /// podle cesty, ať je pořadí stálé.
+    pub fn recent_notes(&self, limit: usize) -> Result<Vec<RecentNote>, IndexError> {
+        let mut stmt = self.conn().prepare(
+            "SELECT path, title, mtime_ns FROM files ORDER BY mtime_ns DESC, path LIMIT ?1",
+        )?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = stmt.query_map([limit], |row| {
+            Ok(RecentNote {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                mtime_ns: row.get(2)?,
+            })
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

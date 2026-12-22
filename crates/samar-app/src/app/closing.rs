@@ -12,7 +12,7 @@ use std::time::Instant;
 use iced::Element;
 
 use super::{Message, Prompt, Samar, editor_menu, importer, meta_edit, palette, scripts};
-use super::{settings, task_dialog, templates};
+use super::{task_dialog, templates};
 use crate::motion::{self, Appear, AppearStyle, Collapse, Vanish};
 
 /// Kopie překryvného okna, které se právě zavírá.
@@ -23,7 +23,6 @@ pub(crate) enum Closing {
     TreeMenu(String),
     Overlay(palette::Overlay),
     Prompt(Prompt),
-    Settings(settings::SettingsWindow),
     Template(templates::TemplateDialog),
     Script(scripts::ScriptInputDialog),
     MetaEdit(meta_edit::MetaEdit),
@@ -71,8 +70,6 @@ impl Samar {
             Closing::Overlay(overlay.ghost())
         } else if let Some(prompt) = &self.prompt {
             Closing::Prompt(prompt.clone())
-        } else if let Some(window) = &self.settings {
-            Closing::Settings(window.clone())
         } else if let Some(dialog) = &self.template_dialog {
             Closing::Template(dialog.clone())
         } else if let Some(dialog) = &self.script_input {
@@ -92,7 +89,6 @@ impl Samar {
             || self.menu.is_some()
             || self.overlay.is_some()
             || self.prompt.is_some()
-            || self.settings.is_some()
             || self.template_dialog.is_some()
             || self.script_input.is_some()
             || self.meta_edit.is_some()
@@ -172,7 +168,6 @@ impl Samar {
             Closing::TreeMenu(path) => self.tree_menu_view(path),
             Closing::Overlay(overlay) => self.overlay_view(overlay),
             Closing::Prompt(prompt) => self.prompt_view(prompt),
-            Closing::Settings(window) => self.settings_view(window),
             Closing::Template(dialog) => self.template_dialog_view(dialog),
             Closing::Script(dialog) => self.script_input_view(dialog),
             Closing::MetaEdit(dialog) => self.meta_edit_view(dialog),

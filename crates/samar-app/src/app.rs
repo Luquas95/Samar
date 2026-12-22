@@ -38,6 +38,8 @@ mod find;
 mod format;
 mod gpu;
 mod graph;
+mod home;
+mod home_view;
 mod importer;
 mod integrations;
 mod integrations_view;
@@ -58,6 +60,7 @@ mod restore;
 mod scripts;
 mod search_panel;
 mod settings;
+mod settings_view;
 mod shifted;
 pub(crate) mod sidebar;
 mod spell;
@@ -252,8 +255,10 @@ pub(crate) enum Message {
     },
     /// Otevře poznámku z přehledu (nedávné, záložky) v aktivním tabu.
     OpenNote(String),
-    /// Otevře domovský tab.
+    /// Otevře plochu Domů.
     OpenHome,
+    /// Zpráva plochy Domů (režim úprav, widgety).
+    Home(home::HomeMessage),
     /// Rozdělí editor na dva panely.
     Split(SplitDirection),
     /// Přepne na druhý panel.
@@ -267,8 +272,6 @@ pub(crate) enum Message {
     OtherCloseTab(usize),
     /// Totéž pro právě otevřenou poznámku (příkaz z palety).
     ToggleCurrentBookmark,
-    /// Dotaz z pole na domovském tabu: otevře fulltext s tímto dotazem.
-    HomeSearch(String),
     OpenOverlay(palette::OverlayKind),
     OverlayInput(String),
     /// Posune výběr ve výsledcích o `delta`.
@@ -638,6 +641,8 @@ pub(crate) struct Samar {
     pub(crate) template_dialog: Option<templates::TemplateDialog>,
     /// Kalendář denních poznámek v pravém panelu.
     calendar: daily::Calendar,
+    /// Plocha Domů (ADR 0058).
+    home: home::Home,
     /// Otevřený dialog úpravy vlastností (MetaEdit).
     pub(crate) meta_edit: Option<meta_edit::MetaEdit>,
     /// Otevřený dialog importu.
@@ -779,6 +784,7 @@ impl Samar {
             task_dialog: None,
             template_dialog: None,
             calendar: daily::Calendar::default(),
+            home: home::Home::default(),
             meta_edit: None,
             importer: None,
             scripts: scripts::Scripts::default(),
@@ -991,6 +997,8 @@ impl Samar {
         self.sync_find();
         // Nové bloky `samar-js` se spočítají (hotové výsledky jsou v paměti).
         self.sync_scripts();
+        // Živý náhled v Nastavení převezme změněné téma, písmo a režim (#306).
+        self.sync_settings_preview();
         let note = self
             .workspace
             .as_ref()
@@ -998,6 +1006,7 @@ impl Samar {
             .map(|note| note.relative().to_owned());
         self.editor.set_note_path(note.as_deref());
         self.persist_layout();
+        self.sync_home();
         // Editor vzal klávesnici (klik do něj): strom ji tím ztrácí.
         if self.tree_focus && !self.editor.is_suspended() {
             self.tree_focus = false;
@@ -1226,7 +1235,10 @@ impl Samar {
                 }
             }
             Message::PointerReleased => {
-                if !self.view_pointer_released() && !self.board_pointer_released() {
+                if !self.view_pointer_released()
+                    && !self.board_pointer_released()
+                    && !self.home_pointer_released()
+                {
                     self.pointer_released();
                 }
             }
@@ -1331,7 +1343,7 @@ impl Samar {
                     self.notice = Some(error);
                 }
             }
-            Message::Settings(message) => self.settings_message(message),
+            Message::Settings(message) => return self.settings_update(message),
             Message::ConfigChanged => self.reload_config(),
             Message::OpenTimeView => {
                 self.open_tasks_view();
@@ -1375,7 +1387,8 @@ impl Samar {
             Message::ReplaceAll => self.replace_all_matches(),
             Message::CloseFind => self.close_find(),
             Message::OpenNote(path) => self.open_note(&path),
-            Message::OpenHome => self.navigate(Workspace::open_home),
+            Message::OpenHome => self.open_home(),
+            Message::Home(message) => return self.home_message(message),
             Message::Split(direction) => {
                 let fresh = self.fresh_editor();
                 self.navigate(|ws, editor| ws.split(direction, fresh, editor));
@@ -1423,15 +1436,6 @@ impl Samar {
                 if let Some(path) = current {
                     self.toggle_bookmark(&path);
                 }
-            }
-            Message::HomeSearch(query) => {
-                let focus = self.open_overlay(palette::OverlayKind::Search);
-                if self.side_search_open() {
-                    self.side_search_input(query);
-                } else {
-                    self.overlay_input(query);
-                }
-                return focus;
             }
             Message::OpenOverlay(kind) => return self.open_overlay(kind),
             Message::OverlayInput(query) => self.overlay_input(query),
@@ -1681,7 +1685,7 @@ impl Samar {
                 self.apply_vault_editor_mode();
                 self.apply_vault_formatting();
                 self.apply_vault_images();
-                self.show_start_page();
+                self.home = home::Home::default();
                 self.saved_layout = None;
                 self.restore_layout();
                 self.load_keymap();
@@ -1704,7 +1708,9 @@ impl Samar {
                 }
                 self.rescue_offered.clear();
                 self.offer_rescue();
-                Task::run(rx, Message::Index)
+                // Co se ukáže po otevření, až jsou známé moduly a obnovené taby (ADR 0058).
+                let start = self.apply_startup();
+                Task::batch([Task::run(rx, Message::Index), start])
             }
             Err(error) => {
                 self.recent.remove(path);
@@ -1728,6 +1734,7 @@ impl Samar {
                 self.refresh_tasks();
                 self.refresh_pages();
                 self.refresh_graph_if_open();
+                self.refresh_home();
             }
             // Dílčí aktualizace po změně souboru nezdržuje: obnoví počet, embedy a pravý panel.
             IndexEvent::Updated(files) => {
@@ -1740,6 +1747,7 @@ impl Samar {
                 self.refresh_tasks();
                 self.refresh_pages();
                 self.refresh_graph_if_open();
+                self.refresh_home();
             }
             IndexEvent::Found { id, hits } => self.search_found(id, hits),
             IndexEvent::Answered { id, answer } => self.index_answered(id, answer),
@@ -1774,6 +1782,10 @@ impl Samar {
         use iced::keyboard::key::Named;
         if self.record_key(key, modifiers) {
             return Task::none();
+        }
+        // Tab v Nastavení přechází mezi poli dřív, než by ho vzal strom nebo panel.
+        if let Some(task) = self.settings_tab(key, modifiers) {
+            return task;
         }
         if !handled && let Some(task) = self.tree_key(key, modifiers) {
             return task;
@@ -1817,6 +1829,13 @@ impl Samar {
                     ) =>
             {
                 Some(Message::PromptSubmit)
+            }
+            // Šipky v Nastavení přepínají oddíly navigace (#306).
+            Key::Named(Named::ArrowUp) if !handled && self.settings_navigable() => Some(
+                Message::Settings(settings::SettingsMessage::MoveSection(-1)),
+            ),
+            Key::Named(Named::ArrowDown) if !handled && self.settings_navigable() => {
+                Some(Message::Settings(settings::SettingsMessage::MoveSection(1)))
             }
             Key::Named(Named::Escape) if self.settings.is_some() && self.overlay.is_none() => {
                 Some(Message::Settings(settings::SettingsMessage::Close))
@@ -1888,18 +1907,6 @@ impl Samar {
             return;
         };
         self.notice = workspace.toggle_bookmark(path).err();
-    }
-
-    /// Při otevření vaultu se ukáže homepage z `config.toml`, jinak domovský tab.
-    fn show_start_page(&mut self) {
-        let Some(workspace) = &mut self.workspace else {
-            return;
-        };
-        let result = match workspace.homepage_note() {
-            Some(path) => workspace.open_note(&path, &mut self.editor),
-            None => workspace.open_home(&mut self.editor),
-        };
-        self.notice = result.err();
     }
 
     /// Přepne režim poznámky v aktivním panelu; ostatní poznámky zůstávají ve svém režimu.
@@ -2110,8 +2117,6 @@ impl Samar {
             Some(self.overlay_view(overlay))
         } else if let Some(prompt) = &self.prompt {
             Some(self.prompt_view(prompt))
-        } else if let Some(window) = &self.settings {
-            Some(self.settings_view(window))
         } else if let Some(dialog) = &self.template_dialog {
             Some(self.template_dialog_view(dialog))
         } else if let Some(dialog) = &self.script_input {
@@ -2139,7 +2144,12 @@ impl Samar {
             .into()
         });
         let overlay = overlay.or_else(|| self.closing_view());
-        stack![panes].push(overlay).into()
+        // Nastavení zakryje celé okno (#306); dialogy a nabídky jsou nad ním.
+        let settings = self
+            .settings
+            .as_ref()
+            .map(|window| self.settings_view(window));
+        stack![panes].push(settings).push(overlay).into()
     }
 }
 

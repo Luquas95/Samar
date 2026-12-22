@@ -375,9 +375,12 @@ impl Samar {
 
     /// Editační lišta pod taby aktivní skupiny v širokém okně. Stojí pořád na svém místě, aby se
     /// editor pod ní neposouval; když nejde psát do otevřené poznámky (fokus ve
-    /// stromu, panelu, pohled místo poznámky), jsou tlačítka jen neaktivní (UX-60).
+    /// stromu, panelu), jsou tlačítka jen neaktivní (UX-60). Když aktivní tab není poznámka
+    /// (plocha Domů, Úkoly, Graf…), lišta není: formátovat tam nic nejde.
     pub(crate) fn edit_toolbar_view(&self) -> Option<Element<'_, Message>> {
-        if !self.module_on(EDIT_TOOLBAR) || self.workspace.is_none() {
+        if !self.module_on(EDIT_TOOLBAR)
+            || self.workspace.as_ref().is_none_or(|ws| ws.note().is_none())
+        {
             return None;
         }
         let enabled = self.can_edit_from_bar();
@@ -637,6 +640,14 @@ mod tests {
         // Fokus ve stromu: tlačítka nejdou použít, ale lišta drží své místo (UX-60).
         assert!(!app.can_edit_from_bar());
         assert!(app.edit_toolbar_view().is_some());
+    }
+
+    #[test]
+    fn the_edit_bar_hides_when_the_active_tab_is_not_a_note() {
+        let (_dir, mut app) = with_note("A");
+        assert!(app.edit_toolbar_view().is_some());
+        let _ = app.update(Message::OpenHome);
+        assert!(app.edit_toolbar_view().is_none());
     }
 
     fn has_table_button(app: &Samar) -> bool {

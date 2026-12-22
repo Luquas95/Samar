@@ -1,7 +1,7 @@
 # Stav práce a předávka
 
 Shrnutí rozpracované práce, aby na ni mohl navázat další vývojář nebo agent.
-Aktuální ke **2026-12-21**, `main` = merge PR #301. Podrobnosti jsou vždy v issues a PR na GitHubu.
+Aktuální ke **2026-12-22**, `main` = merge PR #301. Podrobnosti jsou vždy v issues a PR na GitHubu.
 
 ## Co je na `main`
 
@@ -45,6 +45,8 @@ Aktuální ke **2026-12-21**, `main` = merge PR #301. Podrobnosti jsou vždy v i
 | `issue-270-linter-podle-markdownlint` | jeden PR pro #270 (linter podle markdownlint, ADR 0054), #271 (plná sazba embedů) a #272 (výkon), podrobně v oddílu [Větev `issue-270-linter-podle-markdownlint`](#větev-issue-270-linter-podle-markdownlint) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, benchmark a ruční test ve skutečném okně proběhly (snímky `screenshots/270-…`, `271-…`, `272-…`); nepushnuto, PR není |
 | `issue-34-android-kotlin` | nová aplikace pro Android v Kotlinu nad jádrem v Rustu podle [ADR 0051](adr/0051-android-kotlin-nad-jadrem-v-rustu.md) | přeskládaná na `main` po #276; sestavená a dvakrát ověřená na telefonu (Android 15), chyby z obou testů opravené; podrobně v oddílu [Větev `issue-34-android-kotlin`](#větev-issue-34-android-kotlin) |
 | `issue-303-ufo-skin-pc` | kreslený skin tématu UFO na počítači (#303, doplněk ADR 0057): vesmírné ikony sekcí (Phosphor), ilustrace v panelu, na Domů, v pravém panelu a v prázdných stavech, jen ve volném místě; podrobně v oddílu [Větev `issue-303-ufo-skin-pc`](#větev-issue-303-ufo-skin-pc) | sloučeno do `main` (PR #305) |
+| `issue-297-plocha-domu-pc` | plocha Domů z widgetů na počítači (#297, etapa 3 nového vzhledu, ADR 0058): mřížka 12 sloupců, devět druhů widgetů, režim úprav s nabídkou „Přidat widget“, soubor plochy ve vaultu, volba „Při spuštění otevřít“; podrobně v oddílu [Větev `issue-297-plocha-domu-pc`](#větev-issue-297-plocha-domu-pc) | sloučeno do `main` (PR #308) |
+| `issue-306-nastaveni-pc` | nové Nastavení na počítači (#306, etapa 2 nového vzhledu): navigace se skupinami Samar a Moduly, hledání, řádky voleb ze schématu, Vrátit výchozí, přepínač tento vault / všechny vaulty, živý náhled; podrobně v oddílu [Větev `issue-306-nastaveni-pc`](#větev-issue-306-nastaveni-pc) | sloučeno do `main` (PR #307) |
 | `ux-desktop-zkratky` | výchozí zkratky kolidující se systémem (#288, UX-05) a zkratky s číslicemi na českém rozložení, podrobně v oddílu [Větev `ux-desktop-zkratky`](#větev-ux-desktop-zkratky) | z `main` po PR #295; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi (i s rozložením `cz`) proběhl; pushnuto, PR není |
 | `ux-desktop-davka-4` | pátá dávka (#288): zbylé nálezy UX-57 až UX-62 druhého auditu, odolnost vykreslení SVG (bezpečnostní revize PR #294) a průchod denní cestou, podrobně v oddílu [Větev `ux-desktop-davka-4`](#větev-ux-desktop-davka-4) | z `main` po PR #294; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR není |
 | `ux-desktop-davka-2` | třetí dávka oprav z UX auditu desktopu (#288) na `main` po PR #292, podrobně v oddílu [Větev `ux-desktop-davka-2`](#větev-ux-desktop-davka-2) | z `main`; `fmt`, `clippy` a `cargo test --workspace` prošly, ruční test v headless Swayi proběhl; pushnuto, PR není |
@@ -73,7 +75,77 @@ Dodělky nového vzhledu na počítači (#300, #303) a zbylé body #298 a #288. 
   zůstávají papírové. Režim čtení témata respektuje.
 - **Bubliny** (#298): test `app/tip_audit.rs` (ikona nebo symbol bez bubliny = chyba),
   ozdobné ikony přes `icons::decor`, řádek stromu má v bublině celou cestu.
-- Stav ověření a výsledky kontrol: viz PR.
+- **Drobnosti nových obrazovek** (po sloučení #307 a #308): hlavička úzké dlaždice se
+  nezalomí (popisek velikosti na jednom řádku, název s výpustkou), řádky Nedávných s výpustkou,
+  lišta formátování jen u poznámky, Tab a Shift+Tab v Nastavení přechází mezi poli (přepínače
+  a tlačítka fokus v Icedu 0.14 nemají, ty Tab přeskočí).
+- **Ověřeno v headless Swayi** (izolovaný `HOME`/`XDG_*`, kopie `fixtures/vault`): vznášení
+  obou talířů (poloha se mezi snímky mění o 1–5 px), hvězdy a ilustrace v obou panelech,
+  patička v okně 900 px s bublinou, doběh zavření palety (snímky po ~55 ms), zúžení
+  zavřeného tabu bez zbytku, skupina bez tabů v UFO i Default, hledání v panelu a skok na
+  shodu, AMOLED tlumený `#008f00` v editoru i čtení, výpustka v dlaždici, skrytá lišta
+  formátování na ploše, Tab mezi poli Nastavení. Snímky `screenshots/dodelky-pc-*.png`.
+- **Neověřeno v okně:** export HTML v barvách tématu (dialog uložení; pokrývá test).
+- **Známé, neopravené:** v UFO je v Live Preview nadpis na řádku s kurzorem skoro neviditelný
+  (tmavý na tmavém); v úzkém levém panelu se řada ikon sekcí ořízne vpravo.
+## Větev `issue-297-plocha-domu-pc`
+
+Počítačová část #297 (etapa 3 nového vzhledu): plocha Domů z widgetů místo domovského tabu.
+Android dělá jiná větev; model a soubor plochy jsou v jádře (`samar_core::dashboard`), aby je
+převzal. Rozhodnutí v [ADR 0058](adr/0058-plocha-domu-z-widgetu.md) a doplňku ADR 0009.
+
+- **Hotové a ověřené v okně** (headless Sway 1600×1000, izolovaný `HOME`/`XDG_*`, kopie
+  `fixtures/vault`, snímky `screenshots/297-…`):
+  - výchozí plocha (Denní poznámka, Úkoly dnes, Nedávné poznámky, Kalendář, Rychlý zápis)
+    v tématech Default, Dark, Ocean, X, UFO a AMOLED; soubor plochy vznikne až při úpravě;
+  - režim úprav: pruh nahoře, čárkované dlaždice, přesun myší za hlavičku (ostatní uhnou,
+    vodítka sloupců), změna velikosti za roh s popiskem „3 sloupce × 7 řádků“, přidání
+    z nabídky vpravo, odebrání křížkem, „Vrátit výchozí“, „Hotovo“; zápis do
+    `.samar/dashboards/home.toml`; pravý panel se na dobu úprav schová a vrátí;
+  - všechny druhy widgetů s daty na ukázkové ploše `fixtures/vault/.samar/dashboards/ukazka.toml`
+    (výběr plochy v pruhu úprav), odškrtnutí úkolu z widgetu, rychlý zápis do zvolené poznámky,
+    nastavení widgetu ozubeným kolem (graf 2 kroky), neznámý widget;
+  - úzké okno 900 a 700 px: widgety pod sebou, režim úprav s pruhem na dva řádky;
+  - vypnutý modul: widget ukáže „Zapnout modul“, nabídka místo „+“ nabízí zapnutí; zapnutí
+    z nabídky;
+  - „Při spuštění otevřít: Denní“ po restartu otevře dnešní denní poznámku;
+  - poškozený `home.toml`: výchozí plocha a hláška, soubor se nezmění; po úpravě odložen jako
+    `home.toml.poskozeny`;
+  - pole „Hledat…“ v hlavičce otevře hledání v poznámkách.
+- **Hotové, v okně neověřené:** plochy navíc přes „Nová plocha“ (jen v testech modelu), widget
+  Blok s blokem `tasks` (ověřen jen mermaid), volby „Poslední“ a „Vybranou…“ po restartu (jen
+  testy), prázdné stavy všech widgetů v okně (prázdný vault), téma Podle systému.
+- **Známé mezery:** názvy v úzkých dlaždicích se ořízne bez „…“; nový widget se přidá na první
+  volné místo a plocha k němu nesjede; plocha se vejde bez rolování až zhruba od 1440 × 900
+  s pravým panelem schovaným. `wtype` v headless Swayi ztrácí první znak (známá past), proto je
+  v rychlém zápisu „yšlenka“.
+
+## Větev `issue-306-nastaveni-pc`
+
+Počítačová část #306 (etapa 2 nového vzhledu): nové Nastavení se živým náhledem. Android
+dělá jiná větev. Vykreslení je v `samar-app/src/app/settings_view.rs`, logika v `settings.rs`.
+
+- **Hotové a ověřené v okně** (headless Sway, izolovaný `HOME`/`XDG_*`, kopie `fixtures/vault`):
+  navigace v místě levého panelu (řada ikon, hledání, SAMAR: Obecné, Vzhled, Plocha Domů,
+  Editor, Soubory a vault, Zkratky, Seznamy, O aplikaci; MODULY · N Z M ZAPNUTO s tečkami
+  stavu a „Všechny moduly…“), řádky voleb generované ze schématu (přepínač, segmenty, výběr,
+  krokování, barevné tečky, pole, dlaždice témat), „Změněno oproti výchozí hodnotě.“
+  a „Vrátit výchozí“ (vrací z vrstvy, odkud hodnota platí), přepínač tento vault / všechny
+  vaulty (zápis do `config.toml` vaultu nebo globálního), hledání podle názvu, popisu i klíče
+  (Enter otevře první výsledek a zvýrazní ho), oddíl modulu s přepínačem a volbami (vypnutí
+  sníží počet a ztlumí tečku), živý náhled u Vzhledu a Editoru (téma, písmo, velikost, režim,
+  čísla řádků, šířka řádku), úzké okno (900 px bez náhledu, 700 px jeden sloupec s „‹ Oddíly“),
+  témata Default, Dark, UFO a AMOLED, klávesnice (Ctrl+, otevře, ↑/↓ mění oddíl, Esc zavře),
+  bubliny u přepínače a položky modulu. Snímky `screenshots/306-*.png`.
+- **Neověřené v okně:** průběh animací (prolnutí podbarvení, přejetí přepínače, dojetí oddílu)
+  je vidět jen v čase; „Omezit animace“ je zastaví podle kódu (`look.short()`), snímkem to
+  doložit nejde. Bubliny všech ostatních nových prvků (segmenty, krokování, tečky barev)
+  jdou přes stejného pomocníka `with_tip`, v okně zkoušené jen dvě. Varianta pro Iced na
+  Androidu (`‹ Oddíly`) jen v úzkém okně na počítači.
+- **Nehotové:** Tab mezi volbami neprochází (klávesnice jen ↑/↓ mezi oddíly). Oddíly
+  Zkratky a Seznamy mají dál dosavadní editor (jen nový rámec). Přepínač rozsahu se ukazuje
+  jen v oddílech, kde má smysl (téma jde vždy do `theme.toml` vaultu, volby jen globální vždy
+  globálně, zapnutí modulu vždy do vaultu).
 
 ## Větev `issue-303-ufo-skin-pc`
 
