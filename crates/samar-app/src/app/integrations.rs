@@ -103,6 +103,9 @@ pub(crate) struct JiraState {
     pub cache: HashMap<Query, JiraEntry>,
     /// Dotazy čekající na odeslání (plní je kreslení bloku, odesílá `update`).
     queue: Vec<(jira::Config, Query)>,
+    /// API token z klíčenky, přečtený jednou (kreslení bloku nesmí pokaždé spouštět
+    /// `secret-tool`). Smaže se při každém načtení konfigurace.
+    keyring_token: Option<Option<String>>,
 }
 
 #[derive(Debug, Default)]
@@ -404,13 +407,18 @@ impl Samar {
     // ---- Jira --------------------------------------------------------------------------
 
     /// Přihlášení k Jiře z globálního nastavení.
-    fn jira_config(&self) -> Result<jira::Config, String> {
+    pub(super) fn jira_config(&self) -> Result<jira::Config, String> {
         let settings = modules::jira_settings();
-        let (url, email, token) = (
+        let (url, email, mut token) = (
             self.global_text(&settings[0]),
             self.global_text(&settings[1]),
             self.global_text(&settings[2]),
         );
+        // Token je v klíčence (ADR 0047); starý z globálního config.toml platí dál jako
+        // záloha a do klíčenky se přesune při uložení v Nastavení.
+        if token.is_empty() {
+            token = self.jira_keyring_token();
+        }
         if url.is_empty() && email.is_empty() && token.is_empty() {
             return Err(
                 "Jira není nastavená: zadej adresu, e-mail a API token v globálním nastavení (ne ve vaultu)."
@@ -418,6 +426,21 @@ impl Samar {
             );
         }
         jira::Config::new(&url, &email, &token)
+    }
+
+    /// Token Jiry z klíčenky (prázdný, když tam není nebo klíčenka chybí), z paměti.
+    fn jira_keyring_token(&self) -> String {
+        let mut state = self.integ.jira.borrow_mut();
+        state
+            .keyring_token
+            .get_or_insert_with(|| crate::secrets::lookup("jira.token").ok().flatten())
+            .clone()
+            .unwrap_or_default()
+    }
+
+    /// Po změně konfigurace se token z klíčenky přečte znovu.
+    pub(super) fn forget_jira_token(&self) {
+        self.integ.jira.borrow_mut().keyring_token = None;
     }
 
     /// Výstup bloku `jira`: z paměti, nebo „načítám“ (dotaz se pošle při dalším `update`).

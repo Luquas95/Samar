@@ -25,9 +25,13 @@ Každé téma má deset rolí barev. Hodnoty z issue #300:
   tmavší odstíny) se pro každé téma dopočítají tak, aby proti pozadí měly kontrast aspoň
   4,5 : 1 (WCAG AA, `samar_theme::ensure_contrast`).
 - **AMOLED** zůstává beze změny: zelený text `#00aa00` na čistě černém `#000000`, zvýraznění
-  `#00ff00`, linky `#0f2a0f`, tlumený `#007700`, výběr `#003300`, varování `#f9e2af`,
-  chyby `#f38ba8`. Lišty a plochy jsou také černé, nadpisy mají barvu zvýraznění, text na
-  zvýraznění je černý. Panely se tu odlišují čarou, ne plochou, aby pixely OLED zůstaly vypnuté.
+  `#00ff00`, linky `#0f2a0f`, výběr `#003300`, varování `#f9e2af`, chyby `#f38ba8`. Lišty
+  a plochy jsou také černé, nadpisy mají barvu zvýraznění, text na zvýraznění je černý. Panely
+  se tu odlišují čarou, ne plochou, aby pixely OLED zůstaly vypnuté.
+- **Výjimka v AMOLED: tlumený text `#008f00`** (dřív `#007700`). Starý odstín měl na černé
+  kontrast jen 3,64 : 1, nový 4,9 : 1 (WCAG AA, #288 UX-27). Týká se stavového řádku, cest,
+  počtů, vysvětlivek a placeholderů; ostatní barvy AMOLED se nemění. Android má zatím dál
+  `#007700`.
 - **Podle systému** (`system`) střídá Default a Dark podle světlého nebo tmavého vzhledu
   systému a při jeho změně se přepne samo.
 - Kde se která role používá: `bg` editor a okolí obsahu; `bars` lišta tabů, lišta úprav;
@@ -37,7 +41,12 @@ Každé téma má deset rolí barev. Hodnoty z issue #300:
   čára pod aktivním tabem, zapnutý přepínač; `on_accent` jezdec zapnutého přepínače;
   `selection` výběr textu a podbarvení aktivní položky.
 - Témata platí i pro vykreslenou poznámku v aplikaci (Live Preview, režim čtení, náhled odkazu),
-  protože ta bere barvy ze stejného `Theme`. Export do HTML a PDF má dál vlastní papírový vzhled.
+  protože ta bere barvy ze stejného `Theme`.
+- **Export:** PDF a tisk mají vždy papírový vzhled (černý text na bílé). Export do HTML je ve
+  výchozím stavu také papírový; volba `export.html-theme` (Nastavení → Moduly → Export, „HTML
+  v barvách tématu“) ho přepne na barvy aktuálního tématu: pozadí `bg`, text `fg`, nadpisy
+  `heading`, odkazy `accent`, citace `muted`, čáry `border`, kód a záhlaví tabulek `surface`;
+  diagramy a vzorce ve stejných barvách. Kopírování jako HTML (schránka) je bez stylu.
 
 Pravidla, která platí dál:
 
@@ -74,7 +83,8 @@ Efekty má zapnuté jen UFO; v `theme.toml` jdou zapnout nebo vypnout u každéh
 | `glow` | zelená záře kolem aktivní ikony sekce, hlavních tlačítek, bublin a zapnutých přepínačů | zůstane (statická) |
 | `breathe` | záře aktivní ikony pomalu „dýchá“ | vypnuto |
 | `beam` | tažný paprsek: krátký kužel světla pod ikonou sekce při najetí a při vysunutí panelu; zůstane v pásu řady ikon, na hlavičku vaultu, filtr ani strom nedosáhne | vypnuto |
-| `stars` | hvězdy blikající v prázdných plochách (plocha Domů, okraje vedle sloupce textu poznámky s omezenou šířkou řádku); nikdy pod textem poznámky | zůstanou, neblikají |
+| `stars` | hvězdy blikající v prázdných plochách (plocha Domů, okraje vedle sloupce textu poznámky s omezenou šířkou řádku, volné místo v levém a pravém panelu pod posledním řádkem); nikdy pod textem poznámky ani pod řádky panelů | zůstanou, neblikají |
+| `float` | talíř (malý u data na ploše Domů, velký na prázdné ploše Domů) se pomalu vznáší o 3 px nahoru a dolů, perioda 4,2 s; snímky jen když je vidět, asi 15 za sekundu | vypnuto (talíř stojí) |
 
 ## Plocha Domů (#297, ADR 0058)
 
@@ -92,6 +102,10 @@ Efekty má zapnuté jen UFO; v `theme.toml` jdou zapnout nebo vypnout u každéh
   widget pod posledním řádkem. Nabídka „Přidat widget“ je panel vpravo (300 px, `surface`)
   se skupinami „Z MODULŮ“ a „VLASTNÍ OBSAH“ a stavem „Na ploše“ / „+“ / „Zapnout modul“.
 - Ilustrace UFO (`HomeHorizon`, `EmptyHome`) jen ve volném místě pod mřížkou, nikdy přes dlaždice.
+- Hlavička dlaždice se nezalomí: v úzké dlaždici zmizí nejdřív údaj vpravo a název se zkrátí
+  s výpustkou „…“; popisek velikosti („3 × 5“) zůstane na jednom řádku. Stejně řádky Nedávných:
+  nejdřív zmizí složka, název se zkrátí s výpustkou.
+- Na ploše Domů (a v ostatních tabech, které nejsou poznámka) lišta formátování není.
 
 ## Skin tématu (`[skin]`, #303)
 
@@ -126,7 +140,9 @@ Pravidla:
 - Ilustrace je jen ve volném místě. Obsah dostane místo první a obrázek se ukáže, jen když se
   do zbytku vejde celý; jinak není vidět (malé okno, dlouhý strom, dlouhý seznam). Nikdy se
   neořezává, nezmenšuje pod svou velikost ani nekreslí pod text poznámky.
-- Ilustrace se nehýbou; „Omezit animace“ je nechá, jen hvězdy přestanou blikat.
+- Hýbe se jen talíř (efekt `float`, místa podle `Illustrations::floats`): v místě má rezervu
+  na rozkmit, takže se kvůli pohybu nic neořízne ani neposune. „Omezit animace“ ilustrace
+  nechá, talíř zastaví a hvězdy přestanou blikat.
 
 ## Nastavení (#306)
 
@@ -175,12 +191,25 @@ obsahu 540 px jde prvek pod název volby a „Vrátit výchozí“ pod popis. Ni
 - Animace trvají 120–220 ms s náběhem i doběhem (ease-in-out): vysunutí a zasunutí panelu,
   prolnutí barev při změně tématu, podbarvení aktivní položky, přepínač, rozbalení složky,
   nový tab, otevření nabídky a dialogu, bublina.
+- **Zavření** má doběh 160 ms: zavřená nabídka nebo dialog odjede o 8 px nahoru a sroluje se
+  odspodu, zavřený tab se na svém místě zúží na nulu, výběr vaultu se sroluje. Doběh je jen
+  obraz (na myš ani klávesnici nereaguje); okno nebo tab je zavřené hned.
 - Když se nic nehýbe, nic se nepřekresluje: snímky běží jen během animace.
 - **Omezit animace** (`appearance.reduce-motion`) vše vypne, změny jsou okamžité; stejně se chová
   vypnutý pohyb v systému (GNOME `enable-animations = false`). Statická záře, hvězdy (bez
   blikání) a ilustrace zůstanou.
 - Bublina s popisem (ADR 0056) se objeví po `appearance.tooltip-delay` ms (výchozí 450), zkratku
   ukazuje, dokud není vypnutá volba `appearance.tooltip-shortcuts`.
+
+## Bubliny (ADR 0056)
+
+- Plocha barvy `heading`, text barvou `bg`, zaoblení 6 px; u UFO záře. Zkratka je za popisem
+  písmem s pevnou šířkou a bere se z registru zkratek (`keys::tip`), neopisuje se.
+- Ikona bez popisku (`icons::glyph`) musí být v prvku s bublinou; ozdobná ikona vedle
+  viditelného popisku se kreslí přes `icons::decor`. Hlídá to test `tip_audit`: projde rozhraní
+  v několika stavech a selže, když ikona nebo tlačítko jen se symbolem (×, ▲, +) bublinu nemá.
+- Zkrácený text má v bublině celé znění: tab celou cestu, řádek stromu celou cestu od kořene
+  vaultu, výsledek hledání v panelu cestu poznámky.
 
 ## `theme.toml`
 
@@ -192,6 +221,7 @@ accent = "#A6FF3D"   # přepíše jen tuto barvu předvolby
 
 [effects]
 stars = false        # UFO bez hvězd
+float = false        # talíř stojí
 
 [skin]
 illustrations = "none"   # UFO bez ilustrací, ikony sekcí zůstanou vesmírné

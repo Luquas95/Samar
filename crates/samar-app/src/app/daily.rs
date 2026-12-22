@@ -213,7 +213,10 @@ impl Samar {
         };
         let mut body = column![
             row![
-                self.link_small("‹", false, msg(DailyMessage::Month(-1))),
+                self.with_tip(
+                    self.link_small("‹", false, msg(DailyMessage::Month(-1))),
+                    "Předchozí měsíc".to_owned(),
+                ),
                 cell(
                     title,
                     title_color,
@@ -221,7 +224,10 @@ impl Samar {
                     false,
                     msg(DailyMessage::Open(Period::Month, month))
                 ),
-                self.link_small("›", false, msg(DailyMessage::Month(1))),
+                self.with_tip(
+                    self.link_small("›", false, msg(DailyMessage::Month(1))),
+                    "Další měsíc".to_owned(),
+                ),
                 self.link_small("Dnes", false, msg(DailyMessage::Today)),
             ]
             .spacing(6)

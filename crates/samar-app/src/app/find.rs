@@ -115,6 +115,11 @@ impl Samar {
     /// zůstává v editoru. Dotaz se zbaví syntaxe fulltextu (uvozovky, `*`, `AND`…); když celý
     /// v textu není, hledá se jeho nejdelší slovo.
     pub(super) fn find_fulltext_match(&mut self, query: &str) {
+        self.find_fulltext_match_from(query, 0);
+    }
+
+    /// Jako [`Self::find_fulltext_match`], ale vybere první shodu od místa `from` (bajty).
+    pub(super) fn find_fulltext_match_from(&mut self, query: &str, from: usize) {
         if self.workspace.as_ref().is_none_or(|ws| ws.note().is_none()) {
             return;
         }
@@ -127,7 +132,7 @@ impl Samar {
         find.scope = None;
         find.selection = None;
         self.find = Some(find);
-        self.refresh_find(false);
+        self.refresh_find_from(from);
         self.select_current_match();
         self.publish_highlights();
         self.editor.request_focus();
@@ -512,7 +517,7 @@ impl Samar {
 
 /// Text pro hledání v poznámce z dotazu fulltextu: bez syntaxe FTS. Celý dotaz, když je
 /// v `text` (bez ohledu na velikost písmen), jinak jeho nejdelší slovo, které v textu je.
-fn find_query(query: &str, text: &str) -> Option<String> {
+pub(super) fn find_query(query: &str, text: &str) -> Option<String> {
     let words: Vec<&str> = query
         .split(|c: char| c.is_whitespace() || matches!(c, '"' | '*' | '(' | ')' | '^'))
         .filter(|word| !word.is_empty() && !matches!(*word, "AND" | "OR" | "NOT" | "NEAR"))

@@ -470,6 +470,34 @@ impl Samar {
             && self.editor_menu.is_none()
     }
 
+    /// Tab a Shift+Tab v Nastavení: fokus na další nebo předchozí pole (hledání, čísla, texty).
+    /// Bez otevřeného Nastavení, s dialogem nebo při záznamu zkratky nic nedělá.
+    pub(super) fn settings_tab(
+        &self,
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+    ) -> Option<Task<Message>> {
+        use iced::keyboard::Key;
+        use iced::keyboard::key::Named;
+        let open = self
+            .settings
+            .as_ref()
+            .is_some_and(|window| window.recording.is_none())
+            && self.overlay.is_none()
+            && self.prompt.is_none()
+            && self.menu.is_none()
+            && self.editor_menu.is_none();
+        if !open || !matches!(key, Key::Named(Named::Tab)) || modifiers.command() || modifiers.alt()
+        {
+            return None;
+        }
+        Some(if modifiers.shift() {
+            iced::widget::operation::focus_previous()
+        } else {
+            iced::widget::operation::focus_next()
+        })
+    }
+
     /// Moduly, které mají v navigaci vlastní položku: ty s volbami, v pořadí registru.
     pub(super) fn nav_modules(&self) -> Vec<(&'static str, &'static str)> {
         self.modules
@@ -647,6 +675,7 @@ impl Samar {
 
     /// Přenačte nastavení z disku a promítne ho do celé aplikace (okno Nastavení, ruční úprava).
     pub(super) fn reload_config(&mut self) {
+        self.forget_jira_token();
         let Some(workspace) = &mut self.workspace else {
             // Bez vaultu platí jen globální volby; vzhled v pohybu se převezme i tak.
             self.apply_look_settings();
@@ -1379,6 +1408,22 @@ mod tests {
     use crate::app::tests::{app, vault_dir};
     use std::fs;
 
+    #[test]
+    fn tab_moves_focus_only_in_open_settings() {
+        use iced::keyboard::{Key, Modifiers, key::Named};
+        let tab = Key::Named(Named::Tab);
+        let dir = vault_dir(&[("a.md", "A")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        assert!(app.settings_tab(&tab, Modifiers::empty()).is_none());
+        let _ = app.update(Message::OpenSettings);
+        assert!(app.settings_tab(&tab, Modifiers::empty()).is_some());
+        assert!(app.settings_tab(&tab, Modifiers::SHIFT).is_some());
+        assert!(app.settings_tab(&tab, Modifiers::CTRL).is_none());
+        let enter = Key::Named(Named::Enter);
+        assert!(app.settings_tab(&enter, Modifiers::empty()).is_none());
+    }
+
     /// Ukázka v nápovědě položky lišty poznámky projde parserem `[[toolbar.item]]`.
     #[test]
     fn the_toolbar_item_hint_parses() {
@@ -1435,6 +1480,75 @@ mod tests {
         // Výchozí hodnota heslo smaže i z klíčenky.
         app.settings_message(SettingsMessage::Reset("sync.password"));
         assert_eq!(crate::secrets::lookup("sync.password"), Ok(None));
+    }
+
+    /// Každá volba s přihlašovacím údajem (token, heslo, passphrase, secret, API klíč v názvu
+    /// klíče) je v Nastavení skrytá; token Jiry patří do klíčenky jako hesla synchronizace.
+    #[test]
+    fn every_credential_setting_is_masked() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let credential = |key: &str| {
+            let key = key.to_ascii_lowercase();
+            [
+                "token",
+                "password",
+                "passphrase",
+                "secret",
+                "api-key",
+                "apikey",
+                "api_key",
+            ]
+            .iter()
+            .any(|word| key.contains(word))
+        };
+        let keys: Vec<&str> = app
+            .schema()
+            .iter()
+            .map(|s| s.key)
+            .filter(|key| credential(key))
+            .collect();
+        assert!(keys.contains(&"jira.token"), "{keys:?}");
+        assert!(keys.contains(&"sync.password"), "{keys:?}");
+        for key in keys {
+            assert!(crate::secrets::is_masked(key), "{key} se ukazuje čitelně");
+        }
+        assert!(crate::secrets::is_secret("jira.token"));
+        assert!(!crate::secrets::is_masked("jira.email"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_jira_token_goes_to_the_keyring_and_an_old_one_in_config_still_works() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let tools = tempfile::tempdir().unwrap();
+        let _tool = crate::secrets::tests::fake_tool(tools.path());
+        let global = dir.path().join("global.toml");
+        // Starý token v globálním config.toml (bez klíčenky) platí dál.
+        fs::write(
+            &global,
+            "[jira]\nurl = \"https://jira.example.com\"\nemail = \"user@user.abc\"\ntoken = \"stary-token\"\n",
+        )
+        .unwrap();
+        let mut app = app();
+        app.workspace =
+            Some(crate::workspace::Workspace::open_with(dir.path(), Some(global.clone())).unwrap());
+        app.load_modules();
+        assert_eq!(app.jira_config().unwrap().token, "stary-token");
+        // Uložení v Nastavení token přesune do klíčenky a ze souboru zmizí.
+        let _ = app.open_settings();
+        app.settings_message(SettingsMessage::Draft("jira.token", "novy-token".into()));
+        app.settings_message(SettingsMessage::Commit("jira.token"));
+        let written = fs::read_to_string(&global).unwrap();
+        assert!(!written.contains("token"), "{written}");
+        assert_eq!(
+            crate::secrets::lookup("jira.token"),
+            Ok(Some("novy-token".to_owned()))
+        );
+        assert_eq!(app.jira_config().unwrap().token, "novy-token");
+        app.settings_message(SettingsMessage::Reset("jira.token"));
+        assert_eq!(crate::secrets::lookup("jira.token"), Ok(None));
     }
 
     #[test]

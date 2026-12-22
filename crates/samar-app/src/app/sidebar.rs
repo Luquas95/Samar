@@ -6,6 +6,7 @@
 //! od Domů, při skrytém panelu na začátku lišty tabů (`view::tab_bar`).
 
 use std::hash::{Hash, Hasher};
+use std::time::Instant;
 
 use iced::alignment::Horizontal;
 use iced::widget::{
@@ -21,7 +22,7 @@ use super::modules::{CALENDAR, GRAPH, TASK_VIEWS};
 use super::{Area, Message, Samar, keys, tree};
 use crate::art::Fit;
 use crate::icons::{self, Icon};
-use crate::motion::{Appear, AppearStyle, Highlight};
+use crate::motion::{self, Appear, AppearStyle, Collapse, Highlight};
 use crate::scenery::Beam;
 use crate::style;
 
@@ -35,6 +36,56 @@ const BEAM_DROP: f32 = 4.0;
 const PANEL_PAD: f32 = 10.0;
 /// Nejvýš tolik výsledků filtru se vykreslí.
 const FILTER_LIMIT: usize = 200;
+/// Popis odkazu na složku vaultu v patičce.
+const VAULT_FOLDER: &str = "Otevřít složku vaultu";
+
+/// Šířka textu `content` v písmu `font` o velikosti `size` (jeden řádek).
+pub(crate) fn text_width(content: &str, font: iced::Font, size: f32) -> f32 {
+    use iced::advanced::text::{self as core_text, Paragraph as _};
+    <iced::Renderer as core_text::Renderer>::Paragraph::with_text(core_text::Text {
+        content,
+        bounds: iced::Size::INFINITE,
+        size: iced::Pixels(size),
+        line_height: core_text::LineHeight::default(),
+        font,
+        align_x: core_text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: core_text::Shaping::Advanced,
+        wrapping: core_text::Wrapping::None,
+    })
+    .min_bounds()
+    .width
+}
+
+/// Text zkrácený s výpustkou „…“ tak, aby byl nejvýš `max` bodů široký (Iced 0.14 výpustku
+/// neumí). Vejde-li se celý, vrátí se beze změny.
+pub(crate) fn ellipsize(content: &str, font: iced::Font, size: f32, max: f32) -> String {
+    if text_width(content, font, size) <= max {
+        return content.to_owned();
+    }
+    let chars: Vec<char> = content.chars().collect();
+    // Nejdelší začátek, za který se výpustka ještě vejde (půlení intervalu).
+    let (mut low, mut high) = (0, chars.len());
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        let candidate: String = chars[..mid].iter().collect::<String>() + "…";
+        if text_width(&candidate, font, size) <= max {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    let kept: String = chars[..low].iter().collect();
+    format!("{}…", kept.trim_end())
+}
+
+/// Šířka patičky, do které se vejde „Koš“ i celý odkaz na složku vaultu: ikona, mezera
+/// a text řádku Koš s okraji, mezera, odkaz (písmo o 1 menší) s okraji a malá rezerva.
+fn footer_full_width(font: iced::Font, size: f32) -> f32 {
+    let trash = size.round() + 8.0 + text_width("Koš", font, size) + 12.0;
+    let link = text_width(&format!("{VAULT_FOLDER} ›"), font, size - 1.0) + 12.0;
+    trash + 4.0 + link + 8.0
+}
 
 /// Sekce v řadě ikon: sekce, ikona, popis a akce, jejíž zkratku bublina ukáže.
 const SECTIONS: [(Section, Icon, &str, &str); 6] = [
@@ -93,7 +144,8 @@ impl Samar {
             Section::Calendar => {
                 self.side_panel_shown(Area::RightPanel) && self.panel_tab == PanelTab::Calendar
             }
-            Section::Search | Section::Modules => false,
+            Section::Search => self.side_search_open(),
+            Section::Modules => false,
         }
     }
 
@@ -194,7 +246,7 @@ impl Samar {
         let theme = self.theme.clone();
         button(
             row![
-                icons::themed_glyph(
+                icons::themed_decor(
                     icon,
                     self.theme.skin.icons,
                     style::color(self.theme.colors.muted),
@@ -237,7 +289,7 @@ impl Samar {
                     .font(font)
                     .size(size + 2.0)
                     .color(style::color(c.heading)),
-                icons::glyph(
+                icons::decor(
                     if self.look.vault_menu {
                         Icon::ChevronDown
                     } else {
@@ -287,8 +339,34 @@ impl Samar {
         .into()
     }
 
-    /// Výběr vaultu pod hlavičkou: nedávné vaulty a otevření jiné složky.
+    /// Výběr vaultu pod hlavičkou; při otevření krátce dojede na místo.
     fn vault_menu(&self) -> Element<'_, Message> {
+        Appear::new(
+            self.vault_menu_panel(),
+            AppearStyle {
+                cover: None,
+                slide: 6.0,
+            },
+            self.look.short(),
+        )
+        .into()
+    }
+
+    /// Místo výběru vaultu: otevřený výběr, zavřený během doběhu (sroluje se), jinak nic.
+    fn vault_menu_slot(&self) -> Element<'_, Message> {
+        if self.look.vault_menu {
+            return self.vault_menu();
+        }
+        match self.look.vault_menu_closed {
+            Some(since) if motion::running(since, Instant::now(), self.look.short()) => {
+                Collapse::new(self.vault_menu_panel(), since, self.look.short(), false).into()
+            }
+            _ => Space::new().height(Length::Shrink).into(),
+        }
+    }
+
+    /// Výběr vaultu pod hlavičkou: nedávné vaulty a otevření jiné složky.
+    fn vault_menu_panel(&self) -> Element<'_, Message> {
         let c = &self.theme.colors;
         let current = self
             .workspace
@@ -332,15 +410,7 @@ impl Samar {
                 shadow: style::glow(&theme, 0.6),
                 ..container::Style::default()
             });
-        Appear::new(
-            menu,
-            AppearStyle {
-                cover: None,
-                slide: 6.0,
-            },
-            self.look.short(),
-        )
-        .into()
+        menu.into()
     }
 
     /// Pole „Filtrovat soubory…“.
@@ -447,32 +517,57 @@ impl Samar {
         .into()
     }
 
-    /// Patička: Koš a otevření složky vaultu ve správci souborů.
+    /// Patička: Koš a otevření složky vaultu ve správci souborů. V úzkém panelu se odkaz na
+    /// složku zkrátí na ikonu s bublinou, aby se popisek „Koš“ nikdy nesmáčkl.
     fn panel_footer(&self) -> Element<'_, Message> {
-        let c = &self.theme.colors;
-        let mut footer = row![self.icon_row(
+        if !crate::system::HAS_FILE_MANAGER {
+            return self.trash_row();
+        }
+        let full = footer_full_width(self.ui_font.font, self.theme.font.size);
+        responsive(move |room| {
+            let mut footer = row![self.trash_row()].spacing(4).align_y(Alignment::Center);
+            footer = if room.width >= full {
+                footer.push(self.vault_folder_link())
+            } else {
+                footer.push(self.icon_cell(
+                    Icon::FolderOpen,
+                    false,
+                    Message::Look(LookMessage::OpenVaultFolder),
+                    VAULT_FOLDER.to_owned(),
+                    None,
+                ))
+            };
+            footer.into()
+        })
+        .height(Length::Shrink)
+        .into()
+    }
+
+    /// Řádek „Koš“ v patičce.
+    fn trash_row(&self) -> Element<'_, Message> {
+        let row = self.icon_row(
             Icon::Trash,
             "Koš".to_owned(),
-            c.fg,
-            Message::OpenDeletedView
-        )]
-        .spacing(4)
-        .align_y(Alignment::Center);
-        if crate::system::HAS_FILE_MANAGER {
-            let theme = self.theme.clone();
-            footer = footer.push(
-                button(
-                    text("Otevřít složku vaultu ›")
-                        .font(self.ui_font.font)
-                        .size(self.theme.font.size - 1.0)
-                        .color(style::color(c.muted)),
-                )
-                .padding([3, 6])
-                .on_press(Message::Look(LookMessage::OpenVaultFolder))
-                .style(move |_, status| style::flat_button(&theme, false, status)),
-            );
-        }
-        footer.into()
+            self.theme.colors.fg,
+            Message::OpenDeletedView,
+        );
+        self.with_tip(row, "Koš a historie smazaných poznámek".to_owned())
+    }
+
+    /// Odkaz „Otevřít složku vaultu ›“ s textem.
+    fn vault_folder_link(&self) -> Element<'_, Message> {
+        let theme = self.theme.clone();
+        button(
+            text(format!("{VAULT_FOLDER} ›"))
+                .font(self.ui_font.font)
+                .size(self.theme.font.size - 1.0)
+                .color(style::color(self.theme.colors.muted))
+                .wrapping(text::Wrapping::None),
+        )
+        .padding([3, 6])
+        .on_press(Message::Look(LookMessage::OpenVaultFolder))
+        .style(move |_, status| style::flat_button(&theme, false, status))
+        .into()
     }
 
     /// Nastavení úplně dole, samostatně pod čarou.
@@ -525,13 +620,28 @@ impl Samar {
         let Some(workspace) = &self.workspace else {
             return self.left_panel_without_vault();
         };
+        // Fulltext v panelu (UX-21) zabere místo filtru a stromu; patička zůstane.
+        if let Some(search) = self.side_search.as_ref().filter(|_| !self.mobile.compact()) {
+            let body = column![
+                self.vault_header(workspace.vault().name()),
+                self.vault_menu_slot(),
+                self.side_search_view(search),
+                self.panel_footer(),
+                self.panel_settings(),
+            ]
+            .spacing(8);
+            return container(column![
+                self.section_row_with_beam(),
+                container(body).padding([8, 0]),
+            ])
+            .padding(PANEL_PAD)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+        }
         let mut body = column![
             self.vault_header(workspace.vault().name()),
-            if self.look.vault_menu {
-                self.vault_menu()
-            } else {
-                Space::new().height(Length::Shrink).into()
-            },
+            self.vault_menu_slot(),
             self.tree_filter(),
         ]
         .spacing(8);
@@ -548,16 +658,16 @@ impl Samar {
             Horizontal::Center,
         );
         body = body.push(self.files_caption(workspace.notes().len(), workspace.sort().label()));
-        body = match art {
-            Some(art) => body.push(responsive(move |_| {
-                column![
-                    self.tree_list(Length::Shrink),
-                    self.spare_art(None, Some(art))
-                ]
-                .spacing(8)
-                .into()
-            })),
-            None => body.push(self.tree_list(Length::Fill)),
+        // Hvězdy tématu (UFO) jsou jen ve stejném volném místě, ne pod řádky stromu.
+        body = if art.is_some() || self.theme.effects.stars {
+            body.push(responsive(move |_| {
+                column![self.tree_list(Length::Shrink)]
+                    .push(self.panel_spare(art))
+                    .spacing(8)
+                    .into()
+            }))
+        } else {
+            body.push(self.tree_list(Length::Fill))
         };
         body = body.push(self.panel_footer()).push(self.panel_settings());
         let content = column![
@@ -658,6 +768,17 @@ mod tests {
             app.workspace.as_ref().map(|w| w.note_count("Projekty")),
             Some(1)
         );
+    }
+
+    #[test]
+    fn the_footer_link_shortens_before_the_trash_label_would_shrink() {
+        let font = iced::Font::default();
+        let full = footer_full_width(font, 13.0);
+        let link = text_width("Otevřít složku vaultu ›", font, 12.0);
+        let trash = text_width("Koš", font, 13.0);
+        assert!(link > 60.0 && trash > 10.0, "{link} {trash}");
+        assert!(full > link + trash, "{full}");
+        assert!(footer_full_width(font, 16.0) > full);
     }
 
     #[test]

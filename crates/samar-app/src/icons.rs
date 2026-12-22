@@ -391,7 +391,14 @@ impl canvas::Program<Message> for Glyph {
     }
 }
 
-/// Ikona o straně `side` pixelů.
+/// Značka ikony v ovládacím prvku pro kontrolu bublin (ADR 0056): taková ikona musí být uvnitř
+/// prvku s bublinou s popisem (test `tip_audit`).
+pub(crate) const ICON_ID: &str = "samar-icon";
+/// Značka ozdobné ikony vedle viditelného popisku (řádek stromu, položka seznamu): bublinu
+/// nepotřebuje, popis je hned vedle.
+pub(crate) const DECOR_ID: &str = "samar-icon-decor";
+
+/// Ikona o straně `side` pixelů v ovládacím prvku bez popisku (potřebuje bublinu).
 pub(crate) fn glyph<'a>(icon: Icon, color: Color, side: f32) -> iced::Element<'a, Message> {
     themed_glyph(icon, IconSet::Lucide, color, side)
 }
@@ -403,12 +410,40 @@ pub(crate) fn themed_glyph<'a>(
     color: Color,
     side: f32,
 ) -> iced::Element<'a, Message> {
-    canvas::Canvas::new(Glyph {
-        shape: Shape::of(icon, set),
-        color,
-    })
-    .width(iced::Length::Fixed(side))
-    .height(iced::Length::Fixed(side))
+    marked(icon, set, color, side, ICON_ID)
+}
+
+/// Ozdobná ikona vedle viditelného popisku (bublinu nepotřebuje).
+pub(crate) fn decor<'a>(icon: Icon, color: Color, side: f32) -> iced::Element<'a, Message> {
+    themed_decor(icon, IconSet::Lucide, color, side)
+}
+
+/// Ozdobná ikona podle sady ikon tématu.
+pub(crate) fn themed_decor<'a>(
+    icon: Icon,
+    set: IconSet,
+    color: Color,
+    side: f32,
+) -> iced::Element<'a, Message> {
+    marked(icon, set, color, side, DECOR_ID)
+}
+
+fn marked<'a>(
+    icon: Icon,
+    set: IconSet,
+    color: Color,
+    side: f32,
+    id: &'static str,
+) -> iced::Element<'a, Message> {
+    iced::widget::container(
+        canvas::Canvas::new(Glyph {
+            shape: Shape::of(icon, set),
+            color,
+        })
+        .width(iced::Length::Fixed(side))
+        .height(iced::Length::Fixed(side)),
+    )
+    .id(iced::widget::Id::new(id))
     .into()
 }
 
