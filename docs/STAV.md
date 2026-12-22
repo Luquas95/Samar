@@ -79,6 +79,11 @@ Dodělky nového vzhledu na počítači (#300, #303) a zbylé body #298 a #288. 
   nezalomí (popisek velikosti na jednom řádku, název s výpustkou), řádky Nedávných s výpustkou,
   lišta formátování jen u poznámky, Tab a Shift+Tab v Nastavení přechází mezi poli (přepínače
   a tlačítka fokus v Icedu 0.14 nemají, ty Tab přeskočí).
+- **Bezpečnost: token Jiry** (`jira.token`) patří do klíčenky jako hesla synchronizace
+  (`secrets::SECRET_KEYS`); starý token v globálním `config.toml` platí dál jako záloha
+  a do klíčenky se přesune při uložení v Nastavení, je-li klíčenka. Blok `jira` čte token
+  z klíčenky jednou (do další změny konfigurace). Nastavení skrývá každou volbu
+  s přihlašovacím údajem (`secrets::is_masked`, test `every_credential_setting_is_masked`).
 - **Ověřeno v headless Swayi** (izolovaný `HOME`/`XDG_*`, kopie `fixtures/vault`): vznášení
   obou talířů (poloha se mezi snímky mění o 1–5 px), hvězdy a ilustrace v obou panelech,
   patička v okně 900 px s bublinou, doběh zavření palety (snímky po ~55 ms), zúžení

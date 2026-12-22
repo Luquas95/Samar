@@ -6,7 +6,7 @@ use std::io::Write as _;
 use std::process::{Command, Stdio};
 
 /// Volby, které se ukládají do klíčenky místo do `config.toml`.
-pub(crate) const SECRET_KEYS: [&str; 2] = ["sync.password", "sync.passphrase"];
+pub(crate) const SECRET_KEYS: [&str; 3] = ["sync.password", "sync.passphrase", "jira.token"];
 
 /// Program na klíčenku v testech (`None` = žádný). Testy se nikdy nedotknou skutečné klíčenky.
 #[cfg(test)]
@@ -30,6 +30,25 @@ fn program() -> String {
 /// Patří volba do klíčenky?
 pub(crate) fn is_secret(key: &str) -> bool {
     SECRET_KEYS.contains(&key)
+}
+
+/// Je volba přihlašovací údaj, který se v Nastavení nesmí ukázat čitelně? Každá volba
+/// z klíčenky a navíc každá, která má v názvu klíče token, heslo, passphrase, secret nebo API
+/// klíč (pojistka pro nové volby, které by do `SECRET_KEYS` někdo zapomněl dát).
+pub(crate) fn is_masked(key: &str) -> bool {
+    let name = key.to_ascii_lowercase();
+    is_secret(key)
+        || [
+            "token",
+            "password",
+            "passphrase",
+            "secret",
+            "api-key",
+            "apikey",
+            "api_key",
+        ]
+        .iter()
+        .any(|word| name.contains(word))
 }
 
 /// Atributy záznamu v klíčence.

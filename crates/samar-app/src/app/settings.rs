@@ -675,6 +675,7 @@ impl Samar {
 
     /// Přenačte nastavení z disku a promítne ho do celé aplikace (okno Nastavení, ruční úprava).
     pub(super) fn reload_config(&mut self) {
+        self.forget_jira_token();
         let Some(workspace) = &mut self.workspace else {
             // Bez vaultu platí jen globální volby; vzhled v pohybu se převezme i tak.
             self.apply_look_settings();
@@ -1479,6 +1480,75 @@ mod tests {
         // Výchozí hodnota heslo smaže i z klíčenky.
         app.settings_message(SettingsMessage::Reset("sync.password"));
         assert_eq!(crate::secrets::lookup("sync.password"), Ok(None));
+    }
+
+    /// Každá volba s přihlašovacím údajem (token, heslo, passphrase, secret, API klíč v názvu
+    /// klíče) je v Nastavení skrytá; token Jiry patří do klíčenky jako hesla synchronizace.
+    #[test]
+    fn every_credential_setting_is_masked() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let credential = |key: &str| {
+            let key = key.to_ascii_lowercase();
+            [
+                "token",
+                "password",
+                "passphrase",
+                "secret",
+                "api-key",
+                "apikey",
+                "api_key",
+            ]
+            .iter()
+            .any(|word| key.contains(word))
+        };
+        let keys: Vec<&str> = app
+            .schema()
+            .iter()
+            .map(|s| s.key)
+            .filter(|key| credential(key))
+            .collect();
+        assert!(keys.contains(&"jira.token"), "{keys:?}");
+        assert!(keys.contains(&"sync.password"), "{keys:?}");
+        for key in keys {
+            assert!(crate::secrets::is_masked(key), "{key} se ukazuje čitelně");
+        }
+        assert!(crate::secrets::is_secret("jira.token"));
+        assert!(!crate::secrets::is_masked("jira.email"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_jira_token_goes_to_the_keyring_and_an_old_one_in_config_still_works() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let tools = tempfile::tempdir().unwrap();
+        let _tool = crate::secrets::tests::fake_tool(tools.path());
+        let global = dir.path().join("global.toml");
+        // Starý token v globálním config.toml (bez klíčenky) platí dál.
+        fs::write(
+            &global,
+            "[jira]\nurl = \"https://jira.example.com\"\nemail = \"user@user.abc\"\ntoken = \"stary-token\"\n",
+        )
+        .unwrap();
+        let mut app = app();
+        app.workspace =
+            Some(crate::workspace::Workspace::open_with(dir.path(), Some(global.clone())).unwrap());
+        app.load_modules();
+        assert_eq!(app.jira_config().unwrap().token, "stary-token");
+        // Uložení v Nastavení token přesune do klíčenky a ze souboru zmizí.
+        let _ = app.open_settings();
+        app.settings_message(SettingsMessage::Draft("jira.token", "novy-token".into()));
+        app.settings_message(SettingsMessage::Commit("jira.token"));
+        let written = fs::read_to_string(&global).unwrap();
+        assert!(!written.contains("token"), "{written}");
+        assert_eq!(
+            crate::secrets::lookup("jira.token"),
+            Ok(Some("novy-token".to_owned()))
+        );
+        assert_eq!(app.jira_config().unwrap().token, "novy-token");
+        app.settings_message(SettingsMessage::Reset("jira.token"));
+        assert_eq!(crate::secrets::lookup("jira.token"), Ok(None));
     }
 
     #[test]
