@@ -27,6 +27,27 @@ fn tilde(path: &std::path::Path) -> String {
 }
 
 /// Název poznámky bez složek a přípony.
+/// Název tabu: pohled aplikace svým názvem, poznámka bez složky a bez `.md`.
+pub(crate) fn tab_name(path: &str) -> &str {
+    if path.is_empty() {
+        "Domů"
+    } else if path == crate::workspace::TASKS_VIEW {
+        "Úkoly"
+    } else if path == crate::workspace::GRAPH_VIEW {
+        "Graf"
+    } else if path == crate::workspace::AGENT_VIEW {
+        "Agent"
+    } else if path == crate::workspace::MEDIA_VIEW {
+        "Média"
+    } else if path == crate::workspace::DELETED_VIEW {
+        "Smazané"
+    } else {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        // `.md` se neukazuje ani u kresby Excalidraw; ostatní dokumenty mají příponu.
+        name.strip_suffix(".md").unwrap_or(name)
+    }
+}
+
 fn note_name(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);
     name.strip_suffix(".md").unwrap_or(name)
@@ -261,7 +282,7 @@ impl Samar {
         let muted = style::color(colors.muted);
         let expanded = workspace.is_some_and(|ws| ws.is_expanded(&entry.path));
         let chevron: Element<'_, Message> = if entry.is_dir {
-            icons::glyph(
+            icons::decor(
                 if expanded {
                     Icon::ChevronDown
                 } else {
@@ -277,7 +298,7 @@ impl Samar {
             match workspace.and_then(|ws| ws.style().icon(&entry.path)) {
                 Some(icon) => Some(text(icon.to_owned()).size(size).into()),
                 None if entry.is_dir => None,
-                None => Some(icons::glyph(
+                None => Some(icons::decor(
                     if entry.name.ends_with(".md") || !entry.name.contains('.') {
                         Icon::Note
                     } else {
@@ -331,7 +352,7 @@ impl Samar {
             self.look.short(),
             self.look.epoch,
         );
-        mouse_area(container(lit).width(Length::Fill).style(move |_| {
+        let area = mouse_area(container(lit).width(Length::Fill).style(move |_| {
             let mut style = container::Style::default();
             if focused {
                 style.border = iced::Border {
@@ -346,8 +367,9 @@ impl Samar {
         .on_enter(Message::HoverEnter(entry.path.clone()))
         .on_exit(Message::HoverLeave(entry.path.clone()))
         .on_right_press(Message::ContextMenu(entry.path.clone()))
-        .on_middle_press(Message::OpenInNewTab(entry.path.clone()))
-        .into()
+        .on_middle_press(Message::OpenInNewTab(entry.path.clone()));
+        // Celá cesta v bublině: název ve stromu je bez složky a u dlouhých se zalomí (ADR 0056).
+        self.with_bubble(area, entry.path.clone(), None)
     }
 
     /// Editor omezený na šířku řádku z `[editor] line-width`, vycentrovaný v panelu. Hvězdy
@@ -880,10 +902,18 @@ impl Samar {
             .color(style::color(colors.accent));
         // Talíř u nadpisu je vysoký jako řádek nadpisu, řádek se kvůli němu nezvětší.
         let line = (size * 1.6 * 1.3).floor();
+        // Vznášející se talíř je o rozkmit menší, aby se i s ním vešel do řádku.
+        let float = self.art_float(ArtSlot::HomeBadge);
+        let swing = if float.is_some() {
+            2.0 * crate::art::FLOAT_AMPLITUDE
+        } else {
+            0.0
+        };
         let badge = self.art(ArtSlot::HomeBadge).map(|art| Placed {
-            fit: Fit::Natural(line / art.natural_height()),
+            fit: Fit::Natural((line - swing) / art.natural_height()),
             art,
             align: iced::alignment::Horizontal::Left,
+            float,
         });
         let title: Element<'_, Message> = match badge {
             Some(badge) => row![
@@ -1013,25 +1043,32 @@ impl Samar {
             .align_y(iced::Alignment::Center);
 
         let mut list = row![].spacing(4).align_y(iced::Alignment::Center);
+        // Zavřený tab se na svém místě ještě zúží na nulu (ADR 0057).
+        let ghost = |label: &str| -> Element<'a, Message> {
+            row![
+                container(
+                    text(label.to_owned())
+                        .font(font)
+                        .size(size)
+                        .color(style::color(colors.fg))
+                )
+                .padding([2, 6]),
+                container(icons::decor(
+                    Icon::Close,
+                    style::color(colors.muted),
+                    (size * 0.8).round(),
+                ))
+                .padding([4, 4]),
+            ]
+            .align_y(iced::Alignment::Center)
+            .into()
+        };
         for (index, path) in tabs.paths().enumerate() {
+            if let Some(closed) = self.closing_tab_at(is_active, index, ghost) {
+                list = list.push(closed);
+            }
             let active = tabs.active_index() == Some(index);
-            let name = if path.is_empty() {
-                "Domů"
-            } else if path == crate::workspace::TASKS_VIEW {
-                "Úkoly"
-            } else if path == crate::workspace::GRAPH_VIEW {
-                "Graf"
-            } else if path == crate::workspace::AGENT_VIEW {
-                "Agent"
-            } else if path == crate::workspace::MEDIA_VIEW {
-                "Média"
-            } else if path == crate::workspace::DELETED_VIEW {
-                "Smazané"
-            } else {
-                let name = path.rsplit('/').next().unwrap_or(path);
-                // `.md` se neukazuje ani u kresby Excalidraw; ostatní dokumenty mají příponu.
-                name.strip_suffix(".md").unwrap_or(name)
-            };
+            let name = tab_name(path);
             let dirty = is_active && active && workspace.is_dirty(&self.editor);
             let label = if dirty {
                 format!("{name} ●")
@@ -1090,6 +1127,9 @@ impl Samar {
                 },
                 self.look.short(),
             ));
+        }
+        if let Some(closed) = self.closing_tab_at(is_active, tabs.len(), ghost) {
+            list = list.push(closed);
         }
         let theme = self.theme.clone();
         let base = self.theme();

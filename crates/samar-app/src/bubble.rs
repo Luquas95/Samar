@@ -382,11 +382,21 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Bubble<'_> {
         renderer: &iced::Renderer,
         operation: &mut dyn widget::Operation,
     ) {
-        self.content
-            .as_widget_mut()
-            .operate(&mut tree.children[0], layout, renderer, operation);
+        // Značka pro kontrolu, že ikony v ovládacích prvcích mají bublinu (ADR 0056).
+        operation.container(Some(&widget::Id::new(BUBBLE_ID)), layout.bounds());
+        operation.traverse(&mut |operation| {
+            self.content.as_widget_mut().operate(
+                &mut tree.children[0],
+                layout,
+                renderer,
+                operation,
+            );
+        });
     }
 }
+
+/// Značka prvku s bublinou v operacích nad stromem prvků (test `tip_audit`).
+pub(crate) const BUBBLE_ID: &str = "samar-bubble";
 
 impl<'a> From<Bubble<'a>> for Element<'a, Message> {
     fn from(bubble: Bubble<'a>) -> Self {

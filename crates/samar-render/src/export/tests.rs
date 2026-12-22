@@ -69,6 +69,30 @@ fn html_document_has_a_title_and_style() {
 }
 
 #[test]
+fn a_themed_html_page_uses_the_theme_colors_and_paper_stays_the_default() {
+    let page = Page {
+        background: [7, 6, 15],
+        text: [189, 184, 224],
+        heading: [242, 240, 255],
+        muted: [122, 116, 168],
+        accent: [166, 255, 61],
+        border: [42, 36, 82],
+        surface: [17, 14, 36],
+        diagram: mermaid::Theme::amoled(),
+    };
+    let note = "# A\n\ntext $x^2$\n\n> citace";
+    let themed = to_html_page(note, "A", &no_images, Some(&page));
+    assert!(themed.contains("background: #07060f"));
+    assert!(themed.contains("color: #bdb8e0"));
+    assert!(themed.contains("h1, h2, h3, h4, h5, h6 { color: #f2f0ff; }"));
+    // Papírový export se nemění.
+    let paper = to_html_document(note, "A", &no_images);
+    assert_eq!(paper, to_html_page(note, "A", &no_images, None));
+    assert!(!paper.contains("#07060f"));
+    assert!(paper.contains("background: #fff"));
+}
+
+#[test]
 fn image_in_a_table_cell_with_an_escaped_size_is_embedded() {
     let note = "| Obr | Popis |\n|---|---|\n| ![[obr.png\\|50]] | logo |\n";
     let html = to_html_fragment(note, &images);

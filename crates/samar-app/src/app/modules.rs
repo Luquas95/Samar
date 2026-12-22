@@ -867,6 +867,20 @@ fn export(ctx: &mut ModuleCtx) {
     ctx.command("export-html", "Export: poznámka do HTML…", "");
     ctx.command("copy-html", "Export: kopírovat poznámku jako HTML", "");
     ctx.command("print-note", "Tisk: vytisknout poznámku…", "");
+    ctx.setting(html_theme_setting());
+}
+
+/// Volba exportu do HTML: v barvách aktuálního tématu, nebo papírově (výchozí). PDF a tisk
+/// jsou vždy papírové.
+pub(crate) fn html_theme_setting() -> Setting {
+    Setting {
+        key: "export.html-theme",
+        section: EXPORT,
+        label: "HTML v barvách tématu",
+        description: "Export do HTML použije barvy aktuálního tématu (pozadí, text, odkazy, diagramy). Vypnuté = papírový vzhled: černý text na bílé. PDF a tisk jsou vždy papírové.",
+        kind: Kind::Bool,
+        default: Value::Bool(false),
+    }
 }
 
 fn folding(ctx: &mut ModuleCtx) {

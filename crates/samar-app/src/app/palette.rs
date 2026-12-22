@@ -548,6 +548,20 @@ pub(crate) struct Overlay {
 }
 
 impl Overlay {
+    /// Kopie pro doběh zavírání (ADR 0057): jen to, co je vidět, bez kandidátů hledání.
+    pub(crate) fn ghost(&self) -> Self {
+        Self {
+            kind: self.kind,
+            query: self.query.clone(),
+            selected: self.selected,
+            candidates: Vec::new(),
+            results: self.results.clone(),
+            search_id: self.search_id,
+            waiting: self.waiting,
+            first: self.first,
+        }
+    }
+
     fn new(kind: OverlayKind, candidates: Vec<Entry>) -> Self {
         let mut overlay = Self {
             kind,
@@ -729,6 +743,13 @@ impl Samar {
 
     /// Otevře okno, nebo ho zavře, když už je otevřené stejného druhu.
     pub(super) fn open_overlay(&mut self, kind: OverlayKind) -> Task<Message> {
+        // Fulltext má na počítači místo v levém panelu, výsledky tam zůstanou (UX-21).
+        if kind == OverlayKind::Search
+            && let Some(focus) = self.open_side_search()
+        {
+            self.overlay = None;
+            return focus;
+        }
         if self.overlay.as_ref().is_some_and(|o| o.kind == kind) {
             self.overlay = None;
             return Task::none();

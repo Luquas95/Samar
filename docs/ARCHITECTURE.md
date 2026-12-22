@@ -387,16 +387,20 @@ v [DESIGN.md](DESIGN.md).
 
 - **Témata** (`samar-theme`): `Colors` s rolemi `bg`, `bars`, `surface`, `border`, `fg`,
   `heading`, `muted`, `accent`, `on_accent`, `selection`, `warning`, `error`; `Effects`
-  (`glow`, `breathe`, `beam`, `stars`); `Skin` (`icons`: `IconSet`, `illustrations`:
+  (`glow`, `breathe`, `beam`, `stars`, `float`); `Skin` (`icons`: `IconSet`, `illustrations`:
   `Illustrations`) s názvy ikon sekcí (`SectionIcon`) a obrázků pro místa (`ArtSlot`). Palety předvoleb jsou v `palettes.rs`, `warning`
   a `error` se dopočítají na kontrast 4,5 : 1. Předvolba `system` čte `set_system_dark`, který
   nastavuje aplikace podle `iced::system::theme`.
 - **Písmo a ikony:** `fonts.rs` přibaluje Figtree (výchozí) a Liberation Sans (záloha).
   `icons.rs` čte SVG Lucide (`assets/icons/lucide/`) přes `usvg` a kreslí obrysy na plátně;
   ikony sekcí skinu (Phosphor, `assets/icons/phosphor/`) vyplňuje. `art.rs` přibaluje
-  ilustrace skinu (`assets/art/`) a prvkem `spare` je ukáže jen ve volném místě.
+  ilustrace skinu (`assets/art/`) a prvkem `spare` je ukáže jen ve volném místě; talíř
+  (`Illustrations::floats`) se s efektem `float` vznáší v rezervě na rozkmit (prvek `Hover`,
+  snímky jen když je vidět). Ikony ovládacích prvků (`icons::glyph`) a ozdobné ikony vedle
+  popisku (`icons::decor`) mají značku, podle které test `app/tip_audit.rs` hlídá bubliny.
 - **Pohyb:** prvky v `motion.rs` (`Highlight` podbarvení aktivní položky, `Switch`, `Appear`
-  objevení prvku), `bubble.rs` (bublina s popisem, ADR 0056) a `scenery.rs` (hvězdy a tažný
+  objevení prvku, `Vanish` a `Collapse` doběh zavřeného okna a tabu; kopii zavřeného stavu
+  drží `app/closing.rs`), `bubble.rs` (bublina s popisem, ADR 0056) a `scenery.rs` (hvězdy a tažný
   paprsek UFO) si o snímky řeknou samy jen během animace (`request_redraw_at`). Aplikace
   (`app/look.rs`) se přihlásí k `window::frames()` jen při vysouvání panelu (poměr dělení
   `pane_grid`, `min_size` je při tom 0) a prolnutí tématu (`Theme::blend`). „Omezit animace“
@@ -406,7 +410,12 @@ v [DESIGN.md](DESIGN.md).
   nová poznámka a složka, pole „Filtrovat soubory…“ (`workspace::filter_notes` nad seznamem
   poznámek z posledního čtení stromu), připnuté položky (záložky), strom s počty poznámek ve
   složkách (`Workspace::note_count`, řádky v `keyed_column`, aby se nově rozbalené objevily),
-  patička (Koš, Otevřít složku vaultu) a Nastavení dole. Skrytý panel ukazuje tlačítko na
+  patička (Koš, Otevřít složku vaultu; v úzkém panelu jen ikona s bublinou) a Nastavení dole.
+  Ve volném místě pod stromem jsou ilustrace a hvězdy tématu (`panel_spare`, i v pravém
+  panelu). Fulltext (Ctrl+Shift+F, ikona Hledat, pole na Domů) se otevře v panelu místo stromu
+  (`app/search_panel.rs`, UX-21): výsledky z indexu, k nim na pozadí počty shod a řádky;
+  klik na řádek otevře poznámku a vybere shodu na něm. V mobilním rozložení zůstává plovoucí
+  okno. Skrytý panel ukazuje tlačítko na
   začátku lišty tabů první skupiny (`toggle-left-panel`, Ctrl+Shift+B).
 - **Lišta tabů** nese na konci aktivní skupiny ovládání modulu `toolbar` (režim editoru,
   rozdělení, pravý panel); lišta úprav (`edit-toolbar`) je pod taby. Samostatná horní lišta
@@ -568,7 +577,8 @@ Editor je jádro Samaru, jinak řečeno hlavní důvod, proč projekt existuje.
   `app/export.rs`): komentáře se odstraní, callouty označí a `pulldown-cmark` dá události.
   - *HTML* (`to_html_document`, `to_html_fragment`) přes `pulldown_cmark::html`: obrázky jsou
     `data:` URI, mermaid vložené SVG, vzorce PNG. Fragment jde do schránky jako `text/html`
-    (`system::copy_html`).
+    (`system::copy_html`). Soubor je papírový; s volbou `export.html-theme` ho `to_html_page`
+    s barvami tématu (`export::Page`, i diagramy a vzorce) vysází v barvách aktuálního tématu.
   - *PDF* (`to_pdf`, `to_typst`): události se převedou na zdroj typstu (text jen v literálech
     `#"…"`), obrázky a diagramy jsou virtuální soubory, výstup dá `typst-pdf`.
   - *Tisk*: PDF v novém souboru jen pro uživatele (`XDG_RUNTIME_DIR`) otevře systémový prohlížeč

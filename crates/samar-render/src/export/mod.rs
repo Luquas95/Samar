@@ -19,8 +19,8 @@ use crate::mermaid;
 
 pub use blocks::{CUSTOM_BLOCKS, Expand, Special, expand_blocks, quoted, tables_as_text};
 pub use html::{
-    CodeHighlight, LINE_MARK_END, LINE_MARK_START, Reading, to_html_document, to_html_fragment,
-    to_reading_html,
+    CodeHighlight, LINE_MARK_END, LINE_MARK_START, Page, Reading, to_html_document,
+    to_html_fragment, to_html_page, to_reading_html,
 };
 pub use pdf::{to_pdf, to_typst};
 

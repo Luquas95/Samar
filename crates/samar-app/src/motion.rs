@@ -742,6 +742,313 @@ impl<'a> From<Appear<'a>> for Element<'a, Message> {
     }
 }
 
+/// Je doběh, který začal v `since`, ještě v běhu?
+pub(crate) fn running(since: Instant, now: Instant, duration: Duration) -> bool {
+    now.saturating_duration_since(since) < duration
+}
+
+/// Ohraničení viditelného obsahu prvku: sjednocení listů rozložení, které mají plochu a nejsou
+/// přes celou plochu prvku (výplň `Fill` kolem plovoucí nabídky nebo dialogu se nepočítá).
+fn content_bounds(layout: Layout<'_>, root: Rectangle) -> Option<Rectangle> {
+    let mut children = layout.children().peekable();
+    if children.peek().is_none() {
+        let bounds = layout.bounds();
+        let whole =
+            (bounds.width - root.width).abs() < 0.5 && (bounds.height - root.height).abs() < 0.5;
+        return (bounds.width > 0.5 && bounds.height > 0.5 && !whole).then_some(bounds);
+    }
+    children
+        .filter_map(|child| content_bounds(child, root))
+        .reduce(|a, b| a.union(&b))
+}
+
+/// Prvek, který právě zmizel (zavřená nabídka nebo dialog, ADR 0057): ještě chvíli se kreslí,
+/// odjede o pár pixelů nahoru a zároveň se „sroluje“ odspodu. Na myš ani klávesnici nereaguje
+/// a operace (fokus, posun) se ho netýkají; po doběhu nic nekreslí a nepřekresluje.
+pub(crate) struct Vanish<'a> {
+    content: Element<'a, Message>,
+    since: Instant,
+    duration: Duration,
+    slide: f32,
+}
+
+impl std::fmt::Debug for Vanish<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Vanish").finish_non_exhaustive()
+    }
+}
+
+impl<'a> Vanish<'a> {
+    pub(crate) fn new(
+        content: impl Into<Element<'a, Message>>,
+        since: Instant,
+        duration: Duration,
+        slide: f32,
+    ) -> Self {
+        Self {
+            content: content.into(),
+            since,
+            duration,
+            slide,
+        }
+    }
+}
+
+impl Widget<Message, iced::Theme, iced::Renderer> for Vanish<'_> {
+    fn children(&self) -> Vec<widget::Tree> {
+        vec![widget::Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut widget::Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut widget::Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn update(
+        &mut self,
+        _tree: &mut widget::Tree,
+        event: &Event,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _renderer: &iced::Renderer,
+        _clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        if let Event::Window(window::Event::RedrawRequested(now)) = event
+            && running(self.since, *now, self.duration)
+        {
+            shell.request_redraw();
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _tree: &widget::Tree,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        mouse::Interaction::None
+    }
+
+    fn draw(
+        &self,
+        tree: &widget::Tree,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let t = eased(self.since, Instant::now(), self.duration);
+        if t >= 1.0 {
+            return;
+        }
+        let root = layout.bounds();
+        // Plocha nabídky nebo dialogu s rezervou na okraj a rámeček; roluje se odspodu.
+        let Some(panel) = content_bounds(layout, root) else {
+            return;
+        };
+        let panel = panel.expand(16.0);
+        let clip = Rectangle {
+            height: panel.height * (1.0 - t),
+            ..panel
+        };
+        let offset = Vector::new(0.0, -t * self.slide);
+        renderer.with_layer(clip + offset, |renderer| {
+            renderer.with_translation(offset, |renderer| {
+                self.content.as_widget().draw(
+                    &tree.children[0],
+                    renderer,
+                    theme,
+                    style,
+                    layout,
+                    mouse::Cursor::Unavailable,
+                    viewport,
+                );
+            });
+        });
+    }
+}
+
+impl<'a> From<Vanish<'a>> for Element<'a, Message> {
+    fn from(vanish: Vanish<'a>) -> Self {
+        Element::new(vanish)
+    }
+}
+
+/// Prvek, který zmizel z řady nebo sloupce (zavřený tab, výběr vaultu): jeho místo se během
+/// doběhu plynule zúží na nulu, obsah se ořízne. Na myš ani klávesnici nereaguje.
+pub(crate) struct Collapse<'a> {
+    content: Element<'a, Message>,
+    since: Instant,
+    duration: Duration,
+    /// Zužuje se šířka (tab v řadě), jinak výška (položka ve sloupci).
+    horizontal: bool,
+}
+
+impl std::fmt::Debug for Collapse<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Collapse")
+            .field("horizontal", &self.horizontal)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> Collapse<'a> {
+    pub(crate) fn new(
+        content: impl Into<Element<'a, Message>>,
+        since: Instant,
+        duration: Duration,
+        horizontal: bool,
+    ) -> Self {
+        Self {
+            content: content.into(),
+            since,
+            duration,
+            horizontal,
+        }
+    }
+
+    /// Kolik z původní velikosti zbývá (1 = celá, 0 = zmizel).
+    fn remaining(&self, now: Instant) -> f32 {
+        1.0 - eased(self.since, now, self.duration)
+    }
+}
+
+impl Widget<Message, iced::Theme, iced::Renderer> for Collapse<'_> {
+    fn children(&self) -> Vec<widget::Tree> {
+        vec![widget::Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut widget::Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Shrink, Length::Shrink)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut widget::Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let child = self
+            .content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits);
+        let full = child.size();
+        let left = self.remaining(Instant::now());
+        let size = if self.horizontal {
+            Size::new(full.width * left, full.height)
+        } else {
+            Size::new(full.width, full.height * left)
+        };
+        layout::Node::with_children(size, vec![child])
+    }
+
+    fn update(
+        &mut self,
+        _tree: &mut widget::Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _renderer: &iced::Renderer,
+        _clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        let Event::Window(window::Event::RedrawRequested(now)) = event else {
+            return;
+        };
+        let bounds = layout.bounds();
+        let left = if self.horizontal {
+            bounds.width
+        } else {
+            bounds.height
+        };
+        // Místo se zužuje: rozložení se musí každý snímek přepočítat, a po doběhu ještě
+        // jednou, ať po prvku nezůstane úzký proužek.
+        if running(self.since, *now, self.duration) || left > 0.0 {
+            shell.invalidate_layout();
+            shell.request_redraw();
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _tree: &widget::Tree,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        mouse::Interaction::None
+    }
+
+    fn draw(
+        &self,
+        tree: &widget::Tree,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        if bounds.width < 0.5
+            || bounds.height < 0.5
+            || !running(self.since, Instant::now(), self.duration)
+        {
+            return;
+        }
+        let Some(child) = layout.children().next() else {
+            return;
+        };
+        renderer.with_layer(bounds, |renderer| {
+            self.content.as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                child,
+                mouse::Cursor::Unavailable,
+                viewport,
+            );
+        });
+    }
+}
+
+impl<'a> From<Collapse<'a>> for Element<'a, Message> {
+    fn from(collapse: Collapse<'a>) -> Self {
+        Element::new(collapse)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

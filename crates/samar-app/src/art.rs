@@ -6,10 +6,15 @@
 //! a v malém okně nebo pod dlouhým stromem zmizí. Pod text poznámky se nedává nikdy.
 
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer::{self, Renderer as _};
+use iced::advanced::widget::{self, Widget};
+use iced::advanced::{Clipboard, Shell};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{Space, container, image, responsive};
-use iced::{Element, Length, Size};
+use iced::{Element, Event, Length, Rectangle, Size, Vector, mouse, window};
 use samar_theme::{ArtSlot, Illustrations};
 
 use crate::app::Message;
@@ -158,6 +163,116 @@ pub(crate) struct Placed {
     pub art: Art,
     pub fit: Fit,
     pub align: Horizontal,
+    /// Obrázek se vznáší (efekt `float`): počátek času pohybu; `None` = stojí.
+    pub float: Option<Instant>,
+}
+
+impl Placed {
+    /// Místo, které obrázek potřebuje: při vznášení navíc rozkmit nahoru i dolů.
+    fn room(self, width: f32) -> Size {
+        let size = self.art.size(self.fit, width);
+        match self.float {
+            Some(_) => Size::new(size.width, size.height + 2.0 * FLOAT_AMPLITUDE),
+            None => size,
+        }
+    }
+}
+
+/// O kolik pixelů se vznášející se obrázek pohne nahoru a dolů.
+pub(crate) const FLOAT_AMPLITUDE: f32 = 3.0;
+/// Perioda vznášení.
+const FLOAT_PERIOD: Duration = Duration::from_millis(4200);
+/// Odstup snímků vznášení: pár pixelů za sekundy nepotřebuje plnou snímkovou frekvenci.
+const FLOAT_STEP: Duration = Duration::from_millis(66);
+
+/// Posun vznášejícího se obrázku v čase `now` (0 až dvojnásobek rozkmitu, začíná uprostřed).
+fn float_offset(epoch: Instant, now: Instant) -> f32 {
+    let phase = now.saturating_duration_since(epoch).as_secs_f32() / FLOAT_PERIOD.as_secs_f32();
+    FLOAT_AMPLITUDE * (1.0 + (phase * std::f32::consts::TAU).sin())
+}
+
+/// Obrázek, který se pomalu vznáší nahoru a dolů v rezervě `2 × FLOAT_AMPLITUDE` nad svou
+/// výškou. Další snímek si řekne jen tehdy, když je vidět (je ve viditelné části okna);
+/// pohled se kvůli pohybu znovu nesestavuje.
+struct Hover<'a> {
+    content: Element<'a, Message>,
+    epoch: Instant,
+}
+
+impl Widget<Message, iced::Theme, iced::Renderer> for Hover<'_> {
+    fn children(&self) -> Vec<widget::Tree> {
+        vec![widget::Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut widget::Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Shrink, Length::Shrink)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut widget::Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let child = self
+            .content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits);
+        let size = child.size();
+        layout::Node::with_children(
+            Size::new(size.width, size.height + 2.0 * FLOAT_AMPLITUDE),
+            vec![child],
+        )
+    }
+
+    fn update(
+        &mut self,
+        _tree: &mut widget::Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _renderer: &iced::Renderer,
+        _clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        if let Event::Window(window::Event::RedrawRequested(now)) = event
+            && layout.bounds().intersects(viewport)
+        {
+            shell.request_redraw_at(*now + FLOAT_STEP);
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &widget::Tree,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let Some(child) = layout.children().next() else {
+            return;
+        };
+        let offset = Vector::new(0.0, float_offset(self.epoch, Instant::now()));
+        renderer.with_translation(offset, |renderer| {
+            self.content.as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                child,
+                cursor,
+                viewport,
+            );
+        });
+    }
 }
 
 /// Obrázek `placed` ve velikosti `size` zarovnaný v ploše o výšce `height`.
@@ -171,16 +286,22 @@ fn draw<'a>(
     let Some(handle) = placed.art.handle(size.width, scale) else {
         return Space::new().height(Length::Fixed(height)).into();
     };
-    container(
-        image(handle)
-            .width(Length::Fixed(size.width))
-            .height(Length::Fixed(size.height)),
-    )
-    .width(Length::Fill)
-    .height(Length::Fixed(height))
-    .align_x(placed.align)
-    .align_y(if top { Vertical::Top } else { Vertical::Bottom })
-    .into()
+    let picture = image(handle)
+        .width(Length::Fixed(size.width))
+        .height(Length::Fixed(size.height));
+    let picture: Element<'a, Message> = match placed.float {
+        Some(epoch) => Element::new(Hover {
+            content: picture.into(),
+            epoch,
+        }),
+        None => picture.into(),
+    };
+    container(picture)
+        .width(Length::Fill)
+        .height(Length::Fixed(height))
+        .align_x(placed.align)
+        .align_y(if top { Vertical::Top } else { Vertical::Bottom })
+        .into()
 }
 
 /// Volné místo s ilustracemi: prvek vyplní, co mu rodič nechá (`Length::Fill`), dole ukáže
@@ -196,14 +317,19 @@ pub(crate) fn spare<'a>(
         return Space::new().into();
     }
     responsive(move |room| {
-        let (top_size, bottom_size) = arrange(
+        let (top_room, bottom_room) = arrange(
             room,
-            top.map(|placed| placed.art.size(placed.fit, room.width)),
-            bottom.map(|placed| placed.art.size(placed.fit, room.width)),
+            top.map(|placed| placed.room(room.width)),
+            bottom.map(|placed| placed.room(room.width)),
         );
-        let left = room.height - bottom_size.map_or(0.0, |size| size.height);
-        let top = top.zip(top_size);
-        let bottom = bottom.zip(bottom_size);
+        let left = room.height - bottom_room.map_or(0.0, |size| size.height);
+        // Vejde-li se obrázek i s rozkmitem vznášení, kreslí se ve své velikosti.
+        let top = top
+            .filter(|_| top_room.is_some())
+            .map(|placed| (placed, placed.art.size(placed.fit, room.width)));
+        let bottom = bottom
+            .filter(|_| bottom_room.is_some())
+            .map(|placed| (placed, placed.art.size(placed.fit, room.width)));
         let mut column = iced::widget::column![];
         if let Some((placed, size)) = top {
             column = column.push(draw(placed, size, left, true, scale));
@@ -211,7 +337,8 @@ pub(crate) fn spare<'a>(
             column = column.push(Space::new().height(Length::Fixed(left.max(0.0))));
         }
         if let Some((placed, size)) = bottom {
-            column = column.push(draw(placed, size, size.height, false, scale));
+            let height = bottom_room.map_or(size.height, |room| room.height);
+            column = column.push(draw(placed, size, height, false, scale));
         }
         column.width(Length::Fill).height(Length::Fill).into()
     })
@@ -294,6 +421,41 @@ mod tests {
         // Úzké místo: obrázek se nezmenšuje ani neořezává, zmizí.
         let narrow = Size::new(150.0, 900.0);
         assert_eq!(arrange(narrow, Some(saucer), None), (None, None));
+    }
+
+    #[test]
+    fn a_floating_picture_needs_room_for_its_swing_and_stays_in_it() {
+        let art = Art::of(Illustrations::Ufo, ArtSlot::EmptyHome).unwrap();
+        let still = Placed {
+            art,
+            fit: Fit::Natural(1.0),
+            align: Horizontal::Center,
+            float: None,
+        };
+        let floating = Placed {
+            float: Some(Instant::now()),
+            ..still
+        };
+        let size = art.size(Fit::Natural(1.0), f32::INFINITY);
+        assert_eq!(still.room(1000.0), size);
+        assert_eq!(
+            floating.room(1000.0).height,
+            size.height + 2.0 * FLOAT_AMPLITUDE
+        );
+        // Místo přesně na obrázek: stojící se vejde, vznášející se ne (neořízne se).
+        let exact = Size::new(1000.0, size.height);
+        assert!(arrange(exact, Some(still.room(1000.0)), None).0.is_some());
+        assert!(
+            arrange(exact, Some(floating.room(1000.0)), None)
+                .0
+                .is_none()
+        );
+        let epoch = Instant::now();
+        for step in 0..80 {
+            let offset = float_offset(epoch, epoch + FLOAT_STEP * step);
+            assert!((0.0..=2.0 * FLOAT_AMPLITUDE).contains(&offset), "{offset}");
+        }
+        assert!((float_offset(epoch, epoch) - FLOAT_AMPLITUDE).abs() < 1e-4);
     }
 
     #[test]
