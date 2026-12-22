@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
@@ -81,7 +80,8 @@ private fun ThemeTile(id: ThemeId, label: String, selected: Boolean, onClick: ()
     Column(
         modifier =
             Modifier
-                .widthIn(min = 96.dp)
+                // Pevná šířka: dlaždice zůstanou kompaktní a ve FlowRow se řadí vedle sebe.
+                .width(112.dp)
                 .themeGlow(enabled = selected, cornerRadius = 8.dp)
                 .clip(MaterialTheme.shapes.small)
                 .border(if (selected) 2.dp else 1.dp, border, MaterialTheme.shapes.small)
