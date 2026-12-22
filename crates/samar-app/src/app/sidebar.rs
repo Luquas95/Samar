@@ -102,9 +102,22 @@ pub(crate) fn tree_filter_id() -> iced::widget::Id {
     iced::widget::Id::new("tree-filter")
 }
 
-/// Vodorovný střed buňky v řadě ikon (0 = tlačítko skrytí panelu), pro tažný paprsek.
-pub(crate) fn icon_center(slot: usize) -> f32 {
-    slot as f32 * (ICON_CELL + ICON_GAP) + ICON_CELL / 2.0
+/// Kolik buněk se vejde na řádek řady ikon širokého `width` (aspoň jedna).
+pub(crate) fn icons_per_line(width: f32) -> usize {
+    let fits = ((width + ICON_GAP) / (ICON_CELL + ICON_GAP)).floor();
+    // Nekonečná šířka dá všechny buňky na jeden řádek (`as` se zastaví na `usize::MAX`).
+    if fits >= 1.0 { fits as usize } else { 1 }
+}
+
+/// Střed buňky v řadě ikon zalomené po `per_line` buňkách (0 = tlačítko skrytí panelu), pro
+/// tažný paprsek: vodorovně a svisle od levého horního rohu řady.
+pub(crate) fn icon_center(slot: usize, per_line: usize) -> (f32, f32) {
+    let per_line = per_line.max(1);
+    let step = ICON_CELL + ICON_GAP;
+    (
+        (slot % per_line) as f32 * step + ICON_CELL / 2.0,
+        (slot / per_line) as f32 * step + ICON_CELL / 2.0,
+    )
 }
 
 /// Klíč řádku stromu: rozbalená složka dostane nové řádky s vlastním stavem (objeví se).
@@ -136,6 +149,11 @@ impl Samar {
         let Some(workspace) = &self.workspace else {
             return false;
         };
+        // Nastavení zakryje celé okno: sekce pod ním (Domů, hledání v panelu) nejsou vidět,
+        // svítí jen ozubené kolo Nastavení dole.
+        if self.settings.is_some() {
+            return false;
+        }
         let path = workspace.tabs().active_path();
         match section {
             Section::Home => workspace.note().is_none() && path == Some(""),
@@ -185,22 +203,21 @@ impl Samar {
         self.with_tip(element, tip)
     }
 
-    /// Řada ikon: skrytí panelu, pak sekce zapnutých modulů.
-    fn section_row(&self) -> Element<'_, Message> {
+    /// Řada ikon: skrytí panelu, pak sekce zapnutých modulů. Po `per_line` buňkách se
+    /// zalomí na další řádek, takže se v úzkém panelu nikdy neořízne.
+    fn section_row(&self, per_line: usize) -> Element<'_, Message> {
         let hide = if self.mobile.compact() {
             Message::Drawer(None)
         } else {
             Message::ToggleSidePanel(Area::LeftPanel)
         };
-        let mut icons = row![self.icon_cell(
+        let mut cells = vec![self.icon_cell(
             Icon::PanelLeft,
             false,
             hide,
             keys::tip(&self.keymap, "Skrýt panel", "toggle-left-panel"),
             None,
-        )]
-        .spacing(ICON_GAP)
-        .align_y(Alignment::Center);
+        )];
         let mut slot = 0;
         for (section, icon, label, action) in SECTIONS {
             if !self.section_on(section) {
@@ -212,7 +229,7 @@ impl Samar {
             } else {
                 keys::tip(&self.keymap, label, action)
             };
-            icons = icons.push(self.icon_cell(
+            cells.push(self.icon_cell(
                 icon,
                 self.section_active(section),
                 Message::Look(LookMessage::Section(section)),
@@ -220,7 +237,17 @@ impl Samar {
                 Some(slot),
             ));
         }
-        icons.into()
+        let per_line = per_line.max(1);
+        let mut lines = column![].spacing(ICON_GAP);
+        let mut cells = cells.into_iter().peekable();
+        while cells.peek().is_some() {
+            lines = lines.push(
+                row(cells.by_ref().take(per_line))
+                    .spacing(ICON_GAP)
+                    .align_y(Alignment::Center),
+            );
+        }
+        lines.into()
     }
 
     /// Malý nadpis skupiny (PŘIPNUTÉ, SOUBORY).
@@ -596,22 +623,37 @@ impl Samar {
 
     /// Řada ikon s tažným paprskem (UFO): krátce vzplane pod ikonou, na kterou ukazatel najel.
     /// Paprsek zůstane v pásu řady ikon a mezery pod ní, na hlavičku vaultu nedosáhne.
+    /// V úzkém panelu se řada zalomí (`icons_per_line`); jen během vysouvání panelu zůstane
+    /// v jednom řádku a ořízne se, jinak by strom pod ní během animace poskakoval.
     pub(super) fn section_row_with_beam(&self) -> Element<'_, Message> {
-        let beam = Beam {
-            color: style::color(self.theme.colors.accent),
-            origin: self.look.beam.map_or(0.0, |(slot, _)| icon_center(slot)),
-            from: ICON_CELL / 2.0 + 7.0,
-            since: self
+        responsive(move |size| {
+            let per_line = if self.look.panel.is_some() {
+                usize::MAX
+            } else {
+                icons_per_line(size.width)
+            };
+            let (x, y) = self
                 .look
                 .beam
-                .filter(|_| self.ufo_motion().beam)
-                .map(|(_, since)| since),
-        };
-        // Plátno je nahoře, ale ukazatel nezachytí, takže najetí na ikonu dál funguje.
-        stack![
-            column![self.section_row(), Space::new().height(BEAM_DROP)],
-            canvas(beam).width(Length::Fill).height(Length::Fill),
-        ]
+                .map_or((0.0, 0.0), |(slot, _)| icon_center(slot, per_line));
+            let beam = Beam {
+                color: style::color(self.theme.colors.accent),
+                origin: x,
+                from: y + 7.0,
+                since: self
+                    .look
+                    .beam
+                    .filter(|_| self.ufo_motion().beam)
+                    .map(|(_, since)| since),
+            };
+            // Plátno je nahoře, ale ukazatel nezachytí, takže najetí na ikonu dál funguje.
+            stack![
+                column![self.section_row(per_line), Space::new().height(BEAM_DROP)],
+                canvas(beam).width(Length::Fill).height(Length::Fill),
+            ]
+            .into()
+        })
+        .height(Length::Shrink)
         .into()
     }
 
@@ -783,8 +825,25 @@ mod tests {
 
     #[test]
     fn beam_slots_sit_under_the_icons() {
-        assert!(icon_center(1) > icon_center(0));
-        assert!((icon_center(1) - icon_center(0) - (ICON_CELL + ICON_GAP)).abs() < 1e-3);
-        assert!((icon_center(0) - ICON_CELL / 2.0).abs() < 1e-3);
+        let x = |slot| icon_center(slot, usize::MAX).0;
+        assert!(x(1) > x(0));
+        assert!((x(1) - x(0) - (ICON_CELL + ICON_GAP)).abs() < 1e-3);
+        assert!((x(0) - ICON_CELL / 2.0).abs() < 1e-3);
+        // Zalomená řada: čtvrtá buňka při třech na řádek je pod první.
+        let (first, fourth) = (icon_center(0, 3), icon_center(3, 3));
+        assert!((first.0 - fourth.0).abs() < 1e-3);
+        assert!((fourth.1 - first.1 - (ICON_CELL + ICON_GAP)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn as_many_icons_fit_on_a_line_as_the_width_allows() {
+        let width = |cells: f32| cells * ICON_CELL + (cells - 1.0) * ICON_GAP;
+        assert_eq!(icons_per_line(width(7.0)), 7);
+        assert_eq!(icons_per_line(width(7.0) - 1.0), 6);
+        assert_eq!(icons_per_line(width(3.0) + 1.0), 3);
+        assert_eq!(icons_per_line(10.0), 1);
+        assert_eq!(icons_per_line(0.0), 1);
+        assert_eq!(icons_per_line(f32::NAN), 1);
+        assert_eq!(icons_per_line(f32::INFINITY), usize::MAX);
     }
 }

@@ -781,3 +781,98 @@ fn the_startup_option_opens_home_daily_or_a_chosen_note() {
     let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
     assert!(config.contains("startup = \"last\""), "{config}");
 }
+
+/// Ikony ovládacích prvků (`icons::glyph`) v okně velikosti `size` vlevo od `right` a nad
+/// `bottom`: celé a viditelné meze každé z nich.
+fn icons_in(
+    app: &Samar,
+    size: Size,
+    right: f32,
+    bottom: f32,
+) -> Vec<(iced::Rectangle, Option<iced::Rectangle>)> {
+    use std::sync::{Arc, Mutex, PoisonError};
+    let found = Arc::new(Mutex::new(Vec::new()));
+    let icon = iced::widget::Id::new(crate::icons::ICON_ID);
+    {
+        let found = Arc::clone(&found);
+        let mut ui = Simulator::with_size(Settings::default(), size, app.view());
+        let _ = ui.find(move |candidate: Candidate<'_>| -> Option<Target> {
+            if let Candidate::Container {
+                id: Some(id),
+                bounds,
+                visible_bounds,
+            } = candidate
+                && *id == icon
+                && bounds.x < right
+                && bounds.y < bottom
+            {
+                found
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((bounds, visible_bounds));
+            }
+            None
+        });
+    }
+    found.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+#[test]
+fn the_section_icons_wrap_instead_of_being_cut_off_in_a_narrow_panel() {
+    let dir = vault_dir(&[("a.md", "x")]);
+    let mut app = app();
+    // UFO (vesmírné ikony) a všechny moduly zapnuté: nejvíc ikon v řadě.
+    app.theme = samar_theme::Theme::preset("ufo").unwrap_or_default();
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    let ids: Vec<&'static str> = app.modules.manifests().map(|m| m.id).collect();
+    for id in ids {
+        let _ = app.update(Message::ToggleModule(super::modules::ModuleToggle {
+            id,
+            enable: true,
+        }));
+    }
+    let vault = app
+        .workspace
+        .as_ref()
+        .map(|w| w.vault().name().to_owned())
+        .unwrap();
+    // Skrytí panelu a šest sekcí (Domů, Hledat, Úkoly, Kalendář, Graf, Moduly).
+    const CELLS: usize = 7;
+    let iced::widget::pane_grid::Node::Split { id: split, .. } = app.panes.layout().clone() else {
+        panic!("levý panel není oddělený");
+    };
+    for ratio in [0.25, 0.15, 0.1, 0.0] {
+        let _ = app.update(Message::Resized(iced::widget::pane_grid::ResizeEvent {
+            split,
+            ratio,
+        }));
+        // Šířka levého panelu (nejmenší je 120 px, `MIN_PANEL_WIDTH`).
+        let panel = (WINDOW.width * ratio).max(120.0);
+        // Řada ikon sekcí je nad hlavičkou vaultu (ta má vlastní dvě ikony).
+        let header = {
+            let mut ui = Simulator::with_size(Settings::default(), WINDOW, app.view());
+            ui.find(text(&vault)).unwrap().bounds().y
+        };
+        let row = icons_in(&app, WINDOW, panel, header);
+        assert_eq!(row.len(), CELLS, "poměr {ratio}: {row:?}");
+        for (bounds, visible) in &row {
+            assert_eq!(
+                *visible,
+                Some(*bounds),
+                "poměr {ratio}: ikona {bounds:?} je oříznutá (panel {panel} px)"
+            );
+            assert!(
+                bounds.x + bounds.width <= panel,
+                "poměr {ratio}: ikona {bounds:?} přesahuje panel {panel} px"
+            );
+        }
+        let mut lines: Vec<i32> = row.iter().map(|(b, _)| b.y.round() as i32).collect();
+        lines.sort_unstable();
+        lines.dedup();
+        if ratio >= 0.25 {
+            assert_eq!(lines.len(), 1, "široký panel má ikony v jednom řádku");
+        } else {
+            assert!(lines.len() > 1, "poměr {ratio}: úzký panel ikony zalomí");
+        }
+    }
+}

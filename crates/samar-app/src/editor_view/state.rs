@@ -732,6 +732,12 @@ impl EditorState {
         self.editor.set_indent_spaces(spaces);
     }
 
+    /// Barvy zvýraznění, se kterými editor právě sází (pro testy).
+    #[cfg(test)]
+    pub fn syntax(&self) -> Option<SyntaxColors> {
+        self.styler.colors()
+    }
+
     pub fn set_syntax(&mut self, syntax: Option<SyntaxColors>) {
         if self.styler.colors() == syntax {
             return;
@@ -2248,6 +2254,18 @@ impl EditorState {
             attrs.color_opt.map(|c| (c.r(), c.g(), c.b())),
             attrs.weight == cosmic_text::Weight::BOLD,
         )
+    }
+
+    /// Podbarvení (`==zvýraznění==`, `<mark>`) pod bajtem řádku, je-li (pro testy kontrastu).
+    #[cfg(test)]
+    pub fn fill_at(&self, line: usize, byte: usize) -> Option<Color> {
+        let colors = self.styler.colors()?;
+        self.styler
+            .marks(line)?
+            .fills
+            .iter()
+            .find(|fill| fill.range.contains(&byte))
+            .map(|fill| colors.fill(fill))
     }
 
     /// Počet řádků sazby (pro testy shody s modelem).
