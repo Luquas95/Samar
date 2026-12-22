@@ -2,6 +2,7 @@ package io.github.luquas95.samar.core
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonPrimitive
 
 // Datové tvary hranice s jádrem v Rustu. Zrcadlí `crates/samar-ffi/src/dto.rs` a interní dokument FFI.
 // Pozice v textu jsou v UTF-16 (indexy String), řádky od 0. Výčty mají výchozí hodnotu UNKNOWN,
@@ -370,6 +371,47 @@ data class TemplateQuestion(
 data class RenderedTemplate(val text: String, val cursor: Int? = null, val errors: List<String> = emptyList())
 
 // --- Nastavení ----------------------------------------------------------------------------------
+
+/**
+ * Schéma voleb Nastavení (`settingsSchema`, kontrakt 3): stejné oddíly, názvy a popisy jako
+ * okno Nastavení na počítači (`crates/samar-settings`). Které z nich Android ukazuje, určuje
+ * `ui/settings/AndroidSettings`.
+ */
+@Serializable
+data class SettingsSchema(
+    val sections: List<SchemaSection> = emptyList(),
+    val previewSections: List<String> = emptyList(),
+    val previewNote: String = "",
+    val settings: List<SchemaSetting> = emptyList(),
+)
+
+/** Oddíl skupiny Samar (`general`, `appearance`…). */
+@Serializable
+data class SchemaSection(val id: String, val name: String)
+
+/** Možnost výběru. */
+@Serializable
+data class SchemaChoice(val value: String, val label: String)
+
+/**
+ * Volba schématu: [kind] = `bool` | `int` | `text` | `choice`, [value] platná hodnota z vrstvy
+ * [source] (`default` | `global` | `vault`), [globalOnly] = zapisuje se vždy do globální vrstvy.
+ */
+@Serializable
+data class SchemaSetting(
+    val key: String,
+    val section: String,
+    val label: String,
+    val description: String = "",
+    val kind: String,
+    val min: Long? = null,
+    val max: Long? = null,
+    val choices: List<SchemaChoice> = emptyList(),
+    val default: JsonPrimitive,
+    val value: JsonPrimitive,
+    val source: String = "default",
+    val globalOnly: Boolean = false,
+)
 
 /** Vrstva nastavení; [wire] je hodnota pro jádro. MERGED jen ke čtení. */
 enum class ConfigScope(val wire: String) {

@@ -164,6 +164,9 @@ class VaultRepository private constructor(
     /** Odsazení, zalamování a prodleva automatického uložení (jádro hlídá meze a výchozí hodnoty). */
     suspend fun editorOptions(): EditorOptions = io { decode(SamarCore.editorOptions(handle)) }
 
+    /** Schéma voleb Nastavení sdílené s počítačem, s platnými hodnotami otevřeného vaultu. */
+    suspend fun settingsSchema(): SettingsSchema = io { decode(SamarCore.settingsSchema(handle)) }
+
     /** Domovská poznámka (`homepage`), jen když existuje; `null` = žádná. */
     suspend fun homepage(): String? = io { decode<String?>(SamarCore.homepage(handle)) }
 

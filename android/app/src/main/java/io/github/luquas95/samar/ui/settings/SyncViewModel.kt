@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -119,6 +121,15 @@ data class SyncUiState(
 
     /** Běží nebo čeká běh? */
     val busy: Boolean get() = running || manual != ManualWorkState.IDLE
+}
+
+/** Hodnota volby [key] (cesta s tečkami) ve vrstvě [config]; chybí nebo `null` = `null`. */
+internal fun lookup(config: JsonObject, key: String): JsonElement? {
+    var node: JsonElement = config
+    for (part in key.split('.')) {
+        node = (node as? JsonObject)?.get(part) ?: return null
+    }
+    return node.takeUnless { it is JsonNull }
 }
 
 /** Volby `sync.*` z globální vrstvy `config.toml` (desktopové klíče) jako formulář. */
