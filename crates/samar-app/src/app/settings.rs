@@ -605,7 +605,7 @@ impl Samar {
             state.set_suspended(true);
             state
         });
-        let syntax = style::syntax_colors(&self.theme, &self.formatting);
+        let syntax = self.syntax_colors();
         // Live Preview bez kurzoru v textu vypadá jako čtení; zdroj ukazuje značky.
         let mode = match self.editor_mode {
             samar_core::EditorMode::Source => samar_core::EditorMode::Source,
