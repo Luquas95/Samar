@@ -563,6 +563,8 @@ pub(crate) struct Appear<'a> {
     content: Element<'a, Message>,
     style: AppearStyle,
     duration: Duration,
+    /// Klíč obsahu: když se změní, prvek se objeví znovu (jiný oddíl na stejném místě).
+    key: Option<u64>,
 }
 
 impl std::fmt::Debug for Appear<'_> {
@@ -581,13 +583,24 @@ impl<'a> Appear<'a> {
             content: content.into(),
             style,
             duration,
+            key: None,
         }
+    }
+
+    /// Prvek se objeví znovu, kdykoli se `key` změní. Strom prvků si stav na stejném místě
+    /// nechá i se změněným klíčem `keyed_column` (stejný počet dětí), proto klíč hlídá prvek.
+    pub(crate) fn key(mut self, key: &str) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut hasher);
+        self.key = Some(hasher.finish());
+        self
     }
 }
 
-/// Kdy prvek vznikl.
+/// Kdy prvek vznikl (a s jakým klíčem obsahu).
 #[derive(Debug, Clone, Copy)]
-struct Born(Instant);
+struct Born(Instant, Option<u64>);
 
 impl Widget<Message, iced::Theme, iced::Renderer> for Appear<'_> {
     fn children(&self) -> Vec<widget::Tree> {
@@ -595,11 +608,17 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Appear<'_> {
     }
 
     fn diff(&self, tree: &mut widget::Tree) {
+        if self.key.is_some() {
+            let born = tree.state.downcast_mut::<Born>();
+            if born.1 != self.key {
+                *born = Born(Instant::now(), self.key);
+            }
+        }
         tree.diff_children(std::slice::from_ref(&self.content));
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Born(Instant::now()))
+        tree::State::new(Born(Instant::now(), self.key))
     }
 
     fn tag(&self) -> tree::Tag {
@@ -636,7 +655,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Appear<'_> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let Born(born) = *tree.state.downcast_ref::<Born>();
+        let Born(born, _) = *tree.state.downcast_ref::<Born>();
         if Instant::now().saturating_duration_since(born) < self.duration {
             shell.request_redraw();
         }
@@ -679,7 +698,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Appear<'_> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let Born(born) = *tree.state.downcast_ref::<Born>();
+        let Born(born, _) = *tree.state.downcast_ref::<Born>();
         let t = eased(born, Instant::now(), self.duration);
         let child = &tree.children[0];
         let offset = Vector::new(0.0, -(1.0 - t) * self.style.slide);
@@ -1052,6 +1071,30 @@ impl<'a> From<Collapse<'a>> for Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_keyed_appear_starts_again_when_its_key_changes() {
+        let style = AppearStyle {
+            cover: None,
+            slide: 6.0,
+        };
+        let appear = |key: &str| -> Appear<'static> {
+            Appear::new(iced::widget::Space::new(), style, SHORT).key(key)
+        };
+        let first = appear("general");
+        let mut tree = widget::Tree {
+            tag: first.tag(),
+            state: first.state(),
+            children: first.children(),
+        };
+        let born = |tree: &widget::Tree| tree.state.downcast_ref::<Born>().0;
+        let start = born(&tree);
+        std::thread::sleep(Duration::from_millis(5));
+        appear("general").diff(&mut tree);
+        assert_eq!(born(&tree), start, "stejný klíč: stav zůstane");
+        appear("editor").diff(&mut tree);
+        assert!(born(&tree) > start, "jiný klíč: prvek se objeví znovu");
+    }
 
     #[test]
     fn a_level_moves_smoothly_to_its_new_target() {

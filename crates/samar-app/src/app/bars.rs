@@ -182,15 +182,24 @@ impl Samar {
         let mut bar = row![].spacing(4);
         for (index, item) in items {
             let theme = self.theme.clone();
+            // Bublina řekne, co položka udělá; zkratka akce je z mapy kláves (ADR 0056).
+            let tip = match &item.command {
+                ToolbarCommand::Action(action) => keys::tip(&self.keymap, &item.label, action),
+                ToolbarCommand::Insert(text) => format!("Vložit „{}“", text.trim()),
+                ToolbarCommand::Open(target) => format!("Otevřít [[{target}]]"),
+            };
             bar = bar.push(
-                button(
-                    text(item.label.clone())
-                        .font(self.ui_font.font)
-                        .size(self.theme.font.size),
-                )
-                .padding([2, 8])
-                .on_press(Message::ToolbarItem(index))
-                .style(move |_, status| style::flat_button(&theme, false, status)),
+                self.with_tip(
+                    button(
+                        text(item.label.clone())
+                            .font(self.ui_font.font)
+                            .size(self.theme.font.size),
+                    )
+                    .padding([2, 8])
+                    .on_press(Message::ToolbarItem(index))
+                    .style(move |_, status| style::flat_button(&theme, false, status)),
+                    tip,
+                ),
             );
         }
         let border = style::color(self.theme.colors.border);
@@ -246,10 +255,7 @@ impl Samar {
                 Wrap::Italic => font.style = iced::font::Style::Italic,
                 _ => {}
             }
-            let tip = match self.keymap.shortcut(action) {
-                Some(shortcut) => format!("{name} ({shortcut})"),
-                None => name.to_owned(),
-            };
+            let tip = keys::tip(&self.keymap, name, action);
             bar = bar.push(
                 self.with_tip(
                     button(
