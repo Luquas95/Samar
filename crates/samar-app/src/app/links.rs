@@ -35,6 +35,11 @@ pub(super) enum Pending {
     /// Poznámky a odkazy pro graf.
     GraphPages,
     GraphLinks,
+    /// Data widgetů plochy Domů: nedávné poznámky, úryvek poznámky, graf okolí.
+    HomeRecent,
+    HomeExcerpt,
+    HomeGraphPages,
+    HomeGraphLinks,
 }
 
 /// Otevřené dotazy do indexu podle čísla; odpověď se spáruje podle `id`.
@@ -179,6 +184,10 @@ impl Samar {
             Pending::Tasks => return self.tasks_answered(id, answer),
             Pending::Pages => return self.pages_answered(id, answer),
             Pending::GraphPages | Pending::GraphLinks => return self.graph_answered(id, answer),
+            Pending::HomeRecent
+            | Pending::HomeExcerpt
+            | Pending::HomeGraphPages
+            | Pending::HomeGraphLinks => return self.home_answered(id, answer),
             Pending::Embed(query) => {
                 if let Answer::Excerpt(excerpt) = answer {
                     self.editor.set_embed(

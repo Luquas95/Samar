@@ -481,6 +481,10 @@ impl Samar {
 
     /// Klik na ikonu sekce v levém panelu.
     fn open_section(&mut self, section: Section) -> Task<Message> {
+        if section != Section::Modules {
+            // Z Nastavení vede řada ikon pryč: Nastavení se zavře (#306).
+            self.close_settings();
+        }
         // Ikona Hledat otevřené hledání v panelu zavře a vrátí strom.
         if section == Section::Search && self.side_search_open() {
             self.side_search = None;

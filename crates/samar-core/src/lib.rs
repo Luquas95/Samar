@@ -8,6 +8,7 @@ mod atomic;
 pub mod attachments;
 mod autosave;
 pub mod collate;
+pub mod dashboard;
 pub mod deleted;
 mod document;
 mod emoji;

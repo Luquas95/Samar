@@ -133,8 +133,8 @@ témata platí i pro vykreslené poznámky (režim čtení, export náhledu)“.
   na svém místě zúží na nulu (`motion::Collapse`). Zavřené je okno hned, doběh je jen obraz.
   „Omezit animace“ kopii nebere vůbec.
 - **Vznášení talíře** je nový efekt `float` v `[effects]` (zapnutý jen u UFO). Které místo se
-  vznáší, říká skin (`Illustrations::floats`: malý talíř u nadpisu Domů a velký v prázdném
-  domovském tabu), ne kód podle tématu. Obrázek má v místě rezervu na rozkmit (2 × 3 px), takže
+  vznáší, říká skin (`Illustrations::floats`: malý talíř u data na ploše Domů a velký na prázdné
+  ploše Domů), ne kód podle tématu. Obrázek má v místě rezervu na rozkmit (2 × 3 px), takže
   se kvůli pohybu neořízne; když se i s rezervou nevejde, není vidět. Snímky si prvek říká jen
   tehdy, když je ve viditelné části okna, asi 15 za sekundu. „Omezit animace“ ho zastaví.
   Tím se mění věta prvního doplňku „ilustrace se nehýbou“: hýbe se jen talíř.

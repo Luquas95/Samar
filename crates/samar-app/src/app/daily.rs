@@ -116,7 +116,13 @@ impl Samar {
 
     /// Přepočítá, které poznámky zobrazeného měsíce existují (jen když je kalendář vidět).
     pub(super) fn refresh_calendar(&mut self) {
-        if self.panel_tab != super::bars::PanelTab::Calendar {
+        // Kalendář je v pravém panelu, nebo jako widget na ploše Domů.
+        let on_home = self.home_visible()
+            && self
+                .home
+                .dashboard
+                .contains(samar_core::dashboard::WidgetKind::Calendar);
+        if self.panel_tab != super::bars::PanelTab::Calendar && !on_home {
             return;
         }
         let month = self.calendar_month();
@@ -207,7 +213,10 @@ impl Samar {
         };
         let mut body = column![
             row![
-                self.link_small("‹", false, msg(DailyMessage::Month(-1))),
+                self.with_tip(
+                    self.link_small("‹", false, msg(DailyMessage::Month(-1))),
+                    "Předchozí měsíc".to_owned(),
+                ),
                 cell(
                     title,
                     title_color,
@@ -215,7 +224,10 @@ impl Samar {
                     false,
                     msg(DailyMessage::Open(Period::Month, month))
                 ),
-                self.link_small("›", false, msg(DailyMessage::Month(1))),
+                self.with_tip(
+                    self.link_small("›", false, msg(DailyMessage::Month(1))),
+                    "Další měsíc".to_owned(),
+                ),
                 self.link_small("Dnes", false, msg(DailyMessage::Today)),
             ]
             .spacing(6)

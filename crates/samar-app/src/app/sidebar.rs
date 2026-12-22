@@ -40,7 +40,7 @@ const FILTER_LIMIT: usize = 200;
 const VAULT_FOLDER: &str = "Otevřít složku vaultu";
 
 /// Šířka textu `content` v písmu `font` o velikosti `size` (jeden řádek).
-fn text_width(content: &str, font: iced::Font, size: f32) -> f32 {
+pub(crate) fn text_width(content: &str, font: iced::Font, size: f32) -> f32 {
     use iced::advanced::text::{self as core_text, Paragraph as _};
     <iced::Renderer as core_text::Renderer>::Paragraph::with_text(core_text::Text {
         content,
@@ -55,6 +55,28 @@ fn text_width(content: &str, font: iced::Font, size: f32) -> f32 {
     })
     .min_bounds()
     .width
+}
+
+/// Text zkrácený s výpustkou „…“ tak, aby byl nejvýš `max` bodů široký (Iced 0.14 výpustku
+/// neumí). Vejde-li se celý, vrátí se beze změny.
+pub(crate) fn ellipsize(content: &str, font: iced::Font, size: f32, max: f32) -> String {
+    if text_width(content, font, size) <= max {
+        return content.to_owned();
+    }
+    let chars: Vec<char> = content.chars().collect();
+    // Nejdelší začátek, za který se výpustka ještě vejde (půlení intervalu).
+    let (mut low, mut high) = (0, chars.len());
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        let candidate: String = chars[..mid].iter().collect::<String>() + "…";
+        if text_width(&candidate, font, size) <= max {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    let kept: String = chars[..low].iter().collect();
+    format!("{}…", kept.trim_end())
 }
 
 /// Šířka patičky, do které se vejde „Koš“ i celý odkaz na složku vaultu: ikona, mezera
@@ -128,7 +150,7 @@ impl Samar {
     }
 
     /// Čtvercová buňka s ikonou a podbarvením; `active` ji zvýrazní (u UFO záře).
-    fn icon_cell<'a>(
+    pub(super) fn icon_cell<'a>(
         &'a self,
         icon: Icon,
         active: bool,
@@ -202,7 +224,7 @@ impl Samar {
     }
 
     /// Malý nadpis skupiny (PŘIPNUTÉ, SOUBORY).
-    fn caption<'a>(&self, label: String) -> Element<'a, Message> {
+    pub(super) fn caption<'a>(&self, label: String) -> Element<'a, Message> {
         let mut font = self.ui_font.font;
         font.weight = iced::font::Weight::Semibold;
         text(label)
@@ -574,7 +596,7 @@ impl Samar {
 
     /// Řada ikon s tažným paprskem (UFO): krátce vzplane pod ikonou, na kterou ukazatel najel.
     /// Paprsek zůstane v pásu řady ikon a mezery pod ní, na hlavičku vaultu nedosáhne.
-    fn section_row_with_beam(&self) -> Element<'_, Message> {
+    pub(super) fn section_row_with_beam(&self) -> Element<'_, Message> {
         let beam = Beam {
             color: style::color(self.theme.colors.accent),
             origin: self.look.beam.map_or(0.0, |(slot, _)| icon_center(slot)),

@@ -522,11 +522,17 @@ impl Samar {
             .unwrap_or_default();
         let mut grid = column![
             row![
-                self.link_small("‹", false, msg(DialogMessage::Month(-1))),
+                self.with_tip(
+                    self.link_small("‹", false, msg(DialogMessage::Month(-1))),
+                    "Předchozí měsíc".to_owned(),
+                ),
                 container(self.label(format!("{name} {}", month.year()), colors.accent))
                     .width(Length::Fixed(160.0))
                     .align_x(iced::Alignment::Center),
-                self.link_small("›", false, msg(DialogMessage::Month(1))),
+                self.with_tip(
+                    self.link_small("›", false, msg(DialogMessage::Month(1))),
+                    "Další měsíc".to_owned(),
+                ),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center)

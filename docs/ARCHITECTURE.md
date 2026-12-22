@@ -145,12 +145,13 @@ pub trait Module {
   se stejným jménem (výchozí jsou všechny). Vypnutá feature modul jen vyřadí z registru
   (`cfg!(feature = …)` v `modules::builtin`); kód funkce se zkompiluje stejně.
 - **Zapnutí a vypnutí za běhu** bez restartu: v paletě („Modul: zapnout/vypnout …“) nebo
-  v Nastavení → Moduly; změna se zapíše do `[modules]` v `config.toml` (jen odchylky od výchozího
-  stavu, modul vrácený do výchozího stavu svůj klíč ztratí). Zapnutí zapne i moduly,
-  na kterých modul závisí. Vypnutí modulu, na kterém závisí jiný zapnutý modul, si vyžádá
-  potvrzení v dialogu a po potvrzení vypne i závislé moduly.
+  v Nastavení → Všechny moduly (nebo v oddílu modulu); změna se zapíše do `[modules]`
+  v `config.toml` (jen odchylky od výchozího stavu, modul vrácený do výchozího stavu svůj
+  klíč ztratí). Zapnutí zapne i moduly, na kterých modul závisí. Vypnutí modulu, na kterém
+  závisí jiný zapnutý modul, si vyžádá potvrzení v dialogu a po potvrzení vypne i závislé
+  moduly.
 - **Bez modulu** (jádro, nejdou vypnout): strom souborů včetně ikon a barev, záložky, nedávné
-  soubory, domovský tab, fulltext, koš a pohled „Smazané a historie“, záchranné kopie, přílohy
+  soubory, plocha Domů (dřív domovský tab, ADR 0058), fulltext, koš a pohled „Smazané a historie“, záchranné kopie, přílohy
   (schránka, přetažení), obrázky z internetu (`images.network`), hromadné operace a jejich
   vrácení, lišta nad klávesnicí na dotykových zařízeních. Viz doplněk ADR 0009.
 
@@ -232,9 +233,33 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
   (pro vault, má přednost).
 - **Schéma:** každá volba má klíč, typ, výchozí hodnotu, popis a sekci. Schéma registruje
   jádro i každý modul.
-- **Okno Nastavení** (Ctrl+,): generované ze schématu, s hledáním a okamžitým projevem změn.
-  - Sekce: Obecné, Editor, Vzhled, Zkratky, Moduly, Šablony, Soubory, Seznamy, O aplikaci
-    a sekce zapnutých modulů. Hledání najde volby i moduly.
+- **Nastavení** (Ctrl+,): generované ze schématu, s hledáním a okamžitým projevem změn.
+  Rozložení podle #306 (`app/settings_view.rs`, logika v `app/settings.rs`) zakryje celé okno:
+  - **Navigace** v místě levého panelu (má jeho šířku; se skrytým panelem jen tlačítko, které
+    ho ukáže): řada ikon sekcí (kromě Moduly Nastavení zavře), pole „Hledat v nastavení…“,
+    skupina Samar (`SAMAR_SECTIONS`: Obecné, Vzhled, Plocha Domů, Editor, Soubory a vault,
+    Zkratky, Seznamy, O aplikaci), skupina „Moduly · N z M zapnuto“ s položkou každého modulu,
+    který má volby (tečka stavu), a „Všechny moduly…“ (přehled všech modulů s přepínači; název
+    vede na oddíl modulu, který se pak v navigaci také ukáže). Dole ikona Nastavení, která ho
+    zavře. Šipky ↑/↓ přepínají oddíly, Enter v hledání otevře první výsledek, Esc zavře.
+  - **Oddíl** = id v `Setting::section` (oddíl Samar, nebo id modulu). Oddíl modulu má řádek
+    se zapnutím (popis, závislosti) a pod ním volby modulu; vypnutý modul volby neukazuje.
+  - **Řádek volby** se generuje ze schématu: `Bool` přepínač, `Choice` segmenty (do tří
+    krátkých možností) nebo výběr, `Int` krokování − / + s polem (krok podle rozsahu),
+    `Text` pole, `theme.colors.*` barevné tečky barev dané role ve vestavěných tématech
+    a pole #rrggbb, `theme.preset` dlaždice. Změněná volba má „Změněno oproti výchozí hodnotě.“
+    a „Vrátit výchozí“, které volbu odebere z vrstvy, ze které platí. V úzkém sloupci jde prvek
+    pod název.
+  - **Přepínač tento vault / všechny vaulty** (`Scope`) určuje soubor zápisu (`config.toml`
+    vaultu, nebo globální). Ukáže se u oddílů s volbami, kterých se týká; vzhled
+    (`theme.toml` vaultu) a volby jen globální (†) ho nepoužívají.
+  - **Hledání** prochází název, popis i klíč voleb zapnutých modulů, názvy oddílů a moduly;
+    výsledek vede na oddíl volby, zvýrazní ji a odroluje k ní.
+  - **Živý náhled** (oddíly Vzhled a Editor): ukázková poznámka (`PREVIEW_NOTE`) ve vlastním
+    `EditorState` vykreslená widgetem editoru s barvami, písmem, velikostí, zvýrazněním,
+    režimem (Live Preview a čtení jako čtení, zdroj jako zdroj), čísly řádků a šířkou řádku
+    aplikace (`sync_settings_preview` po každé zprávě). Nebere klávesnici a nedá se upravovat.
+    Ukáže se, jen když vedle něj zbude sloupci voleb aspoň 480 px; jinak zmizí.
   - Vzhled (`theme.preset`, `theme.font.*`, `theme.colors.*`) se zapisuje do `theme.toml`
     vaultu, ne do `config.toml`; předvolby `samar_theme::PRESETS` (`default`, `dark`,
     `ocean`, `x`, `ufo`, `amoled`, `system`), vybírané z dlaždic s náhledem barev.
@@ -245,23 +270,28 @@ Viz [ADR 0010](adr/0010-nastaveni.md).
     `tasks.status`, `extensions`) se upravují jako TOML v okně
     (`samar_core::settings::read_block`/`write_block`).
   - O aplikaci: verze, licence, cesty ke konfiguraci a odkaz na příručku (F1 = přehled zkratek).
-  - V sekci Moduly je seznam modulů s přepínačem, popisem a závislostmi.
-  - V sekci Zkratky je editor s detekcí kolizí.
+  - V oddílu Všechny moduly je seznam modulů s přepínačem, popisem a závislostmi.
+  - V oddílu Zkratky je editor s detekcí kolizí.
 - **Zápis:** `toml_edit`, zachová komentáře a pořadí. Ruční úprava souboru se projeví
   živě, neplatná hodnota = varování + výchozí hodnota.
 - **Implementace** ([ADR 0025](adr/0025-schema-nastaveni-vrstvy-a-migrace.md)):
   `samar_core::settings` (schéma `Setting`, vrstvy `Layers`, `write_value`, `validate`,
-  `migrate`), okno `app/settings.rs`. Okno má přepínač „Ukládat do: vaultu / globálního
-  nastavení“, u každé volby původ hodnoty a „Výchozí“. Soubory sleduje `samar_core::watch_files`.
-- **Volby jádra** (`app/settings.rs`, sekce v závorce): `homepage` (Obecné); `editor.mode`,
+  `migrate`), logika `app/settings.rs`, vykreslení `app/settings_view.rs`. Soubory sleduje
+  `samar_core::watch_files`.
+- **Volby jádra** (`app/settings.rs`, oddíl v závorce): `start.restore-last-vault` † (Obecné);
+  `startup` (Plocha Domů, „Při spuštění otevřít“: `home`, `last`, `daily`, `note`) a `homepage`
+  (Plocha Domů, „Vybraná poznámka“); `editor.mode`,
   `editor.indent`, `editor.line-width`, `editor.wrap`, `editor.line-numbers`,
   `editor.autosave-delay` (Editor);
   `theme.preset`, `theme.font.ui`, `theme.font.editor`, `theme.font.size`, `theme.colors.accent`,
   `theme.colors.fg`, `theme.colors.bg`, `formatting.colored-tags`, `formatting.default-highlight`
+  `appearance.reduce-motion`, `appearance.tooltip-delay`, `appearance.tooltip-shortcuts`
   (Vzhled); `new-notes.location`, `new-notes.folder`, `new-notes.link-format`,
-  `new-notes.link-path`, `index.exclude`, `attachments.folder`, `images.network` † (Soubory).
+  `new-notes.link-path`, `index.exclude`, `attachments.folder`, `images.network` † (Soubory
+  a vault). Test `every_setting_has_a_row_in_its_settings_section` (`ui_flows.rs`) hlídá, že
+  každá volba jádra i modulu má řádek v oddílu, který je v navigaci.
 - **Volby modulů** registruje modul (`ModuleCtx::setting`), úplný seznam je v tabulce
-  [Seznam modulů](#seznam-modulů). Sekce modulu se v okně ukáže jen u zapnutého modulu.
+  [Seznam modulů](#seznam-modulů). Volby modulu jsou v jeho oddílu jen u zapnutého modulu.
 - **Jen globální** (†, `modules::global_only`): `sync.*`, `jira.*`, `map.network`,
   `images.network`, `media-import.network`, `agent.command`, `agent.trust-vault-config`. Spouštějí
   programy, povolují síť nebo nesou přihlášení; hodnota z `config.toml` vaultu se ignoruje
@@ -420,6 +450,34 @@ v [DESIGN.md](DESIGN.md).
 - **Lišta tabů** nese na konci aktivní skupiny ovládání modulu `toolbar` (režim editoru,
   rozdělení, pravý panel); lišta úprav (`edit-toolbar`) je pod taby. Samostatná horní lišta
   na počítači už není.
+
+## Plocha Domů
+
+Plocha z widgetů (ADR 0058, #297) nahradila domovský tab: ukazuje se v editoru, když je aktivní
+tab Domů (cesta `""`) nebo skupina bez tabů.
+
+- **Model** (`samar_core::dashboard`, bez UI, pro Android stejný): `Dashboard` (název, widgety,
+  neznámé klíče), `Widget` (`kind`, `Rect` v buňkách, `options`), `KINDS` (druhy: id, název,
+  popis, modul, výchozí a nejmenší velikost), čtení `read` s `FileState` (chybí, načteno,
+  poškozený soubor), zápis `write` (poškozený soubor odloží jako `.toml.poskozeny`), pravidla
+  mřížky `place`, `place_pinned`, `add`, `remove`, `order` (pořadí pod sebou).
+- **Soubor:** `.samar/dashboards/<název>.toml`, plocha Domů je `home.toml`; bez souboru platí
+  `default_home()` a soubor vznikne až při první úpravě.
+- **Stav a logika** (`app/home.rs`): `Home` (zobrazená plocha, režim úprav, tažení s náhledem,
+  rozepsaný rychlý zápis, data widgetů z indexu), `HomeMessage`, `sync_home` po každé zprávě
+  (při ukázání plochy znovu přečte soubor a načte data jen pro její widgety), `refresh_home`
+  (dotazy `Lookup::Recent`, `Excerpt`, `Pages`/`LinkPairs` pro graf, fulltext pro Hledání),
+  `apply_startup` (volba `startup`).
+- **Vykreslení** (`app/home_view.rs`): hlavička (datum, souhrn, hledání, „Upravit plochu“,
+  „Nová poznámka“), mřížka jako `Stack` s dlaždicemi na pozicích (`pin`), řádek 72 px, mezera
+  16 px (10 px v režimu úprav a pod 900 px); pod 720 px (v režimu úprav 520 px) widgety pod
+  sebou. Režim úprav: pruh nahoře, čárkované dlaždice (`canvas`), úchyt v hlavičce a čtyři rohy
+  (`mouse_area`), poloha ukazatele jen v tomto režimu, nabídka „Přidat widget“ vpravo (pravý
+  panel se na dobu úprav schová a pak vrátí). Obsah widgetů kreslí existující kód: úryvky jako
+  náhled odkazu (`display_lines`), `daily_calendar_view`, `graph_canvas`, dotaz `samar_query`
+  na úkoly, diagram mermaid (`editor_view::Diagram`).
+- **Index:** `Index::recent_notes` a `Lookup::Recent` (poznámky podle `mtime_ns`, index
+  `files_mtime`, schéma verze 5).
 
 ## Strom souborů
 
