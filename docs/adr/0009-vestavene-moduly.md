@@ -79,3 +79,11 @@ Co dnes platí v kódu:
   vrácení, lišta nad klávesnicí na dotykových zařízeních.
 - Seznam 48 modulů je v `builtin()` v `samar-app/src/app/modules.rs` a v
   [ARCHITECTURE.md](../ARCHITECTURE.md#seznam-modulů).
+
+## Doplněk 2026-12-22: plocha Domů
+
+Plocha Domů z widgetů (ADR 0058, #297) nahradila domovský tab a patří do jádra stejně jako on:
+je to obsah prázdného editoru a nese hledání a novou poznámku. Moduly jsou jednotlivé widgety
+(Denní poznámka → `daily-notes`, Úkoly → `tasks`, Kalendář → `calendar`, Graf → `graph`):
+vypnutý modul svůj widget v nabídce „Přidat widget“ nenabízí (místo toho „Zapnout modul“)
+a widget už na ploše ukáže jen nabídku zapnout modul.

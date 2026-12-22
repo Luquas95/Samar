@@ -2,8 +2,9 @@ use rusqlite::Connection;
 
 /// Verze schématu. Při změně se starý index zahodí a sestaví znovu (je to jen cache).
 /// Zvyšuje se i tehdy, když se změní rozbor poznámek tak, že by starý index měl jiná data
-/// (3: escapovaná svislice aliasu `[[cíl\|alias]]` v tabulkách).
-pub(crate) const VERSION: i32 = 4;
+/// (3: escapovaná svislice aliasu `[[cíl\|alias]]` v tabulkách; 5: index podle času změny pro
+/// widget Nedávné poznámky, ADR 0058).
+pub(crate) const VERSION: i32 = 5;
 
 const SCHEMA: &str = "
 CREATE TABLE files (
@@ -13,6 +14,8 @@ CREATE TABLE files (
     size     INTEGER NOT NULL,
     title    TEXT NOT NULL
 );
+-- Nedávné poznámky (widget plochy) podle času poslední úpravy.
+CREATE INDEX files_mtime ON files(mtime_ns);
 
 CREATE TABLE links (
     src     INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,

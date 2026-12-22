@@ -40,7 +40,7 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 |---|---|---|
 | Omnisearch | fulltext s tolerancí překlepů a náhledem výsledků | **náhrada** |
 | Homepage | výchozí poznámka při startu (`config.toml`) | **náhrada** |
-| Recent Files | panel nedávných souborů | **základ**: chybí samostatný panel, nedávné jen na Domů a v přepínači |
+| Recent Files | panel nedávných souborů | **základ**: chybí samostatný panel, nedávné jen ve widgetu plochy Domů a v přepínači |
 | Iconize, File Color | ikony a barvy souborů a složek ve stromu | **základ**: jen 10 pevných ikon, chybí sady ikon a vlastní ikona |
 | Current View | výchozí režim (zdroj/live/čtení) podle složky, vzoru nebo frontmatteru (`samar-mode`) | **náhrada** |
 | Highlightr | barevné `==zvýraznění==`, Ctrl+Alt+1–4 | **náhrada** |
@@ -74,7 +74,7 @@ Fáze vývoje jsou v [ROADMAP.md](ROADMAP.md).
 
 | Plugin | Samar | Stav |
 |---|---|---|
-| Home tab | vyhledávací „domovská záložka“ ve stylu prohlížeče | **náhrada** |
+| Home tab, Homepage, Dashboard (Homepage + Dataview) | úvodní stránka s hledáním a přehledem | **náhrada**: plocha Domů z widgetů (ADR 0058) |
 | Folder Note | klik na složku otevře její popisnou poznámku | **náhrada** |
 | Emoji Toolbar | modul `emoji`: okno „Vložit emoji…“ (Ctrl+Shift+J), doplňování po `:` (volba `formatting.emoji-completion`) | **náhrada** |
 | Excel to Markdown Table | vložení tabulky z Excelu, Sheets nebo LibreOffice jako Markdown tabulka (modul `tables`) | **náhrada** |

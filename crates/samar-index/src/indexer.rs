@@ -65,6 +65,8 @@ pub enum Lookup {
     Pages,
     /// Odkazy mezi poznámkami (graf).
     LinkPairs,
+    /// Nejvýš tolik poznámek podle data poslední úpravy (widget Nedávné poznámky, ADR 0058).
+    Recent(usize),
 }
 
 /// Odpověď na [`Lookup`] stejného druhu.
@@ -82,6 +84,7 @@ pub enum Answer {
     Tasks(Vec<IndexedTask>),
     Pages(Vec<PageInfo>),
     LinkPairs(Vec<(String, String)>),
+    Recent(Vec<crate::RecentNote>),
 }
 
 enum Command {
@@ -352,5 +355,6 @@ fn answer(index: &Index, lookup: &Lookup) -> Result<Answer, crate::IndexError> {
         Lookup::Tasks => Answer::Tasks(index.tasks(false)?),
         Lookup::Pages => Answer::Pages(index.pages()?),
         Lookup::LinkPairs => Answer::LinkPairs(index.link_pairs()?),
+        Lookup::Recent(limit) => Answer::Recent(index.recent_notes(*limit)?),
     })
 }

@@ -215,6 +215,11 @@ pub(super) fn draw_diagram(
     clip: Rectangle,
     colors: &Colors,
 ) -> bool {
+    draw_scaled(renderer, source, size, rect, clip, colors, false)
+}
+
+/// Scéna diagramu z cache (rozvržení je drahé, počítá se jednou pro text, písmo a barvy).
+fn cached_scene(source: &str, size: f32, colors: &Colors) -> Option<Arc<Scene>> {
     let theme = theme_of(colors, size);
     let mut palette: Vec<u8> = [theme.text, theme.muted, theme.accent, theme.background]
         .into_iter()
@@ -222,7 +227,7 @@ pub(super) fn draw_diagram(
         .collect();
     palette.extend(theme.palette.iter().flatten());
     let key = (source.to_owned(), size.to_bits(), palette);
-    let scene = CACHE.with(|cache| {
+    CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.len() >= LIMIT && !cache.contains_key(&key) {
             cache.clear();
@@ -235,11 +240,34 @@ pub(super) fn draw_diagram(
                     .map(|d| Arc::new(d.scene))
             })
             .clone()
-    });
-    let Some(scene) = scene else {
+    })
+}
+
+/// Nakreslí diagram do `rect`: na šířku, nebo (`fit`) celý dovnitř obdélníku, vycentrovaný.
+fn draw_scaled(
+    renderer: &mut iced::Renderer,
+    source: &str,
+    size: f32,
+    rect: Rectangle,
+    clip: Rectangle,
+    colors: &Colors,
+    fit: bool,
+) -> bool {
+    let Some(scene) = cached_scene(source, size, colors) else {
         return false;
     };
-    let k = rect.width / scene.width.max(1.0);
+    let mut rect = rect;
+    let mut k = rect.width / scene.width.max(1.0);
+    if fit {
+        k = k.min(rect.height / scene.height.max(1.0)).min(1.0);
+        let (w, h) = (scene.width * k, scene.height * k);
+        rect = Rectangle {
+            x: rect.x + (rect.width - w) / 2.0,
+            y: rect.y + (rect.height - h) / 2.0,
+            width: w,
+            height: h,
+        };
+    }
     let Some(clip) = rect.intersection(&clip) else {
         return true;
     };
@@ -256,4 +284,76 @@ pub(super) fn draw_diagram(
         });
     }
     true
+}
+
+/// Diagram mermaid jako samostatný prvek (widget Blok na ploše Domů): vejde se celý do místa,
+/// které dostane. Nejde-li vykreslit, ukáže zdroj.
+pub(crate) struct Diagram {
+    pub source: String,
+    pub size: f32,
+    pub colors: Colors,
+}
+
+impl<Message> iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for Diagram {
+    fn size(&self) -> Size<iced::Length> {
+        Size::new(iced::Length::Fill, iced::Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut iced::advanced::widget::Tree,
+        _renderer: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        iced::advanced::layout::Node::new(limits.max())
+    }
+
+    fn draw(
+        &self,
+        _tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        _cursor: iced::mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let bounds = layout.bounds();
+        let Some(clip) = bounds.intersection(viewport) else {
+            return;
+        };
+        if !draw_scaled(
+            renderer,
+            &self.source,
+            self.size,
+            bounds,
+            clip,
+            &self.colors,
+            true,
+        ) {
+            iced::advanced::text::Renderer::fill_text(
+                renderer,
+                iced::advanced::Text {
+                    content: self.source.clone(),
+                    bounds: bounds.size(),
+                    size: Pixels(self.size),
+                    line_height: iced::advanced::text::LineHeight::default(),
+                    font: iced::Font::MONOSPACE,
+                    align_x: Alignment::Left,
+                    align_y: alignment::Vertical::Top,
+                    shaping: iced::advanced::text::Shaping::Advanced,
+                    wrapping: iced::advanced::text::Wrapping::Word,
+                },
+                bounds.position(),
+                self.colors.muted,
+                clip,
+            );
+        }
+    }
+}
+
+impl<'a, Message: 'a> From<Diagram> for iced::Element<'a, Message> {
+    fn from(diagram: Diagram) -> Self {
+        iced::Element::new(diagram)
+    }
 }

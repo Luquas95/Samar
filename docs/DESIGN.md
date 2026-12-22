@@ -74,7 +74,24 @@ Efekty má zapnuté jen UFO; v `theme.toml` jdou zapnout nebo vypnout u každéh
 | `glow` | zelená záře kolem aktivní ikony sekce, hlavních tlačítek, bublin a zapnutých přepínačů | zůstane (statická) |
 | `breathe` | záře aktivní ikony pomalu „dýchá“ | vypnuto |
 | `beam` | tažný paprsek: krátký kužel světla pod ikonou sekce při najetí a při vysunutí panelu; zůstane v pásu řady ikon, na hlavičku vaultu, filtr ani strom nedosáhne | vypnuto |
-| `stars` | hvězdy blikající v prázdných plochách (domovský tab, okraje vedle sloupce textu poznámky s omezenou šířkou řádku); nikdy pod textem poznámky | zůstanou, neblikají |
+| `stars` | hvězdy blikající v prázdných plochách (plocha Domů, okraje vedle sloupce textu poznámky s omezenou šířkou řádku); nikdy pod textem poznámky | zůstanou, neblikají |
+
+## Plocha Domů (#297, ADR 0058)
+
+- Hlavička: datum velkým tučným písmem („Pondělí 21. prosince“, barva `heading`), pod ním
+  souhrn barvou `muted` („3 úkoly na dnešek · 2 poznámky upravené včera“). Vpravo pole
+  Hledat…, „Upravit plochu“ (obrys) a „Nová poznámka“ (plná `accent`, text `on_accent`, záře).
+- Dlaždice: `surface`, rámeček `border`, zaoblení 14 px (`RADIUS_TILE`), okraj 16 px. Hlavička
+  dlaždice: ikona druhu v zaobleném čtverci s 14% `accent`, název tučně, vpravo údaj (`muted`)
+  a ozubené kolo. Dlaždice se objeví krátkým vysunutím (`Appear`, s „Omezit animace“ bez pohybu).
+- Mřížka 12 sloupců, řádek 72 px, mezera 16 px (10 px v režimu úprav a v užším okně). Pod 720 px
+  plochy jsou widgety pod sebou na celou šířku.
+- Režim úprav: pruh nahoře s 10% `accent`, dlaždice s čárkovaným rámečkem `muted` (tažená plná
+  `accent` se září), úchyt v hlavičce, čtverečky v rozích (`accent` obrys), popisek
+  „4 sloupce × 3 řádky“ během změny velikosti, slabé pruhy sloupců a čárkované místo pro nový
+  widget pod posledním řádkem. Nabídka „Přidat widget“ je panel vpravo (300 px, `surface`)
+  se skupinami „Z MODULŮ“ a „VLASTNÍ OBSAH“ a stavem „Na ploše“ / „+“ / „Zapnout modul“.
+- Ilustrace UFO (`HomeHorizon`, `EmptyHome`) jen ve volném místě pod mřížkou, nikdy přes dlaždice.
 
 ## Skin tématu (`[skin]`, #303)
 
@@ -97,10 +114,10 @@ a dvojnásobná hustota podle měřítka okna):
 | Místo (`ArtSlot`) | Obrázek | Kde |
 |---|---|---|
 | `PanelBottom` | `krajina-panel` | levý panel dole nad košem, na šířku panelu |
-| `HomeHorizon` | `krajina-pas` | domovský tab dole, na šířku tabu |
-| `HomeBadge` | `talir-maly` | vedle nadpisu Domů, výška řádku nadpisu |
+| `HomeHorizon` | `krajina-pas` | plocha Domů dole pod mřížkou, jen když pod ní zbude místo (mimo režim úprav) |
+| `HomeBadge` | `talir-maly` | vedle data v hlavičce plochy Domů, výška řádku nadpisu |
 | `SidePanel` | `lupa` | pravý panel pod obsahem, jen u poznámky |
-| `EmptyHome` | `talir` | domovský tab bez nedávných poznámek a záložek, skupina bez tabů |
+| `EmptyHome` | `talir` | plocha Domů bez widgetů, pod mřížkou |
 | `EmptySearch` | `lupa` | hledání a rychlé otevření bez výsledků |
 | `EmptyTrash` | `kos` | prázdný koš (ani historie smazaných poznámek) |
 
