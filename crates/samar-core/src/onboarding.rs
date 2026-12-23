@@ -234,15 +234,15 @@ mod tests {
     #[test]
     fn parses_obsidian_config() {
         let json = r#"{"vaults":{
-            "b1":{"path":"/home/u/Zápisky","ts":1,"open":true},
-            "a2":{"path":"/home/u/archiv","ts":2},
+            "b1":{"path":"/home/user/Zápisky","ts":1,"open":true},
+            "a2":{"path":"/home/user/archiv","ts":2},
             "c3":{"ts":3}
         }}"#;
         assert_eq!(
             parse_obsidian_vaults(json),
             vec![
-                PathBuf::from("/home/u/archiv"),
-                PathBuf::from("/home/u/Zápisky")
+                PathBuf::from("/home/user/archiv"),
+                PathBuf::from("/home/user/Zápisky")
             ]
         );
     }

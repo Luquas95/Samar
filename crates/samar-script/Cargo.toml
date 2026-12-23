@@ -11,17 +11,17 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-rquickjs = { version = "0.14.0", features = ["loader"] }
+rquickjs = { version = "0.15.0", features = ["loader"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 serde_yaml_ng = "0.10.0"
-wasmtime = { version = "51.0.1", default-features = false, features = ["component-model", "cranelift", "cache", "runtime", "std"], optional = true }
-wasmtime-wasi = { version = "51.0.1", optional = true }
+wasmtime = { version = "51.0.2", default-features = false, features = ["component-model", "cranelift", "cache", "runtime", "std"], optional = true }
+wasmtime-wasi = { version = "51.0.2", optional = true }
 
 # rquickjs-sys nemá přibalené vazby pro Android; vygenerují se z hlaviček QuickJS (libclang z NDK,
 # viz packaging/android/android-cargo.sh a ADR 0041).
 [target.'cfg(target_os = "android")'.dependencies]
-rquickjs = { version = "0.14.0", features = ["loader", "bindgen"] }
+rquickjs = { version = "0.15.0", features = ["loader", "bindgen"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

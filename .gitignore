@@ -27,3 +27,7 @@ extensions/*/target/
 # Výstup packaging/appimage/build.sh
 /Samar-*.AppImage
 /squashfs-root/
+
+# Python (pomocné skripty)
+__pycache__/
+.venv/
