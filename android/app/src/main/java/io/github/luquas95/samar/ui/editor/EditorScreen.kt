@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
@@ -27,12 +26,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -101,6 +97,8 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.luquas95.samar.ui.theme.SamarDropdownMenu
+import io.github.luquas95.samar.ui.common.HintIconButton
 
 /** Šířka okna, od které je panel informací vedle textu (tablet), ne v listu. */
 private val WIDE_LAYOUT = 840.dp
@@ -542,7 +540,7 @@ internal fun EditorScreen(
                         viewModel.closeInfo()
                         currentNavigation.openLinks(viewModel.path)
                     },
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -554,7 +552,7 @@ internal fun EditorScreen(
             OutlineContent(
                 headings = ui.outline,
                 onPick = { viewModel.goToLine(it.line) },
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
@@ -661,29 +659,21 @@ private fun EditorTopBar(
                 // Bez načtené poznámky nemají čtení, hledání, informace ani nabídka smysl.
                 if (!ready) return@TopAppBar
                 // Přepínač úpravy ↔ čtení: ve čtení tužka (zpět k úpravám), v úpravách oko (číst).
-                IconButton(onClick = onReading) {
-                    if (reading) {
-                        Icon(Lucide.Pencil, contentDescription = stringResource(R.string.editor_menu_edit))
-                    } else {
-                        Icon(EditorIcons.Visibility, contentDescription = stringResource(R.string.editor_menu_reading))
-                    }
-                }
+                HintIconButton(
+                    icon = if (reading) Lucide.Pencil else EditorIcons.Visibility,
+                    label = stringResource(if (reading) R.string.editor_menu_edit else R.string.editor_menu_reading),
+                    onClick = onReading,
+                )
                 if (!reading) {
-                    IconButton(onClick = onFind) {
-                        Icon(Lucide.Search, contentDescription = stringResource(R.string.editor_menu_find))
-                    }
+                    HintIconButton(icon = Lucide.Search, label = stringResource(R.string.editor_menu_find), onClick = onFind)
                 }
                 // Osnova je denní akce, proto v liště; Informace o poznámce jsou v nabídce.
                 if (features.outline) {
-                    IconButton(onClick = { onCommand(EditorCommand.OUTLINE) }) {
-                        Icon(EditorIcons.Toc, contentDescription = stringResource(R.string.editor_menu_outline))
-                    }
+                    HintIconButton(icon = EditorIcons.Toc, label = stringResource(R.string.editor_menu_outline), onClick = { onCommand(EditorCommand.OUTLINE) })
                 }
                 Box {
-                    IconButton(onClick = { onMenu(true) }) {
-                        Icon(Lucide.EllipsisVertical, contentDescription = stringResource(R.string.editor_menu_more))
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenu(false) }) {
+                    HintIconButton(icon = Lucide.EllipsisVertical, label = stringResource(R.string.editor_menu_more), onClick = { onMenu(true) })
+                    SamarDropdownMenu(expanded = menuOpen, onDismissRequest = { onMenu(false) }) {
                         editorMenuGroups(features, reading).forEachIndexed { index, group ->
                             if (index > 0) HorizontalDivider(color = palette.border)
                             group.forEach { entry ->

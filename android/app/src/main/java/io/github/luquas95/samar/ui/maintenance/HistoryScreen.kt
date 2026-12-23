@@ -20,7 +20,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -51,6 +50,7 @@ import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.SamarAlertDialog
 import io.github.luquas95.samar.ui.theme.SamarPalette
+import io.github.luquas95.samar.ui.common.HintIconButton
 
 /**
  * Historie verzí poznámky: seznam verzí, po klepnutí náhled verze, rozdíl proti aktuálnímu textu
@@ -85,9 +85,7 @@ internal fun HistoryScreen(
         snackbar = snackbar,
         actions = {
             if (detail == null) {
-                IconButton(onClick = viewModel::reload) {
-                    Icon(Lucide.RefreshCw, contentDescription = stringResource(R.string.maintenance_refresh))
-                }
+                HintIconButton(icon = Lucide.RefreshCw, label = stringResource(R.string.maintenance_refresh), onClick = viewModel::reload)
             }
         },
     ) { padding ->

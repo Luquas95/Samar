@@ -14,6 +14,7 @@ use iced::widget::{
     scrollable, stack, text, text_input,
 };
 use iced::{Alignment, Color, Element, Length};
+use samar_core::tips;
 use samar_theme::ArtSlot;
 
 use super::bars::PanelTab;
@@ -87,14 +88,15 @@ fn footer_full_width(font: iced::Font, size: f32) -> f32 {
     trash + 4.0 + link + 8.0
 }
 
-/// Sekce v řadě ikon: sekce, ikona, popis a akce, jejíž zkratku bublina ukáže.
-const SECTIONS: [(Section, Icon, &str, &str); 6] = [
-    (Section::Home, Icon::Home, "Domů", "home"),
-    (Section::Search, Icon::Search, "Hledat", "search"),
-    (Section::Tasks, Icon::Tasks, "Úkoly", "tasks-view"),
-    (Section::Calendar, Icon::Calendar, "Kalendář", ""),
-    (Section::Graph, Icon::Graph, "Graf", "graph-view"),
-    (Section::Modules, Icon::Modules, "Moduly", ""),
+/// Sekce v řadě ikon: sekce, ikona a text bubliny ze společné tabulky (popis a akce, jejíž
+/// zkratku bublina ukáže).
+const SECTIONS: [(Section, Icon, tips::Tip); 6] = [
+    (Section::Home, Icon::Home, tips::SECTION_HOME),
+    (Section::Search, Icon::Search, tips::SECTION_SEARCH),
+    (Section::Tasks, Icon::Tasks, tips::SECTION_TASKS),
+    (Section::Calendar, Icon::Calendar, tips::SECTION_CALENDAR),
+    (Section::Graph, Icon::Graph, tips::SECTION_GRAPH),
+    (Section::Modules, Icon::Modules, tips::SECTION_MODULES),
 ];
 
 /// Id pole „Filtrovat soubory…“.
@@ -215,20 +217,16 @@ impl Samar {
             Icon::PanelLeft,
             false,
             hide,
-            keys::tip(&self.keymap, "Skrýt panel", "toggle-left-panel"),
+            keys::tip_of(&self.keymap, &tips::PANEL_HIDE),
             None,
         )];
         let mut slot = 0;
-        for (section, icon, label, action) in SECTIONS {
+        for (section, icon, entry) in SECTIONS {
             if !self.section_on(section) {
                 continue;
             }
             slot += 1;
-            let tip = if action.is_empty() {
-                label.to_owned()
-            } else {
-                keys::tip(&self.keymap, label, action)
-            };
+            let tip = keys::tip_of(&self.keymap, &entry);
             cells.push(self.icon_cell(
                 icon,
                 self.section_active(section),
@@ -368,14 +366,14 @@ impl Samar {
                 Icon::NewNote,
                 false,
                 Message::NewEntry(true),
-                keys::tip(&self.keymap, "Nová poznámka", "new-note"),
+                keys::tip_of(&self.keymap, &tips::NEW_NOTE),
                 None,
             ),
             self.icon_cell(
                 Icon::NewFolder,
                 false,
                 Message::NewEntry(false),
-                "Nová složka".to_owned(),
+                keys::tip_of(&self.keymap, &tips::NEW_FOLDER),
                 None,
             ),
         ]
@@ -654,7 +652,7 @@ impl Samar {
     fn panel_settings(&self) -> Element<'_, Message> {
         let line = style::color(self.theme.colors.border);
         let settings = Message::Bar(super::touch_bar::BarAction::Settings);
-        let label = keys::tip(&self.keymap, "Nastavení", "settings");
+        let label = keys::tip_of(&self.keymap, &tips::SETTINGS);
         let row = self.icon_row(
             Icon::Settings,
             "Nastavení".to_owned(),

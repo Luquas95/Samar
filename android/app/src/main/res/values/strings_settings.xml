@@ -178,7 +178,6 @@
     <string name="settings_render_failed">Obrázek se nepodařilo vykreslit.</string>
 
     <!-- Moduly (ADR 0009) -->
-    <string name="settings_modules_title">Moduly</string>
     <string name="settings_modules_intro">Vypnuté funkce zmizí z nabídek. Volba platí pro celý vault, i na počítači.</string>
     <string name="settings_modules_android">V aplikaci pro Android</string>
     <string name="settings_modules_desktop">Jen na desktopu</string>
@@ -193,7 +192,7 @@
     <!-- Názvy a popisy modulů v aplikaci pro Android (MOD-1, MOD-4). Jádro má texty pro desktop
          (pravý panel, zkratky, config.toml); tady jsou pro telefon. Klíč = id modulu (- → _). -->
     <string name="settings_module_name_edit_toolbar">Lišta formátování nad klávesnicí</string>
-    <string name="settings_module_desc_word_count">Počet slov a znaků v Informacích o poznámce (nabídka ⋮ v editoru).</string>
+    <string name="settings_module_desc_word_count">Počet slov a znaků v Informacích o poznámce (nabídka Další volby v editoru).</string>
     <string name="settings_module_desc_tasks">Úkoly v poznámkách: zaškrtnutí klepnutím, stavy, opakování, priorita a dotazy na úkoly.</string>
     <string name="settings_module_desc_task_views">Obrazovka Úkoly: dnes, nadcházející, bez data, všechny otevřené a vlastní dotaz.</string>
     <string name="settings_module_desc_toc">Blok toc s obsahem poznámky se vykreslí v režimu čtení.</string>
@@ -210,7 +209,7 @@
     <string name="settings_module_desc_calendar">Obrazovka Kalendář: měsíc s denními a týdenními poznámkami a úkoly podle data.</string>
     <string name="settings_module_desc_history">Historie verzí poznámek: seznam, rozdíl proti aktuální verzi a obnova, i u smazaných poznámek.</string>
     <string name="settings_module_desc_sync">Synchronizace vaultu přes WebDAV (např. Nextcloud), i na pozadí, volitelně šifrovaná. Nastavení: Nastavení → Synchronizace.</string>
-    <string name="settings_module_desc_export">Sdílení poznámky jako text a export do HTML a PDF (nabídka ⋮ v editoru).</string>
+    <string name="settings_module_desc_export">Sdílení poznámky jako text a export do HTML a PDF (nabídka Další volby v editoru).</string>
 
     <!-- Nové Nastavení (issue #306): stejné texty jako na počítači (settings_view.rs). -->
     <string name="settings_search_hint">Hledat v nastavení…</string>

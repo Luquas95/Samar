@@ -32,9 +32,7 @@
     <string name="home_editing_title">Úprava plochy</string>
     <string name="home_add_widget">Přidat widget</string>
     <string name="home_reset">Vrátit výchozí</string>
-    <string name="home_reset_hint">Vrátit výchozí rozložení plochy</string>
     <string name="home_done">Hotovo</string>
-    <string name="home_done_hint">Ukončit úpravy plochy</string>
     <string name="home_reset_title">Vrátit výchozí plochu?</string>
     <string name="home_reset_text">Widgety a jejich nastavení se nahradí výchozí plochou Domů: denní poznámka, úkoly, nedávné poznámky, kalendář a rychlý zápis.</string>
     <string name="home_edit_help_grid">Dlaždici přesunete dlouhým stiskem a tažením, velikost změníte tažením rohu vpravo dole nebo v nabídce dlaždice.</string>
@@ -56,7 +54,6 @@
     <string name="home_widget_settings">Nastavení widgetu</string>
     <string name="home_widget_remove">Odebrat widget</string>
     <string name="home_drag_handle">Přesunout widget (podržte a táhněte)</string>
-    <string name="home_resize_handle">Změnit velikost widgetu (táhněte)</string>
     <string name="home_tile_state">Sloupec %1$d, řádek %2$d, velikost %3$d × %4$d</string>
     <string name="home_tile_position">%1$d. z %2$d</string>
 
@@ -105,8 +102,6 @@
     <string name="home_quick_target">Do: %1$s</string>
     <string name="home_quick_no_target">Rychlý zápis nemá kam psát: zvolte poznámku v nastavení widgetu, nebo zapněte modul Denní poznámky.</string>
     <string name="home_quick_written">Zapsáno do %1$s</string>
-    <string name="home_calendar_prev">Předchozí měsíc</string>
-    <string name="home_calendar_next">Další měsíc</string>
     <string name="home_calendar_day">%1$d. %2$s, otevřít denní poznámku</string>
     <string name="home_calendar_has_note">má denní poznámku</string>
     <string name="home_calendar_today">dnes</string>

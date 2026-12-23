@@ -50,17 +50,11 @@
     <string name="editor_toolbar_description">Formátování</string>
     <string name="editor_tool_undo">Vrátit úpravu</string>
     <string name="editor_tool_redo">Znovu provést</string>
-    <string name="editor_tool_bold">Tučně</string>
-    <string name="editor_tool_italic">Kurzíva</string>
-    <string name="editor_tool_strike">Přeškrtnutí</string>
-    <string name="editor_tool_highlight">Zvýraznění</string>
     <string name="editor_tool_heading">Nadpis</string>
     <string name="editor_tool_list">Odrážka</string>
     <string name="editor_tool_numbered">Číslovaný seznam</string>
     <string name="editor_tool_task">Úkol</string>
-    <string name="editor_tool_link">Odkaz na poznámku</string>
     <string name="editor_tool_tag">Tag</string>
-    <string name="editor_tool_code">Kód</string>
     <string name="editor_tool_math">Vzorec</string>
     <string name="editor_tool_table">Tabulka</string>
     <string name="editor_tool_indent">Odsadit</string>

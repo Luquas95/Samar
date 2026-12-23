@@ -7,8 +7,17 @@ import android.view.View
 import android.view.ViewParent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -17,9 +26,13 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -74,12 +87,17 @@ fun SamarAlertDialog(
  * Spodní list Samaru: [ModalBottomSheet] s plochou a okrajem podle palety tématu. List kreslí pod
  * systémovou navigační lištou barvu své plochy; ikony lišt se řídí tématem a systém nepřidává
  * vlastní (světlý) podklad pod tlačítka navigace, takže list v žádném tématu nekončí bílým pruhem.
+ *
+ * Rámeček obepíná celý list (úchyt, obsah i místo pod navigační lištou). Odsazení o systémové
+ * lišty a klávesnici je uvnitř rámečku, pod obsahem: nic se nekreslí mimo rámeček ani pod
+ * navigační lištu. List se otevírá rovnou celý (bez napůl vysunutého stavu), výška je nejvýš
+ * k dolnímu okraji stavového řádku. Volající proto odsazení o lišty nepřidává.
  */
 @Composable
 fun SamarBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    sheetState: SheetState = rememberModalBottomSheetState(),
+    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalSamarPalette.current
@@ -87,13 +105,16 @@ fun SamarBottomSheet(
     val light = !palette.isDark
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        modifier = modifier.border(dialogBorder(), shape),
+        modifier = modifier,
         sheetState = sheetState,
         shape = shape,
         containerColor = palette.surface,
         contentColor = palette.fg,
         tonalElevation = 0.dp,
         scrimColor = Color.Black.copy(alpha = SCRIM_ALPHA),
+        dragHandle = null,
+        // Lišty a klávesnici řeší obsah uvnitř rámečku (sheetFrame), ne list kolem něj.
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
         properties =
             ModalBottomSheetProperties(
                 isAppearanceLightStatusBars = light,
@@ -101,8 +122,52 @@ fun SamarBottomSheet(
             ),
     ) {
         SheetWindowBars(LocalView.current)
-        content()
+        Column(Modifier.sheetFrame(shape)) {
+            BottomSheetDefaults.DragHandle(modifier = Modifier.align(Alignment.CenterHorizontally))
+            // Obsah dostane jen výšku, která zbude nad odsazením (seznam s váhou se posouvá uvnitř).
+            Column(Modifier.weight(1f, fill = false).fillMaxWidth(), content = content)
+            Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.safeDrawing))
+        }
     }
+}
+
+/**
+ * Rámeček listu: okraj podle tématu kolem celého obsahu a největší výška po spodní okraj
+ * stavového řádku (list nikdy nezajede pod něj).
+ */
+@Composable
+private fun Modifier.sheetFrame(shape: Shape): Modifier {
+    val density = LocalDensity.current
+    val window = LocalWindowInfo.current.containerSize.height
+    val top = WindowInsets.safeDrawing.getTop(density)
+    val maxHeight = with(density) { (window - top).coerceAtLeast(0).toDp() }
+    return this
+        .fillMaxWidth()
+        .heightIn(max = maxHeight)
+        .border(dialogBorder(), shape)
+}
+
+/**
+ * Rozbalovací nabídka Samaru (⋮, výběr hodnoty): [DropdownMenu] s plochou a okrajem podle palety
+ * tématu jako dialogy a listy, takže v AMOLED není černá na černé.
+ */
+@Composable
+fun SamarDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        containerColor = LocalSamarPalette.current.surface,
+        tonalElevation = 0.dp,
+        border = dialogBorder(),
+        content = content,
+    )
 }
 
 /** Průhlednost ztmavení pod listem. */

@@ -18,7 +18,7 @@ tento repozitář.
   (soubor `.samar/dashboards/home.toml`, rozložení čte a zapisuje jádro). Na tabletu
   (od 600 dp šířky) mřížka o 12 sloupcích, na telefonu dlaždice pod sebou v pořadí čtení.
   Režim úprav: přidat widget z nabídky s hledáním, odebrat, přesunout (dlouhý stisk a tažení
-  nebo šipky), změnit velikost na tabletu (roh dlaždice nebo nabídka ⋮), vrátit výchozí.
+  nebo šipky), změnit velikost na tabletu (roh dlaždice nebo nabídka Další akce widgetu), vrátit výchozí.
   Widget Graf odkazů zatím data na Androidu nemá (dlaždice „Na Androidu zatím není“, v souboru
   zůstane), widget vypnutého modulu nabídne „Zapnout modul“.
 - **Strom souborů**: rozbalování, řazení, nová poznámka (se šablonou podle pravidel vaultu)

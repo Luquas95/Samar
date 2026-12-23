@@ -193,27 +193,38 @@ internal enum class FootBand {
     /** Obsah je delší než obrazovka: pás je na konci obsahu, celý se ukáže po dorolování. */
     END,
 
-    /** Obsah se vejde, ale s pásem už ne: pás by byl v klidu useknutý, proto se nekreslí. */
+    /** Pod obsahem není místo ani na zmenšený pás: nekreslí se. */
     HIDDEN,
 }
+
+/** Umístění pásu a jeho výška v px (u [FootBand.ANCHORED] případně zmenšená, 0 = bez pásu). */
+internal data class FootPlan(val place: FootBand, val height: Int)
+
+/** Nejmenší zmenšení pásu krajiny v procentech plné výšky; menší pás se už nekreslí. */
+internal const val FOOT_BAND_MIN_PERCENT = 60
 
 /**
  * Umístění pásu výšky [band] pod obsahem výšky [content] na obrazovce výšky [viewport] (px).
  * Pás nikdy nepřekrývá obsah a v klidu nikdy není vidět jen zčásti: buď se vejde celý pod obsah
- * (přikotvený dole), nebo je až za koncem delšího obsahu, nebo se nekreslí.
+ * (přikotvený dole), nebo se vejde zmenšený (proporcionálně, nejméně na [FOOT_BAND_MIN_PERCENT] %
+ * plné výšky), nebo je až za koncem delšího obsahu, nebo se nekreslí.
  */
-internal fun planFootBand(viewport: Int, content: Int, band: Int): FootBand =
-    when {
-        band <= 0 -> FootBand.HIDDEN
-        content + band <= viewport -> FootBand.ANCHORED
-        content > viewport -> FootBand.END
-        else -> FootBand.HIDDEN
+internal fun planFootBand(viewport: Int, content: Int, band: Int): FootPlan {
+    val free = viewport - content
+    return when {
+        band <= 0 -> FootPlan(FootBand.HIDDEN, 0)
+        band <= free -> FootPlan(FootBand.ANCHORED, band)
+        content > viewport -> FootPlan(FootBand.END, band)
+        free > 0 && free.toLong() * 100 >= band.toLong() * FOOT_BAND_MIN_PERCENT -> FootPlan(FootBand.ANCHORED, free)
+        else -> FootPlan(FootBand.HIDDEN, 0)
     }
+}
 
 /**
- * Obsah rolované stránky (vlastní výška) a pod ním pás krajiny [band] přes celou šířku
- * ([planFootBand]); [viewport] = výška viditelné části stránky v px. Bez pásu jen obsah. Pás se
- * skládá, jen když se kreslí, takže skrytý nic nespouští (vznášení, animace).
+ * Obsah rolované stránky (vlastní výška, vždy nahoře) a pod ním pás krajiny [band] ([planFootBand]);
+ * [viewport] = výška viditelné části stránky v px. Plný pás je přes celou šířku, zmenšený je
+ * uprostřed. Bez pásu jen obsah. Pás se skládá, jen když se kreslí, takže skrytý nic nespouští
+ * (vznášení, animace).
  */
 @Composable
 fun FootBandLayout(band: SkinArt?, viewport: Int, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -222,23 +233,28 @@ fun FootBandLayout(band: SkinArt?, viewport: Int, modifier: Modifier = Modifier,
         val loose = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
         val main = subcompose(FootSlot.CONTENT, content).map { it.measure(loose) }
         val contentHeight = main.maxOfOrNull { it.height } ?: 0
-        val bandHeight = band?.let { (width / it.aspect).roundToInt() } ?: 0
-        val plan = planFootBand(viewport, contentHeight, bandHeight)
+        val fullHeight = band?.let { (width / it.aspect).roundToInt() } ?: 0
+        val plan = planFootBand(viewport, contentHeight, fullHeight)
+        val bandHeight = plan.height
+        val bandWidth = band?.let { if (bandHeight == fullHeight) width else (bandHeight * it.aspect).roundToInt().coerceAtMost(width) } ?: 0
         val bandImage =
-            if (plan != FootBand.HIDDEN && band != null) {
-                subcompose(FootSlot.BAND) { SkinImage(band) }.map { it.measure(Constraints.fixed(width, bandHeight)) }
+            if (plan.place != FootBand.HIDDEN && band != null && bandHeight > 0) {
+                subcompose(FootSlot.BAND) { SkinImage(band) }.map { it.measure(Constraints.fixed(bandWidth, bandHeight)) }
             } else {
                 emptyList()
             }
-        val height =
-            when (plan) {
+        val natural =
+            when (plan.place) {
                 FootBand.ANCHORED -> maxOf(viewport, contentHeight + bandHeight)
                 FootBand.END -> contentHeight + bandHeight
                 FootBand.HIDDEN -> contentHeight
             }
+        // Nejmenší výšku (fillMaxSize před verticalScroll) vyplnit sám: menší rozvržení by rodič
+        // vycentroval a nad obsahem by zůstal prázdný pruh.
+        val height = natural.coerceIn(constraints.minHeight, constraints.maxHeight)
         layout(width, height) {
             main.forEach { it.place(0, 0) }
-            bandImage.forEach { it.place(0, height - bandHeight) }
+            bandImage.forEach { it.place((width - it.width) / 2, height - it.height) }
         }
     }
 }

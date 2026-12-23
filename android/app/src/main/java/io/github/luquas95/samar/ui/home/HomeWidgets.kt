@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -77,6 +76,7 @@ import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.SamarBottomSheet
 import java.time.LocalDate
 import java.time.YearMonth
+import io.github.luquas95.samar.ui.common.Tips
 
 private val Touch = 48.dp
 
@@ -466,7 +466,7 @@ private fun CalendarBody(calendar: CalendarViewModel, stacked: Boolean) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             io.github.luquas95.samar.ui.common.HintIconButton(
                 icon = Lucide.ChevronLeft,
-                label = stringResource(R.string.home_calendar_prev),
+                label = Tips.MONTH_PREVIOUS,
                 onClick = calendar::previousMonth,
             )
             Text(
@@ -477,7 +477,7 @@ private fun CalendarBody(calendar: CalendarViewModel, stacked: Boolean) {
             )
             io.github.luquas95.samar.ui.common.HintIconButton(
                 icon = Lucide.ChevronRight,
-                label = stringResource(R.string.home_calendar_next),
+                label = Tips.MONTH_NEXT,
                 onClick = calendar::nextMonth,
             )
         }
@@ -549,7 +549,7 @@ private fun CalendarBody(calendar: CalendarViewModel, stacked: Boolean) {
 internal fun CatalogSheet(board: Dashboard, query: String, viewModel: HomeViewModel) {
     val palette = LocalSamarPalette.current
     SamarBottomSheet(onDismissRequest = viewModel::closeCatalog) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Text(
                 text = stringResource(R.string.home_add_widget),
                 style = MaterialTheme.typography.titleMedium,
@@ -626,7 +626,6 @@ internal fun WidgetSettingsSheet(widget: DashboardWidget, viewModel: HomeViewMod
         Column(
             Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),

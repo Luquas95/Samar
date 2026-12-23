@@ -18,7 +18,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +42,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.common.HintIconButton
 
 /**
  * Obrazovka Vložit šablonu do poznámky [notePath]: výběr šablony, otázky šablony a vyplnění.
@@ -162,9 +162,7 @@ private fun TemplateList(state: InsertTemplateUiState, viewModel: InsertTemplate
             leadingIcon = { Icon(Lucide.Search, contentDescription = null) },
             trailingIcon = {
                 if (state.filter.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.setFilter("") }) {
-                        Icon(Lucide.X, contentDescription = stringResource(R.string.tasks_search_clear))
-                    }
+                    HintIconButton(icon = Lucide.X, label = stringResource(R.string.tasks_search_clear), onClick = { viewModel.setFilter("") })
                 }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

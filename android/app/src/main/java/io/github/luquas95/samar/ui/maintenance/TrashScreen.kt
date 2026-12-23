@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -38,6 +37,7 @@ import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.SamarAlertDialog
 import io.github.luquas95.samar.ui.theme.SkinSpot
 import kotlinx.coroutines.launch
+import io.github.luquas95.samar.ui.common.HintIconButton
 
 /** Koš vaultu a historie smazaných poznámek. [onOpen] otevře obnovenou poznámku v editoru. */
 @Composable
@@ -76,13 +76,9 @@ internal fun TrashScreen(viewModel: TrashViewModel, onOpen: (String) -> Unit, on
         onBack = onBack,
         snackbar = snackbar,
         actions = {
-            IconButton(onClick = viewModel::reload) {
-                Icon(Lucide.RefreshCw, contentDescription = stringResource(R.string.maintenance_refresh))
-            }
+            HintIconButton(icon = Lucide.RefreshCw, label = stringResource(R.string.maintenance_refresh), onClick = viewModel::reload)
             if (state.phase == MaintenancePhase.READY && !state.isEmpty) {
-                IconButton(onClick = viewModel::askEmpty, enabled = !state.busy) {
-                    Icon(Lucide.Trash, contentDescription = stringResource(R.string.maintenance_empty_all))
-                }
+                HintIconButton(icon = Lucide.Trash, label = stringResource(R.string.maintenance_empty_all), onClick = viewModel::askEmpty, enabled = !state.busy)
             }
         },
     ) { padding ->

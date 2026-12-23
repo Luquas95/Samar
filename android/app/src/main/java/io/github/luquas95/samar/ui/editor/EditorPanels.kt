@@ -15,11 +15,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -48,6 +46,8 @@ import io.github.luquas95.samar.core.Property
 import io.github.luquas95.samar.core.PropertyKind
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.SamarDropdownMenu
+import io.github.luquas95.samar.ui.common.HintIconButton
 
 private val EDITABLE_KINDS = listOf(PropertyKind.TEXT, PropertyKind.NUMBER, PropertyKind.DATE, PropertyKind.LIST, PropertyKind.CHECKBOX)
 
@@ -142,9 +142,7 @@ private fun PropertyRow(property: Property, onSet: (String, PropertyKind, String
                 PropertyValueField(property, kind, onSet)
             }
         }
-        IconButton(onClick = { onSet(property.key, kind, null) }) {
-            Icon(Lucide.X, contentDescription = stringResource(R.string.editor_property_remove, property.key))
-        }
+        HintIconButton(icon = Lucide.X, label = stringResource(R.string.editor_property_remove, property.key), onClick = { onSet(property.key, kind, null) })
     }
 }
 
@@ -211,7 +209,7 @@ private fun AddPropertyRow(onAdd: (String, PropertyKind) -> Unit) {
                 Text(kindLabel(kind))
                 Icon(Lucide.ChevronDown, contentDescription = stringResource(R.string.editor_property_kind))
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            SamarDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 for (option in EDITABLE_KINDS) {
                     DropdownMenuItem(
                         text = { Text(kindLabel(option)) },
@@ -223,9 +221,7 @@ private fun AddPropertyRow(onAdd: (String, PropertyKind) -> Unit) {
                 }
             }
         }
-        IconButton(onClick = { add() }, enabled = key.isNotBlank()) {
-            Icon(Lucide.Plus, contentDescription = stringResource(R.string.editor_property_add))
-        }
+        HintIconButton(icon = Lucide.Plus, label = stringResource(R.string.editor_property_add), onClick = { add() }, enabled = key.isNotBlank())
     }
 }
 
