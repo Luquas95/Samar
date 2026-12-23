@@ -991,3 +991,108 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_unlinkedMent
         api::attachments::unlinked_mentions(&*handle::get(handle)?, &path, limit)
     })
 }
+
+// --- Plocha Domů (63–69, kontrakt 4) -------------------------------------------------------
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_dashboardRead<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    name: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let name = bridge::string(env, &name)?;
+        api::dashboard::read(&*handle::get(handle)?, &name)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_dashboardEdit<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    name: JString<'local>,
+    op_json: JString<'local>,
+    save: jboolean,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let name = bridge::string(env, &name)?;
+        let op: api::dashboard::DashboardOp = bridge::from_json(env, &op_json)?;
+        api::dashboard::edit(&*handle::get(handle)?, &name, op, save)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_recentNotes<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    limit: jint,
+) -> JString<'local> {
+    bridge::json(&mut env, |_env| {
+        api::dashboard::recent_notes(&*handle::get(handle)?, bridge::count(limit)?)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_noteExcerpt<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    note: JString<'local>,
+    heading: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let note = bridge::string(env, &note)?;
+        let heading = bridge::opt_string(env, &heading)?;
+        api::dashboard::note_excerpt(&*handle::get(handle)?, &note, heading.as_deref())
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_noteBlock<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    note: JString<'local>,
+    index: jint,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let note = bridge::string(env, &note)?;
+        api::dashboard::note_block(&*handle::get(handle)?, &note, bridge::count(index)?)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_appendToNote<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    path: JString<'local>,
+    text: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let path = bridge::string(env, &path)?;
+        let text = bridge::string(env, &text)?;
+        api::dashboard::append_to_note(&*handle::get(handle)?, &path, &text)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_startupPage<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) -> JString<'local> {
+    bridge::json(&mut env, |_env| {
+        Ok(api::dashboard::startup_page(&*handle::get(handle)?))
+    })
+}

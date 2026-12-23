@@ -4,6 +4,7 @@
 //! Rozdělení odpovídá oddílům interního dokumentu FFI.
 
 pub mod attachments;
+pub mod dashboard;
 pub mod editor;
 pub mod links;
 pub mod maintenance;
