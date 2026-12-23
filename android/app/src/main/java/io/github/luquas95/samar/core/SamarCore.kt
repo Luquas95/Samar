@@ -17,7 +17,7 @@ package io.github.luquas95.samar.core
  */
 object SamarCore {
     /** Verze kontraktu, se kterou je tento soubor napsaný; musí se rovnat `version().contract`. */
-    const val CONTRACT_VERSION = 4
+    const val CONTRACT_VERSION = 5
 
     init {
         System.loadLibrary("samar_ffi")
@@ -280,4 +280,12 @@ object SamarCore {
 
     /** → [StartupPage]: co otevřít po otevření vaultu („Při spuštění otevřít“). */
     @JvmStatic external fun startupPage(handle: Long): String
+
+    // --- Widget Graf (kontrakt 5) -----------------------------------------------------------
+
+    /**
+     * Okolí poznámky [center] (`.md` lze vynechat, `""` = naposledy upravená) do hloubky [depth]
+     * (1–3) → [LocalGraph] s hotovým rozmístěním uzlů (−1..1), nejvýš 150 uzlů.
+     */
+    @JvmStatic external fun localGraph(handle: Long, center: String, depth: Int): String
 }

@@ -1096,3 +1096,18 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_startupPage<
         Ok(api::dashboard::startup_page(&*handle::get(handle)?))
     })
 }
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_localGraph<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    center: JString<'local>,
+    depth: jint,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let center = bridge::string(env, &center)?;
+        api::graph::local_graph(&*handle::get(handle)?, &center, i64::from(depth))
+    })
+}

@@ -106,7 +106,7 @@ internal fun WidgetBody(
             }
         is WidgetContent.ModuleOff -> ModuleOffBody(content, viewModel)
         WidgetContent.Unknown -> Muted(stringResource(R.string.home_unknown))
-        WidgetContent.NotOnAndroid -> Muted(stringResource(R.string.home_not_on_android))
+        is WidgetContent.Graph -> GraphBody(content.graph, state.editing, viewModel)
         is WidgetContent.Failed -> Muted(messageText(content.message), error = true)
         is WidgetContent.Recent -> RecentBody(content, state.today, viewModel, stacked)
         is WidgetContent.Tasks -> TaskList(CalendarMath.uniqueTasks(content.result), state, viewModel, stacked, showAll)
@@ -156,7 +156,7 @@ private fun <T> TileList(items: List<T>, stacked: Boolean, showAll: (() -> Unit)
 }
 
 @Composable
-private fun Muted(text: String, modifier: Modifier = Modifier, error: Boolean = false) {
+internal fun Muted(text: String, modifier: Modifier = Modifier, error: Boolean = false) {
     val palette = LocalSamarPalette.current
     Text(
         text = text,

@@ -11,6 +11,7 @@ import io.github.luquas95.samar.core.Dashboard
 import io.github.luquas95.samar.core.DashboardOp
 import io.github.luquas95.samar.core.DashboardWidget
 import io.github.luquas95.samar.core.ErrorCode
+import io.github.luquas95.samar.core.LocalGraph
 import io.github.luquas95.samar.core.NoteExcerpt
 import io.github.luquas95.samar.core.Period
 import io.github.luquas95.samar.core.RecentNote
@@ -18,6 +19,7 @@ import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.core.SearchHit
 import io.github.luquas95.samar.core.Task
 import io.github.luquas95.samar.core.TaskQueryResult
+import io.github.luquas95.samar.ui.common.PrefsLastNoteStore
 import io.github.luquas95.samar.ui.tasks.UiMessage
 import io.github.luquas95.samar.ui.tasks.toUiMessage
 import java.time.LocalDate
@@ -47,8 +49,8 @@ sealed interface WidgetContent {
     /** Druh z jiné verze Samaru: v souboru zůstane beze změny. */
     data object Unknown : WidgetContent
 
-    /** Druh, pro který Android zatím nemá data (graf): dlaždice zůstane v rozložení. */
-    data object NotOnAndroid : WidgetContent
+    /** Graf: okolí poznámky s rozmístěním z jádra (prázdné stavy podle [LocalGraph]). */
+    data class Graph(val graph: LocalGraph) : WidgetContent
 
     data class Recent(val notes: List<RecentNote>, val count: Int) : WidgetContent
 
@@ -257,7 +259,6 @@ class HomeViewModel(
         if (!widget.known) return WidgetContent.Unknown
         val module = widget.module
         if (module != null && !widget.enabled) return WidgetContent.ModuleOff(module, moduleNames[module] ?: module)
-        if (widget.kind in WidgetKinds.NOT_ON_ANDROID) return WidgetContent.NotOnAndroid
         return try {
             when (widget.kind) {
                 WidgetKinds.RECENT -> WidgetContent.Recent(recent, (widget.int("count") ?: 8L).toInt().coerceIn(1, RECENT_MAX))
@@ -278,6 +279,7 @@ class HomeViewModel(
                 }
                 WidgetKinds.QUICK_NOTE -> WidgetContent.Quick(quickTarget(widget, dailyPath))
                 WidgetKinds.CALENDAR -> WidgetContent.Calendar
+                WidgetKinds.GRAPH -> WidgetContent.Graph(loadGraph(current, widget))
                 else -> WidgetContent.Unknown
             }
         } catch (error: SamarException) {
@@ -295,6 +297,21 @@ class HomeViewModel(
         } catch (error: SamarException) {
             if (error.code == ErrorCode.NOT_FOUND) WidgetContent.Block(path, number, null, missingNote = true) else throw error
         }
+    }
+
+    /**
+     * Okolí poznámky pro widget Graf: střed = volba `note`, bez ní naposledy otevřená poznámka
+     * (jako na počítači); když žádná není nebo už neexistuje, naposledy upravená (jádro).
+     */
+    private suspend fun loadGraph(current: HomeBackend, widget: DashboardWidget): LocalGraph {
+        val depth = (widget.int("depth") ?: 1L).toInt().coerceIn(1, 3)
+        widget.notePath?.let { return current.localGraph(it, depth) }
+        val last = current.lastOpenedNote()
+        if (last != null) {
+            val graph = current.localGraph(last, depth)
+            if (graph.found) return graph
+        }
+        return current.localGraph("", depth)
     }
 
     /** Kam píše rychlý zápis: zvolená poznámka, jinak dnešní denní (jako na počítači). */
@@ -535,8 +552,9 @@ class HomeViewModel(
         fun factory(app: SamarApplication): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
+                    val lastNotes = PrefsLastNoteStore(app)
                     HomeViewModel(
-                        backends = app.vaultManager.current.map { it?.let(::RepositoryHomeBackend) },
+                        backends = app.vaultManager.current.map { it?.let { repository -> RepositoryHomeBackend(repository, lastNotes) } },
                         modules = app.vaultManager.modules,
                         onModulesChanged = { app.vaultManager.refreshModules() },
                     )

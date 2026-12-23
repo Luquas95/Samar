@@ -819,9 +819,13 @@ private fun TileMenu(widget: DashboardWidget, controls: TileControls, hasSetting
     }
 }
 
-/** Titulek dlaždice: z jádra, u bloku s jazykem (jádro ho bez obsahu nezná). */
+/** Titulek dlaždice: z jádra, u bloku s jazykem a u grafu se středem (jádro je bez obsahu nezná). */
 @Composable
 private fun tileTitle(widget: DashboardWidget, content: WidgetContent): String {
+    if (content is WidgetContent.Graph) {
+        val title = content.graph.title.ifBlank { null }
+        if (content.graph.center != null && title != null) return stringResource(R.string.home_graph_title, title)
+    }
     if (content is WidgetContent.Block) {
         val language = content.block?.language?.ifBlank { null }
         if (language != null) return stringResource(R.string.home_block_title, language)

@@ -26,9 +26,6 @@ object WidgetKinds {
     const val SEARCH = "search"
     const val QUICK_NOTE = "quick-note"
 
-    /** Druhy, pro které Android zatím nemá data ani vykreslení (graf odkazů). */
-    val NOT_ON_ANDROID: Set<String> = setOf(GRAPH)
-
     /** Druhy s nastavením (ozubené kolo), stejně jako na počítači. */
     val WITH_SETTINGS: Set<String> = setOf(TASKS, RECENT, GRAPH, NOTE, BLOCK, SEARCH, QUICK_NOTE)
 

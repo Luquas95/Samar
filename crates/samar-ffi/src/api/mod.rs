@@ -6,6 +6,7 @@
 pub mod attachments;
 pub mod dashboard;
 pub mod editor;
+pub mod graph;
 pub mod links;
 pub mod maintenance;
 pub mod modules;

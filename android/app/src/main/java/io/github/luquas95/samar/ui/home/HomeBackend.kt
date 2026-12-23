@@ -3,6 +3,7 @@ package io.github.luquas95.samar.ui.home
 import io.github.luquas95.samar.core.CodeBlock
 import io.github.luquas95.samar.core.Dashboard
 import io.github.luquas95.samar.core.DashboardOp
+import io.github.luquas95.samar.core.LocalGraph
 import io.github.luquas95.samar.core.ModuleInfo
 import io.github.luquas95.samar.core.ModuleToggleResult
 import io.github.luquas95.samar.core.NoteExcerpt
@@ -13,7 +14,10 @@ import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.core.SearchHit
 import io.github.luquas95.samar.core.TaskQueryResult
 import io.github.luquas95.samar.core.VaultRepository
+import io.github.luquas95.samar.ui.common.LastNoteStore
 import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Funkce jádra, které plocha Domů používá. Rozhraní odděluje [HomeViewModel] od
@@ -37,6 +41,12 @@ interface HomeBackend {
 
     suspend fun noteBlock(note: String, index: Int): CodeBlock?
 
+    /** Okolí poznámky pro widget Graf ([center] `""` = naposledy upravená poznámka). */
+    suspend fun localGraph(center: String, depth: Int): LocalGraph
+
+    /** Naposledy otevřená poznámka vaultu (střed grafu bez výběru), `null` = žádná. */
+    suspend fun lastOpenedNote(): String?
+
     suspend fun search(query: String, limit: Int): List<SearchHit>
 
     suspend fun appendToNote(path: String, text: String): String
@@ -46,8 +56,14 @@ interface HomeBackend {
     suspend fun setModule(id: String, enabled: Boolean): ModuleToggleResult
 }
 
-/** Skutečné jádro: tenké přeposlání na otevřený [VaultRepository]. */
-class RepositoryHomeBackend(private val repository: VaultRepository) : HomeBackend {
+/**
+ * Skutečné jádro: tenké přeposlání na otevřený [VaultRepository]. [lastNotes] = úložiště
+ * naposledy otevřené poznámky (zapisuje editor).
+ */
+class RepositoryHomeBackend(
+    private val repository: VaultRepository,
+    private val lastNotes: LastNoteStore? = null,
+) : HomeBackend {
     override suspend fun dashboard(): Dashboard = repository.dashboard()
 
     override suspend fun edit(op: DashboardOp, save: Boolean): Dashboard = repository.editDashboard(op, save)
@@ -65,6 +81,10 @@ class RepositoryHomeBackend(private val repository: VaultRepository) : HomeBacke
     override suspend fun noteExcerpt(note: String, heading: String?): NoteExcerpt? = repository.noteExcerpt(note, heading)
 
     override suspend fun noteBlock(note: String, index: Int): CodeBlock? = repository.noteBlock(note, index)
+
+    override suspend fun localGraph(center: String, depth: Int): LocalGraph = repository.localGraph(center, depth)
+
+    override suspend fun lastOpenedNote(): String? = withContext(Dispatchers.IO) { lastNotes?.get(repository.root)?.path }
 
     override suspend fun search(query: String, limit: Int): List<SearchHit> = repository.search(query, limit)
 
