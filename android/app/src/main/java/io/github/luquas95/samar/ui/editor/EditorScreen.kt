@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -35,7 +34,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -95,6 +93,8 @@ import io.github.luquas95.samar.ui.shell.samarTopBarColors
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.LocalThemePalette
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.SamarAlertDialog
+import io.github.luquas95.samar.ui.theme.SamarBottomSheet
 import io.github.luquas95.samar.ui.theme.diagramTheme
 import java.io.File
 import java.io.IOException
@@ -532,7 +532,7 @@ internal fun EditorScreen(
         if (!wide && ui.infoOpen) {
             // Celý panel hned: v polovičním stavu bylo tlačítko „Zobrazit odkazy“ pod navigační lištou.
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-            ModalBottomSheet(onDismissRequest = viewModel::closeInfo, sheetState = sheetState) {
+            SamarBottomSheet(onDismissRequest = viewModel::closeInfo, sheetState = sheetState) {
                 NoteInfoContent(
                     path = viewModel.path,
                     stats = stats,
@@ -550,7 +550,7 @@ internal fun EditorScreen(
 
     if (ui.outlineOpen) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(onDismissRequest = viewModel::closeOutline, sheetState = sheetState) {
+        SamarBottomSheet(onDismissRequest = viewModel::closeOutline, sheetState = sheetState) {
             OutlineContent(
                 headings = ui.outline,
                 onPick = { viewModel.goToLine(it.line) },
@@ -566,7 +566,7 @@ internal fun EditorScreen(
         onClose = viewModel::closeWithoutSaving,
     )
     ui.pendingCreate?.let { target ->
-        AlertDialog(
+        SamarAlertDialog(
             onDismissRequest = viewModel::dismissCreate,
             title = { Text(stringResource(R.string.editor_create_title)) },
             text = { Text(stringResource(R.string.editor_create_text, noteTitle(target))) },
@@ -808,7 +808,7 @@ private fun ConflictDialog(
     when (conflict) {
         null, ExternalState.UNCHANGED, ExternalState.UNKNOWN -> Unit
         ExternalState.MODIFIED ->
-            AlertDialog(
+            SamarAlertDialog(
                 // Rozhodnutí je povinné: bez něj by se mohla ztratit jedna z verzí.
                 onDismissRequest = {},
                 title = { Text(stringResource(R.string.editor_conflict_modified_title)) },
@@ -819,7 +819,7 @@ private fun ConflictDialog(
                 dismissButton = { TextButton(onClick = onOverwrite) { Text(stringResource(R.string.editor_conflict_overwrite)) } },
             )
         ExternalState.DELETED ->
-            AlertDialog(
+            SamarAlertDialog(
                 onDismissRequest = {},
                 title = { Text(stringResource(R.string.editor_conflict_deleted_title)) },
                 text = { Text(stringResource(R.string.editor_conflict_deleted_text)) },

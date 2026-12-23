@@ -25,7 +25,8 @@ sealed interface Route {
 
     @Serializable data object QuickSwitch : Route
 
-    @Serializable data object Search : Route
+    /** Fulltext; [query] = rovnou hledat (např. „Zobrazit všechny“ z widgetu Hledání na ploše). */
+    @Serializable data class Search(val query: String? = null) : Route
 
     /** Zpětné a odchozí odkazy poznámky. */
     @Serializable data class Links(val path: String) : Route

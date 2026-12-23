@@ -99,7 +99,10 @@ sealed interface HomeNotice {
 sealed interface HomeEvent {
     data class OpenNote(val path: String, val line: Int? = null) : HomeEvent
 
-    data object OpenSearch : HomeEvent
+    /** Hledání; [query] = rovnou hledat (`null` = prázdné pole). */
+    data class OpenSearch(val query: String? = null) : HomeEvent
+
+    data object OpenTasks : HomeEvent
 }
 
 /** Probíhající tažení dlaždice (náhled bez uložení). */
@@ -474,8 +477,12 @@ class HomeViewModel(
         viewModelScope.launch { eventChannel.send(HomeEvent.OpenNote(path, line)) }
     }
 
-    fun openSearch() {
-        viewModelScope.launch { eventChannel.send(HomeEvent.OpenSearch) }
+    fun openSearch(query: String? = null) {
+        viewModelScope.launch { eventChannel.send(HomeEvent.OpenSearch(query)) }
+    }
+
+    fun openTasks() {
+        viewModelScope.launch { eventChannel.send(HomeEvent.OpenTasks) }
     }
 
     fun toggleTask(task: Task) {
