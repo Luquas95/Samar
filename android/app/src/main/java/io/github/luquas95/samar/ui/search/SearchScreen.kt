@@ -7,8 +7,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -37,6 +35,7 @@ import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.SearchHit
 import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.SkinSpot
+import io.github.luquas95.samar.ui.common.HintIconButton
 
 /** Fulltextové hledání: výsledky s úryvkem, klepnutí otevře poznámku na řádku shody. */
 @Composable
@@ -186,9 +185,7 @@ private fun HistoryList(
             ListItem(
                 headlineContent = { Text(query, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 trailingContent = {
-                    IconButton(onClick = { onRemove(query) }) {
-                        Icon(Lucide.X, contentDescription = stringResource(R.string.search_action_remove_query, query))
-                    }
+                    HintIconButton(icon = Lucide.X, label = stringResource(R.string.search_action_remove_query, query), onClick = { onRemove(query) })
                 },
                 modifier = Modifier.clickable(onClickLabel = label, role = Role.Button) { onUse(query) },
             )

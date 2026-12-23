@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.common.HintIconButton
 
 /**
  * Tagy: strom tagů s počty poznámek, klepnutí ukáže poznámky s tagem (včetně vnořených).
@@ -62,9 +61,7 @@ internal fun TagsScreen(
         title = stringResource(R.string.search_title_tags),
         onBack = onBack,
         actions = {
-            IconButton(onClick = viewModel::refresh) {
-                Icon(Lucide.RefreshCw, contentDescription = stringResource(R.string.search_action_refresh))
-            }
+            HintIconButton(icon = Lucide.RefreshCw, label = stringResource(R.string.search_action_refresh), onClick = viewModel::refresh)
         },
     ) { padding ->
         WidthAware(modifier = Modifier.screenContent(padding)) { maxWidth ->
@@ -191,15 +188,12 @@ private fun TagRowItem(row: TagRow, selected: Boolean, onToggle: () -> Unit, onS
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (row.depth > 0) Box(modifier = Modifier.size(width = (row.depth * 16).dp, height = 1.dp))
                 if (row.hasChildren) {
-                    IconButton(
+                    HintIconButton(
+                        icon = if (row.expanded) Lucide.ChevronDown else Lucide.ChevronRight,
+                        label = expandLabel,
                         onClick = onToggle,
                         modifier = Modifier.semantics { stateDescription = expandedState },
-                    ) {
-                        Icon(
-                            if (row.expanded) Lucide.ChevronDown else Lucide.ChevronRight,
-                            contentDescription = expandLabel,
-                        )
-                    }
+                    )
                 } else {
                     Box(modifier = Modifier.size(48.dp))
                 }

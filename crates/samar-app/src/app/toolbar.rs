@@ -363,9 +363,9 @@ impl Samar {
     pub(crate) fn left_panel_toggle(&self) -> Element<'_, Message> {
         let shown = self.side_panel_shown(Area::LeftPanel) && !self.panel_closing(Area::LeftPanel);
         let tip = if shown {
-            "Skrýt panel"
+            samar_core::tips::PANEL_HIDE.label
         } else {
-            "Ukázat panel"
+            samar_core::tips::PANEL_SHOW.label
         };
         self.tool_button(Face::Icon(Icon::PanelLeft), BarAction::Tree, false, tip)
     }

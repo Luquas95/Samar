@@ -32,6 +32,7 @@ pub mod settings;
 mod templates;
 mod text_format;
 mod timelog;
+pub mod tips;
 mod tree;
 mod tree_style;
 mod vault;

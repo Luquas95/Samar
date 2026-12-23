@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package io.github.luquas95.samar.ui.editor
 
 import androidx.annotation.StringRes
@@ -20,10 +22,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
@@ -51,17 +53,36 @@ import androidx.compose.ui.unit.dp
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.common.Hint
+import io.github.luquas95.samar.ui.common.HintIconButton
+import io.github.luquas95.samar.ui.common.Tips
+import androidx.compose.material3.TooltipAnchorPosition
 
 /**
  * Tlačítko lišty: ikona Material ([icon]), nebo značka [label] tam, kde vhodná ikona není
- * (tag „#“, zvýraznění „==“); popis pro čtečku, cíl nejméně 48 × 48 dp (ADR 0039).
+ * (tag „#“, zvýraznění „==“); popis pro bublinu i čtečku, cíl nejméně 48 × 48 dp (ADR 0039).
+ * Popis je text ze společné tabulky s počítačem ([tip], [Tips]), nebo řetězec [description]
+ * u nástrojů, které počítač v liště nemá.
  */
 private data class ToolSpec(
     val tool: EditorTool,
-    @StringRes val description: Int,
+    @StringRes val description: Int = 0,
     val icon: ImageVector? = null,
     val label: String = "",
+    val tip: String? = null,
 )
+
+/** Text bubliny nástroje ze společné tabulky s počítačem, nebo `null` (jen Android). */
+internal fun EditorTool.tip(): String? =
+    when (this) {
+        EditorTool.BOLD -> Tips.FORMAT_BOLD
+        EditorTool.ITALIC -> Tips.FORMAT_ITALIC
+        EditorTool.STRIKE -> Tips.FORMAT_STRIKE
+        EditorTool.HIGHLIGHT -> Tips.FORMAT_HIGHLIGHT
+        EditorTool.CODE -> Tips.FORMAT_CODE
+        EditorTool.WIKILINK -> Tips.FORMAT_LINK
+        else -> null
+    }
 
 /** Pořadí podle četnosti použití: nejčastější vlevo, vidět i bez posunu lišty. */
 internal val TOOLBAR_ORDER: List<EditorTool> =
@@ -89,20 +110,20 @@ private fun specOf(tool: EditorTool): ToolSpec =
     when (tool) {
         EditorTool.UNDO -> ToolSpec(tool, R.string.editor_tool_undo, EditorIcons.Undo)
         EditorTool.REDO -> ToolSpec(tool, R.string.editor_tool_redo, EditorIcons.Redo)
-        EditorTool.BOLD -> ToolSpec(tool, R.string.editor_tool_bold, EditorIcons.Bold)
-        EditorTool.ITALIC -> ToolSpec(tool, R.string.editor_tool_italic, EditorIcons.Italic)
+        EditorTool.BOLD -> ToolSpec(tool, icon = EditorIcons.Bold, tip = tool.tip())
+        EditorTool.ITALIC -> ToolSpec(tool, icon = EditorIcons.Italic, tip = tool.tip())
         EditorTool.HEADING -> ToolSpec(tool, R.string.editor_tool_heading, EditorIcons.Title)
         EditorTool.BULLET -> ToolSpec(tool, R.string.editor_tool_list, EditorIcons.Bullet)
         EditorTool.TASK -> ToolSpec(tool, R.string.editor_tool_task, EditorIcons.Task)
-        EditorTool.WIKILINK -> ToolSpec(tool, R.string.editor_tool_link, EditorIcons.Link)
+        EditorTool.WIKILINK -> ToolSpec(tool, icon = EditorIcons.Link, tip = tool.tip())
         EditorTool.TAG -> ToolSpec(tool, R.string.editor_tool_tag, label = "#")
-        EditorTool.CODE -> ToolSpec(tool, R.string.editor_tool_code, EditorIcons.Code)
+        EditorTool.CODE -> ToolSpec(tool, icon = EditorIcons.Code, tip = tool.tip())
         EditorTool.TABLE -> ToolSpec(tool, R.string.editor_tool_table, EditorIcons.Table)
         EditorTool.OUTDENT -> ToolSpec(tool, R.string.editor_tool_outdent, EditorIcons.Outdent)
         EditorTool.INDENT -> ToolSpec(tool, R.string.editor_tool_indent, EditorIcons.Indent)
         EditorTool.NUMBERED -> ToolSpec(tool, R.string.editor_tool_numbered, EditorIcons.Numbered)
-        EditorTool.STRIKE -> ToolSpec(tool, R.string.editor_tool_strike, EditorIcons.Strike)
-        EditorTool.HIGHLIGHT -> ToolSpec(tool, R.string.editor_tool_highlight, label = "==")
+        EditorTool.STRIKE -> ToolSpec(tool, icon = EditorIcons.Strike, tip = tool.tip())
+        EditorTool.HIGHLIGHT -> ToolSpec(tool, label = "==", tip = tool.tip())
         EditorTool.MATH -> ToolSpec(tool, R.string.editor_tool_math, EditorIcons.Functions)
     }
 
@@ -175,27 +196,30 @@ private fun EdgeFade(background: Color, toEnd: Boolean, modifier: Modifier = Mod
 @Composable
 private fun ToolButton(spec: ToolSpec, enabled: Boolean, onClick: () -> Unit) {
     val palette = LocalSamarPalette.current
-    val description = stringResource(spec.description)
+    val description = spec.tip ?: stringResource(spec.description)
     // Neaktivní (nejde vrátit/zopakovat) výrazně slabší než aktivní: `muted` a poloviční průhlednost.
     val color = if (enabled) palette.fg else palette.muted.copy(alpha = 0.5f)
-    Box(
-        modifier =
-            Modifier
-                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                .clickable(enabled = enabled, role = Role.Button, onClickLabel = description, onClick = onClick)
-                .semantics { contentDescription = description }
-                .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        val icon = spec.icon
-        if (icon != null) {
-            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
-        } else {
-            Text(
-                text = spec.label,
-                color = color,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace),
-            )
+    // Bublina nad lištou: pod ní je klávesnice.
+    Hint(label = description, position = TooltipAnchorPosition.Above) {
+        Box(
+            modifier =
+                Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .clickable(enabled = enabled, role = Role.Button, onClickLabel = description, onClick = onClick)
+                    .semantics { contentDescription = description }
+                    .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val icon = spec.icon
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+            } else {
+                Text(
+                    text = spec.label,
+                    color = color,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace),
+                )
+            }
         }
     }
 }
@@ -276,15 +300,9 @@ internal fun FindReplaceBar(
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.muted,
             )
-            IconButton(onClick = onPrevious, enabled = matchCount > 0) {
-                Icon(Lucide.ChevronUp, contentDescription = stringResource(R.string.editor_find_prev))
-            }
-            IconButton(onClick = onNext, enabled = matchCount > 0) {
-                Icon(Lucide.ChevronDown, contentDescription = stringResource(R.string.editor_find_next))
-            }
-            IconButton(onClick = onClose) {
-                Icon(Lucide.X, contentDescription = stringResource(R.string.editor_find_close))
-            }
+            HintIconButton(icon = Lucide.ChevronUp, label = stringResource(R.string.editor_find_prev), onClick = onPrevious, enabled = matchCount > 0)
+            HintIconButton(icon = Lucide.ChevronDown, label = stringResource(R.string.editor_find_next), onClick = onNext, enabled = matchCount > 0)
+            HintIconButton(icon = Lucide.X, label = stringResource(R.string.editor_find_close), onClick = onClose)
         }
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

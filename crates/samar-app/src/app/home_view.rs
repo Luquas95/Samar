@@ -550,11 +550,11 @@ impl Samar {
             ),
             self.with_tip(
                 self.home_button(Icon::Undo, "Vrátit výchozí", false, msg(HomeMessage::Reset)),
-                "Vrátit výchozí rozložení plochy".to_owned(),
+                samar_core::tips::HOME_RESET.label.to_owned(),
             ),
             self.with_tip(
                 self.home_button(Icon::Check, "Hotovo", true, msg(HomeMessage::Edit(false))),
-                "Ukončit úpravy plochy".to_owned(),
+                samar_core::tips::HOME_EDIT_DONE.label.to_owned(),
             ),
         ]
         .spacing(10)
@@ -834,7 +834,7 @@ impl Samar {
         if editing {
             header = header.push(self.icon_button(
                 Icon::Close,
-                "Odebrat widget z plochy",
+                samar_core::tips::HOME_WIDGET_REMOVE.label,
                 msg(HomeMessage::Remove(index)),
             ));
         }
@@ -988,9 +988,12 @@ impl Samar {
             let handle = mouse_area(square)
                 .on_press(msg(HomeMessage::Grab(index, Grab::Resize(corner))))
                 .interaction(interaction);
-            pin(self.with_tip(handle, "Změnit velikost (táhněte za roh)".to_owned()))
-                .position(Point::new(x, y))
-                .into()
+            pin(self.with_tip(
+                handle,
+                samar_core::tips::HOME_WIDGET_RESIZE.label.to_owned(),
+            ))
+            .position(Point::new(x, y))
+            .into()
         })
         .collect()
     }

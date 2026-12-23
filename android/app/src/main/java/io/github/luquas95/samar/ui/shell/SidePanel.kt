@@ -78,6 +78,7 @@ import io.github.luquas95.samar.ui.theme.skinIcon
 import io.github.luquas95.samar.ui.theme.themeGlow
 import io.github.luquas95.samar.ui.theme.tractorBeam
 import io.github.luquas95.samar.ui.vault.PanelSection
+import io.github.luquas95.samar.ui.common.Tips
 
 /** Šířka panelu na tabletu (vedle obsahu) a největší šířka na telefonu (přes obsah). */
 private val DockedWidth = 300.dp
@@ -157,7 +158,7 @@ fun samarTopBarColors(): TopAppBarColors {
  */
 @Composable
 fun PanelToggleButton(state: SidePanelState) {
-    val label = stringResource(if (state.open) R.string.panel_hide else R.string.panel_show)
+    val label = if (state.open) Tips.PANEL_HIDE else Tips.PANEL_SHOW
     HintIconButton(
         icon = if (state.open) Lucide.PanelLeftClose else Lucide.PanelLeftOpen,
         label = label,
@@ -223,7 +224,7 @@ fun PanelLayout(
         if (state != null && !docked) {
             val scrim by animateFloatAsState(if (state.open) 0.45f else 0f, motion.spec(MotionDurations.PANEL), label = "ztmavení")
             if (scrim > 0f) {
-                val close = stringResource(R.string.panel_hide)
+                val close = Tips.PANEL_HIDE
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -292,7 +293,7 @@ private fun SectionIcon(
 ) {
     val palette = LocalSamarPalette.current
     val motion = LocalMotion.current
-    val label = stringResource(section.label)
+    val label = section.tip
     val background by animateColorAsState(if (selected) palette.selection else Color.Transparent, motion.spec(MotionDurations.SHORT), label = "sekce")
     val tint by animateColorAsState(if (selected) palette.accent else palette.fg, motion.spec(MotionDurations.SHORT), label = "ikona")
     val interaction = remember { MutableInteractionSource() }
@@ -350,7 +351,7 @@ fun PanelFooter(onTrash: () -> Unit, onOpenFolder: () -> Unit, onSettings: () ->
         // Otevřené Nastavení: ikona svítí zvýrazněním (jako aktivní sekce v řadě ikon).
         HintIconButton(
             icon = skinIcon(SkinIcon.SETTINGS, Lucide.Settings),
-            label = stringResource(R.string.vault_nav_settings),
+            label = Tips.SETTINGS,
             onClick = onSettings,
             tint = if (settingsOpen) palette.accent else Color.Unspecified,
         )

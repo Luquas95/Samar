@@ -388,6 +388,15 @@ pub(crate) fn tip(keymap: &samar_core::Keymap, label: &str, action: &str) -> Str
     }
 }
 
+/// Text bubliny ze společné tabulky (`samar_core::tips`) se zkratkou její akce, je-li.
+pub(crate) fn tip_of(keymap: &samar_core::Keymap, entry: &samar_core::tips::Tip) -> String {
+    if entry.action.is_empty() {
+        entry.label.to_owned()
+    } else {
+        tip(keymap, entry.label, entry.action)
+    }
+}
+
 /// Má se stisk klávesy vůbec posílat do `update`? Prosté psaní ne, zkratky vyžadují Ctrl nebo Alt,
 /// k tomu Escape, šipky a funkční klávesy.
 pub(crate) fn is_candidate(key: &Key, modifiers: Modifiers) -> bool {

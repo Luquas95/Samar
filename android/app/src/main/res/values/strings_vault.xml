@@ -61,12 +61,8 @@
     </plurals>
 
     <!-- Panel a nabídka -->
-    <string name="vault_nav_search">Hledat</string>
     <string name="vault_nav_quick_switch">Rychlé otevření</string>
-    <string name="vault_nav_tasks">Úkoly</string>
-    <string name="vault_nav_calendar">Kalendář</string>
     <string name="vault_nav_tags">Tagy</string>
-    <string name="vault_nav_settings">Nastavení</string>
     <string name="vault_action_new_note">Nová poznámka</string>
     <string name="vault_action_new_folder">Nová složka</string>
     <string name="vault_action_new_note_here">Nová poznámka ve složce</string>
@@ -117,8 +113,8 @@
         <item quantity="other">… a %d dalších</item>
     </plurals>
     <string name="vault_trash_title">Smazat do koše?</string>
-    <string name="vault_trash_text">„%1$s“ se přesune do koše vaultu. Vrátit jde hned tlačítkem Vrátit, nebo později z Koše (nabídka ⋮).</string>
-    <string name="vault_trash_folder_text">Složka „%1$s“ se přesune do koše vaultu včetně celého obsahu. Vrátit jde hned tlačítkem Vrátit, nebo později z Koše (nabídka ⋮).</string>
+    <string name="vault_trash_text">„%1$s“ se přesune do koše vaultu. Vrátit jde hned tlačítkem Vrátit, nebo později z Koše v panelu.</string>
+    <string name="vault_trash_folder_text">Složka „%1$s“ se přesune do koše vaultu včetně celého obsahu. Vrátit jde hned tlačítkem Vrátit, nebo později z Koše v panelu.</string>
     <string name="vault_rebuild_text">Index (cache pro hledání, odkazy a úkoly) se zahodí a sestaví znovu z poznámek. U velkého vaultu to chvíli trvá. Poznámky se nemění.</string>
     <string name="vault_rebuild_confirm">Sestavit</string>
     <string name="vault_import_title">Uložit do vaultu</string>
@@ -161,8 +157,6 @@
 
     <!-- Levý panel (issue #300) -->
     <string name="panel_title">Panel</string>
-    <string name="panel_show">Zobrazit panel</string>
-    <string name="panel_hide">Skrýt panel</string>
     <string name="panel_home">Domů</string>
     <string name="panel_vault_menu">Nabídka vaultu</string>
     <string name="panel_filter">Filtrovat soubory…</string>

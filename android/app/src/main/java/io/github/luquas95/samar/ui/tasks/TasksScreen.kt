@@ -24,7 +24,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -57,6 +56,8 @@ import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.Task
 import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.common.HintIconButton
+import io.github.luquas95.samar.ui.common.Tips
 
 /** Šířka, od které se obrazovka dělí na panel voleb a seznam (tablet, telefon na šířku). */
 internal val WIDE_LAYOUT = 600.dp
@@ -116,9 +117,7 @@ fun TasksScreen(
                 title = stringResource(R.string.tasks_title),
                 onBack = onBack,
                 actions = {
-                    IconButton(onClick = onOpenCalendar) {
-                        Icon(Lucide.Calendar, contentDescription = stringResource(R.string.tasks_title_calendar))
-                    }
+                    HintIconButton(icon = Lucide.Calendar, label = Tips.SECTION_CALENDAR, onClick = onOpenCalendar)
                 },
             )
         },
@@ -259,9 +258,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mod
         leadingIcon = { Icon(Lucide.Search, contentDescription = null) },
         trailingIcon = {
             if (value.isNotEmpty()) {
-                IconButton(onClick = { onChange("") }) {
-                    Icon(Lucide.X, contentDescription = stringResource(R.string.tasks_search_clear))
-                }
+                HintIconButton(icon = Lucide.X, label = stringResource(R.string.tasks_search_clear), onClick = { onChange("") })
             }
         },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

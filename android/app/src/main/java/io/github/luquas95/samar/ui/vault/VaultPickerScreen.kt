@@ -24,7 +24,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +62,7 @@ import io.github.luquas95.samar.ui.shell.samarTopBarColors
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.SamarAlertDialog
+import io.github.luquas95.samar.ui.common.HintIconButton
 
 /** Výběr vaultu ([io.github.luquas95.samar.ui.navigation.Route.VaultPicker]). */
 @Composable
@@ -240,9 +240,7 @@ private fun RecentList(
                     )
                 },
                 trailingContent = {
-                    IconButton(onClick = { viewModel.removeRecent(vault.path) }) {
-                        Icon(Lucide.X, contentDescription = stringResource(R.string.vault_picker_remove_recent, vault.name))
-                    }
+                    HintIconButton(icon = Lucide.X, label = stringResource(R.string.vault_picker_remove_recent, vault.name), onClick = { viewModel.removeRecent(vault.path) })
                 },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
                 modifier =
@@ -267,9 +265,7 @@ private fun FolderBrowser(state: VaultPickerUiState, viewModel: VaultPickerViewM
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { viewModel.browseUp() }, enabled = !state.atStorageRoot) {
-                Icon(Lucide.ChevronUp, contentDescription = stringResource(R.string.vault_picker_up))
-            }
+            HintIconButton(icon = Lucide.ChevronUp, label = stringResource(R.string.vault_picker_up), onClick = { viewModel.browseUp() }, enabled = !state.atStorageRoot)
             Text(
                 text = displayPath(state),
                 style = MaterialTheme.typography.bodyMedium,
@@ -277,9 +273,7 @@ private fun FolderBrowser(state: VaultPickerUiState, viewModel: VaultPickerViewM
                 overflow = TextOverflow.StartEllipsis,
                 modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
             )
-            IconButton(onClick = viewModel::refreshBrowse) {
-                Icon(Lucide.RefreshCw, contentDescription = stringResource(R.string.vault_action_refresh))
-            }
+            HintIconButton(icon = Lucide.RefreshCw, label = stringResource(R.string.vault_action_refresh), onClick = viewModel::refreshBrowse)
         }
         HorizontalDivider(color = palette.border)
         Column(Modifier.weight(1f)) {
