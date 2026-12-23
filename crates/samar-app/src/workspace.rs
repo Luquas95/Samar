@@ -648,7 +648,7 @@ impl Workspace {
             interval: std::time::Duration::ZERO,
             ..self.config.history()
         };
-        let now = chrono::Local::now().naive_local();
+        let now = crate::clock::now();
         for change in &plan.changes {
             let latest = samar_core::history::snapshots(&self.vault, &change.path);
             let has_before = latest
@@ -661,7 +661,7 @@ impl Workspace {
                     &change.path,
                     None,
                     &change.before,
-                    now - chrono::TimeDelta::seconds(1),
+                    now.saturating_sub(jiff::SignedDuration::from_secs(1)),
                     settings,
                 );
             }
@@ -748,7 +748,7 @@ impl Workspace {
         settings: &crate::editor_view::TaskSettings,
         editor: &mut EditorState,
     ) -> Result<(), String> {
-        let options = settings.toggle_options(chrono::Local::now().date_naive());
+        let options = settings.toggle_options(crate::clock::today());
         self.edit_task_in_file(relative, line, text, editor, |body| {
             samar_md::toggle_task(body, &settings.statuses, &options)
         })
@@ -1949,7 +1949,7 @@ impl Workspace {
                         note.relative(),
                         previous.as_deref(),
                         &text,
-                        chrono::Local::now().naive_local(),
+                        crate::clock::now(),
                         self.config.history(),
                     );
                     if let Err(error) = recorded {
@@ -1999,7 +1999,7 @@ impl Workspace {
                         note.relative(),
                         None,
                         &disk,
-                        chrono::Local::now().naive_local(),
+                        crate::clock::now(),
                         settings,
                     );
                     if let Err(error) = recorded {
@@ -2403,7 +2403,7 @@ mod tests {
     #[test]
     fn history_follows_renamed_and_moved_notes() {
         let (_dir, mut ws, mut editor) = setup(&[("a.md", "1"), ("P/b.md", "2")]);
-        let now = chrono::Local::now().naive_local();
+        let now = crate::clock::now();
         let settings = samar_core::history::HistorySettings::default();
         for (path, text) in [("a.md", "1"), ("P/b.md", "2")] {
             samar_core::history::record(ws.vault(), path, None, text, now, settings).unwrap();
@@ -3016,7 +3016,7 @@ mod tests {
             let text = ws.read_template(&name).unwrap();
             let context = samar_template::Context {
                 path: "Projekty/Nový.md".into(),
-                now: chrono::Local::now().naive_local(),
+                now: crate::clock::now(),
             };
             let out = samar_template::render(&text, &context, &BTreeMap::new());
             assert!(out.errors.is_empty(), "{name}: {:?}", out.errors);

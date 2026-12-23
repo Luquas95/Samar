@@ -78,7 +78,8 @@ spellcheck = []
 export = []
 
 [dependencies]
-chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+# Místní čas: časová zóna systému (`TZ`, `/etc/localtime`) a databáze zón v `/usr/share/zoneinfo`.
+jiff = { version = "1.1.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # Stejná verze jako v iced_graphics, žádný nový balík: jen zapne cache tvarů slov, takže po
 # stisku v dlouhém odstavci se znovu tvarují jen změněná slova (#272).
 cosmic-text = { version = "0.15", default-features = false, features = ["shape-run-cache"] }
@@ -120,6 +121,9 @@ signal-hook = "0.3"
 rfd = "0.18.0"
 
 [target.'cfg(target_os = "android")'.dependencies]
+# Android má databázi zón ve spojeném souboru `tzdata`; jiff v 1.1 nehledá novější umístění
+# v `/apex/com.android.tzdata`, proto je přibalená kopie jako záloha, když systémovou nenajde.
+jiff = { version = "1.1.0", default-features = false, features = ["tzdb-concatenated", "tzdb-bundle-always"] }
 iced_winit = "0.14"
 winit = { version = "0.30", default-features = false, features = ["android-game-activity", "rwh_06"] }
 # Otevření odkazu přes Intent (#215); stejná verze, jakou už používá vendor/iced_winit.

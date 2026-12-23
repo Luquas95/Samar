@@ -2,7 +2,8 @@
 //! opakování, ID, závislosti) a znovu se sestaví v pořadí pluginu Tasks. Používá ho dialog
 //! úkolu, odložení a rychlá změna priority.
 
-use chrono::{Days, NaiveDate};
+use jiff::Span;
+use jiff::civil::Date;
 
 use super::toggle::task_status_at;
 use super::{MARKERS, Priority};
@@ -170,7 +171,7 @@ impl TaskFields {
     /// Odloží úkol o `days` dní: posune termín (jinak naplánování, jinak začátek) od
     /// pozdějšího z dneška a současného data. Vrací posunuté pole, nebo `None`, nemá-li úkol
     /// žádné z těchto dat.
-    pub fn postpone(&mut self, days: u64, today: NaiveDate) -> Option<&'static str> {
+    pub fn postpone(&mut self, days: u64, today: Date) -> Option<&'static str> {
         let (slot, name) = if self.due.is_some() {
             (&mut self.due, "📅")
         } else if self.scheduled.is_some() {
@@ -182,10 +183,11 @@ impl TaskFields {
         };
         let current = slot
             .as_deref()
-            .and_then(|d| NaiveDate::parse_from_str(d, DATE_FORMAT).ok())
+            .and_then(|d| Date::strptime(DATE_FORMAT, d).ok())
             .unwrap_or(today);
-        let next = current.max(today).checked_add_days(Days::new(days))?;
-        *slot = Some(next.format(DATE_FORMAT).to_string());
+        let days = Span::new().try_days(i64::try_from(days).ok()?).ok()?;
+        let next = current.max(today).checked_add(days).ok()?;
+        *slot = Some(next.strftime(DATE_FORMAT).to_string());
         Some(name)
     }
 

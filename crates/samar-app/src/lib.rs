@@ -6,6 +6,7 @@
 mod app;
 mod art;
 mod bubble;
+mod clock;
 mod dialogs;
 mod editor_view;
 mod fonts;

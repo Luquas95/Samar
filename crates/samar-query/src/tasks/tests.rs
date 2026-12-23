@@ -1,11 +1,11 @@
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use samar_index::IndexedTask;
 use samar_md::TaskStatuses;
 
 use super::*;
 
-fn today() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2026, 11, 11).expect("datum")
+fn today() -> Date {
+    Date::new(2026, 11, 11).expect("datum")
 }
 
 /// Úkol `- [status] title` v poznámce `path` s volitelnými poli.
@@ -108,6 +108,46 @@ fn date_expressions() {
     );
     assert_eq!(day("2026-01-05"), one("2026-01-05"));
     assert_eq!(day("someday"), None);
+}
+
+#[test]
+fn date_expressions_at_month_ends_and_limits() {
+    let on = |today: &str, text: &str| {
+        let today = Date::strptime("%Y-%m-%d", today).expect("datum");
+        parse_date(text, today).map(|(a, b)| (a.to_string(), b.to_string()))
+    };
+    let one = |d: &str| Some((d.to_owned(), d.to_owned()));
+    let span = |a: &str, b: &str| Some((a.to_owned(), b.to_owned()));
+    // Posun o měsíc zkrátí den na konec kratšího měsíce.
+    assert_eq!(on("2026-01-31", "in 1 month"), one("2026-02-28"));
+    assert_eq!(on("2026-03-31", "a month ago"), one("2026-02-28"));
+    assert_eq!(on("2028-02-29", "in a year"), one("2029-02-28"));
+    assert_eq!(
+        on("2026-03-31", "last month"),
+        span("2026-02-01", "2026-02-28")
+    );
+    assert_eq!(
+        on("2028-02-10", "this month"),
+        span("2028-02-01", "2028-02-29")
+    );
+    assert_eq!(
+        on("2026-11-11", "this year"),
+        span("2026-01-01", "2026-12-31")
+    );
+    // Týden začíná pondělím i přes přelom roku; 2026-11-11 je středa.
+    assert_eq!(
+        on("2027-01-01", "this week"),
+        span("2026-12-28", "2027-01-03")
+    );
+    assert_eq!(on("2026-11-11", "last friday"), one("2026-11-06"));
+    assert_eq!(on("2026-11-11", "next wed"), one("2026-11-18"));
+    assert_eq!(
+        on("2026-11-11", "2026-11-30 2026-11-01"),
+        span("2026-11-01", "2026-11-30")
+    );
+    assert_eq!(on("2026-11-11", "2026-02-30"), None);
+    assert_eq!(on("2026-11-11", "in 99999999 years"), None);
+    assert_eq!(on("2026-11-11", "99999999999 days ago"), None);
 }
 
 #[test]

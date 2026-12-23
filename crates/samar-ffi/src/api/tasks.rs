@@ -1,6 +1,6 @@
 //! Úkoly: stavy vaultu, zaškrtnutí v textu i v souboru, dotazy `tasks`.
 
-use chrono::NaiveDate;
+use jiff::civil::{Date, Weekday};
 use samar_core::{TaskOptions, TextFormat};
 use samar_md::{NewInstance, StatusKind, TaskStatus, TaskStatuses, ToggleOptions};
 use samar_query::tasks::{Context, TaskQuery, task_line, vault_statuses};
@@ -36,7 +36,7 @@ pub(crate) fn status_dto(status: &TaskStatus) -> TaskStatusDto {
 }
 
 /// Stavy a volby dokončování z konfigurace vaultu.
-fn settings(state: &VaultState, today: NaiveDate) -> (TaskStatuses, ToggleOptions) {
+fn settings(state: &VaultState, today: Date) -> (TaskStatuses, ToggleOptions) {
     let (options, mut warnings) = lock(&state.config).config.task_options();
     let statuses = statuses_of(&options, &mut warnings);
     let toggle = ToggleOptions {
@@ -208,30 +208,28 @@ fn every(n: u32, one: &str, few: &str, many: &str) -> String {
 }
 
 /// Den v týdnu ve 4. pádě („v pondělí, v sobotu“).
-fn weekday_accusative(day: chrono::Weekday) -> &'static str {
-    use chrono::Weekday::{Fri, Mon, Sat, Sun, Thu, Tue, Wed};
+fn weekday_accusative(day: Weekday) -> &'static str {
     match day {
-        Mon => "pondělí",
-        Tue => "úterý",
-        Wed => "středu",
-        Thu => "čtvrtek",
-        Fri => "pátek",
-        Sat => "sobotu",
-        Sun => "neděli",
+        Weekday::Monday => "pondělí",
+        Weekday::Tuesday => "úterý",
+        Weekday::Wednesday => "středu",
+        Weekday::Thursday => "čtvrtek",
+        Weekday::Friday => "pátek",
+        Weekday::Saturday => "sobotu",
+        Weekday::Sunday => "neděli",
     }
 }
 
 /// Den v týdnu v 1. pádě („2. úterý“, „poslední pátek“).
-fn weekday_nominative(day: chrono::Weekday) -> &'static str {
-    use chrono::Weekday::{Fri, Mon, Sat, Sun, Thu, Tue, Wed};
+fn weekday_nominative(day: Weekday) -> &'static str {
     match day {
-        Mon => "pondělí",
-        Tue => "úterý",
-        Wed => "středa",
-        Thu => "čtvrtek",
-        Fri => "pátek",
-        Sat => "sobota",
-        Sun => "neděle",
+        Weekday::Monday => "pondělí",
+        Weekday::Tuesday => "úterý",
+        Weekday::Wednesday => "středa",
+        Weekday::Thursday => "čtvrtek",
+        Weekday::Friday => "pátek",
+        Weekday::Saturday => "sobota",
+        Weekday::Sunday => "neděle",
     }
 }
 
@@ -260,7 +258,7 @@ pub(crate) fn recurrence_text(raw: &str) -> Option<String> {
             } else {
                 let names: Vec<&str> = days.iter().map(|d| weekday_accusative(*d)).collect();
                 // „ve středu“, jinak „v pondělí“.
-                let preposition = if days.first() == Some(&chrono::Weekday::Wed) {
+                let preposition = if days.first() == Some(&Weekday::Wednesday) {
                     "ve"
                 } else {
                     "v"

@@ -96,7 +96,7 @@ fn run(job: &Job) -> Result<Report, String> {
         .as_ref()
         .map(|secret| resolve(secret, "sync.passphrase", global));
     let cipher = passphrase.as_deref().map(Cipher::new).transpose()?;
-    let now = chrono::Local::now().format("%Y-%m-%d %H-%M").to_string();
+    let now = crate::clock::now().strftime("%Y-%m-%d %H-%M").to_string();
     engine::sync(
         &job.root,
         &dav,
@@ -371,7 +371,7 @@ impl Samar {
                             });
                         }
                         Err(error) => {
-                            let at = chrono::Local::now().format("%H:%M").to_string();
+                            let at = crate::clock::now().strftime("%H:%M").to_string();
                             self.sync.last = Some((at, Err(error)));
                         }
                     }
@@ -389,7 +389,7 @@ impl Samar {
                         deletes: report.held_deletes.clone(),
                     });
                 }
-                let at = chrono::Local::now().format("%H:%M").to_string();
+                let at = crate::clock::now().strftime("%H:%M").to_string();
                 if let Some(workspace) = &mut self.workspace {
                     workspace.refresh_tree();
                 }

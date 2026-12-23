@@ -30,7 +30,7 @@ pub fn deleted_items(state: &VaultState) -> DeletedItemsDto {
         .map(|item| TrashItemDto {
             deleted: item
                 .deleted
-                .map(|time| time.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
+                .map(|time| time.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()),
             path: item.path,
             is_dir: item.is_dir,
         })
@@ -38,7 +38,7 @@ pub fn deleted_items(state: &VaultState) -> DeletedItemsDto {
     let orphans = history::orphans(&state.vault)
         .into_iter()
         .filter_map(|note| {
-            let latest = note.versions.first()?.time.format(TIME).to_string();
+            let latest = note.versions.first()?.time.strftime(TIME).to_string();
             Some(OrphanHistoryDto {
                 versions: note.versions.len(),
                 path: note.path,
@@ -108,7 +108,7 @@ pub fn note_versions(state: &VaultState, path: &str) -> Vec<NoteVersionDto> {
     history::snapshots(&state.vault, path)
         .into_iter()
         .map(|snapshot| NoteVersionDto {
-            time: snapshot.time.format(TIME).to_string(),
+            time: snapshot.time.strftime(TIME).to_string(),
             bytes: std::fs::metadata(&snapshot.file).map_or(0, |m| m.len()),
         })
         .collect()

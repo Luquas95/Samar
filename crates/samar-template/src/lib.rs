@@ -22,8 +22,8 @@ mod date;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 pub use date::format_date;
+use jiff::civil::{Date, DateTime, Time};
 use samar_core::{Period, PeriodicNotes};
 #[cfg(feature = "js")]
 use samar_script::{Limits, ScriptValue};
@@ -61,7 +61,7 @@ pub struct Context {
     /// Cesta poznámky od kořene vaultu (`Projekty/Plán.md`).
     pub path: String,
     /// Okamžik vyplnění (místní čas); u denní poznámky její den.
-    pub now: NaiveDateTime,
+    pub now: DateTime,
 }
 
 impl Context {
@@ -92,8 +92,8 @@ pub struct Rendered {
 /// Cesta poznámky období `period`, do kterého patří `date`, od kořene vaultu
 /// (`Denní/2026-11-12.md`). Název je začátek období ve formátu `notes.format` (moment.js, může
 /// obsahovat `/` pro podsložky).
-pub fn periodic_path(notes: &PeriodicNotes, period: Period, date: NaiveDate) -> String {
-    let start = period.start(date).and_time(NaiveTime::MIN);
+pub fn periodic_path(notes: &PeriodicNotes, period: Period, date: Date) -> String {
+    let start = period.start(date).to_datetime(Time::midnight());
     let name = format_date(start, &notes.format);
     let name = name.trim_matches('/');
     if notes.folder.is_empty() {
@@ -301,9 +301,7 @@ mod tests {
     fn context(path: &str) -> Context {
         Context {
             path: path.to_owned(),
-            now: NaiveDate::from_ymd_opt(2026, 11, 12)
-                .and_then(|d| d.and_hms_opt(14, 5, 0))
-                .unwrap(),
+            now: jiff::civil::date(2026, 11, 12).at(14, 5, 0, 0),
         }
     }
 
@@ -318,7 +316,7 @@ mod tests {
             format: format.into(),
             template: None,
         };
-        let date = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let date = |y, m, d| Date::new(y, m, d).unwrap();
         let day = date(2026, 11, 12);
         assert_eq!(
             periodic_path(&notes("", "YYYY-MM-DD"), Period::Day, day),

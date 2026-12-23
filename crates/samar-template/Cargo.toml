@@ -11,7 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-chrono = { version = "0.4.45", default-features = false, features = ["alloc"] }
+jiff = { version = "1.1.0", default-features = false, features = ["alloc"] }
 # Cesty periodických poznámek (`periodic_path`): `Period`, `PeriodicNotes`.
 samar-core.workspace = true
 # QuickJS pro `{{js: … }}` (feature `js`). Bez Wasm rozšíření (`default-features = false`):

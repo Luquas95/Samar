@@ -10,9 +10,10 @@
 
 use std::time::{Duration, Instant};
 
-use chrono::{Days, NaiveDate};
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Element, Length};
+use jiff::civil::Date;
+use samar_core::date::add_days;
 use samar_core::{PomodoroSettings, format_duration, weekday_index};
 
 use super::{Message, Samar};
@@ -187,7 +188,7 @@ pub(crate) struct TimeState {
     /// Ohlášení konce fáze Pomodora (ve stavovém řádku do dalšího spuštění).
     announcement: Option<String>,
     /// Den, jehož týden ukazuje souhrn.
-    week: NaiveDate,
+    week: Date,
 }
 
 impl Default for TimeState {
@@ -195,13 +196,13 @@ impl Default for TimeState {
         Self {
             pomodoro: Pomodoro::default(),
             announcement: None,
-            week: chrono::Local::now().date_naive(),
+            week: crate::clock::today(),
         }
     }
 }
 
-fn now_local() -> chrono::NaiveDateTime {
-    chrono::Local::now().naive_local()
+fn now_local() -> jiff::civil::DateTime {
+    crate::clock::now()
 }
 
 impl Samar {
@@ -274,16 +275,10 @@ impl Samar {
                         .err();
                 }
             }
-            TimeMessage::Week(0) => self.time.week = chrono::Local::now().date_naive(),
+            TimeMessage::Week(0) => self.time.week = crate::clock::today(),
             TimeMessage::Week(delta) => {
-                let days = Days::new(7 * u64::from(delta.unsigned_abs()));
                 let week = self.time.week;
-                self.time.week = if delta < 0 {
-                    week.checked_sub_days(days)
-                } else {
-                    week.checked_add_days(days)
-                }
-                .unwrap_or(week);
+                self.time.week = add_days(week, 7 * i64::from(delta)).unwrap_or(week);
             }
         }
     }
@@ -467,18 +462,15 @@ impl Samar {
         body = body.push(today_list);
 
         let week = log.week(self.time.week, local);
-        let last = week
-            .monday
-            .checked_add_days(Days::new(6))
-            .unwrap_or(week.monday);
+        let last = add_days(week.monday, 6).unwrap_or(week.monday);
         let week_total: i64 = week.days.iter().sum();
         let mut week_box = column![
             row![
                 self.label(
                     format!(
                         "Týden {} – {} · {}",
-                        week.monday.format("%-d. %-m."),
-                        last.format("%-d. %-m. %Y"),
+                        week.monday.strftime("%-d. %-m."),
+                        last.strftime("%-d. %-m. %Y"),
                         format_duration(week_total)
                     ),
                     colors.accent
@@ -499,13 +491,12 @@ impl Samar {
         ]
         .spacing(4);
         let mut days = row![].spacing(6);
-        for (index, name) in ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
+        for ((index, name), offset) in ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
             .iter()
             .enumerate()
+            .zip(0..)
         {
-            let is_today = week
-                .monday
-                .checked_add_days(Days::new(index as u64))
+            let is_today = add_days(week.monday, offset)
                 .is_some_and(|d| weekday_index(d) == index && d == today);
             days = days.push(
                 container(

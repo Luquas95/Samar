@@ -826,7 +826,7 @@ impl Samar {
                             })
                             .unwrap_or_default();
                         Entry {
-                            label: snapshot.time.format("%Y-%m-%d %H:%M:%S").to_string(),
+                            label: snapshot.time.strftime("%Y-%m-%d %H:%M:%S").to_string(),
                             target: Target::Snapshot(snapshot.file),
                             detail,
                             positions: Vec::new(),
@@ -1186,7 +1186,7 @@ impl Samar {
                 self.start_template(
                     &name,
                     super::templates::TemplateTarget::Insert,
-                    chrono::Local::now().naive_local(),
+                    crate::clock::now(),
                 )
             }
             Some(Target::Emoji(emoji)) => {

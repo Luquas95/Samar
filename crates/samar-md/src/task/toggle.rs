@@ -2,7 +2,7 @@
 //! (`✅`) a zrušení (`❌`) a u opakovaného úkolu (`🔁`) vloží novou instanci s posunutými daty.
 //! Pracuje nad jedním řádkem; editor výsledek použije jako jednu úpravu (jedno undo).
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use super::recurrence::Recurrence;
 use super::status::{StatusKind, TaskStatuses};
@@ -21,7 +21,7 @@ pub enum NewInstance {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToggleOptions {
     /// Dnešní datum (místní čas).
-    pub today: NaiveDate,
+    pub today: Date,
     /// Doplnit `✅ datum` při dokončení.
     pub done_date: bool,
     /// Doplnit `❌ datum` při zrušení.
@@ -30,7 +30,7 @@ pub struct ToggleOptions {
 }
 
 impl ToggleOptions {
-    pub fn new(today: NaiveDate) -> Self {
+    pub fn new(today: Date) -> Self {
         Self {
             today,
             done_date: true,
@@ -109,7 +109,7 @@ pub fn set_task_status(
     let prefix = &line[..at];
     let body_start = at + old.len_utf8() + 1;
     let body = &line[body_start..];
-    let today = options.today.format(DATE_FORMAT).to_string();
+    let today = options.today.strftime(DATE_FORMAT).to_string();
 
     let mut new_body = body.to_owned();
     if old_kind == StatusKind::Done && new_kind != StatusKind::Done {
@@ -157,7 +157,7 @@ fn next_instance(
     let date = |value: &Option<String>| {
         value
             .as_deref()
-            .and_then(|d| NaiveDate::parse_from_str(d, DATE_FORMAT).ok())
+            .and_then(|d| Date::strptime(DATE_FORMAT, d).ok())
     };
     let base = date(&task.due)
         .or_else(|| date(&task.scheduled))
@@ -166,21 +166,22 @@ fn next_instance(
     if let Some(base) = base {
         let from = if rule.when_done { options.today } else { base };
         let next = rule.next(from)?;
-        let delta = next.signed_duration_since(base);
+        // Rozdíl dvou dat je `Span` v celých dnech, přičte se k ostatním datům úkolu.
+        let delta = next.since(base).ok()?;
         for (marker, value) in [
             ("📅", &task.due),
             ("⏳", &task.scheduled),
             ("🛫", &task.start),
         ] {
             if let Some(old) = date(value)
-                && let Some(new) = old.checked_add_signed(delta)
+                && let Ok(new) = old.checked_add(delta)
             {
-                text = replace_meta(&text, marker, &new.format(DATE_FORMAT).to_string());
+                text = replace_meta(&text, marker, &new.strftime(DATE_FORMAT).to_string());
             }
         }
     }
     if find_meta(&text, "➕").is_some() {
-        let today = options.today.format(DATE_FORMAT).to_string();
+        let today = options.today.strftime(DATE_FORMAT).to_string();
         text = replace_meta(&text, "➕", &today);
     }
     let status = if statuses.kind(after_done).is_open() {
@@ -203,7 +204,7 @@ fn find_meta(body: &str, marker: &str) -> Option<std::ops::Range<usize>> {
     let word = value
         .split_whitespace()
         .next()
-        .filter(|w| NaiveDate::parse_from_str(w, DATE_FORMAT).is_ok());
+        .filter(|w| Date::strptime(DATE_FORMAT, w).is_ok());
     if let Some(word) = word {
         end += rest.len() - value.len() + word.len();
     }

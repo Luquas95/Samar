@@ -355,7 +355,7 @@ pub struct TaskSettings {
     /// Všechny úkoly vaultu z indexu (výsledky bloků `tasks`).
     pub all: Arc<Vec<IndexedTask>>,
     /// Dnešní datum pro dotazy (`due today`).
-    pub today: chrono::NaiveDate,
+    pub today: jiff::civil::Date,
 }
 
 impl Default for TaskSettings {
@@ -367,14 +367,14 @@ impl Default for TaskSettings {
             new_instance: NewInstance::Above,
             open_ids: HashSet::new(),
             all: Arc::default(),
-            today: chrono::Local::now().date_naive(),
+            today: crate::clock::today(),
         }
     }
 }
 
 impl TaskSettings {
     /// Volby pro přepnutí úkolu k dnešnímu dni.
-    pub(crate) fn toggle_options(&self, today: chrono::NaiveDate) -> ToggleOptions {
+    pub(crate) fn toggle_options(&self, today: jiff::civil::Date) -> ToggleOptions {
         ToggleOptions {
             today,
             done_date: self.done_date,
@@ -1358,7 +1358,7 @@ impl EditorState {
                 self.relayout_blocks();
             }
             Action::ToggleTask(index) => {
-                let today = chrono::Local::now().date_naive();
+                let today = crate::clock::today();
                 self.toggle_task(index, today);
             }
             Action::QueryToggle { path, line, text } => {
@@ -1371,7 +1371,7 @@ impl EditorState {
                     {
                         let start = self.editor.buffer().line_start(line);
                         let index = start + current[..at].chars().count() - 1;
-                        let today = chrono::Local::now().date_naive();
+                        let today = crate::clock::today();
                         self.toggle_task(index, today);
                     }
                 } else {
@@ -1437,7 +1437,7 @@ impl EditorState {
 
     /// Přepne úkol se znakem `[` na `index` na další stav jako jedno undo. Kurzor zůstane na
     /// stejném textu (posune se jen o vloženou novou instanci nad ním) a zobrazení se neposune.
-    pub(super) fn toggle_task(&mut self, index: usize, today: chrono::NaiveDate) {
+    pub(super) fn toggle_task(&mut self, index: usize, today: jiff::civil::Date) {
         let line = self.editor.buffer().line_of(index);
         let options = self.tasks.toggle_options(today);
         let statuses = self.tasks.statuses.clone();

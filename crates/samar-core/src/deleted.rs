@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::vault::Vault;
 
@@ -18,7 +18,7 @@ pub struct Trashed {
     /// Původní cesta od kořene vaultu.
     pub path: String,
     /// Kdy byla smazána, v UTC (u `.samar/trash` čas poslední změny souboru).
-    pub deleted: Option<DateTime<Utc>>,
+    pub deleted: Option<Timestamp>,
     pub is_dir: bool,
     place: Place,
 }
@@ -132,7 +132,7 @@ fn local_folder(vault: &Vault, path: &str) -> Option<Trashed> {
 }
 
 /// Nejpozdější čas změny souboru ve složce (i v podsložkách).
-fn newest_inside(dir: &Path) -> Option<DateTime<Utc>> {
+fn newest_inside(dir: &Path) -> Option<Timestamp> {
     let mut newest = None;
     let mut stack = vec![dir.to_owned()];
     while let Some(current) = stack.pop() {
@@ -149,7 +149,7 @@ fn newest_inside(dir: &Path) -> Option<DateTime<Utc>> {
                 .modified()
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .and_then(|d| DateTime::from_timestamp(i64::try_from(d.as_secs()).ok()?, 0))
+                .and_then(|d| Timestamp::from_second(i64::try_from(d.as_secs()).ok()?).ok())
             {
                 newest = newest.max(Some(time));
             }
@@ -301,7 +301,7 @@ fn list_local(vault: &Vault) -> Vec<Trashed> {
                 .ok()
                 .and_then(|m| m.modified().ok())
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .and_then(|d| DateTime::from_timestamp(i64::try_from(d.as_secs()).ok()?, 0));
+                .and_then(|d| Timestamp::from_second(i64::try_from(d.as_secs()).ok()?).ok());
             items.push(Trashed {
                 path: original_name(&relative),
                 deleted,
@@ -431,7 +431,7 @@ fn system_items(vault: &Vault, entries: Vec<trash::TrashItem>) -> Vec<Trashed> {
             if relative.is_empty() || relative.starts_with(".samar") {
                 return None;
             }
-            let deleted = DateTime::from_timestamp(entry.time_deleted, 0);
+            let deleted = Timestamp::from_second(entry.time_deleted).ok();
             let is_dir = trash::os_limited::metadata(&entry)
                 .is_ok_and(|m| matches!(m.size, trash::TrashItemSize::Entries(_)));
             Some(Trashed {
@@ -599,9 +599,7 @@ mod tests {
         fs::create_dir_all(dir.path().join(".samar")).unwrap();
         std::os::unix::fs::symlink(outside.path(), dir.path().join(".samar/history")).unwrap();
         assert!(crate::history::orphans(&vault).is_empty());
-        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 16)
-            .and_then(|d| d.and_hms_opt(0, 0, 0))
-            .unwrap();
+        let now = jiff::civil::date(2026, 12, 16).at(0, 0, 0, 0);
         crate::history::prune(&vault, crate::history::HistorySettings::default(), now);
         assert!(note.join("2000-01-01T00-00-00.md").exists());
     }
