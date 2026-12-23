@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -32,7 +33,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -43,9 +43,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
@@ -72,12 +74,16 @@ import io.github.luquas95.samar.ui.tasks.TaskRow
 import io.github.luquas95.samar.ui.tasks.messageText
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.SamarBottomSheet
 import java.time.LocalDate
 import java.time.YearMonth
 
 private val Touch = 48.dp
 
-/** Obsah dlaždice podle druhu widgetu (data z [HomeViewModel]). */
+/**
+ * Obsah dlaždice podle druhu widgetu (data z [HomeViewModel]). [stacked] = dlaždice pod sebou
+ * (telefon): obsah se uvnitř neroluje, aby tah prstem posouval stránku ([HomeLists]).
+ */
 @Composable
 internal fun WidgetBody(
     widget: DashboardWidget,
@@ -85,7 +91,14 @@ internal fun WidgetBody(
     state: HomeUiState,
     calendar: CalendarViewModel,
     viewModel: HomeViewModel,
+    stacked: Boolean,
 ) {
+    val showAll: (() -> Unit)? =
+        when (HomeLists.showAll(content)) {
+            HomeLists.ShowAll.TASKS -> viewModel::openTasks
+            HomeLists.ShowAll.SEARCH -> (content as? WidgetContent.Search)?.let { search -> { viewModel.openSearch(search.query) } }
+            HomeLists.ShowAll.EXPAND -> null
+        }
     when (content) {
         WidgetContent.Loading ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -95,14 +108,50 @@ internal fun WidgetBody(
         WidgetContent.Unknown -> Muted(stringResource(R.string.home_unknown))
         WidgetContent.NotOnAndroid -> Muted(stringResource(R.string.home_not_on_android))
         is WidgetContent.Failed -> Muted(messageText(content.message), error = true)
-        is WidgetContent.Recent -> RecentBody(content, state.today, viewModel)
-        is WidgetContent.Tasks -> TaskList(CalendarMath.uniqueTasks(content.result), state, viewModel)
-        is WidgetContent.Daily -> DailyBody(content, state.today, calendar, viewModel)
-        is WidgetContent.Note -> NoteBody(content, viewModel)
-        is WidgetContent.Block -> BlockBody(content, state, viewModel)
-        is WidgetContent.Search -> SearchBody(content, viewModel)
+        is WidgetContent.Recent -> RecentBody(content, state.today, viewModel, stacked)
+        is WidgetContent.Tasks -> TaskList(CalendarMath.uniqueTasks(content.result), state, viewModel, stacked, showAll)
+        is WidgetContent.Daily -> DailyBody(content, state.today, calendar, viewModel, stacked)
+        is WidgetContent.Note -> NoteBody(content, viewModel, stacked)
+        is WidgetContent.Block -> BlockBody(content, state, viewModel, stacked)
+        is WidgetContent.Search -> SearchBody(content, viewModel, stacked, showAll)
         is WidgetContent.Quick -> QuickBody(widget, content, state, viewModel)
-        WidgetContent.Calendar -> CalendarBody(calendar)
+        WidgetContent.Calendar -> CalendarBody(calendar, stacked)
+    }
+}
+
+/**
+ * Obsah, který se v mřížce roluje uvnitř dlaždice (posun po dojetí na konec převezme stránka),
+ * pod sebou ([stacked]) se neroluje: má výšku podle obsahu, nebo se ořízne dlaždicí.
+ */
+private fun Modifier.tileScroll(stacked: Boolean, scroll: ScrollState, fill: Boolean = true): Modifier =
+    if (stacked) {
+        fillMaxWidth().clipToBounds()
+    } else {
+        (if (fill) fillMaxSize() else this).verticalScroll(scroll)
+    }
+
+/**
+ * Seznam v dlaždici: v mřížce celý (roluje se), pod sebou nejvýš [HomeLists.STACK_ROWS] řádků
+ * a řádek „Zobrazit všech N“. Ten vede na [showAll], a když cíl není, dlaždici rozbalí.
+ */
+@Composable
+private fun <T> TileList(items: List<T>, stacked: Boolean, showAll: (() -> Unit)?, row: @Composable (T) -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val cut = HomeLists.cut(items.size, stacked, expanded)
+    Column(Modifier.tileScroll(stacked, rememberScrollState())) {
+        for (item in items.take(cut.shown)) row(item)
+        if (cut.more) {
+            val label = pluralStringResource(R.plurals.home_show_all, items.size, items.size)
+            TapRow(label, { showAll?.invoke() ?: run { expanded = true } }) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = LocalSamarPalette.current.accent,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(Lucide.ChevronRight, contentDescription = null, tint = LocalSamarPalette.current.accent, modifier = Modifier.size(18.dp))
+            }
+        }
     }
 }
 
@@ -148,63 +197,59 @@ private fun ModuleOffBody(content: WidgetContent.ModuleOff, viewModel: HomeViewM
 }
 
 @Composable
-private fun RecentBody(content: WidgetContent.Recent, today: LocalDate, viewModel: HomeViewModel) {
+private fun RecentBody(content: WidgetContent.Recent, today: LocalDate, viewModel: HomeViewModel, stacked: Boolean) {
     val palette = LocalSamarPalette.current
     val notes = content.notes.take(content.count)
     if (notes.isEmpty()) {
         Muted(stringResource(R.string.home_recent_empty))
         return
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        for (note in notes) {
-            val label = stringResource(R.string.home_open_note_named, note.title)
-            val edited =
-                when (val time = HomeDates.edited(note.mtimeMs, today)) {
-                    is EditedWhen.Today -> stringResource(R.string.home_recent_today, time.hour, time.minute)
-                    EditedWhen.Yesterday -> stringResource(R.string.home_recent_yesterday)
-                    is EditedWhen.Date -> stringResource(R.string.home_recent_date, time.day, time.month)
-                }
-            val folder = note.folder.ifEmpty { stringResource(R.string.home_recent_root) }
-            TapRow(label, { viewModel.openNote(note.path) }) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = note.title,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = palette.fg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = stringResource(R.string.home_recent_meta, folder, edited),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+    TileList(notes, stacked, showAll = null) { note ->
+        val label = stringResource(R.string.home_open_note_named, note.title)
+        val edited =
+            when (val time = HomeDates.edited(note.mtimeMs, today)) {
+                is EditedWhen.Today -> stringResource(R.string.home_recent_today, time.hour, time.minute)
+                EditedWhen.Yesterday -> stringResource(R.string.home_recent_yesterday)
+                is EditedWhen.Date -> stringResource(R.string.home_recent_date, time.day, time.month)
+            }
+        val folder = note.folder.ifEmpty { stringResource(R.string.home_recent_root) }
+        TapRow(label, { viewModel.openNote(note.path) }) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = note.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = palette.fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(R.string.home_recent_meta, folder, edited),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun TaskList(tasks: List<Task>, state: HomeUiState, viewModel: HomeViewModel) {
+private fun TaskList(tasks: List<Task>, state: HomeUiState, viewModel: HomeViewModel, stacked: Boolean, showAll: (() -> Unit)?) {
     if (tasks.isEmpty()) {
         Muted(stringResource(R.string.home_tasks_empty))
         return
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        for (task in tasks) {
-            TaskRow(
-                task = task,
-                statuses = emptyList(),
-                today = state.today,
-                toggling = false,
-                showPath = true,
-                onToggle = { viewModel.toggleTask(task) },
-                onOpen = { viewModel.openNote(task.path, task.line) },
-            )
-        }
+    TileList(tasks, stacked, showAll) { task ->
+        TaskRow(
+            task = task,
+            statuses = emptyList(),
+            today = state.today,
+            toggling = false,
+            showPath = true,
+            onToggle = { viewModel.toggleTask(task) },
+            onOpen = { viewModel.openNote(task.path, task.line) },
+        )
     }
 }
 
@@ -222,7 +267,7 @@ private fun ExcerptLines(lines: List<ExcerptLine>) {
 }
 
 @Composable
-private fun DailyBody(content: WidgetContent.Daily, today: LocalDate, calendar: CalendarViewModel, viewModel: HomeViewModel) {
+private fun DailyBody(content: WidgetContent.Daily, today: LocalDate, calendar: CalendarViewModel, viewModel: HomeViewModel, stacked: Boolean) {
     if (content.path.isEmpty()) {
         Muted(stringResource(R.string.home_daily_missing))
         return
@@ -233,7 +278,7 @@ private fun DailyBody(content: WidgetContent.Daily, today: LocalDate, calendar: 
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .tileScroll(stacked, rememberScrollState(), fill = false)
                     .clickable(
                         enabled = content.exists,
                         onClickLabel = stringResource(R.string.home_daily_open_hint),
@@ -266,7 +311,7 @@ private fun DailyBody(content: WidgetContent.Daily, today: LocalDate, calendar: 
 }
 
 @Composable
-private fun NoteBody(content: WidgetContent.Note, viewModel: HomeViewModel) {
+private fun NoteBody(content: WidgetContent.Note, viewModel: HomeViewModel, stacked: Boolean) {
     val path = content.path
     if (path == null) {
         Muted(stringResource(R.string.home_note_pick))
@@ -280,8 +325,7 @@ private fun NoteBody(content: WidgetContent.Note, viewModel: HomeViewModel) {
     Column(
         modifier =
             Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .tileScroll(stacked, rememberScrollState())
                 .clickable(onClickLabel = stringResource(R.string.home_open_note)) { viewModel.openNote(excerpt.path) },
     ) {
         if (excerpt.fragmentMissing) Muted(stringResource(R.string.home_note_section_missing))
@@ -290,7 +334,7 @@ private fun NoteBody(content: WidgetContent.Note, viewModel: HomeViewModel) {
 }
 
 @Composable
-private fun BlockBody(content: WidgetContent.Block, state: HomeUiState, viewModel: HomeViewModel) {
+private fun BlockBody(content: WidgetContent.Block, state: HomeUiState, viewModel: HomeViewModel, stacked: Boolean) {
     val palette = LocalSamarPalette.current
     val path = content.path
     val block = content.block
@@ -298,7 +342,7 @@ private fun BlockBody(content: WidgetContent.Block, state: HomeUiState, viewMode
         path == null -> Muted(stringResource(R.string.home_block_pick))
         content.missingNote -> Muted(stringResource(R.string.home_note_missing, path))
         block == null -> Muted(stringResource(R.string.home_block_missing, path, content.number))
-        content.tasks != null -> TaskList(CalendarMath.uniqueTasks(content.tasks), state, viewModel)
+        content.tasks != null -> TaskList(CalendarMath.uniqueTasks(content.tasks), state, viewModel, stacked, showAll = null)
         block.language == "mermaid" ->
             Box(
                 Modifier
@@ -310,8 +354,7 @@ private fun BlockBody(content: WidgetContent.Block, state: HomeUiState, viewMode
         else ->
             Column(
                 Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .tileScroll(stacked, rememberScrollState())
                     .clickable(onClickLabel = stringResource(R.string.home_open_note)) { viewModel.openNote(path) },
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -327,7 +370,7 @@ private fun BlockBody(content: WidgetContent.Block, state: HomeUiState, viewMode
 }
 
 @Composable
-private fun SearchBody(content: WidgetContent.Search, viewModel: HomeViewModel) {
+private fun SearchBody(content: WidgetContent.Search, viewModel: HomeViewModel, stacked: Boolean, showAll: (() -> Unit)?) {
     val palette = LocalSamarPalette.current
     if (content.query.isEmpty()) {
         val hint = stringResource(R.string.home_search_hint)
@@ -352,20 +395,18 @@ private fun SearchBody(content: WidgetContent.Search, viewModel: HomeViewModel) 
         Muted(stringResource(R.string.home_search_none))
         return
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        for (hit in content.hits) {
-            TapRow(stringResource(R.string.home_open_note_named, hit.title), { viewModel.openNote(hit.path) }) {
-                Column(Modifier.weight(1f)) {
-                    Text(hit.title, style = MaterialTheme.typography.bodyLarge, color = palette.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (hit.snippet.isNotBlank()) {
-                        Text(
-                            hit.snippet,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.muted,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+    TileList(content.hits, stacked, showAll) { hit ->
+        TapRow(stringResource(R.string.home_open_note_named, hit.title), { viewModel.openNote(hit.path) }) {
+            Column(Modifier.weight(1f)) {
+                Text(hit.title, style = MaterialTheme.typography.bodyLarge, color = palette.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (hit.snippet.isNotBlank()) {
+                    Text(
+                        hit.snippet,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.muted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -412,7 +453,7 @@ private fun QuickBody(widget: DashboardWidget, content: WidgetContent.Quick, sta
 
 /** Malý měsíční kalendář; den s denní poznámkou má tečku, klepnutí ji otevře (nebo založí). */
 @Composable
-private fun CalendarBody(calendar: CalendarViewModel) {
+private fun CalendarBody(calendar: CalendarViewModel, stacked: Boolean) {
     val palette = LocalSamarPalette.current
     val state by calendar.uiState.collectAsStateWithLifecycle()
     val months = stringArrayResource(R.array.tasks_months)
@@ -421,7 +462,7 @@ private fun CalendarBody(calendar: CalendarViewModel) {
     val hasNote = stringResource(R.string.home_calendar_has_note)
     val todayLabel = stringResource(R.string.home_calendar_today)
     val month: YearMonth = state.month
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(Modifier.tileScroll(stacked, rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             io.github.luquas95.samar.ui.common.HintIconButton(
                 icon = Lucide.ChevronLeft,
@@ -507,7 +548,7 @@ private fun CalendarBody(calendar: CalendarViewModel) {
 @Composable
 internal fun CatalogSheet(board: Dashboard, query: String, viewModel: HomeViewModel) {
     val palette = LocalSamarPalette.current
-    ModalBottomSheet(onDismissRequest = viewModel::closeCatalog) {
+    SamarBottomSheet(onDismissRequest = viewModel::closeCatalog) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp)) {
             Text(
                 text = stringResource(R.string.home_add_widget),
@@ -528,7 +569,8 @@ internal fun CatalogSheet(board: Dashboard, query: String, viewModel: HomeViewMo
                 Muted(pluralStringResource(R.plurals.home_full, board.maxWidgets, board.maxWidgets), modifier = Modifier.padding(top = 8.dp))
             }
             val kinds = HomeEdits.filterKinds(board.kinds, query)
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+            // Seznam dostane jen zbylou výšku listu, jinak by přetekl pod navigační lištu.
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
                 if (kinds.isEmpty()) Muted(stringResource(R.string.home_catalog_none))
                 for (kind in kinds) {
                     Row(
@@ -580,7 +622,7 @@ internal fun CatalogSheet(board: Dashboard, query: String, viewModel: HomeViewMo
 @Composable
 internal fun WidgetSettingsSheet(widget: DashboardWidget, viewModel: HomeViewModel) {
     val palette = LocalSamarPalette.current
-    ModalBottomSheet(onDismissRequest = viewModel::closeSettings) {
+    SamarBottomSheet(onDismissRequest = viewModel::closeSettings) {
         Column(
             Modifier
                 .fillMaxWidth()

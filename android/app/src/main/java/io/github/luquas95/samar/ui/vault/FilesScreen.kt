@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -39,7 +38,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -106,6 +104,8 @@ import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.MotionDurations
 import io.github.luquas95.samar.ui.theme.ListFootArt
+import io.github.luquas95.samar.ui.theme.SamarAlertDialog
+import io.github.luquas95.samar.ui.theme.SamarBottomSheet
 import io.github.luquas95.samar.ui.theme.SkinSpot
 import io.github.luquas95.samar.ui.theme.Starfield
 import kotlinx.coroutines.delay
@@ -733,7 +733,7 @@ private fun EntryMenuSheet(entry: TreeEntry, viewModel: FilesViewModel, onNaviga
     val historyOn = ModuleIds.on(modules, ModuleIds.HISTORY)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isFolder = entry.kind == EntryKind.FOLDER
-    ModalBottomSheet(onDismissRequest = viewModel::dismissDialog, sheetState = sheetState) {
+    SamarBottomSheet(onDismissRequest = viewModel::dismissDialog, sheetState = sheetState) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
             Text(
                 text = VaultPaths.displayName(entry.name, entry.kind),
@@ -798,7 +798,7 @@ private fun NameDialog(dialog: FilesDialog.Name, busy: Boolean, viewModel: Files
         }
     val confirm =
         stringResource(if (dialog.action == NameAction.RENAME) R.string.vault_action_rename else R.string.vault_action_create)
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = viewModel::dismissDialog,
         title = { Text(title) },
         text = {
@@ -838,7 +838,7 @@ private fun NameDialog(dialog: FilesDialog.Name, busy: Boolean, viewModel: Files
 private fun MoveDialog(dialog: FilesDialog.Move, busy: Boolean, viewModel: FilesViewModel) {
     var selected by rememberSaveable(dialog.entry.path) { mutableStateOf<String?>(null) }
     val targets = dialog.targets
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = viewModel::dismissDialog,
         title = {
             Text(stringResource(R.string.vault_move_title, VaultPaths.displayName(dialog.entry.name, dialog.entry.kind)))
@@ -871,7 +871,7 @@ private fun MoveDialog(dialog: FilesDialog.Move, busy: Boolean, viewModel: Files
 private fun ConfirmRenameDialog(dialog: FilesDialog.ConfirmRename, busy: Boolean, viewModel: FilesViewModel) {
     val plan = dialog.plan
     val moving = VaultPaths.parentOf(plan.from) != VaultPaths.parentOf(plan.to)
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = viewModel::dismissDialog,
         title = { Text(stringResource(if (moving) R.string.vault_confirm_move_title else R.string.vault_confirm_rename_title)) },
         text = {
@@ -946,7 +946,7 @@ private fun PathList(paths: List<String>, limit: Int = 8) {
 @Composable
 private fun ConfirmTrashDialog(dialog: FilesDialog.ConfirmTrash, busy: Boolean, viewModel: FilesViewModel) {
     val name = VaultPaths.displayName(dialog.entry.name, dialog.entry.kind)
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = viewModel::dismissDialog,
         icon = { Icon(Lucide.Trash, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
         title = { Text(stringResource(R.string.vault_trash_title)) },
@@ -973,7 +973,7 @@ private fun ConfirmTrashDialog(dialog: FilesDialog.ConfirmTrash, busy: Boolean, 
 
 @Composable
 private fun SortDialog(dialog: FilesDialog.Sort, viewModel: FilesViewModel) {
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = viewModel::dismissDialog,
         title = { Text(stringResource(R.string.vault_action_sort)) },
         text = {
@@ -1013,7 +1013,7 @@ private fun SortDialog(dialog: FilesDialog.Sort, viewModel: FilesViewModel) {
 
 @Composable
 private fun WarningsDialog(dialog: FilesDialog.Warnings, viewModel: FilesViewModel) {
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = viewModel::dismissDialog,
         icon = { Icon(Lucide.TriangleAlert, contentDescription = null, tint = LocalSamarPalette.current.warning) },
         title = { Text(stringResource(R.string.vault_warnings_title)) },
@@ -1028,7 +1028,7 @@ private fun WarningsDialog(dialog: FilesDialog.Warnings, viewModel: FilesViewMod
 
 @Composable
 private fun RebuildDialog(viewModel: FilesViewModel) {
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = viewModel::dismissDialog,
         title = { Text(stringResource(R.string.vault_action_rebuild_index)) },
         text = { Text(stringResource(R.string.vault_rebuild_text)) },
@@ -1047,7 +1047,7 @@ private fun RebuildDialog(viewModel: FilesViewModel) {
 
 @Composable
 private fun ImportDialog(dialog: FilesDialog.Import, busy: Boolean, viewModel: FilesViewModel) {
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = viewModel::dismissDialog,
         title = { Text(stringResource(R.string.vault_import_title)) },
         text = {
@@ -1084,7 +1084,7 @@ private fun ImportDialog(dialog: FilesDialog.Import, busy: Boolean, viewModel: F
 
 @Composable
 private fun ShareTextDialog(dialog: FilesDialog.ShareText, busy: Boolean, viewModel: FilesViewModel) {
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = viewModel::dismissDialog,
         title = { Text(stringResource(R.string.vault_share_title)) },
         text = {

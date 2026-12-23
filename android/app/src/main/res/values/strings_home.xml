@@ -37,8 +37,15 @@
     <string name="home_done_hint">Ukončit úpravy plochy</string>
     <string name="home_reset_title">Vrátit výchozí plochu?</string>
     <string name="home_reset_text">Widgety a jejich nastavení se nahradí výchozí plochou Domů: denní poznámka, úkoly, nedávné poznámky, kalendář a rychlý zápis.</string>
-    <string name="home_edit_help_grid">Dlaždici přesunete dlouhým stiskem a tažením, velikost změníte tažením rohu vpravo dole nebo v nabídce ⋮.</string>
+    <string name="home_edit_help_grid">Dlaždici přesunete dlouhým stiskem a tažením, velikost změníte tažením rohu vpravo dole nebo v nabídce dlaždice.</string>
     <string name="home_edit_help_stack">Dlaždici přesunete dlouhým stiskem a tažením nebo šipkami. Velikost jde změnit na širší obrazovce (tablet).</string>
+    <!-- Řádek pod zkráceným seznamem v dlaždici na telefonu (seznam má vždy víc než 6 položek). -->
+    <plurals name="home_show_all">
+        <item quantity="one">Zobrazit %1$d</item>
+        <item quantity="few">Zobrazit všechny %1$d</item>
+        <item quantity="many">Zobrazit všech %1$d</item>
+        <item quantity="other">Zobrazit všech %1$d</item>
+    </plurals>
     <string name="home_move_up">Posunout výš</string>
     <string name="home_move_down">Posunout níž</string>
     <string name="home_wider">Širší</string>

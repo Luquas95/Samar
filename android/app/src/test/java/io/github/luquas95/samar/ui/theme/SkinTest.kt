@@ -66,4 +66,18 @@ class SkinTest {
         // Poslední položka přesahuje okraj.
         assertEquals(0, freeBelow(total = 10, lastIndex = 9, lastEnd = 520, viewportEnd = 500))
     }
+
+    @Test
+    fun `pas pod plochou Domu je vzdy cely a nikdy pres obsah`() {
+        // Vejde se pod obsah: přikotvený dole.
+        assertEquals(FootBand.ANCHORED, planFootBand(viewport = 800, content = 600, band = 200))
+        assertEquals(FootBand.ANCHORED, planFootBand(viewport = 800, content = 300, band = 200))
+        // Obsah se vejde, s pásem už ne (tablet: krajina byla dole useknutá): nekreslí se.
+        assertEquals(FootBand.HIDDEN, planFootBand(viewport = 800, content = 700, band = 200))
+        assertEquals(FootBand.HIDDEN, planFootBand(viewport = 800, content = 800, band = 200))
+        // Delší obsah: pás až za koncem, celý po dorolování.
+        assertEquals(FootBand.END, planFootBand(viewport = 800, content = 801, band = 200))
+        // Téma bez pásu.
+        assertEquals(FootBand.HIDDEN, planFootBand(viewport = 800, content = 100, band = 0))
+    }
 }

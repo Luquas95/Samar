@@ -19,7 +19,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +52,7 @@ import io.github.luquas95.samar.core.Property
 import io.github.luquas95.samar.core.PropertyKind
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.SamarAlertDialog
 
 /** Typy, které jde zvolit u nové vlastnosti. */
 private val EditableKinds =
@@ -137,7 +137,7 @@ internal fun PropertiesPane(
     val error = state.saveError
     if (error != null) {
         val (message, hint) = errorMessage(error)
-        AlertDialog(
+        SamarAlertDialog(
             onDismissRequest = onDismissError,
             title = { Text(stringResource(R.string.search_property_save_failed)) },
             text = { Text(if (hint != null) "$message\n\n$hint" else message) },
@@ -297,7 +297,7 @@ private fun PropertyDialog(
     val palette = LocalSamarPalette.current
     val fieldColors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = palette.border, focusedBorderColor = palette.accent)
 
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(

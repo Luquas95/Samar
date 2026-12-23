@@ -49,7 +49,7 @@ fun NavGraphBuilder.paletteGraph(navController: NavHostController) {
 internal fun destinationOf(command: PaletteCommand, path: String?): Route? =
     when (command) {
         PaletteCommand.QUICK_SWITCH -> Route.QuickSwitch
-        PaletteCommand.SEARCH -> Route.Search
+        PaletteCommand.SEARCH -> Route.Search()
         PaletteCommand.TAGS -> Route.Tags()
         PaletteCommand.TASKS -> Route.Tasks
         PaletteCommand.CALENDAR -> Route.Calendar

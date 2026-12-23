@@ -31,7 +31,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -93,6 +92,7 @@ import io.github.luquas95.samar.ui.theme.LocalMotion
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.MotionDurations
+import io.github.luquas95.samar.ui.theme.SamarAlertDialog
 import io.github.luquas95.samar.ui.theme.ThemeId
 import io.github.luquas95.samar.ui.theme.diagramTheme
 import io.github.luquas95.samar.ui.vault.VaultPaths
@@ -267,7 +267,7 @@ private fun SettingsScreen(state: SettingsUiState, device: DeviceValues, actions
     }
 
     if (confirmSwitch) {
-        AlertDialog(
+        SamarAlertDialog(
             onDismissRequest = { confirmSwitch = false },
             title = { Text(stringResource(R.string.settings_vault_switch)) },
             text = { Text(stringResource(R.string.settings_vault_switch_confirm)) },
@@ -283,7 +283,7 @@ private fun SettingsScreen(state: SettingsUiState, device: DeviceValues, actions
         )
     }
     state.confirm?.let { confirm ->
-        AlertDialog(
+        SamarAlertDialog(
             onDismissRequest = viewModel::dismissConfirm,
             title = { Text(stringResource(R.string.settings_modules_confirm_title, confirm.name)) },
             text = { Text(stringResource(R.string.settings_modules_confirm_text, confirm.dependents.joinToString(", "))) },

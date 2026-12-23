@@ -20,7 +20,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -65,6 +64,7 @@ import io.github.luquas95.samar.ui.shell.TopBarNavigation
 import io.github.luquas95.samar.ui.shell.samarTopBarColors
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.SamarAlertDialog
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -365,7 +365,7 @@ internal fun TemplateQuestionsDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -435,7 +435,7 @@ internal fun TemplateWarningsDialog(
     onConfirm: () -> Unit,
     onDismiss: (() -> Unit)?,
 ) {
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = { (onDismiss ?: onConfirm)() },
         title = { Text(stringResource(R.string.tasks_template_warnings_title, warnings.template)) },
         text = {
@@ -462,7 +462,7 @@ internal fun FailureDialog(
     extraLabel: String? = null,
     onExtra: (() -> Unit)? = null,
 ) {
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(stringResource(if (message.isNotImplemented) R.string.tasks_not_ready else R.string.error_title))

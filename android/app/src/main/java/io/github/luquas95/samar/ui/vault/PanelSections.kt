@@ -17,7 +17,7 @@ import io.github.luquas95.samar.ui.theme.SkinIcon
  */
 enum class PanelSection(val route: Route, val modules: List<String>, val label: Int) {
     HOME(Route.Files, emptyList(), R.string.panel_home),
-    SEARCH(Route.Search, emptyList(), R.string.vault_nav_search),
+    SEARCH(Route.Search(), emptyList(), R.string.vault_nav_search),
     TASKS(Route.Tasks, listOf(ModuleIds.TASKS, ModuleIds.TASK_VIEWS), R.string.vault_nav_tasks),
     CALENDAR(Route.Calendar, listOf(ModuleIds.CALENDAR), R.string.vault_nav_calendar),
     MODULES(Route.Modules, emptyList(), R.string.settings_modules_title),

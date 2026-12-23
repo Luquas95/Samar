@@ -93,6 +93,55 @@ object HomeLayout {
     fun cells(delta: Float, cell: Float): Int = if (cell <= 0f) 0 else (delta / cell).roundToInt()
 }
 
+/**
+ * Seznamy v dlaždicích. Na telefonu (dlaždice pod sebou) by seznam s vlastním rolováním zachytil
+ * posun prstem a stránka by se přes dlaždici nedala posunout dál. Pod sebou se proto seznamy
+ * uvnitř nerolují: dlaždice má výšku podle obsahu, ukáže nejvýš [STACK_ROWS] řádků a pod nimi
+ * řádek „Zobrazit všech N“ ([showAll]). V mřížce (tablet) se seznam roluje uvnitř dlaždice a po
+ * dojetí na konec předá posun stránce (vnořené rolování Compose).
+ */
+object HomeLists {
+    /** Kolik řádků seznamu ukáže dlaždice pod sebou, než nabídne „Zobrazit všech“. */
+    const val STACK_ROWS = 6
+
+    /** Ukázaných řádků [shown] a skrytých [hidden] (ty nabídne řádek „Zobrazit všech“). */
+    data class Cut(val shown: Int, val hidden: Int) {
+        val more: Boolean get() = hidden > 0
+    }
+
+    /**
+     * Kolik z [total] řádků ukázat: v mřížce ([stacked] = false) a v rozbalené dlaždici
+     * ([expanded]) všechny, pod sebou nejvýš [STACK_ROWS].
+     */
+    fun cut(total: Int, stacked: Boolean, expanded: Boolean): Cut {
+        val count = max(total, 0)
+        val shown = if (!stacked || expanded) count else min(count, STACK_ROWS)
+        return Cut(shown, count - shown)
+    }
+
+    /**
+     * Má mít dlaždice pod sebou výšku podle obsahu? Seznamy a kalendář ano (nerolují se, nesmí se
+     * oříznout); ostatní (výňatek poznámky, kód, rychlý zápis) mají pevnou výšku podle řádků
+     * mřížky a co se nevejde, se ořízne (klepnutí otevře poznámku).
+     */
+    fun wrapsInStack(content: WidgetContent): Boolean =
+        when (content) {
+            is WidgetContent.Recent, is WidgetContent.Tasks, is WidgetContent.Search, WidgetContent.Calendar -> true
+            is WidgetContent.Block -> content.tasks != null
+            else -> false
+        }
+
+    /** Kam vede „Zobrazit všech“: obrazovka Úkoly, hledání s dotazem widgetu, nebo rozbalit dlaždici. */
+    enum class ShowAll { TASKS, SEARCH, EXPAND }
+
+    fun showAll(content: WidgetContent): ShowAll =
+        when (content) {
+            is WidgetContent.Tasks -> ShowAll.TASKS
+            is WidgetContent.Search -> ShowAll.SEARCH
+            else -> ShowAll.EXPAND
+        }
+}
+
 /** Co se na dlaždici táhne: celá dlaždice, nebo roh pro změnu velikosti (vpravo dole). */
 enum class Grab { MOVE, RESIZE }
 

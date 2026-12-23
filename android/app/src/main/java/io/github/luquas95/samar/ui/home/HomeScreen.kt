@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -57,6 +56,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringArrayResource
@@ -89,7 +89,8 @@ import io.github.luquas95.samar.ui.tasks.messageText
 import io.github.luquas95.samar.ui.theme.LocalMotion
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
-import io.github.luquas95.samar.ui.theme.SkinImage
+import io.github.luquas95.samar.ui.theme.FootBandLayout
+import io.github.luquas95.samar.ui.theme.SamarAlertDialog
 import io.github.luquas95.samar.ui.theme.SkinSpot
 import io.github.luquas95.samar.ui.theme.skinArt
 import io.github.luquas95.samar.ui.theme.themeGlow
@@ -126,7 +127,8 @@ fun HomeScreen(
         viewModel.events.collect { event ->
             when (event) {
                 is HomeEvent.OpenNote -> navigate(Route.Editor(event.path, event.line))
-                HomeEvent.OpenSearch -> navigate(Route.Search)
+                is HomeEvent.OpenSearch -> navigate(Route.Search(event.query))
+                HomeEvent.OpenTasks -> navigate(Route.Tasks)
             }
         }
     }
@@ -213,7 +215,7 @@ fun HomeScreen(
         state.board?.widgets?.getOrNull(index)?.let { WidgetSettingsSheet(it, viewModel) }
     }
     if (state.confirmReset) {
-        AlertDialog(
+        SamarAlertDialog(
             onDismissRequest = viewModel::cancelReset,
             title = { Text(stringResource(R.string.home_reset_title)) },
             text = { Text(stringResource(R.string.home_reset_text)) },
@@ -294,37 +296,39 @@ private fun HomeBoard(
             EmptyHome(state, viewModel, onNewNote)
             return@BoxWithConstraints
         }
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Margin),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        // Krajina skinu (UFO) pod dlaždicemi: celá vidět, nikdy přes dlaždice (FootBandLayout).
+        val band = if (state.editing) null else skinArt(if (grid) SkinSpot.HOME_BAND_WIDE else SkinSpot.HOME_BAND_NARROW)
+        FootBandLayout(
+            band = band,
+            viewport = constraints.maxHeight,
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         ) {
-            HomeHeader(state)
-            board.error?.let { reason ->
-                Text(
-                    text = stringResource(R.string.home_corrupt, reason),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.warning,
-                )
-            }
-            if (state.editing) {
-                Text(
-                    text = stringResource(if (grid) R.string.home_edit_help_grid else R.string.home_edit_help_stack),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.muted,
-                )
-            }
-            val tile: @Composable (DashboardWidget, Modifier, TileControls) -> Unit = { widget, modifier, controls ->
-                WidgetTile(widget, state, calendar, viewModel, controls, modifier)
-            }
-            if (grid) {
-                DashboardGrid(board, state, viewModel, width, tile)
-            } else {
-                DashboardStack(board, state, viewModel, tile)
-            }
-            if (!state.editing) {
-                val band = skinArt(if (grid) SkinSpot.HOME_BAND_WIDE else SkinSpot.HOME_BAND_NARROW)
-                if (band != null) {
-                    SkinImage(band, Modifier.fillMaxWidth().aspectRatio(band.aspect))
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(Margin),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HomeHeader(state)
+                board.error?.let { reason ->
+                    Text(
+                        text = stringResource(R.string.home_corrupt, reason),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.warning,
+                    )
+                }
+                if (state.editing) {
+                    Text(
+                        text = stringResource(if (grid) R.string.home_edit_help_grid else R.string.home_edit_help_stack),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.muted,
+                    )
+                }
+                val tile: @Composable (DashboardWidget, Modifier, TileControls) -> Unit = { widget, modifier, controls ->
+                    WidgetTile(widget, state, calendar, viewModel, controls, modifier)
+                }
+                if (grid) {
+                    DashboardGrid(board, state, viewModel, width, tile)
+                } else {
+                    DashboardStack(board, state, viewModel, tile)
                 }
             }
         }
@@ -410,6 +414,8 @@ data class TileControls(
     /** Gesto změny velikosti (roh vpravo dole, jen mřížka). */
     val resizeModifier: Modifier? = null,
     val dragging: Boolean = false,
+    /** Výška podle obsahu (seznam pod sebou, [HomeLists.wrapsInStack]), ne pevná. */
+    val wrap: Boolean = false,
 )
 
 // --- Mřížka (tablet) ---------------------------------------------------------------------------
@@ -548,7 +554,14 @@ private fun DashboardStack(
     val motion = LocalMotion.current
     val gap = HomeLayout.gap(state.editing)
     val ordered = board.order.mapNotNull { board.widgets.getOrNull(it) }
-    val heights = ordered.map { with(density) { (HomeLayout.span(HomeLayout.stackedRows(it.h), HomeLayout.ROW_DP, gap) + gap).dp.toPx() } }
+    // Dlaždice se seznamem mají výšku podle obsahu; pro přesun tažením se berou změřené výšky.
+    val measured = remember { mutableStateMapOf<Int, Int>() }
+    val gapPx = with(density) { gap.dp.toPx() }
+    val heights =
+        ordered.map { widget ->
+            measured[widget.index]?.let { it + gapPx }
+                ?: with(density) { (HomeLayout.span(HomeLayout.stackedRows(widget.h), HomeLayout.ROW_DP, gap) + gap).dp.toPx() }
+        }
     var from by remember { mutableIntStateOf(-1) }
     var offset by remember { mutableFloatStateOf(0f) }
     val target = if (from >= 0) HomeEdits.stackedTarget(heights, from, offset) else -1
@@ -596,11 +609,19 @@ private fun DashboardStack(
                         Modifier
                     }
                 val rows = HomeLayout.stackedRows(widget.h)
+                val wrap = state.content[widget.index]?.let(HomeLists::wrapsInStack) == true
+                val height =
+                    if (wrap) {
+                        Modifier.heightIn(min = HomeLayout.span(HomeLayout.STACK_MIN_ROWS, HomeLayout.ROW_DP, gap).dp)
+                    } else {
+                        Modifier.height(HomeLayout.span(rows, HomeLayout.ROW_DP, gap).dp)
+                    }
                 tile(
                     widget,
                     Modifier
                         .fillMaxWidth()
-                        .height(HomeLayout.span(rows, HomeLayout.ROW_DP, gap).dp)
+                        .then(height)
+                        .onSizeChanged { measured[widget.index] = it.height }
                         .graphicsLayer {
                             translationY = if (dragging) offset else animatedShift
                             if (dragging) shadowElevation = 12f
@@ -613,6 +634,7 @@ private fun DashboardStack(
                         count = ordered.size,
                         dragModifier = dragModifier,
                         dragging = dragging,
+                        wrap = wrap,
                     ),
                 )
             }
@@ -676,8 +698,9 @@ private fun WidgetTile(
                     }
                 },
     ) {
-        Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize()) {
+        val fill = if (controls.wrap) Modifier.fillMaxWidth() else Modifier.fillMaxSize()
+        Box(fill) {
+            Column(fill) {
                 Row(
                     modifier = Modifier.fillMaxWidth().heightIn(min = Touch).padding(start = 12.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -721,12 +744,12 @@ private fun WidgetTile(
                 Box(
                     modifier =
                         Modifier
-                            .weight(1f)
+                            .then(if (controls.wrap) Modifier else Modifier.weight(1f))
                             .fillMaxWidth()
                             .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
                             .alpha(if (editing) 0.7f else 1f),
                 ) {
-                    WidgetBody(widget, content, state, calendar, viewModel)
+                    WidgetBody(widget, content, state, calendar, viewModel, stacked = !controls.grid)
                 }
             }
             val resize = controls.resizeModifier

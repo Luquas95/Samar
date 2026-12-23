@@ -185,6 +185,66 @@ fun ArtLayout(
 
 private enum class ArtSlot { STARS, HERO, CONTENT, BAND }
 
+/** Kam patří pás krajiny pod obsahem stránky, která se roluje ([planFootBand]). */
+internal enum class FootBand {
+    /** Obsah i pás se vejdou: pás je přikotvený na spodním okraji obrazovky. */
+    ANCHORED,
+
+    /** Obsah je delší než obrazovka: pás je na konci obsahu, celý se ukáže po dorolování. */
+    END,
+
+    /** Obsah se vejde, ale s pásem už ne: pás by byl v klidu useknutý, proto se nekreslí. */
+    HIDDEN,
+}
+
+/**
+ * Umístění pásu výšky [band] pod obsahem výšky [content] na obrazovce výšky [viewport] (px).
+ * Pás nikdy nepřekrývá obsah a v klidu nikdy není vidět jen zčásti: buď se vejde celý pod obsah
+ * (přikotvený dole), nebo je až za koncem delšího obsahu, nebo se nekreslí.
+ */
+internal fun planFootBand(viewport: Int, content: Int, band: Int): FootBand =
+    when {
+        band <= 0 -> FootBand.HIDDEN
+        content + band <= viewport -> FootBand.ANCHORED
+        content > viewport -> FootBand.END
+        else -> FootBand.HIDDEN
+    }
+
+/**
+ * Obsah rolované stránky (vlastní výška) a pod ním pás krajiny [band] přes celou šířku
+ * ([planFootBand]); [viewport] = výška viditelné části stránky v px. Bez pásu jen obsah. Pás se
+ * skládá, jen když se kreslí, takže skrytý nic nespouští (vznášení, animace).
+ */
+@Composable
+fun FootBandLayout(band: SkinArt?, viewport: Int, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    SubcomposeLayout(modifier) { constraints ->
+        val width = constraints.maxWidth
+        val loose = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+        val main = subcompose(FootSlot.CONTENT, content).map { it.measure(loose) }
+        val contentHeight = main.maxOfOrNull { it.height } ?: 0
+        val bandHeight = band?.let { (width / it.aspect).roundToInt() } ?: 0
+        val plan = planFootBand(viewport, contentHeight, bandHeight)
+        val bandImage =
+            if (plan != FootBand.HIDDEN && band != null) {
+                subcompose(FootSlot.BAND) { SkinImage(band) }.map { it.measure(Constraints.fixed(width, bandHeight)) }
+            } else {
+                emptyList()
+            }
+        val height =
+            when (plan) {
+                FootBand.ANCHORED -> maxOf(viewport, contentHeight + bandHeight)
+                FootBand.END -> contentHeight + bandHeight
+                FootBand.HIDDEN -> contentHeight
+            }
+        layout(width, height) {
+            main.forEach { it.place(0, 0) }
+            bandImage.forEach { it.place(0, height - bandHeight) }
+        }
+    }
+}
+
+private enum class FootSlot { CONTENT, BAND }
+
 /**
  * Kolik pixelů zůstává v seznamu pod poslední položkou. 0, když seznam není vidět celý
  * (poslední položka [lastIndex] není poslední z [total]); prázdný seznam má volnou celou výšku.

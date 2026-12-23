@@ -222,4 +222,40 @@ class HomeModelTest {
         val text = DashboardWidget(0, "recent", options = buildJsonObject { put("count", JsonPrimitive("5")) })
         assertNull(text.int("count"))
     }
+
+    @Test
+    fun `seznam v dlazdici pod sebou ukaze nejvys 6 radku a nabidne zobrazit vse`() {
+        // Telefon: 188 úkolů → 6 řádků a „Zobrazit všech 188“.
+        assertEquals(HomeLists.Cut(shown = 6, hidden = 182), HomeLists.cut(188, stacked = true, expanded = false))
+        assertTrue(HomeLists.cut(188, stacked = true, expanded = false).more)
+        // Přesně 6 a méně: bez řádku „Zobrazit všech“.
+        assertFalse(HomeLists.cut(6, stacked = true, expanded = false).more)
+        assertEquals(HomeLists.Cut(3, 0), HomeLists.cut(3, stacked = true, expanded = false))
+        // Rozbalená dlaždice a mřížka (tablet, seznam se roluje uvnitř) ukážou vše.
+        assertEquals(HomeLists.Cut(188, 0), HomeLists.cut(188, stacked = true, expanded = true))
+        assertEquals(HomeLists.Cut(188, 0), HomeLists.cut(188, stacked = false, expanded = false))
+        assertEquals(HomeLists.Cut(0, 0), HomeLists.cut(0, stacked = true, expanded = false))
+    }
+
+    @Test
+    fun `pod sebou maji vysku podle obsahu jen seznamy a kalendar`() {
+        val tasks = WidgetContent.Tasks(io.github.luquas95.samar.core.TaskQueryResult())
+        assertTrue(HomeLists.wrapsInStack(tasks))
+        assertTrue(HomeLists.wrapsInStack(WidgetContent.Recent(emptyList(), 8)))
+        assertTrue(HomeLists.wrapsInStack(WidgetContent.Search("samar", emptyList())))
+        assertTrue(HomeLists.wrapsInStack(WidgetContent.Calendar))
+        assertTrue(HomeLists.wrapsInStack(WidgetContent.Block("a.md", 1, null, tasks = io.github.luquas95.samar.core.TaskQueryResult())))
+        assertFalse(HomeLists.wrapsInStack(WidgetContent.Block("a.md", 1, null)))
+        assertFalse(HomeLists.wrapsInStack(WidgetContent.Note("a.md", null)))
+        assertFalse(HomeLists.wrapsInStack(WidgetContent.Quick("a.md")))
+        assertFalse(HomeLists.wrapsInStack(WidgetContent.Loading))
+    }
+
+    @Test
+    fun `zobrazit vse vede na Ukoly a hledani, jinde dlazdici rozbali`() {
+        assertEquals(HomeLists.ShowAll.TASKS, HomeLists.showAll(WidgetContent.Tasks(io.github.luquas95.samar.core.TaskQueryResult())))
+        assertEquals(HomeLists.ShowAll.SEARCH, HomeLists.showAll(WidgetContent.Search("samar", emptyList())))
+        assertEquals(HomeLists.ShowAll.EXPAND, HomeLists.showAll(WidgetContent.Recent(emptyList(), 8)))
+        assertEquals(HomeLists.ShowAll.EXPAND, HomeLists.showAll(WidgetContent.Block("a.md", 1, null, tasks = io.github.luquas95.samar.core.TaskQueryResult())))
+    }
 }
