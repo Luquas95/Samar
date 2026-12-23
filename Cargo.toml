@@ -65,3 +65,23 @@ iced_winit = { path = "vendor/iced_winit" }
 # wayland backend přijímá přetažené soubory (nový `src/platform_impl/linux/wayland/dnd.rs`, úpravy
 # v `wayland/state.rs`, `wayland/mod.rs` a `wayland/seat/mod.rs`), ADR 0044.
 winit = { path = "vendor/winit" }
+# Kopie cryoglyph 0.1.0 (MIT OR Apache-2.0 OR Zlib), novější vydání neexistuje: závislost `lru`
+# zvednutá z 0.16 na 0.19 kvůli RUSTSEC-2026-0253 (opraveno v lru 0.18.2). Změněný jen `Cargo.toml`
+# (verze lru; odebrané ukázky, benchmarky a dev-závislosti, jejichž soubory kopie nemá).
+cryoglyph = { path = "vendor/cryoglyph" }
+# Kopie citationberg 0.7.0 (MIT OR Apache-2.0), novější vydání neexistuje: závislost `quick-xml`
+# zvednutá z 0.38 na 0.42 kvůli RUSTSEC-2026-0194 a RUSTSEC-2026-0195 (opraveno v quick-xml 0.41.0).
+# Změněný jen `Cargo.toml` (verze quick-xml); testovací styly a locale (`tests/`) kopie nemá.
+citationberg = { path = "vendor/citationberg" }
+# Kopie mitex-spec 0.2.4 a mitex-spec-gen 0.2.4 (Apache-2.0; balíčky na crates.io licenční soubor
+# nemají, `LICENSE` je standardní text Apache-2.0), novější vydání neexistuje: závislost `rkyv`
+# zvednutá z 0.7 na 0.8 kvůli RUSTSEC-2026-0235 (opraveno v rkyv 0.8.17). mitex-spec: API rkyv 0.8
+# v `src/lib.rs` (derive bez `archive(check_bytes)`, `to_bytes`) a `src/stream.rs` (validovaný
+# přístup `rkyv::access`, deserializace `rkyv::deserialize`), featury `little_endian` a `bytecheck`,
+# lint `missing_docs` povolený (derive rkyv 0.8 generuje nedokumentovaná pole resolverů).
+# mitex-spec-gen: předpřipravený archiv rkyv 0.7 nahradil jeho obsah převedený beze změny do
+# `assets/default.json` (všech 995 příkazů ověřeno proti původnímu archivu), z něhož `build.rs`
+# archiv sestaví; generování přes `typst` jen s featurou `generate` (bez závislosti `which`).
+# Odebrané benchmarky a jejich dev-závislosti. Upravená místa jsou označená komentářem `Samar`.
+mitex-spec = { path = "vendor/mitex-spec" }
+mitex-spec-gen = { path = "vendor/mitex-spec-gen" }
