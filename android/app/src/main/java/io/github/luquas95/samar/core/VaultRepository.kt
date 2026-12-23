@@ -265,6 +265,9 @@ class VaultRepository private constructor(
     suspend fun noteExcerpt(note: String, heading: String? = null): NoteExcerpt? =
         io { decode<NoteExcerpt?>(SamarCore.noteExcerpt(handle, note, heading)) }
 
+    /** Okolí poznámky [center] (`""` = naposledy upravená) do hloubky [depth] pro widget Graf. */
+    suspend fun localGraph(center: String, depth: Int): LocalGraph = io { decode(SamarCore.localGraph(handle, center, depth)) }
+
     suspend fun noteBlock(note: String, index: Int): CodeBlock? =
         io { decode<CodeBlock?>(SamarCore.noteBlock(handle, note, index)) }
 

@@ -19,8 +19,9 @@ tento repozitář.
   (od 600 dp šířky) mřížka o 12 sloupcích, na telefonu dlaždice pod sebou v pořadí čtení.
   Režim úprav: přidat widget z nabídky s hledáním, odebrat, přesunout (dlouhý stisk a tažení
   nebo šipky), změnit velikost na tabletu (roh dlaždice nebo nabídka Další akce widgetu), vrátit výchozí.
-  Widget Graf odkazů zatím data na Androidu nemá (dlaždice „Na Androidu zatím není“, v souboru
-  zůstane), widget vypnutého modulu nabídne „Zapnout modul“.
+  Widget Graf kreslí okolí zvolené (jinak naposledy otevřené) poznámky do hloubky 1–3, rozmístění
+  počítá jádro (nejvýš 150 uzlů); klepnutí na uzel otevře poznámku. Widget vypnutého modulu
+  nabídne „Zapnout modul“.
 - **Strom souborů**: rozbalování, řazení, nová poznámka (se šablonou podle pravidel vaultu)
   a složka, přejmenování a přesun s přepisem odkazů, smazání do koše vaultu, otevření přílohy
   v jiné aplikaci.

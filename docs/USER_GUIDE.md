@@ -434,5 +434,7 @@ soubor plochy jako počítač: na tabletu mřížku jako na počítači, na tele
 Plochu upravíte tlačítkem „Upravit plochu“ (tužka v horní liště): widget přesunete dlouhým
 stiskem a tažením (na telefonu i šipkami), na tabletu mu změníte velikost tažením rohu vpravo
 dole nebo v nabídce ⋮, přidáte ho tlačítkem „Přidat widget“ a „Vrátit výchozí“ obnoví výchozí
-plochu. Graf odkazů na Androidu zatím není; jeho dlaždice zůstane v rozložení. „Při spuštění
+plochu. Widget Graf ukazuje okolí zvolené poznámky (bez výběru naposledy otevřené) jako na
+počítači; klepnutím na uzel poznámku otevřete. Táhnout uzly ani graf přibližovat na Androidu
+nejde. „Při spuštění
 otevřít“ (Nastavení → Plocha Domů) platí i na Androidu.
