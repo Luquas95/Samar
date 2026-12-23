@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,6 +62,7 @@ import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.ui.shell.samarTopBarColors
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.SamarAlertDialog
 
 /** Výběr vaultu ([io.github.luquas95.samar.ui.navigation.Route.VaultPicker]). */
 @Composable
@@ -374,7 +374,7 @@ private fun displayPath(state: VaultPickerUiState): String {
 
 @Composable
 private fun NewFolderDialog(dialog: PickerDialog.NewFolder, viewModel: VaultPickerViewModel) {
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = viewModel::dismissDialog,
         title = { Text(stringResource(R.string.vault_action_new_folder)) },
         text = {

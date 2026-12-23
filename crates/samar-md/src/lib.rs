@@ -9,6 +9,7 @@
 //! nad zdrojovým textem mimo kód, aby fungovaly i tam, kde je CommonMark nezná.
 
 mod code;
+mod excerpt;
 mod format;
 mod frontmatter;
 mod highlight;
@@ -31,6 +32,10 @@ use std::ops::Range;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag as MdTag, TagEnd};
 
 pub use code::{Code, Token};
+pub use excerpt::{
+    CodeBlockSource, EmbedLine, MAX_LINES, display_lines, drop_leading_title, nth_code_block,
+    strip_block_id,
+};
 pub use format::{Decoration, TextEdit, decorate};
 pub use frontmatter::{Frontmatter, Property};
 pub use highlight::{

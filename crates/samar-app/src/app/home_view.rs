@@ -13,7 +13,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Size, mouse};
 use samar_core::Period;
-use samar_core::dashboard::{self, KINDS, KindInfo, Widget, WidgetKind};
+use samar_core::dashboard::{self, KINDS, KindInfo, Widget, WidgetKind, note_name};
 use samar_theme::ArtSlot;
 
 use super::daily::DailyMessage;
@@ -89,12 +89,6 @@ fn kind_icon(kind: Option<WidgetKind>) -> Icon {
         Some(WidgetKind::QuickNote) => Icon::Zap,
         None => Icon::Info,
     }
-}
-
-/// Název poznámky z cesty (bez složky a `.md`).
-fn note_name(path: &str) -> &str {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    name.strip_suffix(".md").unwrap_or(name)
 }
 
 /// Složka poznámky (nebo „vault“ v kořeni).
@@ -1003,26 +997,9 @@ impl Samar {
 
     /// Název dlaždice.
     fn widget_title(&self, widget: &Widget) -> String {
-        let Some(kind) = widget.known() else {
-            return format!("Neznámý widget „{}“", widget.kind);
-        };
-        let note = widget.text("note").trim();
-        match kind {
-            WidgetKind::Tasks => match widget.text("filter") {
-                "week" => "Úkoly na týden".to_owned(),
-                "custom" => "Úkoly".to_owned(),
-                _ => "Úkoly dnes".to_owned(),
-            },
-            WidgetKind::Note if !note.is_empty() => {
-                let heading = widget.text("heading").trim();
-                if heading.is_empty() {
-                    format!("Poznámka · {}", note_name(note))
-                } else {
-                    format!("Poznámka · {} › {heading}", note_name(note))
-                }
-            }
-            WidgetKind::Block => {
-                let path = note_path(note);
+        match widget.known() {
+            Some(WidgetKind::Block) => {
+                let path = note_path(widget.text("note"));
                 let number = usize::try_from(widget.int("index").unwrap_or(1)).unwrap_or(1);
                 match self.home.blocks.get(&(path, number)) {
                     Some(Some(block)) if !block.language.is_empty() => {
@@ -1031,14 +1008,11 @@ impl Samar {
                     _ => "Blok".to_owned(),
                 }
             }
-            WidgetKind::Search if !widget.text("query").trim().is_empty() => {
-                format!("Hledání · {}", widget.text("query").trim())
-            }
-            WidgetKind::Graph => match self.home.graph.center.as_deref() {
+            Some(WidgetKind::Graph) => match self.home.graph.center.as_deref() {
                 Some(center) => format!("Graf · {}", note_name(center)),
                 None => "Graf".to_owned(),
             },
-            _ => kind.info().name.to_owned(),
+            _ => widget.title(),
         }
     }
 

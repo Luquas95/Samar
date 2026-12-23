@@ -14,6 +14,13 @@ tento repozitář.
 - **Vault**: výběr složky ve sdíleném úložišti (oprávnění „Přístup ke všem souborům“, do
   Androidu 10 starší oprávnění ke čtení a zápisu), naposledy otevřené vaulty, po startu se
   otevře poslední.
+- **Plocha Domů**: stejné widgety, názvy, pořadí a výchozí rozložení jako na počítači
+  (soubor `.samar/dashboards/home.toml`, rozložení čte a zapisuje jádro). Na tabletu
+  (od 600 dp šířky) mřížka o 12 sloupcích, na telefonu dlaždice pod sebou v pořadí čtení.
+  Režim úprav: přidat widget z nabídky s hledáním, odebrat, přesunout (dlouhý stisk a tažení
+  nebo šipky), změnit velikost na tabletu (roh dlaždice nebo nabídka ⋮), vrátit výchozí.
+  Widget Graf odkazů zatím data na Androidu nemá (dlaždice „Na Androidu zatím není“, v souboru
+  zůstane), widget vypnutého modulu nabídne „Zapnout modul“.
 - **Strom souborů**: rozbalování, řazení, nová poznámka (se šablonou podle pravidel vaultu)
   a složka, přejmenování a přesun s přepisem odkazů, smazání do koše vaultu, otevření přílohy
   v jiné aplikaci.
@@ -119,7 +126,7 @@ $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D --defined
     build/apk-lib/lib/arm64-v8a/libsamar_ffi.so | grep -c ' T Java_io_github_luquas95_samar_core_SamarCore_'
 ```
 
-Číslo musí odpovídat počtu `external fun` v `core/SamarCore.kt` (teď 62).
+Číslo musí odpovídat počtu `external fun` v `core/SamarCore.kt` (teď 69).
 
 ## Testy
 
@@ -129,8 +136,8 @@ $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D --defined
 cargo test -p samar-ffi                              # testy jádra pro Android (v kořeni repozitáře)
 ```
 
-Testy Kotlinu jsou v `app/src/test/` po balících (`ui/vault`, `ui/editor`, `ui/search`,
-`ui/tasks`, `ui/settings`, `sync`). Testují čistou logiku a ViewModely s falešnými
+Testy Kotlinu jsou v `app/src/test/` po balících (`ui/vault`, `ui/home`, `ui/editor`,
+`ui/search`, `ui/tasks`, `ui/settings`, `sync`). Testují čistou logiku a ViewModely s falešnými
 implementacemi jádra, knihovnu Rustu nepotřebují. Změny rozhraní je navíc potřeba ověřit na
 skutečném zařízení.
 
@@ -140,6 +147,7 @@ skutečném zařízení.
 |---|---|
 | `app/src/main/java/…/core/` | obálky jádra: `SamarCore` (JNI), `VaultRepository`, `CoreTools`, modely JSON |
 | `…/ui/vault/` | výběr vaultu, oprávnění, strom souborů, příchozí intenty |
+| `…/ui/home/` | plocha Domů s widgety (mřížka, dlaždice pod sebou, režim úprav) |
 | `…/ui/editor/` | editor poznámky |
 | `…/ui/search/` | rychlé přepínání, hledání, odkazy, tagy |
 | `…/ui/tasks/` | úkoly, kalendář, vložení šablony |

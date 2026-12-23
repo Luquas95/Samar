@@ -9,6 +9,7 @@ import io.github.luquas95.samar.core.RenamePlan
 import io.github.luquas95.samar.core.RenameResult
 import io.github.luquas95.samar.core.RenderedTemplate
 import io.github.luquas95.samar.core.SaveResult
+import io.github.luquas95.samar.core.StartupPage
 import io.github.luquas95.samar.core.TreeEntry
 import io.github.luquas95.samar.core.TreeSort
 import io.github.luquas95.samar.core.VaultInfo
@@ -60,6 +61,9 @@ interface VaultFiles {
 
     /** Domovská poznámka (`homepage`), jen když existuje; `null` = žádná. */
     suspend fun homepage(): String?
+
+    /** „Při spuštění otevřít“ (`startupPage`): plocha Domů, poslední, denní nebo vybraná poznámka. */
+    suspend fun startup(): StartupPage
 
     /** Složka pro novou poznámku podle `[new-notes] location`; [current] = aktivní poznámka. */
     suspend fun newNoteFolder(current: String?): String
@@ -119,6 +123,8 @@ internal data class RepositoryVaultFiles(private val repository: VaultRepository
         repository.renderTemplate(name, notePath, emptyMap(), now)
 
     override suspend fun homepage(): String? = repository.homepage()
+
+    override suspend fun startup(): StartupPage = repository.startupPage()
 
     override suspend fun newNoteFolder(current: String?): String = repository.newNoteFolder(current)
 }

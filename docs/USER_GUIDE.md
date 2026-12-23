@@ -429,4 +429,10 @@ lišta, šuplíky se stromem a pravým panelem (švihnutí), editační lišta n
   aplikace (klíčenka chybí);
 - rozepsané slovo z klávesnice (preedit) není v editoru vidět, dokud se nepotvrdí.
 
-Nová aplikace pro Android v Kotlinu je rozpracovaná.
+Nová aplikace pro Android v Kotlinu je rozpracovaná. Její plocha Domů má stejné widgety a stejný
+soubor plochy jako počítač: na tabletu mřížku jako na počítači, na telefonu dlaždice pod sebou.
+Plochu upravíte tlačítkem „Upravit plochu“ (tužka v horní liště): widget přesunete dlouhým
+stiskem a tažením (na telefonu i šipkami), na tabletu mu změníte velikost tažením rohu vpravo
+dole nebo v nabídce ⋮, přidáte ho tlačítkem „Přidat widget“ a „Vrátit výchozí“ obnoví výchozí
+plochu. Graf odkazů na Androidu zatím není; jeho dlaždice zůstane v rozložení. „Při spuštění
+otevřít“ (Nastavení → Plocha Domů) platí i na Androidu.

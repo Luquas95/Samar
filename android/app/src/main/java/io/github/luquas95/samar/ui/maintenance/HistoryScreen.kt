@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -50,6 +49,7 @@ import io.github.luquas95.samar.core.DiffLine
 import io.github.luquas95.samar.core.NoteVersion
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.SamarAlertDialog
 import io.github.luquas95.samar.ui.theme.SamarPalette
 
 /**
@@ -118,7 +118,7 @@ internal fun HistoryScreen(
     }
 
     if (state.confirmRestore && detail != null) {
-        AlertDialog(
+        SamarAlertDialog(
             onDismissRequest = viewModel::dismissRestore,
             title = { Text(stringResource(R.string.maintenance_confirm_restore_title)) },
             text = { Text(stringResource(R.string.maintenance_confirm_restore_text, MaintenanceFormat.localTime(detail.version.time))) },

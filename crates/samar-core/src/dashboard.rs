@@ -289,6 +289,94 @@ impl Widget {
     pub fn set_int(&mut self, key: &str, value: i64) {
         self.options.insert(key.to_owned(), Value::Integer(value));
     }
+
+    /// Nastaví volbu z textu, jak ji zadal uživatel: číselné volby (`index`, `depth`, `count`)
+    /// jako číslo, ostatní jako text (prázdný text volbu odebere).
+    pub fn set_option(&mut self, key: &str, value: &str) {
+        match value.trim().parse::<i64>() {
+            Ok(number) if NUMBER_OPTIONS.contains(&key) => self.set_int(key, number),
+            _ => self.set_text(key, value),
+        }
+    }
+
+    /// Cesta poznámky z volby `note` (`.md` se smí vynechat), `None`, když volba chybí.
+    pub fn note_path(&self) -> Option<String> {
+        let note = self.text("note").trim();
+        (!note.is_empty()).then(|| note_path(note))
+    }
+
+    /// Dotaz `tasks` widgetu Úkoly podle voleb `filter` a `query`.
+    pub fn task_query(&self) -> String {
+        task_query(self.text("filter"), self.text("query"))
+    }
+
+    /// Titulek dlaždice podle druhu a voleb. Údaje, které závisí na obsahu (jazyk bloku,
+    /// střed grafu), doplní aplikace.
+    pub fn title(&self) -> String {
+        let Some(kind) = self.known() else {
+            return format!("Neznámý widget „{}“", self.kind);
+        };
+        let note = self.text("note").trim();
+        match kind {
+            WidgetKind::Tasks => match self.text("filter") {
+                "week" => "Úkoly na týden".to_owned(),
+                "custom" => "Úkoly".to_owned(),
+                _ => "Úkoly dnes".to_owned(),
+            },
+            WidgetKind::Note if !note.is_empty() => {
+                let heading = self.text("heading").trim();
+                if heading.is_empty() {
+                    format!("Poznámka · {}", note_name(note))
+                } else {
+                    format!("Poznámka · {} › {heading}", note_name(note))
+                }
+            }
+            WidgetKind::Search if !self.text("query").trim().is_empty() => {
+                format!("Hledání · {}", self.text("query").trim())
+            }
+            _ => kind.info().name.to_owned(),
+        }
+    }
+}
+
+/// Volby widgetů, které jsou číslo (pořadí bloku, hloubka grafu, počet poznámek).
+pub const NUMBER_OPTIONS: [&str; 3] = ["index", "depth", "count"];
+
+/// Dotaz na úkoly widgetu podle volby `filter` (dnes, týden, vlastní `query` s řádky
+/// oddělenými středníkem).
+pub fn task_query(filter: &str, query: &str) -> String {
+    match filter {
+        "week" => "not done\nhappens before in 7 days".to_owned(),
+        "custom" if !query.trim().is_empty() => query.replace(';', "\n"),
+        _ => "not done\nhappens on or before today".to_owned(),
+    }
+}
+
+/// Cesta poznámky z volby widgetu: `.md` se smí vynechat, úvodní `/` se zahodí.
+pub fn note_path(note: &str) -> String {
+    let note = note.trim().trim_start_matches('/');
+    if note.to_lowercase().ends_with(".md") {
+        note.to_owned()
+    } else {
+        format!("{note}.md")
+    }
+}
+
+/// Název poznámky z cesty (bez složky a `.md`).
+pub fn note_name(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.strip_suffix(".md").unwrap_or(name)
+}
+
+/// Připíše `addition` (rychlý zápis) na konec textu poznámky na nový řádek.
+pub fn appended(content: &str, addition: &str) -> String {
+    let mut text = content.to_owned();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(addition.trim_end());
+    text.push('\n');
+    text
 }
 
 /// Plocha: název a widgety.
@@ -617,6 +705,41 @@ impl Dashboard {
             return None;
         }
         Some(index)
+    }
+
+    /// Přesune widget `index` v pořadí čtení (poskládání pod sebe, tlačítka nahoru a dolů) na
+    /// pozici `position` (od 0, větší = poslední). Krok o jedno místo = widget se položí na
+    /// místo souseda v mřížce a ten se mu odsune (pravidla [`Dashboard::place`]). Vrátí `true`,
+    /// když se pořadí změnilo.
+    pub fn reorder(&mut self, index: usize, position: usize) -> bool {
+        if index >= self.widgets.len() {
+            return false;
+        }
+        let target = position.min(self.widgets.len() - 1);
+        let start = self.order().iter().position(|&i| i == index);
+        // Každý krok posune widget aspoň o jedno místo; strop chrání před zacyklením.
+        for _ in 0..2 * MAX_WIDGETS {
+            let order = self.order();
+            let Some(at) = order.iter().position(|&i| i == index) else {
+                return false;
+            };
+            if at == target {
+                break;
+            }
+            let (moving, onto) = if at > target {
+                (index, order[at - 1])
+            } else {
+                (order[at + 1], index)
+            };
+            let spot = self.widgets[onto].rect;
+            let rect = self.widgets[moving].rect;
+            let before = self.order();
+            self.place(moving, Rect::new(spot.x, spot.y, rect.w, rect.h));
+            if self.order() == before {
+                break;
+            }
+        }
+        self.order().iter().position(|&i| i == index) != start
     }
 
     /// Odebere widget.
@@ -1025,5 +1148,84 @@ mod tests {
                 .all(|w| w.rect.bottom() <= MAX_BOARD_ROWS)
         );
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn reordering_moves_a_widget_through_the_reading_order() {
+        let mut board = default_home();
+        // Rychlý zápis (poslední) na začátek.
+        assert!(board.reorder(4, 0));
+        assert_eq!(board.order()[0], 4);
+        assert!(no_overlaps(&board));
+        // A zpět na konec. Mřížka je dvourozměrná: ostatní widgety se mohou přeskládat, ale
+        // žádný se neztratí ani nepřekryje.
+        assert!(board.reorder(4, usize::MAX));
+        assert_eq!(*board.order().last().unwrap(), 4);
+        let mut rest: Vec<usize> = board.order().into_iter().filter(|&i| i != 4).collect();
+        rest.sort_unstable();
+        assert_eq!(rest, [0, 1, 2, 3]);
+        assert!(no_overlaps(&board));
+        // Krok dolů o jedno místo.
+        let mut board = default_home();
+        assert!(board.reorder(0, 1));
+        assert_eq!(board.order()[..2], [1, 0]);
+        assert!(no_overlaps(&board));
+        // Na stejné místo nebo mimo plochu se nic nezmění.
+        assert!(!board.reorder(1, 0));
+        assert!(!board.reorder(99, 0));
+        assert!(!Dashboard::empty("x").reorder(0, 0));
+    }
+
+    #[test]
+    fn reordering_works_on_a_full_board_and_stays_fast() {
+        let mut board = Dashboard::empty("Test");
+        for i in 0..MAX_WIDGETS {
+            let kind = KINDS[i % KINDS.len()].kind;
+            assert!(board.add(kind).is_some());
+        }
+        let started = std::time::Instant::now();
+        let last = *board.order().last().unwrap();
+        assert!(board.reorder(last, 0));
+        assert_eq!(board.order()[0], last);
+        assert!(no_overlaps(&board));
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn options_titles_and_paths_follow_the_widget() {
+        let mut widget = Widget::new(WidgetKind::Block, 0, 0);
+        widget.set_option("index", " 3 ");
+        assert_eq!(widget.int("index"), Some(3));
+        widget.set_option("note", "Projekty/Samar");
+        assert_eq!(widget.note_path().as_deref(), Some("Projekty/Samar.md"));
+        widget.set_option("note", "");
+        assert_eq!(widget.note_path(), None);
+        // Číslo u textové volby zůstane textem.
+        widget.set_option("heading", "12");
+        assert_eq!(widget.text("heading"), "12");
+
+        let mut tasks = Widget::new(WidgetKind::Tasks, 0, 0);
+        assert_eq!(tasks.title(), "Úkoly dnes");
+        assert_eq!(tasks.task_query(), "not done\nhappens on or before today");
+        tasks.set_option("filter", "custom");
+        tasks.set_option("query", "not done; due before tomorrow");
+        assert_eq!(tasks.task_query(), "not done\n due before tomorrow");
+        let mut note = Widget::new(WidgetKind::Note, 0, 0);
+        assert_eq!(note.title(), "Poznámka");
+        note.set_option("note", "Složka/Plán.md");
+        note.set_option("heading", "Cíl");
+        assert_eq!(note.title(), "Poznámka · Plán › Cíl");
+        let unknown = parse("[[widget]]\nkind = \"pocasi\"\n").unwrap();
+        assert_eq!(unknown.widgets[0].title(), "Neznámý widget „pocasi“");
+    }
+
+    #[test]
+    fn quick_notes_go_on_a_new_line_and_paths_get_the_extension() {
+        assert_eq!(appended("", "ahoj"), "ahoj\n");
+        assert_eq!(appended("a", "b\n\n"), "a\nb\n");
+        assert_eq!(appended("a\n", "b"), "a\nb\n");
+        assert_eq!(note_path("Projekty/Samar"), "Projekty/Samar.md");
+        assert_eq!(note_path("/README.md"), "README.md");
+        assert_eq!(note_name("a/b/Plán.md"), "Plán");
     }
 }

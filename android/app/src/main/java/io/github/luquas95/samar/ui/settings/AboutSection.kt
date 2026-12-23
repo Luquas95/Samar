@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.CoreTools
 import io.github.luquas95.samar.core.SamarException
+import io.github.luquas95.samar.ui.theme.SamarAlertDialog
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -136,7 +136,7 @@ internal fun AboutSection(header: Boolean = true) {
     )
 
     if (licenses) {
-        AlertDialog(
+        SamarAlertDialog(
             onDismissRequest = { licenses = false },
             title = { Text(stringResource(R.string.settings_about_licenses)) },
             text = {
@@ -187,7 +187,7 @@ private fun LicenseDialog(title: Int, asset: String, onDismiss: () -> Unit) {
                 }
             }
     }
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(

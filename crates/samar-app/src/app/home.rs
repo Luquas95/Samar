@@ -25,6 +25,8 @@ use super::{Message, Samar};
 use crate::editor_view::{EditorState, ScriptResults, TaskRequest};
 use crate::workspace::HOME;
 
+/// Pravidla widgetů sdílená s Androidem jsou v jádru (`samar_core::dashboard`).
+pub(crate) use samar_core::dashboard::{appended, note_path, task_query as task_filter};
 /// Volba „Při spuštění otevřít“ (rozšiřuje `homepage`, ADR 0058) je ve sdíleném schématu.
 pub(crate) use samar_settings::{STARTUP_CHOICES, STARTUP_KEY, startup_setting};
 
@@ -109,12 +111,8 @@ pub(crate) struct Drag {
     anchor: Option<Point>,
 }
 
-/// Blok z poznámky pro widget Blok.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BlockSource {
-    pub language: String,
-    pub source: String,
-}
+/// Blok z poznámky pro widget Blok (jazyk a zdroj, `samar_md::nth_code_block`).
+pub(crate) type BlockSource = samar_md::CodeBlockSource;
 
 /// Stav plochy v aplikaci.
 #[derive(Debug)]
@@ -295,62 +293,6 @@ impl Samar {
             }
         }
     }
-}
-
-/// Dotaz na úkoly widgetu podle volby `filter` (dnes, týden, vlastní `query`).
-pub(crate) fn task_filter(filter: &str, query: &str) -> String {
-    match filter {
-        "week" => "not done\nhappens before in 7 days".to_owned(),
-        "custom" if !query.trim().is_empty() => query.replace(';', "\n"),
-        _ => "not done\nhappens on or before today".to_owned(),
-    }
-}
-
-/// Najde `number`. blok kódu (od 1) v textu poznámky.
-pub(crate) fn find_block(text: &str, number: usize) -> Option<BlockSource> {
-    let doc = samar_md::parse(text);
-    let (language, range) = doc
-        .blocks
-        .iter()
-        .filter_map(|block| match &block.kind {
-            samar_md::BlockKind::CodeBlock { language } => {
-                Some((language.clone().unwrap_or_default(), block.range.clone()))
-            }
-            _ => None,
-        })
-        .nth(number.checked_sub(1)?)?;
-    let raw = text.get(range)?;
-    // Bez řádků s plotem (```jazyk a ```); odsazený kód zůstane celý.
-    let mut lines: Vec<&str> = raw.lines().collect();
-    let fence = |line: &&str| {
-        let line = line.trim_start();
-        line.starts_with("```") || line.starts_with("~~~")
-    };
-    if lines.first().is_some_and(fence) {
-        lines.remove(0);
-        if lines.last().is_some_and(fence) {
-            lines.pop();
-        }
-    }
-    Some(BlockSource {
-        language: language
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
-        source: lines.join("\n"),
-    })
-}
-
-/// Připíše `addition` na konec textu poznámky na nový řádek.
-pub(crate) fn appended(content: &str, addition: &str) -> String {
-    let mut text = content.to_owned();
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str(addition.trim_end());
-    text.push('\n');
-    text
 }
 
 fn today() -> NaiveDate {
@@ -611,12 +553,7 @@ impl Samar {
             }
             HomeMessage::SetOption(index, key, value) => {
                 if let Some(widget) = self.home.dashboard.widgets.get_mut(index) {
-                    match value.trim().parse::<i64>() {
-                        Ok(number) if matches!(key, "index" | "depth" | "count") => {
-                            widget.set_int(key, number);
-                        }
-                        _ => widget.set_text(key, &value),
-                    }
+                    widget.set_option(key, &value);
                     self.save_home();
                     self.refresh_home();
                 }
@@ -812,7 +749,7 @@ impl Samar {
                             .as_ref()
                             .and_then(|ws| ws.vault().resolve_note(&path).ok())
                             .and_then(|file| std::fs::read_to_string(file).ok())
-                            .and_then(|text| find_block(&text, number));
+                            .and_then(|text| samar_md::nth_code_block(&text, number));
                         match block.as_ref().filter(|b| drawn_by_editor(&b.language)) {
                             Some(block) => {
                                 let view = self.block_view(&path, block);
@@ -996,11 +933,9 @@ impl Samar {
         let homepage = workspace.homepage_note();
         // Starší vault bez volby: vyplněná `homepage` znamená vybranou poznámku (zpětná
         // kompatibilita), jinak plocha Domů.
-        let choice = match (source, homepage.is_some()) {
-            (samar_core::settings::Source::Default, true) => "note".to_owned(),
-            _ => value.as_text(),
-        };
-        match choice.as_str() {
+        let value = value.as_text();
+        let explicit = source != samar_core::settings::Source::Default;
+        match samar_settings::startup_choice(&value, explicit, homepage.is_some()) {
             "last" => {
                 if !restored {
                     match workspace.recent().first().cloned() {
@@ -1029,16 +964,6 @@ impl Samar {
 
 /// Klíč poznámky pro volbu „Při spuštění otevřít: Vybranou…“.
 pub(crate) const HOMEPAGE_KEY: &str = "homepage";
-
-/// Cesta poznámky z volby widgetu: `.md` se smí vynechat.
-pub(crate) fn note_path(note: &str) -> String {
-    let note = note.trim().trim_start_matches('/');
-    if note.to_lowercase().ends_with(".md") {
-        note.to_owned()
-    } else {
-        format!("{note}.md")
-    }
-}
 
 /// Místní datum z času v nanosekundách od epochy Unixu.
 pub(crate) fn local_date(mtime_ns: i64) -> NaiveDate {
@@ -1077,36 +1002,5 @@ mod tests {
             dragged(origin, Grab::Resize(Corner::BottomLeft), -9, -9),
             Rect::new(0, 2, 8, 1)
         );
-    }
-
-    #[test]
-    fn blocks_are_found_by_their_order() {
-        let text = "# A\n\n```mermaid\ngraph TD\nA-->B\n```\n\ntext\n\n```tasks\nnot done\n```\n";
-        assert_eq!(
-            find_block(text, 1),
-            Some(BlockSource {
-                language: "mermaid".into(),
-                source: "graph TD\nA-->B".into()
-            })
-        );
-        assert_eq!(
-            find_block(text, 2).map(|b| b.language),
-            Some("tasks".into())
-        );
-        assert_eq!(find_block(text, 3), None);
-        assert_eq!(find_block(text, 0), None);
-    }
-
-    #[test]
-    fn quick_notes_go_on_a_new_line() {
-        assert_eq!(appended("", "ahoj"), "ahoj\n");
-        assert_eq!(appended("a", "b\n\n"), "a\nb\n");
-        assert_eq!(appended("a\n", "b"), "a\nb\n");
-    }
-
-    #[test]
-    fn note_options_may_leave_out_the_extension() {
-        assert_eq!(note_path("Projekty/Samar"), "Projekty/Samar.md");
-        assert_eq!(note_path("/README.md"), "README.md");
     }
 }

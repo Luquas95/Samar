@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,6 +35,7 @@ import io.github.luquas95.samar.core.OrphanHistory
 import io.github.luquas95.samar.core.TrashItem
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.SamarAlertDialog
 import io.github.luquas95.samar.ui.theme.SkinSpot
 import kotlinx.coroutines.launch
 
@@ -234,7 +234,7 @@ private fun TrashConfirmDialog(confirm: TrashConfirm?, onConfirm: () -> Unit, on
             TrashConfirm.EmptyAll ->
                 stringResource(R.string.maintenance_confirm_empty_title) to stringResource(R.string.maintenance_confirm_empty_text)
         }
-    AlertDialog(
+    SamarAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(text) },
