@@ -3,7 +3,9 @@
 <resources>
     <string name="search_title_quick_switch">Rychlé otevření</string>
     <string name="search_title_search">Hledání</string>
-    <string name="search_title_tags">Tagy</string>
+    <!-- Záložky obrazovky Hledání -->
+    <string name="search_tab_text">Text</string>
+    <string name="search_tab_tags">Tagy</string>
 
     <!-- Společné -->
     <string name="search_loading">Načítá se…</string>
@@ -114,8 +116,8 @@
     <string name="search_tags_all">Všechny tagy</string>
     <string name="search_tags_expanded">rozbaleno</string>
     <string name="search_tags_collapsed">sbaleno</string>
+    <string name="search_tags_show_query">Zobrazit tag #%1$s</string>
     <string name="search_action_show_tag">Ukázat poznámky s tagem %1$s</string>
     <string name="search_action_expand_tag">Rozbalit %1$s</string>
     <string name="search_action_collapse_tag">Sbalit %1$s</string>
-    <string name="search_module_tags">Tagy</string>
 </resources>

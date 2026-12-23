@@ -1,5 +1,6 @@
 package io.github.luquas95.samar.ui.navigation
 
+import androidx.annotation.Keep
 import kotlinx.serialization.Serializable
 
 /**
@@ -25,14 +26,19 @@ sealed interface Route {
 
     @Serializable data object QuickSwitch : Route
 
-    /** Fulltext; [query] = rovnou hledat (např. „Zobrazit všechny“ z widgetu Hledání na ploše). */
-    @Serializable data class Search(val query: String? = null) : Route
+    /**
+     * Hledání se záložkami Text a Tagy (nález HLE-2, issue #289). [query] = rovnou hledat (např.
+     * „Zobrazit všechny“ z widgetu Hledání na ploše), [tab] = otevřená záložka, [tag] = tag, jehož
+     * poznámky se mají na záložce Tagy rovnou ukázat (klepnutí na tag v editoru).
+     */
+    @Serializable data class Search(
+        val query: String? = null,
+        val tab: SearchTab = SearchTab.TEXT,
+        val tag: String? = null,
+    ) : Route
 
     /** Zpětné a odchozí odkazy poznámky. */
     @Serializable data class Links(val path: String) : Route
-
-    /** Tagy; [tag] = rovnou otevřít poznámky s tagem. */
-    @Serializable data class Tags(val tag: String? = null) : Route
 
     // Balík D (ui/tasks)
 
@@ -68,4 +74,15 @@ sealed interface Route {
 
     /** Paleta příkazů; [path] = poznámka otevřená v editoru (příkazy poznámky), jinak jen obecné. */
     @Serializable data class Palette(val path: String? = null) : Route
+}
+
+/** Záložka obrazovky Hledání ([Route.Search]); [Keep], aby serializátor přežil minifikaci. */
+@Keep
+@Serializable
+enum class SearchTab {
+    /** Fulltext s historií dotazů. */
+    TEXT,
+
+    /** Strom tagů a poznámky vybraného tagu (modul Tagy). */
+    TAGS,
 }

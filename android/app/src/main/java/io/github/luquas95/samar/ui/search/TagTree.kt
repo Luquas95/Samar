@@ -84,3 +84,27 @@ fun ancestorsOf(tag: String): List<String> {
     val parts = normalizeTag(tag).split('/').filter { it.isNotEmpty() }
     return (1 until parts.size).map { parts.subList(0, it).joinToString("/") }
 }
+
+/**
+ * Tag z dotazu hledání, který začíná `#` (`#projekt/samar` → `projekt/samar`), pro řádek
+ * „Zobrazit tag“ nad výsledky. Bez `#`, s mezerou uvnitř nebo jen `#` vrátí `null`.
+ */
+fun tagOfQuery(query: String): String? {
+    val trimmed = query.trim()
+    if (!trimmed.startsWith('#')) return null
+    return normalizeTag(trimmed).takeIf { tag -> tag.isNotEmpty() && tag.none { it.isWhitespace() } }
+}
+
+/**
+ * Jméno tagu [tag] tak, jak je ve vaultu (bez ohledu na velikost písmen), včetně rodiče, který
+ * sám jako tag není (`osobní` u `osobní/zdraví`); `null`, když takový tag není.
+ */
+fun findTag(tags: List<TagCount>, tag: String): String? {
+    val wanted = normalizeTag(tag)
+    if (wanted.isEmpty()) return null
+    return tags
+        .asSequence()
+        .map { normalizeTag(it.name) }
+        .flatMap { sequenceOf(it) + ancestorsOf(it) }
+        .firstOrNull { it.equals(wanted, ignoreCase = true) }
+}
