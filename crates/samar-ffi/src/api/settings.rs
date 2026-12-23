@@ -162,7 +162,10 @@ pub fn settings_schema(state: &VaultState) -> SettingsSchemaDto {
                 key: setting.key.to_owned(),
                 section: setting.section.to_owned(),
                 label: setting.label.to_owned(),
-                description: setting.description.to_owned(),
+                // Dotykové zařízení: popis bez myši a touchpadu (jediné místo v `samar-settings`).
+                description: samar_settings::touch_description(setting.key)
+                    .unwrap_or(setting.description)
+                    .to_owned(),
                 kind: kind.to_owned(),
                 min,
                 max,

@@ -718,3 +718,144 @@ pub struct MentionDto {
     pub line: usize,
     pub snippet: String,
 }
+
+/// `dashboardRead()`, `dashboardEdit()`: plocha (ADR 0058).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DashboardDto {
+    /// Název souboru bez přípony (`home`).
+    pub name: String,
+    /// Název plochy ze souboru („Domů“).
+    pub title: String,
+    /// Stav souboru: `missing` (výchozí plocha, soubor vznikne první úpravou), `loaded`,
+    /// `corrupt` (ukazuje se výchozí plocha, důvod v `error`).
+    pub file: String,
+    pub error: Option<String>,
+    /// Cesta odložené kopie poškozeného souboru (od kořene vaultu), když ji tato úprava vytvořila.
+    pub backup: Option<String>,
+    /// Pořadí widgetu přidaného touto úpravou.
+    pub added: Option<usize>,
+    /// Počet sloupců mřížky (12).
+    pub columns: u16,
+    /// Nejvyšší výška widgetu v řádcích.
+    pub max_rows: u16,
+    /// Nejvíc widgetů na ploše (200).
+    pub max_widgets: usize,
+    /// Plocha je plná, další widget nejde přidat.
+    pub full: bool,
+    /// Počet řádků, které plocha zabírá.
+    pub rows: u16,
+    /// Pořadí čtení (po řádcích, pak sloupcích): pořadí dlaždic pod sebou na telefonu.
+    pub order: Vec<usize>,
+    pub widgets: Vec<DashboardWidgetDto>,
+    /// Druhy widgetů pro nabídku „Přidat widget“ v pořadí počítače.
+    pub kinds: Vec<WidgetKindDto>,
+    /// Dotaz na dnešní úkoly (souhrn v hlavičce).
+    pub today_query: String,
+}
+
+/// Widget plochy.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DashboardWidgetDto {
+    /// Pořadí v souboru (argument úprav).
+    pub index: usize,
+    /// Druh ze souboru (`tasks`…); neznámý zůstane, jak byl.
+    pub kind: String,
+    /// Druh zná tato verze.
+    pub known: bool,
+    /// Titulek dlaždice podle druhu a voleb (jazyk bloku doplní aplikace).
+    pub title: String,
+    /// Modul, bez kterého widget nemá smysl.
+    pub module: Option<String>,
+    /// Modul widgetu je zapnutý (vždy `true` bez modulu).
+    pub enabled: bool,
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+    pub min_w: u16,
+    pub min_h: u16,
+    /// Volby widgetu (`[widget.options]`) jako objekt.
+    pub options: serde_json::Value,
+    /// Cesta poznámky z volby `note` (s `.md`), když je vyplněná.
+    pub note_path: Option<String>,
+    /// Dotaz `tasks` widgetu Úkoly (jen u něj).
+    pub task_query: Option<String>,
+    /// Pořadí widgetu před touto úpravou (`None` = přidaný nebo po „Vrátit výchozí“). Uložená
+    /// plocha se v souboru řadí podle polohy, takže se pořadí po úpravě mění; aplikace podle
+    /// toho přenese stav dlaždic (načtená data, rozepsaný text).
+    pub before: Option<usize>,
+}
+
+/// Druh widgetu v nabídce „Přidat widget“.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetKindDto {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub module: Option<String>,
+    /// Modul je zapnutý (vypnutý modul widget nenabízí).
+    pub enabled: bool,
+    pub w: u16,
+    pub h: u16,
+    pub min_w: u16,
+    pub min_h: u16,
+}
+
+/// Nedávná poznámka (`recentNotes()`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentNoteDto {
+    pub path: String,
+    pub title: String,
+    /// Složka (cesta od kořene, `""` = kořen).
+    pub folder: String,
+    /// Čas změny souboru v milisekundách od epochy Unixu.
+    pub mtime_ms: i64,
+}
+
+/// Úryvek poznámky (`noteExcerpt()`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteExcerptDto {
+    pub path: String,
+    pub title: String,
+    /// Oddíl z odkazu se nenašel, řádky jsou z celé poznámky.
+    pub fragment_missing: bool,
+    /// Poznámka (nebo oddíl) nemá žádný text.
+    pub empty: bool,
+    /// Řádky náhledu bez značek Markdownu (nejvýš 14, pak „…“).
+    pub lines: Vec<ExcerptLineDto>,
+}
+
+/// Řádek úryvku.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ExcerptLineDto {
+    pub text: String,
+    /// Nadpis nebo záhlaví tabulky.
+    pub bold: bool,
+}
+
+/// Blok kódu z poznámky (`noteBlock()`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeBlockDto {
+    pub path: String,
+    /// Jazyk za plotem (`mermaid`, `tasks`…), `""` bez jazyka.
+    pub language: String,
+    pub source: String,
+}
+
+/// `startupPage()`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupPageDto {
+    /// `home`, `last`, `daily`, `note`.
+    pub choice: String,
+    /// Volba je výslovně nastavená v `config.toml`.
+    pub explicit: bool,
+    /// Vybraná poznámka (`homepage`), jen když existuje.
+    pub homepage: Option<String>,
+}
