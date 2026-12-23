@@ -5,6 +5,8 @@ import io.github.luquas95.samar.core.Dashboard
 import io.github.luquas95.samar.core.DashboardOp
 import io.github.luquas95.samar.core.DashboardWidget
 import io.github.luquas95.samar.core.ErrorCode
+import io.github.luquas95.samar.core.GraphNode
+import io.github.luquas95.samar.core.LocalGraph
 import io.github.luquas95.samar.core.ModuleInfo
 import io.github.luquas95.samar.core.ModuleToggleResult
 import io.github.luquas95.samar.core.NoteExcerpt
@@ -75,6 +77,27 @@ private class FakeHomeBackend(var board: Dashboard) : HomeBackend {
         appended += path to text
         return path
     }
+
+    /** Dotazy na graf (střed, hloubka) a naposledy otevřená poznámka. */
+    val graphs = mutableListOf<Pair<String, Int>>()
+    var lastOpened: String? = "Smazaná.md"
+
+    override suspend fun localGraph(center: String, depth: Int): LocalGraph {
+        graphs += center to depth
+        if (center == "Smazaná.md") return LocalGraph(center = center, title = "Smazaná", found = false)
+        val path = center.ifEmpty { "Projekty/Úvod.md" }
+        return LocalGraph(
+            center = path,
+            title = path.substringAfterLast('/').removeSuffix(".md"),
+            found = true,
+            depth = depth,
+            nodes = listOf(GraphNode(path, "Úvod", center = true), GraphNode("a.md", "a", x = 1f, distance = 1)),
+            edges = listOf(listOf(0, 1)),
+            total = 2,
+        )
+    }
+
+    override suspend fun lastOpenedNote(): String? = lastOpened
 
     override suspend fun modules(): List<ModuleInfo> = listOf(ModuleInfo("graph", "Graf", enabled = false))
 
@@ -152,7 +175,29 @@ class HomeViewModelTest {
             assertEquals(WidgetContent.Unknown, content[4])
             assertEquals(WidgetContent.Note("Chybí.md", null), content[5])
             assertTrue((content[6] as WidgetContent.Block).missingNote)
-            assertEquals(WidgetContent.NotOnAndroid, content[7])
+            // Graf bez výběru: naposledy otevřená poznámka je smazaná, takže naposledy upravená (jádro).
+            val graph = (content[7] as WidgetContent.Graph).graph
+            assertEquals("Projekty/Úvod.md", graph.center)
+            assertEquals(listOf("Smazaná.md" to 1, "" to 1), backend.graphs)
+            // Graf vypnutého modulu se nepočítá (dlaždice nabídne zapnutí).
+            assertEquals(2, backend.graphs.size)
+        }
+
+    @Test
+    fun graphUsesTheChosenNoteOrTheLastOpenedOne() =
+        runTest(main.dispatcher) {
+            backend.lastOpened = "Deník/Včera.md"
+            backend.board =
+                board.copy(
+                    order = listOf(0, 1),
+                    widgets = listOf(widget(0, "graph", 0, mapOf("note" to "Projekty/Web")).copy(options = buildJsonObject { put("note", "Projekty/Web"); put("depth", 7) }), widget(1, "graph", 2)),
+                )
+            val vm = viewModel()
+            advanceUntilIdle()
+            assertEquals(listOf("Projekty/Web.md" to 3, "Deník/Včera.md" to 1), backend.graphs)
+            val content = vm.uiState.value.content
+            assertEquals("Projekty/Web.md", (content[0] as WidgetContent.Graph).graph.center)
+            assertEquals("Deník/Včera.md", (content[1] as WidgetContent.Graph).graph.center)
         }
 
     @Test

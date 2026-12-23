@@ -69,7 +69,6 @@
     <string name="home_enable_module">Zapnout modul</string>
     <string name="home_enable_module_hint">Zapnout modul %1$s</string>
     <string name="home_unknown">Tento druh widgetu zná jiná verze Samaru. V souboru plochy zůstane beze změny.</string>
-    <string name="home_not_on_android">Na Androidu zatím není. Widget zůstane v rozložení plochy a na počítači se ukáže.</string>
     <string name="home_daily_empty">Dnešní poznámka je zatím prázdná.</string>
     <string name="home_daily_missing">Dnešní poznámka ještě není.</string>
     <string name="home_daily_open">Otevřít a psát</string>
@@ -105,6 +104,22 @@
     <string name="home_calendar_day">%1$d. %2$s, otevřít denní poznámku</string>
     <string name="home_calendar_has_note">má denní poznámku</string>
     <string name="home_calendar_today">dnes</string>
+    <string name="home_graph_title">Graf · %1$s</string>
+    <string name="home_graph_pick">Vyberte poznámku ozubeným kolem (bez výběru naposledy otevřená).</string>
+    <string name="home_graph_empty">Okolí poznámky se načítá, nebo poznámka nemá odkazy.</string>
+    <string name="home_graph_description">Graf okolí poznámky %1$s</string>
+    <plurals name="home_graph_truncated">
+        <item quantity="one">Ukazuji %1$d z %2$d poznámky</item>
+        <item quantity="few">Ukazuji %1$d z %2$d poznámek</item>
+        <item quantity="many">Ukazuji %1$d z %2$d poznámky</item>
+        <item quantity="other">Ukazuji %1$d z %2$d poznámek</item>
+    </plurals>
+    <plurals name="home_graph_notes">
+        <item quantity="one">%1$d poznámka</item>
+        <item quantity="few">%1$d poznámky</item>
+        <item quantity="many">%1$d poznámky</item>
+        <item quantity="other">%1$d poznámek</item>
+    </plurals>
 
     <!-- Nastavení widgetu -->
     <string name="home_settings_title">Nastavení: %1$s</string>

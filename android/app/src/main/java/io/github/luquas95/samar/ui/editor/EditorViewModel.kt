@@ -1360,7 +1360,7 @@ class EditorViewModel(
 
         /** Téma diagramů do první kompozice (AMOLED); obrazovka ho hned nastaví podle palety. */
         val DEFAULT_DIAGRAM_THEME =
-            DiagramTheme(dark = true, background = 0xFF000000.toInt(), text = DEFAULT_READING_COLOR, muted = 0xFF007700.toInt(), accent = 0xFF00FF00.toInt())
+            DiagramTheme(dark = true, background = 0xFF000000.toInt(), text = DEFAULT_READING_COLOR, muted = 0xFF008F00.toInt(), accent = 0xFF00FF00.toInt())
         const val HIGHLIGHT_DEBOUNCE_MS = 150L
         const val HIGHLIGHT_MAX_WAIT_MS = 600L
         const val LARGE_HIGHLIGHT_DEBOUNCE_MS = 600L
