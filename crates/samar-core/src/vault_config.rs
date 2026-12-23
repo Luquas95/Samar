@@ -225,12 +225,11 @@ impl Period {
     }
 
     /// První den období, do kterého patří `date` (týden začíná pondělím).
-    pub fn start(self, date: chrono::NaiveDate) -> chrono::NaiveDate {
-        use chrono::Datelike;
+    pub fn start(self, date: jiff::civil::Date) -> jiff::civil::Date {
         match self {
             Self::Day => date,
-            Self::Week => date.week(chrono::Weekday::Mon).first_day(),
-            Self::Month => date.with_day(1).unwrap_or(date),
+            Self::Week => crate::date::monday(date),
+            Self::Month => date.first_of_month(),
         }
     }
 }
@@ -1367,7 +1366,7 @@ mod tests {
 
     #[test]
     fn periods_start_on_the_day_monday_and_first_of_the_month() {
-        let date = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let date = |y, m, d| jiff::civil::Date::new(y, m, d).unwrap();
         let day = date(2026, 11, 12);
         assert_eq!(Period::Day.start(day), day);
         assert_eq!(Period::Week.start(day), date(2026, 11, 9));

@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use samar_template::{Context, Question, questions, render};
 
 fn template(name: &str) -> String {
@@ -18,10 +18,7 @@ fn template(name: &str) -> String {
 fn context(path: &str) -> Context {
     Context {
         path: path.to_owned(),
-        now: NaiveDate::from_ymd_opt(2026, 12, 17)
-            .unwrap()
-            .and_hms_opt(9, 5, 0)
-            .unwrap(),
+        now: jiff::civil::date(2026, 12, 17).at(9, 5, 0, 0),
     }
 }
 
@@ -129,10 +126,7 @@ fn project_template_asks_and_fills_title_folder_answers_and_script() {
     }
     // Skript doplní termín za týden (datum ve formátu YYYY-MM-DD).
     let due = out.split("📅 ").nth(1).unwrap().trim();
-    assert!(
-        NaiveDate::parse_from_str(due, "%Y-%m-%d").is_ok(),
-        "{due:?}"
-    );
+    assert!(Date::strptime("%Y-%m-%d", due).is_ok(), "{due:?}");
 }
 
 #[test]

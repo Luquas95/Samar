@@ -237,7 +237,7 @@ impl Samar {
                 interval: std::time::Duration::ZERO,
                 ..workspace.history_settings()
             };
-            let now = chrono::Local::now().naive_local();
+            let now = crate::clock::now();
             let _ =
                 samar_core::history::record(workspace.vault(), path, None, &disk, now, settings);
         }
@@ -261,7 +261,7 @@ impl Samar {
                     interval: std::time::Duration::ZERO,
                     ..workspace.history_settings()
                 };
-                let now = chrono::Local::now().naive_local();
+                let now = crate::clock::now();
                 let _ = samar_core::history::record(vault, path, None, &text, now, settings);
             }
             samar_core::rescue::clear(vault, path);

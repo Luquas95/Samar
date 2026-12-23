@@ -3,7 +3,8 @@
 //! `every month on the last`, `every month on the 2nd Tuesday`, `every year on January 5`,
 //! s volitelným `when done` (počítá se od data dokončení, ne od termínu).
 
-use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
+use jiff::Span;
+use jiff::civil::{Date, Weekday};
 
 /// Pravidlo opakování.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,36 +93,34 @@ impl Recurrence {
     }
 
     /// Další výskyt po datu `base`.
-    pub fn next(&self, base: NaiveDate) -> Option<NaiveDate> {
+    pub fn next(&self, base: Date) -> Option<Date> {
         let every = self.every;
         match &self.unit {
-            Unit::Day => base.checked_add_days(Days::new(u64::from(every))),
+            Unit::Day => add_days(base, i64::from(every)),
             Unit::Weekday => {
-                let mut day = base.succ_opt()?;
-                while matches!(day.weekday(), Weekday::Sat | Weekday::Sun) {
-                    day = day.succ_opt()?;
+                let mut day = base.tomorrow().ok()?;
+                while matches!(day.weekday(), Weekday::Saturday | Weekday::Sunday) {
+                    day = day.tomorrow().ok()?;
                 }
                 Some(day)
             }
-            Unit::Week(days) if days.is_empty() => {
-                base.checked_add_days(Days::new(7 * u64::from(every)))
-            }
+            Unit::Week(days) if days.is_empty() => add_days(base, 7 * i64::from(every)),
             Unit::Week(days) => {
-                let monday = base.week(Weekday::Mon).first_day();
-                let in_week = |start: NaiveDate, after: Option<NaiveDate>| {
+                let monday = add_days(base, -i64::from(base.weekday().to_monday_zero_offset()))?;
+                let in_week = |start: Date, after: Option<Date>| {
                     (0..7)
-                        .filter_map(|n| start.checked_add_days(Days::new(n)))
+                        .filter_map(|n| add_days(start, n))
                         .find(|d| days.contains(&d.weekday()) && after.is_none_or(|a| *d > a))
                 };
                 in_week(monday, Some(base)).or_else(|| {
-                    let next = monday.checked_add_days(Days::new(7 * u64::from(every)))?;
+                    let next = add_days(monday, 7 * i64::from(every))?;
                     in_week(next, None)
                 })
             }
             Unit::Month(day) => {
-                let first = base.with_day(1)?;
-                let candidate = |month_start: NaiveDate| match day {
-                    MonthDay::Same => clamp_day(month_start, base.day()),
+                let first = base.first_of_month();
+                let candidate = |month_start: Date| match day {
+                    MonthDay::Same => clamp_day(month_start, base.day().unsigned_abs().into()),
                     MonthDay::Day(n) => clamp_day(month_start, *n),
                     MonthDay::Last => last_day(month_start),
                     MonthDay::Weekday(nth, weekday) => nth_weekday(month_start, *nth, *weekday),
@@ -135,51 +134,60 @@ impl Recurrence {
                 let mut month = first;
                 // Měsíc bez pátého úterý se přeskočí.
                 for _ in 0..12 {
-                    month = month.checked_add_months(Months::new(every))?;
+                    month = add_months(month, i64::from(every))?;
                     if let Some(found) = candidate(month) {
                         return Some(found);
                     }
                 }
                 None
             }
-            Unit::Year(None) => base.checked_add_months(Months::new(12 * every)),
+            Unit::Year(None) => add_months(base, 12 * i64::from(every)),
             Unit::Year(Some((month, day))) => {
-                let in_year = |year: i32| {
-                    NaiveDate::from_ymd_opt(year, *month, 1).and_then(|m| clamp_day(m, *day))
+                let in_year = |year: i64| {
+                    let year = i16::try_from(year).ok()?;
+                    let month = i8::try_from(*month).ok()?;
+                    Date::new(year, month, 1)
+                        .ok()
+                        .and_then(|m| clamp_day(m, *day))
                 };
-                match in_year(base.year()) {
+                match in_year(base.year().into()) {
                     Some(this) if this > base => Some(this),
-                    _ => in_year(base.year() + i32::try_from(every).ok()?),
+                    _ => in_year(i64::from(base.year()) + i64::from(every)),
                 }
             }
         }
     }
 }
 
-fn clamp_day(month_start: NaiveDate, day: u32) -> Option<NaiveDate> {
-    let last = last_day(month_start)?;
-    month_start.with_day(day.min(last.day()))
+/// Posun o dny; `None` mimo rozsah dat.
+fn add_days(date: Date, days: i64) -> Option<Date> {
+    date.checked_add(Span::new().try_days(days).ok()?).ok()
 }
 
-fn last_day(month_start: NaiveDate) -> Option<NaiveDate> {
-    month_start.checked_add_months(Months::new(1))?.pred_opt()
+/// Posun o měsíce; den za koncem cílového měsíce se zkrátí na poslední den (31. 1. + 1 = 28. 2.).
+fn add_months(date: Date, months: i64) -> Option<Date> {
+    date.checked_add(Span::new().try_months(months).ok()?).ok()
 }
 
-fn nth_weekday(month_start: NaiveDate, nth: Option<u32>, weekday: Weekday) -> Option<NaiveDate> {
+fn clamp_day(month_start: Date, day: u32) -> Option<Date> {
+    let last = month_start.days_in_month().unsigned_abs();
+    let day = i8::try_from(day.min(u32::from(last))).ok()?;
+    month_start.with().day(day).build().ok()
+}
+
+fn last_day(month_start: Date) -> Option<Date> {
+    Some(month_start.last_of_month())
+}
+
+fn nth_weekday(month_start: Date, nth: Option<u32>, weekday: Weekday) -> Option<Date> {
     match nth {
-        Some(n) => {
-            let found = NaiveDate::from_weekday_of_month_opt(
-                month_start.year(),
-                month_start.month(),
-                weekday,
-                u8::try_from(n).ok()?,
-            )?;
-            Some(found)
-        }
+        Some(n) => month_start
+            .nth_weekday_of_month(i8::try_from(n).ok().filter(|n| *n > 0)?, weekday)
+            .ok(),
         None => {
             let mut day = last_day(month_start)?;
             while day.weekday() != weekday {
-                day = day.pred_opt()?;
+                day = day.yesterday().ok()?;
             }
             Some(day)
         }
@@ -188,13 +196,13 @@ fn nth_weekday(month_start: NaiveDate, nth: Option<u32>, weekday: Weekday) -> Op
 
 fn weekday(word: &str) -> Option<Weekday> {
     Some(match word.get(..3)? {
-        "mon" => Weekday::Mon,
-        "tue" => Weekday::Tue,
-        "wed" => Weekday::Wed,
-        "thu" => Weekday::Thu,
-        "fri" => Weekday::Fri,
-        "sat" => Weekday::Sat,
-        "sun" => Weekday::Sun,
+        "mon" => Weekday::Monday,
+        "tue" => Weekday::Tuesday,
+        "wed" => Weekday::Wednesday,
+        "thu" => Weekday::Thursday,
+        "fri" => Weekday::Friday,
+        "sat" => Weekday::Saturday,
+        "sun" => Weekday::Sunday,
         _ => return None,
     })
 }

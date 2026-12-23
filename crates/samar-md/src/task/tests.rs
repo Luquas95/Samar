@@ -1,9 +1,9 @@
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use super::*;
 
-fn date(text: &str) -> NaiveDate {
-    NaiveDate::parse_from_str(text, "%Y-%m-%d").expect("datum")
+fn date(text: &str) -> Date {
+    Date::strptime("%Y-%m-%d", text).expect("datum")
 }
 
 fn next(rule: &str, from: &str) -> String {
@@ -11,7 +11,7 @@ fn next(rule: &str, from: &str) -> String {
         .unwrap_or_else(|| panic!("pravidlo {rule}"))
         .next(date(from))
         .expect("další výskyt")
-        .format("%Y-%m-%d")
+        .strftime("%Y-%m-%d")
         .to_string()
 }
 
@@ -67,6 +67,30 @@ fn monthly_and_yearly_days() {
     );
     assert_eq!(next("every year on January 5", "2026-11-11"), "2027-01-05");
     assert_eq!(next("every year on Dec 24th", "2026-11-11"), "2026-12-24");
+}
+
+#[test]
+fn recurrences_at_month_and_year_ends() {
+    // Listopad ani prosinec 2026 pátý pátek nemají, leden 2027 ano.
+    assert_eq!(
+        next("every month on the 5th Friday", "2026-11-11"),
+        "2027-01-29"
+    );
+    assert_eq!(next("every month on the 31st", "2026-01-31"), "2026-02-28");
+    assert_eq!(next("every year on Feb 29", "2026-03-01"), "2027-02-28");
+    assert_eq!(next("every week on Monday", "2026-12-31"), "2027-01-04");
+    assert_eq!(next("every 12 months", "2028-02-29"), "2029-02-28");
+    // Mimo rozsah dat žádný další výskyt (a žádná panika).
+    let far = Recurrence::parse("every 4000000000 days").expect("pravidlo");
+    assert_eq!(far.next(date("2026-11-11")), None);
+    let far = Recurrence::parse("every 4000000000 years").expect("pravidlo");
+    assert_eq!(far.next(date("2026-11-11")), None);
+    let mut fields = TaskFields {
+        due: Some("2026-11-20".into()),
+        ..TaskFields::default()
+    };
+    assert_eq!(fields.postpone(u64::MAX, date("2026-11-11")), None);
+    assert_eq!(fields.due.as_deref(), Some("2026-11-20"));
 }
 
 #[test]

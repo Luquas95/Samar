@@ -15,7 +15,7 @@ crate-type = ["cdylib", "rlib"]
 workspace = true
 
 [dependencies]
-chrono = { version = "0.4.45", default-features = false, features = ["alloc"] }
+jiff = { version = "1.1.0", default-features = false, features = ["alloc"] }
 # Stejná verze jako v Cargo.lock (ADR 0051: ruční vazby přes `jni`, ne UniFFI).
 jni = "0.22.4"
 samar-core.workspace = true

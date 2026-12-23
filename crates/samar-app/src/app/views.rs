@@ -4,11 +4,12 @@
 //! přímo do poznámek (`Workspace::edit_task_in_file`) a pohled se obnoví po přeindexování.
 //! Karty jde přetáhnout: v kanbanu se změní stav, tag nebo nadpis, v kalendáři termín.
 
-use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
 use iced::widget::{
     Space, button, checkbox, column, container, mouse_area, row, scrollable, text, text_input,
 };
 use iced::{Element, Length};
+use jiff::civil::Date;
+use samar_core::date::{add_days, add_months, monday};
 use samar_index::IndexedTask;
 use samar_md::StatusKind;
 use samar_query::tasks::{Context, TaskQuery, stem_of, tags_of};
@@ -85,7 +86,7 @@ pub(crate) enum DropTarget {
     /// Sloupec tagu (`None` = bez tagu).
     Tag(Option<String>),
     Heading(String),
-    Day(NaiveDate),
+    Day(Date),
 }
 
 /// Přetahovaná karta: úkol a sloupec, ze kterého jde.
@@ -125,7 +126,7 @@ pub(crate) struct Views {
     kanban_by: KanbanBy,
     calendar: CalendarMode,
     /// Den, podle kterého se ukazuje měsíc nebo týden kalendáře.
-    anchor: NaiveDate,
+    anchor: Date,
     dragged: Option<Dragged>,
     hover: Option<DropTarget>,
 }
@@ -144,7 +145,7 @@ impl Default for Views {
             filter: "not done".to_owned(),
             kanban_by: KanbanBy::default(),
             calendar: CalendarMode::default(),
-            anchor: chrono::Local::now().date_naive(),
+            anchor: crate::clock::today(),
             dragged: None,
             hover: None,
         }
@@ -153,12 +154,12 @@ impl Default for Views {
 
 const DATE_FORMAT: &str = "%Y-%m-%d";
 
-fn date(value: Option<&str>) -> Option<NaiveDate> {
-    NaiveDate::parse_from_str(value?, DATE_FORMAT).ok()
+fn date(value: Option<&str>) -> Option<Date> {
+    Date::strptime(DATE_FORMAT, value?).ok()
 }
 
 /// Datum úkolu pro kalendář a agendu: termín, jinak naplánování, jinak začátek.
-fn task_date(task: &IndexedTask) -> Option<NaiveDate> {
+fn task_date(task: &IndexedTask) -> Option<Date> {
     date(task.due.as_deref())
         .or_else(|| date(task.scheduled.as_deref()))
         .or_else(|| date(task.start.as_deref()))
@@ -166,7 +167,7 @@ fn task_date(task: &IndexedTask) -> Option<NaiveDate> {
 
 /// Den úkolu v agendě: termín, jinak naplánování; naplánovaný úkol v minulosti patří na dnešek
 /// (po termínu je jen úkol s termínem). Začátek do agendy nepatří.
-fn agenda_date(task: &IndexedTask, today: NaiveDate) -> Option<NaiveDate> {
+fn agenda_date(task: &IndexedTask, today: Date) -> Option<Date> {
     date(task.due.as_deref()).or_else(|| date(task.scheduled.as_deref()).map(|d| d.max(today)))
 }
 
@@ -213,26 +214,12 @@ impl Samar {
             ViewMessage::Filter(filter) => views.filter = filter,
             ViewMessage::KanbanBy(by) => views.kanban_by = by,
             ViewMessage::CalendarMode(mode) => views.calendar = mode,
-            ViewMessage::CalendarShift(0) => views.anchor = chrono::Local::now().date_naive(),
+            ViewMessage::CalendarShift(0) => views.anchor = crate::clock::today(),
             ViewMessage::CalendarShift(delta) => {
                 let anchor = views.anchor;
                 views.anchor = match views.calendar {
-                    CalendarMode::Month => {
-                        let months = Months::new(delta.unsigned_abs());
-                        if delta < 0 {
-                            anchor.checked_sub_months(months)
-                        } else {
-                            anchor.checked_add_months(months)
-                        }
-                    }
-                    CalendarMode::Week => {
-                        let days = Days::new(7 * u64::from(delta.unsigned_abs()));
-                        if delta < 0 {
-                            anchor.checked_sub_days(days)
-                        } else {
-                            anchor.checked_add_days(days)
-                        }
-                    }
+                    CalendarMode::Month => add_months(anchor, i64::from(delta)),
+                    CalendarMode::Week => add_days(anchor, 7 * i64::from(delta)),
                 }
                 .unwrap_or(anchor);
             }
@@ -270,7 +257,7 @@ impl Samar {
             return true;
         };
         let settings = self.editor.tasks().clone();
-        let today = chrono::Local::now().date_naive();
+        let today = crate::clock::today();
         let (path, line, text) = (&dragged.path, dragged.line, &dragged.text);
         let result = match &target {
             DropTarget::Status(symbol) => {
@@ -299,7 +286,7 @@ impl Samar {
             DropTarget::Day(day) => {
                 workspace.edit_task_in_file(path, line, text, &mut self.editor, |body| {
                     samar_md::edit_task_line(body, |fields| {
-                        fields.due = Some(day.format(DATE_FORMAT).to_string());
+                        fields.due = Some(day.strftime(DATE_FORMAT).to_string());
                         true
                     })
                 })
@@ -313,7 +300,7 @@ impl Samar {
     fn filtered_tasks(&self) -> Result<Vec<&IndexedTask>, String> {
         let settings = self.editor.tasks();
         let context = Context {
-            today: chrono::Local::now().date_naive(),
+            today: crate::clock::today(),
             file: None,
             statuses: &settings.statuses,
         };
@@ -568,7 +555,7 @@ impl Samar {
         let colors = &self.theme.colors;
         let settings = self.editor.tasks();
         let context = Context {
-            today: chrono::Local::now().date_naive(),
+            today: crate::clock::today(),
             file: None,
             statuses: &settings.statuses,
         };
@@ -695,24 +682,25 @@ impl Samar {
         let msg = |m: ViewMessage| Message::View(m);
         let mode = self.views.calendar;
         let anchor = self.views.anchor;
-        let today = chrono::Local::now().date_naive();
+        let today = crate::clock::today();
         let (first, weeks) = match mode {
-            CalendarMode::Month => {
-                let month_start = anchor.with_day(1).unwrap_or(anchor);
-                (month_start.week(Weekday::Mon).first_day(), 6)
-            }
-            CalendarMode::Week => (anchor.week(Weekday::Mon).first_day(), 1),
+            CalendarMode::Month => (monday(anchor.first_of_month()), 6),
+            CalendarMode::Week => (monday(anchor), 1),
         };
         let title = match mode {
             CalendarMode::Month => {
-                format!("{} {}", MONTHS[anchor.month0() as usize], anchor.year())
+                format!(
+                    "{} {}",
+                    MONTHS[anchor.month().unsigned_abs() as usize - 1],
+                    anchor.year()
+                )
             }
             CalendarMode::Week => {
-                let last = first.checked_add_days(Days::new(6)).unwrap_or(first);
+                let last = add_days(first, 6).unwrap_or(first);
                 format!(
                     "{} – {}",
-                    first.format("%-d. %-m."),
-                    last.format("%-d. %-m. %Y")
+                    first.strftime("%-d. %-m."),
+                    last.strftime("%-d. %-m. %Y")
                 )
             }
         };
@@ -753,8 +741,8 @@ impl Samar {
         let mut grid = column![names].spacing(4);
         for week in 0..weeks {
             let mut cells = row![].spacing(4).height(Length::Fill);
-            for weekday in 0..7u64 {
-                let Some(day) = first.checked_add_days(Days::new(week * 7 + weekday)) else {
+            for weekday in 0..7 {
+                let Some(day) = add_days(first, week * 7 + weekday) else {
                     continue;
                 };
                 let outside = mode == CalendarMode::Month && day.month() != anchor.month();
@@ -808,10 +796,10 @@ impl Samar {
     fn agenda_view(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
         let statuses = &self.editor.tasks().statuses;
-        let today = chrono::Local::now().date_naive();
-        let tomorrow = today.succ_opt().unwrap_or(today);
-        let week_end = today.checked_add_days(Days::new(7)).unwrap_or(today);
-        let mut open: Vec<(&IndexedTask, NaiveDate)> = self
+        let today = crate::clock::today();
+        let tomorrow = today.tomorrow().unwrap_or(today);
+        let week_end = add_days(today, 7).unwrap_or(today);
+        let mut open: Vec<(&IndexedTask, Date)> = self
             .tasks
             .all
             .iter()
@@ -820,7 +808,7 @@ impl Samar {
             .collect();
         open.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.priority.cmp(&a.0.priority)));
         // Do které sekce den patří: 0 po termínu, 1 dnes, 2 zítra, 3 příštích 7 dní.
-        let section = |day: NaiveDate| match day {
+        let section = |day: Date| match day {
             d if d < today => Some(0),
             d if d == today => Some(1),
             d if d == tomorrow => Some(2),
@@ -956,7 +944,7 @@ mod tests {
         // Po změně souboru se úkoly znovu načtou z indexu (tady ručně).
         app.tasks.all = Arc::new(indexed(&dir, "a.md"));
         let task = app.tasks.all[0].clone();
-        let day = NaiveDate::from_ymd_opt(2026, 12, 1).expect("datum");
+        let day = Date::new(2026, 12, 1).expect("datum");
         drag(&mut app, &task, None, DropTarget::Day(day));
         assert!(read().contains("📅 2026-12-01"), "{}", read());
 
@@ -989,7 +977,7 @@ mod tests {
         assert!(app.filtered_tasks().is_err());
         app.view_message(ViewMessage::Filter("not done; sort by due".into()));
         assert!(app.filtered_tasks().is_ok());
-        app.views.anchor = NaiveDate::from_ymd_opt(2026, 1, 31).expect("datum");
+        app.views.anchor = Date::new(2026, 1, 31).expect("datum");
         app.view_message(ViewMessage::CalendarShift(1));
         assert_eq!(app.views.anchor.to_string(), "2026-02-28");
         app.view_message(ViewMessage::CalendarMode(CalendarMode::Week));
@@ -1012,14 +1000,14 @@ mod tests {
 
     #[test]
     fn agenda_uses_due_then_scheduled_and_ignores_start() {
-        let today = NaiveDate::from_ymd_opt(2026, 11, 12).expect("datum");
+        let today = Date::new(2026, 11, 12).expect("datum");
         let task = |due: Option<&str>, scheduled: Option<&str>, start: Option<&str>| IndexedTask {
             due: due.map(str::to_owned),
             scheduled: scheduled.map(str::to_owned),
             start: start.map(str::to_owned),
             ..indexed_blank()
         };
-        let day = |d: &str| NaiveDate::parse_from_str(d, DATE_FORMAT).ok();
+        let day = |d: &str| Date::strptime(DATE_FORMAT, d).ok();
         assert_eq!(
             agenda_date(&task(Some("2026-11-01"), None, None), today),
             day("2026-11-01")

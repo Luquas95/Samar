@@ -4,9 +4,10 @@
 
 use std::collections::HashSet;
 
-use chrono::{Datelike, Days, Months, NaiveDate, NaiveTime, Weekday};
 use iced::widget::{button, column, container, row, text};
 use iced::{Element, Length, Task};
+use jiff::civil::{Date, Time};
+use samar_core::date::{add_days, add_months, monday};
 use samar_core::{Period, PeriodicNotes};
 
 use super::templates::TemplateTarget;
@@ -18,7 +19,7 @@ const WEEKDAYS: [&str; 7] = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DailyMessage {
     /// Otevře (nebo založí) poznámku období, do kterého patří den.
-    Open(Period, NaiveDate),
+    Open(Period, Date),
     /// Totéž pro dnešek (příkazy `daily-note`, `weekly-note`, `monthly-note`).
     OpenCurrent(Period),
     /// Posun kalendáře o měsíce.
@@ -31,31 +32,31 @@ pub(crate) enum DailyMessage {
 #[derive(Debug, Default)]
 pub(crate) struct Calendar {
     /// První den zobrazeného měsíce (`None` = aktuální měsíc).
-    month: Option<NaiveDate>,
-    days: HashSet<NaiveDate>,
+    month: Option<Date>,
+    days: HashSet<Date>,
     /// Pondělí týdnů s týdenní poznámkou.
-    weeks: HashSet<NaiveDate>,
+    weeks: HashSet<Date>,
     month_note: bool,
 }
 
 /// První den období, do kterého patří `date` (týden začíná pondělím); `Period::start`.
-pub(crate) fn period_start(period: Period, date: NaiveDate) -> NaiveDate {
+pub(crate) fn period_start(period: Period, date: Date) -> Date {
     period.start(date)
 }
 
 /// Cesta poznámky období od kořene vaultu (`Denní/2026-11-12.md`); `samar_template::periodic_path`.
-pub(crate) fn periodic_path(notes: &PeriodicNotes, period: Period, date: NaiveDate) -> String {
+pub(crate) fn periodic_path(notes: &PeriodicNotes, period: Period, date: Date) -> String {
     samar_template::periodic_path(notes, period, date)
 }
 
-fn today() -> NaiveDate {
-    chrono::Local::now().date_naive()
+fn today() -> Date {
+    crate::clock::today()
 }
 
 /// Prvních 42 dnů mřížky měsíce (od pondělí týdne s prvním dnem).
-fn grid_days(month: NaiveDate) -> impl Iterator<Item = NaiveDate> {
-    let start = month.week(Weekday::Mon).first_day();
-    (0..42u64).filter_map(move |offset| start.checked_add_days(Days::new(offset)))
+fn grid_days(month: Date) -> impl Iterator<Item = Date> {
+    let start = monday(month);
+    (0..42).filter_map(move |offset| add_days(start, offset))
 }
 
 impl Samar {
@@ -65,11 +66,7 @@ impl Samar {
             DailyMessage::OpenCurrent(period) => return self.open_periodic(period, today()),
             DailyMessage::Month(delta) => {
                 let month = self.calendar_month();
-                let moved = if delta >= 0 {
-                    month.checked_add_months(Months::new(delta.unsigned_abs()))
-                } else {
-                    month.checked_sub_months(Months::new(delta.unsigned_abs()))
-                };
+                let moved = add_months(month, i64::from(delta));
                 self.calendar.month = moved.or(Some(month));
                 self.refresh_calendar();
             }
@@ -81,7 +78,7 @@ impl Samar {
         Task::none()
     }
 
-    fn calendar_month(&self) -> NaiveDate {
+    fn calendar_month(&self) -> Date {
         self.calendar
             .month
             .unwrap_or_else(|| period_start(Period::Month, today()))
@@ -89,7 +86,7 @@ impl Samar {
 
     /// Otevře poznámku období; neexistuje-li, založí ji a vyplní šablonou (je-li nastavená
     /// a modul Šablony zapnutý). Šablona dostane datum začátku období a aktuální čas.
-    pub(super) fn open_periodic(&mut self, period: Period, date: NaiveDate) -> Task<Message> {
+    pub(super) fn open_periodic(&mut self, period: Period, date: Date) -> Task<Message> {
         let Some(workspace) = &mut self.workspace else {
             return Task::none();
         };
@@ -107,7 +104,7 @@ impl Samar {
         self.refresh_calendar();
         match notes.template {
             Some(template) if self.module_on(super::modules::TEMPLATES) => {
-                let now = period_start(period, date).and_time(chrono::Local::now().time());
+                let now = period_start(period, date).to_datetime(crate::clock::now().time());
                 self.start_template(&template, TemplateTarget::NewNote(path), now)
             }
             _ => Task::none(),
@@ -159,7 +156,7 @@ impl Samar {
             .and_then(|ws| ws.note())
             .map(|note| note.relative().to_owned());
         let day_notes = self.workspace.as_ref().map(|ws| ws.periodic(Period::Day));
-        let selected = |day: NaiveDate| {
+        let selected = |day: Date| {
             day_notes
                 .as_ref()
                 .zip(open_note.as_deref())
@@ -203,7 +200,7 @@ impl Samar {
 
         // Velké písmeno jako v kalendáři Úkolů („Prosinec 2026“, UX-30).
         let title = capitalize(&samar_template::format_date(
-            month.and_time(NaiveTime::MIN),
+            month.to_datetime(Time::midnight()),
             "MMMM YYYY",
         ));
         let title_color = if self.calendar.month_note {
@@ -249,7 +246,7 @@ impl Samar {
         }
         body = body.push(header);
 
-        let days: Vec<NaiveDate> = grid_days(month).collect();
+        let days: Vec<Date> = grid_days(month).collect();
         for week in days.chunks(7) {
             let Some(monday) = week.first().copied() else {
                 continue;
@@ -260,7 +257,7 @@ impl Samar {
                 colors.muted
             };
             let mut cells = row![cell(
-                monday.iso_week().week().to_string(),
+                monday.iso_week_date().week().to_string(),
                 week_color,
                 false,
                 false,
@@ -317,8 +314,8 @@ mod tests {
     use crate::app::bars::PanelTab;
     use crate::app::tests::{app, vault_dir};
 
-    fn date(y: i32, m: u32, d: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    fn date(y: i16, m: i8, d: i8) -> Date {
+        Date::new(y, m, d).unwrap()
     }
 
     #[test]
@@ -369,7 +366,7 @@ mod tests {
             ""
         );
         let _ = app.update(Message::Daily(DailyMessage::OpenCurrent(Period::Day)));
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let today = crate::clock::now().strftime("%Y-%m-%d").to_string();
         assert!(dir.path().join(format!("Denní/{today}.md")).is_file());
     }
 
@@ -385,7 +382,7 @@ mod tests {
         let _ = app.open_vault(dir.path());
         let _ = app.update(Message::PanelTab(PanelTab::Calendar));
         let now = period_start(Period::Month, today());
-        let months = (now.year() - 2026) * 12 + now.month() as i32 - 10;
+        let months = (i32::from(now.year()) - 2026) * 12 + i32::from(now.month()) - 10;
         let _ = app.update(Message::Daily(DailyMessage::Month(-months)));
         assert_eq!(app.calendar_month(), date(2026, 10, 1));
         assert!(app.calendar.days.contains(&date(2026, 10, 23)));

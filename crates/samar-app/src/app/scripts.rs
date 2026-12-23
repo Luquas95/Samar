@@ -107,9 +107,8 @@ pub(super) fn page_of(info: &PageInfo) -> Page {
             }
         }
     }
-    let mtime = chrono::DateTime::from_timestamp_nanos(info.mtime_ns)
-        .with_timezone(&chrono::Local)
-        .format("%Y-%m-%dT%H:%M:%S")
+    let mtime = crate::clock::local_from_nanos(info.mtime_ns)
+        .strftime("%Y-%m-%dT%H:%M:%S")
         .to_string();
     Page {
         path: info.path.clone(),
@@ -422,7 +421,7 @@ impl Samar {
                         tasks.push(self.start_template(
                             &name,
                             super::templates::TemplateTarget::Insert,
-                            chrono::Local::now().naive_local(),
+                            crate::clock::now(),
                         ));
                     } else {
                         self.inform("Šablony jsou vypnuté (modul Šablony).");

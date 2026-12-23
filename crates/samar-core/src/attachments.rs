@@ -121,8 +121,8 @@ pub fn unique_name(dir: &Path, stem: &str, extension: &str) -> String {
 }
 
 /// Název vloženého obrázku podle času (`Obrázek 20261216101530`), jako „Pasted image“ v Obsidianu.
-pub fn pasted_stem(now: chrono::NaiveDateTime) -> String {
-    format!("Obrázek {}", now.format("%Y%m%d%H%M%S"))
+pub fn pasted_stem(now: jiff::civil::DateTime) -> String {
+    format!("Obrázek {}", now.strftime("%Y%m%d%H%M%S"))
 }
 
 /// Přípona obrázku podle typu MIME ze schránky.
@@ -353,10 +353,7 @@ mod tests {
 
     #[test]
     fn pasted_names_and_extensions() {
-        let at = chrono::NaiveDate::from_ymd_opt(2026, 12, 16)
-            .unwrap()
-            .and_hms_opt(10, 15, 30)
-            .unwrap();
+        let at = jiff::civil::date(2026, 12, 16).at(10, 15, 30, 0);
         assert_eq!(pasted_stem(at), "Obrázek 20261216101530");
         assert_eq!(image_extension("image/jpeg"), Some("jpg"));
         assert_eq!(image_extension("text/plain"), None);

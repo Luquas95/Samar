@@ -4,7 +4,7 @@
 //! UTF-16. **Všechny pozice, které jdou přes hranici, jsou v UTF-16** (kontrakt, interní dokument FFI);
 //! převádí se jen tady. Řádky se číslují od 0.
 
-use chrono::{NaiveDate, NaiveDateTime};
+use jiff::civil::{Date, DateTime};
 
 use crate::error::{FfiError, FfiResult};
 
@@ -68,14 +68,14 @@ impl<'a> Utf16Cursor<'a> {
 }
 
 /// Datum `YYYY-MM-DD` z Kotlinu (dnešek posílá Kotlin, jádro nečte hodiny systému).
-pub fn parse_date(text: &str) -> FfiResult<NaiveDate> {
-    NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d")
+pub fn parse_date(text: &str) -> FfiResult<Date> {
+    Date::strptime("%Y-%m-%d", text.trim())
         .map_err(|_| FfiError::invalid(format!("Neplatné datum „{text}“ (čekám RRRR-MM-DD).")))
 }
 
 /// Datum a čas `YYYY-MM-DDTHH:MM:SS` z Kotlinu (místní čas zařízení).
-pub fn parse_datetime(text: &str) -> FfiResult<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(text.trim(), "%Y-%m-%dT%H:%M:%S").map_err(|_| {
+pub fn parse_datetime(text: &str) -> FfiResult<DateTime> {
+    DateTime::strptime("%Y-%m-%dT%H:%M:%S", text.trim()).map_err(|_| {
         FfiError::invalid(format!(
             "Neplatný čas „{text}“ (čekám RRRR-MM-DDTHH:MM:SS)."
         ))

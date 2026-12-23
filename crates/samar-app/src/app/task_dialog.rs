@@ -4,11 +4,12 @@
 //! editoru (`samar_md::TaskFields::render`). Odložení a změna priority bez dialogu jsou
 //! příkazy v paletě (`task-postpone-*`, `task-priority-*`).
 
-use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
 use iced::widget::{
     Space, button, column, container, mouse_area, pick_list, row, text, text_input,
 };
 use iced::{Element, Length};
+use jiff::civil::Date;
+use samar_core::date::{add_days, add_months, monday};
 use samar_md::{Priority, Recurrence, TaskFields, TaskStatus};
 
 use super::{Message, Samar};
@@ -120,7 +121,7 @@ pub(crate) enum DialogMessage {
     /// Ukáže nebo skryje kalendář u data.
     Pick(DateSlot),
     /// Den vybraný v kalendáři (nebo rychlou volbou).
-    PickDay(DateSlot, NaiveDate),
+    PickDay(DateSlot, Date),
     /// Posun kalendáře o měsíce.
     Month(i32),
     Clear(DateSlot),
@@ -139,7 +140,7 @@ pub(crate) struct TaskDialog {
     depends: String,
     picking: Option<DateSlot>,
     /// První den měsíce v kalendáři.
-    month: NaiveDate,
+    month: Date,
     error: Option<String>,
 }
 
@@ -147,14 +148,14 @@ pub(crate) fn description_id() -> iced::widget::Id {
     iced::widget::Id::new("task-dialog-description")
 }
 
-fn first_of_month(day: NaiveDate) -> NaiveDate {
-    day.with_day(1).unwrap_or(day)
+fn first_of_month(day: Date) -> Date {
+    day.first_of_month()
 }
 
 impl TaskDialog {
     /// Dialog pro úkol na řádku `line` s textem `text`, jinak pro nový úkol za ním. Nový úkol
     /// převezme odsazení a odrážku řádku, je-li to položka seznamu.
-    pub fn open(line: usize, text: &str, today: NaiveDate) -> Self {
+    pub fn open(line: usize, text: &str, today: Date) -> Self {
         let month = first_of_month(today);
         match TaskFields::from_line(text) {
             Some((prefix, fields)) => Self {
@@ -191,7 +192,7 @@ impl TaskDialog {
         for slot in DateSlot::ALL {
             if let Some(value) = slot.get(&self.fields).as_deref().map(str::trim)
                 && !value.is_empty()
-                && NaiveDate::parse_from_str(value, DATE_FORMAT).is_err()
+                && Date::strptime(DATE_FORMAT, value).is_err()
             {
                 return Err(format!(
                     "{}: „{value}“ není datum RRRR-MM-DD.",
@@ -228,23 +229,17 @@ impl TaskDialog {
                 if let Some(day) = slot
                     .get(&self.fields)
                     .as_deref()
-                    .and_then(|d| NaiveDate::parse_from_str(d, DATE_FORMAT).ok())
+                    .and_then(|d| Date::strptime(DATE_FORMAT, d).ok())
                 {
                     self.month = first_of_month(day);
                 }
             }
             DialogMessage::PickDay(slot, day) => {
-                *slot.get_mut(&mut self.fields) = Some(day.format(DATE_FORMAT).to_string());
+                *slot.get_mut(&mut self.fields) = Some(day.strftime(DATE_FORMAT).to_string());
                 self.picking = None;
             }
             DialogMessage::Month(delta) => {
-                let months = Months::new(delta.unsigned_abs());
-                let moved = if delta < 0 {
-                    self.month.checked_sub_months(months)
-                } else {
-                    self.month.checked_add_months(months)
-                };
-                self.month = moved.unwrap_or(self.month);
+                self.month = add_months(self.month, i64::from(delta)).unwrap_or(self.month);
             }
             DialogMessage::Clear(slot) => *slot.get_mut(&mut self.fields) = None,
             DialogMessage::Save => match self.render() {
@@ -283,11 +278,7 @@ impl Samar {
         let text = self.editor.line_text(line);
         let text = text.trim_end_matches('\r');
         self.overlay = None;
-        self.task_dialog = Some(TaskDialog::open(
-            line,
-            text,
-            chrono::Local::now().date_naive(),
-        ));
+        self.task_dialog = Some(TaskDialog::open(line, text, crate::clock::today()));
     }
 
     pub(super) fn task_dialog_message(&mut self, message: DialogMessage) {
@@ -409,7 +400,7 @@ impl Samar {
             .align_y(iced::Alignment::Center)
             .into(),
         ));
-        let today = chrono::Local::now().date_naive();
+        let today = crate::clock::today();
         for slot in DateSlot::ALL {
             let value = slot.get(&dialog.fields).clone().unwrap_or_default();
             body = body.push(field(
@@ -430,7 +421,7 @@ impl Samar {
                         false,
                         msg(DialogMessage::PickDay(
                             slot,
-                            today.succ_opt().unwrap_or(today)
+                            today.tomorrow().unwrap_or(today)
                         )),
                     ),
                     self.link_small("×", false, msg(DialogMessage::Clear(slot))),
@@ -504,7 +495,7 @@ impl Samar {
         &'a self,
         dialog: &'a TaskDialog,
         slot: DateSlot,
-        today: NaiveDate,
+        today: Date,
     ) -> Element<'a, Message> {
         let colors = &self.theme.colors;
         let msg = |m: DialogMessage| Message::TaskDialog(m);
@@ -512,8 +503,8 @@ impl Samar {
         let selected = slot
             .get(&dialog.fields)
             .as_deref()
-            .and_then(|d| NaiveDate::parse_from_str(d, DATE_FORMAT).ok());
-        let name = MONTHS[month.month0() as usize];
+            .and_then(|d| Date::strptime(DATE_FORMAT, d).ok());
+        let name = MONTHS[month.month().unsigned_abs() as usize - 1];
         // Velké písmeno jako v ostatních kalendářích (UX-30).
         let mut chars = name.chars();
         let name: String = chars
@@ -547,11 +538,11 @@ impl Samar {
             );
         }
         grid = grid.push(header);
-        let start = month.week(Weekday::Mon).first_day();
-        for week in 0..6u64 {
+        let start = monday(month);
+        for week in 0..6 {
             let mut cells = row![].spacing(2);
-            for weekday in 0..7u64 {
-                let Some(day) = start.checked_add_days(Days::new(week * 7 + weekday)) else {
+            for weekday in 0..7 {
+                let Some(day) = add_days(start, week * 7 + weekday) else {
                     continue;
                 };
                 let color = if Some(day) == selected {
@@ -621,8 +612,8 @@ impl Samar {
 mod tests {
     use super::*;
 
-    fn today() -> NaiveDate {
-        NaiveDate::from_ymd_opt(2026, 11, 11).expect("datum")
+    fn today() -> Date {
+        Date::new(2026, 11, 11).expect("datum")
     }
 
     #[test]
@@ -658,10 +649,7 @@ mod tests {
             Some("\t- [ ] Zavolat 🔁 every day")
         );
         dialog.update(DialogMessage::Month(-11));
-        assert_eq!(
-            dialog.month,
-            NaiveDate::from_ymd_opt(2025, 12, 1).expect("datum")
-        );
+        assert_eq!(dialog.month, Date::new(2025, 12, 1).expect("datum"));
         dialog.update(DialogMessage::Pick(DateSlot::Start));
         assert_eq!(dialog.picking, Some(DateSlot::Start));
         dialog.update(DialogMessage::Pick(DateSlot::Start));

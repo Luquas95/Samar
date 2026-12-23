@@ -2,10 +2,10 @@
 //! `next week`, `this month`, `next monday`, rozsah `2026-11-01 2026-11-30`. Výsledek je
 //! rozsah dní (u jednoho dne začátek = konec).
 
-use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
+use jiff::civil::{Date, Weekday};
 
 /// Rozsah dní včetně obou konců.
-pub type Span = (NaiveDate, NaiveDate);
+pub type Span = (Date, Date);
 
 const NUMBERS: [&str; 13] = [
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
@@ -21,13 +21,13 @@ fn number(word: &str) -> Option<u64> {
 
 fn weekday(word: &str) -> Option<Weekday> {
     const DAYS: [(&str, Weekday); 7] = [
-        ("monday", Weekday::Mon),
-        ("tuesday", Weekday::Tue),
-        ("wednesday", Weekday::Wed),
-        ("thursday", Weekday::Thu),
-        ("friday", Weekday::Fri),
-        ("saturday", Weekday::Sat),
-        ("sunday", Weekday::Sun),
+        ("monday", Weekday::Monday),
+        ("tuesday", Weekday::Tuesday),
+        ("wednesday", Weekday::Wednesday),
+        ("thursday", Weekday::Thursday),
+        ("friday", Weekday::Friday),
+        ("saturday", Weekday::Saturday),
+        ("sunday", Weekday::Sunday),
     ];
     (word.len() >= 3)
         .then(|| DAYS.iter().find(|(name, _)| name.starts_with(word)))
@@ -35,62 +35,64 @@ fn weekday(word: &str) -> Option<Weekday> {
         .map(|(_, day)| *day)
 }
 
-fn shift(day: NaiveDate, amount: u64, unit: &str, forward: bool) -> Option<NaiveDate> {
+fn shift(day: Date, amount: u64, unit: &str, forward: bool) -> Option<Date> {
     let unit = unit.trim_end_matches('s');
-    let months = |n: u64| -> Option<Months> { Some(Months::new(u32::try_from(n).ok()?)) };
-    match (unit, forward) {
-        ("day", true) => day.checked_add_days(Days::new(amount)),
-        ("day", false) => day.checked_sub_days(Days::new(amount)),
-        ("week", true) => day.checked_add_days(Days::new(amount * 7)),
-        ("week", false) => day.checked_sub_days(Days::new(amount * 7)),
-        ("month", true) => day.checked_add_months(months(amount)?),
-        ("month", false) => day.checked_sub_months(months(amount)?),
-        ("year", true) => day.checked_add_months(months(amount * 12)?),
-        ("year", false) => day.checked_sub_months(months(amount * 12)?),
+    let amount = i64::try_from(amount).ok()?;
+    let amount = if forward { amount } else { -amount };
+    let span = match unit {
+        "day" => jiff::Span::new().try_days(amount),
+        "week" => jiff::Span::new().try_days(amount.checked_mul(7)?),
+        "month" => jiff::Span::new().try_months(amount),
+        "year" => jiff::Span::new().try_months(amount.checked_mul(12)?),
+        _ => return None,
+    };
+    // Posun o měsíce zkrátí den na konec kratšího měsíce (31. 1. + 1 měsíc = 28. 2.).
+    day.checked_add(span.ok()?).ok()
+}
+
+fn period(day: Date, unit: &str) -> Option<Span> {
+    match unit.trim_end_matches('s') {
+        "week" => {
+            let offset = jiff::Span::new().try_days(day.weekday().to_monday_zero_offset());
+            let monday = day.checked_sub(offset.ok()?).ok()?;
+            let sunday = monday
+                .checked_add(jiff::Span::new().try_days(6).ok()?)
+                .ok()?;
+            Some((monday, sunday))
+        }
+        "month" => Some((day.first_of_month(), day.last_of_month())),
+        "year" => Some((day.first_of_year(), day.last_of_year())),
         _ => None,
     }
 }
 
-fn period(day: NaiveDate, unit: &str) -> Option<Span> {
-    match unit.trim_end_matches('s') {
-        "week" => {
-            let week = day.week(Weekday::Mon);
-            Some((week.first_day(), week.last_day()))
-        }
-        "month" => {
-            let first = day.with_day(1)?;
-            Some((first, first.checked_add_months(Months::new(1))?.pred_opt()?))
-        }
-        "year" => Some((
-            NaiveDate::from_ymd_opt(day.year(), 1, 1)?,
-            NaiveDate::from_ymd_opt(day.year(), 12, 31)?,
-        )),
-        _ => None,
-    }
+/// Datum `RRRR-MM-DD`.
+fn ymd(text: &str) -> Option<Date> {
+    Date::strptime("%Y-%m-%d", text).ok()
 }
 
 /// Rozebere datumový výraz (malými písmeny) vůči dnešku.
-pub fn parse_date(text: &str, today: NaiveDate) -> Option<Span> {
+pub fn parse_date(text: &str, today: Date) -> Option<Span> {
     let words: Vec<&str> = text.split_whitespace().collect();
-    let single = |day: NaiveDate| Some((day, day));
+    let single = |day: Date| Some((day, day));
     match words.as_slice() {
-        [date] if date.len() == 10 => single(NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?),
+        [date] if date.len() == 10 => single(ymd(date)?),
         [from, to] if from.len() == 10 && to.len() == 10 => {
-            let from = NaiveDate::parse_from_str(from, "%Y-%m-%d").ok()?;
-            let to = NaiveDate::parse_from_str(to, "%Y-%m-%d").ok()?;
+            let from = ymd(from)?;
+            let to = ymd(to)?;
             Some((from.min(to), from.max(to)))
         }
         ["today"] => single(today),
-        ["tomorrow"] => single(today.succ_opt()?),
-        ["yesterday"] => single(today.pred_opt()?),
+        ["tomorrow"] => single(today.tomorrow().ok()?),
+        ["yesterday"] => single(today.yesterday().ok()?),
         ["in", n, unit] => single(shift(today, number(n)?, unit, true)?),
         [n, unit, "ago"] => single(shift(today, number(n)?, unit, false)?),
         ["this", unit] => period(today, unit),
         ["next", unit] => match weekday(unit) {
             Some(day) => {
-                let mut next = today.succ_opt()?;
+                let mut next = today.tomorrow().ok()?;
                 while next.weekday() != day {
-                    next = next.succ_opt()?;
+                    next = next.tomorrow().ok()?;
                 }
                 single(next)
             }
@@ -98,9 +100,9 @@ pub fn parse_date(text: &str, today: NaiveDate) -> Option<Span> {
         },
         ["last", unit] => match weekday(unit) {
             Some(day) => {
-                let mut last = today.pred_opt()?;
+                let mut last = today.yesterday().ok()?;
                 while last.weekday() != day {
-                    last = last.pred_opt()?;
+                    last = last.yesterday().ok()?;
                 }
                 single(last)
             }
