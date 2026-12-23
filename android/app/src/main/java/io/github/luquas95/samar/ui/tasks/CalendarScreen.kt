@@ -556,7 +556,7 @@ private fun DayPanel(state: CalendarUiState, viewModel: CalendarViewModel) {
 }
 
 @Composable
-private fun CalendarDialogs(state: CalendarUiState, viewModel: CalendarViewModel) {
+internal fun CalendarDialogs(state: CalendarUiState, viewModel: CalendarViewModel) {
     state.pending?.let { pending ->
         TemplateQuestionsDialog(
             form = pending.form,

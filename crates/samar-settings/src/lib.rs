@@ -400,6 +400,35 @@ pub fn startup_setting() -> Setting {
     }
 }
 
+/// Co otevřít po otevření vaultu podle „Při spuštění otevřít“ (`value`): bez výslovné volby
+/// (`explicit` = hodnota není v žádném `config.toml`) a s vyplněnou `homepage` vybranou
+/// poznámku (zpětná kompatibilita starších vaultů), jinak hodnotu volby. Stejně na počítači
+/// i na Androidu (`startupPage`).
+pub fn startup_choice(value: &str, explicit: bool, homepage_set: bool) -> &str {
+    if !explicit && homepage_set {
+        "note"
+    } else {
+        value
+    }
+}
+
+/// Popisy voleb pro dotykové zařízení (Android), kde se popis z počítače odvolává na myš nebo
+/// touchpad. Jediné místo takové výjimky: volba je jinak stejná a zdvojovat ji nedává smysl,
+/// proto se nahrazuje jen text popisu (`samar-ffi`, `settingsSchema`). Nová položka jen tam,
+/// kde popis počítače na dotykovém zařízení neplatí.
+pub const TOUCH_DESCRIPTIONS: &[(&str, &str)] = &[(
+    "editor.wrap",
+    "Dlouhé řádky, tabulky a bloky kódu se zalomí do šířky editoru. Vypnuté = řádky se nezalamují a editor se posouvá i do strany (tažením prstem).",
+)];
+
+/// Popis volby `key` pro dotykové zařízení, je-li jiný než na počítači.
+pub fn touch_description(key: &str) -> Option<&'static str> {
+    TOUCH_DESCRIPTIONS
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, text)| *text)
+}
+
 /// Volba stahování dlaždic OpenStreetMap (výchozí vypnuto, ADR 0035).
 pub fn map_network_setting() -> Setting {
     Setting {
@@ -1031,5 +1060,26 @@ mod tests {
         assert!(global_only("jira.token"));
         assert!(global_only(RESTORE_KEY));
         assert!(!global_only("editor.wrap"));
+    }
+
+    #[test]
+    fn touch_descriptions_replace_only_known_keys_without_desktop_terms() {
+        let schema = full_schema();
+        for (key, text) in TOUCH_DESCRIPTIONS {
+            assert!(schema.iter().any(|s| s.key == *key), "{key}");
+            for word in ["Shift", "kolečk", "touchpad", "myš", "posuvník"] {
+                assert!(!text.contains(word), "{key}: {word}");
+            }
+        }
+        assert!(touch_description("editor.wrap").is_some());
+        assert_eq!(touch_description("editor.indent"), None);
+    }
+
+    #[test]
+    fn startup_falls_back_to_the_homepage_only_without_an_explicit_choice() {
+        assert_eq!(startup_choice("home", false, true), "note");
+        assert_eq!(startup_choice("home", false, false), "home");
+        assert_eq!(startup_choice("home", true, true), "home");
+        assert_eq!(startup_choice("daily", true, false), "daily");
     }
 }

@@ -255,12 +255,13 @@ class FilesViewModelTest {
         runTest {
             val model = viewModel()
             assertNull(model.uiState.value.target)
-            assertTrue("homepage" in vault.calls)
+            assertTrue("startup" in vault.calls)
         }
 
     @Test
     fun withoutHomepageTheLastNoteOpens() =
         runTest {
+            vault.startupChoice = "last"
             lastNotes.put(vault.root, io.github.luquas95.samar.ui.common.LastNote("Projekty/Úvod.md", 3, 3, 0))
             val model = viewModel()
             assertEquals(FilesTarget.OpenNote("Projekty/Úvod.md"), model.uiState.value.target)
@@ -278,6 +279,7 @@ class FilesViewModelTest {
     @Test
     fun missingLastNoteIsForgotten() =
         runTest {
+            vault.startupChoice = "last"
             lastNotes.put(vault.root, io.github.luquas95.samar.ui.common.LastNote("Smazaná.md"))
             val model = viewModel()
             assertNull(model.uiState.value.target)
@@ -287,6 +289,7 @@ class FilesViewModelTest {
     @Test
     fun restoredProcessDoesNotOpenTheLastNote() =
         runTest {
+            vault.startupChoice = "last"
             lastNotes.put(vault.root, io.github.luquas95.samar.ui.common.LastNote("denik.md"))
             val saved = SavedStateHandle()
             viewModel(saved).navigated()

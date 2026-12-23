@@ -252,5 +252,4 @@
     <string name="settings_value_field">%1$s, rozsah %2$d–%3$d</string>
     <string name="settings_text_save">Uložit</string>
     <string name="settings_theme_desc_android">Barvy rozhraní i poznámek. „Podle systému“ střídá Default a Dark podle světlého či tmavého vzhledu systému.</string>
-    <string name="settings_homepage_desc_android">Poznámka, která se otevře po otevření vaultu (cesta od kořene vaultu, .md lze vynechat). Prázdné = žádná.</string>
 </resources>
