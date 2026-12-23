@@ -102,9 +102,13 @@ fun tagOfQuery(query: String): String? {
 fun findTag(tags: List<TagCount>, tag: String): String? {
     val wanted = normalizeTag(tag)
     if (wanted.isEmpty()) return null
-    return tags
-        .asSequence()
-        .map { normalizeTag(it.name) }
-        .flatMap { sequenceOf(it) + ancestorsOf(it) }
-        .firstOrNull { it.equals(wanted, ignoreCase = true) }
+    val candidates =
+        tags
+            .asSequence()
+            .map { normalizeTag(it.name) }
+            .flatMap { sequenceOf(it) + ancestorsOf(it) }
+            .filter { it.equals(wanted, ignoreCase = true) }
+            .toList()
+    // Přesná shoda má přednost před tagem, který se liší jen velikostí písmen.
+    return candidates.firstOrNull { it == wanted } ?: candidates.firstOrNull()
 }
