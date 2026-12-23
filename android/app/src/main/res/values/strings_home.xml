@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plocha Domů (ui/home, ADR 0058): hlavička, režim úprav, nabídka „Přidat widget“, widgety. -->
+<resources>
+    <!-- Hlavička -->
+    <string name="home_date">%1$s %2$d. %3$s</string>
+    <plurals name="home_summary_tasks">
+        <item quantity="one">%1$d úkol na dnešek</item>
+        <item quantity="few">%1$d úkoly na dnešek</item>
+        <item quantity="many">%1$d úkolu na dnešek</item>
+        <item quantity="other">%1$d úkolů na dnešek</item>
+    </plurals>
+    <plurals name="home_summary_edited">
+        <item quantity="one">%1$d poznámka upravená včera</item>
+        <item quantity="few">%1$d poznámky upravené včera</item>
+        <item quantity="many">%1$d poznámky upravené včera</item>
+        <item quantity="other">%1$d poznámek upravených včera</item>
+    </plurals>
+    <string name="home_summary_join">%1$s · %2$s</string>
+    <string name="home_search_hint">Hledat v poznámkách</string>
+    <string name="home_edit">Upravit plochu</string>
+    <string name="home_empty">Plocha je prázdná. Widgety přidáte tlačítkem „Upravit plochu“.</string>
+    <string name="home_corrupt">Soubor plochy .samar/dashboards/home.toml je poškozený (%1$s). Ukazuji výchozí plochu; soubor se nezmění, dokud plochu neupravíte (pak se odloží vedle).</string>
+    <string name="home_backed_up">Poškozený soubor plochy je odložený jako %1$s.</string>
+    <plurals name="home_full">
+        <item quantity="one">Plocha má nejvýš %1$d widget.</item>
+        <item quantity="few">Plocha má nejvýš %1$d widgety.</item>
+        <item quantity="many">Plocha má nejvýš %1$d widgetu.</item>
+        <item quantity="other">Plocha má nejvýš %1$d widgetů.</item>
+    </plurals>
+
+    <!-- Režim úprav -->
+    <string name="home_editing_title">Úprava plochy</string>
+    <string name="home_add_widget">Přidat widget</string>
+    <string name="home_reset">Vrátit výchozí</string>
+    <string name="home_reset_hint">Vrátit výchozí rozložení plochy</string>
+    <string name="home_done">Hotovo</string>
+    <string name="home_done_hint">Ukončit úpravy plochy</string>
+    <string name="home_reset_title">Vrátit výchozí plochu?</string>
+    <string name="home_reset_text">Widgety a jejich nastavení se nahradí výchozí plochou Domů: denní poznámka, úkoly, nedávné poznámky, kalendář a rychlý zápis.</string>
+    <string name="home_edit_help_grid">Dlaždici přesunete dlouhým stiskem a tažením, velikost změníte tažením rohu vpravo dole nebo v nabídce ⋮.</string>
+    <string name="home_edit_help_stack">Dlaždici přesunete dlouhým stiskem a tažením nebo šipkami. Velikost jde změnit na širší obrazovce (tablet).</string>
+    <string name="home_move_up">Posunout výš</string>
+    <string name="home_move_down">Posunout níž</string>
+    <string name="home_wider">Širší</string>
+    <string name="home_narrower">Užší</string>
+    <string name="home_taller">Vyšší</string>
+    <string name="home_shorter">Nižší</string>
+    <string name="home_widget_menu">Další akce widgetu</string>
+    <string name="home_widget_settings">Nastavení widgetu</string>
+    <string name="home_widget_remove">Odebrat widget</string>
+    <string name="home_drag_handle">Přesunout widget (podržte a táhněte)</string>
+    <string name="home_resize_handle">Změnit velikost widgetu (táhněte)</string>
+    <string name="home_tile_state">Sloupec %1$d, řádek %2$d, velikost %3$d × %4$d</string>
+    <string name="home_tile_position">%1$d. z %2$d</string>
+
+    <!-- Nabídka „Přidat widget“ -->
+    <string name="home_catalog_search">Hledat widget…</string>
+    <string name="home_catalog_add">Přidat</string>
+    <string name="home_catalog_add_hint">Přidat widget %1$s</string>
+    <string name="home_catalog_none">Žádný widget neodpovídá hledání.</string>
+    <string name="home_catalog_module_off">Modul je vypnutý</string>
+
+    <!-- Widgety -->
+    <string name="home_module_off">Modul %1$s je vypnutý.</string>
+    <string name="home_enable_module">Zapnout modul</string>
+    <string name="home_enable_module_hint">Zapnout modul %1$s</string>
+    <string name="home_unknown">Tento druh widgetu zná jiná verze Samaru. V souboru plochy zůstane beze změny.</string>
+    <string name="home_not_on_android">Na Androidu zatím není. Widget zůstane v rozložení plochy a na počítači se ukáže.</string>
+    <string name="home_daily_empty">Dnešní poznámka je zatím prázdná.</string>
+    <string name="home_daily_missing">Dnešní poznámka ještě není.</string>
+    <string name="home_daily_open">Otevřít a psát</string>
+    <string name="home_daily_create">Založit a psát</string>
+    <string name="home_daily_open_hint">Otevřít dnešní denní poznámku</string>
+    <string name="home_daily_yesterday">Včera</string>
+    <string name="home_daily_yesterday_hint">Otevřít včerejší denní poznámku</string>
+    <string name="home_tasks_empty">Na dnešek nic nečeká.</string>
+    <string name="home_recent_empty">Ve vaultu zatím nejsou poznámky.</string>
+    <string name="home_recent_today">dnes %1$02d:%2$02d</string>
+    <string name="home_recent_yesterday">včera</string>
+    <string name="home_recent_date">%1$d. %2$d.</string>
+    <string name="home_recent_root">vault</string>
+    <string name="home_recent_meta">%1$s · %2$s</string>
+    <string name="home_note_pick">Zvolte poznámku v nastavení widgetu.</string>
+    <string name="home_note_missing">Poznámka %1$s neexistuje.</string>
+    <string name="home_note_section_missing">Oddíl se v poznámce nenašel, ukazuji celou poznámku.</string>
+    <string name="home_note_empty">Poznámka je prázdná.</string>
+    <string name="home_open_note">Otevřít poznámku</string>
+    <string name="home_open_note_named">Otevřít poznámku %1$s</string>
+    <string name="home_block_pick">Zvolte poznámku s blokem v nastavení widgetu.</string>
+    <string name="home_block_missing">Poznámka %1$s nemá blok č. %2$d.</string>
+    <string name="home_block_source">Výsledek bloku „%1$s“ na Androidu zatím není; ukazuji zdroj.</string>
+    <string name="home_block_title">Blok · %1$s</string>
+    <string name="home_search_field">Hledat v poznámkách…</string>
+    <string name="home_search_none">Nic nenalezeno.</string>
+    <string name="home_quick_placeholder">Napište poznámku…</string>
+    <string name="home_quick_save">Zapsat</string>
+    <string name="home_quick_save_hint">Připsat text na konec poznámky %1$s</string>
+    <string name="home_quick_target">Do: %1$s</string>
+    <string name="home_quick_no_target">Rychlý zápis nemá kam psát: zvolte poznámku v nastavení widgetu, nebo zapněte modul Denní poznámky.</string>
+    <string name="home_quick_written">Zapsáno do %1$s</string>
+    <string name="home_calendar_prev">Předchozí měsíc</string>
+    <string name="home_calendar_next">Další měsíc</string>
+    <string name="home_calendar_day">%1$d. %2$s, otevřít denní poznámku</string>
+    <string name="home_calendar_has_note">má denní poznámku</string>
+    <string name="home_calendar_today">dnes</string>
+
+    <!-- Nastavení widgetu -->
+    <string name="home_settings_title">Nastavení: %1$s</string>
+    <string name="home_settings_none">Tento widget nemá nastavení.</string>
+    <string name="home_settings_apply">Použít</string>
+    <string name="home_filter_label">Které úkoly ukázat</string>
+    <string name="home_filter_today">Dnes</string>
+    <string name="home_filter_week">Týden</string>
+    <string name="home_filter_custom">Vlastní filtr</string>
+    <string name="home_query_label">Dotaz jako v bloku tasks (řádky oddělte středníkem)</string>
+    <string name="home_count_label">Počet poznámek</string>
+    <string name="home_note_label">Poznámka (cesta od kořene vaultu)</string>
+    <string name="home_heading_label">Oddíl (nadpis, prázdné = celá poznámka)</string>
+    <string name="home_block_note_label">Poznámka s blokem</string>
+    <string name="home_block_index_label">Pořadí bloku v poznámce: %1$d</string>
+    <string name="home_block_prev">Předchozí blok</string>
+    <string name="home_block_next">Další blok</string>
+    <string name="home_search_query_label">Uložený dotaz (prázdné = pole hledání)</string>
+    <string name="home_target_label">Kam se zápis uloží</string>
+    <string name="home_target_daily">Dnešní denní poznámka</string>
+    <string name="home_target_note">Zvolená poznámka</string>
+    <string name="home_graph_note_label">Poznámka uprostřed (prázdné = naposledy otevřená)</string>
+    <string name="home_graph_depth">Hloubka okolí</string>
+    <string name="home_depth_1">Sousedé</string>
+    <string name="home_depth_2">2 kroky</string>
+    <string name="home_depth_3">3 kroky</string>
+</resources>

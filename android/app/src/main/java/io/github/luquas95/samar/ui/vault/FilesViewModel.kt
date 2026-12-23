@@ -13,6 +13,7 @@ import io.github.luquas95.samar.core.TreeSort
 import io.github.luquas95.samar.ui.common.LastNoteStore
 import io.github.luquas95.samar.ui.common.createNoteWithTemplate
 import java.io.File
+import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -127,6 +128,11 @@ data class FilesUiState(
  */
 /** Klíč uloženého stavu: kořen vaultu, pro který už se o domovské poznámce rozhodlo. */
 internal const val HOMEPAGE_ROOT_KEY = "homepageRoot"
+
+/** Hodnoty volby „Při spuštění otevřít“ (`startup`), kromě `home` (zůstat na ploše Domů). */
+internal const val STARTUP_LAST = "last"
+internal const val STARTUP_DAILY = "daily"
+internal const val STARTUP_NOTE = "note"
 
 internal object HomepageGate {
     private var shownFor: VaultFiles? = null
@@ -244,9 +250,11 @@ class FilesViewModel(
     }
 
     /**
-     * Po otevření vaultu otevře domovskou poznámku, je-li nastavená a existuje (jako desktop).
-     * Bez ní otevře naposledy otevřenou poznámku ([LastNoteStore], přežije ukončení procesu);
-     * pozici v ní obnoví editor. Neexistující poslední poznámku zapomene.
+     * Po otevření vaultu otevře, co říká volba „Při spuštění otevřít“ (`startupPage`, stejné
+     * pravidlo jako na počítači): plocha Domů (zůstane se na ní), poslední poznámka
+     * ([LastNoteStore], přežije ukončení procesu; pozici obnoví editor, neexistující se zapomene),
+     * dnešní denní poznámka (jen když existuje) nebo vybraná poznámka (`homepage`). Bez výslovné
+     * volby platí vybraná poznámka, je-li vyplněná, jinak plocha Domů.
      */
     private fun openHomepage(current: VaultFiles) {
         val claimed = HomepageGate.claim(current)
@@ -255,15 +263,18 @@ class FilesViewModel(
         saved[HOMEPAGE_ROOT_KEY] = current.root
         if (!claimed || restored || hasIncoming()) return
         viewModelScope.launch {
-            val page =
+            val target =
                 try {
-                    current.homepage()
+                    when (current.startup().choice) {
+                        STARTUP_LAST -> lastNoteOf(current)
+                        STARTUP_DAILY -> current.dailyNote(LocalDate.now()).takeIf { it.exists }?.path
+                        STARTUP_NOTE -> current.homepage()
+                        else -> null
+                    }
                 } catch (error: SamarException) {
-                    // Bez domovské poznámky zůstane strom; chybu nastavení ukážou varování vaultu.
+                    // Zůstane plocha Domů; chybu nastavení ukážou varování vaultu.
                     null
-                }
-            if (vault != current || hasIncoming()) return@launch
-            val target = page ?: lastNoteOf(current) ?: return@launch
+                } ?: return@launch
             if (vault != current || hasIncoming()) return@launch
             state.update { if (it.target == null) it.copy(target = FilesTarget.OpenNote(target)) else it }
         }

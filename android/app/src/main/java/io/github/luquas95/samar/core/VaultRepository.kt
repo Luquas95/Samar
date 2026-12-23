@@ -251,6 +251,28 @@ class VaultRepository private constructor(
     suspend fun unlinkedMentions(path: String, limit: Int = 100): List<Mention> =
         io { decode(SamarCore.unlinkedMentions(handle, path, limit)) }
 
+    // --- Plocha Domů -----------------------------------------------------------------------
+
+    /** Plocha [name] (výchozí Domů) se stavem souboru. */
+    suspend fun dashboard(name: String = DashboardOp.HOME): Dashboard = io { decode(SamarCore.dashboardRead(handle, name)) }
+
+    /** Úprava plochy; bez [save] jen náhled (nic se nezapíše). */
+    suspend fun editDashboard(op: DashboardOp, save: Boolean = true, name: String = DashboardOp.HOME): Dashboard =
+        io { decode(SamarCore.dashboardEdit(handle, name, op.toJson(), save)) }
+
+    suspend fun recentNotes(limit: Int = 40): List<RecentNote> = io { decode(SamarCore.recentNotes(handle, limit)) }
+
+    suspend fun noteExcerpt(note: String, heading: String? = null): NoteExcerpt? =
+        io { decode<NoteExcerpt?>(SamarCore.noteExcerpt(handle, note, heading)) }
+
+    suspend fun noteBlock(note: String, index: Int): CodeBlock? =
+        io { decode<CodeBlock?>(SamarCore.noteBlock(handle, note, index)) }
+
+    /** Připíše rychlý zápis na konec poznámky [path]; vrátí její cestu. */
+    suspend fun appendToNote(path: String, text: String): String = io { decode(SamarCore.appendToNote(handle, path, text)) }
+
+    suspend fun startupPage(): StartupPage = io { decode(SamarCore.startupPage(handle)) }
+
     // --- Životní cyklus --------------------------------------------------------------------
 
     /** Zavře vault v jádru. Opakované zavření nevadí. */
