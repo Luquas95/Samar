@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -52,6 +50,7 @@ import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.LocalThemePalette
 import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.diagramTheme
+import io.github.luquas95.samar.ui.common.HintIconButton
 
 // Veřejné API balíku E pro vykreslené obrázky (Mermaid, LaTeX). Balík B (editor) ho jen volá;
 // signatury jsou pevné. Obrázek vykreslí jádro (CoreTools.renderMermaid / renderMath) na pozadí,
@@ -229,13 +228,12 @@ internal fun ZoomDialog(bitmap: androidx.compose.ui.graphics.ImageBitmap, descri
                         },
             )
             Row(modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Lucide.X,
-                        contentDescription = stringResource(R.string.action_close),
-                        tint = MaterialTheme.colorScheme.onBackground,
-                    )
-                }
+                HintIconButton(
+                    icon = Lucide.X,
+                    label = stringResource(R.string.action_close),
+                    onClick = onDismiss,
+                    tint = MaterialTheme.colorScheme.onBackground,
+                )
             }
         }
     }

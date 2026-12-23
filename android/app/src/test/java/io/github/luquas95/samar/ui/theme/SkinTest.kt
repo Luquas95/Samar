@@ -69,15 +69,23 @@ class SkinTest {
 
     @Test
     fun `pas pod plochou Domu je vzdy cely a nikdy pres obsah`() {
-        // Vejde se pod obsah: přikotvený dole.
-        assertEquals(FootBand.ANCHORED, planFootBand(viewport = 800, content = 600, band = 200))
-        assertEquals(FootBand.ANCHORED, planFootBand(viewport = 800, content = 300, band = 200))
-        // Obsah se vejde, s pásem už ne (tablet: krajina byla dole useknutá): nekreslí se.
-        assertEquals(FootBand.HIDDEN, planFootBand(viewport = 800, content = 700, band = 200))
-        assertEquals(FootBand.HIDDEN, planFootBand(viewport = 800, content = 800, band = 200))
+        // Vejde se pod obsah: přikotvený dole v plné výšce.
+        assertEquals(FootPlan(FootBand.ANCHORED, 200), planFootBand(viewport = 800, content = 600, band = 200))
+        assertEquals(FootPlan(FootBand.ANCHORED, 200), planFootBand(viewport = 800, content = 300, band = 200))
         // Delší obsah: pás až za koncem, celý po dorolování.
-        assertEquals(FootBand.END, planFootBand(viewport = 800, content = 801, band = 200))
+        assertEquals(FootPlan(FootBand.END, 200), planFootBand(viewport = 800, content = 801, band = 200))
         // Téma bez pásu.
-        assertEquals(FootBand.HIDDEN, planFootBand(viewport = 800, content = 100, band = 0))
+        assertEquals(FootPlan(FootBand.HIDDEN, 0), planFootBand(viewport = 800, content = 100, band = 0))
+    }
+
+    @Test
+    fun `pas se zmensi az na sedesat procent, pak zmizi`() {
+        // Pod obsahem zbývá 150 z 200 px: pás zmenšený na volnou výšku, ne useknutý.
+        assertEquals(FootPlan(FootBand.ANCHORED, 150), planFootBand(viewport = 800, content = 650, band = 200))
+        // Přesně 60 %.
+        assertEquals(FootPlan(FootBand.ANCHORED, 120), planFootBand(viewport = 800, content = 680, band = 200))
+        // Méně než 60 % plné výšky: nekreslí se.
+        assertEquals(FootPlan(FootBand.HIDDEN, 0), planFootBand(viewport = 800, content = 700, band = 200))
+        assertEquals(FootPlan(FootBand.HIDDEN, 0), planFootBand(viewport = 800, content = 800, band = 200))
     }
 }

@@ -412,7 +412,7 @@ impl Samar {
                 Icon::PanelLeft,
                 false,
                 Message::ToggleSidePanel(Area::LeftPanel),
-                keys::tip(&self.keymap, "Ukázat panel", "toggle-left-panel"),
+                keys::tip_of(&self.keymap, &samar_core::tips::PANEL_SHOW),
                 None,
             ));
         }

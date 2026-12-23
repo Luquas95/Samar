@@ -4,23 +4,23 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
-import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.ModuleIds
 import io.github.luquas95.samar.ui.navigation.Route
 import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.SkinIcon
+import io.github.luquas95.samar.ui.common.Tips
 
 /**
  * Sekce v řadě ikon panelu (issue #300): Domů, Hledat, Úkoly, Kalendář, Moduly. Vypnutý modul
  * svou ikonu nemá ([modules] = moduly, bez kterých sekce nedává smysl). Graf na Androidu zatím
- * není, proto tu jeho ikona chybí.
+ * není, proto tu jeho ikona chybí. [tip] = text bubliny ze společné tabulky s počítačem ([Tips]).
  */
-enum class PanelSection(val route: Route, val modules: List<String>, val label: Int) {
-    HOME(Route.Files, emptyList(), R.string.panel_home),
-    SEARCH(Route.Search(), emptyList(), R.string.vault_nav_search),
-    TASKS(Route.Tasks, listOf(ModuleIds.TASKS, ModuleIds.TASK_VIEWS), R.string.vault_nav_tasks),
-    CALENDAR(Route.Calendar, listOf(ModuleIds.CALENDAR), R.string.vault_nav_calendar),
-    MODULES(Route.Modules, emptyList(), R.string.settings_modules_title),
+enum class PanelSection(val route: Route, val modules: List<String>, val tip: String) {
+    HOME(Route.Files, emptyList(), Tips.SECTION_HOME),
+    SEARCH(Route.Search(), emptyList(), Tips.SECTION_SEARCH),
+    TASKS(Route.Tasks, listOf(ModuleIds.TASKS, ModuleIds.TASK_VIEWS), Tips.SECTION_TASKS),
+    CALENDAR(Route.Calendar, listOf(ModuleIds.CALENDAR), Tips.SECTION_CALENDAR),
+    MODULES(Route.Modules, emptyList(), Tips.SECTION_MODULES),
     ;
 
     val icon: ImageVector

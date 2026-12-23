@@ -48,15 +48,15 @@ pub(crate) enum PanelTab {
     Calendar,
 }
 
-/// Tlačítka plovoucí lišty: popisek, značka a zda je popisek tučný nebo kurzívou.
+/// Tlačítka plovoucí lišty: popisek, značka a text bubliny ze společné tabulky.
 /// Zvýraznění je `==`, ne „H“: v editační liště „H“ znamená nadpis (UX-12).
-const SELECTION_BUTTONS: [(&str, Wrap, &str, &str); 6] = [
-    ("B", Wrap::Bold, "Tučně", "format-bold"),
-    ("I", Wrap::Italic, "Kurzívou", "format-italic"),
-    ("S", Wrap::Strike, "Přeškrtnout", "format-strike"),
-    ("==", Wrap::Highlight, "Zvýraznit", "format-highlight"),
-    ("</>", Wrap::Code, "Kód", "format-code"),
-    ("[[ ]]", Wrap::Link, "Odkaz", "format-link"),
+const SELECTION_BUTTONS: [(&str, Wrap, samar_core::tips::Tip); 6] = [
+    ("B", Wrap::Bold, samar_core::tips::FORMAT_BOLD),
+    ("I", Wrap::Italic, samar_core::tips::FORMAT_ITALIC),
+    ("S", Wrap::Strike, samar_core::tips::FORMAT_STRIKE),
+    ("==", Wrap::Highlight, samar_core::tips::FORMAT_HIGHLIGHT),
+    ("</>", Wrap::Code, samar_core::tips::FORMAT_CODE),
+    ("[[ ]]", Wrap::Link, samar_core::tips::FORMAT_LINK),
 ];
 
 /// Mezera mezi plovoucí lištou a textem.
@@ -247,7 +247,7 @@ impl Samar {
         let left = first.x.min((viewport.width - width).max(0.0)).max(0.0);
 
         let mut bar = row![].spacing(2);
-        for (label, wrap, name, action) in SELECTION_BUTTONS {
+        for (label, wrap, entry) in SELECTION_BUTTONS {
             let theme = self.theme.clone();
             let mut font = self.ui_font.font;
             match wrap {
@@ -255,7 +255,7 @@ impl Samar {
                 Wrap::Italic => font.style = iced::font::Style::Italic,
                 _ => {}
             }
-            let tip = keys::tip(&self.keymap, name, action);
+            let tip = keys::tip_of(&self.keymap, &entry);
             bar = bar.push(
                 self.with_tip(
                     button(

@@ -215,7 +215,7 @@ impl Samar {
             row![
                 self.with_tip(
                     self.link_small("‹", false, msg(DailyMessage::Month(-1))),
-                    "Předchozí měsíc".to_owned(),
+                    samar_core::tips::MONTH_PREVIOUS.label.to_owned(),
                 ),
                 cell(
                     title,
@@ -226,7 +226,7 @@ impl Samar {
                 ),
                 self.with_tip(
                     self.link_small("›", false, msg(DailyMessage::Month(1))),
-                    "Další měsíc".to_owned(),
+                    samar_core::tips::MONTH_NEXT.label.to_owned(),
                 ),
                 self.link_small("Dnes", false, msg(DailyMessage::Today)),
             ]

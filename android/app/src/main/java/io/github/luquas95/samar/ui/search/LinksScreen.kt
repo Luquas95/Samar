@@ -12,8 +12,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
@@ -44,6 +42,7 @@ import io.github.luquas95.samar.core.Mention
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.SamarAlertDialog
+import io.github.luquas95.samar.ui.common.HintIconButton
 
 /** Karty obrazovky Odkazy (na úzkém displeji). */
 private enum class LinksTab { BACKLINKS, MENTIONS, OUTGOING, PROPERTIES }
@@ -78,14 +77,14 @@ internal fun LinksScreen(
         title = stringResource(R.string.search_links_title, titleOf(state.path)),
         onBack = onBack,
         actions = {
-            IconButton(
+            HintIconButton(
+                icon = Lucide.RefreshCw,
+                label = stringResource(R.string.search_action_refresh),
                 onClick = {
                     links.refresh()
                     properties.refresh()
                 },
-            ) {
-                Icon(Lucide.RefreshCw, contentDescription = stringResource(R.string.search_action_refresh))
-            }
+            )
         },
     ) { padding ->
         WidthAware(modifier = Modifier.screenContent(padding)) { maxWidth ->

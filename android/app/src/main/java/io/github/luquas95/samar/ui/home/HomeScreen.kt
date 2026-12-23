@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -95,6 +94,8 @@ import io.github.luquas95.samar.ui.theme.SkinSpot
 import io.github.luquas95.samar.ui.theme.skinArt
 import io.github.luquas95.samar.ui.theme.themeGlow
 import kotlin.math.roundToInt
+import io.github.luquas95.samar.ui.theme.SamarDropdownMenu
+import io.github.luquas95.samar.ui.common.Tips
 
 /** Nejmenší dotykový cíl (Material, 48 dp). */
 private val Touch: Dp = 48.dp
@@ -180,7 +181,7 @@ fun HomeScreen(
                         )
                         HintIconButton(
                             icon = Lucide.Plus,
-                            label = stringResource(R.string.vault_action_new_note),
+                            label = Tips.NEW_NOTE,
                             enabled = hasVault,
                             onClick = onNewNote,
                         )
@@ -253,7 +254,7 @@ private fun EditingTopBar(viewModel: HomeViewModel) {
         navigationIcon = {
             HintIconButton(
                 icon = Lucide.X,
-                label = stringResource(R.string.home_done_hint),
+                label = Tips.HOME_EDIT_DONE,
                 onClick = { viewModel.setEditing(false) },
             )
         },
@@ -265,7 +266,7 @@ private fun EditingTopBar(viewModel: HomeViewModel) {
             )
             HintIconButton(
                 icon = Lucide.Undo,
-                label = stringResource(R.string.home_reset_hint),
+                label = Tips.HOME_RESET,
                 onClick = viewModel::askReset,
             )
             TextButton(
@@ -659,7 +660,7 @@ private fun WidgetTile(
     val title = tileTitle(widget, content)
     val moveUp = stringResource(R.string.home_move_up)
     val moveDown = stringResource(R.string.home_move_down)
-    val remove = stringResource(R.string.home_widget_remove)
+    val remove = Tips.HOME_WIDGET_REMOVE
     val settings = stringResource(R.string.home_widget_settings)
     val wider = stringResource(R.string.home_wider)
     val narrower = stringResource(R.string.home_narrower)
@@ -754,7 +755,7 @@ private fun WidgetTile(
             }
             val resize = controls.resizeModifier
             if (editing && resize != null) {
-                val label = stringResource(R.string.home_resize_handle)
+                val label = Tips.HOME_WIDGET_RESIZE
                 Box(
                     modifier =
                         Modifier
@@ -791,7 +792,7 @@ private fun TileMenu(widget: DashboardWidget, controls: TileControls, hasSetting
             label = stringResource(R.string.home_widget_menu),
             onClick = { open = true },
         )
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        SamarDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             @Composable
             fun item(label: Int, enabled: Boolean = true, action: () -> Unit) {
                 DropdownMenuItem(

@@ -30,8 +30,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -74,6 +72,8 @@ import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
 import java.time.LocalDate
 import java.time.YearMonth
+import io.github.luquas95.samar.ui.common.HintIconButton
+import io.github.luquas95.samar.ui.common.Tips
 
 /**
  * Obrazovka Kalendář: měsíc s vyznačenými denními, týdenními a měsíční poznámkou a dny
@@ -120,9 +120,7 @@ fun CalendarScreen(
                     TextButton(onClick = viewModel::goToToday, enabled = state.hasVault) {
                         Text(stringResource(R.string.tasks_calendar_go_today))
                     }
-                    IconButton(onClick = onOpenTasks) {
-                        Icon(Lucide.List, contentDescription = stringResource(R.string.tasks_title))
-                    }
+                    HintIconButton(icon = Lucide.List, label = Tips.SECTION_TASKS, onClick = onOpenTasks)
                 },
             )
         },
@@ -224,12 +222,7 @@ private fun MonthHeader(state: CalendarUiState, viewModel: CalendarViewModel) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = viewModel::previousMonth) {
-            Icon(
-                Lucide.ChevronLeft,
-                contentDescription = stringResource(R.string.tasks_calendar_previous_month),
-            )
-        }
+        HintIconButton(icon = Lucide.ChevronLeft, label = Tips.MONTH_PREVIOUS, onClick = viewModel::previousMonth)
         Row(
             modifier =
                 Modifier
@@ -249,12 +242,7 @@ private fun MonthHeader(state: CalendarUiState, viewModel: CalendarViewModel) {
                 Dot(palette.accent)
             }
         }
-        IconButton(onClick = viewModel::nextMonth) {
-            Icon(
-                Lucide.ChevronRight,
-                contentDescription = stringResource(R.string.tasks_calendar_next_month),
-            )
-        }
+        HintIconButton(icon = Lucide.ChevronRight, label = Tips.MONTH_NEXT, onClick = viewModel::nextMonth)
     }
 }
 

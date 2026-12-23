@@ -29,7 +29,9 @@ import io.github.luquas95.samar.ui.theme.LocalSamarPalette
  * Bublina s popisem (ADR 0056): jediný pomocník pro popis ovládacího prvku. Na dotykovém displeji
  * se ukáže po dlouhém stisku, s myší nebo perem po najetí. [label] je název akce (stejný text
  * dostane čtečka obrazovky jako `contentDescription`), [shortcut] klávesová zkratka, je-li.
- * V tématu UFO má bublina zelenou záři (obrys v barvě záře).
+ * V tématu UFO má bublina zelenou záři (obrys v barvě záře). Objevení a zmizení řídí schéma pohybu
+ * Material z tématu, takže s „Omezit animace“ nebo systémovým „Odstranit animace“ je okamžité.
+ * Prvky s protějškem na počítači berou [label] ze společné tabulky [Tips].
  */
 @Composable
 fun Hint(

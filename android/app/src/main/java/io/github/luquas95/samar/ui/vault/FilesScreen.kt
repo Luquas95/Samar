@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,7 +28,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -110,6 +108,8 @@ import io.github.luquas95.samar.ui.theme.SkinSpot
 import io.github.luquas95.samar.ui.theme.Starfield
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import io.github.luquas95.samar.ui.theme.SamarDropdownMenu
+import io.github.luquas95.samar.ui.common.Tips
 
 /** Nejhlubší odsazení stromu (hlubší složky se už neodsazují, aby se jméno vešlo). */
 private const val MAX_INDENT = 8
@@ -297,13 +297,13 @@ private fun VaultHeader(state: FilesUiState, viewModel: FilesViewModel, modules:
         }
         HintIconButton(
             icon = VaultIcons.NoteAdd,
-            label = stringResource(R.string.vault_action_new_note),
+            label = Tips.NEW_NOTE,
             enabled = state.hasVault,
             onClick = { viewModel.showNewNote() },
         )
         HintIconButton(
             icon = VaultIcons.NewFolder,
-            label = stringResource(R.string.vault_action_new_folder),
+            label = Tips.NEW_FOLDER,
             enabled = state.hasVault,
             onClick = { viewModel.showNewFolder() },
         )
@@ -319,7 +319,7 @@ private fun VaultMenu(
     modules: Set<String>?,
     onNavigate: (Route) -> Unit,
 ) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = MaterialTheme.shapes.small) {
+    SamarDropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         MenuItem(R.string.vault_switch_vault, VaultIcons.Storage, state.hasVault) {
             onDismiss()
             viewModel.closeVault()
@@ -734,7 +734,7 @@ private fun EntryMenuSheet(entry: TreeEntry, viewModel: FilesViewModel, onNaviga
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isFolder = entry.kind == EntryKind.FOLDER
     SamarBottomSheet(onDismissRequest = viewModel::dismissDialog, sheetState = sheetState) {
-        Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
+        Column(Modifier.padding(bottom = 8.dp)) {
             Text(
                 text = VaultPaths.displayName(entry.name, entry.kind),
                 style = MaterialTheme.typography.titleMedium,

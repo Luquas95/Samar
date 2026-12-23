@@ -21,7 +21,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -53,6 +52,7 @@ import io.github.luquas95.samar.core.PropertyKind
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.SamarAlertDialog
+import io.github.luquas95.samar.ui.common.HintIconButton
 
 /** Typy, které jde zvolit u nové vlastnosti. */
 private val EditableKinds =
@@ -228,9 +228,7 @@ private fun PropertyRow(property: Property, enabled: Boolean, onEdit: () -> Unit
             trailingContent = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
-                    IconButton(onClick = onEdit, enabled = enabled) {
-                        Icon(Lucide.Pencil, contentDescription = stringResource(R.string.search_property_edit, property.key))
-                    }
+                    HintIconButton(icon = Lucide.Pencil, label = stringResource(R.string.search_property_edit, property.key), onClick = onEdit, enabled = enabled)
                 }
             },
             modifier =
