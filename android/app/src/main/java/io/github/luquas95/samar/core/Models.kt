@@ -643,6 +643,35 @@ data class NoteExcerpt(
 @Serializable
 data class ExcerptLine(val text: String, val bold: Boolean = false)
 
+/**
+ * Okolí poznámky pro widget Graf (`localGraph`, kontrakt 5). [center] `null` = není co ukázat
+ * (nic vybráno a vault bez poznámek), [found] `false` = poznámka neexistuje. Střed je v [nodes]
+ * první; [edges] jsou dvojice indexů do [nodes].
+ */
+@Serializable
+data class LocalGraph(
+    val center: String? = null,
+    val title: String = "",
+    val found: Boolean = false,
+    val depth: Int = 1,
+    val nodes: List<GraphNode> = emptyList(),
+    val edges: List<List<Int>> = emptyList(),
+    val truncated: Boolean = false,
+    val total: Int = 0,
+)
+
+/** Uzel grafu: poloha [x], [y] v rozsahu −1..1 (rozmístění spočítalo jádro). */
+@Serializable
+data class GraphNode(
+    val path: String,
+    val title: String,
+    val center: Boolean = false,
+    val x: Float = 0f,
+    val y: Float = 0f,
+    val degree: Int = 0,
+    val distance: Int = 0,
+)
+
 /** Blok kódu z poznámky (`noteBlock`). */
 @Serializable
 data class CodeBlock(val path: String, val language: String = "", val source: String = "")

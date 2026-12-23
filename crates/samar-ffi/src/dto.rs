@@ -859,3 +859,44 @@ pub struct StartupPageDto {
     /// Vybraná poznámka (`homepage`), jen když existuje.
     pub homepage: Option<String>,
 }
+
+/// Okolí poznámky pro widget Graf (`localGraph()`): uzly s polohami po ustáleném rozmístění
+/// a hrany. Rozmístění počítá jádro (deterministicky), Kotlin jen kreslí.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalGraphDto {
+    /// Cesta středu, `null` = není co ukázat (poznámka nevybraná a vault bez poznámek).
+    pub center: Option<String>,
+    /// Název středu (bez složky a `.md`), `""` bez středu.
+    pub title: String,
+    /// Střed je v indexu. `false` = poznámka neexistuje (uzly i hrany jsou prázdné).
+    pub found: bool,
+    /// Hloubka okolí, se kterou se graf sestavil (1–3).
+    pub depth: usize,
+    /// Uzly; střed je vždy první.
+    pub nodes: Vec<GraphNodeDto>,
+    /// Hrany jako dvojice indexů do `nodes` (neorientované, bez smyček a duplicit).
+    pub edges: Vec<[usize; 2]>,
+    /// Okolí mělo víc uzlů, než se posílá (`total` > počet `nodes`); vynechané jsou nejvzdálenější.
+    pub truncated: bool,
+    /// Počet uzlů okolí před oříznutím.
+    pub total: usize,
+}
+
+/// Uzel grafu (`localGraph()`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphNodeDto {
+    pub path: String,
+    /// Název jako ve stromu souborů (bez složky a `.md`).
+    pub title: String,
+    pub center: bool,
+    /// Poloha v rozsahu −1..1 (střed rozložení v 0); delší strana rozložení vyplní celý rozsah,
+    /// poměr stran zůstane.
+    pub x: f32,
+    pub y: f32,
+    /// Počet hran uzlu v posílaném grafu.
+    pub degree: usize,
+    /// Vzdálenost od středu v krocích (střed 0).
+    pub distance: usize,
+}
