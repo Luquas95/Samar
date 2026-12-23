@@ -17,7 +17,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -63,6 +62,7 @@ import io.github.luquas95.samar.ui.theme.SkinSpot
 import io.github.luquas95.samar.ui.theme.skinArt
 import io.github.luquas95.samar.ui.theme.Lucide
 import kotlinx.coroutines.launch
+import io.github.luquas95.samar.ui.common.HintIconButton
 
 /** Šířka, od které se obsah rozloží do dvou panelů (tablet, telefon na šířku). */
 internal val TwoPaneWidth: Dp = 600.dp
@@ -137,9 +137,7 @@ internal fun QueryField(
         leadingIcon = { Icon(Lucide.Search, contentDescription = null) },
         trailingIcon = {
             if (value.isNotEmpty()) {
-                IconButton(onClick = { onValueChange("") }) {
-                    Icon(Lucide.X, contentDescription = stringResource(R.string.search_action_clear_query))
-                }
+                HintIconButton(icon = Lucide.X, label = stringResource(R.string.search_action_clear_query), onClick = { onValueChange("") })
             }
         },
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = imeAction),

@@ -231,6 +231,8 @@ fun SamarTheme(
     ) {
         MaterialTheme(
             colorScheme = scheme,
+            // Komponenty Material (bubliny, nabídky, přepínače) se řídí touž volbou pohybu.
+            motionScheme = motion.materialScheme(),
             typography = SamarTypography,
             shapes = SamarShapes,
             content = content,

@@ -20,11 +20,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -148,13 +145,8 @@ class MainActivity : ComponentActivity() {
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         val folderFailed = stringResource(R.string.panel_open_folder_failed)
-        // Telefon: při prvním příchodu na Domů panel vysunout (strom je jen v něm).
-        var autoOpened by rememberSaveable { mutableStateOf(false) }
-        val onHome = backStack?.destination?.hasRoute<Route.Files>() == true
-        LaunchedEffect(onHome, showPanel, wide) {
-            if (onHome && showPanel && !wide && !autoOpened) panel.open = true
-            if (onHome && showPanel) autoOpened = true
-        }
+        // Telefon začíná se zavřeným panelem (přes obsah by zakryl plochu Domů); otevře ho ikona
+        // panelu v horní liště. Tablet si pamatuje poslední stav (SidePanelState).
         // Poznámka otevřená v editoru se ve stromu zvýrazní.
         val openPath = backStack?.takeIf { it.destination.hasRoute<Route.Editor>() }?.toRoute<Route.Editor>()?.path
 

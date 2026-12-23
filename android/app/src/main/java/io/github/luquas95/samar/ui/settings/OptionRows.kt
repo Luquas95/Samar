@@ -25,12 +25,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -69,6 +67,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
+import io.github.luquas95.samar.ui.theme.SamarDropdownMenu
+import io.github.luquas95.samar.ui.common.HintIconButton
 
 /** Od této šířky řádku je ovládací prvek vedle názvu volby, jinak pod ním (jako počítač). */
 private val SideBySide = 540.dp
@@ -261,7 +261,7 @@ private fun Select(label: String, choices: List<SchemaChoice>, selected: String,
             Text(current, style = MaterialTheme.typography.bodyMedium, color = palette.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Icon(Lucide.ChevronDown, contentDescription = null, tint = palette.fg, modifier = Modifier.size(18.dp))
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        SamarDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             choices.forEach { choice ->
                 DropdownMenuItem(
                     text = { Text(choice.label, color = if (choice.value == selected) palette.accent else palette.fg) },
@@ -395,9 +395,7 @@ private fun TextOption(row: OptionRow, saving: Boolean, onWrite: (JsonElement) -
             when {
                 saving -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                 dirty ->
-                    IconButton(onClick = commit) {
-                        Icon(Lucide.Check, contentDescription = stringResource(R.string.settings_text_save))
-                    }
+                    HintIconButton(icon = Lucide.Check, label = stringResource(R.string.settings_text_save), onClick = commit)
                 else -> {}
             }
         },

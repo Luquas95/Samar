@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -32,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.core.SwitchHit
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.common.HintIconButton
 
 /** Rychlé otevření: fuzzy hledání poznámky podle cesty, prázdný dotaz = nedávné poznámky. */
 @Composable
@@ -142,12 +141,11 @@ private fun RecentNotesList(
                 path = path,
                 onClick = { onOpen(path) },
                 trailing = {
-                    IconButton(onClick = { onRemove(path) }) {
-                        Icon(
-                            Lucide.X,
-                            contentDescription = stringResource(R.string.search_action_remove_recent, titleOf(path)),
-                        )
-                    }
+                    HintIconButton(
+                        icon = Lucide.X,
+                        label = stringResource(R.string.search_action_remove_recent, titleOf(path)),
+                        onClick = { onRemove(path) },
+                    )
                 },
             )
             RowDivider()

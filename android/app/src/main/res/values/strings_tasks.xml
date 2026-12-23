@@ -96,8 +96,6 @@
     <string name="tasks_calendar_today_note">Dnešní poznámka</string>
     <string name="tasks_calendar_this_week">Tento týden</string>
     <string name="tasks_calendar_this_month">Tento měsíc</string>
-    <string name="tasks_calendar_previous_month">Předchozí měsíc</string>
-    <string name="tasks_calendar_next_month">Další měsíc</string>
     <string name="tasks_calendar_open_month_note">otevřít měsíční poznámku</string>
     <string name="tasks_calendar_open_week_note">otevřít týdenní poznámku</string>
     <string name="tasks_calendar_week_short">Týden</string>

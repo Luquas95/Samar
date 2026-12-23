@@ -524,14 +524,14 @@ impl Samar {
             row![
                 self.with_tip(
                     self.link_small("‹", false, msg(DialogMessage::Month(-1))),
-                    "Předchozí měsíc".to_owned(),
+                    samar_core::tips::MONTH_PREVIOUS.label.to_owned(),
                 ),
                 container(self.label(format!("{name} {}", month.year()), colors.accent))
                     .width(Length::Fixed(160.0))
                     .align_x(iced::Alignment::Center),
                 self.with_tip(
                     self.link_small("›", false, msg(DialogMessage::Month(1))),
-                    "Další měsíc".to_owned(),
+                    samar_core::tips::MONTH_NEXT.label.to_owned(),
                 ),
             ]
             .spacing(8)
