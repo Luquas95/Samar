@@ -116,4 +116,6 @@ Dnešní Android je stejná aplikace jako desktop, jen s dotykovým ovládáním
 - AI agent spouští program v systému a na Androidu nedává smysl.
 
 Nová aplikace pro Android v Kotlinu (ADR 0051) je rozpracovaná a bude mít menší rozsah
-(bez Live Preview, plátna, kreseb, grafu, čtečky, skriptů a integrací).
+(bez Live Preview, plátna, kreseb, grafu, čtečky, skriptů a integrací). Plochu Domů má stejnou
+jako počítač (stejný soubor, widgety a výchozí rozložení; na telefonu dlaždice pod sebou),
+jen widget Graf odkazů tam zatím data nemá.

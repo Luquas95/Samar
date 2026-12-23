@@ -2,6 +2,7 @@ package io.github.luquas95.samar.core
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 // Datové tvary hranice s jádrem v Rustu. Zrcadlí `crates/samar-ffi/src/dto.rs` a interní dokument FFI.
@@ -545,3 +546,107 @@ data class StoredAttachment(val path: String, val embed: String)
 /** Nepropojená zmínka poznámky v jiné poznámce [path] na řádku [line]. */
 @Serializable
 data class Mention(val path: String, val line: Int, val snippet: String)
+
+// --- Plocha Domů (kontrakt 4, ADR 0058) ---------------------------------------------------------
+
+/**
+ * Plocha z jádra (`dashboardRead`, `dashboardEdit`). Rozložení a pravidla mřížky jsou v jádru
+ * (`samar_core::dashboard`), aplikace jen kreslí; úpravy posílá jako [DashboardOp].
+ */
+@Serializable
+data class Dashboard(
+    val name: String,
+    val title: String = "",
+    /** `missing` (výchozí plocha bez souboru), `loaded`, `corrupt` (důvod v [error]). */
+    val file: String = "missing",
+    val error: String? = null,
+    /** Odložená kopie poškozeného souboru, kterou vytvořila tato úprava. */
+    val backup: String? = null,
+    /** Pořadí widgetu přidaného touto úpravou. */
+    val added: Int? = null,
+    val columns: Int = 12,
+    val maxRows: Int = 24,
+    val maxWidgets: Int = 200,
+    val full: Boolean = false,
+    val rows: Int = 0,
+    /** Pořadí čtení (po řádcích, pak sloupcích): dlaždice pod sebou na telefonu. */
+    val order: List<Int> = emptyList(),
+    val widgets: List<DashboardWidget> = emptyList(),
+    val kinds: List<WidgetKindInfo> = emptyList(),
+    val todayQuery: String = "",
+) {
+    val corrupt: Boolean get() = file == "corrupt"
+}
+
+/** Widget plochy; [index] = pořadí v souboru (argument úprav), [kind] = druh ze souboru. */
+@Serializable
+data class DashboardWidget(
+    val index: Int,
+    val kind: String,
+    val known: Boolean = true,
+    val title: String = "",
+    val module: String? = null,
+    /** Modul widgetu je zapnutý. */
+    val enabled: Boolean = true,
+    val x: Int = 0,
+    val y: Int = 0,
+    val w: Int = 1,
+    val h: Int = 1,
+    val minW: Int = 1,
+    val minH: Int = 1,
+    val options: JsonObject = JsonObject(emptyMap()),
+    /** Cesta poznámky z volby `note` (s `.md`). */
+    val notePath: String? = null,
+    /** Dotaz `tasks` widgetu Úkoly. */
+    val taskQuery: String? = null,
+    /**
+     * Pořadí widgetu před úpravou (`dashboardEdit`); `null` = nový nebo po „Vrátit výchozí“.
+     * Uložená plocha se řadí podle polohy, takže se pořadí po úpravě mění.
+     */
+    val before: Int? = null,
+) {
+    /** Textová volba (prázdná, když chybí). */
+    fun text(key: String): String = (options[key] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+
+    /** Číselná volba. */
+    fun int(key: String): Long? = (options[key] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toLongOrNull()
+}
+
+/** Druh widgetu pro nabídku „Přidat widget“. */
+@Serializable
+data class WidgetKindInfo(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val module: String? = null,
+    val enabled: Boolean = true,
+    val w: Int = 4,
+    val h: Int = 3,
+    val minW: Int = 1,
+    val minH: Int = 1,
+)
+
+/** Nedávná poznámka (`recentNotes`). */
+@Serializable
+data class RecentNote(val path: String, val title: String, val folder: String = "", val mtimeMs: Long = 0)
+
+/** Úryvek poznámky (`noteExcerpt`): řádky náhledu bez značek Markdownu. */
+@Serializable
+data class NoteExcerpt(
+    val path: String,
+    val title: String,
+    val fragmentMissing: Boolean = false,
+    val empty: Boolean = false,
+    val lines: List<ExcerptLine> = emptyList(),
+)
+
+@Serializable
+data class ExcerptLine(val text: String, val bold: Boolean = false)
+
+/** Blok kódu z poznámky (`noteBlock`). */
+@Serializable
+data class CodeBlock(val path: String, val language: String = "", val source: String = "")
+
+/** Co otevřít po otevření vaultu (`startupPage`, „Při spuštění otevřít“). */
+@Serializable
+data class StartupPage(val choice: String = "home", val explicit: Boolean = false, val homepage: String? = null)

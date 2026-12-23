@@ -11,6 +11,7 @@ import io.github.luquas95.samar.core.RenameResult
 import io.github.luquas95.samar.core.RenderedTemplate
 import io.github.luquas95.samar.core.SamarException
 import io.github.luquas95.samar.core.SaveResult
+import io.github.luquas95.samar.core.StartupPage
 import io.github.luquas95.samar.core.TreeEntry
 import io.github.luquas95.samar.core.TreeSort
 import io.github.luquas95.samar.core.VaultInfo
@@ -184,6 +185,15 @@ class FakeVault(override val root: String = "/storage/emulated/0/projekty") : Va
     override suspend fun homepage(): String? {
         call("homepage")
         return homepagePath
+    }
+
+    /** Výslovná volba „Při spuštění otevřít“; `null` = nenastavená (jako jádro: vybraná poznámka, jinak Domů). */
+    var startupChoice: String? = null
+
+    override suspend fun startup(): StartupPage {
+        call("startup")
+        val explicit = startupChoice != null
+        return StartupPage(choice = startupChoice ?: if (homepagePath != null) "note" else "home", explicit = explicit, homepage = homepagePath)
     }
 
     override suspend fun newNoteFolder(current: String?): String {

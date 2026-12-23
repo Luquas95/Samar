@@ -52,6 +52,7 @@ object AndroidSettings {
         setOf(
             THEME_KEY,
             REDUCE_MOTION_KEY,
+            "startup",
             "homepage",
             "editor.indent",
             "editor.wrap",
@@ -83,13 +84,12 @@ object AndroidSettings {
 
     /**
      * Popisy, které na Androidu platí jinak než na počítači: téma se ukládá na zařízení (ne do
-     * `theme.toml`, vlastní barvy Android nemá) a domovskou poznámku otevře vault po otevření
-     * (volba „Při spuštění otevřít“ je jen na počítači). Ostatní popisy jsou z jádra.
+     * `theme.toml`, vlastní barvy Android nemá). Ostatní popisy jsou z jádra (popisy s pojmy
+     * počítače nahrazuje jádro, `samar_settings::TOUCH_DESCRIPTIONS`).
      */
     val DESCRIPTIONS: Map<String, Int> =
         mapOf(
             THEME_KEY to R.string.settings_theme_desc_android,
-            "homepage" to R.string.settings_homepage_desc_android,
         )
 
     /** Moduly s vlastní stránkou na Androidu i bez voleb ve schématu (synchronizace). */

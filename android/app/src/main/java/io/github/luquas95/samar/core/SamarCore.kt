@@ -17,7 +17,7 @@ package io.github.luquas95.samar.core
  */
 object SamarCore {
     /** Verze kontraktu, se kterou je tento soubor napsaný; musí se rovnat `version().contract`. */
-    const val CONTRACT_VERSION = 3
+    const val CONTRACT_VERSION = 4
 
     init {
         System.loadLibrary("samar_ffi")
@@ -25,7 +25,7 @@ object SamarCore {
 
     // --- Vault a index ---------------------------------------------------------------------
 
-    /** `{"contract":3,"core":"0.1.0"}` → [VersionInfo]. */
+    /** `{"contract":4,"core":"0.1.0"}` → [VersionInfo]. */
     @JvmStatic external fun version(): String
 
     /** Otevře vault ve složce [root]; index v [cacheDir], globální nastavení v souboru [globalConfig]. Vrací handle. */
@@ -254,4 +254,30 @@ object SamarCore {
 
     /** → `List<Mention>`: nepropojené zmínky poznámky [path]. */
     @JvmStatic external fun unlinkedMentions(handle: Long, path: String, limit: Int): String
+
+    // --- Plocha Domů (63–69, kontrakt 4) ----------------------------------------------------
+
+    /** Plocha [name] (`home`) → [Dashboard]; bez souboru výchozí, poškozený soubor `corrupt`. */
+    @JvmStatic external fun dashboardRead(handle: Long, name: String): String
+
+    /**
+     * Úprava plochy [name] podle [opJson] ([DashboardOp]) → [Dashboard]. S [save] se zapíše
+     * do souboru (poškozený se nejdřív odloží), bez něj je to náhled během tažení.
+     */
+    @JvmStatic external fun dashboardEdit(handle: Long, name: String, opJson: String, save: Boolean): String
+
+    /** → `List<RecentNote>` podle poslední úpravy (nejvýš 200). */
+    @JvmStatic external fun recentNotes(handle: Long, limit: Int): String
+
+    /** Úryvek poznámky [note] (`.md` lze vynechat) nebo oddílu [heading] → [NoteExcerpt] nebo `null`. */
+    @JvmStatic external fun noteExcerpt(handle: Long, note: String, heading: String?): String
+
+    /** [index]. blok kódu (od 1) poznámky [note] → [CodeBlock] nebo `null`. */
+    @JvmStatic external fun noteBlock(handle: Long, note: String, index: Int): String
+
+    /** Rychlý zápis: připíše [text] na konec poznámky [path] (chybějící založí) → cesta (JSON). */
+    @JvmStatic external fun appendToNote(handle: Long, path: String, text: String): String
+
+    /** → [StartupPage]: co otevřít po otevření vaultu („Při spuštění otevřít“). */
+    @JvmStatic external fun startupPage(handle: Long): String
 }

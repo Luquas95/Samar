@@ -35,32 +35,28 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,23 +94,20 @@ import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.ui.common.Hint
 import io.github.luquas95.samar.ui.common.HintIconButton
 import io.github.luquas95.samar.ui.common.PrefsLastNoteStore
+import io.github.luquas95.samar.ui.home.HomeScreen
 import io.github.luquas95.samar.ui.common.openExternally
 import io.github.luquas95.samar.ui.maintenance.MaintenanceIcons
 import io.github.luquas95.samar.ui.navigation.Route
 import io.github.luquas95.samar.ui.search.PrefsHistoryStore
-import io.github.luquas95.samar.ui.shell.LocalSidePanel
 import io.github.luquas95.samar.ui.shell.TopBarNavigation
 import io.github.luquas95.samar.ui.shell.samarTopBarColors
 import io.github.luquas95.samar.ui.theme.LocalMotion
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.theme.MotionDurations
-import io.github.luquas95.samar.ui.theme.ArtLayout
 import io.github.luquas95.samar.ui.theme.ListFootArt
 import io.github.luquas95.samar.ui.theme.SkinSpot
 import io.github.luquas95.samar.ui.theme.Starfield
-import io.github.luquas95.samar.ui.theme.skinArt
-import io.github.luquas95.samar.ui.theme.themeGlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
@@ -203,8 +196,8 @@ fun VaultHost(
 }
 
 /**
- * Domů ([Route.Files]): zatím jednoduchá domovská obrazovka (plocha s widgety je etapa 3,
- * #297). Strom souborů je v panelu; tady je nová poznámka, rychlé otevření a otevření panelu.
+ * Domů ([Route.Files]): plocha s widgety ([HomeScreen], ADR 0058). Strom souborů je v panelu;
+ * bez oprávnění k úložišti se ukáže žádost o ně.
  */
 @Composable
 fun FilesScreen(onNavigate: (Route) -> Unit) {
@@ -212,95 +205,29 @@ fun FilesScreen(onNavigate: (Route) -> Unit) {
     val viewModel = filesViewModel(owner)
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val permission = rememberStoragePermissionState()
-    val panel = LocalSidePanel.current
-    val palette = LocalSamarPalette.current
+    val title = state.vaultName.ifEmpty { stringResource(R.string.panel_home) }
 
+    if (permission.granted) {
+        HomeScreen(
+            title = title,
+            hasVault = state.hasVault,
+            onNavigate = onNavigate,
+            onNewNote = { viewModel.showNewNote() },
+        )
+        return
+    }
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Text(
-                        text = state.vaultName.ifEmpty { stringResource(R.string.panel_home) },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
+                title = { Text(text = title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { TopBarNavigation(onBack = null) },
-                actions = {
-                    HintIconButton(
-                        icon = VaultIcons.FileOpen,
-                        label = stringResource(R.string.vault_nav_quick_switch),
-                        enabled = state.hasVault,
-                        onClick = { onNavigate(Route.QuickSwitch) },
-                    )
-                    HintIconButton(
-                        icon = Lucide.Plus,
-                        label = stringResource(R.string.vault_action_new_note),
-                        enabled = state.hasVault,
-                        onClick = { viewModel.showNewNote() },
-                    )
-                },
                 colors = samarTopBarColors(),
             )
         },
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             Starfield(Modifier.fillMaxSize())
-            if (!permission.granted) {
-                PermissionRequiredContent(permission)
-            } else {
-                // Skin tématu (UFO): talíř nad textem a krajina dole, jen když se vejdou vedle obsahu.
-                val hero = skinArt(SkinSpot.EMPTY_HOME)
-                ArtLayout(
-                    hero = hero,
-                    bandWide = skinArt(SkinSpot.HOME_BAND_WIDE),
-                    bandNarrow = skinArt(SkinSpot.HOME_BAND_NARROW),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                    ) {
-                        if (hero == null) Icon(Lucide.House, contentDescription = null, tint = palette.muted, modifier = Modifier.size(40.dp))
-                        Text(
-                            text = stringResource(R.string.panel_home_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = palette.heading,
-                            modifier = Modifier.semantics { heading() },
-                        )
-                        Text(
-                            text = stringResource(R.string.panel_home_text),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.muted,
-                        )
-                        Spacer(Modifier.size(4.dp))
-                        Button(
-                            onClick = { viewModel.showNewNote() },
-                            enabled = state.hasVault,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.heightIn(min = TouchTarget).themeGlow(cornerRadius = 8.dp),
-                        ) {
-                            Icon(VaultIcons.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.vault_action_new_note))
-                        }
-                        OutlinedButton(
-                            onClick = { onNavigate(Route.QuickSwitch) },
-                            enabled = state.hasVault,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.heightIn(min = TouchTarget),
-                        ) {
-                            Text(stringResource(R.string.vault_nav_quick_switch))
-                        }
-                        if (panel != null && !panel.open) {
-                            TextButton(onClick = { panel.open = true }, modifier = Modifier.heightIn(min = TouchTarget)) {
-                                Text(stringResource(R.string.panel_show))
-                            }
-                        }
-                    }
-                }
-            }
+            PermissionRequiredContent(permission)
         }
     }
 }

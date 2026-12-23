@@ -164,8 +164,6 @@
     <string name="panel_show">Zobrazit panel</string>
     <string name="panel_hide">Skrýt panel</string>
     <string name="panel_home">Domů</string>
-    <string name="panel_home_title">Domů</string>
-    <string name="panel_home_text">Poznámky a složky vaultu jsou v panelu vlevo.</string>
     <string name="panel_vault_menu">Nabídka vaultu</string>
     <string name="panel_filter">Filtrovat soubory…</string>
     <string name="panel_filter_clear">Vymazat filtr</string>
