@@ -176,7 +176,7 @@ class VaultPathsTest {
 
     @Test
     fun normalizeText() {
-        assertEquals("a\nb\nc", VaultPaths.normalizeText("﻿a\r\nb\rc"))
+        assertEquals("a\nb\nc", VaultPaths.normalizeText("\uFEFFa\r\nb\rc"))
     }
 
     @Test

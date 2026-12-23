@@ -1,2 +1,8 @@
+# Textové soubory se ukládají s konci řádků LF.
+* text=auto eol=lf
+
 # Ukázka souboru z Windows: konce řádků CRLF a BOM se musí zachovat (#212).
 fixtures/vault/Windows.md -text
+
+# Dávkové soubory pro Windows mají na disku CRLF, v gitu LF.
+*.bat text eol=crlf
