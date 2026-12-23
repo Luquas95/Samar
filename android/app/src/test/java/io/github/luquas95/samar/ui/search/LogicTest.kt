@@ -53,6 +53,24 @@ class TagTreeTest {
         assertEquals(listOf("a", "a/b"), ancestorsOf("#a/b/c"))
         assertEquals(emptyList<String>(), ancestorsOf("a"))
     }
+
+    @Test
+    fun tagOfQueryNeedsHashAndOneWord() {
+        assertEquals("projekt/samar", tagOfQuery("  #projekt/samar "))
+        assertNull(tagOfQuery("projekt"))
+        assertNull(tagOfQuery("#"))
+        assertNull(tagOfQuery("#projekt samar"))
+    }
+
+    @Test
+    fun findTagIgnoresCaseAndKnowsParents() {
+        assertEquals("projekt/samar", findTag(tags, "#Projekt/SAMAR"))
+        assertEquals("Archiv", findTag(tags, "archiv"))
+        // Rodič vnořeného tagu, který sám jako tag není.
+        assertEquals("osobní", findTag(tags, "osobní"))
+        assertNull(findTag(tags, "neni"))
+        assertNull(findTag(tags, "#"))
+    }
 }
 
 class LinksLogicTest {

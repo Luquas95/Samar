@@ -94,6 +94,7 @@ import io.github.luquas95.samar.ui.home.HomeScreen
 import io.github.luquas95.samar.ui.common.openExternally
 import io.github.luquas95.samar.ui.maintenance.MaintenanceIcons
 import io.github.luquas95.samar.ui.navigation.Route
+import io.github.luquas95.samar.ui.navigation.SearchTab
 import io.github.luquas95.samar.ui.search.PrefsHistoryStore
 import io.github.luquas95.samar.ui.shell.TopBarNavigation
 import io.github.luquas95.samar.ui.shell.samarTopBarColors
@@ -349,7 +350,7 @@ private fun VaultMenu(
         if (ModuleIds.on(modules, ModuleIds.TAGS)) {
             MenuItem(R.string.vault_nav_tags, VaultIcons.Tag, state.hasVault) {
                 onDismiss()
-                onNavigate(Route.Tags())
+                onNavigate(Route.Search(tab = SearchTab.TAGS))
             }
         }
         HorizontalDivider(color = LocalSamarPalette.current.border)
