@@ -382,6 +382,77 @@ mod tests {
     }
 
     #[test]
+    fn latex_converts_to_the_same_typst_as_upstream_mitex() {
+        // Očekávané výstupy dal původní mitex 0.2.4 s rkyv 0.7; kopie ve `vendor/` (rkyv 0.8)
+        // musí převádět stejně, tedy načíst stejnou specifikaci příkazů.
+        let cases = [
+            (r"E = mc^2", "E  =  m c ^(2 )"),
+            (r"\frac{a}{b}", "frac(a ,b )"),
+            (
+                r"\sqrt[3]{x} + \sqrt{y}",
+                r"mitexsqrt(\[3 \],x ) +  mitexsqrt(y )",
+            ),
+            (
+                r"\sum_{i=1}^{n} \alpha_i \leq \hat{x}",
+                "sum _(i = 1 )^(n ) alpha _(i ) <=  hat(x )",
+            ),
+            (
+                "\\begin{pmatrix}\na & b \\\\\nc & d\n\\end{pmatrix}",
+                "pmatrix(\na  zws , b  zws ;\nc  zws , d \n)",
+            ),
+            (
+                r"\left( \mathbb{R} \right) \to \infty",
+                r"lr(\(  bb(R ) \) ) ->  oo ",
+            ),
+        ];
+        for (latex, expected) in cases {
+            assert_eq!(latex_to_typst(latex).expect(latex), expected, "{latex}");
+        }
+    }
+
+    fn frame_text(frame: &typst::layout::Frame, out: &mut String) {
+        for (_, item) in frame.items() {
+            match item {
+                typst::layout::FrameItem::Group(group) => frame_text(&group.frame, out),
+                typst::layout::FrameItem::Text(text) => out.push_str(&text.text),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn typst_reads_a_csl_style_and_cites_from_it() {
+        // Vlastní styl CSL čte citationberg (kopie ve `vendor/`) přes quick-xml.
+        let csl = r#"<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0" default-locale="en-US">
+  <info><title>Test</title><id>test</id><updated>2024-01-01T00:00:00+00:00</updated></info>
+  <citation><layout prefix="[" suffix="]"><text value="CIT-"/><text variable="title"/></layout></citation>
+  <bibliography><layout><text value="BIB-"/><text variable="title"/></layout></bibliography>
+</style>"#;
+        let yaml = "kniha:\n  type: Book\n  title: Zaklad\n  author: Autor, Adam\n  date: 2020\n";
+        let source = format!(
+            "#set page(width: 300pt, height: auto)\nText @kniha\n#bibliography(bytes({yaml:?}), style: bytes({csl:?}))\n"
+        );
+        let world = MathWorld::new(source).expect("svět");
+        let doc = typst::compile::<PagedDocument>(&world)
+            .output
+            .unwrap_or_else(|errors| panic!("{errors:?}"));
+        let mut text = String::new();
+        for page in doc.pages() {
+            frame_text(&page.frame, &mut text);
+        }
+        assert!(text.contains("CIT-Zaklad"), "{text}");
+        assert!(text.contains("BIB-Zaklad"), "{text}");
+
+        let broken = "#bibliography(bytes(\"a:\\n  type: Book\\n  title: X\\n\"), style: bytes(\"<style><nope\"))\n";
+        let world = MathWorld::new(broken.to_owned()).expect("svět");
+        assert!(
+            typst::compile::<PagedDocument>(&world).output.is_err(),
+            "poškozené XML stylu je chyba"
+        );
+    }
+
+    #[test]
     fn broken_formula_reports_an_error_instead_of_panicking() {
         // Nesmí spadnout; výsledek (chyba, nebo shovívavě vysázený text) je věcí převodníku.
         let _ = render_math(r"\frac{a", STYLE, 1.0);
