@@ -71,6 +71,13 @@ class TagTreeTest {
         assertNull(findTag(tags, "neni"))
         assertNull(findTag(tags, "#"))
     }
+
+    @Test
+    fun findTagPrefersExactCase() {
+        val mixed = listOf(TagCount("Projekt/samar", 1), TagCount("projekt", 3))
+        assertEquals("projekt", findTag(mixed, "#projekt"))
+        assertEquals("Projekt", findTag(mixed, "#Projekt"))
+    }
 }
 
 class LinksLogicTest {
