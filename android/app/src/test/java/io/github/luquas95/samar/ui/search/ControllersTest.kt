@@ -570,6 +570,19 @@ class TagsControllerTest {
         }
 
     @Test
+    fun selectIfExistsPicksOnlyKnownTags() =
+        runTest {
+            val controller = TagsController(backgroundScope, { source })
+            settle()
+            assertFalse(controller.selectIfExists("#neni"))
+            assertNull(controller.state.value.selected)
+            assertTrue(controller.selectIfExists("#Projekt"))
+            settle()
+            assertEquals("projekt", controller.state.value.selected)
+            assertEquals(listOf("A.md", "b.md"), controller.state.value.notes.valueOrNull)
+        }
+
+    @Test
     fun tagErrorsAreReported() =
         runTest {
             source.failures["tags"] = SamarException(ErrorCode.INDEX, "Chyba.")

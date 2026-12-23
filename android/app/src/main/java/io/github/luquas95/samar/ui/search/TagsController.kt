@@ -25,7 +25,7 @@ data class TagsState(
     val notes: Load<List<String>> = Load.Ready(emptyList()),
 )
 
-/** Logika obrazovky Tagy: strom tagů s počty a poznámky vybraného tagu. */
+/** Logika záložky Tagy na obrazovce Hledání: strom tagů s počty a poznámky vybraného tagu. */
 class TagsController(
     private val scope: CoroutineScope,
     private val source: () -> SearchSource?,
@@ -94,6 +94,16 @@ class TagsController(
         loadNotes(tag)
     }
 
+    /**
+     * Vybere tag [name], jen když ve vaultu je (i jako rodič vnořeného tagu, bez ohledu na
+     * velikost písmen); vrátí, jestli vybral. Řádek „Zobrazit tag“ na záložce Text.
+     */
+    fun selectIfExists(name: String): Boolean {
+        val tag = findTag(mutableState.value.tags.valueOrNull.orEmpty(), name) ?: return false
+        select(tag)
+        return true
+    }
+
     fun clearSelection() {
         notesJob?.cancel()
         mutableState.update { it.copy(selected = null, notes = Load.Ready(emptyList())) }
@@ -158,6 +168,8 @@ class TagsViewModel(
     fun setFilter(filter: String) = controller.setFilter(filter)
 
     fun select(name: String) = controller.select(name)
+
+    fun selectIfExists(name: String): Boolean = controller.selectIfExists(name)
 
     fun clearSelection() = controller.clearSelection()
 

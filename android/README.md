@@ -33,8 +33,9 @@ tento repozitář.
   zaškrtávání úkolů, otevírání odkazů (poznámka, web, příloha, založení neexistující
   poznámky), vlastnosti frontmatteru, hledání a nahrazení, náhledy obrázků, diagramy Mermaid
   a vzorce jako obrázky, vložení šablony.
-- **Hledání**: rychlé přepínání (s naposledy otevřenými poznámkami), fulltext, zpětné
-  a odchozí odkazy, strom tagů.
+- **Hledání**: rychlé přepínání (s naposledy otevřenými poznámkami), zpětné a odchozí
+  odkazy; obrazovka Hledání má pod polem záložky Text (fulltext s historií) a Tagy (strom
+  tagů, pole ho filtruje, s modulem Tagy vypnutým záložka chybí).
 - **Úkoly a kalendář**: přednastavené pohledy a vlastní dotaz `tasks`, zaškrtávání v souboru,
   kalendář s denními, týdenními a měsíčními poznámkami (založení se šablonou a otázkami).
 - **Nastavení**: stejné členění a názvy jako na počítači (Obecné, Vzhled, Plocha Domů, Editor,

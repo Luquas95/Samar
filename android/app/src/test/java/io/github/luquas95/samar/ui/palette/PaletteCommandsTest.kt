@@ -2,6 +2,7 @@ package io.github.luquas95.samar.ui.palette
 
 import io.github.luquas95.samar.core.ModuleIds
 import io.github.luquas95.samar.ui.navigation.Route
+import io.github.luquas95.samar.ui.navigation.SearchTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -99,6 +100,10 @@ class PaletteCommandsTest {
         assertNull(destinationOf(PaletteCommand.HISTORY, null))
         assertEquals(Route.InsertTemplate("a.md"), destinationOf(PaletteCommand.TEMPLATE, "a.md"))
         assertNull(destinationOf(PaletteCommand.OUTLINE, "a.md"))
+        // Tagy jsou záložka obrazovky Hledání (HLE-2), Hledání otevře záložku Text.
+        assertEquals(Route.Search(tab = SearchTab.TAGS), destinationOf(PaletteCommand.TAGS, null))
+        assertEquals(Route.Search(), destinationOf(PaletteCommand.SEARCH, null))
+        assertEquals(Route.Search(query = null, tab = SearchTab.TEXT, tag = null), Route.Search())
         // Každý příkaz s navigací má cíl (s poznámkou).
         PaletteCommand.entries
             .filter { it.target == PaletteTarget.NAVIGATE }
