@@ -18,6 +18,7 @@ import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.ui.common.PrefsLastNoteStore
 import io.github.luquas95.samar.ui.navigation.NavResults
 import io.github.luquas95.samar.ui.navigation.Route
+import io.github.luquas95.samar.ui.navigation.SearchTab
 import io.github.luquas95.samar.ui.search.recordRecentNote
 
 /**
@@ -100,7 +101,7 @@ fun NavGraphBuilder.editorGraph(navController: NavHostController) {
                         val sameOnTop = top != null && top.destination.hasRoute<Route.Editor>() && top.toRoute<Route.Editor>().path == path
                         if (!sameOnTop) navController.navigate(Route.Editor(path, line))
                     },
-                    openTag = { tag -> navController.navigate(Route.Tags(tag)) },
+                    openTag = { tag -> navController.navigate(Route.Search(tab = SearchTab.TAGS, tag = tag)) },
                     openLinks = { path -> navController.navigate(Route.Links(path)) },
                     insertTemplate = { path -> navController.navigate(Route.InsertTemplate(path)) },
                     openHistory = { path -> navController.navigate(Route.History(path)) },

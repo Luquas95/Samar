@@ -12,6 +12,7 @@ import io.github.luquas95.samar.R
 import io.github.luquas95.samar.samarApp
 import io.github.luquas95.samar.ui.navigation.NavResults
 import io.github.luquas95.samar.ui.navigation.Route
+import io.github.luquas95.samar.ui.navigation.SearchTab
 
 /** Cíl palety příkazů ([Route.Palette]). Registrovaný v MainActivity. */
 fun NavGraphBuilder.paletteGraph(navController: NavHostController) {
@@ -50,7 +51,7 @@ internal fun destinationOf(command: PaletteCommand, path: String?): Route? =
     when (command) {
         PaletteCommand.QUICK_SWITCH -> Route.QuickSwitch
         PaletteCommand.SEARCH -> Route.Search()
-        PaletteCommand.TAGS -> Route.Tags()
+        PaletteCommand.TAGS -> Route.Search(tab = SearchTab.TAGS)
         PaletteCommand.TASKS -> Route.Tasks
         PaletteCommand.CALENDAR -> Route.Calendar
         PaletteCommand.TRASH -> Route.Trash

@@ -20,95 +20,70 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.luquas95.samar.R
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
 import io.github.luquas95.samar.ui.common.HintIconButton
 
 /**
- * Tagy: strom tagů s počty poznámek, klepnutí ukáže poznámky s tagem (včetně vnořených).
- * [initialTag] = tag z cíle navigace; zpět z jeho seznamu poznámek opustí obrazovku.
+ * Záložka Tagy obrazovky Hledání: strom tagů s počty poznámek (filtruje ho pole hledání nad
+ * záložkami), klepnutí ukáže poznámky s tagem (včetně vnořených). Na šířku ([wide]) jsou strom
+ * a poznámky vedle sebe. [direct] = tag z cíle navigace; zpět z jeho seznamu poznámek opustí
+ * obrazovku, zpět z jiného vybraného tagu (telefon) se vrátí do stromu.
  */
 @Composable
-internal fun TagsScreen(
+internal fun TagsTab(
+    state: TagsState,
     viewModel: TagsViewModel,
-    initialTag: String?,
+    wide: Boolean,
+    direct: String?,
     onOpen: (String) -> Unit,
-    onBack: () -> Unit,
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    var filter by rememberSaveable { mutableStateOf(state.filter) }
-    val direct = initialTag?.let(::normalizeTag)
+    val selected = state.selected
+    BackHandler(enabled = !wide && selected != null && selected != direct) { viewModel.clearSelection() }
 
-    SearchScaffold(
-        title = stringResource(R.string.search_title_tags),
-        onBack = onBack,
-        actions = {
-            HintIconButton(icon = Lucide.RefreshCw, label = stringResource(R.string.search_action_refresh), onClick = viewModel::refresh)
-        },
-    ) { padding ->
-        WidthAware(modifier = Modifier.screenContent(padding)) { maxWidth ->
-            val wide = maxWidth >= TwoPaneWidth
-            val selected = state.selected
-            // Na telefonu vrátí zpět ze seznamu poznámek do stromu (kromě tagu z cíle navigace).
-            BackHandler(enabled = !wide && selected != null && selected != direct) { viewModel.clearSelection() }
-
-            val tree: @Composable (Modifier) -> Unit = { modifier ->
-                TagTreePane(
-                    state = state,
-                    filter = filter,
-                    onFilterChange = {
-                        filter = it
-                        viewModel.setFilter(it)
-                    },
-                    onToggle = viewModel::toggle,
-                    onSelect = viewModel::select,
-                    onRetry = viewModel::refresh,
-                    modifier = modifier,
-                )
-            }
-            if (wide) {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    tree(Modifier.weight(0.4f).fillMaxHeight())
-                    VerticalDivider(color = LocalSamarPalette.current.border)
-                    Box(modifier = Modifier.weight(0.6f).fillMaxHeight()) {
-                        if (selected == null) {
-                            MessageState(text = stringResource(R.string.search_tags_pick))
-                        } else {
-                            TagNotesPane(state, selected, showAllTags = null, onOpen = onOpen, onRetry = viewModel::refresh)
-                        }
-                    }
-                }
-            } else if (selected == null) {
-                CenteredColumn { tree(Modifier.fillMaxSize()) }
-            } else {
-                CenteredColumn {
-                    TagNotesPane(
-                        state = state,
-                        tag = selected,
-                        showAllTags = viewModel::clearSelection,
-                        onOpen = onOpen,
-                        onRetry = viewModel::refresh,
-                    )
+    val tree: @Composable (Modifier) -> Unit = { modifier ->
+        TagTreePane(
+            state = state,
+            onToggle = viewModel::toggle,
+            onSelect = viewModel::select,
+            onRetry = viewModel::refresh,
+            modifier = modifier,
+        )
+    }
+    if (wide) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            tree(Modifier.weight(0.4f).fillMaxHeight())
+            VerticalDivider(color = LocalSamarPalette.current.border)
+            Box(modifier = Modifier.weight(0.6f).fillMaxHeight()) {
+                if (selected == null) {
+                    MessageState(text = stringResource(R.string.search_tags_pick))
+                } else {
+                    TagNotesPane(state, selected, showAllTags = null, onOpen = onOpen, onRetry = viewModel::refresh)
                 }
             }
+        }
+    } else if (selected == null) {
+        CenteredColumn { tree(Modifier.fillMaxSize()) }
+    } else {
+        CenteredColumn {
+            TagNotesPane(
+                state = state,
+                tag = selected,
+                showAllTags = viewModel::clearSelection,
+                onOpen = onOpen,
+                onRetry = viewModel::refresh,
+            )
         }
     }
 }
@@ -116,22 +91,12 @@ internal fun TagsScreen(
 @Composable
 private fun TagTreePane(
     state: TagsState,
-    filter: String,
-    onFilterChange: (String) -> Unit,
     onToggle: (String) -> Unit,
     onSelect: (String) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier,
 ) {
-    val keyboard = LocalSoftwareKeyboardController.current
     Column(modifier = modifier) {
-        QueryField(
-            value = filter,
-            onValueChange = onFilterChange,
-            placeholder = stringResource(R.string.search_tags_filter),
-            onSubmit = { keyboard?.hide() },
-            imeAction = ImeAction.Done,
-        )
         LoadingBar(loading = state.tags is Load.Loading && state.rows.isNotEmpty())
         when (val load = state.tags) {
             is Load.Failed -> ErrorState(load.error, onRetry, Modifier.weight(1f))
@@ -151,7 +116,7 @@ private fun TagTreePane(
                         )
                     state.rows.isEmpty() ->
                         MessageState(
-                            text = stringResource(R.string.search_tags_no_match, filter.trim()),
+                            text = stringResource(R.string.search_tags_no_match, state.filter.trim()),
                             modifier = Modifier.weight(1f),
                         )
                     else -> TagRows(state, onToggle, onSelect, Modifier.weight(1f))
