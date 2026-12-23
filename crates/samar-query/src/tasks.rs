@@ -24,7 +24,7 @@ mod tests;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashSet};
 
-use chrono::NaiveDate;
+use jiff::civil::{Date, Weekday};
 use samar_core::TaskOptions;
 use samar_index::IndexedTask;
 use samar_md::{Priority, StatusKind, TaskStatus, TaskStatuses, priority_emoji};
@@ -55,7 +55,7 @@ pub fn vault_statuses(options: &TaskOptions, warnings: &mut Vec<String>) -> Task
 /// Kontext dotazu: dnešek, poznámka s blokem, stavy vaultu.
 #[derive(Debug, Clone, Copy)]
 pub struct Context<'a> {
-    pub today: NaiveDate,
+    pub today: Date,
     /// Cesta poznámky s blokem (pro `{{query.file.path}}`).
     pub file: Option<&'a str>,
     pub statuses: &'a TaskStatuses,
@@ -203,7 +203,7 @@ impl TaskQuery {
         query
     }
 
-    fn instruction(&mut self, line: &str, today: NaiveDate) -> Result<(), String> {
+    fn instruction(&mut self, line: &str, today: Date) -> Result<(), String> {
         let lower = line.to_lowercase();
         let unknown = || format!("neznámý pokyn „{line}“");
         if let Some(rest) = lower.strip_prefix("sort by ") {
@@ -360,7 +360,7 @@ impl TaskQuery {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum GroupSort {
     Number(u8),
-    Date(Option<NaiveDate>),
+    Date(Option<Date>),
     Text(String),
 }
 
@@ -406,9 +406,9 @@ fn group_values(
             let date = field.date(view);
             let name = date.map_or_else(
                 || "Bez data".to_owned(),
-                |d| format!("{} {}", d.format("%Y-%m-%d"), weekday_name(d)),
+                |d| format!("{} {}", d.strftime("%Y-%m-%d"), weekday_name(d)),
             );
-            vec![(GroupSort::Date(date.or(Some(NaiveDate::MAX))), name)]
+            vec![(GroupSort::Date(date.or(Some(Date::MAX))), name)]
         }
         GroupKey::Recurring => {
             let recurring = t.recurrence.is_some();
@@ -438,16 +438,15 @@ fn group_values(
     }
 }
 
-fn weekday_name(date: NaiveDate) -> &'static str {
-    use chrono::Datelike;
+fn weekday_name(date: Date) -> &'static str {
     match date.weekday() {
-        chrono::Weekday::Mon => "pondělí",
-        chrono::Weekday::Tue => "úterý",
-        chrono::Weekday::Wed => "středa",
-        chrono::Weekday::Thu => "čtvrtek",
-        chrono::Weekday::Fri => "pátek",
-        chrono::Weekday::Sat => "sobota",
-        chrono::Weekday::Sun => "neděle",
+        Weekday::Monday => "pondělí",
+        Weekday::Tuesday => "úterý",
+        Weekday::Wednesday => "středa",
+        Weekday::Thursday => "čtvrtek",
+        Weekday::Friday => "pátek",
+        Weekday::Saturday => "sobota",
+        Weekday::Sunday => "neděle",
     }
 }
 

@@ -95,7 +95,7 @@ fn settings_of(workspace: &Workspace) -> (TaskSettings, Vec<String>) {
         },
         open_ids: HashSet::new(),
         all: Arc::default(),
-        today: chrono::Local::now().date_naive(),
+        today: crate::clock::today(),
     };
     (settings, warnings)
 }
@@ -155,7 +155,7 @@ impl Samar {
             return iced::widget::operation::focus(super::task_dialog::description_id());
         }
         let line = self.editor.cursor_line();
-        let today = chrono::Local::now().date_naive();
+        let today = crate::clock::today();
         let revision = self.editor.editor().revision();
         let settings = self.editor.tasks().clone();
         let mut missing_date = false;
@@ -254,7 +254,7 @@ impl Samar {
         let mut settings = (**self.editor.tasks()).clone();
         settings.open_ids = open_ids(&self.tasks.all, &settings.statuses);
         settings.all = self.tasks.all.clone();
-        settings.today = chrono::Local::now().date_naive();
+        settings.today = crate::clock::today();
         self.set_task_settings(settings);
         // Skripty vidí úkoly vaultu.
         self.rerun_scripts();

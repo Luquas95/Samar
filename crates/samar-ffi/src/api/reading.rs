@@ -174,7 +174,7 @@ struct Expansion<'s> {
     state: &'s VaultState,
     registry: Registry,
     /// Dnešek pro bloky `tasks` (`None` = bloky `tasks` se nevyhodnotí).
-    today: Option<chrono::NaiveDate>,
+    today: Option<jiff::civil::Date>,
 }
 
 impl Expansion<'_> {
@@ -328,7 +328,7 @@ fn toc_markdown(text: &str, source: &str) -> String {
     out
 }
 
-fn expansion(state: &VaultState, today: Option<chrono::NaiveDate>) -> Expansion<'_> {
+fn expansion(state: &VaultState, today: Option<jiff::civil::Date>) -> Expansion<'_> {
     let registry = crate::api::modules::configured(&lock(&state.config).config);
     Expansion {
         state,

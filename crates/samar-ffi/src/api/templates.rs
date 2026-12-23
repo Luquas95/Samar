@@ -7,7 +7,8 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{Days, NaiveDate, Weekday};
+use jiff::civil::Date;
+use samar_core::date::{add_days, monday};
 use samar_core::{Period, PeriodicNotes, TemplateError};
 use samar_template::{Context, Question};
 
@@ -29,15 +30,15 @@ pub fn parse_period(text: &str) -> FfiResult<Period> {
 }
 
 /// Měsíc `YYYY-MM` z Kotlinu: jeho první den.
-fn parse_month(text: &str) -> FfiResult<NaiveDate> {
+fn parse_month(text: &str) -> FfiResult<Date> {
     let invalid = || FfiError::invalid(format!("Neplatný měsíc „{text}“ (čekám RRRR-MM)."));
     let (year, month) = text.trim().split_once('-').ok_or_else(invalid)?;
     if year.len() != 4 || month.len() != 2 {
         return Err(invalid());
     }
-    let year: i32 = year.parse().map_err(|_| invalid())?;
-    let month: u32 = month.parse().map_err(|_| invalid())?;
-    NaiveDate::from_ymd_opt(year, month, 1).ok_or_else(invalid)
+    let year: i16 = year.parse().map_err(|_| invalid())?;
+    let month: i8 = month.parse().map_err(|_| invalid())?;
+    Date::new(year, month, 1).map_err(|_| invalid())
 }
 
 /// Existuje poznámka `path` (cesta od kořene vaultu)? Stejně jako desktop (`Workspace::note_exists`).
@@ -49,13 +50,13 @@ fn note_exists(state: &VaultState, path: &str) -> bool {
 }
 
 /// Prvních 42 dnů mřížky měsíce (od pondělí týdne s prvním dnem), jako kalendář na desktopu.
-fn grid_days(month: NaiveDate) -> impl Iterator<Item = NaiveDate> {
-    let start = month.week(Weekday::Mon).first_day();
-    (0..42u64).filter_map(move |offset| start.checked_add_days(Days::new(offset)))
+fn grid_days(month: Date) -> impl Iterator<Item = Date> {
+    let start = monday(month);
+    (0..42).filter_map(move |offset| add_days(start, offset))
 }
 
-fn date_text(date: NaiveDate) -> String {
-    date.format("%Y-%m-%d").to_string()
+fn date_text(date: Date) -> String {
+    samar_core::date::format_date(date)
 }
 
 /// `periodicNote()`: cesta poznámky období, do kterého patří `date`, zda existuje a její šablona.
@@ -84,7 +85,7 @@ pub fn periodic_month(state: &VaultState, month: &str) -> FfiResult<CalendarMont
             loaded.config.periodic(Period::Month),
         )
     };
-    let exists = |notes: &PeriodicNotes, period: Period, date: NaiveDate| {
+    let exists = |notes: &PeriodicNotes, period: Period, date: Date| {
         note_exists(state, &samar_template::periodic_path(notes, period, date))
     };
     let days = grid_days(month)
@@ -182,10 +183,7 @@ mod tests {
     fn periods_have_fixed_names() {
         assert_eq!(parse_period("week").ok(), Some(Period::Week));
         assert!(parse_period("year").is_err());
-        assert_eq!(
-            parse_month("2026-12").ok(),
-            NaiveDate::from_ymd_opt(2026, 12, 1)
-        );
+        assert_eq!(parse_month("2026-12").ok(), Date::new(2026, 12, 1).ok());
         assert!(parse_month("2026-13").is_err());
         assert!(parse_month("2026-1").is_err());
         assert!(parse_month("prosinec").is_err());

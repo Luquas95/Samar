@@ -1,7 +1,7 @@
 //! Filtry dotazu na úkoly: jednoduché filtry pluginu Tasks a jejich spojování `AND`, `OR`,
 //! `NOT` se závorkami (`(due today) OR (priority is high)`).
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use samar_md::{Priority, StatusKind};
 
 use super::dates::{Span, parse_date};
@@ -35,7 +35,7 @@ impl DateField {
     }
 
     /// Data úkolu v tomto poli (u `happens` všechna tři).
-    pub(super) fn dates(self, task: &TaskView) -> Vec<NaiveDate> {
+    pub(super) fn dates(self, task: &TaskView) -> Vec<Date> {
         let t = task.task;
         let fields: &[&Option<String>] = match self {
             Self::Due => &[&t.due],
@@ -49,12 +49,12 @@ impl DateField {
         fields
             .iter()
             .filter_map(|value| value.as_deref())
-            .filter_map(|value| NaiveDate::parse_from_str(value, "%Y-%m-%d").ok())
+            .filter_map(|value| Date::strptime("%Y-%m-%d", value).ok())
             .collect()
     }
 
     /// Datum pro řazení a seskupení (u `happens` nejdřívější).
-    pub(super) fn date(self, task: &TaskView) -> Option<NaiveDate> {
+    pub(super) fn date(self, task: &TaskView) -> Option<Date> {
         self.dates(task).into_iter().min()
     }
 }
@@ -233,7 +233,7 @@ fn status_kind(word: &str) -> Option<StatusKind> {
 }
 
 /// Rozebere jeden jednoduchý filtr (malými písmeny, bez okrajových mezer).
-pub(super) fn parse_leaf(line: &str, today: NaiveDate) -> Option<Leaf> {
+pub(super) fn parse_leaf(line: &str, today: Date) -> Option<Leaf> {
     let words: Vec<&str> = line.split_whitespace().collect();
     Some(match words.as_slice() {
         ["done"] => Leaf::Done(true),
@@ -333,7 +333,7 @@ fn text_field(line: &str) -> Option<(TextField, &str)> {
 }
 
 /// Rozebere filtr s `AND`, `OR`, `NOT` a závorkami; jednoduchý filtr bez nich přímo.
-pub(super) fn parse_filter(line: &str, today: NaiveDate) -> Result<Filter, String> {
+pub(super) fn parse_filter(line: &str, today: Date) -> Result<Filter, String> {
     let tokens = tokenize(line);
     if tokens.len() == 1 && matches!(tokens[0], Token::Text(_)) {
         let Token::Text(text) = &tokens[0] else {
@@ -426,7 +426,7 @@ const MAX_DEPTH: usize = 64;
 struct Parser<'a> {
     tokens: &'a [Token],
     at: usize,
-    today: NaiveDate,
+    today: Date,
     depth: usize,
 }
 

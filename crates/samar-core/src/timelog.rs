@@ -15,7 +15,9 @@
 use std::fs;
 use std::path::Path;
 
-use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
+use jiff::civil::{Date, DateTime};
+
+use crate::date::{add_days, monday};
 use serde::{Deserialize, Serialize};
 
 use crate::atomic::write_atomic;
@@ -39,26 +41,26 @@ pub struct TimeEntry {
 }
 
 impl TimeEntry {
-    fn start_time(&self) -> Option<NaiveDateTime> {
-        NaiveDateTime::parse_from_str(&self.start, FORMAT).ok()
+    fn start_time(&self) -> Option<DateTime> {
+        DateTime::strptime(FORMAT, &self.start).ok()
     }
 
     /// Konec záznamu; běžící končí v `now`.
-    fn end_time(&self, now: NaiveDateTime) -> Option<NaiveDateTime> {
+    fn end_time(&self, now: DateTime) -> Option<DateTime> {
         match &self.end {
-            Some(end) => NaiveDateTime::parse_from_str(end, FORMAT).ok(),
+            Some(end) => DateTime::strptime(FORMAT, end).ok(),
             None => Some(now),
         }
     }
 
     /// Sekundy záznamu v intervalu `[from, to)` (běžící záznam do `now`).
-    fn seconds_within(&self, from: NaiveDateTime, to: NaiveDateTime, now: NaiveDateTime) -> i64 {
+    fn seconds_within(&self, from: DateTime, to: DateTime, now: DateTime) -> i64 {
         let (Some(start), Some(end)) = (self.start_time(), self.end_time(now)) else {
             return 0;
         };
         let start = start.max(from);
         let end = end.min(to);
-        (end - start).num_seconds().max(0)
+        end.duration_since(start).as_secs().max(0)
     }
 
     pub fn is_running(&self) -> bool {
@@ -77,7 +79,7 @@ pub struct TaskTime {
 /// Souhrn týdne: sekundy po dnech (pondělí až neděle) a po úkolech.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WeekSummary {
-    pub monday: NaiveDate,
+    pub monday: Date,
     pub days: [i64; 7],
     pub tasks: Vec<TaskTime>,
 }
@@ -89,8 +91,8 @@ pub struct TimeLog {
     entries: Vec<TimeEntry>,
 }
 
-fn day_start(day: NaiveDate) -> NaiveDateTime {
-    day.and_time(NaiveTime::MIN)
+fn day_start(day: Date) -> DateTime {
+    day.to_datetime(jiff::civil::Time::midnight())
 }
 
 impl TimeLog {
@@ -124,7 +126,7 @@ impl TimeLog {
     }
 
     /// Začne měřit úkol; běžící měření jiného úkolu ukončí. Měří-li se už tento úkol, nic.
-    pub fn start(&mut self, note: &str, task: &str, now: NaiveDateTime) {
+    pub fn start(&mut self, note: &str, task: &str, now: DateTime) {
         if self
             .running()
             .is_some_and(|e| e.note == note && e.task == task)
@@ -135,40 +137,35 @@ impl TimeLog {
         self.entries.push(TimeEntry {
             note: note.to_owned(),
             task: task.trim().to_owned(),
-            start: now.format(FORMAT).to_string(),
+            start: now.strftime(FORMAT).to_string(),
             end: None,
         });
     }
 
     /// Ukončí běžící měření; vrací jeho délku v sekundách.
-    pub fn stop(&mut self, now: NaiveDateTime) -> Option<i64> {
+    pub fn stop(&mut self, now: DateTime) -> Option<i64> {
         let entry = self.entries.iter_mut().find(|e| e.is_running())?;
-        entry.end = Some(now.format(FORMAT).to_string());
-        Some(entry.seconds_within(NaiveDateTime::MIN, NaiveDateTime::MAX, now))
+        entry.end = Some(now.strftime(FORMAT).to_string());
+        Some(entry.seconds_within(DateTime::MIN, DateTime::MAX, now))
     }
 
     /// Sekundy běžícího měření.
-    pub fn running_seconds(&self, now: NaiveDateTime) -> Option<i64> {
+    pub fn running_seconds(&self, now: DateTime) -> Option<i64> {
         self.running()
-            .map(|e| e.seconds_within(NaiveDateTime::MIN, NaiveDateTime::MAX, now))
+            .map(|e| e.seconds_within(DateTime::MIN, DateTime::MAX, now))
     }
 
     /// Celkový čas úkolu.
-    pub fn total(&self, note: &str, task: &str, now: NaiveDateTime) -> i64 {
+    pub fn total(&self, note: &str, task: &str, now: DateTime) -> i64 {
         self.entries
             .iter()
             .filter(|e| e.note == note && e.task == task)
-            .map(|e| e.seconds_within(NaiveDateTime::MIN, NaiveDateTime::MAX, now))
+            .map(|e| e.seconds_within(DateTime::MIN, DateTime::MAX, now))
             .sum()
     }
 
     /// Čas úkolů v intervalu `[from, to)`, od nejdelšího.
-    fn tasks_within(
-        &self,
-        from: NaiveDateTime,
-        to: NaiveDateTime,
-        now: NaiveDateTime,
-    ) -> Vec<TaskTime> {
+    fn tasks_within(&self, from: DateTime, to: DateTime, now: DateTime) -> Vec<TaskTime> {
         let mut tasks: Vec<TaskTime> = Vec::new();
         for entry in &self.entries {
             let seconds = entry.seconds_within(from, to, now);
@@ -192,22 +189,22 @@ impl TimeLog {
     }
 
     /// Úkoly změřené v daný den.
-    pub fn day(&self, day: NaiveDate, now: NaiveDateTime) -> Vec<TaskTime> {
-        let next = day.succ_opt().unwrap_or(day);
+    pub fn day(&self, day: Date, now: DateTime) -> Vec<TaskTime> {
+        let next = day.tomorrow().unwrap_or(day);
         self.tasks_within(day_start(day), day_start(next), now)
     }
 
     /// Souhrn týdne, ve kterém leží `day`.
-    pub fn week(&self, day: NaiveDate, now: NaiveDateTime) -> WeekSummary {
-        let monday = day.week(Weekday::Mon).first_day();
+    pub fn week(&self, day: Date, now: DateTime) -> WeekSummary {
+        let monday = monday(day);
         let mut days = [0; 7];
-        for (offset, total) in days.iter_mut().enumerate() {
-            let Some(date) = monday.checked_add_days(Days::new(offset as u64)) else {
+        for (offset, total) in (0..).zip(days.iter_mut()) {
+            let Some(date) = add_days(monday, offset) else {
                 continue;
             };
             *total = self.day(date, now).iter().map(|t| t.seconds).sum();
         }
-        let end = monday.checked_add_days(Days::new(7)).unwrap_or(monday);
+        let end = add_days(monday, 7).unwrap_or(monday);
         WeekSummary {
             monday,
             days,
@@ -249,16 +246,16 @@ pub fn format_duration(seconds: i64) -> String {
 }
 
 /// Den v týdnu jako číslo 0 (pondělí) až 6 (neděle).
-pub fn weekday_index(day: NaiveDate) -> usize {
-    day.weekday().num_days_from_monday() as usize
+pub fn weekday_index(day: Date) -> usize {
+    usize::from(day.weekday().to_monday_zero_offset().unsigned_abs())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn at(text: &str) -> NaiveDateTime {
-        NaiveDateTime::parse_from_str(text, FORMAT).expect("čas")
+    fn at(text: &str) -> DateTime {
+        DateTime::strptime(FORMAT, text).expect("čas")
     }
 
     #[test]
@@ -275,7 +272,7 @@ mod tests {
         assert_eq!(log.stop(at("2026-11-12T09:30:00")), None);
         assert_eq!(log.total("a.md", "Psát", at("2026-11-12T10:00:00")), 1500);
         let day = log.day(
-            NaiveDate::from_ymd_opt(2026, 11, 12).expect("den"),
+            Date::new(2026, 11, 12).expect("den"),
             at("2026-11-12T10:00:00"),
         );
         assert_eq!(
@@ -295,8 +292,8 @@ mod tests {
         // Běžící záznam se počítá do `now`.
         log.start("a.md", "Teď", at("2026-11-16T10:00:00"));
         let now = at("2026-11-16T10:15:00");
-        let sunday = NaiveDate::from_ymd_opt(2026, 11, 15).expect("den");
-        let monday = NaiveDate::from_ymd_opt(2026, 11, 16).expect("den");
+        let sunday = Date::new(2026, 11, 15).expect("den");
+        let monday = Date::new(2026, 11, 16).expect("den");
         assert_eq!(log.day(sunday, now)[0].seconds, 1800);
         let week = log.week(sunday, now);
         assert_eq!(week.monday.to_string(), "2026-11-09");

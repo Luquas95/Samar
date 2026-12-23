@@ -78,9 +78,9 @@ pub(crate) enum DeletedMessage {
 }
 
 /// Čas pro popisek (UTC → místní).
-fn local_time(time: chrono::DateTime<chrono::Utc>) -> String {
-    time.with_timezone(&chrono::Local)
-        .format("%Y-%m-%d %H:%M")
+fn local_time(time: jiff::Timestamp) -> String {
+    crate::clock::local(time)
+        .strftime("%Y-%m-%d %H:%M")
         .to_string()
 }
 
@@ -195,7 +195,7 @@ impl Samar {
                     let title = format!(
                         "{} · změny ve verzi {}",
                         history.path,
-                        history.versions[version].time.format("%Y-%m-%d %H:%M")
+                        history.versions[version].time.strftime("%Y-%m-%d %H:%M")
                     );
                     state.diff = Some(DiffView::new(
                         title,
@@ -228,7 +228,7 @@ impl Samar {
                         std::fs::read_to_string(vault.root().join(note)).unwrap_or_default();
                     let title = format!(
                         "{note} · verze {} → aktuální text",
-                        version.time.format("%Y-%m-%d %H:%M")
+                        version.time.strftime("%Y-%m-%d %H:%M")
                     );
                     state.diff = Some(DiffView::new(
                         title,
@@ -343,7 +343,7 @@ impl Samar {
             let newest = history
                 .versions
                 .first()
-                .map(|s| s.time.format("%Y-%m-%d %H:%M").to_string())
+                .map(|s| s.time.strftime("%Y-%m-%d %H:%M").to_string())
                 .unwrap_or_default();
             let count = super::bars::plural(history.versions.len(), "verze", "verze", "verzí");
             body = body.push(
@@ -378,7 +378,7 @@ impl Samar {
                 body = body.push(
                     row![
                         self.label(
-                            version.time.format("%Y-%m-%d %H:%M:%S").to_string(),
+                            version.time.strftime("%Y-%m-%d %H:%M:%S").to_string(),
                             colors.fg
                         ),
                         self.small_link(

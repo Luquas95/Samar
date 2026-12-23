@@ -10,7 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use chrono::{NaiveDateTime, TimeDelta};
+use jiff::SignedDuration;
+use jiff::civil::DateTime;
 
 use crate::atomic::write_atomic;
 use crate::vault::Vault;
@@ -43,7 +44,7 @@ impl Default for HistorySettings {
 /// Jedna uložená verze poznámky.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
-    pub time: NaiveDateTime,
+    pub time: DateTime,
     pub file: PathBuf,
 }
 
@@ -92,7 +93,7 @@ pub fn snapshots(vault: &Vault, relative: &str) -> Vec<Snapshot> {
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
             let stamp = name.strip_suffix(".md")?;
-            let time = NaiveDateTime::parse_from_str(stamp, STAMP).ok()?;
+            let time = DateTime::strptime(STAMP, stamp).ok()?;
             Some(Snapshot {
                 time,
                 file: entry.path(),
@@ -112,15 +113,15 @@ pub fn record(
     relative: &str,
     previous: Option<&str>,
     text: &str,
-    now: NaiveDateTime,
+    now: DateTime,
     settings: HistorySettings,
 ) -> Result<bool, String> {
     let dir = dir_of(vault, relative)?;
     let existing = snapshots(vault, relative);
-    let write = |time: NaiveDateTime, content: &str| -> Result<(), String> {
+    let write = |time: DateTime, content: &str| -> Result<(), String> {
         fs::create_dir_all(&dir)
             .map_err(|e| format!("{}: {}", dir.display(), crate::io_message(&e)))?;
-        let file = dir.join(format!("{}.md", time.format(STAMP)));
+        let file = dir.join(format!("{}.md", time.strftime(STAMP)));
         write_atomic(&file, content.as_bytes())
             .map_err(|e| format!("{}: {}", file.display(), crate::io_message(&e)))
     };
@@ -128,21 +129,21 @@ pub fn record(
     match existing.first() {
         None => {
             if let Some(previous) = previous.filter(|p| *p != text) {
-                write(now - TimeDelta::seconds(1), previous)?;
+                write(now.saturating_sub(SignedDuration::from_secs(1)), previous)?;
             }
             write(now, text)?;
             created = true;
         }
         Some(latest) => {
-            let interval = TimeDelta::from_std(settings.interval).unwrap_or(TimeDelta::zero());
+            let interval = SignedDuration::try_from(settings.interval).unwrap_or_default();
             let same = latest.read().is_ok_and(|old| old == text);
-            if !same && now - latest.time >= interval {
+            if !same && now.duration_since(latest.time) >= interval {
                 write(now, text)?;
                 created = true;
             }
         }
     }
-    let limit = now - TimeDelta::days(i64::from(settings.keep_days));
+    let limit = days_before(now, settings.keep_days);
     for old in snapshots(vault, relative).iter().skip(1) {
         if old.time < limit {
             let _ = fs::remove_file(&old.file);
@@ -229,7 +230,7 @@ fn all_histories(vault: &Vault) -> Vec<NoteHistory> {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if let Some(time) = name
                     .strip_suffix(".md")
-                    .and_then(|stamp| NaiveDateTime::parse_from_str(stamp, STAMP).ok())
+                    .and_then(|stamp| DateTime::strptime(STAMP, stamp).ok())
                 {
                     versions.push(Snapshot {
                         time,
@@ -275,10 +276,15 @@ pub struct PruneReport {
     pub bytes: u64,
 }
 
+/// Čas `days` dní před `now` (na začátku rozsahu dat nejmenší možný).
+fn days_before(now: DateTime, days: u32) -> DateTime {
+    now.saturating_sub(SignedDuration::from_hours(i64::from(days) * 24))
+}
+
 /// Uklidí historii celého vaultu: verze starší než `keep_days` (u existující poznámky kromě
 /// poslední, u smazané všechny) a pak nejstarší verze nad stropem `max_mb`.
-pub fn prune(vault: &Vault, settings: HistorySettings, now: NaiveDateTime) -> PruneReport {
-    let limit = now - TimeDelta::days(i64::from(settings.keep_days));
+pub fn prune(vault: &Vault, settings: HistorySettings, now: DateTime) -> PruneReport {
+    let limit = days_before(now, settings.keep_days);
     let mut report = PruneReport::default();
     let mut remove = |file: &Path, size: u64| {
         if fs::remove_file(file).is_ok() {
@@ -511,7 +517,7 @@ pub fn fold_diff(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
+    use jiff::civil::date;
 
     fn note(dir: &Path, path: &str) {
         let file = dir.join(path);
@@ -548,11 +554,7 @@ mod tests {
             keep_days: 7,
             max_mb: 0,
         };
-        let day = |d: u32| {
-            NaiveDate::from_ymd_opt(2026, 11, d)
-                .and_then(|d| d.and_hms_opt(10, 0, 0))
-                .unwrap()
-        };
+        let day = |d: i8| date(2026, 11, d).at(10, 0, 0, 0);
         note(dir.path(), "zije.md");
         record(&vault, "zije.md", None, "v1", day(1), settings).unwrap();
         record(&vault, "zije.md", None, "v2", day(2), settings).unwrap();
@@ -645,10 +647,8 @@ mod tests {
         assert_eq!(diff("", "y"), [DiffLine::Added("y".into())]);
     }
 
-    fn at(h: u32, m: u32) -> NaiveDateTime {
-        NaiveDate::from_ymd_opt(2026, 11, 12)
-            .and_then(|d| d.and_hms_opt(h, m, 0))
-            .unwrap()
+    fn at(h: i8, m: i8) -> DateTime {
+        date(2026, 11, 12).at(h, m, 0, 0)
     }
 
     #[test]
@@ -668,7 +668,7 @@ mod tests {
         assert!(record(&vault, "A/n.md", None, "v2", at(10, 6), settings).unwrap());
         assert_eq!(snapshots(&vault, "A/n.md")[0].read().unwrap(), "v2");
         // Po týdnu zmizí staré verze, nejnovější zůstane.
-        let later = at(10, 0) + TimeDelta::days(8);
+        let later = at(10, 0) + SignedDuration::from_hours(8 * 24);
         assert!(record(&vault, "A/n.md", None, "v3", later, settings).unwrap());
         let list = snapshots(&vault, "A/n.md");
         assert_eq!(list.len(), 1, "{list:?}");

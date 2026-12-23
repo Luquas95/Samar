@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use chrono::NaiveDateTime;
 use iced::widget::{Id, column, container, mouse_area, pick_list, row, text_input};
 use iced::{Element, Length, Task};
+use jiff::civil::DateTime;
 use samar_template::{Context, Question};
 
 use super::{Message, Samar};
@@ -26,7 +26,7 @@ pub(crate) struct TemplateDialog {
     name: String,
     text: String,
     target: TemplateTarget,
-    now: NaiveDateTime,
+    now: DateTime,
     questions: Vec<Question>,
     answers: Vec<String>,
 }
@@ -68,7 +68,7 @@ impl Samar {
             Some(name) => self.start_template(
                 &name,
                 TemplateTarget::NewNote(path.to_owned()),
-                chrono::Local::now().naive_local(),
+                crate::clock::now(),
             ),
             None => Task::none(),
         }
@@ -79,7 +79,7 @@ impl Samar {
         &mut self,
         name: &str,
         target: TemplateTarget,
-        now: NaiveDateTime,
+        now: DateTime,
     ) -> Task<Message> {
         let Some(workspace) = &self.workspace else {
             return Task::none();
@@ -379,7 +379,7 @@ mod tests {
         assert_eq!(labels, vec!["Pod/jiná", "schůzka"]);
         let _ = app.update(Message::OverlayInput("schůz".into()));
         let _ = app.update(Message::OverlayAccept);
-        let year = chrono::Local::now().format("%Y").to_string();
+        let year = crate::clock::now().strftime("%Y").to_string();
         let expected = format!("úvod\n## Schůzka {year}\n- \n");
         assert_eq!(app.editor.editor().text(), expected);
         // Kurzor stojí za „- “.

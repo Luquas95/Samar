@@ -49,7 +49,7 @@ impl Samar {
             return Task::none();
         };
         let folder = workspace.attachment_folder();
-        let stem = attachments::pasted_stem(chrono::Local::now().naive_local());
+        let stem = attachments::pasted_stem(crate::clock::now());
         match attachments::store_bytes(workspace.vault(), &folder, &stem, extension, &bytes) {
             Ok(relative) => {
                 let embed = workspace.embed(&relative);

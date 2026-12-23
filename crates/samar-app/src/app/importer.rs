@@ -162,7 +162,7 @@ impl Samar {
             None => None,
         };
         let folder = dialog.folder.trim().trim_matches('/');
-        let now = chrono::Local::now().naive_local();
+        let now = crate::clock::now();
         let name_template = if dialog.name.trim().is_empty() {
             records.first().map(default_name).unwrap_or_default()
         } else {

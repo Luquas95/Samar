@@ -1,7 +1,8 @@
 //! Formát data a času ve stylu moment.js (jako šablony a denní poznámky v Obsidianu):
 //! `YYYY-MM-DD`, `dddd D. MMMM`, `[W]WW`, text v hranatých závorkách se nepřekládá.
 
-use chrono::{Datelike, NaiveDateTime, Timelike};
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
 
 const MONTHS: [&str; 12] = [
     "leden",
@@ -55,7 +56,7 @@ const TOKENS: [&str; 30] = [
 
 /// Naformátuje datum a čas podle formátu moment.js. Neznámé znaky zůstanou, text
 /// v `[hranatých závorkách]` se vypíše bez závorek. Další tokeny: `m`, `s`, `A`, `a`, `E`, `X`.
-pub fn format_date(when: NaiveDateTime, format: &str) -> String {
+pub fn format_date(when: DateTime, format: &str) -> String {
     let mut out = String::new();
     let mut rest = format;
     let mut day_seen = false;
@@ -90,10 +91,17 @@ pub fn format_date(when: NaiveDateTime, format: &str) -> String {
     out
 }
 
-fn token_value(when: NaiveDateTime, token: &str, day_seen: bool) -> String {
-    let month = when.month0() as usize;
-    let weekday = when.weekday().num_days_from_sunday() as usize;
-    let iso = when.iso_week();
+/// Unixový čas (sekundy od 1970-01-01 00:00 UTC), čas bere jako UTC; zlomky sekund se
+/// zaokrouhlují dolů.
+fn unix_seconds(when: DateTime) -> Option<i64> {
+    let stamp = when.to_zoned_datetime(TimeZone::UTC).ok()?.timestamp();
+    Some(stamp.as_second() - i64::from(stamp.subsec_nanosecond() < 0))
+}
+
+fn token_value(when: DateTime, token: &str, day_seen: bool) -> String {
+    let month = usize::from(when.month().unsigned_abs()) - 1;
+    let weekday = usize::from(when.weekday().to_sunday_zero_offset().unsigned_abs());
+    let iso = when.date().iso_week_date();
     let hour12 = match when.hour() % 12 {
         0 => 12,
         hour => hour,
@@ -109,15 +117,15 @@ fn token_value(when: NaiveDateTime, token: &str, day_seen: bool) -> String {
         "MMM" => MONTHS_SHORT[month].to_owned(),
         "MM" => format!("{:02}", when.month()),
         "M" => when.month().to_string(),
-        "DDDD" => format!("{:03}", when.ordinal()),
-        "DDD" => when.ordinal().to_string(),
+        "DDDD" => format!("{:03}", when.day_of_year()),
+        "DDD" => when.day_of_year().to_string(),
         "DD" => format!("{:02}", when.day()),
         "D" => when.day().to_string(),
         "Do" => format!("{}.", when.day()),
         "dddd" => DAYS[weekday].to_owned(),
         "ddd" | "dd" => DAYS_SHORT[weekday].to_owned(),
         "d" => weekday.to_string(),
-        "E" => when.weekday().number_from_monday().to_string(),
+        "E" => when.weekday().to_monday_one_offset().to_string(),
         "WW" | "ww" => format!("{:02}", iso.week()),
         "W" | "w" => iso.week().to_string(),
         "HH" => format!("{:02}", when.hour()),
@@ -130,7 +138,7 @@ fn token_value(when: NaiveDateTime, token: &str, day_seen: bool) -> String {
         "s" => when.second().to_string(),
         "A" => if when.hour() < 12 { "AM" } else { "PM" }.to_owned(),
         "a" => if when.hour() < 12 { "am" } else { "pm" }.to_owned(),
-        "X" => when.and_utc().timestamp().to_string(),
+        "X" => unix_seconds(when).map_or_else(String::new, |s| s.to_string()),
         _ => token.to_owned(),
     }
 }
@@ -138,12 +146,10 @@ fn token_value(when: NaiveDateTime, token: &str, day_seen: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
+    use jiff::civil::date;
 
-    fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> NaiveDateTime {
-        NaiveDate::from_ymd_opt(y, m, d)
-            .and_then(|date| date.and_hms_opt(h, min, 5))
-            .unwrap()
+    fn at(y: i16, m: i8, d: i8, h: i8, min: i8) -> DateTime {
+        date(y, m, d).at(h, min, 5, 0)
     }
 
     #[test]
@@ -156,6 +162,20 @@ mod tests {
         assert_eq!(format_date(at(2026, 1, 5, 0, 0), "h A"), "12 AM");
         assert_eq!(format_date(at(2026, 1, 5, 15, 0), "hh a"), "03 pm");
         assert_eq!(format_date(when, "DDDD Q"), "005 1");
+        assert_eq!(
+            format_date(at(2026, 12, 31, 12, 0), "DDD Q h a"),
+            "365 4 12 pm"
+        );
+        assert_eq!(format_date(at(2028, 12, 31, 23, 0), "DDD"), "366");
+    }
+
+    #[test]
+    fn unix_time_counts_the_time_as_utc_and_rounds_down() {
+        assert_eq!(format_date(at(2026, 1, 5, 9, 7), "X"), "1767604025");
+        assert_eq!(format_date(date(1970, 1, 1).at(0, 0, 0, 0), "X"), "0");
+        // Před rokem 1970 se zlomek sekundy zaokrouhlí dolů (jako dřív `chrono::timestamp`).
+        let before = date(1969, 12, 31).at(23, 59, 59, 500_000_000);
+        assert_eq!(format_date(before, "X"), "-1");
     }
 
     #[test]

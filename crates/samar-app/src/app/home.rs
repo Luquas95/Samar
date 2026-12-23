@@ -10,11 +10,12 @@
 
 use std::collections::HashMap;
 
-use chrono::{Days, NaiveDate};
 use iced::Point;
 use iced::widget::text_editor;
+use jiff::civil::Date;
 use samar_core::Period;
 use samar_core::dashboard::{self, Dashboard, FileState, Rect, WidgetKind};
+use samar_core::date::add_days;
 use samar_core::settings::{Value, write_value};
 use samar_index::{Answer, Excerpt, Lookup, RecentNote, SearchHit};
 use samar_query::tasks::{Context, TaskQuery};
@@ -295,8 +296,8 @@ impl Samar {
     }
 }
 
-fn today() -> NaiveDate {
-    chrono::Local::now().date_naive()
+fn today() -> Date {
+    crate::clock::today()
 }
 
 impl Samar {
@@ -890,7 +891,7 @@ impl Samar {
             };
             parts.push(format!("{n} {word} na dnešek"));
         }
-        let yesterday = today().checked_sub_days(Days::new(1));
+        let yesterday = add_days(today(), -1);
         let edited = self
             .home
             .recent
@@ -966,9 +967,8 @@ impl Samar {
 pub(crate) const HOMEPAGE_KEY: &str = "homepage";
 
 /// Místní datum z času v nanosekundách od epochy Unixu.
-pub(crate) fn local_date(mtime_ns: i64) -> NaiveDate {
-    use chrono::TimeZone;
-    chrono::Local.timestamp_nanos(mtime_ns).date_naive()
+pub(crate) fn local_date(mtime_ns: i64) -> Date {
+    crate::clock::local_from_nanos(mtime_ns).date()
 }
 
 /// Pole hledání v nabídce „Přidat widget“ (dostane fokus po zapnutí režimu úprav).

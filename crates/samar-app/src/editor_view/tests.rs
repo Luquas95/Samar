@@ -859,7 +859,7 @@ fn toggling_a_task_does_not_scroll_to_the_cursor() {
 #[test]
 fn completing_a_recurring_task_inserts_the_next_one_and_keeps_the_cursor() {
     let mut state = live("úvod\n- [ ] Zalít 🔁 every week 📅 2026-11-10\nkonec");
-    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 11).expect("datum");
+    let today = jiff::civil::Date::new(2026, 11, 11).expect("datum");
     // Kurzor na „konec“.
     state.apply(Action::Move(Motion::DocEnd, false));
     let index = state.task_boxes()[0].index;

@@ -1649,7 +1649,7 @@ impl Samar {
                 let _ = std::thread::Builder::new()
                     .name("samar-history".into())
                     .spawn(move || {
-                        let now = chrono::Local::now().naive_local();
+                        let now = crate::clock::now();
                         samar_core::history::prune(&vault, settings, now);
                     });
                 if !self.theme_override {

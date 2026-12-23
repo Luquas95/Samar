@@ -115,7 +115,7 @@ impl Samar {
                 samar_core::LinterValue::Text(t) => samar_md::RuleValue::Text(t.clone()),
             })
         });
-        let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+        let stamp = crate::clock::now().strftime("%Y-%m-%d %H:%M").to_string();
         let modified = settings
             .modified_property
             .as_deref()
@@ -145,7 +145,7 @@ impl Samar {
     /// Obnoví otevřenou poznámku z verze v historii (jedna úprava, jde vrátit Ctrl+Z).
     pub(super) fn restore_snapshot(&mut self, file: &std::path::Path) {
         let snapshot = samar_core::history::Snapshot {
-            time: chrono::NaiveDateTime::default(),
+            time: jiff::civil::DateTime::default(),
             file: file.to_owned(),
         };
         match snapshot.read() {
@@ -430,7 +430,7 @@ mod tests {
         )));
         let _ = app.update(Message::SaveNow);
         let text = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
-        let stamp = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let stamp = crate::clock::now().strftime("%Y-%m-%d").to_string();
         assert!(
             text.starts_with(&format!("---\nupraveno: {stamp}")),
             "{text}"

@@ -6,11 +6,12 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use chrono::{Datelike, Days, NaiveDate};
 use iced::advanced::graphics::text::cosmic_text::{Attrs, Buffer, Metrics, Shaping, Weight};
 use iced::advanced::graphics::text::font_system;
 use iced::widget::image::Handle;
 use iced::{Color, Point, Rectangle, Size};
+use jiff::civil::Date;
+use samar_core::date::{add_days, monday};
 use samar_render::map::{LatLon, View, fit};
 use samar_script::{Card, ChartKind, Inline, MapMarker, Node, Series};
 
@@ -772,9 +773,9 @@ impl Layout<'_> {
             );
             top += self.th;
         }
-        let mut values: HashMap<NaiveDate, f64> = HashMap::new();
+        let mut values: HashMap<Date, f64> = HashMap::new();
         for (day, value) in days {
-            if let Ok(date) = NaiveDate::parse_from_str(day, "%Y-%m-%d") {
+            if let Ok(date) = Date::strptime("%Y-%m-%d", day) {
                 *values.entry(date).or_default() += value;
             }
         }
@@ -782,11 +783,12 @@ impl Layout<'_> {
             .keys()
             .max()
             .copied()
-            .unwrap_or_else(|| chrono::Local::now().date_naive());
+            .unwrap_or_else(crate::clock::today);
         let step = HEAT_CELL + HEAT_GAP;
         let weeks = ((width / step).floor() as u64).clamp(1, 53);
-        let first_monday = end.week(chrono::Weekday::Mon).first_day();
-        let Some(start) = first_monday.checked_sub_days(Days::new((weeks - 1) * 7)) else {
+        let first_monday = monday(end);
+        let back = i64::try_from((weeks - 1) * 7).unwrap_or(0);
+        let Some(start) = add_days(first_monday, -back) else {
             return;
         };
         let max = values
@@ -797,9 +799,9 @@ impl Layout<'_> {
         let custom = color.as_deref();
         let mut date = start;
         while date <= end {
-            let offset = (date - start).num_days() as u64;
+            let offset = (date.duration_since(start).as_secs() / 86_400) as u64;
             let column = (offset / 7) as f32;
-            let row = date.weekday().num_days_from_monday() as f32;
+            let row = date.weekday().to_monday_zero_offset().unsigned_abs() as f32;
             let value = values.get(&date).copied().unwrap_or(0.0);
             let paint = if value <= 0.0 {
                 Paint::Tone(Tone::Muted, 0.18)
@@ -817,7 +819,7 @@ impl Layout<'_> {
                 ),
                 paint,
             );
-            let Some(next) = date.succ_opt() else {
+            let Ok(next) = date.tomorrow() else {
                 break;
             };
             date = next;

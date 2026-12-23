@@ -5,15 +5,16 @@
 //! Obsah widgetů kreslí existující kód: úryvky jako náhled odkazu (`display_lines`), kalendář
 //! z pravého panelu, plátno grafu, dotazy na úkoly (`samar_query`), diagramy mermaid.
 
-use chrono::{Datelike, Days, NaiveDate};
 use iced::widget::canvas::{self, Frame, LineDash, Path, Stroke};
 use iced::widget::{
     Space, button, checkbox, column, container, mouse_area, pick_list, pin, responsive, row,
     scrollable, stack, text, text_editor, text_input,
 };
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Size, mouse};
+use jiff::civil::Date;
 use samar_core::Period;
 use samar_core::dashboard::{self, KINDS, KindInfo, Widget, WidgetKind, note_name};
+use samar_core::date::add_days;
 use samar_theme::ArtSlot;
 
 use super::daily::DailyMessage;
@@ -70,9 +71,9 @@ fn msg(message: HomeMessage) -> Message {
 }
 
 /// „Pondělí 21. prosince“.
-pub(crate) fn long_date(date: NaiveDate) -> String {
-    let day = DAYS[date.weekday().num_days_from_monday() as usize % 7];
-    let month = MONTHS[(date.month0() as usize) % 12];
+pub(crate) fn long_date(date: Date) -> String {
+    let day = DAYS[date.weekday().to_monday_zero_offset().unsigned_abs() as usize % 7];
+    let month = MONTHS[(date.month().unsigned_abs() as usize - 1) % 12];
     format!("{day} {}. {month}", date.day())
 }
 
@@ -99,13 +100,12 @@ fn folder_of(path: &str) -> &str {
 }
 
 /// Čas úpravy jako v návrhu: „dnes 14:02“, „včera“, „18. 12.“.
-fn when(mtime_ns: i64, today: NaiveDate) -> String {
-    use chrono::TimeZone;
-    let time = chrono::Local.timestamp_nanos(mtime_ns);
-    let date = time.date_naive();
+fn when(mtime_ns: i64, today: Date) -> String {
+    let time = crate::clock::local_from_nanos(mtime_ns);
+    let date = time.date();
     if date == today {
-        format!("dnes {}", time.format("%H:%M"))
-    } else if Some(date) == today.checked_sub_days(Days::new(1)) {
+        format!("dnes {}", time.strftime("%H:%M"))
+    } else if Some(date) == add_days(today, -1) {
         "včera".to_owned()
     } else {
         format!("{}. {}.", date.day(), date.month())
@@ -113,14 +113,14 @@ fn when(mtime_ns: i64, today: NaiveDate) -> String {
 }
 
 /// Termín úkolu slovy: „dnes“, „zítra“, jinak datum.
-fn due_label(task: &samar_index::IndexedTask, today: NaiveDate) -> Option<String> {
+fn due_label(task: &samar_index::IndexedTask, today: Date) -> Option<String> {
     let date = task.due.as_deref().or(task.scheduled.as_deref())?;
-    let parsed = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    let parsed = Date::strptime("%Y-%m-%d", date).ok()?;
     Some(if parsed == today {
         "dnes".to_owned()
     } else if parsed < today {
         format!("po termínu {}. {}.", parsed.day(), parsed.month())
-    } else if Some(parsed) == today.checked_add_days(Days::new(1)) {
+    } else if Some(parsed) == add_days(today, 1) {
         "zítra".to_owned()
     } else {
         format!("{}. {}.", parsed.day(), parsed.month())
@@ -290,7 +290,7 @@ impl Samar {
         let size = self.theme.font.size;
         let mut bold = self.ui_font.font;
         bold.weight = iced::font::Weight::Bold;
-        let today = chrono::Local::now().date_naive();
+        let today = crate::clock::today();
         let title_size = size * 1.75;
         let title = text(long_date(today))
             .font(bold)
@@ -1115,7 +1115,7 @@ impl Samar {
 
     fn daily_body(&self) -> Element<'_, Message> {
         let c = &self.theme.colors;
-        let today = chrono::Local::now().date_naive();
+        let today = crate::clock::today();
         let Some(path) = self.today_note_path() else {
             return Space::new().into();
         };
@@ -1146,7 +1146,7 @@ impl Samar {
             keys::tip(&self.keymap, "Otevřít dnešní denní poznámku", "daily-note"),
         )]
         .spacing(8);
-        if let Some(yesterday) = today.checked_sub_days(Days::new(1)) {
+        if let Some(yesterday) = add_days(today, -1) {
             actions = actions.push(self.with_tip(
                 self.home_button(
                     Icon::Back,
@@ -1166,7 +1166,7 @@ impl Samar {
     fn task_list<'a>(&'a self, source: &str, empty: &str) -> Element<'a, Message> {
         let c = &self.theme.colors;
         let size = self.theme.font.size;
-        let today = chrono::Local::now().date_naive();
+        let today = crate::clock::today();
         let tasks = match self.home_tasks(source) {
             Ok(tasks) => tasks,
             Err(error) => return self.label(format!("Dotaz na úkoly: {error}"), c.error),
@@ -1228,7 +1228,7 @@ impl Samar {
         if self.home.recent.is_empty() {
             return self.label("Zatím žádné poznámky.", c.muted);
         }
-        let today = chrono::Local::now().date_naive();
+        let today = crate::clock::today();
         let count = usize::try_from(widget.int("count").unwrap_or(8).clamp(1, 30)).unwrap_or(8);
         let mut bold = self.ui_font.font;
         bold.weight = iced::font::Weight::Bold;
@@ -1959,9 +1959,9 @@ mod tests {
 
     #[test]
     fn the_date_reads_like_the_design() {
-        let date = NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        let date = Date::new(2026, 12, 21).unwrap();
         assert_eq!(long_date(date), "Pondělí 21. prosince");
-        let date = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
+        let date = Date::new(2027, 1, 1).unwrap();
         assert_eq!(long_date(date), "Pátek 1. ledna");
     }
 
