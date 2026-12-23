@@ -66,3 +66,11 @@ Typ práce (jednotné napříč repozitáři):
 | `Ignore` | nepracovat na tom |
 
 Fáze: `fáze-0` až `fáze-11` (odpovídají milníkům), `průběžně` pro úkoly napříč fázemi.
+
+## Interní dokumentace
+
+Interní dokumentace projektu (specifikace, návrhy, plány, rozhodnutí, revize,
+pracovní poznámky) se v tomto repozitáři nevede. Je v repozitáři interní dokumentace
+na Forgejo, ve složce `Samar/`. Hledej ji tam a nové interní dokumenty zakládej
+tam, ne sem. V tomto repozitáři je jen veřejná dokumentace (README, CHANGELOG
+a referenční dokumentace pro uživatele a přispěvatele).
