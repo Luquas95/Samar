@@ -14,12 +14,11 @@ use std::sync::Arc;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "rkyv")]
-use rkyv::{Archive, Deserialize as rDeser, Serialize as rSer};
 
 pub mod preludes;
 pub mod query;
-mod stream;
+// Samar: modul `stream` (čtení archivu rkyv) odebraný kvůli RUSTSEC-2026-0235; s ním i odvození
+// `rkyv` u typů níže a `CommandSpec::{to_bytes, from_bytes, from_bytes_unchecked}`.
 pub use query::CommandSpecRepr as JsonCommandSpec;
 
 /// An item of command specification. It is either a normal _command_ or an
@@ -31,7 +30,6 @@ pub use query::CommandSpecRepr as JsonCommandSpec;
 /// [Environment Syntax]: https://latexref.xyz/Environment-syntax.html
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[cfg_attr(feature = "rkyv", derive(Archive, rDeser, rSer))]
 pub enum CommandSpecItem {
     /// Specifies a TeX command
     /// e.g. `\hat`, `\sum`, `\sqrt`
@@ -44,50 +42,18 @@ pub enum CommandSpecItem {
 /// Command specification that contains a set of commands and environments.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[cfg_attr(feature = "rkyv", derive(Archive, rDeser, rSer))]
 pub struct CommandSpecRepr {
     /// A map from command name to command specification
-    pub commands: fxhash::FxHashMap<String, CommandSpecItem>,
+    pub commands: rustc_hash::FxHashMap<String, CommandSpecItem>,
 }
 
 /// Command specification that is cheap to clone
 #[derive(Debug, Clone)]
-#[cfg_attr(feature = "rkyv", derive(Archive, rDeser, rSer))]
 pub struct CommandSpec(Arc<CommandSpecRepr>);
-
-#[cfg(feature = "rkyv")]
-impl CommandSpec {
-    /// Serializes the command specification into bytes in rkyv format.
-    ///
-    /// # Panics
-    /// Panics if rkyv doesn't work properly.
-    pub fn to_bytes(&self) -> Vec<u8> {
-        // Samar: API rkyv 0.8 (dříve `AllocSerializer` z rkyv 0.7).
-        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(self.0.as_ref()).unwrap();
-
-        bytes.to_vec()
-    }
-
-    /// Deserializes the command specification from bytes in rkyv format.
-    #[cfg(feature = "rkyv-validation")]
-    pub fn from_bytes(bytes: &[u8]) -> Self {
-        let s = stream::BytesModuleStream::from_slice(bytes);
-
-        Self(Arc::new(s.checkout_owned()))
-    }
-
-    /// # Safety
-    /// The data source must be trusted and valid.
-    pub unsafe fn from_bytes_unchecked(bytes: &[u8]) -> Self {
-        let s = stream::BytesModuleStream::from_slice(bytes);
-
-        Self(Arc::new(s.checkout_owned_unchecked()))
-    }
-}
 
 impl CommandSpec {
     /// Create a new command specification
-    pub fn new(commands: fxhash::FxHashMap<String, CommandSpecItem>) -> Self {
+    pub fn new(commands: rustc_hash::FxHashMap<String, CommandSpecItem>) -> Self {
         Self(Arc::new(CommandSpecRepr { commands }))
     }
 
@@ -127,7 +93,6 @@ impl CommandSpec {
 /// Shape of a TeX command.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[cfg_attr(feature = "rkyv", derive(Archive, rDeser, rSer))]
 pub struct CmdShape {
     /// Describes how we could match the arguments of a command item.
     pub args: ArgShape,
@@ -139,7 +104,6 @@ pub struct CmdShape {
 /// Shape of a TeX envionment.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[cfg_attr(feature = "rkyv", derive(Archive, rDeser, rSer))]
 pub struct EnvShape {
     /// Describes how we could match the arguments of an environment item.
     pub args: ArgPattern,
@@ -164,7 +128,6 @@ pub mod argument_kind {
 
 /// A shared string that represents a glob pattern.
 #[derive(Debug, Clone)]
-#[cfg_attr(feature = "rkyv", derive(Archive, rDeser, rSer))]
 pub struct GlobStr(pub Arc<str>);
 
 impl From<&str> for GlobStr {
@@ -221,7 +184,6 @@ mod glob_str_impl {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(tag = "kind"))]
-#[cfg_attr(feature = "rkyv", derive(Archive, rDeser, rSer))]
 pub enum ArgPattern {
     /// No arguments are passed, i.e. this is processed as a variable in Typst.
     ///
@@ -283,7 +245,6 @@ pub enum ArgPattern {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(tag = "kind"))]
-#[cfg_attr(feature = "rkyv", derive(Archive, rDeser, rSer))]
 pub enum ArgShape {
     /// A command that associates with the right side of items.
     ///
@@ -311,7 +272,6 @@ pub enum ArgShape {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(tag = "kind"))]
-#[cfg_attr(feature = "rkyv", derive(Archive, rDeser, rSer))]
 pub enum ContextFeature {
     /// No special feature
     #[cfg_attr(feature = "serde", serde(rename = "none"))]

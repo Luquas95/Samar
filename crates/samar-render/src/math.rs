@@ -17,18 +17,125 @@ use typst::{Library, LibraryExt, World};
 use typst_layout::PagedDocument;
 
 /// Úvod zdroje: definice pomocných funkcí, které očekává výstup `mitex` (v balíčku `mitex` pro
-/// typst jsou, v crate ne).
+/// typst jsou, v crate ne). Vychází z `packages/mitex/specs/latex/standard.typ` v repozitáři
+/// <https://github.com/mitex-rs/mitex> (Apache-2.0) a proti němu se liší:
+///
+/// - `\color`, `\textcolor` a `\colorbox` barvu ignorují, vzorec má barvu tématu; `mitexplain`
+///   rozbalí tělo, které převodník rozdělí na samostatné rovnice `[$x$$+$$y$]`, jinak by se
+///   ztratily mezery kolem operátorů a velikost zlomků,
+/// - rámeček `\boxed` a `\fbox` má barvu písma (černý by na tmavém tématu nebyl vidět) a drží se
+///   obrysu vzorce, jinak by z něj zlomek nebo popisek šipky přečníval,
+/// - `\mathbf` je tučná kurzíva.
+///
+/// Které vzorce se díky tomu vysází a které ještě ne, drží testy (`WORKING` a `BROKEN`).
 pub(crate) const PRELUDE: &str = r#"
-#let mitexdisplay(body) = math.display(body)
+#let mitexgreedy(style) = (..args) => style(args.pos().sum(default: none))
+#let mitexlimits(style) = body => math.limits(style(body))
+#let mitexarrow(arrow) = body => $limits(stretch(#arrow)^#body)$
+#let mitexdisplay = mitexgreedy(math.display)
+#let mitexinline = mitexgreedy(math.inline)
+#let mitexscript = mitexgreedy(math.script)
+#let mitexsscript = mitexgreedy(math.sscript)
+#let mitexbold = mitexgreedy(body => math.bold(math.upright(body)))
+#let mitexupright = mitexgreedy(math.upright)
+#let mitexitalic = mitexgreedy(math.italic)
+#let mitexsans = mitexgreedy(math.sans)
+#let mitexfrak = mitexgreedy(math.frak)
+#let mitexmono = mitexgreedy(math.mono)
+#let mitexcal = mitexgreedy(math.cal)
 #let mitexsqrt(..args) = {
   let a = args.pos()
-  if a.len() >= 2 { math.root(a.at(0), a.at(1)) } else { math.sqrt(a.at(0)) }
+  if a.len() >= 2 {
+    let index = a.at(0)
+    if index.has("children") {
+      index = index.children.filter(it => it != [\[] and it != [\]]).sum(default: none)
+    }
+    math.root(index, a.at(1))
+  } else { math.sqrt(a.at(0)) }
 }
-#let mitexoverbrace(..args) = math.overbrace(..args)
-#let mitexunderbrace(..args) = math.underbrace(..args)
+#let mitexoverbrace = mitexlimits(math.overbrace)
+#let mitexunderbrace = mitexlimits(math.underbrace)
+#let mitexoverbracket = mitexlimits(math.overbracket)
+#let mitexunderbracket = mitexlimits(math.underbracket)
 #let mitexmathbf(body) = math.bold(body)
-#let mitexcolor(c, body) = body
+#let mitexplain(body) = if body.func() == math.equation {
+  body.body
+} else if body.has("children") {
+  body.children.map(mitexplain).sum(default: none)
+} else { body }
+#let mitexcolor(model, color, ..args) = mitexplain(args.pos().sum(default: []))
+#let colortext(model, color, body) = mitexplain(body)
+#let mitexcolorbox(model, color, body) = mitexplain(body)
 #let mitexref(body) = body
+#let mitexlabel(..args) = none
+#let mitexnot(body) = math.cancel(angle: 20deg, body)
+#let mathscr(body) = math.scr(body)
+#let smash(body) = box(height: 0pt, align(bottom, $body$))
+#let lvert = math.class("opening", "|")
+#let rvert = math.class("closing", "|")
+#let lVert = math.class("opening", math.bar.v.double)
+#let rVert = math.class("closing", math.bar.v.double)
+#let textmath(body) = body
+#let textmd(body) = body
+#let textnormal(body) = body
+#let textbf(body) = math.bold(body)
+#let textit(body) = math.italic(body)
+#let textrm(body) = math.upright(body)
+#let textup(body) = math.upright(body)
+#let textsf(body) = math.sans(body)
+#let texttt(body) = math.mono(body)
+#let hbox(body) = body
+#let mitexframe(inset, body) = context box(
+  stroke: 0.5pt + text.fill,
+  inset: inset,
+  text(top-edge: "bounds", bottom-edge: "bounds", $body$),
+)
+#let fbox(body) = mitexframe(3pt, body)
+#let boxed(body) = mitexframe(6pt, body)
+#let operatorname(body) = math.op(math.upright(body))
+#let operatornamewithlimits(body) = math.op(limits: true, math.upright(body))
+#let dfrac(num, den) = math.display(math.frac(num, den))
+#let cfrac(num, den) = math.display(math.frac(num, den))
+#let tfrac(num, den) = math.inline(math.frac(num, den))
+#let dbinom(n, k) = math.display(math.binom(n, k))
+#let tbinom(n, k) = math.inline(math.binom(n, k))
+#let overset(sup, base) = $limits(base)^sup$
+#let stackrel(sup, base) = $limits(base)^sup$
+#let underset(sub, base) = $limits(base)_sub$
+#let substack(body) = body
+#let xcancel(body) = math.cancel(cross: true, body)
+#let bcancel(body) = math.cancel(inverted: true, body)
+#let negthinspace = h(-3em / 18)
+#let negthinmedspace = h(-3em / 18)
+#let negmedspace = h(-4em / 18)
+#let negthickspace = h(-5em / 18)
+#let enspace = h(0.5em)
+#let phantom(body) = hide(body)
+#let pmod(body) = $quad (mod thick body)$
+#let pod(body) = $quad (body)$
+#let mitexset(body) = $\{body\}$
+#let Set(body) = $lr(\{body\})$
+#let bra(body) = $chevron.l body|$
+#let ket(body) = $|body chevron.r$
+#let braket(body) = $chevron.l body chevron.r$
+#let Bra(body) = $lr(chevron.l body|)$
+#let Ket(body) = $lr(|body chevron.r)$
+#let Braket(body) = $lr(chevron.l body chevron.r)$
+#let big(body) = math.lr(size: 1.2em, body)
+#let Big(body) = math.lr(size: 1.8em, body)
+#let bigg(body) = math.lr(size: 2.4em, body)
+#let Bigg(body) = math.lr(size: 3em, body)
+#let middle(body) = math.mid(body)
+#let xleftarrow = mitexarrow(math.arrow.l)
+#let xrightarrow = mitexarrow(math.arrow.r)
+#let xLeftarrow = mitexarrow(math.arrow.l.double)
+#let xRightarrow = mitexarrow(math.arrow.r.double)
+#let xleftrightarrow = mitexarrow(math.arrow.l.r)
+#let xLeftrightarrow = mitexarrow(math.arrow.l.r.double)
+#let xmapsto = mitexarrow(math.arrow.r.bar)
+#let xlongequal = mitexarrow(math.eq)
+#let rcases(..args) = math.cases(reverse: true, ..args)
+#let smallmatrix(..args) = math.inline(math.mat(delim: none, ..args))
 #let pmatrix(..args) = math.mat(delim: "(", ..args)
 #let bmatrix(..args) = math.mat(delim: "[", ..args)
 #let Bmatrix(..args) = math.mat(delim: "{", ..args)
@@ -360,10 +467,7 @@ mod tests {
         r#"\color{#ff0000} x"#,
         r"\mathbf{A}^{-1} \mathbf{b}",
         r"\label{eq:1} x = y",
-    ];
-
-    /// Vzorce, které se zatím nevysází: výčet mezer převodu a úvodu [`PRELUDE`].
-    const BROKEN: &[&str] = &[
+        // S mitexem 0.2.4 z crates.io a kratším úvodem se nevysázely.
         r"\textcolor{red}{x}",
         r"\text{jinak}",
         r"x \text{ je číslo}",
@@ -377,7 +481,6 @@ mod tests {
         r"\hbar \omega",
         r"\mathscr{L}",
         r"\begin{gather*} a \\ b \end{gather*}",
-        r"__\limits",
         r"\operatorname{rank} A",
         r"\operatorname*{argmax}_x f",
         r"\boxed{x}",
@@ -391,8 +494,6 @@ mod tests {
         r"\cfrac{a}{b}",
         r"\dbinom{n}{k}",
         r"\xrightarrow{f}",
-        r"\begin{array}{cc} a & b \\ c & d \end{array}",
-        r"\begin{array}{c|c} a & b \\ \hline c & d \end{array}",
         r"\smash{x} y",
         r"\substack{a \\ b}",
         r"\textbf{ab} \textit{c}",
@@ -405,8 +506,6 @@ mod tests {
         r"\langle\psi|\phi\rangle",
         r"\braket{x}",
         r"\set{x}",
-        r"\mathring{A}",
-        r"\hspace{1cm} x",
         r"\phantom{x} y",
         r"a \; b \quad c \! d",
         r"\color{blue}{x} + y",
@@ -418,6 +517,15 @@ mod tests {
         r"\text{pro každé } x \in A",
     ];
 
+    /// Vzorce, které se zatím nevysází: výčet mezer převodu a úvodu [`PRELUDE`].
+    const BROKEN: &[&str] = &[
+        r"__\limits",
+        r"\begin{array}{cc} a & b \\ c & d \end{array}",
+        r"\begin{array}{c|c} a & b \\ \hline c & d \end{array}",
+        r"\mathring{A}",
+        r"\hspace{1cm} x",
+    ];
+
     #[test]
     fn common_formulas_render() {
         let failed: Vec<_> = WORKING
@@ -425,6 +533,17 @@ mod tests {
             .filter_map(|latex| Some((latex, outcome(latex).err()?)))
             .collect();
         assert!(failed.is_empty(), "nevysází se: {failed:#?}");
+    }
+
+    #[test]
+    fn common_formulas_render_in_pdf() {
+        // Úvod sdílí i export do PDF, kde by jediný vadný vzorec shodil celý dokument.
+        let note: String = WORKING
+            .iter()
+            .map(|latex| format!("$$\n{latex}\n$$\n\n"))
+            .collect();
+        let pdf = crate::export::to_pdf(&note, "Vzorce", &|_| None).expect("PDF");
+        assert!(pdf.starts_with(b"%PDF"));
     }
 
     #[test]
@@ -531,9 +650,31 @@ mod tests {
     }
 
     #[test]
+    fn color_keeps_the_layout_of_the_formula() {
+        let plain = render_math(r"x + \frac{a}{b}", STYLE, 2.0).expect("vzorec");
+        for latex in [
+            r"\color{red} x + \frac{a}{b}",
+            r"\textcolor{red}{x + \frac{a}{b}}",
+        ] {
+            assert!(
+                render_math(latex, STYLE, 2.0).expect(latex) == plain,
+                "{latex}"
+            );
+        }
+    }
+
+    #[test]
+    fn root_index_has_no_brackets() {
+        let doc = compile(r"\sqrt[3]{x}", STYLE).expect("vzorec");
+        let mut text = String::new();
+        frame_text(&doc.pages()[0].frame, &mut text);
+        assert!(text.contains('3') && !text.contains(['[', ']']), "{text}");
+    }
+
+    #[test]
     fn latex_converts_to_the_same_typst_as_upstream_mitex() {
-        // Očekávané výstupy dal původní mitex 0.2.4 s rkyv 0.7; kopie ve `vendor/` (rkyv 0.8)
-        // musí převádět stejně, tedy načíst stejnou specifikaci příkazů.
+        // Očekávané výstupy dal nezměněný mitex z téhož commitu; s kopiemi mitex-spec
+        // a mitex-spec-gen ve `vendor/` musí převádět stejně, tedy načíst stejnou specifikaci.
         let cases = [
             (r"E = mc^2", "E  =  m c ^(2 )"),
             (r"\frac{a}{b}", "frac(a ,b )"),
@@ -553,6 +694,13 @@ mod tests {
                 r"\left( \mathbb{R} \right) \to \infty",
                 r"lr(\(  bb(R ) \) ) ->  oo ",
             ),
+            (
+                r"\frac{\partial f}{\partial x} \not= \hbar",
+                "frac(partial  f ,partial  x ) mitexnot(= ) planck ",
+            ),
+            (r"\lVert x \rVert", "lVert  x  rVert "),
+            (r"\text{je-li} \mathscr{L}", "#textmath[je-li]; mathscr(L )"),
+            (r"\color{red} x", "#mitexcolor(none, [red])[$ $$x $]"),
         ];
         for (latex, expected) in cases {
             assert_eq!(latex_to_typst(latex).expect(latex), expected, "{latex}");
@@ -606,6 +754,8 @@ mod tests {
         // Nesmí spadnout; výsledek (chyba, nebo shovívavě vysázený text) je věcí převodníku.
         let _ = render_math(r"\frac{a", STYLE, 1.0);
         let _ = render_math(r"\badcmd{", STYLE, 1.0);
+        // Tady panikařil mitex 0.2.4.
+        assert!(render_math(r"__\limits", STYLE, 1.0).is_err());
         assert!(render_math("", STYLE, 1.0).is_ok() || render_math("", STYLE, 1.0).is_err());
     }
 }
