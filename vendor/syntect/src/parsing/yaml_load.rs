@@ -816,7 +816,8 @@ struct Parser<'a> {
 }
 
 impl Parser<'_> {
-    fn new(bytes: &[u8]) -> Parser {
+    // Samar: výslovné `'_`, jinak lint `mismatched_lifetime_syntaxes` zastaví sestavení s `-D warnings`.
+    fn new(bytes: &[u8]) -> Parser<'_> {
         Parser { bytes, index: 0 }
     }
 
