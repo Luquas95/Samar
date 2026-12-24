@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use serde_yaml_ng::Value;
+use samar_yaml::Yaml;
 
 use crate::Tag;
 
@@ -94,31 +94,20 @@ fn line_break(rest: &str) -> usize {
 }
 
 fn parse_yaml(yaml: &str) -> Result<Vec<Property>, String> {
-    let value: Value = serde_yaml_ng::from_str(yaml).map_err(|e| e.to_string())?;
-    let map = match value {
-        Value::Mapping(map) => map,
-        Value::Null => return Ok(Vec::new()),
+    let map = match samar_yaml::parse(yaml).map_err(|e| e.to_string())? {
+        Yaml::Map(map) => map,
+        Yaml::Null => return Ok(Vec::new()),
         _ => return Err("frontmatter není slovník klíčů a hodnot".into()),
     };
     Ok(map
         .into_iter()
         .filter_map(|(key, value)| {
-            let key = scalar(&key)?;
+            let key = key.scalar_text()?;
             let values = match value {
-                Value::Sequence(items) => items.iter().filter_map(scalar).collect(),
-                other => scalar(&other).into_iter().collect(),
+                Yaml::List(items) => items.iter().filter_map(Yaml::scalar_text).collect(),
+                other => other.scalar_text().into_iter().collect(),
             };
             Some(Property { key, values })
         })
         .collect())
-}
-
-fn scalar(value: &Value) -> Option<String> {
-    match value {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        Value::Bool(b) => Some(b.to_string()),
-        Value::Tagged(t) => scalar(&t.value),
-        Value::Null | Value::Sequence(_) | Value::Mapping(_) => None,
-    }
 }

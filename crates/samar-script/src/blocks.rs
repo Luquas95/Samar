@@ -2,7 +2,7 @@
 //! layout), `timeline` (osa událostí) a `statblock` (karta příšery). Zdroj je čistý text, takže
 //! blok nemá přístup k vaultu ani k disku.
 
-use serde_yaml_ng::Value;
+use samar_yaml::Yaml;
 
 use crate::block::{Inline, Node, TimelineEvent};
 
@@ -179,21 +179,20 @@ fn timeline(source: &str) -> Result<Vec<Node>, String> {
     Ok(vec![Node::Timeline { events }])
 }
 
-fn text_of(value: &Value) -> Option<String> {
+/// Text skaláru; hodnota s vlastní značkou (`!značka`) se vynechá.
+fn text_of(value: &Yaml) -> Option<String> {
     match value {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        Value::Bool(b) => Some(b.to_string()),
-        _ => None,
+        Yaml::Tagged(_) => None,
+        value => value.scalar_text(),
     }
 }
 
 /// Položka seznamu vlastností: text, nebo `{ klíč: hodnota }` (`saves: - dex: 3`).
-fn item_text(value: &Value) -> Option<String> {
+fn item_text(value: &Yaml) -> Option<String> {
     if let Some(text) = text_of(value) {
         return Some(text);
     }
-    let map = value.as_mapping()?;
+    let map = value.as_map()?;
     let parts: Vec<String> = map
         .iter()
         .filter_map(|(k, v)| {
@@ -222,9 +221,9 @@ pub fn modifier(score: i64) -> i64 {
     (score - 10).div_euclid(2)
 }
 
-fn list_text(value: &Value) -> Option<String> {
+fn list_text(value: &Yaml) -> Option<String> {
     match value {
-        Value::Sequence(items) => {
+        Yaml::List(items) => {
             let parts: Vec<String> = items.iter().filter_map(item_text).collect();
             (!parts.is_empty()).then(|| parts.join(", "))
         }
@@ -263,11 +262,11 @@ const PROPERTIES: [(&str, &str); 11] = [
 ];
 
 fn statblock(source: &str) -> Result<Vec<Node>, String> {
-    let value: Value = serde_yaml_ng::from_str(source).map_err(|e| format!("YAML: {e}"))?;
-    let map = value
-        .as_mapping()
-        .ok_or_else(|| "statblock je YAML s položkami `name`, `ac`, `hp`, `stats`…".to_owned())?;
-    let get = |key: &str| map.get(key);
+    let value = samar_yaml::parse(source).map_err(|e| format!("YAML: {e}"))?;
+    if value.as_map().is_none() {
+        return Err("statblock je YAML s položkami `name`, `ac`, `hp`, `stats`…".to_owned());
+    }
+    let get = |key: &str| value.get(key);
     let name = get("name")
         .and_then(text_of)
         .ok_or_else(|| "chybí `name`".to_owned())?;
@@ -304,8 +303,8 @@ fn statblock(source: &str) -> Result<Vec<Node>, String> {
     if let Some(speed) = get("speed").and_then(list_text) {
         nodes.push(line("Rychlost", &speed));
     }
-    if let Some(Value::Sequence(stats)) = get("stats") {
-        let scores: Vec<i64> = stats.iter().filter_map(Value::as_i64).collect();
+    if let Some(Yaml::List(stats)) = get("stats") {
+        let scores: Vec<i64> = stats.iter().filter_map(Yaml::as_i64).collect();
         if scores.len() != 6 {
             return Err("`stats` má mít 6 hodnot (SÍL OBR ODO INT MDR CHA)".to_owned());
         }
@@ -327,7 +326,7 @@ fn statblock(source: &str) -> Result<Vec<Node>, String> {
         }
     }
     for (key, title) in SECTIONS {
-        let Some(Value::Sequence(items)) = get(key) else {
+        let Some(Yaml::List(items)) = get(key) else {
             continue;
         };
         nodes.push(Node::Header {
@@ -336,9 +335,9 @@ fn statblock(source: &str) -> Result<Vec<Node>, String> {
         });
         for item in items {
             let (name, desc) = match item {
-                Value::Mapping(m) => (
-                    m.get("name").and_then(text_of).unwrap_or_default(),
-                    m.get("desc").and_then(text_of).unwrap_or_default(),
+                Yaml::Map(_) => (
+                    item.get("name").and_then(text_of).unwrap_or_default(),
+                    item.get("desc").and_then(text_of).unwrap_or_default(),
                 ),
                 other => (String::new(), text_of(other).unwrap_or_default()),
             };

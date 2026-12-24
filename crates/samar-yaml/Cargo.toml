@@ -1,0 +1,16 @@
+[package]
+name = "samar-yaml"
+description = "Čtení YAML (frontmatter, bloky v poznámkách) do dynamické hodnoty; jediné místo se závislostí na parseru."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ryu = "1.0.23"
+serde = "1.0.229"
+serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }

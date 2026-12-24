@@ -25,6 +25,7 @@ samar-settings = { path = "crates/samar-settings" }
 samar-sync = { path = "crates/samar-sync" }
 samar-template = { path = "crates/samar-template" }
 samar-theme = { path = "crates/samar-theme" }
+samar-yaml = { path = "crates/samar-yaml" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -52,6 +53,11 @@ codegen-units = 1
 
 # Rychlejší vývojové buildy: závislosti optimalizované, vlastní kód s debug info.
 [profile.dev.package."*"]
+opt-level = 2
+
+# Rekurzivní čtení YAML potřebuje bez optimalizace přes 50 KB zásobníku na úroveň vnoření
+# a na vlákně s 2 MB by přeteklo dřív, než zasáhne limit hloubky.
+[profile.dev.package.samar-yaml]
 opt-level = 2
 
 # Iced 0.14 nepředává winitu `AndroidApp`, bez něhož se na Androidu nevytvoří smyčka událostí.
