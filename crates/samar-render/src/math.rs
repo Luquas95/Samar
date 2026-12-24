@@ -304,20 +304,169 @@ mod tests {
         image.rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 0)
     }
 
+    /// Vysází vzorec stejnou cestou jako aplikace: převod, sazba typstem, vykreslení.
+    fn outcome(latex: &str) -> Result<(), String> {
+        let image = std::panic::catch_unwind(|| render_math(latex, STYLE, 1.0))
+            .map_err(|_| "panika".to_owned())?
+            .map_err(|error| error.0)?;
+        has_ink(&image)
+            .then_some(())
+            .ok_or_else(|| "prázdný obrázek".to_owned())
+    }
+
+    /// Vzorce, které se musí vysázet.
+    const WORKING: &[&str] = &[
+        r"\frac{a}{b}",
+        r"x^2 + a_{i,j}^{n+1}",
+        r"\sum_{i=1}^{n} i^2",
+        r"\int_0^\infty e^{-x^2} \, dx",
+        r"\sum\limits_{k} a_k",
+        r"\lim_{x \to 0} \frac{\sin x}{x}",
+        r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}",
+        r"\begin{bmatrix} 1 & 0 \\ 0 & 1 \end{bmatrix}",
+        r"\begin{vmatrix} a & b \\ c & d \end{vmatrix}",
+        r"\begin{cases} x & x > 0 \\ 0 & x \leq 0 \end{cases}",
+        r"\begin{aligned} a &= b + c \\ &= d \end{aligned}",
+        r"\begin{align*} a &= b \\ c &= d \end{align*}",
+        r"\left( \frac{a}{b} \right)",
+        r"\left\| x \right\|",
+        r"\alpha \beta \gamma \Gamma \Omega \varphi",
+        r"\mathbb{R} \mathcal{F} \mathfrak{g} \mathbf{x} \mathrm{d}",
+        r"\sqrt[3]{x} + \sqrt{y}",
+        r"\binom{n}{k}",
+        r"\overline{AB}",
+        r"\vec{v} \cdot \hat{x}",
+        r"a \not= b",
+        r"x \not\in C",
+        r"\lvert x \rvert",
+        r"\lVert x \rVert",
+        r"\color{red} x",
+        r"{\color{red} x} + y",
+        r"\overbrace{a+b}^{n}",
+        r"\underbrace{a+b}_{n}",
+        r"\cancel{x}",
+        r"\newcommand{\R}{\mathbb{R}} x \in \R",
+        r"\begin{equation} a = b \end{equation}",
+        r"\begin{align} a &= b \\ c &= d \end{align}",
+        r"\begin{gather} a \\ b \end{gather}",
+        r"\begin{split} a &= b \\ &= c \end{split}",
+        r"\iint \oint \prod \dots \cdots \vdots \ddots",
+        r"\displaystyle \sum_{i} i",
+        r"\overrightarrow{CD}",
+        r"f\left(x\right)' + f''",
+        r#"50\% \$ \& \#"#,
+        r"\widetilde{abc} \widehat{abc}",
+        r"a \choose b",
+        r#"\color{#ff0000} x"#,
+        r"\mathbf{A}^{-1} \mathbf{b}",
+        r"\label{eq:1} x = y",
+    ];
+
+    /// Vzorce, které se zatím nevysází: výčet mezer převodu a úvodu [`PRELUDE`].
+    const BROKEN: &[&str] = &[
+        r"\textcolor{red}{x}",
+        r"\text{jinak}",
+        r"x \text{ je číslo}",
+        r"\begin{cases} x & x > 0 \\ 0 & \text{jinak} \end{cases}",
+        r"\partial f",
+        r"\frac{\partial f}{\partial x}",
+        r"A \cap B \cup C",
+        r"\langle x, y \rangle",
+        r"a \otimes b",
+        r"a \oplus b",
+        r"\hbar \omega",
+        r"\mathscr{L}",
+        r"\begin{gather*} a \\ b \end{gather*}",
+        r"__\limits",
+        r"\operatorname{rank} A",
+        r"\operatorname*{argmax}_x f",
+        r"\boxed{x}",
+        r"\bf x",
+        r"{\rm d}x",
+        r"\overset{a}{b}",
+        r"\underset{c}{d}",
+        r"\stackrel{!}{=}",
+        r"\dfrac{a}{b}",
+        r"\tfrac{a}{b}",
+        r"\cfrac{a}{b}",
+        r"\dbinom{n}{k}",
+        r"\xrightarrow{f}",
+        r"\begin{array}{cc} a & b \\ c & d \end{array}",
+        r"\begin{array}{c|c} a & b \\ \hline c & d \end{array}",
+        r"\smash{x} y",
+        r"\substack{a \\ b}",
+        r"\textbf{ab} \textit{c}",
+        r"\big( x \big)",
+        r"\Big| x \Big|",
+        r"\pmod{n}",
+        r"\tag{1} x",
+        r"\begin{smallmatrix} a & b \\ c & d \end{smallmatrix}",
+        r"\textstyle \sum_{i} i",
+        r"\langle\psi|\phi\rangle",
+        r"\braket{x}",
+        r"\set{x}",
+        r"\mathring{A}",
+        r"\hspace{1cm} x",
+        r"\phantom{x} y",
+        r"a \; b \quad c \! d",
+        r"\color{blue}{x} + y",
+        r"\textcolor[rgb]{1,0,0}{x}",
+        r"\colorbox{yellow}{x}",
+        r"a \smash{x} b",
+        r"\color{blue}{x+y} = \frac{a}{b} + 1",
+        r"\sum_{\substack{i<n \\ j<m}} a_{ij}",
+        r"\text{pro každé } x \in A",
+    ];
+
+    #[test]
+    fn common_formulas_render() {
+        let failed: Vec<_> = WORKING
+            .iter()
+            .filter_map(|latex| Some((latex, outcome(latex).err()?)))
+            .collect();
+        assert!(failed.is_empty(), "nevysází se: {failed:#?}");
+    }
+
+    #[test]
+    fn known_gaps_are_still_gaps() {
+        // Vzorec, který se začal sázet, patří do `WORKING`.
+        let fixed: Vec<_> = BROKEN.iter().filter(|l| outcome(l).is_ok()).collect();
+        assert!(fixed.is_empty(), "už se vysází: {fixed:#?}");
+    }
+
+    /// Všechny soubory `.md` ve složce i podsložkách.
+    fn notes(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("složka vaultu") {
+            let path = entry.expect("položka vaultu").path();
+            if path.is_dir() {
+                notes(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "md") {
+                out.push(path);
+            }
+        }
+    }
+
     #[test]
     fn renders_every_formula_from_the_fixture_vault() {
-        let formulas = [
-            r"E = mc^2",
-            r"\frac{a}{b}",
-            r"\int_0^\infty e^{-x^2} \, dx = \frac{\sqrt{\pi}}{2}",
-            "\\begin{pmatrix}\na & b \\\\\nc & d\n\\end{pmatrix}",
-            "\\begin{aligned}\nf(x) &= (x + 1)^2 \\\\\n     &= x^2 + 2x + 1\n\\end{aligned}",
-        ];
-        for latex in formulas {
-            let image = render_math(latex, STYLE, 2.0).unwrap_or_else(|e| panic!("{latex}: {e}"));
-            assert!(image.width > 4 && image.height > 4, "{latex}");
-            assert!(has_ink(&image), "{latex}");
+        use pulldown_cmark::{Event, Options, Parser};
+
+        let vault = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/vault");
+        let mut files = Vec::new();
+        notes(&vault, &mut files);
+        let mut count = 0;
+        for file in files {
+            let text = std::fs::read_to_string(&file).expect("poznámka");
+            for event in Parser::new_ext(&text, Options::ENABLE_MATH) {
+                let (Event::InlineMath(latex) | Event::DisplayMath(latex)) = event else {
+                    continue;
+                };
+                count += 1;
+                if let Err(error) = outcome(&latex) {
+                    panic!("{}: {latex}: {error}", file.display());
+                }
+            }
         }
+        assert!(count >= 5, "ve vaultu je jen {count} vzorců");
     }
 
     #[test]
