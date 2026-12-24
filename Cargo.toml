@@ -57,7 +57,10 @@ opt-level = 2
 # Iced 0.14 nepředává winitu `AndroidApp`, bez něhož se na Androidu nevytvoří smyčka událostí.
 # Kopie iced_winit 0.14.1 (MIT) s úpravami pro Android (ADR 0041, 0042): `src/lib.rs` (`set_android_app`,
 # start a obnovení, klávesy a dotyky, odsazení `android_insets`, písma), `src/window.rs`,
-# `src/clipboard.rs` (schránka přes Javu) a `Cargo.toml`. Upravená místa jsou označená komentářem `Samar`.
+# `src/clipboard.rs` (schránka přes Javu) a `Cargo.toml`. Na Linuxu čte světlý/tmavý vzhled systému
+# z portálu nový `src/system_theme.rs` přes zbus 6 místo crate mundy 0.2: ta závisí na zbus 5, jehož
+# zvariant, zvariant_derive a zbus_names nejsou udržované (RUSTSEC-2026-0370, RUSTSEC-2026-0371,
+# RUSTSEC-2026-0372). Upravená místa jsou označená komentářem `Samar`.
 [patch.crates-io]
 iced_winit = { path = "vendor/iced_winit" }
 # Kopie winit 0.30.13 (Apache-2.0): android backend převádí text z IME (GameActivity) na
