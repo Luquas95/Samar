@@ -255,6 +255,8 @@ fn needs_quotes(text: &str) -> bool {
             "true" | "false" | "yes" | "no" | "on" | "off" | "null" | "~"
         )
         || is_number(text)
+        // Ostatní zápisy, které YAML nečte jako text (`0x1F`, `0b11`, `.inf`).
+        || !matches!(samar_yaml::parse(text), Ok(Yaml::Text(_)) | Err(_))
 }
 
 /// Text jako skalár YAML (v uvozovkách, je-li potřeba).
