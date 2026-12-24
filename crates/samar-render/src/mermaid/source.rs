@@ -144,45 +144,6 @@ pub(crate) fn parse_color(value: &str) -> Option<Rgb> {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strips_init_comments_and_blank_lines() {
-        let s = Source::parse(
-            "%%{init: {\"theme\": \"dark\"}}%%\n%% komentář\nflowchart LR\n\n  A --> B\n",
-        );
-        assert_eq!(s.lines, ["flowchart LR", "A --> B"]);
-        assert_eq!(s.config["theme"], "dark");
-    }
-
-    #[test]
-    fn init_accepts_single_quotes_and_multiple_lines() {
-        let s = Source::parse(
-            "%%{\n init: { 'themeVariables': { 'primaryColor': '#ff0000' } }\n}%%\npie\n",
-        );
-        assert_eq!(s.lines, ["pie"]);
-        let theme = s.themed(&Theme::amoled());
-        assert_eq!(theme.node_fill, [255, 0, 0]);
-    }
-
-    #[test]
-    fn front_matter_gives_a_title() {
-        let s = Source::parse("---\ntitle: Můj diagram\n---\nflowchart TD\nA-->B");
-        assert_eq!(s.title.as_deref(), Some("Můj diagram"));
-        assert_eq!(s.lines, ["flowchart TD", "A-->B"]);
-    }
-
-    #[test]
-    fn colors_parse() {
-        assert_eq!(parse_color("#f0a"), Some([255, 0, 170]));
-        assert_eq!(parse_color("#00aa00"), Some([0, 170, 0]));
-        assert_eq!(parse_color("Red"), Some([255, 0, 0]));
-        assert_eq!(parse_color("nonsense"), None);
-    }
-}
-
 /// Styl zadaný uživatelem (`fill:#f9f,stroke:#333,stroke-width:4px,color:#fff`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct UserStyle {
@@ -251,4 +212,43 @@ pub(crate) fn comma_list(text: &str) -> Vec<String> {
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_init_comments_and_blank_lines() {
+        let s = Source::parse(
+            "%%{init: {\"theme\": \"dark\"}}%%\n%% komentář\nflowchart LR\n\n  A --> B\n",
+        );
+        assert_eq!(s.lines, ["flowchart LR", "A --> B"]);
+        assert_eq!(s.config["theme"], "dark");
+    }
+
+    #[test]
+    fn init_accepts_single_quotes_and_multiple_lines() {
+        let s = Source::parse(
+            "%%{\n init: { 'themeVariables': { 'primaryColor': '#ff0000' } }\n}%%\npie\n",
+        );
+        assert_eq!(s.lines, ["pie"]);
+        let theme = s.themed(&Theme::amoled());
+        assert_eq!(theme.node_fill, [255, 0, 0]);
+    }
+
+    #[test]
+    fn front_matter_gives_a_title() {
+        let s = Source::parse("---\ntitle: Můj diagram\n---\nflowchart TD\nA-->B");
+        assert_eq!(s.title.as_deref(), Some("Můj diagram"));
+        assert_eq!(s.lines, ["flowchart TD", "A-->B"]);
+    }
+
+    #[test]
+    fn colors_parse() {
+        assert_eq!(parse_color("#f0a"), Some([255, 0, 170]));
+        assert_eq!(parse_color("#00aa00"), Some([0, 170, 0]));
+        assert_eq!(parse_color("Red"), Some([255, 0, 0]));
+        assert_eq!(parse_color("nonsense"), None);
+    }
 }

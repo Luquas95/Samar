@@ -2,7 +2,7 @@
 //! layout), `timeline` (osa událostí) a `statblock` (karta příšery). Zdroj je čistý text, takže
 //! blok nemá přístup k vaultu ani k disku.
 
-use serde_yaml_ng::Value;
+use samar_yaml::Yaml;
 
 use crate::block::{Inline, Node, TimelineEvent};
 
@@ -179,21 +179,20 @@ fn timeline(source: &str) -> Result<Vec<Node>, String> {
     Ok(vec![Node::Timeline { events }])
 }
 
-fn text_of(value: &Value) -> Option<String> {
+/// Text skaláru; hodnota s vlastní značkou (`!značka`) se vynechá.
+fn text_of(value: &Yaml) -> Option<String> {
     match value {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        Value::Bool(b) => Some(b.to_string()),
-        _ => None,
+        Yaml::Tagged(_) => None,
+        value => value.scalar_text(),
     }
 }
 
 /// Položka seznamu vlastností: text, nebo `{ klíč: hodnota }` (`saves: - dex: 3`).
-fn item_text(value: &Value) -> Option<String> {
+fn item_text(value: &Yaml) -> Option<String> {
     if let Some(text) = text_of(value) {
         return Some(text);
     }
-    let map = value.as_mapping()?;
+    let map = value.as_map()?;
     let parts: Vec<String> = map
         .iter()
         .filter_map(|(k, v)| {
@@ -222,9 +221,9 @@ pub fn modifier(score: i64) -> i64 {
     (score - 10).div_euclid(2)
 }
 
-fn list_text(value: &Value) -> Option<String> {
+fn list_text(value: &Yaml) -> Option<String> {
     match value {
-        Value::Sequence(items) => {
+        Yaml::List(items) => {
             let parts: Vec<String> = items.iter().filter_map(item_text).collect();
             (!parts.is_empty()).then(|| parts.join(", "))
         }
@@ -263,11 +262,11 @@ const PROPERTIES: [(&str, &str); 11] = [
 ];
 
 fn statblock(source: &str) -> Result<Vec<Node>, String> {
-    let value: Value = serde_yaml_ng::from_str(source).map_err(|e| format!("YAML: {e}"))?;
-    let map = value
-        .as_mapping()
-        .ok_or_else(|| "statblock je YAML s položkami `name`, `ac`, `hp`, `stats`…".to_owned())?;
-    let get = |key: &str| map.get(key);
+    let value = samar_yaml::parse(source).map_err(|e| format!("YAML: {e}"))?;
+    if value.as_map().is_none() {
+        return Err("statblock je YAML s položkami `name`, `ac`, `hp`, `stats`…".to_owned());
+    }
+    let get = |key: &str| value.get(key);
     let name = get("name")
         .and_then(text_of)
         .ok_or_else(|| "chybí `name`".to_owned())?;
@@ -304,8 +303,8 @@ fn statblock(source: &str) -> Result<Vec<Node>, String> {
     if let Some(speed) = get("speed").and_then(list_text) {
         nodes.push(line("Rychlost", &speed));
     }
-    if let Some(Value::Sequence(stats)) = get("stats") {
-        let scores: Vec<i64> = stats.iter().filter_map(Value::as_i64).collect();
+    if let Some(Yaml::List(stats)) = get("stats") {
+        let scores: Vec<i64> = stats.iter().filter_map(Yaml::as_i64).collect();
         if scores.len() != 6 {
             return Err("`stats` má mít 6 hodnot (SÍL OBR ODO INT MDR CHA)".to_owned());
         }
@@ -327,7 +326,7 @@ fn statblock(source: &str) -> Result<Vec<Node>, String> {
         }
     }
     for (key, title) in SECTIONS {
-        let Some(Value::Sequence(items)) = get(key) else {
+        let Some(Yaml::List(items)) = get(key) else {
             continue;
         };
         nodes.push(Node::Header {
@@ -336,9 +335,9 @@ fn statblock(source: &str) -> Result<Vec<Node>, String> {
         });
         for item in items {
             let (name, desc) = match item {
-                Value::Mapping(m) => (
-                    m.get("name").and_then(text_of).unwrap_or_default(),
-                    m.get("desc").and_then(text_of).unwrap_or_default(),
+                Yaml::Map(_) => (
+                    item.get("name").and_then(text_of).unwrap_or_default(),
+                    item.get("desc").and_then(text_of).unwrap_or_default(),
                 ),
                 other => (String::new(), text_of(other).unwrap_or_default()),
             };
@@ -480,5 +479,80 @@ mod tests {
         assert_eq!(modifier(9), -1);
         assert_eq!(modifier(10), 0);
         assert_eq!(modifier(20), 5);
+    }
+
+    /// Text všech uzlů karty: řádky, nadpisy a buňky tabulky.
+    fn card(source: &str) -> Vec<String> {
+        let parts = |parts: &[Inline]| {
+            parts
+                .iter()
+                .map(|p| match p {
+                    Inline::Text(text) => text.clone(),
+                    Inline::Link { target, .. } => format!("[[{target}]]"),
+                })
+                .collect::<String>()
+        };
+        match static_nodes("statblock", source) {
+            Err(error) => vec![format!("CHYBA {error}")],
+            Ok(nodes) => nodes
+                .iter()
+                .map(|node| match node {
+                    Node::Header { text, .. } => format!("# {text}"),
+                    Node::Text { parts: p } => parts(p),
+                    Node::Table { rows, .. } => rows
+                        .iter()
+                        .flatten()
+                        .map(|cell| parts(cell))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    other => format!("{other:?}"),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn statblock_values_keep_their_text() {
+        assert_eq!(
+            card(
+                "name: 007\nsize: yes\ntype: 1.0\nalignment: true\nac: 0x10\nhp: 1.26e-5\nhit_dice: 1_000\nspeed: [30 ft., !x y, 0755]"
+            ),
+            [
+                "# 007",
+                "yes 1.0, true",
+                "Obranné číslo: 16",
+                "Životy: 0.0000126 (1_000)",
+                "Rychlost: 30 ft., 0755",
+            ]
+        );
+        assert_eq!(
+            card(
+                "name: A\nstats: [10, 1_0, 12, 12.5, 8, 9, 10, 11]\nsaves:\n  - {dex: 4, con: -1, 5: 07}\n  - x: [1]\nskillsaves: {stealth: 6}\ntraits:\n  - name: T\n    desc: |\n      Text\n  - 5\n  - [x]\n  - !x {name: U}\n<<: 1"
+            ),
+            [
+                "# A",
+                "10 (+0) 12 (+1) 8 (-1) 9 (-1) 10 (+0) 11 (+0)",
+                "Záchranné hody: Dex +4, Con -1, 5 +7",
+                "Dovednosti: Stealth +6",
+                "# Vlastnosti",
+                "T. Text\n",
+                "5",
+            ]
+        );
+    }
+
+    #[test]
+    fn statblock_yaml_errors_are_reported() {
+        for source in [
+            "name: A\nname: B",
+            "name: A\n---\nname: B",
+            "name: [",
+            "name: A\nac: 18446744073709551616",
+        ] {
+            assert!(card(source)[0].starts_with("CHYBA YAML: "), "{source}");
+        }
+        assert!(card("- a")[0].starts_with("CHYBA statblock je YAML"));
+        assert_eq!(card("name: !x A"), ["CHYBA chybí `name`"]);
+        assert_eq!(card("ac: 1"), ["CHYBA chybí `name`"]);
     }
 }

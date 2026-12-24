@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use samar_yaml::Yaml;
 use serde_json::{Value, json};
 
 /// Jazyky deklarativních bloků.
@@ -558,17 +559,16 @@ fn query(source: &str) -> Result<Value, CompileError> {
 }
 
 /// Filtr Bases: text výrazu, nebo `{ and: […] }`, `{ or: […] }`, `{ not: […] }`.
-fn filter(value: &serde_yaml_ng::Value) -> Result<String, String> {
-    use serde_yaml_ng::Value as Y;
+fn filter(value: &Yaml) -> Result<String, String> {
     match value {
-        Y::String(text) => Ok(format!("({})", expression(text)?)),
-        Y::Bool(b) => Ok(b.to_string()),
-        Y::Mapping(map) => {
+        Yaml::Text(text) => Ok(format!("({})", expression(text)?)),
+        Yaml::Bool(b) => Ok(b.to_string()),
+        Yaml::Map(map) => {
             let mut parts = Vec::new();
             for (key, items) in map {
                 let key = key.as_str().unwrap_or_default().to_lowercase();
                 let list: Vec<String> = match items {
-                    Y::Sequence(items) => items.iter().map(filter).collect::<Result<_, _>>()?,
+                    Yaml::List(items) => items.iter().map(filter).collect::<Result<_, _>>()?,
                     other => vec![filter(other)?],
                 };
                 parts.push(match key.as_str() {
@@ -580,7 +580,7 @@ fn filter(value: &serde_yaml_ng::Value) -> Result<String, String> {
             }
             Ok(parts.join(" && "))
         }
-        Y::Null => Ok("true".to_owned()),
+        Yaml::Null => Ok("true".to_owned()),
         _ => Err("filtr musí být výraz nebo and/or/not".to_owned()),
     }
 }
@@ -588,52 +588,53 @@ fn filter(value: &serde_yaml_ng::Value) -> Result<String, String> {
 /// Blok `base`: YAML s `filters`, `formulas` a `views` (`type: table|cards`, `name`, `order`,
 /// `sort: [{ property, direction }]`, `limit`, `filters`).
 fn base(source: &str) -> Result<Value, CompileError> {
-    use serde_yaml_ng::Value as Y;
-    let doc: Y = serde_yaml_ng::from_str(source)
-        .map_err(|e| error(e.location().map(|l| l.line()), format!("YAML: {e}")))?;
+    let doc = samar_yaml::parse(source).map_err(|e| error(e.line, format!("YAML: {e}")))?;
     let at = |m: String| error(None, m);
     let filters = doc.get("filters").map(filter).transpose().map_err(at)?;
     let mut formulas = serde_json::Map::new();
-    if let Some(Y::Mapping(map)) = doc.get("formulas") {
+    if let Some(Yaml::Map(map)) = doc.get("formulas") {
         for (name, expr) in map {
             let name = name.as_str().unwrap_or_default().to_owned();
             let text = match expr {
-                Y::String(text) => text.clone(),
-                other => serde_yaml_ng::to_string(other)
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned(),
+                Yaml::Null => "null".to_owned(),
+                // Nezapsané uvozovky: `[a]`, `{a}` a `!a` čte YAML jako seznam, slovník a značku.
+                Yaml::List(_) | Yaml::Map(_) | Yaml::Tagged(_) => {
+                    return Err(at(format!(
+                        "vzorec „{name}“ musí být výraz, zapište ho v uvozovkách"
+                    )));
+                }
+                other => other.scalar_text().unwrap_or_default(),
             };
             formulas.insert(name, Value::String(expression(&text).map_err(at)?));
         }
     }
     let mut views = Vec::new();
     let raw_views = match doc.get("views") {
-        Some(Y::Sequence(items)) => items.clone(),
-        _ => vec![Y::Mapping(serde_yaml_ng::Mapping::new())],
+        Some(Yaml::List(items)) => items.clone(),
+        _ => vec![Yaml::Map(Vec::new())],
     };
     for view in &raw_views {
-        let text = |key: &str| view.get(key).and_then(Y::as_str).map(str::to_owned);
+        let text = |key: &str| view.get(key).and_then(Yaml::as_str).map(str::to_owned);
         let order: Vec<Value> = match view.get("order") {
-            Some(Y::Sequence(items)) => items
+            Some(Yaml::List(items)) => items
                 .iter()
-                .filter_map(Y::as_str)
+                .filter_map(Yaml::as_str)
                 .map(|p| Ok(json!({ "expr": expression(p)?, "name": p })))
                 .collect::<Result<_, String>>()
                 .map_err(at)?,
             _ => vec![json!({ "expr": "file.name", "name": "file.name" })],
         };
         let sort: Vec<Value> = match view.get("sort") {
-            Some(Y::Sequence(items)) => items
+            Some(Yaml::List(items)) => items
                 .iter()
                 .map(|item| {
                     let property = item
                         .get("property")
-                        .and_then(Y::as_str)
+                        .and_then(Yaml::as_str)
                         .ok_or_else(|| "sort: chybí property".to_owned())?;
                     let desc = item
                         .get("direction")
-                        .and_then(Y::as_str)
+                        .and_then(Yaml::as_str)
                         .is_some_and(|d| d.eq_ignore_ascii_case("desc"));
                     Ok(json!({ "expr": expression(property)?, "desc": desc }))
                 })
@@ -646,9 +647,9 @@ fn base(source: &str) -> Result<Value, CompileError> {
             "name": text("name").unwrap_or_default(),
             "order": order,
             "sort": sort,
-            "limit": view.get("limit").and_then(Y::as_u64),
+            "limit": view.get("limit").and_then(Yaml::as_u64),
             "filter": view.get("filters").map(filter).transpose().map_err(at)?,
-            "columns": view.get("columns").and_then(Y::as_u64),
+            "columns": view.get("columns").and_then(Yaml::as_u64),
         }));
     }
     Ok(json!({ "filter": filters, "formulas": formulas, "views": views }))
@@ -782,5 +783,67 @@ mod tests {
         assert!(compile("map", "barva: červená").is_err());
         let many = "marker: 1, 1\n".repeat(501);
         assert!(compile("map", &many).is_err());
+    }
+
+    #[test]
+    fn base_values_keep_their_types_and_text() {
+        let js = compile(
+            "base",
+            "filters: true\nformulas:\n  a: 5\n  b: 1.0\n  c: yes\n  d: 0755\n  e: true\n  f:\n  g: 1.26e-5\n  h: .5\n  2026: x\nviews:\n  - type: table\n    name: 0755\n    limit: 0x10\n    columns: '3'\n    order: [a, 5, on]\n    sort: [{property: a, direction: Desc}]\n    filters: {not: x, or: [a, b]}\n  - limit: -1\n    name: 5\n",
+        )
+        .unwrap();
+        let spec: Value =
+            serde_json::from_str(js.trim_start_matches("__base(").trim_end_matches(");\n"))
+                .unwrap();
+        assert_eq!(spec["filter"], json!("true"));
+        assert_eq!(
+            spec["formulas"],
+            json!({
+                "a": "5", "b": "1.0", "c": "yes", "d": "0755", "e": "true", "f": "null",
+                "g": "0.0000126", "h": "0.5", "": "x"
+            })
+        );
+        assert_eq!(
+            spec["views"],
+            json!([
+                {
+                    "type": "table", "name": "0755", "limit": 16, "columns": null,
+                    "order": [{"expr": "a", "name": "a"}, {"expr": "on", "name": "on"}],
+                    "sort": [{"expr": "a", "desc": true}],
+                    "filter": "!((x)) && ((a) || (b))",
+                },
+                {
+                    "type": "table", "name": "", "limit": null, "columns": null,
+                    "order": [{"expr": "file.name", "name": "file.name"}],
+                    "sort": [], "filter": null,
+                }
+            ])
+        );
+        // Prázdný blok i blok bez slovníku mají jeden výchozí pohled.
+        for source in ["", "# komentář", "- a"] {
+            let js = compile("base", source).unwrap();
+            assert!(js.contains(r#""name":"file.name""#), "{js}");
+        }
+    }
+
+    #[test]
+    fn base_errors_point_to_the_line() {
+        for (source, line) in [
+            ("views:\n  - a: b: c", 2),
+            ("filters: x\nviews: @", 2),
+            ("filters: x\n limit: 1", 2),
+            ("filters: x\nlimit: 18446744073709551616", 2),
+        ] {
+            let error = compile("base", source).unwrap_err();
+            assert_eq!(error.line, Some(line), "{source}: {error:?}");
+            assert!(error.message.starts_with("YAML: "), "{error:?}");
+        }
+        for formula in ["[a]", "{a: 1}", "!hotovo", "\n  - a"] {
+            let error = compile("base", &format!("formulas:\n  x: {formula}")).unwrap_err();
+            assert!(error.message.contains("vzorec „x“"), "{error:?}");
+        }
+        for source in ["filters: 5", "filters: !x a", "views: [{filters: [a]}]"] {
+            assert!(compile("base", source).is_err(), "{source}");
+        }
     }
 }

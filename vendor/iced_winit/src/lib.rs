@@ -28,6 +28,9 @@ pub use program::runtime;
 pub use runtime::futures;
 pub use winit;
 
+// Samar: vzhled systému čte vlastní modul místo crate `mundy`.
+#[cfg(all(feature = "linux-theme-detection", target_os = "linux"))]
+mod system_theme;
 pub mod clipboard;
 pub mod conversion;
 
@@ -692,33 +695,19 @@ async fn run_instance<P>(
     let mut user_interfaces = ManuallyDrop::new(FxHashMap::default());
     let mut clipboard = Clipboard::unconnected();
 
+    // Samar: `system_theme::watch` místo `mundy`, čekání při startu zůstává nejdéle 200 ms.
     #[cfg(all(feature = "linux-theme-detection", target_os = "linux"))]
     let mut system_theme = {
-        let to_mode = |color_scheme| match color_scheme {
-            mundy::ColorScheme::NoPreference => theme::Mode::None,
-            mundy::ColorScheme::Light => theme::Mode::Light,
-            mundy::ColorScheme::Dark => theme::Mode::Dark,
-        };
+        let (mode, changes) =
+            system_theme::watch(core::time::Duration::from_millis(200));
 
         runtime.run(
-            mundy::Preferences::stream(mundy::Interest::ColorScheme)
-                .map(move |preferences| {
-                    Action::System(system::Action::NotifyTheme(to_mode(
-                        preferences.color_scheme,
-                    )))
-                })
+            changes
+                .map(|mode| Action::System(system::Action::NotifyTheme(mode)))
                 .boxed(),
         );
 
-        runtime
-            .enter(|| {
-                mundy::Preferences::once_blocking(
-                    mundy::Interest::ColorScheme,
-                    core::time::Duration::from_millis(200),
-                )
-            })
-            .map(|preferences| to_mode(preferences.color_scheme))
-            .unwrap_or_default()
+        mode
     };
 
     #[cfg(not(all(feature = "linux-theme-detection", target_os = "linux")))]

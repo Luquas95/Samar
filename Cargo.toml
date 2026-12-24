@@ -25,6 +25,7 @@ samar-settings = { path = "crates/samar-settings" }
 samar-sync = { path = "crates/samar-sync" }
 samar-template = { path = "crates/samar-template" }
 samar-theme = { path = "crates/samar-theme" }
+samar-yaml = { path = "crates/samar-yaml" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -54,10 +55,18 @@ codegen-units = 1
 [profile.dev.package."*"]
 opt-level = 2
 
+# Rekurzivní čtení YAML potřebuje bez optimalizace přes 50 KB zásobníku na úroveň vnoření
+# a na vlákně s 2 MB by přeteklo dřív, než zasáhne limit hloubky.
+[profile.dev.package.samar-yaml]
+opt-level = 2
+
 # Iced 0.14 nepředává winitu `AndroidApp`, bez něhož se na Androidu nevytvoří smyčka událostí.
 # Kopie iced_winit 0.14.1 (MIT) s úpravami pro Android (ADR 0041, 0042): `src/lib.rs` (`set_android_app`,
 # start a obnovení, klávesy a dotyky, odsazení `android_insets`, písma), `src/window.rs`,
-# `src/clipboard.rs` (schránka přes Javu) a `Cargo.toml`. Upravená místa jsou označená komentářem `Samar`.
+# `src/clipboard.rs` (schránka přes Javu) a `Cargo.toml`. Na Linuxu čte světlý/tmavý vzhled systému
+# z portálu nový `src/system_theme.rs` přes zbus 6 místo crate mundy 0.2: ta závisí na zbus 5, jehož
+# zvariant, zvariant_derive a zbus_names nejsou udržované (RUSTSEC-2026-0370, RUSTSEC-2026-0371,
+# RUSTSEC-2026-0372). Upravená místa jsou označená komentářem `Samar`.
 [patch.crates-io]
 iced_winit = { path = "vendor/iced_winit" }
 # Kopie winit 0.30.13 (Apache-2.0): android backend převádí text z IME (GameActivity) na
@@ -73,15 +82,22 @@ cryoglyph = { path = "vendor/cryoglyph" }
 # zvednutá z 0.38 na 0.42 kvůli RUSTSEC-2026-0194 a RUSTSEC-2026-0195 (opraveno v quick-xml 0.41.0).
 # Změněný jen `Cargo.toml` (verze quick-xml); testovací styly a locale (`tests/`) kopie nemá.
 citationberg = { path = "vendor/citationberg" }
-# Kopie mitex-spec 0.2.4 a mitex-spec-gen 0.2.4 (Apache-2.0; balíčky na crates.io licenční soubor
-# nemají, `LICENSE` je standardní text Apache-2.0), novější vydání neexistuje: závislost `rkyv`
-# zvednutá z 0.7 na 0.8 kvůli RUSTSEC-2026-0235 (opraveno v rkyv 0.8.17). mitex-spec: API rkyv 0.8
-# v `src/lib.rs` (derive bez `archive(check_bytes)`, `to_bytes`) a `src/stream.rs` (validovaný
-# přístup `rkyv::access`, deserializace `rkyv::deserialize`), featury `little_endian` a `bytecheck`,
-# lint `missing_docs` povolený (derive rkyv 0.8 generuje nedokumentovaná pole resolverů).
-# mitex-spec-gen: předpřipravený archiv rkyv 0.7 nahradil jeho obsah převedený beze změny do
-# `assets/default.json` (všech 995 příkazů ověřeno proti původnímu archivu), z něhož `build.rs`
-# archiv sestaví; generování přes `typst` jen s featurou `generate` (bez závislosti `which`).
-# Odebrané benchmarky a jejich dev-závislosti. Upravená místa jsou označená komentářem `Samar`.
+# Kopie syntect 5.3.0 (MIT), novější vydání neexistuje: `yaml-rust` 0.4 nahradil `yaml-rust2`
+# (RUSTSEC-2024-0320) a `bincode` 1.3 nahradil `serde-wincode` (RUSTSEC-2025-0141), obojí podle
+# hlavní větve syntectu; binární formát přibalených gramatik je stejný. Změněné `Cargo.toml` (také
+# odebrané ukázky, testy, benchmarky a dev-závislosti, jejichž soubory kopie nemá), `src/dumps.rs`
+# (místo chyb bincode vlastní `DumpError`) a `src/parsing/yaml_load.rs`. Upravená místa jsou označená
+# komentářem `Samar`. Kopie se odebere, až vyjde syntect 5.x s těmito závislostmi (trishume/syntect#737).
+syntect = { path = "vendor/syntect" }
+
+# Crate mitex se bere z gitu (viz `crates/samar-render/Cargo.toml`), její závislosti mitex-spec
+# a mitex-spec-gen 0.2.8 z téhož commitu nahrazují kopie (Apache-2.0): upstream v nich má `rkyv` 0.7
+# (RUSTSEC-2026-0235). mitex-spec: bez modulu `stream` a odvození `rkyv` v `src/lib.rs`, zbytek je
+# beze změny. mitex-spec-gen: archiv `rkyv` nahradil jeho obsah převedený beze změny do
+# `assets/default.json` (všech 1029 příkazů ověřeno proti archivu i zdrojům v typstu), čte se při
+# prvním použití; odpadl `build.rs`, který by jinak hledal `typst` v PATH. Upravená místa jsou
+# označená komentářem `Samar`. Kopie půjdou pryč, až upstream opustí `rkyv` 0.7. Při posunu `rev`
+# se musí obnovit ze stejného commitu.
+[patch."https://github.com/mitex-rs/mitex"]
 mitex-spec = { path = "vendor/mitex-spec" }
 mitex-spec-gen = { path = "vendor/mitex-spec-gen" }

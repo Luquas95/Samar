@@ -213,3 +213,81 @@ fn config_lines_have_no_state() {
     let code = Code::for_info("env").expect("env");
     assert_eq!(code.line("A=1").1, code);
 }
+
+/// Zvýrazní blok po řádcích a každý řádek porovná s úplným seznamem úseků.
+fn assert_block(info: &str, lines: &[(&str, &[(&str, Token)])]) {
+    let mut code = Code::for_info(info).expect("jazyk by měl být znám");
+    for (line, expected) in lines {
+        let (spans, next) = tokens(&code, line);
+        let spans: Vec<_> = spans.iter().map(|(t, k)| (t.as_str(), *k)).collect();
+        assert_eq!(spans, *expected, "{info}: {line:?}");
+        code = next;
+    }
+}
+
+/// Přesné hodnoty zachycené se syntectem 5.3.0 z crates.io (bincode, yaml-rust): kopie ve
+/// `vendor/syntect` musí přibalené gramatiky načíst a zvýraznit stejně (#324).
+#[test]
+fn bundled_grammars_highlight_exactly_as_before() {
+    use Token::{
+        Comment, Constant, Function, Keyword, Number, Operator, Property, String, Variable,
+    };
+    assert_block(
+        "rust",
+        &[
+            ("// součet", &[("// součet", Comment)]),
+            (
+                "pub fn add(a: u32) -> String {",
+                &[
+                    ("pub", Keyword),
+                    ("fn", Keyword),
+                    ("add", Function),
+                    ("a", Variable),
+                    ("u32", Keyword),
+                ],
+            ),
+            (
+                "    let text = \"x\\n\"; /* a",
+                &[
+                    ("let", Keyword),
+                    ("=", Operator),
+                    ("\"x", String),
+                    ("\\n", Constant),
+                    ("\"", String),
+                    ("/* a", Comment),
+                ],
+            ),
+            (
+                "    b */ format!(\"{}\", a + 0x1F)",
+                &[
+                    ("    b */", Comment),
+                    ("\"", String),
+                    ("{}", Constant),
+                    ("\"", String),
+                    ("+", Operator),
+                    ("0x1F", Number),
+                ],
+            ),
+            ("}", &[]),
+        ],
+    );
+    assert_block(
+        "yaml",
+        &[
+            ("# nastavení", &[("# nastavení", Comment)]),
+            (
+                "name: \"Samar\"",
+                &[("name", Property), ("\"Samar\"", String)],
+            ),
+            ("count: 42", &[("count", Property), ("42", Number)]),
+            (
+                "enabled: true",
+                &[("enabled", Property), ("true", Constant)],
+            ),
+            ("items:", &[("items", Property)]),
+            ("  - první", &[("první", String)]),
+            ("text: |", &[("text", Property), ("|", Keyword)]),
+            ("  key: 1", &[("  key: 1", String)]),
+        ],
+    );
+}

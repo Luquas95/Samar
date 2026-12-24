@@ -1005,16 +1005,18 @@ impl Samar {
                         snippet: String::new(),
                     }
                 }))
-                .chain(EDIT_COMMANDS.iter().map(|(action, label)| Entry {
-                    target: Target::Edit(action),
-                    label: (*label).to_owned(),
-                    detail: self
-                        .keymap
-                        .shortcut(action)
-                        .map(ToString::to_string)
-                        .unwrap_or_default(),
-                    positions: Vec::new(),
-                    snippet: String::new(),
+                .chain(EDIT_COMMANDS.iter().map(|(action, label)| {
+                    Entry {
+                        target: Target::Edit(action),
+                        label: (*label).to_owned(),
+                        detail: self
+                            .keymap
+                            .shortcut(action)
+                            .map(ToString::to_string)
+                            .unwrap_or_default(),
+                        positions: Vec::new(),
+                        snippet: String::new(),
+                    }
                 }))
                 .chain(FORMAT_COMMANDS.iter().map(|action| {
                     Entry {
@@ -1031,13 +1033,17 @@ impl Samar {
                 }))
                 // Příkazy vypnutých modulů v paletě nejsou.
                 .filter(|entry| self.palette_entry_enabled(&entry.target))
-                .chain(self.module_commands().into_iter().map(|(label, toggle)| Entry {
-                    target: Target::Module(toggle),
-                    label,
-                    detail: String::new(),
-                    positions: Vec::new(),
-                    snippet: String::new(),
-                }))
+                .chain(
+                    self.module_commands()
+                        .into_iter()
+                        .map(|(label, toggle)| Entry {
+                            target: Target::Module(toggle),
+                            label,
+                            detail: String::new(),
+                            positions: Vec::new(),
+                            snippet: String::new(),
+                        }),
+                )
                 .collect(),
         };
         self.menu = None;

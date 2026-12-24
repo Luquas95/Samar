@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use serde_yaml_ng::Value;
+use samar_yaml::Yaml;
 
 use crate::TextEdit;
 
@@ -161,16 +161,15 @@ pub struct PropertyEntry {
 /// Vlastnosti frontmatteru v pořadí zápisu; `None` bez frontmatteru nebo s chybou YAML.
 pub fn property_entries(text: &str) -> Option<Vec<PropertyEntry>> {
     let (yaml, _) = frontmatter_yaml(text)?;
-    let value: Value = serde_yaml_ng::from_str(&text[yaml]).ok()?;
-    let map = match value {
-        Value::Mapping(map) => map,
-        Value::Null => return Some(Vec::new()),
+    let map = match samar_yaml::parse(&text[yaml]).ok()? {
+        Yaml::Map(map) => map,
+        Yaml::Null => return Some(Vec::new()),
         _ => return None,
     };
     Some(
         map.into_iter()
             .filter_map(|(key, value)| {
-                let key = scalar(&key)?;
+                let key = key.scalar_text()?;
                 Some(PropertyEntry {
                     key,
                     value: typed(&value),
@@ -180,24 +179,17 @@ pub fn property_entries(text: &str) -> Option<Vec<PropertyEntry>> {
     )
 }
 
-fn scalar(value: &Value) -> Option<String> {
+fn typed(value: &Yaml) -> PropertyValue {
     match value {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        Value::Bool(b) => Some(b.to_string()),
-        Value::Tagged(t) => scalar(&t.value),
-        Value::Null | Value::Sequence(_) | Value::Mapping(_) => None,
-    }
-}
-
-fn typed(value: &Value) -> PropertyValue {
-    match value {
-        Value::Bool(b) => PropertyValue::Checkbox(*b),
-        Value::Number(n) => PropertyValue::Number(n.to_string()),
-        Value::Sequence(items) => PropertyValue::List(items.iter().filter_map(scalar).collect()),
-        Value::String(s) if is_date(s) => PropertyValue::Date(s.clone()),
-        Value::Null => PropertyValue::Text(String::new()),
-        other => PropertyValue::Text(scalar(other).unwrap_or_default()),
+        Yaml::Bool(b) => PropertyValue::Checkbox(*b),
+        Yaml::Int(_) | Yaml::UInt(_) | Yaml::Float(_) => {
+            PropertyValue::Number(value.scalar_text().unwrap_or_default())
+        }
+        Yaml::List(items) => {
+            PropertyValue::List(items.iter().filter_map(Yaml::scalar_text).collect())
+        }
+        Yaml::Text(s) if is_date(s) => PropertyValue::Date(s.clone()),
+        other => PropertyValue::Text(other.scalar_text().unwrap_or_default()),
     }
 }
 
@@ -263,6 +255,8 @@ fn needs_quotes(text: &str) -> bool {
             "true" | "false" | "yes" | "no" | "on" | "off" | "null" | "~"
         )
         || is_number(text)
+        // Ostatní zápisy, které YAML nečte jako text (`0x1F`, `0b11`, `.inf`).
+        || !matches!(samar_yaml::parse(text), Ok(Yaml::Text(_)) | Err(_))
 }
 
 /// Text jako skalár YAML (v uvozovkách, je-li potřeba).

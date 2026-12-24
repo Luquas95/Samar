@@ -11,14 +11,17 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-mitex = "0.2.4"
+# Z gitu (0.2.8, Apache-2.0): na crates.io je jen 0.2.4 s neudržovaným `fxhash` (RUSTSEC-2025-0057).
+# mitex-spec a mitex-spec-gen nahrazují kopie ve `vendor/` (viz `[patch]` v kořenovém Cargo.toml).
+mitex = { git = "https://github.com/mitex-rs/mitex", rev = "6813615c072bb8d458645e6c5b55802952e646e7" }
 # Export poznámky do HTML (ADR 0046); stejná verze jako v samar-md.
 pulldown-cmark = { version = "0.13.5", default-features = false, features = ["html"] }
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 # Stejná verze jako typst-render (#158), posouvá se spolu s typst.
 resvg = { version = "0.47", default-features = false, features = ["text", "raster-images"] }
 serde_json = "1.0.154"
-ttf-parser = "0.25"
+# Šířky písmen pro mermaid; udržovaný nástupce ttf-parseru (RUSTSEC-2026-0192, #324).
+skrifa = "0.50"
 typst = "0.15.1"
 typst-assets = { version = "0.15.1", features = ["fonts"] }
 typst-layout = "0.15.1"

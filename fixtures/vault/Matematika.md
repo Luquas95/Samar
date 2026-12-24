@@ -28,3 +28,20 @@ $$
 
 Blok `$$…$$` se vykreslí sazbou z typst. Zdroj se ukáže, když je v bloku kurzor.
 Inline `$…$` se vloží do řádku textu a na řádku s kurzorem se ukáže zdroj.
+
+Text, operátory a symboly: $\text{pro každé } x \in A \cap B$, $\langle x, y \rangle$,
+$\operatorname{rank} A \neq 0$, $\mathscr{L}$, $\lVert v \rVert$ a $a \oplus b \otimes c$.
+
+$$
+\frac{\partial f}{\partial x} = \begin{cases}
+\hbar & \text{když } x > 0 \\
+\sqrt[3]{x} & \text{jinak}
+\end{cases}
+$$
+
+$$
+\begin{gather*}
+a \not= b \\
+\boxed{A \xrightarrow{f} B}
+\end{gather*}
+$$

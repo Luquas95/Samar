@@ -40,11 +40,7 @@ default = [
     "x11",
     "wayland",
 ]
-linux-theme-detection = [
-    "dep:mundy",
-    "mundy/async-io",
-    "mundy/color-scheme",
-]
+linux-theme-detection = ["dep:zbus"]
 sysinfo = ["dep:sysinfo"]
 unconditional-rendering = []
 wayland = [
@@ -113,10 +109,12 @@ features = [
     "HtmlCanvasElement",
 ]
 
-[target.'cfg(target_os = "linux")'.dependencies.mundy]
-version = "0.2"
+# Samar: zbus 6 místo mundy 0.2, která drží zbus 5 (RUSTSEC-2026-0370, -0371, -0372).
+[target.'cfg(target_os = "linux")'.dependencies.zbus]
+version = "6.8"
 optional = true
 default-features = false
+features = ["default-rt", "proxy"]
 
 [lints.clippy]
 default_trait_access = "deny"
