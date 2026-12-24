@@ -103,7 +103,7 @@ plist-load = [
 regex-fancy = ["fancy-regex"]
 regex-onig = ["onig"]
 yaml-load = [
-    "dep:yaml-rust2",
+    "dep:granit-parser",
     "parsing",
 ]
 
@@ -123,6 +123,17 @@ optional = true
 [dependencies.fnv]
 version = "1.0"
 optional = true
+
+# Samar: granit-parser místo neudržovaného yaml-rust 0.4 (RUSTSEC-2024-0320). Nástupce yaml-rust2
+# závisí na neudržovaném arraydeque, strom dokumentu proto skládá vlastní `src/parsing/yaml_tree.rs`.
+[dependencies.granit-parser]
+version = "3.1.1"
+optional = true
+default-features = false
+features = [
+    "error_messages",
+    "std",
+]
 
 [dependencies.once_cell]
 version = "1.8"
@@ -160,12 +171,6 @@ version = "2.0.12"
 
 [dependencies.walkdir]
 version = "2.0"
-
-# Samar: yaml-rust2 místo neudržovaného yaml-rust 0.4 (RUSTSEC-2024-0320).
-[dependencies.yaml-rust2]
-version = "0.13.2"
-optional = true
-default-features = false
 
 [profile.dev.package.aho-corasick]
 opt-level = 2

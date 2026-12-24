@@ -14,6 +14,9 @@ pub mod syntax_definition;
 mod syntax_set;
 #[cfg(all(feature = "parsing", feature = "yaml-load"))]
 mod yaml_load;
+// Samar: strom YAML místo yaml-rust.
+#[cfg(all(feature = "parsing", feature = "yaml-load"))]
+mod yaml_tree;
 
 #[cfg(any(feature = "parsing", feature = "yaml-load", feature = "metadata"))]
 mod regex;

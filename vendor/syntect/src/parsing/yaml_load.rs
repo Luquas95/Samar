@@ -5,14 +5,14 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::ops::DerefMut;
 use std::path::Path;
-// Samar: yaml-rust2 místo neudržovaného yaml-rust.
-use yaml_rust2::yaml::Hash;
-use yaml_rust2::{ScanError, Yaml, YamlLoader};
+// Samar: vlastní strom nad granit-parser místo neudržovaného yaml-rust.
+use super::yaml_tree::{self, Hash, Yaml};
+use granit_parser::ScanError;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ParseSyntaxError {
-    /// Invalid YAML file syntax, or at least something yaml_rust2 can't handle
+    /// Invalid YAML file syntax, or at least something granit-parser can't handle
     #[error("Invalid YAML file syntax: {0}")]
     InvalidYaml(#[from] ScanError),
     /// The file must contain at least one YAML document
@@ -88,7 +88,7 @@ impl SyntaxDefinition {
         lines_include_newline: bool,
         fallback_name: Option<&str>,
     ) -> Result<SyntaxDefinition, ParseSyntaxError> {
-        let docs = match YamlLoader::load_from_str(s) {
+        let docs = match yaml_tree::load_from_str(s) {
             Ok(x) => x,
             Err(e) => return Err(ParseSyntaxError::InvalidYaml(e)),
         };
@@ -506,10 +506,11 @@ impl SyntaxDefinition {
         state: &mut ParserState<'_>,
         top_level_scope: Scope,
     ) {
-        let yaml_docs = YamlLoader::load_from_str(START_CONTEXT).unwrap();
-        let yaml = &yaml_docs[0];
+        let yaml_docs = yaml_tree::load_from_str(START_CONTEXT).unwrap();
+        // Samar: strom nemá indexování názvem klíče, čte se přes `get_key`.
+        let yaml = yaml_docs[0].as_hash().unwrap();
 
-        let start_yaml: &[Yaml] = yaml["__start"].as_vec().unwrap();
+        let start_yaml: &[Yaml] = get_key(yaml, "__start", |x| x.as_vec()).unwrap();
         SyntaxDefinition::parse_context(
             start_yaml,
             state,
@@ -522,7 +523,7 @@ impl SyntaxDefinition {
             start.meta_content_scope = vec![top_level_scope];
         }
 
-        let main_yaml: &[Yaml] = yaml["__main"].as_vec().unwrap();
+        let main_yaml: &[Yaml] = get_key(yaml, "__main", |x| x.as_vec()).unwrap();
         SyntaxDefinition::parse_context(
             main_yaml,
             state,
