@@ -18,7 +18,8 @@ regex = { version = "1", default-features = false, features = ["std", "perf", "u
 # Stejná verze jako typst-render (#158), posouvá se spolu s typst.
 resvg = { version = "0.47", default-features = false, features = ["text", "raster-images"] }
 serde_json = "1.0.154"
-ttf-parser = "0.25"
+# Šířky písmen pro mermaid; udržovaný nástupce ttf-parseru (RUSTSEC-2026-0192, #324).
+skrifa = "0.50"
 typst = "0.15.1"
 typst-assets = { version = "0.15.1", features = ["fonts"] }
 typst-layout = "0.15.1"
