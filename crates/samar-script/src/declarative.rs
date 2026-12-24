@@ -783,4 +783,62 @@ mod tests {
         let many = "marker: 1, 1\n".repeat(501);
         assert!(compile("map", &many).is_err());
     }
+
+    #[test]
+    fn base_values_keep_their_types_and_text() {
+        let js = compile(
+            "base",
+            "filters: true\nformulas:\n  a: 5\n  b: 1.0\n  c: yes\n  d: 0755\n  e: true\n  f:\n  g: 1.26e-5\n  h: .5\n  2026: x\nviews:\n  - type: table\n    name: 0755\n    limit: 0x10\n    columns: '3'\n    order: [a, 5, on]\n    sort: [{property: a, direction: Desc}]\n    filters: {not: x, or: [a, b]}\n  - limit: -1\n    name: 5\n",
+        )
+        .unwrap();
+        let spec: Value =
+            serde_json::from_str(js.trim_start_matches("__base(").trim_end_matches(");\n"))
+                .unwrap();
+        assert_eq!(spec["filter"], json!("true"));
+        assert_eq!(
+            spec["formulas"],
+            json!({
+                "a": "5", "b": "1.0", "c": "yes", "d": "0755", "e": "true", "f": "null",
+                "g": "0.0000126", "h": "0.5", "": "x"
+            })
+        );
+        assert_eq!(
+            spec["views"],
+            json!([
+                {
+                    "type": "table", "name": "0755", "limit": 16, "columns": null,
+                    "order": [{"expr": "a", "name": "a"}, {"expr": "on", "name": "on"}],
+                    "sort": [{"expr": "a", "desc": true}],
+                    "filter": "!((x)) && ((a) || (b))",
+                },
+                {
+                    "type": "table", "name": "", "limit": null, "columns": null,
+                    "order": [{"expr": "file.name", "name": "file.name"}],
+                    "sort": [], "filter": null,
+                }
+            ])
+        );
+        // Prázdný blok i blok bez slovníku mají jeden výchozí pohled.
+        for source in ["", "# komentář", "- a"] {
+            let js = compile("base", source).unwrap();
+            assert!(js.contains(r#""name":"file.name""#), "{js}");
+        }
+    }
+
+    #[test]
+    fn base_errors_point_to_the_line() {
+        for (source, line) in [
+            ("views:\n  - a: b: c", 2),
+            ("filters: x\nviews: @", 2),
+            ("filters: x\n limit: 1", 2),
+            ("filters: x\nlimit: 18446744073709551616", 2),
+        ] {
+            let error = compile("base", source).unwrap_err();
+            assert_eq!(error.line, Some(line), "{source}: {error:?}");
+            assert!(error.message.starts_with("YAML: "), "{error:?}");
+        }
+        for source in ["filters: 5", "filters: !x a", "views: [{filters: [a]}]"] {
+            assert!(compile("base", source).is_err(), "{source}");
+        }
+    }
 }

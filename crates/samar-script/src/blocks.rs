@@ -481,4 +481,79 @@ mod tests {
         assert_eq!(modifier(10), 0);
         assert_eq!(modifier(20), 5);
     }
+
+    /// Text všech uzlů karty: řádky, nadpisy a buňky tabulky.
+    fn card(source: &str) -> Vec<String> {
+        let parts = |parts: &[Inline]| {
+            parts
+                .iter()
+                .map(|p| match p {
+                    Inline::Text(text) => text.clone(),
+                    Inline::Link { target, .. } => format!("[[{target}]]"),
+                })
+                .collect::<String>()
+        };
+        match static_nodes("statblock", source) {
+            Err(error) => vec![format!("CHYBA {error}")],
+            Ok(nodes) => nodes
+                .iter()
+                .map(|node| match node {
+                    Node::Header { text, .. } => format!("# {text}"),
+                    Node::Text { parts: p } => parts(p),
+                    Node::Table { rows, .. } => rows
+                        .iter()
+                        .flatten()
+                        .map(|cell| parts(cell))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    other => format!("{other:?}"),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn statblock_values_keep_their_text() {
+        assert_eq!(
+            card(
+                "name: 007\nsize: yes\ntype: 1.0\nalignment: true\nac: 0x10\nhp: 1.26e-5\nhit_dice: 1_000\nspeed: [30 ft., !x y, 0755]"
+            ),
+            [
+                "# 007",
+                "yes 1.0, true",
+                "Obranné číslo: 16",
+                "Životy: 0.0000126 (1_000)",
+                "Rychlost: 30 ft., 0755",
+            ]
+        );
+        assert_eq!(
+            card(
+                "name: A\nstats: [10, 1_0, 12, 12.5, 8, 9, 10, 11]\nsaves:\n  - {dex: 4, con: -1, 5: 07}\n  - x: [1]\nskillsaves: {stealth: 6}\ntraits:\n  - name: T\n    desc: |\n      Text\n  - 5\n  - [x]\n  - !x {name: U}\n<<: 1"
+            ),
+            [
+                "# A",
+                "10 (+0) 12 (+1) 8 (-1) 9 (-1) 10 (+0) 11 (+0)",
+                "Záchranné hody: Dex +4, Con -1, 5 +7",
+                "Dovednosti: Stealth +6",
+                "# Vlastnosti",
+                "T. Text\n",
+                "5",
+            ]
+        );
+    }
+
+    #[test]
+    fn statblock_yaml_errors_are_reported() {
+        for source in [
+            "name: A\nname: B",
+            "name: A\n---\nname: B",
+            "name: [",
+            "name: A\nac: 18446744073709551616",
+        ] {
+            assert!(card(source)[0].starts_with("CHYBA YAML: "), "{source}");
+        }
+        assert!(card("- a")[0].starts_with("CHYBA statblock je YAML"));
+        assert_eq!(card("name: !x A"), ["CHYBA chybí `name`"]);
+        assert_eq!(card("ac: 1"), ["CHYBA chybí `name`"]);
+    }
 }
