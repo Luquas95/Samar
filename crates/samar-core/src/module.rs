@@ -467,7 +467,7 @@ pub const BUILTIN: [Manifest; 48] = [
     builtin(
         ids::MATH,
         "Matematika",
-        "Vzorce `$…$` a `$$…$$` se vysází (LaTeX přes typst) a vykreslí na místě.",
+        "Vzorce `$…$` a `$$…$$` se vysází (LaTeX přes RaTeX) a vykreslí na místě.",
         &[],
     ),
     builtin(

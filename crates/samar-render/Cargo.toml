@@ -12,22 +12,35 @@ workspace = true
 
 [dependencies]
 # Z gitu (0.2.8, Apache-2.0): na crates.io je jen 0.2.4 s neudržovaným `fxhash` (RUSTSEC-2025-0057).
+# Převod vzorců do PDF, na obrazovku je sází RaTeX.
 # mitex-spec a mitex-spec-gen nahrazují kopie ve `vendor/` (viz `[patch]` v kořenovém Cargo.toml).
 mitex = { git = "https://github.com/mitex-rs/mitex", rev = "6813615c072bb8d458645e6c5b55802952e646e7" }
 # Export poznámky do HTML (ADR 0046); stejná verze jako v samar-md.
 pulldown-cmark = { version = "0.13.5", default-features = false, features = ["html"] }
+# Sazba vzorců (MIT; písma KaTeXu OFL 1.1). Všechny přesně stejná verze: ratex-layout nahrazuje
+# kopie ve `vendor/` (viz `[patch]` v kořenovém Cargo.toml) a `math/source.rs` spoléhá na to,
+# které příkazy tato verze zná. Bez `ratex-render`, `ratex-svg` a `ratex-pdf`: závisí na
+# neudržovaném `ttf-parser` (#327), kreslení je proto vlastní (skrifa a tiny-skia).
+ratex-font = "=0.1.16"
+ratex-katex-fonts = "=0.1.16"
+ratex-layout = { version = "=0.1.16", default-features = false }
+ratex-parser = { version = "=0.1.16", default-features = false }
+ratex-types = "=0.1.16"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
-# Stejná verze jako typst-render (#158), posouvá se spolu s typst.
+# Stejná verze, jakou má typst-pdf (přes krilla-svg, #158), posouvá se spolu s typst.
 resvg = { version = "0.47", default-features = false, features = ["text", "raster-images"] }
 serde_json = "1.0.154"
-# Šířky písmen pro mermaid; udržovaný nástupce ttf-parseru (RUSTSEC-2026-0192, #324).
+# Šířky písmen pro mermaid a obrysy glyfů vzorců; udržovaný nástupce ttf-parseru
+# (RUSTSEC-2026-0192, #324).
 skrifa = "0.50"
+# Typst sází už jen export do PDF.
 typst = "0.15.1"
 typst-assets = { version = "0.15.1", features = ["fonts"] }
 typst-layout = "0.15.1"
 # Export poznámky do PDF (ADR 0046), stejná verze jako typst.
 typst-pdf = "0.15.1"
-typst-render = "0.15.1"
+# Složené znaky (`ď`) ve vzorcích; závisí na ní i ratex-parser.
+unicode-normalization = "0.1.25"
 
 [dev-dependencies]
 tempfile = "3.27.0"

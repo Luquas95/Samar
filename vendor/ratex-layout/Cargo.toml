@@ -1,0 +1,21 @@
+# Kopie ratex-layout 0.1.16 z crates.io pro Samar (viz `[patch.crates-io]` v kořenovém Cargo.toml).
+# Samar: bez programu `ratex-layout` a testů v `tests/`, které kopie nemá.
+[package]
+edition = "2021"
+name = "ratex-layout"
+version = "0.1.16"
+description = "Layout engine for RaTeX"
+homepage = "https://github.com/erweixin/RaTeX"
+documentation = "https://github.com/erweixin/RaTeX#readme"
+license = "MIT"
+repository = "https://github.com/erweixin/RaTeX"
+
+[features]
+default = ["mhchem"]
+mhchem = ["ratex-parser/mhchem"]
+
+[dependencies]
+ratex-font = "0.1.16"
+ratex-parser = { version = "0.1.16", default-features = false }
+ratex-types = "0.1.16"
+serde_json = "1.0"

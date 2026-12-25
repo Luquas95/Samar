@@ -1,152 +1,45 @@
-//! Matematika: vzorec v LaTeXu se převede na typst (`mitex`), vysází (`typst`) a vykreslí do obrázku.
+//! Matematika: vzorec v LaTeXu rozebere a rozloží RaTeX (míry a písma KaTeXu), obrysy vykreslí
+//! `tiny-skia` do obrázku.
 //!
-//! Výstup je RGBA s průhledným pozadím, barva písma se předává zvlášť, aby vzorec ladil s tématem.
-//! Fonty jsou vestavěné (New Computer Modern Math z `typst-assets`), aplikace tak nepotřebuje
-//! žádný systémový font ani síť (ADR 0033).
+//! Výstup je RGBA s průhledným pozadím. Barva písma se předává zvlášť, aby vzorec ladil s tématem;
+//! barvy zadané ve vzorci (`\color`, `\textcolor`, `\colorbox`) mají přednost. Písma jsou
+//! vestavěná, aplikace nepotřebuje žádné systémové písmo ani síť (ADR 0033).
+
+mod draw;
+mod fonts;
+mod source;
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Mutex, OnceLock};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use typst::diag::{FileError, FileResult};
-use typst::foundations::{Bytes, Datetime, Duration};
-use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
-use typst::text::{Font, FontBook};
-use typst::utils::LazyHash;
-use typst::{Library, LibraryExt, World};
-use typst_layout::PagedDocument;
+use ratex_layout::{
+    FallbackGlyphMetrics, LayoutOptions, layout_with_fallback_metrics, to_display_list,
+    validate_layout,
+};
+use ratex_types::color::Color;
+use ratex_types::display_item::DisplayList;
+use ratex_types::math_style::MathStyle as TexStyle;
 
-/// Úvod zdroje: definice pomocných funkcí, které očekává výstup `mitex` (v balíčku `mitex` pro
-/// typst jsou, v crate ne). Vychází z `packages/mitex/specs/latex/standard.typ` v repozitáři
-/// <https://github.com/mitex-rs/mitex> (Apache-2.0) a proti němu se liší:
-///
-/// - `\color`, `\textcolor` a `\colorbox` barvu ignorují, vzorec má barvu tématu; `mitexplain`
-///   rozbalí tělo, které převodník rozdělí na samostatné rovnice `[$x$$+$$y$]`, jinak by se
-///   ztratily mezery kolem operátorů a velikost zlomků,
-/// - rámeček `\boxed` a `\fbox` má barvu písma (černý by na tmavém tématu nebyl vidět) a drží se
-///   obrysu vzorce, jinak by z něj zlomek nebo popisek šipky přečníval,
-/// - `\mathbf` je tučná kurzíva.
-///
-/// Které vzorce se díky tomu vysází a které ještě ne, drží testy (`WORKING` a `BROKEN`).
-pub(crate) const PRELUDE: &str = r#"
-#let mitexgreedy(style) = (..args) => style(args.pos().sum(default: none))
-#let mitexlimits(style) = body => math.limits(style(body))
-#let mitexarrow(arrow) = body => $limits(stretch(#arrow)^#body)$
-#let mitexdisplay = mitexgreedy(math.display)
-#let mitexinline = mitexgreedy(math.inline)
-#let mitexscript = mitexgreedy(math.script)
-#let mitexsscript = mitexgreedy(math.sscript)
-#let mitexbold = mitexgreedy(body => math.bold(math.upright(body)))
-#let mitexupright = mitexgreedy(math.upright)
-#let mitexitalic = mitexgreedy(math.italic)
-#let mitexsans = mitexgreedy(math.sans)
-#let mitexfrak = mitexgreedy(math.frak)
-#let mitexmono = mitexgreedy(math.mono)
-#let mitexcal = mitexgreedy(math.cal)
-#let mitexsqrt(..args) = {
-  let a = args.pos()
-  if a.len() >= 2 {
-    let index = a.at(0)
-    if index.has("children") {
-      index = index.children.filter(it => it != [\[] and it != [\]]).sum(default: none)
-    }
-    math.root(index, a.at(1))
-  } else { math.sqrt(a.at(0)) }
-}
-#let mitexoverbrace = mitexlimits(math.overbrace)
-#let mitexunderbrace = mitexlimits(math.underbrace)
-#let mitexoverbracket = mitexlimits(math.overbracket)
-#let mitexunderbracket = mitexlimits(math.underbracket)
-#let mitexmathbf(body) = math.bold(body)
-#let mitexplain(body) = if body.func() == math.equation {
-  body.body
-} else if body.has("children") {
-  body.children.map(mitexplain).sum(default: none)
-} else { body }
-#let mitexcolor(model, color, ..args) = mitexplain(args.pos().sum(default: []))
-#let colortext(model, color, body) = mitexplain(body)
-#let mitexcolorbox(model, color, body) = mitexplain(body)
-#let mitexref(body) = body
-#let mitexlabel(..args) = none
-#let mitexnot(body) = math.cancel(angle: 20deg, body)
-#let mathscr(body) = math.scr(body)
-#let smash(body) = box(height: 0pt, align(bottom, $body$))
-#let lvert = math.class("opening", "|")
-#let rvert = math.class("closing", "|")
-#let lVert = math.class("opening", math.bar.v.double)
-#let rVert = math.class("closing", math.bar.v.double)
-#let textmath(body) = body
-#let textmd(body) = body
-#let textnormal(body) = body
-#let textbf(body) = math.bold(body)
-#let textit(body) = math.italic(body)
-#let textrm(body) = math.upright(body)
-#let textup(body) = math.upright(body)
-#let textsf(body) = math.sans(body)
-#let texttt(body) = math.mono(body)
-#let hbox(body) = body
-#let mitexframe(inset, body) = context box(
-  stroke: 0.5pt + text.fill,
-  inset: inset,
-  text(top-edge: "bounds", bottom-edge: "bounds", $body$),
-)
-#let fbox(body) = mitexframe(3pt, body)
-#let boxed(body) = mitexframe(6pt, body)
-#let operatorname(body) = math.op(math.upright(body))
-#let operatornamewithlimits(body) = math.op(limits: true, math.upright(body))
-#let dfrac(num, den) = math.display(math.frac(num, den))
-#let cfrac(num, den) = math.display(math.frac(num, den))
-#let tfrac(num, den) = math.inline(math.frac(num, den))
-#let dbinom(n, k) = math.display(math.binom(n, k))
-#let tbinom(n, k) = math.inline(math.binom(n, k))
-#let overset(sup, base) = $limits(base)^sup$
-#let stackrel(sup, base) = $limits(base)^sup$
-#let underset(sub, base) = $limits(base)_sub$
-#let substack(body) = body
-#let xcancel(body) = math.cancel(cross: true, body)
-#let bcancel(body) = math.cancel(inverted: true, body)
-#let negthinspace = h(-3em / 18)
-#let negthinmedspace = h(-3em / 18)
-#let negmedspace = h(-4em / 18)
-#let negthickspace = h(-5em / 18)
-#let enspace = h(0.5em)
-#let phantom(body) = hide(body)
-#let pmod(body) = $quad (mod thick body)$
-#let pod(body) = $quad (body)$
-#let mitexset(body) = $\{body\}$
-#let Set(body) = $lr(\{body\})$
-#let bra(body) = $chevron.l body|$
-#let ket(body) = $|body chevron.r$
-#let braket(body) = $chevron.l body chevron.r$
-#let Bra(body) = $lr(chevron.l body|)$
-#let Ket(body) = $lr(|body chevron.r)$
-#let Braket(body) = $lr(chevron.l body chevron.r)$
-#let big(body) = math.lr(size: 1.2em, body)
-#let Big(body) = math.lr(size: 1.8em, body)
-#let bigg(body) = math.lr(size: 2.4em, body)
-#let Bigg(body) = math.lr(size: 3em, body)
-#let middle(body) = math.mid(body)
-#let xleftarrow = mitexarrow(math.arrow.l)
-#let xrightarrow = mitexarrow(math.arrow.r)
-#let xLeftarrow = mitexarrow(math.arrow.l.double)
-#let xRightarrow = mitexarrow(math.arrow.r.double)
-#let xleftrightarrow = mitexarrow(math.arrow.l.r)
-#let xLeftrightarrow = mitexarrow(math.arrow.l.r.double)
-#let xmapsto = mitexarrow(math.arrow.r.bar)
-#let xlongequal = mitexarrow(math.eq)
-#let rcases(..args) = math.cases(reverse: true, ..args)
-#let smallmatrix(..args) = math.inline(math.mat(delim: none, ..args))
-#let pmatrix(..args) = math.mat(delim: "(", ..args)
-#let bmatrix(..args) = math.mat(delim: "[", ..args)
-#let Bmatrix(..args) = math.mat(delim: "{", ..args)
-#let vmatrix(..args) = math.mat(delim: "|", ..args)
-#let Vmatrix(..args) = math.mat(delim: "||", ..args)
-#let matrix(..args) = math.mat(delim: none, ..args)
-"#;
+use draw::Drawing;
+
+/// Nejdelší vzorec ve znacích. Čas sazby roste s délkou a sází se i při měření řádku,
+/// takže omylem neuzavřené `$$` před dlouhým textem by editor zdrželo.
+const MAX_LENGTH: usize = 5_000;
 
 /// Chyba sazby vzorce.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MathError(pub String);
+
+impl MathError {
+    fn missing_glyph(ch: char) -> Self {
+        Self(format!(
+            "písma vzorců nemají znak „{ch}“ (U+{:04X})",
+            u32::from(ch)
+        ))
+    }
+}
 
 impl fmt::Display for MathError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -175,140 +68,44 @@ pub struct MathStyle {
     pub color: [u8; 3],
 }
 
-struct MathWorld {
-    library: LazyHash<Library>,
-    book: LazyHash<FontBook>,
-    fonts: Vec<Font>,
-    id: FileId,
-    source: Source,
-}
-
-impl MathWorld {
-    fn new(text: String) -> Result<Self, MathError> {
-        let fonts = shared_fonts();
-        let path = VirtualPath::new("math.typ").map_err(|e| MathError(e.to_string()))?;
-        let id = RootedPath::new(VirtualRoot::Project, path).intern();
-        Ok(Self {
-            library: LazyHash::new(Library::default()),
-            book: LazyHash::new(FontBook::from_fonts(fonts.iter())),
-            fonts: fonts.to_vec(),
-            id,
-            source: Source::new(id, text),
-        })
+/// Rozloží vzorec; rozměry a souřadnice výsledku jsou v em.
+fn display_list(latex: &str, style: MathStyle) -> Result<DisplayList, MathError> {
+    if latex.chars().count() > MAX_LENGTH {
+        return Err(MathError(format!("vzorec je delší než {MAX_LENGTH} znaků")));
     }
-}
-
-impl World for MathWorld {
-    fn library(&self) -> &LazyHash<Library> {
-        &self.library
-    }
-
-    fn book(&self) -> &LazyHash<FontBook> {
-        &self.book
-    }
-
-    fn main(&self) -> FileId {
-        self.id
-    }
-
-    fn source(&self, id: FileId) -> FileResult<Source> {
-        if id == self.id {
-            Ok(self.source.clone())
+    let source = source::prepare(latex)?;
+    let nodes = ratex_parser::parse(&source)
+        .map_err(|error| MathError(fonts::readable(&error.to_string())))?;
+    // Znaky, které písma KaTeXu nemají, se měří v záložním písmu, jímž se i nakreslí.
+    let metrics: HashMap<char, FallbackGlyphMetrics> = source
+        .chars()
+        .filter(|ch| !ch.is_ascii())
+        .filter_map(|ch| Some((ch, fonts::fallback(ch)?.metrics())))
+        .collect();
+    let [r, g, b] = style.color.map(|channel| f32::from(channel) / 255.0);
+    let options = LayoutOptions {
+        style: if style.display {
+            TexStyle::Display
         } else {
-            Err(FileError::NotFound(id.vpath().get_without_slash().into()))
-        }
-    }
-
-    fn file(&self, id: FileId) -> FileResult<Bytes> {
-        Err(FileError::NotFound(id.vpath().get_without_slash().into()))
-    }
-
-    fn font(&self, index: usize) -> Option<Font> {
-        self.fonts.get(index).cloned()
-    }
-
-    fn today(&self, _offset: Option<Duration>) -> Option<Datetime> {
-        None
-    }
-}
-
-/// Vestavěné fonty, načtené jednou za běh.
-fn shared_fonts() -> &'static [Font] {
-    static FONTS: OnceLock<Vec<Font>> = OnceLock::new();
-    FONTS.get_or_init(|| {
-        typst_assets::fonts()
-            .flat_map(|data| Font::iter(Bytes::new(data)))
-            .collect()
-    })
-}
-
-/// Převede LaTeX na zdroj typstu.
-pub fn latex_to_typst(latex: &str) -> Result<String, MathError> {
-    mitex::convert_math(latex, None).map_err(MathError)
-}
-
-/// `aligned(…)` z `mitex` není funkce typstu: zarovnání `&` a zalomení `\` řeší až rovnice,
-/// proto se obal odstraní (závorky se hledají s ohledem na vnoření a escapované `\(`).
-pub(crate) fn unwrap_aligned(typst: &str) -> String {
-    let trimmed = typst.trim();
-    let Some(rest) = trimmed.strip_prefix("aligned(") else {
-        return typst.to_owned();
+            TexStyle::Text
+        },
+        color: Color::rgb(r, g, b),
+        ..LayoutOptions::default()
     };
-    let mut depth = 1usize;
-    let mut escaped = false;
-    for (i, ch) in rest.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match ch {
-            '\\' => escaped = true,
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return format!("{}{}", &rest[..i], &rest[i + 1..]);
-                }
-            }
-            _ => {}
-        }
-    }
-    typst.to_owned()
+    let tree = layout_with_fallback_metrics(&nodes, &options, Arc::new(metrics));
+    validate_layout(&tree).map_err(MathError)?;
+    Ok(to_display_list(&tree))
 }
 
-/// Celý zdroj dokumentu pro jeden vzorec.
-fn document(typst: &str, style: MathStyle) -> String {
-    let [r, g, b] = style.color;
-    let body = unwrap_aligned(typst);
-    // Řádkový vzorec sedí v řádku textu, jehož okraje jsou jinak výška verzálek a účaří:
-    // jmenovatel zlomku nebo dolní index by pod účařím strana uřízla. Okraje podle obrysu.
-    let equation = if style.display {
-        format!("$ {body} $")
-    } else {
-        format!("#set text(top-edge: \"bounds\", bottom-edge: \"bounds\")\n${body}$")
-    };
-    format!(
-        "{PRELUDE}\n#set page(width: auto, height: auto, margin: 2pt, fill: none)\n\
-         #set text(size: {size}pt, fill: rgb({r}, {g}, {b}), font: \"New Computer Modern Math\")\n\
-         #set math.equation(numbering: none)\n{equation}\n",
-        size = style.size,
-    )
+/// Spustí sazbu tak, aby ji panika v knihovně neshodila i s aplikací: je z ní obyčejná chyba.
+fn guarded<T>(work: impl FnOnce() -> Result<T, MathError>) -> Result<T, MathError> {
+    catch_unwind(AssertUnwindSafe(work))
+        .unwrap_or_else(|_| Err(MathError("sazba vzorce selhala".to_owned())))
 }
 
-/// Vysází vzorec do jednostránkového dokumentu typstu.
-fn compile(latex: &str, style: MathStyle) -> Result<PagedDocument, MathError> {
-    let typst = latex_to_typst(latex)?;
-    let world = MathWorld::new(document(&typst, style))?;
-    let compiled = typst::compile::<PagedDocument>(&world);
-    compiled.output.map_err(|errors| {
-        MathError(
-            errors
-                .iter()
-                .map(|e| e.message.to_string())
-                .collect::<Vec<_>>()
-                .join("; "),
-        )
-    })
+/// Vysází vzorec do obrysů v bodech.
+fn typeset(latex: &str, style: MathStyle) -> Result<Drawing, MathError> {
+    Drawing::new(&display_list(latex, style)?, style.size)
 }
 
 type MeasureKey = (String, bool, u32);
@@ -323,11 +120,9 @@ pub fn measure(latex: &str, style: MathStyle) -> Option<(f32, f32)> {
     if let Some(known) = cache.lock().ok().and_then(|cache| cache.get(&key).copied()) {
         return known;
     }
-    let size = compile(latex, style).ok().and_then(|doc| {
-        let page = doc.pages().first()?;
-        let size = page.frame.size();
-        Some((size.x.to_pt() as f32, size.y.to_pt() as f32))
-    });
+    let size = guarded(|| typeset(latex, style))
+        .ok()
+        .map(|drawing| (drawing.width, drawing.height));
     if let Ok(mut cache) = cache.lock() {
         if cache.len() >= 512 {
             cache.clear();
@@ -339,20 +134,13 @@ pub fn measure(latex: &str, style: MathStyle) -> Option<(f32, f32)> {
 
 /// Vysází vzorec v LaTeXu a vykreslí ho do obrázku. `scale` je počet pixelů na bod (HiDPI).
 pub fn render_math(latex: &str, style: MathStyle, scale: f32) -> Result<MathImage, MathError> {
-    let doc = compile(latex, style)?;
-    let page = doc
-        .pages()
-        .first()
-        .ok_or_else(|| MathError("prázdný dokument".to_owned()))?;
-    let options = typst_render::RenderOptions {
-        pixel_per_pt: typst::utils::Scalar::new(f64::from(scale.max(0.5))),
-        ..Default::default()
-    };
-    let pixmap = typst_render::render(page, &options);
-    Ok(MathImage {
-        width: pixmap.width(),
-        height: pixmap.height(),
-        rgba: unpremultiply(pixmap.data()),
+    guarded(|| {
+        let pixmap = typeset(latex, style)?.raster(scale.max(0.5))?;
+        Ok(MathImage {
+            width: pixmap.width(),
+            height: pixmap.height(),
+            rgba: unpremultiply(pixmap.data()),
+        })
     })
 }
 
@@ -362,22 +150,14 @@ pub fn render_math_png(
     style: MathStyle,
     scale: f32,
 ) -> Result<(Vec<u8>, f32, f32), MathError> {
-    let doc = compile(latex, style)?;
-    let page = doc
-        .pages()
-        .first()
-        .ok_or_else(|| MathError("prázdný dokument".to_owned()))?;
-    let scale = scale.max(0.5);
-    let options = typst_render::RenderOptions {
-        pixel_per_pt: typst::utils::Scalar::new(f64::from(scale)),
-        ..Default::default()
-    };
-    let pixmap = typst_render::render(page, &options);
-    let png = pixmap
-        .encode_png()
-        .map_err(|error| MathError(error.to_string()))?;
-    let size = page.frame.size();
-    Ok((png, size.x.to_pt() as f32, size.y.to_pt() as f32))
+    guarded(|| {
+        let drawing = typeset(latex, style)?;
+        let png = drawing
+            .raster(scale.max(0.5))?
+            .encode_png()
+            .map_err(|error| MathError(error.to_string()))?;
+        Ok((png, drawing.width, drawing.height))
+    })
 }
 
 /// tiny-skia drží předmultiplikované barvy, obrázek v aplikaci čeká nepředmultiplikované.
@@ -398,7 +178,10 @@ fn unpremultiply(data: &[u8]) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use ratex_types::display_item::DisplayItem;
+    use ratex_types::path_command::PathCommand;
+
     use super::*;
 
     const STYLE: MathStyle = MathStyle {
@@ -411,18 +194,16 @@ mod tests {
         image.rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 0)
     }
 
-    /// Vysází vzorec stejnou cestou jako aplikace: převod, sazba typstem, vykreslení.
+    /// Vysází vzorec stejnou cestou jako aplikace: sazba a vykreslení.
     fn outcome(latex: &str) -> Result<(), String> {
-        let image = std::panic::catch_unwind(|| render_math(latex, STYLE, 1.0))
-            .map_err(|_| "panika".to_owned())?
-            .map_err(|error| error.0)?;
+        let image = render_math(latex, STYLE, 1.0).map_err(|error| error.0)?;
         has_ink(&image)
             .then_some(())
             .ok_or_else(|| "prázdný obrázek".to_owned())
     }
 
     /// Vzorce, které se musí vysázet.
-    const WORKING: &[&str] = &[
+    pub(crate) const WORKING: &[&str] = &[
         r"\frac{a}{b}",
         r"x^2 + a_{i,j}^{n+1}",
         r"\sum_{i=1}^{n} i^2",
@@ -467,7 +248,6 @@ mod tests {
         r#"\color{#ff0000} x"#,
         r"\mathbf{A}^{-1} \mathbf{b}",
         r"\label{eq:1} x = y",
-        // S mitexem 0.2.4 z crates.io a kratším úvodem se nevysázely.
         r"\textcolor{red}{x}",
         r"\text{jinak}",
         r"x \text{ je číslo}",
@@ -515,15 +295,23 @@ mod tests {
         r"\color{blue}{x+y} = \frac{a}{b} + 1",
         r"\sum_{\substack{i<n \\ j<m}} a_{ij}",
         r"\text{pro každé } x \in A",
-    ];
-
-    /// Vzorce, které se zatím nevysází: výčet mezer převodu a úvodu [`PRELUDE`].
-    const BROKEN: &[&str] = &[
-        r"__\limits",
         r"\begin{array}{cc} a & b \\ c & d \end{array}",
         r"\begin{array}{c|c} a & b \\ \hline c & d \end{array}",
         r"\mathring{A}",
         r"\hspace{1cm} x",
+    ];
+
+    /// Vzorce, které se zatím nevysází.
+    const BROKEN: &[&str] = &[
+        r"__\limits",
+        // Nepovinný argument vlastního příkazu.
+        r"\newcommand{\f}[2][z]{#1+#2} \f{x}",
+        r"\newcommand{\f}[2][z]{#1+#2} \f{x}{y}",
+        r"\DeclareMathOperator{\tr}{tr} \tr A",
+        r"\begin{array}{c@{}c} a & b \end{array}",
+        r"\begin{pmatrix} a & \vline & b \end{pmatrix}",
+        r"\begin{multline} a \\ b \end{multline}",
+        r"\begin{eqnarray} a &=& b \end{eqnarray}",
     ];
 
     #[test]
@@ -533,17 +321,6 @@ mod tests {
             .filter_map(|latex| Some((latex, outcome(latex).err()?)))
             .collect();
         assert!(failed.is_empty(), "nevysází se: {failed:#?}");
-    }
-
-    #[test]
-    fn common_formulas_render_in_pdf() {
-        // Úvod sdílí i export do PDF, kde by jediný vadný vzorec shodil celý dokument.
-        let note: String = WORKING
-            .iter()
-            .map(|latex| format!("$$\n{latex}\n$$\n\n"))
-            .collect();
-        let pdf = crate::export::to_pdf(&note, "Vzorce", &|_| None).expect("PDF");
-        assert!(pdf.starts_with(b"%PDF"));
     }
 
     #[test]
@@ -649,113 +426,317 @@ mod tests {
         assert_eq!(measure(r"\frac{a}{b}", STYLE), Some((w, h)));
     }
 
+    /// Rozložený vzorec v řádku (míry v em).
+    fn layout(latex: &str) -> DisplayList {
+        let style = MathStyle {
+            display: false,
+            ..STYLE
+        };
+        display_list(latex, style).unwrap_or_else(|error| panic!("{latex}: {error}"))
+    }
+
+    /// Znaky vzorce, jak je napsal uživatel, a jejich vodorovná poloha.
+    fn glyphs(latex: &str) -> Vec<(char, f64)> {
+        let glyph = |item: &DisplayItem| match item {
+            DisplayItem::GlyphPath { x, char_code, .. } => {
+                Some((fonts::original(char::from_u32(*char_code)?), *x))
+            }
+            _ => None,
+        };
+        layout(latex).items.iter().filter_map(glyph).collect()
+    }
+
+    fn image(latex: &str) -> MathImage {
+        render_math(latex, STYLE, 2.0).unwrap_or_else(|error| panic!("{latex}: {error}"))
+    }
+
+    fn assert_same_image(latex: &str, expected: &str) {
+        assert!(image(latex) == image(expected), "{latex} ≠ {expected}");
+    }
+
+    /// Je v obrázku sytý pixel, který vyhovuje podmínce na barvu?
+    fn has_color(image: &MathImage, test: impl Fn(u8, u8, u8) -> bool) -> bool {
+        let pixels = image.rgba.as_chunks::<4>().0;
+        pixels
+            .iter()
+            .any(|px| px[3] > 250 && test(px[0], px[1], px[2]))
+    }
+
+    #[test]
+    fn explicit_colors_are_kept_and_the_rest_has_the_theme_color() {
+        let red = |r: u8, g: u8, b: u8| r > 230 && g < 20 && b < 20;
+        let yellow = |r: u8, g: u8, b: u8| r > 230 && g > 230 && b < 20;
+        let theme = |r: u8, g: u8, b: u8| r < 20 && (150..190).contains(&g) && b < 20;
+        for latex in [
+            r"\color{red} x",
+            r"\textcolor{red}{x}",
+            r"\color{#ff0000} x",
+            r"\textcolor[rgb]{1,0,0}{x}",
+        ] {
+            let image = image(latex);
+            assert!(has_color(&image, red), "{latex}");
+            assert!(!has_color(&image, theme), "{latex}");
+        }
+        let mixed = image(r"\textcolor{red}{x} + y");
+        assert!(has_color(&mixed, red) && has_color(&mixed, theme));
+        let boxed = image(r"\colorbox{yellow}{x} + y");
+        assert!(has_color(&boxed, yellow) && has_color(&boxed, theme));
+    }
+
+    #[test]
+    fn formulas_without_colors_use_only_the_theme_color() {
+        // RaTeX má výchozí barvu černou, na tmavém tématu by nebyla vidět.
+        for latex in WORKING.iter().filter(|latex| !latex.contains("color")) {
+            let image = image(latex);
+            assert!(!has_color(&image, |_, g, _| g < 150), "{latex}");
+        }
+    }
+
     #[test]
     fn color_keeps_the_layout_of_the_formula() {
-        let plain = render_math(r"x + \frac{a}{b}", STYLE, 2.0).expect("vzorec");
+        let plain = measure(r"x + \frac{a}{b}", STYLE);
         for latex in [
             r"\color{red} x + \frac{a}{b}",
             r"\textcolor{red}{x + \frac{a}{b}}",
         ] {
+            assert_eq!(measure(latex, STYLE), plain, "{latex}");
+        }
+    }
+
+    #[test]
+    fn labels_tags_and_equation_numbers_are_left_out() {
+        assert_same_image(r"\label{eq:1} x = y", "x = y");
+        assert_same_image(r"x = y \label{eq:\{1}", "x = y");
+        assert_same_image(r"\tag{1} x", "x");
+        assert_same_image(r"x \tag*{A{1}}", "x");
+        assert_same_image(r"\alpha\label{a}b", r"\alpha b");
+        for name in ["equation", "gather"] {
+            assert_same_image(
+                &format!(r"\begin{{{name}}} a = b \label{{x}} \end{{{name}}}"),
+                &format!(r"\begin{{{name}*}} a = b \end{{{name}*}}"),
+            );
+        }
+        assert_same_image(
+            r"\begin{align} a &= b \tag{1} \\ c &= d \nonumber \end{align}",
+            r"\begin{align*} a &= b \\ c &= d \end{align*}",
+        );
+        assert_same_image(
+            r"\begin{alignat}{2} a &= b \\ c &= d \end{alignat}",
+            r"\begin{alignat*}{2} a &= b \\ c &= d \end{alignat*}",
+        );
+    }
+
+    #[test]
+    fn definitions_of_the_user_win() {
+        for definition in [
+            r"\newcommand{\R}{XY}",
+            r"\newcommand*{\R}{XY}",
+            r"\newcommand\R{XY}",
+            r"\renewcommand{\R}{XY}",
+            r"\def\R{XY}",
+        ] {
+            assert_same_image(&format!(r"{definition} \R"), "XY");
+        }
+        assert_same_image(r"\renewcommand{\neznamy}[1]{#1Y} \neznamy{X}", "XY");
+        // Vlastní jméno má přednost i před příkazy, které upravuje `source`.
+        assert_same_image(r"\newcommand{\tag}[1]{X#1} \tag{Y}", "XY");
+        assert_same_image(r"\def\lcm{X} \lcm Y", "XY");
+    }
+
+    #[test]
+    fn commands_unknown_to_ratex_are_translated() {
+        for (latex, expected) in [
+            (r"\big{(} x \bigr{\}}", r"\big( x \bigr\}"),
+            (r"90\textdegree", r"90\text{\textdegree}"),
+            (r"x_\textdagger", r"x_{\text{\textdagger}}"),
+            (r"5\textperthousand", "5‰"),
+            (r"\lcm(a, b)", r"\operatorname{lcm}(a, b)"),
+            (r"\ref{eq:a_b}", r"\text{eq:a\_b}"),
+            (r"\eqref{1}", r"\text{(1)}"),
+        ] {
+            assert_same_image(latex, expected);
+        }
+    }
+
+    #[test]
+    fn fraction_has_no_extra_space_after_a_digit_or_a_letter() {
+        // RaTeX 0.1.16 dával 1,257 em (upstream #212), opravuje kopie ve `vendor/`.
+        let width = layout(r"2\frac{1}{3}").width;
+        assert!((width - 1.090).abs() < 0.001, "{width}");
+        assert_eq!(width, layout(r"2{\frac{1}{3}}").width);
+        assert_eq!(
+            layout(r"x\frac{1}{2}y").width,
+            layout(r"x{\frac{1}{2}}y").width
+        );
+    }
+
+    #[test]
+    fn cancel_does_not_move_its_content() {
+        // Upstream #211, opravuje kopie ve `vendor/`.
+        assert_eq!(glyphs(r"3\cancel{xy}z"), glyphs(r"3{xy}z"));
+        assert_eq!(glyphs(r"\cancel{\frac{a}{b}}c"), glyphs(r"{\frac{a}{b}}c"));
+        assert_eq!(glyphs(r"\xcancel{abc}d"), glyphs(r"{abc}d"));
+    }
+
+    /// Nejvyšší a nejnižší bod každé cesty vzorce.
+    fn path_extents(latex: &str) -> Vec<(f64, f64)> {
+        let extent = |item: &DisplayItem| {
+            let DisplayItem::Path { y, commands, .. } = item else {
+                return None;
+            };
+            let points = commands.iter().filter_map(|command| match command {
+                PathCommand::MoveTo { y, .. }
+                | PathCommand::LineTo { y, .. }
+                | PathCommand::QuadTo { y, .. }
+                | PathCommand::CubicTo { y, .. } => Some(*y),
+                PathCommand::Close => None,
+            });
+            let (top, bottom) = points.fold((f64::MAX, f64::MIN), |(top, bottom), y| {
+                (top.min(y), bottom.max(y))
+            });
+            Some((y + top, y + bottom))
+        };
+        layout(latex).items.iter().filter_map(extent).collect()
+    }
+
+    #[test]
+    fn tall_delimiters_are_symmetric() {
+        for (left, right) in [
+            ("[", "]"),
+            ("(", ")"),
+            (r"\lfloor", r"\rfloor"),
+            (r"\lceil", r"\rceil"),
+        ] {
+            let latex = format!(
+                r"\left{left} \begin{{matrix}} a \\ b \\ c \\ d \\ e \end{{matrix}} \right{right}"
+            );
+            let extents = path_extents(&latex);
+            let [left, right] = extents[..] else {
+                panic!("{latex}: {extents:?}");
+            };
             assert!(
-                render_math(latex, STYLE, 2.0).expect(latex) == plain,
-                "{latex}"
+                (left.0 - right.0).abs() < 0.002 && (left.1 - right.1).abs() < 0.002,
+                "{latex}: {left:?} {right:?}"
             );
         }
     }
 
     #[test]
-    fn root_index_has_no_brackets() {
-        let doc = compile(r"\sqrt[3]{x}", STYLE).expect("vzorec");
-        let mut text = String::new();
-        frame_text(&doc.pages()[0].frame, &mut text);
-        assert!(text.contains('3') && !text.contains(['[', ']']), "{text}");
-    }
-
-    #[test]
-    fn latex_converts_to_the_same_typst_as_upstream_mitex() {
-        // Očekávané výstupy dal nezměněný mitex z téhož commitu; s kopiemi mitex-spec
-        // a mitex-spec-gen ve `vendor/` musí převádět stejně, tedy načíst stejnou specifikaci.
-        let cases = [
-            (r"E = mc^2", "E  =  m c ^(2 )"),
-            (r"\frac{a}{b}", "frac(a ,b )"),
-            (
-                r"\sqrt[3]{x} + \sqrt{y}",
-                r"mitexsqrt(\[3 \],x ) +  mitexsqrt(y )",
-            ),
-            (
-                r"\sum_{i=1}^{n} \alpha_i \leq \hat{x}",
-                "sum _(i = 1 )^(n ) alpha _(i ) <=  hat(x )",
-            ),
-            (
-                "\\begin{pmatrix}\na & b \\\\\nc & d\n\\end{pmatrix}",
-                "pmatrix(\na  zws , b  zws ;\nc  zws , d \n)",
-            ),
-            (
-                r"\left( \mathbb{R} \right) \to \infty",
-                r"lr(\(  bb(R ) \) ) ->  oo ",
-            ),
-            (
-                r"\frac{\partial f}{\partial x} \not= \hbar",
-                "frac(partial  f ,partial  x ) mitexnot(= ) planck ",
-            ),
-            (r"\lVert x \rVert", "lVert  x  rVert "),
-            (r"\text{je-li} \mathscr{L}", "#textmath[je-li]; mathscr(L )"),
-            (r"\color{red} x", "#mitexcolor(none, [red])[$ $$x $]"),
-        ];
-        for (latex, expected) in cases {
-            assert_eq!(latex_to_typst(latex).expect(latex), expected, "{latex}");
+    fn czech_letters_come_whole_from_the_fallback_font() {
+        let text = "PříližžluťoučkýkůňúpělďábelskéódyĎŤ";
+        let drawn: String = glyphs(&format!(r"\text{{{text}}}"))
+            .iter()
+            .map(|(ch, _)| ch)
+            .collect();
+        assert_eq!(drawn, text, "žádné písmeno se nerozloží na akcent");
+        // Rozložený zápis (macOS) dává totéž.
+        assert_same_image("\\text{d\u{30c}t\u{30c}}", r"\text{ďť}");
+        // Háček u `ď` a `ť` je vedle písmene: písmeno není vyšší než `d`, ale přesahuje doprava.
+        let height = |ch| fonts::fallback(ch).expect("glyf").metrics().height;
+        assert!(height('ď') < height('d') + 0.05 && height('č') > height('c') + 0.15);
+        for (plain, caron) in [("d", "ď"), ("t", "ť")] {
+            let width = |ch| measure(&format!(r"\text{{{ch}}}"), STYLE).expect(ch).0;
+            assert!(width(caron) > width(plain), "{caron}");
         }
     }
 
-    fn frame_text(frame: &typst::layout::Frame, out: &mut String) {
-        for (_, item) in frame.items() {
-            match item {
-                typst::layout::FrameItem::Group(group) => frame_text(&group.frame, out),
-                typst::layout::FrameItem::Text(text) => out.push_str(&text.text),
-                _ => {}
+    #[test]
+    fn bold_and_italic_apply_to_letters_with_diacritics() {
+        let same = |a: &str, b: &str| image(a) == image(b);
+        assert!(!same(r"\textbf{š}", r"\text{š}"));
+        assert!(!same(r"\textit{š}", r"\text{š}"));
+        assert!(!same(r"\textbf{š}", r"\textit{š}"));
+        assert!(same(r"{\bf š}", r"\textbf{š}"));
+        assert!(same(r"\textbf{\text{š}}", r"\text{š}"));
+        assert!(same(r"\textbf{a}š", r"\textbf{a}\text{š}"));
+    }
+
+    #[test]
+    fn characters_outside_katex_fonts_are_drawn() {
+        for latex in [
+            r"\text{„uvozovky“ ‚a‘ »b« … – — € § ° №}",
+            r"\text{25 m², 10 000 Kč}",
+            "𝟙_A + 𝔸 + 𝐀 + 𝒜",
+            "č + \\mathrm{š}",
+            "∑ ≤ ∞ ≠ ✓",
+            r"\text{Жук}",
+            "x\u{200b}y",
+        ] {
+            if let Err(error) = outcome(latex) {
+                panic!("{latex}: {error}");
             }
         }
     }
 
     #[test]
-    fn typst_reads_a_csl_style_and_cites_from_it() {
-        // Vlastní styl CSL čte citationberg (kopie ve `vendor/`) přes quick-xml.
-        let csl = r#"<?xml version="1.0" encoding="utf-8"?>
-<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0" default-locale="en-US">
-  <info><title>Test</title><id>test</id><updated>2024-01-01T00:00:00+00:00</updated></info>
-  <citation><layout prefix="[" suffix="]"><text value="CIT-"/><text variable="title"/></layout></citation>
-  <bibliography><layout><text value="BIB-"/><text variable="title"/></layout></bibliography>
-</style>"#;
-        let yaml = "kniha:\n  type: Book\n  title: Zaklad\n  author: Autor, Adam\n  date: 2020\n";
-        let source = format!(
-            "#set page(width: 300pt, height: auto)\nText @kniha\n#bibliography(bytes({yaml:?}), style: bytes({csl:?}))\n"
-        );
-        let world = MathWorld::new(source).expect("svět");
-        let doc = typst::compile::<PagedDocument>(&world)
-            .output
-            .unwrap_or_else(|errors| panic!("{errors:?}"));
-        let mut text = String::new();
-        for page in doc.pages() {
-            frame_text(&page.frame, &mut text);
+    fn character_without_a_glyph_is_an_error() {
+        for (latex, code) in [
+            (r"\text{漢}", "„漢“ (U+6F22)"),
+            ("x + 😀", "„😀“ (U+1F600)"),
+            (r"\textbf{漢}", "U+6F22"),
+            ("\u{f0041}", "U+F0041"),
+            ("x\u{20d7}", "U+20D7"),
+        ] {
+            let error = render_math(latex, STYLE, 1.0).expect_err(latex);
+            assert!(error.0.contains(code), "{error}");
+            assert_eq!(measure(latex, STYLE), None);
         }
-        assert!(text.contains("CIT-Zaklad"), "{text}");
-        assert!(text.contains("BIB-Zaklad"), "{text}");
+    }
 
-        let broken = "#bibliography(bytes(\"a:\\n  type: Book\\n  title: X\\n\"), style: bytes(\"<style><nope\"))\n";
-        let world = MathWorld::new(broken.to_owned()).expect("svět");
-        assert!(
-            typst::compile::<PagedDocument>(&world).output.is_err(),
-            "poškozené XML stylu je chyba"
-        );
+    #[test]
+    fn too_long_or_too_big_formula_is_an_error() {
+        let error = render_math(&"x".repeat(MAX_LENGTH + 1), STYLE, 1.0).expect_err("délka");
+        assert!(error.0.contains("delší"), "{error}");
+        assert!(render_math(&"x+".repeat(MAX_LENGTH / 2), STYLE, 1.0).is_ok());
+        for latex in [
+            r"\rule{100000em}{100000em}",
+            r"\hspace{9999999999999999999999999cm} x",
+            // Čárkované čáry přes obří šířku: odmítne se dřív, než vzniknou jejich obrysy.
+            r"\begin{array}{c} \hspace{100000em} \\ \hdashline a \\ \hdashline b \end{array}",
+        ] {
+            assert!(render_math(latex, STYLE, 1.0).is_err(), "{latex}");
+            assert_eq!(measure(latex, STYLE), None);
+        }
+    }
+
+    #[test]
+    fn dashed_line_in_an_array_is_drawn() {
+        let latex = r"\begin{array}{c} a \\ \hdashline b \end{array}";
+        assert!(render_math(latex, STYLE, 1.0).is_ok());
+    }
+
+    #[test]
+    fn panic_in_the_library_is_an_error() {
+        let result = guarded(|| -> Result<(), MathError> { panic!("zkouška") });
+        assert_eq!(result, Err(MathError("sazba vzorce selhala".to_owned())));
     }
 
     #[test]
     fn broken_formula_reports_an_error_instead_of_panicking() {
-        // Nesmí spadnout; výsledek (chyba, nebo shovívavě vysázený text) je věcí převodníku.
-        let _ = render_math(r"\frac{a", STYLE, 1.0);
-        let _ = render_math(r"\badcmd{", STYLE, 1.0);
-        // Tady panikařil mitex 0.2.4.
-        assert!(render_math(r"__\limits", STYLE, 1.0).is_err());
-        assert!(render_math("", STYLE, 1.0).is_ok() || render_math("", STYLE, 1.0).is_err());
+        for latex in [
+            r"\frac{a",
+            r"\badcmd{",
+            r"__\limits",
+            r"\",
+            "}",
+            "{",
+            r"\label",
+            r"\label{",
+            r"\tag*",
+            r"\begin",
+            r"\begin{",
+            r"\verb|",
+            r"\newcommand",
+            r"\left(",
+            r"\def\a{\a\a}\a",
+        ] {
+            assert!(render_math(latex, STYLE, 1.0).is_err(), "{latex}");
+        }
+        assert!(render_math("", STYLE, 1.0).is_ok());
+        assert!(render_math("% jen komentář", STYLE, 1.0).is_ok());
+        assert!(measure(r"\!\!", STYLE).is_some_and(|(w, h)| w > 0.0 && h > 0.0));
+        // Hluboké vnoření zastaví limit RaTeXu dřív, než dojde zásobník.
+        let deep = format!("{}x{}", "{".repeat(2_000), "}".repeat(2_000));
+        assert!(render_math(&deep, STYLE, 1.0).is_err());
     }
 }
