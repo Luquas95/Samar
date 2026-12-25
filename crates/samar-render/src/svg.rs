@@ -17,9 +17,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use resvg::usvg::roxmltree;
-use resvg::usvg::{ImageHrefResolver, ImageKind, Node, Options, Tree};
+use resvg::usvg::{ImageHrefResolver, ImageKind, Node, Options, Resolvers, Tree};
 
-use crate::mermaid::{FONT_FAMILY, fontdb, unpremultiply};
+use crate::mermaid::{FONT_FAMILY, fonts, unpremultiply};
 
 /// Největší soubor SVG, který se vykreslí (bajty).
 pub const MAX_BYTES: usize = 5 * 1024 * 1024;
@@ -60,24 +60,32 @@ impl fmt::Display for SvgError {
 
 impl std::error::Error for SvgError {}
 
-/// Volby `usvg` bez přístupu k souborům a síti (viz popis modulu).
-fn options() -> Options<'static> {
+/// Volby `usvg` bez složky pro relativní cesty (viz popis modulu).
+fn options() -> Options {
     Options {
         resources_dir: None,
-        fontdb: fontdb(),
         font_family: FONT_FAMILY.to_owned(),
-        image_href_resolver: ImageHrefResolver {
-            resolve_data: Box::new(|mime: &str, data: Arc<Vec<u8>>, _: &Options| match mime {
-                "image/png" => Some(ImageKind::PNG(data)),
-                "image/jpg" | "image/jpeg" => Some(ImageKind::JPEG(data)),
-                "image/gif" => Some(ImageKind::GIF(data)),
-                "image/webp" => Some(ImageKind::WEBP(data)),
-                // Vnořené SVG ani neznámý typ se nevkládá.
-                _ => None,
-            }),
-            resolve_string: Box::new(|_: &str, _: &Options| None),
-        },
         ..Options::default()
+    }
+}
+
+/// Zdroje mimo dokument: jen vložená rastrová data a vestavěná písma, žádné soubory ani síť.
+fn resolvers() -> Resolvers<'static> {
+    Resolvers {
+        image_href: ImageHrefResolver {
+            resolve_data: Box::new(
+                |mime: &str, data: Arc<Vec<u8>>, _: &Options, _: &Resolvers| match mime {
+                    "image/png" => Some(ImageKind::PNG(data)),
+                    "image/jpg" | "image/jpeg" => Some(ImageKind::JPEG(data)),
+                    "image/gif" => Some(ImageKind::GIF(data)),
+                    "image/webp" => Some(ImageKind::WEBP(data)),
+                    // Vnořené SVG ani neznámý typ se nevkládá.
+                    _ => None,
+                },
+            ),
+            resolve_string: Box::new(|_: &str, _: &Options, _: &Resolvers| None),
+        },
+        font: fonts(),
     }
 }
 
@@ -104,8 +112,8 @@ fn parse(data: &[u8]) -> Result<Tree, SvgError> {
     })?;
     let budget = Budget::new();
     check_expansion(&doc, &budget)?;
-    let tree =
-        Tree::from_xmltree(&doc, &options()).map_err(|e| SvgError(format!("neplatné SVG: {e}")))?;
+    let tree = Tree::from_xmltree(&doc, &options(), &resolvers())
+        .map_err(|e| SvgError(format!("neplatné SVG: {e}")))?;
     check_tree(&tree, &budget)?;
     Ok(tree)
 }
@@ -390,9 +398,7 @@ fn check_tree(tree: &Tree, budget: &Budget) -> Result<(), SvgError> {
         cost.elements = cost.elements.saturating_add(1);
         cost.filters = cost.filters.saturating_add(group.filters().len() as u64);
         for filter in group.filters() {
-            cost.elements = cost
-                .elements
-                .saturating_add(filter.primitives().len() as u64);
+            cost.elements = cost.elements.saturating_add(filter.nodes().len() as u64);
         }
         if let Some(clip) = group.clip_path() {
             stack.push(clip.root());
@@ -740,10 +746,10 @@ mod tests {
     #[test]
     fn the_usvg_tree_check_counts_every_pattern_use_and_text() {
         // Strom z `usvg` bez předběžné kontroly: vzory ve výplni se počítají při každém použití.
-        let tree = Tree::from_str(&styled_pattern(1000), &options()).unwrap();
+        let tree = Tree::from_str(&styled_pattern(1000), &options(), &resolvers()).unwrap();
         let error = check_tree(&tree, &Budget::new()).unwrap_err();
         assert!(error.0.contains("příliš mnoho prvků"), "{error}");
-        let tree = Tree::from_str(&styled_pattern(3), &options()).unwrap();
+        let tree = Tree::from_str(&styled_pattern(3), &options(), &resolvers()).unwrap();
         assert!(check_tree(&tree, &Budget::new()).is_ok());
         // Text se počítá i se zploštělými glyfy.
         let mut svg = HEAD.to_owned();
@@ -753,7 +759,7 @@ mod tests {
             );
         }
         svg.push_str("</svg>");
-        let tree = Tree::from_str(&svg, &options()).unwrap();
+        let tree = Tree::from_str(&svg, &options(), &resolvers()).unwrap();
         let _ = quick("text", || check_tree(&tree, &Budget::new()));
     }
 

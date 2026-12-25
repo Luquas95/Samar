@@ -26,7 +26,7 @@ mod timeline;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 pub use svg::{Anchor, PathCmd, Prim, Pt, Rgb, Scene, Style};
 
@@ -270,17 +270,19 @@ fn theme_key(theme: &Theme) -> Vec<u8> {
 }
 
 /// Písma pro `resvg`: jen vestavěné Liberation Sans, žádné systémové (stejné všude, rychlé).
-pub(crate) fn fontdb() -> Arc<resvg::usvg::fontdb::Database> {
-    static DB: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
-    DB.get_or_init(|| {
-        let mut db = resvg::usvg::fontdb::Database::new();
-        db.load_font_data(text::REGULAR_BYTES.to_vec());
-        db.load_font_data(text::BOLD_BYTES.to_vec());
-        db.set_sans_serif_family(text::FAMILY);
-        db.set_serif_family(text::FAMILY);
-        Arc::new(db)
+/// Načtou se, až je první text potřebuje, a pak se sdílí.
+pub(crate) fn fonts() -> &'static resvg::usvg::FontdbResolver {
+    static FONTS: OnceLock<resvg::usvg::FontdbResolver> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        resvg::usvg::FontdbResolver::new(|| {
+            let mut db = resvg::usvg::fontdb::Database::new();
+            db.load_font_data(text::REGULAR_BYTES.to_vec());
+            db.load_font_data(text::BOLD_BYTES.to_vec());
+            db.set_sans_serif_family(text::FAMILY);
+            db.set_serif_family(text::FAMILY);
+            db
+        })
     })
-    .clone()
 }
 
 /// Rodina vestavěného písma (pro SVG z vaultu).
@@ -288,11 +290,14 @@ pub(crate) const FONT_FAMILY: &str = text::FAMILY;
 
 fn pixmap(svg: &str, scale: f32) -> Result<resvg::tiny_skia::Pixmap, MermaidError> {
     let options = resvg::usvg::Options {
-        fontdb: fontdb(),
         font_family: text::FAMILY.to_owned(),
         ..resvg::usvg::Options::default()
     };
-    let tree = resvg::usvg::Tree::from_str(svg, &options)
+    let resolvers = resvg::usvg::Resolvers {
+        font: fonts(),
+        ..resvg::usvg::Resolvers::default()
+    };
+    let tree = resvg::usvg::Tree::from_str(svg, &options, &resolvers)
         .map_err(|e| MermaidError::Raster(e.to_string()))?;
     let scale = scale.max(0.25);
     let size = tree.size();
