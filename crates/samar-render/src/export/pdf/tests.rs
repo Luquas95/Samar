@@ -3,6 +3,7 @@ use super::text::{Glyphs, Item};
 use super::tree::{self, Block, Inline, Note, Shift, build, plain};
 use super::*;
 use crate::export::Image;
+use crate::math::tests::PANIC;
 
 fn no_images(_: &str) -> Option<Image> {
     None
@@ -213,6 +214,27 @@ fn footnotes_are_numbered_by_the_first_reference() {
         })
         .collect();
     assert_eq!(numbers, ["1", "2", "1"]);
+}
+
+#[test]
+fn broken_and_panicking_formulas_do_not_stop_the_export() {
+    let markdown = format!(
+        "Začátek ${PANIC}$ a $\\neznamy{{a}}$.\n\n$${PANIC}$$\n\n$$\\rule{{99999em}}{{99999em}}$$\n\nKonec $x^2$.\n"
+    );
+    let pages = pages(&markdown);
+    let text = text(&pages);
+    for part in [
+        "Začátek",
+        PANIC,
+        r"\neznamy{a}",
+        r"\rule{99999em}{99999em}",
+        "Konec",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert_eq!(text.matches(PANIC).count(), 2, "{text}");
+    let pdf = to_pdf(&markdown, "", &no_images).expect("PDF");
+    assert!(pdf.starts_with(b"%PDF-"));
 }
 
 #[test]

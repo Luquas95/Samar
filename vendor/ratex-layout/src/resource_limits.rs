@@ -155,7 +155,7 @@ pub fn validate_layout(root: &LayoutBox) -> Result<(), String> {
     output_cost(root).map(|_| ())
 }
 
-fn output_cost(root: &LayoutBox) -> Result<usize, String> {
+pub(crate) fn output_cost(root: &LayoutBox) -> Result<usize, String> {
     let mut pending = vec![root];
     let mut cost = 0usize;
     while let Some(box_) = pending.pop() {

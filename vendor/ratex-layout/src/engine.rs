@@ -14,6 +14,7 @@ use crate::layout_box::{
     BoxContent, LayoutBox, PlacedBox, ProofRule, RunGlyph, VBoxChild, VBoxChildKind,
 };
 use crate::layout_options::{FallbackGlyphMetrics, LayoutOptions as PublicLayoutOptions};
+use crate::samar;
 use crate::scoped_options::ScopedOptions as LayoutOptions;
 
 use crate::katex_svg::parse_svg_path_data;
@@ -129,6 +130,16 @@ fn layout_expression(
     options: &LayoutOptions,
     is_real_group: bool,
 ) -> LayoutBox {
+    layout_expression_in_font(nodes, options, is_real_group, None)
+}
+
+/// Samar: `layout_expression`, případně v písmu příkazu `\mathbf` a podobných.
+fn layout_expression_in_font(
+    nodes: &[ParseNode],
+    options: &LayoutOptions,
+    is_real_group: bool,
+    font: Option<FontId>,
+) -> LayoutBox {
     if nodes.is_empty() {
         return LayoutBox::new_empty();
     }
@@ -136,10 +147,30 @@ fn layout_expression(
     // Check for line breaks (\\, \newline) — split into rows stacked in a VBox
     let has_cr = nodes.iter().any(|n| matches!(n, ParseNode::Cr { .. }));
     if has_cr {
-        return layout_multiline(nodes, options, is_real_group);
+        return layout_multiline(nodes, options, is_real_group, font);
     }
 
-    let raw_classes: Vec<Option<MathClass>> = nodes.iter().map(node_math_class).collect();
+    // Samar: barva nedělá skupinu, její obsah má mezery podle okolí.
+    let mut colors = vec![options.clone()];
+    let mut colored: Vec<(&ParseNode, LayoutOptions)> = Vec::with_capacity(nodes.len());
+    for item in samar::flatten_colors(nodes) {
+        let current = colors.last().unwrap_or(options);
+        match item {
+            samar::Flat::Node(node) => colored.push((node, current.clone())),
+            samar::Flat::Color(Some(color)) => {
+                let color = Color::parse(color)
+                    .map_or_else(|| current.clone(), |color| current.with_color(color));
+                colors.push(color);
+            }
+            samar::Flat::Color(None) => {
+                colors.pop();
+            }
+        }
+    }
+    let nodes: Vec<&ParseNode> = colored.iter().map(|(node, _)| *node).collect();
+
+    let raw_classes: Vec<Option<MathClass>> =
+        nodes.iter().map(|node| node_math_class(node)).collect();
     let eff_classes = apply_bin_cancellation(&raw_classes);
 
     let mut children = Vec::new();
@@ -147,14 +178,17 @@ fn layout_expression(
     // Index of the last node that contributed `prev_class` (for `\middle` glue suppression).
     let mut prev_class_node_idx: Option<usize> = None;
 
-    for (i, node) in nodes.iter().enumerate() {
-        let lbox = layout_node(node, options);
+    for (i, (node, node_options)) in colored.iter().enumerate() {
+        let lbox = match font {
+            Some(font) => layout_with_font(node, font, node_options),
+            None => layout_node(node, node_options),
+        };
         let cur_class = eff_classes.get(i).copied().flatten();
 
         if is_real_group {
             if let (Some(prev), Some(cur)) = (prev_class, cur_class) {
                 let prev_middle =
-                    prev_class_node_idx.is_some_and(|j| node_is_middle_fence(&nodes[j]));
+                    prev_class_node_idx.is_some_and(|j| node_is_middle_fence(nodes[j]));
                 let cur_middle = node_is_middle_fence(node);
                 let mu = if prev_middle || cur_middle {
                     0.0
@@ -193,6 +227,7 @@ fn layout_multiline(
     nodes: &[ParseNode],
     options: &LayoutOptions,
     is_real_group: bool,
+    font: Option<FontId>,
 ) -> LayoutBox {
     use crate::layout_box::{BoxContent, VBoxChild, VBoxChildKind};
     let metrics = options.metrics();
@@ -213,7 +248,7 @@ fn layout_multiline(
 
     let row_boxes: Vec<LayoutBox> = rows
         .iter()
-        .map(|row| layout_expression(row, options, is_real_group))
+        .map(|row| layout_expression_in_font(row, options, is_real_group, font))
         .collect();
 
     let total_width = row_boxes.iter().map(|b| b.width).fold(0.0_f64, f64::max);
@@ -3201,7 +3236,7 @@ fn layout_array(
         return LayoutBox::new_empty();
     }
 
-    let num_cols = body.iter().map(|r| r.len()).max().unwrap_or(0);
+    let mut num_cols = body.iter().map(|r| r.len()).max().unwrap_or(0);
 
     // Extract per-column alignment and column separators from cols spec.
     use ratex_parser::parse_node::AlignType;
@@ -3212,7 +3247,10 @@ fn layout_array(
                 .collect()
         })
         .unwrap_or_default();
-    let col_aligns: Vec<u8> = {
+    // Samar: `@{}`, `multline` a další značky hostitele.
+    let marks = samar::ArrayMarks::read(body, align_specs.len());
+    let add_jot = add_jot || marks.jot;
+    let mut col_aligns: Vec<u8> = {
         (0..num_cols)
             .map(|c| {
                 align_specs
@@ -3223,7 +3261,7 @@ fn layout_array(
             })
             .collect()
     };
-    let side_gaps: Vec<(f64, f64)> = (0..num_cols)
+    let mut side_gaps: Vec<(f64, f64)> = (0..num_cols)
         .map(|c| {
             let spec = align_specs.get(c);
             (
@@ -3232,13 +3270,9 @@ fn layout_array(
             )
         })
         .collect();
-    let col_gaps: Vec<f64> = (0..num_cols.saturating_sub(1))
-        .map(|c| side_gaps[c].1 + side_gaps[c + 1].0)
-        .collect();
-
     // Detect vertical separator positions in the column spec.
     // col_separators[i]: None = no rule, Some(false) = solid '|', Some(true) = dashed ':'.
-    let col_separators: Vec<Option<bool>> = {
+    let mut col_separators: Vec<Option<bool>> = {
         let mut seps = vec![None; num_cols + 1];
         let mut align_count = 0usize;
         if let Some(cs) = cols {
@@ -3267,10 +3301,36 @@ fn layout_array(
 
     // Layout all cells
     let mut cell_boxes: Vec<Vec<LayoutBox>> = Vec::with_capacity(num_rows);
-    for row in body {
+    // Samar: řádky s textem `\intertext` a buňky s `\vline` (řádek a sloupec).
+    let mut intertexts: Vec<(usize, LayoutBox)> = Vec::new();
+    let mut vlines: Vec<(usize, usize)> = Vec::new();
+    for (r, row) in body.iter().enumerate() {
         let mut row_boxes = Vec::with_capacity(num_cols);
 
-        for cell in row {
+        if let Some(text) = samar::intertext(row) {
+            let text = layout_node(text, &cell_options);
+            // Do šířky sloupců se nepočítá, do výšky řádku ano.
+            row_boxes.push(LayoutBox {
+                height: text.height,
+                depth: text.depth,
+                ..LayoutBox::new_empty()
+            });
+            row_boxes.resize_with(num_cols, LayoutBox::new_empty);
+            intertexts.push((r, text));
+            cell_boxes.push(row_boxes);
+            continue;
+        }
+
+        for (c, cell) in row.iter().enumerate() {
+            if samar::is_vline(cell) {
+                vlines.push((r, c));
+                row_boxes.push(LayoutBox::new_kern(rule_thickness));
+                continue;
+            }
+            let cell = match &marks.first_cell {
+                Some(first) if r == 0 && c == 0 => first,
+                _ => cell,
+            };
             let cell_nodes = match cell {
                 ParseNode::OrdGroup { body, .. } => body.as_slice(),
                 other => std::slice::from_ref(other),
@@ -3285,11 +3345,78 @@ fn layout_array(
         cell_boxes.push(row_boxes);
     }
 
+    // Samar: obsah `@{…}` a `!{…}` je sloupec navíc bez vlastních mezer.
+    for (boundary, mark) in marks.boundaries.iter().enumerate().take(num_cols + 1).rev() {
+        let Some(mark) = mark else { continue };
+        if !mark.keep_gap {
+            if let Some(gaps) = boundary.checked_sub(1).and_then(|c| side_gaps.get_mut(c)) {
+                gaps.1 = 0.0;
+            }
+            if let Some(gaps) = side_gaps.get_mut(boundary) {
+                gaps.0 = 0.0;
+            }
+        }
+        let content = layout_expression(&mark.body, &cell_options, true);
+        let column = samar::repeat(&content, num_rows);
+        for (r, (row, content)) in cell_boxes.iter_mut().zip(column).enumerate() {
+            let is_text = intertexts.iter().any(|(row, _)| *row == r);
+            row.insert(
+                boundary,
+                if is_text {
+                    LayoutBox::new_empty()
+                } else {
+                    content
+                },
+            );
+        }
+        for (_, c) in &mut vlines {
+            if *c >= boundary {
+                *c += 1;
+            }
+        }
+        col_aligns.insert(boundary, b'c');
+        side_gaps.insert(boundary, (0.0, 0.0));
+        // Čára `|` na stejném rozhraní zůstane před sloupcem, který následuje.
+        col_separators.insert(boundary, None);
+        num_cols += 1;
+    }
+    let col_gaps: Vec<f64> = (0..num_cols.saturating_sub(1))
+        .map(|c| side_gaps[c].1 + side_gaps[c + 1].0)
+        .collect();
+    if marks.multline && num_rows > 1 {
+        let indent = || LayoutBox::new_kern(samar::MULTLINE_INDENT * metrics.quad);
+        let mut wrap = |row: usize, first: bool| {
+            if let Some(cell) = cell_boxes.get_mut(row).and_then(|row| row.first_mut()) {
+                let content = std::mem::replace(cell, LayoutBox::new_empty());
+                *cell = make_hbox(if first {
+                    vec![content, indent()]
+                } else {
+                    vec![indent(), content]
+                });
+            }
+        };
+        wrap(0, true);
+        wrap(num_rows - 1, false);
+    }
+
     let GridMetrics {
         col_widths,
         mut row_heights,
         mut row_depths,
     } = GridMetrics::measure(&cell_boxes, num_cols, arstrut_h, arstrut_d);
+    if marks.multline && num_rows > 1 {
+        for (row, first) in [(0, true), (num_rows - 1, false)] {
+            if let Some(cell) = cell_boxes[row].first_mut() {
+                let pad = LayoutBox::new_kern(col_widths[0] - cell.width);
+                let content = std::mem::replace(cell, LayoutBox::new_empty());
+                *cell = make_hbox(if first {
+                    vec![content, pad]
+                } else {
+                    vec![pad, content]
+                });
+            }
+        }
+    }
 
     // KaTeX adds \jot between rows, never below the final row.
     if add_jot {
@@ -3359,7 +3486,30 @@ fn layout_array(
         content_x_offset,
         content_x_end_offset,
     );
-    let array_inner_width = grid_dimensions.width;
+    let mut array_inner_width = grid_dimensions.width;
+
+    // Samar: výška řádků je hotová, `\vline` ji vyplní; `\intertext` začíná na levém okraji.
+    for (r, c) in vlines {
+        let (height, depth) = (row_heights[r], row_depths[r]);
+        cell_boxes[r][c] =
+            LayoutBox::new_rule(rule_thickness, height, depth, height + depth, -depth)
+                .with_color(options.color);
+    }
+    for (r, text) in intertexts {
+        array_inner_width = array_inner_width.max(text.width);
+        let start = content_x_offset
+            + match col_aligns[0] {
+                b'l' => 0.0,
+                b'r' => col_widths[0],
+                _ => col_widths[0] / 2.0,
+            };
+        let end = start - text.width;
+        cell_boxes[r][0] = make_hbox(vec![
+            LayoutBox::new_kern(-start),
+            text,
+            LayoutBox::new_kern(end),
+        ]);
+    }
 
     let mut row_tag_boxes: Vec<Option<LayoutBox>> = (0..num_rows).map(|_| None).collect();
     let mut tag_col_width = 0.0_f64;
@@ -3825,7 +3975,11 @@ fn layout_enclose(
         .and_then(|c| Color::from_name(c).or_else(|| Color::from_hex(c)))
         .unwrap_or(options.color);
 
-    let inner = layout_node(body, options);
+    // Samar: text na barevném podkladu musí být čitelný i v tmavém tématu.
+    let inner = match bg {
+        Some(bg) => layout_node(body, &options.on_background(bg)),
+        None => layout_node(body, options),
+    };
     let outer_pad = padding + if has_border { border_thickness } else { 0.0 };
 
     let width = inner.width + 2.0 * outer_pad;
@@ -4237,6 +4391,23 @@ fn layout_font(font: &str, body: &ParseNode, options: &LayoutOptions) -> LayoutB
 
 fn layout_with_font(node: &ParseNode, font_id: FontId, options: &LayoutOptions) -> LayoutBox {
     match node {
+        // Samar: operátory a relace mají mezery i uvnitř `\mathbf{a+b}`.
+        ParseNode::OrdGroup {
+            mode: Mode::Math,
+            body,
+            ..
+        } if body.iter().any(|node| {
+            matches!(node, ParseNode::Color { .. })
+                || !matches!(node_math_class(node), None | Some(MathClass::Ord))
+        }) =>
+        {
+            layout_expression_in_font(body, options, true, Some(font_id))
+        }
+        // Samar: barva uvnitř nemění písmo.
+        ParseNode::Color { color, body, .. } => {
+            let options = options.with_color(Color::parse(color).unwrap_or(options.color));
+            layout_expression_in_font(body, &options, true, Some(font_id))
+        }
         ParseNode::OrdGroup { body, .. } => {
             let children = body
                 .iter()

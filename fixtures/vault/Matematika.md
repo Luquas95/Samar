@@ -61,5 +61,63 @@ $$
 \textcolor{red}{x} + \colorbox{yellow}{$y$} \hspace{1cm} \mathring{A} = 2\frac{1}{3}
 $$
 
+Barva nemění mezery a text na barevném podkladu je čitelný i v tmavém tématu:
+
+$$
+a \textcolor{violet}{=} b + \colorbox{yellow}{žlutá} + \colorbox{navy}{modrá} + \mathbf{x + y}
+$$
+
+Sloupce bez mezer (`@{}`), svislá čára v matici (`\vline`) a součet přes dva řádky (`subarray`):
+
+$$
+\begin{array}{@{}r@{\;=\;}l@{}}
+a & b \\
+c + d & e
+\end{array}
+\qquad
+\begin{pmatrix}
+1 & 0 & \vline & x \\
+0 & 1 & \vline & y
+\end{pmatrix}
+\qquad
+\sum_{\begin{subarray}{l} i < n \\ j < m \end{subarray}} a_{ij}
+$$
+
+Dlouhá rovnice (`multline`), text mezi řádky (`\intertext`) a starší `eqnarray`:
+
+$$
+\begin{multline}
+a + b + c + d \\
++ e + f \\
++ g + h
+\end{multline}
+$$
+
+$$
+\begin{align}
+a &= b + c \\
+\intertext{a protože $c > 0$, platí}
+a &> b
+\end{align}
+$$
+
+$$
+\begin{eqnarray}
+x &=& y + z \\
+  &=& 3
+\end{eqnarray}
+$$
+
+Vlastní příkaz s výchozí hodnotou a vlastní operátor:
+
+$$
+\newcommand{\norma}[2][2]{\lVert #2 \rVert_{#1}}
+\DeclareMathOperator{\stopa}{tr}
+\norma{x} \le \norma[1]{x}, \quad \stopa A = \sum_i a_{ii}, \quad \argmax_x f(x)
+$$
+
+Třídy symbolů, posuny a šipky: $a \mathrel{R} b$, $a \raisebox{2pt}{b} c$, $\sout{abc}$, $\varGamma$,
+$a \xhookrightarrow{f} b$ a $n \brack k$.
+
 Písmena s háčky a uvozovky: $\text{ďábel, ťuká, „příliš žluťoučký“}$, $\textbf{tučně: kůň}$
 a $\textit{kurzívou: kůň}$.

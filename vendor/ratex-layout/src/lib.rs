@@ -3,6 +3,8 @@ pub mod hbox;
 pub mod katex_svg;
 pub mod layout_box;
 pub mod layout_options;
+// Samar: tabulky a barvy nad rámec upstreamu.
+pub mod samar;
 pub mod spacing;
 pub mod stacked_delim;
 pub mod surd;

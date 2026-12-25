@@ -1,4 +1,5 @@
 use super::*;
+use crate::math::tests::PANIC;
 
 /// 1×1 PNG.
 fn png() -> Vec<u8> {
@@ -55,6 +56,22 @@ fn html_has_every_part_of_the_note() {
     assert!(html.contains("<img src=\"data:image/png;base64,iVBOR"));
     assert!(html.contains("width=\"50\""));
     assert!(html.contains("Poznámka pod čarou."));
+}
+
+#[test]
+fn broken_and_panicking_formulas_stay_as_source_in_html() {
+    let html = to_html_fragment(
+        &format!("Začátek ${PANIC}$ a $\\neznamy{{a}}$.\n\n$${PANIC}$$\n\nKonec $x^2$.\n"),
+        &no_images,
+    );
+    assert_eq!(
+        html.matches(&format!("<code>{PANIC}</code>")).count(),
+        2,
+        "{html}"
+    );
+    assert!(html.contains("<code>\\neznamy{a}</code>"), "{html}");
+    assert_eq!(html.matches("class=\"math\"").count(), 1, "{html}");
+    assert!(html.contains("Začátek") && html.contains("Konec"));
 }
 
 #[test]
