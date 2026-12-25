@@ -288,7 +288,8 @@ pub(crate) fn fonts() -> &'static resvg::usvg::FontdbResolver {
 /// Rodina vestavěného písma (pro SVG z vaultu).
 pub(crate) const FONT_FAMILY: &str = text::FAMILY;
 
-fn pixmap(svg: &str, scale: f32) -> Result<resvg::tiny_skia::Pixmap, MermaidError> {
+/// Strom `usvg` z [`Diagram::svg`] s vestavěnými písmy.
+pub(crate) fn tree(svg: &str) -> Result<resvg::usvg::Tree, MermaidError> {
     let options = resvg::usvg::Options {
         font_family: text::FAMILY.to_owned(),
         ..resvg::usvg::Options::default()
@@ -297,8 +298,12 @@ fn pixmap(svg: &str, scale: f32) -> Result<resvg::tiny_skia::Pixmap, MermaidErro
         font: fonts(),
         ..resvg::usvg::Resolvers::default()
     };
-    let tree = resvg::usvg::Tree::from_str(svg, &options, &resolvers)
-        .map_err(|e| MermaidError::Raster(e.to_string()))?;
+    resvg::usvg::Tree::from_str(svg, &options, &resolvers)
+        .map_err(|e| MermaidError::Raster(e.to_string()))
+}
+
+fn pixmap(svg: &str, scale: f32) -> Result<resvg::tiny_skia::Pixmap, MermaidError> {
+    let tree = tree(svg)?;
     let scale = scale.max(0.25);
     let size = tree.size();
     let width = (size.width() * scale).ceil().max(1.0) as u32;

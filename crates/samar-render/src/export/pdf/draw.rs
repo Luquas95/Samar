@@ -10,6 +10,7 @@ use krilla::color::rgb;
 use krilla::destination::XyzDestination;
 use krilla::error::KrillaError;
 use krilla::geom::{Path, PathBuilder, Point, Rect, Size, Transform};
+use krilla::graphic::Graphic;
 use krilla::metadata::Metadata;
 use krilla::num::NormalizedF32;
 use krilla::outline::{Outline, OutlineNode};
@@ -26,6 +27,7 @@ use resvg::tiny_skia::PathSegment;
 
 use super::Rgb;
 use super::flow::{Anchor, Kind, Node, PAGE_HEIGHT, PAGE_WIDTH, Pages, Placed};
+use super::picture::{Art, Picture};
 use super::text::{Glyphs, Item};
 use super::tree::{Math, Note};
 use crate::export::ExportError;
@@ -66,6 +68,7 @@ fn write(
         note,
         broken,
         fonts: HashMap::new(),
+        graphics: HashMap::new(),
         tags: Tags::new(&pages.nodes),
     };
     for items in &pages.pages {
@@ -113,6 +116,8 @@ struct Painter<'a> {
     broken: &'a HashSet<usize>,
     /// Písma podle adresy jejich dat (všechna jsou přibalená, adresa se nemění).
     fonts: HashMap<usize, Option<Font>>,
+    /// Hotové kresby podle indexu obrázku.
+    graphics: HashMap<usize, Graphic>,
     tags: Tags<'a>,
 }
 
@@ -192,21 +197,46 @@ impl Painter<'_> {
                 y,
                 width,
                 height,
-                picture,
+                picture: index,
             } => {
-                let readable = !self.broken.contains(picture);
-                match self.note.pictures.get(*picture).filter(|_| readable) {
-                    Some(picture) => {
+                let readable = !self.broken.contains(index);
+                match self.note.pictures.get(*index).filter(|_| readable) {
+                    Some(Picture {
+                        art: Art::Vector(drawing),
+                        ..
+                    }) => {
+                        // Stejný obrázek na víc místech se do PDF zapíše jednou.
+                        let graphic = self
+                            .graphics
+                            .entry(*index)
+                            .or_insert_with(|| drawing.graphic(surface));
+                        let (w, h) = drawing.size;
+                        surface.push_transform(&Transform::from_row(
+                            *width / w,
+                            0.0,
+                            0.0,
+                            *height / h,
+                            *x,
+                            *y,
+                        ));
+                        surface.draw_graphic(graphic.clone());
+                        surface.pop();
+                    }
+                    Some(Picture {
+                        art: Art::Raster(image),
+                        turn,
+                        ..
+                    }) => {
                         // Fotka otočená o 90° má v souboru prohozenou šířku a výšku.
-                        let (w, h) = if picture.turn >= 5 {
+                        let (w, h) = if *turn >= 5 {
                             (*height, *width)
                         } else {
                             (*width, *height)
                         };
                         if let Some(size) = Size::from_wh(w, h) {
                             surface.push_transform(&Transform::from_translate(*x, *y));
-                            surface.push_transform(&turned(picture.turn, *width, *height));
-                            surface.draw_image(picture.image.clone(), size);
+                            surface.push_transform(&turned(*turn, *width, *height));
+                            surface.draw_image(image.clone(), size);
                             surface.pop();
                             surface.pop();
                         }
@@ -341,7 +371,8 @@ fn rounded(x: f32, y: f32, width: f32, height: f32, radius: f32) -> Option<Path>
     path.finish()
 }
 
-fn converted(
+/// Cesta pro PDF s body převedenými přes `point`.
+pub(super) fn converted(
     path: &resvg::tiny_skia::Path,
     point: impl Fn(f32, f32) -> (f32, f32),
 ) -> Option<Path> {

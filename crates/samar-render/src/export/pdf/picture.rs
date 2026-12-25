@@ -1,4 +1,5 @@
-//! Obrázky z vaultu a diagramy jako rastr pro PDF.
+//! Obrázky z vaultu a diagramy pro PDF: SVG a diagramy jako křivky (`vector`), když to jejich
+//! obsah dovolí, jinak jako rastr.
 
 use krilla::Document;
 use krilla::geom::Size;
@@ -6,20 +7,28 @@ use krilla::image::Image;
 use krilla::page::PageSettings;
 
 use super::flow::{PAGE_HEIGHT, PAGE_WIDTH, TEXT_HEIGHT, TEXT_WIDTH};
+use super::vector::Drawing;
 use crate::export::{self, paper_theme};
 use crate::{mermaid, svg};
 
-/// Hustota, ve které se vykreslí SVG a diagramy (bodů na palec vůči velikosti na stránce).
+/// Hustota, ve které se vykreslí SVG a diagramy, které nejdou převést na křivky (bodů na palec vůči velikosti na stránce).
 const DPI: f32 = 300.0;
 /// Nejvíc pixelů obrázku; větší by při dekódování zabral přes 400 MB paměti.
 const MAX_PIXELS: u64 = 100_000_000;
 /// 1 px CSS (šířka z `![[obr.png|300]]`, rozměr SVG a diagramu) v bodech.
 const PX: f32 = 0.75;
 
+/// Obsah obrázku.
+#[derive(Debug)]
+pub(super) enum Art {
+    Raster(Image),
+    Vector(Drawing),
+}
+
 /// Obrázek s velikostí na stránce v bodech.
 #[derive(Debug)]
 pub(super) struct Picture {
-    pub(super) image: Image,
+    pub(super) art: Art,
     /// Otočení z fotoaparátu (EXIF 1–8), 1 = beze změny.
     pub(super) turn: u8,
     pub(super) width: f32,
@@ -39,12 +48,19 @@ fn fit(width: f32, height: f32) -> Option<(f32, f32)> {
 pub(super) fn from_vault(source: export::Image, width: Option<u32>, alt: &str) -> Option<Picture> {
     let wanted = width.map(|width| width as f32 * PX);
     let is_svg = source.extension == "svg";
-    let (image, turn, natural) = if is_svg {
-        let (w, h) = svg::size(&source.bytes).ok()?;
+    let (art, turn, natural) = if is_svg {
+        let tree = svg::parse(&source.bytes).ok()?;
+        let (w, h) = (tree.size().width(), tree.size().height());
         let (shown, _) = fit(wanted.unwrap_or(w * PX), h / w * wanted.unwrap_or(w * PX))?;
-        let raster = svg::rasterize(&source.bytes, shown / 72.0 * DPI / w).ok()?;
-        let image = Image::from_rgba8(raster.rgba, raster.pixel_width, raster.pixel_height);
-        (image, 1, (w * PX, h * PX))
+        let art = match Drawing::new(&tree) {
+            Some(drawing) => Art::Vector(drawing),
+            None => {
+                let raster = svg::rasterize_tree(&tree, shown / 72.0 * DPI / w).ok()?;
+                let (width, height) = (raster.pixel_width, raster.pixel_height);
+                Art::Raster(Image::from_rgba8(raster.rgba, width, height))
+            }
+        };
+        (art, 1, (w * PX, h * PX))
     } else {
         let (image, turn) = raster(source.bytes)?;
         let (w, h) = image.size();
@@ -53,12 +69,12 @@ pub(super) fn from_vault(source: export::Image, width: Option<u32>, alt: &str) -
         }
         // Přirozená velikost je 72 pixelů na palec.
         let size = if turn >= 5 { (h, w) } else { (w, h) };
-        (image, turn, (size.0 as f32, size.1 as f32))
+        (Art::Raster(image), turn, (size.0 as f32, size.1 as f32))
     };
     let wanted = wanted.unwrap_or(natural.0);
     let (width, height) = fit(wanted, natural.1 / natural.0 * wanted)?;
     Some(Picture {
-        image,
+        art,
         turn,
         width,
         height,
@@ -131,11 +147,19 @@ fn exif_turn(jpeg: &[u8]) -> Option<u8> {
 /// Diagram mermaid; `None`, když se nepodařil (v PDF zůstane zdroj).
 pub(super) fn diagram(source: &str) -> Option<Picture> {
     let theme = paper_theme();
-    let size = mermaid::render_svg(source, &theme).ok()?;
-    let (width, height) = fit(size.width * PX, size.height * PX)?;
-    let png = mermaid::render_png(source, &theme, width / 72.0 * DPI / size.width).ok()?;
+    let diagram = mermaid::render_svg(source, &theme).ok()?;
+    let (width, height) = fit(diagram.width * PX, diagram.height * PX)?;
+    let tree = mermaid::tree(&diagram.svg).ok()?;
+    let art = match Drawing::new(&tree) {
+        Some(drawing) => Art::Vector(drawing),
+        None => {
+            let scale = width / 72.0 * DPI / diagram.width;
+            let png = mermaid::render_png(source, &theme, scale).ok()?;
+            Art::Raster(Image::from_png(png.into(), false).ok()?)
+        }
+    };
     Some(Picture {
-        image: Image::from_png(png.into(), false).ok()?,
+        art,
         turn: 1,
         width,
         height,
@@ -145,8 +169,11 @@ pub(super) fn diagram(source: &str) -> Option<Picture> {
 
 impl Picture {
     /// Dá se obrázek celý dekódovat? `krilla` čte při vložení jen hlavičku a poškozená data
-    /// ohlásí až při dokončení PDF, kde by shodila celý export.
+    /// ohlásí až při dokončení PDF, kde by shodila celý export. Křivky se nedekódují.
     pub(super) fn is_readable(&self) -> bool {
+        let Art::Raster(image) = &self.art else {
+            return true;
+        };
         let mut document = Document::new();
         let settings = PageSettings::from_wh(PAGE_WIDTH, PAGE_HEIGHT);
         let (Some(settings), Some(size)) = (settings, Size::from_wh(1.0, 1.0)) else {
@@ -154,7 +181,7 @@ impl Picture {
         };
         let mut page = document.start_page_with(settings);
         let mut surface = page.surface();
-        surface.draw_image(self.image.clone(), size);
+        surface.draw_image(image.clone(), size);
         surface.finish();
         page.finish();
         document.finish().is_ok()

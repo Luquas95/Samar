@@ -5,7 +5,8 @@
 //! 3. `draw`: stránky → PDF přes `krilla`, i se značkami pro čtečky a osnovou z nadpisů.
 //!
 //! Písma jsou jen přibalená (`fonts`), systémová se nehledají. Obrázky SVG a diagramy se vkládají
-//! jako rastr (`picture`): `krilla-svg` stojí na neudržovaném `ttf-parser` (#327).
+//! jako křivky vlastním převodem (`vector`), protože `krilla-svg` stojí na neudržovaném
+//! `ttf-parser` (#327); co převod neumí, vloží se jako rastr (`picture`).
 
 mod draw;
 mod flow;
@@ -14,6 +15,7 @@ mod picture;
 mod table;
 mod text;
 mod tree;
+mod vector;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
