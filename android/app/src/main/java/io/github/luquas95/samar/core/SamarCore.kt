@@ -241,7 +241,7 @@ object SamarCore {
     /** Celý dokument HTML pro export a sdílení → `String` (JSON); [today] = `YYYY-MM-DD` pro bloky `tasks`. */
     @JvmStatic external fun exportHtml(handle: Long, path: String, text: String, today: String): String
 
-    /** PDF poznámky (sazba typst) → bajty PDF; [today] jako u [exportHtml]. */
+    /** PDF poznámky → bajty PDF; [today] jako u [exportHtml]. */
     @JvmStatic external fun exportPdf(handle: Long, path: String, text: String, today: String): ByteArray
 
     // --- Přílohy a zmínky (60–61) -----------------------------------------------------------

@@ -78,10 +78,6 @@ winit = { path = "vendor/winit" }
 # zvednutá z 0.16 na 0.19 kvůli RUSTSEC-2026-0253 (opraveno v lru 0.18.2). Změněný jen `Cargo.toml`
 # (verze lru; odebrané ukázky, benchmarky a dev-závislosti, jejichž soubory kopie nemá).
 cryoglyph = { path = "vendor/cryoglyph" }
-# Kopie citationberg 0.7.0 (MIT OR Apache-2.0), novější vydání neexistuje: závislost `quick-xml`
-# zvednutá z 0.38 na 0.42 kvůli RUSTSEC-2026-0194 a RUSTSEC-2026-0195 (opraveno v quick-xml 0.41.0).
-# Změněný jen `Cargo.toml` (verze quick-xml); testovací styly a locale (`tests/`) kopie nemá.
-citationberg = { path = "vendor/citationberg" }
 # Kopie syntect 5.3.0 (MIT), novější vydání neexistuje: `yaml-rust` 0.4 (RUSTSEC-2024-0320)
 # nahradil `granit-parser` s vlastním stromem dokumentu (`src/parsing/yaml_tree.rs`) a `bincode` 1.3
 # nahradil `serde-wincode` (RUSTSEC-2025-0141) podle hlavní větve syntectu; binární formát přibalených
@@ -99,15 +95,3 @@ syntect = { path = "vendor/syntect" }
 # jejichž soubory kopie nemá). Upravená místa jsou označená komentářem `Samar`. Kopie se odebere,
 # až vyjde ratex-layout s těmito opravami; hlídají je testy v `crates/samar-render/src/math.rs`.
 ratex-layout = { path = "vendor/ratex-layout" }
-
-# Crate mitex se bere z gitu (viz `crates/samar-render/Cargo.toml`), její závislosti mitex-spec
-# a mitex-spec-gen 0.2.8 z téhož commitu nahrazují kopie (Apache-2.0): upstream v nich má `rkyv` 0.7
-# (RUSTSEC-2026-0235). mitex-spec: bez modulu `stream` a odvození `rkyv` v `src/lib.rs`, zbytek je
-# beze změny. mitex-spec-gen: archiv `rkyv` nahradil jeho obsah převedený beze změny do
-# `assets/default.json` (všech 1029 příkazů ověřeno proti archivu i zdrojům v typstu), čte se při
-# prvním použití; odpadl `build.rs`, který by jinak hledal `typst` v PATH. Upravená místa jsou
-# označená komentářem `Samar`. Kopie půjdou pryč, až upstream opustí `rkyv` 0.7. Při posunu `rev`
-# se musí obnovit ze stejného commitu.
-[patch."https://github.com/mitex-rs/mitex"]
-mitex-spec = { path = "vendor/mitex-spec" }
-mitex-spec-gen = { path = "vendor/mitex-spec-gen" }

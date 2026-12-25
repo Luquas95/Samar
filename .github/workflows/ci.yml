@@ -8,7 +8,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
-  # Menší `target/`: wasmtime, typst, resvg a iced jinak zaplní disk runneru (chyba „No space
+  # Menší `target/`: wasmtime, resvg a iced jinak zaplní disk runneru (chyba „No space
   # left on device“ v kroku cache). Ladicí informace v CI nikdo nečte.
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_INCREMENTAL: "0"

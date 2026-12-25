@@ -17,7 +17,7 @@ use unicode_normalization::char::decompose_canonical;
 
 /// Matematický řez; jako jediný základní řez New Computer Modern není pod GPL. Nemá azbuku,
 /// tu doplní ostatní řezy.
-static REGULAR: &[u8] = include_bytes!("../../assets/fonts/NewCMMath-Book.otf");
+pub(crate) static REGULAR: &[u8] = include_bytes!("../../assets/fonts/NewCMMath-Book.otf");
 static BOLD: &[u8] = include_bytes!("../../assets/fonts/NewCM10-Bold.otf");
 static ITALIC: &[u8] = include_bytes!("../../assets/fonts/NewCM10-Italic.otf");
 
@@ -56,15 +56,16 @@ impl Face {
 
 /// Glyf v konkrétním písmu.
 pub(super) struct Glyph {
+    pub(super) data: &'static [u8],
+    pub(super) id: GlyphId,
     font: FontRef<'static>,
-    id: GlyphId,
 }
 
 impl Glyph {
     fn new(data: &'static [u8], ch: char) -> Option<Self> {
         let font = FontRef::new(data).ok()?;
         let id = font.charmap().map(ch).filter(|id| id.to_u32() != 0)?;
-        Some(Self { font, id })
+        Some(Self { data, id, font })
     }
 
     /// Míry glyfu v em.
