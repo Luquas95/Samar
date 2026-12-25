@@ -11,8 +11,7 @@ updates:
       timezone: Europe/Prague
     open-pull-requests-limit: 0
     ignore:
-      # resvg musí mít stejnou verzi jako krilla-svg z typst-pdf (jinak dvě kopie resvg/usvg/fontdb, #158).
-      # Posouvá se spolu s typst; 0.x minor je u resvg změna API.
+      # 0.x minor je u resvg změna API; kreslí jím vzorce, diagramy i obrázky do PDF.
       - dependency-name: resvg
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       # tiny-skia drží verzi iced_tiny_skia (iced 0.14 = tiny-skia 0.11), jinak dvě kopie (#190).

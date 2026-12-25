@@ -21,15 +21,29 @@ const MAX_PIXELS: f32 = 64e6;
 const MAX_DASHES: usize = 65_536;
 
 /// Obrys jedné barvy; `stroke` je tloušťka čáry, bez ní se obrys vyplní.
-struct Shape {
-    path: Path,
-    color: Color,
-    stroke: Option<f32>,
+#[derive(Debug)]
+pub(crate) struct Shape {
+    pub(crate) path: Path,
+    pub(crate) color: Color,
+    pub(crate) stroke: Option<f32>,
+    /// Glyf, ze kterého obrys vznikl: do PDF se kreslí jako písmo, aby šel text vzorce vybrat.
+    pub(crate) glyph: Option<GlyphAt>,
+}
+
+/// Znak vzorce v konkrétním písmu; poloha účaří a velikost v bodech.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GlyphAt {
+    pub(crate) font: &'static [u8],
+    pub(crate) id: u32,
+    pub(crate) ch: char,
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) size: f32,
 }
 
 /// Vzorec v bodech: obrysy a výřez, do kterého se vejdou i s okrajem.
 pub(super) struct Drawing {
-    shapes: Vec<Shape>,
+    pub(super) shapes: Vec<Shape>,
     left: f32,
     top: f32,
     pub(super) width: f32,
@@ -90,11 +104,12 @@ impl Drawing {
         }
         let mut dashes = MAX_DASHES;
         let mut shapes = Vec::with_capacity(list.items.len());
-        let mut fill = |path: Option<Path>, color: Color| {
+        let mut fill = |path: Option<Path>, color: Color, glyph: Option<GlyphAt>| {
             shapes.extend(path.map(|path| Shape {
                 path,
                 color,
                 stroke: None,
+                glyph,
             }));
         };
         let mut strokes = Vec::new();
@@ -109,7 +124,9 @@ impl Drawing {
                     color,
                 } => {
                     let ch = char::from_u32(*char_code).unwrap_or(char::REPLACEMENT_CHARACTER);
-                    fill(glyph(font, ch, pt(*x), pt(*y), pt(*scale))?, *color);
+                    if let Some((path, at)) = glyph(font, ch, pt(*x), pt(*y), pt(*scale))? {
+                        fill(Some(path), *color, Some(at));
+                    }
                 }
                 DisplayItem::Line {
                     x,
@@ -127,7 +144,7 @@ impl Drawing {
                         *dashed,
                         &mut dashes,
                     )?;
-                    fill(path, *color);
+                    fill(path, *color, None);
                 }
                 DisplayItem::Rect {
                     x,
@@ -137,7 +154,7 @@ impl Drawing {
                     color,
                 } => {
                     let rect = Rect::from_xywh(pt(*x), pt(*y), pt(*width), pt(*height));
-                    fill(rect.map(PathBuilder::from_rect), *color);
+                    fill(rect.map(PathBuilder::from_rect), *color, None);
                 }
                 DisplayItem::Path {
                     x,
@@ -148,13 +165,14 @@ impl Drawing {
                 } => {
                     let path = outline(commands, |px, py| (pt(x + px), pt(y + py)));
                     if *filled {
-                        fill(path, *color);
+                        fill(path, *color, None);
                     } else {
                         // Čáry škrtnutí patří nad to, co škrtají.
                         strokes.extend(path.map(|path| Shape {
                             path,
                             color: *color,
                             stroke: Some(STROKE * size),
+                            glyph: None,
                         }));
                     }
                 }
@@ -204,6 +222,7 @@ impl Drawing {
             path,
             color,
             stroke,
+            ..
         } in &self.shapes
         {
             let color = tiny_skia::Color::from_rgba(
@@ -231,7 +250,13 @@ impl Drawing {
 }
 
 /// Obrys znaku; `None` u mezery. Znak bez glyfu je chyba, prázdné místo by změnilo význam vzorce.
-fn glyph(font: &str, ch: char, x: f32, y: f32, scale: f32) -> Result<Option<Path>, MathError> {
+fn glyph(
+    font: &str,
+    ch: char,
+    x: f32,
+    y: f32,
+    scale: f32,
+) -> Result<Option<(Path, GlyphAt)>, MathError> {
     if ch.is_whitespace() {
         return Ok(None);
     }
@@ -243,8 +268,17 @@ fn glyph(font: &str, ch: char, x: f32, y: f32, scale: f32) -> Result<Option<Path
     };
     fonts::find(font, ch)
         .filter(|glyph| glyph.outline(&mut pen))
-        .and_then(|_| pen.path.finish())
-        .map(Some)
+        .and_then(|glyph| {
+            let at = GlyphAt {
+                font: glyph.data,
+                id: glyph.id.to_u32(),
+                ch: fonts::original(ch),
+                x,
+                y,
+                size: scale,
+            };
+            Some(Some((pen.path.finish()?, at)))
+        })
         .ok_or_else(|| MathError::missing_glyph(fonts::original(ch)))
 }
 

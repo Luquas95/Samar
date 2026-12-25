@@ -396,7 +396,7 @@ pub fn export_html(state: &VaultState, path: &str, text: &str, today: &str) -> F
     ))
 }
 
-/// `exportPdf()`: PDF poznámky (sazba typst), bloky rozbalené jako u [`export_html`].
+/// `exportPdf()`: PDF poznámky, bloky rozbalené jako u [`export_html`].
 pub fn export_pdf(state: &VaultState, path: &str, text: &str, today: &str) -> FfiResult<Vec<u8>> {
     let today = parse_date(today)?;
     let expanded = expansion(state, Some(today)).expand(path, text, 0);

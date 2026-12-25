@@ -28,7 +28,7 @@ platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-ice
 | Kontrola pravopisu (Editor) | modul `spellcheck`: Hunspell ze systému, návrhy v kontextovém menu, `.samar/slovnik.txt` | **náhrada**, potřebuje nainstalovaný program `hunspell` a slovníky (`spellcheck.languages`) |
 | Skládání nadpisů a seznamů (Editor) | modul `folding`: Ctrl+Alt+F, `⋯` za sbaleným řádkem, kontextové menu | **náhrada**; šipka u nadpisu v okraji chybí (sbalí Ctrl+Alt+F, paleta nebo menu) |
 | Zoom (Ctrl+kolečko, Ctrl+=/-/0) | modul `zoom`: velikost písma editoru, pamatuje si ji i po restartu | **náhrada** |
-| Export to PDF, Print, Copy as HTML | modul `export`: PDF přes typst, HTML soubor i do schránky, tisk přes PDF; vlastní bloky a embedy jako jejich výsledek | **základ**: „tisk“ otevře PDF v systémovém prohlížeči (`xdg-open`), tiskový dialog Samar nemá |
+| Export to PDF, Print, Copy as HTML | modul `export`: PDF vlastní sazbou, HTML soubor i do schránky, tisk přes PDF; vlastní bloky a embedy jako jejich výsledek | **základ**: „tisk“ otevře PDF v systémovém prohlížeči (`xdg-open`), tiskový dialog Samar nemá |
 | Čísla řádků (Editor) | volba Nastavení → Editor → Čísla řádků | **náhrada** |
 | Hledat a nahradit ve vaultu (Search) | „Hledat a nahradit ve vaultu…“ (`Ctrl+Shift+H`): náhled, potvrzení, vrácení | **náhrada** |
 

@@ -20,7 +20,7 @@ syntect = { version = "5.3.0", default-features = false, features = ["parsing", 
 
 [dev-dependencies]
 criterion = { version = "0.8.2", default-features = false }
-# Jen pro test načítání definic `.sublime-syntax`, které v kopii syntectu potřebuje Typst.
+# Jen pro test načítání definic `.sublime-syntax`, které Samar sám nenačítá, kopie syntectu je ale umí (#324).
 syntect = { version = "5.3.0", default-features = false, features = ["yaml-load"] }
 
 [[bench]]

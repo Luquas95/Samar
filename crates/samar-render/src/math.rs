@@ -23,6 +23,9 @@ use ratex_types::display_item::DisplayList;
 use ratex_types::math_style::MathStyle as TexStyle;
 
 use draw::Drawing;
+pub(crate) use draw::{GlyphAt, Shape};
+/// Písmo se symboly, které v textových písmech nejsou (export do PDF).
+pub(crate) use fonts::REGULAR as SYMBOL_FONT;
 
 /// Nejdelší vzorec ve znacích. Čas sazby roste s délkou a sází se i při měření řádku,
 /// takže omylem neuzavřené `$$` před dlouhým textem by editor zdrželo.
@@ -106,6 +109,31 @@ fn guarded<T>(work: impl FnOnce() -> Result<T, MathError>) -> Result<T, MathErro
 /// Vysází vzorec do obrysů v bodech.
 fn typeset(latex: &str, style: MathStyle) -> Result<Drawing, MathError> {
     Drawing::new(&display_list(latex, style)?, style.size)
+}
+
+/// Vysázený vzorec pro PDF: obrysy v bodech, osa y míří dolů a počátek je vlevo nahoře.
+#[derive(Debug)]
+pub(crate) struct Formula {
+    pub(crate) shapes: Vec<Shape>,
+    pub(crate) width: f32,
+    /// Vzdálenost účaří od horního okraje.
+    pub(crate) ascent: f32,
+    pub(crate) descent: f32,
+}
+
+/// Vysází vzorec do obrysů pro PDF.
+pub(crate) fn formula(latex: &str, style: MathStyle) -> Result<Formula, MathError> {
+    guarded(|| {
+        let list = display_list(latex, style)?;
+        let shapes = Drawing::new(&list, style.size)?.shapes;
+        let pt = |em: f64| (em as f32 * style.size).max(0.0);
+        Ok(Formula {
+            shapes,
+            width: pt(list.width),
+            ascent: pt(list.height),
+            descent: pt(list.depth),
+        })
+    })
 }
 
 type MeasureKey = (String, bool, u32);

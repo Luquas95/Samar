@@ -1,7 +1,8 @@
 //! Načítání definic `.sublime-syntax` v kopii syntectu (`vendor/syntect`, #324).
 //!
 //! Očekávané hodnoty jsou zachycené s `yaml-rust2`, než ho nahradil vlastní strom nad
-//! `granit-parser`. Samar vlastní definice nenačítá, ale Typst ano (`#set raw(syntaxes: …)`).
+//! `granit-parser`. Samar vlastní definice nenačítá, kopie je ale má číst stejně jako
+//! původní syntect.
 
 #![allow(clippy::unwrap_used)]
 
@@ -300,7 +301,7 @@ const HIGHLIGHTED: &str = r##"0 Push(<source.uka>)
 --
 "##;
 
-/// Typst z chyby čte zprávu i pozici, obojí proto musí zůstat dostupné.
+/// Chyba nese zprávu i pozici, obojí proto musí zůstat dostupné.
 #[test]
 fn yaml_errors_keep_their_position() {
     let error = |text: &str| match SyntaxDefinition::load_from_str(text, true, None) {

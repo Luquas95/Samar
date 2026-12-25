@@ -101,30 +101,12 @@ fn image_in_a_table_cell_with_an_escaped_size_is_embedded() {
         "{html}"
     );
     assert!(html.contains("width=\"50\""), "{html}");
-    let (source, files) = to_typst(note, "x", &images);
-    assert!(source.contains("#image("), "{source}");
-    assert_eq!(files.len(), 1);
 }
 
 #[test]
 fn mermaid_becomes_inline_svg() {
     let html = to_html_fragment("```mermaid\ngraph TD\nA-->B\n```\n", &no_images);
     assert!(html.contains("<figure class=\"mermaid\">"), "{html}");
-    let (source, files) = to_typst("```mermaid\ngraph TD\nA-->B\n```\n", "x", &no_images);
-    assert!(source.contains("#image(\"samar-diagram-0.svg\""));
-    assert_eq!(files.len(), 1);
-}
-
-#[test]
-fn typst_source_keeps_note_text_inside_string_literals() {
-    let (source, _) = to_typst(
-        "# #set page(width: 1cm) \"x\" \\\n\nText ] [ $ * _ # <mark>a</mark>",
-        "T",
-        &no_images,
-    );
-    assert!(source.contains("#heading(level: 1)[#\"#set page(width: 1cm) \\\"x\\\" \\\\\"]"));
-    // Cizí `<mark>` se do PDF nepřenese a nezavře žádnou závorku.
-    assert!(source.contains("#\"Text ] [ $ * _ # a\""), "{source}");
 }
 
 #[test]
@@ -154,11 +136,7 @@ fn every_fixture_note_compiles_to_pdf_and_html() {
         let name = path.display().to_string();
         let text = std::fs::read_to_string(&path).expect("poznámka");
         let pdf = to_pdf(&text, &name, &no_images);
-        assert!(
-            pdf.is_ok(),
-            "{name}: {pdf:?}\n{}",
-            to_typst(&text, &name, &no_images).0
-        );
+        assert!(pdf.is_ok(), "{name}: {pdf:?}");
         assert!(to_html_document(&text, &name, &no_images).contains("<article>"));
     }
 }
@@ -170,17 +148,6 @@ fn base64_matches_rfc_4648() {
     assert_eq!(html::base64(b"fo"), "Zm8=");
     assert_eq!(html::base64(b"foo"), "Zm9v");
     assert_eq!(html::base64(b"foobar"), "Zm9vYmFy");
-}
-
-#[test]
-fn task_lists_have_checkboxes_instead_of_bullets() {
-    let (source, _) = to_typst(
-        "- [x] a\n- [ ] b\n\n* c\n\n- [ ] d\n\n  volný\n",
-        "T",
-        &no_images,
-    );
-    assert_eq!(source.matches("#list(marker: [], ").count(), 2, "{source}");
-    assert_eq!(source.matches("#list(").count(), 3, "{source}");
 }
 
 #[test]
@@ -201,11 +168,6 @@ fn html_from_the_note_and_unsafe_links_never_become_markup() {
         "{html}"
     );
     assert!(html.contains("href=\"https://example.com\"") && html.contains("href=\"#a\""));
-    let (source, _) = to_typst(note, "T", &no_images);
-    assert!(
-        !source.contains("#link(\"javascript:")
-            && source.contains("#link(\"https://example.com\")")
-    );
 }
 
 #[test]
