@@ -105,9 +105,10 @@ wayland = [
     "ahash",
     "memmap2",
 ]
+# Samar: titulek rámečku kreslí `skrifa` místo `ab_glyph` (vendor/sctk-adwaita).
 wayland-csd-adwaita = [
     "sctk-adwaita",
-    "sctk-adwaita/ab_glyph",
+    "sctk-adwaita/skrifa",
 ]
 wayland-csd-adwaita-crossfont = [
     "sctk-adwaita",
