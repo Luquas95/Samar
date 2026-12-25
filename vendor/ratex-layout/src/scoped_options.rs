@@ -21,6 +21,8 @@ pub(crate) struct DelimiterKey {
 pub(crate) struct ScopedOptions {
     options: LayoutOptions,
     pub(crate) fallback_glyph_metrics: Option<Arc<HashMap<char, FallbackGlyphMetrics>>>,
+    /// Samar: barvu písma určil autor vzorce, ne hostitel.
+    author_color: bool,
     #[cfg(test)]
     pub(crate) disable_cache: bool,
     delimiters: Rc<RefCell<HashMap<DelimiterKey, f64>>>,
@@ -59,6 +61,39 @@ impl ScopedOptions {
     }
 
     pub(crate) fn with_color(&self, color: Color) -> Self {
+        Self {
+            options: self.options.with_color(color),
+            author_color: true,
+            ..self.clone()
+        }
+    }
+
+    /// Samar: na barevném podkladu, kde by barva hostitele (písmo tmavého tématu na žluté) nebyla
+    /// čitelná, se píše černě nebo bíle. Barva, kterou určil autor, se nemění.
+    pub(crate) fn on_background(&self, background: Color) -> Self {
+        let luminance = |color: Color| {
+            let linear = |c: f32| {
+                if c <= 0.040_45 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        };
+        let contrast = |color: Color| {
+            let (a, b) = (luminance(color) + 0.05, luminance(background) + 0.05);
+            a.max(b) / a.min(b)
+        };
+        // Pod průhledným podkladem je pozadí hostitele, které sazba nezná.
+        if self.author_color || background.a < 0.5 || contrast(self.options.color) >= 3.0 {
+            return self.clone();
+        }
+        let color = if contrast(Color::BLACK) >= contrast(Color::WHITE) {
+            Color::BLACK
+        } else {
+            Color::WHITE
+        };
         Self {
             options: self.options.with_color(color),
             ..self.clone()

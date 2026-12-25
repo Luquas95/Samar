@@ -5,6 +5,7 @@
 //! barvy zadané ve vzorci (`\color`, `\textcolor`, `\colorbox`) mají přednost. Písma jsou
 //! vestavěná, aplikace nepotřebuje žádné systémové písmo ani síť (ADR 0033).
 
+mod colors;
 mod draw;
 mod fonts;
 mod source;
@@ -37,6 +38,9 @@ pub struct MathError(pub String);
 
 impl MathError {
     fn missing_glyph(ch: char) -> Self {
+        if ch >= ratex_layout::samar::VLINE {
+            return Self(r"\vline, \intertext nebo @{} je na nečekaném místě tabulky".to_owned());
+        }
         Self(format!(
             "písma vzorců nemají znak „{ch}“ (U+{:04X})",
             u32::from(ch)
@@ -76,6 +80,8 @@ fn display_list(latex: &str, style: MathStyle) -> Result<DisplayList, MathError>
     if latex.chars().count() > MAX_LENGTH {
         return Err(MathError(format!("vzorec je delší než {MAX_LENGTH} znaků")));
     }
+    #[cfg(test)]
+    assert!(!latex.contains(tests::PANIC), "zkušební panika");
     let source = source::prepare(latex)?;
     let nodes = ratex_parser::parse(&source)
         .map_err(|error| MathError(fonts::readable(&error.to_string())))?;
@@ -212,6 +218,9 @@ pub(crate) mod tests {
 
     use super::*;
 
+    /// Vzorec, na kterém sazba v testech zpanikaří, jako by selhala knihovna.
+    pub(crate) const PANIC: &str = r"\zkusebniPanika";
+
     const STYLE: MathStyle = MathStyle {
         display: true,
         size: 16.0,
@@ -327,19 +336,65 @@ pub(crate) mod tests {
         r"\begin{array}{c|c} a & b \\ \hline c & d \end{array}",
         r"\mathring{A}",
         r"\hspace{1cm} x",
+        // Prostředí a předpis sloupců `array`.
+        r"\sum_{\begin{subarray}{l} i<n \\ j<m \end{subarray}} a_{ij}",
+        r"\begin{array}{c@{}c} a & b \end{array}",
+        r"\begin{array}{r@{\,=\,}l} \hline a & b \\ c & d \\ \hline \end{array}",
+        r"\begin{array}[t]{|*{2}{c|}p{2cm}!{:}r} a & b & c & d \end{array}",
+        r"\begin{pmatrix} a & \vline & b \\ c & \vline & d \end{pmatrix}",
+        r"\begin{multline} a \\ b \end{multline}",
+        r"\begin{multline*} a + b \\ + c \\ + d \end{multline*}",
+        r"\begin{eqnarray} a &=& b \end{eqnarray}",
+        r"\begin{eqnarray*} a &=& b \\ &=& c \end{eqnarray*}",
+        r"\begin{flalign} a &= b \end{flalign}",
+        r"\begin{align} a &= b \\ \intertext{protože} c &= d \end{align}",
+        // Mezery a posuny.
+        r"a \hspace*{1cm} b",
+        r"a \vspace{1cm} b",
+        r"a \raisebox{2pt}{b} c",
+        r"\hphantom{abc} x",
+        r"\vphantom{\frac{a}{b}} x",
+        r"\sum_{\mathclap{1 \le i \le n}} x_i",
+        // Třídy symbolů.
+        r"a \mathbin{X} b \mathrel{X} c \mathop{X} d \mathord{+} e",
+        r"\mathopen{X} a \mathclose{X} b \mathinner{X} c \mathpunct{X} d",
+        // Akcenty a škrty.
+        r"\sout{abc} \underbar{abc} \overgroup{abc} \undergroup{abc}",
+        r"\overleftrightarrow{AB} \underleftrightarrow{AB}",
+        r"\varGamma \varDelta \varTheta \varLambda \varXi \varPi \varSigma \varUpsilon \varPhi \varPsi \varOmega",
+        // Funkce.
+        r"\argmax_x f \argmin_x f \injlim_n A_n \projlim_n A_n",
+        r"\varinjlim \varprojlim \varliminf \varlimsup",
+        r"\tg x \cotg x \arctg x \arcctg x \arccotg x \sh x \ch x \th x",
+        r"\sgn x \rank A \tr A \arsinh x \sech x",
+        // Ostatní.
+        r"a \atop b",
+        r"a \brace b",
+        r"a \brack b",
+        r"\TeX \LaTeX",
+        r"a \nleqslant b \ngeqslant c \nsubseteq d \nRightarrow e \nexists f",
+        r"a \dashrightarrow b \dashleftarrow c",
+        r"a \xhookrightarrow{f} b \xhookleftarrow{g} c",
+        r"\fcolorbox{red}{yellow}{$x^2$}",
+        // Vlastní příkazy.
+        r"\newcommand{\f}[2][z]{#1+#2} \f{x} \f[a]{x}",
+        r"\DeclareMathOperator{\tr}{tr} \tr A",
+        r"\DeclareMathOperator*{\esssup}{ess\,sup} \esssup_x f",
     ];
 
     /// Vzorce, které se zatím nevysází.
     const BROKEN: &[&str] = &[
         r"__\limits",
-        // Nepovinný argument vlastního příkazu.
-        r"\newcommand{\f}[2][z]{#1+#2} \f{x}",
-        r"\newcommand{\f}[2][z]{#1+#2} \f{x}{y}",
-        r"\DeclareMathOperator{\tr}{tr} \tr A",
-        r"\begin{array}{c@{}c} a & b \end{array}",
-        r"\begin{pmatrix} a & \vline & b \end{pmatrix}",
-        r"\begin{multline} a \\ b \end{multline}",
-        r"\begin{eqnarray} a &=& b \end{eqnarray}",
+        // Vložený kód před sloupcem a za ním (`>{…}`, `<{…}`).
+        r"\begin{array}{>{\bf}c} a \end{array}",
+        // Sloučené buňky a čára přes část řádku.
+        r"\begin{array}{cc} \multicolumn{2}{c}{ab} \end{array}",
+        r"\begin{array}{cc} a & b \\ \cline{1-1} c & d \end{array}",
+        // Čára spolu s jiným obsahem buňky a mimo tabulku.
+        r"\begin{matrix} a \vline b \end{matrix}",
+        r"a \vline b",
+        // Míchání barev z `xcolor`.
+        r"\textcolor{red!50}{x}",
     ];
 
     #[test]
@@ -731,6 +786,347 @@ pub(crate) mod tests {
     fn dashed_line_in_an_array_is_drawn() {
         let latex = r"\begin{array}{c} a \\ \hdashline b \end{array}";
         assert!(render_math(latex, STYLE, 1.0).is_ok());
+    }
+
+    /// Znaky vzorce s písmem, kterým se kreslí.
+    fn fonts_of(latex: &str) -> Vec<(char, String)> {
+        let glyph = |item: DisplayItem| match item {
+            DisplayItem::GlyphPath {
+                font, char_code, ..
+            } => Some((char::from_u32(char_code)?, font)),
+            _ => None,
+        };
+        layout(latex).items.into_iter().filter_map(glyph).collect()
+    }
+
+    /// Svislé čáry `\vline`: x, horní okraj, šířka, výška.
+    fn lines(latex: &str) -> Vec<(f64, f64, f64, f64)> {
+        let line = |item: &DisplayItem| match *item {
+            DisplayItem::Line {
+                x,
+                y,
+                width,
+                thickness,
+                ..
+            } if thickness > width => Some((x, y - thickness / 2.0, width, thickness)),
+            _ => None,
+        };
+        layout(latex).items.iter().filter_map(line).collect()
+    }
+
+    /// Poloha znaku ve vzorci.
+    fn x_of(latex: &str, wanted: char) -> f64 {
+        let found = glyphs(latex).into_iter().find(|(ch, _)| *ch == wanted);
+        found.unwrap_or_else(|| panic!("{latex}: chybí {wanted}")).1
+    }
+
+    #[track_caller]
+    fn assert_close(actual: f64, expected: f64) {
+        assert!((actual - expected).abs() < 0.001, "{actual} ≠ {expected}");
+    }
+
+    #[test]
+    fn symbol_classes_set_the_spacing() {
+        let plain = layout("a{X}b").width;
+        // Mezery z TeXbooku v osmnáctinách em, součet před symbolem a za ním.
+        for (class, mu) in [
+            ("mathord", 0.0),
+            ("mathop", 6.0),
+            ("mathbin", 8.0),
+            ("mathrel", 10.0),
+            ("mathopen", 0.0),
+            ("mathclose", 0.0),
+            ("mathinner", 6.0),
+            ("mathpunct", 3.0),
+        ] {
+            let width = layout(&format!(r"a\{class}{{X}}b")).width;
+            assert!((width - plain - mu / 18.0).abs() < 0.001, "{class}");
+        }
+        assert_close(
+            layout(r"a\mathrel{+}b").width,
+            layout("a+b").width + 2.0 / 18.0,
+        );
+    }
+
+    #[test]
+    fn color_does_not_change_the_spacing_around_it() {
+        for (colored, plain) in [
+            (r"a\textcolor{red}{=}b", "a=b"),
+            (r"a\textcolor{red}{+}b", "a+b"),
+            (r"a\textcolor{red}{b+}c", "ab+c"),
+            (r"a \color{red} + b", "a + b"),
+            (r"\sin\textcolor{red}{x}", r"\sin x"),
+            (r"a\textcolor{red}{\textcolor{blue}{=}b}", "a=b"),
+        ] {
+            assert_eq!(glyphs(colored), glyphs(plain), "{colored}");
+        }
+        // Barva končí i s argumentem.
+        let red = |latex: &str| {
+            let items = layout(latex).items;
+            let colors = items.iter().filter_map(|item| match item {
+                DisplayItem::GlyphPath { color, .. } => Some(color.r > 0.9),
+                _ => None,
+            });
+            colors.collect::<Vec<_>>()
+        };
+        assert_eq!(
+            red(r"a\textcolor{red}{b\textcolor{blue}{c}d}e"),
+            [false, true, false, true, false]
+        );
+        assert_eq!(red(r"{a\color{red}b}c"), [false, true, false]);
+    }
+
+    #[test]
+    fn color_names_and_models_of_xcolor_are_known() {
+        for (latex, expected) in [
+            (r"\textcolor{violet}{x}", r"\textcolor{#800080}{x}"),
+            (r"\color{ForestGreen} x", r"\color{#009B55} x"),
+            (r"\colorbox[HTML]{FFCC00}{x}", r"\colorbox{#FFCC00}{x}"),
+            (r"\colorbox[rgb]{1,0.8,0}{x}", r"\colorbox{#FFCC00}{x}"),
+            (
+                r"\fcolorbox{violet}{lightgray}{x}",
+                r"\fcolorbox{#800080}{#BFBFBF}{x}",
+            ),
+            // V těle příkazu nesmí vzniknout `#8` jako argument.
+            (
+                r"\newcommand{\v}[1]{\textcolor{violet}{#1}} \v{x}",
+                r"\textcolor{#800080}{x}",
+            ),
+        ] {
+            assert_same_image(latex, expected);
+        }
+        assert!(image(r"\textcolor{violet}{x}") != image("x"));
+    }
+
+    #[test]
+    fn text_on_a_colored_background_is_readable() {
+        // Písmo tmavého a světlého tématu.
+        let (light, dark) = ([220, 220, 220], [20, 20, 20]);
+        let letters = |latex: &str, color: [u8; 3]| {
+            let list = display_list(latex, MathStyle { color, ..STYLE }).expect(latex);
+            let color = |item: &DisplayItem| match item {
+                DisplayItem::GlyphPath { color, .. } => {
+                    Some([color.r, color.g, color.b].map(|c| (c * 255.0).round() as u8))
+                }
+                _ => None,
+            };
+            list.items.iter().filter_map(color).collect::<Vec<_>>()
+        };
+        let (black, white, red) = ([0; 3], [255; 3], [255, 0, 0]);
+        assert_eq!(letters(r"\colorbox{yellow}{x}y", light), [black, light]);
+        assert_eq!(
+            letters(r"\fcolorbox{red}{yellow}{x}y", light),
+            [black, light]
+        );
+        assert_eq!(letters(r"\colorbox{yellow}{x}y", dark), [dark, dark]);
+        assert_eq!(letters(r"\colorbox{navy}{x}y", dark), [white, dark]);
+        assert_eq!(letters(r"\colorbox{navy}{x}y", light), [light, light]);
+        // Vnořený rámeček se řídí svým podkladem.
+        let nested = r"\colorbox{yellow}{a\colorbox{navy}{b}c}";
+        assert_eq!(letters(nested, light), [black, white, black]);
+        // Barvu, kterou určil autor, nic nemění.
+        for latex in [
+            r"\colorbox{yellow}{\textcolor{red}{x}}",
+            r"\textcolor{red}{\colorbox{red}{x}}",
+            r"\color{red}\colorbox{red}{x}",
+        ] {
+            assert_eq!(letters(latex, light), [red], "{latex}");
+        }
+        assert_eq!(letters(r"\colorbox{transparent}{x}", light), [light]);
+    }
+
+    #[test]
+    fn mathbf_is_upright_bold_and_keeps_the_spacing() {
+        let font = |latex: &str| fonts_of(latex).remove(0).1;
+        assert_eq!(font("x"), "Math-Italic");
+        assert_eq!(font(r"\mathbf{x}"), "Main-Bold");
+        assert_eq!(font(r"\boldsymbol{x}"), "Math-BoldItalic");
+        assert_eq!(font(r"\mathbf{\textcolor{red}{x}}"), "Main-Bold");
+        assert_close(
+            layout(r"\mathbf{a+b}").width,
+            layout(r"\mathbf{a}\mathbin{\mathbf{+}}\mathbf{b}").width,
+        );
+        assert_same_image(r"{\bf x = y}", r"\mathbf{x = y}");
+    }
+
+    #[test]
+    fn capital_greek_has_an_italic_variant() {
+        for name in [
+            "Gamma", "Delta", "Theta", "Lambda", "Xi", "Pi", "Sigma", "Upsilon", "Phi", "Psi",
+            "Omega",
+        ] {
+            let (upright, italic) = (
+                fonts_of(&format!(r"\{name}")),
+                fonts_of(&format!(r"\var{name}")),
+            );
+            assert_eq!(upright[0].0, italic[0].0, "{name}");
+            assert_eq!(upright[0].1, "Main-Regular", "{name}");
+            assert_eq!(italic[0].1, "Math-Italic", "{name}");
+        }
+    }
+
+    #[test]
+    fn cases_have_a_quad_between_columns() {
+        let latex = r"\begin{cases} x & y \\ 0 & 1 \end{cases}";
+        let gap = x_of(latex, 'y') - x_of(latex, 'x') - layout("x").width;
+        assert_close(gap, 1.0);
+    }
+
+    #[test]
+    fn spaces_and_shifts_have_the_requested_size() {
+        // 1 em má 10 pt, 1 cm je 28,45 pt.
+        assert_close(layout(r"a\hspace{1cm}b").width, layout("ab").width + 2.845);
+        assert_same_image(r"a \vspace*{1cm} b", "a b");
+        assert_close(layout(r"\hphantom{abc}").width, layout("abc").width);
+        assert_eq!(glyphs(r"\hphantom{abc}x").len(), 1);
+        let (phantom, fraction) = (layout(r"\vphantom{\frac{a}{b}}"), layout(r"\frac{a}{b}"));
+        assert_close(phantom.width, 0.0);
+        assert_close(phantom.total_height(), fraction.total_height());
+        assert_close(x_of(r"\mathclap{abc}x", 'x'), 0.0);
+        assert_close(
+            layout(r"\raisebox{5pt}{a}").height,
+            layout(r"\text{a}").height + 0.5,
+        );
+    }
+
+    #[test]
+    fn operators_are_upright_and_known_by_name() {
+        for (latex, expected) in [
+            (r"\argmax_x f", r"\operatorname*{arg\,max}_x f"),
+            (r"\injlim_x f", r"\operatorname*{inj\,lim}_x f"),
+            (r"\arctg x", r"\operatorname{arctg} x"),
+            (r"\cotg x", r"\operatorname{cotg} x"),
+            (r"\arccotg x", r"\operatorname{arccotg} x"),
+            (r"\sgn x", r"\operatorname{sgn} x"),
+            (
+                r"\DeclareMathOperator{\tr}{Tr} \tr A",
+                r"\operatorname{Tr} A",
+            ),
+            (
+                r"\DeclareMathOperator*\sgn{ess\,sup} \sgn_x f",
+                r"\operatorname*{ess\,sup}_x f",
+            ),
+        ] {
+            assert_same_image(latex, expected);
+        }
+    }
+
+    #[test]
+    fn optional_argument_of_a_user_command_has_a_default() {
+        for (latex, expected) in [
+            (r"\newcommand{\f}[2][a]{#1+#2} \f{b}", "a+b"),
+            (r"\newcommand{\f}[2][a]{#1+#2} \f[c]{b}", "c+b"),
+            (r"\newcommand\f[1][a]{#1} \f + \f[{[x]}]", "a + [x]"),
+            // Příkaz v těle jiného příkazu a v jeho výchozí hodnotě.
+            (
+                r"\newcommand{\f}[1][a]{#1}\newcommand{\g}[1][\f]{\f[b]#1} \g",
+                "ba",
+            ),
+            (
+                r"\newcommand{\f}[1][a]{#1}\renewcommand{\f}{x} \f[b]",
+                "x[b]",
+            ),
+        ] {
+            assert_same_image(latex, expected);
+        }
+        // Vnořené výchozí hodnoty nesmí narůst bez omezení.
+        let mut bomb = r"\newcommand{\a}[1][x]{#1}".to_owned();
+        for (new, old) in [("b", "a"), ("c", "b"), ("d", "c"), ("e", "d")] {
+            let default = format!(r"\{old}").repeat(50);
+            bomb += &format!(r"\newcommand{{\{new}}}[1][{default}]{{#1}}");
+        }
+        let error = render_math(&(bomb + r"\e"), STYLE, 1.0).expect_err("růst");
+        assert!(error.0.contains("příliš dlouhý"), "{error}");
+    }
+
+    #[test]
+    fn column_specification_changes_the_gaps() {
+        let array = |spec: &str| layout(&format!(r"\begin{{array}}{{{spec}}} a & b \end{{array}}"));
+        let plain = array("cc").width;
+        assert_close(array("c@{}c").width, plain - 1.0);
+        assert_close(array("@{}cc@{}").width, plain - 1.0);
+        assert_close(array(r"c@{\hspace{3em}}c").width, plain + 2.0);
+        assert_close(array(r"c!{\hspace{3em}}c").width, plain + 3.0);
+        assert_close(array("*{2}{c}").width, plain);
+        // Obsah `@{…}` je v každém řádku, i když tabulka začíná čarou.
+        let latex = r"\begin{array}{r@{=}l} \hline a & b \\ c & d \end{array}";
+        let drawn: String = glyphs(latex).iter().map(|(ch, _)| ch).collect();
+        assert_eq!(drawn, "a=bc=d");
+        let huge = r"\begin{array}{*{99999999}{*{99999999}{c}}} a \end{array}";
+        assert!(render_math(huge, STYLE, 1.0).is_err());
+        // Obsah opakovaný v mnoha řádcích narazí na limit výstupu.
+        let rows = r"\\".repeat(1_000);
+        let many = format!(
+            r"\begin{{array}}{{c@{{{}}}c}} a & b {rows} c \end{{array}}",
+            "x".repeat(1_000)
+        );
+        assert!(render_math(&many, STYLE, 1.0).is_err());
+    }
+
+    #[test]
+    fn vline_fills_the_height_of_the_table() {
+        let latex = r"\begin{matrix} a & \vline & b \\ \frac{c}{d} & \vline & e \end{matrix}";
+        let list = layout(latex);
+        let lines = lines(latex);
+        let [first, second] = lines[..] else {
+            panic!("{lines:?}");
+        };
+        assert_close(first.0, second.0);
+        assert_close(first.1 + first.3, second.1);
+        assert_close(first.3 + second.3, list.total_height());
+    }
+
+    #[test]
+    fn multline_goes_from_the_left_edge_to_the_right_one() {
+        let latex = r"\begin{multline} a \\ b \\ c \end{multline}";
+        let list = layout(latex);
+        assert_close(x_of(latex, 'a'), 0.0);
+        assert_close(x_of(latex, 'c') + layout("c").width, list.width);
+        assert_close(x_of(latex, 'b') + layout("b").width / 2.0, list.width / 2.0);
+        assert_same_image(
+            r"\begin{multline*} a \end{multline*}",
+            r"\begin{gather*} a \end{gather*}",
+        );
+    }
+
+    #[test]
+    fn eqnarray_is_aligned_like_align() {
+        let (old, new) = (
+            r"\begin{eqnarray} a &=& b \\ c+d &=& e \end{eqnarray}",
+            r"\begin{align} a &= b \\ c+d &= e \end{align}",
+        );
+        for ((ch, x), (expected, wanted)) in glyphs(old).into_iter().zip(glyphs(new)) {
+            assert_eq!(ch, expected);
+            assert_close(x, wanted);
+        }
+        assert_close(layout(old).total_height(), layout(new).total_height());
+    }
+
+    #[test]
+    fn intertext_starts_at_the_left_edge_and_keeps_the_alignment() {
+        let latex = r"\begin{align} a+b &= c \\ \intertext{Ž} d &= e \end{align}";
+        assert_close(x_of(latex, 'Ž'), 0.0);
+        let without = r"\begin{align} a+b &= c \\ d &= e \end{align}";
+        assert_close(x_of(latex, 'e'), x_of(without, 'e'));
+        let long = r"\begin{align} a &= b \\ \intertext{dlouhý text} c &= d \end{align}";
+        assert_close(layout(long).width, layout(r"\text{dlouhý text}").width);
+    }
+
+    #[test]
+    fn every_way_to_typeset_survives_a_panic() {
+        let failed = "sazba vzorce selhala";
+        assert_eq!(
+            render_math(PANIC, STYLE, 1.0).expect_err("obrázek").0,
+            failed
+        );
+        assert_eq!(
+            render_math_png(PANIC, STYLE, 1.0).expect_err("PNG").0,
+            failed
+        );
+        assert_eq!(formula(PANIC, STYLE).expect_err("PDF").0, failed);
+        assert_eq!(measure(PANIC, STYLE), None);
+        // Po panice sazba funguje dál.
+        assert!(outcome("x").is_ok() && measure("x", STYLE).is_some());
     }
 
     #[test]

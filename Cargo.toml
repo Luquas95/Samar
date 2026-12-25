@@ -91,7 +91,10 @@ syntect = { path = "vendor/syntect" }
 # Kopie ratex-layout 0.1.16 (MIT), novější vydání neexistuje: opravy sazby vzorců. `src/engine.rs`:
 # zlomek je obyčejný atom jako v TeXu, bez mezery navíc v `2\frac{1}{3}` (erweixin/RaTeX#212),
 # a obsah `\cancel{xy}` se neposouvá přes další znak (erweixin/RaTeX#211). `src/stacked_delim.rs`:
-# vysoká pravá `]` je stejně dlouhá jako levá. Změněný je i `Cargo.toml` (bez programu a testů,
+# vysoká pravá `]` je stejně dlouhá jako levá. Rozšíření pro #328: nový `src/samar.rs` (`@{…}`,
+# `\vline`, `\intertext`, `multline`), v `src/engine.rs` a `src/scoped_options.rs` barva bez vlivu
+# na mezery, mezery uvnitř `\mathbf{a+b}` a čitelný text na `\colorbox`. Změněné jsou i
+# `src/lib.rs`, `src/resource_limits.rs` (viditelnost) a `Cargo.toml` (bez programu a testů,
 # jejichž soubory kopie nemá). Upravená místa jsou označená komentářem `Samar`. Kopie se odebere,
-# až vyjde ratex-layout s těmito opravami; hlídají je testy v `crates/samar-render/src/math.rs`.
+# až bude ratex-layout umět totéž; hlídají to testy v `crates/samar-render/src/math.rs`.
 ratex-layout = { path = "vendor/ratex-layout" }
