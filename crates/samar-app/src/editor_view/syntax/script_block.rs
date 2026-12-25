@@ -37,6 +37,11 @@ fn is_static_language(language: &str) -> bool {
     samar_script::STATIC_BLOCKS.contains(&language)
 }
 
+/// Zvětšení inline vzorce proti okolnímu textu. Písma KaTeXu mají nižší střední výšku písmen než
+/// bezpatkové písmo rozhraní, při stejné velikosti by vzorec v řádku působil menší než text.
+/// Stejně to vyrovnává sám KaTeX (výchozí `font-size: 1.21em`).
+const INLINE_MATH_SCALE: f32 = 1.2;
+
 /// Velikost písma vzorce při dané výšce řádku.
 pub(crate) fn math_size(text_height: f32) -> f32 {
     text_height / LINE_HEIGHT_FACTOR
@@ -46,7 +51,7 @@ pub(crate) fn math_size(text_height: f32) -> f32 {
 pub(crate) fn math_style(display: bool, text_height: f32, color: [u8; 3]) -> MathStyle {
     MathStyle {
         display,
-        size: math_size(text_height) * if display { 1.25 } else { 1.0 },
+        size: math_size(text_height) * if display { 1.25 } else { INLINE_MATH_SCALE },
         color,
     }
 }
