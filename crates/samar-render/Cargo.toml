@@ -29,8 +29,10 @@ ratex-layout = { version = "=0.1.16", default-features = false }
 ratex-parser = { version = "=0.1.16", default-features = false }
 ratex-types = "=0.1.16"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
-# Vykreslení SVG a diagramů mermaid.
-resvg = { version = "0.47", default-features = false, features = ["text", "raster-images"] }
+# Vykreslení SVG a diagramů mermaid. `fontdb` jen vybírá z přibalených písem; bez `system-fonts`
+# a `memmap-fonts`, systémová písma se nehledají. Starší než 0.51 táhne neudržovaný `rustybuzz`
+# a `ttf-parser` (#327).
+resvg = { version = "0.51", default-features = false, features = ["fontdb", "raster-images"] }
 # Zvýraznění syntaxe v blocích kódu v PDF.
 samar-md.workspace = true
 serde_json = "1.0.154"

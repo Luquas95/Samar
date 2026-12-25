@@ -229,7 +229,8 @@ fn phosphor_outlines() -> &'static [Vec<Segment>] {
 
 /// Úseky všech cest SVG (Lucide se obtahuje, Phosphor vyplňuje; barvu určuje aplikace).
 fn outline(source: &str) -> Vec<Segment> {
-    let Ok(tree) = usvg::Tree::from_str(source, &usvg::Options::default()) else {
+    let options = usvg::Options::default();
+    let Ok(tree) = usvg::Tree::from_str(source, &options, &usvg::Resolvers::default()) else {
         return Vec::new();
     };
     let mut segments = Vec::new();
