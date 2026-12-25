@@ -26,7 +26,7 @@ f(x) &= (x + 1)^2 \\
 \end{aligned}
 $$
 
-Blok `$$…$$` se vykreslí sazbou z typst. Zdroj se ukáže, když je v bloku kurzor.
+Blok `$$…$$` se vysází přímo v aplikaci. Zdroj se ukáže, když je v bloku kurzor.
 Inline `$…$` se vloží do řádku textu a na řádku s kurzorem se ukáže zdroj.
 
 Text, operátory a symboly: $\text{pro každé } x \in A \cap B$, $\langle x, y \rangle$,
@@ -45,3 +45,21 @@ a \not= b \\
 \boxed{A \xrightarrow{f} B}
 \end{gather*}
 $$
+
+Tabulka s čarami (`array`), barvy, kroužek nad písmenem (`\mathring`) a vlastní mezera (`\hspace`):
+
+$$
+\begin{array}{c|cc}
+\times & 1 & 2 \\
+\hline
+1 & 1 & 2 \\
+2 & 2 & 4
+\end{array}
+$$
+
+$$
+\textcolor{red}{x} + \colorbox{yellow}{$y$} \hspace{1cm} \mathring{A} = 2\frac{1}{3}
+$$
+
+Písmena s háčky a uvozovky: $\text{ďábel, ťuká, „příliš žluťoučký“}$, $\textbf{tučně: kůň}$
+a $\textit{kurzívou: kůň}$.
