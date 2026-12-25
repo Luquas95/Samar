@@ -93,7 +93,8 @@ fn error(message: &str) -> SvgError {
     SvgError(message.to_owned())
 }
 
-fn parse(data: &[u8]) -> Result<Tree, SvgError> {
+/// Načte SVG se všemi kontrolami z popisu modulu.
+pub(crate) fn parse(data: &[u8]) -> Result<Tree, SvgError> {
     if data.len() > MAX_BYTES {
         return Err(error("obrázek SVG je příliš velký (víc než 5 MB)"));
     }
@@ -454,7 +455,11 @@ pub fn size(data: &[u8]) -> Result<(f32, f32), SvgError> {
 /// Vykreslí SVG do pixelů; `scale` je počet pixelů na bod (HiDPI, ostrost při zvětšení).
 /// Nejdelší strana výsledku je nejvýš 4096 px.
 pub fn rasterize(data: &[u8], scale: f32) -> Result<SvgImage, SvgError> {
-    let tree = parse(data)?;
+    rasterize_tree(&parse(data)?, scale)
+}
+
+/// Jako [`rasterize`] pro strom z [`parse`].
+pub(crate) fn rasterize_tree(tree: &Tree, scale: f32) -> Result<SvgImage, SvgError> {
     let (width, height) = (tree.size().width(), tree.size().height());
     if !(width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0) {
         return Err(error("SVG nemá rozměry"));
@@ -469,7 +474,7 @@ pub fn rasterize(data: &[u8], scale: f32) -> Result<SvgImage, SvgError> {
     let mut pixmap = resvg::tiny_skia::Pixmap::new(pixel_width, pixel_height)
         .ok_or_else(|| error("neplatný rozměr obrázku"))?;
     resvg::render(
-        &tree,
+        tree,
         resvg::tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );

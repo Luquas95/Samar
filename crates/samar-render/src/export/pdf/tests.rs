@@ -463,3 +463,79 @@ fn a_very_long_word_is_broken_in_reasonable_time() {
     inside(&pages);
     assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
 }
+
+/// Kolik rastrových obrázků a kreseb je v PDF; slovníky objektů se nekomprimují.
+fn embedded(pdf: &[u8]) -> (usize, usize) {
+    let count = |name: &str| {
+        let compact = format!("/Subtype/{name}");
+        let spaced = format!("/Subtype /{name}");
+        let text = String::from_utf8_lossy(pdf);
+        text.matches(&compact).count() + text.matches(&spaced).count()
+    };
+    (count("Image"), count("Form"))
+}
+
+fn drawings(target: &str) -> Option<Image> {
+    let body = match target {
+        "krivky.svg" => r#"<rect width="50" height="20" fill="red"/><text y="50">Text</text>"#,
+        "filtr.svg" => {
+            r##"<filter id="f"><feGaussianBlur stdDeviation="2"/></filter><rect width="50" height="20" filter="url(#f)"/>"##
+        }
+        "obri.svg" => &"<rect width='1' height='1'/>".repeat(60_000),
+        "slozity.svg" => &format!(r#"<path d="M0 0{}"/>"#, "L9 9L0 5".repeat(150_000)),
+        "vadny.svg" => "<rect",
+        _ => return images(target),
+    };
+    let head = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">"#;
+    Some(Image {
+        bytes: format!("{head}{body}</svg>").into_bytes(),
+        extension: "svg".to_owned(),
+    })
+}
+
+#[test]
+fn diagrams_and_svg_are_drawn_as_paths() {
+    let export = |markdown: &str| to_pdf(markdown, "", &drawings).expect("export");
+    assert_eq!(embedded(&export("![[obr.png]]")).1, 0);
+    assert!(embedded(&export("![[obr.png]]")).0 > 0, "počítání obrázků");
+    let diagram = export("```mermaid\ngraph TD\nA[Začátek]-->|popis|B\n```\n");
+    assert_eq!(embedded(&diagram), (0, 1));
+    // Popis pro čtečky zůstává.
+    assert!(String::from_utf8_lossy(&diagram).contains("/Alt"));
+    // Opakovaný obrázek je v PDF jednou.
+    let twice = export("![[krivky.svg]] a ![[krivky.svg]]\n\n![[krivky.svg]]\n");
+    assert_eq!(embedded(&twice), (0, 1));
+}
+
+#[test]
+fn svg_beyond_the_conversion_falls_back_to_a_raster() {
+    let export = |markdown: &str| to_pdf(markdown, "", &drawings).expect("export");
+    for name in ["filtr.svg", "slozity.svg"] {
+        let (images, forms) = embedded(&export(&format!("![[{name}]]")));
+        assert!(images > 0 && forms == 0, "{name}");
+    }
+    // Poškozené a příliš velké SVG zůstane jako název, export neselže.
+    for name in ["vadny.svg", "obri.svg"] {
+        let note = build(&format!("![[{name}]]"), &drawings);
+        assert!(note.pictures.is_empty(), "{name}");
+        assert_eq!(embedded(&export(&format!("![[{name}]]"))), (0, 0));
+    }
+}
+
+#[test]
+fn drawings_keep_the_size_of_the_raster() {
+    let size = |markdown: &str| {
+        let note = build(markdown, &drawings);
+        (note.pictures[0].width, note.pictures[0].height)
+    };
+    for name in ["krivky.svg", "filtr.svg"] {
+        // 1 px je 0,75 bodu.
+        assert_eq!(size(&format!("![[{name}]]")), (150.0, 75.0), "{name}");
+        assert_eq!(size(&format!("![[{name}|100]]")), (75.0, 37.5), "{name}");
+    }
+    let source = "graph TD\nA-->B\n";
+    let diagram = crate::mermaid::render_svg(source, &crate::export::paper_theme()).expect("SVG");
+    let (width, height) = size(&format!("```mermaid\n{source}```\n"));
+    assert!((width - diagram.width * 0.75).abs() < 0.01);
+    assert!((height - diagram.height * 0.75).abs() < 0.01);
+}
