@@ -2,7 +2,7 @@
 //!
 //! Text jde do zdroje jen jako řetězcové literály (`#"…"`), takže žádný znak z poznámky nemůže
 //! změnit význam okolní sazby. Obrázky a diagramy jsou virtuální soubory světa typstu, z disku
-//! se nic nečte. Fonty jsou vestavěné (`typst-assets`), stejně jako u vzorců.
+//! se nic nečte. Fonty jsou vestavěné (`typst-assets`). Vzorce převádí na typst `typst_math`.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -17,12 +17,12 @@ use typst::{Library, LibraryExt, World};
 use typst_layout::PagedDocument;
 
 use super::html::text_of;
+use super::typst_math;
 use super::{
     CALLOUT, CALLOUT_END, CALLOUT_FOLDED, ExportError, Images, MARK_CLOSE, MARK_OPEN, callout_at,
     callout_color, callout_default_title, embed_width, events, image_extension, image_target,
     paper_theme, prepare,
 };
-use crate::math;
 use crate::mermaid;
 
 /// Úvod dokumentu: papír, písmo a vzhled bloků.
@@ -51,7 +51,7 @@ pub fn to_typst(
     let body_events: Vec<Event<'_>> = writer.take_footnotes(&source);
     writer.write(&body_events);
     let mut out = String::new();
-    out.push_str(math::PRELUDE);
+    out.push_str(typst_math::PRELUDE);
     out.push_str(SETUP);
     let _ = writeln!(out, "#set document(title: {})", string(title));
     out.push('\n');
@@ -376,9 +376,9 @@ impl<'i, 'e> Writer<'i, 'e> {
     }
 
     fn math(&mut self, latex: &str, display: bool) {
-        match math::latex_to_typst(latex) {
+        match typst_math::latex_to_typst(latex) {
             Ok(typst) => {
-                let body = math::unwrap_aligned(&typst);
+                let body = typst_math::unwrap_aligned(&typst);
                 if display {
                     self.push(&format!(" $ {body} $ "));
                 } else {
@@ -485,7 +485,7 @@ fn alignment(alignment: Alignment) -> &'static str {
 }
 
 /// Svět typstu pro export: jeden zdrojový soubor a virtuální obrázky.
-struct ExportWorld {
+pub(super) struct ExportWorld {
     library: LazyHash<Library>,
     book: LazyHash<FontBook>,
     fonts: Vec<Font>,
@@ -495,7 +495,7 @@ struct ExportWorld {
 }
 
 impl ExportWorld {
-    fn new(text: String, files: Vec<(String, Vec<u8>)>) -> Result<Self, ExportError> {
+    pub(super) fn new(text: String, files: Vec<(String, Vec<u8>)>) -> Result<Self, ExportError> {
         let fonts = export_fonts();
         let path = VirtualPath::new("poznamka.typ").map_err(|e| ExportError(e.to_string()))?;
         let id = RootedPath::new(VirtualRoot::Project, path).intern();
