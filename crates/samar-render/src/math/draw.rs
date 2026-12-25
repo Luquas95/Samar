@@ -17,6 +17,8 @@ const STROKE: f32 = 0.046;
 const MAX_AREA: f32 = 4e6;
 /// Nejvíc pixelů obrázku.
 const MAX_PIXELS: f32 = 64e6;
+/// Nejvíc čárek ve všech čárkovaných čarách jednoho vzorce dohromady.
+const MAX_DASHES: usize = 65_536;
 
 /// Obrys jedné barvy; `stroke` je tloušťka čáry, bez ní se obrys vyplní.
 struct Shape {
@@ -79,6 +81,14 @@ impl Drawing {
     /// Převede položky v em na obrysy; `size` je velikost písma v bodech.
     pub(super) fn new(list: &DisplayList, size: f32) -> Result<Self, MathError> {
         let pt = |em: f64| em as f32 * size;
+        // Rozměry sazby se ověří dřív, než vznikne první obrys: čárkovaná čára přes obří šířku
+        // by jinak stála paměť ještě před kontrolou ve `fit`.
+        // Podmínka platí jen pro konečná čísla, NaN a nekonečno jí neprojdou.
+        let fits = pt(list.width) * pt(list.total_height()) <= MAX_AREA;
+        if !fits {
+            return Err(too_large());
+        }
+        let mut dashes = MAX_DASHES;
         let mut shapes = Vec::with_capacity(list.items.len());
         let mut fill = |path: Option<Path>, color: Color| {
             shapes.extend(path.map(|path| Shape {
@@ -108,10 +118,17 @@ impl Drawing {
                     thickness,
                     color,
                     dashed,
-                } => fill(
-                    line(pt(*x), pt(*y), pt(*width), pt(*thickness), *dashed),
-                    *color,
-                ),
+                } => {
+                    let path = line(
+                        pt(*x),
+                        pt(*y),
+                        pt(*width),
+                        pt(*thickness),
+                        *dashed,
+                        &mut dashes,
+                    )?;
+                    fill(path, *color);
+                }
                 DisplayItem::Rect {
                     x,
                     y,
@@ -171,7 +188,7 @@ impl Drawing {
                 height,
             })
         } else {
-            Err(MathError("vzorec je příliš velký".to_owned()))
+            Err(too_large())
         }
     }
 
@@ -231,19 +248,38 @@ fn glyph(font: &str, ch: char, x: f32, y: f32, scale: f32) -> Result<Option<Path
         .ok_or_else(|| MathError::missing_glyph(fonts::original(ch)))
 }
 
-/// Vodorovná čára se středem ve výšce `y`, případně čárkovaná (`\hdashline`).
-fn line(x: f32, y: f32, width: f32, thickness: f32, dashed: bool) -> Option<Path> {
+fn too_large() -> MathError {
+    MathError("vzorec je příliš velký".to_owned())
+}
+
+/// Vodorovná čára se středem ve výšce `y`, případně čárkovaná (`\hdashline`). Čárky všech čar
+/// vzorce se odečítají ze společné zásoby `dashes`; když dojde, vzorec je příliš velký.
+fn line(
+    x: f32,
+    y: f32,
+    width: f32,
+    thickness: f32,
+    dashed: bool,
+    dashes: &mut usize,
+) -> Result<Option<Path>, MathError> {
     let mut path = PathBuilder::new();
     let (dash, step) = if dashed {
         (4.0 * thickness, 8.0 * thickness)
     } else {
         (width, width)
     };
-    let count = if step > 0.0 {
-        (width / step).ceil().min(10_000.0) as usize
+    let count = if step > 0.0 && width > 0.0 {
+        (width / step).ceil()
     } else {
-        0
+        0.0
     };
+    // Podmínka platí jen pro konečná čísla, NaN a nekonečno jí neprojdou.
+    let fits = count <= *dashes as f32;
+    if !fits {
+        return Err(too_large());
+    }
+    let count = count as usize;
+    *dashes -= count;
     for index in 0..count {
         let from = x + index as f32 * step;
         let to = (from + dash).min(x + width);
@@ -251,7 +287,7 @@ fn line(x: f32, y: f32, width: f32, thickness: f32, dashed: bool) -> Option<Path
             path.push_rect(rect);
         }
     }
-    path.finish()
+    Ok(path.finish())
 }
 
 fn outline(commands: &[PathCommand], point: impl Fn(f64, f64) -> (f32, f32)) -> Option<Path> {

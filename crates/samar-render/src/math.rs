@@ -691,10 +691,18 @@ pub(crate) mod tests {
         for latex in [
             r"\rule{100000em}{100000em}",
             r"\hspace{9999999999999999999999999cm} x",
+            // Čárkované čáry přes obří šířku: odmítne se dřív, než vzniknou jejich obrysy.
+            r"\begin{array}{c} \hspace{100000em} \\ \hdashline a \\ \hdashline b \end{array}",
         ] {
             assert!(render_math(latex, STYLE, 1.0).is_err(), "{latex}");
             assert_eq!(measure(latex, STYLE), None);
         }
+    }
+
+    #[test]
+    fn dashed_line_in_an_array_is_drawn() {
+        let latex = r"\begin{array}{c} a \\ \hdashline b \end{array}";
+        assert!(render_math(latex, STYLE, 1.0).is_ok());
     }
 
     #[test]
