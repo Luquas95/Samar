@@ -79,17 +79,40 @@ impl Vault {
     }
 
     #[cfg(not(target_os = "android"))]
-    fn discard(&self, path: &Path, _relative: &str) -> Result<(), VaultError> {
-        trash::delete(path).map_err(|e| VaultError::Trash {
-            path: path.to_owned(),
-            message: e.to_string(),
+    fn discard(&self, path: &Path, relative: &str) -> Result<(), VaultError> {
+        self.discard_with(path, relative, |path| {
+            trash::delete(path).map_err(|e| e.to_string())
         })
     }
 
-    /// Android nemá koš systému: soubor se přesune do skryté složky `.samar/trash` ve vaultu
-    /// (kopie se stejnou cestou; při kolizi se přidá číslo).
+    /// Zkusí koš systému (`system`); když selže, přesune položku do koše ve vaultu. Koš systému
+    /// nejde použít na připojené vzdálené složce (síťový disk, cloud ve správci souborů), kde
+    /// ho není kam založit. Když selže i koš ve vaultu, chyba uvede obě příčiny.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    fn discard_with(
+        &self,
+        path: &Path,
+        relative: &str,
+        system: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<(), VaultError> {
+        let Err(system_error) = system(path) else {
+            return Ok(());
+        };
+        self.discard_local(path, relative)
+            .map_err(|local_error| VaultError::Trash {
+                path: path.to_owned(),
+                message: format!("{system_error}; koš ve vaultu: {local_error}"),
+            })
+    }
+
     #[cfg(target_os = "android")]
     fn discard(&self, path: &Path, relative: &str) -> Result<(), VaultError> {
+        self.discard_local(path, relative)
+    }
+
+    /// Přesune položku do skryté složky `.samar/trash` ve vaultu (stejná cesta; při kolizi se
+    /// přidá číslo). Android koš systému nemá; na desktopu je to záloha, když koš systému selže.
+    fn discard_local(&self, path: &Path, relative: &str) -> Result<(), VaultError> {
         let base = self.root().join(".samar").join("trash").join(relative);
         let mut target = base.clone();
         let mut n = 1;
@@ -138,7 +161,6 @@ impl Vault {
 /// `.samar/trash` čas souboru nemění, a koš čte čas smazání právě z něj
 /// ([`crate::deleted`]); bez toho by ukazoval čas poslední úpravy. Selhání nevadí: položka
 /// zůstane v koši, jen se starším časem.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn mark_deleted_now(path: &Path) {
     let now = std::time::SystemTime::now();
     let mut stack = vec![path.to_owned()];
@@ -181,6 +203,30 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::open(dir.path()).unwrap();
         (dir, vault)
+    }
+
+    #[test]
+    fn a_failing_system_trash_falls_back_to_the_trash_in_the_vault() {
+        let (dir, vault) = vault();
+        fs::create_dir_all(dir.path().join("Složka")).unwrap();
+        let path = dir.path().join("Složka/a.md");
+        fs::write(&path, "text").unwrap();
+        vault
+            .discard_with(&path, "Složka/a.md", |_| Err("koš není".to_owned()))
+            .unwrap();
+        assert!(!path.exists());
+        let kept = dir.path().join(".samar/trash/Složka/a.md");
+        assert_eq!(fs::read_to_string(kept).unwrap(), "text");
+        // Položku ukáže pohled smazaných a jde obnovit.
+        let listed = crate::deleted::list_bounded(&vault, std::time::Duration::ZERO).0;
+        assert!(listed.iter().any(|item| item.path == "Složka/a.md"));
+
+        // Funkční koš systému se použije a do vaultu se nic nepřesouvá.
+        let other = dir.path().join("b.md");
+        fs::write(&other, "x").unwrap();
+        vault.discard_with(&other, "b.md", |_| Ok(())).unwrap();
+        assert!(other.exists());
+        assert!(!dir.path().join(".samar/trash/b.md").exists());
     }
 
     #[test]

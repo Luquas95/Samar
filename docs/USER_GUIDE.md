@@ -142,7 +142,7 @@ ukáže je jako kód.
   volba „Poznámky složek“ v Nastavení); „Poznámka složky“ v menu složky ji založí.
 - **Záložky:** „Záložka: přidat nebo odebrat u otevřené poznámky“ (paleta) nebo menu stromu.
   Záložky jsou nad stromem (`.samar/bookmarks.toml`).
-- Smazání jde do koše systému. Hláška „Smazáno: …“ má tlačítko „Zpět“, které soubor vrátí. „Smazané a historie“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
+- Smazání jde do koše systému. Kde koš systému není (vault na připojené vzdálené složce), přesune se soubor do `.samar/trash` ve vaultu. Hláška „Smazáno: …“ má tlačítko „Zpět“, které soubor vrátí. „Smazané a historie“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
 
 ## Psaní
 
