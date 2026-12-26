@@ -83,7 +83,15 @@ jiff = { version = "1.1.0", default-features = false, features = ["std", "tz-sys
 # Stejná verze jako v iced_graphics, žádný nový balík: jen zapne cache tvarů slov, takže po
 # stisku v dlouhém odstavci se znovu tvarují jen změněná slova (#272).
 cosmic-text = { version = "0.15", default-features = false, features = ["shape-run-cache"] }
-iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs"] }
+# Výchozí funkce Icedu bez `wgpu`: ta zapíná všechny backendy wgpu včetně Metalu pro systémy Apple
+# a s ním neudržovaný balík `paste` (RUSTSEC-2024-0436, #327). `wgpu-bare` nechá výběr backendů
+# na nás (viz `wgpu` níže).
+iced = { version = "0.14", default-features = false, features = [
+    "advanced", "canvas", "image-without-codecs",
+    "wgpu-bare", "tiny-skia", "crisp", "web-colors", "thread-pool", "linux-theme-detection", "x11", "wayland",
+] }
+# Jen zapíná backendy pro Linux a Android (Vulkan, OpenGL ES); stejná verze jako v iced_wgpu.
+wgpu = { version = "27", default-features = false, features = ["std", "parking_lot", "vulkan", "gles"] }
 # Slovníky v systému bývají i v ISO 8859-x; stejná verze, jakou už používá samar-yaml.
 encoding_rs = "0.8.44"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
