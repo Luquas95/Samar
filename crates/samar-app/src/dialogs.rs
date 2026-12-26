@@ -118,7 +118,78 @@ pub(crate) async fn pick_file(
     None
 }
 
+/// Na Androidu chybí dialog pro uložení: soubor se uloží do složky `Download/Samar` ve sdíleném
+/// úložišti (od Androidu 11 bez oprávnění), jinak do vlastní složky aplikace ve sdíleném úložišti.
 #[cfg(target_os = "android")]
-pub(crate) async fn save_file(_title: &str, _name: &str, _extension: &str) -> Option<PathBuf> {
-    None
+pub(crate) async fn save_file(_title: &str, name: &str, extension: &str) -> Option<PathBuf> {
+    let shared = std::env::var_os("EXTERNAL_STORAGE")
+        .map(|root| PathBuf::from(root).join("Download").join("Samar"));
+    let own = std::env::var_os("SAMAR_EXPORT_DIR").map(PathBuf::from);
+    shared
+        .into_iter()
+        .chain(own)
+        .find_map(|dir| new_file_in(&dir, name, extension))
+}
+
+/// Založí v `dir` nový prázdný soubor `name.extension`; obsazené jméno dostane pořadové číslo.
+/// `None`, když do složky nejde zapisovat.
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+fn new_file_in(dir: &std::path::Path, name: &str, extension: &str) -> Option<PathBuf> {
+    std::fs::create_dir_all(dir).ok()?;
+    let name: String = name
+        .chars()
+        .map(|c| if c == '/' || c == '\\' { '-' } else { c })
+        .collect();
+    // Jméno může příponu už mít.
+    let suffix = format!(".{extension}");
+    let name = match name.len().checked_sub(suffix.len()) {
+        Some(at) if name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(&suffix) => {
+            &name[..at]
+        }
+        _ => name.as_str(),
+    };
+    (1..1000).find_map(|n| {
+        let file = if n == 1 {
+            format!("{name}.{extension}")
+        } else {
+            format!("{name} ({n}).{extension}")
+        };
+        let path = dir.join(file);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => Some(Some(path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+            Err(_) => Some(None),
+        }
+    })?
+}
+
+#[cfg(test)]
+mod new_file_tests {
+    use super::new_file_in;
+
+    #[test]
+    fn taken_name_gets_a_number_and_slashes_are_replaced() {
+        let dir = tempfile::tempdir().expect("složka");
+        let first = new_file_in(dir.path(), "a/b", "pdf").expect("první");
+        assert_eq!(first.file_name().and_then(|n| n.to_str()), Some("a-b.pdf"));
+        let named = new_file_in(dir.path(), "c.PDF", "pdf").expect("s příponou");
+        assert_eq!(named.file_name().and_then(|n| n.to_str()), Some("c.pdf"));
+        let second = new_file_in(dir.path(), "a/b", "pdf").expect("druhý");
+        assert_eq!(
+            second.file_name().and_then(|n| n.to_str()),
+            Some("a-b (2).pdf")
+        );
+    }
+
+    #[test]
+    fn unwritable_folder_gives_none() {
+        let dir = tempfile::tempdir().expect("složka");
+        let file = dir.path().join("soubor");
+        std::fs::write(&file, "x").expect("zápis");
+        assert!(new_file_in(&file.join("pod"), "a", "pdf").is_none());
+    }
 }

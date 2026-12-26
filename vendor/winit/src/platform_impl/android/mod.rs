@@ -41,6 +41,10 @@ static HAS_FOCUS: AtomicBool = AtomicBool::new(true);
 /// Samar (ADR 0042): `set_ime_allowed(true)` vyprázdnil buffer IME, smyčka zapomene, co už editor
 /// z bufferu dostal.
 static IME_RESET: AtomicBool = AtomicBool::new(false);
+/// Samar: pole s fokusem neumí rozepsané slovo samo (vše kromě editoru, viz `set_ime_purpose`).
+/// Skládaný úsek se mu posílá rovnou jako hotový text, aby ho mělo hned (filtr při psaní)
+/// a neztratilo ho, když přijde o fokus.
+static IME_EAGER: AtomicBool = AtomicBool::new(true);
 
 /// Returns the minimum `Option<Duration>`, taking into account that `None`
 /// equates to an infinite timeout, not a zero timeout (so can't just use
@@ -537,7 +541,10 @@ impl<T: 'static> EventLoop<T> {
             &self.ime_committed,
             &state.text,
             (state.selection.start, state.selection.end),
-            state.compose_region.map(|span| (span.start, span.end)),
+            state
+                .compose_region
+                .filter(|_| !IME_EAGER.load(Ordering::Relaxed))
+                .map(|span| (span.start, span.end)),
         );
         if update.should_reset() {
             // Restartuje vstup, proto jen u dlouhého bufferu bez rozepsaného slova.
@@ -1040,6 +1047,8 @@ impl Window {
 
     pub fn set_ime_purpose(&self, purpose: ImePurpose) {
         // Samar (ADR 0042): heslo bez návrhů, oprav a učení klávesnice.
+        // Rozepsané slovo umí jen editor aplikace (hlásí se účelem `Terminal`).
+        IME_EAGER.store(purpose != ImePurpose::Terminal, Ordering::Relaxed);
         let secret = purpose == ImePurpose::Password;
         if self.ime_secret.swap(secret, Ordering::Relaxed) != secret {
             self.set_ime_editor_info();
