@@ -708,7 +708,7 @@ pub const BUILTIN: [Manifest; 48] = [
     builtin(
         ids::SPELLCHECK,
         "Kontrola pravopisu",
-        "Podtržení neznámých slov a návrhy v kontextovém menu (Hunspell v systému).",
+        "Podtržení neznámých slov a návrhy v kontextovém menu (přibalená čeština a angličtina).",
         &[],
     ),
     builtin(

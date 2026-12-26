@@ -547,6 +547,8 @@ pub(crate) struct Samar {
     spell_checked: Option<(String, u64)>,
     /// Poslední chyba kontroly pravopisu (ohlásí se jednou).
     spell_error: Option<String>,
+    /// Pořadí poslední spuštěné kontroly; dávky návrhů ze starších se zahodí.
+    spell_run: u64,
     /// Výchozí režim editoru z `config.toml` vaultu (pro prázdné panely).
     editor_mode: EditorMode,
     /// Hledání obrázků ve vaultu; ukazuje je každý editor.
@@ -748,6 +750,7 @@ impl Samar {
             line_numbers: false,
             spell_checked: None,
             spell_error: None,
+            spell_run: 0,
             images: None,
             workspace: None,
             recent: RecentVaults::default(),
@@ -1070,7 +1073,7 @@ impl Samar {
             Message::Editor(Action::PasteImage) => return self.paste_image(),
             Message::Editor(Action::Zoom(delta)) => self.zoom_by_wheel(delta),
             Message::Zoom(step) => self.zoom_step(step),
-            Message::Spelled(result) => self.spelled(result),
+            Message::Spelled(result) => return self.spelled(result),
             Message::SpellFix(line, range, with) => {
                 self.editor_menu = None;
                 self.editor.request_focus();
@@ -2406,6 +2409,23 @@ pub(crate) mod tests {
         assert!(app.autosave.is_pending());
         let _ = app.update(Message::Tick(Instant::now() + Duration::from_secs(2)));
         assert_eq!(fs::read_to_string(&file).unwrap(), "Je to chyba.");
+    }
+
+    #[test]
+    fn suggestions_of_an_older_spelling_run_are_dropped() {
+        let dir = vault_dir(&[("a.md", "Je to chiba.")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        app.open_note("a.md");
+        let _ = app.update(Message::Noop);
+        let old = spell::SpellResult::for_test(app.spell_run, "a.md", "Je to chiba.");
+        let _ = app.update(Message::LearnWord("chiba".to_owned()));
+        let _ = app.update(Message::Spelled(old));
+        assert!(!app.editor.has_misspellings());
+
+        let new = spell::SpellResult::for_test(app.spell_run, "a.md", "Je to chiba.");
+        let _ = app.update(Message::Spelled(new));
+        assert!(app.editor.has_misspellings());
     }
 
     #[test]

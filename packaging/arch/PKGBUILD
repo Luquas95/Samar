@@ -7,12 +7,12 @@ pkgrel=1
 pkgdesc='Nativní Markdown poznámkový nástroj v Rustu (Iced)'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Luquas95/Samar'
-license=('MIT' 'Apache-2.0')
+# Aplikace je MIT nebo Apache-2.0, knihovna spellbook MPL-2.0; přibalené slovníky (datové soubory)
+# mají vlastní licence: čeština GPL, angličtina SCOWL, viz assets/dictionaries/PUVOD.md.
+license=('MIT' 'Apache-2.0' 'MPL-2.0' 'GPL-2.0-or-later' 'LicenseRef-SCOWL')
 depends=('gcc-libs' 'fontconfig' 'libxkbcommon' 'wayland' 'vulkan-icd-loader')
 makedepends=('cargo' 'git' 'clang')
 optdepends=('wl-clipboard: vložení obrázku ze schránky'
-            'hunspell: kontrola pravopisu (modul spellcheck)'
-            'hunspell-en_us: anglický slovník pro kontrolu pravopisu'
             'libsecret: hesla synchronizace v systémové klíčence (secret-tool)')
 # Výchozí `debug` přidá do RUSTFLAGS `-C debuginfo=2` pro všech ~850 crates a `lto` přidá LTO
 # pro C kód. Obojí několikanásobně prodlouží sestavení a na 8 GB RAM vede ke swapování (issue #106).
@@ -42,6 +42,9 @@ package() {
     install -Dm644 "assets/logo/png/samar-$size.png" "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/samar.png"
   done
   install -Dm644 assets/logo/samar.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/samar.svg"
+  # Slovníky kontroly pravopisu (cs_CZ, en_US), jejich původ a licence.
+  install -Dm644 -t "$pkgdir/usr/share/samar/dictionaries" assets/dictionaries/*.aff assets/dictionaries/*.dic
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/dictionaries" assets/dictionaries/*.txt assets/dictionaries/*.md
   install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
   install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
 }

@@ -71,7 +71,10 @@ done < packaging/android/maven.lock
 # Zdroje (téma z AppCompatu, opt-out edge-to-edge pro Android 15 ve values-v35) potřebují platformu
 # API 35+. Zdroje knihoven se přidají jako překryvy a aapt2 vygeneruje i jejich třídy R.
 "$BT/aapt2" compile --dir packaging/android/res -o "$out/res.zip"
-"$BT/aapt2" link -o "$out/base.apk" -I "$PLATFORM" "${DEBUG_MODE[@]}" \
+# Slovníky kontroly pravopisu s licencemi jako assets; SamarActivity je rozbalí do úložiště aplikace.
+mkdir -p "$out/assets/dictionaries"
+cp assets/dictionaries/* "$out/assets/dictionaries/"
+"$BT/aapt2" link -o "$out/base.apk" -I "$PLATFORM" "${DEBUG_MODE[@]}" -A "$out/assets" \
     --manifest packaging/android/AndroidManifest.xml --auto-add-overlay "${lib_res[@]}" "$out/res.zip" \
     --java "$out/gen" --extra-packages "$(IFS=:; echo "${lib_packages[*]}")"
 

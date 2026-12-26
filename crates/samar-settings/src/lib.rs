@@ -740,8 +740,8 @@ pub fn spell_languages_setting() -> Setting {
         key: "spellcheck.languages",
         section: SPELLCHECK,
         label: "Jazyky",
-        description: "Slovníky Hunspellu oddělené čárkou (např. cs_CZ, en_US). Slovo je správně, \
-                      když ho zná kterýkoli z nich.",
+        description: "Slovníky oddělené čárkou. Přibalené jsou cs_CZ a en_US, další ve formátu Hunspellu \
+                      jde přidat. Slovo je správně, když ho zná kterýkoli z nich.",
         kind: Kind::Text,
         default: Value::Text("cs_CZ, en_US".to_owned()),
     }
