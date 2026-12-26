@@ -644,10 +644,12 @@ impl Overlay {
             && !folder.is_empty()
             && !folder.contains(['/', '\\'])
             && !folder.starts_with('.')
-            && !self
-                .candidates
-                .iter()
-                .any(|entry| entry.label.eq_ignore_ascii_case(folder))
+            && !self.candidates.iter().any(|entry| {
+                entry
+                    .label
+                    .trim_end_matches('/')
+                    .eq_ignore_ascii_case(folder)
+            })
         {
             self.results.push(Entry {
                 label: format!("+ Vytvořit složku „{folder}“"),
