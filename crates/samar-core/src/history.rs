@@ -70,7 +70,10 @@ pub(crate) fn inside_samar(vault: &Vault, relative: &str) -> Result<PathBuf, Str
         path.push(part);
         match fs::symlink_metadata(&path) {
             Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(format!("{}: symbolický odkaz v historii", path.display()));
+                return Err(format!(
+                    "{}: symbolický odkaz ve složce .samar",
+                    path.display()
+                ));
             }
             Ok(_) => {}
             Err(_) => break,
