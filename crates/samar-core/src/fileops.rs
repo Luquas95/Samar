@@ -113,7 +113,16 @@ impl Vault {
     /// Přesune položku do skryté složky `.samar/trash` ve vaultu (stejná cesta; při kolizi se
     /// přidá číslo). Android koš systému nemá; na desktopu je to záloha, když koš systému selže.
     fn discard_local(&self, path: &Path, relative: &str) -> Result<(), VaultError> {
-        let base = self.root().join(".samar").join("trash").join(relative);
+        // Koš ani žádná jeho existující složka nesmí být symbolický odkaz: položka by se
+        // jinak přesunula mimo vault.
+        let base = crate::history::inside_samar(
+            self,
+            &format!("{}/{relative}", crate::deleted::LOCAL_TRASH),
+        )
+        .map_err(|message| VaultError::Trash {
+            path: path.to_owned(),
+            message,
+        })?;
         let mut target = base.clone();
         let mut n = 1;
         while fs::symlink_metadata(&target).is_ok() {
@@ -227,6 +236,28 @@ mod tests {
         vault.discard_with(&other, "b.md", |_| Ok(())).unwrap();
         assert!(other.exists());
         assert!(!dir.path().join(".samar/trash/b.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_trash_in_the_vault_never_leads_outside_through_a_symlink() {
+        let outside = tempfile::tempdir().unwrap();
+        for link in [".samar/trash", ".samar/trash/Složka"] {
+            let (dir, vault) = vault();
+            fs::create_dir_all(dir.path().join("Složka")).unwrap();
+            let path = dir.path().join("Složka/a.md");
+            fs::write(&path, "text").unwrap();
+            let link = dir.path().join(link);
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+            let result = vault.discard_with(&path, "Složka/a.md", |_| Err("koš není".to_owned()));
+            assert!(
+                matches!(result, Err(VaultError::Trash { .. })),
+                "{result:?}"
+            );
+            assert!(path.exists());
+            assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+        }
     }
 
     #[test]
