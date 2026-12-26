@@ -488,6 +488,8 @@ impl<Message> EditorWidget<'_, Message> {
 }
 
 /// Šířka posuvníku u pravého okraje editoru.
+/// Rezerva šířky pro text, který se nemá zalomit (viz `Decor::Text`).
+const NO_WRAP_ROOM: f32 = 4096.0;
 const SCROLLBAR_WIDTH: f32 = 8.0;
 /// Mezera mezi textem a posuvníkem: posuvník nepřekryje text ani tlačítko „Kopírovat“ (UX-15).
 const SCROLLBAR_GAP: f32 = SCROLLBAR_WIDTH + 4.0;
@@ -896,14 +898,18 @@ impl<Message> EditorWidget<'_, Message> {
                 if bold {
                     font.weight = iced::font::Weight::Bold;
                 }
-                let (align_x, x) = match align {
-                    Align::Left => (Alignment::Left, rect.x),
-                    Align::Center => (Alignment::Center, rect.x + rect.width / 2.0),
+                // Vykreslení textu zalamuje vždy, `Wrapping::None` na něj neplatí. Sloupec tabulky
+                // je široký přesně podle změřeného textu, takže by zaokrouhlení poslalo konec
+                // textu na další řádek, který není vidět. Text zarovnaný vlevo proto dostane
+                // šířku s rezervou; přesah dál ořezává obdélník níže.
+                let (align_x, x, room) = match align {
+                    Align::Left => (Alignment::Left, rect.x, rect.width + NO_WRAP_ROOM),
+                    Align::Center => (Alignment::Center, rect.x + rect.width / 2.0, rect.width),
                 };
                 renderer.fill_text(
                     Text {
                         content: text,
-                        bounds: rect.size(),
+                        bounds: Size::new(room, rect.height),
                         size: (self.state.font_size() * scale).into(),
                         line_height: LineHeight::Absolute(rect.height.into()),
                         font,
