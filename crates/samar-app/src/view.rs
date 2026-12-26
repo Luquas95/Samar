@@ -1218,6 +1218,11 @@ impl Samar {
             }
         }
 
-        row(items).spacing(16).into()
+        if self.mobile.compact() {
+            // Úzký displej: hlášky a chyby by jinak skončily za okrajem.
+            row(items).spacing(16).wrap().into()
+        } else {
+            row(items).spacing(16).into()
+        }
     }
 }

@@ -129,7 +129,7 @@ impl Samar {
         items
     }
 
-    /// Text na jeden řádek; delší se zkrátí a celý je v tooltipu.
+    /// Text na jeden řádek; delší se zkrátí a celý je v tooltipu. Na úzkém displeji celý text.
     fn one_line(
         &self,
         message: &str,
@@ -137,6 +137,14 @@ impl Samar {
         font: Font,
         size: f32,
     ) -> Element<'_, Message> {
+        if self.mobile.compact() {
+            // Úzký displej nemá bublinu: hláška se ukáže celá a zalomí se.
+            return text(message.to_owned())
+                .font(font)
+                .size(size)
+                .color(color)
+                .into();
+        }
         let line = message.lines().next().unwrap_or_default();
         let short = shorten(line);
         let label = text(short.clone())

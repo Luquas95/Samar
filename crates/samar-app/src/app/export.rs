@@ -112,6 +112,12 @@ async fn run(
     page: Option<export::Page>,
 ) -> Result<Exported, String> {
     let bytes = render(kind, &text, &title, &vault, page.as_ref())?;
+    // Android nemá, čím PDF k tisku otevřít: tisk tam uloží PDF stejně jako export.
+    let kind = if cfg!(target_os = "android") && kind == NoteExport::Print {
+        NoteExport::Pdf
+    } else {
+        kind
+    };
     match kind {
         NoteExport::Pdf | NoteExport::Html => {
             let extension = if kind == NoteExport::Pdf {
