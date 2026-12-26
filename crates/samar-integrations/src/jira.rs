@@ -151,6 +151,9 @@ pub fn request_url(config: &Config, query: &Query) -> String {
     }
 }
 
+/// Začátek hlášky s důvodem, který poslala Jira.
+const REASON_PREFIX: &str = "Jira: ";
+
 fn issue_of(value: &Value) -> Option<Issue> {
     let fields = value.get("fields")?;
     let name = |field: &str| {
@@ -181,7 +184,7 @@ pub fn parse_response(body: &str) -> Result<Vec<Issue>, String> {
     if let Some(errors) = value.get("errorMessages").and_then(Value::as_array)
         && let Some(first) = errors.first().and_then(Value::as_str)
     {
-        return Err(format!("Jira: {first}"));
+        return Err(format!("{REASON_PREFIX}{first}"));
     }
     if let Some(issues) = value.get("issues").and_then(Value::as_array) {
         return Ok(issues
@@ -199,14 +202,30 @@ pub fn parse_response(body: &str) -> Result<Vec<Issue>, String> {
 pub fn fetch(config: &Config, query: &Query) -> Result<Vec<Issue>, String> {
     let auth = base64::engine::general_purpose::STANDARD
         .encode(format!("{}:{}", config.email, config.token));
-    let body = http::get(
+    let (status, body) = http::get_with_status(
         &request_url(config, query),
         &[
             ("Authorization", format!("Basic {auth}")),
             ("Accept", "application/json".to_owned()),
         ],
     )?;
-    parse_response(&body)
+    read_reply(status, &body)
+}
+
+/// Vyhodnotí odpověď podle stavového kódu. U chyby má přednost důvod, který poslala Jira
+/// (`errorMessages`: chyba v JQL nebo neexistující úkol), před obecnou hláškou ke kódu.
+fn read_reply(status: u16, body: &str) -> Result<Vec<Issue>, String> {
+    if http::is_success(status) {
+        return parse_response(body);
+    }
+    // Jen u špatného dotazu (400) a nenalezeného úkolu (404): u přihlášení a omezení počtu
+    // dotazů je srozumitelnější vlastní hláška s radou.
+    match parse_response(body) {
+        Err(reason) if matches!(status, 400 | 404) && reason.starts_with(REASON_PREFIX) => {
+            Err(reason)
+        }
+        _ => Err(http::status_error(status)),
+    }
 }
 
 #[cfg(test)]
@@ -215,6 +234,34 @@ mod tests {
 
     fn config() -> Config {
         Config::new("https://firma.atlassian.net/", "a@b.cz", "tajne").expect("platné")
+    }
+
+    #[test]
+    fn a_failed_reply_shows_the_reason_from_jira() {
+        assert_eq!(
+            read_reply(
+                400,
+                r#"{"errorMessages":["Error in the JQL Query"],"errors":{}}"#
+            ),
+            Err("Jira: Error in the JQL Query".to_owned())
+        );
+        assert_eq!(
+            read_reply(404, r#"{"errorMessages":["Issue does not exist"]}"#),
+            Err("Jira: Issue does not exist".to_owned())
+        );
+        // Bez důvodu v těle zůstává obecná hláška ke kódu, i kdyby tělo vypadalo jako úkol.
+        assert_eq!(read_reply(404, ""), Err(http::status_error(404)));
+        assert_eq!(read_reply(500, "<html>"), Err(http::status_error(500)));
+        assert_eq!(
+            read_reply(404, r#"{"key":"A-1","fields":{}}"#),
+            Err(http::status_error(404))
+        );
+        // Odmítnuté přihlášení má vlastní hlášku s radou, i když Jira důvod pošle.
+        assert_eq!(
+            read_reply(401, r#"{"errorMessages":["unauthorized"]}"#),
+            Err(http::status_error(401))
+        );
+        assert!(read_reply(200, r#"{"key":"A-1","fields":{"summary":"x"}}"#).is_ok());
     }
 
     #[test]

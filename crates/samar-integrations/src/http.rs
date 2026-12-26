@@ -11,17 +11,49 @@ pub(crate) const TIMEOUT: Duration = Duration::from_secs(15);
 /// Identifikace aplikace v `User-Agent` (bez osobních údajů).
 pub(crate) const USER_AGENT: &str = concat!("Samar/", env!("CARGO_PKG_VERSION"));
 
-/// Stáhne text z `url` (musí být `https`); `headers` jsou dvojice název–hodnota.
-pub(crate) fn get(url: &str, headers: &[(&str, String)]) -> Result<String, String> {
-    get_with_timeout(url, headers, TIMEOUT)
-}
-
-/// Jako [`get`], jen s vlastním časovým limitem celého dotazu.
+/// Stáhne text z `url` (musí být `https`) s časovým limitem celého dotazu; `headers` jsou
+/// dvojice název–hodnota. Neúspěšný stavový kód je chyba.
 pub(crate) fn get_with_timeout(
     url: &str,
     headers: &[(&str, String)],
     timeout: Duration,
 ) -> Result<String, String> {
+    let (status, body) = request(url, headers, timeout)?;
+    if is_success(status) {
+        Ok(body)
+    } else {
+        Err(status_error(status))
+    }
+}
+
+/// Jako [`get_with_timeout`] s výchozím limitem, jen vrací i stavový kód a tělo chybové odpovědi (služba v něm může říct důvod).
+pub(crate) fn get_with_status(
+    url: &str,
+    headers: &[(&str, String)],
+) -> Result<(u16, String), String> {
+    request(url, headers, TIMEOUT)
+}
+
+/// Je stavový kód úspěch (2xx)?
+pub(crate) fn is_success(status: u16) -> bool {
+    (200..300).contains(&status)
+}
+
+/// Hláška pro neúspěšný stavový kód.
+pub(crate) fn status_error(status: u16) -> String {
+    match status {
+        401 | 403 => "Server odmítl přihlášení (zkontroluj údaje v nastavení).".to_owned(),
+        404 => "Server vrátil 404 (nenalezeno).".to_owned(),
+        429 => "Server omezuje počet dotazů (429), zkus to později.".to_owned(),
+        other => format!("Server vrátil chybu {other}."),
+    }
+}
+
+fn request(
+    url: &str,
+    headers: &[(&str, String)],
+    timeout: Duration,
+) -> Result<(u16, String), String> {
     if !url.starts_with("https://") {
         return Err("Povolené jsou jen adresy https.".to_owned());
     }
@@ -43,25 +75,24 @@ pub(crate) fn get_with_timeout(
         )
     })?;
     let status = response.status().as_u16();
-    if !(200..300).contains(&status) {
-        return Err(match status {
-            401 | 403 => "Server odmítl přihlášení (zkontroluj údaje v nastavení).".to_owned(),
-            404 => "Server vrátil 404 (nenalezeno).".to_owned(),
-            429 => "Server omezuje počet dotazů (429), zkus to později.".to_owned(),
-            other => format!("Server vrátil chybu {other}."),
-        });
-    }
     let mut body = String::new();
-    response
+    let read = response
         .into_body()
         .into_reader()
         .take(MAX_BODY + 1)
-        .read_to_string(&mut body)
-        .map_err(|_| "Odpověď serveru nejde přečíst.".to_owned())?;
+        .read_to_string(&mut body);
+    if !is_success(status) {
+        // Tělo chybové odpovědi je jen doplněk: když nejde přečíst nebo je moc velké, stačí kód.
+        if read.is_err() || body.len() as u64 > MAX_BODY {
+            body.clear();
+        }
+        return Ok((status, body));
+    }
+    read.map_err(|_| "Odpověď serveru nejde přečíst.".to_owned())?;
     if body.len() as u64 > MAX_BODY {
         return Err("Odpověď serveru je příliš velká.".to_owned());
     }
-    Ok(body)
+    Ok((status, body))
 }
 
 /// Odstraní z chybové zprávy hodnoty hlaviček (tajné údaje se nesmí dostat do hlášení).
@@ -100,8 +131,8 @@ mod tests {
 
     #[test]
     fn plain_http_is_refused_without_a_request() {
-        assert!(get("http://example.com", &[]).is_err());
-        assert!(get("ftp://example.com", &[]).is_err());
+        assert!(get_with_status("http://example.com", &[]).is_err());
+        assert!(get_with_status("ftp://example.com", &[]).is_err());
     }
 
     #[test]

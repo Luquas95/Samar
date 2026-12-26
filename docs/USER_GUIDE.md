@@ -357,7 +357,7 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 - **Jira:** `[jira] url`, `email`, `token`; blok ` ```jira ` s `key: PROJ-1` nebo `jql: …`.
   „Jira: obnovit bloky“ zahodí stažené výsledky; hláška řekne, jestli otevřená poznámka blok
   `jira` má, nebo že žádná poznámka otevřená není (ostatní poznámky načtou bloky znovu při
-  otevření).
+  otevření). Když Jira dotaz odmítne (chyba v JQL, neexistující úkol), blok ukáže její důvod.
 - **Import médií:** tab „Média“, hledání seriálů, filmů, alb a her (`media-import.network`).
 - **Synchronizace (WebDAV/Nextcloud):** `[sync] url`, `user`, `password`; „Synchronizovat vault
   (WebDAV) teď“ nebo po minutách (`sync.interval`). První běh ukáže plán a víc mazání najednou
