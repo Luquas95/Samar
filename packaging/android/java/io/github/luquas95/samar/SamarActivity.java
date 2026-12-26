@@ -8,13 +8,19 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
+import android.util.Log;
 import android.view.KeyEvent;
 import android.widget.Toast;
 import androidx.core.view.WindowCompat;
 import com.google.androidgamesdk.GameActivity;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 /**
- * Aktivita Samaru: GameActivity (ADR 0042) s dvěma úpravami.
+ * Aktivita Samaru: GameActivity (ADR 0042) s několika úpravami.
  *
  * <p>Okno končí u systémových lišt. Okno GameActivity se jinak kreslí i pod stavový řádek
  * a navigační lištu a povrch zabírá celou obrazovku. S {@code setDecorFitsSystemWindows(true)} je
@@ -26,6 +32,8 @@ import com.google.androidgamesdk.GameActivity;
  * <p>Úložiště: {@link #storageRoot} vrátí kořen sdíleného úložiště, složky a soubory pak aplikace
  * prochází sama. Jádro pracuje s cestami, proto vault ve sdílené složce potřebuje přístup ke všem
  * souborům (stejně jako aplikace v Kotlinu).
+ *
+ * <p>Slovníky kontroly pravopisu z assets se zkopírují do úložiště aplikace, kde je čte Rust.
  */
 public class SamarActivity extends GameActivity {
     private static final int REQUEST_LEGACY_STORAGE = 4103;
@@ -34,6 +42,8 @@ public class SamarActivity extends GameActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Před super.onCreate: ta už spouští nativní vlákno, které slovníky čte.
+        copyDictionaries();
         super.onCreate(savedInstanceState);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
         instance = this;
@@ -117,6 +127,39 @@ public class SamarActivity extends GameActivity {
             }
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    /** Zkopíruje slovníky z assets do {@code getFilesDir()/dictionaries}, chybí-li nebo se liší velikost. */
+    private void copyDictionaries() {
+        File folder = new File(getFilesDir(), "dictionaries");
+        try {
+            String[] names = getAssets().list("dictionaries");
+            if (names == null || (!folder.isDirectory() && !folder.mkdirs())) {
+                return;
+            }
+            for (String name : names) {
+                File target = new File(folder, name);
+                try (InputStream in = getAssets().open("dictionaries/" + name)) {
+                    // U assetu vrací available() celou zbývající (rozbalenou) délku.
+                    if (target.isFile() && target.length() == in.available()) {
+                        continue;
+                    }
+                    // Přerušené kopírování nesmí nechat neúplný slovník pod správným jménem.
+                    File part = new File(folder, name + ".part");
+                    try (OutputStream out = new FileOutputStream(part)) {
+                        byte[] buffer = new byte[64 * 1024];
+                        for (int read = in.read(buffer); read > 0; read = in.read(buffer)) {
+                            out.write(buffer, 0, read);
+                        }
+                    }
+                    if (!part.renameTo(target)) {
+                        throw new IOException("přejmenování " + name);
+                    }
+                }
+            }
+        } catch (IOException error) {
+            Log.w("samar", "Slovníky pravopisu se nepodařilo zkopírovat", error);
+        }
     }
 
     private static boolean isNavigationKey(int keyCode) {

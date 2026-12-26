@@ -84,10 +84,14 @@ jiff = { version = "1.1.0", default-features = false, features = ["std", "tz-sys
 # stisku v dlouhém odstavci se znovu tvarují jen změněná slova (#272).
 cosmic-text = { version = "0.15", default-features = false, features = ["shape-run-cache"] }
 iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs"] }
+# Slovníky v systému bývají i v ISO 8859-x; stejná verze, jakou už používá samar-yaml.
+encoding_rs = "0.8.44"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 libc = "0.2.191"
 # Stejná verze jako v samar-render, žádný nový balík: převod ikon Lucide (SVG) na obrysy.
 resvg = { version = "0.51", default-features = false }
+# Kontrola pravopisu nad slovníky Hunspellu (čistý Rust, MPL-2.0).
+spellbook = "0.4.2"
 samar-canvas.workspace = true
 samar-core.workspace = true
 samar-editor.workspace = true

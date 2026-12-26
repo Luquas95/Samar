@@ -212,10 +212,13 @@ ukáže je jako kód.
 - **Zoom textu** (modul): `Ctrl+kolečko`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0`. Velikost zůstane i po
   restartu.
 - **Kontrola pravopisu** (modul): neznámá slova jsou podtržená, návrhy a „Přidat do slovníku“
-  jsou v kontextovém menu. Potřebuje nainstalovaný program `hunspell` a slovníky (např. balíčky
-  `hunspell-cs`, `hunspell-en_us`); jazyky v Nastavení → Kontrola pravopisu (výchozí
-  `cs_CZ, en_US`). Vlastní slova jsou v `.samar/slovnik.txt`. Kontrola běží po otevření a uložení
-  poznámky.
+  jsou v kontextovém menu. Čeština a angličtina jsou přibalené a fungují hned, bez dalšího
+  programu; jazyky jsou v Nastavení → Kontrola pravopisu (výchozí `cs_CZ, en_US`). Další jazyk
+  přidáš tak, že soubory slovníku ve formátu Hunspellu (např. `de_DE.aff` a `de_DE.dic`) vložíš do
+  `~/.local/share/samar/dictionaries` a jeho jméno připíšeš k jazykům; použijí se i slovníky
+  nainstalované v systému (`/usr/share/hunspell`). Vlastní slova jsou v `.samar/slovnik.txt`.
+  Kontrola běží po otevření a uložení poznámky. Slova se podtrhnou hned, návrhy se u nich
+  doplňují postupně (nejvýš k 200 novým slovům při jedné kontrole).
 
 ## Úkoly
 
@@ -411,7 +414,8 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
   (Nastavení → Soubory a vault, v `config.toml` `[index] exclude = "Export, Archiv/Staré"`). Z obří poznámky čte
   prvních 8 MiB. Graf pojmenovává uzly názvem souboru jako strom.
 - Poznámka se neuloží: stavový řádek ukáže důvod (konflikt s diskem, práva).
-- Kontrola pravopisu nic nepodtrhává: chybí `hunspell` nebo slovníky pro zvolené jazyky.
+- Kontrola pravopisu nic nepodtrhává: pro některý ze zvolených jazyků chybí slovník
+  (Nastavení → Kontrola pravopisu), nebo je modul vypnutý.
 - Hlášení a nápady: issues na GitHubu (`Luquas95/Samar`).
 
 ## Android
@@ -428,8 +432,8 @@ lišta, šuplíky se stromem a pravým panelem (švihnutí), editační lišta n
 - export se ukládá bez dialogu do složky `Download/Samar` (obsazené jméno dostane číslo), tisk
   tam uloží PDF; soubor pro import JSON/CSV vyberete stejným procházením úložiště; kopírování
   jako HTML nefunguje;
-- vložení obrázku ze schránky a přetažení souboru nejsou, náhled odkazu (najetí myší) a kontrola
-  pravopisu také ne;
+- vložení obrázku ze schránky a přetažení souboru nejsou, náhled odkazu (najetí myší) také ne;
+- kontrola pravopisu funguje jako na počítači; návrhy jsou v nabídce po dlouhém stisku slova;
 - smazané poznámky jdou do `.samar/trash` ve vaultu, hesla synchronizace zůstávají v `config.toml`
   aplikace (klíčenka chybí);
 - rozepsané slovo z klávesnice (preedit) není v editoru vidět, dokud se nepotvrdí.

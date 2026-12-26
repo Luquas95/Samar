@@ -409,12 +409,7 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
         (cfg!(feature = "extensions"), EXTENSIONS, extensions),
         (cfg!(feature = "zoom"), ZOOM, zoom),
         (cfg!(feature = "folding"), FOLDING, folding),
-        // Kontrola pravopisu spouští program `hunspell`, který na Androidu není.
-        (
-            cfg!(feature = "spellcheck") && !cfg!(target_os = "android"),
-            SPELLCHECK,
-            spellcheck,
-        ),
+        (cfg!(feature = "spellcheck"), SPELLCHECK, spellcheck),
         (cfg!(feature = "export"), EXPORT, export),
     ];
     all.into_iter()

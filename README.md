@@ -30,3 +30,10 @@ cargo run -p samar-app
 ## Licence
 
 Dostupné pod licencí [MIT](LICENSE-MIT) nebo [Apache-2.0](LICENSE-APACHE), podle tvé volby.
+
+Přibalené části třetích stran mají vlastní licence:
+
+- knihovna [`spellbook`](https://github.com/helix-editor/spellbook) (kontrola pravopisu) je pod
+  [MPL-2.0](https://www.mozilla.org/MPL/2.0/), Samar ji používá beze změn;
+- slovníky pravopisu v [`assets/dictionaries/`](assets/dictionaries/PUVOD.md) jsou samostatné
+  datové soubory: čeština pod GNU GPL, angličtina pod licencemi slovníku SCOWL.

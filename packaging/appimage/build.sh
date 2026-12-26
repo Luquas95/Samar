@@ -16,4 +16,7 @@ install -Dm755 target/dist/samar "$app/usr/bin/samar"
 install -Dm644 packaging/samar.desktop "$app/usr/share/applications/samar.desktop"
 # Ikona: logo 256×256 (assets/logo/export.sh ho kopíruje sem).
 install -Dm644 packaging/appimage/samar.png "$app/usr/share/icons/hicolor/256x256/apps/samar.png"
+# Slovníky kontroly pravopisu (cs_CZ, en_US), jejich původ a licence.
+install -Dm644 -t "$app/usr/share/samar/dictionaries" assets/dictionaries/*.aff assets/dictionaries/*.dic
+install -Dm644 -t "$app/usr/share/licenses/samar/dictionaries" assets/dictionaries/*.txt assets/dictionaries/*.md
 "${LINUXDEPLOY:-linuxdeploy}" --appdir "$app" --desktop-file packaging/samar.desktop --output appimage

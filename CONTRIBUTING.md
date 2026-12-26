@@ -96,7 +96,7 @@ XDG_CONFIG_HOME=$S/config cargo run --release -p samar-app -- $S/vault/README.md
 | pozice ukazatele, klik | `swaymsg 'seat seat0 cursor set X Y'`, `… cursor press/release button1` |
 | tažení myší | stisk přes `swaymsg`, pohyb přes `ydotool mousemove -x 5 -y 0` |
 | schránka | `wl-copy`, `wl-paste` |
-| kontrola pravopisu | `hunspell` + slovníky `cs_CZ`, `en_US` |
+| kontrola pravopisu | nic navíc, slovníky jsou v `assets/dictionaries/` |
 | klíčenka (hesla synchronizace) | `secret-tool` (libsecret) + `gnome-keyring-daemon` na izolované sběrnici |
 | server pro synchronizaci | `docker run -p 127.0.0.1:8099:80 nextcloud` (WebDAV na `/remote.php/dav/files/<uživatel>/…`) |
 | dialog pro uložení (portál) | `dbus-run-session` (izolovaná sběrnice, portál GTK se spustí sám) |
@@ -118,8 +118,10 @@ Pasti:
   úvodní pauza: `wtype -s 300 -M ctrl -k equal -m ctrl`.
 - Ctrl+kolečko (zoom textu): drž Ctrl přes `wtype -M ctrl -s 2500 -m ctrl &` a kolečko pošli přes
   ukazatel (`axis_discrete` v `zwlr_virtual_pointer_v1`).
-- Kontrola pravopisu potřebuje `hunspell` a slovníky. S izolovaným `XDG_DATA_HOME` je Hunspell
-  hledá v `$XDG_DATA_HOME/hunspell` (soubory `cs_CZ.aff`/`.dic`, `en_US.aff`/`.dic`).
+- Slovníky pravopisu hledá aplikace postupně v `$SAMAR_DICTIONARIES`,
+  `$XDG_DATA_HOME/samar/dictionaries`, `<složka binárky>/../share/samar/dictionaries`,
+  v `assets/dictionaries` repozitáře a v `/usr/share/hunspell`. Sestavení `--release`
+  s `CARGO_TARGET_DIR` mimo složku `target` repozitáře potřebuje `SAMAR_DICTIONARIES`.
 - Aplikaci spouštěj v `dbus-run-session`. Jinak dialogy pro uložení (portál) i klíčenka jdou na
   skutečnou relaci uživatele. Klíčenku pro test odemkni na izolované sběrnici:
   `printf heslo | gnome-keyring-daemon --unlock --components=secrets --daemonize`, pak

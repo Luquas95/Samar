@@ -52,6 +52,8 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
             std::env::set_var("XDG_STATE_HOME", data.join("state"));
             std::env::set_var("XDG_DATA_HOME", data.join("data"));
             std::env::set_var("SAMAR_VAULT", &vault);
+            // Slovníky pravopisu sem z APK kopíruje SamarActivity.
+            std::env::set_var("SAMAR_DICTIONARIES", data.join("dictionaries"));
             if let Some(shared) = app.external_data_path() {
                 std::env::set_var("SAMAR_EXPORT_DIR", shared.join("Export"));
             }
