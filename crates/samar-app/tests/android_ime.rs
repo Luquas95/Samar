@@ -94,3 +94,18 @@ fn long_buffer_is_reset_only_without_composition() {
     let composing = format!("{long}b");
     assert!(!update("", &composing, (0, 0), Some((RESET_LEN + 1, RESET_LEN + 2))).should_reset());
 }
+
+#[test]
+fn field_without_preedit_gets_composed_text_at_once() {
+    // Jednořádkové pole (bez skládaného úseku): každé písmeno jde hned jako hotový text.
+    let step = update("", "P", (1, 1), None);
+    assert_eq!((step.delete, step.commit.as_str()), (0, "P"));
+    let step = update(&step.committed, "PD", (2, 2), None);
+    assert_eq!((step.delete, step.commit.as_str()), (0, "D"));
+    // Klávesnice slovo opraví: smaže se rozdíl a vloží oprava.
+    let step = update(&step.committed, "PDF ", (4, 4), None);
+    assert_eq!((step.delete, step.commit.as_str()), (0, "F "));
+    let step = update("teh", "the ", (4, 4), None);
+    assert_eq!((step.delete, step.commit.as_str()), (2, "he "));
+    assert_eq!(step.preedit, "");
+}

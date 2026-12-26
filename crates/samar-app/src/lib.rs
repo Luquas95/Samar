@@ -52,6 +52,9 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
             std::env::set_var("XDG_STATE_HOME", data.join("state"));
             std::env::set_var("XDG_DATA_HOME", data.join("data"));
             std::env::set_var("SAMAR_VAULT", &vault);
+            if let Some(shared) = app.external_data_path() {
+                std::env::set_var("SAMAR_EXPORT_DIR", shared.join("Export"));
+            }
         }
     }
     iced_winit::set_android_app(app);

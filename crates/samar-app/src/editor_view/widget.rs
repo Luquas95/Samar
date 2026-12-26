@@ -22,6 +22,14 @@ use samar_md::StatusKind;
 use super::links::HoverLink;
 use super::state::{Action, Align, Decor, EditorState, Motion, Paint, ScriptHit, TaskRect, Tone};
 
+/// Účel vstupu, kterým si editor říká o klávesnici. Na Androidu jím kopie winitu pozná pole, které
+/// umí rozepsané slovo (preedit) samo; ostatním polím posílá rozepsaný text rovnou jako hotový.
+const EDITOR_IME_PURPOSE: input_method::Purpose = if cfg!(target_os = "android") {
+    input_method::Purpose::Terminal
+} else {
+    input_method::Purpose::Normal
+};
+
 /// Barvy widgetu z tématu.
 #[derive(Debug, Clone, Copy)]
 pub struct Colors {
@@ -1145,7 +1153,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                             ),
                             Size::new(1.0, rect.height.max(self.state.line_height())),
                         ),
-                        purpose: input_method::Purpose::Normal,
+                        purpose: EDITOR_IME_PURPOSE,
                         preedit: local.preedit.as_ref().map(Preedit::as_ref),
                     });
                 }
