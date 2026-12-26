@@ -432,16 +432,13 @@ impl Samar {
             );
             list = list.push(self.with_tip(row, format!("Otevřít vault {}", path.display())));
         }
-        if crate::dialogs::HAS_FOLDER_PICKER {
-            let row = self.icon_row(
-                Icon::FolderOpen,
-                "Otevřít jinou složku…".to_owned(),
-                c.accent,
-                Message::PickVault,
-            );
-            list =
-                list.push(self.with_tip(row, "Vybrat složku a otevřít ji jako vault".to_owned()));
-        }
+        let row = self.icon_row(
+            Icon::FolderOpen,
+            "Otevřít jinou složku…".to_owned(),
+            c.accent,
+            Message::PickVault,
+        );
+        list = list.push(self.with_tip(row, "Vybrat složku a otevřít ji jako vault".to_owned()));
         let theme = self.theme.clone();
         let menu = container(list)
             .padding(4)
@@ -778,9 +775,7 @@ impl Samar {
     fn left_panel_without_vault(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
         let mut body = column![self.label("Žádný vault", colors.muted)].spacing(4);
-        if crate::dialogs::HAS_FOLDER_PICKER {
-            body = body.push(self.link("Otevřít složku…".into(), true, Message::PickVault));
-        }
+        body = body.push(self.link("Otevřít složku…".into(), true, Message::PickVault));
         if !self.recent.paths().is_empty() {
             body = body.push(self.label("Nedávné", colors.muted));
             for path in self.recent.paths() {

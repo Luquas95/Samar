@@ -51,6 +51,8 @@ pub(crate) enum OverlayKind {
     MoveTarget,
     /// Způsob rozdělení otevřené poznámky (Note composer).
     SplitNote,
+    /// Procházení složek úložiště při výběru vaultu (Android, kde není systémový dialog).
+    VaultFolder,
 }
 
 impl OverlayKind {
@@ -66,6 +68,7 @@ impl OverlayKind {
             Self::CanvasCard => "Přidat na plátno soubor…",
             Self::MoveTarget => "Přesunout do složky…",
             Self::SplitNote => "Rozdělit poznámku…",
+            Self::VaultFolder => "Filtrovat nebo napsat jméno nové složky…",
         }
     }
 }
@@ -508,6 +511,14 @@ enum Target {
     CanvasCard(String),
     /// Způsob rozdělení otevřené poznámky.
     Split(samar_md::SplitAt),
+    /// Složka, která se otevře (nebo založí) jako vault.
+    OpenFolder(std::path::PathBuf),
+    /// Složka, do které výběr vaultu vstoupí.
+    BrowseFolder(std::path::PathBuf),
+    /// Nová složka (jméno) v právě procházené složce.
+    CreateFolder(String),
+    /// Soubor vybraný procházením (import).
+    PickFile(std::path::PathBuf),
     /// Nová poznámka z rychlého přepínače (název = dotaz, UX-19).
     CreateNote(String),
 }
@@ -545,6 +556,8 @@ pub(crate) struct Overlay {
     waiting: bool,
     /// První viditelný výsledek (kolečko myši); vybraný řádek zůstává vždy vidět.
     first: usize,
+    /// Procházení složek nabízí založit složku pojmenovanou jako dotaz.
+    new_folders: bool,
 }
 
 impl Overlay {
@@ -559,6 +572,7 @@ impl Overlay {
             search_id: self.search_id,
             waiting: self.waiting,
             first: self.first,
+            new_folders: self.new_folders,
         }
     }
 
@@ -572,6 +586,7 @@ impl Overlay {
             search_id: 0,
             waiting: false,
             first: 0,
+            new_folders: false,
         };
         overlay.refresh();
         overlay
@@ -622,6 +637,26 @@ impl Overlay {
                 ..entry.clone()
             })
             .collect();
+        // Výběr vaultu nabídne založit složku, která se jmenuje jako dotaz.
+        let folder = self.query.trim();
+        if self.kind == OverlayKind::VaultFolder
+            && self.new_folders
+            && !folder.is_empty()
+            && !folder.contains(['/', '\\'])
+            && !folder.starts_with('.')
+            && !self
+                .candidates
+                .iter()
+                .any(|entry| entry.label.eq_ignore_ascii_case(folder))
+        {
+            self.results.push(Entry {
+                label: format!("+ Vytvořit složku „{folder}“"),
+                target: Target::CreateFolder(folder.to_owned()),
+                detail: String::new(),
+                positions: Vec::new(),
+                snippet: String::new(),
+            });
+        }
         // Rychlý přepínač nabídne založit poznámku, která se jmenuje přesně jako dotaz (UX-19).
         let name = self.query.trim();
         if self.kind == OverlayKind::Switcher
@@ -714,6 +749,106 @@ fn clip_runs(runs: Vec<(String, bool)>, max: usize) -> Vec<(String, bool)> {
     clipped
 }
 
+/// K čemu se úložiště prochází.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BrowseFor {
+    /// Složka se otevře jako vault.
+    OpenVault,
+    /// Složka se založí jako nový vault.
+    NewVault,
+    /// Soubor s daty pro import.
+    ImportFile,
+}
+
+/// Procházená složka při výběru vaultu nebo souboru.
+#[derive(Debug, Clone)]
+pub(crate) struct Browse {
+    pub(crate) dir: std::path::PathBuf,
+    pub(crate) purpose: BrowseFor,
+}
+
+/// Přípony souborů, které nabízí výběr souboru pro import.
+const IMPORT_EXTENSIONS: [&str; 4] = ["json", "csv", "tsv", "txt"];
+
+/// Položky procházení složky `dir`: potvrzení (u výběru složky), cesta výš, podsložky podle
+/// abecedy a u výběru souboru i soubory k importu. Skryté položky (s tečkou) se nenabízejí.
+fn folder_entries(dir: &std::path::Path, purpose: BrowseFor) -> Vec<Entry> {
+    let entry = |label: String, target: Target, detail: String| Entry {
+        label,
+        target,
+        detail,
+        positions: Vec::new(),
+        snippet: String::new(),
+    };
+    let mut entries = Vec::new();
+    let confirm = match purpose {
+        BrowseFor::OpenVault => Some("✓ Otevřít tuto složku jako vault"),
+        BrowseFor::NewVault => Some("✓ Založit vault v této složce"),
+        BrowseFor::ImportFile => None,
+    };
+    if let Some(label) = confirm {
+        entries.push(entry(
+            label.to_owned(),
+            Target::OpenFolder(dir.to_owned()),
+            dir.display().to_string(),
+        ));
+    }
+    // Nad kořen sdíleného úložiště aplikace nevidí.
+    let root = std::env::var_os("EXTERNAL_STORAGE").map(std::path::PathBuf::from);
+    let at_root = root.as_deref().is_some_and(|root| same_folder(root, dir));
+    if let Some(parent) = dir.parent().filter(|_| !at_root) {
+        entries.push(entry(
+            "↑ O úroveň výš".to_owned(),
+            Target::BrowseFolder(parent.to_owned()),
+            String::new(),
+        ));
+    }
+    let mut items: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|item| {
+            let name = item.file_name().to_str()?.to_owned();
+            (!name.starts_with('.')).then(|| (name, item.path()))
+        })
+        .collect();
+    items.sort_by_key(|(name, _)| name.to_lowercase());
+    let (folders, files): (Vec<_>, Vec<_>) = items.into_iter().partition(|(_, path)| path.is_dir());
+    entries.extend(folders.into_iter().map(|(name, path)| {
+        entry(
+            format!("{name}/"),
+            Target::BrowseFolder(path),
+            String::new(),
+        )
+    }));
+    if purpose == BrowseFor::ImportFile {
+        entries.extend(
+            files
+                .into_iter()
+                .filter(|(_, path)| {
+                    path.extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| {
+                            IMPORT_EXTENSIONS
+                                .iter()
+                                .any(|known| known.eq_ignore_ascii_case(extension))
+                        })
+                })
+                .map(|(name, path)| entry(name, Target::PickFile(path), String::new())),
+        );
+    }
+    entries
+}
+
+/// Je to tatáž složka (i přes symbolický odkaz, např. `/sdcard`)?
+fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
+    a == b
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(a), Ok(b)) if a == b
+        )
+}
+
 fn note_label(path: &str) -> String {
     path.strip_suffix(".md").unwrap_or(path).to_owned()
 }
@@ -725,6 +860,14 @@ impl Samar {
             (OverlayKind::MoveTarget, Some(path)) => {
                 let name = path.rsplit('/').next().unwrap_or(path);
                 format!("Přesunout „{name}“ do složky…")
+            }
+            (OverlayKind::VaultFolder, _)
+                if self
+                    .browsing
+                    .as_ref()
+                    .is_some_and(|browse| browse.purpose == BrowseFor::ImportFile) =>
+            {
+                "Vybrat soubor k importu…".to_owned()
             }
             (OverlayKind::MergeTarget, _) => {
                 match self.workspace.as_ref().and_then(|ws| ws.note()) {
@@ -884,6 +1027,12 @@ impl Samar {
                         snippet: String::new(),
                     })
                     .collect()
+            }
+            OverlayKind::VaultFolder => {
+                let Some(browse) = &self.browsing else {
+                    return Task::none();
+                };
+                folder_entries(&browse.dir, browse.purpose)
             }
             OverlayKind::CanvasCard => {
                 let Some(workspace) = &self.workspace else {
@@ -1054,8 +1203,6 @@ impl Samar {
     /// Je položka palety dostupná se zapnutými moduly?
     fn palette_entry_enabled(&self, target: &Target) -> bool {
         match target {
-            // Výběr složky na Androidu není (`dialogs::pick_folder` vrací `None`).
-            Target::Command(Command::PickVault) => crate::dialogs::HAS_FOLDER_PICKER,
             Target::Command(command) => command.action().is_none_or(|a| self.action_enabled(a)),
             Target::Table(action) => action
                 .shortcut_action()
@@ -1076,6 +1223,10 @@ impl Samar {
             | Target::MoveInto(_)
             | Target::CanvasCard(_)
             | Target::Split(_)
+            | Target::OpenFolder(_)
+            | Target::BrowseFolder(_)
+            | Target::CreateFolder(_)
+            | Target::PickFile(_)
             | Target::CreateNote(_) => true,
         }
     }
@@ -1128,6 +1279,31 @@ impl Samar {
         }
     }
 
+    /// Vstoupí při výběru vaultu do složky `dir` a ukáže její obsah.
+    pub(super) fn browse_folder(&mut self, dir: std::path::PathBuf) -> Task<Message> {
+        let purpose = self
+            .browsing
+            .as_ref()
+            .map_or(BrowseFor::OpenVault, |browse| browse.purpose);
+        self.start_browsing(dir, purpose)
+    }
+
+    /// Otevře výběr vaultu procházením složek od `dir`.
+    pub(super) fn start_browsing(
+        &mut self,
+        dir: std::path::PathBuf,
+        purpose: BrowseFor,
+    ) -> Task<Message> {
+        self.browsing = Some(Browse { dir, purpose });
+        self.overlay = None;
+        let task = self.open_overlay(OverlayKind::VaultFolder);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.new_folders = purpose != BrowseFor::ImportFile;
+            overlay.refresh();
+        }
+        task
+    }
+
     pub(super) fn overlay_move(&mut self, delta: isize) {
         if let Some(overlay) = &mut self.overlay {
             overlay.move_selection(delta);
@@ -1174,6 +1350,37 @@ impl Samar {
                 let path = path.clone();
                 self.merge_into(&path);
                 Task::none()
+            }
+            Some(Target::OpenFolder(path)) => {
+                let new = self
+                    .browsing
+                    .take()
+                    .is_some_and(|browse| browse.purpose == BrowseFor::NewVault);
+                self.update(if new {
+                    Message::CreateVault(path.clone())
+                } else {
+                    Message::OpenVault(path.clone())
+                })
+            }
+            Some(Target::BrowseFolder(path)) => self.browse_folder(path.clone()),
+            Some(Target::PickFile(path)) => {
+                self.browsing = None;
+                self.update(Message::Import(super::importer::ImportMessage::Picked(
+                    Some(path.clone()),
+                )))
+            }
+            Some(Target::CreateFolder(name)) => {
+                let Some(dir) = self.browsing.as_ref().map(|browse| browse.dir.join(name)) else {
+                    return Task::none();
+                };
+                if let Err(error) = std::fs::create_dir(&dir) {
+                    self.notice = Some(format!(
+                        "Složku se nepodařilo založit: {}",
+                        samar_core::io_message(&error)
+                    ));
+                    return Task::none();
+                }
+                self.browse_folder(dir)
             }
             Some(Target::CanvasCard(path)) => {
                 let path = path.clone();
@@ -1299,13 +1506,40 @@ impl Samar {
         let total = overlay.results.len();
         if total > VISIBLE {
             let end = (start + VISIBLE).min(total);
-            list = list.push(
-                container(self.label(
-                    format!("{}–{end} z {total} · kolečkem nebo šipkami dál", start + 1),
-                    colors.muted,
-                ))
-                .padding([2, 8]),
-            );
+            if self.mobile.compact() {
+                // Na dotykovém displeji kolečko ani šipky nejsou: listuje se po stránkách.
+                let page = isize::try_from(VISIBLE).unwrap_or(isize::MAX);
+                let turn = |label: &'static str, on: bool, rows: isize| -> Element<'a, Message> {
+                    let color = if on { colors.accent } else { colors.muted };
+                    let item = container(self.label(label, color)).padding([6, 12]);
+                    if on {
+                        mouse_area(item)
+                            .on_press(Message::OverlayScroll(rows))
+                            .into()
+                    } else {
+                        item.into()
+                    }
+                };
+                list = list.push(
+                    row![
+                        container(
+                            self.label(format!("{}–{end} z {total}", start + 1), colors.muted)
+                        )
+                        .padding([6, 8]),
+                        turn("Předchozí", start > 0, -page),
+                        turn("Další", end < total, page),
+                    ]
+                    .spacing(8),
+                );
+            } else {
+                list = list.push(
+                    container(self.label(
+                        format!("{}–{end} z {total} · kolečkem nebo šipkami dál", start + 1),
+                        colors.muted,
+                    ))
+                    .padding([2, 8]),
+                );
+            }
         }
 
         // Z fulltextu jde rovnou nahradit dotaz ve všech poznámkách.
@@ -1447,7 +1681,11 @@ mod tests {
                 | Target::MoveInto(emoji)
                 | Target::CanvasCard(emoji)
                 | Target::CreateNote(emoji) => emoji.clone(),
-                Target::Snapshot(file) => file.display().to_string(),
+                Target::Snapshot(file)
+                | Target::OpenFolder(file)
+                | Target::BrowseFolder(file)
+                | Target::PickFile(file) => file.display().to_string(),
+                Target::CreateFolder(name) => name.clone(),
                 Target::Split(at) => format!("{at:?}"),
             })
             .collect()
@@ -1595,5 +1833,36 @@ mod tests {
             assert!(!command.label().is_empty());
             let _ = command.message();
         }
+    }
+    #[test]
+    fn folder_browser_lists_visible_folders_and_the_way_up() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["beta", "Alfa", ".skryta"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        std::fs::write(dir.path().join("soubor.md"), "x").unwrap();
+        std::fs::write(dir.path().join("data.CSV"), "a,b").unwrap();
+        let entries = folder_entries(dir.path(), BrowseFor::OpenVault);
+        let labels: Vec<&str> = entries.iter().map(|entry| entry.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "✓ Otevřít tuto složku jako vault",
+                "↑ O úroveň výš",
+                "Alfa/",
+                "beta/"
+            ]
+        );
+        assert!(matches!(&entries[0].target, Target::OpenFolder(path) if path == dir.path()));
+        assert!(matches!(&entries[2].target, Target::BrowseFolder(path) if path.ends_with("Alfa")));
+        assert_eq!(
+            folder_entries(dir.path(), BrowseFor::NewVault)[0].label,
+            "✓ Založit vault v této složce"
+        );
+        // Výběr souboru: bez potvrzení složky, jen soubory se známou příponou.
+        let files = folder_entries(dir.path(), BrowseFor::ImportFile);
+        let labels: Vec<&str> = files.iter().map(|entry| entry.label.as_str()).collect();
+        assert_eq!(labels, ["↑ O úroveň výš", "Alfa/", "beta/", "data.CSV"]);
+        assert!(matches!(&files[3].target, Target::PickFile(_)));
     }
 }

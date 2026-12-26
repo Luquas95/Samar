@@ -183,19 +183,16 @@ impl Samar {
                 Message::CreateVault(path),
             ));
         }
-        // Výběr složky dialogem na Androidu není (`dialogs::pick_folder` vrací `None`).
-        if crate::dialogs::HAS_FOLDER_PICKER {
-            actions.push((
-                "Vytvořit vault jinde…",
-                "Vyber prázdnou složku, Samar do ní přidá uvítací poznámku.".into(),
-                Message::PickNewVault,
-            ));
-            actions.push((
-                "Otevřít existující složku…",
-                "Složka s poznámkami .md, například vault z Obsidianu.".into(),
-                Message::PickVault,
-            ));
-        }
+        actions.push((
+            "Vytvořit vault jinde…",
+            "Vyber prázdnou složku, Samar do ní přidá uvítací poznámku.".into(),
+            Message::PickNewVault,
+        ));
+        actions.push((
+            "Otevřít existující složku…",
+            "Složka s poznámkami .md, například vault z Obsidianu.".into(),
+            Message::PickVault,
+        ));
         if let Some(path) = samar_core::onboarding::sample_vault_path() {
             actions.push((
                 "Prohlédnout ukázkový vault",

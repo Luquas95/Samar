@@ -1,11 +1,8 @@
-//! Systémové dialogy pro výběr složky a souboru. Na Androidu zatím nejsou (nemá je `rfd`;
-//! přístup k souborům přes SAF přijde později, ADR 0041), tam vrací `None`.
+//! Systémové dialogy pro výběr složky a souboru přes `rfd`. Na Androidu nejsou: složka i soubor
+//! se tam vybírají procházením úložiště přímo v aplikaci (kořen dává [`storage_root`]) a ukládá
+//! se do sdílené složky bez dialogu.
 
 use std::path::PathBuf;
-
-/// Jde na téhle platformě vybrat složku dialogem? Na Androidu `pick_folder` vrací vždy `None`,
-/// proto se tam akce „Otevřít složku…“ nenabízejí.
-pub(crate) const HAS_FOLDER_PICKER: bool = !cfg!(target_os = "android");
 
 #[cfg(not(target_os = "android"))]
 pub(crate) async fn pick_folder(title: &str) -> Option<PathBuf> {
@@ -104,6 +101,8 @@ mod tests {
     }
 }
 
+/// Na Androidu se složka i soubor vybírají procházením přímo v aplikaci (viz [`storage_root`]):
+/// systémový výběr vrací adresu dokumentu, ne cestu, a na některých zařízeních nenabídne nic.
 #[cfg(target_os = "android")]
 pub(crate) async fn pick_folder(_title: &str) -> Option<PathBuf> {
     None
@@ -115,6 +114,23 @@ pub(crate) async fn pick_file(
     _filter: &str,
     _extensions: &[&str],
 ) -> Option<PathBuf> {
+    None
+}
+
+/// Kořen sdíleného úložiště, když k němu aplikace má přístup; jinak o přístup požádá a vrátí
+/// `None`. Mimo Android vždy `None` (vybírá systémový dialog).
+#[cfg(target_os = "android")]
+pub(crate) async fn storage_root() -> Option<PathBuf> {
+    // Volání do aktivity jde přes JNI, proto mimo vlákno rozhraní.
+    let (sender, receiver) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(crate::system::storage_root());
+    });
+    receiver.await.ok().flatten()
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) async fn storage_root() -> Option<PathBuf> {
     None
 }
 

@@ -105,9 +105,11 @@ platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-ice
 Dnešní Android je stejná aplikace jako desktop, jen s dotykovým ovládáním (ADR 0039, 0041,
 0042). Oproti desktopu:
 
-- vault je jen v úložišti aplikace; výběr jiné složky („Otevřít jinou složku…“) se pod stromem
-  ani v paletě nenabízí, SAF chybí;
-- export, tisk, kopírování jako HTML a import JSON/CSV nefungují (chybí dialog souborů);
+- výchozí vault je v úložišti aplikace; jinou složku („Otevřít jinou složku…“) vybereš
+  procházením sdíleného úložiště přímo v aplikaci, systémový dialog tam není. Vault ve sdílené
+  složce potřebuje oprávnění „Přístup ke všem souborům“, aplikace o ně při prvním výběru požádá;
+- export se ukládá bez dialogu do složky `Download/Samar`, tisk uloží PDF tamtéž; soubor pro
+  import JSON/CSV se vybírá stejným procházením; kopírování jako HTML nefunguje;
 - vložení obrázku ze schránky a přetažení souboru nejsou;
 - klíčenka není, hesla synchronizace zůstávají v `config.toml` aplikace;
 - smazané soubory jdou do `.samar/trash` (koš systému tam není);
