@@ -27,6 +27,16 @@ impl Samar {
     }
 
     /// Start bez argumentu: otevře poslední existující vault, je-li obnova zapnutá.
+    /// Jde po startu otevřít naposledy otevřený vault?
+    pub(super) fn has_last_vault(&self) -> bool {
+        self.restore_enabled()
+            && self
+                .recent
+                .paths()
+                .first()
+                .is_some_and(|path| path.is_dir())
+    }
+
     pub(super) fn open_last_vault(&mut self) -> Task<Message> {
         if !self.restore_enabled() {
             return Task::none();

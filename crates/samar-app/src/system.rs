@@ -261,11 +261,68 @@ fn spawn_open(target: &std::ffi::OsStr) -> Result<std::process::Child, String> {
         .map_err(|e| format!("Nejde spustit {program}: {}", samar_core::io_message(&e)))
 }
 
+/// Android: kořen sdíleného úložiště; bez přístupu k němu aktivita o přístup požádá a vrátí se
+/// `None`. Volat mimo hlavní vlákno.
+#[cfg(target_os = "android")]
+pub(crate) fn storage_root() -> Option<std::path::PathBuf> {
+    android::storage_root()
+        .ok()
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 /// Android: adresa se otevře přes `Intent.ACTION_VIEW` (prohlížeč, pošta, telefon…), bez `unsafe`.
 #[cfg(target_os = "android")]
 mod android {
-    use jni::objects::JValue;
+    use jni::objects::{JClassLoader, JString, JValue};
+    use jni::refs::LoaderContext;
     use jni::{JavaVM, jni_sig, jni_str};
+
+    /// Zavolá `SamarActivity.storageRoot()`. Třídu aplikace je nutné načíst přes její zavaděč,
+    /// nativní vlákno ji jinak nenajde.
+    pub(super) fn storage_root() -> Result<String, String> {
+        let vm = JavaVM::singleton().map_err(|e| e.to_string())?;
+        vm.attach_current_thread(|env| -> jni::errors::Result<String> {
+            let result = (|| {
+                let app = env
+                    .call_static_method(
+                        jni_str!("android/app/ActivityThread"),
+                        jni_str!("currentApplication"),
+                        jni_sig!("()Landroid/app/Application;"),
+                        &[],
+                    )?
+                    .l()?;
+                let loader = env
+                    .call_method(
+                        &app,
+                        jni_str!("getClassLoader"),
+                        jni_sig!("()Ljava/lang/ClassLoader;"),
+                        &[],
+                    )?
+                    .l()?;
+                let loader = env.cast_local::<JClassLoader>(loader)?;
+                let class = LoaderContext::Loader(&loader).load_class(
+                    env,
+                    jni_str!("io.github.luquas95.samar.SamarActivity"),
+                    true,
+                )?;
+                let path = env
+                    .call_static_method(
+                        &class,
+                        jni_str!("storageRoot"),
+                        jni_sig!("()Ljava/lang/String;"),
+                        &[],
+                    )?
+                    .l()?;
+                env.cast_local::<JString>(path)?.try_to_string(env)
+            })();
+            if env.exception_check() {
+                env.exception_clear();
+            }
+            result
+        })
+        .map_err(|e| e.to_string())
+    }
 
     /// `Intent.FLAG_ACTIVITY_NEW_TASK`: aktivitu spouští kontext aplikace, ne aktivita.
     const NEW_TASK: i32 = 0x1000_0000;

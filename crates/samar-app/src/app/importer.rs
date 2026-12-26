@@ -93,6 +93,12 @@ impl Samar {
                 dialog.file = file;
                 dialog.records = None;
             }
+            // Na Androidu se soubor vybírá procházením úložiště přímo v aplikaci.
+            ImportMessage::Browse if cfg!(target_os = "android") => {
+                return Task::perform(crate::dialogs::storage_root(), |root| {
+                    Message::BrowseStorage(root, super::palette::BrowseFor::ImportFile)
+                });
+            }
             ImportMessage::Browse => {
                 return Task::perform(pick_file(), |p| Message::Import(ImportMessage::Picked(p)));
             }

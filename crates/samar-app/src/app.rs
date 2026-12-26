@@ -171,6 +171,9 @@ pub(crate) enum Message {
     /// Dialog pro výběr složky nového vaultu.
     PickNewVault,
     NewVaultPicked(Option<PathBuf>),
+    /// Kořen sdíleného úložiště pro výběr složky nebo souboru procházením (Android); `None` =
+    /// bez přístupu k úložišti.
+    BrowseStorage(Option<PathBuf>, palette::BrowseFor),
     /// Rozbalí ukázkový vault do datové složky a otevře ho.
     OpenSampleVault,
     /// Okno ztratilo fokus nebo aplikace odešla do pozadí (Android): rozpracované úpravy
@@ -595,6 +598,8 @@ pub(crate) struct Samar {
     pub(crate) menu_at: iced::Point,
     /// Položka stromu, pro kterou se v paletě vybírá cílová složka („Přesunout do…“).
     pub(crate) moving: Option<String>,
+    /// Procházená složka při výběru vaultu bez systémového dialogu (Android).
+    pub(crate) browsing: Option<palette::Browse>,
     /// Kontextové menu editoru (pravé tlačítko, dlouhý stisk).
     pub(crate) editor_menu: Option<editor_menu::EditorMenu>,
     pub(crate) prompt: Option<Prompt>,
@@ -692,7 +697,10 @@ impl Samar {
         // poslední vault (UX-01).
         let argument = std::env::args_os()
             .nth(1)
-            .or_else(|| std::env::var_os("SAMAR_VAULT").filter(|path| !path.is_empty()));
+            .or_else(|| std::env::var_os("SAMAR_VAULT").filter(|path| !path.is_empty()))
+            // Android: vault v úložišti aplikace je jen výchozí; vybral-li uživatel jiný,
+            // otevře se po startu ten.
+            .filter(|_| !(cfg!(target_os = "android") && app.has_last_vault()));
         let task = match argument {
             Some(arg) => app.open_from_argument(Path::new(&arg)),
             None => app.open_last_vault(),
@@ -770,6 +778,7 @@ impl Samar {
             line_width: None,
             menu_at: iced::Point::ORIGIN,
             moving: None,
+            browsing: None,
             editor_menu: None,
             prompt: None,
             rescue_offered: std::collections::BTreeSet::new(),
@@ -1142,6 +1151,20 @@ impl Samar {
             }
             Message::ThemeReloaded(theme) => self.apply_theme(theme),
             Message::Look(message) => return self.look_message(message),
+            Message::PickVault if cfg!(target_os = "android") => {
+                return Task::perform(crate::dialogs::storage_root(), |root| {
+                    Message::BrowseStorage(root, palette::BrowseFor::OpenVault)
+                });
+            }
+            Message::PickNewVault if cfg!(target_os = "android") => {
+                return Task::perform(crate::dialogs::storage_root(), |root| {
+                    Message::BrowseStorage(root, palette::BrowseFor::NewVault)
+                });
+            }
+            Message::BrowseStorage(Some(root), purpose) => {
+                return self.start_browsing(root, purpose);
+            }
+            Message::BrowseStorage(None, _) => {}
             Message::PickVault => {
                 return Task::perform(pick_folder(), Message::VaultPicked);
             }

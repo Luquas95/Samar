@@ -420,9 +420,14 @@ Dnešní verze pro Android (zkušební, v Icedu) je stejná aplikace s dotykový
 lišta, šuplíky se stromem a pravým panelem (švihnutí), editační lišta nad klávesnicí (pevných
 14 tlačítek včetně schránky), dlouhý stisk vybere slovo. Oproti desktopu:
 
-- vault je jen v úložišti aplikace (s poznámkou `Vítej.md`); uvítací obrazovka ani výběr jiné
-  složky tam nejsou, „Otevřít jinou složku…“ se pod stromem ani v paletě nenabízí;
-- export, tisk, kopírování jako HTML a import JSON/CSV nefungují;
+- výchozí vault je v úložišti aplikace (s poznámkou `Vítej.md`). Jiný otevřete příkazem „Otevřít
+  jinou složku…“ (paleta nebo nabídka pod stromem): aplikace ukáže složky sdíleného úložiště,
+  klepnutím do složky vstoupíte, položkou „Otevřít tuto složku jako vault“ ji potvrdíte; napsáním
+  jména založíte novou složku. Poprvé aplikace požádá o oprávnění „Přístup ke všem souborům“, po
+  jeho zapnutí volbu zopakujte. Naposledy otevřený vault se po spuštění otevře znovu;
+- export se ukládá bez dialogu do složky `Download/Samar` (obsazené jméno dostane číslo), tisk
+  tam uloží PDF; soubor pro import JSON/CSV vyberete stejným procházením úložiště; kopírování
+  jako HTML nefunguje;
 - vložení obrázku ze schránky a přetažení souboru nejsou, náhled odkazu (najetí myší) a kontrola
   pravopisu také ne;
 - smazané poznámky jdou do `.samar/trash` ve vaultu, hesla synchronizace zůstávají v `config.toml`

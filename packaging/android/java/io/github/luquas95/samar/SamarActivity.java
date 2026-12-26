@@ -1,7 +1,15 @@
 package io.github.luquas95.samar;
 
+import android.Manifest;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.Settings;
 import android.view.KeyEvent;
+import android.widget.Toast;
 import androidx.core.view.WindowCompat;
 import com.google.androidgamesdk.GameActivity;
 
@@ -14,12 +22,86 @@ import com.google.androidgamesdk.GameActivity;
  *
  * <p>Navigační klávesy (šipky, Home, End, Page Up/Down) jdou rovnou do aplikace. GameTextInput by
  * jimi posouval kurzor jen ve svém bufferu a kurzor v editoru by stál.
+ *
+ * <p>Úložiště: {@link #storageRoot} vrátí kořen sdíleného úložiště, složky a soubory pak aplikace
+ * prochází sama. Jádro pracuje s cestami, proto vault ve sdílené složce potřebuje přístup ke všem
+ * souborům (stejně jako aplikace v Kotlinu).
  */
 public class SamarActivity extends GameActivity {
+    private static final int REQUEST_LEGACY_STORAGE = 4103;
+
+    private static volatile SamarActivity instance;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
+        instance = this;
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (instance == this) {
+            instance = null;
+        }
+        super.onDestroy();
+    }
+
+    /**
+     * Vrátí kořen sdíleného úložiště. Bez přístupu k němu o přístup požádá a vrátí prázdný text.
+     * Volá nativní kód mimo hlavní vlákno.
+     */
+    public static String storageRoot() {
+        final SamarActivity activity = instance;
+        if (activity == null) {
+            return "";
+        }
+        if (activity.hasStorageAccess()) {
+            return Environment.getExternalStorageDirectory().getAbsolutePath();
+        }
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    activity.requestStorageAccess();
+                } catch (RuntimeException e) {
+                    activity.say("Nastavení přístupu k souborům se nepodařilo otevřít.");
+                }
+            }
+        });
+        return "";
+    }
+
+    private boolean hasStorageAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return Environment.isExternalStorageManager();
+        }
+        return checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestStorageAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            say("Povol Samaru přístup ke všem souborům a pak volbu zopakuj.");
+            Uri self = Uri.parse("package:" + getPackageName());
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, self));
+            } catch (RuntimeException e) {
+                startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+            }
+        } else {
+            say("Povol Samaru přístup k úložišti a pak volbu zopakuj.");
+            requestPermissions(
+                    new String[] {
+                        Manifest.permission.READ_EXTERNAL_STORAGE,
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    },
+                    REQUEST_LEGACY_STORAGE);
+        }
+    }
+
+    private void say(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
     @Override
