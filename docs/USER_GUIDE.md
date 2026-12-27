@@ -360,7 +360,7 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
   `jira` má, nebo že žádná poznámka otevřená není (ostatní poznámky načtou bloky znovu při
   otevření). Když Jira dotaz odmítne (chyba v JQL, neexistující úkol), blok ukáže její důvod.
 - **Import médií:** tab „Média“, hledání seriálů, filmů, alb a her (`media-import.network`).
-- **Synchronizace (WebDAV/Nextcloud):** `[sync] url`, `user`, `password`; „Synchronizovat vault
+- **Synchronizace (WebDAV):** `[sync] url`, `user`, `password`; „Synchronizovat vault
   (WebDAV) teď“ nebo po minutách (`sync.interval`). První běh ukáže plán a víc mazání najednou
   čeká na potvrzení. Konflikty se slučují po řádcích, jinak vznikne kopie „(konflikt …)“; obsah jde
   šifrovat. Hesla se ukládají do systémové klíčenky (`secret-tool`), bez klíčenky zůstanou

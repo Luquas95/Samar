@@ -66,7 +66,7 @@ platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-ice
 | Excalidraw | kreslení, čte `.excalidraw.md` | **základ**: chybí změna barev a stylů, ruční vzhled a obrázky |
 | Claudian (realclaudian) | panel s Claude Code, vault jako pracovní adresář | **základ**: každý prompt běží zvlášť, konverzace nenavazuje |
 | Jira Issue | modul `jira`: blok `jira` (`key:` nebo `jql:`), přihlášení jen v globálním nastavení | **náhrada**; ověřeno proti zkušebnímu serveru, se skutečnou Jirou neověřeno |
-| Remotely Save | modul `sync`: synchronizace WebDAV (Nextcloud) | **náhrada**; ověřeno proti Nextcloudu v kontejneru, ne proti produkčnímu serveru |
+| Remotely Save | modul `sync`: synchronizace WebDAV | **náhrada**; ověřeno proti Nextcloudu v kontejneru, ne proti produkčnímu serveru |
 
 ## Nainstalované, zatím vypnuté pluginy (také v plánu)
 

@@ -659,7 +659,7 @@ pub fn sync_settings() -> Vec<Setting> {
         text(
             "sync.url",
             "Adresa WebDAV",
-            "Složka na serveru, např. https://cloud.example.com/remote.php/dav/files/jan/Vault. Platí jen v globálním nastavení, ne v config.toml vaultu.",
+            "Složka na serveru, např. https://dav.example.com/poznamky. Platí jen v globálním nastavení, ne v config.toml vaultu.",
         ),
         text(
             "sync.user",
@@ -668,7 +668,7 @@ pub fn sync_settings() -> Vec<Setting> {
         ),
         text(
             "sync.password",
-            "Heslo (u Nextcloudu heslo aplikace)",
+            "Heslo",
             "Uloží se do systémové klíčenky (Secret Service), bez ní do globálního config.toml. Pole se nevypisuje. Jen globální nastavení.",
         ),
         Setting {
