@@ -60,7 +60,8 @@ ukáže je jako kód.
   editoru a pravý panel.
 - **Editační lišta** pod taby: vrátit, znovu, tučně, kurzíva, nadpis, odrážka, úkol, odkaz, kód
   a tabulka. Lišta stojí pořád na svém místě; když nejde psát do poznámky (klávesnice je ve
-  stromu nebo v panelu, otevřený je pohled), jsou tlačítka jen tlumená a nereagují. Obě lišty i plovoucí lišta nad výběrem jdou vypnout v Nastavení → Všechny moduly.
+  stromu nebo v panelu, otevřený je pohled), jsou tlačítka jen tlumená a nereagují. Obě lišty i plovoucí
+  lišta nad výběrem jdou vypnout v Nastavení → Lišty a panely.
 - **Panely:** levý `Ctrl+Shift+B`, pravý `Ctrl+Shift+R`; rozdělení vpravo a dolů a zavření panelu
   jsou v liště a v paletě.
 - **Plocha Domů** (ikona Domů, `Ctrl+T`): datum, souhrn dne, hledání, nová poznámka a widgety
@@ -73,7 +74,7 @@ ukáže je jako kód.
   velikost změníte za roh, křížek ho odebere, nabídka vpravo přidá další; „Vrátit výchozí“
   a „Hotovo“ jsou v pruhu nahoře. Rozložení se ukládá do `.samar/dashboards/home.toml` ve vaultu
   (jde upravit i ručně, viz ADR 0058); další plochy založí „Nová plocha“. **Při spuštění otevřít**
-  (Nastavení → Plocha Domů, nebo dole v nabídce „Přidat widget“): plochu Domů, poslední poznámku,
+  (Nastavení → Obecné, nebo dole v nabídce „Přidat widget“): plochu Domů, poslední poznámku,
   dnešní denní poznámku nebo vybranou poznámku (u „Vybranou…“ se pod volbou napíše, kterou);
   taby z minula se obnoví a zvolená stránka se otevře nad nimi.
 - **Nová poznámka** `Ctrl+N` nebo „+“ v hlavičce stromu: název se zadá v dialogu uprostřed okna
@@ -139,7 +140,7 @@ ukáže je jako kód.
 - Strom ukazuje i obrázky, zvuk a video; klik je otevře v systému.
 - **Ikony a barvy** souborů a složek: „Ikona a barva…“ v kontextovém menu (`.samar/tree.toml`).
 - **Poznámky složek** (modul): klik na složku otevře `Složka/Složka.md` (nebo `Složka.md` vedle ní,
-  volba „Poznámky složek“ v Nastavení); „Poznámka složky“ v menu složky ji založí.
+  Nastavení → Poznámky a šablony → Poznámky složek); „Poznámka složky“ v menu složky ji založí.
 - **Záložky:** „Záložka: přidat nebo odebrat u otevřené poznámky“ (paleta) nebo menu stromu.
   Záložky jsou nad stromem (`.samar/bookmarks.toml`).
 - Smazání jde do koše systému. Kde koš systému není (vault na připojené vzdálené složce), přesune se soubor do `.samar/trash` ve vaultu. Hláška „Smazáno: …“ má tlačítko „Zpět“, které soubor vrátí. „Smazané a historie“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
@@ -182,7 +183,7 @@ ukáže je jako kód.
   vedle odkazu. Našeptávač `[[` se otevře jen při psaní, ne po kliknutí. Odkaz na poznámku,
   která neexistuje, je tlumený.
 - **Náhled odkazu** (modul): po podržení myši nad odkazem se ukáže začátek cíle; prodleva je
-  v Nastavení → Náhled odkazu.
+  v Nastavení → Lišty a panely → Náhled odkazu.
 - **Emoji** (modul): `:` a část anglického názvu nabídne emoji (`:smile` → 😄; vypíná volba
   „Doplňovat po dvojtečce“, `[formatting] emoji-completion = false`), okno „Vložit emoji…“
   `Ctrl+Shift+J`.
@@ -213,7 +214,7 @@ ukáže je jako kód.
   restartu.
 - **Kontrola pravopisu** (modul): neznámá slova jsou podtržená, návrhy a „Přidat do slovníku“
   jsou v kontextovém menu. Čeština a angličtina jsou přibalené a fungují hned, bez dalšího
-  programu; jazyky jsou v Nastavení → Kontrola pravopisu (výchozí `cs_CZ, en_US`). Další jazyk
+  programu; jazyky jsou v Nastavení → Psaní a úpravy → Kontrola pravopisu (výchozí `cs_CZ, en_US`). Další jazyk
   přidáš tak, že soubory slovníku ve formátu Hunspellu (např. `de_DE.aff` a `de_DE.dic`) vložíš do
   `~/.local/share/samar/dictionaries` a jeho jméno připíšeš k jazykům; použijí se i slovníky
   nainstalované v systému (`/usr/share/hunspell`). Vlastní slova jsou v `.samar/slovnik.txt`.
@@ -306,14 +307,14 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
   MD030, MD032), mezery a tabulátory (MD009, MD010, MD027), prázdné řádky (MD012, MD022, MD031,
   MD058, MD047), nadpisy (MD018–MD021, MD023), zvýraznění, kód a odkazy v řádku (MD037–MD039,
   MD049, MD050) a holé adresy (MD034, `<https://…>`). Každé pravidlo jde vypnout v Nastavení →
-  Linter (u volby je kód pravidla). Frontmatter, bloky kódu, matematika, komentáře `%%…%%`, HTML,
+  Psaní a úpravy → Linter (u volby je kód pravidla). Frontmatter, bloky kódu, matematika, komentáře `%%…%%`, HTML,
   wikilinky, callouty, tagy (`#tag` na začátku řádku není nadpis), úkoly a ID bloků zůstanou.
   Pravidla, která markdownlint opravit neumí (úrovně nadpisů MD001, délka řádku MD013, jeden
   nadpis 1. úrovně MD025…), linter nehlásí. Zalomení řádku (dvě mezery na konci) zůstane.
   Kresby Excalidraw (`.excalidraw.md`) a nástěnky Kanban (`kanban-plugin` ve frontmatteru) linter
   nemění vůbec: jejich formát drží plugin Obsidianu.
 - **Historie verzí:** „Historie verzí: obnovit…“. Verze vznikají při ukládání (interval, stáří
-  a strop velikosti v Nastavení → Historie verzí).
+  a strop velikosti v Nastavení → Poznámky a šablony → Historie verzí).
 - **Smazané a historie** (paleta): co je v koši z tohoto vaultu, jde obnovit nebo smazat natrvalo,
   „Vysypat…“ po potvrzení smaže vše. Smazanou poznámku jde obnovit i z historie verzí a u verzí
   poznámky ukázat rozdíl proti aktuálnímu textu. Rozdíl je nahoře v pohledu a ukazuje jen změněné
@@ -367,14 +368,29 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 
 ## Nastavení a zkratky
 
-- **Nastavení** (`Ctrl+,`) generuje UI ze schématu voleb; každý zapnutý modul s volbami má svou
-  sekci. Moduly jde vypnout v sekci Moduly nebo v paletě. Vypnutí modulu, na kterém závisí jiný
+- **Nastavení** otevře i zavře `Ctrl+,`; zpět do poznámek vede i tlačítko „‹ Zpět do poznámek“
+  vlevo nahoře, křížek vpravo nahoře a `Esc` (ten nejdřív zavře otevřený seznam a vymaže hledání).
+  Vlevo jsou oddíly aplikace (Obecné, Vzhled, Editor, Soubory a vault, Zkratky, Seznamy, O aplikaci)
+  a skupiny modulů: Úkoly a čas, Poznámky a šablony, Psaní a úpravy, Lišty a panely, Bloky
+  a skripty, Kresby, dokumenty a graf, Propojení a přenos. Ikona Moduly v levém panelu otevře
+  první skupinu.
+- **Ukládání:** přepínače a výběry platí hned. Text a číslo se uloží Enterem, přechodem jinam nebo
+  zavřením Nastavení; neplatná hodnota se neuloží, Nastavení zůstane otevřené a ukáže u ní chybu.
+- **Hledání v Nastavení** nerozlišuje diakritiku a velikost písmen a slova hledá v libovolném
+  pořadí. Najde volby (i vypnutých modulů), moduly, oddíly a zkratky; volba jde změnit přímo ve
+  výsledku.
+- **Moduly:** každý má na stránce skupiny řádek s přepínačem; klik na název modulu rozbalí jeho
+  volby. Moduly jde vypnout i v paletě. Volby vypnutého modulu jsou zašedlé a použijí se po jeho
+  zapnutí. Vypnutí modulu, na kterém závisí jiný
   zapnutý modul (např. Úkoly → Pohledy na úkoly a Čas), si vyžádá potvrzení a vypne i závislé.
   S vypnutým modulem Tabulky jsou tabulky prostý text: bez mřížky, Tab a Enter odsadí a zalomí
   řádek a tabulka z tabulkového procesoru se vloží jako text s tabulátory.
   Strom, záložky, koš, záchranné kopie a přílohy jsou jádro a vypnout nejdou.
 - Dvě vrstvy: **globální** (`~/.config/samar/config.toml`, platí všude) a **vault** (`.samar/config.toml`).
-  Volby, které spouští programy, sahají na síť nebo obsahují hesla, berou jen globální vrstvu.
+  Kterou vrstvu Nastavení ukazuje a mění, určuje přepínač „Upravuji: Tento vault | Všechny vaulty“
+  v hlavičce. V pohledu „Všechny vaulty“ je u volby, kterou si vault přepsal, jeho vlastní hodnota;
+  „Použít společné“ ji ve vaultu odebere. Téma a zapnutí modulů patří vždy vaultu. Volby, které
+  spouští programy, sahají na síť nebo obsahují hesla, berou jen globální vrstvu.
 - **Zkratky** se mění v sekci Zkratky nebo v `[keys]` (název akce = zkratka, např.
   `graph-view = "Ctrl+Shift+G"`, prázdný text akci odpojí). V sekci Zkratky jde zkratku nahrát:
   „Nahrát“ a stisk kombinace, `Esc` nahrávání zruší, `Backspace` akci odpojí. `F1` ukáže přehled všech zkratek.
@@ -415,7 +431,7 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
   prvních 8 MiB. Graf pojmenovává uzly názvem souboru jako strom.
 - Poznámka se neuloží: stavový řádek ukáže důvod (konflikt s diskem, práva).
 - Kontrola pravopisu nic nepodtrhává: pro některý ze zvolených jazyků chybí slovník
-  (Nastavení → Kontrola pravopisu), nebo je modul vypnutý.
+  (Nastavení → Psaní a úpravy → Kontrola pravopisu), nebo je modul vypnutý.
 - Hlášení a nápady: issues na GitHubu (`Luquas95/Samar`).
 
 ## Android
@@ -448,4 +464,4 @@ pole ho filtruje); klepnutí na tag v poznámce otevře rovnou záložku Tagy s 
 tagu a dotaz začínající `#` nabídne nad výsledky řádek „Zobrazit tag“. Widget Graf ukazuje okolí zvolené poznámky (bez výběru naposledy otevřené) jako na
 počítači; klepnutím na uzel poznámku otevřete. Táhnout uzly ani graf přibližovat na Androidu
 nejde. „Při spuštění
-otevřít“ (Nastavení → Plocha Domů) platí i na Androidu.
+otevřít“ (na počítači Nastavení → Obecné) platí i na Androidu.

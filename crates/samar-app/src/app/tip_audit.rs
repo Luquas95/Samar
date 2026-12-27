@@ -17,7 +17,7 @@ use samar_core::dashboard::KINDS;
 use samar_core::settings::{Kind, Value};
 
 use super::home::HomeMessage;
-use super::settings::{ALL_MODULES, SAMAR_SECTIONS, SettingsMessage};
+use super::settings::{SAMAR_SECTIONS, Scope, SettingsMessage};
 use super::settings_view::OPTION_CONTROL;
 use super::tests::{app, vault_dir};
 use super::{Message, Samar, palette};
@@ -227,8 +227,8 @@ fn every_settings_control_has_a_tip_in_every_section() {
         )));
     }
     let mut sections: Vec<&'static str> = SAMAR_SECTIONS.iter().map(|(id, ..)| *id).collect();
+    // Oddíl modulu otevře jeho skupinu a modul rozbalí; na konci jsou rozbalené všechny.
     sections.extend(app.modules.manifests().map(|m| m.id));
-    sections.push(ALL_MODULES);
     let mut controls = 0;
     for section in sections {
         let _ = app.update(Message::Settings(SettingsMessage::Section(section)));
@@ -237,8 +237,20 @@ fn every_settings_control_has_a_tip_in_every_section() {
     }
     // Kontrola opravdu prošla volby (značka obalu prvku se nevytratila).
     assert!(controls > 20, "{controls}");
-    let _ = app.update(Message::Settings(SettingsMessage::Search("barva".into())));
-    assert_all_tipped(&app, "hledání v Nastavení");
+    // Pohled „Všechny vaulty“ a stránka s vypnutými moduly.
+    let _ = app.update(Message::Settings(SettingsMessage::Module(
+        super::modules::GRAPH,
+        false,
+    )));
+    let _ = app.update(Message::Settings(SettingsMessage::Scope(Scope::Global)));
+    for page in app.nav_order() {
+        let _ = app.update(Message::Settings(SettingsMessage::Section(page)));
+        assert_all_tipped(&app, &format!("Nastavení všech vaultů → {page}"));
+    }
+    for query in ["barva", "graf", "hledat", "nic takového"] {
+        let _ = app.update(Message::Settings(SettingsMessage::Search(query.into())));
+        assert_all_tipped(&app, &format!("hledání „{query}“ v Nastavení"));
+    }
 }
 
 /// Počet ovládacích prvků voleb na obrazovce.

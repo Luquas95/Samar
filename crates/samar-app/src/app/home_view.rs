@@ -1854,7 +1854,7 @@ impl Samar {
         self.with_tip(pressable, tip)
     }
 
-    /// Segmenty „Při spuštění otevřít“ (stejná volba jako v Nastavení → Plocha Domů).
+    /// Segmenty „Při spuštění otevřít“ (stejná volba jako v Nastavení → Obecné).
     fn startup_choice(&self) -> Element<'_, Message> {
         let current = self
             .workspace

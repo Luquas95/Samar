@@ -5,6 +5,7 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
+use iced::advanced::widget::operation::{Operation, Outcome};
 use iced::{Point, Settings, Size};
 use iced_test::Simulator;
 use iced_test::selector::{Candidate, Target};
@@ -181,22 +182,23 @@ fn palette_search_and_a_setting_written_to_config() {
     click(&mut app, "Nastavení");
     assert!(app.settings.is_some());
 
-    // Se skrytým panelem nemá Nastavení navigaci, jen tlačítko, které panel ukáže (#306).
-    if !app.side_panel_shown(super::Area::LeftPanel) {
-        assert!(!shows(&app, "Plocha Domů"));
-        let _ = app.update(Message::ToggleSidePanel(super::Area::LeftPanel));
-    }
-    assert!(shows(&app, "Plocha Domů"));
+    // Navigace i odchod jsou vidět i se skrytým levým panelem.
+    assert!(!app.side_panel_shown(super::Area::LeftPanel));
+    assert!(shows(&app, "Soubory a vault") && shows(&app, "‹ Zpět do poznámek"));
 
-    // Přepínač volby (vpravo v jejím řádku) se zapíše do konfigurace vaultu.
+    // Klik na název modulu rozbalí jeho volby; přepínač volby (vpravo v jejím řádku) se zapíše
+    // do konfigurace vaultu.
+    let description = "Při dokončení úkolu doplnit ✅ s dnešním datem.";
+    click(&mut app, "Úkoly a čas");
+    assert!(!shows(&app, description));
     click(&mut app, "Úkoly");
     with_ui(&mut app, |ui| {
-        let description = "Při dokončení úkolu doplnit ✅ s dnešním datem.";
         let found = ui.find(text(description)).expect("popis volby v Nastavení");
         let bounds = found.visible_bounds().expect("viditelný popis");
-        // Sloupec voleb (i s okraji 32 px) začíná za navigací a je nejvýš 820 px široký;
-        // přepínač je u pravého okraje obsahu, svisle uprostřed řádku.
-        let nav = bounds.x - 32.0;
+        // Sloupec voleb (i s okraji 32 px) začíná za navigací a je nejvýš 820 px široký; volby
+        // modulu jsou zleva odsazené. Přepínač je u pravého okraje obsahu, svisle
+        // uprostřed řádku.
+        let nav = bounds.x - 32.0 - super::settings_view::OPTION_INDENT;
         let right = nav + (WINDOW.width - nav).min(820.0) - 32.0;
         ui.point_at(Point::new(right - 17.0, bounds.y + 2.0));
         let _ = ui.simulate(iced_test::simulator::click());
@@ -294,7 +296,7 @@ fn settings_in(section: &'static str) -> (tempfile::TempDir, Samar) {
 
 #[test]
 fn every_setting_has_a_row_in_its_settings_section() {
-    use super::settings::{SAMAR_SECTIONS, core_schema};
+    use super::settings::core_schema;
     let (_dir, mut app) = settings_in("general");
     // Všechny moduly zapnuté: každá volba jádra i modulu musí mít řádek ve svém oddílu.
     let ids: Vec<&'static str> = app.modules.manifests().map(|m| m.id).collect();
@@ -311,10 +313,9 @@ fn every_setting_has_a_row_in_its_settings_section() {
     assert!(schema.len() > 60, "{}", schema.len());
     for setting in &schema {
         let section = setting.section;
-        let in_nav = SAMAR_SECTIONS.iter().any(|(id, _, _)| *id == section)
-            || app.nav_modules().iter().any(|(id, _)| *id == section);
+        let page = app.page_of(section);
         assert!(
-            in_nav,
+            page.is_some_and(|page| app.nav_order().contains(&page)),
             "oddíl {section} volby {} není v navigaci",
             setting.key
         );
@@ -337,7 +338,7 @@ fn search_finds_by_label_description_and_key_and_leads_to_the_setting() {
     };
     for (query, key, section) in [
         ("velikost písma", "theme.font.size", "appearance"),
-        ("tabulátor", "editor.indent", "editor"),
+        ("mezer vloží tab", "editor.indent", "editor"),
         ("editor.line-width", "editor.line-width", "editor"),
     ] {
         let _ = app.update(Message::Settings(SettingsMessage::Search(query.into())));
@@ -345,12 +346,19 @@ fn search_finds_by_label_description_and_key_and_leads_to_the_setting() {
         let _ = app.update(Message::Settings(SettingsMessage::SearchSubmit));
         assert_eq!(window(&app), (section, Some(key)), "{query}");
     }
-    // Modul najde hledání podle názvu; Enter otevře jeho oddíl.
+    // Modul najde hledání podle názvu; Enter otevře jeho skupinu a modul rozbalí.
     let _ = app.update(Message::Settings(SettingsMessage::Search(
         "synchronizace".into(),
     )));
     let _ = app.update(Message::Settings(SettingsMessage::SearchSubmit));
-    assert_eq!(window(&app).0, super::modules::SYNC);
+    assert_eq!(
+        window(&app),
+        (
+            samar_core::ModuleGroup::Connections.id(),
+            Some(super::modules::SYNC)
+        )
+    );
+    assert!(shows(&app, "Adresa WebDAV"));
 }
 
 #[test]
@@ -368,33 +376,349 @@ fn reset_returns_a_changed_setting_to_its_default() {
 }
 
 #[test]
-fn a_module_section_switches_the_module_and_counts_it() {
+fn a_module_group_switches_its_modules_and_counts_them() {
     let (_dir, mut app) = settings_in(super::modules::GRAPH);
-    let total = app.modules.manifests().count();
-    let on = |app: &Samar| {
-        app.modules
-            .manifests()
-            .filter(|m| app.modules.is_enabled(m.id))
-            .count()
-    };
-    let before = on(&app);
-    assert!(shows(&app, &format!("MODULY · {before} Z {total} ZAPNUTO")));
-    assert!(shows(&app, "Modul zapnutý"));
+    let group = samar_core::ModuleGroup::Documents;
+    let total = app.modules.manifests().filter(|m| m.group == group).count();
+    // Vše zapnuté: počet v navigaci není.
+    assert!(!shows(&app, &format!("{total}/{total}")));
+    let hint = "Zapni modul, aby se volby použily.";
+    assert!(shows(&app, "Popisky uzlů") && !shows(&app, hint));
     let _ = app.update(Message::Settings(SettingsMessage::Module(
         super::modules::GRAPH,
         false,
     )));
     assert!(!app.module_on(super::modules::GRAPH));
-    assert!(shows(&app, "Volby modulu se ukážou po jeho zapnutí."));
+    assert!(shows(&app, &format!("{}/{total}", total - 1)));
+    // Volby vypnutého modulu zůstanou vidět s vysvětlením.
+    assert!(shows(&app, "Popisky uzlů") && shows(&app, hint));
+}
+
+#[test]
+fn every_module_has_its_row_on_exactly_one_page() {
+    let (_dir, mut app) = settings_in("general");
+    let modules: Vec<_> = app.modules.manifests().map(|m| (m.name, m.group)).collect();
+    for group in samar_core::ModuleGroup::ALL {
+        let _ = app.update(Message::Settings(SettingsMessage::Section(group.id())));
+        for (name, home) in &modules {
+            // Některé názvy modulů mají i jiné prvky (plocha pod Nastavením), proto se hlídá
+            // jen přítomnost na vlastní stránce.
+            if *home == group {
+                assert!(
+                    shows(&app, name),
+                    "{name} chybí na stránce {}",
+                    group.name()
+                );
+            }
+        }
+    }
+    // Zpětné apostrofy z popisů se nevypisují.
+    let _ = app.update(Message::Settings(SettingsMessage::Section(
+        samar_core::ModuleGroup::Blocks.id(),
+    )));
     assert!(shows(
         &app,
-        &format!("MODULY · {} Z {total} ZAPNUTO", before - 1)
+        "Blok timeline vykreslí osu událostí (- [2004-02-04] Událost)."
     ));
-    // Přehled všech modulů má každý modul z registru.
-    let _ = app.update(Message::Settings(SettingsMessage::Section("modules")));
-    for name in ["Graf", "Kalendář", "Šablony"] {
-        assert!(shows(&app, name), "{name}");
+}
+
+#[test]
+fn settings_can_be_left_by_mouse_even_with_the_left_panel_hidden() {
+    let (_dir, mut app) = settings_in("general");
+    let _ = app.update(Message::ToggleSidePanel(super::Area::LeftPanel));
+    assert!(!app.side_panel_shown(super::Area::LeftPanel));
+    click(&mut app, "‹ Zpět do poznámek");
+    assert!(app.settings.is_none());
+    // Panel zůstal, jak byl.
+    assert!(!app.side_panel_shown(super::Area::LeftPanel));
+}
+
+/// Stisk klávesy, jak ho pošle předplatné okna.
+fn press(app: &mut Samar, key: iced::keyboard::Key, ctrl: bool, handled: bool) {
+    let _ = app.update(Message::KeyPressed {
+        key,
+        modifiers: if ctrl {
+            iced::keyboard::Modifiers::CTRL
+        } else {
+            iced::keyboard::Modifiers::empty()
+        },
+        handled,
+    });
+}
+
+const ESCAPE: iced::keyboard::Key = iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape);
+
+fn comma() -> iced::keyboard::Key {
+    iced::keyboard::Key::Character(",".into())
+}
+
+#[test]
+fn ctrl_comma_opens_and_closes_settings_and_remembers_the_page() {
+    let (dir, mut app) = settings_in("editor");
+    press(&mut app, comma(), true, false);
+    assert!(app.settings.is_none());
+    press(&mut app, comma(), true, false);
+    assert_eq!(app.settings.as_ref().map(|w| w.section), Some("editor"));
+    // Textové pole vloží znak zkratky do hodnoty dřív, než dorazí zkratka: neuloží se.
+    let draft =
+        |value: &str| Message::Settings(SettingsMessage::Draft("index.exclude", value.to_owned()));
+    let _ = app.update(draft("Archiv"));
+    let _ = app.update(draft("Archiv,"));
+    press(&mut app, comma(), true, true);
+    assert!(app.settings.is_none());
+    let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
+    assert!(config.contains("exclude = \"Archiv\""), "{config}");
+}
+
+#[test]
+fn escape_closes_a_list_then_clears_the_search_then_closes_settings() {
+    let (_dir, mut app) = settings_in("files");
+    let _ = app.update(Message::Settings(SettingsMessage::Search("odkaz".into())));
+    let _ = app.update(Message::Settings(SettingsMessage::Menu(true)));
+    press(&mut app, ESCAPE, false, true);
+    let window = app.settings.as_ref().expect("Nastavení");
+    assert_eq!((window.search.as_str(), window.menu_epoch), ("odkaz", 1));
+    // Esc zpracuje i pole hledání (pustí klávesnici), proto `handled`.
+    press(&mut app, ESCAPE, false, true);
+    let window = app.settings.as_ref().expect("Nastavení");
+    assert_eq!((window.search.as_str(), window.section), ("", "files"));
+    press(&mut app, ESCAPE, false, false);
+    assert!(app.settings.is_none());
+}
+
+/// Okno, které si mezi překresleními pamatuje stav prvků (posun, otevřený seznam) jako skutečné.
+struct Live {
+    cache: Option<iced_test::runtime::user_interface::Cache>,
+    renderer: iced::Renderer,
+}
+
+impl Live {
+    fn new() -> Self {
+        use iced_test::core::renderer::Headless;
+        let renderer =
+            iced_test::futures::futures::executor::block_on(<iced::Renderer as Headless>::new(
+                iced::Font::with_name("Fira Sans"),
+                iced::Pixels(16.0),
+                None,
+            ))
+            .expect("vykreslování bez okna");
+        Self {
+            cache: Some(iced_test::runtime::user_interface::Cache::default()),
+            renderer,
+        }
     }
+
+    /// Klik na bod okna; vydané zprávy zpracuje aplikace a vrátí se.
+    fn click(&mut self, app: &mut Samar, at: Point) -> Vec<Message> {
+        let mut messages: Vec<Message> = Vec::new();
+        let mut ui = iced_test::runtime::UserInterface::build(
+            app.view(),
+            WINDOW,
+            self.cache.take().unwrap_or_default(),
+            &mut self.renderer,
+        );
+        let events: Vec<iced::Event> = iced_test::simulator::click().collect();
+        let _ = ui.update(
+            &events,
+            iced::mouse::Cursor::Available(at),
+            &mut self.renderer,
+            &mut iced_test::core::clipboard::Null,
+            &mut messages,
+        );
+        self.cache = Some(ui.into_cache());
+        for message in messages.clone() {
+            let _ = app.update(message);
+        }
+        messages
+    }
+
+    /// Provede operaci nad prvky (posun) i s těmi, které na ni navazují.
+    fn operate(&mut self, app: &Samar, operation: impl Operation<()> + 'static) {
+        let mut ui = iced_test::runtime::UserInterface::build(
+            app.view(),
+            WINDOW,
+            self.cache.take().unwrap_or_default(),
+            &mut self.renderer,
+        );
+        let mut next: Option<Box<dyn Operation<()>>> = Some(Box::new(operation));
+        while let Some(mut operation) = next.take() {
+            ui.operate(&self.renderer, operation.as_mut());
+            if let Outcome::Chain(chained) = operation.finish() {
+                next = Some(chained);
+            }
+        }
+        self.cache = Some(ui.into_cache());
+    }
+
+    /// Poloha textu v okně po posunu; `None` = text není vidět.
+    fn visible(&mut self, app: &Samar, label: &str) -> Option<iced::Rectangle> {
+        use iced_test::selector::Selector;
+        let mut ui = iced_test::runtime::UserInterface::build(
+            app.view(),
+            WINDOW,
+            self.cache.take().unwrap_or_default(),
+            &mut self.renderer,
+        );
+        let mut find = text(label).find();
+        ui.operate(
+            &self.renderer,
+            &mut iced::advanced::widget::operation::black_box(&mut find),
+        );
+        let found = match find.finish() {
+            Outcome::Some(target) => target.and_then(|target| target.visible_bounds()),
+            _ => None,
+        };
+        self.cache = Some(ui.into_cache());
+        found
+    }
+}
+
+#[test]
+fn escape_really_closes_an_open_choice_list() {
+    let (_dir, mut app) = settings_in("files");
+    let mut live = Live::new();
+    let label = live.visible(&app, "Nové poznámky").expect("volba");
+    // Rozbalovací seznam je u pravého okraje sloupce (nejvýš 820 px s okraji 32 px).
+    let left = label.x - 32.0;
+    let at = Point::new(
+        left + (WINDOW.width - left).min(820.0) - 32.0 - 12.0,
+        label.y + 20.0,
+    );
+    let menu = |messages: &[Message]| {
+        messages.iter().find_map(|message| match message {
+            Message::Settings(SettingsMessage::Menu(open)) => Some(*open),
+            _ => None,
+        })
+    };
+    assert_eq!(menu(&live.click(&mut app, at)), Some(true));
+    press(&mut app, ESCAPE, false, false);
+    assert!(app.settings.is_some(), "Esc zavírá nejdřív seznam");
+    // Seznam je zavřený: další klik ho znovu otevře (otevřený by zavřel).
+    assert_eq!(menu(&live.click(&mut app, at)), Some(true));
+}
+
+#[test]
+fn a_new_page_starts_at_the_top_and_a_jump_scrolls_to_the_row() {
+    use super::settings::{ScrollTarget, ScrollToFocus, settings_body_id};
+    let (_dir, mut app) = settings_in("general");
+    let scroll = |app: &Samar| app.settings.as_ref().and_then(|w| w.scroll);
+    app.settings_message(SettingsMessage::Section("files"));
+    assert_eq!(scroll(&app), Some(ScrollTarget::Top));
+
+    // Skok na poslední volbu modulu ho rozbalí a řádek dostane do okna nahoru.
+    let mut live = Live::new();
+    let label = "Vlastnost s časem úpravy";
+    app.settings_message(SettingsMessage::Goto("linter.modified-property"));
+    assert_eq!(scroll(&app), Some(ScrollTarget::Focus));
+    assert!(
+        app.settings_memory
+            .expanded
+            .contains(super::modules::LINTER)
+    );
+    assert!(live.visible(&app, label).is_none());
+    live.operate(&app, ScrollToFocus::default());
+    let row = live.visible(&app, label).expect("řádek volby je vidět");
+    assert!(row.y > 60.0 && row.y < WINDOW.height, "{row:?}");
+
+    // Posun by na další stránce zůstal; `Top` ho vynuluje.
+    let first = "Úkoly a čas";
+    app.settings_message(SettingsMessage::Section(super::modules::TASKS));
+    app.settings_message(SettingsMessage::Section(first_group()));
+    assert_eq!(scroll(&app), Some(ScrollTarget::Top));
+    live.operate(
+        &app,
+        iced::advanced::widget::operation::scrollable::scroll_to(
+            settings_body_id(),
+            iced::advanced::widget::operation::scrollable::AbsoluteOffset {
+                x: Some(0.0),
+                y: Some(0.0),
+            },
+        ),
+    );
+    assert!(live.visible(&app, first).is_some());
+    assert!(live.visible(&app, "Datum dokončení").is_some());
+}
+
+fn first_group() -> &'static str {
+    samar_core::ModuleGroup::Tasks.id()
+}
+
+#[test]
+fn an_unfinished_value_is_saved_on_leaving_and_an_invalid_one_stops_it() {
+    let (dir, mut app) = settings_in("files");
+    let config = || fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap_or_default();
+    let send = |app: &mut Samar, message| {
+        let _ = app.update(Message::Settings(message));
+    };
+    let draft = |key, value: &str| SettingsMessage::Draft(key, value.to_owned());
+    // Změna stránky.
+    send(&mut app, draft("attachments.folder", "Obrázky"));
+    assert!(!config().contains("Obrázky"));
+    send(&mut app, SettingsMessage::Section("editor"));
+    assert!(config().contains("folder = \"Obrázky\""), "{}", config());
+    // Přechod do jiného pole.
+    send(&mut app, draft("editor.indent", "4"));
+    send(&mut app, draft("editor.line-width", "7"));
+    assert!(config().contains("indent = 4"), "{}", config());
+    assert!(!config().contains("line-width"), "{}", config());
+    // Ztráta klávesnice po kliku jinam.
+    send(&mut app, draft("editor.line-width", "700"));
+    send(&mut app, SettingsMessage::Blur("editor.line-width"));
+    assert!(config().contains("line-width = 700"), "{}", config());
+    // Neplatná hodnota: Nastavení zůstane otevřené a ukáže ji i s chybou.
+    send(&mut app, draft("editor.indent", "nula"));
+    send(&mut app, SettingsMessage::Search("tema".into()));
+    send(&mut app, SettingsMessage::Close);
+    let window = app.settings.as_ref().expect("zavření se zastavilo");
+    assert_eq!(
+        (window.section, window.focus),
+        ("editor", Some("editor.indent"))
+    );
+    assert!(shows(&app, "„nula“ není celé číslo"));
+    send(&mut app, SettingsMessage::Section("files"));
+    assert_eq!(app.settings.as_ref().map(|w| w.section), Some("editor"));
+    // Zahození změny odchod uvolní a uložená hodnota zůstane.
+    click(&mut app, "Zahodit změnu");
+    send(&mut app, draft("editor.line-width", "800"));
+    send(&mut app, SettingsMessage::Close);
+    assert!(app.settings.is_none());
+    assert!(config().contains("indent = 4") && config().contains("line-width = 800"));
+}
+
+#[test]
+fn an_enter_in_an_untouched_field_keeps_its_value() {
+    let (dir, mut app) = settings_in("files");
+    let send = |app: &mut Samar, message| {
+        let _ = app.update(Message::Settings(message));
+    };
+    send(
+        &mut app,
+        SettingsMessage::Draft("attachments.folder", "Obrázky".into()),
+    );
+    send(&mut app, SettingsMessage::Commit("attachments.folder"));
+    send(&mut app, SettingsMessage::Commit("attachments.folder"));
+    send(&mut app, SettingsMessage::KeyCommit("find"));
+    let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
+    assert!(
+        config.contains("Obrázky") && !config.contains("find"),
+        "{config}"
+    );
+}
+
+#[test]
+fn a_narrow_window_goes_back_step_by_step() {
+    let (_dir, mut app) = settings_in("editor");
+    let size = Size::new(400.0, 800.0);
+    let _ = app.update(Message::WindowSized(size));
+    let sees = |app: &Samar, label: &str| {
+        let mut ui = Simulator::with_size(Settings::default(), size, app.view());
+        ui.find(text(label)).is_ok()
+    };
+    assert!(sees(&app, "‹ Oddíly") && !sees(&app, "‹ Zpět do poznámek"));
+    press(&mut app, ESCAPE, false, false);
+    assert!(sees(&app, "‹ Zpět do poznámek") && !sees(&app, "‹ Oddíly"));
+    press(&mut app, ESCAPE, false, false);
+    assert!(app.settings.is_none());
 }
 
 #[test]

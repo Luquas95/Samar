@@ -51,7 +51,7 @@ pub use fuzzy::{Match, fold_text, fuzzy_match, rank};
 pub use keymap::{Keymap, Shortcut};
 pub use module::{
     BUILTIN as BUILTIN_MODULES, Builtin, CommandSpec, Manifest, Module, ModuleCtx, ModuleEvent,
-    Registry, Toggle, builtin_manifest, ids as module_ids, manifest_registry,
+    ModuleGroup, Registry, Toggle, builtin_manifest, ids as module_ids, manifest_registry,
 };
 pub use path_list::PathList;
 pub use property_types::PropertyTypes;

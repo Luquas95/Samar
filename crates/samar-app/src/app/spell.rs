@@ -364,7 +364,7 @@ fn missing(language: &str) -> String {
     };
     format!(
         "Slovník {language} chybí. Samar má přibalenou češtinu (cs_CZ) a angličtinu \
-         (en_US).{place}{change} jazyky v Nastavení → Kontrola pravopisu."
+         (en_US).{place}{change} jazyky v Nastavení → Psaní a úpravy → Kontrola pravopisu."
     )
 }
 

@@ -151,8 +151,7 @@ impl Samar {
         let Some(workspace) = &self.workspace else {
             return false;
         };
-        // Nastavení zakryje celé okno: sekce pod ním (Domů, hledání v panelu) nejsou vidět,
-        // svítí jen ozubené kolo Nastavení dole.
+        // Nastavení zakryje celé okno: sekce pod ním (Domů, hledání v panelu) nejsou vidět.
         if self.settings.is_some() {
             return false;
         }
@@ -836,7 +835,11 @@ mod tests {
         let _ = app.update(Message::Look(LookMessage::Section(Section::Home)));
         assert!(app.section_active(Section::Home));
         let _ = app.update(Message::Look(LookMessage::Section(Section::Modules)));
-        assert!(app.settings.is_some());
+        // Ikona Moduly otevře Nastavení na první skupině modulů.
+        assert_eq!(
+            app.settings.as_ref().map(|window| window.section),
+            Some(samar_core::ModuleGroup::ALL[0].id())
+        );
     }
 
     #[test]

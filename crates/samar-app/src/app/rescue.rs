@@ -148,6 +148,8 @@ impl Samar {
         if matches!(self.prompt, Some(Prompt::ConfirmClose)) {
             return Task::none();
         }
+        // Rozepsaná pole otevřeného Nastavení; neplatná hodnota konec aplikace nezdrží.
+        self.flush_drafts(None);
         if self.save() != Saved::No {
             set_slot(None);
             return iced::exit();
