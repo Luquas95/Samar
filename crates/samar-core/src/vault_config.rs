@@ -672,6 +672,9 @@ pub struct VaultConfig {
     /// Kam se zakládají nové poznámky: `[new-notes] location = "root"`, `folder = "Inbox"`.
     #[serde(default, rename = "new-notes")]
     new_notes: NewNotesSection,
+    /// Soubory: `[files] delete-to = "trash"`, `"vault"` nebo `"direct"`.
+    #[serde(default)]
+    files: FilesSection,
     /// Přílohy: `[attachments] folder = "Přílohy"` (tvar jako v Obsidianu, viz `attachments`).
     #[serde(default)]
     attachments: AttachmentsSection,
@@ -685,6 +688,14 @@ pub struct VaultConfig {
 struct IndexSection {
     #[serde(default)]
     exclude: Option<toml::Value>,
+}
+
+/// Sekce `[files]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct FilesSection {
+    /// `trash` (koš systému, výchozí), `vault` (koš ve vaultu), `direct` (smazat přímo).
+    #[serde(default, rename = "delete-to")]
+    delete_to: Option<String>,
 }
 
 /// Sekce `[attachments]`.
@@ -872,6 +883,15 @@ impl VaultConfig {
             obsidian.new_file_location.as_deref(),
             obsidian.new_file_folder.as_deref(),
         )
+    }
+
+    /// Kam se maže (`[files] delete-to`). Chybějící nebo neznámá hodnota = koš systému.
+    pub fn delete_mode(&self) -> crate::DeleteMode {
+        match self.files.delete_to.as_deref().map(str::trim) {
+            Some("vault") => crate::DeleteMode::Vault,
+            Some("direct") => crate::DeleteMode::Direct,
+            _ => crate::DeleteMode::Trash,
+        }
     }
 
     /// Mají tagy vlastní barvy podle názvu? (`[formatting] colored-tags`, výchozí ano.)
@@ -1528,6 +1548,21 @@ mod tests {
             parse("[new-notes]\nlocation = \"folder\"\nfolder = \"../ven\"").new_note_location(),
             NewNoteLocation::Root
         );
+    }
+
+    #[test]
+    fn files_are_deleted_where_the_setting_says() {
+        use crate::DeleteMode;
+        let parse = |text: &str| -> VaultConfig { toml::from_str(text).expect("platné TOML") };
+        for (text, mode) in [
+            ("", DeleteMode::Trash),
+            ("[files]\ndelete-to = \"trash\"", DeleteMode::Trash),
+            ("[files]\ndelete-to = \"jinam\"", DeleteMode::Trash),
+            ("[files]\ndelete-to = \"vault\"", DeleteMode::Vault),
+            ("[files]\ndelete-to = \"direct\"", DeleteMode::Direct),
+        ] {
+            assert_eq!(parse(text).delete_mode(), mode, "{text}");
+        }
     }
 
     #[test]

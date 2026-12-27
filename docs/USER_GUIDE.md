@@ -144,6 +144,13 @@ ukáže je jako kód.
 - **Záložky:** „Záložka: přidat nebo odebrat u otevřené poznámky“ (paleta) nebo menu stromu.
   Záložky jsou nad stromem (`.samar/bookmarks.toml`).
 - Smazání jde do koše systému. Kde koš systému není (vault na připojené vzdálené složce), přesune se soubor do `.samar/trash` ve vaultu. Hláška „Smazáno: …“ má tlačítko „Zpět“, které soubor vrátí. „Smazané a historie“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
+- Kam se maže, určuje Nastavení → Soubory a vault → **Mazání** (`[files] delete-to`):
+  - „Koš systému“ (`"trash"`, výchozí): popsáno výše, včetně zálohy v `.samar/trash`;
+  - „Koš ve vaultu (.samar/trash)“ (`"vault"`): vždy do vaultu, koš systému se nezkouší. „Zpět“
+    i „Smazané a historie“ fungují stejně;
+  - „Smazat přímo (koš serveru)“ (`"direct"`): bez koše Samaru a bez „Zpět“. Je pro vault na
+    připojené složce cloudu (např. Nextcloud), kde smazaný soubor skončí v koši serveru a obnovuje
+    se tam. Na běžném disku je to smazání natrvalo. Historie verzí zůstává.
 
 ## Psaní
 
@@ -450,7 +457,7 @@ lišta, šuplíky se stromem a pravým panelem (švihnutí), editační lišta n
   jako HTML nefunguje;
 - vložení obrázku ze schránky a přetažení souboru nejsou, náhled odkazu (najetí myší) také ne;
 - kontrola pravopisu funguje jako na počítači; návrhy jsou v nabídce po dlouhém stisku slova;
-- smazané poznámky jdou do `.samar/trash` ve vaultu, hesla synchronizace zůstávají v `config.toml`
+- smazané poznámky jdou do `.samar/trash` ve vaultu (s volbou „Smazat přímo“ se smažou rovnou), hesla synchronizace zůstávají v `config.toml`
   aplikace (klíčenka chybí);
 - rozepsané slovo z klávesnice (preedit) není v editoru vidět, dokud se nepotvrdí.
 

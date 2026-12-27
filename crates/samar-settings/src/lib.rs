@@ -109,6 +109,13 @@ const NEW_NOTE_LOCATIONS: &[(&str, &str)] = &[
     ("folder", "Pevná složka"),
 ];
 
+/// Kam Samar maže (`[files] delete-to`).
+const DELETE_TARGETS: &[(&str, &str)] = &[
+    ("trash", "Koš systému"),
+    ("vault", "Koš ve vaultu (.samar/trash)"),
+    ("direct", "Smazat přímo (koš serveru)"),
+];
+
 /// Stahování obrázků z internetu (`![](https://…)`); výchozí vypnuto, jen v globálním nastavení.
 pub fn images_network_setting() -> Setting {
     Setting {
@@ -209,6 +216,14 @@ pub fn core_schema() -> Vec<Setting> {
             description: "Kam se ukládá obrázek ze schránky a soubor přetažený do poznámky. „/“ = kořen vaultu, „./“ = složka poznámky, „./Obrázky“ = její podsložka, jinak cesta od kořene. Prázdné = podle Obsidianu (.obsidian/app.json), jinak „Přílohy“.",
             kind: Kind::Text,
             default: Value::Text(String::new()),
+        },
+        Setting {
+            key: "files.delete-to",
+            section: "files",
+            label: "Mazání",
+            description: "Kam jde smazaná poznámka, soubor nebo složka. Když koš systému není, použije se koš ve vaultu. „Smazat přímo“ je pro vault na připojené složce cloudu (např. Nextcloud), kde smazaný soubor skončí v koši serveru. Na běžném disku je to smazání natrvalo.",
+            kind: Kind::Choice(DELETE_TARGETS),
+            default: Value::Text("trash".to_owned()),
         },
         Setting {
             key: "editor.indent",

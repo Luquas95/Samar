@@ -180,9 +180,11 @@ pub fn rename(
     Ok(RenameResult { updated })
 }
 
-/// `trashEntry()`: přesune soubor nebo složku do koše (na Androidu `.samar/trash` ve vaultu).
+/// `trashEntry()`: smaže soubor nebo složku podle `[files] delete-to`: do koše (na Androidu
+/// `.samar/trash` ve vaultu), nebo přímo.
 pub fn trash(state: &VaultState, path: &str) -> FfiResult<()> {
-    state.vault.trash(path)?;
+    let mode = lock(&state.config).config.delete_mode();
+    state.vault.delete(path, mode)?;
     lock(&state.sessions).retain(|open, _| moved_path(open, path, path).is_none());
     let _ = lock(&state.index).sync(&state.vault, &|_| {});
     Ok(())
@@ -258,6 +260,28 @@ mod tests {
         let error = rename(&vault.state, "a.md", "e.md", true).expect_err("změněno");
         assert_eq!(error.code, ErrorCode::Changed);
         assert_eq!(vault.read("a.md"), "A");
+    }
+
+    #[test]
+    fn deleting_follows_the_vault_setting() {
+        let vault = TestVault::new(&[("a.md", "A"), ("Složka/b.md", "B"), ("c.md", "C")]);
+        let set = |value: &str| {
+            let value = serde_json::json!(value);
+            crate::api::settings::write_setting(&vault.state, "vault", "files.delete-to", &value)
+                .expect("zápis");
+        };
+        set("direct");
+        trash(&vault.state, "a.md").expect("smazání");
+        trash(&vault.state, "Složka").expect("smazání složky");
+        assert!(!vault.path("a.md").exists());
+        assert!(!vault.path("Složka").exists());
+        assert!(vault.path("c.md").exists());
+        assert!(!vault.path(".samar/trash").exists());
+
+        set("vault");
+        trash(&vault.state, "c.md").expect("smazání do koše vaultu");
+        assert!(!vault.path("c.md").exists());
+        assert_eq!(vault.read(".samar/trash/c.md"), "C");
     }
 
     #[test]

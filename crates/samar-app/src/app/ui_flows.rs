@@ -171,6 +171,70 @@ fn new_note_rename_with_links_and_delete() {
 }
 
 #[test]
+fn deleting_directly_has_its_own_texts_and_no_undo() {
+    let (dir, mut app) = open_vault_and_note(
+        &[
+            ("a.md", "A"),
+            ("b.md", "B"),
+            ("Složka/c.md", "C"),
+            (".samar/config.toml", "[files]\ndelete-to = \"direct\"\n"),
+        ],
+        "b",
+    );
+    for (path, label) in [("a.md", "a"), ("Složka", "Složka")] {
+        let _ = app.update(Message::ContextMenu(path.into()));
+        assert!(!shows(&app, "Smazat (do koše) (Delete)"));
+        click(&mut app, "Smazat (Delete)");
+        assert!(shows(&app, &format!("Smazat „{path}“?")));
+        assert!(shows(
+            &app,
+            "Koš Samaru se nepoužije, smazané odloží jen server, pokud to umí."
+        ));
+        click(&mut app, "Smazat (Enter)");
+        assert!(!dir.path().join(path).exists());
+        assert!(!shows(&app, label));
+        assert_eq!(app.message(), format!("Smazáno: {path}"));
+        assert!(!shows(&app, "Zpět"));
+    }
+    assert!(!dir.path().join(".samar/trash").exists());
+    assert!(dir.path().join("b.md").is_file());
+}
+
+#[test]
+fn deleting_to_the_vault_trash_can_be_undone() {
+    let (dir, mut app) = open_vault_and_note(
+        &[
+            ("a.md", "A"),
+            ("b.md", "B"),
+            (".samar/config.toml", "[files]\ndelete-to = \"vault\"\n"),
+        ],
+        "b",
+    );
+    let _ = app.update(Message::ContextMenu("a.md".into()));
+    click(&mut app, "Smazat (do koše) (Delete)");
+    assert!(shows(&app, "Smazat „a.md“ do koše?"));
+    click(&mut app, "Smazat (Enter)");
+    assert!(!dir.path().join("a.md").exists());
+    assert!(dir.path().join(".samar/trash/a.md").is_file());
+    assert_eq!(app.message(), "Smazáno: a.md");
+    click(&mut app, "Zpět");
+    assert_eq!(fs::read_to_string(dir.path().join("a.md")).unwrap(), "A");
+}
+
+#[test]
+fn deleting_goes_to_the_trash_by_default() {
+    let (_dir, mut app) = open_vault_and_note(&[("a.md", "A"), ("b.md", "B")], "b");
+    let _ = app.update(Message::ContextMenu("a.md".into()));
+    click(&mut app, "Smazat (do koše) (Delete)");
+    assert!(shows(&app, "Smazat „a.md“ do koše?"));
+    // Samotné smazání do koše zkouší `new_note_rename_with_links_and_delete`.
+    app.inform_trashed("a.md");
+    assert_eq!(app.message(), "Smazáno: a.md");
+    let undo = app.info.as_ref().and_then(|info| info.undo_trash.clone());
+    assert_eq!(undo.as_deref(), Some("a.md"));
+}
+
+#[test]
 fn palette_search_and_a_setting_written_to_config() {
     let (dir, mut app) = open_vault_and_note(&[("a.md", "slovo\n"), ("b.md", "jiné\n")], "a");
     // Paleta z tlačítka „Příkazy“ ve stavovém řádku, výběr položky klikem.
