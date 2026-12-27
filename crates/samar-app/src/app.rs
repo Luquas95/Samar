@@ -584,6 +584,8 @@ pub(crate) struct Samar {
     /// Otevřené okno Nastavení.
     pub(crate) settings: Option<settings::SettingsWindow>,
     /// Rozepsaný text seznamových voleb v okně Nastavení (sekce Seznamy).
+    /// Naposledy otevřená stránka Nastavení a rozbalené moduly.
+    settings_memory: settings::SettingsMemory,
     pub(crate) settings_blocks: BTreeMap<&'static str, iced::widget::text_editor::Content>,
     /// Globální `config.toml` (`None` v testech, aby nečetly nastavení uživatele).
     global_config: Option<PathBuf>,
@@ -772,6 +774,7 @@ impl Samar {
             time: time::TimeState::default(),
             modules: modules::registry(),
             settings: None,
+            settings_memory: settings::SettingsMemory::default(),
             settings_blocks: BTreeMap::new(),
             global_config: None,
             index_status: IndexStatus::Idle,
@@ -1267,6 +1270,7 @@ impl Samar {
                 {
                     self.pointer_released();
                 }
+                return self.settings_pointer_released();
             }
             Message::OpenTasksView => self.open_tasks_view(),
             Message::OpenGraphView => self.open_graph_view(),
@@ -1352,9 +1356,9 @@ impl Samar {
             Message::ToggleModule(toggle) => self.toggle_module(&toggle),
             Message::OpenSettings => return self.open_settings(),
             Message::SettingsSection(section) => {
-                let task = self.open_settings();
-                self.settings_message(settings::SettingsMessage::Section(section));
-                return task;
+                let open = self.open_settings();
+                let section = self.settings_update(settings::SettingsMessage::Section(section));
+                return Task::batch([open, section]);
             }
             Message::InsertLink => {
                 return iced::clipboard::read()
@@ -1813,6 +1817,14 @@ impl Samar {
         if let Some(task) = self.settings_tab(key, modifiers) {
             return task;
         }
+        // Zkratka Nastavení ho i zavře. Pole hledání nebo volby ji stihne zpracovat jako znak.
+        if self.settings.is_some()
+            && self.overlay.is_none()
+            && keys::shortcut_of(key, modifiers).and_then(|shortcut| self.keymap.action(&shortcut))
+                == Some("settings")
+        {
+            return self.settings_shortcut(handled);
+        }
         if !handled && let Some(task) = self.tree_key(key, modifiers) {
             return task;
         }
@@ -1864,7 +1876,7 @@ impl Samar {
                 Some(Message::Settings(settings::SettingsMessage::MoveSection(1)))
             }
             Key::Named(Named::Escape) if self.settings.is_some() && self.overlay.is_none() => {
-                Some(Message::Settings(settings::SettingsMessage::Close))
+                Some(Message::Settings(settings::SettingsMessage::Escape))
             }
             Key::Named(Named::Escape) if self.script_input.is_some() => {
                 Some(Message::Script(scripts::ScriptMessage::Cancel))

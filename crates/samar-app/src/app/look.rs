@@ -87,7 +87,7 @@ pub(crate) struct Look {
     theme_fade: Option<ThemeFade>,
     pub(crate) panel: Option<PanelSlide>,
     /// Poslední poměr levého a pravého panelu před skrytím (vrátí se při vysunutí).
-    left_ratio: Option<f32>,
+    pub(super) left_ratio: Option<f32>,
     right_ratio: Option<f32>,
     /// Tažný paprsek: index ikony a čas vzplanutí.
     pub(crate) beam: Option<(usize, Instant)>,
@@ -460,9 +460,9 @@ impl Samar {
 
     /// Klik na ikonu sekce v levém panelu.
     fn open_section(&mut self, section: Section) -> Task<Message> {
-        if section != Section::Modules {
-            // Z Nastavení vede řada ikon pryč: Nastavení se zavře (#306).
-            self.close_settings();
+        // Sekce je pod Nastavením, takže se zavře; neplatná hodnota v něm ho nechá otevřené.
+        if section != Section::Modules && !self.close_settings() {
+            return Task::none();
         }
         // Ikona Hledat otevřené hledání v panelu zavře a vrátí strom.
         if section == Section::Search && self.side_search_open() {
@@ -474,7 +474,7 @@ impl Samar {
             Section::Search => Message::OpenOverlay(super::palette::OverlayKind::Search),
             Section::Tasks => Message::OpenTasksView,
             Section::Graph => Message::OpenGraphView,
-            Section::Modules => Message::SettingsSection("modules"),
+            Section::Modules => Message::SettingsSection(super::settings::ALL_MODULES),
             Section::Calendar => {
                 if !self.side_panel_shown(Area::RightPanel) {
                     self.toggle_side_panel(Area::RightPanel);

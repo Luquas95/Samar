@@ -636,7 +636,10 @@ impl Samar {
             return notice("Neznámý druh souboru.".to_owned());
         };
         if !self.module_on(Self::document_module(kind)) {
-            return notice("Modul tohoto dokumentu je vypnutý (Nastavení → Moduly).".to_owned());
+            return notice(
+                "Modul tohoto dokumentu je vypnutý (Nastavení → Kresby, dokumenty a graf)."
+                    .to_owned(),
+            );
         }
         match self.docs.docs.get(path) {
             None => notice("Načítám…".to_owned()),

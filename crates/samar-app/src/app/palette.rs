@@ -1097,9 +1097,9 @@ impl Samar {
                     let hint = match workspace.template_folder_guess() {
                         Some(guess) => format!(
                             " Šablony jsou asi ve složce „{guess}“: nastav ji v Nastavení → \
-                             Šablony → Složka šablon."
+                             Poznámky a šablony → Šablony → Složka šablon."
                         ),
-                        None => " Složku jde změnit v Nastavení → Šablony → Složka šablon.".into(),
+                        None => " Složku jde změnit v Nastavení → Poznámky a šablony → Šablony → Složka šablon.".into(),
                     };
                     self.notice = Some(format!(
                         "Ve složce šablon „{folder}“ nejsou žádné šablony.{hint}"
