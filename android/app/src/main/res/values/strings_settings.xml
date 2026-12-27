@@ -137,7 +137,7 @@
     <string name="settings_sync_user">Uživatel</string>
     <string name="settings_sync_user_hint">user@user.abc</string>
     <string name="settings_sync_password">Heslo</string>
-    <string name="settings_sync_password_desc">U Nextcloudu heslo aplikace. Heslo se uloží zašifrované klíčem v úložišti klíčů Androidu, nikdy do config.toml.</string>
+    <string name="settings_sync_password_desc">Heslo se uloží zašifrované klíčem v úložišti klíčů Androidu, nikdy do config.toml.</string>
     <string name="settings_sync_allow_http">Povolit nešifrované http://</string>
     <string name="settings_sync_allow_http_desc">Jen pro server v důvěryhodné síti (např. Tailscale). Heslo i soubory pak jdou bez TLS.</string>
     <string name="settings_sync_section_encryption">Šifrování</string>
@@ -208,7 +208,7 @@
     <string name="settings_module_desc_daily_notes">Denní, týdenní a měsíční poznámky: název podle data, složka a šablona.</string>
     <string name="settings_module_desc_calendar">Obrazovka Kalendář: měsíc s denními a týdenními poznámkami a úkoly podle data.</string>
     <string name="settings_module_desc_history">Historie verzí poznámek: seznam, rozdíl proti aktuální verzi a obnova, i u smazaných poznámek.</string>
-    <string name="settings_module_desc_sync">Synchronizace vaultu přes WebDAV (např. Nextcloud), i na pozadí, volitelně šifrovaná. Nastavení: Nastavení → Synchronizace.</string>
+    <string name="settings_module_desc_sync">Synchronizace vaultu přes WebDAV, i na pozadí, volitelně šifrovaná. Nastavení: Nastavení → Synchronizace.</string>
     <string name="settings_module_desc_export">Sdílení poznámky jako text a export do HTML a PDF (nabídka Další volby v editoru).</string>
 
     <!-- Nové Nastavení (issue #306): stejné texty jako na počítači (settings_view.rs). -->

@@ -124,9 +124,7 @@ impl WebDav {
 
     fn status_error(status: u16) -> String {
         match status {
-            401 | 403 => {
-                "Server odmítl přihlášení (zkontroluj uživatele a heslo aplikace).".to_owned()
-            }
+            401 | 403 => "Server odmítl přihlášení (zkontroluj uživatele a heslo).".to_owned(),
             404 => "Server vrátil 404 (nenalezeno).".to_owned(),
             300..=399 => "Server přesměrovává (zkontroluj adresu WebDAV).".to_owned(),
             507 => "Na serveru není místo (507).".to_owned(),
