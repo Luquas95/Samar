@@ -180,10 +180,14 @@ pub fn rename(
     Ok(RenameResult { updated })
 }
 
-/// `trashEntry()`: smaže soubor nebo složku podle `[files] delete-to`: do koše (na Androidu
-/// `.samar/trash` ve vaultu), nebo přímo.
+/// `trashEntry()`: přesune soubor nebo složku do koše podle `[files] delete-to` (na Androidu
+/// je koš vždy `.samar/trash` ve vaultu). Přímé mazání tudy nejde: aplikace nad tímto API se
+/// ptá „do koše?“ a nabízí „Vrátit“, takže se i při `direct` maže do koše ve vaultu.
 pub fn trash(state: &VaultState, path: &str) -> FfiResult<()> {
-    let mode = lock(&state.config).config.delete_mode();
+    let mode = match lock(&state.config).config.delete_mode() {
+        samar_core::DeleteMode::Direct => samar_core::DeleteMode::Vault,
+        mode => mode,
+    };
     state.vault.delete(path, mode)?;
     lock(&state.sessions).retain(|open, _| moved_path(open, path, path).is_none());
     let _ = lock(&state.index).sync(&state.vault, &|_| {});
@@ -263,22 +267,23 @@ mod tests {
     }
 
     #[test]
-    fn deleting_follows_the_vault_setting() {
+    fn deleting_always_keeps_a_copy_in_a_trash() {
         let vault = TestVault::new(&[("a.md", "A"), ("Složka/b.md", "B"), ("c.md", "C")]);
-        let set = |value: &str| {
+        let set = |scope: &str, value: &str| {
             let value = serde_json::json!(value);
-            crate::api::settings::write_setting(&vault.state, "vault", "files.delete-to", &value)
+            crate::api::settings::write_setting(&vault.state, scope, "files.delete-to", &value)
                 .expect("zápis");
         };
-        set("direct");
+        // Ani zapnuté přímé mazání tudy nemaže natrvalo: aplikace slibuje koš a „Vrátit“.
+        set("global", "direct");
         trash(&vault.state, "a.md").expect("smazání");
         trash(&vault.state, "Složka").expect("smazání složky");
         assert!(!vault.path("a.md").exists());
         assert!(!vault.path("Složka").exists());
-        assert!(vault.path("c.md").exists());
-        assert!(!vault.path(".samar/trash").exists());
+        assert_eq!(vault.read(".samar/trash/a.md"), "A");
+        assert_eq!(vault.read(".samar/trash/Složka/b.md"), "B");
 
-        set("vault");
+        set("vault", "vault");
         trash(&vault.state, "c.md").expect("smazání do koše vaultu");
         assert!(!vault.path("c.md").exists());
         assert_eq!(vault.read(".samar/trash/c.md"), "C");

@@ -149,8 +149,10 @@ ukáže je jako kód.
   - „Koš ve vaultu (.samar/trash)“ (`"vault"`): vždy do vaultu, koš systému se nezkouší. „Zpět“
     i „Smazané a historie“ fungují stejně;
   - „Smazat přímo (koš serveru)“ (`"direct"`): bez koše Samaru a bez „Zpět“. Je pro vault na
-    připojené složce cloudu (např. Nextcloud), kde smazaný soubor skončí v koši serveru a obnovuje
-    se tam. Na běžném disku je to smazání natrvalo. Historie verzí zůstává.
+    připojené složce cloudu, kde smazaný soubor skončí v koši serveru a obnovuje se tam. Na
+    běžném disku je to smazání natrvalo. Historie verzí zůstává. Zapnout jde jen v rozsahu
+    „Všechny vaulty“ (hodnota `"direct"` v `config.toml` samotného vaultu se nepoužije); vault
+    si pak může vybrat některý z košů.
 
 ## Psaní
 

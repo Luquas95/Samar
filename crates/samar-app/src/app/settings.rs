@@ -977,6 +977,21 @@ impl Samar {
                 }
             }
         }
+        // Přímé mazání zapíná jen společné nastavení; ve vaultu by se hodnota nepoužila
+        // (`VaultConfig::load_layered`), tak ji tam nezapisuj a řekni, kde se zapíná.
+        if key == "files.delete-to"
+            && window.scope == Scope::Vault
+            && matches!(value, Some(Value::Text(text)) if text == "direct")
+            && !self.deletes_directly()
+        {
+            if let Some(window) = &mut self.settings {
+                window.errors.insert(
+                    key,
+                    "Přímé mazání jde zapnout jen v rozsahu „Všechny vaulty“.".to_owned(),
+                );
+            }
+            return;
+        }
         // Volby platné jen globálně se zapisují vždy do globálního souboru, ať je zvolený
         // kterýkoli cíl (do vaultu by se zapsaly zbytečně, ignorují se).
         let scope = if super::modules::global_only(key) {
@@ -1882,6 +1897,30 @@ mod tests {
         let schema = app.schema();
         let setting = schema.iter().find(|s| s.key == key).unwrap();
         app.option_state(setting, scope)
+    }
+
+    #[test]
+    fn direct_deleting_is_turned_on_only_for_all_vaults() {
+        let (dir, global, mut app) = layered("", "");
+        let direct = Value::Text("direct".to_owned());
+        app.write_setting("files.delete-to", Some(&direct));
+        let vault = dir.path().join(".samar/config.toml");
+        assert!(!fs::read_to_string(&vault).unwrap().contains("direct"));
+        assert!(!app.deletes_directly());
+        let window = app.settings.as_ref().unwrap();
+        assert!(window.errors["files.delete-to"].contains("Všechny vaulty"));
+
+        app.settings_message(SettingsMessage::Scope(Scope::Global));
+        app.write_setting("files.delete-to", Some(&direct));
+        assert!(fs::read_to_string(&global).unwrap().contains("direct"));
+        assert!(app.deletes_directly());
+        assert!(
+            !app.settings
+                .as_ref()
+                .unwrap()
+                .errors
+                .contains_key("files.delete-to")
+        );
     }
 
     #[test]

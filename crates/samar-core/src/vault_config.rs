@@ -775,6 +775,20 @@ impl VaultConfig {
             .homepage
             .map(|page| page.trim().to_owned())
             .filter(|page| !page.is_empty());
+        // Přímé mazání (bez koše) smí zapnout jen uživatel ve svém globálním nastavení. Vault
+        // (cizí nebo synchronizovaný soubor) si může vybrat jen mezi koši; jeho „direct“ se
+        // nepoužije a platí globální hodnota.
+        let global_delete = layers
+            .global
+            .get("files")
+            .and_then(|files| files.get("delete-to"))
+            .and_then(toml::Value::as_str)
+            .map(|value| value.trim().to_owned());
+        if config.delete_mode() == crate::DeleteMode::Direct
+            && global_delete.as_deref() != Some("direct")
+        {
+            config.files.delete_to = global_delete;
+        }
         (config, layers, warnings)
     }
 
@@ -1563,6 +1577,28 @@ mod tests {
         ] {
             assert_eq!(parse(text).delete_mode(), mode, "{text}");
         }
+    }
+
+    #[test]
+    fn only_the_global_settings_can_turn_on_direct_deleting() {
+        use crate::DeleteMode;
+        let load = |global: &str, local: &str| {
+            let (dir, vault) = vault_with(local);
+            let file = dir.path().join("global.toml");
+            fs::write(&file, global).expect("globální nastavení");
+            VaultConfig::load_layered(Some(&file), &vault)
+                .0
+                .delete_mode()
+        };
+        let direct = "[files]\ndelete-to = \"direct\"";
+        let local_trash = "[files]\ndelete-to = \"vault\"";
+        // Samotný vault přímé mazání nezapne, platí globální hodnota (nebo výchozí koš).
+        assert_eq!(load("", direct), DeleteMode::Trash);
+        assert_eq!(load(local_trash, direct), DeleteMode::Vault);
+        // Globální „direct“ platí a vault si smí vybrat bezpečnější koš.
+        assert_eq!(load(direct, ""), DeleteMode::Direct);
+        assert_eq!(load(direct, direct), DeleteMode::Direct);
+        assert_eq!(load(direct, local_trash), DeleteMode::Vault);
     }
 
     #[test]

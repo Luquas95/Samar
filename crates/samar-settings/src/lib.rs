@@ -221,7 +221,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "files.delete-to",
             section: "files",
             label: "Mazání",
-            description: "Kam jde smazaná poznámka, soubor nebo složka. Když koš systému není, použije se koš ve vaultu. „Smazat přímo“ je pro vault na připojené složce cloudu (např. Nextcloud), kde smazaný soubor skončí v koši serveru. Na běžném disku je to smazání natrvalo.",
+            description: "Kam jde smazaná poznámka, soubor nebo složka. Když koš systému není, použije se koš ve vaultu. „Smazat přímo“ je pro vault na připojené složce cloudu, kde smazaný soubor skončí v koši serveru; na běžném disku je to smazání natrvalo. Zapnout jde jen pro všechny vaulty, vault si pak může vybrat některý koš.",
             kind: Kind::Choice(DELETE_TARGETS),
             default: Value::Text("trash".to_owned()),
         },

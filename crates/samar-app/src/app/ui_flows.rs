@@ -172,15 +172,15 @@ fn new_note_rename_with_links_and_delete() {
 
 #[test]
 fn deleting_directly_has_its_own_texts_and_no_undo() {
-    let (dir, mut app) = open_vault_and_note(
-        &[
-            ("a.md", "A"),
-            ("b.md", "B"),
-            ("Složka/c.md", "C"),
-            (".samar/config.toml", "[files]\ndelete-to = \"direct\"\n"),
-        ],
-        "b",
-    );
+    // Přímé mazání zapíná jen společné nastavení uživatele, ne soubor ve vaultu.
+    let dir = vault_dir(&[("a.md", "A"), ("b.md", "B"), ("Složka/c.md", "C")]);
+    let global = tempfile::tempdir().unwrap();
+    let file = global.path().join("config.toml");
+    fs::write(&file, "[files]\ndelete-to = \"direct\"\n").unwrap();
+    let mut app = app();
+    app.global_config = Some(file);
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    click(&mut app, "b");
     for (path, label) in [("a.md", "a"), ("Složka", "Složka")] {
         let _ = app.update(Message::ContextMenu(path.into()));
         assert!(!shows(&app, "Smazat (do koše) (Delete)"));
@@ -198,6 +198,22 @@ fn deleting_directly_has_its_own_texts_and_no_undo() {
     }
     assert!(!dir.path().join(".samar/trash").exists());
     assert!(dir.path().join("b.md").is_file());
+}
+
+#[test]
+fn a_vault_alone_cannot_turn_on_direct_deleting() {
+    let (_dir, mut app) = open_vault_and_note(
+        &[
+            ("a.md", "A"),
+            ("b.md", "B"),
+            (".samar/config.toml", "[files]\ndelete-to = \"direct\"\n"),
+        ],
+        "b",
+    );
+    assert!(!app.deletes_directly());
+    let _ = app.update(Message::ContextMenu("a.md".into()));
+    click(&mut app, "Smazat (do koše) (Delete)");
+    assert!(shows(&app, "Smazat „a.md“ do koše?"));
 }
 
 #[test]
