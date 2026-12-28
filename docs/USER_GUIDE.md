@@ -479,4 +479,8 @@ pole ho filtruje); klepnutí na tag v poznámce otevře rovnou záložku Tagy s 
 tagu a dotaz začínající `#` nabídne nad výsledky řádek „Zobrazit tag“. Widget Graf ukazuje okolí zvolené poznámky (bez výběru naposledy otevřené) jako na
 počítači; klepnutím na uzel poznámku otevřete. Táhnout uzly ani graf přibližovat na Androidu
 nejde. „Při spuštění
-otevřít“ (na počítači Nastavení → Obecné) platí i na Androidu.
+otevřít“ (na počítači Nastavení → Obecné) platí i na Androidu. Mazání se řídí stejnou volbou
+jako na počítači (Nastavení → Soubory a vault → Mazání): do koše ve vaultu s tlačítkem „Vrátit“,
+nebo s volbou „Smazat přímo“ (jde zapnout jen pro všechny vaulty) natrvalo; aplikace na to před
+smazáním upozorní a „Vrátit“ nenabídne. Obrazovka Synchronizace má přepínač „Přenášet i nastavení
+vaultu“ (`sync.settings`, výchozí zapnuto).

@@ -62,6 +62,7 @@ object AndroidSettings {
             "new-notes.link-format",
             "new-notes.link-path",
             "attachments.folder",
+            "files.delete-to",
             "index.exclude",
             "tasks.done-date",
             "tasks.cancelled-date",

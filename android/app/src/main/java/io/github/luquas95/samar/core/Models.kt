@@ -435,6 +435,8 @@ data class SyncRequest(
     val confirmedDeletes: List<String> = emptyList(),
     val firstApproved: Boolean = false,
     val dryRun: Boolean = false,
+    /** Přenášet i nastavení vaultu (vybrané soubory a složky v `.samar`). */
+    val settings: Boolean = true,
     /** Čas do názvů kopií při konfliktu, `YYYY-MM-DD HH-MM` (viz [CoreDates.syncStamp]). */
     val now: String,
 )

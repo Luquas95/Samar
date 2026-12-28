@@ -141,6 +141,8 @@
     <string name="settings_sync_allow_http">Povolit nešifrované http://</string>
     <string name="settings_sync_allow_http_desc">Jen pro server v důvěryhodné síti (např. Tailscale). Heslo i soubory pak jdou bez TLS.</string>
     <string name="settings_sync_section_encryption">Šifrování</string>
+    <string name="settings_sync_settings">Přenášet i nastavení vaultu</string>
+    <string name="settings_sync_settings_desc">Se soubory se přenáší i nastavení vaultu: volby, vzhled, typy vlastností, šablony, plochy, záložky a slovník. Při střetu platí verze ze serveru, vaše se uloží vedle jako kopie. Skripty, koš a historie se nepřenášejí.</string>
     <string name="settings_sync_encrypt">Šifrovat obsah souborů</string>
     <string name="settings_sync_encrypt_desc">Obsah se před nahráním zašifruje heslem šifrování; názvy souborů zůstanou vidět. Všechna zařízení musí mít stejné heslo. Při jeho ztrátě nejdou soubory na serveru přečíst.</string>
     <string name="settings_sync_passphrase">Heslo šifrování (aspoň 8 znaků)</string>

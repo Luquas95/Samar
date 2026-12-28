@@ -133,7 +133,7 @@ class SyncViewModelTest {
             assertFalse(state.dirty)
             // Do config.toml jdou jen volby bez hesel.
             val keys = backend.writes.map { it.second }
-            assertEquals(listOf("sync.url", "sync.user", "sync.allow-http", "sync.encrypt", "sync.interval"), keys)
+            assertEquals(listOf("sync.url", "sync.user", "sync.allow-http", "sync.encrypt", "sync.interval", "sync.settings"), keys)
             assertTrue(backend.writes.all { it.first == ConfigScope.GLOBAL })
             assertTrue(backend.writes.none { it.third == JsonPrimitive("heslo") })
             assertEquals(configStore.config to true, control.scheduled.last())

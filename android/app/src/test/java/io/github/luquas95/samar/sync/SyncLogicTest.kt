@@ -90,6 +90,13 @@ class SyncLogicTest {
         assertEquals("tajne-heslo", request.passphrase)
         assertEquals("2026-12-17 08-30", request.now)
         assertFalse(request.dryRun)
+        assertTrue(request.settings)
+    }
+
+    @Test
+    fun settingsTransferFollowsTheSwitch() {
+        val request = buildRequest(complete.copy(settings = false), "heslo", null, SyncState(), LocalDateTime.now())
+        assertFalse(request.settings)
     }
 
     @Test

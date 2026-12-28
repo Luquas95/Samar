@@ -68,7 +68,11 @@ object SamarCore {
     /** → [RenameResult]. */
     @JvmStatic external fun renameEntry(handle: Long, from: String, to: String, updateLinks: Boolean): String
 
+    /** Smaže podle `files.delete-to`: do koše ve vaultu, nebo při `direct` přímo, bez koše. */
     @JvmStatic external fun trashEntry(handle: Long, path: String)
+
+    /** → `Boolean`: maže se přímo, bez koše Samaru (`files.delete-to = "direct"`)? */
+    @JvmStatic external fun deletesDirectly(handle: Long): String
 
     // --- Hledání ---------------------------------------------------------------------------
 

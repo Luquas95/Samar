@@ -51,6 +51,7 @@ data class SyncForm(
     val encrypt: Boolean = false,
     val intervalMinutes: Int = 0,
     val wifiOnly: Boolean = true,
+    val settings: Boolean = true,
 ) {
     fun toConfig(vaultRoot: String): SyncConfig =
         SyncConfig(
@@ -61,6 +62,7 @@ data class SyncForm(
             encrypt = encrypt,
             intervalMinutes = intervalMinutes,
             wifiOnly = wifiOnly,
+            settings = settings,
         )
 
     companion object {
@@ -72,6 +74,7 @@ data class SyncForm(
                 encrypt = config.encrypt,
                 intervalMinutes = config.intervalMinutes,
                 wifiOnly = config.wifiOnly,
+                settings = config.settings,
             )
     }
 }
@@ -143,6 +146,7 @@ fun formFromGlobal(global: JsonObject): SyncForm? {
         allowHttp = (lookup(global, "sync.allow-http") as? JsonPrimitive)?.booleanOrNull ?: false,
         encrypt = (lookup(global, "sync.encrypt") as? JsonPrimitive)?.booleanOrNull ?: false,
         intervalMinutes = nearestInterval(interval),
+        settings = (lookup(global, "sync.settings") as? JsonPrimitive)?.booleanOrNull ?: true,
     )
 }
 
@@ -297,6 +301,7 @@ class SyncViewModel(
                 "sync.allow-http" to JsonPrimitive(config.allowHttp),
                 "sync.encrypt" to JsonPrimitive(config.encrypt),
                 "sync.interval" to JsonPrimitive(config.intervalMinutes),
+                "sync.settings" to JsonPrimitive(config.settings),
             )
         return try {
             var warnings: List<String> = emptyList()

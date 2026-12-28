@@ -128,6 +128,11 @@ class FakeVault(override val root: String = "/storage/emulated/0/projekty") : Va
     /** Koš: původní cesta → smazané soubory (s textem) a složky. */
     val trashed = mutableMapOf<String, Pair<Map<String, String>, Set<String>>>()
 
+    /** Volba „Kam mazat“ = smazat přímo (bez koše). */
+    var direct = false
+
+    override suspend fun deletesDirectly(): Boolean = direct
+
     override suspend fun trash(path: String) {
         call("trash")
         if (path !in files && path !in folders) throw SamarException(ErrorCode.NOT_FOUND, "$path neexistuje.")
@@ -135,7 +140,7 @@ class FakeVault(override val root: String = "/storage/emulated/0/projekty") : Va
         val removedFolders = folders.filter { VaultPaths.isSameOrInside(it, path) }.toSet()
         removedFiles.keys.forEach { files.remove(it) }
         folders.removeAll(removedFolders)
-        trashed[path] = removedFiles to removedFolders
+        if (!direct) trashed[path] = removedFiles to removedFolders
     }
 
     override suspend fun restoreTrashed(path: String): String {
