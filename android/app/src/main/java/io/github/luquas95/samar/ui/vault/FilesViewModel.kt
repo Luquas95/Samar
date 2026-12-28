@@ -487,6 +487,23 @@ class FilesViewModel(
 
     fun showEntryMenu(entry: TreeEntry) {
         state.update { it.copy(dialog = FilesDialog.EntryMenu(entry)) }
+        refreshDeleteMode()
+    }
+
+    /**
+     * Načte znovu, jestli se maže přímo: volba se mění v Nastavení, zatímco strom zůstává
+     * otevřený, a nabídka položky podle ní volí popisek („Smazat do koše“ / „Smazat“).
+     */
+    private fun refreshDeleteMode() {
+        val current = vault ?: return
+        viewModelScope.launch {
+            try {
+                val direct = current.deletesDirectly()
+                if (vault == current) state.update { it.copy(deletesDirectly = direct) }
+            } catch (_: SamarException) {
+                // Zůstane poslední známý stav; před smazáním se volba ověří znovu.
+            }
+        }
     }
 
     fun showWarnings() {

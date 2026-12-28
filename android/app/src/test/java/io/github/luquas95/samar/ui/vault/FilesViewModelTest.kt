@@ -422,6 +422,18 @@ class FilesViewModelTest {
         }
 
     @Test
+    fun entryMenuPicksUpDeleteModeChangedInSettings() =
+        runTest {
+            val model = viewModel()
+            assertFalse(model.uiState.value.deletesDirectly)
+            vault.direct = true
+            model.showEntryMenu(model.entry("denik.md"))
+            assertTrue(model.uiState.value.deletesDirectly)
+            model.showTrash(model.entry("denik.md"))
+            assertEquals(true, (model.uiState.value.dialog as FilesDialog.ConfirmTrash).direct)
+        }
+
+    @Test
     fun deleteModeChangedWhileAskingIsShownBeforeAnythingIsDeleted() =
         runTest {
             val model = viewModel()
