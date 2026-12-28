@@ -585,7 +585,7 @@ pub(crate) struct Samar {
     pub(crate) settings: Option<settings::SettingsWindow>,
     /// Naposledy otevřená stránka Nastavení a rozbalené moduly.
     settings_memory: settings::SettingsMemory,
-    /// Rozepsaný text seznamových voleb v okně Nastavení (sekce Seznamy).
+    /// Rozepsaný text seznamových voleb v okně Nastavení (`settings::BLOCKS`).
     pub(crate) settings_blocks: BTreeMap<&'static str, iced::widget::text_editor::Content>,
     /// Globální `config.toml` (`None` v testech, aby nečetly nastavení uživatele).
     global_config: Option<PathBuf>,

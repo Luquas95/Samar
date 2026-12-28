@@ -21,8 +21,9 @@ use samar_core::ModuleGroup;
 use samar_core::settings::{Kind, Setting, Value};
 
 use super::settings::{
-    ChoiceItem, Hit, PREVIEW_SECTIONS, ResetKind, SAMAR_SECTIONS, Scope, SettingsMessage,
-    SettingsWindow, THEME_PREFIX, field_id, focus_id, scoped, search_id, settings_body_id,
+    BLOCKS, Block, ChoiceItem, Hit, PREVIEW_SECTIONS, ResetKind, SAMAR_SECTIONS, Scope,
+    SettingsMessage, SettingsWindow, THEME_PREFIX, field_id, focus_id, scoped, search_id,
+    settings_body_id,
 };
 use super::{Area, LEFT_RATIO, Message, Samar};
 use crate::editor_view;
@@ -98,7 +99,6 @@ fn page_sentence(page: &str) -> &'static str {
         "editor" => "Jak se poznámky zobrazují a píšou.",
         "files" => "Kam se ukládají poznámky a přílohy a co se indexuje.",
         "keys" => "Klávesové zkratky akcí.",
-        "lists" => "Seznamy se upravují jako TOML a ukládají tlačítkem Uložit.",
         "about" => "Verze, licence a umístění souborů nastavení.",
         _ => "",
     }
@@ -508,7 +508,6 @@ impl Samar {
         } else {
             match page {
                 "keys" => self.keys_editor(window),
-                "lists" => self.blocks_editor(window),
                 "about" => self.about_view(),
                 _ => match ModuleGroup::from_id(page) {
                     Some(group) => self.group_page(window, group, &schema, scope, wide),
@@ -519,6 +518,9 @@ impl Samar {
                                 && self.page_of(s.section) == Some(page)
                         }) {
                             rows = rows.push(self.option_row(window, setting, scope, wide));
+                        }
+                        for block in BLOCKS.iter().filter(|b| b.section == page) {
+                            rows = rows.push(self.block_editor(window, block));
                         }
                         rows.into()
                     }
@@ -1110,12 +1112,102 @@ impl Samar {
             for setting in schema.iter().filter(|s| s.section == manifest.id) {
                 options = options.push(self.option_row(window, setting, scope, wide));
             }
+            for block in BLOCKS.iter().filter(|b| b.section == manifest.id) {
+                options = options.push(self.block_editor(window, block));
+            }
             page = page.push(
                 container(self.module_options(manifest.id, options.into()))
                     .padding(iced::Padding::ZERO.left(OPTION_INDENT)),
             );
         }
         page.into()
+    }
+
+    /// Seznamová volba: název, popis s ukázkou, víceřádkové pole s TOML a jeho uložení.
+    fn block_editor<'a>(
+        &'a self,
+        window: &'a SettingsWindow,
+        block: &'static Block,
+    ) -> Element<'a, Message> {
+        let c = &self.theme.colors;
+        let size = self.theme.font.size;
+        let key = block.key;
+        let Some(content) = self.settings_blocks.get(key) else {
+            return Space::new().into();
+        };
+        let editor = iced::widget::text_editor(content)
+            .font(iced::Font::MONOSPACE)
+            .size(size)
+            .height(Length::Fixed(110.0))
+            .on_action(move |action| msg(SettingsMessage::BlockEdit(key, action)));
+        let mut item = column![
+            self.block_name(block),
+            self.small(block.description.to_owned(), c.muted),
+            self.small(
+                "Upravuje se jako TOML a uloží se až tlačítkem Uložit; to zápis zkontroluje, chybnou položku nahlásí a vynechá.".to_owned(),
+                c.muted,
+            ),
+            editor,
+            self.with_tip(
+                self.link_small("Uložit", true, msg(SettingsMessage::BlockSave(key))),
+                format!("Zkontrolovat a uložit seznam {key}"),
+            ),
+        ]
+        .spacing(4);
+        if let Some(error) = window.errors.get(key) {
+            item = item.push(self.label(error.clone(), c.error));
+        }
+        column![
+            self.focus_frame(item, window.focus == Some(key), 12.0),
+            self.separator(),
+        ]
+        .into()
+    }
+
+    /// Název seznamové volby; klíč pro ruční úpravu config.toml je v bublině jako u voleb.
+    fn block_name<'a>(&'a self, block: &Block) -> Element<'a, Message> {
+        let mut font = self.ui_font.font;
+        font.weight = iced::font::Weight::Medium;
+        self.with_tip(
+            text(block.label)
+                .font(font)
+                .size(self.theme.font.size)
+                .color(style::color(self.theme.colors.heading)),
+            format!("Klíč v nastavení: {}", block.key),
+        )
+    }
+
+    /// Nalezená seznamová volba: upravuje se na svém místě, výsledek na něj vede.
+    fn found_block<'a>(&'a self, block: &'static Block) -> Element<'a, Message> {
+        let (place, tip) = match self.modules.manifest(block.section) {
+            Some(module) => (
+                format!("Upravit u modulu {} ›", module.name),
+                format!("Otevřít seznam mezi volbami modulu {}", module.name),
+            ),
+            None => {
+                let title = self.section_title(block.section);
+                (
+                    format!("Upravit v oddílu {title} ›"),
+                    format!("Otevřít seznam v oddílu {title}"),
+                )
+            }
+        };
+        column![
+            container(
+                column![
+                    self.block_name(block),
+                    self.small(block.description.to_owned(), self.theme.colors.muted),
+                    self.with_tip(
+                        self.link_small(&place, true, msg(SettingsMessage::Goto(block.key))),
+                        tip,
+                    ),
+                ]
+                .spacing(3)
+            )
+            .padding([12, 0]),
+            self.separator(),
+        ]
+        .into()
     }
 
     /// Volby modulu; u vypnutého zašedlé s vysvětlením. Měnit jdou i tak, použijí se po zapnutí.
@@ -1271,7 +1363,7 @@ impl Samar {
     }
 
     /// Výsledky hledání po stránkách: nadpis (odkaz na stránku), pod ním moduly, volby a zkratky,
-    /// které jde měnit rovnou.
+    /// které jde měnit rovnou, a odkazy na seznamové volby.
     fn search_results<'a>(
         &'a self,
         window: &'a SettingsWindow,
@@ -1317,6 +1409,7 @@ impl Samar {
                     Hit::Key(action) => container(self.key_row(window, action, &shortcuts))
                         .padding([4, 0])
                         .into(),
+                    Hit::Block(block) => self.found_block(block),
                     Hit::Setting(setting) => self.found_option(window, &setting, scope, wide),
                 });
             }

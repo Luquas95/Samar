@@ -11,7 +11,8 @@
 //!   modulů), moduly, oddíly a zkratky.
 //!
 //! Změna se hned zapíše do `config.toml` přes `toml_edit` a konfigurace se přenačte. Zkratky mají
-//! vlastní editor s detekcí kolizí, Seznamy (`BLOCKS`) upravují seznamové volby jako text TOML.
+//! vlastní editor s detekcí kolizí. Seznamové volby (`BLOCKS`) se upravují jako text TOML u voleb
+//! oddílu nebo modulu, ke kterému patří.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -20,7 +21,7 @@ use iced::{Element, Length, Task};
 use samar_core::settings::{Kind, Setting, Source, Value, lookup, validate, write_value};
 use samar_core::{ModuleGroup, Shortcut, fold_text};
 
-use super::modules::ModuleToggle;
+use super::modules::{EXTENSIONS, ModuleToggle, NOTE_TOOLBAR, TASKS, TEMPLATES};
 use super::{Message, Samar, keys};
 use crate::editor_view::{Action, EditorState};
 use crate::icons::Icon;
@@ -31,13 +32,12 @@ pub(super) use samar_settings::{ALL_MODULES, PREVIEW_NOTE, PREVIEW_SECTIONS, THE
 /// Oddíly aplikace v navigaci (id, název, ikona). Id a názvy jsou stejné jako ve sdíleném
 /// `samar_settings::SECTIONS` (hlídá to test), jen „Plocha Domů“ je tu součástí Obecného
 /// ([`MERGED_SECTIONS`]).
-pub(super) const SAMAR_SECTIONS: [(&str, &str, Icon); 7] = [
+pub(super) const SAMAR_SECTIONS: [(&str, &str, Icon); 6] = [
     ("general", "Obecné", Icon::Sliders),
     ("appearance", "Vzhled", Icon::Palette),
     ("editor", "Editor", Icon::PenLine),
     ("files", "Soubory a vault", Icon::FolderCog),
     ("keys", "Zkratky", Icon::Keyboard),
-    ("lists", "Seznamy", Icon::List),
     ("about", "O aplikaci", Icon::Info),
 ];
 
@@ -53,33 +53,49 @@ const UNSET_DIFFERS: [&str; 4] = [
     "new-notes.link-path",
 ];
 
-/// Volby se seznamem položek, které se upravují jako TOML: klíč, název a popis s ukázkou.
-pub(crate) const BLOCKS: &[(&str, &str, &str)] = &[
-    (
-        "toolbar.item",
-        "Lišta poznámky",
-        "Tlačítka lišty nad poznámkou, např. [[toolbar.item]] action = \"save\", label = \"Uložit\".",
-    ),
-    (
-        "editor.rule",
-        "Režim editoru podle složky",
-        "Např. [[editor.rule]] folder = \"Deník\", mode = \"reading\".",
-    ),
-    (
-        "templates.rule",
-        "Šablona podle složky",
-        "Např. [[templates.rule]] folder = \"Projekty\", template = \"Projekt\".",
-    ),
-    (
-        "tasks.status",
-        "Vlastní stavy úkolů",
-        "Např. [[tasks.status]] symbol = \"/\", name = \"Rozpracováno\", kind = \"in-progress\".",
-    ),
-    (
-        "extensions",
-        "Oprávnění rozšíření",
-        "Např. [extensions.název] read = true, write = false, network = false.",
-    ),
+/// Volba se seznamem položek, která se upravuje jako text TOML a ukládá tlačítkem.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Block {
+    pub(super) key: &'static str,
+    /// Oddíl aplikace nebo modul, u jehož voleb se blok ukazuje.
+    pub(super) section: &'static str,
+    pub(super) label: &'static str,
+    /// Popis s ukázkou zápisu.
+    pub(super) description: &'static str,
+}
+
+/// Seznamové volby. Každá je u voleb, ke kterým věcně patří, za volbami ze schématu.
+pub(super) const BLOCKS: &[Block] = &[
+    Block {
+        key: "editor.rule",
+        section: "editor",
+        label: "Režim editoru podle složky",
+        description: "Např. [[editor.rule]] folder = \"Deník\", mode = \"reading\".",
+    },
+    Block {
+        key: "tasks.status",
+        section: TASKS,
+        label: "Vlastní stavy úkolů",
+        description: "Např. [[tasks.status]] symbol = \"/\", name = \"Rozpracováno\", kind = \"in-progress\".",
+    },
+    Block {
+        key: "templates.rule",
+        section: TEMPLATES,
+        label: "Šablona podle složky",
+        description: "Např. [[templates.rule]] folder = \"Projekty\", template = \"Projekt\".",
+    },
+    Block {
+        key: "toolbar.item",
+        section: NOTE_TOOLBAR,
+        label: "Tlačítka lišty poznámky",
+        description: "Tlačítka lišty nad poznámkou, např. [[toolbar.item]] action = \"save\", label = \"Uložit\".",
+    },
+    Block {
+        key: "extensions",
+        section: EXTENSIONS,
+        label: "Oprávnění rozšíření",
+        description: "Např. [extensions.název] read = true, write = false, network = false. Oprávnění platí jen z nastavení pro všechny vaulty a se sha256 schváleného souboru; vault může rozšíření vypnout (enabled = false).",
+    },
 ];
 
 /// Popisky akcí jádra, které nemají příkaz v paletě.
@@ -248,6 +264,8 @@ pub(super) enum ResetKind {
 pub(super) enum Hit {
     Module(&'static str),
     Setting(Setting),
+    /// Seznamová volba ([`BLOCKS`]).
+    Block(&'static Block),
     /// Akce s klávesovou zkratkou.
     Key(&'static str),
 }
@@ -342,7 +360,7 @@ impl Samar {
                 nav_open: true,
                 ..SettingsWindow::default()
             });
-            if section == "lists" {
+            if self.page_blocks(section).next().is_some() {
                 self.load_blocks();
             }
         }
@@ -491,11 +509,19 @@ impl Samar {
             .unwrap_or_default()
     }
 
-    /// Má modul vlastní volby?
+    /// Má modul vlastní volby (ze schématu, nebo seznamové)?
     pub(super) fn module_has_settings(&self, id: &str) -> bool {
         self.modules
             .all_settings()
             .any(|setting| setting.section == id)
+            || BLOCKS.iter().any(|block| block.section == id)
+    }
+
+    /// Seznamové volby na stránce `page`.
+    fn page_blocks(&self, page: &str) -> impl Iterator<Item = &'static Block> {
+        BLOCKS
+            .iter()
+            .filter(move |block| self.page_of(block.section) == Some(page))
     }
 
     /// Dá se na stránce `page` volit rozsah? Jen když na ní je aspoň jedna volba, kterou jde
@@ -503,11 +529,14 @@ impl Samar {
     pub(super) fn has_scope_switch(&self, page: &str, schema: &[Setting]) -> bool {
         self.workspace.is_some()
             && match page {
-                "keys" | "lists" => true,
+                "keys" => true,
                 "about" => false,
-                _ => schema
-                    .iter()
-                    .any(|s| scoped(s.key) && self.page_of(s.section) == Some(page)),
+                _ => {
+                    self.page_blocks(page).next().is_some()
+                        || schema
+                            .iter()
+                            .any(|s| scoped(s.key) && self.page_of(s.section) == Some(page))
+                }
             }
     }
 
@@ -590,6 +619,9 @@ impl Samar {
                     module,
                 )
             };
+            let block_rank = |block: &Block, module: &str| {
+                match_rank(&words, block.label, &[block.description, block.key], module)
+            };
             if let Some(group) = ModuleGroup::from_id(page) {
                 for manifest in self.modules.manifests().filter(|m| m.group == group) {
                     push(
@@ -607,6 +639,9 @@ impl Samar {
                             Hit::Setting(setting.clone()),
                         );
                     }
+                    for block in BLOCKS.iter().filter(|b| b.section == manifest.id) {
+                        push(block_rank(block, manifest.name), Hit::Block(block));
+                    }
                 }
             } else {
                 for setting in schema.iter().filter(|s| {
@@ -614,6 +649,9 @@ impl Samar {
                         && self.page_of(s.section) == Some(page)
                 }) {
                     push(setting_rank(setting, ""), Hit::Setting(setting.clone()));
+                }
+                for block in self.page_blocks(page) {
+                    push(block_rank(block, ""), Hit::Block(block));
                 }
             }
             if page == "keys" {
@@ -715,6 +753,7 @@ impl Samar {
         let Some(window) = &mut self.settings else {
             return;
         };
+        let entered = window.section != page;
         window.section = page;
         window.search.clear();
         window.focus = module;
@@ -730,19 +769,21 @@ impl Samar {
         if let Some(module) = module {
             self.settings_memory.expanded.insert(module);
         }
-        if page == "lists" {
+        // Skok v rámci stránky (hledání, neplatná hodnota jiné volby) rozepsaný text nechá.
+        if entered && self.page_blocks(page).next().is_some() {
             self.load_blocks();
         }
     }
 
-    /// Přejde na řádek volby nebo akce se zkratkou `key`, zvýrazní ho a odroluje k němu (výsledek
-    /// hledání, neplatná hodnota). Volbu modulu nejdřív rozbalí.
+    /// Přejde na řádek volby (i seznamové) nebo akce se zkratkou `key`, zvýrazní ho a odroluje
+    /// k němu (výsledek hledání, neplatná hodnota). Volbu modulu nejdřív rozbalí.
     fn reveal(&mut self, key: &'static str) {
         let section = self
             .schema()
             .iter()
             .find(|s| s.key == key)
             .map(|s| s.section)
+            .or_else(|| BLOCKS.iter().find(|b| b.key == key).map(|b| b.section))
             .or_else(|| {
                 keys::DEFAULTS
                     .iter()
@@ -1162,6 +1203,7 @@ impl Samar {
                         match hit {
                             Hit::Module(id) => self.go_to_section(id),
                             Hit::Setting(setting) => self.reveal(setting.key),
+                            Hit::Block(block) => self.reveal(block.key),
                             Hit::Key(action) => self.reveal(action),
                         }
                     }
@@ -1221,7 +1263,8 @@ impl Samar {
             }
             SettingsMessage::Scope(scope) => {
                 window.scope = scope;
-                if window.section == "lists" {
+                let page = window.section;
+                if self.page_blocks(page).next().is_some() {
                     self.load_blocks();
                 }
             }
@@ -1403,7 +1446,7 @@ impl Samar {
         };
         let file = self.settings_target(scope);
         self.settings_blocks.clear();
-        for (key, _, _) in BLOCKS {
+        for Block { key, .. } in BLOCKS {
             let text = file
                 .as_ref()
                 .map_err(Clone::clone)
@@ -1441,51 +1484,6 @@ impl Samar {
                 }
             }
         }
-    }
-
-    /// Sekce Seznamy: víceřádková pole s TOML pro volby se seznamem položek.
-    pub(super) fn blocks_editor<'a>(&'a self, window: &'a SettingsWindow) -> Element<'a, Message> {
-        let colors = &self.theme.colors;
-        let size = self.theme.font.size;
-        let mut body = column![self.label(
-            "Upravuje se TOML v souboru zvoleného cíle. „Uložit“ zkontroluje zápis; chybnou položku nahlásí a vynechá.",
-            colors.muted,
-        )]
-        .spacing(14);
-        for (key, label, description) in BLOCKS {
-            let Some(content) = self.settings_blocks.get(key) else {
-                continue;
-            };
-            let editor = iced::widget::text_editor(content)
-                .font(iced::Font::MONOSPACE)
-                .size(size)
-                .height(Length::Fixed(110.0))
-                .on_action(move |action| {
-                    Message::Settings(SettingsMessage::BlockEdit(key, action))
-                });
-            let mut item = column![
-                self.label(*label, colors.fg),
-                text(format!("{description} · {key}"))
-                    .font(self.ui_font.font)
-                    .size(style::small_size(size))
-                    .color(style::color(colors.fg)),
-                editor,
-                self.with_tip(
-                    self.link_small(
-                        "Uložit",
-                        true,
-                        Message::Settings(SettingsMessage::BlockSave(key))
-                    ),
-                    format!("Zkontrolovat a uložit seznam {key}"),
-                ),
-            ]
-            .spacing(4);
-            if let Some(error) = window.errors.get(key) {
-                item = item.push(self.label(error.clone(), colors.error));
-            }
-            body = body.push(item);
-        }
-        body.into()
     }
 
     /// Sekce O aplikaci: verze, licence a cesty ke konfiguraci.
@@ -1533,7 +1531,41 @@ impl Samar {
         body.into()
     }
 
-    /// Editor zkratek: akce zapnutých modulů a jádra, pole se zkratkou, kolize.
+    /// Akce dostupné v editoru zkratek po pojmenovaných skupinách: nejdřív akce jádra
+    /// ([`keys::CORE_GROUPS`]), pak akce modulů po skupinách, ve kterých jsou moduly v navigaci.
+    /// Akce vypnutých modulů a prázdné skupiny chybí.
+    fn shortcut_groups(&self) -> Vec<(&'static str, Vec<&'static str>)> {
+        let actions = || {
+            keys::DEFAULTS
+                .iter()
+                .map(|(action, _)| *action)
+                .filter(|action| self.action_enabled(action))
+        };
+        let owner = |action: &str| {
+            self.modules
+                .owner_of_action(action)
+                .and_then(|id| self.modules.manifest(id))
+                .map(|manifest| manifest.group)
+        };
+        let core = keys::CORE_GROUPS.iter().map(|(name, members)| {
+            let members = actions().filter(|action| members.contains(action));
+            (*name, members.collect::<Vec<_>>())
+        });
+        let modules = self.module_groups().map(|group| {
+            let members = actions().filter(|action| owner(action) == Some(group));
+            (group.name(), members.collect())
+        });
+        // Akce modulu vynechaného při kompilaci nemá vlastníka ani skupinu jádra.
+        let rest = actions()
+            .filter(|action| owner(action).is_none() && keys::core_group(action).is_none())
+            .collect();
+        core.chain(modules)
+            .chain([("Ostatní", rest)])
+            .filter(|(_, members)| !members.is_empty())
+            .collect()
+    }
+
+    /// Editor zkratek: akce zapnutých modulů a jádra po skupinách, pole se zkratkou, kolize.
     pub(super) fn keys_editor<'a>(&'a self, window: &'a SettingsWindow) -> Element<'a, Message> {
         let mut list = column![self.label(
             "Zkratku nahraje „Nahrát“ a stisk, nebo ji napiš do pole; prázdné pole akci odpojí. Kolize jsou červeně.",
@@ -1541,10 +1573,22 @@ impl Samar {
         )]
         .spacing(4);
         let state = self.shortcut_state();
-        // Pořadí jako ve výchozí mapě kláves: akce jsou tam po skupinách (navigace, taby,
-        // hledání, formátování…), ne podle abecedy identifikátorů (UX-06).
-        for (action, _) in keys::DEFAULTS {
-            list = list.push(self.key_row(window, action, &state));
+        let mut heading_font = self.ui_font.font;
+        heading_font.weight = iced::font::Weight::Bold;
+        // Ve skupině je pořadí výchozí mapy kláves, ne abeceda identifikátorů (UX-06).
+        for (name, actions) in self.shortcut_groups() {
+            list = list.push(
+                container(
+                    text(name)
+                        .font(heading_font)
+                        .size(self.theme.font.size * 1.15)
+                        .color(style::color(self.theme.colors.heading)),
+                )
+                .padding(iced::Padding::ZERO.top(18).bottom(4)),
+            );
+            for action in actions {
+                list = list.push(self.key_row(window, action, &state));
+            }
         }
         list.into()
     }
@@ -1876,7 +1920,7 @@ mod tests {
             assert!(samar_settings::section_name(section).is_some());
             assert_eq!(app.page_of(section), Some(page));
         }
-        assert_eq!(app.nav_order().len(), 14);
+        assert_eq!(app.nav_order().len(), 13);
         assert_eq!(app.page_of("neznámý"), None);
     }
 
@@ -1982,13 +2026,15 @@ mod tests {
         let (_dir, _global, app) = layered("", "");
         let schema = app.schema();
         let switch = |page| app.has_scope_switch(page, &schema);
-        for page in ["general", "appearance", "editor", "files", "keys", "lists"] {
+        for page in ["general", "appearance", "editor", "files", "keys"] {
             assert!(switch(page), "{page}");
         }
         assert!(!switch("about"));
-        // Bloky a skripty mají jen volbu mapy, a ta je vždy globální.
-        assert!(!switch(ModuleGroup::Blocks.id()));
+        // Volba mapy je vždy globální, rozšíření ale jde nastavit v obou vrstvách.
+        assert!(switch(ModuleGroup::Blocks.id()));
         assert!(switch(ModuleGroup::Tasks.id()));
+        // Lišty a panely: tlačítka lišty poznámky.
+        assert!(switch(ModuleGroup::Panels.id()));
     }
 
     #[test]
@@ -2083,11 +2129,9 @@ mod tests {
     /// Ukázka v nápovědě položky lišty poznámky projde parserem `[[toolbar.item]]`.
     #[test]
     fn the_toolbar_item_hint_parses() {
-        let (_, _, description) = BLOCKS
-            .iter()
-            .find(|(key, _, _)| *key == "toolbar.item")
-            .unwrap();
-        let example = description
+        let block = BLOCKS.iter().find(|b| b.key == "toolbar.item").unwrap();
+        let example = block
+            .description
             .split_once("[[toolbar.item]]")
             .unwrap()
             .1
@@ -2357,7 +2401,7 @@ mod tests {
             app.editor.editor().text()
         );
 
-        set(&mut app, SettingsMessage::Section("lists"));
+        set(&mut app, SettingsMessage::Section("editor"));
         let content = app.settings_blocks.get_mut("editor.rule").unwrap();
         *content = iced::widget::text_editor::Content::with_text(
             "[[editor.rule]]\nfolder = \"Deník\"\nmode = \"reading\"\n",
@@ -2378,6 +2422,114 @@ mod tests {
                 .errors
                 .contains_key("editor.rule")
         );
+    }
+
+    #[test]
+    fn lists_are_next_to_the_options_they_belong_to() {
+        let (_dir, _global, mut app) = layered("", "");
+        assert_eq!(app.page_of("lists"), None);
+        for (key, page) in [
+            ("editor.rule", "editor"),
+            ("tasks.status", ModuleGroup::Tasks.id()),
+            ("templates.rule", ModuleGroup::Notes.id()),
+            ("toolbar.item", ModuleGroup::Panels.id()),
+            ("extensions", ModuleGroup::Blocks.id()),
+        ] {
+            let block = BLOCKS.iter().find(|b| b.key == key).unwrap();
+            // Hledání seznam najde podle názvu i klíče a dovede na něj.
+            for query in [block.label, key] {
+                let groups = app.settings_hits(query);
+                let found = groups
+                    .iter()
+                    .find(|g| g.items.iter().any(|(_, hit)| *hit == Hit::Block(block)));
+                assert_eq!(found.map(|g| g.page), Some(page), "{query}");
+            }
+            app.settings_message(SettingsMessage::Search(block.label.to_owned()));
+            app.settings_message(SettingsMessage::SearchSubmit);
+            let window = app.settings.as_ref().unwrap();
+            assert_eq!((window.section, window.focus), (page, Some(key)));
+            assert!(app.settings_blocks.contains_key(key), "{key}");
+            if page != "editor" {
+                assert!(app.module_has_settings(block.section));
+                assert!(app.settings_memory.expanded.contains(block.section));
+            }
+        }
+        assert_eq!(BLOCKS.len(), 5);
+    }
+
+    #[test]
+    fn unsaved_list_text_survives_a_jump_within_the_page() {
+        let (_dir, global, mut app) = layered("[[editor.rule]]\nfolder = \"Společná\"\n", "");
+        app.settings_message(SettingsMessage::Section("editor"));
+        let text = |app: &Samar| app.settings_blocks["editor.rule"].text();
+        let draft = "# rozepsáno";
+        let write = |app: &mut Samar| {
+            *app.settings_blocks.get_mut("editor.rule").unwrap() =
+                iced::widget::text_editor::Content::with_text(draft);
+        };
+        write(&mut app);
+        // Neplatné číslo zastaví odchod a vrátí na svůj řádek; text seznamu zůstane.
+        app.settings_message(SettingsMessage::Draft("editor.indent", "x".into()));
+        app.settings_message(SettingsMessage::Section("files"));
+        assert_eq!(app.settings.as_ref().unwrap().section, "editor");
+        assert!(text(&app).contains(draft));
+        app.settings_message(SettingsMessage::Discard("editor.indent"));
+        // Odchod na jinou stránku neuložený text zahodí, stejně tak změna rozsahu.
+        app.settings_message(SettingsMessage::Section("files"));
+        app.settings_message(SettingsMessage::Section("editor"));
+        assert!(!text(&app).contains(draft));
+        write(&mut app);
+        app.settings_message(SettingsMessage::Scope(Scope::Global));
+        assert!(text(&app).contains("Společná"), "{}", text(&app));
+        assert!(!fs::read_to_string(global).unwrap().contains(draft));
+    }
+
+    #[test]
+    fn every_shortcut_is_in_exactly_one_group() {
+        use super::super::modules::GRAPH;
+        let (_dir, _global, mut app) = layered("", "");
+        let sorted = |app: &Samar| {
+            let mut all: Vec<&str> = app
+                .shortcut_groups()
+                .into_iter()
+                .flat_map(|(_, actions)| actions)
+                .collect();
+            all.sort_unstable();
+            all
+        };
+        // Skupiny dají přesně akce, které editor zkratek zná, každou jednou.
+        let known =
+            |app: &Samar| -> Vec<&str> { app.effective_shortcuts().0.into_keys().collect() };
+        assert_eq!(sorted(&app), known(&app));
+        let groups = app.shortcut_groups();
+        let of = |action: &str| {
+            groups
+                .iter()
+                .find(|(_, actions)| actions.contains(&action))
+                .map(|(name, _)| *name)
+        };
+        assert_eq!(of("quick-switcher"), Some("Soubory a navigace"));
+        assert_eq!(of("find"), Some("Hledání"));
+        assert_eq!(of("format-bold"), Some("Editor a formátování"));
+        assert_eq!(of("split-right"), Some("Zobrazení a panely"));
+        assert_eq!(of("task-edit"), Some(ModuleGroup::Tasks.name()));
+        assert_eq!(of("graph-view"), Some(ModuleGroup::Documents.name()));
+        // Skupiny jádra obsahují jen existující akce jádra; nezařazená žádná není.
+        for (name, actions) in keys::CORE_GROUPS {
+            for action in *actions {
+                assert!(
+                    keys::DEFAULTS.iter().any(|(id, _)| id == action),
+                    "{action}"
+                );
+                assert_eq!(app.modules.owner_of_action(action), None, "{action}");
+                assert_eq!(of(action), Some(*name));
+            }
+        }
+        assert!(groups.iter().all(|(name, _)| *name != "Ostatní"));
+        // Akce vypnutého modulu ve skupinách není.
+        app.settings_message(SettingsMessage::Module(GRAPH, false));
+        assert!(!sorted(&app).contains(&"graph-view"));
+        assert_eq!(sorted(&app), known(&app));
     }
 
     #[test]

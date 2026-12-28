@@ -38,7 +38,7 @@ object AndroidSettings {
 
     /**
      * Oddíly skupiny Samar na Androidu v pořadí počítače. Chybí „Zkratky“ (klávesové zkratky
-     * počítače, keymap; Android má jen Ctrl+B pro panel) a „Seznamy“ (úprava voleb jako text TOML).
+     * počítače, keymap; Android má jen Ctrl+B pro panel).
      */
     val SECTIONS: List<String> = listOf(GENERAL, APPEARANCE, HOME, EDITOR, FILES, ABOUT)
 

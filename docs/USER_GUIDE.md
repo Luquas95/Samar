@@ -385,7 +385,7 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 
 - **Nastavení** otevře i zavře `Ctrl+,`; zpět do poznámek vede i tlačítko „‹ Zpět do poznámek“
   vlevo nahoře, křížek vpravo nahoře a `Esc` (ten nejdřív zavře otevřený seznam a vymaže hledání).
-  Vlevo jsou oddíly aplikace (Obecné, Vzhled, Editor, Soubory a vault, Zkratky, Seznamy, O aplikaci)
+  Vlevo jsou oddíly aplikace (Obecné, Vzhled, Editor, Soubory a vault, Zkratky, O aplikaci)
   a skupiny modulů: Úkoly a čas, Poznámky a šablony, Psaní a úpravy, Lišty a panely, Bloky
   a skripty, Kresby, dokumenty a graf, Propojení a přenos. Ikona Moduly v levém panelu otevře
   první skupinu.
@@ -393,7 +393,7 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
   zavřením Nastavení; neplatná hodnota se neuloží, Nastavení zůstane otevřené a ukáže u ní chybu.
 - **Hledání v Nastavení** nerozlišuje diakritiku a velikost písmen a slova hledá v libovolném
   pořadí. Najde volby (i vypnutých modulů), moduly, oddíly a zkratky; volba jde změnit přímo ve
-  výsledku.
+  výsledku, u seznamu (TOML) výsledek otevře jeho místo.
 - **Moduly:** každý má na stránce skupiny řádek s přepínačem; klik na název modulu rozbalí jeho
   volby. Moduly jde vypnout i v paletě. Volby vypnutého modulu jsou zašedlé a použijí se po jeho
   zapnutí. Vypnutí modulu, na kterém závisí jiný
@@ -406,7 +406,8 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
   v hlavičce. V pohledu „Všechny vaulty“ je u volby, kterou si vault přepsal, jeho vlastní hodnota;
   „Použít společné“ ji ve vaultu odebere. Téma a zapnutí modulů patří vždy vaultu. Volby, které
   spouští programy, sahají na síť nebo obsahují hesla, berou jen globální vrstvu.
-- **Zkratky** se mění v sekci Zkratky nebo v `[keys]` (název akce = zkratka, např.
+- **Zkratky** se mění v sekci Zkratky (jsou v ní po skupinách: soubory a navigace, hledání, editor,
+  zobrazení, aplikace a pak skupiny modulů) nebo v `[keys]` (název akce = zkratka, např.
   `graph-view = "Ctrl+Shift+G"`, prázdný text akci odpojí). V sekci Zkratky jde zkratku nahrát:
   „Nahrát“ a stisk kombinace, `Esc` nahrávání zruší, `Backspace` akci odpojí. `F1` ukáže přehled všech zkratek.
 - **Téma:** Default (výchozí, světlé), Dark, Ocean, X, UFO (se září a hvězdami), AMOLED nebo
@@ -422,8 +423,10 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
   každý zvlášť (Shift+kolečko nebo vodorovný pohyb touchpadu nad nimi, tenký ukazatel polohy dole),
   ostatní text se zalamuje dál. **Čísla řádků** vlevo od textu zapne Nastavení → Editor → Čísla
   řádků (ve zdroji i v Live Preview, ne v režimu čtení).
-- **Seznamy** (lišta poznámky, pravidla editoru a šablon, stavy úkolů, rozšíření) se upravují jako
-  TOML přímo v okně.
+- **Seznamy** se upravují jako TOML přímo v okně, každý u voleb, ke kterým patří, a uloží se až
+  tlačítkem „Uložit“: režim editoru podle složky v oddílu Editor, vlastní stavy úkolů u modulu Úkoly,
+  šablona podle složky u modulu Šablony, tlačítka lišty u modulu Lišta poznámky a oprávnění
+  rozšíření u modulu Rozšíření (platí jen z pohledu „Všechny vaulty“).
 - **Soubory:** umístění nových poznámek, tvar a cesta odkazů (wikilink / Markdown), složka příloh,
   vynechání složek z indexu, stahování obrázků z internetu.
 - **Nápověda:** F1 otevře přehled zkratek, příkaz „Nápověda: uživatelská příručka“ tento text;

@@ -74,7 +74,6 @@ internal object TestSchema {
             SchemaSection("editor", "Editor"),
             SchemaSection("files", "Soubory a vault"),
             SchemaSection("keys", "Zkratky"),
-            SchemaSection("lists", "Seznamy"),
             SchemaSection("about", "O aplikaci"),
         )
 
