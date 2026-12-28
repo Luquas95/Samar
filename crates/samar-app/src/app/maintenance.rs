@@ -166,6 +166,7 @@ impl Samar {
     /// Sloučí otevřenou poznámku do `target`: tělo připojí na konec cíle, chybějící vlastnosti
     /// doplní, odkazy na ni přesměruje na cíl a ji smaže do koše. Pak otevře cíl.
     pub(super) fn merge_into(&mut self, target: &str) {
+        let direct = self.deletes_directly();
         let Some(workspace) = &mut self.workspace else {
             return;
         };
@@ -228,8 +229,15 @@ impl Samar {
                 return;
             }
         };
-        self.confirm_bulk(
+        // Co se stane se sloučenou poznámkou, říká volba „Mazání“; obsah je tak jako tak v cíli.
+        let fate = if direct {
+            format!("„{source}“ se po sloučení smaže přímo, bez koše Samaru.")
+        } else {
+            format!("„{source}“ se po sloučení přesune do koše.")
+        };
+        self.confirm_bulk_with(
             &format!("Sloučit „{source}“ do „{target}“?"),
+            vec![fate],
             super::bulk::BulkAction::Merge {
                 source,
                 target: target.to_owned(),
@@ -564,7 +572,8 @@ mod tests {
         // Náhled: nic se ještě nezapsalo.
         assert!(
             matches!(&app.prompt, Some(Prompt::ConfirmBulk { lines, .. })
-                if lines.iter().any(|l| l.contains("Cíl.md, a.md")))
+                if lines.iter().any(|l| l.contains("Cíl.md, a.md"))
+                    && lines[0] == "„Zdroj.md“ se po sloučení přesune do koše.")
         );
         assert!(dir.path().join("Zdroj.md").exists());
         let _ = app.update(Message::PromptSubmit);

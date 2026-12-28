@@ -149,6 +149,98 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("vault-replace", "Ctrl+Shift+H"),
 ];
 
+/// Akce jádra po skupinách pro oddíl Zkratky v Nastavení. Akce modulů tu nejsou: patří do
+/// skupiny svého modulu (`ModuleGroup`).
+pub(crate) const CORE_GROUPS: &[(&str, &[&str])] = &[
+    (
+        "Soubory a navigace",
+        &[
+            "quick-switcher",
+            "home",
+            "new-note",
+            "new-folder",
+            "save",
+            "close-tab",
+            "next-tab",
+            "previous-tab",
+            "history-back",
+            "history-forward",
+        ],
+    ),
+    (
+        "Hledání",
+        &[
+            "search",
+            "find",
+            "replace",
+            "find-next",
+            "find-previous",
+            "vault-replace",
+        ],
+    ),
+    (
+        "Editor a formátování",
+        &[
+            "format-bold",
+            "format-italic",
+            "format-strike",
+            "format-highlight",
+            "format-code",
+            "format-link",
+            "code-block",
+            "select-next",
+            "move-line-up",
+            "move-line-down",
+            "duplicate-line",
+            "delete-line",
+            "toggle-comment",
+            "insert-link",
+            "heading-1",
+            "heading-2",
+            "heading-3",
+            "heading-4",
+            "heading-5",
+            "heading-6",
+            "heading-remove",
+            "list-bullet",
+            "list-numbered",
+            "list-task",
+        ],
+    ),
+    (
+        "Zobrazení a panely",
+        &[
+            "toggle-mode",
+            "toggle-reading",
+            "focus-other-group",
+            "toggle-left-panel",
+            "toggle-right-panel",
+            "focus-tree",
+            "split-right",
+            "split-down",
+            "close-group",
+        ],
+    ),
+    (
+        "Aplikace a nápověda",
+        &[
+            "settings",
+            "command-palette",
+            "help-shortcuts",
+            "user-guide",
+            "about",
+        ],
+    ),
+];
+
+/// Skupina akce jádra; akce modulu ani neznámá akce ji nemá.
+pub(crate) fn core_group(action: &str) -> Option<&'static str> {
+    CORE_GROUPS
+        .iter()
+        .find(|(_, actions)| actions.contains(&action))
+        .map(|(name, _)| *name)
+}
+
 /// Zpráva, kterou akce provede.
 pub(crate) fn message(action: &str) -> Option<Message> {
     Some(match action {

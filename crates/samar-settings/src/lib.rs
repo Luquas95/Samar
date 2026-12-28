@@ -22,14 +22,13 @@ pub const ALL_MODULES: &str = "modules";
 
 /// Oddíly skupiny Samar v navigaci (id, název) v pořadí zobrazení. Volby mají id oddílu
 /// v `Setting::section`, moduly mají oddíl se svým id.
-pub const SECTIONS: [(&str, &str); 8] = [
+pub const SECTIONS: [(&str, &str); 7] = [
     ("general", "Obecné"),
     ("appearance", "Vzhled"),
     ("home", "Plocha Domů"),
     ("editor", "Editor"),
     ("files", "Soubory a vault"),
     ("keys", "Zkratky"),
-    ("lists", "Seznamy"),
     ("about", "O aplikaci"),
 ];
 
@@ -122,7 +121,7 @@ pub fn images_network_setting() -> Setting {
         key: "images.network",
         section: "files",
         label: "Stahovat obrázky z internetu",
-        description: "Obrázky s adresou http(s):// se stáhnou do cache a ukážou v poznámce. Platí jen v globálním nastavení, ne v config.toml vaultu. Vypnuto: ukazují se jen už stažené obrázky. Adresy v místní síti (localhost, 192.168.…, 10.…) se nestahují nikdy.",
+        description: "Obrázky s adresou http(s):// se stáhnou do cache a ukážou v poznámce; vypnuto = jen už stažené. Platí jen v globálním nastavení. Adresy v místní síti (localhost, 192.168.…, 10.…) se nestahují nikdy.",
         kind: Kind::Bool,
         default: Value::Bool(false),
     }
@@ -149,7 +148,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "homepage",
             section: "home",
             label: "Vybraná poznámka",
-            description: "Poznámka pro „Při spuštění otevřít: Vybraná poznámka“ (cesta od kořene vaultu, .md lze vynechat). Starší vault bez volby výše ji otevře při startu, je-li vyplněná.",
+            description: "Poznámka pro „Při spuštění otevřít“ (cesta od kořene vaultu, .md lze vynechat). Vyplněná se otevře, i když ta volba není nastavená.",
             kind: Kind::Text,
             default: Value::Text(String::new()),
         },
@@ -165,7 +164,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "new-notes.location",
             section: "files",
             label: "Nové poznámky",
-            description: "Kam se zakládá nová poznámka z lišty, palety nebo Ctrl+N. Kontextové menu stromu zakládá vždy ve složce, na kterou se kliklo. Nenastavené = podle Obsidianu (.obsidian/app.json), jinak kořen.",
+            description: "Kam se zakládá nová poznámka z lišty, palety nebo Ctrl+N; menu stromu zakládá ve složce, na kterou se kliklo. Nenastavené = podle Obsidianu, jinak kořen.",
             kind: Kind::Choice(NEW_NOTE_LOCATIONS),
             default: Value::Text("root".to_owned()),
         },
@@ -192,7 +191,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "new-notes.link-path",
             section: "files",
             label: "Cesta v odkazech",
-            description: "Jak se ve vkládaném odkazu zapíše cesta. Nejkratší: jen název, je-li jednoznačný (Markdown odkaz vždy s cestou od kořene). Nenastavené = podle Obsidianu, jinak nejkratší.",
+            description: "Jak se ve vkládaném odkazu zapíše cesta. Nejkratší = jen název, je-li jednoznačný (Markdown vždy od kořene). Nenastavené = podle Obsidianu, jinak nejkratší.",
             kind: Kind::Choice(&[
                 ("shortest", "Nejkratší"),
                 ("relative", "Relativní k poznámce (../složka/x.md)"),
@@ -213,7 +212,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "attachments.folder",
             section: "files",
             label: "Složka příloh",
-            description: "Kam se ukládá obrázek ze schránky a soubor přetažený do poznámky. „/“ = kořen vaultu, „./“ = složka poznámky, „./Obrázky“ = její podsložka, jinak cesta od kořene. Prázdné = podle Obsidianu (.obsidian/app.json), jinak „Přílohy“.",
+            description: "Kam se ukládá obrázek ze schránky a soubor přetažený do poznámky. „/“ = kořen vaultu, „./“ = složka poznámky, „./Obrázky“ = její podsložka, jinak cesta od kořene. Prázdné = podle Obsidianu, jinak „Přílohy“.",
             kind: Kind::Text,
             default: Value::Text(String::new()),
         },
@@ -221,7 +220,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "files.delete-to",
             section: "files",
             label: "Mazání",
-            description: "Kam jde smazaná poznámka, soubor nebo složka. Když koš systému není, použije se koš ve vaultu. „Smazat přímo“ je pro vault na připojené složce cloudu, kde smazaný soubor skončí v koši serveru; na běžném disku je to smazání natrvalo. Zapnout jde jen pro všechny vaulty, vault si pak může vybrat některý koš.",
+            description: "Kam jde smazaná poznámka, soubor nebo složka; bez koše systému se použije koš ve vaultu. „Smazat přímo“ maže natrvalo, jen na připojené složce cloudu skončí soubor v koši serveru. Zapnout jde jen pro všechny vaulty, vault si pak může vybrat koš.",
             kind: Kind::Choice(DELETE_TARGETS),
             default: Value::Text("trash".to_owned()),
         },
@@ -245,7 +244,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "editor.wrap",
             section: "editor",
             label: "Zalamování řádků",
-            description: "Dlouhé řádky, tabulky a bloky kódu se zalomí do šířky editoru. Vypnuté = řádky se nezalamují a editor roluje i do strany (Shift+kolečko, touchpad, posuvník dole).",
+            description: "Dlouhé řádky se zalomí do šířky editoru. Vypnuto = editor roluje i do strany (Shift+kolečko, touchpad, posuvník dole).",
             kind: Kind::Bool,
             default: Value::Bool(true),
         },
@@ -265,7 +264,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "theme.preset",
             section: "appearance",
             label: "Téma",
-            description: "Barvy rozhraní i poznámek; vlastní barvy níže je přepíšou. „Podle systému“ střídá Default a Dark podle světlého či tmavého vzhledu systému. Zapisuje se do theme.toml vaultu.",
+            description: "Barvy rozhraní i poznámek; vlastní barvy níže je přepíšou. „Podle systému“ střídá Default a Dark. Zapisuje se do theme.toml vaultu.",
             kind: Kind::Choice(samar_theme::PRESETS),
             default: Value::Text("default".to_owned()),
         },
@@ -356,7 +355,7 @@ pub fn look_settings() -> [Setting; 3] {
             key: REDUCE_MOTION,
             section: "appearance",
             label: "Omezit animace",
-            description: "Vypne animace rozhraní (panel, bubliny, přepínače, rozbalení složky, prolnutí tématu) a pohyblivé efekty tématu UFO; zůstane statická záře, hvězdy bez blikání a ilustrace. Omezení pohybu v systému se respektuje i bez této volby.",
+            description: "Vypne animace rozhraní a pohyblivé efekty tématu UFO (záře a hvězdy zůstanou bez pohybu). Omezení pohybu v systému platí i bez této volby.",
             kind: Kind::Bool,
             default: Value::Bool(false),
         },
@@ -388,7 +387,7 @@ pub fn restore_setting() -> Setting {
         key: RESTORE_KEY,
         section: "general",
         label: "Obnovit poslední vault",
-        description: "Při spuštění bez argumentu se otevře naposledy otevřený vault a v něm taby a rozdělení editoru z minula. Vault, který už neexistuje, se přeskočí a ukáže se uvítání. Platí jen v globálním nastavení.",
+        description: "Spuštění bez argumentu otevře naposledy otevřený vault s taby a rozdělením editoru z minula. Když už vault neexistuje, ukáže se uvítání. Platí jen v globálním nastavení.",
         kind: Kind::Bool,
         default: Value::Bool(true),
     }
@@ -409,7 +408,7 @@ pub fn startup_setting() -> Setting {
         key: STARTUP_KEY,
         section: "home",
         label: "Při spuštění otevřít",
-        description: "Co se ukáže po otevření vaultu: plocha Domů, poslední poznámka (taby z minula), dnešní denní poznámka, nebo vybraná poznámka z volby níže. Bez nastavení platí vybraná poznámka, je-li vyplněná, jinak plocha Domů.",
+        description: "Co se ukáže po otevření vaultu; „Poslední poznámka“ vrátí i taby z minula. Nenastavené = vybraná poznámka, je-li vyplněná, jinak plocha Domů.",
         kind: Kind::Choice(STARTUP_CHOICES),
         default: Value::Text("home".to_owned()),
     }
@@ -434,11 +433,11 @@ pub fn startup_choice(value: &str, explicit: bool, homepage_set: bool) -> &str {
 pub const TOUCH_DESCRIPTIONS: &[(&str, &str)] = &[
     (
         "editor.wrap",
-        "Dlouhé řádky, tabulky a bloky kódu se zalomí do šířky editoru. Vypnuté = řádky se nezalamují a editor se posouvá i do strany (tažením prstem).",
+        "Dlouhé řádky se zalomí do šířky editoru. Vypnuto = editor se posouvá i do strany (tažením prstem).",
     ),
     (
         "files.delete-to",
-        "Kam jde smazaná poznámka, soubor nebo složka. V tomto zařízení je koš vždy ve vaultu (.samar/trash). „Smazat přímo“ je pro vault ve složce, kterou synchronizuje cloud: smazaný soubor pak skončí v koši serveru; jinde je to smazání natrvalo. Zapnout jde jen pro všechny vaulty, vault si pak může vybrat koš.",
+        "Kam jde smazaná poznámka, soubor nebo složka; koš je v tomto zařízení vždy ve vaultu (.samar/trash). „Smazat přímo“ maže natrvalo, jen ve složce synchronizované cloudem skončí soubor v koši serveru. Zapnout jde jen pro všechny vaulty, vault si pak může vybrat koš.",
     ),
 ];
 
@@ -469,7 +468,7 @@ pub fn map_network_setting() -> Setting {
         key: "map.network",
         section: MAP,
         label: "Stahovat dlaždice z OpenStreetMap",
-        description: "Povolí připojení k tile.openstreetmap.org; dlaždice se ukládají do cache. Platí jen v globálním nastavení, ne v config.toml vaultu. Vypnuto: ukazují se jen už stažené dlaždice.",
+        description: "Povolí stahování z tile.openstreetmap.org do cache; vypnuto = jen už stažené dlaždice. Platí jen v globálním nastavení.",
         kind: Kind::Bool,
         default: Value::Bool(false),
     }
@@ -622,7 +621,7 @@ pub fn agent_settings() -> Vec<Setting> {
             key: "agent.command",
             section: AGENT,
             label: "Vlastní příkaz agenta",
-            description: "Šablona příkazu s {prompt}, např. claude -p --permission-mode acceptEdits {prompt}. Prázdné = výchozí příkaz agenta. Platí jen v globálním nastavení, ne v config.toml vaultu (spouští program).",
+            description: "Šablona příkazu s {prompt}, např. claude -p --permission-mode acceptEdits {prompt}; prázdné = výchozí příkaz agenta. Spouští program, proto platí jen v globálním nastavení.",
             kind: Kind::Text,
             default: Value::Text(String::new()),
         },
@@ -630,7 +629,7 @@ pub fn agent_settings() -> Vec<Setting> {
             key: "agent.trust-vault-config",
             section: AGENT,
             label: "Důvěřovat konfiguraci agentů ve vaultu",
-            description: "Agent načte nastavení z vaultu (.claude, .codex, .opencode, opencode.json, .mcp.json) a může podle něj spouštět programy. Dokud je vypnuto, agent se ve vaultu s takovou konfigurací nespustí. Platí jen v globálním nastavení.",
+            description: "Agent načte nastavení z vaultu (.claude, .codex, .opencode, opencode.json, .mcp.json) a může podle něj spouštět programy. Vypnuto = ve vaultu s takovou konfigurací se nespustí. Platí jen v globálním nastavení.",
             kind: Kind::Bool,
             default: Value::Bool(false),
         },
@@ -738,7 +737,7 @@ pub fn sync_settings() -> Vec<Setting> {
             key: "sync.settings",
             section: SYNC,
             label: "Synchronizovat i nastavení vaultu",
-            description: "Spolu s poznámkami se přenáší nastavení tohoto vaultu ze složky .samar: volby (config.toml), vzhled, typy vlastností, vzhled stromu, záložky, osobní slovník, nástěnky a šablony. Zařízení připojená ke stejnému úložišti tak mají vault nastavený stejně. Přihlášení k synchronizaci, historie, koše, skripty ani rozšíření se nepřenášejí. Jen globální nastavení.",
+            description: "Spolu s poznámkami se přenáší i nastavení vaultu ze složky .samar: volby, vzhled, typy vlastností, záložky, slovník, nástěnky a šablony. Přihlášení k synchronizaci, historie, koše, skripty ani rozšíření se nepřenášejí. Jen globální nastavení.",
             kind: Kind::Bool,
             default: Value::Bool(true),
         },
@@ -770,7 +769,7 @@ pub fn html_theme_setting() -> Setting {
         key: "export.html-theme",
         section: EXPORT,
         label: "HTML v barvách tématu",
-        description: "Export do HTML použije barvy aktuálního tématu (pozadí, text, odkazy, diagramy). Vypnuté = papírový vzhled: černý text na bílé. PDF a tisk jsou vždy papírové.",
+        description: "Export do HTML použije barvy aktuálního tématu; vypnuto = černý text na bílé. PDF a tisk jsou vždy papírové.",
         kind: Kind::Bool,
         default: Value::Bool(false),
     }
@@ -1124,6 +1123,17 @@ mod tests {
         assert!(touch_choice("files.delete-to", "trash").is_some());
         assert_eq!(touch_choice("files.delete-to", "direct"), None);
         assert_eq!(touch_description("editor.indent"), None);
+    }
+
+    #[test]
+    fn descriptions_stay_short() {
+        let schema = full_schema();
+        let shared = schema.iter().map(|s| (s.key, s.description));
+        for (key, text) in shared.chain(TOUCH_DESCRIPTIONS.iter().copied()) {
+            let length = text.chars().count();
+            assert!(length <= 270, "{key}: {length} znaků");
+            assert!(!text.contains("Nextcloud"), "{key}");
+        }
     }
 
     #[test]

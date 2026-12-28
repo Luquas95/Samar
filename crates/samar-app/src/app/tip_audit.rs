@@ -247,7 +247,7 @@ fn every_settings_control_has_a_tip_in_every_section() {
         let _ = app.update(Message::Settings(SettingsMessage::Section(page)));
         assert_all_tipped(&app, &format!("Nastavení všech vaultů → {page}"));
     }
-    for query in ["barva", "graf", "hledat", "nic takového"] {
+    for query in ["barva", "graf", "hledat", "podle složky", "nic takového"] {
         let _ = app.update(Message::Settings(SettingsMessage::Search(query.into())));
         assert_all_tipped(&app, &format!("hledání „{query}“ v Nastavení"));
     }
