@@ -180,14 +180,16 @@ pub fn rename(
     Ok(RenameResult { updated })
 }
 
-/// `trashEntry()`: přesune soubor nebo složku do koše podle `[files] delete-to` (na Androidu
-/// je koš vždy `.samar/trash` ve vaultu). Přímé mazání tudy nejde: aplikace nad tímto API se
-/// ptá „do koše?“ a nabízí „Vrátit“, takže se i při `direct` maže do koše ve vaultu.
+/// `deletesDirectly()`: maže se přímo, bez koše Samaru (`[files] delete-to = "direct"`, jde zapnout
+/// jen v nastavení pro všechny vaulty)? Aplikace podle toho mění texty a nenabízí „Vrátit“.
+pub fn deletes_directly(state: &VaultState) -> bool {
+    lock(&state.config).config.delete_mode() == samar_core::DeleteMode::Direct
+}
+
+/// `trashEntry()`: smaže soubor nebo složku podle `[files] delete-to`: do koše (na Androidu je
+/// koš vždy `.samar/trash` ve vaultu), nebo při `direct` přímo, bez kopie v koši Samaru.
 pub fn trash(state: &VaultState, path: &str) -> FfiResult<()> {
-    let mode = match lock(&state.config).config.delete_mode() {
-        samar_core::DeleteMode::Direct => samar_core::DeleteMode::Vault,
-        mode => mode,
-    };
+    let mode = lock(&state.config).config.delete_mode();
     state.vault.delete(path, mode)?;
     lock(&state.sessions).retain(|open, _| moved_path(open, path, path).is_none());
     let _ = lock(&state.index).sync(&state.vault, &|_| {});
@@ -267,26 +269,35 @@ mod tests {
     }
 
     #[test]
-    fn deleting_always_keeps_a_copy_in_a_trash() {
+    fn deleting_goes_where_the_setting_says() {
         let vault = TestVault::new(&[("a.md", "A"), ("Složka/b.md", "B"), ("c.md", "C")]);
-        let set = |scope: &str, value: &str| {
-            let value = serde_json::json!(value);
+        let set = |scope: &str, value: serde_json::Value| {
             crate::api::settings::write_setting(&vault.state, scope, "files.delete-to", &value)
-                .expect("zápis");
         };
-        // Ani zapnuté přímé mazání tudy nemaže natrvalo: aplikace slibuje koš a „Vrátit“.
-        set("global", "direct");
+        // Koš ve vaultu: kopie zůstane v `.samar/trash`.
+        set("vault", serde_json::json!("vault")).expect("zápis");
+        assert!(!deletes_directly(&vault.state));
+        trash(&vault.state, "c.md").expect("smazání do koše");
+        assert_eq!(vault.read(".samar/trash/c.md"), "C");
+
+        // Vault sám přímé mazání nezapne: zápis se odmítne a nic se nezmění.
+        let error = set("vault", serde_json::json!("direct")).expect_err("jen pro všechny vaulty");
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        assert!(!deletes_directly(&vault.state));
+
+        // Zapnuté pro všechny vaulty, vault si nechal koš: pořád se maže do koše.
+        set("global", serde_json::json!("direct")).expect("zápis");
+        assert!(!deletes_directly(&vault.state));
+
+        // Vault bez vlastní volby: soubor i složka zmizí bez kopie v koši.
+        set("vault", serde_json::Value::Null).expect("zápis");
+        assert!(deletes_directly(&vault.state));
         trash(&vault.state, "a.md").expect("smazání");
         trash(&vault.state, "Složka").expect("smazání složky");
         assert!(!vault.path("a.md").exists());
         assert!(!vault.path("Složka").exists());
-        assert_eq!(vault.read(".samar/trash/a.md"), "A");
-        assert_eq!(vault.read(".samar/trash/Složka/b.md"), "B");
-
-        set("vault", "vault");
-        trash(&vault.state, "c.md").expect("smazání do koše vaultu");
-        assert!(!vault.path("c.md").exists());
-        assert_eq!(vault.read(".samar/trash/c.md"), "C");
+        assert!(!vault.path(".samar/trash/a.md").exists());
+        assert!(!vault.path(".samar/trash/Složka").exists());
     }
 
     #[test]

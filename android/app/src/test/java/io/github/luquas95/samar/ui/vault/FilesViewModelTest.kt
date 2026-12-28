@@ -406,6 +406,35 @@ class FilesViewModelTest {
         }
 
     @Test
+    fun directDeleteWarnsAndOffersNoUndo() =
+        runTest {
+            vault.direct = true
+            val model = viewModel()
+            assertTrue(model.uiState.value.deletesDirectly)
+            model.showTrash(model.entry("denik.md"))
+            assertEquals(true, (model.uiState.value.dialog as FilesDialog.ConfirmTrash).direct)
+            model.confirmTrash()
+            assertFalse("denik.md" in vault.files)
+            assertTrue(vault.trashed.isEmpty())
+            val notice = model.uiState.value.notices.single()
+            assertEquals(UiMessage.Res(R.string.vault_deleted, listOf("denik")), notice.message)
+            assertEquals(null, notice.action)
+        }
+
+    @Test
+    fun deleteModeChangedWhileAskingIsShownBeforeAnythingIsDeleted() =
+        runTest {
+            val model = viewModel()
+            model.showTrash(model.entry("denik.md"))
+            vault.direct = true
+            model.confirmTrash()
+            assertTrue("denik.md" in vault.files)
+            assertEquals(true, (model.uiState.value.dialog as FilesDialog.ConfirmTrash).direct)
+            model.confirmTrash()
+            assertFalse("denik.md" in vault.files)
+        }
+
+    @Test
     fun trashOffersUndoThatRestoresFromTrash() =
         runTest {
             val model = viewModel()

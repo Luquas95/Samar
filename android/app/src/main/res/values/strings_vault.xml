@@ -73,6 +73,7 @@
     <string name="vault_action_rename">Přejmenovat</string>
     <string name="vault_action_move">Přesunout</string>
     <string name="vault_action_trash">Smazat do koše</string>
+    <string name="vault_action_delete">Smazat</string>
     <string name="vault_action_create">Vytvořit</string>
     <string name="vault_action_sort">Řazení</string>
     <string name="vault_action_collapse_all">Sbalit vše</string>
@@ -115,6 +116,9 @@
     <string name="vault_trash_title">Smazat do koše?</string>
     <string name="vault_trash_text">„%1$s“ se přesune do koše vaultu. Vrátit jde hned tlačítkem Vrátit, nebo později z Koše v panelu.</string>
     <string name="vault_trash_folder_text">Složka „%1$s“ se přesune do koše vaultu včetně celého obsahu. Vrátit jde hned tlačítkem Vrátit, nebo později z Koše v panelu.</string>
+    <string name="vault_delete_title">Smazat natrvalo?</string>
+    <string name="vault_delete_text">„%1$s“ se smaže přímo. Koš Samaru se nepoužije a vrátit to tady nepůjde; smazané odloží jen server, pokud to umí.</string>
+    <string name="vault_delete_folder_text">Složka „%1$s“ se smaže přímo včetně celého obsahu. Koš Samaru se nepoužije a vrátit to tady nepůjde; smazané odloží jen server, pokud to umí.</string>
     <string name="vault_rebuild_text">Index (cache pro hledání, odkazy a úkoly) se zahodí a sestaví znovu z poznámek. U velkého vaultu to chvíli trvá. Poznámky se nemění.</string>
     <string name="vault_rebuild_confirm">Sestavit</string>
     <string name="vault_import_title">Uložit do vaultu</string>
@@ -144,6 +148,7 @@
 
     <!-- Oznámení -->
     <string name="vault_trashed">„%1$s“ je v koši.</string>
+    <string name="vault_deleted">Smazáno: „%1$s“</string>
     <string name="vault_moved">Přesunuto: „%1$s“ → „%2$s“</string>
     <string name="vault_restored_elsewhere">Na místě „%1$s“ už něco je, nic se nepřepsalo: obnoveno jako „%2$s“.</string>
     <string name="vault_action_undo">Vrátit</string>

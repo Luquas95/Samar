@@ -46,6 +46,9 @@ interface VaultFiles {
 
     suspend fun trash(path: String)
 
+    /** Maže [trash] přímo, bez koše Samaru (volba „Kam mazat“ = smazat přímo)? */
+    suspend fun deletesDirectly(): Boolean
+
     /** Vrátí položku z koše na původní místo (obsazené = volné jméno); vrátí její cestu. */
     suspend fun restoreTrashed(path: String): String
 
@@ -109,6 +112,8 @@ internal data class RepositoryVaultFiles(private val repository: VaultRepository
     override suspend fun trash(path: String) {
         repository.trash(path)
     }
+
+    override suspend fun deletesDirectly(): Boolean = repository.deletesDirectly()
 
     override suspend fun restoreTrashed(path: String): String = repository.restoreTrashed(path)
 

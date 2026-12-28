@@ -229,6 +229,18 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_trashEntry<'
 
 #[allow(unsafe_code, non_snake_case)]
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_deletesDirectly<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+) -> JString<'local> {
+    bridge::json(&mut env, |_env| {
+        Ok(api::notes::deletes_directly(&*handle::get(handle)?))
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_quickSwitch<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,

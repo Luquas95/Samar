@@ -30,6 +30,7 @@ fun buildRequest(
         confirmedDeletes = state.confirmedDeletes,
         firstApproved = state.approvedUrl != null && state.approvedUrl == config.normalizedUrl,
         dryRun = false,
+        settings = config.settings,
         now = CoreDates.syncStamp(now),
     )
 

@@ -23,7 +23,7 @@ tento repozitář.
   počítá jádro (nejvýš 150 uzlů); klepnutí na uzel otevře poznámku. Widget vypnutého modulu
   nabídne „Zapnout modul“.
 - **Strom souborů**: rozbalování, řazení, nová poznámka (se šablonou podle pravidel vaultu)
-  a složka, přejmenování a přesun s přepisem odkazů, smazání do koše vaultu, otevření přílohy
+  a složka, přejmenování a přesun s přepisem odkazů, smazání do koše vaultu (nebo přímo, podle volby „Mazání“), otevření přílohy
   v jiné aplikaci.
 - **Příchozí obsah**: soubor `.md` z jiné aplikace se otevře (mimo vault se zkopíruje),
   sdílený text se uloží jako nová poznámka nebo připojí k denní poznámce.
@@ -47,7 +47,7 @@ tento repozitář.
   z nich Android ukazuje, určuje `ui/settings/SettingsModel.kt` (`AndroidSettings`). Téma
   a „Omezit animace“ se ukládají na zařízení.
 - **Synchronizace WebDAV**: na pozadí (WorkManager) i ručně, šifrování, potvrzení prvního
-  běhu a mazání; hesla jsou zašifrovaná klíčem v Android Keystore, ne v `config.toml`.
+  běhu a mazání, přenos nastavení vaultu (jde vypnout); hesla jsou zašifrovaná klíčem v Android Keystore, ne v `config.toml`.
 
 ## Co je záměrně vynecháno (ADR 0051)
 

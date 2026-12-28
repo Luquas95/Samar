@@ -487,6 +487,13 @@ private fun FormSection(state: SyncUiState, viewModel: SyncViewModel) {
         onCheckedChange = { value -> viewModel.onForm { it.copy(allowHttp = value) } },
         enabled = enabled,
     )
+    SwitchRow(
+        title = stringResource(R.string.settings_sync_settings),
+        description = stringResource(R.string.settings_sync_settings_desc),
+        checked = form.settings,
+        onCheckedChange = { value -> viewModel.onForm { it.copy(settings = value) } },
+        enabled = enabled,
+    )
 
     SectionHeader(stringResource(R.string.settings_sync_section_encryption))
     SwitchRow(

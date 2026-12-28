@@ -715,7 +715,7 @@ private fun TreeRow(
 private fun FilesDialogs(state: FilesUiState, viewModel: FilesViewModel, onNavigate: (Route) -> Unit) {
     when (val dialog = state.dialog) {
         null -> Unit
-        is FilesDialog.EntryMenu -> EntryMenuSheet(dialog.entry, viewModel, onNavigate)
+        is FilesDialog.EntryMenu -> EntryMenuSheet(dialog.entry, state.deletesDirectly, viewModel, onNavigate)
         is FilesDialog.Name -> NameDialog(dialog, state.busy, viewModel)
         is FilesDialog.Move -> MoveDialog(dialog, state.busy, viewModel)
         is FilesDialog.ConfirmRename -> ConfirmRenameDialog(dialog, state.busy, viewModel)
@@ -729,7 +729,7 @@ private fun FilesDialogs(state: FilesUiState, viewModel: FilesViewModel, onNavig
 }
 
 @Composable
-private fun EntryMenuSheet(entry: TreeEntry, viewModel: FilesViewModel, onNavigate: (Route) -> Unit) {
+private fun EntryMenuSheet(entry: TreeEntry, direct: Boolean, viewModel: FilesViewModel, onNavigate: (Route) -> Unit) {
     val modules by samarApp().vaultManager.modules.collectAsStateWithLifecycle()
     val historyOn = ModuleIds.on(modules, ModuleIds.HISTORY)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -770,7 +770,11 @@ private fun EntryMenuSheet(entry: TreeEntry, viewModel: FilesViewModel, onNaviga
             }
             SheetAction(R.string.vault_action_rename, Lucide.Pencil) { viewModel.showRename(entry) }
             SheetAction(R.string.vault_action_move, VaultIcons.Move) { viewModel.showMove(entry) }
-            SheetAction(R.string.vault_action_trash, Lucide.Trash, destructive = true) { viewModel.showTrash(entry) }
+            SheetAction(
+                if (direct) R.string.vault_action_delete else R.string.vault_action_trash,
+                Lucide.Trash,
+                destructive = true,
+            ) { viewModel.showTrash(entry) }
         }
     }
 }
@@ -950,11 +954,17 @@ private fun ConfirmTrashDialog(dialog: FilesDialog.ConfirmTrash, busy: Boolean, 
     SamarAlertDialog(
         onDismissRequest = viewModel::dismissDialog,
         icon = { Icon(Lucide.Trash, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-        title = { Text(stringResource(R.string.vault_trash_title)) },
+        title = { Text(stringResource(if (dialog.direct) R.string.vault_delete_title else R.string.vault_trash_title)) },
         text = {
+            val folder = dialog.entry.kind == EntryKind.FOLDER
             Text(
                 stringResource(
-                    if (dialog.entry.kind == EntryKind.FOLDER) R.string.vault_trash_folder_text else R.string.vault_trash_text,
+                    when {
+                        dialog.direct && folder -> R.string.vault_delete_folder_text
+                        dialog.direct -> R.string.vault_delete_text
+                        folder -> R.string.vault_trash_folder_text
+                        else -> R.string.vault_trash_text
+                    },
                     name,
                 ),
             )

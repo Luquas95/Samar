@@ -71,6 +71,9 @@ class VaultRepository private constructor(
     /** Do koše (`.samar/trash` ve vaultu). */
     suspend fun trash(path: String) = io { SamarCore.trashEntry(handle, path) }
 
+    /** Maže se přímo, bez koše Samaru (nejde vrátit)? */
+    suspend fun deletesDirectly(): Boolean = io { decode(SamarCore.deletesDirectly(handle)) }
+
     // --- Hledání ---------------------------------------------------------------------------
 
     suspend fun quickSwitch(query: String, limit: Int = 50): List<SwitchHit> =

@@ -70,7 +70,8 @@ sealed interface FilesDialog {
     /** Potvrzení přejmenování nebo přesunu, které změní odkazy v jiných poznámkách. */
     data class ConfirmRename(val plan: RenamePlan, val isFolder: Boolean, val updateLinks: Boolean = true) : FilesDialog
 
-    data class ConfirmTrash(val entry: TreeEntry) : FilesDialog
+    /** Potvrzení smazání; [direct] = maže se přímo, bez koše Samaru a bez „Vrátit“. */
+    data class ConfirmTrash(val entry: TreeEntry, val direct: Boolean = false) : FilesDialog
 
     data class Sort(val current: TreeSort) : FilesDialog
 
@@ -115,6 +116,8 @@ data class FilesUiState(
     val dialog: FilesDialog? = null,
     /** Naposledy otevřená poznámka (ve stromu zvýrazněná, STR-3); `null` = žádná. */
     val activeNote: String? = null,
+    /** Maže se přímo, bez koše Samaru (volba „Kam mazat“); mění texty mazání. */
+    val deletesDirectly: Boolean = false,
     val notices: List<Notice> = emptyList(),
     val target: FilesTarget? = null,
 ) {
@@ -313,9 +316,16 @@ class FilesViewModel(
             viewModelScope.launch {
                 try {
                     val entries = current.tree(expanded, sort)
+                    val direct = current.deletesDirectly()
                     if (vault == current) {
                         state.update {
-                            it.copy(entries = entries, loading = false, loadError = null, activeNote = activeNote(current.root))
+                            it.copy(
+                                entries = entries,
+                                loading = false,
+                                loadError = null,
+                                activeNote = activeNote(current.root),
+                                deletesDirectly = direct,
+                            )
                         }
                     }
                 } catch (error: SamarException) {
@@ -696,20 +706,28 @@ class FilesViewModel(
     }
 
     fun showTrash(entry: TreeEntry) {
-        state.update { it.copy(dialog = FilesDialog.ConfirmTrash(entry)) }
+        state.update { it.copy(dialog = FilesDialog.ConfirmTrash(entry, direct = it.deletesDirectly)) }
     }
 
     fun confirmTrash() {
         val dialog = state.value.dialog as? FilesDialog.ConfirmTrash ?: return
         operation { current ->
             try {
+                // Volba se mohla změnit, když byl dialog otevřený: smaže se jen to, co dialog slíbil.
+                val direct = current.deletesDirectly()
+                if (direct != dialog.direct) {
+                    state.update { it.copy(deletesDirectly = direct, dialog = dialog.copy(direct = direct)) }
+                    return@operation
+                }
                 current.trash(dialog.entry.path)
                 setExpanded(current, VaultPaths.removeExpanded(state.value.expanded, dialog.entry.path))
                 state.update { it.copy(dialog = null) }
-                notify(
-                    UiMessage.Res(R.string.vault_trashed, listOf(VaultPaths.displayName(dialog.entry.name, dialog.entry.kind))),
-                    NoticeAction.UndoTrash(dialog.entry.path),
-                )
+                val name = VaultPaths.displayName(dialog.entry.name, dialog.entry.kind)
+                if (direct) {
+                    notify(UiMessage.Res(R.string.vault_deleted, listOf(name)))
+                } else {
+                    notify(UiMessage.Res(R.string.vault_trashed, listOf(name)), NoticeAction.UndoTrash(dialog.entry.path))
+                }
                 reloadTree()
             } catch (error: SamarException) {
                 state.update { it.copy(dialog = null) }

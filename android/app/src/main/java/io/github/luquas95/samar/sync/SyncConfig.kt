@@ -8,7 +8,7 @@ import kotlinx.serialization.Serializable
 /**
  * Nastavení synchronizace WebDAV bez hesel (hesla drží [SyncSecrets] v Android Keystore).
  *
- * Adresa, uživatel, `allow-http`, šifrování a interval se zapisují i do globálního `config.toml`
+ * Adresa, uživatel, `allow-http`, šifrování, přenos nastavení a interval se zapisují i do globálního `config.toml`
  * (`sync.*`, stejné klíče jako desktop). Pracovník WorkManageru ale běží i bez otevřeného vaultu,
  * proto je zdrojem pro běh tato kopie v SharedPreferences `sync`. Volba „jen Wi-Fi“ existuje jen
  * na Androidu, do `config.toml` se nepíše (desktop by ji hlásil jako neznámou).
@@ -28,6 +28,8 @@ data class SyncConfig(
     val intervalMinutes: Int = 0,
     /** Na pozadí jen přes Wi-Fi (neměřenou síť). */
     val wifiOnly: Boolean = true,
+    /** Přenášet i nastavení vaultu (`.samar`: volby, vzhled, šablony, záložky…). */
+    val settings: Boolean = true,
 ) {
     /** Adresa bez mezer a koncových lomítek (pro porovnání serverů). */
     val normalizedUrl: String get() = normalizeUrl(url)

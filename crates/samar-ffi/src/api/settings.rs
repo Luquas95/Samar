@@ -71,6 +71,11 @@ pub fn write_setting(
     if key.trim().is_empty() {
         return Err(FfiError::invalid("Chybí klíč volby."));
     }
+    if scope == "vault" && key == "files.delete-to" && value.as_str() == Some("direct") {
+        return Err(FfiError::invalid(
+            "Přímé mazání jde zapnout jen v rozsahu „Všechny vaulty“.",
+        ));
+    }
     let value = value_of(value)?;
     write_value(&path, key, value.as_ref())
         .map_err(|error| FfiError::new(ErrorCode::Config, error))?;
@@ -153,7 +158,9 @@ pub fn settings_schema(state: &VaultState) -> SettingsSchemaDto {
                         .iter()
                         .map(|(value, label)| SchemaChoiceDto {
                             value: (*value).to_owned(),
-                            label: (*label).to_owned(),
+                            label: samar_settings::touch_choice(setting.key, value)
+                                .unwrap_or(label)
+                                .to_owned(),
                         })
                         .collect(),
                 ),

@@ -431,10 +431,29 @@ pub fn startup_choice(value: &str, explicit: bool, homepage_set: bool) -> &str {
 /// touchpad. Jediné místo takové výjimky: volba je jinak stejná a zdvojovat ji nedává smysl,
 /// proto se nahrazuje jen text popisu (`samar-ffi`, `settingsSchema`). Nová položka jen tam,
 /// kde popis počítače na dotykovém zařízení neplatí.
-pub const TOUCH_DESCRIPTIONS: &[(&str, &str)] = &[(
-    "editor.wrap",
-    "Dlouhé řádky, tabulky a bloky kódu se zalomí do šířky editoru. Vypnuté = řádky se nezalamují a editor se posouvá i do strany (tažením prstem).",
-)];
+pub const TOUCH_DESCRIPTIONS: &[(&str, &str)] = &[
+    (
+        "editor.wrap",
+        "Dlouhé řádky, tabulky a bloky kódu se zalomí do šířky editoru. Vypnuté = řádky se nezalamují a editor se posouvá i do strany (tažením prstem).",
+    ),
+    (
+        "files.delete-to",
+        "Kam jde smazaná poznámka, soubor nebo složka. V tomto zařízení je koš vždy ve vaultu (.samar/trash). „Smazat přímo“ je pro vault ve složce, kterou synchronizuje cloud: smazaný soubor pak skončí v koši serveru; jinde je to smazání natrvalo. Zapnout jde jen pro všechny vaulty, vault si pak může vybrat koš.",
+    ),
+];
+
+/// Názvy možností, které na dotykovém zařízení znamenají něco jiného než na počítači
+/// (klíč volby, hodnota, název): koš systému tam není.
+pub const TOUCH_CHOICES: &[(&str, &str, &str)] =
+    &[("files.delete-to", "trash", "Koš (v zařízení koš ve vaultu)")];
+
+/// Název možnosti `value` volby `key` pro dotykové zařízení, je-li jiný než na počítači.
+pub fn touch_choice(key: &str, value: &str) -> Option<&'static str> {
+    TOUCH_CHOICES
+        .iter()
+        .find(|(k, v, _)| *k == key && *v == value)
+        .map(|(_, _, label)| *label)
+}
 
 /// Popis volby `key` pro dotykové zařízení, je-li jiný než na počítači.
 pub fn touch_description(key: &str) -> Option<&'static str> {
@@ -1095,6 +1114,15 @@ mod tests {
             }
         }
         assert!(touch_description("editor.wrap").is_some());
+        for (key, value, _) in TOUCH_CHOICES {
+            let setting = schema.iter().find(|s| s.key == *key).expect("volba");
+            let Kind::Choice(choices) = &setting.kind else {
+                panic!("{key} není výběr");
+            };
+            assert!(choices.iter().any(|(v, _)| v == value), "{key}: {value}");
+        }
+        assert!(touch_choice("files.delete-to", "trash").is_some());
+        assert_eq!(touch_choice("files.delete-to", "direct"), None);
         assert_eq!(touch_description("editor.indent"), None);
     }
 
