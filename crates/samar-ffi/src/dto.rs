@@ -525,6 +525,13 @@ pub struct SyncRequest {
     pub dry_run: bool,
     /// Čas do názvů kopií při konfliktu (`YYYY-MM-DD HH-MM`).
     pub now: String,
+    /// Přenášet i nastavení vaultu ze složky `.samar`; chybí-li, ano.
+    #[serde(default = "yes")]
+    pub settings: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Akce plánu synchronizace.

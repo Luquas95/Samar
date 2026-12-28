@@ -44,6 +44,8 @@ pub fn info(state: &VaultState) -> FfiResult<VaultInfo> {
 
 /// `syncIndex()`: porovná index s diskem; `rebuild` = index zahodit a sestavit znovu.
 pub fn sync_index(state: &VaultState, rebuild: bool) -> FfiResult<IndexReport> {
+    // Aplikace volá tohle po synchronizaci, která mohla stáhnout nové nastavení vaultu.
+    let _ = state.reload_config();
     let mut index = lock(&state.index);
     if rebuild {
         // `Index::rebuild` index spotřebuje; mezitím drží místo prázdný index v paměti.

@@ -1422,6 +1422,16 @@ impl Workspace {
         self.config_warnings = warnings;
     }
 
+    /// Znovu načte z disku nastavení vaultu a to, co se drží v paměti vedle něj (záložky, vzhled
+    /// stromu, typy vlastností). Volá se po synchronizaci, která tyto soubory mohla stáhnout:
+    /// bez toho by je další uložení přepsalo starým stavem z paměti.
+    pub fn reload_synced_settings(&mut self) {
+        self.reload_config();
+        self.style = TreeStyle::load(&self.vault);
+        self.property_types = samar_core::PropertyTypes::load(&self.vault);
+        self.bookmarks = PathList::load(&self.vault.samar_dir().join(BOOKMARKS_FILE));
+    }
+
     /// Vrstvy nastavení (globální a vaultu).
     pub fn layers(&self) -> &samar_core::settings::Layers {
         &self.layers

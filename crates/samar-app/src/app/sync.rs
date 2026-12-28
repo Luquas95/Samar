@@ -59,6 +59,8 @@ struct Job {
     global: Option<std::path::PathBuf>,
     confirmed_deletes: Vec<String>,
     dry_run: bool,
+    /// Přenášet i nastavení vaultu (`sync.settings`).
+    settings: bool,
 }
 
 /// Heslo pro běh. Heslo v `config.toml` se přesune do klíčenky (a ze souboru zmizí), pokud
@@ -107,6 +109,7 @@ fn run(job: &Job) -> Result<Report, String> {
             now: &now,
             confirmed_deletes: &job.confirmed_deletes,
             dry_run: job.dry_run,
+            settings: job.settings,
         },
     )
 }
@@ -335,6 +338,8 @@ impl Samar {
             global: workspace.config_files().0.map(ToOwned::to_owned),
             confirmed_deletes: std::mem::take(&mut self.sync.confirmed),
             dry_run,
+            // Výchozí je zapnuto; vypíná jen výslovné „ne“ v globálním nastavení.
+            settings: self.sync_global(&settings[7]) != Some(Value::Bool(false)),
         };
         let outcome: Outcome = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&outcome);
@@ -392,6 +397,13 @@ impl Samar {
                 let at = crate::clock::now().strftime("%H:%M").to_string();
                 if let Some(workspace) = &mut self.workspace {
                     workspace.refresh_tree();
+                }
+                // Stažené nastavení vaultu (config.toml, záložky, vzhled stromu…) platí hned.
+                if result.as_ref().is_ok_and(|r| r.changes() > 0) {
+                    if let Some(workspace) = &mut self.workspace {
+                        workspace.reload_synced_settings();
+                    }
+                    self.reload_config();
                 }
                 // Stažené a smazané soubory se do indexu promítnou hned, nečeká se na watcher (#145).
                 if result.as_ref().is_ok_and(|r| r.changes() > 0)

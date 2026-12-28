@@ -374,6 +374,12 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
   čeká na potvrzení. Konflikty se slučují po řádcích, jinak vznikne kopie „(konflikt …)“; obsah jde
   šifrovat. Hesla se ukládají do systémové klíčenky (`secret-tool`), bez klíčenky zůstanou
   v `config.toml`.
+  Spolu s poznámkami se přenáší i **nastavení vaultu** (`sync.settings`, výchozí zapnuto), aby
+  zařízení připojená ke stejnému úložišti měla vault nastavený stejně: `.samar/config.toml`,
+  `theme.toml`, `types.toml`, `tree.toml`, `bookmarks.toml`, `slovnik.txt`, nástěnky
+  (`dashboards/`) a šablony (`templates/`). Nepřenáší se přihlášení k synchronizaci (je v globálním
+  nastavení), historie verzí, koše, záchranné kopie, skripty ani rozšíření. Liší-li se nastavení
+  na serveru a v zařízení, platí verze ze serveru a místní se uloží vedle jako kopie „(konflikt …)“.
 
 ## Nastavení a zkratky
 
