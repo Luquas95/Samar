@@ -62,6 +62,8 @@ pub struct Options<'a> {
     pub confirmed_deletes: &'a [String],
     /// Jen sestavit plán ([`Report::plan`]): nic se nepřenese, nesmaže ani nezapamatuje.
     pub dry_run: bool,
+    /// Přenášet i nastavení vaultu ze složky `.samar` ([`settings_path`])?
+    pub settings: bool,
 }
 
 /// Co běh udělal.
@@ -144,6 +146,53 @@ pub fn valid_relative(path: &str) -> bool {
         })
 }
 
+/// Soubory nastavení vaultu přímo ve složce `.samar`, které se smějí synchronizovat.
+const SETTINGS_FILES: &[&str] = &[
+    "config.toml",
+    "theme.toml",
+    "types.toml",
+    "tree.toml",
+    "bookmarks.toml",
+    "slovnik.txt",
+];
+
+/// Složky nastavení vaultu ve složce `.samar`, které se smějí synchronizovat (s obsahem).
+const SETTINGS_DIRS: &[&str] = &["dashboards", "templates"];
+
+/// Je `name` soubor nastavení `file`, nebo jeho kopie při konfliktu (`config (konflikt …).toml`)?
+fn settings_file(name: &str, file: &str) -> bool {
+    if name == file {
+        return true;
+    }
+    let (stem, ext) = file.rsplit_once('.').unwrap_or((file, ""));
+    name.strip_prefix(stem)
+        .and_then(|rest| rest.strip_prefix(" (konflikt "))
+        .and_then(|rest| rest.strip_suffix(ext))
+        .is_some_and(|rest| rest.ends_with(")."))
+}
+
+/// Je to soubor nastavení vaultu, který se smí synchronizovat? Jen vyjmenované soubory a složky
+/// v `.samar` (nastavení, vzhled, typy vlastností, strom, záložky, osobní slovník, nástěnky
+/// a šablony). Stav synchronizace, historie, koše, mezipaměť, záchranné kopie, skripty ani
+/// rozšíření mezi ně nepatří: jsou jen pro toto zařízení, nebo by šlo o cizí spustitelný kód.
+pub fn settings_path(path: &str) -> bool {
+    let Some(rest) = path
+        .strip_prefix(STATE_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+    else {
+        return false;
+    };
+    match rest.split_once('/') {
+        None => valid_relative(rest) && SETTINGS_FILES.iter().any(|file| settings_file(rest, file)),
+        Some((dir, inner)) => SETTINGS_DIRS.contains(&dir) && valid_relative(inner),
+    }
+}
+
+/// Smí se cesta synchronizovat? Běžný soubor vaultu vždy, nastavení jen když je zapnuté.
+fn synced_path(path: &str, settings: bool) -> bool {
+    valid_relative(path) || (settings && settings_path(path))
+}
+
 /// Zapíše soubor atomicky (dočasný soubor a přejmenování).
 fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or("Cesta nemá složku.")?;
@@ -164,8 +213,8 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
 }
 
 /// Cesta souboru ve vaultu pro zápis: žádný existující předek ani cíl není symbolický odkaz.
-fn safe_local(root: &Path, relative: &str) -> Result<PathBuf, String> {
-    if !valid_relative(relative) {
+fn safe_local(root: &Path, relative: &str, settings: bool) -> Result<PathBuf, String> {
+    if !synced_path(relative, settings) {
         return Err(format!("Nebezpečná cesta „{relative}“."));
     }
     let path = root.join(relative);
@@ -205,7 +254,7 @@ impl Scan {
     }
 }
 
-fn scan(dir: &Path, prefix: &str, state: &State, out: &mut Scan) {
+fn scan(dir: &Path, prefix: &str, state: &State, settings: bool, out: &mut Scan) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => {
@@ -226,10 +275,17 @@ fn scan(dir: &Path, prefix: &str, state: &State, out: &mut Scan) {
             }
         };
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        let relative = format!("{prefix}{name}");
+        // Skryté soubory a složky se nesynchronizují. Výjimkou je nastavení vaultu v `.samar`,
+        // když je jeho přenos zapnutý: ze složky se berou jen vyjmenované soubory a složky.
+        let settings_dir = settings
+            && (relative == STATE_DIR
+                || SETTINGS_DIRS
+                    .iter()
+                    .any(|dir| relative == format!("{STATE_DIR}/{dir}")));
+        if name.starts_with('.') && !settings_dir {
             continue;
         }
-        let relative = format!("{prefix}{name}");
         let kind = match entry.file_type() {
             Ok(kind) => kind,
             Err(error) => {
@@ -238,8 +294,11 @@ fn scan(dir: &Path, prefix: &str, state: &State, out: &mut Scan) {
             }
         };
         if kind.is_dir() {
-            scan(&entry.path(), &format!("{relative}/"), state, out);
-        } else if kind.is_file() && valid_relative(&relative) {
+            // Přímo v `.samar` se vstupuje jen do složek nastavení (ne do historie, košů…).
+            if settings_dir || prefix != format!("{STATE_DIR}/") {
+                scan(&entry.path(), &format!("{relative}/"), state, settings, out);
+            }
+        } else if kind.is_file() && synced_path(&relative, settings) {
             let meta = match entry.metadata() {
                 Ok(meta) => meta,
                 Err(error) => {
@@ -398,7 +457,7 @@ impl Run<'_> {
     }
 
     fn upload(&mut self, relative: &str) -> Result<(), String> {
-        let path = safe_local(self.root, relative)?;
+        let path = safe_local(self.root, relative, self.options.settings)?;
         let plain = fs::read(&path).map_err(|e| e.to_string())?;
         let etag = self.remote.put(relative, &self.pack(relative, &plain)?)?;
         self.remember(relative, &plain, etag);
@@ -407,7 +466,7 @@ impl Run<'_> {
     }
 
     fn download(&mut self, relative: &str) -> Result<(), String> {
-        let path = safe_local(self.root, relative)?;
+        let path = safe_local(self.root, relative, self.options.settings)?;
         let etag = self
             .remote_files
             .get(relative)
@@ -454,7 +513,7 @@ impl Run<'_> {
 
     /// Změnilo se na obou stranách (nebo nic nevíme): sloučit, jinak uchovat obě verze.
     fn merge(&mut self, relative: &str, compare_only: bool) -> Result<(), String> {
-        let path = safe_local(self.root, relative)?;
+        let path = safe_local(self.root, relative, self.options.settings)?;
         let local = fs::read(&path).map_err(|e| e.to_string())?;
         let etag = self
             .remote_files
@@ -485,7 +544,10 @@ impl Run<'_> {
         }
         // Střet: vzdálená verze se uloží vedle, místní se nahraje jako hlavní.
         let copy = self.conflict_copy(relative)?;
-        write_atomic(&safe_local(self.root, &copy)?, &remote)?;
+        write_atomic(
+            &safe_local(self.root, &copy, self.options.settings)?,
+            &remote,
+        )?;
         let new_etag = self.remote.put(relative, &self.pack(relative, &local)?)?;
         self.remember(relative, &local, new_etag);
         self.report.conflicts.push(copy);
@@ -493,7 +555,7 @@ impl Run<'_> {
     }
 
     fn delete_local(&mut self, relative: &str) -> Result<(), String> {
-        let path = safe_local(self.root, relative)?;
+        let path = safe_local(self.root, relative, self.options.settings)?;
         if self.changed_since_scan(relative, &path) {
             return Err(
                 "soubor se během synchronizace změnil, nesmazán (nahraje se příště).".into(),
@@ -541,7 +603,7 @@ pub fn sync(root: &Path, remote: &dyn Remote, options: &Options<'_>) -> Result<R
     }
     let mut report = Report::default();
     let mut scanned = Scan::default();
-    scan(root, "", &state, &mut scanned);
+    scan(root, "", &state, options.settings, &mut scanned);
     if scanned.unreadable.iter().any(String::is_empty) {
         return Err(format!(
             "Vault nejde přečíst; synchronizace zastavena. {}",
@@ -563,6 +625,8 @@ pub fn sync(root: &Path, remote: &dyn Remote, options: &Options<'_>) -> Result<R
             report
                 .errors
                 .push(format!("Nebezpečná cesta na serveru odmítnuta: {path}"));
+        } else if options.settings && settings_path(path) {
+            remote_valid.insert(path.clone(), meta.clone());
         } else if parts.iter().any(|p| p.starts_with('.')) {
             // Skryté soubory (.trashbin…) se nesynchronizují.
         } else if valid_relative(path) {
@@ -771,6 +835,7 @@ mod tests {
             now: "2026-11-26 14-05",
             confirmed_deletes: &[],
             dry_run: false,
+            settings: false,
         }
     }
 
@@ -786,6 +851,126 @@ mod tests {
 
     fn run(dir: &Path, remote: &Fake) -> Report {
         sync(dir, remote, &options(None, &[])).expect("synchronizace")
+    }
+
+    fn with_settings() -> Options<'static> {
+        Options {
+            settings: true,
+            ..options(None, &[])
+        }
+    }
+
+    #[test]
+    fn only_listed_files_of_the_vault_settings_are_synced() {
+        for path in [
+            ".samar/config.toml",
+            ".samar/theme.toml",
+            ".samar/types.toml",
+            ".samar/tree.toml",
+            ".samar/bookmarks.toml",
+            ".samar/slovnik.txt",
+            ".samar/config (konflikt 2026-11-26 14-05).toml",
+            ".samar/dashboards/home.toml",
+            ".samar/templates/Den.md",
+            ".samar/templates/Práce/Porada.md",
+        ] {
+            assert!(settings_path(path), "{path}");
+        }
+        for path in [
+            "config.toml",
+            ".samar",
+            ".samar/",
+            ".samar/sync-state.json",
+            ".samar/timelog.toml",
+            ".samar/config.toml.bak",
+            ".samar/configx.toml",
+            ".samar/history/a.md",
+            ".samar/trash/a.md",
+            ".samar/sync-trash/a.md",
+            ".samar/sync-base/a.md",
+            ".samar/rescue/a.md",
+            ".samar/cache/index.db",
+            ".samar/scripts/a.js",
+            ".samar/extensions/a.wasm",
+            ".samar/templates/.skryty.md",
+            ".samar/templates/../config.toml",
+            ".samar/dashboards",
+            ".samarx/config.toml",
+            "a/.samar/config.toml",
+        ] {
+            assert!(!settings_path(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn vault_settings_travel_both_ways_when_turned_on() {
+        let dir = tempfile::tempdir().expect("složka");
+        write(dir.path(), "a.md", "A");
+        write(dir.path(), ".samar/config.toml", "[editor]\nindent = 2\n");
+        write(dir.path(), ".samar/templates/Den.md", "šablona");
+        write(dir.path(), ".samar/history/a.md/1.md", "stará verze");
+        write(dir.path(), ".samar/scripts/a.js", "kód");
+        write(dir.path(), ".samar/trash/b.md", "smazaná");
+        let remote = Fake::default();
+        // Na serveru čeká nastavení z jiného zařízení a soubory, které se přenášet nesmějí.
+        remote.set(".samar/bookmarks.toml", b"paths = [\"a.md\"]\n");
+        remote.set(".samar/dashboards/home.toml", b"x = 1\n");
+        remote.set(".samar/scripts/cizi.js", b"cizi kod");
+        remote.set(".samar/sync-state.json", b"{}");
+        let report = sync(dir.path(), &remote, &with_settings()).expect("synchronizace");
+        assert_eq!((report.uploaded, report.downloaded), (3, 2), "{report:?}");
+        assert_eq!(
+            remote.text(".samar/config.toml").as_deref(),
+            Some("[editor]\nindent = 2\n")
+        );
+        assert_eq!(
+            remote.text(".samar/templates/Den.md").as_deref(),
+            Some("šablona")
+        );
+        assert!(remote.text(".samar/history/a.md/1.md").is_none());
+        assert!(remote.text(".samar/scripts/a.js").is_none());
+        assert!(remote.text(".samar/trash/b.md").is_none());
+        assert_eq!(
+            read(dir.path(), ".samar/bookmarks.toml"),
+            "paths = [\"a.md\"]\n"
+        );
+        assert_eq!(read(dir.path(), ".samar/dashboards/home.toml"), "x = 1\n");
+        assert!(!dir.path().join(".samar/scripts/cizi.js").exists());
+        assert_eq!(
+            remote.text(".samar/sync-state.json").as_deref(),
+            Some("{}"),
+            "stav synchronizace se na server nenahrává ani se z něj nebere"
+        );
+
+        // Změna nastavení na jiném zařízení se stáhne, druhý běh už nemá co dělat.
+        remote.set(".samar/config.toml", b"[editor]\nindent = 4\n");
+        let report = sync(dir.path(), &remote, &with_settings()).expect("synchronizace");
+        assert_eq!((report.uploaded, report.downloaded), (0, 1), "{report:?}");
+        assert_eq!(
+            read(dir.path(), ".samar/config.toml"),
+            "[editor]\nindent = 4\n"
+        );
+        let report = sync(dir.path(), &remote, &with_settings()).expect("synchronizace");
+        assert_eq!(report.changes(), 0, "{report:?}");
+    }
+
+    #[test]
+    fn turning_settings_sync_off_leaves_the_settings_alone() {
+        let dir = tempfile::tempdir().expect("složka");
+        write(dir.path(), "a.md", "A");
+        write(dir.path(), ".samar/config.toml", "x = 1\n");
+        let remote = Fake::default();
+        sync(dir.path(), &remote, &with_settings()).expect("synchronizace");
+        assert!(remote.text(".samar/config.toml").is_some());
+        // Vypnuto: místní ani vzdálená kopie se nesmaže a změny se nepřenášejí.
+        write(dir.path(), ".samar/config.toml", "x = 2\n");
+        let report = run(dir.path(), &remote);
+        assert_eq!(report.changes(), 0, "{report:?}");
+        assert_eq!(
+            remote.text(".samar/config.toml").as_deref(),
+            Some("x = 1\n")
+        );
+        assert_eq!(read(dir.path(), ".samar/config.toml"), "x = 2\n");
     }
 
     #[test]

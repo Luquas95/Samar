@@ -99,6 +99,7 @@ fn run_with(root: &Path, remote: &dyn Remote, request: &SyncRequest) -> FfiResul
             now: &request.now,
             confirmed_deletes: &request.confirmed_deletes,
             dry_run,
+            settings: request.settings,
         },
     )
     .map_err(sync_error)?;
@@ -177,6 +178,7 @@ mod tests {
             first_approved,
             dry_run: false,
             now: "2026-12-17 08-30".to_owned(),
+            settings: true,
         }
     }
 

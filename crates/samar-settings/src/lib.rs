@@ -715,6 +715,14 @@ pub fn sync_settings() -> Vec<Setting> {
             kind: Kind::Int { min: 0, max: 1440 },
             default: Value::Int(0),
         },
+        Setting {
+            key: "sync.settings",
+            section: SYNC,
+            label: "Synchronizovat i nastavení vaultu",
+            description: "Spolu s poznámkami se přenáší nastavení tohoto vaultu ze složky .samar: volby (config.toml), vzhled, typy vlastností, vzhled stromu, záložky, osobní slovník, nástěnky a šablony. Zařízení připojená ke stejnému úložišti tak mají vault nastavený stejně. Přihlášení k synchronizaci, historie, koše, skripty ani rozšíření se nepřenášejí. Jen globální nastavení.",
+            kind: Kind::Bool,
+            default: Value::Bool(true),
+        },
     ]
 }
 
