@@ -542,8 +542,20 @@ impl Run<'_> {
             self.report.merged += 1;
             return Ok(());
         }
-        // Střet: vzdálená verze se uloží vedle, místní se nahraje jako hlavní.
         let copy = self.conflict_copy(relative)?;
+        // Střet nastavení vaultu: platí verze ze serveru a místní se uloží vedle. Nově připojené
+        // zařízení tak nepřebije sdílené nastavení svým (obvykle výchozím).
+        if settings_path(relative) {
+            write_atomic(
+                &safe_local(self.root, &copy, self.options.settings)?,
+                &local,
+            )?;
+            write_atomic(&path, &remote)?;
+            self.remember(relative, &remote, etag);
+            self.report.conflicts.push(copy);
+            return Ok(());
+        }
+        // Střet: vzdálená verze se uloží vedle, místní se nahraje jako hlavní.
         write_atomic(
             &safe_local(self.root, &copy, self.options.settings)?,
             &remote,
@@ -952,6 +964,34 @@ mod tests {
         );
         let report = sync(dir.path(), &remote, &with_settings()).expect("synchronizace");
         assert_eq!(report.changes(), 0, "{report:?}");
+    }
+
+    #[test]
+    fn a_settings_conflict_keeps_the_shared_version_and_saves_the_local_one_aside() {
+        let dir = tempfile::tempdir().expect("složka");
+        write(dir.path(), ".samar/config.toml", "x = \"místní\"\n");
+        write(dir.path(), "a.md", "místní");
+        let remote = Fake::default();
+        remote.set(".samar/config.toml", b"x = \"sdilene\"\n");
+        remote.set("a.md", b"vzdalena");
+        let report = sync(dir.path(), &remote, &with_settings()).expect("synchronizace");
+        assert_eq!(report.conflicts.len(), 2, "{report:?}");
+        // Nastavení: platí verze ze serveru, místní je v kopii a server se nepřepsal.
+        assert_eq!(read(dir.path(), ".samar/config.toml"), "x = \"sdilene\"\n");
+        assert_eq!(
+            read(dir.path(), ".samar/config (konflikt 2026-11-26 14-05).toml"),
+            "x = \"místní\"\n"
+        );
+        assert_eq!(
+            remote.text(".samar/config.toml").as_deref(),
+            Some("x = \"sdilene\"\n")
+        );
+        // Poznámka se chová jako dřív: místní zůstává hlavní, vzdálená je v kopii.
+        assert_eq!(read(dir.path(), "a.md"), "místní");
+        assert_eq!(
+            read(dir.path(), "a (konflikt 2026-11-26 14-05).md"),
+            "vzdalena"
+        );
     }
 
     #[test]
