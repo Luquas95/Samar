@@ -955,9 +955,16 @@ impl Workspace {
         Ok(copy)
     }
 
-    /// Přesune položku do koše systému. Je-li v ní otevřená poznámka, zavře se její tab.
+    /// Maže se přímo, bez koše (`[files] delete-to = "direct"`)?
+    pub fn deletes_directly(&self) -> bool {
+        self.config.delete_mode() == samar_core::DeleteMode::Direct
+    }
+
+    /// Smaže položku podle `[files] delete-to` (do koše, nebo přímo). Je-li v ní otevřená
+    /// poznámka, zavře se její tab.
     pub fn trash_entry(&mut self, path: &str, editor: &mut EditorState) -> Result<(), String> {
-        self.trash_with(path, editor, Vault::trash)
+        let mode = self.config.delete_mode();
+        self.trash_with(path, editor, |vault, path| vault.delete(path, mode))
     }
 
     /// [`Workspace::trash_entry`] s vyměnitelným „košem“, aby testy nesahaly do skutečného koše.

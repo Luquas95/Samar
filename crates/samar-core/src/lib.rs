@@ -47,6 +47,7 @@ pub use document::DocumentKind;
 pub use emoji::{EmojiHit, search_emoji};
 pub use error::{VaultError, io_message, io_text};
 pub use file_watch::{FileWatcher, watch_files};
+pub use fileops::DeleteMode;
 pub use fuzzy::{Match, fold_text, fuzzy_match, rank};
 pub use keymap::{Keymap, Shortcut};
 pub use module::{

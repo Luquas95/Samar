@@ -51,13 +51,26 @@ impl Samar {
         });
     }
 
-    /// Hláška o smazání do koše s tlačítkem „Zpět“; vydrží déle než běžná informace.
+    /// Maže se přímo, bez koše (`[files] delete-to = "direct"`)?
+    pub(crate) fn deletes_directly(&self) -> bool {
+        self.workspace
+            .as_ref()
+            .is_some_and(crate::workspace::Workspace::deletes_directly)
+    }
+
+    /// Hláška o smazání do koše s tlačítkem „Zpět“; vydrží déle než běžná informace. Při přímém
+    /// mazání je to běžná informace bez „Zpět“, není odkud vracet.
     pub(crate) fn inform_trashed(&mut self, path: &str) {
-        self.info = Some(Info {
-            text: format!("Smazáno: {path}"),
-            until: Instant::now() + INFO_FOR * 2,
-            undo_trash: Some(path.to_owned()),
-        });
+        let message = format!("Smazáno: {path}");
+        if self.deletes_directly() {
+            self.inform(message);
+        } else {
+            self.info = Some(Info {
+                text: message,
+                until: Instant::now() + INFO_FOR * 2,
+                undo_trash: Some(path.to_owned()),
+            });
+        }
         // Otevřený pohled „Smazané a historie“ ukáže novou položku koše hned.
         self.refresh_open_deleted_view();
     }

@@ -672,6 +672,9 @@ pub struct VaultConfig {
     /// Kam se zakládají nové poznámky: `[new-notes] location = "root"`, `folder = "Inbox"`.
     #[serde(default, rename = "new-notes")]
     new_notes: NewNotesSection,
+    /// Soubory: `[files] delete-to = "trash"`, `"vault"` nebo `"direct"`.
+    #[serde(default)]
+    files: FilesSection,
     /// Přílohy: `[attachments] folder = "Přílohy"` (tvar jako v Obsidianu, viz `attachments`).
     #[serde(default)]
     attachments: AttachmentsSection,
@@ -685,6 +688,14 @@ pub struct VaultConfig {
 struct IndexSection {
     #[serde(default)]
     exclude: Option<toml::Value>,
+}
+
+/// Sekce `[files]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+struct FilesSection {
+    /// `trash` (koš systému, výchozí), `vault` (koš ve vaultu), `direct` (smazat přímo).
+    #[serde(default, rename = "delete-to")]
+    delete_to: Option<String>,
 }
 
 /// Sekce `[attachments]`.
@@ -764,6 +775,20 @@ impl VaultConfig {
             .homepage
             .map(|page| page.trim().to_owned())
             .filter(|page| !page.is_empty());
+        // Přímé mazání (bez koše) smí zapnout jen uživatel ve svém globálním nastavení. Vault
+        // (cizí nebo synchronizovaný soubor) si může vybrat jen mezi koši; jeho „direct“ se
+        // nepoužije a platí globální hodnota.
+        let global_delete = layers
+            .global
+            .get("files")
+            .and_then(|files| files.get("delete-to"))
+            .and_then(toml::Value::as_str)
+            .map(|value| value.trim().to_owned());
+        if config.delete_mode() == crate::DeleteMode::Direct
+            && global_delete.as_deref() != Some("direct")
+        {
+            config.files.delete_to = global_delete;
+        }
         (config, layers, warnings)
     }
 
@@ -872,6 +897,15 @@ impl VaultConfig {
             obsidian.new_file_location.as_deref(),
             obsidian.new_file_folder.as_deref(),
         )
+    }
+
+    /// Kam se maže (`[files] delete-to`). Chybějící nebo neznámá hodnota = koš systému.
+    pub fn delete_mode(&self) -> crate::DeleteMode {
+        match self.files.delete_to.as_deref().map(str::trim) {
+            Some("vault") => crate::DeleteMode::Vault,
+            Some("direct") => crate::DeleteMode::Direct,
+            _ => crate::DeleteMode::Trash,
+        }
     }
 
     /// Mají tagy vlastní barvy podle názvu? (`[formatting] colored-tags`, výchozí ano.)
@@ -1528,6 +1562,43 @@ mod tests {
             parse("[new-notes]\nlocation = \"folder\"\nfolder = \"../ven\"").new_note_location(),
             NewNoteLocation::Root
         );
+    }
+
+    #[test]
+    fn files_are_deleted_where_the_setting_says() {
+        use crate::DeleteMode;
+        let parse = |text: &str| -> VaultConfig { toml::from_str(text).expect("platné TOML") };
+        for (text, mode) in [
+            ("", DeleteMode::Trash),
+            ("[files]\ndelete-to = \"trash\"", DeleteMode::Trash),
+            ("[files]\ndelete-to = \"jinam\"", DeleteMode::Trash),
+            ("[files]\ndelete-to = \"vault\"", DeleteMode::Vault),
+            ("[files]\ndelete-to = \"direct\"", DeleteMode::Direct),
+        ] {
+            assert_eq!(parse(text).delete_mode(), mode, "{text}");
+        }
+    }
+
+    #[test]
+    fn only_the_global_settings_can_turn_on_direct_deleting() {
+        use crate::DeleteMode;
+        let load = |global: &str, local: &str| {
+            let (dir, vault) = vault_with(local);
+            let file = dir.path().join("global.toml");
+            fs::write(&file, global).expect("globální nastavení");
+            VaultConfig::load_layered(Some(&file), &vault)
+                .0
+                .delete_mode()
+        };
+        let direct = "[files]\ndelete-to = \"direct\"";
+        let local_trash = "[files]\ndelete-to = \"vault\"";
+        // Samotný vault přímé mazání nezapne, platí globální hodnota (nebo výchozí koš).
+        assert_eq!(load("", direct), DeleteMode::Trash);
+        assert_eq!(load(local_trash, direct), DeleteMode::Vault);
+        // Globální „direct“ platí a vault si smí vybrat bezpečnější koš.
+        assert_eq!(load(direct, ""), DeleteMode::Direct);
+        assert_eq!(load(direct, direct), DeleteMode::Direct);
+        assert_eq!(load(direct, local_trash), DeleteMode::Vault);
     }
 
     #[test]

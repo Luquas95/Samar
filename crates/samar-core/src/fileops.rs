@@ -5,6 +5,19 @@ use std::path::{Path, PathBuf};
 use crate::error::VaultError;
 use crate::vault::Vault;
 
+/// Kam Samar maže soubory a složky (`[files] delete-to`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DeleteMode {
+    /// Koš systému, při jeho selhání (a na Androidu vždy) `.samar/trash` ve vaultu.
+    #[default]
+    Trash,
+    /// Vždy `.samar/trash` ve vaultu, koš systému se nezkouší.
+    Vault,
+    /// Přímé smazání bez koše: pro vault na připojené složce cloudu, kde smazaný soubor
+    /// odkládá server.
+    Direct,
+}
+
 impl Vault {
     /// Založí prázdnou poznámku (včetně chybějících složek v cestě). Existující soubor nepřepíše.
     pub fn create_note(&self, relative: &str) -> Result<(), VaultError> {
@@ -69,13 +82,17 @@ impl Vault {
         Ok(())
     }
 
-    /// Přesune soubor nebo složku do koše systému (XDG Trash), nic nemaže trvale.
-    pub fn trash(&self, relative: &str) -> Result<(), VaultError> {
+    /// Smaže soubor nebo složku podle `mode`: do koše, nebo přímo.
+    pub fn delete(&self, relative: &str, mode: DeleteMode) -> Result<(), VaultError> {
         let path = self.resolve_inside(relative)?;
         if fs::symlink_metadata(&path).is_err() {
             return Err(VaultError::Missing(relative.to_owned()));
         }
-        self.discard(&path, relative)
+        match mode {
+            DeleteMode::Trash => self.discard(&path, relative),
+            DeleteMode::Vault => self.discard_local(&path, relative),
+            DeleteMode::Direct => remove(&path),
+        }
     }
 
     #[cfg(not(target_os = "android"))]
@@ -164,6 +181,17 @@ impl Vault {
             Err(e) => Err(VaultError::io(path, e)),
         }
     }
+}
+
+/// Smaže soubor nebo celou složku natrvalo. Symbolický odkaz se smaže jako odkaz, jeho cíl zůstane.
+fn remove(path: &Path) -> Result<(), VaultError> {
+    let meta = fs::symlink_metadata(path).map_err(|e| VaultError::io(path, e))?;
+    if meta.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+    .map_err(|e| VaultError::io(path, e))
 }
 
 /// Nastaví čas změny souborů v `path` (soubor nebo celá složka) na teď. Přesun do
@@ -258,6 +286,64 @@ mod tests {
             assert!(path.exists());
             assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
         }
+    }
+
+    #[test]
+    fn the_vault_trash_mode_moves_files_and_folders_to_the_vault() {
+        let (dir, vault) = vault();
+        fs::create_dir_all(dir.path().join("Složka")).unwrap();
+        fs::write(dir.path().join("a.md"), "A").unwrap();
+        fs::write(dir.path().join("Složka/b.md"), "B").unwrap();
+        vault.delete("a.md", DeleteMode::Vault).unwrap();
+        vault.delete("Složka", DeleteMode::Vault).unwrap();
+        assert!(!dir.path().join("a.md").exists());
+        assert!(!dir.path().join("Složka").exists());
+        let kept = |name: &str| fs::read_to_string(dir.path().join(".samar/trash").join(name));
+        assert_eq!(kept("a.md").unwrap(), "A");
+        assert_eq!(kept("Složka/b.md").unwrap(), "B");
+
+        let item = crate::deleted::find(&vault, "a.md").unwrap();
+        assert!(!item.in_system_trash());
+        crate::deleted::restore(&vault, &item).unwrap();
+        assert_eq!(fs::read_to_string(dir.path().join("a.md")).unwrap(), "A");
+    }
+
+    #[test]
+    fn direct_deletion_removes_files_and_folders_without_any_trash() {
+        let (dir, vault) = vault();
+        fs::create_dir_all(dir.path().join("Složka/Vnořená")).unwrap();
+        for name in ["a.md", "b.md", "Složka/c.md", "Složka/Vnořená/d.md"] {
+            fs::write(dir.path().join(name), "x").unwrap();
+        }
+        vault.delete("a.md", DeleteMode::Direct).unwrap();
+        vault.delete("Složka", DeleteMode::Direct).unwrap();
+        assert!(!dir.path().join("a.md").exists());
+        assert!(!dir.path().join("Složka").exists());
+        assert!(dir.path().join("b.md").exists());
+        assert!(!dir.path().join(".samar/trash").exists());
+        // V koši systému ani ve vaultu nic z toho není.
+        assert!(crate::deleted::find(&vault, "a.md").is_none());
+        assert!(crate::deleted::find(&vault, "Složka").is_none());
+
+        assert!(matches!(
+            vault.delete("a.md", DeleteMode::Direct),
+            Err(VaultError::Missing(_))
+        ));
+        assert!(vault.delete("", DeleteMode::Direct).is_err());
+        assert_eq!(DeleteMode::default(), DeleteMode::Trash);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn direct_deletion_of_a_symlink_keeps_its_target() {
+        let (dir, vault) = vault();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("a.md"), "x").unwrap();
+        let link = dir.path().join("odkaz");
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        vault.delete("odkaz", DeleteMode::Direct).unwrap();
+        assert!(fs::symlink_metadata(&link).is_err());
+        assert!(outside.path().join("a.md").exists());
     }
 
     #[test]
@@ -371,7 +457,9 @@ mod tests {
             vault.create_folder("odkaz/Nová/vnořená"),
             vault.rename("a.md", "odkaz/a.md"),
             vault.rename("odkaz/tajné.md", "tajné.md"),
-            vault.trash("odkaz/tajné.md"),
+            vault.delete("odkaz/tajné.md", DeleteMode::Trash),
+            vault.delete("odkaz/tajné.md", DeleteMode::Vault),
+            vault.delete("odkaz/tajné.md", DeleteMode::Direct),
         ] {
             assert!(matches!(result, Err(VaultError::OutsideVault(_))));
         }

@@ -424,6 +424,7 @@ impl Samar {
                 let message = Some(Message::MenuPick(*item, path.to_owned()));
                 let label = match item {
                     MenuItem::Rename => format!("{} (F2)", item.label()),
+                    MenuItem::Trash if self.deletes_directly() => "Smazat (Delete)".to_owned(),
                     MenuItem::Trash => format!("{} (Delete)", item.label()),
                     _ => item.label().to_owned(),
                 };
@@ -543,7 +544,16 @@ impl Samar {
                 ]);
             }
             Prompt::ConfirmTrash { path, unlisted } => {
-                body = body.push(self.label(format!("Smazat „{path}“ do koše?"), colors.warning));
+                if self.deletes_directly() {
+                    body = body.push(self.label(format!("Smazat „{path}“?"), colors.warning));
+                    body = body.push(self.label(
+                        "Koš Samaru se nepoužije, smazané odloží jen server, pokud to umí.",
+                        colors.warning,
+                    ));
+                } else {
+                    body =
+                        body.push(self.label(format!("Smazat „{path}“ do koše?"), colors.warning));
+                }
                 if *unlisted > 0 {
                     body = body.push(self.label(
                         format!(

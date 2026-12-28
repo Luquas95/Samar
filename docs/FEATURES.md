@@ -112,7 +112,8 @@ Dnešní Android je stejná aplikace jako desktop, jen s dotykovým ovládáním
   import JSON/CSV se vybírá stejným procházením; kopírování jako HTML nefunguje;
 - vložení obrázku ze schránky a přetažení souboru nejsou;
 - klíčenka není, hesla synchronizace zůstávají v `config.toml` aplikace;
-- smazané soubory jdou do `.samar/trash` (koš systému tam není);
+- smazané soubory jdou do `.samar/trash` (koš systému tam není), s `[files] delete-to = "direct"`
+  se smažou přímo;
 - náhled odkazu po najetí myší tam není k dispozici;
 - preedit IME v editoru vidět není, diktování neověřené (#109, #117);
 - AI agent spouští program v systému a na Androidu nedává smysl.
