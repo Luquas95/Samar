@@ -121,7 +121,7 @@ ukáže je jako kód.
   kurzor, rolování a historii úprav.
 - **Režimy editoru:** Live Preview (formátování se ukáže, značky zmizí mimo kurzor) a zdrojový režim,
   přepíná `Ctrl+E`; **režim čtení** `Ctrl+Shift+E`. Výchozí režim podle složky nebo vzoru:
-  `[[editor.rule]]` v `config.toml`, pro jednu poznámku vlastnost `samar-mode` ve frontmatteru.
+  Nastavení → Editor → Režim podle složky (`[[editor.rule]]` v `config.toml`), pro jednu poznámku vlastnost `samar-mode` ve frontmatteru.
 - **Hledat v poznámce** `Ctrl+F`, další a předchozí shoda `F3` a `Shift+F3`, **nahradit** `Ctrl+H`
   (i regulárním výrazem, s víceřádkovým výběrem i jen ve výběru). **Nahradit ve vaultu**
   `Ctrl+Shift+H` (i odkaz v hledání v poznámkách): náhled dotčených poznámek, potvrzení a vrácení
@@ -318,7 +318,8 @@ v uvozovkách původní text interpretu, např. `Interpret hlásí: „Reference
 
 Rozšíření (`.wasm` komponenta) v `.samar/extensions/` přidá vlastní typ bloku. Ukázka je
 v repozitáři v `extensions/samar-slova` (blok ` ```slova `). Oprávnění `read`, `write` a `network`
-se `sha256` souboru se zapisují jen do globálního `config.toml`:
+se `sha256` souboru platí jen z globálního `config.toml`. Zapneš je v Nastavení u modulu Rozšíření
+s „Platí pro: Všechny vaulty“, nebo ručně:
 
 ```toml
 [extensions.samar-slova]
@@ -494,9 +495,10 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
 - **Ukládání:** přepínače a výběry platí hned. Text a číslo se uloží Enterem, přechodem jinam nebo
   zavřením Nastavení; neplatná hodnota se neuloží, Nastavení zůstane otevřené a ukáže u ní chybu
   i s tím, že hodnotu je potřeba opravit nebo zahodit.
-  Seznam (TOML) se ukládá tlačítkem: rozepsaný text zůstane i po přechodu na jinou stránku a při
+  Položka seznamu se uloží, jakmile jsou její pole vyplněná správně; text seznamu jako TOML se ukládá
+  tlačítkem. Neplatná položka i rozepsaný text zůstanou i po přechodu na jinou stránku a při
   zavření Nastavení nebo celé aplikace, otevření jiného vaultu nebo změně „Platí pro“ se okno
-  zeptá, co s ním. Hesla a tokeny jdou do systémové klíčenky; než je převezme, je pole zašedlé
+  zeptá, co s nimi. Hesla a tokeny jdou do systémové klíčenky; než je převezme, je pole zašedlé
   a stojí u něj „Ukládám do klíčenky…“. Když je klíčenka nepřevezme (je zamčená nebo není
   dostupná), Samar se zeptá: „Zkusit znovu“ (jen u zamčené), uložit čitelně do globálního
   `config.toml`, nebo „Neukládat“. Bez souhlasu se nikam čitelně nezapíšou. Zavření aplikace na klíčenku počká, druhé zavření už ne.
@@ -509,7 +511,7 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
 - **Hledání v Nastavení** nerozlišuje diakritiku a velikost písmen a slova hledá v libovolném
   pořadí. Najde volby (i vypnutých modulů), moduly, oddíly, karty a zkratky (ty jsou poslední), oddíly
   i podle příbuzných slov (např. „tmavý“ nebo „odebrat vault“); volba jde změnit přímo ve
-  výsledku, u seznamu (TOML) výsledek otevře jeho místo.
+  výsledku, u seznamu výsledek otevře jeho místo. Seznamy se najdou i podle názvů polí (např. „vzor cesty“).
 - **Moduly:** každý má na stránce skupiny kartu s vypínačem; klik na hlavičku karty rozbalí volby
   modulu. Moduly jde vypnout i v paletě. Vypnutý modul má kartu zašedlou a bez voleb; najde je
   hledání a změna se použije po zapnutí modulu. Vypnutí modulu, na kterém závisí jiný
@@ -558,10 +560,26 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   každý zvlášť (Shift+kolečko nebo vodorovný pohyb touchpadu nad nimi, tenký ukazatel polohy dole),
   ostatní text se zalamuje dál. **Čísla řádků** vlevo od textu zapne Nastavení → Editor → Čísla
   řádků (ve zdroji i v Live Preview, ne v režimu čtení).
-- **Seznamy** se upravují jako TOML přímo v okně, každý u voleb, ke kterým patří, a uloží se až
-  tlačítkem „Uložit“: režim editoru podle složky v oddílu Editor, vlastní stavy úkolů u modulu Úkoly,
-  šablona podle složky u modulu Šablony, tlačítka lišty u modulu Lišta poznámky a oprávnění
-  rozšíření u modulu Rozšíření (platí jen z pohledu „Všechny vaulty“).
+- **Seznamy** se upravují formulářem, každý u voleb, ke kterým patří:
+
+  | Seznam | Kde | Pole |
+  |---|---|---|
+  | Režim editoru podle složky | Editor | Složka, Vzor cesty (stačí jedno), Režim |
+  | Vlastní stavy úkolů | modul Úkoly | Znak, Název, Druh, Další znak |
+  | Šablona podle složky | modul Šablony | Složka, Vzor cesty (stačí jedno), Šablona |
+  | Tlačítka lišty poznámky | modul Lišta poznámky | Název tlačítka, Po kliknutí (příkaz, vložit text, otevřít), Jen ve složce |
+  | Oprávnění rozšíření | modul Rozšíření | Rozšíření, Zapnuté, Čtení, Zápis, Přístup k síti, Otisk souboru |
+
+  Klik na položku ji rozbalí, „Přidat položku“ založí novou. „Odebrat“ jde vrátit odkazem „Zpět“
+  v hlášce dole. Pořadí mění „Nahoru“ a „Dolů“ nebo `Alt+↑` a `Alt+↓` (u pravidel platí první, které
+  poznámce odpovídá); oprávnění rozšíření pořadí nemají. „Vrátit výchozí“ odebere celý seznam a
+  nejdřív se zeptá. Seznam ze společného nastavení se při první změně ve vaultu zkopíruje do vaultu
+  a dál platí vaultu vlastní; „Použít společné“ ho odebere. Oprávnění rozšíření jdou zapnout jen
+  s „Platí pro: Všechny vaulty“ a potřebují otisk souboru (doplní ho odkaz pod polem), vault smí
+  rozšíření jen vypnout.
+  Pod seznamem je **Pokročilé: upravit jako TOML** pro ruční zápis. Komentáře a klíče, které
+  formulář nezná, v souboru zůstanou; taková položka má štítek „upraveno ručně“. Dokud je rozepsaný
+  text, nejdou měnit položky, a naopak.
 - **Soubory:** umístění nových poznámek, tvar a cesta odkazů (wikilink / Markdown), složka příloh,
   vynechání složek z indexu, stahování obrázků z internetu.
 - **Nápověda:** F1 otevře přehled zkratek, příkaz „Nápověda: uživatelská příručka“ tento text;

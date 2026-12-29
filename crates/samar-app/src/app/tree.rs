@@ -341,6 +341,10 @@ impl Samar {
             self.delete_secret_option(key);
             return Task::none();
         }
+        if let Prompt::ConfirmResetList { key } = prompt {
+            self.reset_list(key);
+            return self.settings_effects();
+        }
         if let Prompt::PlainPassword { path, .. } = &prompt {
             self.save_consented(path, true);
             return self.settings_effects();
@@ -450,6 +454,7 @@ impl Samar {
             | Prompt::PlainPassword { .. }
             | Prompt::PlainOption { .. }
             | Prompt::ConfirmDeleteOption { .. }
+            | Prompt::ConfirmResetList { .. }
             | Prompt::ConfirmPurge(_)
             | Prompt::UnsavedSettings { .. } => Ok(None),
         };

@@ -4038,3 +4038,136 @@ fn the_bookmark_command_is_named_by_what_it_will_do() {
         "Přidat nebo odebrat záložku"
     );
 }
+
+/// Otevřené Nastavení na oddílu Editor se dvěma pravidly režimu.
+fn rules_page() -> (tempfile::TempDir, Samar) {
+    let config = "[[editor.rule]]\nfolder = \"A\"\nmode = \"reading\"\nmoje = 1\n\n[[editor.rule]]\nfolder = \"B\"\nmode = \"source\"\n";
+    let dir = vault_dir(&[("A/a.md", "x"), (".samar/config.toml", config)]);
+    let mut app = app();
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    let _ = app.update(Message::OpenSettings);
+    let _ = app.update(Message::Settings(SettingsMessage::Section("editor")));
+    (dir, app)
+}
+
+fn config_of(dir: &tempfile::TempDir) -> String {
+    fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap()
+}
+
+/// Odroluje Nastavení na seznam pravidel.
+fn show_rules(live: &mut Live, app: &mut Samar) {
+    let goto = Message::Settings(SettingsMessage::Goto("editor.rule"));
+    live.send(app, goto);
+}
+
+fn click_seen(live: &mut Live, app: &mut Samar, label: &str) {
+    let place = live.visible(app, label);
+    let place = place.unwrap_or_else(|| panic!("{label:?} není vidět"));
+    live.click(app, place.center());
+}
+
+#[test]
+fn a_list_item_is_opened_edited_removed_and_returned() {
+    let (dir, mut app) = rules_page();
+    let mut live = Live::new();
+    show_rules(&mut live, &mut app);
+    assert!(live.visible(&app, "upraveno ručně").is_some());
+    click_seen(&mut live, &mut app, "Složka A → Čtení");
+    assert!(live.visible(&app, "Vzor cesty").is_some());
+    // „Zdroj“ má i výchozí režim výš na stránce, proto výběr šipkou v poli položky.
+    let mode = super::list_form::item_field_id("editor.rule", "mode");
+    live.tab_to(&mut app, &mode);
+    live.named(&mut app, Named::ArrowLeft);
+    let before = config_of(&dir);
+    assert!(before.starts_with("[[editor.rule]]\nfolder = \"A\"\nmode = \"source\"\nmoje = 1\n"));
+    // Tab k tlačítku odroluje.
+    live.tab_to(&mut app, &super::focus_ring::stop_id("done", "editor.rule"));
+    click_seen(&mut live, &mut app, "Hotovo");
+    assert!(live.visible(&app, "Vzor cesty").is_none());
+    show_rules(&mut live, &mut app);
+    click_seen(&mut live, &mut app, "Odebrat");
+    assert!(!config_of(&dir).contains("\"A\""));
+    assert!(live.visible(&app, "Složka A → Zdroj").is_none());
+    // „Zpět“ má i hláška v okně pod Nastavením, kliknout jde jen na tu v něm.
+    let undo = super::focus_ring::stop_id("notice", "undo");
+    let place = bounds_of(&mut live, &app, undo).expect("Zpět");
+    live.click(&mut app, place.center());
+    assert_eq!(config_of(&dir), before);
+    click_seen(&mut live, &mut app, "Pokročilé: upravit jako TOML");
+    live.tab_to(&mut app, &super::focus_ring::stop_id("save", "editor.rule"));
+}
+
+#[test]
+fn a_list_is_operated_without_a_mouse() {
+    use super::list_form::{item_field_id, row_id};
+    let (dir, mut app) = rules_page();
+    let mut live = Live::new();
+    show_rules(&mut live, &mut app);
+    let key = "editor.rule";
+    live.tab_to(&mut app, &row_id(key, 0));
+    // Alt+šipky posunou položku a fokus jde s ní; na kraji se nic nestane, ani s oddílem.
+    let alt = |live: &mut Live, app: &mut Samar, arrow: Named| {
+        live.key(app, iced::keyboard::Key::Named(arrow), Modifiers::ALT);
+    };
+    alt(&mut live, &mut app, Named::ArrowUp);
+    alt(&mut live, &mut app, Named::ArrowDown);
+    assert!(config_of(&dir).starts_with("[[editor.rule]]\nfolder = \"B\""));
+    assert_eq!(focused(&mut live, &app), [Some(row_id(key, 1))]);
+    alt(&mut live, &mut app, Named::ArrowDown);
+    alt(&mut live, &mut app, Named::ArrowUp);
+    assert!(config_of(&dir).starts_with("[[editor.rule]]\nfolder = \"A\""));
+    assert_eq!(focused(&mut live, &app), [Some(row_id(key, 0))]);
+    assert_eq!(app.settings.as_ref().unwrap().section, "editor");
+
+    // Enter rozbalí, v poli se píše a Enter uloží.
+    live.named(&mut app, Named::Enter);
+    let pattern = item_field_id(key, "pattern");
+    live.tab_to(&mut app, &pattern);
+    live.key(
+        &mut app,
+        iced::keyboard::Key::Character("x".into()),
+        Modifiers::empty(),
+    );
+    assert!(!config_of(&dir).contains("pattern"));
+    live.named(&mut app, Named::Tab);
+    assert!(config_of(&dir).contains("pattern = \"x\""));
+    // Alt+šipka funguje i z pole a klávesnice v něm zůstane.
+    live.tab_to(&mut app, &pattern);
+    alt(&mut live, &mut app, Named::ArrowDown);
+    assert!(config_of(&dir).starts_with("[[editor.rule]]\nfolder = \"B\""));
+    assert_eq!(focused(&mut live, &app), [Some(pattern)]);
+
+    // Nová položka začne ve svém prvním poli.
+    live.tab_to(&mut app, &super::settings::field_id(key));
+    live.named(&mut app, Named::Enter);
+    assert_eq!(
+        focused(&mut live, &app),
+        [Some(item_field_id(key, "folder"))]
+    );
+    live.tab_to(&mut app, &super::focus_ring::stop_id("drop", key));
+    live.named(&mut app, Named::Enter);
+    assert_eq!(config_of(&dir).matches("[[editor.rule]]").count(), 2);
+}
+
+#[test]
+fn resetting_a_list_asks_and_enter_cancels() {
+    let (dir, mut app) = rules_page();
+    let ask = |app: &mut Samar| {
+        let reset = super::list_form::ListMessage::Reset;
+        let _ = app.update(Message::Settings(SettingsMessage::List(
+            "editor.rule",
+            reset,
+        )));
+    };
+    ask(&mut app);
+    assert!(shows(
+        &app,
+        "Vrátit výchozí u seznamu „Režim editoru podle složky“?"
+    ));
+    click(&mut app, "Zrušit (Enter)");
+    assert!(app.prompt.is_none() && config_of(&dir).contains("editor.rule"));
+    ask(&mut app);
+    // Stejný text má i odkaz pod dotazem, kliknutí podle textu by trefilo jeho.
+    let _ = app.update(Message::PromptSubmit);
+    assert!(!config_of(&dir).contains("editor.rule"));
+}

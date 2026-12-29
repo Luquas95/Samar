@@ -322,6 +322,59 @@ fn every_settings_control_has_a_tip_in_every_section() {
     }
 }
 
+/// Formuláře seznamů: položky, rozbalená pole, chyby, nová položka, text TOML i hlášky.
+#[test]
+fn every_list_form_has_tips() {
+    use super::list_form::{ListMessage, fields};
+    let config = "[[editor.rule]]\nfolder = \"A\"\nmode = \"reading\"\nmoje = 1\n[[editor.rule]]\npattern = \"x\"\nmode = \"?\"\n\
+        [[tasks.status]]\nsymbol = \"/\"\n[[tasks.status]]\nsymbol = 1\n\
+        [[templates.rule]]\nfolder = \"A\"\ntemplate = \"T\"\n\
+        [[toolbar.item]]\nlabel = \"a\"\ninsert = \"x\"\n[[toolbar.item]]\nlabel = \"b\"\nopen = \"a\"\n\
+        [extensions.a]\nread = true\n";
+    let dir = vault_dir(&[
+        ("a.md", "A"),
+        (".samar/config.toml", config),
+        (".samar/extensions/a.wasm", "x"),
+    ]);
+    let shared = dir.path().join("global.toml");
+    std::fs::write(&shared, format!("{config}[extensions.b]\nread = true\n")).expect("zápis");
+    let mut app = app();
+    app.global_config = Some(shared);
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    let _ = app.update(Message::OpenSettings);
+    let blocks = super::settings::BLOCKS;
+    for scope in [Scope::Vault, Scope::Global] {
+        let _ = app.update(Message::Settings(SettingsMessage::Scope(scope.clone())));
+        for block in blocks {
+            let key = block.key;
+            let _ = app.update(Message::Settings(SettingsMessage::Section(block.section)));
+            let send = |app: &mut Samar, message: ListMessage| {
+                let state = format!("{key} {scope:?} {message:?}");
+                let _ = app.update(Message::Settings(SettingsMessage::List(key, message)));
+                assert_all_tipped(app, &state);
+            };
+            let base = count_controls(&app);
+            send(&mut app, ListMessage::Toggle(0));
+            assert!(count_controls(&app) > base, "{key}: pole nejsou vidět");
+            send(&mut app, ListMessage::Toggle(0));
+            send(&mut app, ListMessage::Toggle(1));
+            send(&mut app, ListMessage::Discard);
+            send(&mut app, ListMessage::Add);
+            // Rozepsaná neplatná položka ukáže chyby u polí.
+            let first = fields(key)[0].key;
+            send(&mut app, ListMessage::Type(first, "x".into()));
+            send(&mut app, ListMessage::Done);
+            send(&mut app, ListMessage::Advanced);
+            send(&mut app, ListMessage::Discard);
+            send(&mut app, ListMessage::Advanced);
+            send(&mut app, ListMessage::Remove(0));
+            assert!(app.info.as_ref().is_some_and(|info| info.undo_item));
+            send(&mut app, ListMessage::Reset);
+            app.prompt = None;
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn keyring_questions_and_the_left_password_have_tips() {

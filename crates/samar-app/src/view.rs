@@ -753,6 +753,19 @@ impl Samar {
                     true,
                 ));
             }
+            Prompt::ConfirmResetList { key } => {
+                let (question, detail, confirm) = self.reset_list_question(key);
+                body = body.push(self.label(question, colors.heading));
+                body = body.push(self.label(detail, colors.fg));
+                body = body.push(self.confirm_buttons(
+                    (
+                        confirm,
+                        "Odebrat celý seznam z nastavení",
+                        Message::PromptSubmit,
+                    ),
+                    true,
+                ));
+            }
             Prompt::ConfirmPurge(what) => {
                 let (question, detail, confirm) = what.question();
                 body = body.push(self.label(question, colors.heading));

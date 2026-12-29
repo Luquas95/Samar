@@ -29,7 +29,7 @@ use samar_settings::Unit;
 use super::focus_ring::{Arrows, Inert, neighbours, stop_id};
 use super::keyring::EXIT_WAITS;
 use super::keyring::SecretState;
-use super::notice::shorten;
+use super::notice::{UNDO_ITEM_TIP, shorten};
 use super::settings::{
     ABOUT, BLOCKS, Block, CARDS, ChoiceItem, Hit, PREVIEW_SECTIONS, ResetKind, SAMAR_SECTIONS,
     SCOPE_ERROR, Scope, ScopeItem, SettingsMessage, SettingsWindow, THEME_PREFIX, UNSCOPED, VAULTS,
@@ -209,7 +209,7 @@ fn first_sentence(description: &str) -> (&str, &str) {
 
 /// Odkud hodnota je: vlastní zápis zvolené vrstvy (`shared` = společné), zděděná ze společného,
 /// nebo výchozí. `true` = stojí za zvýraznění.
-fn origin(own: bool, inherited: bool, shared: bool) -> (&'static str, bool) {
+pub(super) fn origin(own: bool, inherited: bool, shared: bool) -> (&'static str, bool) {
     match (own, inherited, shared) {
         (true, _, false) => ("Nastaveno pro tento vault", true),
         (true, _, true) => ("Nastaveno pro všechny vaulty", true),
@@ -315,7 +315,23 @@ impl Samar {
         let mut lines: Vec<Element<'a, Message>> = Vec::new();
         // „Zpět“ ke smazané poznámce patří do hlavního okna.
         if let Some(info) = self.info.as_ref().filter(|i| i.undo_trash.is_none()) {
-            lines.push(self.status_text(&info.text, false));
+            let line = self.status_text(&info.text, false);
+            lines.push(if info.undo_item {
+                let undo = self.stop_link(
+                    stop_id("notice", "undo"),
+                    "Zpět",
+                    true,
+                    Message::UndoListItem,
+                    UNDO_ITEM_TIP.to_owned(),
+                );
+                row![line, undo]
+                    .spacing(12)
+                    .align_y(Alignment::Center)
+                    .wrap()
+                    .into()
+            } else {
+                line
+            });
         }
         // Stránka Vaulty tutéž hlášku ukazuje u vaultu.
         let told = |notice: &str| {
@@ -370,7 +386,7 @@ impl Samar {
     /// Hláška stavového řádku dialogu nebo chyba u volby: vidět je věta (první řádek), příliš
     /// dlouhá zkrácená, a celé znění s podrobnostmi je v bublině. Dotyk bubliny nemá, tam je
     /// hláška celá.
-    fn status_text<'a>(&'a self, message: &str, bad: bool) -> Element<'a, Message> {
+    pub(super) fn status_text<'a>(&'a self, message: &str, bad: bool) -> Element<'a, Message> {
         if self.touch_ui() {
             return self.outcome_line(message.to_owned(), bad);
         }
@@ -869,7 +885,7 @@ impl Samar {
                     rows.push(self.option_row(window, setting, &window.scope, wide));
                 }
                 for block in BLOCKS.iter().filter(|b| covers(own, b.key)) {
-                    rows.push(self.block_editor(window, block));
+                    rows.push(self.list_editor(window, block, wide));
                 }
             }
             cards = cards.push(self.settings_card(Some(card.title), rows));
@@ -1659,7 +1675,9 @@ impl Samar {
                     rows.push(indent(self.veiled(on, option)));
                 }
                 for block in BLOCKS.iter().filter(|b| b.section == id) {
-                    rows.push(indent(self.veiled(on, self.block_editor(window, block))));
+                    rows.push(indent(
+                        self.veiled(on, self.list_editor(window, block, wide)),
+                    ));
                 }
             }
             page = page.push(self.card_frame(rows, !on));
@@ -1684,50 +1702,8 @@ impl Samar {
             && (self.shown_modules().is_enabled(id) || jumped())
     }
 
-    /// Seznamová volba: název, popis s ukázkou, víceřádkové pole s TOML a jeho uložení.
-    fn block_editor<'a>(
-        &'a self,
-        window: &'a SettingsWindow,
-        block: &'static Block,
-    ) -> Element<'a, Message> {
-        let c = &self.theme.colors;
-        let size = self.theme.font.size;
-        let key = block.key;
-        let Some(content) = self.settings_blocks.get(key) else {
-            return Space::new().into();
-        };
-        let editor = iced::widget::text_editor(content)
-            .style(style::text_area(&self.theme))
-            .id(field_id(key))
-            .font(iced::Font::MONOSPACE)
-            .size(size)
-            .height(Length::Fixed(110.0))
-            .on_action(move |action| msg(SettingsMessage::BlockEdit(key, action)));
-        let mut item = column![
-            self.block_name(block),
-            self.small(block.description.to_owned(), c.muted),
-            self.small(
-                "Upravuje se jako TOML a uloží se až tlačítkem Uložit; to zápis zkontroluje, chybnou položku nahlásí a vynechá.".to_owned(),
-                c.muted,
-            ),
-            editor,
-            self.stop_link(
-                stop_id("save", key),
-                "Uložit",
-                true,
-                msg(SettingsMessage::BlockSave(key)),
-                format!("Zkontrolovat a uložit seznam {key}"),
-            ),
-        ]
-        .spacing(4);
-        if let Some(error) = window.errors.get(key) {
-            item = item.push(self.status_text(error, true));
-        }
-        self.card_line(item, window.focus == Some(key), 12.0)
-    }
-
     /// Název seznamové volby; klíč pro ruční úpravu config.toml je v bublině jako u voleb.
-    fn block_name<'a>(&'a self, block: &Block) -> Element<'a, Message> {
+    pub(super) fn block_name<'a>(&'a self, block: &Block) -> Element<'a, Message> {
         let mut font = self.ui_font.font;
         font.weight = iced::font::Weight::Medium;
         self.with_tip(

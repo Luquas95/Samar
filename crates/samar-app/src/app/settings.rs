@@ -30,6 +30,7 @@ use samar_core::{ModuleGroup, Registry, Shortcut, Toggle, Vault, VaultConfig, fo
 
 use super::focus_ring::{DialogFocus, FocusReport, Ring, nearest_offset, neighbours, stop_id};
 use super::keyring::SecretState;
+use super::list_form::{self, ListMessage, ListState, text_id};
 use super::modules::{EXTENSIONS, ModuleToggle, NOTE_TOOLBAR, TASKS, TEMPLATES};
 use super::notice::join_messages;
 use super::vaults::{KEYWORDS, VaultsMessage, VaultsPage};
@@ -319,15 +320,16 @@ const UNSET_DIFFERS: [&str; 4] = [
     "new-notes.link-path",
 ];
 
-/// Volba se seznamem položek, která se upravuje jako text TOML a ukládá tlačítkem.
+/// Volba se seznamem položek: formulář (`list_form`) a pod ním text TOML.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Block {
     pub(super) key: &'static str,
     /// Oddíl aplikace nebo modul, u jehož voleb se blok ukazuje.
     pub(super) section: &'static str,
     pub(super) label: &'static str,
-    /// Popis s ukázkou zápisu.
     pub(super) description: &'static str,
+    /// Ukázka zápisu pro úpravu jako TOML.
+    pub(super) example: &'static str,
 }
 
 /// Seznamové volby. Každá je u voleb, ke kterým věcně patří, za volbami ze schématu.
@@ -336,31 +338,36 @@ pub(super) const BLOCKS: &[Block] = &[
         key: "editor.rule",
         section: "editor",
         label: "Režim editoru podle složky",
-        description: "Např. [[editor.rule]] folder = \"Deník\", mode = \"reading\".",
+        description: "Ve kterém režimu se otevřou poznámky ve složce nebo podle vzoru cesty. Platí první pravidlo, které poznámce odpovídá.",
+        example: "[[editor.rule]]\nfolder = \"Deník\"\nmode = \"reading\"",
     },
     Block {
         key: "tasks.status",
         section: TASKS,
         label: "Vlastní stavy úkolů",
-        description: "Např. [[tasks.status]] symbol = \"/\", name = \"Rozpracováno\", kind = \"in-progress\".",
+        description: "Další znaky mezi závorkami úkolu, např. [/] pro rozpracovaný.",
+        example: "[[tasks.status]]\nsymbol = \"/\"\nname = \"Rozpracováno\"\nkind = \"in-progress\"",
     },
     Block {
         key: "templates.rule",
         section: TEMPLATES,
         label: "Šablona podle složky",
-        description: "Např. [[templates.rule]] folder = \"Projekty\", template = \"Projekt\".",
+        description: "Ze které šablony vznikne nová poznámka ve složce nebo podle vzoru cesty. Platí první pravidlo, které poznámce odpovídá.",
+        example: "[[templates.rule]]\nfolder = \"Projekty\"\ntemplate = \"Projekt\"",
     },
     Block {
         key: "toolbar.item",
         section: NOTE_TOOLBAR,
         label: "Tlačítka lišty poznámky",
-        description: "Tlačítka lišty nad poznámkou, např. [[toolbar.item]] action = \"save\", label = \"Uložit\".",
+        description: "Tlačítka lišty nad poznámkou: spustí příkaz, vloží text, nebo otevře poznámku.",
+        example: "[[toolbar.item]]\naction = \"save\"\nlabel = \"Uložit\"",
     },
     Block {
         key: "extensions",
         section: EXTENSIONS,
         label: "Oprávnění rozšíření",
-        description: "Např. [extensions.název] read = true, write = false, network = false. Oprávnění platí jen z nastavení pro všechny vaulty a se sha256 schváleného souboru; vault může rozšíření vypnout (enabled = false).",
+        description: "Co smí rozšíření ze složky .samar/extensions. Oprávnění platí jen z nastavení pro všechny vaulty a jen pro schválený soubor; vault může rozšíření vypnout.",
+        example: "[extensions.slova]\nread = true\nsha256 = \"otisk souboru\"",
     },
 ];
 
@@ -414,28 +421,34 @@ pub(crate) enum After {
 pub(crate) enum Unsaved {
     /// Formulář připojení WebDAV.
     Connection,
-    /// Seznamová volba ([`BLOCKS`]).
+    /// Text TOML seznamové volby ([`BLOCKS`]).
     Block(&'static str),
+    /// Položka seznamové volby rozepsaná ve formuláři.
+    Item(&'static str),
 }
 
 impl Unsaved {
     /// Otázka dialogu a vysvětlení.
     pub(crate) fn question(self) -> (String, &'static str) {
+        let label = |key: &'static str| {
+            BLOCKS
+                .iter()
+                .find(|block| block.key == key)
+                .map_or(key, |block| block.label)
+        };
         match self {
+            Self::Item(key) => (
+                format!("Položka seznamu „{}“ není uložená", label(key)),
+                "Rozepsaná položka ještě nemá správně vyplněná všechna pole.",
+            ),
             Self::Connection => (
                 "Připojení není uložené".to_owned(),
                 "Údaje ve formuláři WebDAV se změnily a ještě se neuložily.",
             ),
-            Self::Block(key) => {
-                let label = BLOCKS
-                    .iter()
-                    .find(|block| block.key == key)
-                    .map_or(key, |block| block.label);
-                (
-                    format!("Seznam „{label}“ není uložený"),
-                    "Text seznamu se změnil a ještě se neuložil.",
-                )
-            }
+            Self::Block(key) => (
+                format!("Seznam „{}“ není uložený", label(key)),
+                "Text seznamu se změnil a ještě se neuložil.",
+            ),
         }
     }
 
@@ -576,6 +589,10 @@ pub(crate) enum SettingsMessage {
     /// Úprava textu seznamové volby (`BLOCKS`) a její uložení.
     BlockEdit(&'static str, iced::widget::text_editor::Action),
     BlockSave(&'static str),
+    /// Zahodí rozepsaný text seznamové volby.
+    BlockDiscard(&'static str),
+    /// Formulář seznamové volby.
+    List(&'static str, ListMessage),
     /// Tlačítko „Zahodit“ v dotazu na neuložené údaje.
     DiscardUnsaved,
     /// Vrátí zkratku akce o vrstvu níž (společná, nebo výchozí).
@@ -679,6 +696,8 @@ pub(crate) struct SettingsWindow {
     pub(super) scroll: Option<ScrollTarget>,
     /// Text seznamových voleb, jak je v souboru; jiný text v poli je rozepsaný.
     block_base: HashMap<&'static str, String>,
+    /// Položky seznamových voleb a jejich formuláře.
+    pub(super) lists: HashMap<&'static str, ListState>,
     /// Vrátit klávesnici do pole hledání.
     refocus: bool,
     /// Prvek ovládaný klávesnicí (`focus_ring`).
@@ -686,7 +705,7 @@ pub(crate) struct SettingsWindow {
     /// Nad oknem se otevřel dialog: žádné pole nesmí dál brát klávesy.
     pub(super) blur: bool,
     /// Je otevřený rozbalovací seznam některé volby?
-    menu_open: bool,
+    pub(super) menu_open: bool,
     /// Roste, když má Esc nebo Tab zavřít rozbalovací seznam bez výběru.
     pub(super) menu_epoch: usize,
     /// Malé okno (telefon): místo voleb je vidět seznam oddílů.
@@ -959,7 +978,7 @@ impl Samar {
 
     /// Znovu načte vrstvy, které nedrží otevřený vault: jiný zvolený vault a bez vaultu globální
     /// soubor. Nejde-li jiný vault přečíst, okno se vrátí k výchozímu rozsahu a řekne proč.
-    fn refresh_settings_layers(&mut self) {
+    pub(super) fn refresh_settings_layers(&mut self) {
         let global = self.global_file();
         let opened = self.workspace.is_some();
         let shared = self
@@ -1092,6 +1111,7 @@ impl Samar {
         if self.settings.is_none() {
             return true;
         }
+        self.flush_items();
         if let Some(key) = self.flush_drafts(None) {
             self.refuse_leaving(key);
             return false;
@@ -1110,11 +1130,17 @@ impl Samar {
         if form && self.vault_form_changed() {
             return Some(Unsaved::Connection);
         }
-        let blocks = !matches!(next, After::CloseForm | After::Connect(_));
-        BLOCKS
-            .iter()
-            .find(|block| blocks && self.block_changed(block.key))
-            .map(|block| Unsaved::Block(block.key))
+        if matches!(next, After::CloseForm | After::Connect(_)) {
+            return None;
+        }
+        BLOCKS.iter().find_map(|block| {
+            if self.block_changed(block.key) {
+                Some(Unsaved::Block(block.key))
+            } else {
+                self.item_changed(block.key)
+                    .then_some(Unsaved::Item(block.key))
+            }
+        })
     }
 
     /// Ukáže rozepsané údaje, které by akce `next` zahodila, a zeptá se, co s nimi. `false` =
@@ -1123,6 +1149,7 @@ impl Samar {
         if self.settings.is_none() {
             return false;
         }
+        self.flush_items();
         let Some(what) = self.unsaved_for(&next) else {
             return false;
         };
@@ -1132,7 +1159,7 @@ impl Samar {
                 if self.vault_form_shown()
                     && self.settings.as_ref().is_some_and(|w| w.ring.at.is_some()) => {}
             Unsaved::Connection => self.show_vault_form(),
-            Unsaved::Block(key) => self.reveal(key),
+            Unsaved::Block(key) | Unsaved::Item(key) => self.reveal(key),
         }
         self.ask_over_settings(Prompt::UnsavedSettings { what, next });
         true
@@ -1163,6 +1190,12 @@ impl Samar {
                 self.reveal(key);
                 Task::none()
             }
+            Unsaved::Item(key) if self.commit_item(key) => self.continue_after(next),
+            Unsaved::Item(key) => {
+                self.reveal(key);
+                self.show_item_errors(key);
+                Task::none()
+            }
         };
         Task::batch([task, self.settings_effects()])
     }
@@ -1181,6 +1214,7 @@ impl Samar {
                 self.forget_block(key);
                 self.load_blocks();
             }
+            Unsaved::Item(key) => self.drop_item(key),
         }
         self.continue_after(next)
     }
@@ -1235,6 +1269,7 @@ impl Samar {
         {
             return None;
         }
+        self.flush_items();
         self.flush_drafts(None);
         if let Some(window) = &mut self.settings {
             window.ring.quiet = false;
@@ -1253,7 +1288,8 @@ impl Samar {
         let Some(window) = &self.settings else {
             return Task::none();
         };
-        Task::batch(window.drafts.keys().map(|key: &&'static str| {
+        let items = Task::batch(self.item_pointer_released());
+        let drafts = Task::batch(window.drafts.keys().map(|key: &&'static str| {
             let key = *key;
             iced::widget::operation::is_focused(field_id(key)).map(move |focused| {
                 if focused {
@@ -1262,7 +1298,8 @@ impl Samar {
                     Message::Settings(SettingsMessage::Blur(key))
                 }
             })
-        }))
+        }));
+        Task::batch([items, drafts])
     }
 
     /// Skupiny modulů, které mají v této binárce aspoň jeden modul.
@@ -1438,7 +1475,16 @@ impl Samar {
                 )
             };
             let block_rank = |block: &Block, module: &str| {
-                match_rank(&words, block.label, &[block.description, block.key], module)
+                match_rank(
+                    &words,
+                    block.label,
+                    &[
+                        block.description,
+                        block.key,
+                        &list_form::search_words(block.key),
+                    ],
+                    module,
+                )
             };
             // Název karty najde stránku i všechno, co na kartě je.
             let card_rank = |key: &str| {
@@ -1765,6 +1811,11 @@ impl Samar {
             .as_ref()
             .is_some_and(|w| Some(w.section) != page || !w.search.trim().is_empty());
         self.go_to_section(section);
+        let target = if BLOCKS.iter().any(|block| block.key == key) {
+            self.list_stop(key)
+        } else {
+            field_id(key)
+        };
         if let Some(window) = &mut self.settings {
             window.focus = Some(key);
             window.scroll = Some(if moved {
@@ -1773,7 +1824,7 @@ impl Samar {
                 ScrollTarget::Focus
             });
             // I z textového pole (hledání, chybná hodnota), které si fokus drží samo.
-            window.ring.next = Some(field_id(key));
+            window.ring.next = Some(target);
         }
     }
 
@@ -1921,6 +1972,8 @@ impl Samar {
         self.reload_running_config();
         // Globální vrstva platí i pro jiný vault zvolený v Nastavení.
         self.refresh_settings_layers();
+        // Seznamy ukazují i ruční úpravu souboru.
+        self.load_blocks();
     }
 
     fn reload_running_config(&mut self) {
@@ -2183,6 +2236,13 @@ impl Samar {
             self.fonts_loaded(names);
             return;
         }
+        // Rozepsaná položka seznamu stejně jako pole; úpravy v ní si ukládání řídí samy.
+        if !matches!(
+            message,
+            SettingsMessage::List(..) | SettingsMessage::Preview(_) | SettingsMessage::Menu(_)
+        ) {
+            self.flush_items();
+        }
         // Rozepsané pole se uloží, jakmile ho uživatel opustí jinou akcí.
         let except = match &message {
             SettingsMessage::Preview(_)
@@ -2217,6 +2277,14 @@ impl Samar {
                 self.refuse_leaving(invalid);
                 return;
             }
+        }
+        // Rozepsaná položka formuláře by se s textem seznamu rozešla.
+        if let SettingsMessage::BlockEdit(key, action) = &message
+            && action.is_edit()
+            && self.item_changed(key)
+        {
+            self.show_item_errors(key);
+            return;
         }
         let schema = self.schema();
         let Some(window) = &mut self.settings else {
@@ -2284,7 +2352,7 @@ impl Samar {
                             }
                             Hit::Block(block) => {
                                 self.reveal(block.key);
-                                field_id(block.key)
+                                self.list_stop(block.key)
                             }
                             Hit::Key(action) => {
                                 self.reveal(action);
@@ -2371,6 +2439,7 @@ impl Samar {
                 self.refresh_catalog();
                 self.reload_blocks();
             }
+            SettingsMessage::List(key, message) => self.list_message(key, message),
             SettingsMessage::BlockEdit(key, action) => {
                 if let Some(content) = self.settings_blocks.get_mut(key) {
                     content.perform(action);
@@ -2378,6 +2447,11 @@ impl Samar {
             }
             SettingsMessage::BlockSave(key) => {
                 self.save_block(key);
+            }
+            SettingsMessage::BlockDiscard(key) => {
+                window.ring.follow(text_id(key));
+                self.forget_block(key);
+                self.load_blocks();
             }
             SettingsMessage::Draft(key, value) => {
                 window.errors.remove(key);
@@ -2624,7 +2698,7 @@ impl Samar {
     }
 
     /// Popisek akce: z palety (registr modulů, příkazy jádra), jinak jméno akce.
-    fn action_label(&self, action: &str) -> String {
+    pub(super) fn action_label(&self, action: &str) -> String {
         self.modules
             .all_commands()
             .find(|c| c.action == action)
@@ -2640,7 +2714,7 @@ impl Samar {
     }
 
     /// Má pole seznamové volby `key` jiný text než soubor?
-    fn block_changed(&self, key: &str) -> bool {
+    pub(super) fn block_changed(&self, key: &str) -> bool {
         let base = self
             .settings
             .as_ref()
@@ -2663,27 +2737,43 @@ impl Samar {
     fn reload_blocks(&mut self) {
         if let Some(window) = &mut self.settings {
             window.block_base.clear();
+            for list in window.lists.values_mut() {
+                list.form = None;
+            }
         }
         self.load_blocks();
     }
 
-    /// Načte text seznamových voleb ze souboru zvoleného cíle (vault, nebo globální). Rozepsané
-    /// nechá.
-    fn load_blocks(&mut self) {
-        let Some(scope) = self.settings.as_ref().map(|window| window.scope.clone()) else {
-            return;
-        };
-        let file = self.settings_target(&scope);
+    /// Načte seznamové volby (položky i text) ze souboru zvoleného cíle (vault, nebo globální).
+    /// Rozepsané nechá.
+    pub(super) fn load_blocks(&mut self) {
         for Block { key, .. } in BLOCKS {
+            self.load_list(key);
             if self.block_changed(key) {
                 continue;
             }
+            let Some(window) = &self.settings else {
+                return;
+            };
+            let file = self.settings_target(&self.list_scope(window, key));
             let text = file
                 .as_ref()
                 .map_err(Clone::clone)
                 .and_then(|file| samar_core::settings::read_block(file, key))
                 .unwrap_or_else(|error| format!("# {error}\n"));
             let content = iced::widget::text_editor::Content::with_text(&text);
+            // Beze změny si pole nechá kurzor.
+            if self
+                .settings_blocks
+                .get(key)
+                .is_some_and(|old| old.text() == content.text())
+                && self
+                    .settings
+                    .as_ref()
+                    .is_some_and(|w| w.block_base.contains_key(key))
+            {
+                continue;
+            }
             if let Some(window) = &mut self.settings {
                 window.block_base.insert(key, content.text());
             }
@@ -2694,9 +2784,10 @@ impl Samar {
     /// Zapíše seznamovou volbu `key`; nesmyslné položky ohlásí přenačtení konfigurace. `false` =
     /// zapsat nejde.
     fn save_block(&mut self, key: &'static str) -> bool {
-        let Some(scope) = self.settings.as_ref().map(|window| window.scope.clone()) else {
+        let Some(window) = &self.settings else {
             return false;
         };
+        let scope = self.list_scope(window, key);
         let text = self
             .settings_blocks
             .get(key)
@@ -2708,6 +2799,10 @@ impl Samar {
         match result {
             Ok(()) => {
                 self.forget_block(key);
+                // Pod pořadím rozbalené položky může být po úpravě textu jiná.
+                if !self.item_changed(key) {
+                    self.drop_item(key);
+                }
                 if matches!(scope, Scope::Other(_)) {
                     self.refresh_settings_layers();
                 } else {
@@ -4005,27 +4100,34 @@ mod tests {
         assert!(app.settings_tab(&enter, Modifiers::empty()).is_none());
     }
 
-    /// Ukázka v nápovědě položky lišty poznámky projde parserem `[[toolbar.item]]`.
+    /// Ukázky zápisu u seznamů projdou stejnými parsery jako `config.toml` a formulář je umí ukázat.
     #[test]
-    fn the_toolbar_item_hint_parses() {
-        let block = BLOCKS.iter().find(|b| b.key == "toolbar.item").unwrap();
-        let example = block
-            .description
-            .split_once("[[toolbar.item]]")
-            .unwrap()
-            .1
-            .trim()
-            .trim_end_matches('.');
-        let source = format!("[[toolbar.item]]\n{}\n", example.replace(", ", "\n"));
+    fn the_examples_of_lists_parse() {
+        let source: String = BLOCKS
+            .iter()
+            .map(|b| format!("{}\n\n", b.example))
+            .collect();
         let config: VaultConfig = toml::from_str(&source).unwrap();
         let (items, warnings) = config.toolbar_items();
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(items.len(), 1, "{source}");
         assert_eq!(items[0].label, "Uložit");
-        assert_eq!(
-            items[0].command,
-            samar_core::ToolbarCommand::Action("save".into())
-        );
+        let command = samar_core::ToolbarCommand::Action("save".into());
+        assert_eq!(items[0].command, command);
+        let (tasks, warnings) = config.task_options();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(tasks.statuses[0].name, "Rozpracováno");
+        let mode = config.rule_mode("Deník/a.md");
+        assert_eq!(mode, Some(samar_core::EditorMode::Reading));
+        let template = config.template_for("Projekty/a.md");
+        assert_eq!(template, (Some("Projekt".to_owned()), Vec::new()));
+        assert!(config.extension("slova").0.read);
+        let table: toml::Table = toml::from_str(&source).unwrap();
+        for block in BLOCKS {
+            let entries = samar_core::settings::list::entries(&table, block.key);
+            let entries = entries.unwrap().unwrap();
+            let loaded = list_form::load(block.key, &entries[0]);
+            assert!(!loaded.broken && loaded.unknown.is_empty(), "{}", block.key);
+        }
     }
 
     #[test]

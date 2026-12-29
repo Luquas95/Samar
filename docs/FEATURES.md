@@ -50,7 +50,7 @@ platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-ice
 | Advanced Tables | modul `tables`: Tab/Enter navigace, zarovnání, vzorce (vypnutý = tabulky jsou prostý text) | **náhrada** |
 | Table of Contents | blok `toc` a panel osnovy | **náhrada** |
 | cMenu | plovoucí formátovací lišta nad výběrem | **náhrada** |
-| Note Toolbar | modul `note-toolbar`: lišta nad editorem z `[[toolbar.item]]` | **náhrada** (lišta nad klávesnicí na Androidu je pevná, 14 tlačítek, nejde nastavit) |
+| Note Toolbar | modul `note-toolbar`: lišta nad editorem, tlačítka z formuláře v Nastavení (`[[toolbar.item]]`) | **náhrada** (lišta nad klávesnicí na Androidu je pevná, 14 tlačítek, nejde nastavit) |
 | Tasks | úkoly `- [ ]` s daty, opakováním, prioritou a dotazy | **náhrada** |
 | TaskNotes | pohledy na úkoly: seznam s hotovými filtry i vlastním dotazem, kanban, měsíc, agenda, pomodoro, měření času | **základ**: úkoly jsou řádky, ne samostatné poznámky s vlastnostmi |
 | Kanban | kanban nad `.md` souborem | **náhrada** |
@@ -97,7 +97,7 @@ platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-ice
 - Prompty: `{{prompt:Název projektu}}` se zeptá při vytvoření, `{{select:a|b|c}}` nabídne výběr.
 - JS v šabloně: `{{js: ... }}` (QuickJS, stejné API jako bloky).
 - Pravidla: šablona podle složky (nová poznámka v `Projekty/` → šablona `projekt`),
-  `[[templates.rule]]` v `config.toml`.
+  formulář v Nastavení u modulu Šablony (`[[templates.rule]]` v `config.toml`).
 - Vložení šablony do otevřené poznámky: příkaz „Šablona: vložit do poznámky…“.
 - Denní poznámky jsou šablona + cesta s datem (`[daily-notes]`, `[weekly-notes]`, `[monthly-notes]`),
   kalendář je záložka pravého panelu.

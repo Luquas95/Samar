@@ -59,14 +59,14 @@ pub(super) struct PickItem {
 }
 
 impl PickItem {
-    fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
+    pub(super) fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             value: value.into(),
             label: label.into(),
         }
     }
 
-    fn plain(value: String) -> Self {
+    pub(super) fn plain(value: String) -> Self {
         Self::new(value.clone(), value)
     }
 }
@@ -86,10 +86,14 @@ impl std::fmt::Display for PickItem {
 /// Z čeho se vybírá ve zvoleném vaultu.
 #[derive(Debug, Default)]
 pub(super) struct Catalog {
-    folders: Vec<PickItem>,
-    notes: Vec<PickItem>,
-    templates: Vec<PickItem>,
+    pub(super) folders: Vec<PickItem>,
+    pub(super) notes: Vec<PickItem>,
+    pub(super) templates: Vec<PickItem>,
     languages: Vec<PickItem>,
+    /// Soubory rozšíření bez přípony.
+    pub(super) extensions: Vec<PickItem>,
+    /// Příkazy, které jde dát na tlačítko lišty poznámky.
+    pub(super) commands: Vec<PickItem>,
 }
 
 impl Catalog {
@@ -113,12 +117,19 @@ impl Catalog {
             ),
             templates: items(samar_core::template_names(vault, templates_folder)),
             languages,
+            extensions: items(
+                super::extensions::extension_files(vault)
+                    .into_iter()
+                    .map(|(name, _)| name)
+                    .collect(),
+            ),
+            commands: Vec::new(),
         }
     }
 }
 
 /// Cesta poznámky bez přípony; ta se v nastavení psát nemusí.
-fn without_md(path: &str) -> &str {
+pub(super) fn without_md(path: &str) -> &str {
     match path.len().checked_sub(3) {
         Some(end) if path.is_char_boundary(end) && path[end..].eq_ignore_ascii_case(".md") => {
             &path[..end]
@@ -171,10 +182,22 @@ impl Samar {
             Scope::Other(_) => window.other.as_ref().map(|other| &other.vault),
             Scope::Vault | Scope::Global => self.workspace.as_ref().map(|ws| ws.vault()),
         };
-        let catalog = Catalog::load(vault, folder.trim().trim_matches('/'));
+        let mut catalog = Catalog::load(vault, folder.trim().trim_matches('/'));
+        catalog.commands = self.command_items();
         if let Some(window) = &mut self.settings {
             window.catalog = catalog;
         }
+    }
+
+    /// Příkazy s popiskem z palety, podle abecedy.
+    fn command_items(&self) -> Vec<PickItem> {
+        let mut items: Vec<PickItem> = super::keys::DEFAULTS
+            .iter()
+            .filter(|(action, _)| super::keys::message(action).is_some())
+            .map(|(action, _)| PickItem::new(*action, self.action_label(action)))
+            .collect();
+        items.sort_by_cached_key(|item| samar_core::fold_text(&item.label));
+        items
     }
 
     /// Přečte názvy písem na pozadí, jednou za běh aplikace.

@@ -55,6 +55,8 @@ mod keyring_cleanup;
 pub(crate) mod keys;
 mod leave;
 mod links;
+mod list_form;
+mod list_view;
 pub(crate) mod look;
 mod maintenance;
 mod meta;
@@ -245,6 +247,8 @@ pub(crate) enum Message {
     FocusTree,
     /// „Zpět“ v hlášce o smazání: vrátí položku z koše.
     UndoTrash(String),
+    /// Vrátí naposled odebranou položku seznamu v Nastavení.
+    UndoListItem,
     /// SIGTERM, SIGINT nebo SIGHUP: uložit a skončit (#222).
     Terminate,
     /// Zahodit záchrannou kopii poznámky (text zůstane v historii verzí).
@@ -548,6 +552,10 @@ pub(crate) enum Prompt {
     ConfirmDeleteOption {
         key: &'static str,
     },
+    /// Odebrání celého seznamu z nastavení (`settings::BLOCKS`).
+    ConfirmResetList {
+        key: &'static str,
+    },
     /// Nevratné smazání z koše nebo z historie verzí.
     ConfirmPurge(deleted::Purge),
     /// Rozepsané údaje v Nastavení, které by akce `next` zahodila.
@@ -596,6 +604,7 @@ impl Prompt {
             | Self::PlainOption { .. }
             | Self::ConfirmDisconnect { .. }
             | Self::ConfirmDeleteOption { .. }
+            | Self::ConfirmResetList { .. }
             | Self::ConfirmPurge(_)
             | Self::ConfirmClose => confirm_if(false),
             Self::NewNote { .. }
@@ -707,6 +716,8 @@ pub(crate) struct Samar {
     settings_memory: settings::SettingsMemory,
     /// Rozepsaný text seznamových voleb v okně Nastavení (`settings::BLOCKS`).
     pub(crate) settings_blocks: BTreeMap<&'static str, iced::widget::text_editor::Content>,
+    /// Naposled odebraná položka seznamu v Nastavení.
+    removed_item: Option<list_form::RemovedItem>,
     /// Globální `config.toml` (`None` v testech, aby nečetly nastavení uživatele).
     global_config: Option<PathBuf>,
     pub(crate) index_status: IndexStatus,
@@ -912,6 +923,7 @@ impl Samar {
             settings: None,
             settings_memory: settings::SettingsMemory::default(),
             settings_blocks: BTreeMap::new(),
+            removed_item: None,
             global_config: None,
             index_status: IndexStatus::Idle,
             notice: None,
@@ -1951,6 +1963,10 @@ impl Samar {
                 }
             }
             Message::UndoTrash(path) => self.undo_trash(&path),
+            Message::UndoListItem => {
+                self.undo_removed_item();
+                return self.settings_effects();
+            }
             Message::Terminate => return self.terminate(),
             Message::RescueDiscard(path) => self.discard_rescue(&path),
         }

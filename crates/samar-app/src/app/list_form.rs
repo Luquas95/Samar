@@ -1,0 +1,1831 @@
+//! Seznamové volby Nastavení jako formuláře (issue #352): pravidla editoru a šablon, stavy úkolů,
+//! tlačítka lišty poznámky a oprávnění rozšíření.
+//!
+//! - **Popis polí** každého seznamu je v [`fields`]; odpovídá parserům ve `VaultConfig`. Klíč,
+//!   který formulář nezná, v položce zůstane.
+//! - **Rozbalená položka** ([`ItemForm`]) se ukládá sama, při opuštění pole nebo hned po výběru,
+//!   jakmile je celá platná. Neplatná zůstane rozepsaná a zavření Nastavení se na ni zeptá.
+//! - **Zápis** jde přes `samar_core::settings::list` do souboru zvoleného rozsahu. Seznam, který
+//!   vault dědí ze společného nastavení, se při první změně zkopíruje do vaultu.
+//! - Pod formulářem je seznam i jako text TOML (`Samar::settings_blocks`). Měnit jde vždy jen
+//!   jedno: rozepsaný text zamkne formulář a rozepsaná položka text.
+//!
+//! Vykreslení je v `list_view`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+use iced::widget::text_editor;
+use samar_core::settings::Value;
+use samar_core::settings::list::{self, Entry, Place};
+
+use super::focus_ring::stop_id;
+use super::settings::{BLOCKS, Scope, SettingsWindow, field_id};
+use super::{Message, Prompt, Samar, keys};
+
+/// Pole, které v souboru není: co udělá tlačítko lišty (podle toho, který klíč položka má).
+pub(super) const WHAT: &str = "what";
+/// Pole s názvem položky v tabulce tabulek (`[extensions.název]`).
+pub(super) const TITLE: &str = "title";
+pub(super) const HASH: &str = "sha256";
+/// Oprávnění rozšíření; platí jen ze společného nastavení a jen se shodným otiskem.
+const PERMISSIONS: [&str; 3] = ["read", "write", "network"];
+
+/// Čím se pole vyplňuje.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FieldKind {
+    /// Řádek textu bez krajních mezer.
+    Text,
+    /// Právě jeden znak, i mezera.
+    Symbol,
+    /// Víc řádků textu přesně tak, jak je napsaný.
+    Long,
+    /// Jedna z hodnot; druhá položka je výchozí, prázdná = výběr je povinný.
+    Choice(&'static [(&'static str, &'static str)], &'static str),
+    /// Přepínač s výchozím stavem.
+    Switch(bool),
+    Folder,
+    Note,
+    Template,
+    Command,
+    Extension,
+}
+
+/// Pole formuláře položky.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Field {
+    pub(super) key: &'static str,
+    pub(super) label: &'static str,
+    /// Vysvětlení do bubliny.
+    pub(super) hint: &'static str,
+    pub(super) kind: FieldKind,
+    pub(super) required: bool,
+}
+
+const fn field(
+    key: &'static str,
+    label: &'static str,
+    hint: &'static str,
+    kind: FieldKind,
+    required: bool,
+) -> Field {
+    Field {
+        key,
+        label,
+        hint,
+        kind,
+        required,
+    }
+}
+
+const MODES: &[(&str, &str)] = &[
+    ("live-preview", "Live Preview"),
+    ("source", "Zdroj"),
+    ("reading", "Čtení"),
+];
+
+const STATUS_KINDS: &[(&str, &str)] = &[
+    ("todo", "Nesplněný"),
+    ("in-progress", "Rozpracovaný"),
+    ("done", "Hotový"),
+    ("cancelled", "Zrušený"),
+    ("non-task", "Není úkol"),
+];
+
+const BUTTON_ACTIONS: &[(&str, &str)] = &[
+    ("action", "Příkaz"),
+    ("insert", "Vložit text"),
+    ("open", "Otevřít"),
+];
+
+const FOLDER_HINT: &str = "Platí pro poznámky ve složce i v jejích podsložkách";
+const PATTERN_HINT: &str =
+    "Cesta poznámky od kořene vaultu, * nahradí část názvu a ** i složky, např. Deník/**/*.md";
+
+const MODE_RULE: &[Field] = &[
+    field("folder", "Složka", FOLDER_HINT, FieldKind::Folder, false),
+    field(
+        "pattern",
+        "Vzor cesty",
+        PATTERN_HINT,
+        FieldKind::Text,
+        false,
+    ),
+    field(
+        "mode",
+        "Režim",
+        "V jakém režimu se poznámka otevře",
+        FieldKind::Choice(MODES, ""),
+        true,
+    ),
+];
+
+const TEMPLATE_RULE: &[Field] = &[
+    field("folder", "Složka", FOLDER_HINT, FieldKind::Folder, false),
+    field(
+        "pattern",
+        "Vzor cesty",
+        PATTERN_HINT,
+        FieldKind::Text,
+        false,
+    ),
+    field(
+        "template",
+        "Šablona",
+        "Šablona, ze které nová poznámka vznikne",
+        FieldKind::Template,
+        true,
+    ),
+];
+
+const TASK_STATUS: &[Field] = &[
+    field(
+        "symbol",
+        "Znak",
+        "Jeden znak mezi závorkami úkolu, např. / pro - [/]; může to být i mezera",
+        FieldKind::Symbol,
+        true,
+    ),
+    field(
+        "name",
+        "Název",
+        "Jak se stav jmenuje; prázdné = samotný znak",
+        FieldKind::Text,
+        false,
+    ),
+    field(
+        "kind",
+        "Druh",
+        "Jak se s úkolem počítá v pohledech a dotazech",
+        FieldKind::Choice(STATUS_KINDS, "todo"),
+        false,
+    ),
+    field(
+        "next",
+        "Další znak",
+        "Na co stav přejde po kliknutí; prázdné = x, u hotových a zrušených mezera",
+        FieldKind::Symbol,
+        false,
+    ),
+];
+
+const TOOLBAR_ITEM: &[Field] = &[
+    field(
+        "label",
+        "Název tlačítka",
+        "Text na tlačítku",
+        FieldKind::Text,
+        true,
+    ),
+    field(
+        WHAT,
+        "Po kliknutí",
+        "Co tlačítko udělá",
+        FieldKind::Choice(BUTTON_ACTIONS, ""),
+        true,
+    ),
+    field(
+        "action",
+        "Příkaz",
+        "Příkaz aplikace, stejný jako v paletě a ve zkratkách",
+        FieldKind::Command,
+        true,
+    ),
+    field(
+        "insert",
+        "Vložený text",
+        "Text se vloží na místo kurzoru přesně tak, jak je tady, i s mezerami a řádky",
+        FieldKind::Long,
+        true,
+    ),
+    field(
+        "open",
+        "Poznámka",
+        "Poznámka k otevření; za # jde připsat nadpis, např. Plán#Termíny",
+        FieldKind::Note,
+        true,
+    ),
+    field(
+        "folder",
+        "Jen ve složce",
+        "Tlačítko se ukáže jen u poznámek v této složce a jejích podsložkách",
+        FieldKind::Folder,
+        false,
+    ),
+];
+
+const EXTENSION: &[Field] = &[
+    field(
+        TITLE,
+        "Rozšíření",
+        "Název souboru ve složce .samar/extensions bez přípony .wasm",
+        FieldKind::Extension,
+        true,
+    ),
+    field(
+        "enabled",
+        "Zapnuté",
+        "Vypnuté rozšíření se nenačte",
+        FieldKind::Switch(true),
+        false,
+    ),
+    field(
+        "read",
+        "Čtení poznámek",
+        "Rozšíření smí číst poznámky vaultu",
+        FieldKind::Switch(false),
+        false,
+    ),
+    field(
+        "write",
+        "Zápis poznámek",
+        "Rozšíření smí poznámky vaultu měnit a zakládat",
+        FieldKind::Switch(false),
+        false,
+    ),
+    field(
+        "network",
+        "Přístup k síti",
+        "Rozšíření smí stahovat z internetu",
+        FieldKind::Switch(false),
+        false,
+    ),
+    field(
+        HASH,
+        "Otisk souboru",
+        "SHA-256 schváleného souboru; po změně souboru oprávnění přestanou platit",
+        FieldKind::Text,
+        false,
+    ),
+];
+
+/// Pole položky seznamu `block`.
+pub(super) fn fields(block: &str) -> &'static [Field] {
+    match block {
+        "editor.rule" => MODE_RULE,
+        "templates.rule" => TEMPLATE_RULE,
+        "tasks.status" => TASK_STATUS,
+        "toolbar.item" => TOOLBAR_ITEM,
+        "extensions" => EXTENSION,
+        _ => &[],
+    }
+}
+
+/// Je seznam tabulka tabulek (`[extensions.název]`)? Pořadí v ní nic neznamená a vrstvy se slučují.
+pub(super) fn is_named(block: &str) -> bool {
+    fields(block).iter().any(|field| field.key == TITLE)
+}
+
+/// Názvy polí a jejich hodnot pro hledání v Nastavení.
+pub(super) fn search_words(block: &str) -> String {
+    let mut words = Vec::new();
+    for field in fields(block) {
+        words.push(field.label);
+        if let FieldKind::Choice(choices, _) = field.kind {
+            words.extend(choices.iter().map(|(_, label)| *label));
+        }
+    }
+    words.join(" · ")
+}
+
+/// Hodnoty polí jako text; přepínač je `true` nebo `false`, nevyplněné pole je prázdné.
+pub(super) type Values = BTreeMap<&'static str, String>;
+
+/// Položka ze souboru převedená do polí.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Loaded {
+    pub(super) values: Values,
+    /// Klíče, které formulář nezná.
+    pub(super) unknown: Vec<String>,
+    /// Položku formulář ukázat neumí (jiný typ hodnoty, víc akcí tlačítka).
+    pub(super) broken: bool,
+}
+
+/// Hodnoty nevyplněné položky.
+fn blank(block: &str) -> Values {
+    let default = |kind: FieldKind| match kind {
+        FieldKind::Choice(_, default) => default.to_owned(),
+        FieldKind::Switch(on) => on.to_string(),
+        _ => String::new(),
+    };
+    fields(block)
+        .iter()
+        .map(|field| (field.key, default(field.kind)))
+        .collect()
+}
+
+/// Předvyplněné hodnoty nové položky.
+fn preset(block: &str) -> Values {
+    let mut values = blank(block);
+    match block {
+        "editor.rule" => values.insert("mode", "reading".to_owned()),
+        "toolbar.item" => values.insert(WHAT, "action".to_owned()),
+        _ => None,
+    };
+    values
+}
+
+/// Rozloží položku do polí.
+pub(super) fn load(block: &str, entry: &Entry) -> Loaded {
+    let mut loaded = Loaded {
+        values: blank(block),
+        unknown: Vec::new(),
+        broken: false,
+    };
+    let Some(table) = entry.value.as_table() else {
+        loaded.broken = true;
+        return loaded;
+    };
+    for (key, value) in table {
+        let known = fields(block)
+            .iter()
+            .find(|field| field.key == key && ![WHAT, TITLE].contains(&field.key));
+        let Some(field) = known else {
+            loaded.unknown.push(key.clone());
+            continue;
+        };
+        let text = match field.kind {
+            FieldKind::Switch(_) => value.as_bool().map(|on| on.to_string()),
+            FieldKind::Choice(..) => value.as_str().map(|text| text.trim().to_lowercase()),
+            _ => value.as_str().map(str::to_owned),
+        };
+        match text {
+            Some(text) => {
+                loaded.values.insert(field.key, text);
+            }
+            None => loaded.broken = true,
+        }
+    }
+    if let Place::Name(name) = &entry.place {
+        loaded.values.insert(TITLE, name.clone());
+    }
+    if block == "toolbar.item" {
+        let mut present = BUTTON_ACTIONS
+            .iter()
+            .map(|(action, _)| *action)
+            .filter(|action| table.contains_key(*action));
+        let what = present.next().unwrap_or("action");
+        loaded.broken |= present.next().is_some();
+        loaded.values.insert(WHAT, what.to_owned());
+    }
+    loaded.values = effective(block, &loaded.values);
+    loaded
+}
+
+fn value<'a>(values: &'a Values, key: &str) -> &'a str {
+    values.get(key).map_or("", String::as_str)
+}
+
+pub(super) fn is_on(values: &Values, key: &str) -> bool {
+    value(values, key) == "true"
+}
+
+/// Použije se pole při zvolené akci tlačítka?
+fn chosen(key: &str, values: &Values) -> bool {
+    let action = BUTTON_ACTIONS.iter().any(|(action, _)| *action == key);
+    !action || !values.contains_key(WHAT) || value(values, WHAT) == key
+}
+
+/// Ukazuje se pole? Oprávnění rozšíření jen u společného nastavení (`shared`), ve vaultu, kde
+/// neplatí, jen když v něm už jsou, aby šla odebrat.
+pub(super) fn visible(field: &Field, form: &ItemForm, shared: bool) -> bool {
+    if !chosen(field.key, &form.values) {
+        return false;
+    }
+    let granted = |values: &Values| match field.key {
+        HASH => !value(values, HASH).is_empty(),
+        key => is_on(values, key),
+    };
+    let grant = PERMISSIONS.contains(&field.key) || field.key == HASH;
+    !grant || shared || granted(&form.values) || granted(&form.initial)
+}
+
+/// Hodnoty tak, jak se zapíšou: bez krajních mezer a bez polí nezvolené akce.
+fn effective(block: &str, values: &Values) -> Values {
+    fields(block)
+        .iter()
+        .map(|field| {
+            let text = value(values, field.key);
+            let text = match field.kind {
+                _ if !chosen(field.key, values) => "",
+                FieldKind::Symbol | FieldKind::Long => text,
+                FieldKind::Folder => text.trim().trim_matches('/'),
+                _ => text.trim(),
+            };
+            (field.key, text.to_owned())
+        })
+        .collect()
+}
+
+/// Rozbalená položka.
+#[derive(Debug)]
+pub(super) struct ItemForm {
+    /// Uložená položka; `None` = nová.
+    pub(super) entry: Option<Entry>,
+    pub(super) values: Values,
+    /// Hodnoty při rozbalení nebo posledním uložení.
+    initial: Values,
+    /// Pole, která uživatel měnil; u ostatních se chyba ukáže, až když chce položku opustit.
+    touched: BTreeSet<&'static str>,
+    left: bool,
+    errors: BTreeMap<&'static str, String>,
+    /// Textové pole, do kterého se píše.
+    typing: Option<&'static str>,
+    /// Víceřádkový text (`insert`).
+    pub(super) long: text_editor::Content,
+}
+
+impl ItemForm {
+    fn new(entry: Option<Entry>, values: Values) -> Self {
+        Self {
+            entry,
+            long: text_editor::Content::with_text(value(&values, "insert")),
+            initial: values.clone(),
+            values,
+            touched: BTreeSet::new(),
+            left: false,
+            errors: BTreeMap::new(),
+            typing: None,
+        }
+    }
+
+    fn dirty(&self, block: &str) -> bool {
+        effective(block, &self.values) != effective(block, &self.initial)
+    }
+
+    /// Chyba, kterou má pole ukázat.
+    pub(super) fn error(&self, key: &str) -> Option<&str> {
+        let error = self.errors.get(key)?;
+        (self.left || self.touched.contains(key)).then_some(error.as_str())
+    }
+
+    /// Názvy polí, která do uložení chybí a chybu ještě neukazují.
+    pub(super) fn missing(&self, block: &str) -> Vec<&'static str> {
+        fields(block)
+            .iter()
+            .filter(|field| self.errors.contains_key(field.key) && self.error(field.key).is_none())
+            .map(|field| field.label)
+            .collect()
+    }
+
+    /// První pole s chybou v pořadí formuláře.
+    fn first_error(&self, block: &str) -> Option<&'static str> {
+        let mut keys = fields(block).iter().map(|field| field.key);
+        keys.find(|key| self.errors.contains_key(key))
+    }
+}
+
+/// Stav jednoho seznamu v okně.
+#[derive(Debug, Default)]
+pub(super) struct ListState {
+    /// Položky zvolené vrstvy; `None` = vrstva seznam nemá.
+    pub(super) own: Option<Vec<Entry>>,
+    /// Položky společného nastavení, je-li zvolený vault.
+    pub(super) shared: Vec<Entry>,
+    pub(super) form: Option<ItemForm>,
+    /// Je rozbalená úprava jako TOML?
+    pub(super) advanced: bool,
+}
+
+impl ListState {
+    /// Platí ve vaultu společný seznam celý, protože vlastní nemá?
+    pub(super) fn inherited(&self, block: &str) -> bool {
+        !is_named(block) && self.own.is_none() && !self.shared.is_empty()
+    }
+
+    /// Položky, které stránka ukazuje.
+    pub(super) fn shown(&self, block: &str) -> &[Entry] {
+        match &self.own {
+            Some(own) => own,
+            None if is_named(block) => &[],
+            None => &self.shared,
+        }
+    }
+
+    /// Společné položky tabulky tabulek, které vault nepřepsal; platí vedle jeho vlastních.
+    pub(super) fn beside(&self, block: &str) -> Vec<&Entry> {
+        if !is_named(block) {
+            return Vec::new();
+        }
+        let own = self.shown(block);
+        self.shared
+            .iter()
+            .filter(|entry| !own.iter().any(|own| own.place == entry.place))
+            .collect()
+    }
+
+    /// Pořadí rozbalené položky; `None` = žádná, nebo nová.
+    pub(super) fn open_index(&self, block: &str) -> Option<usize> {
+        let place = &self.form.as_ref()?.entry.as_ref()?.place;
+        self.shown(block)
+            .iter()
+            .position(|entry| entry.place == *place)
+    }
+
+    /// Posune místo rozbalené položky po změně pořadí.
+    fn renumber(&mut self, new: impl Fn(usize) -> usize) {
+        if let Some(Entry {
+            place: Place::Index(index),
+            ..
+        }) = self.form.as_mut().and_then(|form| form.entry.as_mut())
+        {
+            *index = new(*index);
+        }
+    }
+}
+
+/// Úprava seznamu ve formuláři.
+#[derive(Debug, Clone)]
+pub(crate) enum ListMessage {
+    /// Rozbalí nebo sbalí položku podle pořadí.
+    Toggle(usize),
+    /// Nová položka.
+    Add,
+    /// Nová položka vaultu, která přepíše společnou téhož názvu.
+    Override(String),
+    /// Psaní do textového pole.
+    Type(&'static str, String),
+    /// Úprava víceřádkového textu.
+    Long(text_editor::Action),
+    /// Výběr nebo přepínač; uloží se hned.
+    Pick(&'static str, String),
+    /// Enter v poli, nebo pole ztratilo klávesnici.
+    Commit,
+    /// Sbalí rozbalenou položku.
+    Done,
+    /// Zahodí rozepsané změny položky (novou celou).
+    Discard,
+    Remove(usize),
+    /// Posune položku o místo nahoru (`true`), nebo dolů.
+    Move(usize, bool),
+    /// Zeptá se na odebrání celého seznamu ze zvolené vrstvy.
+    Reset,
+    /// Rozbalí nebo sbalí úpravu jako TOML.
+    Advanced,
+    /// Doplní otisk souboru rozšíření z otevřeného vaultu.
+    FillHash,
+}
+
+/// Naposled odebraná položka pro „Zpět“ v hlášce.
+#[derive(Debug, Clone)]
+pub(crate) struct RemovedItem {
+    file: PathBuf,
+    block: &'static str,
+    /// Patří jinému vaultu, než je otevřený.
+    other: bool,
+    removed: list::Removed,
+}
+
+/// Id řádku položky.
+pub(super) fn row_id(block: &str, index: usize) -> iced::widget::Id {
+    stop_id("item", format!("{block}-{index}"))
+}
+
+/// Id pole rozbalené položky.
+pub(super) fn item_field_id(block: &str, key: &str) -> iced::widget::Id {
+    field_id(&format!("{block}.{key}"))
+}
+
+/// Id textu TOML.
+pub(super) fn text_id(block: &str) -> iced::widget::Id {
+    field_id(&format!("{block}.toml"))
+}
+
+/// Chyby polí: název pole a co s ním je.
+fn validate(
+    block: &str,
+    form: &ItemForm,
+    others: &[Entry],
+    shared: bool,
+) -> Vec<(&'static str, String)> {
+    let values = effective(block, &form.values);
+    let own = form.entry.as_ref().map(|entry| &entry.place);
+    let check = |field: &Field| -> Option<String> {
+        let text = value(&values, field.key);
+        if text.is_empty() {
+            if field.required {
+                return Some("pole je povinné.".to_owned());
+            }
+            if field.key == "folder"
+                && values.contains_key("pattern")
+                && value(&values, "pattern").is_empty()
+            {
+                return Some("vyber složku, nebo vyplň vzor cesty.".to_owned());
+            }
+            if field.key == HASH && PERMISSIONS.iter().any(|key| is_on(&values, key)) {
+                return Some(
+                    "oprávnění platí jen pro schválený soubor, doplň jeho otisk.".to_owned(),
+                );
+            }
+            return None;
+        }
+        match field.kind {
+            FieldKind::Symbol => {
+                let mut chars = text.chars();
+                let single = matches!(
+                    (chars.next(), chars.next()),
+                    (Some(c), None) if !matches!(c, ']' | '\n')
+                );
+                (!single).then(|| "musí to být právě jeden znak, a ne ].".to_owned())
+            }
+            FieldKind::Choice(choices, _) => (!choices.iter().any(|(choice, _)| *choice == text))
+                .then(|| format!("neznámá hodnota „{text}“, vyber jednu z nabídky.")),
+            FieldKind::Command => keys::message(text)
+                .is_none()
+                .then(|| format!("příkaz „{text}“ neexistuje, vyber ho z nabídky.")),
+            FieldKind::Extension => {
+                let place = Place::Name(text.to_owned());
+                if text.contains(['/', '\\']) {
+                    Some("stačí název souboru bez složky.".to_owned())
+                } else if own != Some(&place) && others.iter().any(|entry| entry.place == place) {
+                    Some(format!("„{text}“ už v seznamu je."))
+                } else {
+                    None
+                }
+            }
+            _ if field.key == HASH => {
+                let valid = text.len() == 64 && text.chars().all(|c| c.is_ascii_hexdigit());
+                (!valid).then(|| "SHA-256 má 64 znaků 0–9 a a–f.".to_owned())
+            }
+            _ => None,
+        }
+    };
+    fields(block)
+        .iter()
+        .filter(|field| visible(field, form, shared))
+        .filter_map(|field| Some((field.key, format!("{}: {}", field.label, check(field)?))))
+        .collect()
+}
+
+/// Co se v položce zapíše; `None` = klíč odebrat. Nezměněné pole v zápisu není.
+fn changes(block: &str, form: &ItemForm) -> Vec<(&'static str, Option<Value>)> {
+    let values = effective(block, &form.values);
+    let before = if form.entry.is_some() {
+        effective(block, &form.initial)
+    } else {
+        blank(block)
+    };
+    fields(block)
+        .iter()
+        .filter(|field| ![WHAT, TITLE].contains(&field.key))
+        .filter(|field| value(&values, field.key) != value(&before, field.key))
+        .map(|field| {
+            let text = value(&values, field.key);
+            let new = match field.kind {
+                FieldKind::Switch(_) => Some(Value::Bool(text == "true")),
+                _ if text.is_empty() => None,
+                _ => Some(Value::Text(text.to_owned())),
+            };
+            (field.key, new)
+        })
+        .collect()
+}
+
+impl Samar {
+    fn list(&self, block: &str) -> Option<&ListState> {
+        self.settings.as_ref()?.lists.get(block)
+    }
+
+    fn list_mut(&mut self, block: &str) -> Option<&mut ListState> {
+        self.settings.as_mut()?.lists.get_mut(block)
+    }
+
+    /// Rozsah, do kterého se seznam zapisuje: zvolený, u volby platné jen globálně společný.
+    pub(super) fn list_scope(&self, window: &SettingsWindow, block: &str) -> Scope {
+        if super::modules::global_only(block) {
+            Scope::Global
+        } else {
+            window.scope.clone()
+        }
+    }
+
+    /// Má seznam rozepsanou položku, která se neuložila?
+    pub(super) fn item_changed(&self, block: &str) -> bool {
+        self.list(block)
+            .and_then(|list| list.form.as_ref())
+            .is_some_and(|form| form.dirty(block))
+    }
+
+    /// Znovu přečte položky seznamu. Rozepsanou položku nechá, uloženou obnoví ze souboru.
+    pub(super) fn load_list(&mut self, block: &'static str) {
+        let Some(window) = &self.settings else {
+            return;
+        };
+        let scope = self.list_scope(window, block);
+        let own = self
+            .settings_target(&scope)
+            .and_then(|file| samar_core::settings::read_table(&file))
+            .and_then(|table| list::entries(&table, block));
+        let shared = match scope {
+            Scope::Global => None,
+            Scope::Vault | Scope::Other(_) => self
+                .layers_for(&scope)
+                .and_then(|layers| list::entries(&layers.global, block).ok().flatten()),
+        };
+        let Some(window) = &mut self.settings else {
+            return;
+        };
+        let list = window.lists.entry(block).or_default();
+        list.shared = shared.unwrap_or_default();
+        match own {
+            Ok(own) => list.own = own,
+            // Chybu souboru hlásí varování k nastavení i text TOML.
+            Err(_) => list.own = None,
+        }
+        if list.form.as_ref().is_none_or(|form| form.dirty(block)) {
+            return;
+        }
+        let entry = list
+            .open_index(block)
+            .and_then(|index| list.shown(block).get(index).cloned());
+        let Some(form) = &mut list.form else {
+            return;
+        };
+        if form.entry.is_none() {
+            return;
+        }
+        let loaded = entry.as_ref().map(|entry| load(block, entry));
+        match loaded {
+            Some(loaded) if !loaded.broken => {
+                if form.long.text() != value(&loaded.values, "insert") {
+                    form.long = text_editor::Content::with_text(value(&loaded.values, "insert"));
+                }
+                form.entry = entry;
+                form.initial = loaded.values.clone();
+                form.values = loaded.values;
+            }
+            _ => list.form = None,
+        }
+    }
+
+    /// Uloží rozepsané položky, které jsou platné.
+    pub(super) fn flush_items(&mut self) {
+        for block in BLOCKS {
+            self.commit_item(block.key);
+        }
+    }
+
+    /// Uloží rozepsanou položku. `false` = zůstala rozepsaná, protože je neplatná nebo zapsat
+    /// nejde.
+    pub(super) fn commit_item(&mut self, block: &'static str) -> bool {
+        let Some(window) = &self.settings else {
+            return true;
+        };
+        let scope = self.list_scope(window, block);
+        let Some(state) = self.list(block) else {
+            return true;
+        };
+        let Some(form) = state.form.as_ref().filter(|form| form.dirty(block)) else {
+            if let Some(form) = self.list_mut(block).and_then(|list| list.form.as_mut()) {
+                form.errors.clear();
+            }
+            return true;
+        };
+        let shown = state.shown(block);
+        let errors = validate(block, form, shown, scope == Scope::Global);
+        let valid = errors.is_empty();
+        let (entry, changes, count) = (form.entry.clone(), changes(block, form), shown.len());
+        let title = effective(block, &form.values).remove(TITLE);
+        if let Some(form) = self.list_mut(block).and_then(|list| list.form.as_mut()) {
+            form.errors = errors.into_iter().collect();
+        }
+        if !valid {
+            return false;
+        }
+        let result = self.own_list_file(block).and_then(|file| match &entry {
+            Some(entry) => list::update(&file, block, entry, title.as_deref(), &changes),
+            None => list::add(&file, block, title.as_deref(), &changes),
+        });
+        if !self.list_result(block, result) {
+            return false;
+        }
+        if let Some(form) = self.list_mut(block).and_then(|list| list.form.as_mut()) {
+            // Zbytek doplní přečtení souboru.
+            let place = match (title, entry) {
+                (Some(title), _) => Place::Name(title),
+                (None, Some(entry)) => entry.place,
+                (None, None) => Place::Index(count),
+            };
+            form.entry = Some(Entry {
+                place,
+                value: toml::Value::Boolean(false),
+            });
+            form.initial = form.values.clone();
+            form.touched.clear();
+            form.left = false;
+        }
+        self.list_written(&scope);
+        true
+    }
+
+    /// Soubor, do kterého se seznam zapisuje. Dědí-li ho vault, nejdřív ho do vaultu zkopíruje.
+    fn own_list_file(&self, block: &'static str) -> Result<PathBuf, String> {
+        let window = self.settings.as_ref().ok_or("Nastavení je zavřené.")?;
+        let file = self.settings_target(&self.list_scope(window, block))?;
+        if self.list(block).is_some_and(|list| list.inherited(block)) {
+            let shared = self.settings_target(&Scope::Global)?;
+            let text = samar_core::settings::read_block(&shared, block)?;
+            samar_core::settings::write_block(&file, block, &text)?;
+        }
+        Ok(file)
+    }
+
+    /// Chybu zápisu ukáže u seznamu; `true` = zápis se povedl.
+    fn list_result(&mut self, block: &'static str, result: Result<(), String>) -> bool {
+        let Some(window) = &mut self.settings else {
+            return result.is_ok();
+        };
+        match result {
+            Ok(()) => {
+                window.errors.remove(block);
+                true
+            }
+            Err(error) => {
+                window.errors.insert(block, error);
+                // Vault si mohl společný seznam zkopírovat, nebo soubor změnil někdo jiný.
+                self.load_blocks();
+                false
+            }
+        }
+    }
+
+    /// Po zápisu seznamu: přenačte nastavení, položky i text TOML.
+    fn list_written(&mut self, scope: &Scope) {
+        if matches!(scope, Scope::Other(_)) {
+            self.refresh_settings_layers();
+        } else {
+            self.reload_config();
+        }
+        self.load_blocks();
+    }
+
+    /// Sbalí rozbalenou položku. `false` = nejde, je rozepsaná a neplatná; ukáže proč.
+    fn close_item(&mut self, block: &'static str) -> bool {
+        if self.commit_item(block) {
+            if let Some(list) = self.list_mut(block) {
+                list.form = None;
+            }
+            return true;
+        }
+        self.show_item_errors(block);
+        false
+    }
+
+    /// Ukáže chyby všech polí rozepsané položky a klávesnici dá prvnímu z nich.
+    pub(super) fn show_item_errors(&mut self, block: &'static str) {
+        let Some(window) = &mut self.settings else {
+            return;
+        };
+        if let Some(form) = window.lists.get_mut(block).and_then(|l| l.form.as_mut()) {
+            form.left = true;
+            window.ring.next = form.first_error(block).map(|key| item_field_id(block, key));
+        }
+    }
+
+    /// Zahodí rozepsanou položku.
+    pub(super) fn drop_item(&mut self, block: &'static str) {
+        // Chyba zápisu patřila zahozené položce.
+        if let Some(window) = &mut self.settings {
+            window.errors.remove(block);
+        }
+        if let Some(list) = self.list_mut(block) {
+            list.form = None;
+        }
+    }
+
+    /// Kam dát klávesnici po skoku na seznam: na rozepsané, jinak na „Přidat“.
+    pub(super) fn list_stop(&self, block: &str) -> iced::widget::Id {
+        if self.block_changed(block) {
+            return text_id(block);
+        }
+        let error = self
+            .list(block)
+            .and_then(|list| list.form.as_ref())
+            .and_then(|form| form.first_error(block));
+        match error {
+            Some(key) => item_field_id(block, key),
+            None => field_id(block),
+        }
+    }
+
+    /// Po kliku mimo rozepsané textové pole položky ho uloží (viz `settings_pointer_released`).
+    pub(super) fn item_pointer_released(&self) -> Vec<iced::Task<Message>> {
+        let Some(window) = &self.settings else {
+            return Vec::new();
+        };
+        window
+            .lists
+            .iter()
+            .filter_map(|(block, list)| {
+                let (block, form) = (*block, list.form.as_ref()?);
+                let key = form.typing.filter(|_| form.dirty(block))?;
+                let focused = iced::widget::operation::is_focused(item_field_id(block, key));
+                Some(focused.map(move |focused| {
+                    if focused {
+                        Message::Noop
+                    } else {
+                        Message::Settings(super::settings::SettingsMessage::List(
+                            block,
+                            ListMessage::Commit,
+                        ))
+                    }
+                }))
+            })
+            .collect()
+    }
+
+    pub(super) fn list_message(&mut self, block: &'static str, message: ListMessage) {
+        // Rozepsaný text TOML by se s úpravou položek rozešel.
+        if self.block_changed(block) && !matches!(message, ListMessage::Advanced) {
+            return;
+        }
+        match message {
+            ListMessage::Toggle(index) => {
+                let open = self.list(block).and_then(|list| list.open_index(block));
+                if self.close_item(block) && open != Some(index) {
+                    self.open_item(block, index);
+                }
+            }
+            ListMessage::Add => self.start_item(block, preset(block)),
+            ListMessage::Override(name) => {
+                let mut values = preset(block);
+                values.insert(TITLE, name);
+                self.start_item(block, values);
+            }
+            ListMessage::Type(key, text) => {
+                let typing = self.type_into(block, key);
+                if let Some(form) = typing {
+                    form.values.insert(key, text);
+                }
+            }
+            ListMessage::Long(action) => {
+                if !action.is_edit() {
+                    if let Some(form) = self.list_mut(block).and_then(|l| l.form.as_mut()) {
+                        form.long.perform(action);
+                    }
+                } else if let Some(form) = self.type_into(block, "insert") {
+                    form.long.perform(action);
+                    form.values.insert("insert", form.long.text());
+                }
+            }
+            ListMessage::Pick(key, text) => {
+                if let Some(window) = &mut self.settings {
+                    // Výběr ze seznamu ho zavřel, vlastní zprávu o tom seznam neposílá.
+                    window.menu_open = false;
+                }
+                if let Some(form) = self.list_mut(block).and_then(|l| l.form.as_mut()) {
+                    form.typing = None;
+                    form.touched.insert(key);
+                    form.values.insert(key, text);
+                }
+                self.commit_item(block);
+            }
+            ListMessage::Commit => {
+                self.commit_item(block);
+            }
+            ListMessage::Done => {
+                let index = self.list(block).and_then(|list| list.open_index(block));
+                if self.close_item(block) {
+                    self.follow_row(block, index);
+                }
+            }
+            ListMessage::Discard => {
+                let index = self.list(block).and_then(|list| list.open_index(block));
+                self.drop_item(block);
+                self.follow_row(block, index);
+            }
+            ListMessage::Remove(index) => self.remove_item(block, index),
+            ListMessage::Move(index, up) => self.move_item(block, index, up),
+            ListMessage::Reset => {
+                if self.list(block).is_some_and(|list| list.own.is_some()) {
+                    self.ask_over_settings(Prompt::ConfirmResetList { key: block });
+                }
+            }
+            ListMessage::Advanced => {
+                if let Some(list) = self.list_mut(block) {
+                    list.advanced = !list.advanced;
+                }
+            }
+            ListMessage::FillHash => self.fill_hash(block),
+        }
+    }
+
+    /// Formulář, do jehož pole `key` se píše; pole, které uživatel právě opustil, se uloží.
+    fn type_into(&mut self, block: &'static str, key: &'static str) -> Option<&mut ItemForm> {
+        let typing = self.list(block)?.form.as_ref()?.typing;
+        if typing.is_some_and(|typing| typing != key) {
+            self.commit_item(block);
+        }
+        let form = self.list_mut(block)?.form.as_mut()?;
+        form.typing = Some(key);
+        form.touched.insert(key);
+        form.errors.remove(key);
+        Some(form)
+    }
+
+    /// Klávesnice na řádek položky `index`, bez něj na „Přidat“.
+    fn follow_row(&mut self, block: &str, index: Option<usize>) {
+        let count = self.list(block).map_or(0, |list| list.shown(block).len());
+        let id = match index {
+            Some(index) if count > 0 => row_id(block, index.min(count - 1)),
+            _ => field_id(block),
+        };
+        if let Some(window) = &mut self.settings {
+            window.ring.follow(id);
+        }
+    }
+
+    fn open_item(&mut self, block: &'static str, index: usize) {
+        let Some(list) = self.list_mut(block) else {
+            return;
+        };
+        let Some(entry) = list.shown(block).get(index).cloned() else {
+            return;
+        };
+        let loaded = load(block, &entry);
+        if loaded.broken {
+            list.advanced = true;
+            if let Some(window) = &mut self.settings {
+                window.ring.next = Some(text_id(block));
+            }
+        } else {
+            list.form = Some(ItemForm::new(Some(entry), loaded.values));
+        }
+    }
+
+    /// Rozbalí novou položku a klávesnici dá do jejího prvního pole.
+    fn start_item(&mut self, block: &'static str, values: Values) {
+        if !self.close_item(block) {
+            return;
+        }
+        let Some(window) = &mut self.settings else {
+            return;
+        };
+        if let Some(list) = window.lists.get_mut(block) {
+            list.form = Some(ItemForm::new(None, values));
+            let first = fields(block).first();
+            window.ring.next = first.map(|field| item_field_id(block, field.key));
+        }
+    }
+
+    fn remove_item(&mut self, block: &'static str, index: usize) {
+        let Some(window) = &self.settings else {
+            return;
+        };
+        let scope = self.list_scope(window, block);
+        let Some(state) = self.list(block) else {
+            return;
+        };
+        let Some(entry) = state.shown(block).get(index).cloned() else {
+            return;
+        };
+        // Bez vlastního seznamu by ve vaultu začal platit společný.
+        let keep_empty = !is_named(block) && !state.shared.is_empty();
+        let open = state.open_index(block);
+        let name = self.item_summary(block, &entry);
+        let file = self.own_list_file(block);
+        let removed = file.and_then(|file| {
+            list::remove(&file, block, &entry, keep_empty).map(|removed| (file, removed))
+        });
+        let (file, removed) = match removed {
+            Ok(done) => done,
+            Err(error) => {
+                self.list_result(block, Err(error));
+                return;
+            }
+        };
+        self.list_result(block, Ok(()));
+        if let Some(list) = self.list_mut(block) {
+            if open == Some(index) {
+                list.form = None;
+            }
+            list.renumber(|at| if at > index { at - 1 } else { at });
+        }
+        self.list_written(&scope);
+        self.removed_item = Some(RemovedItem {
+            file,
+            block,
+            other: matches!(scope, Scope::Other(_)),
+            removed,
+        });
+        self.inform_removed_item(format!("Odebráno: {name}"));
+        self.follow_row(block, Some(index));
+    }
+
+    /// Vrátí naposled odebranou položku seznamu („Zpět“ v hlášce).
+    pub(super) fn undo_removed_item(&mut self) {
+        let Some(item) = self.removed_item.take() else {
+            return;
+        };
+        self.info = None;
+        if let Err(error) = list::restore(&item.file, item.block, &item.removed) {
+            self.notice = Some(error);
+            return;
+        }
+        let shown = self.settings.as_ref().is_some_and(|window| {
+            self.settings_target(&self.list_scope(window, item.block))
+                .is_ok_and(|file| file == item.file)
+        });
+        let index = match item.removed.place() {
+            Place::Index(index) => Some(*index),
+            Place::Name(_) => None,
+        };
+        if let (true, Some(index), Some(list)) = (shown, index, self.list_mut(item.block)) {
+            list.renumber(|at| if at >= index { at + 1 } else { at });
+        }
+        if item.other {
+            self.refresh_settings_layers();
+        } else {
+            self.reload_config();
+        }
+        self.load_blocks();
+        if shown {
+            self.follow_row(item.block, index);
+        }
+        self.inform("Položka je zpátky.");
+    }
+
+    fn move_item(&mut self, block: &'static str, index: usize, up: bool) {
+        let Some(window) = &self.settings else {
+            return;
+        };
+        let scope = self.list_scope(window, block);
+        let Some(state) = self.list(block) else {
+            return;
+        };
+        let count = state.shown(block).len();
+        let Some(entry) = state.shown(block).get(index).cloned() else {
+            return;
+        };
+        let target = if up {
+            index.checked_sub(1)
+        } else {
+            Some(index + 1).filter(|next| *next < count)
+        };
+        let Some(target) = target else {
+            return;
+        };
+        let result = self
+            .own_list_file(block)
+            .and_then(|file| list::shift(&file, block, &entry, up));
+        if !self.list_result(block, result) {
+            return;
+        }
+        if let Some(list) = self.list_mut(block) {
+            list.renumber(|at| match at {
+                at if at == index => target,
+                at if at == target => index,
+                at => at,
+            });
+        }
+        self.list_written(&scope);
+        let Some(window) = &mut self.settings else {
+            return;
+        };
+        // Klávesnice jde s položkou, i když ji posunulo tlačítko nebo pole uvnitř ní.
+        let button = |index: usize| move_id(block, index, up);
+        let last = if up { 0 } else { count - 1 };
+        let at = window.ring.at.clone();
+        if at == Some(button(index)) && target != last {
+            window.ring.next = Some(button(target));
+        } else if at.is_some() {
+            window.ring.next = Some(row_id(block, target));
+        } else if let Some(list) = window.lists.get(block)
+            && list.open_index(block) == Some(target)
+        {
+            let typing = list.form.as_ref().and_then(|form| form.typing);
+            window.ring.next = typing.map(|key| item_field_id(block, key));
+        }
+    }
+
+    /// Otázka, vysvětlení a tlačítko dotazu na odebrání celého seznamu.
+    pub(crate) fn reset_list_question(
+        &self,
+        block: &'static str,
+    ) -> (String, String, &'static str) {
+        let label = BLOCKS
+            .iter()
+            .find(|own| own.key == block)
+            .map_or(block, |own| own.label);
+        let count = self
+            .list(block)
+            .and_then(|list| list.own.as_ref())
+            .map_or(0, Vec::len);
+        let items = samar_core::plural(count, "položka", "položky", "položek");
+        let shared = self.list(block).is_some_and(|list| !list.shared.is_empty());
+        if shared {
+            (
+                format!("Použít u seznamu „{label}“ společné nastavení?"),
+                format!(
+                    "Z nastavení vaultu se odebere celý seznam ({items}) a bude platit společný. Vrátit to nejde."
+                ),
+                "Použít společné",
+            )
+        } else {
+            (
+                format!("Vrátit výchozí u seznamu „{label}“?"),
+                format!(
+                    "Z nastavení se odebere celý seznam ({items}), výchozí je prázdný. Vrátit to nejde."
+                ),
+                "Vrátit výchozí",
+            )
+        }
+    }
+
+    /// Potvrzené odebrání celého seznamu ze zvolené vrstvy.
+    pub(super) fn reset_list(&mut self, block: &'static str) {
+        let Some(window) = &self.settings else {
+            return;
+        };
+        let scope = self.list_scope(window, block);
+        let result = self
+            .settings_target(&scope)
+            .and_then(|file| samar_core::settings::write_block(&file, block, ""));
+        if self.list_result(block, result) {
+            self.drop_item(block);
+            self.list_written(&scope);
+            self.follow_row(block, None);
+        }
+    }
+
+    fn fill_hash(&mut self, block: &'static str) {
+        let Some(form) = self.list(block).and_then(|list| list.form.as_ref()) else {
+            return;
+        };
+        let name = value(&form.values, TITLE).trim().to_owned();
+        let hash = self
+            .workspace
+            .as_ref()
+            .ok_or_else(|| "není otevřený žádný vault.".to_owned())
+            .and_then(|workspace| super::extensions::file_hash(workspace.vault(), &name));
+        match hash {
+            Ok(hash) => self.list_message(block, ListMessage::Pick(HASH, hash)),
+            Err(error) => {
+                if let Some(form) = self.list_mut(block).and_then(|l| l.form.as_mut()) {
+                    form.touched.insert(HASH);
+                    form.errors.insert(HASH, format!("Otisk souboru: {error}"));
+                }
+            }
+        }
+    }
+
+    /// Položka jedním řádkem.
+    pub(super) fn item_summary(&self, block: &str, entry: &Entry) -> String {
+        let loaded = load(block, entry);
+        if loaded.broken {
+            return match &entry.place {
+                Place::Index(index) => format!("Položka {}", index + 1),
+                Place::Name(name) => name.clone(),
+            };
+        }
+        self.values_summary(block, &loaded.values)
+    }
+
+    fn values_summary(&self, block: &str, values: &Values) -> String {
+        let text = |key: &str| value(values, key);
+        let named = |key: &str| {
+            let field = fields(block).iter().find(|field| field.key == key);
+            match field.map(|field| field.kind) {
+                Some(FieldKind::Choice(choices, _)) => choices
+                    .iter()
+                    .find(|(choice, _)| *choice == text(key))
+                    .map_or(text(key), |(_, label)| *label),
+                _ => text(key),
+            }
+        };
+        let or_blank = |text: &str| {
+            if text.is_empty() {
+                "nevyplněno".to_owned()
+            } else {
+                text.to_owned()
+            }
+        };
+        let place = || {
+            let folder = Some(text("folder"))
+                .filter(|folder| !folder.is_empty())
+                .map(|folder| format!("Složka {folder}"));
+            let pattern = Some(text("pattern"))
+                .filter(|pattern| !pattern.is_empty())
+                .map(|pattern| format!("vzor {pattern}"));
+            let parts: Vec<String> = folder.into_iter().chain(pattern).collect();
+            or_blank(&parts.join(" nebo "))
+        };
+        match block {
+            "editor.rule" => format!("{} → {}", place(), or_blank(named("mode"))),
+            "templates.rule" => format!("{} → {}", place(), or_blank(text("template"))),
+            "tasks.status" => {
+                let name = Some(text("name")).filter(|name| !name.is_empty());
+                let kind = named("kind");
+                match name {
+                    Some(name) => format!("[{}] {name} – {kind}", text("symbol")),
+                    None => format!("[{}] {kind}", text("symbol")),
+                }
+            }
+            "toolbar.item" => {
+                let what = match text(WHAT) {
+                    "insert" => {
+                        let line = text("insert").replace('\n', " ⏎ ");
+                        format!("vloží „{}“", super::notice::shorten(&line, 30))
+                    }
+                    "open" => format!("otevře {}", or_blank(text("open"))),
+                    _ if text("action").is_empty() => "bez příkazu".to_owned(),
+                    _ => format!("příkaz {}", self.action_label(text("action"))),
+                };
+                let folder = match text("folder") {
+                    "" => String::new(),
+                    folder => format!(", jen ve složce {folder}"),
+                };
+                format!("{} – {what}{folder}", or_blank(text("label")))
+            }
+            _ => {
+                let mut state = Vec::new();
+                if !is_on(values, "enabled") {
+                    state.push("vypnuté");
+                }
+                for (key, label) in [
+                    ("read", "čte poznámky"),
+                    ("write", "mění poznámky"),
+                    ("network", "smí na síť"),
+                ] {
+                    if is_on(values, key) {
+                        state.push(label);
+                    }
+                }
+                if state.is_empty() {
+                    state.push("bez oprávnění");
+                }
+                format!("{} – {}", or_blank(text(TITLE)), state.join(", "))
+            }
+        }
+    }
+}
+
+/// Id tlačítka „Nahoru“ (`up`) nebo „Dolů“ položky.
+pub(super) fn move_id(block: &str, index: usize, up: bool) -> iced::widget::Id {
+    stop_id(if up { "up" } else { "down" }, format!("{block}-{index}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::settings::{After, SettingsMessage, Unsaved};
+    use crate::app::tests::{app, vault_dir};
+    use std::fs;
+
+    /// Otevřený vault s vlastním a společným `config.toml` a Nastavení nad ním.
+    struct Page {
+        dir: tempfile::TempDir,
+        global: PathBuf,
+        app: Samar,
+    }
+
+    impl Page {
+        fn new(global: &str, vault: &str) -> Self {
+            let dir = vault_dir(&[
+                ("Deník/a.md", "x"),
+                ("Projekty/Plán.md", "x"),
+                (".samar/templates/Projekt.md", "x"),
+                (".samar/extensions/slova.wasm", "soubor"),
+                (".samar/config.toml", vault),
+            ]);
+            let shared = dir.path().join("global.toml");
+            fs::write(&shared, global).unwrap();
+            let mut app = app();
+            app.global_config = Some(shared.clone());
+            let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+            let _ = app.update(Message::OpenSettings);
+            Self {
+                dir,
+                global: shared,
+                app,
+            }
+        }
+
+        fn send(&mut self, block: &'static str, message: ListMessage) {
+            self.setting(SettingsMessage::List(block, message));
+        }
+
+        fn setting(&mut self, message: SettingsMessage) {
+            let _ = self.app.update(Message::Settings(message));
+        }
+
+        fn kind(&mut self, block: &'static str, key: &'static str, text: &str) {
+            self.send(block, ListMessage::Type(key, text.to_owned()));
+        }
+
+        fn pick(&mut self, block: &'static str, key: &'static str, text: &str) {
+            self.send(block, ListMessage::Pick(key, text.to_owned()));
+        }
+
+        fn vault(&self) -> String {
+            fs::read_to_string(self.dir.path().join(".samar/config.toml")).unwrap()
+        }
+
+        fn shared(&self) -> String {
+            fs::read_to_string(&self.global).unwrap()
+        }
+
+        fn state(&self, block: &str) -> &ListState {
+            self.app.list(block).unwrap()
+        }
+
+        fn form(&self, block: &str) -> &ItemForm {
+            self.state(block).form.as_ref().unwrap()
+        }
+
+        fn rows(&self, block: &str) -> Vec<String> {
+            let shown = self.state(block).shown(block);
+            shown
+                .iter()
+                .map(|entry| self.app.item_summary(block, entry))
+                .collect()
+        }
+
+        fn text(&self, block: &str) -> String {
+            self.app.settings_blocks[block].text()
+        }
+    }
+
+    const RULE: &str = "editor.rule";
+    const STATUS: &str = "tasks.status";
+    const TEMPLATE: &str = "templates.rule";
+    const BUTTON: &str = "toolbar.item";
+    const WASM: &str = "extensions";
+
+    #[test]
+    fn an_editor_rule_is_added_edited_removed_and_returned() {
+        let mut page = Page::new("", "[editor]\nwrap = true\n");
+        page.send(RULE, ListMessage::Add);
+        // Bez složky i vzoru se nic nezapíše a výchozí režim je předvyplněný.
+        page.pick(RULE, "mode", "source");
+        assert!(!page.vault().contains("rule"));
+        assert_eq!(page.form(RULE).missing(RULE), ["Složka"]);
+        page.pick(RULE, "folder", "Deník");
+        let first = "\n[[editor.rule]]\nfolder = \"Deník\"\nmode = \"source\"\n";
+        assert_eq!(page.vault(), format!("[editor]\nwrap = true\n{first}"));
+        assert_eq!(page.rows(RULE), ["Složka Deník → Zdroj"]);
+        assert!(page.text(RULE).contains("Deník"), "text se obnovil");
+        // Běžící aplikace pravidlo hned použije.
+        let workspace = page.app.workspace.as_ref().unwrap();
+        assert_eq!(
+            workspace.layers().vault["editor"]["rule"][0]["mode"].as_str(),
+            Some("source")
+        );
+
+        // Textové pole se uloží až při opuštění.
+        page.kind(RULE, "pattern", " Archiv/** ");
+        assert!(!page.vault().contains("Archiv"));
+        page.send(RULE, ListMessage::Commit);
+        assert!(page.vault().contains("pattern = \"Archiv/**\"\n"));
+        // Vyprázdněná složka klíč odebere, vzor stačí.
+        page.pick(RULE, "folder", "");
+        assert!(!page.vault().contains("folder"));
+
+        page.send(RULE, ListMessage::Done);
+        assert!(page.state(RULE).form.is_none());
+        let before = page.vault();
+        page.send(RULE, ListMessage::Remove(0));
+        assert_eq!(page.vault(), "[editor]\nwrap = true\n");
+        assert!(page.app.info.as_ref().is_some_and(|info| info.undo_item));
+        let _ = page.app.update(Message::UndoListItem);
+        assert_eq!(page.vault(), before);
+        assert_eq!(page.rows(RULE), ["vzor Archiv/** → Zdroj"]);
+    }
+
+    #[test]
+    fn a_status_keeps_comments_and_unknown_keys() {
+        let source = "# moje stavy\n[[tasks.status]]\nsymbol = \" \" # mezera\nbarva = 3\n\n[[tasks.status]]\nsymbol = \"/\"\nkind = \"in-progress\"\n";
+        let mut page = Page::new("", source);
+        assert_eq!(page.rows(STATUS), ["[ ] Nesplněný", "[/] Rozpracovaný"]);
+        page.send(STATUS, ListMessage::Toggle(0));
+        page.kind(STATUS, "name", "Čeká");
+        page.pick(STATUS, "kind", "non-task");
+        page.kind(STATUS, "next", "/");
+        page.send(STATUS, ListMessage::Commit);
+        let expected = source.replace(
+            "barva = 3\n",
+            "barva = 3\nname = \"Čeká\"\nkind = \"non-task\"\nnext = \"/\"\n",
+        );
+        assert_eq!(page.vault(), expected);
+        let options = page.app.workspace.as_ref().unwrap().layers().merged();
+        let config: samar_core::VaultConfig = options.try_into().unwrap();
+        let (options, warnings) = config.task_options();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(options.statuses[0].name, "Čeká");
+        assert_eq!(options.statuses[0].next, Some('/'));
+
+        // Dva znaky ani ] neprojdou, hodnota zůstane v poli a v souboru původní.
+        for wrong in ["xy", "]"] {
+            page.kind(STATUS, "symbol", wrong);
+            page.send(STATUS, ListMessage::Commit);
+            let error = page.form(STATUS).error("symbol").unwrap();
+            assert!(error.starts_with("Znak: "), "{error}");
+            assert_eq!(page.form(STATUS).values["symbol"], wrong);
+            assert_eq!(page.vault(), expected);
+        }
+        // Jinou položku teď rozbalit nejde, rozepsaná by se ztratila.
+        page.send(STATUS, ListMessage::Toggle(1));
+        assert_eq!(page.state(STATUS).open_index(STATUS), Some(0));
+        page.send(STATUS, ListMessage::Discard);
+        page.send(STATUS, ListMessage::Toggle(1));
+        assert_eq!(page.state(STATUS).open_index(STATUS), Some(1));
+    }
+
+    #[test]
+    fn template_rules_change_their_order_with_the_open_one() {
+        let source = "# první\n[[templates.rule]]\nfolder = \"A\"\ntemplate = \"Projekt\"\n\n# druhé\n[[templates.rule]]\npattern = \"*.md\"\ntemplate = \"Jiná\"\n";
+        let mut page = Page::new("", source);
+        page.send(TEMPLATE, ListMessage::Toggle(1));
+        page.send(TEMPLATE, ListMessage::Move(1, true));
+        assert_eq!(
+            page.rows(TEMPLATE),
+            ["vzor *.md → Jiná", "Složka A → Projekt"]
+        );
+        assert_eq!(page.state(TEMPLATE).open_index(TEMPLATE), Some(0));
+        assert!(
+            page.vault()
+                .starts_with("# druhé\n[[templates.rule]]\npattern")
+        );
+        page.pick(TEMPLATE, "template", "Projekt");
+        assert_eq!(
+            page.rows(TEMPLATE),
+            ["vzor *.md → Projekt", "Složka A → Projekt"]
+        );
+        // Krajní položka dál nejde.
+        let before = page.vault();
+        page.send(TEMPLATE, ListMessage::Move(0, true));
+        page.send(TEMPLATE, ListMessage::Move(1, false));
+        assert_eq!(page.vault(), before);
+        page.send(TEMPLATE, ListMessage::Move(0, false));
+        assert_eq!(page.vault(), source.replace("Jiná", "Projekt"));
+        // Šablona je povinná.
+        page.pick(TEMPLATE, "template", "");
+        let error = page.form(TEMPLATE).error("template");
+        assert_eq!(error, Some("Šablona: pole je povinné."));
+        // Přidání, odebrání a „Zpět“ s rozbalenou položkou pod ní.
+        page.send(TEMPLATE, ListMessage::Discard);
+        page.send(TEMPLATE, ListMessage::Toggle(1));
+        page.send(TEMPLATE, ListMessage::Remove(0));
+        assert_eq!(page.state(TEMPLATE).open_index(TEMPLATE), Some(0));
+        let _ = page.app.update(Message::UndoListItem);
+        assert_eq!(page.state(TEMPLATE).open_index(TEMPLATE), Some(1));
+        assert_eq!(page.vault(), source.replace("Jiná", "Projekt"));
+    }
+
+    #[test]
+    fn a_toolbar_button_does_exactly_one_thing() {
+        let mut page = Page::new("", "");
+        page.send(BUTTON, ListMessage::Add);
+        page.kind(BUTTON, "label", "Úkol");
+        page.pick(BUTTON, "action", "neznámý");
+        let error = page.form(BUTTON).error("action").unwrap();
+        assert!(error.contains("neznámý"), "{error}");
+        page.pick(BUTTON, "action", "save");
+        assert!(
+            page.vault()
+                .contains("label = \"Úkol\"\naction = \"save\"\n")
+        );
+        // Jiná akce: dokud nemá hodnotu, platí uložená.
+        page.pick(BUTTON, WHAT, "insert");
+        assert!(page.vault().contains("action = \"save\""));
+        let paste = text_editor::Edit::Paste(std::sync::Arc::new("- [ ] \n  ".to_owned()));
+        page.send(BUTTON, ListMessage::Long(text_editor::Action::Edit(paste)));
+        page.send(BUTTON, ListMessage::Commit);
+        assert!(!page.vault().contains("action"), "{}", page.vault());
+        let items = &page.app.bars.items;
+        let inserted = samar_core::ToolbarCommand::Insert("- [ ] \n  ".into());
+        assert_eq!(items[0].command, inserted);
+        page.pick(BUTTON, WHAT, "open");
+        page.pick(BUTTON, "open", "Projekty/Plán#Termíny");
+        page.pick(BUTTON, "folder", "/Projekty/");
+        assert_eq!(
+            page.rows(BUTTON),
+            ["Úkol – otevře Projekty/Plán#Termíny, jen ve složce Projekty"]
+        );
+        assert!(page.vault().contains("folder = \"Projekty\""));
+        assert!(!page.vault().contains("insert"));
+
+        // Dvě akce najednou formulář neukáže, otevře text TOML.
+        let mut page = Page::new(
+            "",
+            "[[toolbar.item]]\nlabel = \"x\"\naction = \"save\"\nopen = \"a\"\n",
+        );
+        page.send(BUTTON, ListMessage::Toggle(0));
+        assert!(page.state(BUTTON).form.is_none() && page.state(BUTTON).advanced);
+        assert_eq!(page.rows(BUTTON), ["Položka 1"]);
+        // Odebrat ji jde i tak.
+        page.send(BUTTON, ListMessage::Remove(0));
+        assert!(page.rows(BUTTON).is_empty());
+    }
+
+    #[test]
+    fn extension_permissions_need_the_hash_and_the_shared_settings() {
+        let mut page = Page::new("", "");
+        page.setting(SettingsMessage::Scope(Scope::Global));
+        page.send(WASM, ListMessage::Add);
+        page.pick(WASM, TITLE, "slova");
+        page.pick(WASM, "read", "true");
+        // Uložené je jen to bez oprávnění; to čeká na otisk.
+        assert_eq!(page.shared(), "[extensions.slova]\n");
+        assert_eq!(page.form(WASM).missing(WASM), ["Otisk souboru"]);
+        page.send(WASM, ListMessage::FillHash);
+        let file = page.dir.path().join(".samar/extensions/slova.wasm");
+        assert!(file.is_file());
+        let hash = page.form(WASM).values[HASH].clone();
+        assert_eq!(hash.len(), 64);
+        assert_eq!(
+            page.shared(),
+            format!("[extensions.slova]\nread = true\nsha256 = \"{hash}\"\n")
+        );
+        let workspace = page.app.workspace.as_ref().unwrap();
+        let (_, permissions, warnings) = workspace.extension("slova", &hash);
+        assert!(permissions.read && !permissions.write && warnings.is_empty());
+
+        // Ve vaultu je vidět i společná položka; vlastní ji jen vypne a oprávnění nenabízí.
+        page.send(WASM, ListMessage::Done);
+        page.setting(SettingsMessage::Scope(Scope::Vault));
+        assert!(page.rows(WASM).is_empty());
+        assert_eq!(page.state(WASM).beside(WASM).len(), 1);
+        page.send(WASM, ListMessage::Override("slova".into()));
+        let read = fields(WASM).iter().find(|f| f.key == "read").unwrap();
+        assert!(!visible(read, page.form(WASM), false));
+        page.pick(WASM, "enabled", "false");
+        assert_eq!(page.vault(), "[extensions.slova]\nenabled = false\n");
+        assert!(page.state(WASM).beside(WASM).is_empty());
+        let workspace = page.app.workspace.as_ref().unwrap();
+        assert!(!workspace.extension("slova", &hash).0);
+        // Přejmenování a dvojí název.
+        page.pick(WASM, TITLE, "mapy");
+        assert_eq!(page.vault(), "[extensions.mapy]\nenabled = false\n");
+        page.send(WASM, ListMessage::Add);
+        page.pick(WASM, TITLE, "mapy");
+        let error = page.form(WASM).error(TITLE).unwrap();
+        assert!(error.contains("už v seznamu je"), "{error}");
+        page.send(WASM, ListMessage::Discard);
+        page.send(WASM, ListMessage::Remove(0));
+        assert_eq!(page.vault(), "");
+        let _ = page.app.update(Message::UndoListItem);
+        assert_eq!(page.vault(), "[extensions.mapy]\nenabled = false\n");
+    }
+
+    #[test]
+    fn the_first_change_copies_the_shared_list_into_the_vault() {
+        let shared = "[[editor.rule]]\nfolder = \"A\"\nmode = \"reading\"\n\n[[editor.rule]]\nfolder = \"B\"\nmode = \"source\"\n";
+        let mut page = Page::new(shared, "");
+        assert!(page.state(RULE).inherited(RULE));
+        page.send(RULE, ListMessage::Toggle(1));
+        page.pick(RULE, "mode", "live-preview");
+        assert_eq!(page.shared(), shared);
+        assert_eq!(page.vault(), shared.replace("source", "live-preview"));
+        assert!(!page.state(RULE).inherited(RULE));
+        // Odebrané poslední nechá ve vaultu prázdný seznam, společný se nevrátí.
+        page.send(RULE, ListMessage::Remove(1));
+        page.send(RULE, ListMessage::Remove(0));
+        assert!(page.rows(RULE).is_empty());
+        assert!(page.vault().contains("rule = []"), "{}", page.vault());
+        // Společný vrátí až potvrzený dotaz; Enter ho zruší.
+        page.send(RULE, ListMessage::Reset);
+        assert_eq!(
+            page.app.prompt_enter(),
+            Some(crate::app::PromptEnter::Cancel)
+        );
+        assert!(page.app.reset_list_question(RULE).0.contains("společné"));
+        let _ = page.app.update(Message::PromptSubmit);
+        assert!(page.app.prompt.is_none() && page.state(RULE).inherited(RULE));
+        assert_eq!(page.rows(RULE).len(), 2);
+        // Společný seznam se mění jen s „Všechny vaulty“.
+        page.setting(SettingsMessage::Scope(Scope::Global));
+        page.send(RULE, ListMessage::Remove(0));
+        assert_eq!(page.rows(RULE), ["Složka B → Zdroj"]);
+        assert!(!page.shared().contains("\"A\""));
+        assert!(!page.vault().contains("rule"), "{}", page.vault());
+    }
+
+    #[test]
+    fn another_vault_gets_its_own_items() {
+        let mut page = Page::new("", "");
+        let other = vault_dir(&[("x.md", "x")]);
+        page.setting(SettingsMessage::Scope(Scope::Other(
+            other.path().to_owned(),
+        )));
+        page.send(RULE, ListMessage::Add);
+        page.pick(RULE, "folder", "Deník");
+        let file = other.path().join(".samar/config.toml");
+        assert!(fs::read_to_string(&file).unwrap().contains("Deník"));
+        assert!(page.vault().is_empty());
+        // „Zpět“ patří souboru, ze kterého se odebíralo, i po změně rozsahu.
+        page.send(RULE, ListMessage::Remove(0));
+        page.setting(SettingsMessage::Scope(Scope::Vault));
+        let _ = page.app.update(Message::UndoListItem);
+        assert!(fs::read_to_string(&file).unwrap().contains("Deník"));
+        assert!(page.vault().is_empty() && page.rows(RULE).is_empty());
+    }
+
+    #[test]
+    fn an_invalid_item_is_asked_about_when_settings_close() {
+        let mut page = Page::new("", "");
+        page.setting(SettingsMessage::Section("editor"));
+        page.send(RULE, ListMessage::Add);
+        page.pick(RULE, "mode", "source");
+        // Na jinou stránku odejít jde, položka počká.
+        page.setting(SettingsMessage::Section("files"));
+        page.setting(SettingsMessage::Close);
+        let asked = |app: &Samar, after: &After| {
+            matches!(&app.prompt, Some(Prompt::UnsavedSettings { what: Unsaved::Item(RULE), next })
+                if next == after)
+        };
+        assert!(asked(&page.app, &After::Close));
+        // Uložit ji nejde: Nastavení zůstane a řekne, co chybí.
+        let _ = page.app.update(Message::PromptSubmit);
+        assert_eq!(page.app.settings.as_ref().unwrap().section, "editor");
+        assert_eq!(
+            page.form(RULE).error("folder"),
+            Some("Složka: vyber složku, nebo vyplň vzor cesty.")
+        );
+        page.setting(SettingsMessage::Scope(Scope::Global));
+        assert!(asked(&page.app, &After::Scope(Scope::Global)));
+        let _ = page.app.update(Message::PromptCancel);
+        // Platné rozepsané pole zavření uloží samo.
+        page.kind(RULE, "pattern", "*.md");
+        page.setting(SettingsMessage::Close);
+        assert!(page.app.settings.is_none() && page.vault().contains("*.md"));
+
+        let _ = page.app.update(Message::OpenSettings);
+        page.send(RULE, ListMessage::Toggle(0));
+        page.kind(RULE, "pattern", "");
+        page.setting(SettingsMessage::Close);
+        page.setting(SettingsMessage::DiscardUnsaved);
+        assert!(page.app.settings.is_none() && page.vault().contains("*.md"));
+    }
+
+    #[test]
+    fn the_text_and_the_form_never_change_at_once() {
+        let mut page = Page::new("", "[[editor.rule]]\nfolder = \"A\"\nmode = \"reading\"\n");
+        let paste = |text: &str| {
+            let edit = text_editor::Edit::Paste(std::sync::Arc::new(text.to_owned()));
+            SettingsMessage::BlockEdit(RULE, text_editor::Action::Edit(edit))
+        };
+        page.send(RULE, ListMessage::Toggle(0));
+        page.pick(RULE, "folder", "");
+        let text = page.text(RULE);
+        page.setting(paste("# x\n"));
+        assert_eq!(page.text(RULE), text, "rozepsaná položka text zamkne");
+        page.send(RULE, ListMessage::Discard);
+        page.setting(paste("# x\n"));
+        page.send(RULE, ListMessage::Remove(0));
+        assert_eq!(page.rows(RULE).len(), 1, "rozepsaný text zamkne položky");
+        page.setting(paste(
+            "[[editor.rule]]\nfolder = \"B\"\nmode = \"source\"\n",
+        ));
+        page.setting(SettingsMessage::BlockSave(RULE));
+        assert_eq!(page.rows(RULE), ["Složka B → Zdroj", "Složka A → Čtení"]);
+        // A zpátky: změna ve formuláři je hned v textu, komentář zůstal.
+        page.send(RULE, ListMessage::Toggle(0));
+        page.pick(RULE, "mode", "reading");
+        assert!(page.text(RULE).contains("# x") && !page.text(RULE).contains("source"));
+        page.setting(paste("nesmysl"));
+        page.setting(SettingsMessage::BlockDiscard(RULE));
+        assert!(!page.text(RULE).contains("nesmysl"));
+        // Ruční změna souboru se nepřepíše položkou, kterou okno drželo.
+        let file = page.dir.path().join(".samar/config.toml");
+        fs::write(
+            &file,
+            "[[editor.rule]]\nfolder = \"C\"\nmode = \"source\"\n",
+        )
+        .unwrap();
+        page.pick(RULE, "mode", "live-preview");
+        assert!(page.vault().contains("source"));
+        let window = page.app.settings.as_ref().unwrap();
+        assert!(window.errors[RULE].contains("změnil jinde"));
+        page.send(RULE, ListMessage::Discard);
+        assert!(
+            !page
+                .app
+                .settings
+                .as_ref()
+                .unwrap()
+                .errors
+                .contains_key(RULE)
+        );
+        assert_eq!(page.rows(RULE), ["Složka C → Zdroj"]);
+    }
+
+    #[test]
+    fn lists_are_found_by_the_names_of_their_fields() {
+        let page = Page::new("", "");
+        for (query, block) in [
+            ("vzor cesty", RULE),
+            ("další znak", STATUS),
+            ("vzor cesty", TEMPLATE),
+            ("název tlačítka", BUTTON),
+            ("otisk souboru", WASM),
+        ] {
+            let found = page.app.settings_hits(query).iter().any(|group| {
+                group.items.iter().any(|(_, hit)| {
+                    matches!(hit, crate::app::settings::Hit::Block(own) if own.key == block)
+                })
+            });
+            assert!(found, "{query} → {block}");
+        }
+    }
+}

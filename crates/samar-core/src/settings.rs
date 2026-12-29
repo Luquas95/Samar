@@ -10,6 +10,8 @@
 //! - **Validace:** neplatná hodnota = varování a platí výchozí.
 //! - **Migrace:** staré klíče se při načtení přepíšou na nové ([`migrate`]).
 
+pub mod list;
+
 use std::fmt::Display;
 use std::fs;
 use std::ops::Range;

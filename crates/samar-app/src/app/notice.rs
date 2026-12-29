@@ -22,6 +22,9 @@ pub(crate) const INFO_TICK: Duration = Duration::from_millis(500);
 /// Nejvýš tolik znaků hlášky se vejde do stavového řádku; zbytek je v tooltipu.
 const MAX_CHARS: usize = 90;
 
+/// Bublina „Zpět“ u odebrané položky seznamu.
+pub(super) const UNDO_ITEM_TIP: &str = "Vrátit odebranou položku na její místo";
+
 /// Informační hláška a kdy zmizí.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Info {
@@ -29,6 +32,8 @@ pub(crate) struct Info {
     until: Instant,
     /// Cesta právě smazané položky: hláška nabídne „Zpět“, které ji vrátí z koše (UX-17).
     pub(crate) undo_trash: Option<String>,
+    /// Hláška o odebrané položce seznamu v Nastavení: „Zpět“ ji vrátí.
+    pub(crate) undo_item: bool,
 }
 
 impl Samar {
@@ -48,6 +53,17 @@ impl Samar {
             text: message.into(),
             until: Instant::now() + INFO_FOR,
             undo_trash: None,
+            undo_item: false,
+        });
+    }
+
+    /// Hláška o odebrané položce seznamu v Nastavení s tlačítkem „Zpět“.
+    pub(super) fn inform_removed_item(&mut self, message: String) {
+        self.info = Some(Info {
+            text: message,
+            until: Instant::now() + INFO_FOR * 2,
+            undo_trash: None,
+            undo_item: true,
         });
     }
 
@@ -74,6 +90,7 @@ impl Samar {
                 text: message,
                 until: Instant::now() + INFO_FOR * 2,
                 undo_trash: Some(path.to_owned()),
+                undo_item: false,
             });
         }
         // Otevřený pohled „Koš“ ukáže novou položku koše hned.
@@ -121,13 +138,22 @@ impl Samar {
         let mut items = Vec::new();
         if let Some(info) = &self.info {
             items.push(self.one_line(&info.text, style::color(colors.fg), font, size));
-            if let Some(path) = &info.undo_trash {
+            let undo = match &info.undo_trash {
+                Some(path) => Some((
+                    Message::UndoTrash(path.clone()),
+                    "Vrátit z koše (Ctrl+Z ve stromu)",
+                )),
+                None => info
+                    .undo_item
+                    .then_some((Message::UndoListItem, UNDO_ITEM_TIP)),
+            };
+            if let Some((message, tip)) = undo {
                 let theme = self.theme.clone();
                 let undo = button(text("Zpět").font(font).size(size))
                     .padding([0, 6])
-                    .on_press(Message::UndoTrash(path.clone()))
+                    .on_press(message)
                     .style(move |_, status| style::primary_button(&theme, status));
-                items.push(self.with_tip(undo, "Vrátit z koše (Ctrl+Z ve stromu)".to_owned()));
+                items.push(self.with_tip(undo, tip.to_owned()));
             }
         }
         if let Some(error) = &self.notice {

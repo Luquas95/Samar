@@ -574,6 +574,8 @@ pub(super) struct Arrows<'a> {
     content: Element<'a, Message>,
     up: Option<Message>,
     down: Option<Message>,
+    /// Klávesy s Altem (posun položky seznamu) místo samotných šipek.
+    alt: bool,
 }
 
 impl<'a> Arrows<'a> {
@@ -586,6 +588,19 @@ impl<'a> Arrows<'a> {
             content: content.into(),
             up,
             down,
+            alt: false,
+        }
+    }
+
+    /// Totéž pro Alt+šipky; samotné šipky propustí.
+    pub(super) fn with_alt(
+        content: impl Into<Element<'a, Message>>,
+        up: Option<Message>,
+        down: Option<Message>,
+    ) -> Self {
+        Self {
+            alt: true,
+            ..Self::new(content, up, down)
         }
     }
 }
@@ -672,7 +687,12 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Arrows<'_> {
             Key::Named(Named::ArrowDown) => &self.down,
             _ => return,
         };
-        if shell.is_event_captured() || !plain(*modifiers) {
+        let held = if self.alt {
+            modifiers.alt() && !modifiers.control() && !modifiers.logo()
+        } else {
+            plain(*modifiers)
+        };
+        if shell.is_event_captured() || !held {
             return;
         }
         let mut focus = HasFocus(false);
