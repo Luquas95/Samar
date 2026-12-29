@@ -25,6 +25,7 @@ mod module;
 pub mod obsidian;
 pub mod onboarding;
 mod path_list;
+mod plural;
 mod property_types;
 mod recent;
 pub mod rescue;
@@ -56,9 +57,11 @@ pub use module::{
     ModuleGroup, Registry, Toggle, builtin_manifest, ids as module_ids, manifest_registry,
 };
 pub use path_list::PathList;
+pub use plural::{plural, plural_form};
 pub use property_types::PropertyTypes;
 pub use recent::{
-    KeyringLeftover, PanelWidths, RecentVaults, ServerContact, UiState, VaultLayout, WindowPlace,
+    KeyringLeftover, PanelWidths, PropertyDraft, RecentVaults, ServerContact, UiState, VaultLayout,
+    WindowPlace,
 };
 pub use session::{Conflict, ContentHash, External, NoteSession, SaveError};
 pub use templates::{TemplateError, read_template, template_names};

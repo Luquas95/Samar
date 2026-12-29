@@ -570,6 +570,15 @@ pub(crate) struct Overlay {
 }
 
 impl Overlay {
+    /// Popisky nalezených položek.
+    #[cfg(test)]
+    pub(super) fn labels(&self) -> Vec<String> {
+        self.results
+            .iter()
+            .map(|entry| entry.label.clone())
+            .collect()
+    }
+
     /// Kopie pro doběh zavírání (ADR 0057): jen to, co je vidět, bez kandidátů hledání.
     pub(crate) fn ghost(&self) -> Self {
         Self {
@@ -1642,6 +1651,7 @@ impl Samar {
         let panel = container(
             column![
                 text_input(&self.overlay_placeholder(overlay.kind), &overlay.query)
+                    .style(style::input(&self.theme))
                     .id(input_id())
                     .font(self.ui_font.font)
                     .size(size)

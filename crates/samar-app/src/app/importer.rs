@@ -251,6 +251,7 @@ impl Samar {
         };
         let input = |placeholder: &str, value: &str| {
             text_input(placeholder, value)
+                .style(crate::style::input(&self.theme))
                 .font(font)
                 .size(size)
                 .padding([3, 6])

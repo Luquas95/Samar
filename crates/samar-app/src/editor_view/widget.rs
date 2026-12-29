@@ -200,6 +200,23 @@ pub fn editor<'a, Message: 'a>(
         state,
         colors,
         keymap,
+        active: true,
+        on_action: Box::new(on_action),
+    })
+}
+
+/// Editor neaktivní poloviny rozděleného okna: reaguje na myš, klávesnici nikdy nemá.
+pub fn inactive_editor<'a, Message: 'a>(
+    state: &'a EditorState,
+    colors: Colors,
+    keymap: &'a samar_core::Keymap,
+    on_action: impl Fn(Action) -> Message + 'a,
+) -> Element<'a, Message> {
+    Element::new(EditorWidget {
+        state,
+        colors,
+        keymap,
+        active: false,
         on_action: Box::new(on_action),
     })
 }
@@ -208,10 +225,17 @@ struct EditorWidget<'a, Message> {
     state: &'a EditorState,
     colors: Colors,
     keymap: &'a samar_core::Keymap,
+    /// Patří editoru klávesnice, když ji nemá nic jiného? Neaktivní polovině okna ne.
+    active: bool,
     on_action: Box<dyn Fn(Action) -> Message + 'a>,
 }
 
 impl<Message> EditorWidget<'_, Message> {
+    /// Píše se do tohoto editoru? Jinak ani neukazuje kurzor.
+    fn has_keyboard(&self) -> bool {
+        self.active && !self.state.is_suspended()
+    }
+
     /// Hlavička sbalitelného calloutu pod bodem (relativním k widgetu): řádek hlavičky.
     fn fold_at(&self, point: Point) -> Option<usize> {
         self.state
@@ -1043,7 +1067,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
             local.focused = true;
         }
         let keyboard_event = matches!(event, Event::Keyboard(_) | Event::InputMethod(_));
-        if keyboard_event && (shell.is_event_captured() || self.state.is_suspended()) {
+        if keyboard_event && (shell.is_event_captured() || !self.has_keyboard()) {
             return;
         }
         let bounds = layout.bounds();
@@ -1183,7 +1207,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                 if super::tiles::busy() || super::remote::busy() || super::images::svg_busy() {
                     shell.request_redraw_at(*now + std::time::Duration::from_millis(200));
                 }
-                if local.focused && !self.state.is_suspended() && self.state.is_editable() {
+                if local.focused && self.has_keyboard() && self.state.is_editable() {
                     let rect = self.state.cursor_rect().unwrap_or_default();
                     shell.request_input_method(&InputMethod::Enabled {
                         cursor: Rectangle::new(
@@ -1717,7 +1741,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
             for task in self.state.task_boxes() {
                 draw_task(renderer, &self.colors, &task, origin, self.state.font());
             }
-            for rect in self.state.cursor_rects().into_iter().filter_map(place) {
+            // Kurzor svítí, jen když by se na jeho místo opravdu psalo.
+            let cursors = if self.has_keyboard() {
+                self.state.cursor_rects()
+            } else {
+                Vec::new()
+            };
+            for rect in cursors.into_iter().filter_map(place) {
                 renderer.fill_quad(
                     Quad {
                         bounds: rect + origin,
@@ -1827,7 +1857,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
 }
 
 /// Zkratky, které potřebují schránku.
-enum Shortcut {
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Shortcut {
     Copy,
     Cut,
     Paste,
@@ -1852,6 +1883,34 @@ fn commit_actions(text: &str) -> Vec<Action> {
         }
     }
     actions
+}
+
+/// Co má stisk klávesy udělat s textem, když ho editoru předává jiná část okna.
+#[derive(Debug)]
+pub(crate) enum KeyEdit {
+    Action(Action),
+    Clipboard(Shortcut),
+}
+
+/// Úprava, kterou by stisk klávesy udělal v editoru; psaní znaků sem nepatří.
+pub(crate) fn key_edit(key: &Key, modifiers: keyboard::Modifiers) -> Option<KeyEdit> {
+    let mut clipboard = None;
+    let action = key_action(key, modifiers, None, |shortcut| {
+        clipboard = Some(shortcut);
+        None
+    });
+    action
+        .map(KeyEdit::Action)
+        .or(clipboard.map(KeyEdit::Clipboard))
+}
+
+/// Akce pro napsaný text.
+pub(crate) fn typed(text: &str) -> Action {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => Action::Type(c),
+        _ => Action::Insert(text.into()),
+    }
 }
 
 /// Převede stisk klávesy na akci; `clipboard` obslouží zkratky se schránkou.
@@ -1938,11 +1997,7 @@ fn key_action(
     {
         return None;
     }
-    let mut chars = text.chars();
-    Some(match (chars.next(), chars.next()) {
-        (Some(c), None) => Action::Type(c),
-        _ => Action::Insert(text.into()),
-    })
+    Some(typed(text))
 }
 
 #[cfg(test)]

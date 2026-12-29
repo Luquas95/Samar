@@ -790,6 +790,15 @@ impl Live {
             self.send(app, message);
         }
         let handled = statuses.contains(&iced::event::Status::Captured);
+        // Prosté psaní posílá okno jen tehdy, když ho nevzal žádný prvek.
+        if let iced::keyboard::Key::Character(text) = &key
+            && !super::keys::is_candidate(&key, modifiers)
+        {
+            if !handled {
+                self.send(app, Message::Typed(text.to_string()));
+            }
+            return;
+        }
         self.send(
             app,
             Message::KeyPressed {
@@ -3624,4 +3633,408 @@ fn tab_reaches_the_buttons_of_a_name_prompt_and_the_graph_filter() {
     live.tab_to(app, &orphans);
     live.named(app, Named::Space);
     assert!(app.graph.filter.orphans);
+}
+
+/// Text otevřené poznámky.
+fn note_text(app: &Samar) -> String {
+    app.editor.editor().text()
+}
+
+#[test]
+fn typing_after_a_click_in_the_tree_goes_to_the_note() {
+    let trash = "[files]\ndelete-to = \"vault\"\n";
+    let (dir, mut app) = open_vault_and_note(
+        &[
+            ("a.md", "slovo\n"),
+            ("b.md", "B"),
+            (".samar/config.toml", trash),
+        ],
+        "a",
+    );
+    let app = &mut app;
+    let mut live = Live::new();
+    let ctrl = |live: &mut Live, app: &mut Samar, letter: &str| {
+        let key = iced::keyboard::Key::Character(letter.into());
+        live.key(app, key, Modifiers::CTRL);
+    };
+    // Klik nechá klávesnici stromu; první znak se neztratí a další už píše editor sám.
+    assert!(app.tree_has_focus() && app.editor.is_suspended());
+    type_text(&mut live, app, "Ahoj");
+    assert_eq!(note_text(app), "Ahojslovo\n");
+    assert!(!app.tree_has_focus() && !app.editor.is_suspended());
+
+    // Backspace, mezerník a zkratky textu také přejdou do editoru.
+    click(app, "a");
+    assert!(app.tree_has_focus());
+    live.named(app, Named::Backspace);
+    assert_eq!(note_text(app), "Ahoslovo\n");
+    click(app, "a");
+    live.named(app, Named::Space);
+    assert_eq!(note_text(app), "Aho slovo\n");
+    click(app, "a");
+    ctrl(&mut live, app, "z");
+    assert_ne!(note_text(app), "Aho slovo\n");
+    assert!(!app.tree_has_focus());
+    click(app, "a");
+    let before = note_text(app);
+    ctrl(&mut live, app, "b");
+    assert!(note_text(app).contains("**"), "{}", note_text(app));
+    assert_ne!(note_text(app), before);
+    assert!(!app.tree_has_focus());
+
+    // Šipky, PageDown a Delete dál patří stromu, text se nemění.
+    click(app, "a");
+    let before = note_text(app);
+    live.named(app, Named::PageDown);
+    assert_eq!(app.tree_cursor.as_deref(), Some("b.md"));
+    live.named(app, Named::PageUp);
+    assert_eq!(app.tree_cursor.as_deref(), Some("a.md"));
+    live.named(app, Named::ArrowDown);
+    live.named(app, Named::Delete);
+    assert!(!dir.path().join("b.md").exists());
+    assert!(app.prompt.is_none() && app.tree_has_focus());
+    // Ctrl+Z hned po smazání vrátí soubor, ne úpravu textu.
+    ctrl(&mut live, app, "z");
+    assert!(dir.path().join("b.md").is_file() && app.tree_has_focus());
+    assert_eq!(note_text(app), before);
+}
+
+#[test]
+fn the_tree_does_not_type_into_a_note_opened_for_reading() {
+    let (_dir, mut app) = open_vault_and_note(&[("a.md", "text")], "a");
+    let app = &mut app;
+    app.set_note_mode(samar_core::EditorMode::Reading);
+    click(app, "a");
+    let mut live = Live::new();
+    type_text(&mut live, app, "x");
+    live.named(app, Named::Backspace);
+    assert_eq!(note_text(app), "text");
+    assert!(app.tree_has_focus());
+}
+
+/// Poznámka s vlastnostmi v pravém panelu.
+fn note_with_properties() -> (tempfile::TempDir, Samar) {
+    let (dir, mut app) = open_vault_and_note(
+        &[
+            ("a.md", "---\nstav: x\ntermin: 2026-01-02\n---\n"),
+            ("b.md", "B"),
+        ],
+        "a",
+    );
+    let _ = app.update(Message::PanelTab(super::bars::PanelTab::Properties));
+    let _ = app.update(Message::Editor(Action::Resize(Size::new(600.0, 800.0))));
+    (dir, app)
+}
+
+/// Klik na konec pole vlastnosti `key`, `from_right` bodů od pravého okraje: dva rychlé kliky na
+/// totéž místo by byly dvojklik (výběr slova).
+fn click_property(live: &mut Live, app: &mut Samar, key: &str, from_right: f32) {
+    let field = bounds_of(live, app, super::meta::property_id(key)).expect("pole vlastnosti");
+    let at = Point::new(field.x + field.width - from_right, field.center_y());
+    live.click(app, at);
+}
+
+#[test]
+fn the_keyboard_returns_to_the_note_after_a_property_and_the_switcher() {
+    let (_dir, mut app) = note_with_properties();
+    let app = &mut app;
+    let mut live = Live::new();
+    // Escape i Enter v poli vlastnosti vrátí klávesnici editoru.
+    click_property(&mut live, app, "stav", 8.0);
+    type_text(&mut live, app, "y");
+    live.named(app, Named::Escape);
+    let _ = app.update(Message::Editor(Action::GotoLine(4)));
+    type_text(&mut live, app, "p");
+    assert_eq!(note_text(app), "---\nstav: x\ntermin: 2026-01-02\n---\np");
+    click_property(&mut live, app, "stav", 16.0);
+    type_text(&mut live, app, "z");
+    live.named(app, Named::Enter);
+    assert!(focused(&mut live, app).is_empty(), "pole fokus pustilo");
+    type_text(&mut live, app, "q");
+    assert_eq!(note_text(app), "---\nstav: xz\ntermin: 2026-01-02\n---\npq");
+    // Z pole vlastnosti přes přepínač rovnou do jiné poznámky.
+    click_property(&mut live, app, "stav", 24.0);
+    type_text(&mut live, app, "w");
+    live.send(
+        app,
+        Message::OpenOverlay(super::palette::OverlayKind::Switcher),
+    );
+    type_text(&mut live, app, "b");
+    live.named(app, Named::Enter);
+    assert_eq!(open_note_path(app).as_deref(), Some("b.md"));
+    type_text(&mut live, app, "c");
+    assert_eq!(note_text(app), "cB");
+}
+
+#[test]
+fn text_goes_to_the_half_of_the_window_that_was_activated() {
+    let (_dir, mut app) = open_vault_and_note(&[("a.md", "A"), ("b.md", "B")], "a");
+    let app = &mut app;
+    let mut live = Live::new();
+    live.send(app, Message::Split(crate::workspace::SplitDirection::Right));
+    live.send(app, Message::OpenNote("b.md".into()));
+    live.send(app, Message::FocusOtherGroup);
+    assert_eq!(open_note_path(app).as_deref(), Some("a.md"));
+    // Poznámka otevřená v druhé polovině: přepínač, zkratka i klik na tab ji aktivují a píše
+    // se do ní.
+    live.send(
+        app,
+        Message::OpenOverlay(super::palette::OverlayKind::Switcher),
+    );
+    type_text(&mut live, app, "b");
+    live.named(app, Named::Enter);
+    type_text(&mut live, app, "1");
+    assert_eq!(open_note_path(app).as_deref(), Some("b.md"));
+    assert_eq!(note_text(app), "1B");
+    live.send(app, Message::FocusOtherGroup);
+    type_text(&mut live, app, "2");
+    assert_eq!(open_note_path(app).as_deref(), Some("a.md"));
+    assert_eq!(note_text(app), "2A");
+    live.send(app, Message::OtherTab(0));
+    let active = open_note_path(app);
+    let before = note_text(app);
+    type_text(&mut live, app, "3");
+    assert_eq!(open_note_path(app), active, "psaní polovinu nepřepne");
+    assert_eq!(note_text(app).len(), before.len() + 1);
+    // Zavření poloviny vrátí klávesnici té, která zbyla.
+    live.send(app, Message::CloseGroup);
+    let before = note_text(app);
+    type_text(&mut live, app, "4");
+    assert_eq!(note_text(app).len(), before.len() + 1);
+}
+
+#[test]
+fn tab_saves_a_property_and_walks_around_the_panel() {
+    use super::meta::property_id;
+    let (_dir, mut app) = note_with_properties();
+    let app = &mut app;
+    let mut live = Live::new();
+    click_property(&mut live, app, "stav", 32.0);
+    type_text(&mut live, app, "y");
+    live.named(app, Named::Tab);
+    assert!(note_text(app).contains("stav: xy\n"), "{}", note_text(app));
+    assert_eq!(focused(&mut live, app), [Some(property_id("termin"))]);
+    let back = |live: &mut Live, app: &mut Samar| {
+        live.key(
+            app,
+            iced::keyboard::Key::Named(Named::Tab),
+            Modifiers::SHIFT,
+        );
+    };
+    back(&mut live, app);
+    assert_eq!(focused(&mut live, app), [Some(property_id("stav"))]);
+    // Zpět z první vlastnosti na konec kruhu (pole nové vlastnosti) a Tab zase na začátek.
+    back(&mut live, app);
+    assert_eq!(focused(&mut live, app), [None]);
+    live.named(app, Named::Tab);
+    assert_eq!(focused(&mut live, app), [Some(property_id("stav"))]);
+    type_text(&mut live, app, "!");
+    live.named(app, Named::Escape);
+    assert!(focused(&mut live, app).is_empty());
+    assert!(!app.editor.is_suspended());
+    assert!(note_text(app).contains("stav: xy\n"));
+}
+
+#[test]
+fn an_invalid_property_survives_closing_the_window() {
+    let (dir, mut first) = note_with_properties();
+    let state = tempfile::tempdir().unwrap();
+    let file = state.path().join("ui-state.toml");
+    first.ui_state_path = Some(file.clone());
+    let mut live = Live::new();
+    click_property(&mut live, &mut first, "termin", 40.0);
+    type_text(&mut live, &mut first, "9");
+    let _ = first.update(Message::CloseRequested);
+    assert!(first.prompt.is_none(), "zavření se nezdrží");
+    drop(first);
+    let reopened = || {
+        let mut app = app();
+        app.ui_state_path = Some(file.clone());
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        let _ = app.update(Message::PanelTab(super::bars::PanelTab::Properties));
+        app
+    };
+    let mut second = reopened();
+    assert_eq!(second.property_draft("termin"), Some(("2026-01-029", true)));
+    assert!(shows(&second, "Není datum ve tvaru RRRR-MM-DD, neuloženo."));
+    // Do vaultu se nic nezapsalo; zahozená hodnota se už nevrátí.
+    let on_disk = fs::read_to_string(dir.path().join("a.md")).unwrap();
+    assert!(on_disk.contains("termin: 2026-01-02\n"));
+    let mut live = Live::new();
+    click_property(&mut live, &mut second, "termin", 48.0);
+    live.named(&mut second, Named::Escape);
+    assert_eq!(reopened().property_draft("termin"), None);
+}
+
+#[test]
+fn the_enter_hint_follows_the_focus_in_a_question() {
+    let dir = vault_dir(&[("a.md", "A")]);
+    let global = tempfile::tempdir().unwrap();
+    let file = global.path().join("config.toml");
+    fs::write(&file, "[files]\ndelete-to = \"direct\"\n").unwrap();
+    let mut app = app();
+    app.global_config = Some(file);
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    let app = &mut app;
+    let mut live = Live::new();
+    live.send(app, Message::ContextMenu("a.md".into()));
+    live.send(
+        app,
+        Message::MenuPick(super::MenuItem::Trash, "a.md".into()),
+    );
+    assert!(shows(app, "Zrušit (Enter)") && shows(app, "Smazat natrvalo"));
+    let id = super::focus_ring::prompt_stop_id;
+    live.tab_to(app, &id(&Message::PromptSubmit));
+    assert!(shows(app, "Zrušit") && shows(app, "Smazat natrvalo (Enter)"));
+    live.tab_to(app, &id(&Message::PromptCancel));
+    assert!(shows(app, "Zrušit (Enter)") && shows(app, "Smazat natrvalo"));
+    live.named(app, Named::Enter);
+    assert!(app.prompt.is_none() && dir.path().join("a.md").exists());
+    // Další dotaz začíná znovu od výchozího tlačítka.
+    live.send(app, Message::NewEntry(true));
+    assert!(shows(app, "Vytvořit (Enter)") && shows(app, "Zrušit"));
+}
+
+#[test]
+fn selected_text_in_fields_is_readable_in_every_theme() {
+    use iced::widget::text_input::Status;
+    for (name, _) in samar_theme::PRESETS {
+        let theme = samar_theme::Theme::from_toml(&format!("preset = \"{name}\"\n")).unwrap();
+        for look in [
+            crate::style::field(&theme, Status::Focused { is_hovered: false }),
+            crate::style::invalid_field(&theme, Status::Focused { is_hovered: false }),
+        ] {
+            let rgba = |c: iced::Color| {
+                let [r, g, b, a] = c.into_rgba8();
+                samar_theme::Rgba::new(r, g, b, a)
+            };
+            let ratio = samar_theme::contrast_ratio(rgba(look.value), rgba(look.selection));
+            assert!(ratio >= 4.5, "{name}: {ratio:.2} : 1");
+        }
+    }
+}
+
+/// Pohled Úkoly s jedním opakovaným úkolem po termínu.
+fn kanban_with_an_overdue_task() -> (tempfile::TempDir, Samar) {
+    let line = "- [ ] Zalít kytky 🔁 every week 📅 2020-01-01\n";
+    let (dir, mut app) = open_vault_and_note(&[("Domácnost.md", line)], "Domácnost");
+    let task = samar_md::parse(line).tasks.remove(0);
+    app.open_tasks_view();
+    app.tasks.all = std::sync::Arc::new(vec![samar_index::IndexedTask {
+        path: "Domácnost.md".to_owned(),
+        line: task.line,
+        depth: task.depth,
+        parent: None,
+        status: task.status,
+        title: task.title.clone(),
+        text: task.text.clone(),
+        due: task.due.clone(),
+        scheduled: None,
+        start: None,
+        created: None,
+        done: None,
+        cancelled: None,
+        priority: None,
+        recurrence: task.recurrence.clone(),
+        id: None,
+        depends_on: Vec::new(),
+        heading: None,
+    }]);
+    let _ = app.update(Message::View(super::views::ViewMessage::Kind(
+        super::views::ViewKind::Kanban,
+    )));
+    (dir, app)
+}
+
+#[test]
+fn a_kanban_card_shows_every_detail_whole() {
+    let (_dir, app) = kanban_with_an_overdue_task();
+    let mut live = Live::new();
+    let mut at = |label: &str| {
+        live.visible(&app, label)
+            .unwrap_or_else(|| panic!("{label:?} na kartě není"))
+    };
+    let due = at("📅 2020-01-01");
+    let late = at("po termínu");
+    let repeat = at("🔁");
+    // „Domácnost“ je i ve stromu a v tabech; na kartě je pod údaji.
+    let one_line = due.height * 1.5;
+    assert!(late.height < one_line && repeat.height < one_line);
+    assert!(repeat.width > 4.0 && repeat.x >= due.x);
+    let mut ui = Simulator::with_size(Settings::default(), WINDOW, app.view());
+    let below = ui.find(move |candidate: Candidate<'_>| match &candidate {
+        Candidate::Text {
+            content, bounds, ..
+        } if *content == "Domácnost" && bounds.y >= repeat.y + 1.0 && bounds.x >= due.x - 1.0 => {
+            Some(Target::from(candidate))
+        }
+        _ => None,
+    });
+    assert!(below.is_ok(), "název poznámky má vlastní řádek");
+}
+
+#[test]
+fn the_graph_legend_gives_each_colour_to_one_group() {
+    let files: Vec<(String, String)> = (0..12)
+        .flat_map(|tag| {
+            // Tag s vyšším číslem je častější.
+            (0..=tag).map(move |n| (format!("t{tag:02}-{n}.md"), format!("#tag{tag:02}\n")))
+        })
+        .collect();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let (_dir, mut app) = open_vault_and_note(&files, "t00-0");
+    let pages = files
+        .iter()
+        .map(|(path, text)| samar_index::PageInfo {
+            path: (*path).to_owned(),
+            title: (*path).to_owned(),
+            mtime_ns: 0,
+            size: 1,
+            tags: vec![text.trim().trim_start_matches('#').to_owned()],
+            props: Vec::new(),
+        })
+        .collect();
+    let _ = app.update(Message::OpenGraphView);
+    app.graph.filter.orphans = true;
+    app.graph.set_pages(pages);
+    app.graph.set_links(Vec::new());
+    let _ = app.update(Message::Graph(super::graph::GraphMessage::Legend(true)));
+    assert!(shows(&app, "tag11") && shows(&app, "tag04"));
+    assert!(shows(&app, "ostatní"));
+    assert!(!shows(&app, "tag03") && !shows(&app, "tag00"));
+}
+
+#[test]
+fn the_bookmark_command_is_named_by_what_it_will_do() {
+    let (_dir, mut app) = open_vault_and_note(&[("a.md", "A")], "a");
+    let palette = |app: &mut Samar| {
+        let _ = app.update(Message::OpenOverlay(super::palette::OverlayKind::Palette));
+        let _ = app.update(Message::OverlayInput("záložku".into()));
+        let entries: Vec<String> = app
+            .overlay
+            .as_ref()
+            .map_or_else(Vec::new, |overlay| overlay.labels());
+        let _ = app.update(Message::OverlayClose);
+        entries
+    };
+    let before = palette(&mut app);
+    assert!(
+        before.iter().any(|label| label == "Přidat záložku"),
+        "{before:?}"
+    );
+    let _ = app.update(Message::ToggleCurrentBookmark);
+    let after = palette(&mut app);
+    assert!(
+        after.iter().any(|label| label == "Odebrat záložku"),
+        "{after:?}"
+    );
+    // Stránka Zkratky stav nezná a říká obojí.
+    assert_eq!(
+        super::palette::Command::ToggleBookmark.label(),
+        "Přidat nebo odebrat záložku"
+    );
 }

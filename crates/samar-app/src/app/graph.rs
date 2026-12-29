@@ -35,8 +35,6 @@ const MAX_LABELS: usize = 120;
 const LABEL_ZOOM: f32 = 0.8;
 const LABEL_SIZE: f32 = 13.0;
 const LABEL_GAP: f32 = 4.0;
-/// Nejvíc skupin v legendě barev.
-const MAX_LEGEND: usize = 24;
 /// Okraj (v bodech) kolem plátna, který se kreslí navíc. O tolik jde graf posunout tažením bez
 /// nového kreslení geometrie (#138).
 const PAN_MARGIN: f32 = 300.0;
@@ -51,6 +49,39 @@ const PALETTE: [(u8, u8, u8); 8] = [
     (0x98, 0xc3, 0x79),
     (0xbe, 0x5a, 0x9c),
 ];
+
+/// Barva skupin, na které v [`PALETTE`] nezbylo místo; jiná než barva uzlu bez skupiny.
+const REST_COLOR: (u8, u8, u8) = (0x80, 0x86, 0x90);
+/// Pořadí skupiny „ostatní“, hned za barvami palety.
+const REST: usize = PALETTE.len();
+
+/// Přidělí skupinám barvy: vlastní dostane jen tolik nejčastějších, kolik je v paletě odlišných
+/// barev, ostatní se sloučí do „ostatní“. Vrací barvu každé původní skupiny a názvy v legendě.
+fn color_slots(
+    names: &[String],
+    members: impl Iterator<Item = usize>,
+) -> (Vec<usize>, Vec<String>) {
+    if names.len() <= PALETTE.len() {
+        return ((0..names.len()).collect(), names.to_vec());
+    }
+    let mut counts = vec![0_usize; names.len()];
+    for group in members {
+        if let Some(count) = counts.get_mut(group) {
+            *count += 1;
+        }
+    }
+    let mut order: Vec<usize> = (0..names.len()).collect();
+    order.sort_by_key(|&group| std::cmp::Reverse(counts[group]));
+    order.truncate(PALETTE.len());
+    // V legendě zůstávají skupiny v původním (abecedním) pořadí.
+    order.sort_unstable();
+    let slots = (0..names.len())
+        .map(|group| order.iter().position(|&kept| kept == group).unwrap_or(REST))
+        .collect();
+    let mut shown: Vec<String> = order.iter().map(|&group| names[group].clone()).collect();
+    shown.push("ostatní".to_owned());
+    (slots, shown)
+}
 
 /// Co graf ukazuje.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -250,6 +281,9 @@ pub(crate) struct GraphState {
     follow: bool,
     pub hover: Option<usize>,
     radar_topics: Vec<String>,
+    /// Barva každého tématu radaru a názvy barev v legendě.
+    radar_slots: Vec<usize>,
+    radar_names: Vec<String>,
     radar_points: Vec<RadarPoint>,
     radar_items: Vec<RadarItem>,
     pub cache: canvas::Cache,
@@ -292,6 +326,8 @@ impl Default for GraphState {
             follow: true,
             hover: None,
             radar_topics: Vec::new(),
+            radar_slots: Vec::new(),
+            radar_names: Vec::new(),
             radar_points: Vec::new(),
             radar_items: Vec::new(),
             cache: canvas::Cache::default(),
@@ -385,7 +421,7 @@ impl GraphState {
     /// Skupiny pro legendu: název a barva (`None` = uzly bez skupiny).
     fn legend_groups(&self) -> Vec<(String, Option<usize>)> {
         let names = match self.mode {
-            Mode::Radar => &self.radar_topics,
+            Mode::Radar => &self.radar_names,
             _ => &self.group_names,
         };
         let mut groups: Vec<(String, Option<usize>)> = names
@@ -474,6 +510,11 @@ impl GraphState {
             _ => self.full.filtered(&self.filter),
         };
         let (groups, names) = graph.groups(self.group_by);
+        let (slots, names) = color_slots(&names, groups.iter().copied().flatten());
+        let groups = groups
+            .into_iter()
+            .map(|group| group.and_then(|group| slots.get(group).copied()))
+            .collect();
         let degrees = graph.degrees();
         self.radii = degrees
             .iter()
@@ -539,6 +580,8 @@ impl GraphState {
             })
             .collect();
         let (topics, points) = radar(&items);
+        (self.radar_slots, self.radar_names) =
+            color_slots(&topics, points.iter().map(|point| point.topic));
         self.radar_topics = topics;
         self.radar_points = points;
         self.radar_items = items;
@@ -745,7 +788,7 @@ pub(crate) struct GraphOptions {
 fn group_color(index: Option<usize>, fallback: Color) -> Color {
     match index {
         Some(i) => {
-            let (r, g, b) = PALETTE[i % PALETTE.len()];
+            let (r, g, b) = PALETTE.get(i).copied().unwrap_or(REST_COLOR);
             Color::from_rgb8(r, g, b)
         }
         None => fallback,
@@ -947,7 +990,7 @@ impl GraphCanvas<'_> {
                     left.min(size.width - width).max(0.0),
                     center.y + (radius + 14.0) * mid.sin() - 6.0,
                 ),
-                color: group_color(Some(i), self.palette.text),
+                color: group_color(state.radar_slots.get(i).copied(), self.palette.text),
                 size: LABEL_SIZE.into(),
                 ..Text::default()
             });
@@ -956,7 +999,10 @@ impl GraphCanvas<'_> {
             let at = Point::new(center.x + radius * point.x, center.y + radius * point.y);
             frame.fill(
                 &Path::circle(at, 5.0),
-                group_color(Some(point.topic), self.palette.node),
+                group_color(
+                    state.radar_slots.get(point.topic).copied(),
+                    self.palette.node,
+                ),
             );
             if state.hover == Some(point.item) {
                 frame.stroke(
@@ -1294,9 +1340,8 @@ impl Samar {
         if groups.is_empty() {
             return self.label("Graf nemá žádné skupiny.", colors.muted);
         }
-        let more = groups.len().saturating_sub(MAX_LEGEND);
         let mut legend = row![].spacing(12).align_y(iced::Alignment::Center);
-        for (name, group) in groups.into_iter().take(MAX_LEGEND) {
+        for (name, group) in groups {
             let color = group_color(group, style::color(colors.fg));
             let dot =
                 container(Space::new().width(10).height(10)).style(move |_| container::Style {
@@ -1312,9 +1357,6 @@ impl Samar {
                     .spacing(5)
                     .align_y(iced::Alignment::Center),
             );
-        }
-        if more > 0 {
-            legend = legend.push(self.label(format!("a dalších {more}"), colors.muted));
         }
         legend.wrap().vertical_spacing(4.0).into()
     }
@@ -1356,6 +1398,7 @@ impl Samar {
         }
         let input = |placeholder: &str, value: &str, on: fn(String) -> GraphMessage| {
             text_input(placeholder, value)
+                .style(style::input(&self.theme))
                 .font(self.ui_font.font)
                 .size(self.theme.font.size)
                 .padding([3, 6])

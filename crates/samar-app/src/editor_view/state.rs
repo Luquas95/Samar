@@ -733,8 +733,11 @@ impl EditorState {
 
     /// Požádá widget, aby znovu převzal fokus a probudí vstup z klávesnice.
     pub fn request_focus(&mut self) {
+        // Číslo je společné všem editorům: po výměně editoru (jiný tab, druhá polovina okna)
+        // tak nejde splést novou žádost se starou.
+        static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         self.suspended = false;
-        self.focus_epoch += 1;
+        self.focus_epoch = EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn focus_epoch(&self) -> u64 {

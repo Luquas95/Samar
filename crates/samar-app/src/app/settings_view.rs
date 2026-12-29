@@ -1697,6 +1697,7 @@ impl Samar {
             return Space::new().into();
         };
         let editor = iced::widget::text_editor(content)
+            .style(style::text_area(&self.theme))
             .id(field_id(key))
             .font(iced::Font::MONOSPACE)
             .size(size)

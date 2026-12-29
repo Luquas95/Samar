@@ -230,6 +230,7 @@ impl Samar {
                 mouse_area(
                     container(
                         text_input("+ karta", &new_card)
+                            .style(style::input(&self.theme))
                             .font(self.ui_font.font)
                             .size(size)
                             .padding([3, 6])
@@ -259,7 +260,7 @@ impl Samar {
             let base = self.theme();
             lanes = lanes.push(
                 container(
-                    scrollable(cards.padding(6))
+                    scrollable(cards.padding(super::views::CARDS_PADDING))
                         .height(Length::Fill)
                         .style(move |_, status| style::scroll(&theme, &base, status)),
                 )
@@ -278,6 +279,7 @@ impl Samar {
         lanes = lanes.push(
             column![
                 text_input("+ sloupec", &self.board.new_lane)
+                    .style(style::input(&self.theme))
                     .font(self.ui_font.font)
                     .size(size)
                     .padding([3, 6])

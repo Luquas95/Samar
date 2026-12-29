@@ -6,7 +6,9 @@ use iced::widget::{
 use iced::{Background, Color, Element, Length};
 use samar_core::TreeEntry;
 
+use crate::app::focus_ring::prompt_stop_id;
 use crate::app::sidebar::{ellipsize, text_width};
+use crate::app::vaults::Face;
 use crate::app::{
     Area, IndexStatus, MenuItem, Message, Prompt, PromptEnter, Samar, keys, plural, tree,
 };
@@ -327,28 +329,33 @@ impl Samar {
             .spacing(6)
             .align_y(iced::Alignment::Center);
         let lit = crate::motion::Highlight::new(
-            container(content).padding([3, 6]).width(Length::Fill),
+            container(content).padding([2, 5]).width(Length::Fill),
             active || marked,
             self.highlight_style(style::RADIUS_ROW),
             self.look.short(),
             self.look.epoch,
         );
-        let area = mouse_area(container(lit).width(Length::Fill).style(move |_| {
-            let mut style = container::Style::default();
-            if focused {
-                style.border = iced::Border {
-                    color: accent,
-                    width: 1.0,
-                    radius: style::RADIUS_ROW.into(),
-                };
-            }
-            style
-        }))
-        .on_press(Message::DragStart(entry.path.clone()))
-        .on_enter(Message::HoverEnter(entry.path.clone()))
-        .on_exit(Message::HoverLeave(entry.path.clone()))
-        .on_right_press(Message::ContextMenu(entry.path.clone()))
-        .on_middle_press(Message::OpenInNewTab(entry.path.clone()));
+        // Podbarvení je o bod menší než řádek, aby rámeček nezakrylo ani u otevřené poznámky.
+        let framed = container(lit)
+            .padding(1)
+            .width(Length::Fill)
+            .style(move |_| {
+                let mut style = container::Style::default();
+                if focused {
+                    style.border = iced::Border {
+                        color: accent,
+                        width: 1.0,
+                        radius: style::RADIUS_ROW.into(),
+                    };
+                }
+                style
+            });
+        let area = mouse_area(framed)
+            .on_press(Message::DragStart(entry.path.clone()))
+            .on_enter(Message::HoverEnter(entry.path.clone()))
+            .on_exit(Message::HoverLeave(entry.path.clone()))
+            .on_right_press(Message::ContextMenu(entry.path.clone()))
+            .on_middle_press(Message::OpenInNewTab(entry.path.clone()));
         let area = if entry.is_dir {
             area
         } else {
@@ -479,6 +486,7 @@ impl Samar {
                 body = body.push(self.label(title, colors.fg));
                 body = body.push(
                     text_input("Název", &self.prompt_input)
+                        .style(style::input(&self.theme))
                         .id(tree::prompt_id())
                         .font(self.ui_font.font)
                         .size(size)
@@ -565,7 +573,7 @@ impl Samar {
                     )
                 };
                 let confirm = (confirm.0, confirm.1, Message::PromptSubmit);
-                body = body.push(self.confirm_buttons(confirm));
+                body = body.push(self.confirm_buttons(confirm, !deletes.is_empty()));
             }
             Prompt::ConfirmTrash { path, unlisted } => {
                 if self.deletes_directly() {
@@ -596,7 +604,11 @@ impl Samar {
                         "Přesunout položku do koše, odkud jde vrátit",
                     )
                 };
-                body = body.push(self.confirm_buttons((verb, tip, Message::PromptSubmit)));
+                body =
+                    body.push(self.confirm_buttons(
+                        (verb, tip, Message::PromptSubmit),
+                        self.deletes_directly(),
+                    ));
             }
             Prompt::ConfirmModuleOff {
                 name, dependents, ..
@@ -732,21 +744,22 @@ impl Samar {
                     ),
                     colors.fg,
                 ));
-                body = body.push(self.confirm_buttons((
-                    "Smazat",
-                    "Smazat uloženou hodnotu z klíčenky i ze souboru",
-                    Message::PromptSubmit,
-                )));
+                body = body.push(self.confirm_buttons(
+                    (
+                        "Smazat",
+                        "Smazat uloženou hodnotu z klíčenky i ze souboru",
+                        Message::PromptSubmit,
+                    ),
+                    true,
+                ));
             }
             Prompt::ConfirmPurge(what) => {
                 let (question, detail, confirm) = what.question();
                 body = body.push(self.label(question, colors.heading));
                 body = body.push(self.label(detail.clone(), colors.warning));
-                body = body.push(self.confirm_buttons((
-                    confirm,
-                    "Smazat nevratně",
-                    Message::PromptSubmit,
-                )));
+                body = body.push(
+                    self.confirm_buttons((confirm, "Smazat nevratně", Message::PromptSubmit), true),
+                );
             }
             Prompt::UnsavedSettings { what, .. } => {
                 let (title, detail) = what.question();
@@ -770,8 +783,11 @@ impl Samar {
                 if let Some((question, detail, confirm)) = Self::vault_question(prompt) {
                     body = body.push(self.label(question, colors.fg));
                     body = body.push(self.label(detail, colors.muted));
-                    body =
-                        body.push(self.confirm_buttons((confirm, detail, Message::PromptSubmit)));
+                    // Odpojení maže uložené heslo, odebrání ze seznamu nic.
+                    let deletes = matches!(prompt, Prompt::ConfirmDisconnect { .. });
+                    body = body.push(
+                        self.confirm_buttons((confirm, detail, Message::PromptSubmit), deletes),
+                    );
                 }
             }
             Prompt::VaultReplace(state) => body = body.push(self.vault_replace_view(state)),
@@ -839,13 +855,18 @@ impl Samar {
     }
 
     /// Potvrzení a „Zrušit“ otevřeného dotazu. Nevratnou akci Enter nepotvrdí
-    /// ([`Samar::prompt_enter`]): hlavní tlačítko je pak „Zrušit“.
-    fn confirm_buttons<'a>(&'a self, confirm: PromptButton<'a>) -> Element<'a, Message> {
-        self.prompt_buttons(if self.prompt_enter() == Some(PromptEnter::Confirm) {
-            [confirm, CANCEL]
+    /// ([`Samar::prompt_enter`]): hlavní tlačítko je pak „Zrušit“. `deletes` = potvrzení něco
+    /// nevratně smaže a má barvu chyby.
+    fn confirm_buttons<'a>(
+        &'a self,
+        confirm: PromptButton<'a>,
+        deletes: bool,
+    ) -> Element<'a, Message> {
+        if self.prompt_enter() == Some(PromptEnter::Confirm) {
+            self.button_row([confirm, CANCEL], deletes.then_some(0))
         } else {
-            [CANCEL, confirm]
-        })
+            self.button_row([CANCEL, confirm], deletes.then_some(1))
+        }
     }
 
     /// Řada tlačítek dotazu, všude stejná: první je zvýrazněné a spustí ho i Enter
@@ -854,15 +875,41 @@ impl Samar {
         &'a self,
         buttons: [PromptButton<'a>; N],
     ) -> Element<'a, Message> {
+        self.button_row(buttons, None)
+    }
+
+    /// Tlačítko, které Enter spustí v tuto chvíli: to s fokusem, bez fokusu (nebo s fokusem
+    /// v textovém poli) první. `None` = fokus má jiný prvek dotazu.
+    fn enter_button(&self, buttons: &[PromptButton<'_>]) -> Option<usize> {
+        match &self.prompt_focus {
+            None => Some(0),
+            Some(id) => buttons
+                .iter()
+                .position(|(_, _, message)| *id == prompt_stop_id(message)),
+        }
+    }
+
+    fn button_row<'a, const N: usize>(
+        &'a self,
+        buttons: [PromptButton<'a>; N],
+        danger: Option<usize>,
+    ) -> Element<'a, Message> {
         let mut line = row![].spacing(12).align_y(iced::Alignment::Center);
+        let enter = self.enter_button(&buttons);
         for (index, (label, tip, message)) in buttons.into_iter().enumerate() {
-            let main = index == 0;
-            let label = if main {
+            let label = if enter == Some(index) {
                 format!("{label} (Enter)")
             } else {
                 label.to_owned()
             };
-            let face = self.vault_button(&label, tip.to_owned(), main, Some(message.clone()));
+            let face = if danger == Some(index) {
+                Face::Danger
+            } else if index == 0 {
+                Face::Strong
+            } else {
+                Face::Plain
+            };
+            let face = self.face_button(&label, tip.to_owned(), face, Some(message.clone()));
             line = line.push(self.prompt_stop(face, message));
         }
         line.wrap().vertical_spacing(8.0).into()
@@ -1002,7 +1049,12 @@ impl Samar {
             } else {
                 self.readable(self.with_line_numbers(
                     editor,
-                    editor_view::editor(editor, colors, &self.keymap, Message::OtherEditor),
+                    editor_view::inactive_editor(
+                        editor,
+                        colors,
+                        &self.keymap,
+                        Message::OtherEditor,
+                    ),
                 ))
             }
         };

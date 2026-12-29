@@ -241,6 +241,13 @@ fn kanban_widths(room: f32, cards: &[usize]) -> Vec<f32> {
         .collect()
 }
 
+/// Okraje karet ve sloupci; vpravo je místo pro posuvník, aby karty nepřekrýval.
+pub(super) const CARDS_PADDING: iced::Padding = iced::Padding {
+    top: 6.0,
+    right: 14.0,
+    bottom: 6.0,
+    left: 6.0,
+};
 /// Mezera mezi sloupci kanbanu, šířka prázdného sloupce a meze sloupce s kartami.
 const KANBAN_GAP: f32 = 10.0;
 const KANBAN_EMPTY: f32 = 140.0;
@@ -583,21 +590,21 @@ impl Samar {
             .size(size * 0.9)
             .style(move |_, status| style::checkbox(&theme, status))
             .on_toggle(move |_| toggle.clone());
-        let mut meta: Vec<String> = Vec::new();
-        let mut overdue = None;
+        // Údaje karty: každý drží pohromadě, na další řádek přejde celý.
+        let mut meta: Vec<(String, samar_theme::Rgba)> = Vec::new();
         if let Some(due) = &task.due {
             if is_overdue(task, kind.is_open(), crate::clock::today()) {
-                overdue = Some(format!("📅 {due} · po termínu"));
+                meta.push((format!("📅 {due}"), colors.error));
+                meta.push(("po termínu".to_owned(), colors.error));
             } else {
-                meta.push(format!("📅 {due}"));
+                meta.push((format!("📅 {due}"), colors.muted));
             }
         } else if let Some(scheduled) = &task.scheduled {
-            meta.push(format!("⏳ {scheduled}"));
+            meta.push((format!("⏳ {scheduled}"), colors.muted));
         }
         if task.recurrence.is_some() {
-            meta.push("🔁".to_owned());
+            meta.push(("🔁".to_owned(), colors.muted));
         }
-        meta.push(stem_of(&task.path).to_owned());
         let title_color = if kind.is_open() {
             colors.fg
         } else {
@@ -651,12 +658,14 @@ impl Samar {
                     .size(style::small_size(size))
                     .color(style::color(color))
             };
-            let mut line = row![];
-            if let Some(overdue) = overdue {
-                line = line.push(detail(overdue, colors.error));
-                line = line.push(detail(" · ".to_owned(), colors.muted));
+            if !meta.is_empty() {
+                let mut line = row![].spacing(8);
+                for (label, color) in meta {
+                    line = line.push(detail(label, color).wrapping(text::Wrapping::None));
+                }
+                content = content.push(line.wrap());
             }
-            content = content.push(line.push(detail(meta.join(" · "), colors.muted)));
+            content = content.push(detail(stem_of(&task.path).to_owned(), colors.muted));
         }
         let dragged = Dragged {
             path: task.path.clone(),
@@ -883,7 +892,7 @@ impl Samar {
                 column_body = column_body.push(self.task_card(task, Some(target.clone()), None));
             }
             board = board.push(
-                container(self.drop_zone(target, self.scroll(column_body.padding(6))))
+                container(self.drop_zone(target, self.scroll(column_body.padding(CARDS_PADDING))))
                     .width(Length::Fixed(width))
                     .height(Length::Fill),
             );

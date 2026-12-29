@@ -368,6 +368,7 @@ impl Samar {
         let msg = |m: DialogMessage| Message::TaskDialog(m);
         let input = |placeholder: &str, value: &str| {
             text_input(placeholder, value)
+                .style(style::input(&self.theme))
                 .font(font)
                 .size(size)
                 .padding([3, 6])
@@ -540,6 +541,7 @@ impl Samar {
             container(self.label(slot.label(), self.theme.colors.muted))
                 .width(Length::Fixed(130.0)),
             text_input("RRRR-MM-DD", value)
+                .style(style::input(&self.theme))
                 .font(self.ui_font.font)
                 .size(self.theme.font.size)
                 .padding([3, 6])

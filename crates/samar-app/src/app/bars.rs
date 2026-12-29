@@ -76,15 +76,7 @@ fn selection_bar_top(row_above: f32, selection_bottom: f32, viewport_height: f32
     }
 }
 
-/// Český tvar podle počtu: 1 slovo, 2–4 slova, 0 a 5+ slov.
-pub(crate) fn plural(count: usize, one: &str, few: &str, many: &str) -> String {
-    let form = match count {
-        1 => one,
-        2..=4 => few,
-        _ => many,
-    };
-    format!("{count} {form}")
-}
+pub(crate) use samar_core::plural;
 
 impl Samar {
     /// Načte volby lišt z vaultu; neznámé akce a chybné položky ohlásí upozorněním.
@@ -371,7 +363,7 @@ impl Samar {
 
 #[cfg(test)]
 mod tests {
-    use super::{SELECTION_BAR_GAP, SELECTION_BAR_HEIGHT, plural, selection_bar_top};
+    use super::{SELECTION_BAR_GAP, SELECTION_BAR_HEIGHT, selection_bar_top};
 
     #[test]
     fn selection_bar_stays_above_the_row_above_or_goes_below() {
@@ -384,14 +376,5 @@ mod tests {
         // Ani u spodního okraje nevyjede z editoru.
         let top = selection_bar_top(5.0, 590.0, 600.0);
         assert!(top + SELECTION_BAR_HEIGHT <= 600.0 + 0.01);
-    }
-
-    #[test]
-    fn czech_plurals() {
-        assert_eq!(plural(0, "slovo", "slova", "slov"), "0 slov");
-        assert_eq!(plural(1, "slovo", "slova", "slov"), "1 slovo");
-        assert_eq!(plural(3, "slovo", "slova", "slov"), "3 slova");
-        assert_eq!(plural(5, "slovo", "slova", "slov"), "5 slov");
-        assert_eq!(plural(22, "znak", "znaky", "znaků"), "22 znaků");
     }
 }

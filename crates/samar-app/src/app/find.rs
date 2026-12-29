@@ -497,6 +497,7 @@ impl Samar {
         let mut bar = column![
             row![
                 text_input("Hledat…", &find.query)
+                    .style(crate::style::input(&self.theme))
                     .id(input_id())
                     .font(font)
                     .size(size)
@@ -546,6 +547,7 @@ impl Samar {
             bar = bar.push(
                 row![
                     text_input("Nahradit čím…", &find.replacement)
+                        .style(crate::style::input(&self.theme))
                         .font(font)
                         .size(size)
                         .on_input(Message::ReplacementInput)

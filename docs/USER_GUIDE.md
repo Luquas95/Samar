@@ -135,13 +135,16 @@ ukáže je jako kód.
 ## Strom souborů a záložky
 
 - Složky nahoře; „Změnit řazení stromu“ (paleta) přepíná A–Z, Z–A a podle změny.
-- **Klávesnice ve stromu:** klik myší na poznámku ji otevře a klávesnice zůstane ve stromu;
-  do editoru ji dá `Enter`, dvojklik nebo klik do textu. Klávesnici stromu dá i příkaz
-  „Přejít do stromu / panelu / editoru“ (zkratka `Shift+F6`), řádek s fokusem je orámovaný a strom se k němu odroluje. Šipky
-  nahoru a dolů posouvají výběr, vpravo a vlevo rozbalí a sbalí složku, `Enter` otevře poznámku
-  (`Shift+Enter` v novém tabu), `F2` přejmenuje, `Delete` smaže do koše, `Ctrl+Z` vrátí právě
-  smazanou položku, `Esc` nebo `Tab` vrátí klávesnici editoru. Dokud má klávesnici strom, žádná
-  klávesa nezmění poznámku.
+- **Klávesnice ve stromu:** klik myší na poznámku ji otevře a klávesnice zůstane ve stromu: řádek
+  s fokusem je orámovaný a kurzor v textu není vidět. Klávesnici stromu dá i příkaz „Přejít do
+  stromu / panelu / editoru“ (zkratka `Shift+F6`), strom se k řádku odroluje. Šipky nahoru a dolů
+  posouvají výběr (`PageUp` a `PageDown` o 10 řádků, `Home` a `End` na začátek a konec), vpravo
+  a vlevo rozbalí a sbalí složku, `Enter` otevře poznámku (`Shift+Enter` v novém tabu), `F2`
+  přejmenuje, `Delete` smaže do koše, `Ctrl+Z` vrátí právě smazanou položku, `Esc` nebo `Tab`
+  vrátí klávesnici editoru.
+- **Psaní po kliku do stromu:** stačí začít psát. První znak i úprava textu (`Backspace`, `Ctrl+B`,
+  `Ctrl+V`, `Ctrl+Z`, když není co vrátit z koše…) přejde do otevřené poznámky a klávesnice s ní.
+  V režimu čtení a v pohledech bez textu zůstane stromu.
 - **Klávesnice v pravém panelu:** další `Shift+F6` ze stromu dá klávesnici pravému panelu
   a třetí ji vrátí editoru (cyklus editor → strom → panel → editor). Položka s fokusem je
   orámovaná. Šipky nahoru a dolů (`Home`, `End`) chodí po zpětných, nepropojených a odchozích
@@ -224,8 +227,10 @@ ukáže je jako kód.
   a PDF obrázky z buněk tabulky vloží také. Obrázky z internetu (`![](https://…)`) se
   stahují jen se zapnutou globální volbou „Stahovat obrázky z internetu“ a nikdy z místní sítě.
 - **Tagy** `#tag`, `#projekt/podtag` a **vlastnosti** ve frontmatteru (YAML); záložky Osnova,
-  Vlastnosti a Tagy jsou v pravém panelu. Hodnota vlastnosti se uloží, jakmile pole opustíš
-  (nebo Enterem), `Esc` vrátí původní; neplatná zůstane rozepsaná s chybou u pole. V záložce Tagy „Přejmenovat nebo sloučit #tag…“ přepíše
+  Vlastnosti a Tagy jsou v pravém panelu. Hodnota vlastnosti se uloží, jakmile pole opustíš.
+  `Tab` a `Shift+Tab` ji uloží a přejdou na sousední vlastnost (dokola), `Enter` ji uloží a `Esc`
+  vrátí původní; obojí pak vrátí klávesnici do textu. Neplatná zůstane rozepsaná s chybou u pole,
+  i po zavření a novém spuštění aplikace (drží se ve stavu aplikace, ne ve vaultu). V záložce Tagy „Přejmenovat nebo sloučit #tag…“ přepíše
   tag ve všech poznámkách (s náhledem).
 - **Šablony** a **denní, týdenní a měsíční poznámky**: v paletě příkazů („Šablona: vložit do
   poznámky…“, „Denní poznámka: dnes“…). Kalendář je záložka pravého panelu.
@@ -326,7 +331,8 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
 ## Pohledy
 
 - **Graf** (`Ctrl+Shift+G`): graf odkazů, lokální graf a radar podle témat a priority. `Tab` chodí
-  mezi poli filtru a tlačítky nad grafem. „Legenda“ ukáže, co která barva uzlu znamená.
+  mezi poli filtru a tlačítky nad grafem. „Legenda“ ukáže, co která barva uzlu znamená;
+  vlastní barvu má osm nejčastějších tagů nebo složek, zbytek je „ostatní“.
 - **Plátno, kresby, diagramy:** soubory `.canvas`, `.excalidraw(.md)` a `.drawio(.svg)` se otevřou
   jako taby; kreslí se nástroji v liště (výběr, obdélník, elipsa, čára, šipka, tužka, text), změny
   se ukládají hned a jdou vrátit. „Nové plátno“ a podobně: paleta příkazů. Karty plátna ukazují

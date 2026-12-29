@@ -295,6 +295,16 @@ fn edit(edit: FormEdit) -> Message {
     msg(VaultsMessage::Edit(edit))
 }
 
+/// Vzhled tlačítka s okrajem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Face {
+    Plain,
+    /// Hlavní akce.
+    Strong,
+    /// Nevratné smazání: barva chyby.
+    Danger,
+}
+
 impl Samar {
     /// Znovu načte seznam vaultů a jejich připojení ze souborů a na pozadí zjistí, která hesla jsou
     /// uložená.
@@ -1550,6 +1560,18 @@ impl Samar {
         strong: bool,
         message: Option<Message>,
     ) -> Element<'a, Message> {
+        let face = if strong { Face::Strong } else { Face::Plain };
+        self.face_button(label, tip, face, message)
+    }
+
+    /// Tlačítko s okrajem v daném vzhledu.
+    pub(crate) fn face_button<'a>(
+        &'a self,
+        label: &str,
+        tip: String,
+        look: Face,
+        message: Option<Message>,
+    ) -> Element<'a, Message> {
         let theme = self.theme.clone();
         let face = button(
             text(label.to_owned())
@@ -1558,17 +1580,18 @@ impl Samar {
         )
         .padding([4, 10])
         .on_press_maybe(message)
-        .style(move |_, status| {
-            if strong {
-                return style::primary_button(&theme, status);
+        .style(move |_, status| match look {
+            Face::Strong => style::primary_button(&theme, status),
+            Face::Danger => style::danger_button(&theme, status),
+            Face::Plain => {
+                let mut look = style::flat_button(&theme, false, status);
+                look.border = iced::Border {
+                    color: style::color(theme.colors.border),
+                    width: 1.0,
+                    radius: style::RADIUS_CONTROL.into(),
+                };
+                look
             }
-            let mut look = style::flat_button(&theme, false, status);
-            look.border = iced::Border {
-                color: style::color(theme.colors.border),
-                width: 1.0,
-                radius: style::RADIUS_CONTROL.into(),
-            };
-            look
         });
         self.with_tip(face, tip)
     }

@@ -94,7 +94,7 @@ impl Samar {
     }
 
     /// Klíč rozložení v `ui-state.toml`: cesta kořene vaultu.
-    fn layout_key(&self) -> Option<String> {
+    pub(super) fn layout_key(&self) -> Option<String> {
         let root = self.workspace.as_ref()?.vault().root();
         Some(root.to_string_lossy().into_owned())
     }

@@ -501,6 +501,7 @@ impl Samar {
         let body = column![
             self.label(dialog.label.clone(), colors.accent),
             text_input("", &dialog.value)
+                .style(crate::style::input(&self.theme))
                 .id(input_id())
                 .font(self.ui_font.font)
                 .size(self.theme.font.size)

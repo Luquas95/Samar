@@ -222,6 +222,7 @@ impl Samar {
                 Question::Prompt { label } => (
                     label.clone(),
                     text_input("", &dialog.answers[index])
+                        .style(style::input(&self.theme))
                         .id(input_id(index))
                         .font(font)
                         .size(size)

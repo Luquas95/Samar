@@ -1,5 +1,5 @@
 //! Obal textového pole, který ohlásí, že uživatel pole opustil: klikl jinam, nebo fokus dostal
-//! jiný prvek. Escape ohlásí zvlášť, pole ho bere jako odchod bez uložení. Iced sám o ztrátě
+//! jiný prvek. Escape ohlásí zvlášť, pole ho bere jako odchod bez uložení, stejně tak Tab a Shift+Tab. Iced sám o ztrátě
 //! fokusu zprávu neposílá.
 
 use iced::advanced::layout::{self, Layout};
@@ -17,6 +17,9 @@ pub(super) struct Leave<'a> {
     left: Message,
     /// Escape v poli.
     cancelled: Message,
+    /// Tab a Shift+Tab v poli.
+    next: Message,
+    previous: Message,
 }
 
 impl<'a> Leave<'a> {
@@ -24,11 +27,14 @@ impl<'a> Leave<'a> {
         content: impl Into<Element<'a, Message>>,
         left: Message,
         cancelled: Message,
+        step: impl Fn(bool) -> Message,
     ) -> Self {
         Self {
             content: content.into(),
             left,
             cancelled,
+            next: step(false),
+            previous: step(true),
         }
     }
 }
@@ -122,6 +128,22 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Leave<'_> {
         );
         let mut probe = Probe(false);
         content.operate(&mut tree.children[0], layout, renderer, &mut probe);
+        if probe.0
+            && !shell.is_event_captured()
+            && let Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Named(Named::Tab),
+                modifiers,
+                ..
+            }) = event
+            && super::focus_ring::plain(*modifiers)
+        {
+            shell.publish(if modifiers.shift() {
+                self.previous.clone()
+            } else {
+                self.next.clone()
+            });
+            shell.capture_event();
+        }
         let state = tree.state.downcast_mut::<Focused>();
         let before = std::mem::replace(&mut state.0, probe.0);
         if before && !probe.0 {

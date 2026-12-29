@@ -99,12 +99,28 @@ pub struct UiState {
     pub servers: std::collections::BTreeMap<String, ServerContact>,
     /// Hesla, která se nepodařilo smazat ze systémové klíčenky, podle cesty vaultu.
     pub leftovers: std::collections::BTreeMap<String, KeyringLeftover>,
+    /// Rozepsané hodnoty vlastností, které do poznámky nešlo zapsat, podle cesty vaultu.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub drafts: std::collections::BTreeMap<String, Vec<PropertyDraft>>,
     /// Velikost a poloha okna při posledním zavření (volba `window.remember`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlace>,
     /// Šířky bočních panelů změněné tažením (volba `panels.remember-width`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub panels: Option<PanelWidths>,
+}
+
+/// Rozepsaná hodnota vlastnosti: čeká na opravu i přes zavření aplikace.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PropertyDraft {
+    /// Cesta poznámky ve vaultu.
+    pub note: String,
+    pub key: String,
+    pub text: String,
+    /// Proč hodnotu nejde uložit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// Velikost okna v logických pixelech a jeho poloha, je-li známá (Wayland ji nehlásí).
@@ -161,6 +177,7 @@ impl Default for UiState {
             layouts: std::collections::BTreeMap::new(),
             servers: std::collections::BTreeMap::new(),
             leftovers: std::collections::BTreeMap::new(),
+            drafts: std::collections::BTreeMap::new(),
             window: None,
             panels: None,
         }
@@ -250,8 +267,18 @@ mod tests {
                 locked: true,
             },
         );
+        state.drafts.insert(
+            "/home/user/Žluťoučký vault".to_owned(),
+            vec![PropertyDraft {
+                note: "Složka/a.md".to_owned(),
+                key: "termín".to_owned(),
+                text: "zítra".to_owned(),
+                error: Some("Není datum.".to_owned()),
+            }],
+        );
         state.save(&file).unwrap();
         let loaded = UiState::load(&file);
+        assert_eq!(loaded.drafts, state.drafts);
         assert!((loaded.zoom - 1.3).abs() < 1e-6);
         assert_eq!(loaded.layouts, state.layouts);
         assert_eq!(loaded.servers, state.servers);

@@ -37,8 +37,10 @@ mod docs_view;
 mod editor_menu;
 mod export;
 mod extensions;
+#[cfg(test)]
+mod field_audit;
 mod find;
-mod focus_ring;
+pub(crate) mod focus_ring;
 mod format;
 mod gpu;
 mod graph;
@@ -91,7 +93,7 @@ pub(crate) mod tree;
 mod ui_flows;
 mod unit_field;
 mod vault_replace;
-mod vaults;
+pub(crate) mod vaults;
 mod views;
 mod welcome;
 mod zoom;
@@ -305,6 +307,12 @@ pub(crate) enum Message {
     OverlayMove(isize),
     /// Kolečko nad paletou: posun seznamu o řádky.
     OverlayScroll(isize),
+    /// Text z klávesnice, který nevzal žádný prvek okna.
+    Typed(String),
+    /// Prvek dotazu, který dostal fokus klávesnicí; `None` = textové pole.
+    PromptFocused(Option<iced::widget::Id>),
+    /// Klik dal prvku dotazu fokus (`true`), nebo mu ho vzal.
+    PromptPressed(iced::widget::Id, bool),
     /// Potvrdí vybraný výsledek (Enter).
     OverlayAccept,
     /// Klik na výsledek s daným pořadím.
@@ -741,6 +749,8 @@ pub(crate) struct Samar {
     form_epoch: usize,
     /// Má klávesnici pruh konfliktu s diskem (Shift+F6)?
     conflict_focus: bool,
+    /// Prvek otevřeného dotazu, který má fokus; `None` = žádný nebo textové pole.
+    pub(crate) prompt_focus: Option<iced::widget::Id>,
     /// Zkratky navigace: výchozí s přepsáním z `[keys]` v `config.toml` otevřeného vaultu.
     pub(crate) keymap: Keymap,
     /// Obsah pravého panelu: zpětné odkazy, zmínky a odchozí odkazy.
@@ -922,6 +932,7 @@ impl Samar {
             tree_cursor: None,
             tree_focus: false,
             conflict_focus: false,
+            prompt_focus: None,
             form_menu: false,
             form_epoch: 0,
             panel_cursor: None,
@@ -1068,6 +1079,16 @@ impl Samar {
                     // Zkratky nepřebíjejí to, co už zpracoval editor nebo textové pole.
                     handled: status == iced::event::Status::Captured,
                 }),
+                // Psaní, které nikdo nevzal (klávesnici má strom), dokončí editor.
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    text: Some(text),
+                    ..
+                }) if status == iced::event::Status::Ignored
+                    && !text.is_empty()
+                    && !text.chars().any(char::is_control) =>
+                {
+                    Some(Message::Typed(text.to_string()))
+                }
                 _ => None,
             }));
         }
@@ -1138,6 +1159,8 @@ impl Samar {
         // Kopie otevřeného okna a seznam tabů pro doběh zavírání (ADR 0057).
         let overlay_before = self.closing_snapshot();
         let tabs_before = self.tab_lists();
+        let focus_before = self.editor.focus_epoch();
+        let dialog_before = self.dialog_kind();
         let task = self.update_message(message);
         if self.prompt.is_none() {
             self.prompt_error = None;
@@ -1182,7 +1205,36 @@ impl Samar {
             self.conflict_focus = false;
         }
         let snaps = [self.snap_tab_bar(), self.reveal_in_tree()];
-        Task::batch(std::iter::once(task).chain(snaps.into_iter().flatten()))
+        let mut task = Task::batch(std::iter::once(task).chain(snaps.into_iter().flatten()));
+        // Editor dostal klávesnici: textové pole nebo tlačítko, které ji mělo, ji musí pustit.
+        if self.editor.focus_epoch() != focus_before && !self.editor.is_suspended() {
+            task = conflict::release_focus().chain(task);
+        }
+        // Jiný dotaz začíná bez fokusu, nebo s tím, který v něm prvek opravdu má.
+        let dialog = self.dialog_kind();
+        if dialog != dialog_before {
+            self.prompt_focus = None;
+            if dialog.is_some() {
+                task = task.chain(iced::advanced::widget::operate(
+                    focus_ring::DialogFocus::look_in_prompt(),
+                ));
+            }
+        }
+        task
+    }
+
+    /// Dá klávesnici editoru aktivní poloviny okna a vezme ji stromu, panelu i pruhu konfliktu.
+    /// Volá ji každá cesta, která otevírá poznámku nebo mění aktivní tab či polovinu. Pod
+    /// otevřeným dialogem nebo Nastavením editor klávesnici nedostane.
+    pub(super) fn focus_active_editor(&mut self) {
+        if self.overlay_open() || self.settings.is_some() {
+            self.editor.set_suspended(true);
+            return;
+        }
+        self.tree_focus = false;
+        self.panel_cursor = None;
+        self.conflict_focus = false;
+        self.editor.request_focus();
     }
 
     /// Lišta tabů se při změně aktivního tabu odroluje tak, aby byl vidět (UX-31): poměrná
@@ -1421,8 +1473,16 @@ impl Samar {
                     indexer.apply(&events);
                 }
                 self.docs_vault_events(&events);
+                let suspended = self.editor.is_suspended();
                 if let Some(workspace) = &mut self.workspace {
+                    let half = workspace.active_second();
                     workspace.apply_events(&events, &mut self.editor);
+                    // Smazaný soubor mohl zavřít tab i celou polovinu okna a vyměnit editor.
+                    if suspended {
+                        self.editor.set_suspended(true);
+                    } else if workspace.active_second() != half {
+                        self.editor.request_focus();
+                    }
                     // Po reloadu z disku nebo při konfliktu už není co automaticky ukládat.
                     if !workspace.is_dirty(&self.editor) || !workspace.can_autosave() {
                         self.autosave.clear();
@@ -1727,6 +1787,7 @@ impl Samar {
                         | Action::ScrollHorizontal(_)
                         | Action::ScrollBlock { .. }
                         | Action::ScrollTo(_)
+                        | Action::RefreshImages
                 ) {
                     if let Some(editor) = self
                         .workspace
@@ -1798,7 +1859,15 @@ impl Samar {
                 }
                 self.refresh_calendar();
             }
-            Message::Meta(message) => self.meta_message(message),
+            Message::Meta(message) => return self.meta_message(message),
+            Message::Typed(text) => return self.typed(&text),
+            Message::PromptFocused(id) => {
+                self.prompt_focus = id.filter(|_| self.dialog_on_top());
+            }
+            Message::PromptPressed(id, true) => self.prompt_focus = Some(id),
+            Message::PromptPressed(id, false) => {
+                self.prompt_focus.take_if(|focused| *focused == id);
+            }
             Message::Template(message) => self.template_message(message),
             Message::Daily(message) => return self.daily_message(message),
             Message::SaveNow => self.save_now(),
@@ -1996,6 +2065,7 @@ impl Samar {
         }
         // Rozepsané volby Nastavení patří tomu, pro co byly psané, ne novému vaultu.
         self.flush_drafts(None);
+        self.store_property_drafts();
         match Workspace::open_with(path, self.global_config.clone()) {
             Ok(workspace) => {
                 let root = workspace.vault().root().to_owned();
@@ -2035,6 +2105,7 @@ impl Samar {
                 // Rozepsané vlastnosti a tagy patří starému vaultu: do stejně pojmenované
                 // poznámky nového se nesmí zapsat. Musí předcházet otevírání poznámek.
                 self.meta = meta::Meta::default();
+                self.load_property_drafts();
                 self.notice = None;
                 self.menu = None;
                 if self.prompt.take().is_some() {
@@ -2127,6 +2198,7 @@ impl Samar {
         self.autosave.clear();
         self.request_embeds();
         self.refresh_panel();
+        self.focus_active_editor();
     }
 
     /// Escape a šipky ovládají okno i z pole dotazu, které je bere; ostatní zkratky platí jen
@@ -2270,19 +2342,26 @@ impl Samar {
         if handled {
             return Task::none();
         }
-        let message = keys::shortcut_of(key, modifiers).and_then(|shortcut| {
-            let action = self.keymap.action(&shortcut)?;
-            // Zkratky vypnutých modulů nefungují.
-            self.action_enabled(action)
-                .then(|| keys::message(action))
-                .flatten()
-        });
+        let action = keys::shortcut_of(key, modifiers)
+            .and_then(|shortcut| self.keymap.action(&shortcut).map(str::to_owned));
+        let in_tree = self.tree_has_focus();
+        let Some(action) = action else {
+            if matches!(key, Key::Named(Named::Space)) && plain {
+                return self.typed(" ");
+            }
+            return self.tree_edit(key, modifiers);
+        };
+        // Zkratky vypnutých modulů nefungují.
+        let message = self
+            .action_enabled(&action)
+            .then(|| keys::message(&action))
+            .flatten();
         // Úprava textu zkratkou patří editoru jen tehdy, když má vstup (ne pole hledání).
-        // Ve stromu nesmí zkratka upravit poznámku (UX-04).
-        let tree = self.tree_has_focus() || self.panel_has_focus();
+        // Ze stromu ji zkratka editoru předá, v pravém panelu poznámku neupraví (UX-04).
+        let beside = in_tree || self.panel_has_focus();
         let message = message.filter(|m| {
             let edits = matches!(m, Message::Editor(_))
-                || (tree
+                || (beside
                     && matches!(
                         m,
                         Message::Format(_)
@@ -2290,6 +2369,9 @@ impl Samar {
                             | Message::TaskCommand(_)
                             | Message::InsertLink
                     ));
+            if edits && in_tree && self.text_takes_keys() {
+                self.focus_active_editor();
+            }
             !(edits && self.editor.is_suspended())
         });
         let task = message.map_or_else(Task::none, |message| self.update(message));
@@ -2440,6 +2522,7 @@ impl Samar {
         self.close_completion();
         self.request_embeds();
         self.refresh_panel();
+        self.focus_active_editor();
     }
 
     /// Odebere vault ze seznamu naposledy otevřených. Soubory vaultu ani jeho připojení WebDAV

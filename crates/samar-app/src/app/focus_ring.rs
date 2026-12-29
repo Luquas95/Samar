@@ -60,6 +60,11 @@ pub(crate) fn prompt_dialog_id() -> Id {
     Id::new("settings-prompt")
 }
 
+/// Zastávka dotazu, která pošle `message`.
+pub(crate) fn prompt_stop_id(message: &Message) -> Id {
+    Id::from(format!("settings-prompt-{message:?}"))
+}
+
 /// Kruh fokusu ve stavu okna Nastavení.
 #[derive(Debug, Default)]
 pub(super) struct Ring {
@@ -94,10 +99,15 @@ pub(crate) struct FocusReport {
     /// Zastávka s fokusem; `None` = fokus má textové pole.
     pub(super) at: Option<Id>,
     pub(super) order: Vec<Id>,
+    /// Hlásí dotaz, ne okno Nastavení.
+    prompt: bool,
 }
 
 impl From<FocusReport> for Message {
     fn from(report: FocusReport) -> Self {
+        if report.prompt {
+            return Self::PromptFocused(report.at);
+        }
         Self::Settings(SettingsMessage::RingMoved(report))
     }
 }
@@ -262,6 +272,8 @@ pub(super) struct Stop<'a> {
     gap: Padding,
     /// Hlásí klik oknu Nastavení (dotaz nad ním ne, kruh Nastavení na něj počká).
     tracked: bool,
+    /// Prvek dotazu: klik na něj změní, co spustí Enter.
+    in_prompt: bool,
 }
 
 impl<'a> Stop<'a> {
@@ -281,6 +293,7 @@ impl<'a> Stop<'a> {
             radius: style::RADIUS_ROW,
             gap: RING_GAP.into(),
             tracked: true,
+            in_prompt: false,
         }
     }
 
@@ -329,6 +342,12 @@ impl<'a> Stop<'a> {
 
     pub(super) fn untracked(mut self) -> Self {
         self.tracked = false;
+        self
+    }
+
+    fn in_prompt(mut self) -> Self {
+        self.tracked = false;
+        self.in_prompt = true;
         self
     }
 
@@ -441,7 +460,11 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Stop<'_> {
         let state = tree.state.downcast_mut::<Focus>();
         if pressed(event) {
             let over = self.enabled() && cursor.is_over(layout.bounds());
+            let before = state.focused;
             state.press(over, self.tracked, shell);
+            if self.in_prompt && state.focused != before {
+                shell.publish(Message::PromptPressed(self.id.clone(), over));
+            }
             return;
         }
         if let Event::Keyboard(keyboard::Event::KeyPressed {
@@ -1606,6 +1629,11 @@ impl DialogFocus {
         Self::new(prompt_dialog_id(), Pass::Step(back))
     }
 
+    /// Zjistí, co má fokus v právě otevřeném dotazu; prvky mimo něj fokus ztratí.
+    pub(super) fn look_in_prompt() -> Self {
+        Self::new(prompt_dialog_id(), Pass::Keep)
+    }
+
     /// Totéž v jiném ohraničeném místě okna (pruh konfliktu s diskem).
     pub(super) fn step_in(place: Id, back: bool) -> Self {
         Self::new(place, Pass::Step(back))
@@ -1665,6 +1693,22 @@ impl DialogFocus {
                     .chain(before)
                     .find_map(|id| self.position(id).filter(steps))
             }),
+        }
+    }
+
+    fn report(&self) -> FocusReport {
+        FocusReport {
+            at: self
+                .focused
+                .and_then(|index| self.seen.get(index))
+                .filter(|seen| seen.stop)
+                .and_then(|seen| seen.id.clone()),
+            order: self
+                .seen
+                .iter()
+                .filter_map(|seen| seen.id.clone())
+                .collect(),
+            prompt: self.dialog == prompt_dialog_id(),
         }
     }
 
@@ -1774,22 +1818,13 @@ impl<T: From<FocusReport> + 'static> Operation<T> for DialogFocus {
                 Some(target) => Outcome::Chain(Box::new(
                     Self::new(self.dialog.clone(), Pass::Move(target)).quiet(self.quiet),
                 )),
+                None if self.dialog == prompt_dialog_id() => Outcome::Some(T::from(self.report())),
                 None => Outcome::None,
             };
         }
         // Dotaz nad Nastavením kruh okna nemění: po zavření se fokus vrátí, kde byl.
-        let report = (self.dialog == dialog_id()).then(|| FocusReport {
-            at: self
-                .focused
-                .and_then(|index| self.seen.get(index))
-                .filter(|seen| seen.stop)
-                .and_then(|seen| seen.id.clone()),
-            order: self
-                .seen
-                .iter()
-                .filter_map(|seen| seen.id.clone())
-                .collect(),
-        });
+        let reports = self.dialog == dialog_id() || self.dialog == prompt_dialog_id();
+        let report = reports.then(|| self.report());
         match (&self.reveal, report) {
             (Some((id, offset)), report) => Outcome::Chain(Box::new(Reveal {
                 id: id.clone(),
@@ -1801,7 +1836,6 @@ impl<T: From<FocusReport> + 'static> Operation<T> for DialogFocus {
         }
     }
 }
-
 /// Posune plochu k prvku, který dostal fokus, a pak o něm dá vědět.
 struct Reveal {
     id: Id,
@@ -1907,6 +1941,23 @@ impl Samar {
             && self.overlay_open()
     }
 
+    /// Který dotaz nebo dialog je nahoře: změna znamená, že se otevřel jiný.
+    pub(super) fn dialog_kind(&self) -> Option<(Option<std::mem::Discriminant<Prompt>>, usize)> {
+        let form = [
+            self.template_dialog.is_some(),
+            self.script_input.is_some(),
+            self.meta_edit.is_some(),
+            self.importer.is_some(),
+            self.task_dialog.is_some(),
+        ];
+        self.dialog_on_top().then(|| {
+            (
+                self.prompt.as_ref().map(std::mem::discriminant),
+                form.iter().position(|open| *open).unwrap_or(form.len()),
+            )
+        })
+    }
+
     /// Enter mimo pole a tlačítka: potvrdí dialog s poli. Dotazy s tlačítky řeší
     /// [`Samar::prompt_enter`].
     pub(super) fn dialog_submit(&self) -> Option<Message> {
@@ -1964,10 +2015,9 @@ impl Samar {
         content: Element<'a, Message>,
         message: Message,
     ) -> Element<'a, Message> {
-        let id = Id::from(format!("settings-prompt-{message:?}"));
-        self.bare_stop(id, content)
+        self.bare_stop(prompt_stop_id(&message), content)
             .on_activate(Some(message))
-            .untracked()
+            .in_prompt()
             .into()
     }
 

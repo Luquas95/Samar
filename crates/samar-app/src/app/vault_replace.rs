@@ -173,6 +173,7 @@ impl Samar {
             self.label("Hledat a nahradit ve vaultu", colors.muted),
             row![
                 text_input("Hledat…", &state.query)
+                    .style(crate::style::input(&self.theme))
                     .id(input_id())
                     .font(font)
                     .size(size)
@@ -195,6 +196,7 @@ impl Samar {
             .spacing(6)
             .align_y(Alignment::Center),
             text_input("Nahradit čím…", &state.replacement)
+                .style(crate::style::input(&self.theme))
                 .font(font)
                 .size(size)
                 .on_input(|replacement| {

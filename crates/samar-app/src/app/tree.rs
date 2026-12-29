@@ -5,6 +5,7 @@ use iced::widget::Id;
 
 use super::keyring::PlainAnswer;
 use super::{MenuItem, Message, Prompt, Samar};
+use crate::editor_view::{Action, KeyEdit, Shortcut, key_edit};
 use crate::workspace::parent_of;
 
 /// Ikony nabízené v dialogu „Ikona a barva“ (běžné znaky, které má každé písmo).
@@ -21,6 +22,9 @@ pub(crate) const COLORS: &[(u8, u8, u8)] = &[
     (0xd1, 0x9a, 0x66),
     (0xff, 0xff, 0xff),
 ];
+
+/// O kolik řádků posune výběr PageUp a PageDown.
+const PAGE_ROWS: isize = 10;
 
 /// Identifikátor textového pole dotazu, aby šlo do něj hned psát.
 pub(crate) fn prompt_id() -> Id {
@@ -519,8 +523,8 @@ impl Samar {
 
     pub(super) fn drag_start(&mut self, path: String) {
         self.menu = None;
-        // Klik do stromu mu dá klávesnici: šipky, Enter, F2 a Delete patří stromu a nic se
-        // nedostane do poznámky (UX-04). Klik do editoru vrátí klávesnici editoru.
+        // Klik do stromu mu dá klávesnici: šipky, Enter, F2 a Delete patří stromu (UX-04).
+        // Psaní a úpravy textu si klávesnici vezmou zpět do editoru (`typed`, `tree_edit`).
         self.focus_tree(Some(path.clone()));
         self.drag = Some(path);
     }
@@ -635,6 +639,8 @@ impl Samar {
             Named::ArrowDown => Some(1),
             Named::Home => Some(-isize::MAX),
             Named::End => Some(isize::MAX),
+            Named::PageUp => Some(-PAGE_ROWS),
+            Named::PageDown => Some(PAGE_ROWS),
             Named::ArrowRight if is_dir && expanded => Some(1),
             _ => None,
         };
@@ -696,6 +702,74 @@ impl Samar {
             _ => return None,
         }
         Some(Task::none())
+    }
+
+    /// Je v okně text, do kterého jde psát?
+    pub(super) fn text_takes_keys(&self) -> bool {
+        self.workspace
+            .as_ref()
+            .is_some_and(|ws| ws.note().is_some())
+            && !self.text_hidden()
+            && self.editor.is_editable()
+    }
+
+    /// Napsaný text, který nevzal žádný prvek okna: ze stromu přejde klávesnice do editoru
+    /// a text se v něm napíše. Další znaky z téhož okamžiku přijdou, až když ji editor má.
+    pub(super) fn typed(&mut self, text: &str) -> Task<Message> {
+        if self.overlay_open()
+            || self.settings.is_some()
+            || !self.text_takes_keys()
+            || (self.editor.is_suspended() && !self.tree_has_focus())
+        {
+            return Task::none();
+        }
+        self.focus_active_editor();
+        self.update(Message::Editor(crate::editor_view::typed(text)))
+    }
+
+    /// Klávesa, která ve stromu nic neznamená, ale v textu ano (Backspace, Ctrl+V, Ctrl+Z…):
+    /// klávesnice přejde do editoru a úprava se v něm provede.
+    pub(super) fn tree_edit(
+        &mut self,
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+    ) -> Task<Message> {
+        if modifiers.alt() || !self.tree_has_focus() || !self.text_takes_keys() {
+            return Task::none();
+        }
+        let selected = self.editor.selected_text();
+        let action = match key_edit(key, modifiers) {
+            None
+            | Some(KeyEdit::Action(
+                Action::Move(..) | Action::Newline | Action::Indent | Action::Outdent,
+            )) => return Task::none(),
+            Some(KeyEdit::Action(action)) => action,
+            // Kopírování text nemění, klávesnice zůstane stromu.
+            Some(KeyEdit::Clipboard(Shortcut::Copy)) => {
+                return selected.map_or_else(Task::none, iced::clipboard::write);
+            }
+            Some(KeyEdit::Clipboard(Shortcut::Cut)) => {
+                let Some(selected) = selected else {
+                    return Task::none();
+                };
+                self.focus_active_editor();
+                let cut = self.update(Message::Editor(Action::DeleteSelection));
+                return Task::batch([iced::clipboard::write(selected), cut]);
+            }
+            Some(KeyEdit::Clipboard(Shortcut::Paste)) => {
+                self.focus_active_editor();
+                return iced::clipboard::read()
+                    .map(|text| Message::Editor(text.map_or(Action::PasteImage, Action::Paste)));
+            }
+            Some(KeyEdit::Clipboard(Shortcut::PastePlain)) => {
+                self.focus_active_editor();
+                return iced::clipboard::read().map(|text| {
+                    text.map_or(Message::Noop, |text| Message::Editor(Action::Insert(text)))
+                });
+            }
+        };
+        self.focus_active_editor();
+        self.update(Message::Editor(action))
     }
 
     /// Uvolnění tlačítka: na stejném řádku je to klik, na jiném přesun do složky pod ukazatelem.

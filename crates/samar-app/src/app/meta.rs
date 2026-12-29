@@ -7,12 +7,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::Path;
 
 use iced::widget::{checkbox, column, container, pick_list, row, text_input};
-use iced::{Element, Length, Padding};
+use iced::{Element, Length, Padding, Task};
+use samar_core::{PropertyDraft, UiState};
 use samar_index::{Answer, Lookup, TagCount};
 use samar_md::{PropertyKind, PropertyValue, TextEdit};
 
+use super::focus_ring::DialogFocus;
 use super::leave::Leave;
 use super::links::Pending;
 use super::{Message, Samar};
@@ -22,15 +25,26 @@ pub(super) fn property_id(key: &str) -> iced::widget::Id {
     iced::widget::Id::from(format!("property-{key}"))
 }
 
+/// Seznam vlastností: Tab v něm krouží mezi poli.
+fn properties_id() -> iced::widget::Id {
+    iced::widget::Id::new("properties")
+}
+
 /// Zpráva panelu metadat.
 #[derive(Debug, Clone)]
 pub(crate) enum MetaMessage {
     /// Psaní do pole hodnoty vlastnosti.
     Input(String, String),
-    /// Enter v poli, nebo jeho opuštění: uloží rozepsanou hodnotu.
+    /// Opuštění pole: uloží rozepsanou hodnotu.
     Submit(String),
-    /// Escape v poli: vrátí původní hodnotu.
+    /// Enter v poli: uloží hodnotu a vrátí klávesnici editoru.
+    Confirm(String),
+    /// Tab v poli: uloží hodnotu a přejde na další vlastnost, s `true` na předchozí.
+    Step(Option<String>, bool),
+    /// Escape v poli: vrátí původní hodnotu a klávesnici editoru.
     Revert(String),
+    /// Escape v poli nové vlastnosti.
+    LeaveNew,
     Check(String, bool),
     Kind(String, KindChoice),
     Remove(String),
@@ -83,6 +97,8 @@ pub(crate) struct Meta {
     /// Rozepsané hodnoty vlastností podle poznámky a klíče. Neplatná hodnota tu čeká, i když
     /// uživatel poznámku opustí.
     drafts: BTreeMap<(String, String), Draft>,
+    /// Stav aplikace drží rozepsané hodnoty tohoto vaultu.
+    stored: bool,
     /// Název nové vlastnosti.
     new_key: String,
     /// Tagy vaultu s počtem poznámek.
@@ -165,15 +181,29 @@ impl Samar {
         }
     }
 
-    pub(super) fn meta_message(&mut self, message: MetaMessage) {
+    pub(super) fn meta_message(&mut self, message: MetaMessage) -> Task<Message> {
+        let typing = matches!(message, MetaMessage::Input(..) | MetaMessage::NewKey(_));
+        let mut task = Task::none();
         match message {
             MetaMessage::Input(key, text) => {
                 let draft = Draft { text, error: None };
                 self.meta.drafts.insert((self.draft_note(), key), draft);
             }
             MetaMessage::Submit(key) => self.submit_property(&key),
+            MetaMessage::Confirm(key) => {
+                self.submit_property(&key);
+                self.focus_active_editor();
+            }
+            MetaMessage::Step(key, back) => {
+                if let Some(key) = key {
+                    self.submit_property(&key);
+                }
+                task = iced::advanced::widget::operate(DialogFocus::step_in(properties_id(), back));
+            }
+            MetaMessage::LeaveNew => self.focus_active_editor(),
             MetaMessage::Revert(key) => {
                 self.meta.drafts.remove(&(self.draft_note(), key));
+                self.focus_active_editor();
             }
             MetaMessage::Check(key, checked) => {
                 self.write_property(&key, &PropertyValue::Checkbox(checked));
@@ -210,6 +240,65 @@ impl Samar {
             MetaMessage::RenameInput(name) => self.meta.renaming = Some(name),
             MetaMessage::RenameCancel => self.meta.renaming = None,
             MetaMessage::RenameSubmit => self.rename_selected_tag(),
+        }
+        // Opravená nebo zahozená hodnota z minula se po pádu aplikace nesmí vrátit.
+        if self.meta.stored && !typing {
+            self.store_property_drafts();
+        }
+        task
+    }
+
+    /// Uloží rozepsané hodnoty vlastností do stavu aplikace (mimo vault), aby zavření okna
+    /// nezahodilo tu, kterou nejde zapsat do poznámky. Nic nehlásí a na nic nečeká.
+    pub(super) fn store_property_drafts(&mut self) {
+        let (Some(path), Some(vault)) = (self.ui_state_path.clone(), self.layout_key()) else {
+            return;
+        };
+        if self.meta.drafts.is_empty() && !self.meta.stored {
+            return;
+        }
+        let drafts: Vec<PropertyDraft> = self
+            .meta
+            .drafts
+            .iter()
+            .map(|((note, key), draft)| PropertyDraft {
+                note: note.clone(),
+                key: key.clone(),
+                text: draft.text.clone(),
+                error: draft.error.clone(),
+            })
+            .collect();
+        let mut state = UiState::load(&path);
+        if state.drafts.get(&vault).map_or(&[][..], Vec::as_slice) == drafts {
+            return;
+        }
+        self.meta.stored = !drafts.is_empty();
+        if drafts.is_empty() {
+            state.drafts.remove(&vault);
+        } else {
+            state.drafts.insert(vault, drafts);
+        }
+        let _ = state.save(&path);
+    }
+
+    /// Po otevření vaultu vrátí hodnoty vlastností, které minule nešlo uložit.
+    pub(super) fn load_property_drafts(&mut self) {
+        let (Some(path), Some(vault)) = (self.ui_state_path.clone(), self.layout_key()) else {
+            return;
+        };
+        let Some(drafts) = UiState::load(&path).drafts.remove(&vault) else {
+            return;
+        };
+        self.meta.stored = true;
+        for draft in drafts {
+            // Poznámka mezitím mohla zmizet.
+            if !Path::new(&vault).join(&draft.note).is_file() {
+                continue;
+            }
+            let (text, error) = (draft.text, draft.error);
+            self.meta
+                .drafts
+                .insert((draft.note, draft.key), Draft { text, error });
         }
     }
 
@@ -451,6 +540,7 @@ impl Samar {
                     let (input, theme) = (key.clone(), self.theme.clone());
                     let invalid = error.is_some();
                     let submit = Message::Meta(MetaMessage::Submit(key.clone()));
+                    let confirm = Message::Meta(MetaMessage::Confirm(key.clone()));
                     let field = text_input(placeholder, &shown)
                         .id(property_id(&key))
                         .font(font)
@@ -458,7 +548,7 @@ impl Samar {
                         .on_input(move |text| {
                             Message::Meta(MetaMessage::Input(input.clone(), text))
                         })
-                        .on_submit(submit.clone())
+                        .on_submit(confirm)
                         .style(move |_, status| {
                             if invalid {
                                 crate::style::invalid_field(&theme, status)
@@ -466,11 +556,13 @@ impl Samar {
                                 crate::style::field(&theme, status)
                             }
                         });
-                    // Klik jinam hodnotu uloží, Escape ji vrátí.
+                    // Klik jinam hodnotu uloží, Escape ji vrátí, Tab jde na další vlastnost.
+                    let stepped = key.clone();
                     let field = Leave::new(
                         field,
                         submit,
                         Message::Meta(MetaMessage::Revert(key.clone())),
+                        move |back| Message::Meta(MetaMessage::Step(Some(stepped.clone()), back)),
                     );
                     column![field]
                         .push(error.map(|error| self.label(error, colors.error)))
@@ -481,15 +573,20 @@ impl Samar {
             list = list.push(column![header, field].spacing(2));
         }
         if editable {
-            list = list.push(
-                text_input("Nová vlastnost + Enter", &self.meta.new_key)
-                    .font(font)
-                    .size(size)
-                    .on_input(|key| Message::Meta(MetaMessage::NewKey(key)))
-                    .on_submit(Message::Meta(MetaMessage::Add)),
-            );
+            let field = text_input("Nová vlastnost + Enter", &self.meta.new_key)
+                .style(crate::style::input(&self.theme))
+                .font(font)
+                .size(size)
+                .on_input(|key| Message::Meta(MetaMessage::NewKey(key)))
+                .on_submit(Message::Meta(MetaMessage::Add));
+            list = list.push(Leave::new(
+                field,
+                Message::Noop,
+                Message::Meta(MetaMessage::LeaveNew),
+                |back| Message::Meta(MetaMessage::Step(None, back)),
+            ));
         }
-        list.into()
+        container(list).id(properties_id()).into()
     }
 
     /// Strom tagů vaultu, poznámky vybraného tagu a jeho přejmenování.
@@ -551,6 +648,7 @@ impl Samar {
                     ));
                     detail = detail.push(
                         text_input("nový název", name)
+                            .style(crate::style::input(&self.theme))
                             .font(self.ui_font.font)
                             .size(self.theme.font.size)
                             .on_input(|name| Message::Meta(MetaMessage::RenameInput(name)))

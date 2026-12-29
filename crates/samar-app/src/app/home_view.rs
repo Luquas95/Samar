@@ -1487,7 +1487,6 @@ impl Samar {
         let Some(content) = self.home.quick.get(&index) else {
             return self.label(placeholder, c.muted);
         };
-        let theme = self.theme.clone();
         let editor = text_editor(content)
             .placeholder(placeholder)
             .font(self.ui_font.font)
@@ -1495,21 +1494,7 @@ impl Samar {
             .padding(10)
             .height(Length::Fill)
             .on_action(move |action| msg(HomeMessage::QuickEdit(index, action)))
-            .style(move |_, status| {
-                let c = &theme.colors;
-                let focused = matches!(status, text_editor::Status::Focused { .. });
-                text_editor::Style {
-                    background: style::color(c.bg).into(),
-                    border: iced::Border {
-                        color: style::color(if focused { c.accent } else { c.border }),
-                        width: 1.0,
-                        radius: style::RADIUS_CONTROL.into(),
-                    },
-                    placeholder: style::color(c.muted),
-                    value: style::color(c.fg),
-                    selection: style::color(c.field_selection()),
-                }
-            });
+            .style(style::text_area(&self.theme));
         let tip = match &target {
             Some(path) => format!("Připsat text na konec {path}"),
             None => "Nejdřív zvolte poznámku".to_owned(),

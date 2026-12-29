@@ -189,21 +189,13 @@ pub fn run_query(
     })
 }
 
-/// Tvar podstatného jména podle počtu: 1, 2–4, 5 a víc.
-fn plural<'a>(n: u32, one: &'a str, few: &'a str, many: &'a str) -> &'a str {
-    match n {
-        1 => one,
-        2..=4 => few,
-        _ => many,
-    }
-}
-
 /// „každý den“, „každé 2 týdny“, „každých 5 dní“.
 fn every(n: u32, one: &str, few: &str, many: &str) -> String {
+    let counted = samar_core::plural(n as usize, one, few, many);
     match n {
         1 => format!("každý {one}"),
-        2..=4 => format!("každé {n} {}", plural(n, one, few, many)),
-        _ => format!("každých {n} {many}"),
+        2..=4 => format!("každé {counted}"),
+        _ => format!("každých {counted}"),
     }
 }
 

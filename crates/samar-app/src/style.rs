@@ -225,6 +225,41 @@ pub fn field(
     }
 }
 
+/// Styl [`field`] pro `text_input(…).style(…)`. Každé textové pole aplikace má tento styl, nebo
+/// vlastní nad [`field`] či [`invalid_field`]; hlídá to `field_audit`.
+pub fn input(
+    theme: &samar_theme::Theme,
+) -> impl Fn(&Theme, iced::widget::text_input::Status) -> iced::widget::text_input::Style + use<> {
+    let theme = theme.clone();
+    move |_, status| field(&theme, status)
+}
+
+/// Víceřádkové pole se stejným vzhledem jako [`field`].
+pub fn text_area(
+    theme: &samar_theme::Theme,
+) -> impl Fn(&Theme, iced::widget::text_editor::Status) -> iced::widget::text_editor::Style + use<>
+{
+    use iced::widget::{text_editor, text_input};
+    let theme = theme.clone();
+    move |_, status| {
+        let status = match status {
+            text_editor::Status::Focused { is_hovered } => {
+                text_input::Status::Focused { is_hovered }
+            }
+            text_editor::Status::Hovered => text_input::Status::Hovered,
+            _ => text_input::Status::Active,
+        };
+        let look = field(&theme, status);
+        text_editor::Style {
+            background: look.background,
+            border: look.border,
+            placeholder: look.placeholder,
+            value: look.value,
+            selection: look.selection,
+        }
+    }
+}
+
 /// Vstupní pole s chybnou hodnotou: rámeček barvy `error`.
 pub fn invalid_field(
     theme: &samar_theme::Theme,
@@ -349,6 +384,26 @@ pub fn primary_button(theme: &samar_theme::Theme, status: button::Status) -> but
     if !disabled {
         style.shadow = glow(theme, 1.0);
     }
+    style
+}
+
+/// Tlačítko, které něco nevratně smaže: písmo i okraj barvou chyby.
+pub fn danger_button(theme: &samar_theme::Theme, status: button::Status) -> button::Style {
+    let mut style = flat_button(theme, false, status);
+    let disabled = status == button::Status::Disabled;
+    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    if !disabled {
+        style.text_color = color(theme.colors.error);
+    }
+    style.border = Border {
+        color: color(if disabled {
+            theme.colors.border
+        } else {
+            theme.colors.error
+        }),
+        width: if hovered { 2.0 } else { 1.0 },
+        radius: RADIUS_CONTROL.into(),
+    };
     style
 }
 

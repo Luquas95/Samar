@@ -318,8 +318,9 @@ impl Samar {
     }
 
     /// Konec aplikace: uloží velikost okna a šířky panelů, mají-li se pamatovat.
-    pub(super) fn exit(&self) -> Task<Message> {
+    pub(super) fn exit(&mut self) -> Task<Message> {
         self.save_frame();
+        self.store_property_drafts();
         iced::exit()
     }
 
