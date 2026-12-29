@@ -80,6 +80,7 @@ mod touch_bar;
 pub(crate) mod tree;
 #[cfg(test)]
 mod ui_flows;
+mod unit_field;
 mod vault_replace;
 mod vaults;
 mod views;
@@ -512,6 +513,31 @@ pub(crate) enum Prompt {
     },
     /// Hledat a nahradit ve vaultu (dotaz, náhrada, volby).
     VaultReplace(vault_replace::VaultReplace),
+}
+
+impl Prompt {
+    /// Co udělá Enter v dotazu s tlačítky: `true` = potvrdí, `false` = zruší. Nevratnou akci
+    /// (čitelné heslo, zavření bez uložení, mazání při synchronizaci) Enter nikdy nepotvrdí.
+    /// `None` = dialog s vlastním ovládáním.
+    pub(crate) fn enter(&self) -> Option<bool> {
+        match self {
+            Self::ConfirmTrash { .. }
+            | Self::ConfirmBulk { .. }
+            | Self::ConfirmModuleOff { .. }
+            | Self::ConfirmForgetVault { .. }
+            | Self::ConfirmDisconnect { .. }
+            | Self::UnsavedSettings { .. }
+            | Self::Rescue { .. } => Some(true),
+            Self::ConfirmSync { first, deletes, .. } => Some(*first && deletes.is_empty()),
+            Self::PlainPassword { .. } | Self::ConfirmClose => Some(false),
+            Self::NewNote { .. }
+            | Self::NewFolder { .. }
+            | Self::Rename { .. }
+            | Self::Extract { .. }
+            | Self::Style { .. }
+            | Self::VaultReplace(_) => None,
+        }
+    }
 }
 
 /// Co ukazuje stavový řádek o indexu vaultu.
@@ -1867,6 +1893,9 @@ impl Samar {
     ) -> Task<Message> {
         use iced::keyboard::Key;
         use iced::keyboard::key::Named;
+        if let Some(window) = &mut self.settings {
+            window.ring.quiet = false;
+        }
         // Enter nebo mezerník, který nahrávání zkratky z klávesnice spustil, se nenahraje.
         let started = handled && modifiers.is_empty() && focus_ring::activates(key);
         if !started && self.record_key(key, modifiers) {
@@ -1913,33 +1942,17 @@ impl Samar {
             Key::Named(Named::Escape) if self.prompt.is_some() && self.overlay.is_none() => {
                 Some(Message::PromptCancel)
             }
-            // Potvrzovací dialog bez textového pole: Enter = hlavní tlačítko (UX-04). Zavření
-            // bez uložení a mazání při synchronizaci Enterem nejde, ty chtějí klik.
+            // Dotaz s tlačítky: Enter = zvýrazněné tlačítko (UX-04).
             Key::Named(Named::Enter)
                 if !handled
                     && self.overlay.is_none()
-                    && matches!(
-                        self.prompt,
-                        Some(
-                            Prompt::ConfirmTrash { .. }
-                                | Prompt::ConfirmBulk { .. }
-                                | Prompt::ConfirmModuleOff { .. }
-                                | Prompt::ConfirmForgetVault { .. }
-                                | Prompt::ConfirmDisconnect { .. }
-                                | Prompt::UnsavedSettings { .. }
-                                | Prompt::Rescue { .. }
-                        )
-                    ) =>
+                    && let Some(confirms) = self.prompt.as_ref().and_then(Prompt::enter) =>
             {
-                Some(Message::PromptSubmit)
-            }
-            // Čitelné uložení hesla chce klik, Enter ho odmítne.
-            Key::Named(Named::Enter)
-                if !handled
-                    && self.overlay.is_none()
-                    && matches!(self.prompt, Some(Prompt::PlainPassword { .. })) =>
-            {
-                Some(Message::PromptCancel)
+                Some(if confirms {
+                    Message::PromptSubmit
+                } else {
+                    Message::PromptCancel
+                })
             }
             // Šipky v Nastavení přepínají oddíly navigace (#306).
             Key::Named(Named::ArrowUp) if !handled && self.settings_navigable() => Some(

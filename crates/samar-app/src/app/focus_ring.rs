@@ -9,14 +9,20 @@
 //!   zastávky a pole ve vykresleném dialogu. Nový prvek stačí obalit přes [`Samar::stop`].
 //! - **Stav okna** ([`Ring`]) si pamatuje, která zastávka fokus má, a poslední pořadí. Když
 //!   prvek po překreslení zmizí nebo se posune, fokus se vrátí na něj, jinak na nejbližší další.
+//! - **Zašedlý prvek** Tab přeskočí, ale fokus mu zůstane i po překreslení, ať během čekání
+//!   (ověření připojení) neuteče na cizí tlačítko. Stejně se chová neaktivní oddíl navigace.
+//! - **Rámeček** se kreslí, jen když se okno ovládá klávesnicí: klik fokus přesune, rámeček ukáže
+//!   až první klávesa.
 //! - **Klávesy:** Tab vyřizuje aplikace (`settings_tab`), mezerník, Enter a šipky vlevo a vpravo
 //!   zastávka sama. Šipky nahoru a dolů na stránce hlídá [`Arrows`], ať nepřepínají oddíly.
+
+use std::cell::Cell;
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Renderer as _};
 use iced::advanced::text::{self, Paragraph as _, Renderer as _};
 use iced::advanced::widget::operation::{
-    Focusable, Operation, Outcome, Scrollable, scrollable::AbsoluteOffset,
+    Focusable, Operation, Outcome, Scrollable, TextInput, scrollable::AbsoluteOffset,
 };
 use iced::advanced::widget::{self, Id, Widget, tree};
 use iced::advanced::{Clipboard, Shell, overlay};
@@ -29,7 +35,7 @@ use iced::{
     Vector, mouse, touch,
 };
 
-use super::settings::{SettingsMessage, dialog_id};
+use super::settings::{SettingsMessage, dialog_id, settings_body_id};
 use super::{Message, Prompt, Samar};
 use crate::style;
 
@@ -58,10 +64,14 @@ pub(super) struct Ring {
     pub(super) order: Vec<Id>,
     /// Prvek, kterému se má fokus dát po překreslení.
     pub(super) next: Option<Id>,
+    /// Není-li prvek `next`, dostane fokus první prvek stránky (skok z hledání).
+    pub(super) enter: bool,
     /// Okno se změnilo: ověřit, že prvek s fokusem ještě existuje.
     pub(super) check: bool,
     /// Nad oknem je dotaz a prvky pod ním už fokus ztratily.
     pub(super) covered: bool,
+    /// Naposled se klikalo myší: přesun fokusu rámeček neukáže.
+    pub(super) quiet: bool,
 }
 
 impl Ring {
@@ -107,6 +117,21 @@ pub(super) fn activates(key: &Key) -> bool {
     }
 }
 
+/// Samotný Shift, Ctrl, Alt nebo Super ještě není ovládání klávesnicí.
+fn is_modifier(key: &Key) -> bool {
+    matches!(
+        key,
+        Key::Named(
+            Named::Shift
+                | Named::Control
+                | Named::Alt
+                | Named::AltGraph
+                | Named::Super
+                | Named::Meta
+        )
+    )
+}
+
 /// Stisk levého tlačítka nebo prstu.
 fn pressed(event: &Event) -> bool {
     matches!(
@@ -117,13 +142,20 @@ fn pressed(event: &Event) -> bool {
 }
 
 /// Značka v operacích: hned za ní se hlásí zastávka, ne textové pole.
-struct StopMark;
+struct StopMark {
+    /// Zastaví se na ní Tab? (Ne na zašedlé.)
+    step: bool,
+    /// Vyplní operace: fokus dostává bez rámečku.
+    quiet: bool,
+}
 
 /// Fokus zastávky; id hlídá, že po překreslení nepřejde na jiný prvek na stejném místě.
 #[derive(Debug)]
 struct Focus {
     id: Id,
     focused: bool,
+    /// Kreslí se rámeček? Po kliku myší až od první klávesy.
+    visible: bool,
 }
 
 impl Focus {
@@ -131,6 +163,31 @@ impl Focus {
         Self {
             id: id.clone(),
             focused: false,
+            visible: false,
+        }
+    }
+
+    /// Ohlásí se operaci jako zastávka.
+    fn report(&mut self, step: bool, bounds: Rectangle, operation: &mut dyn Operation) {
+        let id = self.id.clone();
+        let had = self.focused;
+        let mut mark = StopMark { step, quiet: false };
+        operation.custom(Some(&id), bounds, &mut mark);
+        operation.focusable(Some(&id), bounds, self);
+        if self.focused && !had && mark.quiet {
+            self.visible = false;
+        }
+    }
+
+    /// Klávesa stisknutá s fokusem ukáže rámeček.
+    fn show(&mut self, key: &Key, tracked: bool, shell: &mut Shell<'_, Message>) {
+        if self.visible || is_modifier(key) {
+            return;
+        }
+        self.visible = true;
+        shell.request_redraw();
+        if tracked {
+            shell.publish(Message::Settings(SettingsMessage::RingShown));
         }
     }
 
@@ -145,6 +202,10 @@ impl Focus {
 
     /// Klik fokus dá (`over`), klik jinam vezme; okno se o tom dozví.
     fn press(&mut self, over: bool, tracked: bool, shell: &mut Shell<'_, Message>) {
+        if self.visible {
+            self.visible = false;
+            shell.request_redraw();
+        }
         if self.focused == over {
             return;
         }
@@ -166,10 +227,12 @@ impl Focusable for Focus {
 
     fn focus(&mut self) {
         self.focused = true;
+        self.visible = true;
     }
 
     fn unfocus(&mut self) {
         self.focused = false;
+        self.visible = false;
     }
 }
 
@@ -183,10 +246,14 @@ pub(super) struct Stop<'a> {
     right: Option<Message>,
     up: Option<Message>,
     down: Option<Message>,
+    home: Option<Message>,
+    end: Option<Message>,
+    /// Tab prvek přeskočí, i když není zašedlý (neaktivní oddíl navigace).
+    skipped: bool,
     color: Color,
     radius: f32,
     /// Odstup vnější hrany rámečku od prvku.
-    gap: f32,
+    gap: Padding,
     /// Hlásí klik oknu Nastavení (dotaz nad ním ne, kruh Nastavení na něj počká).
     tracked: bool,
 }
@@ -201,9 +268,12 @@ impl<'a> Stop<'a> {
             right: None,
             up: None,
             down: None,
+            home: None,
+            end: None,
+            skipped: false,
             color,
             radius: style::RADIUS_ROW,
-            gap: RING_GAP,
+            gap: RING_GAP.into(),
             tracked: true,
         }
     }
@@ -226,9 +296,28 @@ impl<'a> Stop<'a> {
         self
     }
 
+    pub(super) fn on_ends(mut self, home: Option<Message>, end: Option<Message>) -> Self {
+        self.home = home;
+        self.end = end;
+        self
+    }
+
+    /// Tab prvek přeskočí; fokus mu dá jen klik nebo přesun přímo na něj.
+    pub(super) fn skipped(mut self, skipped: bool) -> Self {
+        self.skipped = skipped;
+        self
+    }
+
     /// Rámeček uvnitř prvku, kde by ho okraj posuvné plochy ořízl.
     pub(super) fn inset(mut self) -> Self {
-        self.gap = 0.0;
+        self.gap = Padding::ZERO;
+        self
+    }
+
+    /// Prvek bez vlastního okraje (textový odkaz, hlavička karty): rámeček se textu nedotýká.
+    /// Rozložení se nemění, místo kolem prvku už je.
+    pub(super) fn airy(mut self, vertical: f32, horizontal: f32) -> Self {
+        self.gap = [vertical, horizontal].into();
         self
     }
 
@@ -244,6 +333,8 @@ impl<'a> Stop<'a> {
             &self.right,
             &self.up,
             &self.down,
+            &self.home,
+            &self.end,
         ]
         .into_iter()
         .any(Option::is_some)
@@ -255,6 +346,8 @@ impl<'a> Stop<'a> {
             Key::Named(Named::ArrowRight) => self.right.as_ref(),
             Key::Named(Named::ArrowUp) => self.up.as_ref(),
             Key::Named(Named::ArrowDown) => self.down.as_ref(),
+            Key::Named(Named::Home) => self.home.as_ref(),
+            Key::Named(Named::End) => self.end.as_ref(),
             key if activates(key) => self.activate.as_ref(),
             _ => None,
         }
@@ -306,11 +399,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Stop<'_> {
         operation: &mut dyn Operation,
     ) {
         let state = tree.state.downcast_mut::<Focus>();
-        // Zašedlý prvek se přeskočí; fokus mu ale zůstane, ať během čekání neuteče jinam.
-        if self.enabled() || state.focused {
-            operation.custom(Some(&self.id), layout.bounds(), &mut StopMark);
-            operation.focusable(Some(&self.id), layout.bounds(), state);
-        }
+        // Zašedlý prvek Tab přeskočí; fokus mu ale zůstane, ať během čekání neuteče jinam.
+        state.report(self.enabled() && !self.skipped, layout.bounds(), operation);
         operation.traverse(&mut |operation| {
             self.content.as_widget_mut().operate(
                 &mut tree.children[0],
@@ -358,6 +448,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Stop<'_> {
             && !shell.is_event_captured()
             && plain(*modifiers)
         {
+            state.show(key, self.tracked, shell);
             // Podržená klávesa akci neopakuje; šipky ano.
             if *repeat && activates(key) {
                 shell.capture_event();
@@ -404,7 +495,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Stop<'_> {
             cursor,
             viewport,
         );
-        if tree.state.downcast_ref::<Focus>().focused {
+        let focus = tree.state.downcast_ref::<Focus>();
+        if focus.focused && focus.visible {
             // Vlastní vrstva: rámeček je nad obsahem prvku.
             renderer.with_layer(*viewport, |renderer| {
                 renderer.fill_quad(
@@ -413,7 +505,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Stop<'_> {
                         border: Border {
                             color: self.color,
                             width: RING_WIDTH,
-                            radius: (self.radius + self.gap).into(),
+                            radius: (self.radius + self.gap.top).into(),
                         },
                         ..renderer::Quad::default()
                     },
@@ -628,6 +720,160 @@ impl<'a> From<Arrows<'a>> for Element<'a, Message> {
     }
 }
 
+/// Obal zašedlého textového pole. `text_input` bez `on_input` se jinak dál hlásí jako prvek
+/// s fokusem a klik mu ho dá, i když do něj psát nejde. Obal je kolem pole pořád (`off` říká,
+/// jestli je zašedlé), aby pole při změně nepřišlo o svůj stav.
+pub(super) struct Inert<'a> {
+    content: Element<'a, Message>,
+    off: bool,
+}
+
+impl<'a> Inert<'a> {
+    pub(super) fn new(content: impl Into<Element<'a, Message>>, off: bool) -> Self {
+        Self {
+            content: content.into(),
+            off,
+        }
+    }
+}
+
+/// Operace bez fokusu: ostatní (text pole, id) projde.
+struct WithoutFocus<'a>(&'a mut dyn Operation);
+
+impl Operation for WithoutFocus<'_> {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        self.0
+            .traverse(&mut |operation| operate(&mut WithoutFocus(operation)));
+    }
+
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        self.0.container(id, bounds);
+    }
+
+    fn text_input(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn TextInput) {
+        self.0.text_input(id, bounds, state);
+    }
+
+    fn text(&mut self, id: Option<&Id>, bounds: Rectangle, text: &str) {
+        self.0.text(id, bounds, text);
+    }
+}
+
+impl Widget<Message, iced::Theme, iced::Renderer> for Inert<'_> {
+    fn children(&self) -> Vec<widget::Tree> {
+        vec![widget::Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut widget::Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut widget::Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut widget::Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let content = self.content.as_widget_mut();
+        let tree = &mut tree.children[0];
+        if self.off {
+            content.operate(tree, layout, renderer, &mut WithoutFocus(operation));
+        } else {
+            content.operate(tree, layout, renderer, operation);
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut widget::Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        if self.off && pressed(event) {
+            return;
+        }
+        self.content.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &widget::Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        self.content.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn draw(
+        &self,
+        tree: &widget::Tree,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+}
+
+impl<'a> From<Inert<'a>> for Element<'a, Message> {
+    fn from(inert: Inert<'a>) -> Self {
+        Element::new(inert)
+    }
+}
+
 /// Rozbalovací nabídka ovládaná myší i klávesnicí. Vypadá jako `pick_list` (stejné styly
 /// i seznam), ten ale klávesnicí otevřít ani procházet nejde.
 ///
@@ -649,7 +895,8 @@ pub(super) struct Select<'a, T> {
 struct SelectState {
     focus: Focus,
     menu: menu::State,
-    open: bool,
+    /// Sdílí ho obsah nabídky (výběr položky) a její obal (klik mimo).
+    open: Cell<bool>,
     hovered: Option<usize>,
     epoch: usize,
     status: Option<pick_list::Status>,
@@ -684,14 +931,14 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
     }
 
     fn open(&self, state: &mut SelectState, shell: &mut Shell<'_, Message>) {
-        state.open = true;
+        state.open.set(true);
         state.hovered = self.position();
         shell.publish(Message::Settings(SettingsMessage::Menu(true)));
         shell.capture_event();
     }
 
     fn close(state: &mut SelectState, shell: &mut Shell<'_, Message>) {
-        state.open = false;
+        state.open.set(false);
         shell.publish(Message::Settings(SettingsMessage::Menu(false)));
         shell.capture_event();
     }
@@ -708,7 +955,7 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
             shell.capture_event();
             return;
         }
-        if !state.open {
+        if !state.open.get() {
             if activates(key) || matches!(key, Key::Named(Named::ArrowDown)) {
                 self.open(state, shell);
             }
@@ -725,7 +972,7 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
                     // Potvrzení dosavadní hodnoty nic nezapisuje.
                     match hovered.and_then(|index| self.options.get(index)) {
                         Some(option) if self.selected.as_ref() != Some(option) => {
-                            state.open = false;
+                            state.open.set(false);
                             shell.publish((self.on_select)(option.clone()));
                             shell.capture_event();
                         }
@@ -752,7 +999,7 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
         tree::State::new(SelectState {
             focus: Focus::new(&self.id),
             menu: menu::State::default(),
-            open: false,
+            open: Cell::new(false),
             hovered: None,
             epoch: self.epoch,
             status: None,
@@ -762,7 +1009,7 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
     fn diff(&self, tree: &mut widget::Tree) {
         let state = tree.state.downcast_mut::<SelectState>();
         if state.focus.retarget(&self.id) || state.epoch != self.epoch {
-            state.open = false;
+            state.open.set(false);
             state.epoch = self.epoch;
         }
     }
@@ -806,8 +1053,7 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
         operation: &mut dyn Operation,
     ) {
         let state = tree.state.downcast_mut::<SelectState>();
-        operation.custom(Some(&self.id), layout.bounds(), &mut StopMark);
-        operation.focusable(Some(&self.id), layout.bounds(), &mut state.focus);
+        state.focus.report(true, layout.bounds(), operation);
     }
 
     fn update(
@@ -825,10 +1071,8 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
         let over = cursor.is_over(layout.bounds());
         if pressed(event) {
             state.focus.press(over, true, shell);
-            // Klik na položku si vzal seznam; sem dojde jen klik mimo něj.
-            if state.open {
-                Self::close(state, shell);
-            } else if over {
+            // S otevřenou nabídkou sem klik nedojde, vezme si ho [`Dismiss`].
+            if over {
                 self.open(state, shell);
             }
         } else if let Event::Keyboard(keyboard::Event::KeyPressed {
@@ -841,10 +1085,11 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             && !shell.is_event_captured()
             && plain(*modifiers)
         {
+            state.focus.show(key, true, shell);
             self.key(state, key, *repeat, shell);
         }
         // Fokus má stejný rámeček jako otevřená nabídka a textové pole.
-        let status = if state.open || state.focus.focused {
+        let status = if state.open.get() || (state.focus.focused && state.focus.visible) {
             pick_list::Status::Opened { is_hovered: over }
         } else if over {
             pick_list::Status::Hovered
@@ -884,7 +1129,7 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
     ) {
         let state = tree.state.downcast_ref::<SelectState>();
         let status = match state.status {
-            _ if state.open || state.focus.focused => {
+            _ if state.open.get() || (state.focus.focused && state.focus.visible) => {
                 pick_list::Status::Opened { is_hovered: false }
             }
             Some(status) => status,
@@ -938,18 +1183,18 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
         let state = tree.state.downcast_mut::<SelectState>();
-        if !state.open {
+        if !state.open.get() {
             return None;
         }
         let bounds = layout.bounds();
         let on_select = &self.on_select;
-        let open = &mut state.open;
+        let open = &state.open;
         let menu = menu::Menu::new(
             &mut state.menu,
             &self.options,
             &mut state.hovered,
             move |option| {
-                *open = false;
+                open.set(false);
                 on_select(option)
             },
             None,
@@ -959,12 +1204,87 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
         .padding(self.padding)
         .font(self.font)
         .text_size(self.size);
-        Some(menu.overlay(
+        let menu = menu.overlay(
             layout.position() + translation,
             *viewport,
             bounds.height,
             Length::Shrink,
-        ))
+        );
+        Some(overlay::Element::new(Box::new(Dismiss { menu, open })))
+    }
+}
+
+/// Otevřená nabídka. Klik mimo ni ji jen zavře: prvek pod ukazatelem ho nedostane, aby zavření
+/// nabídky nic nepřepnulo.
+struct Dismiss<'a> {
+    menu: overlay::Element<'a, Message, iced::Theme, iced::Renderer>,
+    open: &'a Cell<bool>,
+}
+
+impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Dismiss<'_> {
+    fn layout(&mut self, renderer: &iced::Renderer, bounds: Size) -> layout::Node {
+        self.menu.as_overlay_mut().layout(renderer, bounds)
+    }
+
+    fn draw(
+        &self,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+    ) {
+        self.menu
+            .as_overlay()
+            .draw(renderer, theme, style, layout, cursor);
+    }
+
+    fn operate(
+        &mut self,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.menu
+            .as_overlay_mut()
+            .operate(layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+    ) {
+        self.menu
+            .as_overlay_mut()
+            .update(event, layout, cursor, renderer, clipboard, shell);
+        if !pressed(event) || shell.is_event_captured() {
+            return;
+        }
+        if !cursor.is_over(layout.bounds()) {
+            self.open.set(false);
+            shell.publish(Message::Settings(SettingsMessage::Menu(false)));
+        }
+        shell.capture_event();
+    }
+
+    fn mouse_interaction(
+        &self,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        self.menu
+            .as_overlay()
+            .mouse_interaction(layout, cursor, renderer)
+    }
+
+    fn index(&self) -> f32 {
+        self.menu.as_overlay().index()
     }
 }
 
@@ -986,12 +1306,26 @@ pub(super) struct DialogFocus {
     /// Posuvná plocha, do které vede následující průchod, a ta, ve které průchod je.
     ahead: Option<Scroller>,
     scroller: Option<Scroller>,
-    /// Následující prvek s fokusem je zastávka, ne textové pole.
-    mark: bool,
-    /// Prvky dialogu, které už průchod viděl: id a jestli je to zastávka.
-    seen: Vec<(Option<Id>, bool)>,
+    /// Následující prvek s fokusem je zastávka, ne textové pole; `true` = zastaví se na ní Tab.
+    mark: Option<bool>,
+    /// Prvky dialogu, které už průchod viděl.
+    seen: Vec<Seen>,
     focused: Option<usize>,
     reveal: Option<(Id, f32)>,
+    /// Fokus se přesouvá bez rámečku (naposled se klikalo myší).
+    quiet: bool,
+}
+
+/// Prvek dialogu, který může mít fokus.
+#[derive(Debug)]
+struct Seen {
+    id: Option<Id>,
+    /// Zastávka; `false` = textové pole.
+    stop: bool,
+    /// Zastaví se na něm Tab?
+    step: bool,
+    /// Je na stránce, ne v navigaci ani v hlavičce?
+    body: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1008,8 +1342,8 @@ enum Pass {
     Keep,
     /// O jeden prvek dál, s `true` zpět.
     Step(bool),
-    /// Na daný prvek, je-li v dialogu.
-    Go(Id),
+    /// Na daný prvek, je-li v dialogu; s `page` jinak na první prvek stránky.
+    Go { id: Option<Id>, page: bool },
     /// Nemá-li fokus nic, vrátit ho prvku `at`, jinak nejbližšímu z pořadí `order`.
     Restore { at: Id, order: Vec<Id> },
     /// Dát klávesnici prvku s tímto pořadím.
@@ -1025,11 +1359,18 @@ impl DialogFocus {
             inside: false,
             ahead: None,
             scroller: None,
-            mark: false,
+            mark: None,
             seen: Vec::new(),
             focused: None,
             reveal: None,
+            quiet: false,
         }
+    }
+
+    /// Přesun nevyvolala klávesnice: zastávka dostane fokus bez rámečku.
+    pub(super) fn quiet(mut self, quiet: bool) -> Self {
+        self.quiet = quiet;
+        self
     }
 
     pub(super) fn keep() -> Self {
@@ -1047,7 +1388,18 @@ impl DialogFocus {
     }
 
     pub(super) fn go(id: Id) -> Self {
-        Self::new(dialog_id(), Pass::Go(id))
+        Self::new(
+            dialog_id(),
+            Pass::Go {
+                id: Some(id),
+                page: false,
+            },
+        )
+    }
+
+    /// Na prvek stránky `id`; když tam není (nebo `None`), na první prvek stránky.
+    pub(super) fn enter(id: Option<Id>) -> Self {
+        Self::new(dialog_id(), Pass::Go { id, page: true })
     }
 
     pub(super) fn restore(at: Id, order: Vec<Id>) -> Self {
@@ -1057,30 +1409,37 @@ impl DialogFocus {
     fn position(&self, id: &Id) -> Option<usize> {
         self.seen
             .iter()
-            .position(|(seen, _)| seen.as_ref() == Some(id))
+            .position(|seen| seen.id.as_ref() == Some(id))
     }
 
     /// Kam klávesnici dát podle toho, co první průchod viděl.
     fn target(&self) -> Option<usize> {
         let count = self.seen.len();
-        if count == 0 {
-            return None;
-        }
+        let steps = |index: &usize| self.seen.get(*index).is_some_and(|seen| seen.step);
         match &self.pass {
             Pass::Keep | Pass::Move(_) => None,
-            Pass::Step(back) => Some(match (self.focused, back) {
-                (Some(index), false) => (index + 1) % count,
-                (Some(index), true) => (index + count - 1) % count,
-                (None, false) => 0,
-                (None, true) => count - 1,
+            Pass::Step(false) => {
+                let from = self.focused.map_or(0, |index| index + 1);
+                (from..count).chain(0..from).find(steps)
+            }
+            Pass::Step(true) => {
+                let from = self.focused.unwrap_or(count);
+                (0..from).rev().chain((from..count).rev()).find(steps)
+            }
+            Pass::Go { id, page } => id.as_ref().and_then(|id| self.position(id)).or_else(|| {
+                self.seen
+                    .iter()
+                    .position(|seen| *page && seen.body && seen.step)
             }),
-            Pass::Go(id) => self.position(id),
             Pass::Restore { .. } if self.focused.is_some() => None,
+            // Původní prvek i zašedlý, náhradní jen takový, na kterém se dá něco dělat.
             Pass::Restore { at, order } => self.position(at).or_else(|| {
                 let old = order.iter().position(|id| id == at)?;
                 let after = order[old + 1..].iter();
                 let before = order[..old].iter().rev();
-                after.chain(before).find_map(|id| self.position(id))
+                after
+                    .chain(before)
+                    .find_map(|id| self.position(id).filter(steps))
             }),
         }
     }
@@ -1089,19 +1448,30 @@ impl DialogFocus {
     fn reveal(&self, bounds: Rectangle) -> Option<(Id, f32)> {
         let scroller = self.scroller.as_ref()?;
         let id = scroller.id.clone()?;
-        let view = scroller.bounds;
-        let top = bounds.y - scroller.offset - REVEAL_MARGIN;
-        let bottom = bounds.y + bounds.height - scroller.offset + REVEAL_MARGIN;
-        let moved = if top < view.y || bottom - top > view.height {
-            scroller.offset + top - view.y
-        } else if bottom > view.y + view.height {
-            scroller.offset + bottom - view.y - view.height
-        } else {
-            return None;
-        };
-        let moved = moved.clamp(0.0, (scroller.content - view.height).max(0.0));
-        ((moved - scroller.offset).abs() > 0.5).then_some((id, moved))
+        let moved = nearest_offset(scroller.bounds, scroller.content, scroller.offset, bounds)?;
+        Some((id, moved))
     }
+}
+
+/// Nejmenší posun plochy `view` s obsahem vysokým `content`, po kterém je prvek `target` celý
+/// vidět i s okrajem; `None` = už je. Prvek vyšší než plocha začne u jejího horního okraje.
+pub(super) fn nearest_offset(
+    view: Rectangle,
+    content: f32,
+    offset: f32,
+    target: Rectangle,
+) -> Option<f32> {
+    let top = target.y - offset - REVEAL_MARGIN;
+    let bottom = target.y + target.height - offset + REVEAL_MARGIN;
+    let moved = if top < view.y || bottom - top > view.height {
+        offset + top - view.y
+    } else if bottom > view.y + view.height {
+        offset + bottom - view.y - view.height
+    } else {
+        return None;
+    };
+    let moved = moved.clamp(0.0, (content - view.height).max(0.0));
+    ((moved - offset).abs() > 0.5).then_some(moved)
 }
 
 impl<T: From<FocusReport> + 'static> Operation<T> for DialogFocus {
@@ -1138,11 +1508,14 @@ impl<T: From<FocusReport> + 'static> Operation<T> for DialogFocus {
     }
 
     fn custom(&mut self, _id: Option<&Id>, _bounds: Rectangle, state: &mut dyn std::any::Any) {
-        self.mark = state.is::<StopMark>();
+        self.mark = state.downcast_mut::<StopMark>().map(|mark| {
+            mark.quiet = self.quiet;
+            mark.step
+        });
     }
 
     fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn Focusable) {
-        let stop = std::mem::take(&mut self.mark);
+        let mark = self.mark.take();
         if !self.inside {
             if state.is_focused() {
                 state.unfocus();
@@ -1150,7 +1523,15 @@ impl<T: From<FocusReport> + 'static> Operation<T> for DialogFocus {
             return;
         }
         let index = self.seen.len();
-        self.seen.push((id.cloned(), stop));
+        self.seen.push(Seen {
+            id: id.cloned(),
+            stop: mark.is_some(),
+            step: mark.unwrap_or(true),
+            body: self
+                .scroller
+                .as_ref()
+                .is_some_and(|scroller| scroller.id == Some(settings_body_id())),
+        });
         match self.pass {
             Pass::Move(target) if target == index => {
                 state.focus();
@@ -1166,9 +1547,9 @@ impl<T: From<FocusReport> + 'static> Operation<T> for DialogFocus {
     fn finish(&self) -> Outcome<T> {
         if !matches!(self.pass, Pass::Move(_)) {
             return match self.target() {
-                Some(target) => {
-                    Outcome::Chain(Box::new(Self::new(self.dialog.clone(), Pass::Move(target))))
-                }
+                Some(target) => Outcome::Chain(Box::new(
+                    Self::new(self.dialog.clone(), Pass::Move(target)).quiet(self.quiet),
+                )),
                 None => Outcome::None,
             };
         }
@@ -1177,9 +1558,13 @@ impl<T: From<FocusReport> + 'static> Operation<T> for DialogFocus {
             at: self
                 .focused
                 .and_then(|index| self.seen.get(index))
-                .filter(|(_, stop)| *stop)
-                .and_then(|(id, _)| id.clone()),
-            order: self.seen.iter().filter_map(|(id, _)| id.clone()).collect(),
+                .filter(|seen| seen.stop)
+                .and_then(|seen| seen.id.clone()),
+            order: self
+                .seen
+                .iter()
+                .filter_map(|seen| seen.id.clone())
+                .collect(),
         });
         match (&self.reveal, report) {
             (Some((id, offset)), report) => Outcome::Chain(Box::new(Reveal {
@@ -1274,7 +1659,20 @@ impl Samar {
         tip: String,
     ) -> Element<'a, Message> {
         let link = self.with_tip(self.link_small(label, active, message.clone()), tip);
-        self.stop(id, link, Some(message))
+        self.stop_text(id, link, Some(message))
+    }
+
+    /// [`Self::stop`] pro prvek, který je jen text bez okraje.
+    pub(super) fn stop_text<'a>(
+        &self,
+        id: Id,
+        content: impl Into<Element<'a, Message>>,
+        message: Option<Message>,
+    ) -> Element<'a, Message> {
+        self.bare_stop(id, content)
+            .on_activate(message)
+            .airy(RING_GAP, 5.0)
+            .into()
     }
 
     /// Je otevřený dotaz nad Nastavením? Dotaz na neuložené údaje dobíhá i po jeho zavření.
@@ -1284,14 +1682,15 @@ impl Samar {
         })
     }
 
-    /// Tab a šipky do stran v dotazu nad Nastavením krouží mezi jeho tlačítky.
+    /// Tab a šipky do stran v dotazu krouží mezi jeho tlačítky.
     pub(super) fn settings_prompt_key(
         &self,
         key: &Key,
         modifiers: Modifiers,
         handled: bool,
     ) -> Option<Task<Message>> {
-        if !self.prompt_over_settings() || self.overlay.is_some() || !plain(modifiers) {
+        let asking = self.prompt.as_ref().is_some_and(|p| p.enter().is_some());
+        if !(asking || self.prompt_over_settings()) || self.overlay.is_some() || !plain(modifiers) {
             return None;
         }
         let back = match key {
@@ -1303,15 +1702,12 @@ impl Samar {
         Some(widget::operate(DialogFocus::step_in_prompt(back)))
     }
 
-    /// Tlačítko dotazu nad Nastavením; dotaz jinde se nemění.
+    /// Tlačítko dotazu v kruhu fokusu.
     pub(crate) fn prompt_stop<'a>(
         &self,
         content: Element<'a, Message>,
         message: Message,
     ) -> Element<'a, Message> {
-        if !self.prompt_over_settings() {
-            return content;
-        }
         let id = Id::from(format!("settings-prompt-{message:?}"));
         self.bare_stop(id, content)
             .on_activate(Some(message))

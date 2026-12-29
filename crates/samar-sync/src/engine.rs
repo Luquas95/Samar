@@ -383,6 +383,16 @@ pub fn is_first_run(root: &Path, remote_id: &str) -> bool {
     state.remote != remote_id || state.files.is_empty()
 }
 
+/// Kdy naposledy skončila synchronizace vaultu s tímto úložištěm (`None` = ještě žádná).
+pub fn last_run(root: &Path, remote_id: &str) -> Option<std::time::SystemTime> {
+    if is_first_run(root, remote_id) {
+        return None;
+    }
+    fs::metadata(root.join(STATE_DIR).join(STATE_FILE))
+        .and_then(|meta| meta.modified())
+        .ok()
+}
+
 struct Run<'a> {
     root: &'a Path,
     remote: &'a dyn Remote,
@@ -1445,6 +1455,7 @@ mod tests {
         let remote = Fake::default();
         remote.set("b.md", b"B");
         assert!(is_first_run(dir.path(), "server-A"));
+        assert!(last_run(dir.path(), "server-A").is_none());
         let report = sync(
             dir.path(),
             &remote,

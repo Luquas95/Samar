@@ -95,6 +95,23 @@ pub struct UiState {
     pub zoom: f32,
     /// Taby a rozdělení editoru podle cesty vaultu (UX-01).
     pub layouts: std::collections::BTreeMap<String, VaultLayout>,
+    /// Kdy naposledy odpověděl server WebDAV, podle cesty vaultu.
+    pub servers: std::collections::BTreeMap<String, ServerContact>,
+}
+
+/// Poslední úspěšné spojení vaultu se serverem. Platí jen pro uloženou adresu a uživatele;
+/// heslo tu není. Do `sync.toml` nepatří: není to nastavení, jen stav.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerContact {
+    pub url: String,
+    pub user: String,
+    /// Úspěšné ověření připojení (sekundy od roku 1970).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verified: Option<i64>,
+    /// Úspěšná synchronizace (sekundy od roku 1970).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synced: Option<i64>,
 }
 
 impl Default for UiState {
@@ -102,6 +119,7 @@ impl Default for UiState {
         Self {
             zoom: 1.0,
             layouts: std::collections::BTreeMap::new(),
+            servers: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -173,10 +191,20 @@ mod tests {
                 focus_second: true,
             },
         );
+        state.servers.insert(
+            "/home/user/Žluťoučký vault".to_owned(),
+            ServerContact {
+                url: "https://dav.example.com/poznamky".to_owned(),
+                user: "user".to_owned(),
+                verified: Some(1_797_000_000),
+                synced: None,
+            },
+        );
         state.save(&file).unwrap();
         let loaded = UiState::load(&file);
         assert!((loaded.zoom - 1.3).abs() < 1e-6);
         assert_eq!(loaded.layouts, state.layouts);
+        assert_eq!(loaded.servers, state.servers);
         fs::write(&file, "zoom = \"velký\"").unwrap();
         assert_eq!(UiState::load(&file), UiState::default());
     }

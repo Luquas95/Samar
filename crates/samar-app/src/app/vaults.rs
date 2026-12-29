@@ -15,12 +15,12 @@ use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 use samar_core::sync_connections::MAX_SYNC_INTERVAL;
 
-use super::focus_ring::stop_id;
+use super::focus_ring::{Inert, stop_id};
 use super::keyring::SecretState;
 use super::settings::{
     After, Scope, ScrollTarget, SettingsMessage, SettingsWindow, VAULTS, field_id, focus_id,
 };
-use super::settings_view::{NumberField, OPTION_CONTROL, step_of};
+use super::settings_view::{NumberField, OPTION_CONTROL, control_line, step_of};
 use super::sync::Consent;
 use super::sync_connections::{
     FormError, FormField, SaveDone, SaveError, SyncConnectionInfo, SyncConnectionState, SyncForm,
@@ -299,6 +299,12 @@ impl Samar {
                 path,
             })
             .collect();
+        self.sync_contacts_refresh(cards.iter().filter_map(|card| match &card.connection {
+            SyncConnectionState::Own(info) | SyncConnectionState::Inherited(info) => {
+                Some((card.path.as_path(), info))
+            }
+            SyncConnectionState::Disconnected | SyncConnectionState::Broken(_) => None,
+        }));
         let shared = self.sync_legacy_available();
         if let Some(window) = &mut self.settings {
             let page = &mut window.vaults;
@@ -439,6 +445,10 @@ impl Samar {
         {
             return;
         }
+        // Stejný dotaz jako u Esc: rozepsané údaje se nezahodí mlčky.
+        if matches!(message, VaultsMessage::Cancel) && self.ask_unsaved(After::CloseForm) {
+            return;
+        }
         let Some(window) = &mut self.settings else {
             return;
         };
@@ -494,7 +504,7 @@ impl Samar {
                 match self.sync_test(&vault, Some(&fields)) {
                     // Zjevná chyba je známá hned.
                     Ok(()) => self.vault_tested(),
-                    Err(error) => self.vault_form_error(error),
+                    Err(error) => self.vault_form_error(error, "test"),
                 }
             }
             VaultsMessage::Save => self.save_vault_form(None),
@@ -523,12 +533,16 @@ impl Samar {
         }
     }
 
-    /// Ukáže chybu ve formuláři: u jejího pole, nebo na konci, a pole dostane klávesnici.
-    fn vault_form_error(&mut self, error: FormError) {
+    /// Ukáže chybu ve formuláři: u jejího pole, které dostane klávesnici, nebo na konci; pak ji má
+    /// tlačítko `button`, které akci spustilo.
+    fn vault_form_error(&mut self, error: FormError, button: &str) {
         if let Some(window) = &mut self.settings
             && let Some(form) = &mut window.vaults.form
         {
-            window.vaults.focus = error.field.map(|field| field_id(field_key(field)));
+            window.vaults.focus = Some(error.field.map_or_else(
+                || stop_id("form", button),
+                |field| field_id(field_key(field)),
+            ));
             form.error = Some(error);
             // Chyba může být mimo viditelnou část okna.
             window.scroll = Some(ScrollTarget::Focus);
@@ -545,7 +559,8 @@ impl Samar {
             })
     }
 
-    /// Ověření připojení skončilo: posune se k výsledku a chybné pole dostane klávesnici.
+    /// Ověření připojení skončilo: posune se k výsledku a chybné pole dostane klávesnici. Bez
+    /// chybného pole zůstane, kde byla (tlačítko ověření je po dobu běhu jen zašedlé).
     pub(super) fn vault_tested(&mut self) {
         self.check_ring();
         let Some(field) = self
@@ -585,7 +600,7 @@ impl Samar {
             }
         }
         if let Err(error) = result {
-            self.vault_form_error(error);
+            self.vault_form_error(error, "save");
         }
     }
 
@@ -653,7 +668,7 @@ impl Samar {
                 .as_ref()
                 .is_some_and(|form| form.vault == vault)
             {
-                self.vault_form_error(error);
+                self.vault_form_error(error, "save");
                 return;
             }
         }
@@ -683,6 +698,8 @@ impl Samar {
             Ok(()) => {
                 if let Some(window) = &mut self.settings {
                     window.vaults.form.take_if(|form| form.vault == vault);
+                    // „Připojit WebDAV…“ téhož vaultu; do konce odpojování je zašedlé.
+                    window.vaults.focus_card(vault);
                 }
                 self.vault_note(vault, None, false);
             }
@@ -750,8 +767,7 @@ impl Samar {
         if let Some(note) = &page.note
             && !page.cards.iter().any(|card| card.path == note.vault)
         {
-            let color = if note.bad { c.error } else { c.accent };
-            body = body.push(self.small(note.text.clone(), color));
+            body = body.push(self.outcome_line(note.text.clone(), note.bad));
         }
         if page.cards.is_empty() {
             body = body.push(self.small(
@@ -819,6 +835,8 @@ impl Samar {
         let disconnecting = self.sync_disconnecting(&card.path);
         info = info.push(if disconnecting {
             self.long_text(DISCONNECTING.to_owned(), c.muted)
+        } else if matches!(card.connection, SyncConnectionState::Broken(_)) {
+            self.outcome_line(state, true)
         } else {
             self.long_text(state, color)
         });
@@ -844,10 +862,9 @@ impl Samar {
             && connected
             && last.as_ref().is_none_or(|(_, failed)| *failed)
         {
-            let verified = self.sync_verified(&card.path, own).map_or_else(
-                || "Uloženo, zatím neověřeno".to_owned(),
-                |at| format!("Ověřeno {at}"),
-            );
+            let verified = self
+                .sync_verified(&card.path, own)
+                .unwrap_or_else(|| "Uloženo, zatím neověřeno".to_owned());
             info = info.push(self.small(verified, c.muted));
         }
         if card.open && connected {
@@ -872,12 +889,15 @@ impl Samar {
                 );
             }
             if let Some((status, failed)) = last {
-                info = info.push(self.long_text(status, if failed { c.error } else { c.muted }));
+                info = info.push(if failed {
+                    self.outcome_line(status, true)
+                } else {
+                    self.long_text(status, c.muted)
+                });
             }
         }
         if let Some(note) = page.note.as_ref().filter(|note| note.vault == card.path) {
-            let color = if note.bad { c.error } else { c.accent };
-            info = info.push(self.long_text(note.text.clone(), color));
+            info = info.push(self.outcome_line(note.text.clone(), note.bad));
         }
         // Formulář svůj stav ukazuje sám; převzetí společného připojení ho nemá.
         let form_open = page.form.as_ref().is_some_and(|f| f.vault == card.path);
@@ -898,7 +918,11 @@ impl Samar {
             SecretState::Checking(_) | SecretState::Saved => c.muted,
             SecretState::Plain | SecretState::Missing | SecretState::Unknown(_) => c.warning,
         };
-        self.long_text(format!("{label}: {}", state.text()), color)
+        let line = self.long_text(format!("{label}: {}", state.text()), color);
+        match state.detail() {
+            Some(detail) => self.with_tip(line, format!("Podrobnosti: {detail}")),
+            None => line,
+        }
     }
 
     /// Akce karty: jedna hlavní zvýrazněná, běžná tlačítka a stranou tlumené odkazy, které něco
@@ -1050,7 +1074,7 @@ impl Samar {
             }
             look
         });
-        self.stop(id, self.with_tip(link, tip.to_owned()), message)
+        self.stop_text(id, self.with_tip(link, tip.to_owned()), message)
     }
 
     /// Řádky formuláře připojení.
@@ -1061,16 +1085,27 @@ impl Samar {
         let error = self.form_error(form);
         let invalid = |field: FormField| error.as_ref().is_some_and(|e| e.field == Some(field));
         let switch = |on: bool, label: &'static str, change: fn(bool) -> FormEdit| {
+            let look = self.switch_style();
+            let look = if busy {
+                look.unavailable(style::color(c.border))
+            } else {
+                look
+            };
+            let mut switch = Switch::new(on, look, self.look.short());
+            if !busy {
+                switch = switch.on_toggle(move |on| edit(change(on)));
+            }
             let switch = self.with_tip(
-                Switch::new(on, self.switch_style(), self.look.short())
-                    .on_toggle(move |on| edit(change(on))),
+                switch,
                 format!("{} „{label}“", if on { "Vypnout" } else { "Zapnout" }),
             );
-            self.stop(
+            let switch = self.stop(
                 stop_id("form", label),
                 switch,
                 (!busy).then(|| edit(change(!on))),
-            )
+            );
+            let line = Length::Fixed(control_line(self.theme.font.size));
+            container(switch).center_y(line).into()
         };
         let mut lines = vec![
             (
@@ -1156,7 +1191,7 @@ impl Samar {
         }
         let max = i64::from(MAX_SYNC_INTERVAL);
         lines.push((
-            "Synchronizovat každých … minut",
+            "Synchronizovat každých",
             "0 = jen ručně",
             c.muted,
             Some(FormField::Interval),
@@ -1172,7 +1207,7 @@ impl Samar {
                 on_step: |delta| edit(FormEdit::IntervalStep(delta)),
                 enabled: !busy,
                 invalid: invalid(FormField::Interval),
-                unit: None,
+                unit: samar_settings::display_unit("sync.interval"),
             }),
         ));
         lines.push((
@@ -1199,7 +1234,7 @@ impl Samar {
                             .max_width(FIELD_WIDTH)
                     });
                 let line = self.vault_form_line((label, hint, color), control, error, wide);
-                self.card_line(line, false, 10.0)
+                self.card_line(line, false, 6.0)
             })
             .collect();
         // Značka pro posun obsahu k výsledku ověření nebo obecné chybě.
@@ -1229,15 +1264,17 @@ impl Samar {
                 .color(style::color(self.theme.colors.heading)),
             self.small(hint.to_owned(), hint_color),
         ]
-        .spacing(3);
+        .spacing(3)
+        // Název je na střed výšky prvku; chyba pod prvkem řádkem nepohne.
+        .padding([
+            ((control_line(self.theme.font.size) - self.theme.font.size * 1.3) / 2.0).max(0.0),
+            0.0,
+        ]);
         // Značka pro kontrolu bublin, stejná jako u voleb.
         let control = container(control).id(iced::widget::Id::new(OPTION_CONTROL));
         let control = column![control].push(error).spacing(4);
         if wide {
-            row![info.width(Length::Fill), control]
-                .spacing(16)
-                .align_y(Alignment::Center)
-                .into()
+            row![info.width(Length::Fill), control].spacing(16).into()
         } else {
             column![info, control].spacing(8).into()
         }
@@ -1250,7 +1287,7 @@ impl Samar {
             .detail
             .as_ref()
             .map(|detail| self.long_text(format!("Podrobnosti: {detail}"), c.muted));
-        column![self.long_text(error.text.clone(), c.error)]
+        column![self.outcome_line(error.text.clone(), true)]
             .push(detail)
             .spacing(3)
             .into()
@@ -1286,7 +1323,7 @@ impl Samar {
                     style::field(&theme, status)
                 }
             });
-        self.with_tip(field, tip.to_owned())
+        self.with_tip(Inert::new(field, busy), tip.to_owned())
     }
 
     /// Konec formuláře: výsledek ověření, obecná chyba a tlačítka.
@@ -1305,7 +1342,7 @@ impl Samar {
             Some(SyncTestState::Done(outcome)) => outcome
                 .verdict()
                 .ok()
-                .map(|text| self.long_text(text.to_owned(), c.accent)),
+                .map(|text| self.outcome_line(text.to_owned(), false)),
             None => None,
         };
         let error = error.map(|error| self.form_error_text(error));

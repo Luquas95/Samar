@@ -5,12 +5,13 @@
 //! z `config.toml` vaultu se ignoruje, takže cizí vault nemůže posílat soubory na vlastní server
 //! (ADR 0038). Hesla si z klíčenky čte až běh na pozadí ([`run`]). Vlastní synchronizace je v crate `samar-sync`.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use iced::Task;
+use samar_core::ServerContact;
 use samar_core::sync_connections::real_vault_path;
 use samar_sync::crypto::Cipher;
 use samar_sync::engine::{self, Options, Report};
@@ -19,7 +20,7 @@ use samar_sync::webdav::WebDav;
 
 use super::keyring::KEYRING_POLL;
 use super::sync_connections::{
-    Connection, Effective, NOT_CONNECTED, SaveRun, SyncForm, TestRun, Verified,
+    Connection, Effective, Login, NOT_CONNECTED, SaveRun, SyncForm, TestRun,
 };
 use super::{Message, Prompt, Samar, modules};
 
@@ -35,7 +36,7 @@ const IDLE_POLL: Duration = Duration::from_secs(30);
 #[derive(Debug)]
 struct Running {
     root: PathBuf,
-    url: String,
+    login: Login,
     outcome: Outcome,
 }
 
@@ -62,8 +63,9 @@ pub(crate) struct SyncState {
     pub(super) test: Option<TestRun>,
     /// Připojení, které se právě ukládá.
     pub(super) save: Option<SaveRun>,
-    /// Připojení ověřená v tomto běhu aplikace (podle skutečné cesty vaultu).
-    pub(super) verified: HashMap<PathBuf, Verified>,
+    /// Poslední úspěšná spojení se servery podle skutečné cesty vaultu; ukládají se do
+    /// `ui-state.toml`.
+    pub(super) contacts: BTreeMap<String, ServerContact>,
     /// Připojení, které čeká na souhlas s čitelným heslem v `sync.toml`.
     pub(super) consent: Option<Consent>,
 }
@@ -263,7 +265,7 @@ impl Samar {
                 running: self.sync.running.take(),
                 test: self.sync.test.take(),
                 save: self.sync.save.take(),
-                verified: std::mem::take(&mut self.sync.verified),
+                contacts: std::mem::take(&mut self.sync.contacts),
                 consent: self.sync.consent.take(),
                 ..SyncState::default()
             };
@@ -376,7 +378,11 @@ impl Samar {
             Some(note) if workspace.is_dirty(&self.editor) => vec![note.relative().to_owned()],
             _ => Vec::new(),
         };
-        let (run_root, url) = (root.clone(), connection.url.clone());
+        let run_root = root.clone();
+        let login = Login {
+            url: connection.url.clone(),
+            user: connection.user.clone(),
+        };
         let job = Job {
             root,
             connection,
@@ -398,7 +404,7 @@ impl Samar {
             Ok(_) => {
                 self.sync.running = Some(Running {
                     root: run_root,
-                    url,
+                    login,
                     outcome,
                 });
             }
@@ -422,10 +428,17 @@ impl Samar {
     fn sync_run_poll(&mut self, now: Instant) {
         if let Some(run) = &self.sync.running {
             let current = Some(&run.root) == self.sync.root.as_ref()
-                && Some(&run.url) == self.sync.url.as_ref();
+                && Some(&run.login.url) == self.sync.url.as_ref();
             let finished = run.outcome.lock().ok().and_then(|mut slot| slot.take());
             if let Some((dry_run, manual, result)) = finished {
-                self.sync.running = None;
+                if let Some(run) = self.sync.running.take()
+                    && let Ok(report) = &result
+                {
+                    // Plán ani běh s chybami u souborů není hotová synchronizace, server ale
+                    // přihlášení přijal.
+                    let synced = !dry_run && report.errors.is_empty();
+                    self.sync_contacted(&run.root, &run.login, synced);
+                }
                 if !current {
                     return;
                 }
@@ -514,6 +527,31 @@ mod tests {
             });
         })
         .unwrap();
+    }
+
+    #[test]
+    fn enter_runs_the_first_plan_but_never_deletes() {
+        let mut app = app();
+        let enter = |app: &mut Samar, first, deletes: Vec<String>| {
+            app.prompt = Some(Prompt::ConfirmSync {
+                first,
+                lines: vec!["plán".to_owned()],
+                deletes,
+            });
+            let _ = app.update(Message::KeyPressed {
+                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
+                modifiers: iced::keyboard::Modifiers::empty(),
+                handled: false,
+            });
+            assert!(app.prompt.is_none());
+        };
+        enter(&mut app, false, vec!["a.md".to_owned()]);
+        assert!(app.sync.confirmed.is_empty() && !app.sync.first_approved);
+        assert_eq!(app.sync.declined, ["a.md"]);
+        enter(&mut app, true, vec!["a.md".to_owned()]);
+        assert!(!app.sync.first_approved);
+        enter(&mut app, true, Vec::new());
+        assert!(app.sync.first_approved);
     }
 
     #[test]
@@ -684,7 +722,10 @@ mod tests {
         // Běh vaultu A skončí nanečisto až po přepnutí na B: žádný dialog ani stav.
         let run = |app: &Samar| Running {
             root: app.sync.root.clone().unwrap(),
-            url: app.sync.url.clone().unwrap(),
+            login: Login {
+                url: app.sync.url.clone().unwrap(),
+                user: "user".to_owned(),
+            },
             outcome: Arc::new(Mutex::new(Some((true, true, Ok(Report::default()))))),
         };
         app.sync.running = Some(run(&app));
@@ -727,7 +768,10 @@ mod tests {
         assert_eq!(app.sync_tick(), None, "bez intervalu a běhu se netiká");
         app.sync.running = Some(Running {
             root: dir.path().to_owned(),
-            url: String::new(),
+            login: Login {
+                url: String::new(),
+                user: String::new(),
+            },
             outcome: Arc::new(Mutex::new(None)),
         });
         assert_eq!(app.sync_tick(), Some(RUNNING_POLL));

@@ -284,7 +284,10 @@ impl Samar {
         width: f32,
         dismiss: Message,
     ) -> Element<'a, Message> {
-        let panel = self.modal_panel(body, width);
+        // Tab v dotazu krouží jen mezi jeho tlačítky, stejně jako nad Nastavením.
+        let panel = self
+            .modal_panel(body, width)
+            .id(super::focus_ring::prompt_dialog_id());
         mouse_area(
             container(mouse_area(panel).on_press(Message::Noop))
                 .width(Length::Fill)

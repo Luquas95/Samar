@@ -22,6 +22,18 @@ impl Response {
             .find(|(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
     }
+
+    /// Je z odpovědi poznat, kde končí (délka, bloky, nebo stav bez těla)? Jinak ji ukončuje až
+    /// zavření spojení a po resetu může být zkrácená.
+    fn has_known_end(&self) -> bool {
+        matches!(self.status, 204 | 304)
+            || self
+                .header("content-length")
+                .is_some_and(|v| v.parse::<usize>().is_ok())
+            || self
+                .header("transfer-encoding")
+                .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"))
+    }
 }
 
 struct Target<'a> {
@@ -127,31 +139,68 @@ pub fn request(
 
     let mut raw = Vec::new();
     let limit = (max_body as u64).saturating_add(64 * 1024);
-    let exchange = |stream: &mut dyn ReadWrite, raw: &mut Vec<u8>| -> Result<(), String> {
-        stream
-            .write_all(head.as_bytes())
-            .map_err(|e| e.to_string())?;
-        stream.write_all(body).map_err(|e| e.to_string())?;
-        stream.flush().map_err(|e| e.to_string())?;
-        match stream.take_read(limit, raw) {
-            Ok(()) => Ok(()),
-            // Server zavřel TLS bez close_notify: data už přišla.
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(()),
-            Err(e) => Err(format!("Odpověď nejde přečíst: {e}")),
-        }
+    // Krátké tělo jde ven spolu s hlavičkou, aby server neodpověděl dřív, než dorazí.
+    let mut first = head.into_bytes();
+    let rest = if body.len() <= SMALL_BODY {
+        first.extend_from_slice(body);
+        &[][..]
+    } else {
+        body
     };
-    if target.https {
+    // Vrátí chybu spojení, při které mohla odpověď přesto dorazit celá.
+    let exchange =
+        |stream: &mut dyn ReadWrite, raw: &mut Vec<u8>| -> Result<Option<String>, String> {
+            let sent = stream
+                .write_all(&first)
+                .and_then(|()| stream.write_all(rest))
+                .and_then(|()| stream.flush());
+            let cut = match sent {
+                Ok(()) => None,
+                Err(e) if is_cut(&e) => Some(e.to_string()),
+                Err(e) => return Err(e.to_string()),
+            };
+            match stream.take_read(limit, raw) {
+                Ok(()) => Ok(cut),
+                // Server zavřel TLS bez close_notify: data už přišla.
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(cut),
+                Err(e) if is_cut(&e) => Ok(Some(
+                    cut.unwrap_or_else(|| format!("Odpověď nejde přečíst: {e}")),
+                )),
+                Err(e) => Err(cut.unwrap_or_else(|| format!("Odpověď nejde přečíst: {e}"))),
+            }
+        };
+    let cut = if target.https {
         let name = rustls::pki_types::ServerName::try_from(target.host.to_owned())
             .map_err(|_| "Neplatný název serveru pro TLS.".to_owned())?;
         let connection =
             rustls::ClientConnection::new(tls_config()?, name).map_err(|e| e.to_string())?;
         let mut stream = rustls::StreamOwned::new(connection, tcp);
-        exchange(&mut stream, &mut raw)?;
+        exchange(&mut stream, &mut raw)?
     } else {
         let mut stream = tcp;
-        exchange(&mut stream, &mut raw)?;
+        exchange(&mut stream, &mut raw)?
+    };
+    match cut {
+        None => parse_response(&raw, max_body),
+        // Server, který odpoví bez přečtení celého těla a hned zavře, spojení resetuje. Odpověď
+        // přitom už dorazila; platí ale jen tehdy, když je z ní poznat, že je celá.
+        Some(error) => match parse_response(&raw, max_body) {
+            Ok(response) if response.has_known_end() => Ok(response),
+            _ => Err(error),
+        },
     }
-    parse_response(&raw, max_body)
+}
+
+/// Největší tělo, které se posílá jedním zápisem s hlavičkou.
+const SMALL_BODY: usize = 64 * 1024;
+
+/// Druhá strana spojení zavřela (reset, nebo zápis do zavřeného spojení).
+fn is_cut(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+    matches!(
+        error.kind(),
+        BrokenPipe | ConnectionAborted | ConnectionReset
+    )
 }
 
 trait ReadWrite: Write {
@@ -305,6 +354,54 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// Server, který přečte jen hlavičky, odpoví `answer` a zavře s nepřečteným tělem (reset).
+    fn hasty_server(answer: &'static [u8], times: usize) -> std::net::SocketAddr {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
+        let address = listener.local_addr().expect("adresa");
+        std::thread::spawn(move || {
+            for _ in 0..times {
+                let (mut stream, _) = listener.accept().expect("spojení");
+                let mut byte = [0u8; 1];
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n > 0) {
+                    head.push(byte[0]);
+                }
+                let _ = stream.write_all(answer);
+            }
+        });
+        address
+    }
+
+    #[test]
+    fn an_answer_followed_by_a_reset_is_still_read() {
+        let timeout = Duration::from_secs(5);
+        let send = |address: std::net::SocketAddr, body: &[u8]| {
+            let url = format!("http://{address}/chybi");
+            request("PROPFIND", &url, &[], body, 1024, timeout)
+        };
+        let missing = b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\nnic\n";
+        // Krátké tělo i tělo, které se do jednoho zápisu nevejde.
+        for body in [vec![b'x'; 200], vec![b'x'; 4 * 1024 * 1024]] {
+            let address = hasty_server(missing, 20);
+            for round in 0..20 {
+                let response = send(address, &body);
+                assert_eq!(
+                    response.as_ref().map(|r| r.status),
+                    Ok(404),
+                    "{} B, pokus {round}: {response:?}",
+                    body.len()
+                );
+            }
+        }
+        // Bez známé délky nejde poznat, že je odpověď celá; zkrácená se neuzná nikdy.
+        for unsure in [
+            &b"HTTP/1.1 200 OK\r\n\r\ncast"[..],
+            &b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\ncast"[..],
+        ] {
+            assert!(send(hasty_server(unsure, 1), &[b'x'; 200]).is_err());
+        }
     }
 
     #[test]

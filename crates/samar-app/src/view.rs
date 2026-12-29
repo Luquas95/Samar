@@ -14,6 +14,16 @@ use crate::style;
 use crate::tabs::Tabs;
 use crate::workspace::{Problem, Resolution, SplitDirection};
 
+/// Tlačítko dotazu: popisek, bublina a zpráva.
+type PromptButton<'a> = (&'a str, &'static str, Message);
+
+/// „Zrušit“ v dotazech.
+const CANCEL: PromptButton<'static> = (
+    "Zrušit",
+    "Zavřít dotaz, nic se nestane (Esc)",
+    Message::PromptCancel,
+);
+
 /// Cesta pro zobrazení: domovská složka jako `~`.
 pub(crate) fn tilde(path: &std::path::Path) -> String {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
@@ -89,20 +99,6 @@ impl Samar {
         .width(Length::Fill)
         .on_press(message)
         .style(move |_, status| style::flat_button(&theme, active, status))
-        .into()
-    }
-
-    /// Hlavní tlačítko dialogu, které potvrzuje i Enter: orámované, popisek s „(Enter)“.
-    pub(crate) fn primary<'a>(&self, label: &str, message: Message) -> Element<'a, Message> {
-        let theme = self.theme.clone();
-        button(
-            text(format!("{label} (Enter)"))
-                .font(self.ui_font.font)
-                .size(self.theme.font.size),
-        )
-        .padding([2, 8])
-        .on_press(message)
-        .style(move |_, status| style::primary_button(&theme, status))
         .into()
     }
 
@@ -474,10 +470,9 @@ impl Samar {
                         .on_input(Message::PromptInput)
                         .on_submit(Message::PromptSubmit),
                 );
-                body = body.push(row![
-                    self.link("OK".into(), true, Message::PromptSubmit),
-                    self.link("Zrušit".into(), false, Message::PromptCancel),
-                ]);
+                body = body.push(
+                    self.prompt_buttons([("OK", "Potvrdit název", Message::PromptSubmit), CANCEL]),
+                );
             }
             Prompt::ConfirmClose => {
                 body = body.push(self.label(
@@ -489,10 +484,18 @@ impl Samar {
                      spuštění ho Samar nabídne k obnově.",
                     colors.fg,
                 ));
-                body = body.push(row![
-                    self.link("Zavřít".into(), true, Message::PromptSubmit),
-                    self.link("Zpět k poznámce".into(), false, Message::PromptCancel),
-                ]);
+                body = body.push(self.prompt_buttons([
+                    (
+                        "Zpět k poznámce",
+                        "Nechat aplikaci otevřenou",
+                        Message::PromptCancel,
+                    ),
+                    (
+                        "Zavřít",
+                        "Zavřít aplikaci; neuložený text zůstane v záchranné kopii",
+                        Message::PromptSubmit,
+                    ),
+                ]));
             }
             Prompt::Rescue { path, more } => {
                 body = body.push(self.label("Obnovit neuložený text?", colors.fg));
@@ -502,19 +505,23 @@ impl Samar {
                     line.push_str(&format!(" Dalších záchranných kopií: {more}."));
                 }
                 body = body.push(self.label(line, colors.fg));
-                body = body.push(
-                    row![
-                        self.primary("Obnovit", Message::PromptSubmit),
-                        self.link(
-                            "Zahodit (zůstane v historii)".into(),
-                            false,
-                            Message::RescueDiscard(path.clone())
-                        ),
-                        self.link("Později".into(), false, Message::PromptCancel),
-                    ]
-                    .spacing(12)
-                    .align_y(iced::Alignment::Center),
-                );
+                body = body.push(self.prompt_buttons([
+                    (
+                        "Obnovit",
+                        "Otevřít poznámku s neuloženým textem",
+                        Message::PromptSubmit,
+                    ),
+                    (
+                        "Zahodit (zůstane v historii)",
+                        "Záchrannou kopii přesunout do historie verzí",
+                        Message::RescueDiscard(path.clone()),
+                    ),
+                    (
+                        "Později",
+                        "Zeptat se znovu při dalším otevření vaultu (Esc)",
+                        Message::PromptCancel,
+                    ),
+                ]));
             }
             Prompt::ConfirmSync {
                 first,
@@ -531,23 +538,21 @@ impl Samar {
                     let color = if *first { colors.muted } else { colors.warning };
                     body = body.push(self.label(line.clone(), color));
                 }
-                let confirm = if *first {
-                    "Synchronizovat"
-                } else if deletes.is_empty() {
-                    "OK"
+                let confirm = if deletes.is_empty() {
+                    ("Synchronizovat", "Provést synchronizaci podle plánu")
                 } else {
-                    "Smazat a synchronizovat"
+                    (
+                        "Smazat a synchronizovat",
+                        "Provést synchronizaci i s uvedeným mazáním",
+                    )
                 };
-                body = body.push(row![
-                    self.prompt_stop(
-                        self.link(confirm.into(), true, Message::PromptSubmit),
-                        Message::PromptSubmit
-                    ),
-                    self.prompt_stop(
-                        self.link("Zrušit".into(), false, Message::PromptCancel),
-                        Message::PromptCancel
-                    ),
-                ]);
+                let confirm = (confirm.0, confirm.1, Message::PromptSubmit);
+                // Mazání Enter nepotvrdí: hlavní tlačítko je pak „Zrušit“.
+                body = body.push(self.prompt_buttons(if prompt.enter() == Some(true) {
+                    [confirm, CANCEL]
+                } else {
+                    [CANCEL, confirm]
+                }));
             }
             Prompt::ConfirmTrash { path, unlisted } => {
                 if self.deletes_directly() {
@@ -569,14 +574,11 @@ impl Samar {
                         colors.warning,
                     ));
                 }
-                body = body.push(
-                    row![
-                        self.primary("Smazat", Message::PromptSubmit),
-                        self.link("Zrušit".into(), false, Message::PromptCancel),
-                    ]
-                    .spacing(12)
-                    .align_y(iced::Alignment::Center),
-                );
+                body =
+                    body.push(self.prompt_buttons([
+                        ("Smazat", "Smazat položku", Message::PromptSubmit),
+                        CANCEL,
+                    ]));
             }
             Prompt::ConfirmModuleOff {
                 name, dependents, ..
@@ -589,20 +591,14 @@ impl Samar {
                     ),
                     colors.warning,
                 ));
-                body = body.push(
-                    row![
-                        self.prompt_stop(
-                            self.primary("Vypnout", Message::PromptSubmit),
-                            Message::PromptSubmit
-                        ),
-                        self.prompt_stop(
-                            self.link("Zrušit".into(), false, Message::PromptCancel),
-                            Message::PromptCancel
-                        ),
-                    ]
-                    .spacing(12)
-                    .align_y(iced::Alignment::Center),
-                );
+                body = body.push(self.prompt_buttons([
+                    (
+                        "Vypnout",
+                        "Vypnout modul i ty, které na něm závisí",
+                        Message::PromptSubmit,
+                    ),
+                    CANCEL,
+                ]));
             }
             Prompt::PlainPassword { .. } => {
                 body = body.push(self.label("Uložit heslo čitelně do souboru?", colors.heading));
@@ -612,86 +608,43 @@ impl Samar {
                      kdo se k souboru dostane. Až klíčenka bude dostupná, heslo se do ní přesune.",
                     colors.warning,
                 ));
-                body = body.push(
-                    row![
-                        self.prompt_stop(
-                            self.vault_button(
-                                "Neukládat (Enter)",
-                                "Vrátit se k formuláři; nic se neuloží".to_owned(),
-                                true,
-                                Some(Message::PromptCancel),
-                            ),
-                            Message::PromptCancel
-                        ),
-                        self.prompt_stop(
-                            self.vault_button(
-                                "Uložit čitelně",
-                                "Uložit připojení i s čitelným heslem do sync.toml".to_owned(),
-                                false,
-                                Some(Message::PromptSubmit),
-                            ),
-                            Message::PromptSubmit
-                        ),
-                    ]
-                    .spacing(12)
-                    .align_y(iced::Alignment::Center),
-                );
+                body = body.push(self.prompt_buttons([
+                    (
+                        "Neukládat",
+                        "Vrátit se k formuláři; nic se neuloží",
+                        Message::PromptCancel,
+                    ),
+                    (
+                        "Uložit čitelně",
+                        "Uložit připojení i s čitelným heslem do sync.toml",
+                        Message::PromptSubmit,
+                    ),
+                ]));
             }
             Prompt::UnsavedSettings { what, .. } => {
                 let (title, detail) = what.question();
                 body = body.push(self.label(title, colors.heading));
                 body = body.push(self.label(detail, colors.muted));
-                body = body.push(
-                    row![
-                        self.prompt_stop(
-                            self.vault_button(
-                                "Uložit (Enter)",
-                                "Uložit změny a pokračovat".to_owned(),
-                                true,
-                                Some(Message::PromptSubmit),
-                            ),
-                            Message::PromptSubmit
-                        ),
-                        self.prompt_stop(
-                            self.vault_button(
-                                "Zahodit",
-                                "Zahodit neuložené změny a pokračovat".to_owned(),
-                                false,
-                                Some(what.discard()),
-                            ),
-                            what.discard()
-                        ),
-                        self.prompt_stop(
-                            self.vault_button(
-                                "Zpět k úpravám",
-                                "Nechat údaje rozepsané (Esc)".to_owned(),
-                                false,
-                                Some(Message::PromptCancel),
-                            ),
-                            Message::PromptCancel
-                        ),
-                    ]
-                    .spacing(12)
-                    .align_y(iced::Alignment::Center),
-                );
+                body = body.push(self.prompt_buttons([
+                    ("Uložit", "Uložit změny a pokračovat", Message::PromptSubmit),
+                    (
+                        "Zahodit",
+                        "Zahodit neuložené změny a pokračovat",
+                        what.discard(),
+                    ),
+                    (
+                        "Zpět k úpravám",
+                        "Nechat údaje rozepsané (Esc)",
+                        Message::PromptCancel,
+                    ),
+                ]));
             }
             Prompt::ConfirmForgetVault { .. } | Prompt::ConfirmDisconnect { .. } => {
                 if let Some((question, detail, confirm)) = Self::vault_question(prompt) {
                     body = body.push(self.label(question, colors.fg));
                     body = body.push(self.label(detail, colors.muted));
                     body = body.push(
-                        row![
-                            self.prompt_stop(
-                                self.primary(confirm, Message::PromptSubmit),
-                                Message::PromptSubmit
-                            ),
-                            self.prompt_stop(
-                                self.link("Zrušit".into(), false, Message::PromptCancel),
-                                Message::PromptCancel
-                            ),
-                        ]
-                        .spacing(12)
-                        .align_y(iced::Alignment::Center),
+                        self.prompt_buttons([(confirm, detail, Message::PromptSubmit), CANCEL]),
                     );
                 }
             }
@@ -701,14 +654,10 @@ impl Samar {
                 for line in lines {
                     body = body.push(self.label(line.clone(), colors.fg));
                 }
-                body = body.push(
-                    row![
-                        self.primary("Provést", Message::PromptSubmit),
-                        self.link("Zrušit".into(), false, Message::PromptCancel),
-                    ]
-                    .spacing(12)
-                    .align_y(iced::Alignment::Center),
-                );
+                body = body.push(self.prompt_buttons([
+                    ("Provést", "Provést uvedené změny", Message::PromptSubmit),
+                    CANCEL,
+                ]));
             }
             Prompt::Style { path } => {
                 body = body.push(self.label("Ikona", colors.muted));
@@ -753,6 +702,26 @@ impl Samar {
             return self.modal_over_settings(body, width, Message::PromptCancel);
         }
         self.modal(body, width, Message::PromptCancel)
+    }
+
+    /// Řada tlačítek dotazu, všude stejná: první je zvýrazněné a spustí ho i Enter
+    /// ([`Prompt::enter`]), mezi nimi se chodí tabulátorem a šipkami.
+    fn prompt_buttons<'a, const N: usize>(
+        &'a self,
+        buttons: [PromptButton<'a>; N],
+    ) -> Element<'a, Message> {
+        let mut line = row![].spacing(12).align_y(iced::Alignment::Center);
+        for (index, (label, tip, message)) in buttons.into_iter().enumerate() {
+            let main = index == 0;
+            let label = if main {
+                format!("{label} (Enter)")
+            } else {
+                label.to_owned()
+            };
+            let face = self.vault_button(&label, tip.to_owned(), main, Some(message.clone()));
+            line = line.push(self.prompt_stop(face, message));
+        }
+        line.wrap().vertical_spacing(8.0).into()
     }
 
     /// Malé tlačítko s jedním znakem (ikona nebo vzorek barvy).

@@ -59,7 +59,7 @@ impl ModuleGroup {
             Self::Writing => "Psaní a úpravy",
             Self::Panels => "Lišty a panely",
             Self::Blocks => "Bloky a skripty",
-            Self::Documents => "Kresby, dokumenty a graf",
+            Self::Documents => "Kresby a dokumenty",
             Self::Connections => "Propojení a přenos",
         }
     }

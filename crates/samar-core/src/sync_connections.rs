@@ -125,6 +125,19 @@ pub fn same_remote(a: &str, b: &str) -> bool {
     address(a) == address(b)
 }
 
+/// Leží jedna složka uvnitř druhé (stejný server, ne stejná složka)? Kořen serveru obsahuje vše.
+pub fn nested_remote(a: &str, b: &str) -> bool {
+    let ((host_a, a), (host_b, b)) = (address(a), address(b));
+    let inside = |outer: &str, inner: &str| {
+        inner != outer
+            && (outer.is_empty()
+                || inner
+                    .strip_prefix(outer)
+                    .is_some_and(|rest| rest.starts_with('/')))
+    };
+    host_a == host_b && (inside(a, b) || inside(b, a))
+}
+
 /// Vedou obě adresy na stejný server (na složce nezáleží)?
 pub fn same_server(a: &str, b: &str) -> bool {
     address(a).0 == address(b).0
@@ -215,6 +228,21 @@ impl SyncConnections {
             .iter()
             .enumerate()
             .find(|(i, c)| Some(*i) != own && !c.disconnected && same_remote(&c.url, url))
+            .map(|(_, c)| c.vault.as_path())
+    }
+
+    /// Jiný připojený vault stejného uživatele, jehož složka je uvnitř `url`, nebo ji obsahuje.
+    pub fn nested_with(&self, url: &str, user: &str, vault: &Path) -> Option<&Path> {
+        let own = self.position(vault);
+        self.connections
+            .iter()
+            .enumerate()
+            .find(|(i, c)| {
+                Some(*i) != own
+                    && !c.disconnected
+                    && c.user.trim() == user.trim()
+                    && nested_remote(&c.url, url)
+            })
             .map(|(_, c)| c.vault.as_path())
     }
 }
@@ -328,6 +356,38 @@ mod tests {
         assert_eq!(all.get(&vault).unwrap().interval, 5);
         assert!(all.remove(&other).is_some());
         assert!(all.get(&vault).is_none() && all.remove(&vault).is_none());
+    }
+
+    #[test]
+    fn a_folder_inside_or_around_another_vaults_folder_is_found() {
+        let mut all = SyncConnections::default();
+        let (a, b) = (Path::new("/mnt/a"), Path::new("/mnt/b"));
+        let mut own = connection(a, "https://dav.example.com/dav/osobni/");
+        own.user = "user".to_owned();
+        all.set(own);
+        for nested in [
+            "https://dav.example.com/dav",
+            "https://DAV.example.com:443/dav/",
+            "https://dav.example.com",
+            "https://dav.example.com/dav/osobni/denik",
+        ] {
+            assert_eq!(all.nested_with(nested, "user", b), Some(a), "{nested}");
+            assert_eq!(all.nested_with(nested, "jiny", b), None, "{nested}");
+            assert_eq!(all.nested_with(nested, "user", a), None, "{nested}");
+        }
+        for apart in [
+            "https://dav.example.com/dav/osobni",
+            "https://dav.example.com/dav/osobni2",
+            "https://dav.example.com/dav/pracovni",
+            "https://jiny.example.com/dav",
+        ] {
+            assert_eq!(all.nested_with(apart, "user", b), None, "{apart}");
+        }
+        all.edit(a, |c| c.disconnected = true);
+        assert_eq!(
+            all.nested_with("https://dav.example.com/dav", "user", b),
+            None
+        );
     }
 
     #[test]

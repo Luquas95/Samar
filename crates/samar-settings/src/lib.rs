@@ -363,14 +363,28 @@ const MINUTES: Unit = Unit {
     suffix: "min",
     step: None,
 };
+const PIXELS: Unit = Unit {
+    scale: 1,
+    suffix: "px",
+    step: None,
+};
+const MILLISECONDS: Unit = Unit {
+    scale: 1,
+    suffix: "ms",
+    step: None,
+};
 
 /// Zobrazovací jednotka volby `key`; `None` = holé číslo.
 pub fn display_unit(key: &str) -> Option<Unit> {
     match key {
         AUTOSAVE_DELAY => Some(SECONDS),
-        "history.interval" | "pomodoro.work" | "pomodoro.short-break" | "pomodoro.long-break" => {
-            Some(MINUTES)
-        }
+        "history.interval"
+        | "pomodoro.work"
+        | "pomodoro.short-break"
+        | "pomodoro.long-break"
+        | "sync.interval" => Some(MINUTES),
+        "editor.line-width" | "theme.font.size" | "reader.font-size" => Some(PIXELS),
+        TIP_DELAY | "links.preview-delay" => Some(MILLISECONDS),
         _ => None,
     }
 }
@@ -987,7 +1001,7 @@ fn link_preview_settings() -> Vec<Setting> {
     vec![Setting {
         key: "links.preview-delay",
         section: LINK_PREVIEW,
-        label: "Prodleva náhledu (ms)",
+        label: "Prodleva náhledu",
         description: "Jak dlouho držet myš nad odkazem, než se ukáže náhled.",
         kind: Kind::Int {
             min: 100,
@@ -1253,7 +1267,7 @@ mod tests {
     }
 
     #[test]
-    fn minutes_only_get_a_suffix() {
+    fn minutes_and_pixels_only_get_a_suffix() {
         let schema = full_schema();
         for key in [
             "history.interval",
@@ -1268,6 +1282,16 @@ mod tests {
             assert!(parse_input(setting, "2,5").is_err());
         }
         assert_eq!(display_unit("pomodoro.long-break-every"), None);
+        for (key, text) in [
+            ("editor.line-width", "13 px"),
+            ("theme.font.size", "13 px"),
+            ("reader.font-size", "13 px"),
+            ("links.preview-delay", "13 ms"),
+            (TIP_DELAY, "13 ms"),
+        ] {
+            assert!(schema.iter().any(|s| s.key == key), "{key}");
+            assert_eq!(display_unit(key).expect(key).text(13), text, "{key}");
+        }
     }
 
     #[test]

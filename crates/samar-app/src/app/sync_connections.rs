@@ -10,8 +10,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use samar_core::settings::{Layers, Value, read_table, write_value};
 use samar_core::sync_connections::{
-    MAX_SYNC_INTERVAL, SyncConnection, SyncConnections, real_vault_path, same_remote, same_server,
+    MAX_SYNC_INTERVAL, SyncConnection, SyncConnections, nested_remote, real_vault_path,
+    same_remote, same_server,
 };
+use samar_core::{ServerContact, UiState};
 use samar_sync::engine;
 use samar_sync::webdav::{Check, WebDav};
 
@@ -184,7 +186,10 @@ impl SyncTestOutcome {
             Self::MissingFolder => Ok(
                 "Přihlášení funguje, ale složka na serveru zatím není. Založí ji první synchronizace.",
             ),
-            Self::BadLogin => Err("Server odmítl uživatele nebo heslo.".to_owned().into()),
+            Self::BadLogin => Err(FormError::at(
+                FormField::Password,
+                "Server odmítl uživatele nebo heslo.",
+            )),
             Self::Unreachable(error) => Err(FormError {
                 field: None,
                 text: "Server neodpovídá. Zkontroluj adresu a připojení k síti.".to_owned(),
@@ -217,9 +222,9 @@ pub(super) struct TestRun {
 
 /// Adresa a uživatel, pro které výsledek ověření platí.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Login {
-    url: String,
-    user: String,
+pub(super) struct Login {
+    pub url: String,
+    pub user: String,
 }
 
 /// Heslo z formuláře; v ladicím výstupu není.
@@ -230,13 +235,6 @@ impl std::fmt::Debug for Typed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Typed")
     }
-}
-
-/// Úspěšné ověření uloženého připojení. Drží se jen v paměti, do ukončení aplikace.
-#[derive(Debug)]
-pub(super) struct Verified {
-    login: Login,
-    at: String,
 }
 
 /// Ukládání připojení na pozadí: klíčenka může čekat na odemčení.
@@ -803,6 +801,33 @@ impl Samar {
             return Some(other.to_owned());
         }
         let legacy = Connection::legacy(&files.0).filter(|c| same_remote(&c.url, url))?;
+        self.sync_inherited_by(vault, &legacy, all, files)
+    }
+
+    /// Jiný vault stejného uživatele, jehož složka na serveru je uvnitř `url`, nebo ji obsahuje.
+    fn sync_nested_owner(
+        &self,
+        vault: &Path,
+        (url, user): (&str, &str),
+        all: &SyncConnections,
+        files: &(PathBuf, PathBuf),
+    ) -> Option<PathBuf> {
+        if let Some(other) = all.nested_with(url, user, vault) {
+            return Some(other.to_owned());
+        }
+        let legacy = Connection::legacy(&files.0)
+            .filter(|c| c.user.trim() == user && nested_remote(&c.url, url))?;
+        self.sync_inherited_by(vault, &legacy, all, files)
+    }
+
+    /// Známý vault (jiný než `vault`), pro který platí společné připojení `legacy`.
+    fn sync_inherited_by(
+        &self,
+        vault: &Path,
+        legacy: &Connection,
+        all: &SyncConnections,
+        files: &(PathBuf, PathBuf),
+    ) -> Option<PathBuf> {
         let open = self.workspace.as_ref().map(|ws| ws.vault().root());
         self.recent
             .paths()
@@ -853,6 +878,15 @@ impl Samar {
                 FormField::Url,
                 format!(
                     "Tuhle složku na serveru už používá vault {}. Zvol jinou, jinak by se poznámky smíchaly.",
+                    vault_name(&other)
+                ),
+            ));
+        }
+        if let Some(other) = self.sync_nested_owner(&vault, (url, user), &all, &files) {
+            return Err(FormError::at(
+                FormField::Url,
+                format!(
+                    "Tahle složka na serveru je uvnitř složky vaultu {}, nebo ji obsahuje. Zvol složku vedle ní, jinak by se poznámky smíchaly.",
                     vault_name(&other)
                 ),
             ));
@@ -976,9 +1010,9 @@ impl Samar {
             test.vault == vault && test.login == login && test.typed == typed && test.passed()
         });
         if tested {
-            self.sync.verified.insert(vault, Verified::now(login));
+            self.sync_contacted(&vault, &login, false);
         } else if typed.is_some() {
-            self.sync.verified.remove(&vault);
+            self.sync_contact_forget(&vault);
         }
         let _ = self.sync_refresh();
         match plain {
@@ -990,15 +1024,111 @@ impl Samar {
         }
     }
 
-    /// Kdy se v tomto běhu aplikace naposledy ověřilo uložené připojení vaultu.
-    pub(super) fn sync_verified(&self, vault: &Path, info: &SyncConnectionInfo) -> Option<&str> {
-        let verified = self
+    /// Kdy server uložené připojení vaultu naposledy přijal: „Ověřeno …“, nebo „Poslední
+    /// synchronizace …“ (co bylo později). `None` = ještě nikdy.
+    pub(super) fn sync_verified(&self, vault: &Path, info: &SyncConnectionInfo) -> Option<String> {
+        let contact = self.sync.contacts.get(&contact_key(vault))?;
+        if contact.url != info.url || contact.user != info.user {
+            return None;
+        }
+        let (what, at) = match (contact.verified, contact.synced) {
+            (Some(verified), synced) if synced.is_none_or(|synced| synced < verified) => {
+                ("Ověřeno", verified)
+            }
+            (_, synced) => ("Poslední synchronizace", synced?),
+        };
+        let at = crate::clock::local(jiff::Timestamp::from_second(at).ok()?);
+        let format = if at.year() == crate::clock::today().year() {
+            "%-d. %-m. v %H:%M"
+        } else {
+            "%-d. %-m. %Y v %H:%M"
+        };
+        Some(format!("{what} {}", at.strftime(format)))
+    }
+
+    /// Doplní, co se o spojení vaultů se servery ví z minulých běhů aplikace.
+    fn sync_contacts_load(&mut self) {
+        if let Some(path) = &self.ui_state_path {
+            for (vault, contact) in UiState::load(path).servers {
+                self.sync.contacts.entry(vault).or_insert(contact);
+            }
+        }
+    }
+
+    /// Načte poslední spojení se servery. Vault synchronizovaný starší verzí, která si čas
+    /// nepamatovala, ho má podle stavu synchronizace ve vaultu.
+    pub(super) fn sync_contacts_refresh<'a>(
+        &mut self,
+        vaults: impl Iterator<Item = (&'a Path, &'a SyncConnectionInfo)>,
+    ) {
+        self.sync_contacts_load();
+        for (vault, info) in vaults {
+            if self.sync_verified(vault, info).is_some() {
+                continue;
+            }
+            let synced = engine::last_run(vault, &engine::remote_id(&info.url))
+                .and_then(|time| jiff::Timestamp::try_from(time).ok());
+            if let Some(synced) = synced {
+                self.sync.contacts.insert(
+                    contact_key(vault),
+                    ServerContact {
+                        url: info.url.clone(),
+                        user: info.user.clone(),
+                        verified: None,
+                        synced: Some(synced.as_second()),
+                    },
+                );
+            }
+        }
+    }
+
+    /// Server připojení vaultu právě přijal; `synced` = proběhla i synchronizace.
+    pub(super) fn sync_contacted(&mut self, vault: &Path, login: &Login, synced: bool) {
+        self.sync_contacts_load();
+        let key = contact_key(vault);
+        let mut contact = self
             .sync
-            .verified
-            .get(vault)
-            .or_else(|| self.sync.verified.get(&real_vault_path(vault)))?;
-        (verified.login.url == info.url && verified.login.user == info.user)
-            .then_some(verified.at.as_str())
+            .contacts
+            .remove(&key)
+            .filter(|known| known.url == login.url && known.user == login.user)
+            .unwrap_or_else(|| ServerContact {
+                url: login.url.clone(),
+                user: login.user.clone(),
+                ..ServerContact::default()
+            });
+        let now = Some(jiff::Timestamp::now().as_second());
+        if synced {
+            contact.synced = now;
+        } else {
+            contact.verified = now;
+        }
+        self.sync_contact_write(&key, Some(contact.clone()));
+        self.sync.contacts.insert(key, contact);
+    }
+
+    /// Dosavadní ověření už neplatí (jiné heslo, odpojení).
+    fn sync_contact_forget(&mut self, vault: &Path) {
+        let key = contact_key(vault);
+        self.sync.contacts.remove(&key);
+        self.sync_contact_write(&key, None);
+    }
+
+    /// Zapíše stav do `ui-state.toml` mimo vault. Je to jen údaj pro stránku Vaulty, nezdařený
+    /// zápis proto práci nepřeruší: po restartu se čas ukáže starší.
+    fn sync_contact_write(&self, key: &str, contact: Option<ServerContact>) {
+        let Some(path) = &self.ui_state_path else {
+            return;
+        };
+        let mut state = UiState::load(path);
+        let before = state.servers.get(key).cloned();
+        if before == contact {
+            return;
+        }
+        match contact {
+            Some(contact) => state.servers.insert(key.to_owned(), contact),
+            None => state.servers.remove(key),
+        };
+        let _ = state.save(path);
     }
 
     /// Uložení bez čekání na pozadí; bez klíčenky zapíše heslo do `sync.toml`.
@@ -1050,7 +1180,7 @@ impl Samar {
         if self.sync.test.as_ref().is_some_and(|t| t.vault == vault) {
             self.sync.test = None;
         }
-        self.sync.verified.remove(&vault);
+        self.sync_contact_forget(&vault);
         let _ = self.sync_refresh();
         let warning = |error: String| {
             format!("Vault je odpojený, ale jeho heslo mohlo zůstat v klíčence. {error}")
@@ -1192,19 +1322,11 @@ impl Samar {
             return false;
         };
         test.state = SyncTestState::Done(outcome);
-        // Heslo napsané ve formuláři ještě uložené není; to rozhodne až uložení.
-        if test.typed.is_none() {
-            if test.passed() {
-                let verified = Verified::now(test.login.clone());
-                self.sync.verified.insert(test.vault.clone(), verified);
-            } else if self
-                .sync
-                .verified
-                .get(&test.vault)
-                .is_some_and(|verified| verified.login == test.login)
-            {
-                self.sync.verified.remove(&test.vault);
-            }
+        // Heslo napsané ve formuláři ještě uložené není; to rozhodne až uložení. Neúspěch čas
+        // posledního úspěchu nemaže, chybu ukazuje formulář.
+        if test.typed.is_none() && test.passed() {
+            let (vault, login) = (test.vault.clone(), test.login.clone());
+            self.sync_contacted(&vault, &login, false);
         }
         true
     }
@@ -1216,15 +1338,9 @@ impl TestRun {
     }
 }
 
-impl Verified {
-    fn now(login: Login) -> Self {
-        Self {
-            login,
-            at: crate::clock::now()
-                .strftime("%-d. %-m. v %H:%M")
-                .to_string(),
-        }
-    }
+/// Klíč vaultu ve stavu aplikace: skutečná cesta jako text.
+fn contact_key(vault: &Path) -> String {
+    real_vault_path(vault).display().to_string()
 }
 
 /// Smaže všechna hesla vaultu, i z míst, která právě neplatí.
@@ -1272,7 +1388,7 @@ fn check(
 
 #[cfg(test)]
 #[cfg(unix)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::app::Message;
     use crate::app::keyring::tests::settle;
@@ -1808,6 +1924,79 @@ mod tests {
     }
 
     #[test]
+    fn the_last_contact_with_the_server_survives_a_restart() {
+        let tools = tempfile::tempdir().unwrap();
+        let _tool = secrets::tests::fake_tool(tools.path());
+        let place = Place::new("");
+        let vault = place.vault("projekty");
+        let state = place.dir.path().join("state/ui-state.toml");
+        let start = || {
+            let mut app = place.app();
+            app.ui_state_path = Some(state.clone());
+            app
+        };
+        // Co ukáže karta vaultu po otevření stránky.
+        let shown = |app: &mut Samar, vault: &Path| match app.sync_connection_of(vault) {
+            SyncConnectionState::Own(info) => {
+                app.sync_contacts_refresh([(vault, &info)].into_iter());
+                app.sync_verified(vault, &info)
+            }
+            other => panic!("{other:?}"),
+        };
+        let mut app = start();
+        app.sync_connect(&vault, &form("https://dav.example.com/projekty"))
+            .unwrap();
+        assert_eq!(shown(&mut app, &vault), None);
+        let login = Login {
+            url: "https://dav.example.com/projekty".to_owned(),
+            user: "user".to_owned(),
+        };
+        app.sync_contacted(&vault, &login, false);
+        let text = shown(&mut start(), &vault).unwrap();
+        assert!(text.starts_with("Ověřeno "), "{text}");
+        app.sync_contacted(&vault, &login, true);
+        let text = shown(&mut start(), &vault).unwrap();
+        assert!(text.starts_with("Poslední synchronizace "), "{text}");
+        let saved = fs::read_to_string(&state).unwrap();
+        assert!(!saved.contains("tajne-heslo"), "{saved}");
+        assert!(!fs::read_to_string(place.file()).unwrap().contains("synced"));
+        // Odpojení záznam smaže.
+        disconnect(&mut app, &vault);
+        assert!(!fs::read_to_string(&state).unwrap().contains("dav.example"));
+        // Vault synchronizovaný dřívější verzí pozná stránka podle stavu synchronizace.
+        let url = "https://dav.example.com/drivejsi";
+        let older = place.synced("drivejsi", url);
+        let mut app = start();
+        app.sync_connect(&older, &form(url)).unwrap();
+        let text = shown(&mut app, &older).unwrap();
+        assert!(text.starts_with("Poslední synchronizace "), "{text}");
+    }
+
+    #[test]
+    fn a_folder_nested_with_another_vault_is_rejected() {
+        let tools = tempfile::tempdir().unwrap();
+        let _tool = secrets::tests::fake_tool(tools.path());
+        let place = Place::new(LEGACY);
+        let (own, other) = (place.vault("osobni"), place.vault("dalsi"));
+        let inherited = place.synced("stary", LEGACY_URL);
+        let mut app = place.app();
+        app.recent.add(&inherited);
+        app.sync_connect(&own, &form("https://dav.example.com/dav/osobni"))
+            .unwrap();
+        for (url, name) in [
+            ("https://dav.example.com/dav", "osobni"),
+            ("https://dav.example.com/dav/osobni/denik", "osobni"),
+            ("https://dav.example.com/spolecne/a", "stary"),
+        ] {
+            let error = app.sync_save(&other, &form(url), false).unwrap_err();
+            assert_eq!(error.field, Some(FormField::Url), "{url}");
+            assert!(error.text.contains(name), "{url}: {}", error.text);
+        }
+        app.sync_connect(&other, &form("https://dav.example.com/dav/pracovni"))
+            .unwrap();
+    }
+
+    #[test]
     fn a_broken_file_stops_everything_and_is_kept() {
         let place = Place::new(LEGACY);
         let vault = place.synced("projekty", LEGACY_URL);
@@ -1834,7 +2023,7 @@ mod tests {
     }
 
     /// Server, který na jeden požadavek odpoví daným stavem.
-    fn answering(status: &'static str) -> String {
+    pub(crate) fn answering(status: &'static str) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/dav", listener.local_addr().unwrap());
         std::thread::spawn(move || {

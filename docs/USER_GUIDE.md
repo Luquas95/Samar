@@ -385,22 +385,22 @@ otevřený:
 
 1. U vaultu zvol „Připojit WebDAV…“ a vyplň adresu složky na serveru (např.
    `https://dav.example.com/poznamky`), uživatele (např. `user`) a heslo. Dva vaulty nemůžou
-   používat tutéž složku na serveru, poznámky by se smíchaly.
+   používat tutéž složku na serveru ani složku uvnitř té druhé, poznámky by se smíchaly.
 2. „Ověřit připojení“ zkusí přihlášení a řekne, co je špatně; na server nic nezapisuje. Složku,
    která na serveru ještě není, založí první synchronizace.
 3. „Uložit“ (nebo Enter) připojení uloží. Čeká-li klíčenka na odemčení, formulář ukazuje „Čekám na
-   klíčenku…“ a aplikace běží dál. „Zrušit“ formulář zavře beze změny. `Esc`, zavření Nastavení,
+   klíčenku…“ a aplikace běží dál. „Zrušit“ a `Esc` formulář zavřou. I ony, zavření Nastavení,
    otevření jiného vaultu i zavření celé aplikace se u změněného formuláře zeptají, jestli údaje
    uložit, zahodit, nebo se k nim vrátit.
 
-Chyba je pod polem, kterého se týká. Karta vaultu ukazuje, jestli je připojení ověřené: „Uloženo,
-zatím neověřeno“, nebo „Ověřeno“ s časem (platí do ukončení aplikace); u otevřeného vaultu i poslední
-synchronizaci. Ukazuje také, jestli je uložené heslo; dokud klíčenka neodpoví, stojí tam „Zjišťuji…“.
+Chyba je pod polem, kterého se týká. Karta vaultu ukazuje, kdy připojení naposledy fungovalo: „Ověřeno“
+nebo „Poslední synchronizace“ s časem (pamatuje se i po ukončení aplikace), jinak „Uloženo, zatím
+neověřeno“. Ukazuje také, jestli je uložené heslo; dokud klíčenka neodpoví, stojí tam „Zjišťuji…“.
 
 Další volby formuláře: **Povolit nešifrované http://** (jen pro server v důvěryhodné síti),
 **Šifrovat obsah souborů** heslem o aspoň 8 znacích (názvy souborů zůstanou vidět, všechna zařízení
 musí mít stejné heslo a při jeho ztrátě nejdou soubory na serveru přečíst), **Synchronizovat
-každých … minut** (0 = jen ručně) a **Přenášet i nastavení vaultu**.
+každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
 
 - **Spuštění:** „Synchronizovat teď“ u otevřeného vaultu, příkaz „Synchronizovat vault (WebDAV) teď“,
   nebo sama po nastavených minutách. Synchronizuje se jen otevřený vault se zapnutým modulem
@@ -435,17 +435,22 @@ každých … minut** (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   popis volby je v bublině.
   Vlevo jsou oddíly aplikace (Obecné, Vzhled, Editor, Soubory a odkazy, Vaulty, Zkratky, O aplikaci)
   a skupiny modulů: Úkoly a čas, Poznámky a šablony, Psaní a úpravy, Lišty a panely, Bloky
-  a skripty, Kresby, dokumenty a graf, Propojení a přenos. Ikona Moduly v levém panelu otevře
+  a skripty, Kresby a dokumenty, Propojení a přenos. Ikona Moduly v levém panelu otevře
   první skupinu.
-- **Nastavení bez myši:** `Tab` a `Shift+Tab` procházejí všechny ovládací prvky okna (oddíly vlevo,
-  hlavičku a stránku) a krouží jen v něm. Prvek na řadě má rámeček a odroluje se do pohledu.
-  Mezerník nebo `Enter` přepne přepínač, stiskne tlačítko nebo odkaz a rozbalí kartu modulu. Šipky
-  vlevo a vpravo mění možnost vedle sebe (i motiv a barvu), šipky nahoru a dolů číslo v poli
-  a v seznamu vlevo oddíl. Rozbalovací nabídku otevře `Enter`, mezerník nebo šipka dolů, šipky
-  vybírají, `Enter` potvrdí a `Esc` ji zavře beze změny. V dotazu nad Nastavením přechází mezi
-  tlačítky `Tab` i šipky vlevo a vpravo.
+- **Nastavení bez myši:** `Tab` a `Shift+Tab` procházejí ovládací prvky okna (seznam oddílů vlevo je
+  jedna zastávka, pak hlavička a stránka) a krouží jen v něm. Prvek na řadě má rámeček a odroluje se do
+  pohledu; po kliku myší se rámeček ukáže až s první klávesou. Mezerník nebo `Enter` přepne přepínač,
+  stiskne tlačítko nebo odkaz a rozbalí kartu modulu. Šipky vlevo a vpravo mění možnost vedle sebe
+  (i motiv a barvu), šipky nahoru a dolů číslo v poli a v seznamu vlevo oddíl, `Home` a `End` tam
+  přejdou na první a poslední. `Enter` v hledání otevře první výsledek a přejde na něj. Rozbalovací
+  nabídku otevře `Enter`, mezerník nebo šipka dolů, šipky vybírají, `Enter` potvrdí a `Esc` nebo klik
+  vedle ji zavře beze změny.
+- **Dotazy** (smazání, odpojení, neuložené změny a další): `Enter` spustí zvýrazněné tlačítko, `Esc`
+  dotaz zavře, mezi tlačítky přechází `Tab` i šipky vlevo a vpravo. Čitelné uložení hesla, zavření bez
+  uložení ani mazání při synchronizaci `Enter` nepotvrdí.
 - **Ukládání:** přepínače a výběry platí hned. Text a číslo se uloží Enterem, přechodem jinam nebo
-  zavřením Nastavení; neplatná hodnota se neuloží, Nastavení zůstane otevřené a ukáže u ní chybu.
+  zavřením Nastavení; neplatná hodnota se neuloží, Nastavení zůstane otevřené a ukáže u ní chybu
+  i s tím, že hodnotu je potřeba opravit nebo zahodit.
   Seznam (TOML) se ukládá tlačítkem: rozepsaný text zůstane i po přechodu na jinou stránku a při
   zavření Nastavení nebo celé aplikace, otevření jiného vaultu nebo změně „Platí pro“ se okno
   zeptá, co s ním. Hesla a tokeny jdou do systémové klíčenky; než je převezme, je pole zašedlé

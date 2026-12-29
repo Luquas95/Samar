@@ -27,7 +27,7 @@ use samar_core::settings::{
 };
 use samar_core::{ModuleGroup, Registry, Shortcut, Toggle, Vault, VaultConfig, fold_text};
 
-use super::focus_ring::{DialogFocus, FocusReport, Ring, neighbours, stop_id};
+use super::focus_ring::{DialogFocus, FocusReport, Ring, nearest_offset, neighbours, stop_id};
 use super::modules::{EXTENSIONS, ModuleToggle, NOTE_TOOLBAR, TASKS, TEMPLATES};
 use super::vaults::{KEYWORDS, VaultsMessage, VaultsPage};
 use super::{Message, Prompt, Samar, keys};
@@ -532,14 +532,18 @@ pub(crate) enum SettingsMessage {
     RingPressed(iced::widget::Id, bool),
     /// Fokus se přesunul klávesnicí nebo programem.
     RingMoved(FocusReport),
+    /// Klávesa po kliku ukázala rámeček fokusu.
+    RingShown,
 }
 
 /// Kam se má po překreslení posunout obsah.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ScrollTarget {
     Top,
-    /// Na řádek zvýrazněné volby nebo modulu.
+    /// Na řádek zvýrazněné volby nebo modulu, jen když není celý vidět, a co nejméně.
     Focus,
+    /// Totéž na jiné stránce: počítá se od jejího začátku.
+    Jump,
 }
 
 /// Poslední změna pole psaním: umí vrátit znak, který pole vložilo zároveň se zkratkou.
@@ -572,6 +576,8 @@ pub(crate) struct SettingsWindow {
     pub(super) recording: Option<&'static str>,
     /// Volba, modul nebo akce zvýrazněná po přechodu odjinud.
     pub(super) focus: Option<&'static str>,
+    /// Pole s neplatnou hodnotou, které zastavilo odchod nebo zavření; do opravy to vysvětluje.
+    pub(super) blocked: Option<&'static str>,
     /// Posun obsahu, provede se po překreslení.
     pub(super) scroll: Option<ScrollTarget>,
     /// Text seznamových voleb, jak je v souboru; jiný text v poli je rozepsaný.
@@ -594,6 +600,20 @@ pub(crate) struct SettingsWindow {
     pub(super) preview: Option<EditorState>,
     /// Písmo a velikost, se kterými náhled vznikl (při změně se postaví znovu).
     preview_font: Option<(iced::Font, f32)>,
+}
+
+impl SettingsWindow {
+    /// Pole `key` už nemá rozepsanou hodnotu ani chybu. Zastavilo-li odchod, přestane být
+    /// zvýrazněné.
+    fn settled(&mut self, key: &'static str) {
+        self.errors.remove(key);
+        self.drafts.remove(key);
+        self.key_drafts.remove(key);
+        if self.blocked == Some(key) {
+            self.blocked = None;
+            self.focus.take_if(|focus| *focus == key);
+        }
+    }
 }
 
 /// Co si Nastavení pamatuje do konce běhu aplikace.
@@ -903,7 +923,7 @@ impl Samar {
             return true;
         }
         if let Some(key) = self.flush_drafts(None) {
-            self.reveal(key);
+            self.refuse_leaving(key);
             return false;
         }
         if self.ask_unsaved(After::Close) || self.close_after_saving() {
@@ -937,6 +957,10 @@ impl Samar {
             return false;
         };
         match what {
+            // Formulář ovládaný klávesnicí je vidět a fokus se po dotazu vrátí, kde byl.
+            Unsaved::Connection
+                if self.vault_form_shown()
+                    && self.settings.as_ref().is_some_and(|w| w.ring.at.is_some()) => {}
             Unsaved::Connection => self.show_vault_form(),
             Unsaved::Block(key) => self.reveal(key),
         }
@@ -1042,10 +1066,11 @@ impl Samar {
             return None;
         }
         self.flush_drafts(None);
-        if let Some(window) = &mut self.settings
-            && std::mem::take(&mut window.menu_open)
-        {
-            window.menu_epoch = window.menu_epoch.wrapping_add(1);
+        if let Some(window) = &mut self.settings {
+            window.ring.quiet = false;
+            if std::mem::take(&mut window.menu_open) {
+                window.menu_epoch = window.menu_epoch.wrapping_add(1);
+            }
         }
         Some(iced::advanced::widget::operate(DialogFocus::step(
             modifiers.shift(),
@@ -1330,6 +1355,7 @@ impl Samar {
             (SettingsMessage::RingPressed(id, pressed), Some(window)) => {
                 if pressed {
                     window.ring.at = Some(id);
+                    window.ring.quiet = true;
                 } else if window.ring.at.as_ref() == Some(&id) {
                     window.ring.at = None;
                 }
@@ -1338,6 +1364,10 @@ impl Samar {
             (SettingsMessage::RingMoved(report), Some(window)) => {
                 window.ring.at = report.at;
                 window.ring.order = report.order;
+                return Task::none();
+            }
+            (SettingsMessage::RingShown, Some(window)) => {
+                window.ring.quiet = false;
                 return Task::none();
             }
             (message, _) => message,
@@ -1373,6 +1403,7 @@ impl Samar {
                 iced::widget::operation::AbsoluteOffset { x: 0.0, y: 0.0 },
             ),
             Some(ScrollTarget::Focus) => iced::advanced::widget::operate(ScrollToFocus::default()),
+            Some(ScrollTarget::Jump) => iced::advanced::widget::operate(ScrollToFocus::jump()),
         };
         // Pod dialogem se psát nedá; prvek si klávesnici vezme, až se dialog zavře.
         let prompt = self.prompt.is_some();
@@ -1398,13 +1429,17 @@ impl Samar {
             window.vaults.take_focus()
         };
         let next = window.ring.next.take();
+        let enter = std::mem::take(&mut window.ring.enter);
+        let quiet = window.ring.quiet;
         let check = std::mem::take(&mut window.ring.check);
         let focus = match (target.or(next), &window.ring.at) {
-            (Some(id), _) => iced::advanced::widget::operate(DialogFocus::go(id)),
-            (None, Some(at)) if check => iced::advanced::widget::operate(DialogFocus::restore(
-                at.clone(),
-                window.ring.order.clone(),
-            )),
+            (id, _) if enter => {
+                iced::advanced::widget::operate(DialogFocus::enter(id).quiet(quiet))
+            }
+            (Some(id), _) => iced::advanced::widget::operate(DialogFocus::go(id).quiet(quiet)),
+            (None, Some(at)) if check => iced::advanced::widget::operate(
+                DialogFocus::restore(at.clone(), window.ring.order.clone()).quiet(quiet),
+            ),
             _ => Task::none(),
         };
         Task::batch([scroll, focus])
@@ -1455,16 +1490,17 @@ impl Samar {
         let Some(window) = &mut self.settings else {
             return;
         };
+        let moved = window.section != page || !window.search.trim().is_empty();
         window.section = page;
         window.search.clear();
         window.focus = module;
         window.recording = None;
         window.menu_open = false;
         window.nav_open = false;
-        window.scroll = Some(if module.is_some() {
-            ScrollTarget::Focus
-        } else {
-            ScrollTarget::Top
+        window.scroll = Some(match module {
+            Some(_) if moved => ScrollTarget::Jump,
+            Some(_) => ScrollTarget::Focus,
+            None => ScrollTarget::Top,
         });
         self.settings_memory.section = page;
         if let Some(module) = module {
@@ -1479,16 +1515,39 @@ impl Samar {
         }
     }
 
+    /// Zastávka modulu: hlavička, když jde rozbalit, jinak jeho přepínač.
+    fn module_stop(&self, id: &'static str) -> iced::widget::Id {
+        let opens = self.shown_modules().is_enabled(id) && self.module_has_settings(id);
+        stop_id(if opens { "module" } else { "switch" }, id)
+    }
+
     /// Po otevření oddílu klávesnicí přejde fokus na jeho položku v navigaci, u modulu na jeho
     /// hlavičku.
     fn follow_section(&mut self, section: &'static str) {
-        let module = self.modules.manifest(section).is_some();
+        let module = self
+            .modules
+            .manifest(section)
+            .map(|manifest| self.module_stop(manifest.id));
         if let Some(window) = &mut self.settings {
-            window.ring.follow(if module {
-                stop_id("module", section)
-            } else {
-                stop_id("nav", window.section)
-            });
+            let id = module.unwrap_or_else(|| stop_id("nav", window.section));
+            window.ring.follow(id);
+        }
+    }
+
+    /// Skok z pole hledání: fokus dostane nalezený prvek `id`, jinak první prvek stránky.
+    fn enter_page(&mut self, id: Option<iced::widget::Id>) {
+        if let Some(window) = &mut self.settings {
+            window.ring.next = id;
+            window.ring.enter = true;
+            window.ring.quiet = false;
+        }
+    }
+
+    /// Odejít od neplatné hodnoty pole `key` nejde: ukáže ho i s chybou a vysvětlením.
+    fn refuse_leaving(&mut self, key: &'static str) {
+        self.reveal(key);
+        if let Some(window) = &mut self.settings {
+            window.blocked = Some(key);
         }
     }
 
@@ -1510,11 +1569,21 @@ impl Samar {
         let Some(section) = section else {
             return;
         };
+        let page = self.page_of(section);
+        let moved = self
+            .settings
+            .as_ref()
+            .is_some_and(|w| Some(w.section) != page || !w.search.trim().is_empty());
         self.go_to_section(section);
         if let Some(window) = &mut self.settings {
             window.focus = Some(key);
-            window.scroll = Some(ScrollTarget::Focus);
-            window.ring.follow(field_id(key));
+            window.scroll = Some(if moved {
+                ScrollTarget::Jump
+            } else {
+                ScrollTarget::Focus
+            });
+            // I z textového pole (hledání, chybná hodnota), které si fokus drží samo.
+            window.ring.next = Some(field_id(key));
         }
     }
 
@@ -1580,9 +1649,7 @@ impl Samar {
     /// Zahodí rozepsanou hodnotu pole i s chybou.
     fn discard(&mut self, key: &'static str) {
         if let Some(window) = &mut self.settings {
-            window.drafts.remove(key);
-            window.key_drafts.remove(key);
-            window.errors.remove(key);
+            window.settled(key);
         }
     }
 
@@ -1765,9 +1832,7 @@ impl Samar {
         match result {
             Ok(()) => {
                 if let Some(window) = &mut self.settings {
-                    window.errors.remove(key);
-                    window.drafts.remove(key);
-                    window.key_drafts.remove(key);
+                    window.settled(key);
                 }
                 // Zápis do jiného vaultu běžící aplikaci nemění.
                 if matches!(scope, Scope::Other(_)) {
@@ -1805,8 +1870,7 @@ impl Samar {
         match result {
             Ok(file) => {
                 if let Some(window) = &mut self.settings {
-                    window.errors.remove(key);
-                    window.drafts.remove(key);
+                    window.settled(key);
                 }
                 if matches!(scope, Scope::Other(_)) {
                     return;
@@ -1911,7 +1975,7 @@ impl Samar {
                     | SettingsMessage::Vaults(VaultsMessage::Show(..))
             );
             if leaving {
-                self.reveal(invalid);
+                self.refuse_leaving(invalid);
                 return;
             }
         }
@@ -1929,7 +1993,8 @@ impl Samar {
             // Vyřizuje `settings_update`.
             SettingsMessage::DiscardUnsaved
             | SettingsMessage::RingPressed(..)
-            | SettingsMessage::RingMoved(_) => {}
+            | SettingsMessage::RingMoved(_)
+            | SettingsMessage::RingShown => {}
             SettingsMessage::Section(section) => {
                 self.go_to_section(section);
                 self.follow_section(section);
@@ -1953,14 +2018,30 @@ impl Samar {
                 };
                 match group.items.first() {
                     Some((rank, hit)) if group.page_rank.is_none_or(|page| *rank <= page) => {
-                        match hit {
-                            Hit::Module(id) => self.go_to_section(id),
-                            Hit::Setting(setting) => self.reveal(setting.key),
-                            Hit::Block(block) => self.reveal(block.key),
-                            Hit::Key(action) => self.reveal(action),
-                        }
+                        let id = match hit {
+                            Hit::Module(id) => {
+                                self.go_to_section(id);
+                                self.module_stop(id)
+                            }
+                            Hit::Setting(setting) => {
+                                self.reveal(setting.key);
+                                field_id(setting.key)
+                            }
+                            Hit::Block(block) => {
+                                self.reveal(block.key);
+                                field_id(block.key)
+                            }
+                            Hit::Key(action) => {
+                                self.reveal(action);
+                                field_id(action)
+                            }
+                        };
+                        self.enter_page(Some(id));
                     }
-                    _ => self.go_to_section(group.page),
+                    _ => {
+                        self.go_to_section(group.page);
+                        self.enter_page(None);
+                    }
                 }
             }
             SettingsMessage::Goto(key) => self.reveal(key),
@@ -2498,7 +2579,7 @@ impl Samar {
             "Nahrát zkratku stiskem: Esc zruší, Backspace akci odpojí".to_owned(),
         );
         // Při nahrávání patří každý stisk zkratce, ne odkazu.
-        let record = container(self.stop(
+        let record = container(self.stop_text(
             stop_id("record", action),
             record,
             (!recording).then(|| msg(SettingsMessage::KeyRecord(action))),
@@ -2598,18 +2679,26 @@ pub(super) fn focus_id() -> iced::widget::Id {
     iced::widget::Id::new("settings-focus")
 }
 
-/// Odroluje obsah Nastavení tak, aby byl zvýrazněný řádek nahoře. Polohu řádku přečte ze
-/// skutečného rozložení, protože řádky mají různou výšku.
+/// Odroluje obsah Nastavení tak, aby byl zvýrazněný řádek celý vidět: o co nejméně, a když už
+/// vidět je, vůbec. Polohu řádku přečte ze skutečného rozložení, protože řádky mají různou výšku.
 #[derive(Debug, Default)]
 pub(super) struct ScrollToFocus {
-    /// Horní okraj obsahu posuvné plochy.
-    content: Option<f32>,
-    /// Horní okraj zvýrazněného řádku.
-    row: Option<f32>,
+    /// Stránka se právě otevřela: posun té předchozí neplatí.
+    fresh: bool,
+    /// Posuvná plocha, výška jejího obsahu a dosavadní posun.
+    view: Option<(iced::Rectangle, f32, f32)>,
+    /// Zvýrazněný řádek.
+    row: Option<iced::Rectangle>,
 }
 
-/// Místo nad zvýrazněným řádkem po odrolování.
-const FOCUS_MARGIN: f32 = 24.0;
+impl ScrollToFocus {
+    fn jump() -> Self {
+        Self {
+            fresh: true,
+            ..Self::default()
+        }
+    }
+}
 
 impl<T: 'static> iced::advanced::widget::Operation<T> for ScrollToFocus {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<T>)) {
@@ -2618,35 +2707,40 @@ impl<T: 'static> iced::advanced::widget::Operation<T> for ScrollToFocus {
 
     fn container(&mut self, id: Option<&iced::widget::Id>, bounds: iced::Rectangle) {
         if id == Some(&focus_id()) {
-            self.row = Some(bounds.y);
+            self.row = Some(bounds);
         }
     }
 
     fn scrollable(
         &mut self,
         id: Option<&iced::widget::Id>,
-        _bounds: iced::Rectangle,
+        bounds: iced::Rectangle,
         content_bounds: iced::Rectangle,
-        _translation: iced::Vector,
+        translation: iced::Vector,
         _state: &mut dyn iced::advanced::widget::operation::Scrollable,
     ) {
         if id == Some(&settings_body_id()) {
-            self.content = Some(content_bounds.y);
+            self.view = Some((bounds, content_bounds.height, translation.y));
         }
     }
 
     fn finish(&self) -> iced::advanced::widget::operation::Outcome<T> {
         use iced::advanced::widget::operation::{Outcome, scrollable};
-        match (self.content, self.row) {
-            (Some(content), Some(row)) => Outcome::Chain(Box::new(scrollable::scroll_to(
-                settings_body_id(),
-                scrollable::AbsoluteOffset {
-                    x: None,
-                    y: Some((row - content - FOCUS_MARGIN).max(0.0)),
-                },
-            ))),
-            _ => Outcome::None,
+        let (Some((view, content, offset)), Some(row)) = (self.view, self.row) else {
+            return Outcome::None;
+        };
+        let start = if self.fresh { 0.0 } else { offset };
+        let target = nearest_offset(view, content, start, row).unwrap_or(start);
+        if (target - offset).abs() <= 0.5 {
+            return Outcome::None;
         }
+        Outcome::Chain(Box::new(scrollable::scroll_to(
+            settings_body_id(),
+            scrollable::AbsoluteOffset {
+                x: None,
+                y: Some(target),
+            },
+        )))
     }
 }
 
@@ -2697,7 +2791,8 @@ impl Samar {
         let size = self.theme.font.size;
         let mut tiles = row![].spacing(8);
         for (name, label) in choices {
-            let active = *value == Value::Text((*name).to_owned());
+            // Zamčený výběr žádný motiv neoznačí: společný vzhled není.
+            let active = !locked && *value == Value::Text((*name).to_owned());
             let mut strip = row![].spacing(0);
             for color in swatch_colors(name) {
                 strip = strip.push(

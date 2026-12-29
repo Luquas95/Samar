@@ -374,6 +374,26 @@ pub(crate) struct SwitchStyle {
     pub knob_off: Color,
     pub knob_on: Color,
     pub glow: Option<Color>,
+    /// Obrys nedostupného přepínače; vypnutý ho nemá, má plnou dráhu.
+    pub outline: Option<Color>,
+}
+
+impl SwitchStyle {
+    /// Přepínač, který teď měnit nejde: dráha je jen obrys barvy `outline`, zapnutý se pozná
+    /// podle polohy a zbytku barvy jezdce.
+    pub(crate) fn unavailable(self, outline: Color) -> Self {
+        Self {
+            track_off: Color::TRANSPARENT,
+            track_on: Color::TRANSPARENT,
+            knob_off: outline,
+            knob_on: Color {
+                a: 0.45,
+                ..self.track_on
+            },
+            glow: None,
+            outline: Some(outline),
+        }
+    }
 }
 
 /// Rozměr přepínače s jezdcem.
@@ -506,7 +526,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Switch<'_> {
                 bounds,
                 border: Border {
                     radius: radius.into(),
-                    ..Border::default()
+                    width: if s.outline.is_some() { 1.0 } else { 0.0 },
+                    color: s.outline.unwrap_or(Color::TRANSPARENT),
                 },
                 shadow: match s.glow {
                     Some(glow) => Shadow {

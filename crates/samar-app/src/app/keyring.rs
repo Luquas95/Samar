@@ -60,6 +60,29 @@ impl<T: Send + 'static> Background<T> {
     }
 }
 
+/// Co klíčence je, srozumitelně podle technické chyby `error` (ta bývá anglicky od `secret-tool`).
+fn trouble(error: &str) -> &'static str {
+    let error = error.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| error.contains(word));
+    if has(&["chybí secret-tool"]) {
+        "chybí program secret-tool z balíčku libsecret."
+    } else if has(&["locked", "dismissed", "cancel", "zamčen"]) {
+        "systémová klíčenka je zamčená."
+    } else if has(&[
+        "d-bus",
+        "dbus",
+        "org.freedesktop",
+        "autolaunch",
+        "connect",
+        "not provided",
+        "no such file",
+    ]) {
+        "systémová klíčenka neběží."
+    } else {
+        "systémová klíčenka neodpověděla správně."
+    }
+}
+
 /// Je heslo uložené? Samotné heslo tu nikdy není.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SecretState {
@@ -90,7 +113,15 @@ impl SecretState {
             Self::Saved => "uložené v klíčence".to_owned(),
             Self::Plain => "uložené čitelně v souboru nastavení aplikace".to_owned(),
             Self::Missing => "není uložené".to_owned(),
-            Self::Unknown(error) => format!("nejde zjistit. {error}"),
+            Self::Unknown(error) => format!("nejde zjistit, {}", trouble(error)),
+        }
+    }
+
+    /// Technický důvod z klíčenky, pro bublinu.
+    pub(super) fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Unknown(error) => Some(error),
+            _ => None,
         }
     }
 
@@ -359,6 +390,29 @@ impl Samar {
 pub(super) mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn keyring_trouble_is_told_in_czech_with_the_detail_aside() {
+        for (error, expected) in [
+            (
+                "Klíčenka neodpověděla: Cannot autolaunch D-Bus without X11 $DISPLAY",
+                "nejde zjistit, systémová klíčenka neběží.",
+            ),
+            (
+                "Cannot create an item in a locked collection",
+                "nejde zjistit, systémová klíčenka je zamčená.",
+            ),
+            (
+                "exit status 3",
+                "nejde zjistit, systémová klíčenka neodpověděla správně.",
+            ),
+        ] {
+            let state = SecretState::Unknown(error.to_owned());
+            assert_eq!(state.text(), expected);
+            assert_eq!(state.detail(), Some(error));
+        }
+        assert_eq!(SecretState::Saved.detail(), None);
+    }
 
     /// Dočká se, až klíčenka všechno dokončí.
     pub(crate) fn settle(app: &mut Samar) {
