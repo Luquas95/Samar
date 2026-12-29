@@ -518,7 +518,10 @@ impl Samar {
                     .size(small)
                     .color(style::color(self.theme.colors.muted))
                     .wrapping(text::Wrapping::None),
-                format!("Soubory: {count} poznámek"),
+                format!(
+                    "Soubory: {}",
+                    super::bars::plural(count, "poznámka", "poznámky", "poznámek")
+                ),
             )
         };
         row![

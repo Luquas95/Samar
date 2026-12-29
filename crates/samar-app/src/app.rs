@@ -63,6 +63,7 @@ mod notice;
 pub(crate) mod palette;
 mod panel;
 mod preview;
+mod repeat;
 mod rescue;
 mod restore;
 mod scripts;
@@ -92,6 +93,8 @@ mod vaults;
 mod views;
 mod welcome;
 mod zoom;
+
+pub(crate) use bars::plural;
 
 const TITLE: &str = "Samar";
 /// Proměnná prostředí s cestou k vlastnímu `theme.toml` (jinak `~/.config/samar/theme.toml`).
@@ -344,7 +347,7 @@ pub(crate) enum Message {
     /// Vysune šuplík (kompaktní rozložení), `None` ho zavře.
     Drawer(Option<mobile::Side>),
     OpenMediaView,
-    /// Tab „Smazané a historie“.
+    /// Tab „Koš“ (smazané položky a historie verzí).
     OpenDeletedView,
     Deleted(deleted::DeletedMessage),
     AgentRewrite,
@@ -436,14 +439,15 @@ pub(crate) enum MenuItem {
 }
 
 impl MenuItem {
+    /// Stálý popisek; záložku a mazání popisuje podle stavu nabídka ([`Samar::tree_menu_view`]).
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::OpenInNewTab => "Otevřít v novém tabu",
-            Self::ToggleBookmark => "Záložka: přidat nebo odebrat",
+            Self::ToggleBookmark => "Přidat záložku",
             Self::NewNote => "Nová poznámka",
             Self::NewFolder => "Nová složka",
             Self::Rename => "Přejmenovat",
-            Self::Trash => "Smazat (do koše)",
+            Self::Trash => "Přesunout do koše",
             Self::Style => "Ikona a barva…",
             Self::FolderNote => "Poznámka složky",
             Self::Duplicate => "Duplikovat",
@@ -695,6 +699,8 @@ pub(crate) struct Samar {
     pub(crate) index_status: IndexStatus,
     /// Chyba mimo otevřenou poznámku (např. vault nejde otevřít); zůstane do zavření.
     pub(crate) notice: Option<String>,
+    /// Chyba vstupu otevřeného dialogu: jen v něm, zmizí psaním i s dialogem.
+    pub(crate) prompt_error: Option<String>,
     /// Informační hláška (průběh, výsledek akce); sama zmizí (UX-23).
     pub(crate) info: Option<notice::Info>,
     /// Otevřené kontextové menu (cesta položky, `""` = kořen).
@@ -774,6 +780,8 @@ pub(crate) struct Samar {
     saved_layout: Option<samar_core::VaultLayout>,
     /// Aktivní tab a počet tabů aktivní skupiny při posledním odrolování lišty tabů (UX-31).
     tab_snap: Option<(usize, usize)>,
+    /// Poznámka, ke které se naposledy odroloval strom.
+    tree_snap: Option<String>,
     /// Animace, volby bublin a efekty tématu (ADR 0057).
     pub(crate) look: look::Look,
     /// Zavřené překryvné okno, které ještě dobíhá, a kdy se zavřelo (ADR 0057).
@@ -888,6 +896,7 @@ impl Samar {
             global_config: None,
             index_status: IndexStatus::Idle,
             notice: None,
+            prompt_error: None,
             info: None,
             menu: None,
             line_width: None,
@@ -919,6 +928,7 @@ impl Samar {
             extensions: extensions::ExtensionState::default(),
             saved_layout: None,
             tab_snap: None,
+            tree_snap: None,
             look: look::Look::default(),
             closing: None,
             closing_tab: None,
@@ -1050,9 +1060,13 @@ impl Samar {
         if self.workspace.is_none() {
             subscriptions.push(iced::event::listen_with(|event, status, _| match event {
                 iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-                    key, modifiers, ..
-                }) => Some(Message::KeyPressed {
                     key,
+                    physical_key,
+                    modifiers,
+                    ..
+                }) => Some(Message::KeyPressed {
+                    // Číslice vybírají akci i na české klávesnici, kde je horní řada `+ ě š`.
+                    key: keys::digit_key(&key, &physical_key),
                     modifiers,
                     handled: status == iced::event::Status::Captured,
                 }),
@@ -1110,6 +1124,9 @@ impl Samar {
         let overlay_before = self.closing_snapshot();
         let tabs_before = self.tab_lists();
         let task = self.update_message(message);
+        if self.prompt.is_none() {
+            self.prompt_error = None;
+        }
         self.track_closing(overlay_before, tabs_before);
         if let Some(before) = tab_before
             && self.active_tab() != before
@@ -1149,10 +1166,8 @@ impl Samar {
         if self.conflict_focus && !(self.editor.is_suspended() && self.conflict().is_some()) {
             self.conflict_focus = false;
         }
-        match self.snap_tab_bar() {
-            Some(snap) => Task::batch([task, snap]),
-            None => task,
-        }
+        let snaps = [self.snap_tab_bar(), self.reveal_in_tree()];
+        Task::batch(std::iter::once(task).chain(snaps.into_iter().flatten()))
     }
 
     /// Lišta tabů se při změně aktivního tabu odroluje tak, aby byl vidět (UX-31): poměrná
@@ -1431,7 +1446,10 @@ impl Samar {
                 self.prompt_input = text.replace(['\n', '\r'], "");
                 return self.prompt_submit();
             }
-            Message::PromptInput(text) => self.prompt_input = text,
+            Message::PromptInput(text) => {
+                self.prompt_input = text;
+                self.prompt_error = None;
+            }
             Message::NewEntry(note) => return self.new_entry(note),
             Message::PromptSubmit => {
                 let task = self.prompt_submit();
@@ -1949,7 +1967,8 @@ impl Samar {
     }
 
     fn open_vault(&mut self, path: &Path) -> Task<Message> {
-        // Rozpracovaná poznámka starého vaultu se nesmí ztratit.
+        // Rozpracovaná poznámka starého vaultu ani rozepsané vlastnosti se nesmí ztratit.
+        self.commit_properties();
         if self.save() == Saved::No {
             self.notice = Some(
                 "Rozpracovanou poznámku nejde uložit, vyřeš konflikt s diskem nebo chybu ukládání."
@@ -1995,6 +2014,9 @@ impl Samar {
                 ));
                 self.index_status = IndexStatus::Running(None);
                 self.workspace = Some(workspace);
+                // Rozepsané vlastnosti a tagy patří starému vaultu: do stejně pojmenované
+                // poznámky nového se nesmí zapsat. Musí předcházet otevírání poznámek.
+                self.meta = meta::Meta::default();
                 self.notice = None;
                 self.menu = None;
                 if self.prompt.take().is_some() {
@@ -3500,7 +3522,11 @@ pub(crate) mod tests {
         let _ = app.update(Message::NewEntry(true));
         let _ = app.update(Message::PromptInput("a\tb".into()));
         let _ = app.update(Message::PromptSubmit);
-        assert!(app.notice.as_deref().is_some_and(|n| n.contains("řídicí")));
+        assert!(
+            app.prompt_error
+                .as_deref()
+                .is_some_and(|n| n.contains("řídicí"))
+        );
         assert!(!dir.path().join("a\tb.md").exists());
     }
 
@@ -3531,8 +3557,22 @@ pub(crate) mod tests {
         assert_eq!(app.prompt_input, "a");
         let _ = app.update(Message::PromptInput("Nová".into()));
         let _ = app.update(Message::PromptSubmit);
-        assert!(app.notice.as_deref().unwrap().contains("už existuje"));
+        // Chyba patří jen do dialogu, ne do stavového řádku; psaní i Zrušit ji smaže.
+        let refused = |app: &Samar| {
+            app.prompt_error
+                .as_deref()
+                .is_some_and(|error| error.contains("už existuje"))
+        };
+        assert!(refused(&app) && app.notice.is_none());
         assert!(app.prompt.is_some());
+        let _ = app.update(Message::PromptInput("Nov".into()));
+        assert_eq!(app.prompt_error, None);
+        let _ = app.update(Message::PromptInput("Nová".into()));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(refused(&app));
+        let _ = app.update(Message::PromptCancel);
+        assert_eq!((&app.prompt_error, &app.notice), (&None, &None));
+        let _ = app.update(Message::MenuPick(MenuItem::Rename, "P/a.md".into()));
         let _ = app.update(Message::PromptInput("b".into()));
         let _ = app.update(Message::PromptSubmit);
         assert!(dir.path().join("P/b.md").is_file());
@@ -3562,7 +3602,12 @@ pub(crate) mod tests {
     fn the_tree_takes_the_keyboard_and_gives_it_back() {
         use iced::keyboard::key::Named;
         use iced::keyboard::{Key, Modifiers};
-        let dir = vault_dir(&[("a.md", "A"), ("b.md", "B"), ("d/c.md", "C")]);
+        let dir = vault_dir(&[
+            ("a.md", "A"),
+            ("b.md", "B"),
+            ("d/c.md", "C"),
+            (".samar/config.toml", "[files]\ndelete-to = \"vault\"\n"),
+        ]);
         let mut app = app();
         let _ = app.open_vault(dir.path());
         app.open_note("a.md");
@@ -3597,9 +3642,13 @@ pub(crate) mod tests {
         assert!(matches!(app.prompt, Some(Prompt::Rename { .. })));
         let _ = app.update(Message::PromptCancel);
         assert!(app.tree_has_focus());
+        // Delete maže do koše bez dotazu, Ctrl+Z vrací; klávesnice zůstává stromu.
         named(&mut app, Named::Delete, Modifiers::empty());
-        assert!(matches!(app.prompt, Some(Prompt::ConfirmTrash { .. })));
-        let _ = app.update(Message::PromptCancel);
+        assert!(app.prompt.is_none() && app.tree_has_focus());
+        assert!(!dir.path().join("b.md").exists());
+        press(&mut app, Key::Character("z".into()), Modifiers::CTRL);
+        assert!(dir.path().join("b.md").is_file());
+        assert_eq!(app.tree_cursor.as_deref(), Some("b.md"));
 
         // Enter otevře poznámku a vrátí klávesnici editoru.
         named(&mut app, Named::Enter, Modifiers::empty());
@@ -3620,9 +3669,6 @@ pub(crate) mod tests {
         // F2 a Delete platí pro řádek, na který se kliklo.
         named(&mut app, Named::F2, Modifiers::empty());
         assert!(matches!(&app.prompt, Some(Prompt::Rename { path }) if path == "a.md"));
-        let _ = app.update(Message::PromptCancel);
-        named(&mut app, Named::Delete, Modifiers::empty());
-        assert!(matches!(&app.prompt, Some(Prompt::ConfirmTrash { path, .. }) if path == "a.md"));
         let _ = app.update(Message::PromptCancel);
         named(&mut app, Named::ArrowDown, Modifiers::empty());
         assert_eq!(app.tree_cursor.as_deref(), Some("b.md"));

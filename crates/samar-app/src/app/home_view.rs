@@ -18,7 +18,7 @@ use samar_core::date::add_days;
 use samar_theme::ArtSlot;
 
 use super::daily::DailyMessage;
-use super::home::{Corner, Grab, HomeMessage, catalog_id, note_path, task_filter};
+use super::home::{Corner, Grab, HomeMessage, catalog_id, note_path};
 use super::{Message, Samar, keys};
 use crate::art::{Fit, Placed};
 use crate::editor_view::{display_lines, drop_leading_title};
@@ -1024,8 +1024,16 @@ impl Samar {
         match widget.known()? {
             WidgetKind::DailyNote => self.today_note_path(),
             WidgetKind::Tasks if self.module_on(super::modules::TASKS) => {
-                let source = task_filter(widget.text("filter"), widget.text("query"));
-                self.home_tasks(&source)
+                let (filter, query) = (widget.text("filter"), widget.text("query"));
+                if super::home::is_today_filter(filter, query) {
+                    let (due, overdue) = self.today_counts();
+                    return Some(if overdue > 0 {
+                        format!("{due} dnes · {overdue} po termínu")
+                    } else {
+                        format!("{due} dnes")
+                    });
+                }
+                self.widget_tasks(filter, query)
                     .ok()
                     .map(|tasks| tasks.len().to_string())
             }
@@ -1074,8 +1082,8 @@ impl Samar {
         match kind {
             WidgetKind::DailyNote => self.daily_body(),
             WidgetKind::Tasks => {
-                let source = task_filter(widget.text("filter"), widget.text("query"));
-                self.task_list(&source, "Na dnešek nic nečeká.")
+                let tasks = self.widget_tasks(widget.text("filter"), widget.text("query"));
+                self.task_list(tasks, "Na dnešek nic nečeká.")
             }
             WidgetKind::Calendar => self.daily_calendar_view(),
             WidgetKind::Recent => self.recent_body(widget),
@@ -1163,11 +1171,15 @@ impl Samar {
     }
 
     /// Seznam úkolů podle dotazu se zaškrtávátky (widget Úkoly, blok `tasks`).
-    fn task_list<'a>(&'a self, source: &str, empty: &str) -> Element<'a, Message> {
+    fn task_list<'a>(
+        &'a self,
+        tasks: Result<Vec<&'a samar_index::IndexedTask>, String>,
+        empty: &str,
+    ) -> Element<'a, Message> {
         let c = &self.theme.colors;
         let size = self.theme.font.size;
         let today = crate::clock::today();
-        let tasks = match self.home_tasks(source) {
+        let tasks = match tasks {
             Ok(tasks) => tasks,
             Err(error) => return self.label(format!("Dotaz na úkoly: {error}"), c.error),
         };
@@ -1367,9 +1379,10 @@ impl Samar {
             format!("Otevřít {path}"),
         );
         let result: Element<'a, Message> = match block.language.as_str() {
-            "tasks" if self.module_on(super::modules::TASKS) => {
-                self.task_list(&block.source, "Dotazu nevyhovuje žádný úkol.")
-            }
+            "tasks" if self.module_on(super::modules::TASKS) => self.task_list(
+                self.home_tasks(&block.source),
+                "Dotazu nevyhovuje žádný úkol.",
+            ),
             "mermaid" if self.module_on(super::modules::MERMAID) => {
                 let colors = self.editor_colors(c.fg, style::color(c.accent));
                 crate::editor_view::Diagram {
@@ -1494,7 +1507,7 @@ impl Samar {
                     },
                     placeholder: style::color(c.muted),
                     value: style::color(c.fg),
-                    selection: style::color(c.selection),
+                    selection: style::color(c.field_selection()),
                 }
             });
         let tip = match &target {

@@ -2526,6 +2526,15 @@ fn misspellings_are_underlined_until_the_word_changes_and_can_be_replaced() {
             .count()
     };
     assert_eq!(squiggles(), 1);
+    // V režimu čtení se podtržení nekreslí.
+    state.set_mode(EditorMode::Reading);
+    assert!(
+        !state
+            .decorations()
+            .iter()
+            .any(|d| matches!(d, Decor::Squiggle(_)))
+    );
+    state.set_mode(EditorMode::LivePreview);
     state.apply(Action::Move(Motion::DocStart, false));
     for _ in 0..7 {
         state.apply(Action::Move(Motion::Right, false));
@@ -2822,4 +2831,28 @@ fn links_to_missing_notes_are_drawn_dimmed() {
     assert_eq!(before, state.style_at(2, 18), "bez údajů stejné barvy");
     state.set_missing_links(missing);
     assert_ne!(state.style_at(2, 7), state.style_at(2, 18));
+}
+
+#[test]
+fn selected_text_keeps_its_layout_and_changes_only_the_colour() {
+    let state = live("**tučně** a dlouhý text, který se v úzkém editoru zalomí\n- [ ] úkol");
+    let color = iced::Color::BLACK;
+    let copy = state.selected_text_buffer(color);
+    let copy = copy.upgrade().expect("kopii drží stav editoru");
+    let glyphs = |buffer: &cosmic_text::Buffer| -> Vec<(usize, usize, f32, f32)> {
+        buffer
+            .layout_runs()
+            .flat_map(|run| {
+                run.glyphs
+                    .iter()
+                    .map(move |g| (g.start, g.end, g.x, run.line_top))
+            })
+            .collect()
+    };
+    let original = state.raw_buffer().upgrade().expect("sazba editoru");
+    assert!(!glyphs(&original).is_empty());
+    assert_eq!(glyphs(&original), glyphs(&copy));
+    // Beze změny se kopie nesází znovu.
+    let again = state.selected_text_buffer(color).upgrade().expect("kopie");
+    assert!(std::sync::Arc::ptr_eq(&copy, &again));
 }

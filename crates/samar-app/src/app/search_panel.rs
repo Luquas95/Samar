@@ -488,20 +488,12 @@ impl Samar {
 
 /// „3 poznámky“ podle českého skloňování.
 fn notes_count(count: usize) -> String {
-    match count {
-        1 => "1 poznámka".to_owned(),
-        2..=4 => format!("{count} poznámky"),
-        _ => format!("{count} poznámek"),
-    }
+    super::bars::plural(count, "poznámka", "poznámky", "poznámek")
 }
 
 /// „5 shod“ podle českého skloňování.
 fn matches_count(count: usize) -> String {
-    match count {
-        1 => "1 shoda".to_owned(),
-        2..=4 => format!("{count} shody"),
-        _ => format!("{count} shod"),
-    }
+    super::bars::plural(count, "shoda", "shody", "shod")
 }
 
 /// Plochý řádek, při najetí podbarvený barvou výběru.

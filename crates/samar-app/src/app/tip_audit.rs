@@ -211,7 +211,7 @@ fn board_conflict_trash_and_dialogs_have_tips() {
     let _ = app.update(Message::Resolve(crate::workspace::Resolution::LoadFromDisk));
 
     let _ = app.update(Message::OpenDeletedView);
-    assert_all_tipped(&app, "Smazané a historie");
+    assert_all_tipped(&app, "Koš");
 }
 
 #[test]

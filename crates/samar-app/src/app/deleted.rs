@@ -1,4 +1,4 @@
-//! Pohled „Smazané a historie“ (#225): koš vaultu (systémový i `.samar/trash`), historie
+//! Pohled „Koš“ (smazané položky a historie verzí) (#225): koš vaultu (systémový i `.samar/trash`), historie
 //! smazaných poznámek a verze poslední otevřené poznámky. Položky jde obnovit, smazat natrvalo
 //! a u verzí ukázat rozdíl.
 
@@ -165,8 +165,8 @@ impl Samar {
         self.deleted_refresh();
     }
 
-    /// Po smazání nebo obnově mimo pohled: znovu načte seznam, jen když je tab „Smazané
-    /// a historie“ otevřený (výpis koše systému může trvat).
+    /// Po smazání nebo obnově mimo pohled: znovu načte seznam, jen když je tab „Koš“ otevřený
+    /// (výpis koše systému může trvat).
     pub(super) fn refresh_open_deleted_view(&mut self) {
         let open = self
             .workspace
@@ -390,7 +390,7 @@ impl Samar {
             .into()
     }
 
-    /// Obsah tabu „Smazané a historie“.
+    /// Obsah tabu „Koš“.
     pub(crate) fn deleted_view(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
         let state = &self.deleted;
@@ -398,7 +398,8 @@ impl Samar {
         let gap = || Space::new().height(Length::Fixed(14.0));
 
         let mut header = row![
-            self.label("Smazané a historie", colors.accent),
+            self.label("Koš", colors.accent),
+            self.label("a historie verzí", colors.muted),
             Space::new().width(Length::Fixed(16.0)),
             self.small_link("Obnovit seznam", false, msg(DeletedMessage::Refresh)),
         ]

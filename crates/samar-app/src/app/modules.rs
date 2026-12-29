@@ -94,7 +94,7 @@ fn tasks(ctx: &mut ModuleCtx) {
 fn task_views(ctx: &mut ModuleCtx) {
     ctx.command(
         "tasks-view",
-        "Úkoly: seznam, kanban, kalendář a agenda",
+        "Úkoly: seznam, kanban, měsíc a agenda",
         "Ctrl+Alt+U",
     );
 }

@@ -191,9 +191,9 @@ fn plan_lines(report: &Report) -> Vec<String> {
 fn delete_lines(deletes: &[String]) -> Vec<String> {
     const SHOWN: usize = 10;
     let mut lines = vec![format!(
-        "Synchronizace by smazala {} souborů najednou (na serveru nebo v zařízení). \
+        "Synchronizace by smazala {} najednou (na serveru nebo v zařízení). \
          Častěji je to chyba (odpojený disk, prázdný server) než záměr.",
-        deletes.len()
+        super::bars::plural(deletes.len(), "soubor", "soubory", "souborů")
     )];
     lines.push(deletes[..deletes.len().min(SHOWN)].join(", "));
     if deletes.len() > SHOWN {

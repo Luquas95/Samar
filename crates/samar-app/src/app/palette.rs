@@ -211,15 +211,13 @@ impl Command {
             Self::QuickSwitcher => "Otevřít poznámku…",
             Self::Search => "Hledat v poznámkách…",
             Self::Home => "Domů",
-            Self::ToggleBookmark => "Záložka: přidat nebo odebrat u otevřené poznámky",
+            Self::ToggleBookmark => "Přidat nebo odebrat záložku",
             Self::Find => "Hledat v poznámce",
             Self::Replace => "Hledat a nahradit v poznámce",
             Self::ToggleMode => "Přepnout Zdroj a Live Preview",
             Self::ToggleReading => "Přepnout režim čtení",
             Self::ToggleLeftPanel => "Skrýt nebo ukázat levý panel",
-            Self::FocusTree => {
-                "Klávesnice dál: strom, pravý panel, editor (šipky, Enter, F2, Delete, Esc)"
-            }
+            Self::FocusTree => "Přejít do stromu / panelu / editoru",
             Self::ToggleRightPanel => "Skrýt nebo ukázat pravý panel",
             Self::SplitRight => "Rozdělit editor vedle sebe",
             Self::SplitDown => "Rozdělit editor pod sebe",
@@ -248,14 +246,14 @@ impl Command {
             Self::MergeNote => "Poznámka: sloučit do jiné…",
             Self::UndoBulk => "Vrátit poslední hromadnou operaci",
             Self::RebuildIndex => "Sestavit index znovu",
-            Self::DeletedView => "Smazané a historie: koš, obnovení, rozdíl verzí",
+            Self::DeletedView => "Koš: obnovení smazaného a historie verzí",
             Self::ExtractSelection => "Poznámka: extrahovat výběr do nové…",
             Self::MetaEdit => "Vlastnosti: rychlá a hromadná úprava…",
             Self::ImportData => "Import: JSON/CSV do poznámek…",
             Self::DailyNote => "Denní poznámka: dnes",
             Self::WeeklyNote => "Týdenní poznámka: tento týden",
             Self::MonthlyNote => "Měsíční poznámka: tento měsíc",
-            Self::TasksView => "Úkoly: seznam, kanban, kalendář a agenda",
+            Self::TasksView => "Úkoly: seznam, kanban, měsíc a agenda",
             Self::TimeView => "Čas: Pomodoro a měření času",
             Self::GraphView => "Graf: odkazy, lokální graf a radar",
             Self::AgentView => "AI agent: panel",
@@ -406,6 +404,15 @@ impl Command {
             Self::SplitNote => Message::OpenOverlay(OverlayKind::SplitNote),
             Self::ReplaceInVault => Message::OpenVaultReplace(None),
         }
+    }
+}
+
+/// Popisek záložky podle toho, co udělá (nabídka stromu i paleta).
+pub(crate) fn bookmark_label(bookmarked: bool) -> &'static str {
+    if bookmarked {
+        "Odebrat záložku"
+    } else {
+        "Přidat záložku"
     }
 }
 
@@ -613,9 +620,14 @@ impl Overlay {
             self.selected = 0;
             return;
         }
+        // Přepínače modulů by zahltily každé hledání: jen na vyžádání, nebo v úplném výpisu,
+        // kde jsou díky penalizaci poslední.
+        let modules =
+            self.query.trim().is_empty() || samar_core::fold_text(&self.query).contains("modul");
         let mut found: Vec<(i32, &Entry, Vec<usize>)> = self
             .candidates
             .iter()
+            .filter(|entry| modules || !matches!(entry.target, Target::Module(_)))
             .filter_map(|entry| {
                 fuzzy_match(&self.query, &entry.label).map(|m| {
                     let penalty = if matches!(entry.target, Target::Module(_)) {
@@ -1156,7 +1168,11 @@ impl Samar {
                 .iter()
                 .map(|command| Entry {
                     target: Target::Command(*command),
-                    label: command.label().to_owned(),
+                    label: match command {
+                        Command::ToggleBookmark => bookmark_label(self.note_bookmarked(None)),
+                        _ => command.label(),
+                    }
+                    .to_owned(),
                     detail: command
                         .action()
                         .and_then(|action| self.keymap.shortcut(action))
@@ -1699,7 +1715,10 @@ fn version_change(version: &str, current: &str) -> String {
         }
         _ => None,
     });
-    let mut summary = format!("obnovení vrátí {restored} a odebere {removed} řádků");
+    let mut summary = format!(
+        "obnovení vrátí {restored} a odebere {}",
+        super::bars::plural(removed, "řádek", "řádky", "řádků")
+    );
     if let Some(first) = first {
         let short: String = first.chars().take(50).collect();
         let more = if short.len() < first.len() { "…" } else { "" };
@@ -1758,7 +1777,7 @@ mod tests {
         assert_eq!(version_change("a\nb", "a\nb"), "stejná jako aktuální text");
         assert_eq!(
             version_change("a\nstarý\n", "a\nnový\npřidaný\n"),
-            "obnovení vrátí 1 a odebere 2 řádků · „starý“"
+            "obnovení vrátí 1 a odebere 2 řádky · „starý“"
         );
     }
 
@@ -1876,9 +1895,14 @@ mod tests {
                 ),
             ],
         );
+        // Bez dotazu jsou přepínače na konci, v hledání jen se slovem „modul“.
+        assert_eq!(targets(&overlay), ["import", "media-import"]);
         overlay.query = "Import médií".into();
         overlay.refresh();
-        assert_eq!(targets(&overlay), ["import", "media-import"]);
+        assert_eq!(targets(&overlay), ["import"]);
+        overlay.query = "MODUL import".into();
+        overlay.refresh();
+        assert_eq!(targets(&overlay), ["media-import"]);
 
         overlay.query = "modul vypnout import".into();
         overlay.refresh();

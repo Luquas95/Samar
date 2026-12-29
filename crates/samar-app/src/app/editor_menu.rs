@@ -261,7 +261,8 @@ impl Samar {
             self.menu_entry("Vybrat vše", MenuAction::SelectAll, true),
         ]);
         count += 5;
-        if editable {
+        // Se zapnutou lištou u výběru by tu formátování bylo podruhé.
+        if editable && !self.formats_at_selection() {
             items = items.push(self.menu_rule());
             for (label, wrap) in [
                 ("Tučně", Wrap::Bold),
@@ -426,6 +427,23 @@ mod tests {
             TableOp::DeleteColumn,
         ))));
         assert!(!app.editor.editor().text().contains('a'));
+    }
+
+    #[test]
+    fn formatting_is_in_the_menu_only_without_the_selection_toolbar() {
+        use crate::app::modules::ModuleToggle;
+        let (_dir, mut app) = with_note("slovo");
+        let bold = |app: &mut Samar| {
+            request(app, None);
+            iced_test::Simulator::new(app.view()).find("Tučně").is_ok()
+        };
+        assert!(app.formats_at_selection());
+        assert!(!bold(&mut app));
+        let _ = app.update(Message::ToggleModule(ModuleToggle {
+            id: crate::app::modules::SELECTION_TOOLBAR,
+            enable: false,
+        }));
+        assert!(bold(&mut app));
     }
 
     #[test]

@@ -172,7 +172,7 @@ impl SyntaxColors {
     }
 }
 
-fn text_color(color: Color) -> TextColor {
+pub(super) fn text_color(color: Color) -> TextColor {
     let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
     TextColor::rgba(
         channel(color.r),
@@ -213,7 +213,11 @@ pub(super) fn missing_link_ranges(
     ranges
 }
 
-fn recolor(list: AttrsList, range: &std::ops::Range<usize>, color: TextColor) -> AttrsList {
+pub(super) fn recolor(
+    list: AttrsList,
+    range: &std::ops::Range<usize>,
+    color: TextColor,
+) -> AttrsList {
     let mut cuts: Vec<usize> = vec![range.start, range.end];
     for (span, _) in list.spans_iter() {
         for cut in [span.start, span.end] {

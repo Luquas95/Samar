@@ -76,7 +76,7 @@ impl Samar {
                 undo_trash: Some(path.to_owned()),
             });
         }
-        // Otevřený pohled „Smazané a historie“ ukáže novou položku koše hned.
+        // Otevřený pohled „Koš“ ukáže novou položku koše hned.
         self.refresh_open_deleted_view();
     }
 

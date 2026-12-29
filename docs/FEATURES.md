@@ -22,7 +22,7 @@ platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-ice
 | Templates, Daily notes | šablony (viz níže), denní poznámky | **náhrada** |
 | Note composer | modul `note-composer`: sloučit poznámku do jiné, extrahovat výběr do nové, rozdělit poznámku podle nadpisů nebo v místě kurzoru | **náhrada** |
 | File recovery | lokální historie verzí souborů | **náhrada** |
-| Graph | graf odkazů | **náhrada** |
+| Graph | graf odkazů s legendou barev | **náhrada** |
 | Canvas | nekonečné plátno | **základ**: karty souborů jen úryvek, nejde měnit barvy karet |
 | Bases | pohledy nad poznámkami (tabulka, karty, kanban, kalendář) | **základ**: jen blok `base` (tabulka, karty), chybí soubory `.base`, kanban, kalendář |
 | Kontrola pravopisu (Editor) | modul `spellcheck`: přibalené slovníky češtiny a angličtiny, návrhy v kontextovém menu, `.samar/slovnik.txt` | **náhrada**, další jazyky přes slovníky ve formátu Hunspellu (`spellcheck.languages`) |
@@ -50,7 +50,7 @@ platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-ice
 | cMenu | plovoucí formátovací lišta nad výběrem | **náhrada** |
 | Note Toolbar | modul `note-toolbar`: lišta nad editorem z `[[toolbar.item]]` | **náhrada** (lišta nad klávesnicí na Androidu je pevná, 14 tlačítek, nejde nastavit) |
 | Tasks | úkoly `- [ ]` s daty, opakováním, prioritou a dotazy | **náhrada** |
-| TaskNotes | pohledy na úkoly: seznam, kanban, kalendář, agenda, pomodoro, měření času | **základ**: úkoly jsou řádky, ne samostatné poznámky s vlastnostmi |
+| TaskNotes | pohledy na úkoly: seznam s hotovými filtry i vlastním dotazem, kanban, měsíc, agenda, pomodoro, měření času | **základ**: úkoly jsou řádky, ne samostatné poznámky s vlastnostmi |
 | Kanban | kanban nad `.md` souborem | **náhrada** |
 | Linter | formátování při uložení Ctrl+S (pravidla `[linter]` v `config.toml`) | **ano**: pravidla markdownlint s automatickou opravou a stejnými výchozími hodnotami (25 pravidel, ADR 0054; MD018, MD020 a MD037 ve výchozím stavu vypnuté, aby Obsidian ukázal poznámku stejně), čas úpravy; kresby Excalidraw a nástěnky Kanban nemění; pravidla bez opravy (MD001, MD013…) nehlásí |
 | MetaEdit | rychlá úprava frontmatteru, hromadné změny | **náhrada** |

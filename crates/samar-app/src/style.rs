@@ -221,7 +221,7 @@ pub fn field(
         icon: color(c.muted),
         placeholder: color(c.muted),
         value: color(c.fg),
-        selection: color(c.selection),
+        selection: color(c.field_selection()),
     }
 }
 

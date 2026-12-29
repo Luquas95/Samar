@@ -1,6 +1,6 @@
 //! Smazané soubory vaultu: koš systému (desktop, XDG Trash) a skrytá složka `.samar/trash`
 //! (Android, kde koš systému není; na desktopu se ukáže, když vault přišel synchronizací
-//! z telefonu). Pohled „Smazané a historie“ z nich obnovuje a vysypává.
+//! z telefonu). Pohled „Koš“ (smazané položky a historie verzí) z nich obnovuje a vysypává.
 
 use std::fs;
 use std::path::{Path, PathBuf};

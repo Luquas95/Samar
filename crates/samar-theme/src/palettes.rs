@@ -1,6 +1,7 @@
 //! Vestavěná témata jako data: paleta rolí (`Colors`) a volitelné efekty (`Effects`).
-//! Hodnoty jsou ze zadání issue #300; varování a chyba se dopočítají z výchozích barev tak,
-//! aby měly proti pozadí kontrast aspoň 4,5 : 1 (ADR 0057).
+//! Hodnoty jsou ze zadání issue #300 (tlumený text posunutý tak, aby měl kontrast aspoň
+//! 4,5 : 1 proti pozadí, lištám i plochám); varování a chyba se dopočítají z výchozích barev
+//! tak, aby měly proti pozadí kontrast aspoň 4,5 : 1 (ADR 0057).
 
 use crate::{
     Colors, Effects, IconSet, Illustrations, MIN_CONTRAST, Rgba, Skin, ensure_contrast, system_dark,
@@ -23,7 +24,7 @@ pub const PRESETS: &[(&str, &str)] = &[
 type Palette = [u32; 10];
 
 const DEFAULT: Palette = [
-    0xFBF7F0, 0xF3ECE0, 0xFFFFFF, 0xE2D8C7, 0x4A4038, 0x2B2622, 0x8F8272, 0xC2552D, 0xFFF8F0,
+    0xFBF7F0, 0xF3ECE0, 0xFFFFFF, 0xE2D8C7, 0x4A4038, 0x2B2622, 0x736959, 0xC2552D, 0xFFF8F0,
     0xF6E3D6,
 ];
 const DARK: Palette = [
@@ -31,7 +32,7 @@ const DARK: Palette = [
     0x14261F,
 ];
 const OCEAN: Palette = [
-    0x0A1B26, 0x0F2633, 0x0F2633, 0x1D3C4C, 0xB4CBD6, 0xEAF6FA, 0x6F8E9C, 0x35C6D9, 0x03202A,
+    0x0A1B26, 0x0F2633, 0x0F2633, 0x1D3C4C, 0xB4CBD6, 0xEAF6FA, 0x72919F, 0x35C6D9, 0x03202A,
     0x133645,
 ];
 const X: Palette = [
@@ -39,7 +40,7 @@ const X: Palette = [
     0x2B1F0A,
 ];
 const UFO: Palette = [
-    0x07060F, 0x0C0A1A, 0x110E24, 0x2A2452, 0xBDB8E0, 0xF2F0FF, 0x7A74A8, 0xA6FF3D, 0x0B1500,
+    0x07060F, 0x0C0A1A, 0x110E24, 0x2A2452, 0xBDB8E0, 0xF2F0FF, 0x7F79AE, 0xA6FF3D, 0x0B1500,
     0x221B47,
 ];
 
@@ -202,6 +203,46 @@ mod tests {
             assert!(
                 contrast_ratio(c.error, c.bg) >= MIN_CONTRAST,
                 "chyba v {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn muted_text_is_readable_on_every_background_of_every_preset() {
+        for (name, _) in PRESETS {
+            let c = preset_colors(name).unwrap();
+            for under in [c.bg, c.bars, c.surface] {
+                let ratio = contrast_ratio(c.muted, under);
+                assert!(
+                    ratio >= MIN_CONTRAST,
+                    "{name}: na {under} jen {ratio:.2} : 1"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn selected_text_stands_out_and_stays_readable_on_every_preset() {
+        for (name, _) in PRESETS {
+            let c = preset_colors(name).unwrap();
+            let (fill, text) = c.text_selection();
+            let edge = contrast_ratio(fill, c.bg);
+            assert!(
+                edge >= crate::MIN_SELECTION_CONTRAST,
+                "{name}: výběr {fill} má proti pozadí jen {edge:.2} : 1"
+            );
+            let ratio = contrast_ratio(text, fill);
+            assert!(
+                ratio >= MIN_CONTRAST,
+                "{name}: text na výběru jen {ratio:.2} : 1"
+            );
+            // Pole mají jedinou barvu písma, čitelnost má přednost. AMOLED je na hranici už se
+            // základní barvou výběru, tam výraznější být nemůže.
+            let field = c.field_selection();
+            assert!(contrast_ratio(c.fg, field) >= MIN_CONTRAST, "{name}");
+            assert!(
+                contrast_ratio(field, c.bg) >= contrast_ratio(c.selection, c.bg),
+                "{name}"
             );
         }
     }

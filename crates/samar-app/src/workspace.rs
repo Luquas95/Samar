@@ -49,7 +49,7 @@ pub const TASKS_VIEW: &str = ":úkoly";
 pub const GRAPH_VIEW: &str = ":graf";
 pub const AGENT_VIEW: &str = ":agent";
 pub const MEDIA_VIEW: &str = ":média";
-/// Pseudo-cesta tabu „Smazané a historie“.
+/// Pseudo-cesta tabu „Koš“.
 pub const DELETED_VIEW: &str = ":smazané";
 
 /// Index znaku na začátku prvního řádku za frontmatterem (a za prázdným řádkem, který ho
@@ -1487,7 +1487,7 @@ impl Workspace {
         Ok(())
     }
 
-    /// Otevře tab „Smazané a historie“ (nebo se na něj přepne).
+    /// Otevře tab „Koš“ (nebo se na něj přepne).
     pub fn open_deleted_view(&mut self, editor: &mut EditorState) -> Result<(), String> {
         if let Some(index) = self.tabs.index_of(DELETED_VIEW) {
             return self.activate_tab(index, editor);

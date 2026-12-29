@@ -6,7 +6,10 @@ use iced::widget::{
 use iced::{Background, Color, Element, Length};
 use samar_core::TreeEntry;
 
-use crate::app::{Area, IndexStatus, MenuItem, Message, Prompt, PromptEnter, Samar, keys, tree};
+use crate::app::sidebar::{ellipsize, text_width};
+use crate::app::{
+    Area, IndexStatus, MenuItem, Message, Prompt, PromptEnter, Samar, keys, plural, tree,
+};
 use crate::editor_view;
 use crate::editor_view::EditorState;
 use crate::icons::{self, Icon};
@@ -47,13 +50,16 @@ pub(crate) fn tab_name(path: &str) -> &str {
     } else if path == crate::workspace::MEDIA_VIEW {
         "Média"
     } else if path == crate::workspace::DELETED_VIEW {
-        "Smazané"
+        "Koš"
     } else {
         let name = path.rsplit('/').next().unwrap_or(path);
         // `.md` se neukazuje ani u kresby Excalidraw; ostatní dokumenty mají příponu.
         name.strip_suffix(".md").unwrap_or(name)
     }
 }
+
+/// Nejvíc místa pro název v tabu: celý tab s křížkem a okraji pak má asi 240 bodů.
+const TAB_NAME: f32 = 205.0;
 
 /// Identifikátor lišty tabů aktivní skupiny (odrolování k aktivnímu tabu, UX-31).
 pub(crate) fn tab_bar_id() -> iced::widget::Id {
@@ -258,7 +264,8 @@ impl Samar {
         let color = crate::app::sidebar::row_color(&self.theme, active, styled);
         let muted = style::color(colors.muted);
         let expanded = workspace.is_some_and(|ws| ws.is_expanded(&entry.path));
-        let chevron: Element<'_, Message> = if entry.is_dir {
+        // Soubor šipku nemá a jeho ikona je na jejím místě, na úrovni sousedních složek.
+        let chevron = entry.is_dir.then(|| {
             icons::decor(
                 if expanded {
                     Icon::ChevronDown
@@ -268,9 +275,7 @@ impl Samar {
                 muted,
                 (size * 0.9).round(),
             )
-        } else {
-            Space::new().width((size * 0.9).round()).into()
-        };
+        });
         let icon: Option<Element<'_, Message>> =
             match workspace.and_then(|ws| ws.style().icon(&entry.path)) {
                 Some(icon) => Some(text(icon.to_owned()).size(size).into()),
@@ -307,21 +312,20 @@ impl Samar {
             self.tree_has_focus() && self.tree_cursor.as_deref() == Some(entry.path.as_str());
         let accent = style::color(colors.accent);
 
-        let content = row![
-            Space::new().width(Length::Fixed(14.0 * entry.depth as f32)),
-            chevron,
-        ]
-        .push(icon)
-        .push(
-            text(entry.name.clone())
-                .font(self.ui_font.font)
-                .size(size)
-                .color(color)
-                .width(Length::Fill),
-        )
-        .push(count)
-        .spacing(6)
-        .align_y(iced::Alignment::Center);
+        // Odsazení drží mezeru řádku (6) i bez šipky.
+        let content = row![Space::new().width(Length::Fixed(14.0 * entry.depth as f32))]
+            .push(chevron)
+            .push(icon)
+            .push(
+                text(entry.name.clone())
+                    .font(self.ui_font.font)
+                    .size(size)
+                    .color(color)
+                    .width(Length::Fill),
+            )
+            .push(count)
+            .spacing(6)
+            .align_y(iced::Alignment::Center);
         let lit = crate::motion::Highlight::new(
             container(content).padding([3, 6]).width(Length::Fill),
             active || marked,
@@ -425,8 +429,14 @@ impl Samar {
                 let message = Some(Message::MenuPick(*item, path.to_owned()));
                 let label = match item {
                     MenuItem::Rename => format!("{} (F2)", item.label()),
-                    MenuItem::Trash if self.deletes_directly() => "Smazat (Delete)".to_owned(),
+                    MenuItem::Trash if self.deletes_directly() => {
+                        "Smazat natrvalo (Delete)".to_owned()
+                    }
                     MenuItem::Trash => format!("{} (Delete)", item.label()),
+                    MenuItem::ToggleBookmark => {
+                        crate::app::palette::bookmark_label(self.note_bookmarked(Some(path)))
+                            .to_owned()
+                    }
                     _ => item.label().to_owned(),
                 };
                 menu = menu.push(if *item == MenuItem::Trash {
@@ -475,9 +485,12 @@ impl Samar {
                         .on_input(Message::PromptInput)
                         .on_submit(Message::PromptSubmit),
                 );
-                body = body.push(
-                    self.prompt_buttons([("OK", "Potvrdit název", Message::PromptSubmit), CANCEL]),
-                );
+                let (verb, tip) = match prompt {
+                    Prompt::Rename { .. } => ("Přejmenovat", "Přejmenovat na zadaný název"),
+                    Prompt::NewFolder { .. } => ("Vytvořit", "Založit složku se zadaným názvem"),
+                    _ => ("Vytvořit", "Založit poznámku se zadaným názvem"),
+                };
+                body = body.push(self.prompt_buttons([(verb, tip, Message::PromptSubmit), CANCEL]));
             }
             Prompt::ConfirmClose => {
                 body = body.push(self.label(
@@ -564,8 +577,7 @@ impl Samar {
                         colors.warning,
                     ));
                 } else {
-                    body =
-                        body.push(self.label(format!("Smazat „{path}“ do koše?"), colors.warning));
+                    body = body.push(self.label(format!("Přesunout „{path}“ do koše?"), colors.fg));
                 }
                 if *unlisted > 0 {
                     body = body.push(self.label(
@@ -576,11 +588,15 @@ impl Samar {
                         colors.warning,
                     ));
                 }
-                body = body.push(self.confirm_buttons((
-                    "Smazat",
-                    "Smazat položku",
-                    Message::PromptSubmit,
-                )));
+                let (verb, tip) = if self.deletes_directly() {
+                    ("Smazat natrvalo", "Smazat položku bez koše")
+                } else {
+                    (
+                        "Přesunout do koše",
+                        "Přesunout položku do koše, odkud jde vrátit",
+                    )
+                };
+                body = body.push(self.confirm_buttons((verb, tip, Message::PromptSubmit)));
             }
             Prompt::ConfirmModuleOff {
                 name, dependents, ..
@@ -807,7 +823,11 @@ impl Samar {
                 )]));
             }
         }
-        if let Some(notice) = &self.notice {
+        if let Some(error) = &self.prompt_error {
+            body = body.push(self.label(error.clone(), colors.error));
+        }
+        // Dotaz nad Nastavením zakrývá jeho patičku, kde by hláška jinak byla.
+        if let Some(notice) = self.notice.as_ref().filter(|_| self.settings.is_some()) {
             body = body.push(self.label(notice.clone(), colors.warning));
         }
         let width = (self.mobile.window.width - 32.0).clamp(240.0, 420.0);
@@ -1051,6 +1071,7 @@ impl Samar {
         cursor: Color,
     ) -> editor_view::Colors {
         let colors = &self.theme.colors;
+        let (selection, selected_text) = colors.text_selection();
         let tint = |rgba: samar_theme::Rgba, alpha: f32| Color {
             a: alpha,
             ..style::color(rgba)
@@ -1058,7 +1079,8 @@ impl Samar {
         editor_view::Colors {
             text: style::color(text),
             cursor,
-            selection: style::color(colors.selection),
+            selection: style::color(selection),
+            selected_text: style::color(selected_text),
             found: tint(colors.warning, 0.2),
             found_current: style::color(colors.accent),
             task: style::color(colors.accent),
@@ -1140,7 +1162,7 @@ impl Samar {
         let ghost = |label: &str| -> Element<'a, Message> {
             row![
                 container(
-                    text(label.to_owned())
+                    text(ellipsize(label, font, size, TAB_NAME))
                         .font(font)
                         .size(size)
                         .color(style::color(colors.fg))
@@ -1163,10 +1185,13 @@ impl Samar {
             let active = tabs.active_index() == Some(index);
             let name = tab_name(path);
             let dirty = is_active && active && workspace.is_dirty(&self.editor);
+            // Dlouhý název se zkrátí, tečka neuloženého textu zůstane vidět; celou cestu má
+            // bublina.
             let label = if dirty {
-                format!("{name} ●")
+                let room = TAB_NAME - text_width(" ●", font, size);
+                format!("{} ●", ellipsize(name, font, size, room))
             } else {
-                name.to_owned()
+                ellipsize(name, font, size, TAB_NAME)
             };
             let theme = self.theme.clone();
             let open = button(text(label).font(font).size(size))
@@ -1360,7 +1385,10 @@ impl Samar {
                 style::color(colors.muted),
             )),
             IndexStatus::Ready(count) => items.push(tipped(
-                format!("Index: {count} poznámek"),
+                format!(
+                    "Index: {}",
+                    plural(*count, "poznámka", "poznámky", "poznámek")
+                ),
                 style::color(colors.muted),
                 "Index pro hledání, odkazy a úkoly je aktuální".to_owned(),
             )),

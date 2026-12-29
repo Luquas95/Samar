@@ -14,6 +14,8 @@ use samar_index::IndexedTask;
 use samar_md::StatusKind;
 use samar_query::tasks::{Context, TaskQuery, stem_of, tags_of};
 
+use super::bars::plural;
+use super::sidebar::{ellipsize, text_width};
 use super::{Message, Samar};
 use crate::editor_view::TaskRequest;
 use crate::style;
@@ -43,12 +45,25 @@ impl ViewKind {
         match self {
             Self::List => "Seznam",
             Self::Kanban => "Kanban",
-            Self::Calendar => "Kalendář",
+            // „Kalendář“ je v aplikaci kalendář denních poznámek.
+            Self::Calendar => "Měsíc",
             Self::Agenda => "Agenda",
             Self::Time => "Čas",
         }
     }
 }
+
+/// Hotové filtry nad seznamem: popisek a dotaz. „Dnes“ a „Po termínu“ vybírají totéž, co
+/// stejnojmenné sekce Agendy ([`agenda_date`]).
+const FILTERS: [(&str, &str); 4] = [
+    ("Nehotové", "not done"),
+    (
+        "Dnes",
+        "not done; (due today) OR ((scheduled on or before today) AND (no due date))",
+    ),
+    ("Po termínu", "not done; due before today"),
+    ("Vše", ""),
+];
 
 /// Podle čeho jsou sloupce kanbanu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -103,6 +118,13 @@ pub(crate) struct Dragged {
 pub(crate) enum ViewMessage {
     Kind(ViewKind),
     Filter(String),
+    /// Hotový filtr (index do [`FILTERS`]).
+    Preset(usize),
+    /// Ukáže nebo schová pole vlastního dotazu.
+    CustomFilter,
+    /// Ukazatel je na kartě úkolu (cesta a řádek), nebo ji opustil.
+    Point(String, usize),
+    Unpoint(String, usize),
     KanbanBy(KanbanBy),
     CalendarMode(CalendarMode),
     /// Posun kalendáře o měsíc nebo týden (záporně zpět), 0 = dnešek.
@@ -123,6 +145,10 @@ pub(crate) struct Views {
     kind: ViewKind,
     /// Filtr v jazyce dotazů Tasks; pokyny oddělené `;`.
     filter: String,
+    /// Je vidět pole vlastního dotazu?
+    custom_filter: bool,
+    /// Karta pod ukazatelem (ukáže tlačítko měření času).
+    pointed: Option<(String, usize)>,
     kanban_by: KanbanBy,
     calendar: CalendarMode,
     /// Den, podle kterého se ukazuje měsíc nebo týden kalendáře.
@@ -142,7 +168,9 @@ impl Default for Views {
     fn default() -> Self {
         Self {
             kind: ViewKind::default(),
-            filter: "not done".to_owned(),
+            filter: FILTERS[0].1.to_owned(),
+            custom_filter: false,
+            pointed: None,
             kanban_by: KanbanBy::default(),
             calendar: CalendarMode::default(),
             anchor: crate::clock::today(),
@@ -170,6 +198,30 @@ fn task_date(task: &IndexedTask) -> Option<Date> {
 fn agenda_date(task: &IndexedTask, today: Date) -> Option<Date> {
     date(task.due.as_deref()).or_else(|| date(task.scheduled.as_deref()).map(|d| d.max(today)))
 }
+
+/// Termín otevřeného úkolu už minul?
+fn is_overdue(task: &IndexedTask, open: bool, today: Date) -> bool {
+    open && date(task.due.as_deref()).is_some_and(|due| due < today)
+}
+
+/// Šířky sloupců kanbanu podle počtu karet: prázdné se zúží, ostatní se rozdělí o zbytek.
+fn kanban_widths(room: f32, cards: &[usize]) -> Vec<f32> {
+    let empty = cards.iter().filter(|count| **count == 0).count();
+    let filled = (cards.len() - empty).max(1);
+    let gaps = KANBAN_GAP * cards.len().saturating_sub(1) as f32;
+    let share = (room - gaps - KANBAN_EMPTY * empty as f32) / filled as f32;
+    let share = share.clamp(KANBAN_MIN, KANBAN_MAX);
+    cards
+        .iter()
+        .map(|count| if *count == 0 { KANBAN_EMPTY } else { share })
+        .collect()
+}
+
+/// Mezera mezi sloupci kanbanu, šířka prázdného sloupce a meze sloupce s kartami.
+const KANBAN_GAP: f32 = 10.0;
+const KANBAN_EMPTY: f32 = 140.0;
+const KANBAN_MIN: f32 = 200.0;
+const KANBAN_MAX: f32 = 320.0;
 
 /// Sloupec úkolu v kanbanu (může být ve více sloupcích tagů).
 fn columns_of(task: &IndexedTask, by: KanbanBy) -> Vec<DropTarget> {
@@ -211,7 +263,20 @@ impl Samar {
         let views = &mut self.views;
         match message {
             ViewMessage::Kind(kind) => views.kind = kind,
-            ViewMessage::Filter(filter) => views.filter = filter,
+            ViewMessage::Filter(filter) => {
+                views.filter = filter;
+                views.custom_filter = true;
+            }
+            ViewMessage::Preset(index) => {
+                if let Some((_, filter)) = FILTERS.get(index) {
+                    views.filter = (*filter).to_owned();
+                }
+            }
+            ViewMessage::CustomFilter => views.custom_filter = !views.custom_filter,
+            ViewMessage::Point(path, line) => views.pointed = Some((path, line)),
+            ViewMessage::Unpoint(path, line) => {
+                views.pointed.take_if(|(p, l)| *p == path && *l == line);
+            }
             ViewMessage::KanbanBy(by) => views.kanban_by = by,
             ViewMessage::CalendarMode(mode) => views.calendar = mode,
             ViewMessage::CalendarShift(0) => views.anchor = crate::clock::today(),
@@ -319,6 +384,80 @@ impl Samar {
             .collect())
     }
 
+    /// Otevřené úkoly s jejich dnem v Agendě, seřazené podle dne a priority. Z tohoto výpočtu
+    /// jsou sekce Agendy i počty a seznam widgetu „Úkoly dnes“ na ploše Domů.
+    pub(crate) fn agenda_tasks(&self) -> Vec<(&IndexedTask, Date)> {
+        let statuses = &self.editor.tasks().statuses;
+        let today = crate::clock::today();
+        let mut open: Vec<(&IndexedTask, Date)> = self
+            .tasks
+            .all
+            .iter()
+            .filter(|t| statuses.kind(t.status).is_open())
+            .filter_map(|t| Some((t, agenda_date(t, today)?)))
+            .collect();
+        open.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.priority.cmp(&a.0.priority)));
+        open
+    }
+
+    /// Kolik otevřených úkolů je na dnešek a kolik po termínu.
+    pub(crate) fn today_counts(&self) -> (usize, usize) {
+        let today = crate::clock::today();
+        let tasks = self.agenda_tasks();
+        let due = tasks.iter().filter(|(_, day)| *day == today).count();
+        let overdue = tasks.iter().filter(|(_, day)| *day < today).count();
+        (due, overdue)
+    }
+
+    /// Hotové filtry jako segmenty a pod „Vlastní dotaz“ pole dotazu. Dotaz, který žádnému
+    /// hotovému filtru neodpovídá, je vidět vždy.
+    fn filter_bar(&self) -> Element<'_, Message> {
+        let msg = |m: ViewMessage| Message::View(m);
+        let current = self.views.filter.trim();
+        let preset = FILTERS.iter().any(|(_, filter)| *filter == current);
+        let open = self.views.custom_filter || !preset;
+        let segments = FILTERS
+            .iter()
+            .enumerate()
+            .map(|(index, (label, filter))| {
+                (
+                    (*label).to_owned(),
+                    *filter == current,
+                    msg(ViewMessage::Preset(index)),
+                    None,
+                )
+            })
+            .collect();
+        let mut bar = column![
+            row![
+                self.segmented(segments),
+                self.small_link("Vlastní dotaz", open, msg(ViewMessage::CustomFilter)),
+            ]
+            .spacing(16)
+            .align_y(iced::Alignment::Center)
+        ]
+        .spacing(6);
+        if open {
+            // Popisek: dotaz je v angličtině pluginu Tasks (UX-38).
+            bar = bar.push(
+                text("Syntaxe pluginu Tasks, pokyny oddělené ; (např. not done; due before tomorrow)")
+                    .font(self.ui_font.font)
+                    .size(style::small_size(self.theme.font.size))
+                    .color(style::color(self.theme.colors.fg)),
+            );
+            let theme = self.theme.clone();
+            bar = bar.push(
+                text_input("not done; due before tomorrow", &self.views.filter)
+                    .font(self.ui_font.font)
+                    .size(self.theme.font.size)
+                    .padding([3, 6])
+                    .style(move |_, status| style::field(&theme, status))
+                    .on_input(move |v| msg(ViewMessage::Filter(v))),
+            );
+        }
+        bar.into()
+    }
+
     /// Celý tab „Úkoly“: přepínač pohledů, filtr a obsah.
     pub(crate) fn tasks_view(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
@@ -339,11 +478,6 @@ impl Samar {
                 msg(ViewMessage::Kind(kind)),
             ));
         }
-        let filter = text_input("Filtr (dotaz Tasks, pokyny oddělené ;)", &self.views.filter)
-            .font(self.ui_font.font)
-            .size(self.theme.font.size)
-            .padding([3, 6])
-            .on_input(move |v| msg(ViewMessage::Filter(v)));
         let mut header = column![
             row![
                 text("Úkoly")
@@ -357,17 +491,7 @@ impl Samar {
         ]
         .spacing(8);
         if !matches!(self.views.kind, ViewKind::Agenda | ViewKind::Time) {
-            // Popisek: předvyplněný dotaz je v angličtině pluginu Tasks (UX-38).
-            header = header.push(
-                row![
-                    text("Dotaz (syntaxe pluginu Tasks, např. not done; due before tomorrow)")
-                        .font(self.ui_font.font)
-                        .size(style::small_size(self.theme.font.size))
-                        .color(style::color(colors.fg)),
-                ]
-                .spacing(6),
-            );
-            header = header.push(filter);
+            header = header.push(self.filter_bar());
         }
         let body = match self.filtered_tasks() {
             _ if self.views.kind == ViewKind::Time && self.module_on(super::modules::TIME) => {
@@ -414,12 +538,13 @@ impl Samar {
     }
 
     /// Karta úkolu: zaškrtávátko, text a pod ním tlumeně datum a poznámka. Text jde přetáhnout,
-    /// klik bez přesunu otevře poznámku na řádku úkolu.
+    /// klik bez přesunu otevře poznámku na řádku úkolu. `compact` = šířka karty v měsíci: karta
+    /// je jeden řádek a název se zkrátí výpustkou.
     fn task_card<'a>(
-        &self,
+        &'a self,
         task: &'a IndexedTask,
         from: Option<DropTarget>,
-        compact: bool,
+        compact: Option<f32>,
     ) -> Element<'a, Message> {
         let colors = &self.theme.colors;
         let size = self.theme.font.size;
@@ -435,8 +560,13 @@ impl Samar {
             .style(move |_, status| style::checkbox(&theme, status))
             .on_toggle(move |_| toggle.clone());
         let mut meta: Vec<String> = Vec::new();
+        let mut overdue = None;
         if let Some(due) = &task.due {
-            meta.push(format!("📅 {due}"));
+            if is_overdue(task, kind.is_open(), crate::clock::today()) {
+                overdue = Some(format!("📅 {due} · po termínu"));
+            } else {
+                meta.push(format!("📅 {due}"));
+            }
         } else if let Some(scheduled) = &task.scheduled {
             meta.push(format!("⏳ {scheduled}"));
         }
@@ -449,23 +579,60 @@ impl Samar {
         } else {
             colors.muted
         };
-        let title = text(task.title.clone())
-            .font(self.ui_font.font)
-            .color(style::color(title_color));
-        // V měsíci je karta jen jeden řádek menším písmem.
-        let title = if compact {
-            title.size(size * 0.85).wrapping(text::Wrapping::None)
-        } else {
-            title.size(size)
+        let timing = self.module_on(super::modules::TIME);
+        let tracked = timing && self.is_tracked(&task.path, &task.title);
+        let pointed = self
+            .views
+            .pointed
+            .as_ref()
+            .is_some_and(|(path, line)| *path == task.path && *line == task.line);
+        // Měření času jen se zapnutým modulem Čas; v měsíci až pod ukazatelem (nebo když běží),
+        // aby název nepřekrývalo.
+        let show_track = timing && (compact.is_none() || pointed || tracked);
+        let track_label = if tracked { "■" } else { "⏱" };
+        let font = self.ui_font.font;
+        let title: Element<'_, Message> = match compact {
+            // V měsíci je karta jen jeden řádek menším písmem.
+            Some(width) => {
+                let small = size * 0.85;
+                // Okraje karty, zaškrtávátko a mezera, případně tlačítko měření s mezerou.
+                let mut room = width - 12.0 - size * 0.9 - 6.0 - 2.0;
+                if show_track {
+                    room -= text_width(track_label, font, size) + 6.0;
+                }
+                let shown = ellipsize(&task.title, font, small, room.max(0.0));
+                let short = shown != task.title;
+                let label = text(shown)
+                    .font(font)
+                    .size(small)
+                    .color(style::color(title_color))
+                    .wrapping(text::Wrapping::None);
+                if short {
+                    self.with_bubble(label, task.title.clone(), None)
+                } else {
+                    label.into()
+                }
+            }
+            None => text(task.title.clone())
+                .font(font)
+                .size(size)
+                .color(style::color(title_color))
+                .into(),
         };
         let mut content = column![title];
-        if !compact {
-            content = content.push(
-                text(meta.join(" · "))
-                    .font(self.ui_font.font)
+        if compact.is_none() {
+            let detail = |content: String, color| {
+                text(content)
+                    .font(font)
                     .size(style::small_size(size))
-                    .color(style::color(colors.muted)),
-            );
+                    .color(style::color(color))
+            };
+            let mut line = row![];
+            if let Some(overdue) = overdue {
+                line = line.push(detail(overdue, colors.error));
+                line = line.push(detail(" · ".to_owned(), colors.muted));
+            }
+            content = content.push(line.push(detail(meta.join(" · "), colors.muted)));
         }
         let dragged = Dragged {
             path: task.path.clone(),
@@ -474,16 +641,6 @@ impl Samar {
             from,
         };
         let border = style::color(colors.border);
-        let timing = self.module_on(super::modules::TIME);
-        let tracked = self.is_tracked(&task.path, &task.title);
-        let track = self.small_link(
-            if tracked { "■" } else { "⏱" },
-            tracked,
-            Message::Time(super::time::TimeMessage::Track {
-                note: task.path.clone(),
-                task: task.title.clone(),
-            }),
-        );
         let mut line = row![
             check,
             mouse_area(content.width(Length::Fill))
@@ -492,11 +649,23 @@ impl Samar {
         ]
         .spacing(6)
         .align_y(iced::Alignment::Start);
-        // Měření času jen se zapnutým modulem Čas.
-        if timing {
-            line = line.push(track);
+        if show_track {
+            let track = self.small_link(
+                track_label,
+                tracked,
+                Message::Time(super::time::TimeMessage::Track {
+                    note: task.path.clone(),
+                    task: task.title.clone(),
+                }),
+            );
+            let tip = if tracked {
+                "Zastavit měření času"
+            } else {
+                "Měřit čas úkolu"
+            };
+            line = line.push(self.with_tip(track, tip.to_owned()));
         }
-        container(line)
+        let card = container(line)
             .padding([4, 6])
             .width(Length::Fill)
             .style(move |_| container::Style {
@@ -506,7 +675,16 @@ impl Samar {
                     radius: 3.0.into(),
                 },
                 ..container::Style::default()
-            })
+            });
+        mouse_area(card)
+            .on_enter(Message::View(ViewMessage::Point(
+                task.path.clone(),
+                task.line,
+            )))
+            .on_exit(Message::View(ViewMessage::Unpoint(
+                task.path.clone(),
+                task.line,
+            )))
             .into()
     }
 
@@ -581,10 +759,10 @@ impl Samar {
             }
             previous.clone_from(&group.names);
             for index in &group.tasks {
-                list = list.push(self.task_card(&all[*index], None, false));
+                list = list.push(self.task_card(&all[*index], None, None));
             }
         }
-        list = list.push(self.label(format!("Úkolů: {}", result.total), colors.muted));
+        list = list.push(self.label(plural(result.total, "úkol", "úkoly", "úkolů"), colors.muted));
         // Pravý okraj, aby tlačítko ⏱ nezakrýval posuvník.
         self.scroll(list.max_width(900).padding(iced::Padding::ZERO.right(14)))
     }
@@ -605,7 +783,6 @@ impl Samar {
         }
         // Sloupce: u stavů pevné pořadí (k udělání, rozpracováno, hotovo, zrušeno + další
         // stavy, které úkoly mají), jinak podle výskytu, seřazené.
-        let statuses = &self.editor.tasks().statuses;
         let mut columns: Vec<DropTarget> = match by {
             KanbanBy::Status => vec![
                 DropTarget::Status(' '),
@@ -630,8 +807,35 @@ impl Samar {
                 _ => (true, String::new()),
             });
         }
-        let mut board = row![].spacing(10);
-        for target in columns {
+        let tasks = tasks.to_vec();
+        let board = iced::widget::responsive(move |size| {
+            self.kanban_columns(&columns, &tasks, by, size.width)
+        });
+        column![switch, board].spacing(8).into()
+    }
+
+    /// Sloupce kanbanu vedle sebe v šířce `room`; co se nevejde, jde odrolovat lištou dole.
+    fn kanban_columns<'a>(
+        &'a self,
+        columns: &[DropTarget],
+        tasks: &[&'a IndexedTask],
+        by: KanbanBy,
+        room: f32,
+    ) -> Element<'a, Message> {
+        let colors = &self.theme.colors;
+        let statuses = &self.editor.tasks().statuses;
+        let counts: Vec<usize> = columns
+            .iter()
+            .map(|target| {
+                tasks
+                    .iter()
+                    .filter(|t| columns_of(t, by).contains(target))
+                    .count()
+            })
+            .collect();
+        let mut board = row![].spacing(KANBAN_GAP);
+        for (target, width) in columns.iter().zip(kanban_widths(room, &counts)) {
+            let target = target.clone();
             let title = match &target {
                 DropTarget::Status(symbol) => {
                     let status = statuses.get(*symbol);
@@ -652,27 +856,30 @@ impl Samar {
             let mut column_body =
                 column![self.label(format!("{title} · {}", cards.len()), colors.accent)].spacing(6);
             for task in cards {
-                column_body = column_body.push(self.task_card(task, Some(target.clone()), false));
+                column_body = column_body.push(self.task_card(task, Some(target.clone()), None));
             }
             board = board.push(
                 container(self.drop_zone(target, self.scroll(column_body.padding(6))))
-                    .width(Length::Fixed(260.0))
+                    .width(Length::Fixed(width))
                     .height(Length::Fill),
             );
         }
         let theme = self.theme.clone();
         let base = self.theme();
-        column![
-            switch,
-            scrollable(board)
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::default()
-                ))
-                .height(Length::Fill)
-                .style(move |_, status| style::scroll(&theme, &base, status)),
-        ]
-        .spacing(8)
-        .into()
+        let muted = style::color(colors.muted);
+        scrollable(board)
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::default().spacing(4),
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_, status| {
+                // Lišta je vidět i bez najetí: jinak by nebylo poznat, že vpravo něco je.
+                let mut style = style::scroll(&theme, &base, status);
+                style.horizontal_rail.scroller.background = muted.into();
+                style
+            })
+            .into()
     }
 
     /// Kalendář: měsíc (mřížka 6 × 7) nebo týden (7 sloupců); úkol je u svého termínu (jinak
@@ -682,7 +889,6 @@ impl Samar {
         let msg = |m: ViewMessage| Message::View(m);
         let mode = self.views.calendar;
         let anchor = self.views.anchor;
-        let today = crate::clock::today();
         let (first, weeks) = match mode {
             CalendarMode::Month => (monday(anchor.first_of_month()), 6),
             CalendarMode::Week => (monday(anchor), 1),
@@ -730,6 +936,40 @@ impl Samar {
         ]
         .spacing(10)
         .align_y(iced::Alignment::Center);
+        let undated = tasks.iter().filter(|t| task_date(t).is_none()).count();
+        let tasks = tasks.to_vec();
+        let grid = iced::widget::responsive(move |size| {
+            self.calendar_grid(&tasks, first, weeks, size.width)
+        });
+        column![
+            header,
+            grid,
+            self.label(
+                format!(
+                    "Bez data: {} (jen v seznamu a kanbanu)",
+                    plural(undated, "úkol", "úkoly", "úkolů")
+                ),
+                colors.muted
+            ),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    /// Mřížka dnů kalendáře od pondělí `first` v šířce `room`.
+    fn calendar_grid<'a>(
+        &'a self,
+        tasks: &[&'a IndexedTask],
+        first: Date,
+        weeks: i64,
+        room: f32,
+    ) -> Element<'a, Message> {
+        let colors = &self.theme.colors;
+        let mode = self.views.calendar;
+        let anchor = self.views.anchor;
+        let today = crate::clock::today();
+        // Karta v buňce: šířka buňky bez mezer mezi buňkami a vnitřních okrajů.
+        let card = ((room - 6.0 * 4.0) / 7.0 - 8.0).max(0.0);
         let mut names = row![].spacing(4);
         for name in WEEKDAYS {
             names = names.push(
@@ -754,7 +994,7 @@ impl Samar {
                     colors.fg
                 };
                 let mut cell = column![self.label(day.day().to_string(), number_color)].spacing(3);
-                let compact = mode == CalendarMode::Month;
+                let compact = (mode == CalendarMode::Month).then_some(card);
                 for task in tasks.iter().filter(|t| task_date(t) == Some(day)) {
                     cell = cell.push(self.task_card(task, Some(DropTarget::Day(day)), compact));
                 }
@@ -779,34 +1019,16 @@ impl Samar {
             }
             grid = grid.push(cells);
         }
-        let undated = tasks.iter().filter(|t| task_date(t).is_none()).count();
-        column![
-            header,
-            grid.height(Length::Fill),
-            self.label(
-                format!("Bez data: {undated} úkolů (jen v seznamu a kanbanu)"),
-                colors.muted
-            ),
-        ]
-        .spacing(8)
-        .into()
+        grid.height(Length::Fill).into()
     }
 
     /// Agenda otevřených úkolů: po termínu, dnes, zítra a příštích 7 dní.
     fn agenda_view(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
-        let statuses = &self.editor.tasks().statuses;
         let today = crate::clock::today();
         let tomorrow = today.tomorrow().unwrap_or(today);
         let week_end = add_days(today, 7).unwrap_or(today);
-        let mut open: Vec<(&IndexedTask, Date)> = self
-            .tasks
-            .all
-            .iter()
-            .filter(|t| statuses.kind(t.status).is_open())
-            .filter_map(|t| Some((t, agenda_date(t, today)?)))
-            .collect();
-        open.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.priority.cmp(&a.0.priority)));
+        let open = self.agenda_tasks();
         // Do které sekce den patří: 0 po termínu, 1 dnes, 2 zítra, 3 příštích 7 dní.
         let section = |day: Date| match day {
             d if d < today => Some(0),
@@ -834,7 +1056,7 @@ impl Samar {
                 list = list.push(self.label("Nic.", colors.muted));
             }
             for (task, _) in items {
-                list = list.push(self.task_card(task, None, false));
+                list = list.push(self.task_card(task, None, None));
             }
         }
         self.scroll(list.padding(iced::Padding::ZERO.right(14)))
@@ -996,6 +1218,62 @@ mod tests {
                 DropTarget::Tag(Some("q".into()))
             ]
         );
+    }
+
+    #[test]
+    fn ready_filters_select_the_same_tasks_as_the_agenda() {
+        let mut app = app();
+        let today = crate::clock::today();
+        let day =
+            |shift: i64| add_days(today, shift).map(|day| day.strftime(DATE_FORMAT).to_string());
+        let task = |title: &str, status: char, due: Option<String>, scheduled: Option<String>| {
+            IndexedTask {
+                title: title.to_owned(),
+                status,
+                due,
+                scheduled,
+                ..indexed_blank()
+            }
+        };
+        app.tasks.all = Arc::new(vec![
+            task("dnes", ' ', day(0), None),
+            task("včera", ' ', day(-1), None),
+            task("zítra", ' ', day(1), None),
+            task("naplánovaný dřív", ' ', None, day(-3)),
+            task("naplánovaný dřív, termín zítra", ' ', day(1), day(-3)),
+            task("hotový včera", 'x', day(-1), None),
+            task("bez data", ' ', None, None),
+        ]);
+        let mut titles = |preset: usize| -> Vec<String> {
+            app.view_message(ViewMessage::Preset(preset));
+            let tasks = app.filtered_tasks().expect("dotaz");
+            let mut titles: Vec<String> = tasks.iter().map(|t| t.title.clone()).collect();
+            titles.sort();
+            titles
+        };
+        assert_eq!(titles(0).len(), 6);
+        assert_eq!(titles(1), ["dnes", "naplánovaný dřív"]);
+        assert_eq!(titles(2), ["včera"]);
+        assert_eq!(titles(3).len(), 7);
+        assert_eq!(app.today_counts(), (2, 1));
+        assert!(is_overdue(&app.tasks.all[1], true, today));
+        assert!(!is_overdue(&app.tasks.all[5], false, today));
+        // Hotový filtr pole dotazu neotevře, psaní do něj ho nechá otevřené.
+        assert!(!app.views.custom_filter);
+        app.view_message(ViewMessage::Filter("not done".into()));
+        assert!(app.views.custom_filter);
+    }
+
+    #[test]
+    fn empty_kanban_columns_are_narrow_and_four_columns_fit() {
+        let widths = kanban_widths(900.0, &[5, 0, 3, 0]);
+        assert_eq!((widths[1], widths[3]), (KANBAN_EMPTY, KANBAN_EMPTY));
+        assert!(widths[0] > KANBAN_EMPTY && widths[0] == widths[2]);
+        let total: f32 = widths.iter().sum::<f32>() + 3.0 * KANBAN_GAP;
+        assert!(total <= 900.0, "{total}");
+        // V úzkém okně sloupce s kartami zůstanou čitelné a zbytek se odroluje.
+        assert_eq!(kanban_widths(400.0, &[1, 1, 1, 1]), [KANBAN_MIN; 4]);
+        assert!(kanban_widths(400.0, &[]).is_empty());
     }
 
     #[test]

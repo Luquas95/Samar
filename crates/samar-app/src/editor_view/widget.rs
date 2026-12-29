@@ -36,6 +36,8 @@ pub struct Colors {
     pub text: Color,
     pub cursor: Color,
     pub selection: Color,
+    /// Písmo vybraného textu (na `selection`).
+    pub selected_text: Color,
     /// Shody hledání a aktuální shoda.
     pub found: Color,
     pub found_current: Color,
@@ -60,6 +62,38 @@ impl Colors {
             Tone::Error => self.error,
         }
     }
+}
+
+/// Části obdélníku `area`, které neleží v žádném z `holes` (text mimo výběr).
+fn outside(area: Rectangle, holes: &[Rectangle]) -> Vec<Rectangle> {
+    let mut parts = vec![area];
+    for hole in holes {
+        let mut next = Vec::with_capacity(parts.len() + 3);
+        for part in parts {
+            let Some(common) = part.intersection(hole) else {
+                next.push(part);
+                continue;
+            };
+            let (right, bottom) = (part.x + part.width, part.y + part.height);
+            let (hole_right, hole_bottom) = (common.x + common.width, common.y + common.height);
+            let pieces = [
+                (part.x, part.y, right, common.y),
+                (part.x, common.y, common.x, hole_bottom),
+                (hole_right, common.y, right, hole_bottom),
+                (part.x, hole_bottom, right, bottom),
+            ];
+            next.extend(
+                pieces
+                    .into_iter()
+                    .filter(|(x0, y0, x1, y1)| x1 > x0 && y1 > y0)
+                    .map(|(x0, y0, x1, y1)| {
+                        Rectangle::new(Point::new(x0, y0), Size::new(x1 - x0, y1 - y0))
+                    }),
+            );
+        }
+        parts = next;
+    }
+    parts
 }
 
 /// Nakreslí zaškrtávátko podle druhu stavu: prázdné (k udělání), plné (hotovo), z poloviny
@@ -1559,15 +1593,35 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
                     Background::Color(color),
                 );
             }
-            for rect in self.state.selection_rects().into_iter().filter_map(place) {
+            let mut selected: Vec<Rectangle> = self
+                .state
+                .selection_rects()
+                .into_iter()
+                .filter_map(place)
+                .map(|rect| rect + origin)
+                .collect();
+            for rect in &selected {
                 renderer.fill_quad(
                     Quad {
-                        bounds: rect + origin,
+                        bounds: *rect,
                         ..Quad::default()
                     },
                     Background::Color(self.colors.selection),
                 );
             }
+            // Vybraný text má barvu čitelnou na podbarvení výběru: kreslí se z přebarvené kopie
+            // sazby a původní text se pod ním vynechá. Aktuální shoda hledání má barvu vlastní.
+            selected.retain(|rect| {
+                !found.iter().any(|(match_, current)| {
+                    let match_ = *match_ + origin;
+                    *current
+                        && match_.expand(1.0).intersection(rect).is_some_and(|common| {
+                            common.width >= rect.width - 0.5 && common.height >= rect.height * 0.5
+                        })
+                })
+            });
+            let recolored = (!selected.is_empty())
+                .then(|| self.state.selected_text_buffer(self.colors.selected_text));
             // Aktuální shoda je plná a nad výběrem (bývá vybraná), písmo v ní přebarví sazba.
             fill_found(renderer, true);
             // Text mimo posunuté pásy se kreslí s ořezem na úseky mezi nimi, každý posunutý pás
@@ -1575,12 +1629,27 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for EditorWidget<'_, Messag
             // Text končí před posuvníkem, i když je řádek širší (UX-15).
             let text_bounds = Rectangle::new(bounds.position(), text_area(bounds.size()));
             let text = |renderer: &mut iced::Renderer, dx: f32, clip: Rectangle| {
-                if let Some(clip) = clip.intersection(&text_bounds) {
+                let Some(clip) = clip.intersection(&text_bounds) else {
+                    return;
+                };
+                let position = Point::new(bounds.x - shift - dx, bounds.y);
+                for clip_bounds in outside(clip, &selected) {
                     renderer.fill_raw(Raw {
                         buffer: self.state.raw_buffer(),
-                        position: Point::new(bounds.x - shift - dx, bounds.y),
+                        position,
                         color: self.colors.text,
-                        clip_bounds: clip,
+                        clip_bounds,
+                    });
+                }
+                let Some(recolored) = &recolored else {
+                    return;
+                };
+                for clip_bounds in selected.iter().filter_map(|rect| clip.intersection(rect)) {
+                    renderer.fill_raw(Raw {
+                        buffer: recolored.clone(),
+                        position,
+                        color: self.colors.selected_text,
+                        clip_bounds,
                     });
                 }
             };
@@ -1889,6 +1958,28 @@ mod tests {
             Some(Action::Insert(text)) => Some(text),
             Some(Action::Type(c)) => Some(c.to_string()),
             _ => None,
+        }
+    }
+
+    #[test]
+    fn text_outside_the_selection_covers_the_rest_of_the_view_once() {
+        let rect = |x, y, w, h| Rectangle::new(Point::new(x, y), Size::new(w, h));
+        let view = rect(0.0, 0.0, 100.0, 60.0);
+        assert_eq!(outside(view, &[]), [view]);
+        assert_eq!(outside(view, &[rect(200.0, 0.0, 10.0, 10.0)]), [view]);
+        assert!(outside(view, &[view]).is_empty());
+        let holes = [rect(40.0, 0.0, 60.0, 20.0), rect(0.0, 20.0, 30.0, 20.0)];
+        let parts = outside(view, &holes);
+        let area = |r: &Rectangle| r.width * r.height;
+        let total: f32 = parts.iter().chain(&holes).map(area).sum();
+        assert_eq!(total, area(&view));
+        for (index, part) in parts.iter().enumerate() {
+            let others = parts[index + 1..].iter().chain(&holes);
+            assert!(
+                others
+                    .clone()
+                    .all(|other| part.intersection(other).is_none())
+            );
         }
     }
 

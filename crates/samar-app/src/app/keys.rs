@@ -373,6 +373,23 @@ pub(crate) fn shortcut_key(
         return key.clone();
     };
     // Numerický blok ne: bez Num Locku jsou jeho klávesy Home, End a šipky (Ctrl+Home atd.).
+    let character = match code {
+        Code::Minus | Code::Equal if is_ascii_character(key) => return key.clone(),
+        Code::Minus => "-",
+        Code::Equal => "=",
+        _ => return digit_key(key, physical),
+    };
+    Key::Character(character.into())
+}
+
+/// Klávesa horní číselné řady jako číslice podle fyzické polohy (na české klávesnici dává bez
+/// Shiftu `+ ě š č …`); ostatní klávesy beze změny. Numerický blok se zapnutým Num Lockem
+/// číslici hlásí sám.
+pub(crate) fn digit_key(key: &Key, physical: &iced::keyboard::key::Physical) -> Key {
+    use iced::keyboard::key::{Code, Physical};
+    let Physical::Code(code) = physical else {
+        return key.clone();
+    };
     let digit = match code {
         Code::Digit0 => "0",
         Code::Digit1 => "1",
@@ -384,9 +401,6 @@ pub(crate) fn shortcut_key(
         Code::Digit7 => "7",
         Code::Digit8 => "8",
         Code::Digit9 => "9",
-        Code::Minus | Code::Equal if is_ascii_character(key) => return key.clone(),
-        Code::Minus => "-",
-        Code::Equal => "=",
         _ => return key.clone(),
     };
     Key::Character(digit.into())

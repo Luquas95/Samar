@@ -19,7 +19,7 @@ z minula (volba „Obnovit poslední vault“ v Nastavení → Obecné, jen v gl
 smazanými soubory se vynechají. Vault, který už neexistuje, se přeskočí.
 
 Bez otevřeného vaultu ukáže Samar uvítací obrazovku. Akci vybírají šipky nebo `Tab`, `Enter` ji
-spustí, číslice `1`–`4` rovnou:
+spustí, číslice `1`–`4` rovnou (i na české klávesnici bez `Shift` a na numerické):
 
 - **Vytvořit nový vault** založí složku `~/samar` s poznámkou `Vítej.md` (základy a zkratky)
   a otevře ji. Existující složku nepřepíše, jen ji otevře.
@@ -63,7 +63,8 @@ ukáže je jako kód.
   dole Nastavení. Skrytý panel vrátí tlačítko na začátku lišty tabů. Každý prvek má bublinu
   s popisem a zkratkou.
 - **Lišta tabů:** zpět a vpřed, taby a na konci přepínač režimu (Zdroj / Live / Čtení,
-  u nástěnky Nástěnka / Markdown), rozdělení editoru a pravý panel.
+  u nástěnky Nástěnka / Markdown), rozdělení editoru a pravý panel. Dlouhý název tabu se zkrátí
+  výpustkou, celá cesta je v bublině.
 - **Editační lišta** pod taby: vrátit, znovu, tučně, kurzíva, nadpis, odrážka, úkol, odkaz, kód
   a tabulka. Lišta stojí pořád na svém místě; když nejde psát do poznámky (klávesnice je ve
   stromu nebo v panelu, otevřený je pohled), jsou tlačítka jen tlumená a nereagují. Na nástěnce
@@ -73,7 +74,8 @@ ukáže je jako kód.
   jsou v liště a v paletě.
 - **Plocha Domů** (ikona Domů, `Ctrl+T`): datum, souhrn dne, hledání, nová poznámka a widgety
   v mřížce 12 sloupců: Denní poznámka („Otevřít a psát“, „Včera“), Úkoly (dnes, týden nebo
-  vlastní filtr, odškrtnutí přímo), Kalendář, Nedávné poznámky, Graf okolí poznámky, Poznámka
+  vlastní filtr, odškrtnutí přímo; „dnes“ ukazuje a počítá totéž co Agenda: „2 dnes · 14 po
+  termínu“), Kalendář, Nedávné poznámky, Graf okolí poznámky, Poznámka
   (celá nebo oddíl), Blok (blok kódu z poznámky: mermaid, `tasks`, `base`, `button`, `samar-js`…
   s výsledkem jako v poznámce; klik do výsledku otevře poznámku s blokem), Hledání (pole nebo
   uložený dotaz) a Rychlý zápis (připíše text na konec dnešní denní nebo zvolené poznámky).
@@ -88,26 +90,27 @@ ukáže je jako kód.
   (stejně přejmenování a potvrzení smazání); titulek dialogu říká cílovou složku. Nová poznámka
   se otevře v novém tabu (domovský tab nahradí). Kam se zakládá (kořen, složka aktivní poznámky,
   pevná složka), určuje Nastavení → Soubory a odkazy. V potvrzovacím dialogu (smazání, hromadná operace)
-  spustí hlavní tlačítko `Enter`, `Esc` zruší; u smazání bez koše je hlavní „Zrušit“.
+  spustí hlavní tlačítko `Enter`, `Esc` zruší; u smazání bez koše je hlavní „Zrušit“. Chyba
+  v zadání (např. „už existuje“) je přímo v dialogu a zmizí s další úpravou.
 - **Hlášky** ve stavovém řádku: informace (výsledek akce, průběh exportu) je barvou textu a za
   5 s zmizí; chyba je červeně a zůstane, dokud ji nezavře `×`. Dlouhá hláška je zkrácená, celá je
   v nápovědě po najetí myší. Chyby systému jsou česky („chybí oprávnění“, „soubor nebo složka
   neexistuje“, „na disku není místo“…); vzácné druhy mají český úvod „systémová chyba:“ a za ním
   text systému.
 - **Kontextové menu** pravým tlačítkem:
-  - v editoru: schránka, „vložit jako prostý text“, vybrat vše, formátování, sbalení sekce,
-    návrhy pravopisu;
+  - v editoru: schránka, „vložit jako prostý text“, vybrat vše, sbalení sekce, návrhy pravopisu;
+    formátování jen s vypnutou plovoucí lištou nad výběrem (jinak je v ní);
   - na odkazu: otevřít, otevřít v novém tabu, kopírovat cíl;
   - na úkolu: upravit a přepnout stav;
   - v tabulce: řádky a sloupce;
   - ve stromu: otevřít v novém tabu, záložka, nová poznámka a složka, přejmenovat, duplikovat,
     přesunout do…, kopírovat cestu, ikona a barva, poznámka složky, ukázat ve správci souborů,
-    smazat.
+    přesunout do koše (nebo smazat natrvalo, podle nastavení mazání).
 
   Menu zavře klik mimo nebo `Esc`.
 - **Posuvník** vpravo v editoru jde táhnout i kliknout do dráhy; při tažení výběru k okraji se roluje.
-- **Příkazová paleta** `Ctrl+P`: všechny příkazy, i ty bez zkratky, a zapnutí či vypnutí modulů
-  („Modul: zapnout/vypnout …“). **Otevřít poznámku** `Ctrl+O`, **hledat v poznámkách**
+- **Příkazová paleta** `Ctrl+P`: všechny příkazy, i ty bez zkratky. Zapnutí či vypnutí modulů
+  („Modul: zapnout/vypnout …“) nabídne, když dotaz obsahuje slovo „modul“. **Otevřít poznámku** `Ctrl+O`, **hledat v poznámkách**
   `Ctrl+Shift+F` (snese i překlep; otevřený výsledek skočí na shodu a `F3`, `Shift+F3` přejdou
   na další a předchozí), **nastavení** `Ctrl+,`. `Ctrl+O` hledá i kresby, plátna, PDF a přílohy,
   které jde otevřít (s příponou); „Vytvořit poznámku „…““ je vždy poslední řádek.
@@ -134,7 +137,7 @@ ukáže je jako kód.
 - Složky nahoře; „Změnit řazení stromu“ (paleta) přepíná A–Z, Z–A a podle změny.
 - **Klávesnice ve stromu:** klik myší na poznámku ji otevře a klávesnice zůstane ve stromu;
   do editoru ji dá `Enter`, dvojklik nebo klik do textu. Klávesnici stromu dá i příkaz
-  „Klávesnice dál: strom, pravý panel, editor“ (zkratka `Shift+F6`), řádek s fokusem je orámovaný a strom se k němu odroluje. Šipky
+  „Přejít do stromu / panelu / editoru“ (zkratka `Shift+F6`), řádek s fokusem je orámovaný a strom se k němu odroluje. Šipky
   nahoru a dolů posouvají výběr, vpravo a vlevo rozbalí a sbalí složku, `Enter` otevře poznámku
   (`Shift+Enter` v novém tabu), `F2` přejmenuje, `Delete` smaže do koše, `Ctrl+Z` vrátí právě
   smazanou položku, `Esc` nebo `Tab` vrátí klávesnici editoru. Dokud má klávesnici strom, žádná
@@ -152,13 +155,15 @@ ukáže je jako kód.
 - **Ikony a barvy** souborů a složek: „Ikona a barva…“ v kontextovém menu (`.samar/tree.toml`).
 - **Poznámky složek** (modul): klik na složku otevře `Složka/Složka.md` (nebo `Složka.md` vedle ní,
   Nastavení → Poznámky a šablony → Poznámky složek); „Poznámka složky“ v menu složky ji založí.
-- **Záložky:** „Záložka: přidat nebo odebrat u otevřené poznámky“ (paleta) nebo menu stromu.
+- Po založení nebo otevření poznámky (přepínač, odkaz, paleta) se strom rozbalí a odroluje k ní.
+- **Záložky:** „Přidat záložku“ a „Odebrat záložku“ v paletě (otevřená poznámka) nebo v menu stromu.
   Záložky jsou nad stromem (`.samar/bookmarks.toml`).
-- Smazání jde do koše systému. Kde koš systému není (vault na připojené vzdálené složce), přesune se soubor do `.samar/trash` ve vaultu. Hláška „Smazáno: …“ má tlačítko „Zpět“, které soubor vrátí. „Smazané a historie“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
+- Smazání jde do koše systému. Kde koš systému není (vault na připojené vzdálené složce), přesune se soubor do `.samar/trash` ve vaultu. Hláška „Smazáno: …“ má tlačítko „Zpět“, které soubor vrátí, a vydrží 10 s. Pohled „Koš“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
+- Do koše se maže bez dotazu; Samar se zeptá jen u složky s více položkami nebo se soubory, které strom neukazuje, a vždy u mazání bez koše.
 - Kam se maže, určuje Nastavení → Soubory a odkazy → **Mazání** (`[files] delete-to`):
   - „Koš systému“ (`"trash"`, výchozí): popsáno výše, včetně zálohy v `.samar/trash`;
   - „Koš ve vaultu (.samar/trash)“ (`"vault"`): vždy do vaultu, koš systému se nezkouší. „Zpět“
-    i „Smazané a historie“ fungují stejně;
+    i pohled „Koš“ fungují stejně;
   - „Smazat přímo (koš serveru)“ (`"direct"`): bez koše Samaru a bez „Zpět“. Je pro vault na
     připojené složce cloudu, kde smazaný soubor skončí v koši serveru a obnovuje se tam. Na
     běžném disku je to smazání natrvalo. Historie verzí zůstává. Zapnout jde jen v rozsahu
@@ -238,7 +243,9 @@ ukáže je jako kód.
   programu; jazyky jsou v Nastavení → Psaní a úpravy → Kontrola pravopisu (výchozí `cs_CZ, en_US`). Další jazyk
   přidáš tak, že soubory slovníku ve formátu Hunspellu (např. `de_DE.aff` a `de_DE.dic`) vložíš do
   `~/.local/share/samar/dictionaries` a jeho jméno připíšeš k jazykům; použijí se i slovníky
-  nainstalované v systému (`/usr/share/hunspell`). Vlastní slova jsou v `.samar/slovnik.txt`.
+  nainstalované v systému (`/usr/share/hunspell`). Vlastní slova jsou v `.samar/slovnik.txt`;
+  běžné výrazy aplikace („vault“, „wikilink“, „Markdown“…) Samar zná. V režimu čtení se nic
+  nepodtrhává.
   Kontrola běží po otevření a uložení poznámky. Slova se podtrhnou hned, návrhy se u nich
   doplňují postupně (nejvýš k 200 novým slovům při jedné kontrole).
 
@@ -247,9 +254,16 @@ ukáže je jako kód.
 Řádky `- [ ] text 📅 2026-12-01 ⏫` jsou úkoly (termín, priorita, opakování, závislosti 🆔/⛔).
 
 - `Ctrl+L` přepne stav úkolu, `Ctrl+Shift+T` otevře dialog úkolu (vytvořit nebo upravit): `Tab`
-  a `Shift+Tab` chodí mezi poli a tlačítky, `Enter` uloží, `Esc` zruší. Odložení
+  a `Shift+Tab` chodí mezi poli a tlačítky, `Enter` uloží, `Esc` zruší. Nahoře jsou Popis,
+  Termín, Priorita a Opakování, ostatní pole pod „Další údaje“ (vyplněná se rozbalí sama).
+  Opakování má předvolby (Každý den, Každé 2 týdny…), „Vlastní…“ bere česky i pravidla pluginu
+  Tasks (`každé 3 dny`, `every 3 days`) a do souboru vždy zapíše tvar pluginu. Odložení
   o den a týden a změna priority jsou v paletě.
-- „Úkoly: seznam, kanban, kalendář a agenda“ (`Ctrl+Alt+U`) ukáže úkoly celého vaultu.
+- „Úkoly: seznam, kanban, měsíc a agenda“ (`Ctrl+Alt+U`) ukáže úkoly celého vaultu. Seznam,
+  kanban a měsíc filtrují tlačítka Nehotové, Dnes, Po termínu a Vše, „Vlastní dotaz“ ukáže pole
+  pro dotaz v jazyce pluginu Tasks. Termín, který už minul, je barvou chyby s textem „po
+  termínu“. V měsíci se tlačítko měření času ukáže po najetí na úkol. Prázdné sloupce kanbanu
+  jsou úzké; co se nevejde, jde odrolovat lištou dole.
 - Blok ` ```tasks ` v poznámce ukáže výsledek dotazu v jazyce pluginu Tasks (`not done`,
   `due before tomorrow`, `group by`…).
 - „Čas: Pomodoro a měření času“: časovač a měření času u úkolů („Úkol: měřit čas“).
@@ -312,7 +326,7 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
 ## Pohledy
 
 - **Graf** (`Ctrl+Shift+G`): graf odkazů, lokální graf a radar podle témat a priority. `Tab` chodí
-  mezi poli filtru a tlačítky nad grafem.
+  mezi poli filtru a tlačítky nad grafem. „Legenda“ ukáže, co která barva uzlu znamená.
 - **Plátno, kresby, diagramy:** soubory `.canvas`, `.excalidraw(.md)` a `.drawio(.svg)` se otevřou
   jako taby; kreslí se nástroji v liště (výběr, obdélník, elipsa, čára, šipka, tužka, text), změny
   se ukládají hned a jdou vrátit. „Nové plátno“ a podobně: paleta příkazů. Karty plátna ukazují
@@ -340,7 +354,7 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
   nemění vůbec: jejich formát drží plugin Obsidianu.
 - **Historie verzí:** „Historie verzí: obnovit…“. Verze vznikají při ukládání (interval, stáří
   a strop velikosti v Nastavení → Poznámky a šablony → Historie verzí).
-- **Smazané a historie** (paleta): co je v koši z tohoto vaultu, jde obnovit nebo smazat natrvalo,
+- **Koš** (dole v levém panelu nebo v paletě): co je v koši z tohoto vaultu, jde obnovit nebo smazat natrvalo,
   „Vysypat…“ smaže vše. Každé mazání natrvalo se nejdřív zeptá a `Enter` ho nepotvrdí. Smazanou poznámku jde obnovit i z historie verzí a u verzí
   poznámky ukázat rozdíl proti aktuálnímu textu. Rozdíl je nahoře v pohledu a ukazuje jen změněné
   řádky se třemi řádky okolí a počtem přidaných (+) a odebraných (−) řádků; nezměněné úseky jsou

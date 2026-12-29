@@ -42,9 +42,9 @@ impl Samar {
         let context = match &state.context {
             Some(context) => match &context.selection {
                 Some(selection) => format!(
-                    "Kontext: {} (výběr {} znaků; odpověď ho může nahradit)",
+                    "Kontext: {} (výběr {}; odpověď ho může nahradit)",
                     context.note,
-                    selection.chars().count()
+                    super::bars::plural(selection.chars().count(), "znak", "znaky", "znaků")
                 ),
                 None => format!("Kontext: {}", context.note),
             },

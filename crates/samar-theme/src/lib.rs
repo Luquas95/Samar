@@ -65,7 +65,7 @@ pub struct Colors {
     pub accent: Rgba,
     /// Text a ikony na ploše barvy `accent`.
     pub on_accent: Rgba,
-    /// Výběr textu a podbarvení aktivního řádku.
+    /// Podbarvení aktivního řádku a základ barvy výběru textu ([`Colors::text_selection`]).
     pub selection: Rgba,
     pub warning: Rgba,
     pub error: Rgba,
@@ -97,10 +97,57 @@ impl Colors {
         }
     }
 
+    /// Podbarvení a písmo výběru v editoru. Podbarvení je `selection` posunutá k barvě
+    /// zvýraznění, dokud nemá proti pozadí kontrast aspoň [`MIN_SELECTION_CONTRAST`]; písmo je
+    /// barva nadpisů, případně jiná, která je na něm čitelná.
+    pub fn text_selection(&self) -> (Rgba, Rgba) {
+        let fill = selection_steps(self)
+            .find(|fill| contrast_ratio(*fill, self.bg) >= MIN_SELECTION_CONTRAST)
+            .unwrap_or_else(|| ensure_contrast(self.accent, self.bg, MIN_SELECTION_CONTRAST));
+        let text = [
+            self.fg,
+            self.heading,
+            self.on_accent,
+            Rgba::hex(0xFFFFFF),
+            Rgba::hex(0),
+        ]
+        .into_iter()
+        .find(|text| contrast_ratio(*text, fill) >= MIN_CONTRAST)
+        .unwrap_or(self.heading);
+        (fill, text)
+    }
+
+    /// Podbarvení výběru v textových polích. Písmo v nich barvu nemění (Iced to neumí), proto
+    /// je výběr co nejvýraznější, na jakém má `fg` ještě kontrast aspoň [`MIN_CONTRAST`].
+    pub fn field_selection(&self) -> Rgba {
+        let mut best = self.selection;
+        for fill in selection_steps(self) {
+            if contrast_ratio(self.fg, fill) < MIN_CONTRAST {
+                continue;
+            }
+            if contrast_ratio(fill, self.bg) > contrast_ratio(best, self.bg) {
+                best = fill;
+            }
+            if contrast_ratio(best, self.bg) >= MIN_SELECTION_CONTRAST {
+                break;
+            }
+        }
+        best
+    }
+
     /// Je téma tmavé (pozadí tmavší než střední šedá)?
     pub fn is_dark(&self) -> bool {
         luminance(self.bg) < 0.18
     }
+}
+
+/// Nejmenší kontrast výběru textu proti pozadí (WCAG 2.x, prvky rozhraní).
+pub const MIN_SELECTION_CONTRAST: f32 = 3.0;
+
+/// Barvy od `selection` k barvě zvýraznění po 2 %.
+fn selection_steps(colors: &Colors) -> impl Iterator<Item = Rgba> {
+    let (from, to) = (colors.selection, colors.accent);
+    (0..=50).map(move |step| from.mix(to, step as f32 * 0.02))
 }
 
 /// Barvy zvýraznění textu (tabulka `[highlight]`).
@@ -405,7 +452,7 @@ mod tests {
             border    = "#E2D8C7"
             fg        = "#4A4038"
             heading   = "#2B2622"
-            muted     = "#8F8272"
+            muted     = "#736959"
             accent    = "#C2552D"
             on_accent = "#FFF8F0"
             selection = "#F6E3D6"

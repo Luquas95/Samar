@@ -151,7 +151,7 @@ private fun palette(
 val DefaultPalette =
     palette(
         bg = 0xFFFBF7F0, bars = 0xFFF3ECE0, surface = 0xFFFFFFFF, border = 0xFFE2D8C7,
-        fg = 0xFF4A4038, heading = 0xFF2B2622, muted = 0xFF8F8272,
+        fg = 0xFF4A4038, heading = 0xFF2B2622, muted = 0xFF736959,
         accent = 0xFFC2552D, onAccent = 0xFFFFF8F0, selection = 0xFFF6E3D6, isDark = false,
     )
 
@@ -167,7 +167,7 @@ val DarkPalette =
 val OceanPalette =
     palette(
         bg = 0xFF0A1B26, bars = 0xFF0F2633, surface = 0xFF0F2633, border = 0xFF1D3C4C,
-        fg = 0xFFB4CBD6, heading = 0xFFEAF6FA, muted = 0xFF6F8E9C,
+        fg = 0xFFB4CBD6, heading = 0xFFEAF6FA, muted = 0xFF72919F,
         accent = 0xFF35C6D9, onAccent = 0xFF03202A, selection = 0xFF133645, isDark = true,
     )
 
@@ -186,7 +186,7 @@ val XPalette =
 val UfoPalette =
     palette(
         bg = 0xFF07060F, bars = 0xFF0C0A1A, surface = 0xFF110E24, border = 0xFF2A2452,
-        fg = 0xFFBDB8E0, heading = 0xFFF2F0FF, muted = 0xFF7A74A8,
+        fg = 0xFFBDB8E0, heading = 0xFFF2F0FF, muted = 0xFF7F79AE,
         accent = 0xFFA6FF3D, onAccent = 0xFF0B1500, selection = 0xFF221B47, isDark = true,
         effects = ThemeEffects(glow = Color(0xFFA6FF3D), beam = true, stars = true),
         skin = UfoSkin,

@@ -512,7 +512,7 @@ pub const BUILTIN: [Manifest; 48] = [
         ids::TASK_VIEWS,
         ModuleGroup::Tasks,
         "Pohledy na úkoly",
-        "Tab Úkoly: seznam, kanban, kalendář a agenda úkolů celého vaultu.",
+        "Tab Úkoly: seznam, kanban, měsíc a agenda úkolů celého vaultu.",
         &[ids::TASKS],
     ),
     builtin(

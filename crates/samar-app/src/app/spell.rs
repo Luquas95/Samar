@@ -368,6 +368,69 @@ fn missing(language: &str) -> String {
     )
 }
 
+/// Slova aplikace a běžné výrazy kolem poznámek, která slovníky neznají. Porovnává se bez
+/// ohledu na velikost písmen; osobní slovník je může zakázat hvězdičkou.
+const BUILTIN: &[&str] = &[
+    "alt",
+    "cache",
+    "callout",
+    "calloutu",
+    "callouty",
+    "calloutů",
+    "canvas",
+    "ctrl",
+    "esc",
+    "excalidraw",
+    "frontmatter",
+    "frontmatteru",
+    "kanban",
+    "kanbanu",
+    "linter",
+    "linteru",
+    "markdown",
+    "markdownu",
+    "mermaid",
+    "obsidian",
+    "obsidianu",
+    "pomodoro",
+    "samar",
+    "samaru",
+    "samarem",
+    "shift",
+    "syntaxí",
+    "tab",
+    "tabu",
+    "taby",
+    "tabů",
+    "tag",
+    "tagu",
+    "tagy",
+    "tagů",
+    "vault",
+    "vaultu",
+    "vaultem",
+    "vaulty",
+    "vaultů",
+    "vaultech",
+    "vaultům",
+    "webdav",
+    "wikilink",
+    "wikilinku",
+    "wikilinky",
+    "wikilinků",
+    "yaml",
+];
+
+fn is_builtin(word: &str) -> bool {
+    let mut chars = word.chars();
+    // Samotné velké písmeno je klávesa nebo zkratka („Ctrl+P“), ne překlep.
+    if chars.next().is_some_and(char::is_uppercase) && chars.next().is_none() {
+        return true;
+    }
+    let word = word.to_lowercase();
+    BUILTIN.contains(&word.as_str())
+}
+
 /// Osobní slovník: vlastní slova a slova zakázaná hvězdičkou (`*slovo`, jako v Hunspellu).
 struct Personal {
     words: Option<Dictionary>,
@@ -441,7 +504,7 @@ fn check_in(
                     .map(|step| (language + step) % dictionaries.len())
                     .find(|index| dictionaries[*index].check(word));
                 language = hit.unwrap_or(language);
-                hit.is_some() || personal.knows(word)
+                hit.is_some() || is_builtin(word) || personal.knows(word)
             };
             let word = &line[range.clone()];
             if known(word) {
@@ -852,6 +915,25 @@ mod tests {
             .into_iter()
             .map(|m| m.word)
             .collect()
+    }
+
+    #[test]
+    fn the_welcome_note_and_app_terms_are_not_misspelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        let note = samar_core::onboarding::create_vault(&vault)
+            .unwrap()
+            .unwrap();
+        let text = std::fs::read_to_string(vault.join(note)).unwrap();
+        assert_eq!(unknown(&text, "cs_CZ,en_US"), Vec::<String>::new());
+        assert_eq!(unknown(&text, "cs_CZ"), Vec::<String>::new());
+        let terms = "Vault, vaultu, CTRL, Markdown, wikilink";
+        assert_eq!(unknown(terms, "cs_CZ"), Vec::<String>::new());
+        // Osobní slovník smí i vestavěné slovo zakázat.
+        let personal = dir.path().join("slovnik.txt");
+        std::fs::write(&personal, "*vault\n").unwrap();
+        let found = check_in("vault wikilink", "cs_CZ", Some(&personal), &bundled()).unwrap();
+        assert_eq!(found.len(), 1);
     }
 
     #[test]

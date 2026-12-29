@@ -144,11 +144,17 @@ fn switching_tabs_keeps_cursor_and_undo_of_each_tab() {
 
 #[test]
 fn new_note_rename_with_links_and_delete() {
-    let (dir, mut app) = open_vault_and_note(&[("Odkazy.md", "viz [[Nápad]]\n")], "Odkazy");
-    // Ctrl+N: dialog uprostřed okna, potvrzení tlačítkem OK.
+    let (dir, mut app) = open_vault_and_note(
+        &[
+            ("Odkazy.md", "viz [[Nápad]]\n"),
+            (".samar/config.toml", "[files]\ndelete-to = \"vault\"\n"),
+        ],
+        "Odkazy",
+    );
+    // Ctrl+N: dialog uprostřed okna, potvrzení tlačítkem se slovesem akce.
     let _ = app.update(Message::NewEntry(true));
     let _ = app.update(Message::PromptInput("Nápad".into()));
-    click(&mut app, "OK (Enter)");
+    click(&mut app, "Vytvořit (Enter)");
     assert!(dir.path().join("Nápad.md").is_file());
     assert!(shows(&app, "Nápad"));
 
@@ -156,7 +162,7 @@ fn new_note_rename_with_links_and_delete() {
     let _ = app.update(Message::ContextMenu("Nápad.md".into()));
     click(&mut app, "Přejmenovat (F2)");
     let _ = app.update(Message::PromptInput("Plán".into()));
-    click(&mut app, "OK (Enter)");
+    click(&mut app, "Přejmenovat (Enter)");
     click(&mut app, "Provést (Enter)");
     assert!(dir.path().join("Plán.md").is_file());
     assert!(!dir.path().join("Nápad.md").exists());
@@ -166,8 +172,8 @@ fn new_note_rename_with_links_and_delete() {
     );
 
     let _ = app.update(Message::ContextMenu("Plán.md".into()));
-    click(&mut app, "Smazat (do koše) (Delete)");
-    click(&mut app, "Smazat (Enter)");
+    click(&mut app, "Přesunout do koše (Delete)");
+    assert!(app.prompt.is_none(), "do koše se maže bez dotazu");
     assert!(!dir.path().join("Plán.md").exists());
     assert!(!shows(&app, "Plán"));
 }
@@ -185,8 +191,8 @@ fn deleting_directly_has_its_own_texts_and_no_undo() {
     click(&mut app, "b");
     for (path, label) in [("a.md", "a"), ("Složka", "Složka")] {
         let _ = app.update(Message::ContextMenu(path.into()));
-        assert!(!shows(&app, "Smazat (do koše) (Delete)"));
-        click(&mut app, "Smazat (Delete)");
+        assert!(!shows(&app, "Přesunout do koše (Delete)"));
+        click(&mut app, "Smazat natrvalo (Delete)");
         assert!(shows(&app, &format!("Smazat „{path}“ natrvalo?")));
         assert!(shows(
             &app,
@@ -197,8 +203,8 @@ fn deleting_directly_has_its_own_texts_and_no_undo() {
         press(&mut app, enter(), false, false);
         assert!(app.prompt.is_none() && dir.path().join(path).exists());
         let _ = app.update(Message::ContextMenu(path.into()));
-        click(&mut app, "Smazat (Delete)");
-        click(&mut app, "Smazat");
+        click(&mut app, "Smazat natrvalo (Delete)");
+        click(&mut app, "Smazat natrvalo");
         assert!(!dir.path().join(path).exists());
         assert!(!shows(&app, label));
         assert_eq!(app.message(), format!("Smazáno: {path}"));
@@ -220,8 +226,64 @@ fn a_vault_alone_cannot_turn_on_direct_deleting() {
     );
     assert!(!app.deletes_directly());
     let _ = app.update(Message::ContextMenu("a.md".into()));
-    click(&mut app, "Smazat (do koše) (Delete)");
-    assert!(shows(&app, "Smazat „a.md“ do koše?"));
+    assert!(shows(&app, "Přesunout do koše (Delete)"));
+}
+
+#[test]
+fn trashing_asks_only_for_a_folder_with_more_items_or_hidden_files() {
+    let (dir, mut app) = open_vault_and_note(
+        &[
+            ("b.md", "B"),
+            ("Jedna/a.md", "A"),
+            ("Víc/a.md", "A"),
+            ("Víc/b.md", "B"),
+            ("Hloubka/x/a.md", "A"),
+            ("Skryté/data.bin", "x"),
+            (".samar/config.toml", "[files]\ndelete-to = \"vault\"\n"),
+        ],
+        "b",
+    );
+    for (path, asks) in [
+        ("Jedna", false),
+        ("Víc", true),
+        ("Hloubka", true),
+        ("Skryté", true),
+    ] {
+        let _ = app.update(Message::ContextMenu(path.into()));
+        click(&mut app, "Přesunout do koše (Delete)");
+        assert_eq!(app.prompt.is_some(), asks, "{path}");
+        assert_eq!(dir.path().join(path).exists(), asks, "{path}");
+        if asks {
+            assert!(shows(&app, &format!("Přesunout „{path}“ do koše?")));
+            click(&mut app, "Přesunout do koše (Enter)");
+            assert!(!dir.path().join(path).exists(), "{path}");
+        }
+        assert_eq!(app.message(), format!("Smazáno: {path}"));
+        assert!(shows(&app, "Zpět"));
+    }
+}
+
+#[test]
+fn the_bookmark_entry_says_what_it_will_do() {
+    let (_dir, mut app) = open_vault_and_note(&[("a.md", "A"), ("b.md", "B")], "b");
+    let _ = app.update(Message::ContextMenu("a.md".into()));
+    click(&mut app, "Přidat záložku");
+    let _ = app.update(Message::ContextMenu("a.md".into()));
+    assert!(!shows(&app, "Přidat záložku"));
+    click(&mut app, "Odebrat záložku");
+    let _ = app.update(Message::ContextMenu("a.md".into()));
+    assert!(shows(&app, "Přidat záložku"));
+}
+
+#[test]
+fn a_long_tab_name_is_shortened() {
+    let long = "Hodně dlouhý název poznámky, který by zabral půlku lišty tabů";
+    let file = format!("{long}.md");
+    let (_dir, mut app) = open_vault_and_note(&[(file.as_str(), "x"), ("b.md", "B")], "b");
+    let _ = app.update(Message::OpenNote(file.clone()));
+    let shown = super::sidebar::ellipsize(long, app.ui_font.font, app.theme.font.size, 205.0);
+    assert!(shown.ends_with('…'));
+    assert!(shows(&app, &shown));
 }
 
 #[test]
@@ -235,9 +297,7 @@ fn deleting_to_the_vault_trash_can_be_undone() {
         "b",
     );
     let _ = app.update(Message::ContextMenu("a.md".into()));
-    click(&mut app, "Smazat (do koše) (Delete)");
-    assert!(shows(&app, "Smazat „a.md“ do koše?"));
-    click(&mut app, "Smazat (Enter)");
+    click(&mut app, "Přesunout do koše (Delete)");
     assert!(!dir.path().join("a.md").exists());
     assert!(dir.path().join(".samar/trash/a.md").is_file());
     assert_eq!(app.message(), "Smazáno: a.md");
@@ -249,9 +309,8 @@ fn deleting_to_the_vault_trash_can_be_undone() {
 fn deleting_goes_to_the_trash_by_default() {
     let (_dir, mut app) = open_vault_and_note(&[("a.md", "A"), ("b.md", "B")], "b");
     let _ = app.update(Message::ContextMenu("a.md".into()));
-    click(&mut app, "Smazat (do koše) (Delete)");
-    assert!(shows(&app, "Smazat „a.md“ do koše?"));
-    // Samotné smazání do koše zkouší `new_note_rename_with_links_and_delete`.
+    assert!(shows(&app, "Přesunout do koše (Delete)"));
+    // Koš systému test nepoužije; samotné smazání zkouší `new_note_rename_with_links_and_delete`.
     app.inform_trashed("a.md");
     assert_eq!(app.message(), "Smazáno: a.md");
     let undo = app.info.as_ref().and_then(|info| info.undo_trash.clone());
@@ -3509,6 +3568,10 @@ fn tab_walks_through_the_task_dialog_and_enter_saves_it() {
             Message::TaskDialog(message)
         ))
     };
+    // Stav je pod „Další údaje“, které jdou rozbalit z klávesnice.
+    live.tab_to(app, &stop_id("form", "repeat"));
+    live.tab_to(app, &button(DialogMessage::Details));
+    live.named(app, Named::Enter);
     live.tab_to(app, &stop_id("form", "status"));
     live.tab_to(app, &button(DialogMessage::Save));
     // Shift+Tab se vrátí, Tab z posledního tlačítka začne zase polem popisu.

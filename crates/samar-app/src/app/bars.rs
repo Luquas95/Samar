@@ -233,14 +233,16 @@ impl Samar {
         )
     }
 
+    /// Je zapnutá formátovací lišta u výběru? S dotykem ji nahrazuje editační lišta: dotyk na
+    /// plovoucí lištu by vzal i editor pod ní a výběr zrušil.
+    pub(crate) fn formats_at_selection(&self) -> bool {
+        self.bars.selection && !self.touch_ui() && self.module_on(super::modules::SELECTION_TOOLBAR)
+    }
+
     /// Plovoucí formátovací lišta nad výběrem aktivního editoru (jen při psaní, jeden výběr).
     pub(crate) fn selection_toolbar(&self) -> Option<Element<'_, Message>> {
         let editor = self.editor.editor();
-        // S dotykem ji nahrazuje editační lišta: dotyk na plovoucí lištu by vzal i editor
-        // pod ní a výběr zrušil.
-        if !self.bars.selection
-            || self.touch_ui()
-            || !self.module_on(super::modules::SELECTION_TOOLBAR)
+        if !self.formats_at_selection()
             || !self.editor.is_editable()
             || self.editor.is_suspended()
             || editor.has_multiple_cursors()

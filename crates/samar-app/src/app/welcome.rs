@@ -111,6 +111,32 @@ mod tests {
     }
 
     #[test]
+    fn digits_work_on_a_czech_keyboard_and_on_the_numeric_pad() {
+        use iced::keyboard::key::{Code, Physical};
+        let key = |text: &str, code: Code| {
+            crate::app::keys::digit_key(&Key::Character(text.into()), &Physical::Code(code))
+        };
+        assert_eq!(key("+", Code::Digit1), Key::Character("1".into()));
+        assert_eq!(key("š", Code::Digit3), Key::Character("3".into()));
+        assert_eq!(key("2", Code::Numpad2), Key::Character("2".into()));
+        assert_eq!(key("a", Code::KeyA), Key::Character("a".into()));
+        // Bez Num Locku je klávesa numerického bloku pohyb, ne číslice.
+        let end = Key::Named(Named::End);
+        assert_eq!(
+            crate::app::keys::digit_key(&end, &Physical::Code(Code::Numpad1)),
+            end
+        );
+        // Číslo za poslední akcí nic nespustí. (Skutečnou akci test nespouští: první založí
+        // vault v domovské složce.)
+        let mut app = crate::app::tests::app();
+        assert!(app.welcome_actions().len() < 9);
+        assert!(
+            app.welcome_key(&key("í", Code::Digit9), Modifiers::empty())
+                .is_none()
+        );
+    }
+
+    #[test]
     fn keys_do_nothing_on_the_welcome_once_a_vault_is_open() {
         let dir = crate::app::tests::vault_dir(&[("a.md", "A")]);
         let mut app = crate::app::tests::app();

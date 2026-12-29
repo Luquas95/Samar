@@ -32,6 +32,69 @@ pub(crate) fn tree_scroll_id() -> Id {
     Id::new("tree-scroll")
 }
 
+/// Je ve složce víc než jedna položka? Smazání takové složky se potvrzuje i do koše. Nečitelná
+/// složka se počítá jako plná.
+fn holds_more(dir: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return true;
+    };
+    let first: Vec<_> = entries.take(2).collect();
+    match first.as_slice() {
+        [] => false,
+        [Ok(only)] => {
+            only.file_type().is_ok_and(|kind| kind.is_dir())
+                && std::fs::read_dir(only.path()).map_or(true, |mut inner| inner.next().is_some())
+        }
+        _ => true,
+    }
+}
+
+/// Odroluje strom o co nejméně, aby byl vidět řádek `index` z `count` stejně vysokých řádků.
+struct RevealRow {
+    index: usize,
+    count: usize,
+}
+
+impl RevealRow {
+    /// Nové odrolování, nebo `None`, když je řádek vidět celý.
+    fn offset(&self, view: f32, content: f32, offset: f32) -> Option<f32> {
+        let row = content / self.count.max(1) as f32;
+        let top = row * self.index as f32;
+        if top < offset {
+            Some(top)
+        } else if top + row > offset + view {
+            Some((top + row - view).max(0.0))
+        } else {
+            None
+        }
+    }
+}
+
+impl<T> iced::advanced::widget::Operation<T> for RevealRow {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<T>)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: iced::Rectangle,
+        content_bounds: iced::Rectangle,
+        translation: iced::Vector,
+        state: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        if id != Some(&tree_scroll_id()) {
+            return;
+        }
+        if let Some(y) = self.offset(bounds.height, content_bounds.height, translation.y) {
+            state.scroll_to(iced::widget::operation::AbsoluteOffset {
+                x: None,
+                y: Some(y),
+            });
+        }
+    }
+}
+
 impl Samar {
     pub(super) fn is_dir(&self, path: &str) -> bool {
         path.is_empty()
@@ -91,12 +154,20 @@ impl Samar {
                 Prompt::Rename { path }
             }
             MenuItem::Trash => {
-                let unlisted = self
+                let dir = self
                     .workspace
                     .as_ref()
                     .filter(|_| self.is_dir(&path))
-                    .and_then(|ws| ws.vault().resolve(&path).ok())
-                    .map_or(0, |dir| samar_core::attachments::unlisted_files(&dir));
+                    .and_then(|ws| ws.vault().resolve(&path).ok());
+                let unlisted = dir
+                    .as_deref()
+                    .map_or(0, samar_core::attachments::unlisted_files);
+                let ask = self.deletes_directly()
+                    || unlisted > 0
+                    || dir.as_deref().is_some_and(holds_more);
+                if !ask {
+                    return self.trash_now(path);
+                }
                 Prompt::ConfirmTrash { path, unlisted }
             }
             MenuItem::Duplicate => {
@@ -139,6 +210,46 @@ impl Samar {
                 | Prompt::Extract { .. }
         );
         self.open_prompt(prompt, text_prompt)
+    }
+
+    /// Přesune položku do koše bez dotazu: vrátit ji jde z hlášky nebo Ctrl+Z ve stromu.
+    fn trash_now(&mut self, path: String) -> Task<Message> {
+        self.prompt = Some(Prompt::ConfirmTrash { path, unlisted: 0 });
+        let task = self.prompt_submit();
+        // Neúspěch vrací dotaz s chybou; tady žádný dialog nebyl, chyba patří do řádku dole.
+        if self
+            .prompt
+            .take_if(|prompt| matches!(prompt, Prompt::ConfirmTrash { .. }))
+            .is_some()
+        {
+            self.notice = self.prompt_error.take();
+        }
+        task
+    }
+
+    /// Je poznámka `path` (`None` = otevřená) v záložkách?
+    pub(crate) fn note_bookmarked(&self, path: Option<&str>) -> bool {
+        self.workspace.as_ref().is_some_and(|ws| {
+            path.or_else(|| ws.note().map(|note| note.relative()))
+                .is_some_and(|path| ws.bookmarks().iter().any(|marked| marked == path))
+        })
+    }
+
+    /// Po změně otevřené poznámky (přepínač, odkaz, nová poznámka…) odroluje strom tak, aby
+    /// její řádek byl vidět. Viditelný řádek stromem nehne; rodiče rozbalilo samo otevření.
+    pub(super) fn reveal_in_tree(&mut self) -> Option<Task<Message>> {
+        let workspace = self.workspace.as_ref()?;
+        let path = workspace.note()?.relative();
+        if self.tree_snap.as_deref() == Some(path) {
+            return None;
+        }
+        self.tree_snap = Some(path.to_owned());
+        let rows = workspace.rows();
+        let index = rows.iter().position(|row| row.path == path)?;
+        Some(iced::advanced::widget::operate(RevealRow {
+            index,
+            count: rows.len(),
+        }))
     }
 
     /// Nová poznámka (`new_note`) nebo složka z lišty, palety nebo zkratky: do složky podle
@@ -252,7 +363,7 @@ impl Samar {
                     self.editor.request_focus();
                 }
                 Err(error) => {
-                    self.notice = Some(error);
+                    self.prompt_error = Some(error);
                     self.prompt_input = name;
                     self.prompt = Some(prompt);
                 }
@@ -298,13 +409,13 @@ impl Samar {
                         }
                     }
                     Err(error) => {
-                        self.notice = Some(error);
+                        self.prompt_error = Some(error);
                         self.prompt_input = name;
                         self.prompt = Some(prompt);
                     }
                 },
                 Err(error) => {
-                    self.notice = Some(error);
+                    self.prompt_error = Some(error);
                     self.prompt_input = name;
                     self.prompt = Some(prompt);
                 }
@@ -379,7 +490,7 @@ impl Samar {
                 }
             }
             Err(error) => {
-                self.notice = Some(error);
+                self.prompt_error = Some(error);
                 self.prompt_input = name;
                 self.prompt = Some(prompt);
             }
@@ -403,7 +514,7 @@ impl Samar {
         if let Some(color) = color {
             result = result.and_then(|()| workspace.set_color(path, color.as_deref()));
         }
-        self.notice = result.err();
+        self.prompt_error = result.err();
     }
 
     pub(super) fn drag_start(&mut self, path: String) {
@@ -641,5 +752,45 @@ impl Samar {
             self.notice = Some(error);
         }
         self.settle_autosave();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::{app, vault_dir};
+
+    #[test]
+    fn the_tree_scrolls_only_as_far_as_the_active_row_needs() {
+        let row = |index| RevealRow { index, count: 100 };
+        // 100 řádků po 20 bodech, okno 200 bodů odrolované na 400.
+        assert_eq!(row(22).offset(200.0, 2000.0, 400.0), None);
+        assert_eq!(row(5).offset(200.0, 2000.0, 400.0), Some(100.0));
+        assert_eq!(row(50).offset(200.0, 2000.0, 400.0), Some(820.0));
+        assert_eq!(row(0).offset(200.0, 2000.0, 0.0), None);
+    }
+
+    #[test]
+    fn opening_or_creating_a_note_reveals_it_in_the_tree() {
+        let dir = vault_dir(&[("a.md", "A"), ("x/y/b.md", "B")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        let shown = |app: &Samar, path: &str| {
+            app.workspace
+                .as_ref()
+                .is_some_and(|ws| ws.rows().iter().any(|row| row.path == path))
+        };
+        assert!(!shown(&app, "x/y/b.md"));
+        let _ = app.update(Message::OpenNote("x/y/b.md".into()));
+        assert!(shown(&app, "x/y/b.md"));
+        assert_eq!(app.tree_snap.as_deref(), Some("x/y/b.md"));
+        // Podruhé už strom nehýbe, uživatel ho mohl odrolovat jinam.
+        assert!(app.reveal_in_tree().is_none());
+        let _ = app.update(Message::MenuPick(MenuItem::NewNote, "x".into()));
+        let _ = app.update(Message::PromptInput("Nová".into()));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(shown(&app, "x/Nová.md"));
+        assert_eq!(app.tree_snap.as_deref(), Some("x/Nová.md"));
     }
 }

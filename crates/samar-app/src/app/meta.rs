@@ -266,17 +266,20 @@ impl Samar {
         let Some(input) = self.meta.drafts.get(&slot).map(|draft| draft.text.clone()) else {
             return;
         };
-        let current = self
+        // Vlastnost, která v poznámce mezitím není, rozepsaná hodnota znovu nezaloží. Novou
+        // zapisuje rovnou `add_property`.
+        let Some(entry) = self
             .editor
             .properties()
-            .and_then(|entries| entries.into_iter().find(|e| e.key == key));
-        let kind = current
-            .as_ref()
-            .map_or(PropertyKind::Text, |entry| self.kind_of(key, &entry.value));
+            .and_then(|entries| entries.into_iter().find(|e| e.key == key))
+        else {
+            return;
+        };
+        let kind = self.kind_of(key, &entry.value);
         match PropertyValue::from_input(kind, &input) {
             Some(value) => {
                 // Hodnota vrácená na původní nic nemění a nemá co přidat do historie úprav.
-                if current.is_none_or(|entry| entry.value.convert(kind) != value) {
+                if entry.value.convert(kind) != value {
                     self.write_property(key, &value);
                 }
                 self.meta.drafts.remove(&slot);
@@ -591,6 +594,49 @@ impl Samar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::tests::{app, vault_dir};
+
+    #[test]
+    fn drafts_stay_in_the_vault_they_were_written_in() {
+        const NOTE: &str = "---\ntermin: 2026-01-01\nstav: nový\n---\ntext\n";
+        let first = vault_dir(&[("a.md", NOTE)]);
+        let second = vault_dir(&[("a.md", NOTE)]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(first.path().to_owned()));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        let input = |app: &mut Samar, key: &str, value: &str| {
+            let _ = app.update(Message::Meta(MetaMessage::Input(key.into(), value.into())));
+        };
+        input(&mut app, "stav", "hotový");
+        input(&mut app, "termin", "nesmysl");
+        assert!(app.property_draft("termin").is_some());
+
+        let _ = app.update(Message::OpenVault(second.path().to_owned()));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        let read =
+            |dir: &tempfile::TempDir| std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+        // Platný koncept se uložil do svého vaultu, neplatný zanikl; druhý vault je beze změny.
+        assert!(read(&first).contains("stav: hotový"), "{}", read(&first));
+        assert!(app.property_draft("termin").is_none() && app.property_draft("stav").is_none());
+        app.commit_properties();
+        assert_eq!(app.editor.editor().text(), NOTE);
+        assert_eq!(read(&second), NOTE);
+    }
+
+    #[test]
+    fn a_draft_does_not_bring_back_a_removed_property() {
+        let dir = vault_dir(&[("a.md", "---\nstav: nový\nx: 1\n---\ntext\n")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        let _ = app.update(Message::Meta(MetaMessage::Input(
+            "stav".into(),
+            "hotový".into(),
+        )));
+        app.editor.replace_text("---\nx: 1\n---\ntext\n");
+        app.commit_properties();
+        assert_eq!(app.editor.editor().text(), "---\nx: 1\n---\ntext\n");
+    }
 
     fn tag(name: &str, files: usize) -> TagCount {
         TagCount {

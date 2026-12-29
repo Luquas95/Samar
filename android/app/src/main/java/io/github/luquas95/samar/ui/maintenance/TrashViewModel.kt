@@ -56,7 +56,7 @@ data class TrashUiState(
 }
 
 /**
- * Koš vaultu (`.samar/trash`) a historie smazaných poznámek, jako pohled „Smazané a historie“
+ * Koš vaultu (`.samar/trash`) a historie smazaných poznámek, jako pohled „Koš“
  * na desktopu: obnova, trvalé smazání, vysypání. [vaults] = otevřený vault, [modules] = zapnuté
  * moduly (`VaultManager.modules`).
  */

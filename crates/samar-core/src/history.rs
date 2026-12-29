@@ -345,7 +345,7 @@ fn remove_empty_dirs(dir: &Path) {
     }
 }
 
-/// Smaže celou historii poznámky `path` (pohled „Smazané a historie“, Vysypat).
+/// Smaže celou historii poznámky `path` (pohled „Koš“, Vysypat).
 pub fn forget(vault: &Vault, path: &str) -> Result<(), String> {
     let dir = dir_of(vault, path)?;
     for snapshot in snapshots(vault, path) {
