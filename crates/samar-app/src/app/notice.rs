@@ -105,10 +105,13 @@ impl Samar {
         }
     }
 
-    /// Skryje informaci, které vypršel čas.
+    /// Skryje informaci a potvrzení kopírování v Nastavení, kterým vypršel čas.
     pub(super) fn expire_info(&mut self, now: Instant) {
         if self.info.as_ref().is_some_and(|info| now >= info.until) {
             self.info = None;
+        }
+        if let Some(window) = &mut self.settings {
+            window.copied.take_if(|(_, until)| now >= *until);
         }
     }
 
@@ -164,7 +167,7 @@ impl Samar {
                 .into();
         }
         let line = message.lines().next().unwrap_or_default();
-        let short = shorten(line);
+        let short = shorten(line, MAX_CHARS);
         let label = text(short.clone())
             .font(font)
             .size(size)
@@ -178,12 +181,12 @@ impl Samar {
     }
 }
 
-/// Zkrátí text na [`MAX_CHARS`] znaků s výpustkou.
-fn shorten(line: &str) -> String {
-    if line.chars().count() <= MAX_CHARS {
+/// Zkrátí text na `max` znaků s výpustkou.
+pub(super) fn shorten(line: &str, max: usize) -> String {
+    if line.chars().count() <= max {
         return line.to_owned();
     }
-    let mut short: String = line.chars().take(MAX_CHARS - 1).collect();
+    let mut short: String = line.chars().take(max.saturating_sub(1)).collect();
     short.push('…');
     short
 }
@@ -209,9 +212,9 @@ mod tests {
 
     #[test]
     fn long_messages_are_shortened_to_one_line() {
-        assert_eq!(shorten("krátká"), "krátká");
+        assert_eq!(shorten("krátká", MAX_CHARS), "krátká");
         let long = "x".repeat(200);
-        let short = shorten(&long);
+        let short = shorten(&long, MAX_CHARS);
         assert_eq!(short.chars().count(), MAX_CHARS);
         assert!(short.ends_with('…'));
     }

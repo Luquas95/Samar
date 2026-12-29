@@ -169,6 +169,17 @@ pub(crate) fn is_secret(key: &str) -> bool {
     SECRET_KEYS.contains(&key)
 }
 
+/// Popisek akce, která uloženou tajnou volbu smaže.
+pub(crate) fn delete_label(key: &str) -> &'static str {
+    if key.ends_with("token") {
+        "Smazat uložený token"
+    } else if key.contains("pass") {
+        "Smazat uložené heslo"
+    } else {
+        "Smazat uloženou hodnotu"
+    }
+}
+
 /// Je volba přihlašovací údaj, který se v Nastavení nesmí ukázat čitelně? Každá volba
 /// z klíčenky a navíc každá, která má v názvu klíče token, heslo, passphrase, secret nebo API
 /// klíč (pojistka pro nové volby, které by do `SECRET_KEYS` někdo zapomněl dát).

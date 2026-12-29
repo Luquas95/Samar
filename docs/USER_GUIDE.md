@@ -454,8 +454,8 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   vedle ji zavře beze změny.
 - **Dotazy** (smazání, odpojení, neuložené změny a další): `Enter` spustí zvýrazněné tlačítko, `Esc`
   dotaz zavře, mezi tlačítky přechází `Tab` i šipky vlevo a vpravo. Nevratnou akci `Enter`
-  nikdy nepotvrdí: smazání bez koše, mazání při synchronizaci, odpojení (maže uložená hesla), čitelné
-  uložení hesla ani zavření bez uložení.
+  nikdy nepotvrdí: smazání bez koše, mazání při synchronizaci, odpojení (maže uložená hesla), smazání
+  uloženého tokenu, čitelné uložení hesla ani zavření bez uložení.
 - **Ukládání:** přepínače a výběry platí hned. Text a číslo se uloží Enterem, přechodem jinam nebo
   zavřením Nastavení; neplatná hodnota se neuloží, Nastavení zůstane otevřené a ukáže u ní chybu
   i s tím, že hodnotu je potřeba opravit nebo zahodit.
@@ -465,6 +465,12 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   a stojí u něj „Ukládám do klíčenky…“. Když je klíčenka nepřevezme (je zamčená nebo není
   dostupná), Samar se zeptá: „Zkusit znovu“ (jen u zamčené), uložit čitelně do globálního
   `config.toml`, nebo „Neukládat“. Bez souhlasu se nikam čitelně nezapíšou. Zavření aplikace na klíčenku počká, druhé zavření už ne.
+- **Uložené tokeny:** pole tokenu je vždy prázdné, u volby stojí, jestli a kde je uložený
+  („Uložené v klíčence…“, „Uložené čitelně v globálním config.toml…“, „Není uložené.“). Prázdné pole
+  nic nezmění; token smaže jen odkaz „Smazat uložený token“ po potvrzení. Když klíčenka neběží nebo
+  je zamčená, řekne to volba i s odkazem „Zjistit znovu“ nebo „Odemknout klíčenku“.
+- **Hlášky v Nastavení** jsou u prvku, kterého se týkají, nebo dole v okně Nastavení; chybu zavře
+  křížek vedle ní.
 - **Hledání v Nastavení** nerozlišuje diakritiku a velikost písmen a slova hledá v libovolném
   pořadí. Najde volby (i vypnutých modulů), moduly, oddíly, karty a zkratky (ty jsou poslední), oddíly
   i podle příbuzných slov (např. „tmavý“ nebo „odebrat vault“); volba jde změnit přímo ve

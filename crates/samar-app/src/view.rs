@@ -700,6 +700,23 @@ impl Samar {
                     ),
                 ]));
             }
+            Prompt::ConfirmDeleteOption { key } => {
+                let question = format!("{}?", crate::secrets::delete_label(key));
+                body = body.push(self.label(question, colors.heading));
+                body = body.push(self.label(
+                    format!(
+                        "Hodnota volby „{}“ se odebere ze systémové klíčenky i ze souboru \
+                         config.toml. Vrátit ji nejde, jen zadat znovu.",
+                        self.option_label(key)
+                    ),
+                    colors.fg,
+                ));
+                body = body.push(self.confirm_buttons((
+                    "Smazat",
+                    "Smazat uloženou hodnotu z klíčenky i ze souboru",
+                    Message::PromptSubmit,
+                )));
+            }
             Prompt::UnsavedSettings { what, .. } => {
                 let (title, detail) = what.question();
                 body = body.push(self.label(title, colors.heading));

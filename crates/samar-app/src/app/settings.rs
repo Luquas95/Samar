@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Task};
@@ -28,6 +29,7 @@ use samar_core::settings::{
 use samar_core::{ModuleGroup, Registry, Shortcut, Toggle, Vault, VaultConfig, fold_text};
 
 use super::focus_ring::{DialogFocus, FocusReport, Ring, nearest_offset, neighbours, stop_id};
+use super::keyring::SecretState;
 use super::modules::{EXTENSIONS, ModuleToggle, NOTE_TOOLBAR, TASKS, TEMPLATES};
 use super::vaults::{KEYWORDS, VaultsMessage, VaultsPage};
 use super::{Message, Prompt, Samar, keys};
@@ -473,6 +475,9 @@ pub(super) fn theme_locked(key: &str, scope: &Scope) -> bool {
     *scope == Scope::Global && key.starts_with(THEME_PREFIX)
 }
 
+/// Jak dlouho odkaz „Kopírovat cestu“ potvrzuje, že cesta je ve schránce.
+pub(super) const COPIED_FOR: Duration = Duration::from_secs(2);
+
 /// Zpráva okna Nastavení.
 ///
 /// Zprávy, které opouštějí rozepsané pole, ho nejdřív uloží (`Samar::settings_message`).
@@ -495,8 +500,10 @@ pub(crate) enum SettingsMessage {
     Discard(&'static str),
     /// Okamžitá změna (zaškrtávátko, výběr).
     Set(&'static str, Value),
-    /// Návrat k výchozí hodnotě (odebrání ze souboru).
+    /// Návrat k výchozí hodnotě (odebrání ze souboru). U tajné volby se nejdřív zeptá.
     Reset(&'static str),
+    /// Zjistí znovu, jestli je tajná volba uložená; zamčenou klíčenku nechá odemknout.
+    SecretCheck(&'static str),
     /// Úprava textu seznamové volby (`BLOCKS`) a její uložení.
     BlockEdit(&'static str, iced::widget::text_editor::Action),
     BlockSave(&'static str),
@@ -596,6 +603,11 @@ pub(crate) struct SettingsWindow {
     pub(super) nav_open: bool,
     /// Stránka Vaulty: známé vaulty a formulář připojení.
     pub(super) vaults: VaultsPage,
+    /// Co o tajných volbách řekla klíčenka; čitelnou hodnotu v souboru přidá
+    /// `Samar::option_secret`.
+    pub(super) secrets: BTreeMap<&'static str, SecretState>,
+    /// Právě zkopírovaná cesta a do kdy to její odkaz potvrzuje.
+    pub(super) copied: Option<(String, Instant)>,
     /// Živý náhled: ukázková poznámka v editoru aplikace (režim čtení nebo zdroj).
     pub(super) preview: Option<EditorState>,
     /// Písmo a velikost, se kterými náhled vznikl (při změně se postaví znovu).
@@ -777,8 +789,50 @@ impl Samar {
                 self.refresh_vaults();
             }
         }
+        self.check_secret_options();
         self.editor.set_suspended(true);
         iced::widget::operation::focus(search_id())
+    }
+
+    /// Tajné volby, které může zvolená stránka nebo hledání ukázat a jejichž stav se ještě
+    /// nezjišťoval.
+    pub(super) fn unknown_secret_options(&self) -> Vec<&'static str> {
+        let Some(window) = &self.settings else {
+            return Vec::new();
+        };
+        let mut keys = crate::secrets::SECRET_KEYS.to_vec();
+        keys.retain(|key| !SHARED_CONNECTION.contains(key) && !window.secrets.contains_key(key));
+        if keys.is_empty() || !window.search.trim().is_empty() {
+            return keys;
+        }
+        let schema = self.schema();
+        keys.retain(|key| {
+            schema
+                .iter()
+                .any(|s| s.key == *key && self.page_of(s.section) == Some(window.section))
+        });
+        keys
+    }
+
+    /// Je řádek volby `key` na zvolené stránce nebo ve výsledcích hledání?
+    pub(super) fn option_shown(&self, key: &str) -> bool {
+        let Some(window) = &self.settings else {
+            return false;
+        };
+        if !window.search.trim().is_empty() {
+            return self.settings_hits(&window.search).iter().any(|group| {
+                let mut hits = group.items.iter();
+                hits.any(|(_, hit)| matches!(hit, Hit::Setting(s) if s.key == key))
+            });
+        }
+        let schema = self.shown_schema();
+        let Some(setting) = schema.iter().find(|s| s.key == key) else {
+            return false;
+        };
+        let section = setting.section;
+        self.page_of(section) == Some(window.section)
+            && (self.modules.manifest(section).is_none()
+                || self.module_open(window, section, &schema))
     }
 
     /// Nabídka „Platí pro“: otevřený vault, známé vaulty, které na disku jsou, a všechny vaulty.
@@ -871,7 +925,7 @@ impl Samar {
     }
 
     /// Vrstvy nastavení, ze kterých rozsah `scope` čte hodnoty.
-    fn layers_for(&self, scope: &Scope) -> Option<&Layers> {
+    pub(super) fn layers_for(&self, scope: &Scope) -> Option<&Layers> {
         let window = self.settings.as_ref();
         match scope {
             Scope::Other(_) => window?.other.as_ref().map(|other| &other.layers),
@@ -1393,6 +1447,7 @@ impl Samar {
 
     /// Posun obsahu a klávesnice, o které si řekla poslední změna okna.
     pub(super) fn settings_effects(&mut self) -> Task<Message> {
+        self.check_secret_options();
         let Some(window) = &mut self.settings else {
             return Task::none();
         };
@@ -1616,6 +1671,10 @@ impl Samar {
             .as_ref()
             .and_then(|window| window.drafts.get(setting.key))
             .map(|draft| {
+                // Tajná volba má pole prázdné, ať je uložená, nebo ne.
+                if crate::secrets::is_secret(setting.key) {
+                    return draft.trim().is_empty();
+                }
                 let value = self.option_state(setting, &scope).value;
                 draft.trim() == samar_settings::input_text(setting, &value).trim()
             });
@@ -1662,7 +1721,10 @@ impl Samar {
         let Some(draft) = window.drafts.get(key) else {
             return true;
         };
-        if draft.trim().is_empty() && setting.kind == Kind::Text {
+        if draft.trim().is_empty() && crate::secrets::is_secret(key) {
+            // Prázdné pole tajnou volbu nemění, maže se jen výslovně.
+            window.settled(key);
+        } else if draft.trim().is_empty() && setting.kind == Kind::Text {
             self.write_setting(key, None);
         } else {
             match samar_settings::parse_input(setting, draft) {
@@ -1955,6 +2017,7 @@ impl Samar {
             | SettingsMessage::KeyDraft(key, _)
             | SettingsMessage::Set(key, _)
             | SettingsMessage::Reset(key)
+            | SettingsMessage::SecretCheck(key)
             | SettingsMessage::KeyReset(key)
             | SettingsMessage::KeyRecord(key) => Some(Some(*key)),
             _ => Some(None),
@@ -1996,6 +2059,10 @@ impl Samar {
             | SettingsMessage::RingMoved(_)
             | SettingsMessage::RingShown => {}
             SettingsMessage::Section(section) => {
+                // Klíčenka mohla mezitím začít odpovídat.
+                window
+                    .secrets
+                    .retain(|_, state| !matches!(state, SecretState::Unknown(_)));
                 self.go_to_section(section);
                 self.follow_section(section);
             }
@@ -2150,6 +2217,12 @@ impl Samar {
                 // Výběr ze seznamu ho zavřel, vlastní zprávu o tom seznam neposílá.
                 window.menu_open = false;
                 self.write_setting(key, Some(&value));
+            }
+            SettingsMessage::SecretCheck(key) => self.recheck_secret_options(key),
+            SettingsMessage::Reset(key) if crate::secrets::is_secret(key) => {
+                if self.option_saving(key).is_none() {
+                    self.ask_over_settings(Prompt::ConfirmDeleteOption { key });
+                }
             }
             // Zápis se odebere ze zvolené vrstvy; pak platí společná hodnota, nebo výchozí.
             SettingsMessage::Reset(key) => {
@@ -2467,11 +2540,20 @@ impl Samar {
             format!("{name}: {}", crate::view::tilde(path)),
             self.theme.colors.muted,
         );
+        let copied = self
+            .settings
+            .as_ref()
+            .and_then(|window| window.copied.as_ref())
+            .is_some_and(|(path, _)| *path == full);
         row![
             self.with_bubble(shown, full.clone(), None),
             self.stop_link(
                 stop_id("copy", name),
-                "Kopírovat cestu",
+                if copied {
+                    "Zkopírováno"
+                } else {
+                    "Kopírovat cestu"
+                },
                 true,
                 Message::CopyPath(full),
                 "Zkopírovat celou cestu do schránky".to_owned(),
@@ -3451,12 +3533,12 @@ mod tests {
             Ok(Some("tajne-heslo-1".to_owned()))
         );
         assert!(
-            app.notice
-                .as_deref()
-                .is_some_and(|n| n.contains("klíčenky"))
+            app.message().contains("klíčenky"),
+            "volba v okně není, řekne to stavový řádek"
         );
-        // Výchozí hodnota heslo smaže i z klíčenky.
+        // Potvrzené smazání heslo odebere i z klíčenky.
         app.settings_message(SettingsMessage::Reset("sync.password"));
+        let _ = app.update(Message::PromptSubmit);
         settle(&mut app);
         assert_eq!(crate::secrets::lookup("sync.password"), Ok(None));
     }
@@ -3530,6 +3612,7 @@ mod tests {
         settle(&mut app);
         assert_eq!(app.jira_config().unwrap().unwrap().token, "novy-token");
         app.settings_message(SettingsMessage::Reset("jira.token"));
+        let _ = app.update(Message::PromptSubmit);
         settle(&mut app);
         assert_eq!(crate::secrets::lookup("jira.token"), Ok(None));
     }
@@ -3565,11 +3648,7 @@ mod tests {
         type_it(&mut app);
         let _ = app.update(Message::PromptSubmit);
         assert!(fs::read_to_string(&global).unwrap().contains("heslo-2"));
-        assert!(
-            app.notice
-                .as_deref()
-                .is_some_and(|n| n.contains("config.toml"))
-        );
+        assert!(app.message().contains("config.toml"));
     }
 
     #[test]

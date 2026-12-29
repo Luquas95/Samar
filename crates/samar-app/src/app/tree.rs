@@ -217,6 +217,10 @@ impl Samar {
             self.confirm_disconnect(path);
             return Task::none();
         }
+        if let Prompt::ConfirmDeleteOption { key } = prompt {
+            self.delete_secret_option(key);
+            return Task::none();
+        }
         if let Prompt::PlainPassword { path, .. } = &prompt {
             self.save_consented(path, true);
             return self.settings_effects();
@@ -325,6 +329,7 @@ impl Samar {
             | Prompt::ConfirmDisconnect { .. }
             | Prompt::PlainPassword { .. }
             | Prompt::PlainOption { .. }
+            | Prompt::ConfirmDeleteOption { .. }
             | Prompt::UnsavedSettings { .. } => Ok(None),
         };
         self.settle_autosave();

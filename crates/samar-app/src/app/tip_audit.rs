@@ -17,6 +17,7 @@ use samar_core::dashboard::KINDS;
 use samar_core::settings::{Kind, Value};
 
 use super::home::HomeMessage;
+use super::keyring::SecretState;
 use super::settings::{SAMAR_SECTIONS, Scope, SettingsMessage};
 use super::settings_view::OPTION_CONTROL;
 use super::tests::{app, vault_dir};
@@ -294,6 +295,30 @@ fn keyring_questions_and_the_left_password_have_tips() {
     let mut app = app();
     let _ = app.update(Message::OpenVault(vault.clone()));
     let _ = app.update(Message::OpenSettings);
+    let _ = app.update(Message::Settings(SettingsMessage::Section("vaults")));
+    let toggle = super::modules::ModuleToggle {
+        id: super::modules::JIRA,
+        enable: true,
+    };
+    let _ = app.update(Message::ToggleModule(toggle));
+    // Odkazy u tajné volby a hláška ve stavovém řádku dialogu.
+    let _ = app.update(Message::Settings(SettingsMessage::Section(
+        super::modules::JIRA,
+    )));
+    for state in [
+        SecretState::Saved,
+        SecretState::Unknown(crate::secrets::LOCKED.to_owned()),
+        SecretState::Unknown("x".to_owned()),
+    ] {
+        if let Some(window) = &mut app.settings {
+            window.secrets.insert("jira.token", state);
+        }
+        app.notice = Some("dlouhá hláška ".repeat(40));
+        assert_all_tipped(&app, "Nastavení → tajná volba");
+    }
+    app.ask_over_settings(super::Prompt::ConfirmDeleteOption { key: "jira.token" });
+    assert_all_tipped(&app, "dotaz na smazání tajné volby");
+    app.prompt = None;
     let _ = app.update(Message::Settings(SettingsMessage::Section("vaults")));
     for locked in [true, false] {
         app.leftover_add(

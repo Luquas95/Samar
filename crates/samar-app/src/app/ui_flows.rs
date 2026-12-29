@@ -1804,8 +1804,10 @@ fn a_secret_option_is_stored_in_the_background() {
     assert!(shows(&page.app, "Neukládat (Enter)"));
     click(&mut page.app, "Uložit čitelně");
     assert!(config(&page).unwrap().contains("druhy-token"));
-    let notice = page.app.notice.clone().unwrap();
-    assert!(notice.contains("v globálním config.toml"), "{notice}");
+    // Řádek volby není vidět, řekne to stavový řádek dialogu.
+    let done = page.app.message();
+    assert!(done.contains("v globálním config.toml"), "{done}");
+    assert!(shows(&page.app, &done));
 }
 
 #[cfg(unix)]
@@ -2319,6 +2321,7 @@ fn a_secret_option_is_never_readable_without_consent() {
     // Mazání se zamčenou klíčenkou nezmizí potichu, po odemčení projde.
     lock(&page, false);
     page.setting(SettingsMessage::Reset("jira.token"));
+    let _ = page.app.update(Message::PromptSubmit);
     page.settle();
     assert!(shows(
         &page.app,
@@ -2326,6 +2329,7 @@ fn a_secret_option_is_never_readable_without_consent() {
     ));
     lock(&page, true);
     page.setting(SettingsMessage::Reset("jira.token"));
+    let _ = page.app.update(Message::PromptSubmit);
     page.settle();
     assert_eq!(stored(), Ok(None));
     // Čitelně jen s výslovným souhlasem.
@@ -3217,4 +3221,170 @@ fn the_module_count_fits_with_a_large_font() {
         });
         assert!(seen > 0, "písmo {size}");
     }
+}
+
+const SAVED: &str = "Uložené v klíčence. Ponech prázdné, pokud ho nechceš měnit.";
+
+#[cfg(unix)]
+#[test]
+fn a_saved_token_is_told_and_deleted_only_on_request() {
+    use super::focus_ring::stop_id;
+    use super::settings::field_id;
+    const DELETE: &str = "Smazat uložený token";
+    let mut page = Vaults::new("[jira]\nurl = \"https://jira.example.com\"\n");
+    let toggle = super::modules::ModuleToggle {
+        id: super::modules::JIRA,
+        enable: true,
+    };
+    let _ = page.app.update(Message::ToggleModule(toggle));
+    let mut live = Live::new();
+    let stored = || crate::secrets::lookup("jira.token").unwrap();
+    // Klíčenka se ptá na pozadí, okno mezitím nestojí.
+    page.hold(true);
+    page.setting(SettingsMessage::Section(super::modules::JIRA));
+    assert!(shows(&page.app, "Zjišťuji…") && !shows(&page.app, DELETE));
+    page.hold(false);
+    page.settle();
+    assert!(shows(&page.app, "Není uložené.") && !shows(&page.app, DELETE));
+    page.setting(SettingsMessage::Draft("jira.token", "tajny-token".into()));
+    page.setting(SettingsMessage::Commit("jira.token"));
+    page.settle();
+    // Potvrzení je u pole, ne ve stavovém řádku pod oknem.
+    assert!(shows(&page.app, SAVED));
+    assert_eq!(page.app.message(), "");
+    // Prázdné pole ukazuje zástupný text.
+    assert_eq!(
+        field_text(&page.app, "jira.token"),
+        "uložené, ponech prázdné"
+    );
+    // Napsaný a smazaný znak: Enter ani odchod z pole token nesmaže.
+    for leave in [
+        SettingsMessage::Commit("jira.token"),
+        SettingsMessage::Blur("jira.token"),
+        SettingsMessage::Section("general"),
+    ] {
+        page.setting(SettingsMessage::Draft("jira.token", "x".into()));
+        page.setting(SettingsMessage::Draft("jira.token", String::new()));
+        page.setting(leave);
+        page.settle();
+        assert_eq!(stored().as_deref(), Some("tajny-token"));
+        assert!(page.app.settings.as_ref().unwrap().drafts.is_empty());
+    }
+    // Mazání z klávesnice: Enter v dotazu ruší.
+    page.setting(SettingsMessage::Section(super::modules::JIRA));
+    let delete = stop_id("reset", "jira.token");
+    live.tab_to(&mut page.app, &delete);
+    live.named(&mut page.app, Named::Enter);
+    assert!(shows(&page.app, "Smazat uložený token?") && shows(&page.app, "Zrušit (Enter)"));
+    live.named(&mut page.app, Named::Enter);
+    assert!(page.app.prompt.is_none());
+    page.settle();
+    assert_eq!(stored().as_deref(), Some("tajny-token"));
+    assert_eq!(focused(&mut live, &page.app), [Some(delete)]);
+    live.named(&mut page.app, Named::Enter);
+    live.send(&mut page.app, Message::PromptSubmit);
+    wait(&mut live, &mut page.app);
+    assert_eq!(stored(), None);
+    assert!(shows(&page.app, "Není uložené.") && !shows(&page.app, DELETE));
+    assert_eq!(
+        focused(&mut live, &page.app),
+        [Some(field_id("jira.token"))]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_token_the_keyring_did_not_delete_is_told_at_the_field() {
+    let mut page = Vaults::new("[jira]\ntoken = \"stary-token\"\n");
+    let toggle = super::modules::ModuleToggle {
+        id: super::modules::JIRA,
+        enable: true,
+    };
+    let _ = page.app.update(Message::ToggleModule(toggle));
+    let config =
+        |page: &Vaults| fs::read_to_string(page.dir.path().join("config/config.toml")).unwrap();
+    page.setting(SettingsMessage::Section(super::modules::JIRA));
+    page.settle();
+    // Čitelná hodnota ze souboru se neukazuje, jen se řekne, kde je.
+    // Prázdné pole ukazuje zástupný text.
+    assert_eq!(
+        field_text(&page.app, "jira.token"),
+        "uložené, ponech prázdné"
+    );
+    assert!(shows(
+        &page.app,
+        "Uložené čitelně v globálním config.toml. Ponech prázdné, pokud ho nechceš měnit."
+    ));
+    // Klíčenka neběží.
+    let tool = page.dir.path().join("secret-tool");
+    let works = fs::read_to_string(&tool).unwrap();
+    fs::write(
+        &tool,
+        "#!/bin/sh\necho 'Cannot autolaunch D-Bus without X11' >&2\nexit 1\n",
+    )
+    .unwrap();
+    click(&mut page.app, "Smazat uložený token");
+    click(&mut page.app, "Smazat");
+    page.settle();
+    assert!(!config(&page).contains("stary-token"));
+    assert!(shows(
+        &page.app,
+        "Ze souboru je hodnota smazaná. V klíčence ale mohla zůstat: systémová klíčenka neběží."
+    ));
+    assert!(shows(
+        &page.app,
+        "Nejde zjistit, systémová klíčenka neběží."
+    ));
+    // Klíčenka zase běží a token v ní je.
+    fs::write(&tool, works).unwrap();
+    crate::secrets::store("jira.token", "token", "tajny-token").unwrap();
+    click(&mut page.app, "Zjistit znovu");
+    page.settle();
+    assert!(shows(&page.app, SAVED));
+    // Zamčená: řekne to, a po odemčení je stav znovu vidět.
+    lock(&page, false);
+    click(&mut page.app, "Smazat uložený token");
+    click(&mut page.app, "Smazat");
+    page.settle();
+    assert!(shows(
+        &page.app,
+        "Hodnota v klíčence zůstala, protože klíčenka je zamčená. Odemkni ji a zkus to znovu."
+    ));
+    lock(&page, true);
+    click(&mut page.app, "Odemknout klíčenku");
+    page.settle();
+    assert!(shows(&page.app, SAVED));
+}
+
+#[test]
+fn copying_a_path_is_confirmed_by_its_link() {
+    use super::settings::COPIED_FOR;
+    let (_dir, mut app) = settings_in("about");
+    click(&mut app, "Kopírovat cestu");
+    assert!(shows(&app, "Zkopírováno"));
+    assert_eq!(app.message(), "", "stavový řádek pod oknem není vidět");
+    let later = Instant::now() + COPIED_FOR;
+    let _ = app.update(Message::Tick(later));
+    assert!(!shows(&app, "Zkopírováno") && shows(&app, "Kopírovat cestu"));
+    // Mimo Nastavení to řekne stavový řádek.
+    app.close_settings();
+    let _ = app.update(Message::CopyPath("/projekty/a.md".into()));
+    assert_eq!(app.message(), "Cesta zkopírována: /projekty/a.md");
+}
+
+#[test]
+fn messages_are_shown_inside_the_settings_dialog() {
+    use super::focus_ring::stop_id;
+    let (_dir, mut app) = settings_in("editor");
+    let mut live = Live::new();
+    app.notice = Some("Něco se nepovedlo.".into());
+    app.inform("Něco se povedlo.");
+    // Hlavní okno pod dialogem ukazuje totéž, řádek dialogu má vlastní křížek.
+    let close = stop_id("notice", "close");
+    assert!(bounds_of(&mut live, &app, close.clone()).is_some());
+    live.tab_to(&mut app, &close);
+    live.named(&mut app, Named::Enter);
+    assert!(app.notice.is_none() && !shows(&app, "Něco se nepovedlo."));
+    assert!(bounds_of(&mut live, &app, close).is_none());
+    assert_eq!(focused(&mut live, &app).len(), 1, "fokus se neztratí");
 }

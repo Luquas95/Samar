@@ -8,7 +8,6 @@
 //! stránky a po změně ([`Samar::refresh_vaults`]), ne při kreslení. Jestli jsou uložená hesla, se
 //! klíčenky ptá vlákno na pozadí a karta to doplní (`keyring`). Hesla z formuláře žijí jen v něm a zmizí s jeho zavřením.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use iced::widget::{Space, button, column, container, row, text, text_input};
@@ -155,11 +154,9 @@ impl VaultsPage {
         cards.chain(form).flatten()
     }
 
-    /// Klíčenka odpověděla, která hesla v ní jsou.
-    pub(super) fn secrets_found(&mut self, found: &HashMap<String, SecretState>) {
-        for state in self.secrets() {
-            state.resolve(found);
-        }
+    /// Je text `notice` vidět jako zpráva u vaultu?
+    pub(super) fn says(&self, notice: &str) -> bool {
+        self.note.as_ref().is_some_and(|note| note.text == notice)
     }
 
     /// Formulář vaultu se zavřel: klávesnice se vrátí na tlačítko, které ho otevírá.
@@ -503,7 +500,10 @@ impl Samar {
             return;
         };
         let page = &mut window.vaults;
-        page.note = None;
+        // Hláška, kterou stránka ukazovala, zmizí s ní i ze stavového řádku.
+        if let Some(note) = page.note.take() {
+            self.notice.take_if(|notice| *notice == note.text);
+        }
         match message {
             VaultsMessage::Connect(vault) => {
                 let info = page

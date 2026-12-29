@@ -28,6 +28,8 @@ use samar_settings::Unit;
 
 use super::focus_ring::{Arrows, Inert, neighbours, stop_id};
 use super::keyring::EXIT_WAITS;
+use super::keyring::SecretState;
+use super::notice::shorten;
 use super::settings::{
     ABOUT, BLOCKS, Block, CARDS, ChoiceItem, Hit, PREVIEW_SECTIONS, ResetKind, SAMAR_SECTIONS,
     SCOPE_ERROR, Scope, ScopeItem, SettingsMessage, SettingsWindow, THEME_PER_VAULT, THEME_PREFIX,
@@ -50,6 +52,8 @@ const DIALOG_MAX: Size = Size::new(1120.0, 800.0);
 const DIALOG_MARGIN: f32 = 24.0;
 /// V menším okně aplikace je Nastavení přes celou plochu.
 const DIALOG_WINDOW_MIN: Size = Size::new(900.0, 600.0);
+/// Nejvýš tolik znaků hlášky ukáže stavový řádek dialogu; zbytek je v bublině.
+const STATUS_CHARS: usize = 240;
 /// Šířka navigace.
 const NAV_WIDTH: f32 = 240.0;
 /// Mezera mezi ikonou, názvem a počtem v položce navigace.
@@ -213,9 +217,9 @@ impl Samar {
             let dialog = dialog_size(size).filter(|_| !compact);
             let content: Element<'a, Message> = if compact {
                 if window.nav_open {
-                    self.settings_nav(window)
+                    self.with_status(window, self.settings_nav(window))
                 } else {
-                    self.settings_page(window)
+                    self.with_status(window, self.settings_page(window))
                 }
             } else {
                 let theme = self.theme.clone();
@@ -234,7 +238,7 @@ impl Samar {
                             style
                         }),
                     self.divider(),
-                    self.settings_page(window),
+                    self.with_status(window, self.settings_page(window)),
                 ]
                 .into()
             };
@@ -268,6 +272,82 @@ impl Samar {
             .on_press(Message::Noop)
             .interaction(mouse::Interaction::Idle)
             .into()
+    }
+
+    /// Pod obsah `page` přidá stavový řádek dialogu, je-li co říct. Stavový řádek hlavního okna je
+    /// pod ztmavením, hlášky vzniklé v Nastavení proto musí být vidět tady.
+    fn with_status<'a>(
+        &'a self,
+        window: &'a SettingsWindow,
+        page: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        // Obal je tu vždy, ať obsah při změně hlášky neztratí posun a klávesnici.
+        column![container(page).height(Length::Fill)]
+            .push(self.settings_status(window))
+            .height(Length::Fill)
+            .into()
+    }
+
+    fn settings_status<'a>(&'a self, window: &'a SettingsWindow) -> Option<Element<'a, Message>> {
+        let mut lines: Vec<Element<'a, Message>> = Vec::new();
+        // „Zpět“ ke smazané poznámce patří do hlavního okna.
+        if let Some(info) = self.info.as_ref().filter(|i| i.undo_trash.is_none()) {
+            lines.push(self.status_text(&info.text, false));
+        }
+        // Stránka Vaulty tutéž hlášku ukazuje u vaultu.
+        let told = |notice: &str| {
+            window.section == VAULTS
+                && window.search.trim().is_empty()
+                && window.vaults.says(notice)
+        };
+        if let Some(notice) = self.notice.as_ref().filter(|notice| !told(notice)) {
+            let close = self.icon_cell(
+                Icon::Close,
+                false,
+                Message::DismissNotice,
+                "Zavřít hlášku".to_owned(),
+                None,
+            );
+            lines.push(
+                row![
+                    container(self.status_text(notice, true)).width(Length::Fill),
+                    self.stop(
+                        stop_id("notice", "close"),
+                        close,
+                        Some(Message::DismissNotice)
+                    ),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into(),
+            );
+        }
+        if let Some(error) = self
+            .theme_error
+            .as_ref()
+            .filter(|_| window.section == "appearance")
+        {
+            let text = format!("Motiv se nepodařilo načíst: {error}");
+            lines.push(self.status_text(&text, true));
+        }
+        if lines.is_empty() {
+            return None;
+        }
+        let lines = container(column(lines).spacing(4))
+            .width(Length::Fill)
+            .padding([8.0, PAD_X]);
+        Some(column![self.separator(), lines].into())
+    }
+
+    /// Hláška stavového řádku dialogu; příliš dlouhá se zkrátí a celá je v bublině.
+    fn status_text<'a>(&'a self, message: &str, bad: bool) -> Element<'a, Message> {
+        let short = shorten(message, STATUS_CHARS);
+        let line = self.outcome_line(short.clone(), bad);
+        if short == message {
+            line
+        } else {
+            self.with_tip(line, message.to_owned())
+        }
     }
 
     /// Křížek: zavře Nastavení.
@@ -974,7 +1054,9 @@ impl Samar {
         let state = self.option_state(setting, scope);
         let locked = theme_locked(key, scope);
         // Zamčená volba (vzhled všech vaultů) nemá hodnotu, která by se mohla lišit.
-        let changed = !locked && state.value != setting.default;
+        // Tajná volba hodnotu neukazuje, jen jestli a kde je uložená.
+        let secret = crate::secrets::is_secret(key);
+        let changed = !locked && !secret && state.value != setting.default;
         let mut name_font = self.ui_font.font;
         name_font.weight = iced::font::Weight::Medium;
         // Klíč volby (pro ruční úpravu config.toml) je v bublině názvu.
@@ -1006,6 +1088,8 @@ impl Samar {
         let saving = self.option_saving(key);
         if let Some(saving) = saving {
             info = info.push(self.small(saving.to_owned(), c.muted));
+        } else if secret {
+            info = info.push(self.secret_state(key));
         }
         if let Some(own) = &state.vault_value {
             info = info.push(self.small(
@@ -1024,7 +1108,8 @@ impl Samar {
             .id(iced::widget::Id::new(OPTION_CONTROL))
             .into();
         let side_by_side = wide && !below;
-        let reset_link = state.reset.filter(|_| saving.is_none()).map(|kind| {
+        let reset = state.reset.filter(|_| saving.is_none() && !secret);
+        let reset_link = reset.map(|kind| {
             let (label, tip) = match kind {
                 ResetKind::Default => (
                     "Vrátit výchozí",
@@ -1072,6 +1157,58 @@ impl Samar {
             item = item.push(self.field_error(window, key, error));
         }
         self.card_line(item, window.focus == Some(key), 10.0 - edge.min(4.0))
+    }
+
+    /// Tajná volba: jestli a kde je uložená, a odkazy na její smazání a nové zjištění.
+    fn secret_state<'a>(&'a self, key: &'static str) -> Element<'a, Message> {
+        let c = &self.theme.colors;
+        let state = self.option_secret(key);
+        let color = match state {
+            SecretState::Plain | SecretState::Unknown(_) => c.warning,
+            SecretState::Checking(_) | SecretState::Saved | SecretState::Missing => c.muted,
+        };
+        let line = self.small(state.option_text(), color);
+        let mut lines = column![match state.detail() {
+            Some(detail) => self.with_tip(line, format!("Podrobnosti: {detail}")),
+            None => line,
+        }]
+        .spacing(3);
+        let mut links: Vec<Element<'a, Message>> = Vec::new();
+        if matches!(state, SecretState::Unknown(_)) {
+            let (label, tip) = if state.locked() {
+                let hint = crate::secrets::UNLOCK_HINT.to_owned();
+                lines = lines.push(self.small(hint, c.muted));
+                (
+                    "Odemknout klíčenku",
+                    "Odemknout klíčenku a zjistit, jestli je hodnota uložená",
+                )
+            } else {
+                (
+                    "Zjistit znovu",
+                    "Zeptat se klíčenky znovu, jestli je hodnota uložená",
+                )
+            };
+            links.push(self.stop_link(
+                stop_id("secret", key),
+                label,
+                true,
+                msg(SettingsMessage::SecretCheck(key)),
+                tip.to_owned(),
+            ));
+        }
+        if state.locked() || matches!(state, SecretState::Saved | SecretState::Plain) {
+            links.push(self.stop_link(
+                stop_id("reset", key),
+                crate::secrets::delete_label(key),
+                true,
+                msg(SettingsMessage::Reset(key)),
+                "Odebrat hodnotu z klíčenky i ze souboru nastavení; nejdřív se zeptá".to_owned(),
+            ));
+        }
+        if !links.is_empty() {
+            lines = lines.push(row(links).spacing(10).align_y(Alignment::Center).wrap());
+        }
+        lines.into()
     }
 
     /// První věta popisu volby; celý popis je v bublině. Dotyk bubliny nemá, tam je popis celý.
@@ -1178,14 +1315,22 @@ impl Samar {
                 (self.color_control(window, setting, value, locked), false)
             }
             Kind::Text => {
-                let shown = window
-                    .drafts
-                    .get(key)
-                    .cloned()
-                    .unwrap_or_else(|| value.as_text());
+                let secret = crate::secrets::is_secret(key);
+                let shown = window.drafts.get(key).cloned().unwrap_or_else(|| {
+                    if secret {
+                        String::new()
+                    } else {
+                        value.as_text()
+                    }
+                });
+                let placeholder = if secret {
+                    self.option_secret(key).placeholder().to_owned()
+                } else {
+                    setting.default.as_text()
+                };
                 let saving = self.option_saving(key);
                 let theme = self.theme.clone();
-                let field = text_input(&setting.default.as_text(), &shown)
+                let field = text_input(&placeholder, &shown)
                     .id(field_id(key))
                     .secure(crate::secrets::is_masked(key))
                     .font(self.ui_font.font)
@@ -1205,6 +1350,9 @@ impl Samar {
                             THEME_PER_VAULT.to_owned()
                         } else if let Some(saving) = saving {
                             saving.to_owned()
+                        } else if secret {
+                            "Uloží se Enterem nebo přechodem jinam; prázdné pole nic nezmění"
+                                .to_owned()
                         } else {
                             "Uloží se Enterem nebo přechodem jinam; prázdné pole vrátí výchozí"
                                 .to_owned()
@@ -1507,7 +1655,12 @@ impl Samar {
     }
 
     /// Jsou v kartě modulu vidět jeho volby? Rozbalené, a u vypnutého jen po skoku na některou.
-    fn module_open(&self, window: &SettingsWindow, id: &str, schema: &[Setting]) -> bool {
+    pub(super) fn module_open(
+        &self,
+        window: &SettingsWindow,
+        id: &str,
+        schema: &[Setting],
+    ) -> bool {
         let jumped = || {
             window.focus.is_some_and(|key| {
                 schema.iter().any(|s| s.section == id && s.key == key)

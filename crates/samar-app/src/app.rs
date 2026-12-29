@@ -522,6 +522,10 @@ pub(crate) enum Prompt {
         /// Klíčenka je jen zamčená: hlavní akce je zkusit to znovu.
         locked: bool,
     },
+    /// Smazání uložené tajné volby Nastavení z klíčenky i ze souboru.
+    ConfirmDeleteOption {
+        key: &'static str,
+    },
     /// Rozepsané údaje v Nastavení, které by akce `next` zahodila.
     UnsavedSettings {
         what: settings::Unsaved,
@@ -542,7 +546,7 @@ pub(crate) enum PromptEnter {
 
 impl Prompt {
     /// Co udělá Enter v dotazu s tlačítky. Nevratnou akci (mazání bez koše i při synchronizaci,
-    /// odpojení se smazáním uložených hesel, čitelné heslo, zavření bez uložení) Enter nikdy
+    /// odpojení se smazáním uložených hesel, smazání tajné volby, čitelné heslo, zavření bez uložení) Enter nikdy
     /// nepotvrdí. `direct` = maže se bez koše. `None` = dialog s vlastním ovládáním.
     fn enter(&self, direct: bool) -> Option<PromptEnter> {
         let confirm_if = |safe: bool| {
@@ -567,6 +571,7 @@ impl Prompt {
             Self::PlainPassword { .. }
             | Self::PlainOption { .. }
             | Self::ConfirmDisconnect { .. }
+            | Self::ConfirmDeleteOption { .. }
             | Self::ConfirmClose => confirm_if(false),
             Self::NewNote { .. }
             | Self::NewFolder { .. }
@@ -1053,8 +1058,9 @@ impl Samar {
             files.extend(global.map(ToOwned::to_owned));
             subscriptions.push(Subscription::run_with(files, watch_config));
         }
-        // Informační hláška zmizí sama (UX-23).
-        if self.info.is_some() {
+        // Informační hláška a potvrzení kopírování zmizí samy (UX-23).
+        let copied = self.settings.as_ref().is_some_and(|w| w.copied.is_some());
+        if self.info.is_some() || copied {
             subscriptions.push(Subscription::run_with(notice::INFO_TICK, ticks));
         }
         // Pomodoro a měření času: odpočet ve stavovém řádku po sekundách.
@@ -1353,7 +1359,14 @@ impl Samar {
                 return Task::batch([task, self.settings_effects()]);
             }
             Message::CopyPath(path) => {
-                self.inform(format!("Cesta zkopírována: {path}"));
+                // Stavový řádek je pod Nastavením ztmavený, potvrdí to odkaz sám.
+                match &mut self.settings {
+                    Some(window) => {
+                        let until = Instant::now() + settings::COPIED_FOR;
+                        window.copied = Some((path.clone(), until));
+                    }
+                    None => self.inform(format!("Cesta zkopírována: {path}")),
+                }
                 return iced::clipboard::write(path);
             }
             Message::PromptRetry => {
@@ -1687,7 +1700,12 @@ impl Samar {
             // Rozpracovaná poznámka se uloží; nepovede-li se to (konflikt), text jde do
             // záchranné kopie a okno se zeptá.
             Message::CloseRequested => return self.close_requested(),
-            Message::DismissNotice => self.notice = None,
+            Message::DismissNotice => {
+                self.notice = None;
+                // V Nastavení s hláškou zmizí i křížek, který mohl mít fokus.
+                self.check_ring();
+                return self.settings_effects();
+            }
             // Shift+F6 posílá klávesnici dokola: editor → strom → pravý panel → editor (UX-04).
             Message::FocusTree => {
                 if self.tree_has_focus() {
