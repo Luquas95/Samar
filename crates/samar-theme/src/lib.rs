@@ -78,6 +78,25 @@ impl Default for Colors {
 }
 
 impl Colors {
+    /// Barva podle názvu role z `[colors]` (`accent`, `bg`…).
+    pub fn by_name(&self, role: &str) -> Option<Rgba> {
+        Some(match role {
+            "bg" => self.bg,
+            "bars" => self.bars,
+            "surface" => self.surface,
+            "border" => self.border,
+            "fg" => self.fg,
+            "heading" => self.heading,
+            "muted" => self.muted,
+            "accent" => self.accent,
+            "on_accent" => self.on_accent,
+            "selection" => self.selection,
+            "warning" => self.warning,
+            "error" => self.error,
+            _ => return None,
+        })
+    }
+
     /// Prolnutí dvou palet: `t` = 0 je `self`, 1 je `other`.
     pub fn blend(&self, other: &Self, t: f32) -> Self {
         let mix = |a: Rgba, b: Rgba| a.mix(b, t);
@@ -327,7 +346,12 @@ impl Theme {
     }
 
     fn parse(source: &str) -> Result<Self, toml::de::Error> {
-        let mut table: toml::Table = toml::from_str(source)?;
+        // Sloučená tabulka už neví, kde v souboru hodnota byla; místo chyby najde nové čtení.
+        Self::from_table(toml::from_str(source)?)
+            .map_err(|error| toml::from_str::<Self>(source).err().unwrap_or(error))
+    }
+
+    fn from_table(mut table: toml::Table) -> Result<Self, toml::de::Error> {
         let preset = table
             .remove("preset")
             .and_then(|value| value.as_str().map(str::to_owned))
@@ -337,10 +361,7 @@ impl Theme {
             merge(&mut merged, table);
             table = merged;
         }
-        // Sloučená tabulka už neví, kde v souboru hodnota byla; místo chyby najde nové čtení.
-        toml::Value::Table(table)
-            .try_into()
-            .map_err(|error| toml::from_str::<Self>(source).err().unwrap_or(error))
+        toml::Value::Table(table).try_into()
     }
 
     /// Načte téma ze souboru; chybějící soubor je chyba (viz [`Theme::load_or_default`]).
@@ -352,6 +373,34 @@ impl Theme {
         Self::from_toml(&source)
     }
 
+    /// Načte téma vaultu `own` přes společné téma všech vaultů `shared` (viz [`inherited`]).
+    /// Chybějící soubor je prázdný, chyba v kterémkoli z nich se ohlásí.
+    pub fn load_layered(shared: Option<&Path>, own: &Path) -> Result<Self, ThemeError> {
+        let read = |path: &Path| match fs::read_to_string(path) {
+            Ok(source) => {
+                // Samostatné čtení ukáže chybu i s řádkem.
+                Self::from_toml(&source)?;
+                toml::from_str::<toml::Table>(&source)
+                    .map_err(|source| ThemeError::Parse { line: None, source })
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(toml::Table::new()),
+            Err(source) => Err(ThemeError::Read {
+                path: path.to_owned(),
+                source,
+            }),
+        };
+        let own_table = read(own)?;
+        let table = match shared.filter(|shared| *shared != own) {
+            Some(shared) => {
+                let mut table = inherited(&read(shared)?, &own_table);
+                merge(&mut table, own_table);
+                table
+            }
+            None => own_table,
+        };
+        Self::from_table(table).map_err(|source| ThemeError::Parse { line: None, source })
+    }
+
     /// Jako [`Theme::load`], ale neexistující soubor vrátí výchozí téma (Default).
     pub fn load_or_default(path: &Path) -> Result<Self, ThemeError> {
         match Self::load(path) {
@@ -361,6 +410,23 @@ impl Theme {
             result => result,
         }
     }
+}
+
+/// Tabulky, které patří k motivu (`preset`): doladí jeho vzhled a k jinému motivu nemusí sedět.
+const PRESET_TABLES: [&str; 3] = ["colors", "effects", "skin"];
+
+/// Co ze společného `theme.toml` platí ve vaultu s vlastním `theme.toml`. Vybral-li si vault
+/// vlastní motiv, společné barvy, efekty a skin se nepoužijí: patří ke společnému motivu.
+/// Písmo a barvy zvýraznění na motivu nezávisí a platí dál.
+pub fn inherited(shared: &toml::Table, own: &toml::Table) -> toml::Table {
+    let mut table = shared.clone();
+    if own.contains_key("preset") {
+        table.remove("preset");
+        for name in PRESET_TABLES {
+            table.remove(name);
+        }
+    }
+    table
 }
 
 /// Vloží `overlay` do `base`; vnořené tabulky se slučují po klíčích.
@@ -406,6 +472,37 @@ mod tests {
             Theme::from_toml("preset = \"light\"").unwrap(),
             Theme::default()
         );
+    }
+
+    #[test]
+    fn a_vault_theme_overrides_the_shared_one() {
+        let dir = std::env::temp_dir().join(format!("samar-theme-layers-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (shared, own) = (dir.join("shared.toml"), dir.join("own.toml"));
+        let _ = (fs::remove_file(&shared), fs::remove_file(&own));
+        let load = || Theme::load_layered(Some(&shared), &own);
+        assert_eq!(load().unwrap(), Theme::default());
+        fs::write(
+            &shared,
+            "preset = \"ocean\"\n[colors]\naccent = \"#112233\"\n[font]\nsize = 16\n",
+        )
+        .unwrap();
+        let accent = Rgba::rgb(0x11, 0x22, 0x33);
+        assert_eq!(load().unwrap().colors.accent, accent);
+        // Vlastní barva vaultu, zbytek ze společného.
+        fs::write(&own, "[colors]\nbg = \"#000001\"\n").unwrap();
+        let theme = load().unwrap();
+        assert_eq!((theme.colors.accent, theme.font.size), (accent, 16.0));
+        assert_eq!(theme.colors.bg, Rgba::rgb(0, 0, 1));
+        assert_eq!(theme.colors.fg, preset_colors("ocean").unwrap().fg);
+        // Vlastní motiv vaultu: společné barvy k němu nepatří, písmo ano.
+        fs::write(&own, "preset = \"dark\"\n").unwrap();
+        let theme = load().unwrap();
+        assert_eq!(theme.colors, preset_colors("dark").unwrap());
+        assert_eq!(theme.font.size, 16.0);
+        fs::write(&shared, "[colors\n").unwrap();
+        assert!(load().is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

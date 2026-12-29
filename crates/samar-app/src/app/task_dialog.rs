@@ -7,7 +7,7 @@
 use iced::widget::{Space, button, column, container, mouse_area, row, text, text_input};
 use iced::{Element, Length};
 use jiff::civil::Date;
-use samar_core::date::{add_days, add_months, monday};
+use samar_core::date::{add_days, add_months};
 use samar_md::{Priority, TaskFields, TaskStatus};
 
 use super::repeat::{RepeatChoice, to_rule};
@@ -302,7 +302,6 @@ impl TaskDialog {
     }
 }
 
-const WEEKDAYS: [&str; 7] = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"];
 const MONTHS: [&str; 12] = [
     "leden",
     "únor",
@@ -623,7 +622,7 @@ impl Samar {
         ]
         .spacing(2);
         let mut header = row![].spacing(2);
-        for day in WEEKDAYS {
+        for day in self.week_start.names() {
             header = header.push(
                 container(self.label(day, colors.muted))
                     .width(Length::Fixed(32.0))
@@ -631,7 +630,7 @@ impl Samar {
             );
         }
         grid = grid.push(header);
-        let start = monday(month);
+        let start = self.week_start.first(month);
         for week in 0..6 {
             let mut cells = row![].spacing(2);
             for weekday in 0..7 {

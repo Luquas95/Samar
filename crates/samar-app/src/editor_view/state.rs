@@ -491,6 +491,8 @@ pub struct EditorState {
     embed_source: Option<(String, usize)>,
     /// Prodleva před náhledem odkazu po najetí; `None` = náhled je vypnutý.
     preview_delay: Option<std::time::Duration>,
+    /// První den týdne v kalendářích skriptů.
+    week_start: samar_core::date::WeekStart,
     /// Poslední změna hoveru, kterou si aplikace ještě nepřevzala.
     hover_change: Option<Option<HoverLink>>,
     /// Řádek úvodní ohrady bloku kódu, jehož kód se právě zkopíroval (do další akce).
@@ -703,6 +705,7 @@ impl EditorState {
             embed_owner: String::new(),
             embed_source: None,
             preview_delay: None,
+            week_start: samar_core::date::WeekStart::default(),
             hover_change: None,
             stats: RefCell::new(None),
             line_stats: RefCell::new(Vec::new()),
@@ -929,6 +932,7 @@ impl EditorState {
             )
         };
         fresh.preview_delay = self.preview_delay;
+        fresh.week_start = self.week_start;
         fresh.editor.set_indent_spaces(self.editor.indent_spaces());
         // Volby modulů (skládání, zoom kolečkem) platí i pro další načtený dokument.
         fresh.wheel_zoom = self.wheel_zoom;
@@ -2315,6 +2319,11 @@ impl EditorState {
     /// Zapne náhled odkazů po najetí myší s danou prodlevou, nebo ho vypne (`None`).
     pub fn set_preview_delay(&mut self, delay: Option<std::time::Duration>) {
         self.preview_delay = delay;
+    }
+
+    /// Kterým dnem začíná týden v kalendářích skriptů.
+    pub fn set_week_start(&mut self, start: samar_core::date::WeekStart) {
+        self.week_start = start;
     }
 
     pub fn preview_delay(&self) -> Option<std::time::Duration> {

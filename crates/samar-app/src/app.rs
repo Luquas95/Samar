@@ -62,6 +62,8 @@ mod modules;
 mod notice;
 pub(crate) mod palette;
 mod panel;
+mod pickers;
+mod prefs;
 mod preview;
 mod repeat;
 mod rescue;
@@ -129,6 +131,7 @@ fn platform_specific() -> window::settings::PlatformSpecific {
 
 pub fn run() -> iced::Result {
     rescue::install_panic_hook();
+    let start = prefs::Startup::load();
     // Vestavěné fonty registruje `SystemFonts::load` bez kopie na haldu (#272).
     iced::application(Samar::new, Samar::update, Samar::view)
         .title(Samar::title)
@@ -136,14 +139,15 @@ pub fn run() -> iced::Result {
         .subscription(Samar::subscription)
         .default_font(fonts::default_font())
         .settings(Settings {
-            antialiasing: gpu::msaa(),
+            antialiasing: start.antialiasing,
             ..Settings::default()
         })
         .window(window::Settings {
             // Okno se zavírá až po uložení rozpracované poznámky (viz `Message::CloseRequested`).
             exit_on_close_request: false,
-            size: Size::new(1280.0, 800.0),
-            min_size: Some(Size::new(640.0, 400.0)),
+            size: start.size,
+            position: start.window_position(),
+            min_size: Some(prefs::MIN_WINDOW),
             icon: icon::window_icon(),
             platform_specific: platform_specific(),
             ..window::Settings::default()
@@ -344,6 +348,7 @@ pub(crate) enum Message {
     RebuildIndex,
     /// Okno změnilo velikost (kompaktní rozložení pro telefony).
     WindowSized(Size),
+    WindowMoved(iced::Point),
     /// Vysune šuplík (kompaktní rozložení), `None` ho zavře.
     Drawer(Option<mobile::Side>),
     OpenMediaView,
@@ -507,8 +512,8 @@ pub(crate) enum Prompt {
         id: &'static str,
         name: String,
         dependents: Vec<String>,
-        /// Jiný vault zvolený v Nastavení; `None` = otevřený.
-        vault: Option<PathBuf>,
+        /// Čí nastavení se mění.
+        scope: settings::Scope,
     },
     /// Odebrání vaultu ze seznamu známých (Nastavení → Vaulty).
     ConfirmForgetVault {
@@ -764,6 +769,10 @@ pub(crate) struct Samar {
     pub(crate) template_dialog: Option<templates::TemplateDialog>,
     /// Kalendář denních poznámek v pravém panelu.
     calendar: daily::Calendar,
+    /// Kterým dnem začíná týden v kalendářích.
+    week_start: samar_core::date::WeekStart,
+    /// Velikost okna a šířky bočních panelů.
+    frame: prefs::Frame,
     /// Plocha Domů (ADR 0058).
     home: home::Home,
     /// Otevřený dialog úpravy vlastností (MetaEdit).
@@ -920,6 +929,8 @@ impl Samar {
             task_dialog: None,
             template_dialog: None,
             calendar: daily::Calendar::default(),
+            week_start: samar_core::date::WeekStart::default(),
+            frame: prefs::Frame::default(),
             home: home::Home::default(),
             meta_edit: None,
             importer: None,
@@ -1008,7 +1019,8 @@ impl Samar {
         ];
         subscriptions.extend(self.look_subscriptions());
         if let Some(path) = &self.theme_path {
-            subscriptions.push(Subscription::run_with(path.clone(), watch_theme));
+            let files = (path.clone(), self.theme_below());
+            subscriptions.push(Subscription::run_with(files, watch_theme));
         }
         if let Some(workspace) = &self.workspace {
             subscriptions.push(Subscription::run_with(
@@ -1032,6 +1044,9 @@ impl Samar {
                     Some(Message::PointerReleased)
                 }
                 iced::Event::Window(window::Event::Unfocused) => Some(Message::FocusLost),
+                iced::Event::Window(window::Event::Moved(position)) => {
+                    Some(Message::WindowMoved(position))
+                }
                 // Puštění do editoru obstará editor sám (zachytí ho).
                 iced::Event::Window(window::Event::FileDropped(path))
                     if status == iced::event::Status::Ignored =>
@@ -1264,7 +1279,9 @@ impl Samar {
         match message {
             Message::Resized(pane_grid::ResizeEvent { split, ratio }) => {
                 self.panes.resize(split, ratio);
+                self.panel_dragged(split);
             }
+            Message::WindowMoved(position) => self.frame.moved(position),
             Message::Editor(Action::PasteImage) => return self.paste_image(),
             Message::Editor(Action::Zoom(delta)) => self.zoom_by_wheel(delta),
             Message::Zoom(step) => self.zoom_step(step),
@@ -1540,6 +1557,7 @@ impl Samar {
                 #[cfg(target_os = "android")]
                 self.mobile.set_insets(iced_winit::android_insets());
                 self.mobile.resized(size);
+                self.frame_resized(size);
                 // Jiný monitor může mít jinou hustotu (ilustrace tématu, #303).
                 return Self::scale_factor_task();
             }
@@ -1993,10 +2011,7 @@ impl Samar {
                     });
                 if !self.theme_override {
                     let theme_file = workspace.vault().theme_file();
-                    self.theme_path = Some(theme_file.clone());
-                    let theme = samar_theme::Theme::load_or_default(&theme_file)
-                        .map_err(|error| error.to_string());
-                    self.apply_theme(theme);
+                    self.theme_path = Some(theme_file);
                 }
                 self.recent.add(&root);
                 self.save_recent();
@@ -2014,6 +2029,9 @@ impl Samar {
                 ));
                 self.index_status = IndexStatus::Running(None);
                 self.workspace = Some(workspace);
+                if !self.theme_override {
+                    self.reload_theme_file();
+                }
                 // Rozepsané vlastnosti a tagy patří starému vaultu: do stejně pojmenované
                 // poznámky nového se nesmí zapsat. Musí předcházet otevírání poznámek.
                 self.meta = meta::Meta::default();
@@ -2033,6 +2051,8 @@ impl Samar {
                 self.load_keymap();
                 self.load_bars();
                 self.load_modules();
+                self.apply_prefs();
+                self.apply_start_views();
                 self.settings_vault_opened();
                 self.tasks = tasks::Tasks::default();
                 self.load_tasks();
@@ -2606,24 +2626,21 @@ fn layout() -> pane_grid::Configuration<Area> {
 }
 
 /// Proud zpráv o změně souboru tématu; watcher žije, dokud běží tento stream.
-#[expect(
-    clippy::ptr_arg,
-    reason = "`Subscription::run_with` vyžaduje `fn(&D)` pro `D = PathBuf`"
-)]
-fn watch_theme(path: &PathBuf) -> impl Stream<Item = Message> + use<> {
-    let path = path.clone();
+fn watch_theme((own, shared): &(PathBuf, Option<PathBuf>)) -> impl Stream<Item = Message> + use<> {
+    let (own, shared) = (own.clone(), shared.clone());
     stream::channel(4, async move |mut output| {
         let (tx, mut rx) = mpsc::unbounded();
-        let watcher = samar_theme::watch(&path, move |theme| {
+        let files: Vec<PathBuf> = [own.clone()].into_iter().chain(shared.clone()).collect();
+        let watcher = samar_core::watch_files(&files, move || {
+            let theme = samar_theme::Theme::load_layered(shared.as_deref(), &own);
             // Příjemce zanikl spolu se subscription, pak je odeslání zbytečné.
             let _ = tx.unbounded_send(theme.map_err(|error: ThemeError| error.to_string()));
         });
         let _watcher = match watcher {
             Ok(watcher) => watcher,
             Err(error) => {
-                let _ = output
-                    .send(Message::ThemeReloaded(Err(error.to_string())))
-                    .await;
+                let error = ThemeError::from(error).to_string();
+                let _ = output.send(Message::ThemeReloaded(Err(error))).await;
                 return;
             }
         };

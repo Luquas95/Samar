@@ -273,9 +273,9 @@ impl Command {
         }
     }
 
-    /// Akce, jejíž zkratku (z `Keymap`) paleta ukazuje vedle příkazu.
-    fn action(self) -> Option<&'static str> {
-        Some(match self {
+    /// Akce příkazu: zkratku má v `[keys]` a paleta ji ukazuje vedle něj.
+    fn action(self) -> &'static str {
+        match self {
             Self::QuickSwitcher => "quick-switcher",
             Self::Search => "search",
             Self::Home => "home",
@@ -335,8 +335,10 @@ impl Command {
             Self::About => "about",
             Self::SplitNote => "note-split",
             Self::ReplaceInVault => "vault-replace",
-            _ => return None,
-        })
+            Self::ToggleBookmark => "toggle-bookmark",
+            Self::CycleSort => "cycle-sort",
+            Self::PickVault => "pick-vault",
+        }
     }
 
     fn message(self) -> Message {
@@ -420,7 +422,7 @@ pub(crate) fn bookmark_label(bookmarked: bool) -> &'static str {
 pub(super) fn command_label(action: &str) -> Option<String> {
     Command::ALL
         .iter()
-        .find(|c| c.action() == Some(action))
+        .find(|c| c.action() == action)
         .map(|c| c.label().to_owned())
         .or_else(|| {
             EDIT_COMMANDS
@@ -1173,9 +1175,9 @@ impl Samar {
                         _ => command.label(),
                     }
                     .to_owned(),
-                    detail: command
-                        .action()
-                        .and_then(|action| self.keymap.shortcut(action))
+                    detail: self
+                        .keymap
+                        .shortcut(command.action())
                         .map(ToString::to_string)
                         .unwrap_or_default(),
                     positions: Vec::new(),
@@ -1272,7 +1274,7 @@ impl Samar {
     /// Je položka palety dostupná se zapnutými moduly?
     fn palette_entry_enabled(&self, target: &Target) -> bool {
         match target {
-            Target::Command(command) => command.action().is_none_or(|a| self.action_enabled(a)),
+            Target::Command(command) => self.action_enabled(command.action()),
             Target::Table(action) => action
                 .shortcut_action()
                 .is_none_or(|a| self.action_enabled(a)),
@@ -1962,6 +1964,38 @@ mod tests {
             let _ = command.message();
         }
     }
+
+    /// Každý příkaz palety, který nepotřebuje nic doplnit, jde přiřadit na zkratku a ta udělá
+    /// totéž co příkaz.
+    #[test]
+    fn every_palette_command_can_have_a_shortcut() {
+        let commands = Command::ALL.map(|c| (Some(c.action()), Target::Command(c)));
+        let edits = EDIT_COMMANDS.map(|(action, _)| (Some(action), Target::Edit(action)));
+        let formats = FORMAT_COMMANDS.map(|f| (f.shortcut_action(), Target::Format(f)));
+        let tables = TableAction::ALL.map(|t| (t.shortcut_action(), Target::Table(t)));
+        let tasks = TaskCommand::ALL.map(|t| (Some(t.shortcut_action()), Target::Task(t)));
+        let all = commands
+            .into_iter()
+            .chain(edits)
+            .chain(formats)
+            .chain(tables)
+            .chain(tasks);
+        let mut seen = std::collections::HashSet::new();
+        for (action, target) in all {
+            let action = action.unwrap_or_else(|| panic!("{target:?} nemá akci"));
+            assert!(seen.insert(action), "akce {action} patří dvěma příkazům");
+            assert!(
+                crate::app::keys::DEFAULTS
+                    .iter()
+                    .any(|(id, _)| *id == action),
+                "{action} není v [keys]"
+            );
+            let own = Samar::target_message(&target).expect("zpráva příkazu");
+            let by_key = crate::app::keys::message(action).expect("zpráva zkratky");
+            assert_eq!(format!("{own:?}"), format!("{by_key:?}"), "{action}");
+        }
+    }
+
     #[test]
     fn folder_browser_lists_visible_folders_and_the_way_up() {
         let dir = tempfile::tempdir().unwrap();

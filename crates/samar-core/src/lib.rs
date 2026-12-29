@@ -57,7 +57,9 @@ pub use module::{
 };
 pub use path_list::PathList;
 pub use property_types::PropertyTypes;
-pub use recent::{KeyringLeftover, RecentVaults, ServerContact, UiState, VaultLayout};
+pub use recent::{
+    KeyringLeftover, PanelWidths, RecentVaults, ServerContact, UiState, VaultLayout, WindowPlace,
+};
 pub use session::{Conflict, ContentHash, External, NoteSession, SaveError};
 pub use templates::{TemplateError, read_template, template_names};
 pub use text_format::{TextFormat, normalized};
@@ -70,6 +72,6 @@ pub use vault::Vault;
 pub use vault_config::{
     EditorMode, ExtensionSettings, FolderNotes, LinterSettings, LinterValue, MODE_PROPERTY,
     NewNoteLocation, Period, PeriodicNotes, PomodoroSettings, TEMPLATES_FOLDER, TaskOptions,
-    TaskStatusDef, ToolbarCommand, ToolbarItem, VaultConfig, write_module,
+    TaskStatusDef, ToolbarCommand, ToolbarItem, VaultConfig, module_flags, write_module,
 };
 pub use watch::{EventKind, VaultEvent, VaultWatcher, watch};

@@ -12,7 +12,7 @@ use super::board::BoardMessage;
 use super::hidden_text::bar_needs_text;
 use super::modules::{EDIT_TOOLBAR, TABLES, TOOLBAR};
 use super::touch_bar::{BarAction, TOUCH_TARGET};
-use super::{Area, EDITOR_RATIO, LEFT_RATIO, Message, Samar};
+use super::{Area, Message, Samar};
 use crate::icons::{self, Icon};
 use crate::style;
 
@@ -100,6 +100,7 @@ impl Samar {
             // S animacemi panel nejdřív zajede, zavře se po dojetí (`look`).
             if !self.slide_out(area) {
                 let _ = self.panes.close(pane);
+                self.fit_panels();
             }
             return;
         }
@@ -114,16 +115,15 @@ impl Samar {
         let Some((new, split)) = self.panes.split(pane_grid::Axis::Vertical, editor, area) else {
             return;
         };
-        let target = if area == Area::LeftPanel {
+        if area == Area::LeftPanel {
             // Nový panel vzniká vpravo od editoru; levý se s ním prohodí.
             self.panes.swap(new, editor);
-            LEFT_RATIO
-        } else {
-            EDITOR_RATIO
-        };
+        }
+        let target = self.panel_ratio(area);
         self.panes.resize(split, target);
         let start = self.slide_in(area, target);
         self.panes.resize(split, start);
+        self.fit_panels();
     }
 
     /// Běží vysouvání nebo zasouvání panelu? Další přepnutí počká, až dojede.

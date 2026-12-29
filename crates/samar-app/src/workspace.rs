@@ -167,6 +167,8 @@ pub struct Workspace {
     /// Rozbalené složky stromu (cesty relativní k vaultu).
     expanded: HashSet<String>,
     sort: SortMode,
+    /// Řazení z nastavení (`tree.*`); tlačítko nad stromem mění jen `sort`.
+    set_sort: (SortMode, bool),
     rows: Vec<TreeEntry>,
     /// Všechny poznámky vaultu z posledního přečtení stromu (filtr stromu, počty ve složkách).
     notes: Vec<String>,
@@ -261,6 +263,15 @@ fn move_legacy_cache(vault: &Vault) {
     let _ = std::fs::remove_dir(&legacy);
 }
 
+/// Řazení stromu z nastavení a zda jsou složky první.
+fn sort_setting(layers: &samar_core::settings::Layers) -> (SortMode, bool) {
+    let [by, descending, folders_first] =
+        samar_settings::tree_settings().map(|setting| layers.value(&setting).0);
+    let on = samar_core::settings::Value::Bool(true);
+    let sort = SortMode::from_setting(&by.as_text(), descending == on);
+    (sort, folders_first == on)
+}
+
 impl Workspace {
     #[cfg(test)]
     pub fn open(path: &Path) -> Result<Self, VaultError> {
@@ -278,6 +289,7 @@ impl Workspace {
             VaultConfig::load_layered(global.as_deref(), &vault);
         let style = TreeStyle::load(&vault);
         let property_types = samar_core::PropertyTypes::load(&vault);
+        let set_sort = sort_setting(&layers);
         let mut workspace = Self {
             last_bulk: None,
             property_types,
@@ -300,7 +312,8 @@ impl Workspace {
             expanded: HashSet::new(),
             modes: BTreeMap::new(),
             edit_modes: BTreeMap::new(),
-            sort: SortMode::default(),
+            sort: set_sort.0,
+            set_sort,
             rows: Vec::new(),
             notes: Vec::new(),
             counts: HashMap::new(),
@@ -331,7 +344,10 @@ impl Workspace {
         // Smazané složky nesmí zůstat v rozbalených, jinak by se po novém vytvoření samy otevřely.
         self.expanded
             .retain(|dir| self.vault.root().join(dir).is_dir());
-        if let Ok(mut rows) = self.vault.tree(&self.expanded, self.sort) {
+        if let Ok(mut rows) = self
+            .vault
+            .tree_with(&self.expanded, self.sort, self.set_sort.1)
+        {
             // Poznámka složky se ve stromu skryje, otevírá ji klik na složku.
             if let Some(notes) = self.config.folder_notes().filter(|notes| notes.hide) {
                 let root = self.vault.root().to_owned();
@@ -1420,6 +1436,12 @@ impl Workspace {
         self.config = config;
         self.layers = layers;
         self.config_warnings = warnings;
+        let set_sort = sort_setting(&self.layers);
+        if set_sort != self.set_sort {
+            self.set_sort = set_sort;
+            self.sort = set_sort.0;
+            self.refresh_tree();
+        }
     }
 
     /// Znovu načte z disku nastavení vaultu a to, co se drží v paměti vedle něj (záložky, vzhled

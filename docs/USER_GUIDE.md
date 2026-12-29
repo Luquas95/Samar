@@ -476,6 +476,11 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   přejdou na první a poslední. `Enter` v hledání otevře první výsledek a přejde na něj. Rozbalovací
   nabídku otevře `Enter`, mezerník nebo šipka dolů, šipky vybírají, `Enter` potvrdí a `Esc` nebo klik
   vedle ji zavře beze změny.
+- **Výběry s hledáním:** složka, poznámka, šablona, písmo a slovníky pravopisu se vybírají z toho, co
+  ve vaultu (nebo v systému) opravdu je. Po otevření nabídky se psaním hledá, bez ohledu na diakritiku;
+  co v ní není, nabídne poslední řádek jako novou hodnotu. Uložená složka nebo poznámka, která
+  neexistuje, zůstane vidět s poznámkou „neexistuje“. U slovníků a vyloučených složek klik položku
+  přidá nebo odebere (✓).
 - **Dotazy** (smazání, odpojení, neuložené změny a další): `Enter` spustí zvýrazněné tlačítko, `Esc`
   dotaz zavře, mezi tlačítky přechází `Tab` i šipky vlevo a vpravo. Nevratnou akci `Enter`
   nikdy nepotvrdí: smazání bez koše, smazání z koše a historie, mazání při synchronizaci, odpojení (maže uložená hesla), smazání
@@ -510,15 +515,32 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   Čí nastavení okno ukazuje a mění, určuje nabídka „Platí pro“ v hlavičce: otevřený vault, další
   známé vaulty (upraví se, aniž by se otevřely, a otevřený vault se nezmění) nebo všechny vaulty.
   Bez otevřeného vaultu jde nastavit všechny vaulty a známé vaulty. S „Všechny vaulty“ je u volby, kterou si vault přepsal, jeho vlastní hodnota;
-  „Použít společné“ ji ve vaultu odebere. Vzhled a zapnutí modulů patří vždy vaultu, s „Všechny vaulty“ se jen ukazují. Volby, které
-  spouští programy, sahají na síť nebo obsahují hesla, berou jen globální vrstvu.
+  „Použít společné“ ji ve vaultu odebere. Stejně fungují moduly (modul vypnutý pro všechny vaulty jde
+  v jednom vaultu zapnout) a vzhled (společný je v `~/.config/samar/theme.toml`; vault s vlastním
+  motivem z něj nepřebírá barvy, efekty ani ikony). U každé hodnoty stojí, odkud platí
+  („Nastaveno pro tento vault“, „Ze společného nastavení“, „Výchozí“), a „Vrátit“ ji vrátí o vrstvu níž. Volby, které
+  spouští programy, sahají na síť nebo obsahují hesla, a volby okna a vyhlazování hran berou jen globální vrstvu.
 - **Zkratky** se mění v sekci Zkratky (jsou v ní po skupinách: soubory a navigace, hledání, editor,
   zobrazení, aplikace a pak skupiny modulů) nebo v `[keys]` (název akce = zkratka, např.
-  `graph-view = "Ctrl+Shift+G"`, prázdný text akci odpojí). V sekci Zkratky jde zkratku nahrát:
-  „Nahrát“ a stisk kombinace, `Esc` nahrávání zruší, `Backspace` akci odpojí. `F1` ukáže přehled všech zkratek.
+  `graph-view = "Ctrl+Shift+G"`, prázdný text akci odpojí). V sekci Zkratky klikněte na zkratku
+  (nebo na ní stiskněte `Enter`) a stiskněte novou kombinaci; `Esc` nahrávání zruší, `Backspace`
+  nebo `Delete` zkratku odebere. Je-li kombinace obsazená, řádek řekne čím a nabídne „Přesto použít“
+  a „Zrušit“; „Vrátit výchozí“ vrátí změněnou. Pole nahoře filtruje podle názvu i podle kláves
+  (`ctrl k`). Zkratku jde dát každému příkazu palety kromě zapínání a vypínání modulů. `F1` ukáže přehled všech zkratek.
 - **Motiv:** Default (výchozí, světlý), Dark, Ocean, X, UFO (se září a hvězdami), AMOLED nebo
-  Podle systému, vybírané z dlaždic s náhledem barev; písma a barvy v sekci Vzhled (zapisuje se
-  do `.samar/theme.toml`); ruční úprava souboru se projeví živě.
+  Podle systému, vybírané z dlaždic s náhledem barev; písma, všechny barvy motivu, barvy
+  zvýraznění, efekty a ikony v sekci Vzhled (zapisuje se do `.samar/theme.toml`, s „Všechny vaulty“ do
+  `~/.config/samar/theme.toml`); ruční úprava souboru se projeví živě.
+- **Okno a panely:** v Obecném je velikost okna po startu a zda si ji (i polohu) Samar pamatuje;
+  na Waylandu polohu určuje systém. Ve Vzhledu je šířka levého a pravého panelu, zda se pamatuje
+  jejich ruční změna, a záložka pravého panelu po otevření vaultu.
+- **Vyhlazování hran** (Vzhled → Vykreslování) platí po restartu; proměnná prostředí `SAMAR_MSAA=0|1`
+  má přednost.
+- **První den týdne** (Obecné → Kalendář): pondělí, neděle nebo sobota ve všech kalendářích a v souhrnu
+  času. Čísla týdnů a týdenní poznámky zůstávají podle ISO.
+- **Řazení stromu** (Soubory a odkazy → Strom souborů): název, změněno nebo vytvořeno, vzestupně či
+  sestupně, složky první. Tlačítko nad stromem řazení změní jen do zavření vaultu.
+- **Úkoly:** u modulu Pohledy na úkoly je výchozí pohled a filtr po otevření vaultu.
 - **Omezit animace:** vypne animace rozhraní a pohyblivé efekty UFO; vypnutý pohyb v systému
   platí i bez volby. Ve Vzhledu je i zpoždění bubliny a zda bublina ukazuje zkratku.
 - **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku, zalamování řádků a **Automatické

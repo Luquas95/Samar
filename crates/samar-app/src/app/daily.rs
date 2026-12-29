@@ -7,14 +7,12 @@ use std::collections::HashSet;
 use iced::widget::{button, column, container, row, text};
 use iced::{Element, Length, Task};
 use jiff::civil::{Date, Time};
-use samar_core::date::{add_days, add_months, monday};
+use samar_core::date::{WeekStart, add_days, add_months};
 use samar_core::{Period, PeriodicNotes};
 
 use super::templates::TemplateTarget;
 use super::{Message, Samar};
 use crate::style;
-
-const WEEKDAYS: [&str; 7] = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DailyMessage {
@@ -53,9 +51,9 @@ fn today() -> Date {
     crate::clock::today()
 }
 
-/// Prvních 42 dnů mřížky měsíce (od pondělí týdne s prvním dnem).
-fn grid_days(month: Date) -> impl Iterator<Item = Date> {
-    let start = monday(month);
+/// Prvních 42 dnů mřížky měsíce (od začátku týdne s prvním dnem).
+fn grid_days(month: Date, start: WeekStart) -> impl Iterator<Item = Date> {
+    let start = start.first(month);
     (0..42).filter_map(move |offset| add_days(start, offset))
 }
 
@@ -129,11 +127,14 @@ impl Samar {
         let day_notes = workspace.periodic(Period::Day);
         let week_notes = workspace.periodic(Period::Week);
         let month_notes = workspace.periodic(Period::Month);
-        let days = grid_days(month)
+        let start = self.week_start;
+        let days = grid_days(month, start)
             .filter(|day| workspace.note_exists(&periodic_path(&day_notes, Period::Day, *day)))
             .collect();
-        let weeks = grid_days(month)
+        // Týdenní poznámka patří k ISO týdnu: jeho pondělí je v řádku, ať začíná čímkoli.
+        let weeks = grid_days(month, start)
             .step_by(7)
+            .map(|first| start.monday_of(first))
             .filter(|day| workspace.note_exists(&periodic_path(&week_notes, Period::Week, *day)))
             .collect();
         let month_note = workspace.note_exists(&periodic_path(&month_notes, Period::Month, month));
@@ -233,7 +234,7 @@ impl Samar {
         .spacing(2);
 
         let mut header = row![].spacing(2);
-        for name in std::iter::once("Týd").chain(WEEKDAYS) {
+        for name in std::iter::once("Týd").chain(self.week_start.names()) {
             header = header.push(
                 container(
                     text(name)
@@ -246,11 +247,12 @@ impl Samar {
         }
         body = body.push(header);
 
-        let days: Vec<Date> = grid_days(month).collect();
+        let days: Vec<Date> = grid_days(month, self.week_start).collect();
         for week in days.chunks(7) {
-            let Some(monday) = week.first().copied() else {
+            let Some(first) = week.first().copied() else {
                 continue;
             };
+            let monday = self.week_start.monday_of(first);
             let week_color = if self.calendar.weeks.contains(&monday) {
                 colors.accent
             } else {

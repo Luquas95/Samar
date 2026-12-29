@@ -535,7 +535,7 @@ fn reset_returns_a_changed_setting_to_its_default() {
     let _ = app.update(Message::Settings(SettingsMessage::Step("editor.indent", 1)));
     let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
     assert!(config.contains("indent = 1"), "{config}");
-    assert!(shows(&app, "Změněno oproti výchozí hodnotě."));
+    assert!(shows(&app, "Nastaveno pro tento vault"));
     click(&mut app, "Vrátit výchozí");
     let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
     assert!(!config.contains("indent"), "{config}");
@@ -976,12 +976,8 @@ fn an_enter_in_an_untouched_field_keeps_its_value() {
     );
     send(&mut app, SettingsMessage::Commit("attachments.folder"));
     send(&mut app, SettingsMessage::Commit("attachments.folder"));
-    send(&mut app, SettingsMessage::KeyCommit("find"));
     let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
-    assert!(
-        config.contains("Obrázky") && !config.contains("find"),
-        "{config}"
-    );
+    assert!(config.contains("Obrázky"), "{config}");
 }
 
 #[test]
@@ -2643,17 +2639,25 @@ fn dialogs_over_settings_are_in_the_middle() {
 }
 
 #[test]
-fn the_shared_view_explains_that_the_theme_belongs_to_a_vault() {
+fn the_theme_of_all_vaults_is_set_like_any_other_option() {
     let (dir, mut app) = settings_in("appearance");
-    let note = "Vzhled má každý vault vlastní. Vyber vault v „Platí pro“.";
-    assert!(!shows(&app, note) && !shows(&app, "každý vault zvlášť"));
+    app.global_config = Some(dir.path().join("spolecne/config.toml"));
+    let _ = app.open_vault(dir.path());
+    let own = dir.path().join(".samar/theme.toml");
     let _ = app.update(Message::Settings(SettingsMessage::Scope(
         super::settings::Scope::Global,
     )));
-    assert!(shows(&app, note) && !shows(&app, "každý vault zvlášť"));
-    // Klik na jiný motiv nic neudělá.
+    assert!(!shows(&app, "Nastaveno pro všechny vaulty"));
     click(&mut app, "Dark");
-    assert!(!dir.path().join(".samar/theme.toml").exists());
+    assert!(!own.exists());
+    let shared = fs::read_to_string(dir.path().join("spolecne/theme.toml")).unwrap();
+    assert!(shared.contains("preset = \"dark\""), "{shared}");
+    assert!(shows(&app, "Nastaveno pro všechny vaulty"));
+    assert!(app.theme.colors.is_dark());
+    let _ = app.update(Message::Settings(SettingsMessage::Scope(
+        super::settings::Scope::Vault,
+    )));
+    assert!(shows(&app, "Ze společného nastavení"));
 }
 
 /// Hodnota v textovém poli volby `key`, jak ji okno ukazuje.
@@ -2703,14 +2707,24 @@ fn settings_are_operated_without_a_mouse() {
     live.named(app, Named::ArrowDown);
     assert_eq!(app.settings.as_ref().unwrap().section, "files");
     assert_eq!(focused(&mut live, app), [Some(stop_id("nav", "files"))]);
-    // Psaní mezery v textovém poli nic nepřepne.
+    // Výběr složky hledá psaním, mezera v něm nic nepotvrdí; co v nabídce není, jde napsat.
     let before = config();
     live.tab_to(app, &field_id("attachments.folder"));
-    let space = iced::keyboard::Key::Character(" ".into());
-    live.key(app, space, Modifiers::empty());
-    let window = app.settings.as_ref().unwrap();
-    assert!(window.drafts["attachments.folder"].contains(' '));
+    live.named(app, Named::Enter);
+    for letter in ["m", "é", " ", "o", "x"] {
+        let letter = iced::keyboard::Key::Character(letter.into());
+        live.key(app, letter, Modifiers::empty());
+    }
+    live.named(app, Named::Backspace);
     assert_eq!(config(), before);
+    live.named(app, Named::Enter);
+    assert!(config().contains("folder = \"mé o\""), "{}", config());
+    // První položka je prázdná hodnota: vrátí výchozí.
+    live.named(app, Named::Enter);
+    live.named(app, Named::Home);
+    live.named(app, Named::ArrowDown);
+    live.named(app, Named::Enter);
+    assert!(!config().contains("mé o"), "{}", config());
     // Křížek.
     live.tab_to(app, &stop_id("close", ""));
     live.named(app, Named::Enter);
@@ -2767,13 +2781,21 @@ fn segments_modules_and_shortcuts_work_from_the_keyboard() {
 
     // Enter, který nahrávání spustil, se nenahraje; další stisk ano.
     live.send(app, Message::Settings(SettingsMessage::Section("keys")));
-    live.tab_to(app, &stop_id("record", "find"));
+    live.tab_to(app, &field_id("find"));
     live.named(app, Named::Enter);
     assert_eq!(app.settings.as_ref().unwrap().recording, Some("find"));
-    let combo = iced::keyboard::Key::Character("k".into());
-    live.key(app, combo, Modifiers::CTRL | Modifiers::SHIFT);
-    let shortcut = app.effective_shortcuts().0.get("find").cloned();
-    assert_eq!(shortcut.as_deref(), Some("Ctrl+Shift+K"));
+    let combo = |key: &str| iced::keyboard::Key::Character(key.into());
+    live.key(app, combo("y"), Modifiers::CTRL | Modifiers::SHIFT);
+    let shortcut = |app: &Samar| app.effective_shortcuts().0.get("find").cloned();
+    assert_eq!(shortcut(app).as_deref(), Some("Ctrl+Shift+Y"));
+    // Fokus zůstal na zkratce; obsazenou zkratku jde z klávesnice potvrdit.
+    assert_eq!(focused(&mut live, app), [Some(field_id("find"))]);
+    live.named(app, Named::Enter);
+    live.key(app, combo("k"), Modifiers::CTRL | Modifiers::SHIFT);
+    assert_eq!(shortcut(app).as_deref(), Some("Ctrl+Shift+Y"));
+    live.tab_to(app, &stop_id("key-force", "find"));
+    live.named(app, Named::Enter);
+    assert_eq!(shortcut(app).as_deref(), Some("Ctrl+Shift+K"));
 }
 
 #[test]
@@ -3110,34 +3132,6 @@ fn a_click_beside_an_open_list_only_closes_it() {
 }
 
 #[test]
-fn a_locked_theme_has_no_stops_and_claims_nothing() {
-    use super::settings::{Scope, field_id};
-    let (_dir, mut app) = settings_in("appearance");
-    click(&mut app, "Dark");
-    assert!(shows(&app, "Změněno oproti výchozí hodnotě."));
-    let mut live = Live::new();
-    live.tab_to(&mut app, &field_id("theme.font.size"));
-    live.send(
-        &mut app,
-        Message::Settings(SettingsMessage::Scope(Scope::Global)),
-    );
-    assert!(!shows(&app, "Změněno oproti výchozí hodnotě."));
-    let mut first = None;
-    for _ in 0..200 {
-        live.named(&mut app, Named::Tab);
-        let now = focused(&mut live, &app);
-        assert_eq!(now.len(), 1, "{now:?}");
-        assert!(!format!("{now:?}").contains("theme."), "{now:?}");
-        match &first {
-            None => first = Some(now),
-            Some(first) if *first == now => return,
-            Some(_) => {}
-        }
-    }
-    panic!("kruh se nezavřel");
-}
-
-#[test]
 fn the_navigation_is_one_stop_with_home_and_end() {
     use super::focus_ring::stop_id;
     let (_dir, mut app) = settings_in("editor");
@@ -3245,7 +3239,7 @@ fn a_changed_option_does_not_move_its_control() {
     let before = bounds_of(&mut live, &app, wrap.clone()).expect("přepínač");
     live.tab_to(&mut app, &wrap);
     live.named(&mut app, Named::Space);
-    assert!(shows(&app, "Změněno oproti výchozí hodnotě."));
+    assert!(shows(&app, "Nastaveno pro tento vault"));
     assert_eq!(bounds_of(&mut live, &app, wrap), Some(before));
 }
 

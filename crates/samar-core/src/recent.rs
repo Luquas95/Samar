@@ -99,6 +99,34 @@ pub struct UiState {
     pub servers: std::collections::BTreeMap<String, ServerContact>,
     /// Hesla, která se nepodařilo smazat ze systémové klíčenky, podle cesty vaultu.
     pub leftovers: std::collections::BTreeMap<String, KeyringLeftover>,
+    /// Velikost a poloha okna při posledním zavření (volba `window.remember`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowPlace>,
+    /// Šířky bočních panelů změněné tažením (volba `panels.remember-width`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panels: Option<PanelWidths>,
+}
+
+/// Velikost okna v logických pixelech a jeho poloha, je-li známá (Wayland ji nehlásí).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowPlace {
+    pub width: f32,
+    pub height: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<f32>,
+}
+
+/// Šířky bočních panelů v pixelech; chybějící = podle nastavení.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelWidths {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right: Option<f32>,
 }
 
 /// Nedokončený úklid klíčenky po odpojení vaultu nebo změně jeho hesla. Hesla tu nejsou, jen
@@ -133,6 +161,8 @@ impl Default for UiState {
             layouts: std::collections::BTreeMap::new(),
             servers: std::collections::BTreeMap::new(),
             leftovers: std::collections::BTreeMap::new(),
+            window: None,
+            panels: None,
         }
     }
 }

@@ -30,6 +30,8 @@ platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-ice
 | Zoom (Ctrl+kolečko, Ctrl+=/-/0) | modul `zoom`: velikost písma editoru, pamatuje si ji i po restartu | **náhrada** |
 | Export to PDF, Print, Copy as HTML | modul `export`: PDF vlastní sazbou, HTML soubor i do schránky, tisk přes PDF; vlastní bloky a embedy jako jejich výsledek | **základ**: „tisk“ otevře PDF v systémovém prohlížeči (`xdg-open`), tiskový dialog Samar nemá |
 | Čísla řádků (Editor) | volba Nastavení → Editor → Čísla řádků | **náhrada** |
+| Hotkeys | Nastavení → Zkratky: všechny příkazy palety kromě přepínání modulů, nahrávání klikem, kolize, filtr podle názvu i kláves | **náhrada** |
+| Appearance | motivy, písma ze systému, barvy motivu a zvýraznění, efekty; pro vault i pro všechny vaulty | **náhrada**, bez vlastních CSS |
 | Hledat a nahradit ve vaultu (Search) | „Hledat a nahradit ve vaultu…“ (`Ctrl+Shift+H`): náhled, potvrzení, vrácení | **náhrada** |
 
 ## Komunitní pluginy

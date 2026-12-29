@@ -314,7 +314,7 @@ impl Samar {
         let name = std::mem::take(&mut self.prompt_input);
         if matches!(prompt, Prompt::ConfirmClose) {
             self.keyring.exiting = true;
-            return iced::exit();
+            return self.exit();
         }
         if let Prompt::ConfirmPurge(what) = &prompt {
             self.purge_confirmed(what);
@@ -375,10 +375,10 @@ impl Samar {
             self.editor.request_focus();
             return Task::none();
         }
-        if let Prompt::ConfirmModuleOff { id, vault, .. } = prompt {
-            match vault {
-                Some(vault) => self.confirm_other_module_off(id, &vault),
-                None => self.confirm_module_off(id),
+        if let Prompt::ConfirmModuleOff { id, scope, .. } = prompt {
+            match scope {
+                super::settings::Scope::Vault => self.confirm_module_off(id),
+                scope => self.confirm_shown_module_off(id, &scope),
             }
             if self.settings.is_none() {
                 self.editor.request_focus();

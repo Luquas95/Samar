@@ -883,12 +883,18 @@ impl<'a> From<Inert<'a>> for Element<'a, Message> {
 /// Rozbalovací nabídka ovládaná myší i klávesnicí. Vypadá jako `pick_list` (stejné styly
 /// i seznam), ten ale klávesnicí otevřít ani procházet nejde.
 ///
+/// Nabídka s hledáním (`search`) po otevření bere psaní: ukazuje jen položky, které obsahují
+/// všechna napsaná slova, a po [`MENU_ROWS`] se posouvá šipkami i kolečkem.
+///
 /// Esc vyřizuje aplikace (`escape_step`): zvýší `epoch` a nabídka se zavře beze změny.
 pub(super) struct Select<'a, T> {
     id: Id,
     options: Vec<T>,
     selected: Option<T>,
     on_select: Box<dyn Fn(T) -> Message + 'a>,
+    search: Option<Search<'a, T>>,
+    /// Řádky otevřené nabídky s hledáním.
+    shown: Vec<T>,
     epoch: usize,
     font: Font,
     size: f32,
@@ -896,6 +902,18 @@ pub(super) struct Select<'a, T> {
     style: pick_list::StyleFn<'a, iced::Theme>,
     menu_style: menu::StyleFn<'a, iced::Theme>,
 }
+
+/// Hledání psaním v nabídce [`Select`].
+struct Search<'a, T> {
+    /// Položky za `options`; může jich být hodně, proto se nekopírují.
+    more: &'a [T],
+    /// Položka z napsaného textu, který v nabídce není.
+    custom: Box<dyn Fn(&str) -> T + 'a>,
+    width: f32,
+}
+
+/// Kolik řádků má nabídka s hledáním.
+const MENU_ROWS: usize = 9;
 
 /// Stav nabídky.
 struct SelectState {
@@ -906,6 +924,10 @@ struct SelectState {
     hovered: Option<usize>,
     epoch: usize,
     status: Option<pick_list::Status>,
+    /// Napsaný text, pořadí položek, které mu odpovídají, a první viditelná z nich.
+    query: String,
+    matches: Vec<usize>,
+    offset: Cell<usize>,
 }
 
 type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
@@ -914,6 +936,73 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
     fn position(&self) -> Option<usize> {
         let selected = self.selected.as_ref()?;
         self.options.iter().position(|option| option == selected)
+    }
+
+    /// Položka nabídky s hledáním.
+    fn option(&self, index: usize) -> Option<&T> {
+        let more = self.search.as_ref().map_or(&[][..], |search| search.more);
+        self.options
+            .get(index)
+            .or_else(|| more.get(index.checked_sub(self.options.len())?))
+    }
+
+    /// Nabídka s hledáním: vybere položky podle napsaného textu a ukáže začátek, nebo vybranou.
+    fn find(&self, state: &mut SelectState) {
+        let Some(search) = &self.search else {
+            return;
+        };
+        let query = samar_core::fold_text(&state.query);
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let all = self.options.iter().chain(search.more).enumerate();
+        state.matches = all
+            .filter(|(_, option)| {
+                words.is_empty() || {
+                    let label = samar_core::fold_text(&option.to_string());
+                    words.iter().all(|word| label.contains(word))
+                }
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let selected = words.is_empty().then_some(self.selected.as_ref()).flatten();
+        let at = selected.and_then(|selected| {
+            let mut matches = state.matches.iter();
+            matches.position(|index| self.option(*index) == Some(selected))
+        });
+        state.offset.set(0);
+        state.hovered = None;
+        self.point(state, at.unwrap_or(0));
+    }
+
+    /// Kolik řádků nabídka s hledáním má: nalezené a případně napsaný text jako nová položka.
+    fn rows(&self, state: &SelectState) -> usize {
+        state.matches.len() + usize::from(self.custom(state).is_some())
+    }
+
+    /// Nová položka z napsaného textu, pokud v nabídce ještě není.
+    fn custom(&self, state: &SelectState) -> Option<T> {
+        let query = state.query.trim();
+        let search = self.search.as_ref().filter(|_| !query.is_empty())?;
+        let exists = state.matches.iter().any(|index| {
+            self.option(*index)
+                .is_some_and(|option| option.to_string() == query)
+        });
+        (!exists).then(|| (search.custom)(query))
+    }
+
+    fn row(&self, state: &SelectState, index: usize) -> Option<T> {
+        match state.matches.get(index) {
+            Some(option) => self.option(*option).cloned(),
+            None if index == state.matches.len() => self.custom(state),
+            None => None,
+        }
+    }
+
+    /// Zvýrazní řádek `index` nabídky s hledáním a posune ji, ať je vidět.
+    fn point(&self, state: &mut SelectState, index: usize) {
+        let offset = state.offset.get().min(index);
+        let offset = offset.max((index + 1).saturating_sub(MENU_ROWS));
+        state.offset.set(offset);
+        state.hovered = Some(index - offset);
     }
 
     fn line_height(&self) -> f32 {
@@ -939,6 +1028,11 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
     fn open(&self, state: &mut SelectState, shell: &mut Shell<'_, Message>) {
         state.open.set(true);
         state.hovered = self.position();
+        state.query.clear();
+        self.find(state);
+        if self.search.is_some() {
+            shell.invalidate_layout();
+        }
         shell.publish(Message::Settings(SettingsMessage::Menu(true)));
         shell.capture_event();
     }
@@ -954,9 +1048,27 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
         &self,
         state: &mut SelectState,
         key: &Key,
+        typed: &str,
         repeat: bool,
         shell: &mut Shell<'_, Message>,
     ) {
+        if state.open.get() && self.search.is_some() {
+            let edited = if matches!(key, Key::Named(Named::Backspace)) {
+                state.query.pop().is_some()
+            } else {
+                state.query.push_str(typed);
+                !typed.is_empty()
+            };
+            if edited {
+                self.find(state);
+                shell.invalidate_layout();
+                shell.request_redraw();
+            }
+            if edited || matches!(key, Key::Named(Named::Backspace)) {
+                shell.capture_event();
+                return;
+            }
+        }
         if activates(key) && repeat {
             shell.capture_event();
             return;
@@ -967,8 +1079,16 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
             }
             return;
         }
-        let last = self.options.len().saturating_sub(1);
-        let target = match (key, state.hovered) {
+        let searching = self.search.is_some();
+        let count = if searching {
+            self.rows(state)
+        } else {
+            self.options.len()
+        };
+        let last = count.saturating_sub(1);
+        // Zvýrazněný řádek je v nabídce s hledáním počítaný od prvního viditelného.
+        let hovered = state.hovered.map(|index| index + state.offset.get());
+        let target = match (key, hovered) {
             (Key::Named(Named::ArrowDown), Some(index)) => (index + 1).min(last),
             (Key::Named(Named::ArrowUp), Some(index)) => index.saturating_sub(1).min(last),
             (Key::Named(Named::ArrowDown | Named::Home), _) => 0,
@@ -976,10 +1096,17 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
             (key, hovered) => {
                 if activates(key) {
                     // Potvrzení dosavadní hodnoty nic nezapisuje.
-                    match hovered.and_then(|index| self.options.get(index)) {
-                        Some(option) if self.selected.as_ref() != Some(option) => {
+                    let option = hovered.and_then(|index| {
+                        if searching {
+                            self.row(state, index)
+                        } else {
+                            self.options.get(index).cloned()
+                        }
+                    });
+                    match option {
+                        Some(option) if self.selected.as_ref() != Some(&option) => {
                             state.open.set(false);
-                            shell.publish((self.on_select)(option.clone()));
+                            shell.publish((self.on_select)(option));
                             shell.capture_event();
                         }
                         _ => Self::close(state, shell),
@@ -988,7 +1115,11 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
                 return;
             }
         };
-        state.hovered = Some(target);
+        if searching {
+            self.point(state, target);
+        } else {
+            state.hovered = Some(target);
+        }
         shell.request_redraw();
         shell.capture_event();
     }
@@ -1009,6 +1140,9 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             hovered: None,
             epoch: self.epoch,
             status: None,
+            query: String::new(),
+            matches: Vec::new(),
+            offset: Cell::new(0),
         })
     }
 
@@ -1031,6 +1165,15 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
         limits: &layout::Limits,
     ) -> layout::Node {
         let height = self.line_height();
+        // Dlouhý seznam se kvůli šířce neměří, má ji pevnou.
+        if let Some(search) = &self.search {
+            let size = Size::new(search.width, height + self.padding.y());
+            return layout::Node::new(limits.max_width(search.width).resolve(
+                Length::Fill,
+                Length::Shrink,
+                size,
+            ));
+        }
         let widest = self
             .options
             .iter()
@@ -1085,6 +1228,7 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             key,
             modifiers,
             repeat,
+            text,
             ..
         }) = event
             && state.focus.focused
@@ -1092,7 +1236,13 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             && plain(*modifiers)
         {
             state.focus.show(key, true, shell);
-            self.key(state, key, *repeat, shell);
+            let typed: String = match (text, key) {
+                (Some(text), _) => text.chars().filter(|c| !c.is_control()).collect(),
+                (None, Key::Character(text)) => text.to_string(),
+                (None, Key::Named(Named::Space)) => " ".to_owned(),
+                _ => String::new(),
+            };
+            self.key(state, key, &typed, *repeat, shell);
         }
         // Fokus má stejný rámeček jako otevřená nabídka a textové pole.
         let status = if state.open.get() || (state.focus.focused && state.focus.visible) {
@@ -1169,7 +1319,31 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             look.handle_color,
             *viewport,
         );
-        if let Some(selected) = &self.selected {
+        if self.search.is_some() {
+            // Dlouhá cesta se na konci uřízne, celá je v bublině.
+            let room = Size::new(bounds.width - self.padding.x() - self.size, height);
+            let (label, color) = if !state.open.get() {
+                let label = self.selected.as_ref().map(ToString::to_string);
+                (label.unwrap_or_default(), look.text_color)
+            } else if state.query.is_empty() {
+                let count = state.matches.len();
+                (format!("Piš a hledej ({count})…"), look.placeholder_color)
+            } else {
+                (format!("{}▏", state.query), look.text_color)
+            };
+            let origin = Point::new(bounds.x + self.padding.left, bounds.center_y());
+            let clip = Rectangle::new(
+                Point::new(origin.x, bounds.y),
+                Size::new(room.width, bounds.height),
+            );
+            if let Some(clip) = clip.intersection(viewport) {
+                let label = text::Text {
+                    wrapping: text::Wrapping::None,
+                    ..self.text(label, room)
+                };
+                renderer.fill_text(label, origin, color, clip);
+            }
+        } else if let Some(selected) = &self.selected {
             let room = Size::new(bounds.width - self.padding.x(), height);
             renderer.fill_text(
                 self.text(selected.to_string(), room),
@@ -1193,11 +1367,24 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             return None;
         }
         let bounds = layout.bounds();
+        let rows = self.search.as_ref().map(|_| self.rows(state));
+        if let Some(rows) = rows {
+            let first = state.offset.get();
+            self.shown = (first..rows.min(first + MENU_ROWS))
+                .filter_map(|index| self.row(state, index))
+                .collect();
+        }
+        let options = if rows.is_some() {
+            &self.shown
+        } else {
+            &self.options
+        };
         let on_select = &self.on_select;
         let open = &state.open;
+        let scroll = rows.map(|rows| (&state.offset, rows.saturating_sub(MENU_ROWS)));
         let menu = menu::Menu::new(
             &mut state.menu,
-            &self.options,
+            options,
             &mut state.hovered,
             move |option| {
                 open.set(false);
@@ -1216,7 +1403,11 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             bounds.height,
             Length::Shrink,
         );
-        Some(overlay::Element::new(Box::new(Dismiss { menu, open })))
+        Some(overlay::Element::new(Box::new(Dismiss {
+            menu,
+            open,
+            scroll,
+        })))
     }
 }
 
@@ -1225,6 +1416,8 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
 struct Dismiss<'a> {
     menu: overlay::Element<'a, Message, iced::Theme, iced::Renderer>,
     open: &'a Cell<bool>,
+    /// První viditelný řádek nabídky s hledáním a kam nejdál jde.
+    scroll: Option<(&'a Cell<usize>, usize)>,
 }
 
 impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Dismiss<'_> {
@@ -1265,6 +1458,26 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Dismiss<'_> {
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
     ) {
+        if let (Some((offset, last)), Event::Mouse(mouse::Event::WheelScrolled { delta })) =
+            (self.scroll, event)
+            && cursor.is_over(layout.bounds())
+        {
+            let up = match delta {
+                mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. } => *y,
+            };
+            let now = offset.get();
+            let next = if up > 0.0 {
+                now.saturating_sub(1)
+            } else {
+                (now + 1).min(last)
+            };
+            if up != 0.0 && next != now {
+                offset.set(next);
+                shell.request_redraw();
+            }
+            shell.capture_event();
+            return;
+        }
         self.menu
             .as_overlay_mut()
             .update(event, layout, cursor, renderer, clipboard, shell);
@@ -1794,6 +2007,41 @@ impl Samar {
         selected: Option<T>,
         on_select: impl Fn(T) -> Message + 'a,
     ) -> Element<'a, Message> {
+        self.build_select(id, epoch, options, selected, on_select, None)
+            .into()
+    }
+
+    /// Nabídka s hledáním psaním: `head` a za nimi `more`; text, který v ní není, vybere jako
+    /// novou položku `custom`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn search_select<'a, T: Clone + ToString + PartialEq + 'a>(
+        &self,
+        id: Id,
+        epoch: usize,
+        head: Vec<T>,
+        more: &'a [T],
+        selected: Option<T>,
+        custom: impl Fn(&str) -> T + 'a,
+        on_select: impl Fn(T) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        let search = Search {
+            more,
+            custom: Box::new(custom),
+            width: 260.0,
+        };
+        self.build_select(id, epoch, head, selected, on_select, Some(search))
+            .into()
+    }
+
+    fn build_select<'a, T: Clone + ToString + PartialEq + 'a>(
+        &self,
+        id: Id,
+        epoch: usize,
+        options: Vec<T>,
+        selected: Option<T>,
+        on_select: impl Fn(T) -> Message + 'a,
+        search: Option<Search<'a, T>>,
+    ) -> Select<'a, T> {
         let theme = self.theme.clone();
         let menu_theme = self.theme.clone();
         Select {
@@ -1801,6 +2049,8 @@ impl Samar {
             options,
             selected,
             on_select: Box::new(on_select),
+            search,
+            shown: Vec::new(),
             epoch,
             font: self.ui_font.font,
             size: self.theme.font.size,
@@ -1808,7 +2058,6 @@ impl Samar {
             style: Box::new(move |_, status| style::select(&theme, status)),
             menu_style: Box::new(move |_| style::select_menu(&menu_theme)),
         }
-        .into()
     }
 }
 

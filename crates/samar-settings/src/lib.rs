@@ -10,8 +10,8 @@ pub use samar_core::settings::{Kind, Setting, Value};
 use samar_core::Period;
 use samar_core::module_ids::{
     AGENT, CANVAS, DAILY_NOTES, DRAWIO, EMOJI, EXCALIDRAW, EXPORT, FOLDER_NOTES, GRAPH, HISTORY,
-    JIRA, LINK_PREVIEW, LINTER, MAP, MEDIA_IMPORT, READER, SPELLCHECK, SYNC, TASKS, TEMPLATES,
-    TIME,
+    JIRA, LINK_PREVIEW, LINTER, MAP, MEDIA_IMPORT, READER, SPELLCHECK, SYNC, TASK_VIEWS, TASKS,
+    TEMPLATES, TIME,
 };
 
 /// Předpona voleb, které se zapisují do `theme.toml` místo `config.toml`.
@@ -50,6 +50,7 @@ pub fn section_name(id: &str) -> Option<&'static str> {
 pub fn module_settings(id: &str) -> Vec<Setting> {
     match id {
         TASKS => tasks_settings(),
+        TASK_VIEWS => task_view_settings(),
         TIME => time_settings(),
         MAP => vec![map_network_setting()],
         SYNC => sync_settings(),
@@ -264,7 +265,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "theme.preset",
             section: "appearance",
             label: "Motiv",
-            description: "Barvy rozhraní i poznámek; vlastní barvy níže je přepíšou. „Podle systému“ střídá Default a Dark. Zapisuje se do theme.toml vaultu.",
+            description: "Barvy rozhraní i poznámek; vlastní barvy níže je přepíšou. „Podle systému“ střídá Default a Dark. Zapisuje se do theme.toml. Vault s vlastním motivem nepřebírá společné barvy, efekty ani ikony.",
             kind: Kind::Choice(samar_theme::PRESETS),
             default: Value::Text("default".to_owned()),
         },
@@ -293,30 +294,6 @@ pub fn core_schema() -> Vec<Setting> {
             default: Value::Int(13),
         },
         Setting {
-            key: "theme.colors.accent",
-            section: "appearance",
-            label: "Barva zvýraznění",
-            description: "Aktivní prvky, odkazy a kurzor, zápis #rrggbb (prázdné = podle motivu).",
-            kind: Kind::Text,
-            default: Value::Text(String::new()),
-        },
-        Setting {
-            key: "theme.colors.fg",
-            section: "appearance",
-            label: "Barva textu",
-            description: "Zápis #rrggbb (prázdné = podle motivu).",
-            kind: Kind::Text,
-            default: Value::Text(String::new()),
-        },
-        Setting {
-            key: "theme.colors.bg",
-            section: "appearance",
-            label: "Barva pozadí",
-            description: "Zápis #rrggbb (prázdné = podle motivu).",
-            kind: Kind::Text,
-            default: Value::Text(String::new()),
-        },
-        Setting {
             key: "formatting.colored-tags",
             section: "appearance",
             label: "Barevné tagy",
@@ -333,9 +310,366 @@ pub fn core_schema() -> Vec<Setting> {
             default: Value::Text("yellow".to_owned()),
         },
     ];
+    schema.extend(theme_detail_settings());
     // Volby vzhledu v pohybu (ADR 0057).
     schema.extend(look_settings());
+    schema.push(antialiasing_setting());
+    schema.extend(panel_settings());
+    schema.extend(window_settings());
+    schema.push(first_weekday_setting());
+    schema.extend(tree_settings());
     schema
+}
+
+/// Doladění motivu z `theme.toml`: barvy rolí, barvy zvýraznění, efekty a skin. Nenastavené
+/// (prázdné) je podle motivu.
+fn theme_detail_settings() -> Vec<Setting> {
+    const COLORS: [(&str, &str, &str); 12] = [
+        (
+            "theme.colors.accent",
+            "Barva zvýraznění",
+            "Aktivní prvky, odkazy a kurzor.",
+        ),
+        (
+            "theme.colors.fg",
+            "Barva textu",
+            "Běžný text poznámek i rozhraní.",
+        ),
+        (
+            "theme.colors.bg",
+            "Barva pozadí",
+            "Pozadí editoru a okolí obsahu.",
+        ),
+        (
+            "theme.colors.heading",
+            "Barva nadpisů",
+            "Nadpisy v poznámkách a názvy v rozhraní.",
+        ),
+        (
+            "theme.colors.muted",
+            "Barva tlumeného textu",
+            "Cesty, data, počty a popisy.",
+        ),
+        (
+            "theme.colors.surface",
+            "Barva panelů",
+            "Levý panel, dlaždice, dialogy a bubliny.",
+        ),
+        (
+            "theme.colors.bars",
+            "Barva lišt",
+            "Taby, stavový řádek a lišta úprav.",
+        ),
+        (
+            "theme.colors.border",
+            "Barva okrajů",
+            "Oddělovače a rámečky.",
+        ),
+        (
+            "theme.colors.selection",
+            "Barva výběru",
+            "Podbarvení vybraného řádku a základ barvy označeného textu.",
+        ),
+        (
+            "theme.colors.on_accent",
+            "Text na zvýraznění",
+            "Text a ikony na ploše v barvě zvýraznění.",
+        ),
+        (
+            "theme.colors.warning",
+            "Barva varování",
+            "Varování a úkoly po termínu.",
+        ),
+        (
+            "theme.colors.error",
+            "Barva chyb",
+            "Chybové hlášky a neplatné hodnoty.",
+        ),
+    ];
+    const HIGHLIGHT: [(&str, &str); 9] = [
+        ("theme.highlight.yellow", "Žlutá"),
+        ("theme.highlight.green", "Zelená"),
+        ("theme.highlight.cyan", "Tyrkysová"),
+        ("theme.highlight.blue", "Modrá"),
+        ("theme.highlight.purple", "Fialová"),
+        ("theme.highlight.pink", "Růžová"),
+        ("theme.highlight.red", "Červená"),
+        ("theme.highlight.orange", "Oranžová"),
+        ("theme.highlight.grey", "Šedá"),
+    ];
+    const EFFECTS: [(&str, &str, &str); 5] = [
+        (
+            "theme.effects.glow",
+            "Záře",
+            "Záře v barvě zvýraznění kolem aktivních prvků.",
+        ),
+        (
+            "theme.effects.breathe",
+            "Dýchání záře",
+            "Záře aktivního prvku pomalu sílí a slábne.",
+        ),
+        (
+            "theme.effects.beam",
+            "Tažný paprsek",
+            "Kužel světla pod ikonou sekce při najetí a otevření panelu.",
+        ),
+        (
+            "theme.effects.stars",
+            "Hvězdy",
+            "Hvězdné pozadí v prázdných plochách.",
+        ),
+        (
+            "theme.effects.float",
+            "Vznášení ilustrace",
+            "Ilustrace talíře se pomalu vznáší; ukazuje ji jen skin s ilustracemi.",
+        ),
+    ];
+    const SWITCH: &[(&str, &str)] = &[
+        ("", "Podle motivu"),
+        ("true", "Zapnuto"),
+        ("false", "Vypnuto"),
+    ];
+    let setting = |key, label, description, kind| Setting {
+        key,
+        section: "appearance",
+        label,
+        description,
+        kind,
+        default: Value::Text(String::new()),
+    };
+    let colors = COLORS
+        .into_iter()
+        .map(|(key, label, text)| setting(key, label, text, Kind::Text));
+    let highlight = HIGHLIGHT.into_iter().map(|(key, label)| {
+        let text = "Barva zvýrazněného textu; poslední dvě číslice zápisu #rrggbbaa jsou krytí.";
+        setting(key, label, text, Kind::Text)
+    });
+    let effects = EFFECTS
+        .into_iter()
+        .map(|(key, label, text)| setting(key, label, text, Kind::Choice(SWITCH)));
+    let skin = [
+        setting(
+            "theme.skin.icons",
+            "Ikony sekcí",
+            "Sada ikon v levém panelu.",
+            Kind::Choice(&[
+                ("", "Podle motivu"),
+                ("lucide", "Běžné"),
+                ("space", "Vesmírné"),
+            ]),
+        ),
+        setting(
+            "theme.skin.illustrations",
+            "Ilustrace",
+            "Obrázky na uvítací obrazovce a v prázdných panelech.",
+            Kind::Choice(&[("", "Podle motivu"), ("none", "Žádné"), ("ufo", "UFO")]),
+        ),
+    ];
+    colors.chain(highlight).chain(effects).chain(skin).collect()
+}
+
+/// Klíč vyhlazování hran (MSAA).
+pub const ANTIALIASING_KEY: &str = "appearance.antialiasing";
+
+/// Vyhlazování hran; čte se při startu, než je otevřený vault, proto jen ze společného nastavení.
+pub fn antialiasing_setting() -> Setting {
+    Setting {
+        key: ANTIALIASING_KEY,
+        section: "appearance",
+        label: "Vyhlazování hran",
+        description: "Hladší hrany grafů, kreseb a ikon (MSAA). Automaticky = vypne se jen na starších grafikách Intel, kde se kreslí s chybami. Projeví se po restartu aplikace; proměnná prostředí SAMAR_MSAA má přednost.",
+        kind: Kind::Choice(&[
+            ("auto", "Automaticky"),
+            ("on", "Zapnuto"),
+            ("off", "Vypnuto"),
+        ]),
+        default: Value::Text("auto".to_owned()),
+    }
+}
+
+/// Klíče voleb bočních panelů.
+pub const LEFT_WIDTH_KEY: &str = "panels.left-width";
+pub const RIGHT_WIDTH_KEY: &str = "panels.right-width";
+pub const REMEMBER_WIDTH_KEY: &str = "panels.remember-width";
+pub const RIGHT_TAB_KEY: &str = "panels.right-tab";
+
+/// Boční panely: šířky a výchozí záložka pravého panelu.
+fn panel_settings() -> [Setting; 4] {
+    let width = |key, label, description| Setting {
+        key,
+        section: "appearance",
+        label,
+        description,
+        kind: Kind::Int { min: 0, max: 1200 },
+        default: Value::Int(0),
+    };
+    [
+        width(
+            LEFT_WIDTH_KEY,
+            "Šířka levého panelu",
+            "Šířka v pixelech, nejméně 120; 0 = pětina okna.",
+        ),
+        width(
+            RIGHT_WIDTH_KEY,
+            "Šířka pravého panelu",
+            "Šířka v pixelech, nejméně 120; 0 = čtvrtina místa vedle levého panelu.",
+        ),
+        Setting {
+            key: REMEMBER_WIDTH_KEY,
+            section: "appearance",
+            label: "Pamatovat ruční změnu šířky",
+            description: "Šířka panelu změněná tažením platí i po restartu. Vypnuto = po startu platí šířky nastavené výš.",
+            kind: Kind::Bool,
+            default: Value::Bool(false),
+        },
+        Setting {
+            key: RIGHT_TAB_KEY,
+            section: "appearance",
+            label: "Záložka pravého panelu",
+            description: "Která záložka je v pravém panelu vidět po otevření vaultu. Záložka vypnutého modulu se nahradí odkazy.",
+            kind: Kind::Choice(&[
+                ("links", "Odkazy"),
+                ("outline", "Osnova"),
+                ("properties", "Vlastnosti"),
+                ("tags", "Tagy"),
+                ("calendar", "Kalendář"),
+            ]),
+            default: Value::Text("links".to_owned()),
+        },
+    ]
+}
+
+/// Klíče voleb okna.
+pub const REMEMBER_WINDOW_KEY: &str = "window.remember";
+pub const WINDOW_WIDTH_KEY: &str = "window.width";
+pub const WINDOW_HEIGHT_KEY: &str = "window.height";
+
+/// Okno aplikace; čte se při startu, než je otevřený vault, proto jen ze společného nastavení.
+pub fn window_settings() -> [Setting; 3] {
+    [
+        Setting {
+            key: REMEMBER_WINDOW_KEY,
+            section: "general",
+            label: "Pamatovat velikost a polohu okna",
+            description: "Okno se po startu otevře tak velké a tam, kde bylo při zavření. Polohu na Waylandu určuje systém, tam se pamatuje jen velikost.",
+            kind: Kind::Bool,
+            default: Value::Bool(false),
+        },
+        Setting {
+            key: WINDOW_WIDTH_KEY,
+            section: "general",
+            label: "Šířka okna",
+            description: "Šířka po startu v pixelech, když se nepamatuje poslední. Projeví se po restartu aplikace.",
+            kind: Kind::Int {
+                min: 640,
+                max: 7680,
+            },
+            default: Value::Int(1280),
+        },
+        Setting {
+            key: WINDOW_HEIGHT_KEY,
+            section: "general",
+            label: "Výška okna",
+            description: "Výška po startu v pixelech, když se nepamatuje poslední. Projeví se po restartu aplikace.",
+            kind: Kind::Int {
+                min: 400,
+                max: 4320,
+            },
+            default: Value::Int(800),
+        },
+    ]
+}
+
+/// Klíč prvního dne týdne.
+pub const FIRST_WEEKDAY_KEY: &str = "calendar.first-weekday";
+
+fn first_weekday_setting() -> Setting {
+    Setting {
+        key: FIRST_WEEKDAY_KEY,
+        section: "general",
+        label: "První den týdne",
+        description: "Kterým dnem začíná týden v kalendáři denních poznámek, u úkolů, ve výběru data a v souhrnu času. Čísla týdnů a názvy týdenních poznámek zůstávají podle ISO (od pondělí).",
+        kind: Kind::Choice(&[
+            ("monday", "Pondělí"),
+            ("sunday", "Neděle"),
+            ("saturday", "Sobota"),
+        ]),
+        default: Value::Text("monday".to_owned()),
+    }
+}
+
+/// Klíče řazení stromu souborů.
+pub const TREE_SORT_KEY: &str = "tree.sort";
+pub const TREE_DESCENDING_KEY: &str = "tree.sort-descending";
+pub const TREE_FOLDERS_FIRST_KEY: &str = "tree.folders-first";
+
+/// Trvalé řazení stromu souborů.
+pub fn tree_settings() -> [Setting; 3] {
+    [
+        Setting {
+            key: TREE_SORT_KEY,
+            section: "files",
+            label: "Řazení stromu",
+            description: "Podle čeho se řadí soubory ve stromu. Tlačítko řazení nad stromem ho změní jen do zavření vaultu.",
+            kind: Kind::Choice(&[
+                ("name", "Název"),
+                ("modified", "Změněno"),
+                ("created", "Vytvořeno"),
+            ]),
+            default: Value::Text("name".to_owned()),
+        },
+        Setting {
+            key: TREE_DESCENDING_KEY,
+            section: "files",
+            label: "Řadit sestupně",
+            description: "Názvy od Z do A, u data nejnovější nahoře. Vypnuto = od A do Z, nejstarší nahoře.",
+            kind: Kind::Bool,
+            default: Value::Bool(false),
+        },
+        Setting {
+            key: TREE_FOLDERS_FIRST_KEY,
+            section: "files",
+            label: "Složky první",
+            description: "Složky jsou ve stromu před soubory. Vypnuto = řadí se společně se soubory.",
+            kind: Kind::Bool,
+            default: Value::Bool(true),
+        },
+    ]
+}
+
+/// Klíče výchozího pohledu a filtru úkolů.
+pub const TASK_VIEW_KEY: &str = "tasks.default-view";
+pub const TASK_FILTER_KEY: &str = "tasks.default-filter";
+
+fn task_view_settings() -> Vec<Setting> {
+    vec![
+        Setting {
+            key: TASK_VIEW_KEY,
+            section: TASK_VIEWS,
+            label: "Výchozí pohled",
+            description: "Který pohled Úkoly ukážou po otevření vaultu.",
+            kind: Kind::Choice(&[
+                ("list", "Seznam"),
+                ("kanban", "Kanban"),
+                ("month", "Měsíc"),
+                ("agenda", "Agenda"),
+            ]),
+            default: Value::Text("list".to_owned()),
+        },
+        Setting {
+            key: TASK_FILTER_KEY,
+            section: TASK_VIEWS,
+            label: "Výchozí filtr",
+            description: "Které úkoly Úkoly ukážou po otevření vaultu.",
+            kind: Kind::Choice(&[
+                ("open", "Nehotové"),
+                ("today", "Dnes"),
+                ("overdue", "Po termínu"),
+                ("all", "Vše"),
+            ]),
+            default: Value::Text("open".to_owned()),
+        },
+    ]
 }
 
 /// Klíč prodlevy automatického uložení. V `config.toml` je v milisekundách, zadává se
@@ -383,7 +717,8 @@ pub fn display_unit(key: &str) -> Option<Unit> {
         | "pomodoro.short-break"
         | "pomodoro.long-break"
         | "sync.interval" => Some(MINUTES),
-        "editor.line-width" | "theme.font.size" | "reader.font-size" => Some(PIXELS),
+        "editor.line-width" | "theme.font.size" | "reader.font-size" | LEFT_WIDTH_KEY
+        | RIGHT_WIDTH_KEY | WINDOW_WIDTH_KEY | WINDOW_HEIGHT_KEY => Some(PIXELS),
         TIP_DELAY | "links.preview-delay" => Some(MILLISECONDS),
         _ => None,
     }
@@ -888,11 +1223,14 @@ pub fn sync_settings() -> Vec<Setting> {
 pub fn global_only(key: &str) -> bool {
     key.starts_with("sync.")
         || key.starts_with("jira.")
+        // Okno vzniká dřív, než se otevře vault.
+        || key.starts_with("window.")
         || matches!(
             key,
             "map.network"
                 | "images.network"
                 | RESTORE_KEY
+                | ANTIALIASING_KEY
                 | "media-import.network"
                 | "agent.command"
                 | "agent.trust-vault-config"

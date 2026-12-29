@@ -32,9 +32,8 @@ use super::keyring::SecretState;
 use super::notice::shorten;
 use super::settings::{
     ABOUT, BLOCKS, Block, CARDS, ChoiceItem, Hit, PREVIEW_SECTIONS, ResetKind, SAMAR_SECTIONS,
-    SCOPE_ERROR, Scope, ScopeItem, SettingsMessage, SettingsWindow, THEME_PER_VAULT, THEME_PREFIX,
-    UNSCOPED, VAULTS, covers, dialog_id, field_id, focus_id, scoped, search_id, settings_body_id,
-    settings_nav_id, theme_locked,
+    SCOPE_ERROR, Scope, ScopeItem, SettingsMessage, SettingsWindow, THEME_PREFIX, UNSCOPED, VAULTS,
+    covers, dialog_id, field_id, focus_id, scoped, search_id, settings_body_id, settings_nav_id,
 };
 use super::unit_field::UnitField;
 use super::{Message, Samar, modules, sidebar};
@@ -206,6 +205,30 @@ fn first_sentence(description: &str) -> (&str, &str) {
         .map_or((description, ""), |(index, _)| {
             (&description[..=index], &description[index + 2..])
         })
+}
+
+/// Odkud hodnota je: vlastní zápis zvolené vrstvy (`shared` = společné), zděděná ze společného,
+/// nebo výchozí. `true` = stojí za zvýraznění.
+fn origin(own: bool, inherited: bool, shared: bool) -> (&'static str, bool) {
+    match (own, inherited, shared) {
+        (true, _, false) => ("Nastaveno pro tento vault", true),
+        (true, _, true) => ("Nastaveno pro všechny vaulty", true),
+        (false, true, false) => ("Ze společného nastavení", true),
+        (false, ..) => ("Výchozí", false),
+    }
+}
+
+/// Má volba výběr barvy?
+fn is_color(key: &str) -> bool {
+    key.starts_with("theme.colors.") || key.starts_with("theme.highlight.")
+}
+
+/// Barva motivu pro volbu `theme.colors.*` nebo `theme.highlight.*`.
+fn theme_color(theme: &samar_theme::Theme, key: &str) -> Option<samar_theme::Rgba> {
+    if let Some(name) = key.strip_prefix("theme.highlight.") {
+        return theme.highlight.by_name(name);
+    }
+    theme.colors.by_name(key.strip_prefix("theme.colors.")?)
 }
 
 impl Samar {
@@ -535,25 +558,12 @@ impl Samar {
             .into()
     }
 
-    /// Věta místo štítku u každé volby vzhledu: společná hodnota není, takže tu měnit nejde.
-    fn theme_note<'a>(&self) -> Element<'a, Message> {
-        container(self.small(THEME_PER_VAULT.to_owned(), self.theme.colors.fg))
-            .padding(iced::Padding::ZERO.left(4))
-            .into()
-    }
-
-    /// Štítek věci s pevným rozsahem: moduly má každý vault vlastní (`per_vault`), volby jen
-    /// globální platí všude.
-    fn fixed_badge<'a>(&'a self, per_vault: bool) -> Element<'a, Message> {
-        let (label, tip) = if per_vault {
-            (
-                "každý vault zvlášť",
-                "Nastavuje se pro každý vault zvlášť, společná hodnota není",
-            )
-        } else {
-            ("jen všechny vaulty", "Platí vždy ve všech vaultech")
-        };
-        self.with_tip(self.badge(label), tip.to_owned())
+    /// Štítek volby, která platí jen ze společného nastavení.
+    fn fixed_badge<'a>(&'a self) -> Element<'a, Message> {
+        self.with_tip(
+            self.badge("jen všechny vaulty"),
+            "Platí vždy ve všech vaultech".to_owned(),
+        )
     }
 
     /// Orámovaný štítek s krátkým textem.
@@ -687,7 +697,7 @@ impl Samar {
         error: &str,
     ) -> Element<'a, Message> {
         let mut line = row![self.status_text(error, true)].spacing(10);
-        if window.drafts.contains_key(key) || window.key_drafts.contains_key(key) {
+        if window.drafts.contains_key(key) {
             line = line.push(self.stop_link(
                 stop_id("discard", key),
                 "Zahodit změnu",
@@ -816,7 +826,7 @@ impl Samar {
         let body: Element<'a, Message> = if !window.search.trim().is_empty() {
             self.search_results(window, wide)
         } else if page == "keys" {
-            self.keys_editor(window)
+            self.keys_editor(window, room)
         } else if page == ABOUT {
             let about = self.card_line(self.about_view(), false, 12.0);
             self.settings_card(None, vec![about])
@@ -852,9 +862,6 @@ impl Samar {
             })
             .collect();
         let mut cards = column![].spacing(18);
-        if settings.iter().any(|s| theme_locked(s.key, &window.scope)) {
-            cards = cards.push(self.theme_note());
-        }
         for card in CARDS.iter().filter(|card| card.page == page) {
             let mut rows = Vec::new();
             for own in card.keys {
@@ -933,7 +940,7 @@ impl Samar {
             None
         } else {
             // Není z čeho vybírat: jen společné nastavení.
-            Some(self.fixed_badge(false))
+            Some(self.fixed_badge())
         };
         let mut below = None;
         if room >= SCOPE_BESIDE {
@@ -1063,11 +1070,8 @@ impl Samar {
         let size = self.theme.font.size;
         let key = setting.key;
         let state = self.option_state(setting, scope);
-        let locked = theme_locked(key, scope);
-        // Zamčená volba (vzhled všech vaultů) nemá hodnotu, která by se mohla lišit.
         // Tajná volba hodnotu neukazuje, jen jestli a kde je uložená.
         let secret = crate::secrets::is_secret(key);
-        let changed = !locked && !secret && state.value != setting.default;
         let mut name_font = self.ui_font.font;
         name_font.weight = iced::font::Weight::Medium;
         // Klíč volby (pro ruční úpravu config.toml) je v bublině názvu.
@@ -1082,10 +1086,9 @@ impl Samar {
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        // Volba platná jen globálně to říká u sebe, ať je „Platí pro“ nahoře cokoli. Vzhled má
-        // místo štítků jednu větu nad kartami.
+        // Volba platná jen globálně to říká u sebe, ať je „Platí pro“ nahoře cokoli.
         if !scoped(key) && !key.starts_with(THEME_PREFIX) {
-            name = name.push(self.fixed_badge(false));
+            name = name.push(self.fixed_badge());
         }
         // Název je na střed výšky ovládacího prvku vedle něj; ten se podle délky popisu nehýbe.
         let line_height = control_line(size);
@@ -1093,9 +1096,6 @@ impl Samar {
         let mut info = column![name.wrap(), self.option_description(setting.description)]
             .spacing(3)
             .padding([edge, 0.0]);
-        if state.inherited {
-            info = info.push(self.small("Ze společného nastavení".to_owned(), c.accent));
-        }
         let saving = self.option_saving(key);
         if let Some(saving) = saving {
             info = info.push(self.small(saving.to_owned(), c.muted));
@@ -1111,8 +1111,8 @@ impl Samar {
                 c.accent,
             ));
         }
-        let (control, below) = self.option_control(window, setting, &state.value, locked);
-        let usable = !locked && saving.is_none();
+        let (control, below) = self.option_control(window, setting, &state.value);
+        let usable = saving.is_none();
         let control = self.veiled_on(self.theme.colors.surface, usable, control);
         // Značka ovládacího prvku pro kontrolu bublin (`tip_audit`).
         let control: Element<'a, Message> = container(control)
@@ -1148,12 +1148,16 @@ impl Samar {
                 tip,
             )
         });
-        if changed || reset_link.is_some() {
-            let mut note = row![].spacing(10).align_y(Alignment::Center);
-            if changed {
-                note = note.push(self.small("Změněno oproti výchozí hodnotě.".to_owned(), c.muted));
-            }
-            info = info.push(note.push(reset_link).wrap());
+        if !secret {
+            let shared = *scope == Scope::Global || modules::global_only(key);
+            let (origin, color) = origin(state.own, state.inherited, shared);
+            info = info.push(
+                row![self.small(origin.to_owned(), if color { c.accent } else { c.muted })]
+                    .push(reset_link)
+                    .spacing(10)
+                    .align_y(Alignment::Center)
+                    .wrap(),
+            );
         }
         let line: Element<'a, Message> = if side_by_side {
             row![info.width(Length::Fill)]
@@ -1235,13 +1239,11 @@ impl Samar {
     }
 
     /// Ovládací prvek podle typu volby; `true` = prvek patří pod název (široký výběr motivu).
-    /// Zamčená volba (`locked`, vzhled všech vaultů) hodnotu jen ukazuje.
     fn option_control<'a>(
         &'a self,
         window: &'a SettingsWindow,
         setting: &Setting,
         value: &Value,
-        locked: bool,
     ) -> (Element<'a, Message>, bool) {
         let size = self.theme.font.size;
         let key = setting.key;
@@ -1261,7 +1263,7 @@ impl Samar {
                 (container(switch).center_y(line).into(), false)
             }
             Kind::Choice(choices) if key == "theme.preset" => {
-                (self.theme_picker(choices, value, locked), true)
+                (self.theme_picker(choices, value), true)
             }
             Kind::Choice(choices)
                 if choices.len() <= 3
@@ -1318,13 +1320,11 @@ impl Samar {
                 let tip = format!("{label}: {shown} (kliknutím vybrat jinou)");
                 (self.with_tip(list, tip), false)
             }
-            Kind::Int { min, max } => (
-                self.stepper(window, setting, value, (min, max), locked),
-                false,
-            ),
-            Kind::Text if key.starts_with("theme.colors.") => {
-                (self.color_control(window, setting, value, locked), false)
+            Kind::Int { min, max } => (self.stepper(window, setting, value, (min, max)), false),
+            Kind::Text if let Some(pick) = super::pickers::pick_of(key) => {
+                (self.pick_control(window, setting, pick, value), false)
             }
+            Kind::Text if is_color(key) => (self.color_control(window, setting, value), false),
             Kind::Text => {
                 let secret = crate::secrets::is_secret(key);
                 let shown = window.drafts.get(key).cloned().unwrap_or_else(|| {
@@ -1349,17 +1349,16 @@ impl Samar {
                     .padding([5, 8])
                     .width(Length::Fixed(240.0))
                     .on_input_maybe(
-                        (!locked && saving.is_none())
+                        saving
+                            .is_none()
                             .then_some(move |v| msg(SettingsMessage::Draft(key, v))),
                     )
                     .on_submit(msg(SettingsMessage::Commit(key)))
                     .style(move |_, status| style::field(&theme, status));
                 (
                     self.with_tip(
-                        Inert::new(field, locked || saving.is_some()),
-                        if locked {
-                            THEME_PER_VAULT.to_owned()
-                        } else if let Some(saving) = saving {
+                        Inert::new(field, saving.is_some()),
+                        if let Some(saving) = saving {
                             saving.to_owned()
                         } else if secret {
                             "Uloží se Enterem nebo přechodem jinam; prázdné pole nic nezmění"
@@ -1382,7 +1381,6 @@ impl Samar {
         setting: &Setting,
         value: &Value,
         (min, max): (i64, i64),
-        locked: bool,
     ) -> Element<'a, Message> {
         let key = setting.key;
         let unit = samar_settings::display_unit(key);
@@ -1406,7 +1404,7 @@ impl Samar {
             on_input: move |v| msg(SettingsMessage::Draft(key, v)),
             on_submit: msg(SettingsMessage::Commit(key)),
             on_step: move |delta| msg(SettingsMessage::Step(key, delta)),
-            enabled: !locked,
+            enabled: true,
             invalid: window.errors.contains_key(key),
             unit,
         })
@@ -1521,29 +1519,25 @@ impl Samar {
         .into()
     }
 
-    /// Barevné tečky (barvy dané role ve vestavěných tématech) a pole pro vlastní #rrggbb.
+    /// Barva: tečky s barvami vestavěných motivů, vzorek platné barvy a pole pro vlastní.
     fn color_control<'a>(
         &'a self,
         window: &'a SettingsWindow,
         setting: &Setting,
         value: &Value,
-        locked: bool,
     ) -> Element<'a, Message> {
         let key = setting.key;
-        let role = key.rsplit('.').next().unwrap_or_default();
         let mut colors: Vec<samar_theme::Rgba> = Vec::new();
-        for (preset, _) in samar_theme::PRESETS {
-            let Some(palette) = samar_theme::preset_colors(preset) else {
-                continue;
-            };
-            let color = match role {
-                "accent" => palette.accent,
-                "fg" => palette.fg,
-                "bg" => palette.bg,
-                _ => continue,
-            };
-            if !colors.contains(&color) {
-                colors.push(color);
+        // Tečky jen u hlavních barev, u ostatních by stránku zahltily.
+        if matches!(
+            key,
+            "theme.colors.accent" | "theme.colors.fg" | "theme.colors.bg"
+        ) {
+            for (preset, _) in samar_theme::PRESETS {
+                let color = samar_theme::Theme::preset(preset).and_then(|t| theme_color(&t, key));
+                if let Some(color) = color.filter(|color| !colors.contains(color)) {
+                    colors.push(color);
+                }
             }
         }
         let current = value.as_text().trim().parse::<samar_theme::Rgba>().ok();
@@ -1553,38 +1547,17 @@ impl Samar {
             colors.iter().position(|color| current == Some(*color)),
             |color| msg(SettingsMessage::Set(key, Value::Text(color.to_string()))),
         );
+        let has_dots = !colors.is_empty();
         for color in colors {
-            let chosen = !locked && current == Some(color);
-            let ring = style::color(if chosen {
-                self.theme.colors.heading
-            } else {
-                style::swatch_outline(&self.theme.colors)
-            });
-            let face = container(Space::new())
-                .width(Length::Fixed(18.0))
-                .height(Length::Fixed(18.0))
-                .style(move |_| container::Style {
-                    background: Some(style::color(color).into()),
-                    border: iced::Border {
-                        color: ring,
-                        width: if chosen { 2.0 } else { 1.0 },
-                        radius: 9.0.into(),
-                    },
-                    ..container::Style::default()
-                });
-            let dot = button(face)
+            let chosen = current == Some(color);
+            let dot = button(self.color_dot(color, chosen))
                 .padding(0)
-                .on_press_maybe(
-                    (!locked)
-                        .then(|| msg(SettingsMessage::Set(key, Value::Text(color.to_string())))),
-                )
+                .on_press(msg(SettingsMessage::Set(
+                    key,
+                    Value::Text(color.to_string()),
+                )))
                 .style(|_, _| button::Style::default());
-            let tip = if locked {
-                THEME_PER_VAULT.to_owned()
-            } else {
-                format!("Použít barvu {color}")
-            };
-            dots = dots.push(self.with_tip(dot, tip));
+            dots = dots.push(self.with_tip(dot, format!("Použít barvu {color}")));
         }
         let size = self.theme.font.size;
         let shown = window
@@ -1592,6 +1565,13 @@ impl Samar {
             .get(key)
             .cloned()
             .unwrap_or_else(|| value.as_text());
+        // Vzorek ukazuje barvu už při psaní. Bez vlastní hodnoty je to barva motivu; jiný vault
+        // může mít jiný motiv, tam se neukazuje.
+        let sample = shown.trim().parse::<samar_theme::Rgba>().ok().or_else(|| {
+            (window.scope == Scope::Vault)
+                .then(|| theme_color(self.target_theme(), key))
+                .flatten()
+        });
         let theme = self.theme.clone();
         let field = text_input("podle motivu", &shown)
             .id(field_id(key))
@@ -1599,30 +1579,52 @@ impl Samar {
             .size(size)
             .padding([4, 6])
             .width(Length::Fixed(104.0))
-            .on_input_maybe((!locked).then_some(move |v| msg(SettingsMessage::Draft(key, v))))
+            .on_input(move |v| msg(SettingsMessage::Draft(key, v)))
             .on_submit(msg(SettingsMessage::Commit(key)))
             .style(move |_, status| style::field(&theme, status));
-        let dots = dots.wrap().vertical_spacing(6.0);
-        let dots: Element<'a, Message> = if locked {
-            dots.into()
-        } else {
-            self.bare_stop(stop_id("dots", key), dots)
+        let dots = has_dots.then(|| {
+            self.bare_stop(stop_id("dots", key), dots.wrap().vertical_spacing(6.0))
                 .on_sides(left, right)
-                .into()
-        };
+        });
         let field = self.with_tip(
-            Inert::new(field, locked),
-            if locked {
-                THEME_PER_VAULT.to_owned()
-            } else {
-                "Vlastní barva #rrggbb; prázdné = podle motivu".to_owned()
-            },
+            field,
+            "Vlastní barva #rrggbb, s průhledností #rrggbbaa; prázdné = podle motivu".to_owned(),
         );
-        row![dots, field]
+        row![]
+            .push(dots)
+            .push(sample.map(|color| {
+                self.with_tip(
+                    self.color_dot(color, false),
+                    format!("Barva, která platí: {color}"),
+                )
+            }))
+            .push(field)
             .spacing(6)
             .align_y(Alignment::Center)
             .wrap()
             .vertical_spacing(6.0)
+            .into()
+    }
+
+    /// Kolečko barvy; vybraná má výrazný obrys.
+    fn color_dot<'a>(&self, color: samar_theme::Rgba, chosen: bool) -> Element<'a, Message> {
+        let ring = style::color(if chosen {
+            self.theme.colors.heading
+        } else {
+            style::swatch_outline(&self.theme.colors)
+        });
+        container(Space::new())
+            .width(Length::Fixed(18.0))
+            .height(Length::Fixed(18.0))
+            .style(move |_| container::Style {
+                background: Some(style::color(color).into()),
+                border: iced::Border {
+                    color: ring,
+                    width: if chosen { 2.0 } else { 1.0 },
+                    radius: 9.0.into(),
+                },
+                ..container::Style::default()
+            })
             .into()
     }
 
@@ -1948,31 +1950,59 @@ impl Samar {
         if !on && wide {
             line = line.push(self.small("Vypnuto – nezobrazuje se a neběží".to_owned(), c.muted));
         }
-        // Zapnutí se zapisuje jen do vaultu: s volbou „Všechny vaulty“ měnit nejde.
-        let shared_view = window.scope == Scope::Global;
-        let mut look = self.switch_style();
-        if shared_view {
-            line = line.push(self.fixed_badge(true));
-            look = look.unavailable(style::color(c.border));
-        }
-        let mut switch = Switch::new(on, look, self.look.short());
-        if !shared_view {
-            switch = switch.on_toggle(move |enable| msg(SettingsMessage::Module(id, enable)));
-        }
-        let tip = if shared_view {
-            "Moduly se zapínají pro každý vault zvlášť; vyber ho nahoře v nabídce „Platí pro“"
-                .to_owned()
-        } else {
-            format!("{} modul {name}", if on { "Vypnout" } else { "Zapnout" })
-        };
-        let toggle = (!shared_view).then(|| msg(SettingsMessage::Module(id, !on)));
+        let switch = Switch::new(on, self.switch_style(), self.look.short())
+            .on_toggle(move |enable| msg(SettingsMessage::Module(id, enable)));
+        let tip = format!("{} modul {name}", if on { "Vypnout" } else { "Zapnout" });
+        let toggle = Some(msg(SettingsMessage::Module(id, !on)));
         line = line.push(self.stop(stop_id("switch", id), self.with_tip(switch, tip), toggle));
+        let origin = self.module_origin(window, id, manifest.default_enabled);
         let error = window
             .errors
             .get(id)
             .map(|error| self.status_text(error, true));
-        let item = column![line].push(error).spacing(6);
+        let item = column![line, origin].push(error).spacing(6);
         self.card_line(item, window.focus == Some(id), 12.0)
+    }
+
+    /// Odkud je zapnutí modulu a návrat o vrstvu níž.
+    fn module_origin<'a>(
+        &'a self,
+        window: &'a SettingsWindow,
+        id: &'static str,
+        default: bool,
+    ) -> Element<'a, Message> {
+        let c = &self.theme.colors;
+        let (vault, shared) = self.module_layers(id);
+        let shared_view = window.scope == Scope::Global;
+        let own = if shared_view { shared } else { vault };
+        let (label, color) = origin(own.is_some(), shared.is_some(), shared_view);
+        let state = |on: bool| if on { "zapnuto" } else { "vypnuto" };
+        let mut line = row![self.small(label.to_owned(), if color { c.accent } else { c.muted })];
+        if own.is_some() {
+            let (label, below) = match shared.filter(|_| !shared_view) {
+                Some(shared) => ("Použít společné", shared),
+                None => ("Vrátit výchozí", default),
+            };
+            line = line.push(self.stop_link(
+                stop_id("module-reset", id),
+                label,
+                true,
+                msg(SettingsMessage::ModuleReset(id)),
+                format!(
+                    "Odebrat vlastní nastavení modulu; pak platí: {}",
+                    state(below)
+                ),
+            ));
+        }
+        if let Some(vault) = vault.filter(|_| shared_view) {
+            line = line.push(self.small(
+                format!("Otevřený vault má vlastní nastavení: {}", state(vault)),
+                c.accent,
+            ));
+        }
+        container(line.spacing(10).align_y(Alignment::Center).wrap())
+            .padding(iced::Padding::ZERO.left(BADGE + BADGE_GAP))
+            .into()
     }
 
     /// Výsledky hledání po stránkách: nadpis (odkaz na stránku), pod ním moduly, volby a zkratky,
@@ -2020,12 +2050,6 @@ impl Samar {
                 Some(msg(SettingsMessage::Section(group.page))),
             );
             let mut part = column![heading].spacing(6);
-            let locked = group.items.iter().any(
-                |(_, hit)| matches!(hit, Hit::Setting(s) if theme_locked(s.key, &window.scope)),
-            );
-            if locked {
-                part = part.push(self.theme_note());
-            }
             if group.items.is_empty() {
                 part = part.push(self.small(page_sentence(group.page).to_owned(), c.muted));
             } else {
@@ -2034,9 +2058,7 @@ impl Samar {
                     .into_iter()
                     .filter_map(|(_, hit)| match hit {
                         Hit::Module(id) => Some(self.module_row(window, id, wide, true)),
-                        Hit::Key(action) => self
-                            .key_row(window, action, &shortcuts)
-                            .map(|line| self.card_line(line, false, 6.0)),
+                        Hit::Key(action) => self.key_row(window, action, &shortcuts),
                         Hit::Block(block) => Some(self.found_block(block)),
                         Hit::Setting(setting) => Some(self.found_option(window, &setting, wide)),
                     })

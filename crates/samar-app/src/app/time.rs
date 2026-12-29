@@ -14,7 +14,7 @@ use iced::widget::{Space, button, column, container, row, text};
 use iced::{Element, Length};
 use jiff::civil::Date;
 use samar_core::date::add_days;
-use samar_core::{PomodoroSettings, format_duration, weekday_index};
+use samar_core::{PomodoroSettings, format_duration};
 
 use super::{Message, Samar};
 use crate::style;
@@ -461,15 +461,15 @@ impl Samar {
         }
         body = body.push(today_list);
 
-        let week = log.week(self.time.week, local);
-        let last = add_days(week.monday, 6).unwrap_or(week.monday);
+        let week = log.week(self.time.week, local, self.week_start);
+        let last = add_days(week.first, 6).unwrap_or(week.first);
         let week_total: i64 = week.days.iter().sum();
         let mut week_box = column![
             row![
                 self.label(
                     format!(
                         "Týden {} – {} · {}",
-                        week.monday.strftime("%-d. %-m."),
+                        week.first.strftime("%-d. %-m."),
                         last.strftime("%-d. %-m. %Y"),
                         format_duration(week_total)
                     ),
@@ -491,13 +491,8 @@ impl Samar {
         ]
         .spacing(4);
         let mut days = row![].spacing(6);
-        for ((index, name), offset) in ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"]
-            .iter()
-            .enumerate()
-            .zip(0..)
-        {
-            let is_today = add_days(week.monday, offset)
-                .is_some_and(|d| weekday_index(d) == index && d == today);
+        for ((index, name), offset) in self.week_start.names().iter().enumerate().zip(0..) {
+            let is_today = add_days(week.first, offset) == Some(today);
             days = days.push(
                 container(
                     column![

@@ -142,7 +142,7 @@ impl Samar {
             }
         }
         set_slot(None);
-        iced::exit()
+        self.exit()
     }
 
     /// Zavření okna: na neuložené připojení a seznamy v Nastavení se zeptá, počká na rozdělaný
@@ -150,7 +150,7 @@ impl Samar {
     /// kopii a zeptá se.
     pub(super) fn close_requested(&mut self) -> Task<Message> {
         if self.keyring.exiting {
-            return iced::exit();
+            return self.exit();
         }
         // Na odpověď se už čeká.
         if matches!(
@@ -197,7 +197,7 @@ impl Samar {
         if self.save() != Saved::No {
             set_slot(None);
             self.keyring.exiting = true;
-            return iced::exit();
+            return self.exit();
         }
         if let Some(workspace) = &self.workspace
             && let Err(error) = workspace.write_rescue(&self.editor)

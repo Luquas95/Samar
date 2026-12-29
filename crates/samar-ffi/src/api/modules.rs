@@ -62,8 +62,10 @@ pub fn set_module(
             warnings: Vec::new(),
         },
         Toggle::Done(changed) => {
+            let file = state.vault.config_file();
+            let below = lock(&state.config).layers.global.clone();
             for module in &changed {
-                write_module(&state.vault, module, registry.is_enabled(module))
+                write_module(&file, module, registry.is_enabled(module), &below)
                     .map_err(|message| FfiError::new(ErrorCode::Config, message))?;
             }
             let warnings = if changed.is_empty() {

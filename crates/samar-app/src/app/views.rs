@@ -9,7 +9,7 @@ use iced::widget::{
 };
 use iced::{Element, Length};
 use jiff::civil::Date;
-use samar_core::date::{add_days, add_months, monday};
+use samar_core::date::{add_days, add_months};
 use samar_index::IndexedTask;
 use samar_md::StatusKind;
 use samar_query::tasks::{Context, TaskQuery, stem_of, tags_of};
@@ -161,6 +161,30 @@ impl Views {
     /// Přepne na pohled `kind`.
     pub(crate) fn show(&mut self, kind: ViewKind) {
         self.kind = kind;
+    }
+
+    /// Výchozí pohled a filtr z nastavení (`tasks.default-view`, `tasks.default-filter`).
+    pub(crate) fn start_with(&mut self, view: Option<&str>, filter: Option<&str>) {
+        self.kind = match view {
+            Some("list") => ViewKind::List,
+            Some("kanban") => ViewKind::Kanban,
+            Some("month") => ViewKind::Calendar,
+            Some("agenda") => ViewKind::Agenda,
+            _ => self.kind,
+        };
+        let index = match filter {
+            Some("open") => 0,
+            Some("today") => 1,
+            Some("overdue") => 2,
+            Some("all") => 3,
+            _ => return,
+        };
+        self.filter = FILTERS[index].1.to_owned();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shown(&self) -> (ViewKind, &str) {
+        (self.kind, &self.filter)
     }
 }
 
@@ -890,8 +914,8 @@ impl Samar {
         let mode = self.views.calendar;
         let anchor = self.views.anchor;
         let (first, weeks) = match mode {
-            CalendarMode::Month => (monday(anchor.first_of_month()), 6),
-            CalendarMode::Week => (monday(anchor), 1),
+            CalendarMode::Month => (self.week_start.first(anchor.first_of_month()), 6),
+            CalendarMode::Week => (self.week_start.first(anchor), 1),
         };
         let title = match mode {
             CalendarMode::Month => {
@@ -956,7 +980,7 @@ impl Samar {
         .into()
     }
 
-    /// Mřížka dnů kalendáře od pondělí `first` v šířce `room`.
+    /// Mřížka dnů kalendáře od prvního dne týdne `first` v šířce `room`.
     fn calendar_grid<'a>(
         &'a self,
         tasks: &[&'a IndexedTask],
@@ -971,7 +995,7 @@ impl Samar {
         // Karta v buňce: šířka buňky bez mezer mezi buňkami a vnitřních okrajů.
         let card = ((room - 6.0 * 4.0) / 7.0 - 8.0).max(0.0);
         let mut names = row![].spacing(4);
-        for name in WEEKDAYS {
+        for name in self.week_start.names() {
             names = names.push(
                 container(self.label(name, colors.muted))
                     .width(Length::Fill)
@@ -1063,7 +1087,6 @@ impl Samar {
     }
 }
 
-const WEEKDAYS: [&str; 7] = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"];
 const MONTHS: [&str; 12] = [
     "Leden",
     "Únor",

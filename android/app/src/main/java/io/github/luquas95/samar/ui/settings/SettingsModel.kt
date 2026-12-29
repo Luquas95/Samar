@@ -47,7 +47,8 @@ object AndroidSettings {
      * Volby, které Android používá. Vynechané: písma, vlastní barvy, velikost písma, barevné tagy
      * a barva zvýraznění (téma Androidu je jen paleta tématu), bubliny myši, obnova okna, režim
      * editoru a čísla řádků (editor Androidu je jiný), stahování obrázků, volby modulů, které
-     * Android nemá. Volby synchronizace mají vlastní obrazovku (hesla v Android Keystore).
+     * Android nemá, okno, boční panely, vyhlazování hran, řazení stromu, první den týdne a výchozí
+     * pohledy počítače. Volby synchronizace mají vlastní obrazovku (hesla v Android Keystore).
      */
     val KEYS: Set<String> =
         setOf(

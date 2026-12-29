@@ -62,6 +62,7 @@ impl Samar {
         fresh.set_mode(self.editor_mode);
         fresh.set_images(self.images.clone());
         fresh.set_preview_delay(self.link_preview);
+        fresh.set_week_start(self.week_start);
         fresh.set_tasks(self.editor.tasks().clone());
         fresh
     }

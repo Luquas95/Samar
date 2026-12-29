@@ -12,7 +12,7 @@ use super::Message;
 use super::daily::DailyMessage;
 use super::diagram::DiagramFormat;
 use super::export::NoteExport;
-use super::format::FormatAction;
+use super::format::{FormatAction, TEXT_COLOR_ACTIONS};
 use super::palette::OverlayKind;
 use super::table::TableAction;
 use super::tasks::TaskCommand;
@@ -64,6 +64,16 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("highlight-3", "Ctrl+Alt+3"),
     ("highlight-4", "Ctrl+Alt+4"),
     ("highlight-remove", "Ctrl+Alt+-"),
+    ("text-color-1", ""),
+    ("text-color-2", ""),
+    ("text-color-3", ""),
+    ("text-color-4", ""),
+    ("text-color-5", ""),
+    ("text-color-6", ""),
+    ("text-color-7", ""),
+    ("text-color-8", ""),
+    ("text-color-9", ""),
+    ("text-color-remove", ""),
     // Značky kolem výběru (plovoucí lišta nad výběrem).
     ("format-bold", "Ctrl+B"),
     ("format-italic", "Ctrl+I"),
@@ -147,6 +157,12 @@ pub(crate) const DEFAULTS: &[(&str, &str)] = &[
     ("unfold-all", ""),
     ("note-split", ""),
     ("vault-replace", "Ctrl+Shift+H"),
+    ("toggle-bookmark", ""),
+    ("cycle-sort", ""),
+    ("pick-vault", ""),
+    ("undo-bulk", ""),
+    ("index-rebuild", ""),
+    ("deleted-view", ""),
 ];
 
 /// Akce jádra po skupinách pro oddíl Zkratky v Nastavení. Akce modulů tu nejsou: patří do
@@ -165,6 +181,10 @@ pub(crate) const CORE_GROUPS: &[(&str, &[&str])] = &[
             "previous-tab",
             "history-back",
             "history-forward",
+            "toggle-bookmark",
+            "pick-vault",
+            "deleted-view",
+            "undo-bulk",
         ],
     ),
     (
@@ -219,6 +239,7 @@ pub(crate) const CORE_GROUPS: &[(&str, &[&str])] = &[
             "split-right",
             "split-down",
             "close-group",
+            "cycle-sort",
         ],
     ),
     (
@@ -226,6 +247,7 @@ pub(crate) const CORE_GROUPS: &[(&str, &[&str])] = &[
         &[
             "settings",
             "command-palette",
+            "index-rebuild",
             "help-shortcuts",
             "user-guide",
             "about",
@@ -290,6 +312,11 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "format-highlight" => Message::Format(FormatAction::Wrap(Wrap::Highlight)),
         "format-code" => Message::Format(FormatAction::Wrap(Wrap::Code)),
         "format-link" => Message::Format(FormatAction::Wrap(Wrap::Link)),
+        "text-color-remove" => Message::Format(FormatAction::RemoveTextColor),
+        color if color.starts_with("text-color-") => {
+            let index = TEXT_COLOR_ACTIONS.iter().position(|own| *own == color)?;
+            Message::Format(FormatAction::TextColor(u8::try_from(index).ok()?))
+        }
         "help-shortcuts" => Message::SettingsSection("keys"),
         "user-guide" => Message::OpenHelp,
         "about" => Message::SettingsSection("about"),
@@ -324,6 +351,11 @@ pub(crate) fn message(action: &str) -> Option<Message> {
         "agent-view" => Message::OpenAgentView,
         "sync-now" => Message::SyncNow,
         "undo-bulk" => Message::UndoBulk,
+        "index-rebuild" => Message::RebuildIndex,
+        "deleted-view" => Message::OpenDeletedView,
+        "toggle-bookmark" => Message::ToggleCurrentBookmark,
+        "cycle-sort" => Message::CycleSort,
+        "pick-vault" => Message::PickVault,
         "ai-rewrite" => Message::AgentRewrite,
         "jira-refresh" => Message::JiraRefresh,
         "media-import" => Message::OpenMediaView,
@@ -469,6 +501,12 @@ pub(crate) fn shortcut_of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
         alt: modifiers.alt(),
         key: name,
     })
+}
+
+/// Je klávesa zápisu zkratky (`f5`) funkční? Jen ty jsou zkratkou i bez Ctrl a Alt.
+pub(crate) fn is_function_key(key: &str) -> bool {
+    key.strip_prefix('f')
+        .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// Zkratka pro tooltip česky: šipky slovem (písmo nemá glyf `←`, UX-29), ostatní beze změny.

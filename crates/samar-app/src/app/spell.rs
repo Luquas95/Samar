@@ -265,6 +265,25 @@ fn folders() -> Vec<PathBuf> {
     folders
 }
 
+/// Slovníky, které jsou k dispozici (`cs_CZ`), podle abecedy.
+pub(super) fn available() -> Vec<String> {
+    let mut names: Vec<String> = folders()
+        .iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "aff"))
+        .filter(|path| path.with_extension("dic").is_file())
+        .filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned()))
+        // Název s jinými znaky by kontrola nepřijala.
+        .filter(|name| dictionaries(name) == *name)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
 /// Soubor `.aff` slovníku; `.dic` musí ležet vedle něj.
 fn find(language: &str, folders: &[PathBuf]) -> Option<PathBuf> {
     folders
