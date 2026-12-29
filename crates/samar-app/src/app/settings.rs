@@ -27,6 +27,7 @@ use samar_core::settings::{
 };
 use samar_core::{ModuleGroup, Registry, Shortcut, Toggle, Vault, VaultConfig, fold_text};
 
+use super::focus_ring::{DialogFocus, FocusReport, Ring, neighbours, stop_id};
 use super::modules::{EXTENSIONS, ModuleToggle, NOTE_TOOLBAR, TASKS, TEMPLATES};
 use super::vaults::{KEYWORDS, VaultsMessage, VaultsPage};
 use super::{Message, Prompt, Samar, keys};
@@ -527,6 +528,10 @@ pub(crate) enum SettingsMessage {
     ShowNav,
     /// Stránka Vaulty.
     Vaults(VaultsMessage),
+    /// Klik dal zastávce kruhu fokusu fokus (`true`), nebo jí ho vzal.
+    RingPressed(iced::widget::Id, bool),
+    /// Fokus se přesunul klávesnicí nebo programem.
+    RingMoved(FocusReport),
 }
 
 /// Kam se má po překreslení posunout obsah.
@@ -573,11 +578,13 @@ pub(crate) struct SettingsWindow {
     block_base: HashMap<&'static str, String>,
     /// Vrátit klávesnici do pole hledání.
     refocus: bool,
+    /// Prvek ovládaný klávesnicí (`focus_ring`).
+    pub(super) ring: Ring,
     /// Nad oknem se otevřel dialog: žádné pole nesmí dál brát klávesy.
     pub(super) blur: bool,
     /// Je otevřený rozbalovací seznam některé volby?
     menu_open: bool,
-    /// Roste, když má Esc zavřít rozbalovací seznam (seznam pak dostane nový stav).
+    /// Roste, když má Esc nebo Tab zavřít rozbalovací seznam bez výběru.
     pub(super) menu_epoch: usize,
     /// Malé okno (telefon): místo voleb je vidět seznam oddílů.
     pub(super) nav_open: bool,
@@ -695,7 +702,7 @@ fn query_words(query: &str) -> Vec<String> {
     query.split_whitespace().map(fold_text).collect()
 }
 
-/// Volba pro pick_list.
+/// Možnost rozbalovací nabídky.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ChoiceItem {
     pub(super) value: &'static str,
@@ -1025,9 +1032,9 @@ impl Samar {
             && !self.vault_form_shown()
     }
 
-    /// Tab a Shift+Tab v Nastavení: fokus na další nebo předchozí pole (hledání, čísla, texty).
-    /// Krouží jen mezi poli dialogu, do aplikace pod ním neuteče.
-    /// Opuštěné pole se uloží. Bez otevřeného Nastavení, s dialogem nebo při záznamu zkratky nic
+    /// Tab a Shift+Tab v Nastavení: fokus na další nebo předchozí ovládací prvek (`focus_ring`).
+    /// Krouží jen v dialogu, do aplikace pod ním neuteče. Opuštěné pole se uloží, otevřená
+    /// nabídka se zavře bez výběru. Bez otevřeného Nastavení, s dialogem nebo při záznamu zkratky nic
     /// nedělá.
     pub(super) fn settings_tab(
         &mut self,
@@ -1046,6 +1053,11 @@ impl Samar {
             return None;
         }
         self.flush_drafts(None);
+        if let Some(window) = &mut self.settings
+            && std::mem::take(&mut window.menu_open)
+        {
+            window.menu_epoch = window.menu_epoch.wrapping_add(1);
+        }
         Some(iced::advanced::widget::operate(DialogFocus::step(
             modifiers.shift(),
         )))
@@ -1324,12 +1336,40 @@ impl Samar {
     /// Zpráva Nastavení, posun obsahu (nová stránka začne nahoře, skok dojede na řádek)
     /// a klávesnice zpět do hledání.
     pub(super) fn settings_update(&mut self, message: SettingsMessage) -> Task<Message> {
+        // Pohyb fokusu okno nemění a rozepsaná pole neukládá.
+        let message = match (message, &mut self.settings) {
+            (SettingsMessage::RingPressed(id, pressed), Some(window)) => {
+                if pressed {
+                    window.ring.at = Some(id);
+                } else if window.ring.at.as_ref() == Some(&id) {
+                    window.ring.at = None;
+                }
+                return Task::none();
+            }
+            (SettingsMessage::RingMoved(report), Some(window)) => {
+                window.ring.at = report.at;
+                window.ring.order = report.order;
+                return Task::none();
+            }
+            (message, _) => message,
+        };
+        // Náhled hlásí jen rozměry a posun, prvky okna se s ním nemění.
+        if !matches!(message, SettingsMessage::Preview(_)) {
+            self.check_ring();
+        }
         if matches!(message, SettingsMessage::DiscardUnsaved) {
             let task = self.discard_unsaved();
             return Task::batch([task, self.settings_effects()]);
         }
         self.settings_message(message);
         self.settings_effects()
+    }
+
+    /// Okno se změnilo: `settings_effects` pak ověří, že prvek s fokusem nezmizel.
+    pub(super) fn check_ring(&mut self) {
+        if let Some(window) = &mut self.settings {
+            window.ring.check = true;
+        }
     }
 
     /// Posun obsahu a klávesnice, o které si řekla poslední změna okna.
@@ -1345,8 +1385,14 @@ impl Samar {
             ),
             Some(ScrollTarget::Focus) => iced::advanced::widget::operate(ScrollToFocus::default()),
         };
-        // Pod dialogem se psát nedá; pole si klávesnici vezme, až se dialog zavře.
-        if std::mem::take(&mut window.blur) {
+        // Pod dialogem se psát nedá; prvek si klávesnici vezme, až se dialog zavře.
+        let prompt = self.prompt.is_some();
+        let covering = prompt && !window.ring.covered;
+        if window.ring.covered && !prompt {
+            window.ring.check = true;
+        }
+        window.ring.covered = prompt;
+        if std::mem::take(&mut window.blur) || covering {
             return Task::batch([
                 scroll,
                 iced::advanced::widget::operate(
@@ -1354,14 +1400,23 @@ impl Samar {
                 ),
             ]);
         }
-        if self.prompt.is_some() {
+        if prompt {
             return scroll;
         }
-        let focus = if std::mem::take(&mut window.refocus) {
-            iced::widget::operation::focus(search_id())
+        let target = if std::mem::take(&mut window.refocus) {
+            Some(search_id())
         } else {
-            self.take_vault_focus()
-                .map_or_else(Task::none, iced::widget::operation::focus)
+            window.vaults.take_focus()
+        };
+        let next = window.ring.next.take();
+        let check = std::mem::take(&mut window.ring.check);
+        let focus = match (target.or(next), &window.ring.at) {
+            (Some(id), _) => iced::advanced::widget::operate(DialogFocus::go(id)),
+            (None, Some(at)) if check => iced::advanced::widget::operate(DialogFocus::restore(
+                at.clone(),
+                window.ring.order.clone(),
+            )),
+            _ => Task::none(),
         };
         Task::batch([scroll, focus])
     }
@@ -1435,6 +1490,19 @@ impl Samar {
         }
     }
 
+    /// Po otevření oddílu klávesnicí přejde fokus na jeho položku v navigaci, u modulu na jeho
+    /// hlavičku.
+    fn follow_section(&mut self, section: &'static str) {
+        let module = self.modules.manifest(section).is_some();
+        if let Some(window) = &mut self.settings {
+            window.ring.follow(if module {
+                stop_id("module", section)
+            } else {
+                stop_id("nav", window.section)
+            });
+        }
+    }
+
     /// Přejde na řádek volby (i seznamové) nebo akce se zkratkou `key`, zvýrazní ho a odroluje
     /// k němu (výsledek hledání, neplatná hodnota). Volbu modulu nejdřív rozbalí.
     fn reveal(&mut self, key: &'static str) {
@@ -1457,6 +1525,7 @@ impl Samar {
         if let Some(window) = &mut self.settings {
             window.focus = Some(key);
             window.scroll = Some(ScrollTarget::Focus);
+            window.ring.follow(field_id(key));
         }
     }
 
@@ -1488,7 +1557,10 @@ impl Samar {
             .settings
             .as_ref()
             .and_then(|window| window.drafts.get(setting.key))
-            .map(|draft| draft.trim() == self.option_state(setting, &scope).value.as_text().trim());
+            .map(|draft| {
+                let value = self.option_state(setting, &scope).value;
+                draft.trim() == samar_settings::input_text(setting, &value).trim()
+            });
         match shown {
             None => true,
             Some(true) => {
@@ -1537,7 +1609,7 @@ impl Samar {
         if draft.trim().is_empty() && setting.kind == Kind::Text {
             self.write_setting(key, None);
         } else {
-            match setting.parse_input(draft) {
+            match samar_settings::parse_input(setting, draft) {
                 Ok(value) => self.write_setting(key, Some(&value)),
                 Err(error) => {
                     window.errors.insert(key, error);
@@ -1891,8 +1963,13 @@ impl Samar {
                 self.close_settings();
             }
             // Vyřizuje `settings_update`.
-            SettingsMessage::DiscardUnsaved => {}
-            SettingsMessage::Section(section) => self.go_to_section(section),
+            SettingsMessage::DiscardUnsaved
+            | SettingsMessage::RingPressed(..)
+            | SettingsMessage::RingMoved(_) => {}
+            SettingsMessage::Section(section) => {
+                self.go_to_section(section);
+                self.follow_section(section);
+            }
             SettingsMessage::Search(query) => {
                 window.search = query;
                 window.focus = None;
@@ -1939,9 +2016,13 @@ impl Samar {
                     .min(order.len().saturating_sub(1));
                 if let Some(section) = order.get(next).copied().filter(|id| *id != current) {
                     self.go_to_section(section);
+                    self.follow_section(section);
                 }
             }
-            SettingsMessage::ShowNav => window.nav_open = true,
+            SettingsMessage::ShowNav => {
+                window.nav_open = true;
+                window.ring.follow(stop_id("nav", window.section));
+            }
             SettingsMessage::Vaults(message) => self.vaults_message(message),
             SettingsMessage::Preview(action) => {
                 // Náhled se jen přizpůsobí místu a posouvá; text se v něm neupravuje.
@@ -2016,14 +2097,20 @@ impl Samar {
                 }
                 self.flush_shortcut(key);
             }
-            SettingsMessage::Discard(key) => self.discard(key),
+            SettingsMessage::Discard(key) => {
+                window.ring.follow(field_id(key));
+                self.discard(key);
+            }
             SettingsMessage::Set(key, value) => {
                 // Výběr ze seznamu ho zavřel, vlastní zprávu o tom seznam neposílá.
                 window.menu_open = false;
                 self.write_setting(key, Some(&value));
             }
             // Zápis se odebere ze zvolené vrstvy; pak platí společná hodnota, nebo výchozí.
-            SettingsMessage::Reset(key) => self.write_setting(key, None),
+            SettingsMessage::Reset(key) => {
+                window.ring.follow(field_id(key));
+                self.write_setting(key, None);
+            }
             SettingsMessage::KeyDraft(action, value) => {
                 window.errors.remove(action);
                 window.typed = Some(Typed {
@@ -2040,6 +2127,7 @@ impl Samar {
             }
             SettingsMessage::KeyReset(action) => {
                 window.key_drafts.remove(action);
+                window.ring.follow(stop_id("record", action));
                 self.write_setting_at(action, &format!("keys.{action}"), None);
             }
             SettingsMessage::Module(id, enable) => {
@@ -2323,8 +2411,11 @@ impl Samar {
         if let Some(theme) = &self.theme_path {
             body = body.push(self.label(format!("Motiv: {}", theme.display()), colors.muted));
         }
-        body = body.push(self.with_tip(
-            self.link_small("Uživatelská příručka (README)", false, Message::OpenHelp),
+        body = body.push(self.stop_link(
+            stop_id("help", ABOUT),
+            "Uživatelská příručka (README)",
+            false,
+            Message::OpenHelp,
             keys::tip(&self.keymap, "Otevřít uživatelskou příručku", "user-guide"),
         ));
         body.into()
@@ -2434,13 +2525,19 @@ impl Samar {
         let recording = window.recording == Some(action);
         // Odkazy za polem mají pevnou šířku, aby pole byla ve všech řádcích pod sebou, ať
         // „Výchozí“ v řádku je, nebo není.
-        let record = container(self.with_tip(
+        let record = self.with_tip(
             self.link_small(
                 if recording { "Stiskni…" } else { "Nahrát" },
                 recording,
                 msg(SettingsMessage::KeyRecord(action)),
             ),
             "Nahrát zkratku stiskem: Esc zruší, Backspace akci odpojí".to_owned(),
+        );
+        // Při nahrávání patří každý stisk zkratce, ne odkazu.
+        let record = container(self.stop(
+            stop_id("record", action),
+            record,
+            (!recording).then(|| msg(SettingsMessage::KeyRecord(action))),
         ))
         .width(Length::Fixed(KEY_LINK_WIDTH));
         let path = format!("keys.{action}");
@@ -2462,8 +2559,11 @@ impl Samar {
                 ),
             };
             let back = if back.is_empty() { "bez zkratky" } else { back };
-            self.with_tip(
-                self.link_small(label, false, msg(SettingsMessage::KeyReset(action))),
+            self.stop_link(
+                stop_id("key-reset", action),
+                label,
+                false,
+                msg(SettingsMessage::KeyReset(action)),
                 format!("Odebrat vlastní zkratku; pak platí {back}"),
             )
         } else if shared.is_some() {
@@ -2591,103 +2691,6 @@ pub(super) fn dialog_id() -> iced::widget::Id {
     iced::widget::Id::new("settings-dialog")
 }
 
-/// Klávesnice jen pro pole otevřeného Nastavení: pole mimo dialog ji vždy ztratí, uvnitř se
-/// případně posune o jedno dál a za posledním začne znovu od prvního.
-#[derive(Debug)]
-pub(super) struct DialogFocus {
-    pass: FocusPass,
-    /// Následující průchod do hloubky vede do dialogu.
-    entering: bool,
-    inside: bool,
-    /// Kolik polí dialogu už průchod viděl a které z nich má klávesnici.
-    seen: usize,
-    focused: Option<usize>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FocusPass {
-    /// Jen odebrat klávesnici polím mimo dialog.
-    Keep,
-    /// Spočítat pole; `true` = pak o jedno zpět, jinak dál.
-    Count(bool),
-    /// Dát klávesnici poli s tímto pořadím.
-    Move(usize),
-}
-
-impl DialogFocus {
-    fn new(pass: FocusPass) -> Self {
-        Self {
-            pass,
-            entering: false,
-            inside: false,
-            seen: 0,
-            focused: None,
-        }
-    }
-
-    pub(super) fn keep() -> Self {
-        Self::new(FocusPass::Keep)
-    }
-
-    /// Další pole, s `back` předchozí.
-    pub(super) fn step(back: bool) -> Self {
-        Self::new(FocusPass::Count(back))
-    }
-}
-
-impl<T: 'static> iced::advanced::widget::Operation<T> for DialogFocus {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<T>)) {
-        let outside = self.inside;
-        self.inside |= std::mem::take(&mut self.entering);
-        operate(self);
-        self.inside = outside;
-    }
-
-    fn container(&mut self, id: Option<&iced::widget::Id>, _bounds: iced::Rectangle) {
-        self.entering = id == Some(&dialog_id());
-    }
-
-    fn focusable(
-        &mut self,
-        _id: Option<&iced::widget::Id>,
-        _bounds: iced::Rectangle,
-        state: &mut dyn iced::advanced::widget::operation::Focusable,
-    ) {
-        if !self.inside {
-            if state.is_focused() {
-                state.unfocus();
-            }
-            return;
-        }
-        let index = self.seen;
-        self.seen += 1;
-        match self.pass {
-            FocusPass::Move(target) if target == index => state.focus(),
-            FocusPass::Move(_) if state.is_focused() => state.unfocus(),
-            _ if state.is_focused() => self.focused = Some(index),
-            _ => {}
-        }
-    }
-
-    fn finish(&self) -> iced::advanced::widget::operation::Outcome<T> {
-        use iced::advanced::widget::operation::Outcome;
-        let FocusPass::Count(back) = self.pass else {
-            return Outcome::None;
-        };
-        let count = self.seen;
-        if count == 0 {
-            return Outcome::None;
-        }
-        let target = match (self.focused, back) {
-            (Some(index), false) => (index + 1) % count,
-            (Some(index), true) => (index + count - 1) % count,
-            (None, false) => 0,
-            (None, true) => count - 1,
-        };
-        Outcome::Chain(Box::new(Self::new(FocusPass::Move(target))))
-    }
-}
-
 pub(crate) fn search_id() -> iced::widget::Id {
     iced::widget::Id::new("settings-search")
 }
@@ -2695,6 +2698,11 @@ pub(crate) fn search_id() -> iced::widget::Id {
 /// Id posuvné plochy s volbami oddílu (posun k volbě z výsledku hledání).
 pub(crate) fn settings_body_id() -> iced::widget::Id {
     iced::widget::Id::new("settings-body")
+}
+
+/// Id posuvného seznamu oddílů v navigaci (fokus ho odroluje k položce).
+pub(super) fn settings_nav_id() -> iced::widget::Id {
+    iced::widget::Id::new("settings-nav")
 }
 
 /// Barvy náhledu tématu v nabídce: pozadí, plocha, text, nadpis a zvýraznění.
@@ -2798,7 +2806,23 @@ impl Samar {
             };
             tiles = tiles.push(self.with_tip(tile, tip));
         }
-        tiles.wrap().vertical_spacing(8).into()
+        let tiles = tiles.wrap().vertical_spacing(8);
+        let current = choices
+            .iter()
+            .position(|(name, _)| *value == Value::Text((*name).to_owned()));
+        let (left, right) = neighbours(choices, current, |(name, _)| {
+            Message::Settings(SettingsMessage::Set(
+                "theme.preset",
+                Value::Text((*name).to_owned()),
+            ))
+        });
+        // Zamčený výběr (vzhled všech vaultů) klávesnice přeskočí.
+        if locked {
+            return tiles.into();
+        }
+        self.bare_stop(field_id("theme.preset"), tiles)
+            .on_sides(left, right)
+            .into()
     }
 }
 

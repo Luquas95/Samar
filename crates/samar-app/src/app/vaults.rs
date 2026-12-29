@@ -14,6 +14,7 @@ use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length};
 use samar_core::sync_connections::MAX_SYNC_INTERVAL;
 
+use super::focus_ring::stop_id;
 use super::settings::{
     After, Scope, ScrollTarget, SettingsMessage, SettingsWindow, VAULTS, field_id, focus_id,
 };
@@ -108,8 +109,8 @@ pub(super) struct VaultsPage {
     pub(super) form: Option<ConnectForm>,
     /// Výsledek poslední akce, který se má ukázat u vaultu.
     note: Option<Note>,
-    /// Pole formuláře, kterému dát klávesnici.
-    focus: Option<&'static str>,
+    /// Pole nebo tlačítko, kterému dát klávesnici.
+    focus: Option<iced::widget::Id>,
     /// Co udělat, až se připojení uloží.
     after: Option<After>,
 }
@@ -121,6 +122,23 @@ struct Note {
     text: String,
     /// Chyba nebo upozornění, jinak potvrzení.
     bad: bool,
+}
+
+impl VaultsPage {
+    /// Prvek, kterému má po překreslení patřit klávesnice.
+    pub(super) fn take_focus(&mut self) -> Option<iced::widget::Id> {
+        self.focus.take()
+    }
+
+    /// Formulář vaultu se zavřel: klávesnice se vrátí na tlačítko, které ho otevírá.
+    fn focus_card(&mut self, vault: &Path) {
+        self.focus = Some(vault_stop("connect", vault));
+    }
+}
+
+/// Id tlačítka na kartě vaultu.
+fn vault_stop(action: &str, vault: &Path) -> iced::widget::Id {
+    stop_id(&format!("vault-{action}"), vault.display())
 }
 
 /// Známý vault.
@@ -290,11 +308,6 @@ impl Samar {
         })
     }
 
-    /// Pole, kterému má po překreslení patřit klávesnice.
-    pub(super) fn take_vault_focus(&mut self) -> Option<iced::widget::Id> {
-        self.settings.as_mut()?.vaults.focus.take().map(field_id)
-    }
-
     /// Má otevřený formulář připojení neuložené změny? Ukládaný je považovaný za uložený.
     pub(super) fn vault_form_changed(&self) -> bool {
         self.open_form()
@@ -310,14 +323,16 @@ impl Samar {
         self.settings_message(SettingsMessage::Section(VAULTS));
         if let Some(window) = &mut self.settings {
             window.scroll = Some(ScrollTarget::Focus);
-            window.vaults.focus = Some(URL_FIELD);
+            window.vaults.focus = Some(field_id(URL_FIELD));
         }
     }
 
     /// Zavře formulář bez uložení.
     pub(super) fn drop_vault_form(&mut self) {
-        if let Some(window) = &mut self.settings {
-            window.vaults.form = None;
+        if let Some(window) = &mut self.settings
+            && let Some(form) = window.vaults.form.take()
+        {
+            window.vaults.focus_card(&form.vault);
         }
         self.sync_test_clear();
     }
@@ -408,7 +423,7 @@ impl Samar {
                         SyncConnectionState::Disconnected | SyncConnectionState::Broken(_) => None,
                     });
                 page.form = Some(ConnectForm::new(&vault, info));
-                page.focus = Some(URL_FIELD);
+                page.focus = Some(field_id(URL_FIELD));
                 self.sync_test_clear();
             }
             VaultsMessage::UseShared(vault) => {
@@ -479,7 +494,7 @@ impl Samar {
         if let Some(window) = &mut self.settings
             && let Some(form) = &mut window.vaults.form
         {
-            window.vaults.focus = error.field.map(field_key);
+            window.vaults.focus = error.field.map(|field| field_id(field_key(field)));
             form.error = Some(error);
             // Chyba může být mimo viditelnou část okna.
             window.scroll = Some(ScrollTarget::Focus);
@@ -498,6 +513,7 @@ impl Samar {
 
     /// Ověření připojení skončilo: posune se k výsledku a chybné pole dostane klávesnici.
     pub(super) fn vault_tested(&mut self) {
+        self.check_ring();
         let Some(field) = self
             .open_form()
             .map(|form| self.form_error(form).and_then(|error| error.field))
@@ -508,7 +524,7 @@ impl Samar {
             && window.section == VAULTS
         {
             window.scroll = Some(ScrollTarget::Focus);
-            window.vaults.focus = field.map(field_key);
+            window.vaults.focus = field.map(|field| field_id(field_key(field)));
         }
     }
 
@@ -541,6 +557,7 @@ impl Samar {
 
     /// Klíčenka odpověděla a ukládání skončilo.
     pub(super) fn vault_saved(&mut self, done: SaveDone) {
+        self.check_ring();
         let SaveDone {
             vault,
             form,
@@ -550,8 +567,13 @@ impl Samar {
             Ok(text) => {
                 let mut after = None;
                 if let Some(window) = &mut self.settings {
-                    window.vaults.form.take_if(|form| form.vault == vault);
-                    after = window.vaults.after.take();
+                    let page = &mut window.vaults;
+                    if page.form.take_if(|form| form.vault == vault).is_some()
+                        && window.section == VAULTS
+                    {
+                        page.focus_card(&vault);
+                    }
+                    after = page.after.take();
                 }
                 if self.open_form().is_none() {
                     self.sync_test_clear();
@@ -661,7 +683,8 @@ impl Samar {
     ) -> Element<'a, Message> {
         let c = &self.theme.colors;
         let page = &window.vaults;
-        let mut body = column![self.vault_button(
+        let mut body = column![self.stop_button(
+            stop_id("vaults", "pick"),
             "Otevřít jinou složku…",
             "Vybrat složku s poznámkami a otevřít ji jako vault".to_owned(),
             false,
@@ -764,12 +787,11 @@ impl Samar {
                             "Modul Synchronizace je vypnutý, vault se nesynchronizuje.".to_owned(),
                             c.warning,
                         ),
-                        self.with_tip(
-                            self.link_small(
-                                "Ukázat modul",
-                                true,
-                                msg(VaultsMessage::Show(card.path.clone(), modules::SYNC)),
-                            ),
+                        self.stop_link(
+                            vault_stop("module", &card.path),
+                            "Ukázat modul",
+                            true,
+                            msg(VaultsMessage::Show(card.path.clone(), modules::SYNC)),
                             "Otevřít modul Synchronizace v nastavení tohoto vaultu".to_owned(),
                         ),
                     ]
@@ -814,11 +836,14 @@ impl Samar {
             SyncConnectionState::Own(_) | SyncConnectionState::Inherited(_)
         );
         let mut buttons: Vec<Element<'a, Message>> = Vec::new();
-        let mut add = |label: &str, tip: String, main: bool, message: Option<Message>| {
-            buttons.push(self.vault_button(label, tip, main, message));
-        };
+        let mut add =
+            |action: &str, label: &str, tip: String, main: bool, message: Option<Message>| {
+                let id = vault_stop(action, &card.path);
+                buttons.push(self.stop_button(id, label, tip, main, message));
+            };
         if !card.open && !card.missing {
             add(
+                "open",
                 "Otevřít",
                 "Otevřít tento vault místo současného".to_owned(),
                 true,
@@ -827,6 +852,7 @@ impl Samar {
         }
         if card.open && syncs {
             add(
+                "sync",
                 "Synchronizovat teď",
                 "Synchronizovat vault se serverem; první běh nejdřív ukáže plán".to_owned(),
                 true,
@@ -838,6 +864,7 @@ impl Samar {
         let disconnected = matches!(card.connection, SyncConnectionState::Disconnected);
         if connectable && disconnected {
             add(
+                "connect",
                 "Připojit WebDAV…",
                 "Nastavit synchronizaci vaultu se složkou na serveru WebDAV".to_owned(),
                 card.open,
@@ -845,6 +872,7 @@ impl Samar {
             );
             if let Some(shared) = &page.shared {
                 add(
+                    "shared",
                     "Použít společné připojení",
                     format!(
                         "Převzít pro tento vault i s heslem dosavadní připojení společné všem vaultům: {}",
@@ -857,6 +885,7 @@ impl Samar {
         }
         if connectable && connected {
             add(
+                "connect",
                 "Upravit připojení",
                 "Změnit adresu, přihlášení a další údaje připojení".to_owned(),
                 false,
@@ -865,6 +894,7 @@ impl Samar {
         }
         if !card.missing {
             add(
+                "settings",
                 "Nastavení vaultu",
                 "Ukázat a měnit volby tohoto vaultu".to_owned(),
                 false,
@@ -874,6 +904,7 @@ impl Samar {
         let mut links: Vec<Element<'a, Message>> = Vec::new();
         if connected {
             links.push(self.quiet_link(
+                vault_stop("disconnect", &card.path),
                 "Odpojit",
                 "Zrušit připojení vaultu k serveru; soubory zůstanou",
                 msg(VaultsMessage::Disconnect(path())),
@@ -881,6 +912,7 @@ impl Samar {
         }
         if !card.open {
             links.push(self.quiet_link(
+                vault_stop("forget", &card.path),
                 "Odebrat ze seznamu",
                 "Vault se přestane nabízet; soubory na disku zůstanou",
                 msg(VaultsMessage::Forget(path())),
@@ -911,7 +943,13 @@ impl Samar {
     }
 
     /// Tlumený odkaz pro akci, která něco ruší; rozsvítí se až pod ukazatelem.
-    fn quiet_link<'a>(&'a self, label: &str, tip: &str, message: Message) -> Element<'a, Message> {
+    fn quiet_link<'a>(
+        &'a self,
+        id: iced::widget::Id,
+        label: &str,
+        tip: &str,
+        message: Message,
+    ) -> Element<'a, Message> {
         let theme = self.theme.clone();
         let link = button(
             text(label.to_owned())
@@ -919,7 +957,7 @@ impl Samar {
                 .size(style::small_size(self.theme.font.size)),
         )
         .padding([4, 0])
-        .on_press(message)
+        .on_press(message.clone())
         .style(move |_, status| {
             let mut look = style::flat_button(&theme, false, status);
             if status == button::Status::Active {
@@ -927,7 +965,7 @@ impl Samar {
             }
             look
         });
-        self.with_tip(link, tip.to_owned())
+        self.stop(id, self.with_tip(link, tip.to_owned()), Some(message))
     }
 
     /// Řádky formuláře připojení.
@@ -944,11 +982,16 @@ impl Samar {
                 ""
             }
         };
-        let switch = |on: bool, label: &str, change: fn(bool) -> FormEdit| {
-            self.with_tip(
+        let switch = |on: bool, label: &'static str, change: fn(bool) -> FormEdit| {
+            let switch = self.with_tip(
                 Switch::new(on, self.switch_style(), self.look.short())
                     .on_toggle(move |on| edit(change(on))),
                 format!("{} „{label}“", if on { "Vypnout" } else { "Zapnout" }),
+            );
+            self.stop(
+                stop_id("form", label),
+                switch,
+                (!busy).then(|| edit(change(!on))),
             )
         };
         let mut lines = vec![
@@ -1051,6 +1094,7 @@ impl Samar {
                 on_step: |delta| edit(FormEdit::IntervalStep(delta)),
                 enabled: !busy,
                 invalid: invalid(FormField::Interval),
+                unit: None,
             }),
         ));
         lines.push((
@@ -1188,19 +1232,22 @@ impl Samar {
         };
         let error = error.map(|error| self.form_error_text(error));
         let buttons = row![
-            self.vault_button(
+            self.stop_button(
+                stop_id("form", "save"),
                 "Uložit",
                 "Uložit připojení vaultu (Enter)".to_owned(),
                 true,
                 (!busy).then(|| msg(VaultsMessage::Save)),
             ),
-            self.vault_button(
+            self.stop_button(
+                stop_id("form", "test"),
                 "Ověřit připojení",
                 "Zkusit se přihlásit k serveru; nic se na něj nezapíše".to_owned(),
                 false,
                 (!testing && !busy).then(|| msg(VaultsMessage::Test)),
             ),
-            self.vault_button(
+            self.stop_button(
+                stop_id("form", "cancel"),
                 "Zrušit",
                 "Zavřít formulář bez uložení (Esc)".to_owned(),
                 false,
@@ -1228,6 +1275,19 @@ impl Samar {
             .color(style::color(color))
             .wrapping(text::Wrapping::WordOrGlyph)
             .into()
+    }
+
+    /// Tlačítko [`Self::vault_button`] v kruhu fokusu.
+    fn stop_button<'a>(
+        &'a self,
+        id: iced::widget::Id,
+        label: &str,
+        tip: String,
+        strong: bool,
+        message: Option<Message>,
+    ) -> Element<'a, Message> {
+        let face = self.vault_button(label, tip, strong, message.clone());
+        self.stop(id, face, message)
     }
 
     /// Orámované tlačítko; `strong` = hlavní akce. Bez zprávy je zašedlé.
@@ -1269,12 +1329,11 @@ impl Samar {
                 self.theme.colors.fg,
             ),
             Space::new().width(Length::Fill),
-            self.with_tip(
-                self.link_small(
-                    "Otevřít Vaulty",
-                    true,
-                    Message::Settings(SettingsMessage::Section(VAULTS)),
-                ),
+            self.stop_link(
+                stop_id("goto", VAULTS),
+                "Otevřít Vaulty",
+                true,
+                Message::Settings(SettingsMessage::Section(VAULTS)),
                 "Otevřít oddíl Vaulty, kde se vault připojuje k WebDAV".to_owned(),
             ),
         ]

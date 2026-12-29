@@ -304,7 +304,11 @@ impl Samar {
         width: f32,
         dismiss: Message,
     ) -> Element<'a, Message> {
-        let panel = mouse_area(self.modal_panel(body, width)).on_press(Message::Noop);
+        // Podle značky krouží klávesnice (Tab) jen mezi tlačítky dialogu.
+        let panel = self
+            .modal_panel(body, width)
+            .id(super::focus_ring::prompt_dialog_id());
+        let panel = mouse_area(panel).on_press(Message::Noop);
         mouse_area(
             container(panel)
                 .center(Length::Fill)

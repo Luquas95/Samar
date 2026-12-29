@@ -428,13 +428,19 @@ každých … minut** (0 = jen ručně) a **Přenášet i nastavení vaultu**.
 
 - **Nastavení** otevře i zavře `Ctrl+,`; je to okno nad ztmavenou aplikací (v malém okně přes celou
   plochu). Zavře ho i křížek vpravo nahoře a `Esc` (ten nejdřív zavře otevřený seznam, vymaže
-  hledání a zavře formulář připojení), klik vedle okna ne. `Tab` a `Shift+Tab` krouží jen mezi poli
-  okna. Volby jsou v kartách podle tématu; celý
+  hledání a zavře formulář připojení), klik vedle okna ne. Volby jsou v kartách podle tématu; celý
   popis volby je v bublině.
   Vlevo jsou oddíly aplikace (Obecné, Vzhled, Editor, Soubory a odkazy, Vaulty, Zkratky, O aplikaci)
   a skupiny modulů: Úkoly a čas, Poznámky a šablony, Psaní a úpravy, Lišty a panely, Bloky
   a skripty, Kresby, dokumenty a graf, Propojení a přenos. Ikona Moduly v levém panelu otevře
   první skupinu.
+- **Nastavení bez myši:** `Tab` a `Shift+Tab` procházejí všechny ovládací prvky okna (oddíly vlevo,
+  hlavičku a stránku) a krouží jen v něm. Prvek na řadě má rámeček a odroluje se do pohledu.
+  Mezerník nebo `Enter` přepne přepínač, stiskne tlačítko nebo odkaz a rozbalí kartu modulu. Šipky
+  vlevo a vpravo mění možnost vedle sebe (i motiv a barvu), šipky nahoru a dolů číslo v poli
+  a v seznamu vlevo oddíl. Rozbalovací nabídku otevře `Enter`, mezerník nebo šipka dolů, šipky
+  vybírají, `Enter` potvrdí a `Esc` ji zavře beze změny. V dotazu nad Nastavením přechází mezi
+  tlačítky `Tab` i šipky vlevo a vpravo.
 - **Ukládání:** přepínače a výběry platí hned. Text a číslo se uloží Enterem, přechodem jinam nebo
   zavřením Nastavení; neplatná hodnota se neuloží, Nastavení zůstane otevřené a ukáže u ní chybu.
   Seznam (TOML) se ukládá tlačítkem: rozepsaný text zůstane i po přechodu na jinou stránku a při
@@ -465,8 +471,9 @@ každých … minut** (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   do `.samar/theme.toml`); ruční úprava souboru se projeví živě.
 - **Omezit animace:** vypne animace rozhraní a pohyblivé efekty UFO; vypnutý pohyb v systému
   platí i bez volby. Ve Vzhledu je i zpoždění bubliny a zda bublina ukazuje zkratku.
-- **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku, zalamování řádků a zpoždění
-  automatického uložení. Po vypnutí **Zalamování řádků** (`[editor] wrap = false`) zůstanou dlouhé
+- **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku, zalamování řádků a **Automatické
+  uložení**: za kolik sekund po poslední úpravě se poznámka uloží (0,2–60 s, po 0,5 s; jde zadat
+  i `2,5`). V `config.toml` je to `[editor] autosave-delay` v milisekundách (`1000` = 1 s). Po vypnutí **Zalamování řádků** (`[editor] wrap = false`) zůstanou dlouhé
   řádky, tabulky a bloky kódu na jednom řádku a editor roluje do strany: Shift+kolečko, vodorovný
   pohyb na touchpadu nebo posuvník u spodního okraje; kurzor se drží v zorném poli. Se zapnutým
   zalamováním se nezalamují jen tabulky a bloky kódu: širší než editor se posouvají do strany

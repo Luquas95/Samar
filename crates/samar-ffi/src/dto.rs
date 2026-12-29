@@ -656,6 +656,14 @@ pub struct SchemaSettingDto {
     pub min: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max: Option<i64>,
+    /// Zobrazovací jednotka čísla: přípona, kolik uložených jednotek je jedna zobrazená (mocnina
+    /// deseti) a krok v uložených jednotkách. Bez nich se ukazuje holé číslo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_scale: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<i64>,
     /// Možnosti výběru (`choice`), jinak prázdné.
     pub choices: Vec<SchemaChoiceDto>,
     /// Výchozí hodnota (bool, číslo, text).

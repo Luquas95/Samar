@@ -28,7 +28,8 @@
     <string name="settings_date_preview">Náhled: %1$s</string>
     <string name="settings_date_preview_none">Náhled jen pro čísla (YYYY, MM, DD, WW); názvy měsíců a dnů se doplní až při vytvoření.</string>
     <string name="settings_reset_default">Vrátit výchozí</string>
-    <string name="settings_error_range">Zadejte celé číslo od %1$d do %2$d.</string>
+    <string name="settings_error_range">Zadejte celé číslo od %1$s do %2$s.</string>
+    <string name="settings_error_range_decimal">Zadejte číslo od %1$s do %2$s.</string>
     <string name="settings_warnings">Varování nastavení</string>
 
     <!-- Vault -->
@@ -248,9 +249,9 @@
     <string name="settings_preview">Živý náhled</string>
     <string name="settings_preview_show">Ukázat živý náhled</string>
     <string name="settings_preview_hide">Skrýt živý náhled</string>
-    <string name="settings_step_down">Snížit o %1$d (nejméně %2$d)</string>
-    <string name="settings_step_up">Zvýšit o %1$d (nejvýš %2$d)</string>
-    <string name="settings_value_field">%1$s, rozsah %2$d–%3$d</string>
+    <string name="settings_step_down">Snížit o %1$s (nejméně %2$s)</string>
+    <string name="settings_step_up">Zvýšit o %1$s (nejvýš %2$s)</string>
+    <string name="settings_value_field">%1$s, rozsah %2$s–%3$s</string>
     <string name="settings_text_save">Uložit</string>
     <string name="settings_theme_desc_android">Barvy rozhraní i poznámek. „Podle systému“ střídá Default a Dark podle světlého či tmavého vzhledu systému.</string>
 </resources>

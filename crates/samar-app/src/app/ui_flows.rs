@@ -6,6 +6,8 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use iced::advanced::widget::operation::{Operation, Outcome};
+use iced::keyboard::Modifiers;
+use iced::keyboard::key::Named;
 use iced::{Point, Settings, Size};
 use iced_test::Simulator;
 use iced_test::selector::{Candidate, Target};
@@ -560,15 +562,15 @@ fn press(app: &mut Samar, key: iced::keyboard::Key, ctrl: bool, handled: bool) {
     let _ = app.update(Message::KeyPressed {
         key,
         modifiers: if ctrl {
-            iced::keyboard::Modifiers::CTRL
+            Modifiers::CTRL
         } else {
-            iced::keyboard::Modifiers::empty()
+            Modifiers::empty()
         },
         handled,
     });
 }
 
-const ESCAPE: iced::keyboard::Key = iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape);
+const ESCAPE: iced::keyboard::Key = iced::keyboard::Key::Named(Named::Escape);
 
 fn comma() -> iced::keyboard::Key {
     iced::keyboard::Key::Character(",".into())
@@ -652,6 +654,100 @@ impl Live {
             let _ = app.update(message);
         }
         messages
+    }
+
+    /// Zpráva i s úlohami, které z ní vzejdou (operace nad prvky), jako v okně.
+    fn send(&mut self, app: &mut Samar, message: Message) {
+        use iced_test::futures::futures::{StreamExt, executor::block_on};
+        use iced_test::runtime::{Action, task};
+        let mut waiting = std::collections::VecDeque::from([message]);
+        while let Some(message) = waiting.pop_front() {
+            let Some(mut actions) = task::into_stream(app.update(message)) else {
+                continue;
+            };
+            while let Some(action) = block_on(actions.next()) {
+                match action {
+                    Action::Output(message) => waiting.push_back(message),
+                    Action::Widget(operation) => {
+                        let mut ui = iced_test::runtime::UserInterface::build(
+                            app.view(),
+                            WINDOW,
+                            self.cache.take().unwrap_or_default(),
+                            &mut self.renderer,
+                        );
+                        let mut next = Some(operation);
+                        while let Some(mut operation) = next.take() {
+                            ui.operate(&self.renderer, operation.as_mut());
+                            if let Outcome::Chain(chained) = operation.finish() {
+                                next = Some(chained);
+                            }
+                        }
+                        self.cache = Some(ui.into_cache());
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Stisk klávesy: nejdřív ho dostanou prvky, pak okno přes předplatné.
+    fn key(&mut self, app: &mut Samar, key: iced::keyboard::Key, modifiers: Modifiers) {
+        use iced::keyboard::key::{NativeCode, Physical};
+        let text = match &key {
+            iced::keyboard::Key::Character(text) if !modifiers.command() => Some(text.clone()),
+            _ => None,
+        };
+        let event = iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key.clone(),
+            physical_key: Physical::Unidentified(NativeCode::Unidentified),
+            location: iced::keyboard::Location::Standard,
+            modifiers,
+            text,
+            repeat: false,
+        });
+        let mut messages: Vec<Message> = Vec::new();
+        let mut ui = iced_test::runtime::UserInterface::build(
+            app.view(),
+            WINDOW,
+            self.cache.take().unwrap_or_default(),
+            &mut self.renderer,
+        );
+        let (_, statuses) = ui.update(
+            &[event],
+            iced::mouse::Cursor::Unavailable,
+            &mut self.renderer,
+            &mut iced_test::core::clipboard::Null,
+            &mut messages,
+        );
+        self.cache = Some(ui.into_cache());
+        for message in messages {
+            self.send(app, message);
+        }
+        let handled = statuses.contains(&iced::event::Status::Captured);
+        self.send(
+            app,
+            Message::KeyPressed {
+                key,
+                modifiers,
+                handled,
+            },
+        );
+    }
+
+    fn named(&mut self, app: &mut Samar, key: Named) {
+        self.key(app, iced::keyboard::Key::Named(key), Modifiers::empty());
+    }
+
+    /// Dojde Tabem na prvek `id`.
+    fn tab_to(&mut self, app: &mut Samar, id: &iced::widget::Id) {
+        for _ in 0..200 {
+            self.named(app, Named::Tab);
+            if focused(self, app) == [Some(id.clone())] {
+                return;
+            }
+        }
+        panic!("na {id:?} Tab nedojde");
     }
 
     /// Provede operaci nad prvky (posun) i s těmi, které na ni navazují.
@@ -1662,8 +1758,7 @@ fn the_shared_connection_is_taken_over_from_the_card() {
     assert!(!page.connections().contains("druhy"));
 }
 
-/// Které pole má klávesnici: jeho id, `Some(None)` = pole bez id.
-#[cfg(unix)]
+/// Které prvky mají klávesnici: jejich id, `None` = prvek bez id.
 fn focused(live: &mut Live, app: &Samar) -> Vec<Option<iced::widget::Id>> {
     use std::sync::{Arc, Mutex};
     struct Focused(Arc<Mutex<Vec<Option<iced::widget::Id>>>>);
@@ -1691,29 +1786,61 @@ fn focused(live: &mut Live, app: &Samar) -> Vec<Option<iced::widget::Id>> {
 #[cfg(unix)]
 #[test]
 fn tab_circles_only_inside_the_settings_dialog() {
-    use super::settings::{DialogFocus, field_id, search_id};
+    use super::focus_ring::DialogFocus;
+    use super::focus_ring::stop_id;
+    use super::settings::{field_id, search_id};
     use iced::advanced::widget::operation::focusable::focus;
     let mut page = Vaults::new("");
     let vault = page.vault("otevreny");
     page.send(super::vaults::VaultsMessage::Connect(vault));
-    let fields = [
+    let mut live = Live::new();
+    live.operate(&page.app, focus::<()>(search_id()));
+    // Kolo dopředu: za posledním prvkem je zase první.
+    let mut circle = vec![search_id()];
+    loop {
+        live.operate(&page.app, DialogFocus::step(false));
+        let [Some(id)]: [Option<iced::widget::Id>; 1] = focused(&mut live, &page.app)
+            .try_into()
+            .expect("jeden fokus")
+        else {
+            panic!("prvek bez id");
+        };
+        if id == circle[0] {
+            break;
+        }
+        assert!(!circle.contains(&id), "{id:?} dvakrát");
+        circle.push(id);
+    }
+    // Pořadí čtení: navigace, hlavička, stránka; ve formuláři pole, přepínače i tlačítka.
+    let expected = [
         search_id(),
+        stop_id("nav", "general"),
+        stop_id("nav", "vaults"),
+        stop_id("nav", "about"),
+        stop_id("close", ""),
+        stop_id("vaults", "pick"),
         field_id("vaults.url"),
         field_id("vaults.user"),
         field_id("vaults.password"),
+        stop_id("form", "Povolit nešifrované http://"),
+        stop_id("form", "Šifrovat obsah souborů"),
         field_id("vaults.interval"),
+        stop_id("form", "Přenášet i nastavení vaultu"),
+        stop_id("form", "save"),
+        stop_id("form", "test"),
+        stop_id("form", "cancel"),
     ];
-    let mut live = Live::new();
-    live.operate(&page.app, focus::<()>(search_id()));
-    // Dvě kola dopředu: za posledním polem je zase první.
-    for step in 1..=2 * fields.len() {
-        live.operate(&page.app, DialogFocus::step(false));
-        let expected = &fields[step % fields.len()];
-        assert_eq!(focused(&mut live, &page.app), [Some(expected.clone())]);
-    }
+    let places: Vec<usize> = expected
+        .iter()
+        .map(|id| {
+            let place = circle.iter().position(|seen| seen == id);
+            place.unwrap_or_else(|| panic!("{id:?} v {circle:?}"))
+        })
+        .collect();
+    assert!(places.is_sorted(), "{places:?}");
     // A zpátky z prvního na poslední.
     live.operate(&page.app, DialogFocus::step(true));
-    assert_eq!(focused(&mut live, &page.app), [Some(fields[4].clone())]);
+    assert_eq!(focused(&mut live, &page.app), [circle.last().cloned()]);
     // Pole pod dialogem klávesnici ztratí, pole dialogu ne.
     let filter = super::sidebar::tree_filter_id();
     live.operate(&page.app, focus::<()>(filter.clone()));
@@ -1782,7 +1909,7 @@ fn without_a_keyring_a_readable_password_needs_consent() {
     page.save();
     assert!(shows(&page.app, "Uložit heslo čitelně do souboru?"));
     // Enter čitelné uložení odmítne, formulář zůstane i s chybou.
-    let enter = iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter);
+    let enter = iced::keyboard::Key::Named(Named::Enter);
     press(&mut page.app, enter, false, false);
     assert!(page.form_open() && page.app.prompt.is_none());
     assert!(shows(
@@ -1827,4 +1954,317 @@ fn the_shared_view_explains_that_the_theme_belongs_to_a_vault() {
     // Klik na jiný motiv nic neudělá.
     click(&mut app, "Dark");
     assert!(!dir.path().join(".samar/theme.toml").exists());
+}
+
+/// Hodnota v textovém poli volby `key`, jak ji okno ukazuje.
+fn field_text(app: &Samar, key: &'static str) -> String {
+    let id = super::settings::field_id(key);
+    let mut ui = Simulator::with_size(Settings::default(), WINDOW, app.view());
+    let mut found = None;
+    let _ = ui.find(|candidate: Candidate<'_>| match candidate {
+        Candidate::TextInput {
+            id: seen, state, ..
+        } if seen == Some(&id) => {
+            found = Some(state.text().to_owned());
+            Some(Target::from(candidate))
+        }
+        _ => None,
+    });
+    found.expect("pole volby")
+}
+
+#[test]
+fn settings_are_operated_without_a_mouse() {
+    use super::focus_ring::stop_id;
+    use super::settings::field_id;
+    let (dir, mut app) = settings_in("editor");
+    let config = || fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap_or_default();
+    let mut live = Live::new();
+    let app = &mut app;
+    // Přepínač: mezerník i Enter, fokus na něm zůstane.
+    let wrap = field_id("editor.wrap");
+    live.tab_to(app, &wrap);
+    live.named(app, Named::Space);
+    assert!(config().contains("wrap = false"), "{}", config());
+    assert_eq!(focused(&mut live, app), [Some(wrap.clone())]);
+    live.named(app, Named::Enter);
+    assert!(config().contains("wrap = true"), "{}", config());
+    live.named(app, Named::Space);
+    // Vrácení výchozí hodnoty odkaz odebere, fokus přejde na volbu.
+    live.tab_to(app, &stop_id("reset", "editor.wrap"));
+    live.named(app, Named::Enter);
+    assert!(!config().contains("wrap"), "{}", config());
+    assert_eq!(focused(&mut live, app), [Some(wrap)]);
+    // Šipky na stránce oddíl nepřepnou.
+    live.named(app, Named::ArrowDown);
+    assert_eq!(app.settings.as_ref().unwrap().section, "editor");
+    // V navigaci ano a fokus jde s nimi.
+    live.tab_to(app, &stop_id("nav", "editor"));
+    live.named(app, Named::ArrowDown);
+    assert_eq!(app.settings.as_ref().unwrap().section, "files");
+    assert_eq!(focused(&mut live, app), [Some(stop_id("nav", "files"))]);
+    // Psaní mezery v textovém poli nic nepřepne.
+    let before = config();
+    live.tab_to(app, &field_id("attachments.folder"));
+    let space = iced::keyboard::Key::Character(" ".into());
+    live.key(app, space, Modifiers::empty());
+    let window = app.settings.as_ref().unwrap();
+    assert!(window.drafts["attachments.folder"].contains(' '));
+    assert_eq!(config(), before);
+    // Křížek.
+    live.tab_to(app, &stop_id("close", ""));
+    live.named(app, Named::Enter);
+    assert!(app.settings.is_none());
+}
+
+#[test]
+fn segments_modules_and_shortcuts_work_from_the_keyboard() {
+    use super::focus_ring::stop_id;
+    use super::settings::field_id;
+    let (dir, mut app) = settings_in("appearance");
+    let read = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap_or_default();
+    let mut live = Live::new();
+    let app = &mut app;
+    live.tab_to(app, &field_id("theme.preset"));
+    live.named(app, Named::ArrowRight);
+    let theme = read(".samar/theme.toml");
+    assert!(theme.contains("preset = \"dark\""), "{theme}");
+    live.named(app, Named::ArrowLeft);
+    let theme = read(".samar/theme.toml");
+    assert!(theme.contains("preset = \"default\""), "{theme}");
+
+    // Modul: hlavička rozbalí volby, přepínač ho vypne; segmenty mění šipky.
+    let tasks = super::modules::TASKS;
+    let page = Message::Settings(SettingsMessage::Section(first_group()));
+    live.send(app, page);
+    live.tab_to(app, &stop_id("module", tasks));
+    live.named(app, Named::Space);
+    assert!(app.settings_memory.expanded.contains(tasks));
+    live.tab_to(app, &field_id("tasks.recurrence-position"));
+    live.named(app, Named::ArrowRight);
+    let config = read(".samar/config.toml");
+    assert!(
+        config.contains("recurrence-position = \"below\""),
+        "{config}"
+    );
+    // Vypnutí modulu se závislými se zeptá; Tab a šipky projdou tlačítka dotazu.
+    live.tab_to(app, &stop_id("switch", tasks));
+    live.named(app, Named::Space);
+    assert!(app.prompt.is_some());
+    assert!(
+        focused(&mut live, app).is_empty(),
+        "pod dotazem nic fokus nemá"
+    );
+    live.named(app, Named::Tab);
+    live.named(app, Named::ArrowRight);
+    assert_eq!(focused(&mut live, app).len(), 1);
+    live.named(app, Named::Enter);
+    assert!(app.prompt.is_none() && app.module_on(tasks), "Zrušit");
+    assert_eq!(focused(&mut live, app), [Some(stop_id("switch", tasks))]);
+    live.named(app, Named::Space);
+    live.named(app, Named::Enter);
+    assert!(app.prompt.is_none() && !app.module_on(tasks), "Vypnout");
+
+    // Enter, který nahrávání spustil, se nenahraje; další stisk ano.
+    live.send(app, Message::Settings(SettingsMessage::Section("keys")));
+    live.tab_to(app, &stop_id("record", "find"));
+    live.named(app, Named::Enter);
+    assert_eq!(app.settings.as_ref().unwrap().recording, Some("find"));
+    let combo = iced::keyboard::Key::Character("k".into());
+    live.key(app, combo, Modifiers::CTRL | Modifiers::SHIFT);
+    let shortcut = app.effective_shortcuts().0.get("find").cloned();
+    assert_eq!(shortcut.as_deref(), Some("Ctrl+Shift+K"));
+}
+
+#[test]
+fn a_focused_control_is_scrolled_into_view() {
+    use std::sync::{Arc, Mutex};
+    /// Prvek s fokusem a posuvná plocha stránky, jak jsou vidět v okně.
+    #[derive(Default)]
+    struct Place {
+        offset: f32,
+        view: iced::Rectangle,
+        found: Arc<Mutex<Option<(iced::Rectangle, iced::Rectangle, f32)>>>,
+    }
+    impl Operation<()> for Place {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
+            operate(self);
+        }
+        fn scrollable(
+            &mut self,
+            id: Option<&iced::widget::Id>,
+            bounds: iced::Rectangle,
+            _content_bounds: iced::Rectangle,
+            translation: iced::Vector,
+            _state: &mut dyn iced::advanced::widget::operation::Scrollable,
+        ) {
+            if id == Some(&super::settings::settings_body_id()) {
+                (self.view, self.offset) = (bounds, translation.y);
+            }
+        }
+        fn focusable(
+            &mut self,
+            _id: Option<&iced::widget::Id>,
+            bounds: iced::Rectangle,
+            state: &mut dyn iced::advanced::widget::operation::Focusable,
+        ) {
+            if state.is_focused() {
+                *self.found.lock().unwrap() = Some((bounds, self.view, self.offset));
+            }
+        }
+    }
+    let (_dir, mut app) = settings_in("keys");
+    let mut live = Live::new();
+    // Zpět z ničeho = poslední prvek stránky, pak je na řadě zase první.
+    let tab = || iced::keyboard::Key::Named(Named::Tab);
+    live.key(&mut app, tab(), Modifiers::SHIFT);
+    let place = Place::default();
+    let found = Arc::clone(&place.found);
+    live.operate(&app, place);
+    let (bounds, view, offset) = found.lock().unwrap().expect("prvek s fokusem");
+    assert!(bounds.y > view.y + view.height, "stránka je delší než okno");
+    let top = bounds.y - offset;
+    assert!(
+        top >= view.y && top + bounds.height <= view.y + view.height,
+        "{bounds:?} {view:?} {offset}"
+    );
+}
+
+#[test]
+fn autosave_delay_is_entered_in_seconds() {
+    use super::settings::field_id;
+    const KEY: &str = "editor.autosave-delay";
+    let (dir, mut app) = settings_in("editor");
+    let config = || fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap_or_default();
+    let mut live = Live::new();
+    let app = &mut app;
+    assert_eq!(field_text(app, KEY), "1");
+    // Šipka v poli = krok 0,5 s.
+    live.tab_to(app, &field_id(KEY));
+    live.named(app, Named::ArrowUp);
+    assert!(config().contains("autosave-delay = 1500"), "{}", config());
+    assert_eq!(field_text(app, KEY), "1,5");
+    live.named(app, Named::ArrowDown);
+    assert!(config().contains("autosave-delay = 1000"), "{}", config());
+    let commit = |live: &mut Live, app: &mut Samar, text: &str| {
+        let draft = SettingsMessage::Draft(KEY, text.to_owned());
+        live.send(app, Message::Settings(draft));
+        live.send(app, Message::Settings(SettingsMessage::Commit(KEY)));
+    };
+    for text in ["2,5", "2.5"] {
+        commit(&mut live, app, "1");
+        commit(&mut live, app, text);
+        assert!(config().contains("autosave-delay = 2500"), "{}", config());
+    }
+    for text in ["0,1", "61", "nula"] {
+        commit(&mut live, app, text);
+        assert!(app.settings.as_ref().unwrap().errors.contains_key(KEY));
+        assert!(config().contains("autosave-delay = 2500"), "{}", config());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_scope_is_chosen_from_the_keyboard_and_escape_only_closes_the_list() {
+    use super::focus_ring::stop_id;
+    use super::settings::Scope;
+    let mut page = Vaults::new("");
+    let mut live = Live::new();
+    let app = &mut page.app;
+    live.send(app, Message::Settings(SettingsMessage::Section("general")));
+    let scope = |app: &Samar| app.settings.as_ref().expect("Nastavení").scope.clone();
+    let picker = stop_id("scope", "");
+    live.tab_to(app, &picker);
+    live.named(app, Named::Enter);
+    live.named(app, Named::ArrowDown);
+    live.named(app, Named::Escape);
+    assert_eq!(scope(app), Scope::Vault, "Esc nic nevybere");
+    assert_eq!(focused(&mut live, app), [Some(picker.clone())]);
+    // Tab otevřenou nabídku také jen zavře.
+    live.named(app, Named::Space);
+    live.named(app, Named::ArrowDown);
+    live.named(app, Named::Tab);
+    assert_eq!(scope(app), Scope::Vault);
+    live.tab_to(app, &picker);
+    // Šipka dolů otevře, další vybírají, Enter potvrdí.
+    live.named(app, Named::ArrowDown);
+    live.named(app, Named::ArrowDown);
+    live.named(app, Named::Enter);
+    let chosen = scope(app);
+    assert_ne!(chosen, Scope::Vault);
+    live.named(app, Named::Enter);
+    live.named(app, Named::Home);
+    live.named(app, Named::Enter);
+    assert_eq!(scope(app), Scope::Vault);
+    // Zavřená nabídka: Esc už zavře Nastavení.
+    live.named(app, Named::Escape);
+    assert!(app.settings.is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_vault_is_connected_and_forgotten_from_the_keyboard() {
+    use super::focus_ring::stop_id;
+    let mut page = Vaults::new("");
+    let mut live = Live::new();
+    let vault = page.vault("otevreny");
+    let connect = stop_id("vault-connect", vault.display());
+    live.tab_to(&mut page.app, &connect);
+    live.named(&mut page.app, Named::Enter);
+    assert!(page.form_open());
+    let url = super::settings::field_id("vaults.url");
+    assert_eq!(focused(&mut live, &page.app), [Some(url)]);
+    // Esc formulář zavře a fokus vrátí na tlačítko.
+    live.named(&mut page.app, Named::Escape);
+    assert!(!page.form_open());
+    assert_eq!(focused(&mut live, &page.app), [Some(connect.clone())]);
+    live.named(&mut page.app, Named::Enter);
+    page.fill(DAV, "tajne-heslo");
+    let http = stop_id("form", "Povolit nešifrované http://");
+    live.tab_to(&mut page.app, &http);
+    live.named(&mut page.app, Named::Space);
+    live.tab_to(&mut page.app, &stop_id("form", "save"));
+    live.named(&mut page.app, Named::Enter);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while page.app.sync_saving() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        live.send(&mut page.app, Message::Tick(Instant::now()));
+    }
+    assert!(!page.form_open());
+    let saved = page.connections();
+    assert!(
+        saved.contains(DAV) && saved.contains("allow-http = true"),
+        "{saved}"
+    );
+    assert_eq!(focused(&mut live, &page.app), [Some(connect)]);
+
+    // Dotaz: Tab dojde na „Zrušit“ a fokus se vrátí na odkaz, ze kterého vznikl.
+    let other = page.vault("druhy");
+    let forget = stop_id("vault-forget", other.display());
+    live.tab_to(&mut page.app, &forget);
+    live.named(&mut page.app, Named::Enter);
+    assert!(page.app.prompt.is_some());
+    live.named(&mut page.app, Named::Tab);
+    live.named(&mut page.app, Named::Tab);
+    live.named(&mut page.app, Named::Enter);
+    assert!(page.app.prompt.is_none() && shows(&page.app, "druhy"));
+    assert_eq!(focused(&mut live, &page.app), [Some(forget)]);
+    // Bez fokusu v dotazu platí Enter jako dřív.
+    live.named(&mut page.app, Named::Enter);
+    live.named(&mut page.app, Named::Enter);
+    assert!(page.app.prompt.is_none() && !shows(&page.app, "druhy"));
+}
+
+#[test]
+fn a_click_moves_the_keyboard_focus() {
+    let (_dir, mut app) = settings_in("editor");
+    let mut live = Live::new();
+    let at = live
+        .visible(&app, "Soubory a odkazy")
+        .expect("oddíl")
+        .center();
+    live.click(&mut app, at);
+    let files = super::focus_ring::stop_id("nav", "files");
+    assert_eq!(focused(&mut live, &app), [Some(files.clone())]);
+    assert_eq!(app.settings.as_ref().unwrap().ring.at, Some(files));
 }

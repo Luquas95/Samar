@@ -250,10 +250,10 @@ pub fn core_schema() -> Vec<Setting> {
         },
         line_numbers_setting(),
         Setting {
-            key: "editor.autosave-delay",
+            key: AUTOSAVE_DELAY,
             section: "editor",
             label: "Automatické uložení",
-            description: "Za kolik milisekund po poslední úpravě se poznámka uloží (200–60000).",
+            description: "Za kolik sekund po poslední úpravě se poznámka uloží.",
             kind: Kind::Int {
                 min: 200,
                 max: 60_000,
@@ -336,6 +336,118 @@ pub fn core_schema() -> Vec<Setting> {
     // Volby vzhledu v pohybu (ADR 0057).
     schema.extend(look_settings());
     schema
+}
+
+/// Klíč prodlevy automatického uložení. V `config.toml` je v milisekundách, zadává se
+/// v sekundách ([`display_unit`]).
+pub const AUTOSAVE_DELAY: &str = "editor.autosave-delay";
+
+/// V čem se číselná volba ukazuje a zadává. Uložený formát se nemění.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unit {
+    /// Kolik uložených jednotek je jedna zobrazená (mocnina deseti; 1 = bez přepočtu).
+    pub scale: i64,
+    /// Přípona za číslem.
+    pub suffix: &'static str,
+    /// Krok v uložených jednotkách; `None` = podle rozsahu volby.
+    pub step: Option<i64>,
+}
+
+const SECONDS: Unit = Unit {
+    scale: 1000,
+    suffix: "s",
+    step: Some(500),
+};
+const MINUTES: Unit = Unit {
+    scale: 1,
+    suffix: "min",
+    step: None,
+};
+
+/// Zobrazovací jednotka volby `key`; `None` = holé číslo.
+pub fn display_unit(key: &str) -> Option<Unit> {
+    match key {
+        AUTOSAVE_DELAY => Some(SECONDS),
+        "history.interval" | "pomodoro.work" | "pomodoro.short-break" | "pomodoro.long-break" => {
+            Some(MINUTES)
+        }
+        _ => None,
+    }
+}
+
+impl Unit {
+    /// Počet desetinných míst, která jde uložit.
+    fn digits(self) -> usize {
+        self.scale.max(1).ilog10() as usize
+    }
+
+    /// Číslo v zobrazené jednotce bez přípony: 1500 → „1,5“.
+    pub fn number(self, value: i64) -> String {
+        let scale = self.scale.max(1).unsigned_abs();
+        let sign = if value < 0 { "-" } else { "" };
+        let (whole, rest) = (value.unsigned_abs() / scale, value.unsigned_abs() % scale);
+        if rest == 0 {
+            return format!("{sign}{whole}");
+        }
+        let rest = format!("{rest:0width$}", width = self.digits());
+        format!("{sign}{whole},{}", rest.trim_end_matches('0'))
+    }
+
+    /// Číslo s příponou: 1500 → „1,5 s“.
+    pub fn text(self, value: i64) -> String {
+        format!("{} {}", self.number(value), self.suffix)
+    }
+
+    /// Uložená hodnota z textu v zobrazené jednotce, s desetinnou čárkou nebo tečkou a případnou
+    /// příponou. `None` = není to číslo, nebo má víc desetinných míst, než jde uložit.
+    pub fn parse(self, text: &str) -> Option<i64> {
+        let text = text.trim();
+        let text = text.strip_suffix(self.suffix).unwrap_or(text).trim();
+        let (negative, text) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let (whole, rest) = text.split_once([',', '.']).unwrap_or((text, ""));
+        let numeric = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+        let rest = rest.trim_end_matches('0');
+        if whole.is_empty() || !numeric(whole) || !numeric(rest) || rest.len() > self.digits() {
+            return None;
+        }
+        let rest: i64 = format!("{rest:0<width$}0", width = self.digits())
+            .parse::<i64>()
+            .ok()?
+            / 10;
+        let value = whole
+            .parse::<i64>()
+            .ok()?
+            .checked_mul(self.scale)?
+            .checked_add(rest)?;
+        Some(if negative { -value } else { value })
+    }
+}
+
+/// Text hodnoty do pole volby, bez přípony jednotky.
+pub fn input_text(setting: &Setting, value: &Value) -> String {
+    match (display_unit(setting.key), value) {
+        (Some(unit), Value::Int(value)) => unit.number(*value),
+        _ => value.as_text(),
+    }
+}
+
+/// Hodnota volby z textu v poli ([`input_text`]); `Err` = chyba pro uživatele.
+pub fn parse_input(setting: &Setting, text: &str) -> Result<Value, String> {
+    let (Some(unit), Kind::Int { min, max }) = (display_unit(setting.key), setting.kind) else {
+        return setting.parse_input(text);
+    };
+    match unit.parse(text) {
+        Some(value) if (min..=max).contains(&value) => Ok(Value::Int(value)),
+        _ => Err(format!(
+            "„{}“ nejde použít, zadej číslo od {} do {}.",
+            text.trim(),
+            unit.number(min),
+            unit.text(max)
+        )),
+    }
 }
 
 /// Klíč volby „Omezit animace“.
@@ -822,21 +934,21 @@ fn time_settings() -> Vec<Setting> {
     for (key, label, description, max, default) in [
         (
             "pomodoro.work",
-            "Práce (min)",
+            "Práce",
             "Délka pracovní fáze Pomodora.",
             240,
             25,
         ),
         (
             "pomodoro.short-break",
-            "Krátká přestávka (min)",
+            "Krátká přestávka",
             "Délka krátké přestávky.",
             240,
             5,
         ),
         (
             "pomodoro.long-break",
-            "Dlouhá přestávka (min)",
+            "Dlouhá přestávka",
             "Délka dlouhé přestávky.",
             240,
             15,
@@ -1034,7 +1146,7 @@ fn history_settings() -> Vec<Setting> {
         Setting {
             key: "history.interval",
             section: HISTORY,
-            label: "Odstup verzí (min)",
+            label: "Odstup verzí",
             description: "Nejkratší odstup dvou uložených verzí jedné poznámky.",
             kind: Kind::Int { min: 1, max: 1440 },
             default: Value::Int(5),
@@ -1093,6 +1205,69 @@ mod tests {
                 .any(|s| s.key == "tasks.done-date")
         );
         assert!(module_settings("neznámý").is_empty());
+    }
+
+    #[test]
+    fn autosave_delay_is_shown_in_seconds_and_stored_in_milliseconds() {
+        let schema = full_schema();
+        let delay = schema
+            .iter()
+            .find(|s| s.key == AUTOSAVE_DELAY)
+            .expect("volba");
+        assert_eq!(
+            delay.kind,
+            Kind::Int {
+                min: 200,
+                max: 60_000
+            }
+        );
+        assert_eq!(delay.default, Value::Int(1000));
+        for (value, text) in [(1000, "1"), (500, "0,5"), (200, "0,2"), (1050, "1,05")] {
+            assert_eq!(input_text(delay, &Value::Int(value)), text);
+            assert_eq!(parse_input(delay, text), Ok(Value::Int(value)));
+        }
+        assert_eq!(SECONDS.text(60_000), "60 s");
+        for text in ["2,5", "2.5", " 2,50 ", "2,5 s"] {
+            assert_eq!(parse_input(delay, text), Ok(Value::Int(2500)), "{text}");
+        }
+        // Mimo rozsah, moc desetinných míst a nesmysly.
+        for text in [
+            "0,1",
+            "61",
+            "1000",
+            "-1",
+            "1,2345",
+            "",
+            ",",
+            "1,",
+            "1,-5",
+            "abc",
+            "1,2,3",
+            "99999999999999999999",
+        ] {
+            let result = parse_input(delay, text);
+            assert_eq!(result.is_err(), text != "1,", "{text}: {result:?}");
+        }
+        let error = parse_input(delay, "61").expect_err("mimo rozsah");
+        assert!(error.contains("od 0,2 do 60 s"), "{error}");
+    }
+
+    #[test]
+    fn minutes_only_get_a_suffix() {
+        let schema = full_schema();
+        for key in [
+            "history.interval",
+            "pomodoro.work",
+            "pomodoro.short-break",
+            "pomodoro.long-break",
+        ] {
+            let setting = schema.iter().find(|s| s.key == key).expect(key);
+            let unit = display_unit(key).expect(key);
+            assert_eq!((unit.scale, unit.text(25)), (1, "25 min".to_owned()));
+            assert_eq!(parse_input(setting, "25"), Ok(Value::Int(25)));
+            assert!(parse_input(setting, "2,5").is_err());
+        }
+        assert_eq!(display_unit("pomodoro.long-break-every"), None);
     }
 
     #[test]

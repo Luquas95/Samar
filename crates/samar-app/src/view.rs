@@ -539,8 +539,14 @@ impl Samar {
                     "Smazat a synchronizovat"
                 };
                 body = body.push(row![
-                    self.link(confirm.into(), true, Message::PromptSubmit),
-                    self.link("Zrušit".into(), false, Message::PromptCancel),
+                    self.prompt_stop(
+                        self.link(confirm.into(), true, Message::PromptSubmit),
+                        Message::PromptSubmit
+                    ),
+                    self.prompt_stop(
+                        self.link("Zrušit".into(), false, Message::PromptCancel),
+                        Message::PromptCancel
+                    ),
                 ]);
             }
             Prompt::ConfirmTrash { path, unlisted } => {
@@ -585,8 +591,14 @@ impl Samar {
                 ));
                 body = body.push(
                     row![
-                        self.primary("Vypnout", Message::PromptSubmit),
-                        self.link("Zrušit".into(), false, Message::PromptCancel),
+                        self.prompt_stop(
+                            self.primary("Vypnout", Message::PromptSubmit),
+                            Message::PromptSubmit
+                        ),
+                        self.prompt_stop(
+                            self.link("Zrušit".into(), false, Message::PromptCancel),
+                            Message::PromptCancel
+                        ),
                     ]
                     .spacing(12)
                     .align_y(iced::Alignment::Center),
@@ -602,17 +614,23 @@ impl Samar {
                 ));
                 body = body.push(
                     row![
-                        self.vault_button(
-                            "Neukládat (Enter)",
-                            "Vrátit se k formuláři; nic se neuloží".to_owned(),
-                            true,
-                            Some(Message::PromptCancel),
+                        self.prompt_stop(
+                            self.vault_button(
+                                "Neukládat (Enter)",
+                                "Vrátit se k formuláři; nic se neuloží".to_owned(),
+                                true,
+                                Some(Message::PromptCancel),
+                            ),
+                            Message::PromptCancel
                         ),
-                        self.vault_button(
-                            "Uložit čitelně",
-                            "Uložit připojení i s čitelným heslem do sync.toml".to_owned(),
-                            false,
-                            Some(Message::PromptSubmit),
+                        self.prompt_stop(
+                            self.vault_button(
+                                "Uložit čitelně",
+                                "Uložit připojení i s čitelným heslem do sync.toml".to_owned(),
+                                false,
+                                Some(Message::PromptSubmit),
+                            ),
+                            Message::PromptSubmit
                         ),
                     ]
                     .spacing(12)
@@ -625,23 +643,32 @@ impl Samar {
                 body = body.push(self.label(detail, colors.muted));
                 body = body.push(
                     row![
-                        self.vault_button(
-                            "Uložit (Enter)",
-                            "Uložit změny a pokračovat".to_owned(),
-                            true,
-                            Some(Message::PromptSubmit),
+                        self.prompt_stop(
+                            self.vault_button(
+                                "Uložit (Enter)",
+                                "Uložit změny a pokračovat".to_owned(),
+                                true,
+                                Some(Message::PromptSubmit),
+                            ),
+                            Message::PromptSubmit
                         ),
-                        self.vault_button(
-                            "Zahodit",
-                            "Zahodit neuložené změny a pokračovat".to_owned(),
-                            false,
-                            Some(what.discard()),
+                        self.prompt_stop(
+                            self.vault_button(
+                                "Zahodit",
+                                "Zahodit neuložené změny a pokračovat".to_owned(),
+                                false,
+                                Some(what.discard()),
+                            ),
+                            what.discard()
                         ),
-                        self.vault_button(
-                            "Zpět k úpravám",
-                            "Nechat údaje rozepsané (Esc)".to_owned(),
-                            false,
-                            Some(Message::PromptCancel),
+                        self.prompt_stop(
+                            self.vault_button(
+                                "Zpět k úpravám",
+                                "Nechat údaje rozepsané (Esc)".to_owned(),
+                                false,
+                                Some(Message::PromptCancel),
+                            ),
+                            Message::PromptCancel
                         ),
                     ]
                     .spacing(12)
@@ -654,8 +681,14 @@ impl Samar {
                     body = body.push(self.label(detail, colors.muted));
                     body = body.push(
                         row![
-                            self.primary(confirm, Message::PromptSubmit),
-                            self.link("Zrušit".into(), false, Message::PromptCancel),
+                            self.prompt_stop(
+                                self.primary(confirm, Message::PromptSubmit),
+                                Message::PromptSubmit
+                            ),
+                            self.prompt_stop(
+                                self.link("Zrušit".into(), false, Message::PromptCancel),
+                                Message::PromptCancel
+                            ),
                         ]
                         .spacing(12)
                         .align_y(iced::Alignment::Center),

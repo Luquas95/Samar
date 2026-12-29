@@ -98,6 +98,20 @@ class SettingsModelTest {
     }
 
     @Test
+    fun autosaveDelayIsShownInSeconds() {
+        val delay = schema.settings.first { it.key == "editor.autosave-delay" }.copy(unit = "s", unitScale = 1000, step = 500)
+        assertEquals(500L, stepOf(delay))
+        assertEquals("1", shownNumber(delay, 1000))
+        assertEquals("0,5 s", shownWithUnit(delay, 500))
+        assertEquals("60 s", shownWithUnit(delay, 60000))
+        assertEquals(OptionInput.Valid(JsonPrimitive(2500L)), parseOption(delay, "2,5"))
+        assertEquals(OptionInput.Valid(JsonPrimitive(2500L)), parseOption(delay, " 2.5 "))
+        assertEquals(OptionInput.OutOfRange(200, 60000), parseOption(delay, "0,1"))
+        assertEquals(OptionInput.OutOfRange(200, 60000), parseOption(delay, "61"))
+        assertEquals(OptionInput.OutOfRange(200, 60000), parseOption(delay, "1,2345"))
+    }
+
+    @Test
     fun searchMatchesLabelDescriptionAndKey() {
         assertEquals(listOf("editor.wrap"), searchSettings("ZALAMOVÁNÍ", schema, TestSchema.modules).settings.map { it.key })
         assertEquals(listOf("editor.wrap"), searchSettings("řádky se", schema, TestSchema.modules).settings.map { it.key })

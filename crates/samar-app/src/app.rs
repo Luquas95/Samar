@@ -35,6 +35,7 @@ mod editor_menu;
 mod export;
 mod extensions;
 mod find;
+mod focus_ring;
 mod format;
 mod gpu;
 mod graph;
@@ -1266,7 +1267,14 @@ impl Samar {
             }
             Message::PromptInput(text) => self.prompt_input = text,
             Message::NewEntry(note) => return self.new_entry(note),
-            Message::PromptSubmit => return self.prompt_submit(),
+            Message::PromptSubmit => {
+                let task = self.prompt_submit();
+                if self.settings.is_none() {
+                    return task;
+                }
+                // Dotaz nad Nastavením skončil: fokus se vrátí na prvek, ze kterého vznikl.
+                return Task::batch([task, self.settings_effects()]);
+            }
             Message::PromptCancel => {
                 if let Some(prompt) = self.prompt.take() {
                     if let Prompt::ConfirmSync { deletes, .. } = prompt {
@@ -1846,10 +1854,15 @@ impl Samar {
     ) -> Task<Message> {
         use iced::keyboard::Key;
         use iced::keyboard::key::Named;
-        if self.record_key(key, modifiers) {
+        // Enter nebo mezerník, který nahrávání zkratky z klávesnice spustil, se nenahraje.
+        let started = handled && modifiers.is_empty() && focus_ring::activates(key);
+        if !started && self.record_key(key, modifiers) {
             return Task::none();
         }
-        // Tab v Nastavení přechází mezi poli dřív, než by ho vzal strom nebo panel.
+        if let Some(task) = self.settings_prompt_key(key, modifiers, handled) {
+            return task;
+        }
+        // Tab v Nastavení přechází mezi prvky dřív, než by ho vzal strom nebo panel.
         if let Some(task) = self.settings_tab(key, modifiers) {
             return task;
         }
@@ -1988,7 +2001,7 @@ impl Samar {
         // Zkratka mohla dát klávesnici poli pod Nastavením (třeba hledání v poznámce).
         if self.settings.is_some() && !self.overlay_open() {
             return task.chain(iced::advanced::widget::operate(
-                settings::DialogFocus::keep(),
+                focus_ring::DialogFocus::keep(),
             ));
         }
         task

@@ -165,6 +165,7 @@ pub fn settings_schema(state: &VaultState) -> SettingsSchemaDto {
                         .collect(),
                 ),
             };
+            let unit = samar_settings::display_unit(setting.key);
             SchemaSettingDto {
                 key: setting.key.to_owned(),
                 section: setting.section.to_owned(),
@@ -176,6 +177,9 @@ pub fn settings_schema(state: &VaultState) -> SettingsSchemaDto {
                 kind: kind.to_owned(),
                 min,
                 max,
+                unit: unit.map(|unit| unit.suffix.to_owned()),
+                unit_scale: unit.map(|unit| unit.scale),
+                step: unit.and_then(|unit| unit.step),
                 choices,
                 default: json_of(&setting.default),
                 value: json_of(&value),
@@ -328,6 +332,23 @@ mod tests {
         assert_eq!((indent.min, indent.max), (Some(0), Some(8)));
         assert_eq!(indent.value, serde_json::json!(0));
         assert_eq!(indent.source, "default");
+        // Prodleva uložení je v milisekundách, ukazuje se v sekundách; minuty mají jen příponu.
+        assert_eq!(
+            (indent.unit, indent.unit_scale, indent.step),
+            (None, None, None)
+        );
+        let delay = find(&schema, "editor.autosave-delay");
+        assert_eq!((delay.min, delay.max), (Some(200), Some(60_000)));
+        assert_eq!(delay.value, serde_json::json!(1000));
+        assert_eq!(
+            (delay.unit.as_deref(), delay.unit_scale, delay.step),
+            (Some("s"), Some(1000), Some(500))
+        );
+        let interval = find(&schema, "history.interval");
+        assert_eq!(
+            (interval.unit.as_deref(), interval.unit_scale, interval.step),
+            (Some("min"), Some(1), None)
+        );
         let recurrence = find(&schema, "tasks.recurrence-position");
         assert_eq!(recurrence.section, "tasks");
         assert_eq!(recurrence.choices[0].value, "above");
