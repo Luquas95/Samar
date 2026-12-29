@@ -383,8 +383,9 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 
 ## Nastavení a zkratky
 
-- **Nastavení** otevře i zavře `Ctrl+,`; zpět do poznámek vede i tlačítko „‹ Zpět do poznámek“
-  vlevo nahoře, křížek vpravo nahoře a `Esc` (ten nejdřív zavře otevřený seznam a vymaže hledání).
+- **Nastavení** otevře i zavře `Ctrl+,`; je to okno nad ztmavenou aplikací (v malém okně přes celou
+  plochu). Zavře ho i křížek vpravo nahoře a `Esc` (ten nejdřív zavře otevřený seznam a vymaže
+  hledání), klik vedle okna ne. Volby jsou v kartách podle tématu; celý popis volby je v bublině.
   Vlevo jsou oddíly aplikace (Obecné, Vzhled, Editor, Soubory a vault, Zkratky, O aplikaci)
   a skupiny modulů: Úkoly a čas, Poznámky a šablony, Psaní a úpravy, Lišty a panely, Bloky
   a skripty, Kresby, dokumenty a graf, Propojení a přenos. Ikona Moduly v levém panelu otevře
@@ -394,16 +395,17 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 - **Hledání v Nastavení** nerozlišuje diakritiku a velikost písmen a slova hledá v libovolném
   pořadí. Najde volby (i vypnutých modulů), moduly, oddíly a zkratky; volba jde změnit přímo ve
   výsledku, u seznamu (TOML) výsledek otevře jeho místo.
-- **Moduly:** každý má na stránce skupiny řádek s přepínačem; klik na název modulu rozbalí jeho
-  volby. Moduly jde vypnout i v paletě. Volby vypnutého modulu jsou zašedlé a použijí se po jeho
-  zapnutí. Vypnutí modulu, na kterém závisí jiný
+- **Moduly:** každý má na stránce skupiny kartu s vypínačem; klik na hlavičku karty rozbalí volby
+  modulu. Moduly jde vypnout i v paletě. Vypnutý modul má kartu zašedlou a bez voleb; najde je
+  hledání a změna se použije po zapnutí modulu. Vypnutí modulu, na kterém závisí jiný
   zapnutý modul (např. Úkoly → Pohledy na úkoly a Čas), si vyžádá potvrzení a vypne i závislé.
   S vypnutým modulem Tabulky jsou tabulky prostý text: bez mřížky, Tab a Enter odsadí a zalomí
   řádek a tabulka z tabulkového procesoru se vloží jako text s tabulátory.
   Strom, záložky, koš, záchranné kopie a přílohy jsou jádro a vypnout nejdou.
 - Dvě vrstvy: **globální** (`~/.config/samar/config.toml`, platí všude) a **vault** (`.samar/config.toml`).
-  Kterou vrstvu Nastavení ukazuje a mění, určuje přepínač „Upravuji: Tento vault | Všechny vaulty“
-  v hlavičce. V pohledu „Všechny vaulty“ je u volby, kterou si vault přepsal, jeho vlastní hodnota;
+  Čí nastavení okno ukazuje a mění, určuje nabídka „Platí pro“ v hlavičce: otevřený vault, další
+  známé vaulty (upraví se, aniž by se otevřely, a otevřený vault se nezmění) nebo všechny vaulty.
+  Bez otevřeného vaultu jde nastavit všechny vaulty a známé vaulty. S „Všechny vaulty“ je u volby, kterou si vault přepsal, jeho vlastní hodnota;
   „Použít společné“ ji ve vaultu odebere. Téma a zapnutí modulů patří vždy vaultu. Volby, které
   spouští programy, sahají na síť nebo obsahují hesla, berou jen globální vrstvu.
 - **Zkratky** se mění v sekci Zkratky (jsou v ní po skupinách: soubory a navigace, hledání, editor,

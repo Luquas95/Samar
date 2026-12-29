@@ -1,54 +1,73 @@
-//! Vykreslení Nastavení (issue #306): vlevo navigace, uprostřed nadpis stránky a řádky voleb
-//! vygenerované ze schématu (ADR 0010), vpravo živý náhled ukázkové poznámky.
+//! Vykreslení Nastavení (issue #306, #352): dialog nad ztmavenou aplikací, v malém okně a na
+//! telefonu přes celou plochu. Vlevo navigace, vpravo stránka s kartami voleb vygenerovanými ze
+//! schématu (ADR 0010) a živý náhled ukázkové poznámky.
 //!
-//! - **Navigace:** nahoře „Zpět do poznámek“, pole „Hledat v nastavení…“, oddíly aplikace
-//!   a skupiny modulů. Ukazuje se vždy, i když je levý panel aplikace skrytý.
-//! - **Hlavička** stojí nad posuvnou částí: název, jedna věta, rozsah („Upravuji: Tento vault |
-//!   Všechny vaulty“) a zavření. Kde je možný jen jeden rozsah, je místo přepínače štítek.
-//! - **Řádek volby:** vlevo název a popis, vpravo ovládací prvek podle typu volby (přepínač,
-//!   segmenty, výběr, krokování čísla, barevné tečky, pole). V úzkém sloupci jde prvek pod název,
-//!   nic se neořízne.
-//! - **Skupina modulů:** řádek modulu s přepínačem; volby modulu se rozbalí na místě pod ním.
+//! - **Navigace:** nadpis, pole „Hledat v nastavení…“, oddíly aplikace, skupiny modulů a dole
+//!   „O aplikaci“.
+//! - **Hlavička** stojí nad posuvnou částí: název, jedna věta, nabídka „Platí pro“ (otevřený
+//!   vault, jiný známý vault, všechny vaulty) a křížek. Klik mimo dialog Nastavení nezavírá.
+//! - **Karta** ([`Samar::settings_card`]): malý nadpis a pod ním řádky oddělené linkou. Rozdělení
+//!   voleb do karet je v `settings::CARDS`.
+//! - **Řádek volby:** vlevo název a první věta popisu (celý je v bublině), vpravo ovládací prvek
+//!   podle typu volby (přepínač, segmenty, výběr, krokování čísla, barevné tečky, pole). V úzkém
+//!   sloupci jde prvek pod název, nic se neořízne.
+//! - **Skupina modulů:** každý modul má kartu s hlavičkou a vypínačem; klik na hlavičku rozbalí
+//!   volby modulu uvnitř karty. Vypnutý modul má kartu zašedlou a bez voleb.
 //! - **Živý náhled:** ukázková poznámka v editoru aplikace (`editor_view`), u oddílů Vzhled
-//!   a Editor. V úzkém okně zmizí dřív, než by se volby smáčkly.
+//!   a Editor. V úzkém okně zmizí dřív, než by se volby smáčkly; u jiného vaultu než otevřeného
+//!   není, protože ukazuje běžící aplikaci.
 
 use iced::widget::{
     Space, button, column, container, keyed_column, mouse_area, pick_list, responsive, row,
     scrollable, stack, text, text_input,
 };
-use iced::{Alignment, Color, Element, Length, mouse};
+use iced::{Alignment, Color, Element, Length, Size, mouse};
 use samar_core::ModuleGroup;
 use samar_core::settings::{Kind, Setting, Value};
 
 use super::settings::{
-    BLOCKS, Block, ChoiceItem, Hit, PREVIEW_SECTIONS, ResetKind, SAMAR_SECTIONS, Scope,
-    SettingsMessage, SettingsWindow, THEME_PREFIX, field_id, focus_id, scoped, search_id,
-    settings_body_id,
+    ABOUT, BLOCKS, Block, CARDS, ChoiceItem, Hit, PREVIEW_SECTIONS, ResetKind, SAMAR_SECTIONS,
+    SCOPE_ERROR, Scope, ScopeItem, SettingsMessage, SettingsWindow, THEME_PREFIX, covers, field_id,
+    focus_id, scoped, search_id, settings_body_id,
 };
-use super::{Area, LEFT_RATIO, Message, Samar};
+use super::{Message, Samar};
 use crate::editor_view;
 use crate::icons::{self, Icon};
 use crate::motion::{Appear, AppearStyle, Highlight, HighlightStyle, Switch};
 use crate::style;
 
 /// Šířka panelu živého náhledu.
-pub(super) const PREVIEW_WIDTH: f32 = 300.0;
+pub(super) const PREVIEW_WIDTH: f32 = 312.0;
 /// Nejmenší šířka sloupce voleb, při které se vedle něj ještě ukáže náhled.
 pub(super) const CENTER_MIN: f32 = 480.0;
-/// Nejširší sloupec voleb.
-const CENTER_MAX: f32 = 820.0;
-/// Vodorovný okraj sloupce voleb.
-const PAD_X: f32 = 32.0;
-/// Od této šířky obsahu je ovládací prvek vedle názvu volby, jinak pod ním.
-const SIDE_BY_SIDE: f32 = 540.0;
-/// Od této šířky obsahu je přepínač rozsahu vedle nadpisu stránky, jinak pod ním.
+/// Největší velikost dialogu a jeho nejmenší odstup od hran okna.
+const DIALOG_MAX: Size = Size::new(1120.0, 800.0);
+const DIALOG_MARGIN: f32 = 24.0;
+/// V menším okně aplikace je Nastavení přes celou plochu.
+const DIALOG_WINDOW_MIN: Size = Size::new(900.0, 600.0);
+/// Šířka navigace.
+const NAV_WIDTH: f32 = 240.0;
+/// Vodorovný okraj stránky.
+const PAD_X: f32 = 28.0;
+/// Vodorovný okraj řádku v kartě.
+const CARD_PAD: f32 = 16.0;
+/// Část vodorovného okraje, kterou má řádek karty sám ([`Samar::card_line`]): zvýraznění řádku
+/// ji vyplní a obsah se při něm neposune.
+const LINE_PAD: f32 = 10.0;
+/// Vzdálenost pravého okraje ovládacích prvků od pravého okraje stránky (i s rámečkem karty).
+#[cfg(test)]
+pub(super) const CONTROL_INSET: f32 = PAD_X + CARD_PAD + 1.0;
+/// Od této šířky řádku je ovládací prvek vedle názvu volby, jinak pod ním.
+const SIDE_BY_SIDE: f32 = 440.0;
+/// Od této šířky stránky je nabídka „Platí pro“ vedle nadpisu, jinak pod ním.
 const SCOPE_BESIDE: f32 = 520.0;
-/// Nejmenší a největší šířka navigace.
-const NAV_WIDTH: (f32, f32) = (240.0, 420.0);
-/// Šířka místa pro šipku rozbalení.
-const ARROW_CELL: f32 = 24.0;
-/// Odsazení voleb modulu: víc než název modulu, ať se volba neplete s dalším modulem.
-pub(super) const OPTION_INDENT: f32 = 2.0 * ARROW_CELL;
+/// Nejširší nabídka „Platí pro“.
+const SCOPE_MAX: f32 = 280.0;
+/// Čtvereček s ikonou v hlavičce karty modulu a mezera za ním.
+const BADGE: f32 = 32.0;
+const BADGE_GAP: f32 = 12.0;
+/// Odsazení voleb modulu: pod jeho název, ne pod ikonu.
+const OPTION_INDENT: f32 = BADGE + BADGE_GAP;
 /// Nejdelší hodnota vypsaná ve štítku volby (počet znaků).
 const SHOWN_LIMIT: usize = 60;
 /// Výška karty s ukázkovou poznámkou.
@@ -58,6 +77,18 @@ pub(crate) const OPTION_CONTROL: &str = "samar-option-control";
 
 fn msg(message: SettingsMessage) -> Message {
     Message::Settings(message)
+}
+
+/// Velikost dialogu Nastavení v okně aplikace; `None` = okno je malé, Nastavení ho zakryje celé.
+pub(super) fn dialog_size(window: Size) -> Option<Size> {
+    (window.width >= DIALOG_WINDOW_MIN.width && window.height >= DIALOG_WINDOW_MIN.height).then(
+        || {
+            Size::new(
+                (window.width - 2.0 * DIALOG_MARGIN).min(DIALOG_MAX.width),
+                (window.height - 2.0 * DIALOG_MARGIN).min(DIALOG_MAX.height),
+            )
+        },
+    )
 }
 
 /// Krok tlačítek − a + podle rozsahu číselné volby (0–8 po 1, 0–4000 po 10, 200–60000 po 100).
@@ -131,95 +162,102 @@ fn first_sentence(description: &str) -> (&str, &str) {
 }
 
 impl Samar {
-    /// Nastavení přes celé okno: navigace v místě levého panelu, volby a živý náhled.
+    /// Nastavení: dialog nad ztmavenou aplikací, v malém okně přes celou plochu, na telefonu
+    /// seznam oddílů, nebo volby oddílu s odkazem zpět.
     pub(crate) fn settings_view<'a>(&'a self, window: &'a SettingsWindow) -> Element<'a, Message> {
-        let body: Element<'a, Message> = if self.mobile.compact() {
-            // Telefon: seznam oddílů, nebo volby oddílu s odkazem zpět.
-            if window.nav_open {
-                self.settings_nav(window)
+        let compact = self.mobile.compact();
+        let body = responsive(move |size| {
+            let dialog = dialog_size(size).filter(|_| !compact);
+            let content: Element<'a, Message> = if compact {
+                if window.nav_open {
+                    self.settings_nav(window)
+                } else {
+                    self.settings_page(window)
+                }
             } else {
-                self.settings_page(window)
-            }
-        } else {
-            // Navigace má šířku levého panelu, který zastupuje; při skrytém tu, kterou měl naposledy.
-            let ratio = self
-                .left_panel_ratio()
-                .filter(|_| self.look.panel.is_none())
-                .or(self.look.left_ratio)
-                .unwrap_or(LEFT_RATIO);
-            responsive(move |size| {
-                let width = (size.width * ratio).clamp(NAV_WIDTH.0, NAV_WIDTH.1);
                 let theme = self.theme.clone();
+                let rounded = dialog.is_some();
                 row![
                     container(self.settings_nav(window))
-                        .width(Length::Fixed(width))
+                        .width(Length::Fixed(NAV_WIDTH))
                         .height(Length::Fill)
-                        .style(move |_| style::side_panel(&theme)),
+                        .style(move |_| {
+                            let mut style = style::side_panel(&theme);
+                            style.border = iced::Border::default();
+                            if rounded {
+                                // Uvnitř rámečku dialogu, proto o jeho tloušťku menší.
+                                style.border.radius = iced::border::left(style::RADIUS_TILE - 1.0);
+                            }
+                            style
+                        }),
+                    self.divider(),
                     self.settings_page(window),
                 ]
                 .into()
-            })
-            .into()
-        };
-        let background = style::color(self.theme.colors.bg);
-        // Vrstva přes celé okno: kliky ani ukazatel neprojdou k panelům pod ní.
-        mouse_area(
-            container(body)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(move |_| container::Style {
-                    background: Some(background.into()),
-                    ..container::Style::default()
-                }),
-        )
-        .on_press(Message::Noop)
-        .interaction(mouse::Interaction::Idle)
-        .into()
-    }
-
-    /// Poměr šířky levého panelu, je-li vidět (navigace nastavení má jeho šířku).
-    fn left_panel_ratio(&self) -> Option<f32> {
-        use iced::widget::pane_grid::{Axis, Node};
-        // Podíl šířky okna: po skrytí a znovu ukázání je panel v rozdělení uvnitř stromu.
-        fn share(
-            node: &Node,
-            is_left: &dyn Fn(&iced::widget::pane_grid::Pane) -> bool,
-        ) -> Option<f32> {
-            match node {
-                Node::Pane(pane) => is_left(pane).then_some(1.0),
-                Node::Split {
-                    axis, ratio, a, b, ..
-                } => {
-                    let across = *axis == Axis::Vertical;
-                    if let Some(part) = share(a, is_left) {
-                        Some(if across { ratio * part } else { part })
-                    } else {
-                        share(b, is_left)
-                            .map(|part| if across { (1.0 - ratio) * part } else { part })
-                    }
-                }
+            };
+            let theme = self.theme.clone();
+            match dialog {
+                Some(size) => container(
+                    container(content)
+                        .padding(1)
+                        .width(Length::Fixed(size.width))
+                        .height(Length::Fixed(size.height))
+                        .style(move |_| style::dialog(&theme)),
+                )
+                .center(Length::Fill)
+                .style(|_| style::scrim())
+                .into(),
+                None => container(content)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(style::color(theme.colors.bg).into()),
+                        ..container::Style::default()
+                    })
+                    .into(),
             }
-        }
-        share(self.panes.layout(), &|pane| {
-            self.panes.get(*pane) == Some(&Area::LeftPanel)
-        })
+        });
+        // Vrstva přes celé okno: kliky ani ukazatel neprojdou k aplikaci pod ní a klik vedle
+        // dialogu Nastavení nezavře.
+        mouse_area(body)
+            .on_press(Message::Noop)
+            .interaction(mouse::Interaction::Idle)
+            .into()
     }
 
-    /// Navigace nastavení: zpět do poznámek, hledání, oddíly aplikace a skupiny modulů.
+    /// Křížek: zavře Nastavení.
+    fn close_cell(&self) -> Element<'_, Message> {
+        self.icon_cell(
+            Icon::Close,
+            false,
+            msg(SettingsMessage::Close),
+            "Zavřít nastavení (Esc)".to_owned(),
+            None,
+        )
+    }
+
+    /// Navigace nastavení: nadpis, hledání, oddíly aplikace, skupiny modulů a dole „O aplikaci“.
     fn settings_nav<'a>(&'a self, window: &'a SettingsWindow) -> Element<'a, Message> {
         let searching = !window.search.trim().is_empty();
         let active = |id: &str| !searching && window.section == id;
         let mut list = column![self.caption("APLIKACE".to_owned())].spacing(2);
+        let mut about = None;
         for (id, name, icon) in SAMAR_SECTIONS {
-            list = list.push(self.nav_item(icon, name, active(id), id, None));
+            let item = self.nav_item(icon, name, active(id), id, None);
+            if id == ABOUT {
+                about = Some(item);
+            } else {
+                list = list.push(item);
+            }
         }
         list = list
             .push(Space::new().height(10))
             .push(self.caption("MODULY".to_owned()));
+        let modules = self.shown_modules();
         for group in self.module_groups() {
-            let members = || self.modules.manifests().filter(|m| m.group == group);
+            let members = || modules.manifests().filter(|m| m.group == group);
             let total = members().count();
-            let on = members().filter(|m| self.modules.is_enabled(m.id)).count();
+            let on = members().filter(|m| modules.is_enabled(m.id)).count();
             list = list.push(self.nav_item(
                 group_icon(group),
                 group.name(),
@@ -234,54 +272,30 @@ impl Samar {
             .width(Length::Fill)
             .height(Length::Fill)
             .style(move |_, status| style::scroll(&theme, &base, status));
-        container(column![self.back_button(), self.settings_search(window), list].spacing(10))
-            .padding(10)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
-    }
-
-    /// Viditelný odchod z Nastavení přes celou šířku navigace.
-    fn back_button(&self) -> Element<'_, Message> {
-        let c = &self.theme.colors;
-        let size = self.theme.font.size;
         let mut font = self.ui_font.font;
-        font.weight = iced::font::Weight::Medium;
-        let theme = self.theme.clone();
-        let back = button(
-            row![
-                text("‹ Zpět do poznámek")
-                    .font(font)
-                    .size(size)
-                    .color(style::color(c.heading)),
-                Space::new().width(Length::Fill),
-                text("Esc")
-                    .font(self.ui_font.font)
-                    .size(style::small_size(size))
-                    .color(style::color(c.muted)),
+        font.weight = iced::font::Weight::Bold;
+        let title = text("Nastavení")
+            .font(font)
+            .size(self.theme.font.size * 1.35)
+            .color(style::color(self.theme.colors.heading));
+        // Na telefonu je seznam oddílů celá obrazovka, křížek je proto i tady.
+        let close = self.mobile.compact().then(|| self.close_cell());
+        let title = row![container(title).width(Length::Fill)]
+            .push(close)
+            .align_y(Alignment::Center);
+        container(
+            column![
+                container(title).padding([4, 8]),
+                self.settings_search(window),
+                list,
             ]
-            .align_y(Alignment::Center),
+            .push(about)
+            .spacing(10),
         )
-        .padding([7, 10])
+        .padding(12)
         .width(Length::Fill)
-        .on_press(msg(SettingsMessage::Close))
-        .style(move |_, status| {
-            let c = &theme.colors;
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: Some(style::color(if hovered { c.selection } else { c.bg }).into()),
-                border: iced::Border {
-                    color: style::color(c.border),
-                    width: 1.0,
-                    radius: style::RADIUS_CONTROL.into(),
-                },
-                ..button::Style::default()
-            }
-        });
-        self.with_tip(
-            back,
-            "Zavřít nastavení a vrátit se do poznámek (Esc)".to_owned(),
-        )
+        .height(Length::Fill)
+        .into()
     }
 
     /// Položka navigace: ikona, název a u skupiny s vypnutými moduly počet zapnutých.
@@ -342,12 +356,17 @@ impl Samar {
             .into()
     }
 
-    /// Štítek rozsahu, ve kterém věc platí.
-    fn scope_badge<'a>(&'a self, scope: Scope) -> Element<'a, Message> {
+    /// Štítek věci s pevným rozsahem: téma a moduly má každý vault vlastní (`per_vault`), volby
+    /// jen globální platí všude.
+    fn fixed_badge<'a>(&'a self, per_vault: bool) -> Element<'a, Message> {
         let border = style::color(self.theme.colors.border);
-        let (label, tip) = match scope {
-            Scope::Vault => ("Tento vault", "Platí jen v tomto vaultu"),
-            Scope::Global => ("Všechny vaulty", "Platí vždy ve všech vaultech"),
+        let (label, tip) = if per_vault {
+            (
+                "každý vault zvlášť",
+                "Nastavuje se pro každý vault zvlášť, společná hodnota není",
+            )
+        } else {
+            ("jen všechny vaulty", "Platí vždy ve všech vaultech")
         };
         let badge = container(self.small(label.to_owned(), self.theme.colors.muted))
             .padding([1, 7])
@@ -374,6 +393,74 @@ impl Samar {
             .into()
     }
 
+    /// Svislá linka mezi navigací a stránkou.
+    fn divider<'a>(&self) -> Element<'a, Message> {
+        let color = style::color(self.theme.colors.border);
+        container(Space::new().width(1))
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(color.into()),
+                ..container::Style::default()
+            })
+            .into()
+    }
+
+    /// Karta stránky: malý nadpis (je-li) a pod ním řádky oddělené linkou. Řádek má svůj svislý
+    /// okraj a `LINE_PAD` po stranách sám, obvykle přes [`Self::card_line`].
+    pub(super) fn settings_card<'a>(
+        &self,
+        title: Option<&str>,
+        rows: Vec<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
+        let frame = self.card_frame(rows, false);
+        match title {
+            Some(title) => column![
+                container(self.caption(title.to_uppercase())).padding(iced::Padding::ZERO.left(4)),
+                frame,
+            ]
+            .spacing(6)
+            .into(),
+            None => frame,
+        }
+    }
+
+    /// Rámeček karty s řádky; `muted` = zašedlá karta vypnutého modulu.
+    fn card_frame<'a>(&self, rows: Vec<Element<'a, Message>>, muted: bool) -> Element<'a, Message> {
+        let mut body = column![];
+        for (index, line) in rows.into_iter().enumerate() {
+            if index > 0 {
+                body = body.push(self.separator());
+            }
+            body = body.push(
+                container(line)
+                    .padding([0.0, CARD_PAD - LINE_PAD])
+                    .width(Length::Fill),
+            );
+        }
+        let theme = self.theme.clone();
+        container(body)
+            .padding(1)
+            .width(Length::Fill)
+            .style(move |_| style::card(&theme, muted))
+            .into()
+    }
+
+    /// Řádek karty: svislý okraj `pad_y` a zvýraznění, vede-li na něj skok (`focused`).
+    pub(super) fn card_line<'a>(
+        &self,
+        content: impl Into<Element<'a, Message>>,
+        focused: bool,
+        pad_y: f32,
+    ) -> Element<'a, Message> {
+        if focused {
+            return self.focus_frame(content, true, pad_y);
+        }
+        container(content)
+            .width(Length::Fill)
+            .padding([pad_y, LINE_PAD])
+            .into()
+    }
+
     /// Obal řádku: zvýrazněný (skok z hledání) má podbarvení, rámeček a značku pro odrolování.
     pub(super) fn focus_frame<'a>(
         &self,
@@ -388,7 +475,7 @@ impl Samar {
         let fill = style::color(self.theme.colors.selection);
         let accent = style::color(self.theme.colors.accent);
         cell.id(focus_id())
-            .padding([pad_y.max(4.0), 10.0])
+            .padding([pad_y.max(4.0), LINE_PAD])
             .style(move |_| container::Style {
                 background: Some(fill.into()),
                 border: iced::Border {
@@ -449,11 +536,15 @@ impl Samar {
         )
     }
 
-    /// Obsah stránky (nebo výsledky hledání) a vpravo živý náhled, je-li pro něj místo.
+    /// Stránka: hlavička přes celou šířku, pod ní posuvný obsah (nebo výsledky hledání) a vpravo
+    /// živý náhled, je-li pro něj místo.
     fn settings_page<'a>(&'a self, window: &'a SettingsWindow) -> Element<'a, Message> {
         let searching = !window.search.trim().is_empty();
-        let has_preview =
-            !searching && PREVIEW_SECTIONS.contains(&window.section) && window.preview.is_some();
+        // Náhled ukazuje běžící aplikaci, ne jiný vault.
+        let has_preview = !searching
+            && PREVIEW_SECTIONS.contains(&window.section)
+            && !matches!(window.scope, Scope::Other(_))
+            && window.preview.is_some();
         responsive(move |size| {
             let preview = has_preview && size.width >= CENTER_MIN + PREVIEW_WIDTH;
             let center = if preview {
@@ -461,11 +552,22 @@ impl Samar {
             } else {
                 size.width
             };
-            let room = center.min(CENTER_MAX) - 2.0 * PAD_X;
+            let schema = self.schema();
+            let mut content = row![self.settings_body(window, &schema, center - 2.0 * PAD_X)]
+                .height(Length::Fill);
+            if preview {
+                content = content.push(self.settings_preview(window));
+            }
+            let layout = column![
+                container(self.settings_header(window, &schema, size.width - 2.0 * PAD_X))
+                    .padding([18.0, PAD_X]),
+                self.separator(),
+                content,
+            ];
             // Nová stránka krátce dojede na místo; na začátek ji posune `ScrollTarget::Top`.
             let key = if searching { "" } else { window.section };
             let page = Appear::new(
-                self.settings_center(window, room),
+                layout,
                 AppearStyle {
                     cover: None,
                     slide: 6.0,
@@ -473,96 +575,93 @@ impl Samar {
                 self.look.short(),
             )
             .key(key);
-            let mut layout = row![keyed_column([(key, page.into())]).width(Length::Fill)];
-            if preview {
-                layout = layout.push(self.settings_preview(window));
-            }
-            layout.height(Length::Fill).into()
+            keyed_column([(key, page.into())])
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
         })
         .into()
     }
 
-    /// Hlavička stránky a pod ní posuvný obsah; `room` je šířka obsahu bez okrajů.
-    fn settings_center<'a>(
+    /// Posuvný obsah stránky; `room` je jeho šířka bez okrajů.
+    fn settings_body<'a>(
         &'a self,
         window: &'a SettingsWindow,
+        schema: &[Setting],
         room: f32,
     ) -> Element<'a, Message> {
-        let searching = !window.search.trim().is_empty();
         let page = window.section;
-        let schema = self.schema();
-        let wide = room >= SIDE_BY_SIDE;
-        let switchable = if searching {
-            self.workspace.is_some()
+        let wide = room - 2.0 * CARD_PAD >= SIDE_BY_SIDE;
+        let body: Element<'a, Message> = if !window.search.trim().is_empty() {
+            self.search_results(window, wide)
+        } else if page == "keys" {
+            self.keys_editor(window)
+        } else if page == ABOUT {
+            let about = self.card_line(self.about_view(), false, 12.0);
+            self.settings_card(None, vec![about])
+        } else if let Some(group) = ModuleGroup::from_id(page) {
+            self.group_page(window, group, schema, wide)
         } else {
-            self.has_scope_switch(page, &schema)
-        };
-        // Bez přepínače jsou na stránce jen věci s pevným rozsahem.
-        let scope = if switchable {
-            window.scope
-        } else {
-            Scope::Vault
-        };
-        let body: Element<'a, Message> = if searching {
-            self.search_results(window, scope, wide)
-        } else {
-            match page {
-                "keys" => self.keys_editor(window),
-                "about" => self.about_view(),
-                _ => match ModuleGroup::from_id(page) {
-                    Some(group) => self.group_page(window, group, &schema, scope, wide),
-                    None => {
-                        let mut rows = column![];
-                        for setting in schema.iter().filter(|s| {
-                            self.modules.manifest(s.section).is_none()
-                                && self.page_of(s.section) == Some(page)
-                        }) {
-                            rows = rows.push(self.option_row(window, setting, scope, wide));
-                        }
-                        for block in BLOCKS.iter().filter(|b| b.section == page) {
-                            rows = rows.push(self.block_editor(window, block));
-                        }
-                        rows.into()
-                    }
-                },
-            }
+            self.cards_page(window, page, schema, wide)
         };
         let theme = self.theme.clone();
         let base = self.theme();
-        let header = self.settings_header(window, &schema, switchable, room);
-        column![
-            container(header)
-                .max_width(CENTER_MAX)
-                .padding(iced::Padding {
-                    top: 28.0,
-                    right: PAD_X,
-                    bottom: 12.0,
-                    left: PAD_X,
-                }),
-            scrollable(
-                container(body)
-                    .max_width(CENTER_MAX)
-                    .padding(iced::Padding {
-                        top: 0.0,
-                        right: PAD_X,
-                        bottom: 28.0,
-                        left: PAD_X,
-                    })
-            )
+        scrollable(container(body).width(Length::Fill).padding([18.0, PAD_X]))
             .id(settings_body_id())
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(move |_, status| style::scroll(&theme, &base, status)),
-        ]
-        .into()
+            .style(move |_, status| style::scroll(&theme, &base, status))
+            .into()
     }
 
-    /// Hlavička: název, jedna věta, rozsah a zavření.
+    /// Stránka aplikace: volby a seznamy oddílu v kartách podle [`CARDS`].
+    fn cards_page<'a>(
+        &'a self,
+        window: &'a SettingsWindow,
+        page: &str,
+        schema: &[Setting],
+        wide: bool,
+    ) -> Element<'a, Message> {
+        let settings: Vec<&Setting> = schema
+            .iter()
+            .filter(|s| {
+                self.modules.manifest(s.section).is_none() && self.page_of(s.section) == Some(page)
+            })
+            .collect();
+        let mut cards = column![].spacing(18);
+        for card in CARDS.iter().filter(|card| card.page == page) {
+            let mut rows = Vec::new();
+            for own in card.keys {
+                for setting in settings.iter().filter(|s| covers(own, s.key)) {
+                    rows.push(self.option_row(window, setting, &window.scope, wide));
+                }
+                for block in BLOCKS.iter().filter(|b| covers(own, b.key)) {
+                    rows.push(self.block_editor(window, block));
+                }
+            }
+            cards = cards.push(self.settings_card(Some(card.title), rows));
+        }
+        // Volba bez karty se neztratí (test `every_core_setting_is_on_exactly_one_card` ji nahlásí).
+        let rest: Vec<_> = settings
+            .iter()
+            .filter(|s| {
+                !CARDS
+                    .iter()
+                    .any(|card| card.page == page && card.holds(s.key))
+            })
+            .map(|setting| self.option_row(window, setting, &window.scope, wide))
+            .collect();
+        if !rest.is_empty() {
+            cards = cards.push(self.settings_card(Some("Ostatní"), rest));
+        }
+        cards.into()
+    }
+
+    /// Hlavička: název, jedna věta, „Platí pro“ a zavření.
     fn settings_header<'a>(
         &'a self,
         window: &'a SettingsWindow,
         schema: &[Setting],
-        switchable: bool,
         room: f32,
     ) -> Element<'a, Message> {
         let c = &self.theme.colors;
@@ -576,7 +675,7 @@ impl Samar {
         };
         let mut heading_font = self.ui_font.font;
         heading_font.weight = iced::font::Weight::Bold;
-        let mut header = row![].spacing(12).align_y(Alignment::Start);
+        let mut header = row![].spacing(12).align_y(Alignment::Center);
         if self.mobile.compact() {
             header = header.push(self.with_tip(
                 self.link_small("‹ Oddíly", true, msg(SettingsMessage::ShowNav)),
@@ -587,50 +686,41 @@ impl Samar {
             column![
                 text(title)
                     .font(heading_font)
-                    .size(size * 1.7)
+                    .size(size * 1.6)
                     .color(style::color(c.heading)),
                 self.small(sentence, c.muted),
             ]
-            .spacing(4)
+            .spacing(3)
             .width(Length::Fill),
         );
-        let group = ModuleGroup::from_id(page);
-        let scope: Option<Element<'a, Message>> = if switchable {
-            Some(self.scope_switch(window.scope))
-        } else if self.workspace.is_none() || !query.is_empty() {
-            None
-        } else if group.is_some() {
-            Some(self.scope_badge(Scope::Vault))
+        let switchable = if query.is_empty() {
+            self.has_scope_switch(page, schema)
         } else {
-            // Stránka jen s volbami pevného rozsahu.
-            schema
-                .iter()
-                .find(|s| self.page_of(s.section) == Some(page))
-                .map(|s| {
-                    self.scope_badge(if s.key.starts_with(THEME_PREFIX) {
-                        Scope::Vault
-                    } else {
-                        Scope::Global
-                    })
-                })
+            window.scopes.len() > 1
         };
-        let beside = room >= SCOPE_BESIDE;
+        let scope = if switchable {
+            Some(self.scope_picker(window))
+        } else if page == ABOUT || !query.is_empty() {
+            None
+        } else {
+            // Není z čeho vybírat: jen společné nastavení.
+            Some(self.fixed_badge(false))
+        };
         let mut below = None;
-        if beside {
+        if room >= SCOPE_BESIDE {
             header = header.push(scope);
         } else {
             below = scope;
         }
-        if !self.mobile.compact() {
-            header = header.push(self.icon_cell(
-                Icon::Close,
-                false,
-                msg(SettingsMessage::Close),
-                "Zavřít nastavení (Esc)".to_owned(),
-                None,
-            ));
-        }
-        column![header].push(below).spacing(8).into()
+        let error = window
+            .errors
+            .get(SCOPE_ERROR)
+            .map(|error| self.small(error.clone(), c.error));
+        column![header.push(self.close_cell())]
+            .push(below)
+            .push(error)
+            .spacing(8)
+            .into()
     }
 
     /// Segmentový přepínač: aktivní segment má plochu barvy zvýraznění, změna se prolne.
@@ -685,42 +775,68 @@ impl Samar {
             .into()
     }
 
-    /// Přepínač „Upravuji: Tento vault | Všechny vaulty“: kterou vrstvu stránka ukazuje a kam se
-    /// zapisují změny (`config.toml` vaultu, nebo globální).
-    fn scope_switch<'a>(&'a self, scope: Scope) -> Element<'a, Message> {
-        let switch = self.segmented(vec![
-            (
-                "Tento vault".to_owned(),
-                scope == Scope::Vault,
-                msg(SettingsMessage::Scope(Scope::Vault)),
-                Some("Změny platí jen v tomto vaultu (.samar/config.toml ve vaultu)".to_owned()),
+    /// Nabídka „Platí pro“: čí nastavení stránka ukazuje a kam se zapisují změny.
+    fn scope_picker<'a>(&'a self, window: &'a SettingsWindow) -> Element<'a, Message> {
+        let current = window
+            .scopes
+            .iter()
+            .find(|item| item.scope == window.scope)
+            .cloned();
+        let list = pick_list(window.scopes.clone(), current, |item: ScopeItem| {
+            msg(SettingsMessage::Scope(item.scope))
+        })
+        .on_open(msg(SettingsMessage::Menu(true)))
+        .on_close(msg(SettingsMessage::Menu(false)))
+        .font(self.ui_font.font)
+        .text_size(self.theme.font.size)
+        .padding([4, 10]);
+        let tip = match &window.scope {
+            Scope::Vault => {
+                "Změny platí jen v otevřeném vaultu a hned se projeví; zapisují se do jeho složky .samar"
+                    .to_owned()
+            }
+            Scope::Global => {
+                "Změny platí ve všech vaultech (globální config.toml); vault je může přepsat"
+                    .to_owned()
+            }
+            Scope::Other(path) => format!(
+                "Změny platí jen ve vaultu {}; zapisují se do jeho složky .samar a otevřený vault se nezmění",
+                path.display()
             ),
-            (
-                "Všechny vaulty".to_owned(),
-                scope == Scope::Global,
-                msg(SettingsMessage::Scope(Scope::Global)),
-                Some(
-                    "Změny platí ve všech vaultech (globální config.toml); vault je může přepsat"
-                        .to_owned(),
-                ),
-            ),
-        ]);
+        };
         row![
-            self.small("Upravuji:".to_owned(), self.theme.colors.muted),
-            switch
+            self.small("Platí pro".to_owned(), self.theme.colors.muted),
+            self.menu_slot(
+                window,
+                self.with_tip(container(list).max_width(SCOPE_MAX), tip)
+            ),
         ]
         .spacing(8)
         .align_y(Alignment::Center)
         .into()
     }
 
-    /// Řádek volby: vlevo název, popis a odkud hodnota je, vpravo ovládací prvek s hodnotou
-    /// rozsahu `scope`. Pod řádkem je linka.
+    /// Místo pro rozbalovací seznam. Otevřený seznam nejde zavřít zvenku: po Esc se proto změní
+    /// počet prvků před ním, seznam dostane nový stav a s ním je zase zavřený.
+    fn menu_slot<'a>(
+        &self,
+        window: &SettingsWindow,
+        list: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let mut slot = row![];
+        for _ in 0..window.menu_epoch % 2 {
+            slot = slot.push(Space::new());
+        }
+        slot.push(list).into()
+    }
+
+    /// Řádek volby do karty: vlevo název, první věta popisu a odkud hodnota je, vpravo ovládací
+    /// prvek s hodnotou rozsahu `scope`.
     pub(super) fn option_row<'a>(
         &'a self,
         window: &'a SettingsWindow,
         setting: &Setting,
-        scope: Scope,
+        scope: &Scope,
         wide: bool,
     ) -> Element<'a, Message> {
         let c = &self.theme.colors;
@@ -742,23 +858,19 @@ impl Samar {
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        // Volba s pevným rozsahem to říká u sebe, ať je přepínač nahoře kdekoli.
+        // Volba s pevným rozsahem to říká u sebe, ať je „Platí pro“ nahoře cokoli.
         if !scoped(key) {
-            name = name.push(self.scope_badge(if key.starts_with(THEME_PREFIX) {
-                Scope::Vault
-            } else {
-                Scope::Global
-            }));
+            name = name.push(self.fixed_badge(key.starts_with(THEME_PREFIX)));
         }
         let mut info =
-            column![name.wrap(), self.small(plain(setting.description), c.muted)].spacing(3);
+            column![name.wrap(), self.option_description(setting.description)].spacing(3);
         if state.inherited {
             info = info.push(self.small("Ze společného nastavení".to_owned(), c.accent));
         }
         if let Some(own) = &state.vault_value {
             info = info.push(self.small(
                 format!(
-                    "Tento vault má vlastní hodnotu: {}",
+                    "Otevřený vault má vlastní hodnotu: {}",
                     shown_value(setting, own)
                 ),
                 c.accent,
@@ -795,22 +907,15 @@ impl Samar {
                 tip,
             )
         });
-        // Vedle prvku; v úzkém sloupci pod popisem, aby se prvek nesmáčkl.
-        let (beside, under) = if side_by_side {
-            (reset_link, None)
-        } else {
-            (None, reset_link)
-        };
-        if changed || under.is_some() {
+        if changed || reset_link.is_some() {
             let mut note = row![].spacing(10).align_y(Alignment::Center);
             if changed {
                 note = note.push(self.small("Změněno oproti výchozí hodnotě.".to_owned(), c.muted));
             }
-            info = info.push(note.push(under).wrap());
+            info = info.push(note.push(reset_link).wrap());
         }
         let line: Element<'a, Message> = if side_by_side {
             row![info.width(Length::Fill)]
-                .push(beside)
                 .push(control)
                 .spacing(16)
                 .align_y(Alignment::Center)
@@ -822,11 +927,19 @@ impl Samar {
         if let Some(error) = window.errors.get(key) {
             item = item.push(self.field_error(window, key, error));
         }
-        column![
-            self.focus_frame(item, window.focus == Some(key), 12.0),
-            self.separator(),
-        ]
-        .into()
+        self.card_line(item, window.focus == Some(key), 10.0)
+    }
+
+    /// První věta popisu volby; celý popis je v bublině. Dotyk bubliny nemá, tam je popis celý.
+    fn option_description<'a>(&'a self, description: &str) -> Element<'a, Message> {
+        let muted = self.theme.colors.muted;
+        let description = plain(description);
+        let (sentence, rest) = first_sentence(&description);
+        if rest.is_empty() || self.touch_ui() {
+            return self.small(description, muted);
+        }
+        let sentence = self.small(sentence.to_owned(), muted);
+        self.with_bubble(sentence, description, None)
     }
 
     /// Ovládací prvek podle typu volby; `true` = prvek patří pod název (široký výběr tématu).
@@ -899,13 +1012,7 @@ impl Samar {
                 .padding([4, 10]);
                 let list =
                     self.with_tip(list, format!("{label}: {shown} (kliknutím vybrat jinou)"));
-                // Otevřený seznam nejde zavřít zvenku. Po Esc se proto změní počet prvků před
-                // ním, seznam dostane nový stav a s ním je zase zavřený.
-                let mut slot = row![];
-                for _ in 0..window.menu_epoch % 2 {
-                    slot = slot.push(Space::new());
-                }
-                (slot.push(list).into(), false)
+                (self.menu_slot(window, list), false)
             }
             Kind::Int { min, max } => (self.stepper(window, key, value, min, max), false),
             Kind::Text if key.starts_with("theme.colors.") => {
@@ -1093,34 +1200,52 @@ impl Samar {
         .into()
     }
 
-    /// Stránka skupiny modulů: řádek každého modulu a pod rozbaleným jeho volby.
+    /// Stránka skupiny modulů: každý modul má kartu, u rozbaleného i s volbami. Vypnutý modul
+    /// volby neukazuje, jen když na některou vedl skok (z hledání nebo k neplatné hodnotě).
     fn group_page<'a>(
         &'a self,
         window: &'a SettingsWindow,
         group: ModuleGroup,
         schema: &[Setting],
-        scope: Scope,
         wide: bool,
     ) -> Element<'a, Message> {
-        let mut page = column![];
+        let mut page = column![].spacing(14);
         for manifest in self.modules.manifests().filter(|m| m.group == group) {
-            page = page.push(self.module_row(window, manifest.id, scope, false));
-            if !self.settings_memory.expanded.contains(manifest.id) {
-                continue;
+            let id = manifest.id;
+            let on = self.shown_modules().is_enabled(id);
+            let mut rows = vec![self.module_row(window, id, wide, false)];
+            if self.module_open(window, id, schema) {
+                let indent = |option: Element<'a, Message>| -> Element<'a, Message> {
+                    container(option)
+                        .padding(iced::Padding::ZERO.left(OPTION_INDENT))
+                        .into()
+                };
+                if !on {
+                    rows.push(indent(self.module_off_hint()));
+                }
+                for setting in schema.iter().filter(|s| s.section == id) {
+                    let option = self.option_row(window, setting, &window.scope, wide);
+                    rows.push(indent(self.veiled(on, option)));
+                }
+                for block in BLOCKS.iter().filter(|b| b.section == id) {
+                    rows.push(indent(self.veiled(on, self.block_editor(window, block))));
+                }
             }
-            let mut options = column![];
-            for setting in schema.iter().filter(|s| s.section == manifest.id) {
-                options = options.push(self.option_row(window, setting, scope, wide));
-            }
-            for block in BLOCKS.iter().filter(|b| b.section == manifest.id) {
-                options = options.push(self.block_editor(window, block));
-            }
-            page = page.push(
-                container(self.module_options(manifest.id, options.into()))
-                    .padding(iced::Padding::ZERO.left(OPTION_INDENT)),
-            );
+            page = page.push(self.card_frame(rows, !on));
         }
         page.into()
+    }
+
+    /// Jsou v kartě modulu vidět jeho volby? Rozbalené, a u vypnutého jen po skoku na některou.
+    fn module_open(&self, window: &SettingsWindow, id: &str, schema: &[Setting]) -> bool {
+        let jumped = || {
+            window.focus.is_some_and(|key| {
+                schema.iter().any(|s| s.section == id && s.key == key)
+                    || BLOCKS.iter().any(|b| b.section == id && b.key == key)
+            })
+        };
+        self.settings_memory.expanded.contains(id)
+            && (self.shown_modules().is_enabled(id) || jumped())
     }
 
     /// Seznamová volba: název, popis s ukázkou, víceřádkové pole s TOML a jeho uložení.
@@ -1157,11 +1282,7 @@ impl Samar {
         if let Some(error) = window.errors.get(key) {
             item = item.push(self.label(error.clone(), c.error));
         }
-        column![
-            self.focus_frame(item, window.focus == Some(key), 12.0),
-            self.separator(),
-        ]
-        .into()
+        self.card_line(item, window.focus == Some(key), 12.0)
     }
 
     /// Název seznamové volby; klíč pro ruční úpravu config.toml je v bublině jako u voleb.
@@ -1192,65 +1313,95 @@ impl Samar {
                 )
             }
         };
-        column![
-            container(
-                column![
-                    self.block_name(block),
-                    self.small(block.description.to_owned(), self.theme.colors.muted),
-                    self.with_tip(
-                        self.link_small(&place, true, msg(SettingsMessage::Goto(block.key))),
-                        tip,
-                    ),
-                ]
-                .spacing(3)
-            )
-            .padding([12, 0]),
-            self.separator(),
-        ]
+        container(
+            column![
+                self.block_name(block),
+                self.small(block.description.to_owned(), self.theme.colors.muted),
+                self.with_tip(
+                    self.link_small(&place, true, msg(SettingsMessage::Goto(block.key))),
+                    tip,
+                ),
+            ]
+            .spacing(3),
+        )
+        .padding([12.0, LINE_PAD])
         .into()
     }
 
-    /// Volby modulu; u vypnutého zašedlé s vysvětlením. Měnit jdou i tak, použijí se po zapnutí.
-    fn module_options<'a>(
-        &'a self,
-        id: &str,
-        options: Element<'a, Message>,
-    ) -> Element<'a, Message> {
-        if self.modules.is_enabled(id) {
-            return options;
+    /// Vysvětlení nad volbami vypnutého modulu.
+    fn module_off_hint<'a>(&self) -> Element<'a, Message> {
+        container(self.small(
+            "Zapni modul, aby se volby použily.".to_owned(),
+            self.theme.colors.fg,
+        ))
+        .padding([8.0, LINE_PAD])
+        .into()
+    }
+
+    /// Volba modulu; u vypnutého (`on` = false) zašedlá. Měnit jde i tak, použije se po zapnutí.
+    fn veiled<'a>(&self, on: bool, option: Element<'a, Message>) -> Element<'a, Message> {
+        if on {
+            return option;
         }
         let veil = Color {
             a: 0.55,
             ..style::color(self.theme.colors.bg)
         };
-        column![
-            container(self.small(
-                "Zapni modul, aby se volby použily.".to_owned(),
-                self.theme.colors.fg
-            ))
-            .padding(iced::Padding::ZERO.top(10)),
-            // Závoj jen tlumí barvy, kliky propustí.
-            stack![
-                options,
-                container(Space::new())
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .style(move |_| container::Style {
-                        background: Some(veil.into()),
-                        ..container::Style::default()
-                    }),
-            ],
+        // Závoj jen tlumí barvy, kliky propustí.
+        stack![
+            option,
+            container(Space::new())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(veil.into()),
+                    ..container::Style::default()
+                }),
         ]
         .into()
     }
 
-    /// Řádek modulu: šipka (má-li modul volby), název, jedna věta a přepínač. Klik na název volby
-    /// rozbalí, ve výsledcích hledání (`found`) otevře modul na jeho stránce.
+    /// Čtvereček s ikonou skupiny v hlavičce modulu; u vypnutého modulu bez barvy.
+    fn module_badge<'a>(
+        &self,
+        group: ModuleGroup,
+        on: bool,
+        focused: bool,
+    ) -> Element<'a, Message> {
+        let c = &self.theme.colors;
+        let fill = style::color(match (on, focused) {
+            (false, _) => c.border,
+            // Zvýrazněný řádek má sám barvu výběru.
+            (true, true) => c.surface,
+            (true, false) => c.selection,
+        });
+        container(icons::themed_decor(
+            group_icon(group),
+            self.theme.skin.icons,
+            style::color(if on { c.accent } else { c.muted }),
+            (BADGE / 2.0).round(),
+        ))
+        .center_x(Length::Fixed(BADGE))
+        .center_y(Length::Fixed(BADGE))
+        .style(move |_| container::Style {
+            background: Some(fill.into()),
+            border: iced::Border {
+                radius: style::RADIUS_ROW.into(),
+                ..iced::Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
+    }
+
+    /// Hlavička karty modulu: ikona skupiny, název, jedna věta, šipka (má-li modul volby)
+    /// a vypínač. Klik na ni volby rozbalí, ve výsledcích hledání (`found`) otevře modul na jeho
+    /// stránce.
     fn module_row<'a>(
         &'a self,
         window: &'a SettingsWindow,
         id: &'static str,
-        scope: Scope,
+        wide: bool,
         found: bool,
     ) -> Element<'a, Message> {
         let c = &self.theme.colors;
@@ -1258,15 +1409,17 @@ impl Samar {
         let Some(manifest) = self.modules.manifest(id) else {
             return Space::new().into();
         };
+        let modules = self.shown_modules();
         let name = manifest.name;
-        let on = self.modules.is_enabled(id);
-        let has_settings = self.module_has_settings(id);
+        let on = modules.is_enabled(id);
+        // Vypnutý modul volby neukazuje, není tedy co rozbalit.
+        let has_settings = on && self.module_has_settings(id);
         let expanded = !found && self.settings_memory.expanded.contains(id);
         let description = plain(manifest.description);
         let (sentence, rest) = first_sentence(&description);
         let mut name_font = self.ui_font.font;
-        name_font.weight = iced::font::Weight::Medium;
-        let arrow: Element<'a, Message> = if has_settings || found {
+        name_font.weight = iced::font::Weight::Semibold;
+        let arrow = (has_settings || found).then(|| {
             icons::decor(
                 if expanded {
                     Icon::ChevronDown
@@ -1276,23 +1429,22 @@ impl Samar {
                 style::color(c.muted),
                 size.round(),
             )
-        } else {
-            Space::new().into()
-        };
+        });
         let info = row![
-            container(arrow)
-                .width(Length::Fixed(ARROW_CELL))
-                .padding(iced::Padding::ZERO.top(2)),
+            self.module_badge(manifest.group, on, window.focus == Some(id)),
             column![
                 text(name)
                     .font(name_font)
                     .size(size)
-                    .color(style::color(c.heading)),
+                    .color(style::color(if on { c.heading } else { c.muted })),
                 self.small(sentence.to_owned(), c.muted),
             ]
             .spacing(3)
             .width(Length::Fill),
-        ];
+        ]
+        .push(arrow)
+        .spacing(BADGE_GAP)
+        .align_y(Alignment::Center);
         // Zbytek popisu a závislosti jsou v bublině, řádek zůstane krátký.
         let names = |ids: &[&'static str]| -> String {
             ids.iter()
@@ -1307,7 +1459,7 @@ impl Samar {
         if !manifest.depends.is_empty() {
             details.push(format!("Závisí na: {}.", names(manifest.depends)));
         }
-        let dependents = self.modules.dependents(id);
+        let dependents = modules.dependents(id);
         if !dependents.is_empty() {
             details.push(format!("Potřebují ho: {}.", names(&dependents)));
         }
@@ -1337,11 +1489,14 @@ impl Samar {
             None => self.with_tip(info.width(Length::Fill), details.join(" ")),
         };
         let mut line = row![left].spacing(16).align_y(Alignment::Center);
-        // Zapnutí se zapisuje jen do vaultu: v pohledu „Všechny vaulty“ měnit nejde.
-        let shared_view = scope == Scope::Global;
+        if !on && wide {
+            line = line.push(self.small("Vypnuto – nezobrazuje se a neběží".to_owned(), c.muted));
+        }
+        // Zapnutí se zapisuje jen do vaultu: s volbou „Všechny vaulty“ měnit nejde.
+        let shared_view = window.scope == Scope::Global;
         let mut look = self.switch_style();
         if shared_view {
-            line = line.push(self.scope_badge(Scope::Vault));
+            line = line.push(self.fixed_badge(true));
             look.track_on.a *= 0.4;
             look.glow = None;
         }
@@ -1350,16 +1505,18 @@ impl Samar {
             switch = switch.on_toggle(move |enable| msg(SettingsMessage::Module(id, enable)));
         }
         let tip = if shared_view {
-            "Moduly se zapínají pro každý vault zvlášť; přepni nahoře na „Tento vault“".to_owned()
+            "Moduly se zapínají pro každý vault zvlášť; vyber ho nahoře v nabídce „Platí pro“"
+                .to_owned()
         } else {
             format!("{} modul {name}", if on { "Vypnout" } else { "Zapnout" })
         };
         line = line.push(self.with_tip(switch, tip));
-        column![
-            self.focus_frame(line, window.focus == Some(id), 12.0),
-            self.separator()
-        ]
-        .into()
+        let error = window
+            .errors
+            .get(id)
+            .map(|error| self.small(error.clone(), c.error));
+        let item = column![line].push(error).spacing(6);
+        self.card_line(item, window.focus == Some(id), 12.0)
     }
 
     /// Výsledky hledání po stránkách: nadpis (odkaz na stránku), pod ním moduly, volby a zkratky,
@@ -1367,7 +1524,6 @@ impl Samar {
     fn search_results<'a>(
         &'a self,
         window: &'a SettingsWindow,
-        scope: Scope,
         wide: bool,
     ) -> Element<'a, Message> {
         let c = &self.theme.colors;
@@ -1399,21 +1555,26 @@ impl Samar {
             .padding(0)
             .on_press(msg(SettingsMessage::Section(group.page)))
             .style(move |_, status| style::flat_button(&theme, true, status));
-            let mut rows = column![self.with_tip(heading, format!("Otevřít oddíl {title}"))];
+            let mut part =
+                column![self.with_tip(heading, format!("Otevřít oddíl {title}"))].spacing(6);
             if group.items.is_empty() {
-                rows = rows.push(self.small(page_sentence(group.page).to_owned(), c.muted));
+                part = part.push(self.small(page_sentence(group.page).to_owned(), c.muted));
+            } else {
+                let rows = group
+                    .items
+                    .into_iter()
+                    .filter_map(|(_, hit)| match hit {
+                        Hit::Module(id) => Some(self.module_row(window, id, wide, true)),
+                        Hit::Key(action) => self
+                            .key_row(window, action, &shortcuts)
+                            .map(|line| self.card_line(line, false, 6.0)),
+                        Hit::Block(block) => Some(self.found_block(block)),
+                        Hit::Setting(setting) => Some(self.found_option(window, &setting, wide)),
+                    })
+                    .collect();
+                part = part.push(self.settings_card(None, rows));
             }
-            for (_, hit) in group.items {
-                rows = rows.push(match hit {
-                    Hit::Module(id) => self.module_row(window, id, scope, true),
-                    Hit::Key(action) => container(self.key_row(window, action, &shortcuts))
-                        .padding([4, 0])
-                        .into(),
-                    Hit::Block(block) => self.found_block(block),
-                    Hit::Setting(setting) => self.found_option(window, &setting, scope, wide),
-                });
-            }
-            list = list.push(rows);
+            list = list.push(part);
         }
         list.into()
     }
@@ -1423,10 +1584,9 @@ impl Samar {
         &'a self,
         window: &'a SettingsWindow,
         setting: &Setting,
-        scope: Scope,
         wide: bool,
     ) -> Element<'a, Message> {
-        let option = self.option_row(window, setting, scope, wide);
+        let option = self.option_row(window, setting, &window.scope, wide);
         let Some(module) = self.modules.manifest(setting.section) else {
             return option;
         };
@@ -1438,11 +1598,11 @@ impl Samar {
             ),
             format!("Ukázat volbu mezi volbami modulu {}", module.name),
         );
-        column![
-            container(place).padding(iced::Padding::ZERO.top(8)),
-            self.module_options(module.id, option),
-        ]
-        .into()
+        let on = self.shown_modules().is_enabled(module.id);
+        column![container(place).padding(iced::Padding::ZERO.top(8).left(LINE_PAD))]
+            .push((!on).then(|| self.module_off_hint()))
+            .push(self.veiled(on, option))
+            .into()
     }
 
     /// Živý náhled: ukázková poznámka vykreslená editorem aplikace s aktuálním tématem,
@@ -1489,7 +1649,6 @@ impl Samar {
             self.theme.font.editor,
             self.editor_size()
         );
-        let theme = self.theme.clone();
         container(
             column![
                 self.caption("ŽIVÝ NÁHLED".to_owned()),
@@ -1499,12 +1658,17 @@ impl Samar {
                     .size(style::small_size(size))
                     .color(style::color(c.muted)),
             ]
-            .spacing(10),
+            .spacing(6),
         )
-        .padding([28, 18])
+        .padding(iced::Padding {
+            top: 18.0,
+            right: PAD_X,
+            bottom: 18.0,
+            // Vlevo je posuvník stránky.
+            left: 12.0,
+        })
         .width(Length::Fixed(PREVIEW_WIDTH))
         .height(Length::Fill)
-        .style(move |_| style::side_panel(&theme))
         .into()
     }
 }
@@ -1550,6 +1714,17 @@ mod tests {
         }
         assert_eq!(first_sentence("Jedna. Druhá."), ("Jedna.", "Druhá."));
         assert_eq!(first_sentence("Např. takhle."), ("Např. takhle.", ""));
+    }
+
+    #[test]
+    fn the_dialog_keeps_a_margin_and_small_windows_are_covered_whole() {
+        assert_eq!(dialog_size(Size::new(1920.0, 1080.0)), Some(DIALOG_MAX));
+        assert_eq!(
+            dialog_size(Size::new(1000.0, 700.0)),
+            Some(Size::new(952.0, 652.0))
+        );
+        assert_eq!(dialog_size(Size::new(899.0, 700.0)), None);
+        assert_eq!(dialog_size(Size::new(1280.0, 599.0)), None);
     }
 
     #[test]

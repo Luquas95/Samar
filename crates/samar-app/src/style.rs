@@ -116,6 +116,55 @@ pub fn side_panel(theme: &samar_theme::Theme) -> container::Style {
     }
 }
 
+/// Ztmavení aplikace pod dialogem.
+pub fn scrim() -> container::Style {
+    container::Style {
+        background: Some(
+            Color {
+                a: 0.45,
+                ..Color::BLACK
+            }
+            .into(),
+        ),
+        ..container::Style::default()
+    }
+}
+
+/// Dialog nad ztmavenou aplikací: pozadí tématu, rámeček, zaoblení a stín.
+pub fn dialog(theme: &samar_theme::Theme) -> container::Style {
+    container::Style {
+        background: Some(color(theme.colors.bg).into()),
+        border: Border {
+            color: color(theme.colors.border),
+            width: 1.0,
+            radius: RADIUS_TILE.into(),
+        },
+        shadow: iced::Shadow {
+            color: Color {
+                a: 0.4,
+                ..Color::BLACK
+            },
+            offset: iced::Vector::new(0.0, 8.0),
+            blur_radius: 32.0,
+        },
+        ..container::Style::default()
+    }
+}
+
+/// Karta: plocha `surface` (`muted` = jen pozadí), rámeček a zaoblení.
+pub fn card(theme: &samar_theme::Theme, muted: bool) -> container::Style {
+    let c = &theme.colors;
+    container::Style {
+        background: Some(color(if muted { c.bg } else { c.surface }).into()),
+        border: Border {
+            color: color(c.border),
+            width: 1.0,
+            radius: RADIUS_CONTROL.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
 /// Lišta (taby, stavový řádek, lišta úprav): plocha barvy `bars`, čára dole.
 pub fn bar(theme: &samar_theme::Theme) -> container::Style {
     container::Style {

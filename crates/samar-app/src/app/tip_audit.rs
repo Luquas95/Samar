@@ -247,6 +247,15 @@ fn every_settings_control_has_a_tip_in_every_section() {
         let _ = app.update(Message::Settings(SettingsMessage::Section(page)));
         assert_all_tipped(&app, &format!("Nastavení všech vaultů → {page}"));
     }
+    // Pohled jiného vaultu, než je otevřený.
+    let other = tempfile::tempdir().expect("dočasná složka");
+    let scope = Scope::Other(other.path().to_owned());
+    let _ = app.update(Message::Settings(SettingsMessage::Scope(scope.clone())));
+    for page in app.nav_order() {
+        let _ = app.update(Message::Settings(SettingsMessage::Section(page)));
+        assert_all_tipped(&app, &format!("Nastavení jiného vaultu → {page}"));
+    }
+    assert_eq!(app.settings.as_ref().map(|w| w.scope.clone()), Some(scope));
     for query in ["barva", "graf", "hledat", "podle složky", "nic takového"] {
         let _ = app.update(Message::Settings(SettingsMessage::Search(query.into())));
         assert_all_tipped(&app, &format!("hledání „{query}“ v Nastavení"));

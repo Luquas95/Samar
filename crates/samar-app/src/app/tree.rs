@@ -232,8 +232,11 @@ impl Samar {
             self.editor.request_focus();
             return Task::none();
         }
-        if let Prompt::ConfirmModuleOff { id, .. } = prompt {
-            self.confirm_module_off(id);
+        if let Prompt::ConfirmModuleOff { id, vault, .. } = prompt {
+            match vault {
+                Some(vault) => self.confirm_other_module_off(id, &vault),
+                None => self.confirm_module_off(id),
+            }
             if self.settings.is_none() {
                 self.editor.request_focus();
             }

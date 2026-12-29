@@ -456,6 +456,8 @@ impl Samar {
             self.notice = Some(warnings.join(" "));
         }
         self.apply_modules();
+        // Jiný vault nebo změněné nastavení: platné připojení se zjistí znovu.
+        let _ = self.sync_refresh();
     }
 
     /// Promítne zapnuté moduly do editorů (vykreslované bloky) a pravého panelu.
@@ -500,23 +502,35 @@ impl Samar {
         match self.modules.set_enabled(toggle.id, toggle.enable, false) {
             Toggle::Done(changed) => self.modules_changed(&changed),
             Toggle::NeedsConfirmation(dependents) => {
-                let name = |id: &str| {
-                    self.modules
-                        .manifest(id)
-                        .map_or_else(|| id.to_owned(), |m| m.name.to_owned())
-                };
-                let prompt = super::Prompt::ConfirmModuleOff {
-                    id: toggle.id,
-                    name: name(toggle.id),
-                    dependents: dependents.into_iter().map(name).collect(),
-                };
-                self.prompt = Some(prompt);
-                // Stará stavová hláška do dialogu nepatří (stejně jako u ostatních dialogů).
-                self.notice = None;
-                self.editor.set_suspended(true);
+                self.ask_module_off(toggle.id, dependents, None);
             }
             Toggle::Unknown => {}
         }
+    }
+
+    /// Zeptá se na vypnutí modulu `id` i se závislými `dependents`; `vault` = jiný vault zvolený
+    /// v Nastavení, `None` = běžící aplikace.
+    pub(super) fn ask_module_off(
+        &mut self,
+        id: &'static str,
+        dependents: Vec<&'static str>,
+        vault: Option<std::path::PathBuf>,
+    ) {
+        let name = |id: &str| {
+            self.modules
+                .manifest(id)
+                .map_or_else(|| id.to_owned(), |m| m.name.to_owned())
+        };
+        let prompt = super::Prompt::ConfirmModuleOff {
+            id,
+            name: name(id),
+            dependents: dependents.into_iter().map(name).collect(),
+            vault,
+        };
+        self.prompt = Some(prompt);
+        // Stará stavová hláška do dialogu nepatří (stejně jako u ostatních dialogů).
+        self.notice = None;
+        self.editor.set_suspended(true);
     }
 
     /// Potvrzené vypnutí modulu `id` i se zapnutými moduly, které na něm závisí.
@@ -638,6 +652,7 @@ mod tests {
             id: TASKS,
             name: "Úkoly".into(),
             dependents: vec!["Pohledy na úkoly".into(), "Čas".into()],
+            vault: None,
         };
         assert_eq!(app.prompt.as_ref(), Some(&confirm));
         assert!(app.module_on(TASKS) && app.module_on(TASK_VIEWS) && app.module_on(TIME));

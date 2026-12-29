@@ -65,6 +65,7 @@ mod shifted;
 pub(crate) mod sidebar;
 mod spell;
 mod sync;
+mod sync_connections;
 mod table;
 mod task_dialog;
 mod tasks;
@@ -486,6 +487,8 @@ pub(crate) enum Prompt {
         id: &'static str,
         name: String,
         dependents: Vec<String>,
+        /// Jiný vault zvolený v Nastavení; `None` = otevřený.
+        vault: Option<PathBuf>,
     },
     /// Hledat a nahradit ve vaultu (dotaz, náhrada, volby).
     VaultReplace(vault_replace::VaultReplace),
@@ -1669,6 +1672,8 @@ impl Samar {
                 Some("Rozpracovanou poznámku nejde uložit, vyřeš to ve stavovém řádku.".into());
             return Task::none();
         }
+        // Rozepsané volby Nastavení patří tomu, pro co byly psané, ne novému vaultu.
+        self.flush_drafts(None);
         match Workspace::open_with(path, self.global_config.clone()) {
             Ok(workspace) => {
                 let root = workspace.vault().root().to_owned();
@@ -1721,6 +1726,7 @@ impl Samar {
                 self.load_keymap();
                 self.load_bars();
                 self.load_modules();
+                self.settings_vault_opened();
                 self.tasks = tasks::Tasks::default();
                 self.load_tasks();
                 self.calendar = daily::Calendar::default();
@@ -2078,6 +2084,30 @@ impl Samar {
         self.refresh_panel();
     }
 
+    /// Odebere vault ze seznamu naposledy otevřených. Soubory vaultu ani jeho připojení WebDAV
+    /// se nemění. Otevřený vault odebrat nejde.
+    // Volá ho obrazovka Nastavení → Vaulty (navazující práce).
+    #[allow(dead_code)]
+    pub(crate) fn forget_vault(&mut self, path: &Path) -> Result<(), String> {
+        let real = samar_core::sync_connections::real_vault_path(path);
+        if self
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.vault().root() == real)
+        {
+            return Err("Vault je otevřený. Nejdřív otevři jiný, pak ho půjde odebrat.".to_owned());
+        }
+        let before = self.recent.clone();
+        self.recent.remove(path);
+        if let Some(file) = &self.recent_path
+            && let Err(error) = self.recent.save(file)
+        {
+            self.recent = before;
+            return Err(error.to_string());
+        }
+        Ok(())
+    }
+
     fn save_recent(&mut self) {
         if let Some(path) = &self.recent_path
             && let Err(error) = self.recent.save(path)
@@ -2182,7 +2212,8 @@ impl Samar {
             .into()
         });
         let overlay = overlay.or_else(|| self.closing_view());
-        // Nastavení zakryje celé okno (#306); dialogy a nabídky jsou nad ním.
+        // Nastavení je dialog nad ztmavenou aplikací, v malém okně ji zakryje celou (#306);
+        // ostatní dialogy a nabídky jsou nad ním.
         let settings = self
             .settings
             .as_ref()
@@ -2364,6 +2395,28 @@ pub(crate) mod tests {
         // je zapnou samy).
         app.look.reduce_system = true;
         app
+    }
+
+    #[test]
+    fn a_vault_can_be_forgotten_unless_it_is_open() {
+        let (open, other) = (vault_dir(&[("a.md", "A")]), vault_dir(&[("b.md", "B")]));
+        let state = tempfile::tempdir().unwrap();
+        let mut app = app();
+        app.recent_path = Some(state.path().join("recent-vaults.toml"));
+        let _ = app.update(Message::OpenVault(other.path().to_owned()));
+        let _ = app.update(Message::OpenVault(open.path().to_owned()));
+        assert_eq!(app.recent.paths().len(), 2);
+        assert!(
+            app.forget_vault(open.path())
+                .unwrap_err()
+                .contains("otevřený")
+        );
+        app.forget_vault(other.path()).unwrap();
+        let open_root = fs::canonicalize(open.path()).unwrap();
+        assert_eq!(app.recent.paths(), [open_root.as_path()]);
+        let saved = RecentVaults::load(app.recent_path.as_deref().unwrap()).unwrap();
+        assert_eq!(saved.paths(), [open_root.as_path()]);
+        assert!(other.path().join("b.md").exists(), "soubory zůstanou");
     }
 
     fn type_text(app: &mut Samar, text: &str) {

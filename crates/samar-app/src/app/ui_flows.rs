@@ -262,9 +262,9 @@ fn palette_search_and_a_setting_written_to_config() {
     click(&mut app, "Nastavení");
     assert!(app.settings.is_some());
 
-    // Navigace i odchod jsou vidět i se skrytým levým panelem.
+    // Navigace je vidět i se skrytým levým panelem.
     assert!(!app.side_panel_shown(super::Area::LeftPanel));
-    assert!(shows(&app, "Soubory a vault") && shows(&app, "‹ Zpět do poznámek"));
+    assert!(shows(&app, "Soubory a vault"));
 
     // Klik na název modulu rozbalí jeho volby; přepínač volby (vpravo v jejím řádku) se zapíše
     // do konfigurace vaultu.
@@ -275,12 +275,8 @@ fn palette_search_and_a_setting_written_to_config() {
     with_ui(&mut app, |ui| {
         let found = ui.find(text(description)).expect("popis volby v Nastavení");
         let bounds = found.visible_bounds().expect("viditelný popis");
-        // Sloupec voleb (i s okraji 32 px) začíná za navigací a je nejvýš 820 px široký; volby
-        // modulu jsou zleva odsazené. Přepínač je u pravého okraje obsahu, svisle
-        // uprostřed řádku.
-        let nav = bounds.x - 32.0 - super::settings_view::OPTION_INDENT;
-        let right = nav + (WINDOW.width - nav).min(820.0) - 32.0;
-        ui.point_at(Point::new(right - 17.0, bounds.y + 2.0));
+        // Přepínač je u pravého okraje karty, svisle uprostřed řádku.
+        ui.point_at(Point::new(controls_right() - 17.0, bounds.y + 2.0));
         let _ = ui.simulate(iced_test::simulator::click());
     });
     let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap_or_default();
@@ -362,6 +358,24 @@ fn ufo_illustrations_never_hide_content_in_a_small_window() {
             assert!(target.visible_bounds().is_some(), "{label:?} v {size:?}");
         }
     }
+}
+
+/// Pravý okraj ovládacích prvků voleb v dialogu Nastavení uprostřed okna.
+fn controls_right() -> f32 {
+    let dialog = super::settings_view::dialog_size(WINDOW).expect("dialog");
+    // Uvnitř rámečku dialogu (1 px).
+    f32::midpoint(WINDOW.width, dialog.width) - 1.0 - super::settings_view::CONTROL_INSET
+}
+
+/// Klik na křížek v hlavičce Nastavení (první řádek, vpravo nahoře v dialogu).
+fn click_close(app: &mut Samar) {
+    let dialog = super::settings_view::dialog_size(WINDOW).expect("dialog");
+    let right = f32::midpoint(WINDOW.width, dialog.width);
+    let top = (WINDOW.height - dialog.height) / 2.0;
+    with_ui(app, |ui| {
+        ui.point_at(Point::new(right - 28.0 - 14.0, top + 18.0 + 20.0));
+        let _ = ui.simulate(iced_test::simulator::click());
+    });
 }
 
 /// Vault s otevřeným Nastavením v oddílu `section` (#306).
@@ -470,7 +484,11 @@ fn a_module_group_switches_its_modules_and_counts_them() {
     )));
     assert!(!app.module_on(super::modules::GRAPH));
     assert!(shows(&app, &format!("{}/{total}", total - 1)));
-    // Volby vypnutého modulu zůstanou vidět s vysvětlením.
+    // Vypnutý modul má kartu bez voleb.
+    assert!(!shows(&app, "Popisky uzlů") && !shows(&app, hint));
+    assert!(shows(&app, "Vypnuto – nezobrazuje se a neběží"));
+    // Skok z hledání volbu ukáže i s vysvětlením.
+    let _ = app.update(Message::Settings(SettingsMessage::Goto("graph.labels")));
     assert!(shows(&app, "Popisky uzlů") && shows(&app, hint));
 }
 
@@ -503,11 +521,29 @@ fn every_module_has_its_row_on_exactly_one_page() {
 }
 
 #[test]
-fn settings_can_be_left_by_mouse_even_with_the_left_panel_hidden() {
+fn settings_are_closed_by_the_cross_and_not_by_a_click_beside_the_dialog() {
     let (_dir, mut app) = settings_in("general");
     let _ = app.update(Message::ToggleSidePanel(super::Area::LeftPanel));
     assert!(!app.side_panel_shown(super::Area::LeftPanel));
-    click(&mut app, "‹ Zpět do poznámek");
+    // Klik do ztmavené aplikace nic neudělá ani s ní, ani s Nastavením.
+    let tab = app
+        .workspace
+        .as_ref()
+        .and_then(|ws| ws.tabs().active_path().map(str::to_owned));
+    for at in [Point::new(5.0, 5.0), Point::new(40.0, 450.0)] {
+        with_ui(&mut app, |ui| {
+            ui.point_at(at);
+            let _ = ui.simulate(iced_test::simulator::click());
+        });
+    }
+    assert!(app.settings.is_some() && app.overlay.is_none());
+    let after = app
+        .workspace
+        .as_ref()
+        .and_then(|ws| ws.tabs().active_path());
+    assert_eq!(after, tab.as_deref());
+    assert!(!app.side_panel_shown(super::Area::LeftPanel));
+    click_close(&mut app);
     assert!(app.settings.is_none());
     // Panel zůstal, jak byl.
     assert!(!app.side_panel_shown(super::Area::LeftPanel));
@@ -658,12 +694,8 @@ fn escape_really_closes_an_open_choice_list() {
     let (_dir, mut app) = settings_in("files");
     let mut live = Live::new();
     let label = live.visible(&app, "Nové poznámky").expect("volba");
-    // Rozbalovací seznam je u pravého okraje sloupce (nejvýš 820 px s okraji 32 px).
-    let left = label.x - 32.0;
-    let at = Point::new(
-        left + (WINDOW.width - left).min(820.0) - 32.0 - 12.0,
-        label.y + 20.0,
-    );
+    // Rozbalovací seznam je u pravého okraje karty.
+    let at = Point::new(controls_right() - 12.0, label.y + 20.0);
     let menu = |messages: &[Message]| {
         messages.iter().find_map(|message| match message {
             Message::Settings(SettingsMessage::Menu(open)) => Some(*open),
@@ -794,9 +826,9 @@ fn a_narrow_window_goes_back_step_by_step() {
         let mut ui = Simulator::with_size(Settings::default(), size, app.view());
         ui.find(text(label)).is_ok()
     };
-    assert!(sees(&app, "‹ Oddíly") && !sees(&app, "‹ Zpět do poznámek"));
+    assert!(sees(&app, "‹ Oddíly") && !sees(&app, "APLIKACE"));
     press(&mut app, ESCAPE, false, false);
-    assert!(sees(&app, "‹ Zpět do poznámek") && !sees(&app, "‹ Oddíly"));
+    assert!(sees(&app, "APLIKACE") && !sees(&app, "‹ Oddíly"));
     press(&mut app, ESCAPE, false, false);
     assert!(app.settings.is_none());
 }
