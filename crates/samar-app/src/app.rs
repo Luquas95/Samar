@@ -201,6 +201,10 @@ pub(crate) enum Message {
     PromptInput(String),
     PromptSubmit,
     PromptCancel,
+    /// „Zkusit znovu“ v dotazu na zamčenou klíčenku.
+    PromptRetry,
+    /// Zkopíruje cestu do schránky.
+    CopyPath(String),
     SetIcon(String, Option<String>),
     SetColor(String, Option<String>),
     /// Stisk levého tlačítka na řádku stromu: začátek tažení nebo kliknutí.
@@ -505,6 +509,8 @@ pub(crate) enum Prompt {
     /// Klíčenka není dostupná: smí se heslo připojení vaultu uložit čitelně do `sync.toml`?
     PlainPassword {
         path: PathBuf,
+        /// Klíčenka je jen zamčená: hlavní akce je zkusit to znovu.
+        locked: bool,
     },
     /// Rozepsané údaje v Nastavení, které by akce `next` zahodila.
     UnsavedSettings {
@@ -515,21 +521,40 @@ pub(crate) enum Prompt {
     VaultReplace(vault_replace::VaultReplace),
 }
 
+/// Co udělá Enter v dotazu s tlačítky.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PromptEnter {
+    Confirm,
+    Cancel,
+    /// Zkusí znovu klíčenku.
+    Retry,
+}
+
 impl Prompt {
-    /// Co udělá Enter v dotazu s tlačítky: `true` = potvrdí, `false` = zruší. Nevratnou akci
-    /// (čitelné heslo, zavření bez uložení, mazání při synchronizaci) Enter nikdy nepotvrdí.
-    /// `None` = dialog s vlastním ovládáním.
-    pub(crate) fn enter(&self) -> Option<bool> {
+    /// Co udělá Enter v dotazu s tlačítky. Nevratnou akci (mazání bez koše i při synchronizaci,
+    /// odpojení se smazáním uložených hesel, čitelné heslo, zavření bez uložení) Enter nikdy
+    /// nepotvrdí. `direct` = maže se bez koše. `None` = dialog s vlastním ovládáním.
+    fn enter(&self, direct: bool) -> Option<PromptEnter> {
+        let confirm_if = |safe: bool| {
+            Some(if safe {
+                PromptEnter::Confirm
+            } else {
+                PromptEnter::Cancel
+            })
+        };
         match self {
-            Self::ConfirmTrash { .. }
-            | Self::ConfirmBulk { .. }
+            // Hromadné operace jde vrátit, i smazaný zdroj sloučení.
+            Self::ConfirmBulk { .. }
             | Self::ConfirmModuleOff { .. }
             | Self::ConfirmForgetVault { .. }
-            | Self::ConfirmDisconnect { .. }
             | Self::UnsavedSettings { .. }
-            | Self::Rescue { .. } => Some(true),
-            Self::ConfirmSync { first, deletes, .. } => Some(*first && deletes.is_empty()),
-            Self::PlainPassword { .. } | Self::ConfirmClose => Some(false),
+            | Self::Rescue { .. } => confirm_if(true),
+            Self::ConfirmTrash { .. } => confirm_if(!direct),
+            Self::ConfirmSync { first, deletes, .. } => confirm_if(*first && deletes.is_empty()),
+            Self::PlainPassword { locked: true, .. } => Some(PromptEnter::Retry),
+            Self::PlainPassword { .. } | Self::ConfirmDisconnect { .. } | Self::ConfirmClose => {
+                confirm_if(false)
+            }
             Self::NewNote { .. }
             | Self::NewFolder { .. }
             | Self::Rename { .. }
@@ -1314,11 +1339,24 @@ impl Samar {
                 // Dotaz nad Nastavením skončil: fokus se vrátí na prvek, ze kterého vznikl.
                 return Task::batch([task, self.settings_effects()]);
             }
+            Message::CopyPath(path) => {
+                self.inform(format!("Cesta zkopírována: {path}"));
+                return iced::clipboard::write(path);
+            }
+            Message::PromptRetry => {
+                if let Some(Prompt::PlainPassword { path, .. }) = self
+                    .prompt
+                    .take_if(|prompt| matches!(prompt, Prompt::PlainPassword { .. }))
+                {
+                    self.save_consented(&path, false);
+                }
+                return self.settings_effects();
+            }
             Message::PromptCancel => {
                 if let Some(prompt) = self.prompt.take() {
                     if let Prompt::ConfirmSync { deletes, .. } = prompt {
                         self.sync_decline(deletes);
-                    } else if let Prompt::PlainPassword { path } = &prompt {
+                    } else if let Prompt::PlainPassword { path, .. } = &prompt {
                         self.decline_plain_password(path);
                     }
                     // Pod dialogem může být Nastavení (vypnutí modulu): klávesy pak patří jemu.
@@ -1946,12 +1984,12 @@ impl Samar {
             Key::Named(Named::Enter)
                 if !handled
                     && self.overlay.is_none()
-                    && let Some(confirms) = self.prompt.as_ref().and_then(Prompt::enter) =>
+                    && let Some(enter) = self.prompt_enter() =>
             {
-                Some(if confirms {
-                    Message::PromptSubmit
-                } else {
-                    Message::PromptCancel
+                Some(match enter {
+                    PromptEnter::Confirm => Message::PromptSubmit,
+                    PromptEnter::Cancel => Message::PromptCancel,
+                    PromptEnter::Retry => Message::PromptRetry,
                 })
             }
             // Šipky v Nastavení přepínají oddíly navigace (#306).

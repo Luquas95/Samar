@@ -478,15 +478,17 @@ impl Samar {
         }
     }
 
-    /// Převezme přečtený token; čekající bloky se spočítají znovu.
-    pub(super) fn jira_token_poll(&mut self) {
+    /// Převezme přečtený token; čekající bloky se spočítají znovu. `true` = právě přišel.
+    pub(super) fn jira_token_poll(&mut self) -> bool {
         let state = self.integ.jira.get_mut();
         if let JiraToken::Reading(run) = &state.keyring_token
             && let Some(token) = run.take()
         {
             state.keyring_token = JiraToken::Read(token);
             self.scripts.forget_language("jira");
+            return true;
         }
+        false
     }
 
     /// Po změně konfigurace se token z klíčenky přečte znovu. Blok, který na něj zrovna čeká,

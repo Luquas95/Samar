@@ -165,6 +165,12 @@ pub fn card(theme: &samar_theme::Theme, muted: bool) -> container::Style {
     }
 }
 
+/// Obrys vzorku barvy na kartě Nastavení: bez něj by vzorek podobný kartě nebyl vidět. Proti ní
+/// má kontrast aspoň 3 : 1 (WCAG 1.4.11).
+pub fn swatch_outline(colors: &samar_theme::Colors) -> Rgba {
+    samar_theme::ensure_contrast(colors.border, colors.surface, 3.0)
+}
+
 /// Lišta (taby, stavový řádek, lišta úprav): plocha barvy `bars`, čára dole.
 pub fn bar(theme: &samar_theme::Theme) -> container::Style {
     container::Style {
@@ -416,6 +422,19 @@ mod tests {
         );
         assert!(samar_theme::contrast_ratio(rgba, light.colors.bg) >= samar_theme::MIN_CONTRAST);
         assert!((keyword.a - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn color_swatches_have_a_visible_outline_in_every_preset() {
+        for (name, _) in samar_theme::PRESETS {
+            let c = samar_theme::preset_colors(name).unwrap();
+            // Vybraný vzorek má obrys barvy nadpisů.
+            for outline in [swatch_outline(&c), c.heading] {
+                let ratio = samar_theme::contrast_ratio(outline, c.surface);
+                assert!(ratio >= 3.0, "{name}: {outline} má jen {ratio:.2} : 1");
+                assert_eq!(outline.a, 255, "{name}");
+            }
+        }
     }
 
     /// Text na řádku s kurzorem (Live Preview ukazuje zdroj) má v každé předvolbě proti pozadí

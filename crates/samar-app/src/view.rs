@@ -6,7 +6,7 @@ use iced::widget::{
 use iced::{Background, Color, Element, Length};
 use samar_core::{Conflict, TreeEntry};
 
-use crate::app::{Area, IndexStatus, MenuItem, Message, Prompt, Samar, keys, tree};
+use crate::app::{Area, IndexStatus, MenuItem, Message, Prompt, PromptEnter, Samar, keys, tree};
 use crate::editor_view;
 use crate::editor_view::EditorState;
 use crate::icons::{self, Icon};
@@ -547,18 +547,15 @@ impl Samar {
                     )
                 };
                 let confirm = (confirm.0, confirm.1, Message::PromptSubmit);
-                // Mazání Enter nepotvrdí: hlavní tlačítko je pak „Zrušit“.
-                body = body.push(self.prompt_buttons(if prompt.enter() == Some(true) {
-                    [confirm, CANCEL]
-                } else {
-                    [CANCEL, confirm]
-                }));
+                body = body.push(self.confirm_buttons(confirm));
             }
             Prompt::ConfirmTrash { path, unlisted } => {
                 if self.deletes_directly() {
-                    body = body.push(self.label(format!("Smazat „{path}“?"), colors.warning));
+                    body =
+                        body.push(self.label(format!("Smazat „{path}“ natrvalo?"), colors.warning));
                     body = body.push(self.label(
-                        "Koš Samaru se nepoužije, smazané odloží jen server, pokud to umí.",
+                        "Položka zmizí natrvalo, bez koše a bez „Zpět“. Vrátit ji může jen \
+                         server, pokud má vlastní koš.",
                         colors.warning,
                     ));
                 } else {
@@ -574,11 +571,11 @@ impl Samar {
                         colors.warning,
                     ));
                 }
-                body =
-                    body.push(self.prompt_buttons([
-                        ("Smazat", "Smazat položku", Message::PromptSubmit),
-                        CANCEL,
-                    ]));
+                body = body.push(self.confirm_buttons((
+                    "Smazat",
+                    "Smazat položku",
+                    Message::PromptSubmit,
+                )));
             }
             Prompt::ConfirmModuleOff {
                 name, dependents, ..
@@ -598,6 +595,32 @@ impl Samar {
                         Message::PromptSubmit,
                     ),
                     CANCEL,
+                ]));
+            }
+            Prompt::PlainPassword { locked: true, .. } => {
+                body = body.push(self.label("Systémová klíčenka je zamčená", colors.heading));
+                body = body.push(self.label(
+                    "Heslo se do ní uloží, až ji odemkneš. Jinak ho jde uložit jen čitelně do \
+                     souboru sync.toml ve složce s nastavením aplikace (ne do vaultu); přečte ho \
+                     každý, kdo se k souboru dostane.",
+                    colors.fg,
+                ));
+                body = body.push(self.prompt_buttons([
+                    (
+                        "Zkusit znovu",
+                        "Odemknout klíčenku a uložit heslo do ní",
+                        Message::PromptRetry,
+                    ),
+                    (
+                        "Uložit čitelně do souboru",
+                        "Uložit připojení i s čitelným heslem do sync.toml",
+                        Message::PromptSubmit,
+                    ),
+                    (
+                        "Neukládat",
+                        "Vrátit se k formuláři; nic se neuloží (Esc)",
+                        Message::PromptCancel,
+                    ),
                 ]));
             }
             Prompt::PlainPassword { .. } => {
@@ -643,9 +666,8 @@ impl Samar {
                 if let Some((question, detail, confirm)) = Self::vault_question(prompt) {
                     body = body.push(self.label(question, colors.fg));
                     body = body.push(self.label(detail, colors.muted));
-                    body = body.push(
-                        self.prompt_buttons([(confirm, detail, Message::PromptSubmit), CANCEL]),
-                    );
+                    body =
+                        body.push(self.confirm_buttons((confirm, detail, Message::PromptSubmit)));
                 }
             }
             Prompt::VaultReplace(state) => body = body.push(self.vault_replace_view(state)),
@@ -704,8 +726,18 @@ impl Samar {
         self.modal(body, width, Message::PromptCancel)
     }
 
+    /// Potvrzení a „Zrušit“ otevřeného dotazu. Nevratnou akci Enter nepotvrdí
+    /// ([`Samar::prompt_enter`]): hlavní tlačítko je pak „Zrušit“.
+    fn confirm_buttons<'a>(&'a self, confirm: PromptButton<'a>) -> Element<'a, Message> {
+        self.prompt_buttons(if self.prompt_enter() == Some(PromptEnter::Confirm) {
+            [confirm, CANCEL]
+        } else {
+            [CANCEL, confirm]
+        })
+    }
+
     /// Řada tlačítek dotazu, všude stejná: první je zvýrazněné a spustí ho i Enter
-    /// ([`Prompt::enter`]), mezi nimi se chodí tabulátorem a šipkami.
+    /// ([`Samar::prompt_enter`]), mezi nimi se chodí tabulátorem a šipkami.
     fn prompt_buttons<'a, const N: usize>(
         &'a self,
         buttons: [PromptButton<'a>; N],

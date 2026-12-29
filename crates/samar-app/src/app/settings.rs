@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use iced::widget::{Space, button, column, container, row, text, text_input};
-use iced::{Element, Length, Task};
+use iced::{Alignment, Element, Length, Task};
 use samar_core::settings::{
     Kind, Layers, Setting, Source, Value, lookup, read_table, validate, write_value,
 };
@@ -2442,19 +2442,13 @@ impl Samar {
         .spacing(6);
         if let Some(workspace) = &self.workspace {
             let (global, vault) = workspace.config_files();
-            body = body.push(self.label(
-                format!("Nastavení vaultu: {}", vault.display()),
-                colors.muted,
-            ));
+            body = body.push(self.about_path("Nastavení vaultu", &vault));
             if let Some(global) = global {
-                body = body.push(self.label(
-                    format!("Globální nastavení: {}", global.display()),
-                    colors.muted,
-                ));
+                body = body.push(self.about_path("Globální nastavení", global));
             }
         }
         if let Some(theme) = &self.theme_path {
-            body = body.push(self.label(format!("Motiv: {}", theme.display()), colors.muted));
+            body = body.push(self.about_path("Motiv", theme));
         }
         body = body.push(self.stop_link(
             stop_id("help", ABOUT),
@@ -2464,6 +2458,29 @@ impl Samar {
             keys::tip(&self.keymap, "Otevřít uživatelskou příručku", "user-guide"),
         ));
         body.into()
+    }
+
+    /// Řádek s cestou: ukazuje ji zkrácenou, celá je v bublině a zkopíruje se odkazem.
+    fn about_path<'a>(&'a self, name: &'static str, path: &Path) -> Element<'a, Message> {
+        let full = path.display().to_string();
+        let shown = self.label(
+            format!("{name}: {}", crate::view::tilde(path)),
+            self.theme.colors.muted,
+        );
+        row![
+            self.with_bubble(shown, full.clone(), None),
+            self.stop_link(
+                stop_id("copy", name),
+                "Kopírovat cestu",
+                true,
+                Message::CopyPath(full),
+                "Zkopírovat celou cestu do schránky".to_owned(),
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .wrap()
+        .into()
     }
 
     /// Akce dostupné v editoru zkratek po pojmenovaných skupinách: nejdřív akce jádra
@@ -2632,7 +2649,7 @@ impl Samar {
             container(reset).width(Length::Fixed(KEY_LINK_WIDTH)),
         ]
         .spacing(10)
-        .align_y(iced::Alignment::Center);
+        .align_y(Alignment::Center);
         let mut item = column![line].spacing(4);
         if window.scope == Scope::Global
             && let Some(own) = in_vault
@@ -2794,20 +2811,33 @@ impl Samar {
             // Zamčený výběr žádný motiv neoznačí: společný vzhled není.
             let active = !locked && *value == Value::Text((*name).to_owned());
             let mut strip = row![].spacing(0);
-            for color in swatch_colors(name) {
+            let colors = swatch_colors(name);
+            let last = colors.len().saturating_sub(1);
+            for (index, color) in colors.into_iter().enumerate() {
+                // Krajní barvy jsou zaoblené, aby nepřekryly rohy obrysu.
+                let inner = style::RADIUS_ROW - 1.0;
+                let (left, right) = (
+                    if index == 0 { inner } else { 0.0 },
+                    if index == last { inner } else { 0.0 },
+                );
                 strip = strip.push(
                     container(Space::new())
                         .width(Length::Fixed(16.0))
                         .height(Length::Fixed(22.0))
                         .style(move |_| container::Style {
                             background: Some(style::color(color).into()),
+                            border: iced::Border {
+                                radius: iced::border::left(left).right(right),
+                                ..iced::Border::default()
+                            },
                             ..container::Style::default()
                         }),
                 );
             }
-            let border = style::color(self.theme.colors.border);
+            let border = style::color(style::swatch_outline(&self.theme.colors));
+            // Obrys má kolem barev vlastní místo, jinak by ho zakryly.
             let swatch = container(strip)
-                .clip(true)
+                .padding(1)
                 .style(move |_| container::Style {
                     border: iced::Border {
                         color: border,

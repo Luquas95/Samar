@@ -106,6 +106,11 @@ impl SecretState {
         }
     }
 
+    /// Nejde to zjistit, protože je klíčenka zamčená?
+    pub(super) fn locked(&self) -> bool {
+        matches!(self, Self::Unknown(error) if secrets::is_locked(error))
+    }
+
     /// Popis stavu pro kartu vaultu.
     pub(super) fn text(&self) -> String {
         match self {
@@ -130,6 +135,7 @@ impl SecretState {
         match self {
             Self::Checking(_) => "zjišťuji, jestli je uložené…",
             Self::Saved | Self::Plain => "uložené, ponech prázdné",
+            Self::Unknown(_) if self.locked() => "nejde zjistit, klíčenka je zamčená",
             Self::Missing | Self::Unknown(_) => "",
         }
     }
@@ -159,6 +165,8 @@ pub(crate) struct Keyring {
     check: Option<Background<HashMap<String, SecretState>>>,
     /// Během kontroly se něco změnilo: její výsledek neplatí a zkontroluje se to znovu.
     check_again: bool,
+    /// Uživatel chce klíčenku odemknout: příští kontrola o to požádá.
+    pub(super) unlock: bool,
     options: Vec<OptionSave>,
     pub(super) disconnects: Vec<Disconnect>,
     /// Zavření aplikace čeká na dokončení zápisu.
@@ -183,8 +191,10 @@ impl Samar {
     /// Převezme, co klíčenka mezitím dokončila.
     pub(super) fn keyring_poll(&mut self) -> Task<Message> {
         self.check_poll();
-        self.option_saves_poll();
-        self.jira_token_poll();
+        // Klíčenku mohla odemknout i práce s jiným heslem.
+        if self.option_saves_poll() | self.jira_token_poll() {
+            self.refresh_shown_vaults();
+        }
         let mut task = Task::none();
         if let Some(done) = self.sync_save_poll() {
             task = self.vault_saved(done);
@@ -216,7 +226,8 @@ impl Samar {
         }
     }
 
-    /// Zjistí na pozadí, která hesla ukázaná na stránce Vaulty jsou uložená.
+    /// Zjistí na pozadí, která hesla ukázaná na stránce Vaulty jsou uložená. O odemčení zamčené
+    /// klíčenky žádá, jen když o to uživatel stojí ([`Keyring::unlock`]), a nejvýš jednou.
     pub(super) fn check_secrets(&mut self) {
         if self.keyring.check.is_some() {
             self.keyring.check_again = true;
@@ -237,11 +248,18 @@ impl Samar {
             return;
         }
         let asked = keys.clone();
+        let unlock = std::mem::take(&mut self.keyring.unlock);
         let run = Background::start("samar-keyring-check", move || {
+            let mut locked = !unlock && secrets::default_locked() == Some(true);
             asked
                 .into_iter()
                 .map(|key| {
-                    let state = SecretState::look(&key);
+                    let state = if locked {
+                        SecretState::Unknown(secrets::LOCKED.to_owned())
+                    } else {
+                        SecretState::look(&key)
+                    };
+                    locked |= state.locked();
                     (key, state)
                 })
                 .collect()
@@ -327,9 +345,10 @@ impl Samar {
     }
 
     /// Klíčenka odpověděla na tajnou volbu: uložené heslo zmizí z globálního `config.toml`,
-    /// nepřevzaté do něj zapíše (ADR 0047).
-    fn option_saves_poll(&mut self) {
+    /// nepřevzaté do něj zapíše (ADR 0047). `true` = něco se dokončilo.
+    fn option_saves_poll(&mut self) -> bool {
         let mut index = 0;
+        let mut done = false;
         while index < self.keyring.options.len() {
             let Some(result) = self.keyring.options[index].run.take() else {
                 index += 1;
@@ -337,7 +356,9 @@ impl Samar {
             };
             let OptionSave { key, secret, .. } = self.keyring.options.remove(index);
             self.option_saved(key, secret, result);
+            done = true;
         }
+        done
     }
 
     fn option_saved(

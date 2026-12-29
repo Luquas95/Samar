@@ -187,12 +187,18 @@ fn deleting_directly_has_its_own_texts_and_no_undo() {
         let _ = app.update(Message::ContextMenu(path.into()));
         assert!(!shows(&app, "Smazat (do koše) (Delete)"));
         click(&mut app, "Smazat (Delete)");
-        assert!(shows(&app, &format!("Smazat „{path}“?")));
+        assert!(shows(&app, &format!("Smazat „{path}“ natrvalo?")));
         assert!(shows(
             &app,
-            "Koš Samaru se nepoužije, smazané odloží jen server, pokud to umí."
+            "Položka zmizí natrvalo, bez koše a bez „Zpět“. Vrátit ji může jen server, pokud má vlastní koš."
         ));
-        click(&mut app, "Smazat (Enter)");
+        // Enter nevratné mazání zruší.
+        assert!(shows(&app, "Zrušit (Enter)"));
+        press(&mut app, enter(), false, false);
+        assert!(app.prompt.is_none() && dir.path().join(path).exists());
+        let _ = app.update(Message::ContextMenu(path.into()));
+        click(&mut app, "Smazat (Delete)");
+        click(&mut app, "Smazat");
         assert!(!dir.path().join(path).exists());
         assert!(!shows(&app, label));
         assert_eq!(app.message(), format!("Smazáno: {path}"));
@@ -888,7 +894,7 @@ fn an_unfinished_value_is_saved_on_leaving_and_an_invalid_one_stops_it() {
         (window.section, window.focus),
         ("editor", Some("editor.indent"))
     );
-    assert!(shows(&app, "„nula“ není celé číslo"));
+    assert!(shows(&app, "Odsazení musí být číslo od 0 do 8."));
     send(&mut app, SettingsMessage::Section("files"));
     assert_eq!(app.settings.as_ref().map(|w| w.section), Some("editor"));
     // Zahození změny odchod uvolní a uložená hodnota zůstane.
@@ -1719,7 +1725,7 @@ fn a_vault_is_connected_edited_and_disconnected_in_its_card() {
 
     click(&mut page.app, "Odpojit");
     assert!(shows(&page.app, "Odpojit vault „otevreny“ od WebDAV?"));
-    click(&mut page.app, "Odpojit (Enter)");
+    confirm_disconnect(&mut page);
     page.settle();
     assert!(!shows(&page.app, &status) && shows(&page.app, "Připojit WebDAV…"));
     assert_eq!(crate::secrets::lookup(&key), Ok(None));
@@ -1756,7 +1762,7 @@ fn a_slow_keyring_never_blocks_the_vaults_page() {
 
     page.hold(true);
     click(&mut page.app, "Odpojit");
-    click(&mut page.app, "Odpojit (Enter)");
+    confirm_disconnect(&mut page);
     assert!(shows(&page.app, "Odpojuji…"));
     assert!(!page.connections().contains("tajne-heslo"));
     // Zašedlé akce nic nedělají a připojit vault zatím nejde.
@@ -2169,8 +2175,7 @@ fn without_a_keyring_a_readable_password_needs_consent() {
     page.save();
     assert!(shows(&page.app, "Uložit heslo čitelně do souboru?"));
     // Enter čitelné uložení odmítne, formulář zůstane i s chybou.
-    let enter = iced::keyboard::Key::Named(Named::Enter);
-    press(&mut page.app, enter, false, false);
+    press(&mut page.app, enter(), false, false);
     assert!(page.form_open() && page.app.prompt.is_none());
     assert!(shows(
         &page.app,
@@ -2182,6 +2187,154 @@ fn without_a_keyring_a_readable_password_needs_consent() {
     page.settle();
     assert!(!page.form_open());
     assert!(page.connections().contains("tajne-heslo"));
+}
+
+/// Klávesa Enter.
+fn enter() -> iced::keyboard::Key {
+    iced::keyboard::Key::Named(Named::Enter)
+}
+
+/// Potvrdí otevřený dotaz na odpojení. Enter ho nepotvrdí, jen zruší.
+#[cfg(unix)]
+fn confirm_disconnect(page: &mut Vaults) {
+    assert!(shows(&page.app, "Zrušit (Enter)"));
+    assert_eq!(page.app.prompt_enter(), Some(super::PromptEnter::Cancel));
+    let _ = page.app.update(Message::PromptSubmit);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_locked_keyring_offers_to_try_again() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    let file = |page: &Vaults, name: &str| page.dir.path().join(name);
+    let vault = page.vault("otevreny");
+    fs::write(file(&page, "locked"), "").unwrap();
+    page.send(VaultsMessage::Connect(vault));
+    page.fill(DAV, "tajne-heslo");
+    page.save();
+    assert!(shows(&page.app, "Systémová klíčenka je zamčená"));
+    assert!(shows(&page.app, "Uložit čitelně do souboru") && shows(&page.app, "Neukládat"));
+    // Enter to jen zkusí znovu; odmítnuté odemčení se zeptá zase.
+    press(&mut page.app, enter(), false, false);
+    page.settle();
+    assert!(shows(&page.app, "Zkusit znovu (Enter)"));
+    assert_eq!(page.connections(), "");
+    click(&mut page.app, "Neukládat");
+    assert!(shows(
+        &page.app,
+        "Připojení není uložené: systémová klíčenka je zamčená."
+    ));
+    page.save();
+    fs::write(file(&page, "accept"), "").unwrap();
+    press(&mut page.app, enter(), false, false);
+    page.settle();
+    assert!(!page.form_open() && page.connections().contains(DAV));
+    assert!(!page.connections().contains("tajne-heslo"));
+    assert!(shows(&page.app, "Heslo: uložené v klíčence"));
+
+    // Karta: zamčená klíčenka není chybějící heslo a sama o odemčení nežádá.
+    fs::write(file(&page, "locked"), "").unwrap();
+    page.setting(SettingsMessage::Section("vaults"));
+    page.settle();
+    let locked = "Heslo: nejde zjistit, systémová klíčenka je zamčená.";
+    assert!(shows(&page.app, locked));
+    assert!(file(&page, "locked").exists());
+    fs::remove_file(file(&page, "accept")).unwrap();
+    click(&mut page.app, "Zkusit znovu");
+    page.settle();
+    assert!(shows(&page.app, locked), "uživatel odemčení odmítl");
+    fs::write(file(&page, "accept"), "").unwrap();
+    click(&mut page.app, "Zkusit znovu");
+    page.settle();
+    assert!(shows(&page.app, "Heslo: uložené v klíčence"));
+    assert!(!shows(&page.app, "Zkusit znovu"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_test_with_a_locked_keyring_does_not_blame_the_password() {
+    use super::sync_connections::tests::answering;
+    use super::vaults::{FormEdit, VaultsMessage};
+    let mut page = Vaults::new("");
+    let mut live = Live::new();
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault.clone()));
+    page.fill(&answering("207 Multi-Status"), "tajne-heslo");
+    page.send(VaultsMessage::Edit(FormEdit::AllowHttp(true)));
+    page.save();
+    fs::write(page.dir.path().join("locked"), "").unwrap();
+    page.send(VaultsMessage::Connect(vault));
+    page.setting(SettingsMessage::Section("vaults"));
+    page.send(VaultsMessage::Test);
+    wait(&mut live, &mut page.app);
+    assert!(shows(
+        &page.app,
+        "Systémová klíčenka je zamčená. Uložené heslo z ní nejde přečíst, odemkni ji a zkus to znovu."
+    ));
+    assert!(shows(
+        &page.app,
+        "Heslo: nejde zjistit, systémová klíčenka je zamčená."
+    ));
+    // Ověření klíčenku odemklo: karta stav hesla hned opraví.
+    fs::write(page.dir.path().join("accept"), "").unwrap();
+    page.send(VaultsMessage::Test);
+    wait(&mut live, &mut page.app);
+    assert!(shows(&page.app, "Připojení funguje."));
+    assert!(shows(&page.app, "Heslo: uložené v klíčence"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sync_run_refreshes_the_password_on_the_card() {
+    use super::vaults::{FormEdit, VaultsMessage};
+    let mut page = Vaults::new("[modules]\nsync = true\n");
+    let mut live = Live::new();
+    // Heslo zůstalo čitelně v souboru, klíčenka tehdy nebyla.
+    let tool = crate::secrets::TEST_TOOL.lock().unwrap().take();
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault));
+    // Na portu 1 nic neposlouchá: běh skončí chybou, heslo ale přesune.
+    page.fill("http://127.0.0.1:1/dav", "tajne-heslo");
+    page.send(VaultsMessage::Edit(FormEdit::AllowHttp(true)));
+    page.save();
+    click(&mut page.app, "Uložit čitelně");
+    page.settle();
+    let plain = "Heslo: uložené čitelně v souboru nastavení aplikace";
+    assert!(shows(&page.app, plain));
+    *crate::secrets::TEST_TOOL.lock().unwrap() = tool;
+    let mut run = |page: &mut Vaults| {
+        page.send(VaultsMessage::Sync);
+        assert!(page.app.sync_running());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while page.app.sync_running() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            live.send(&mut page.app, Message::Tick(Instant::now()));
+        }
+        page.settle();
+    };
+    run(&mut page);
+    assert!(!page.connections().contains("tajne-heslo"));
+    assert!(!shows(&page.app, plain) && shows(&page.app, "Heslo: uložené v klíčence"));
+    // Zamčená klíčenka není chybějící ani špatné heslo.
+    fs::write(page.dir.path().join("locked"), "").unwrap();
+    run(&mut page);
+    let (status, failed) = page.app.sync_status().unwrap();
+    assert!(failed && status.contains("klíčenka je zamčená"), "{status}");
+}
+
+#[test]
+fn navigation_items_are_as_wide_as_the_search() {
+    use super::focus_ring::stop_id;
+    let (_dir, app) = settings_in("editor");
+    let mut live = Live::new();
+    let mut place = |id| {
+        let bounds = bounds_of(&mut live, &app, id).expect("prvek");
+        (bounds.x, bounds.width)
+    };
+    let search = place(super::settings::search_id());
+    assert_eq!(place(stop_id("nav", "editor")), search);
+    assert_eq!(place(stop_id("nav", "about")), search);
 }
 
 #[cfg(unix)]
@@ -2620,7 +2773,8 @@ fn the_focus_stays_with_the_action_on_the_vaults_page() {
     assert!(!page.form_open());
     live.tab_to(&mut page.app, &stop_id("vault-disconnect", vault.display()));
     live.named(&mut page.app, Named::Enter);
-    live.named(&mut page.app, Named::Enter);
+    // Enter by odpojení zrušil, potvrdí ho až tlačítko.
+    live.send(&mut page.app, Message::PromptSubmit);
     wait(&mut live, &mut page.app);
     assert!(shows(&page.app, "Připojit WebDAV…"));
     assert_eq!(focused(&mut live, &page.app), [Some(connect)]);

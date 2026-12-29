@@ -58,6 +58,11 @@ impl Samar {
             .is_some_and(crate::workspace::Workspace::deletes_directly)
     }
 
+    /// Co udělá Enter v otevřeném dotazu (`None` = dotaz není, nebo má vlastní ovládání).
+    pub(crate) fn prompt_enter(&self) -> Option<super::PromptEnter> {
+        self.prompt.as_ref()?.enter(self.deletes_directly())
+    }
+
     /// Hláška o smazání do koše s tlačítkem „Zpět“; vydrží déle než běžná informace. Při přímém
     /// mazání je to běžná informace bez „Zpět“, není odkud vracet.
     pub(crate) fn inform_trashed(&mut self, path: &str) {

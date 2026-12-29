@@ -87,7 +87,7 @@ ukáže je jako kód.
   (stejně přejmenování a potvrzení smazání); titulek dialogu říká cílovou složku. Nová poznámka
   se otevře v novém tabu (domovský tab nahradí). Kam se zakládá (kořen, složka aktivní poznámky,
   pevná složka), určuje Nastavení → Soubory a odkazy. V potvrzovacím dialogu (smazání, hromadná operace)
-  potvrdí hlavní tlačítko `Enter`, `Esc` zruší.
+  spustí hlavní tlačítko `Enter`, `Esc` zruší; u smazání bez koše je hlavní „Zrušit“.
 - **Hlášky** ve stavovém řádku: informace (výsledek akce, průběh exportu) je barvou textu a za
   5 s zmizí; chyba je červeně a zůstane, dokud ji nezavře `×`. Dlouhá hláška je zkrácená, celá je
   v nápovědě po najetí myší. Chyby systému jsou česky („chybí oprávnění“, „soubor nebo složka
@@ -386,8 +386,9 @@ otevřený:
 1. U vaultu zvol „Připojit WebDAV…“ a vyplň adresu složky na serveru (např.
    `https://dav.example.com/poznamky`), uživatele (např. `user`) a heslo. Dva vaulty nemůžou
    používat tutéž složku na serveru ani složku uvnitř té druhé, poznámky by se smíchaly.
-2. „Ověřit připojení“ zkusí přihlášení a řekne, co je špatně; na server nic nezapisuje. Složku,
-   která na serveru ještě není, založí první synchronizace.
+2. „Ověřit připojení“ zkontroluje údaje stejně jako uložení, zkusí přihlášení a řekne, co je
+   špatně; na server nic nezapisuje. Složku, která na serveru ještě není, založí první
+   synchronizace.
 3. „Uložit“ (nebo Enter) připojení uloží. Čeká-li klíčenka na odemčení, formulář ukazuje „Čekám na
    klíčenku…“ a aplikace běží dál. „Zrušit“ a `Esc` formulář zavřou. I ony, zavření Nastavení,
    otevření jiného vaultu i zavření celé aplikace se u změněného formuláře zeptají, jestli údaje
@@ -396,6 +397,7 @@ otevřený:
 Chyba je pod polem, kterého se týká. Karta vaultu ukazuje, kdy připojení naposledy fungovalo: „Ověřeno“
 nebo „Poslední synchronizace“ s časem (pamatuje se i po ukončení aplikace), jinak „Uloženo, zatím
 neověřeno“. Ukazuje také, jestli je uložené heslo; dokud klíčenka neodpoví, stojí tam „Zjišťuji…“.
+Je-li klíčenka zamčená, karta to řekne a „Zkusit znovu“ požádá o její odemčení.
 
 Další volby formuláře: **Povolit nešifrované http://** (jen pro server v důvěryhodné síti),
 **Šifrovat obsah souborů** heslem o aspoň 8 znacích (názvy souborů zůstanou vidět, všechna zařízení
@@ -415,7 +417,9 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
 - **Kde je co uložené:** připojení jsou v souboru `sync.toml` vedle globálního `config.toml`
   (`~/.config/samar/sync.toml`), nikdy ve vaultu. Hesla jsou v systémové klíčence (`secret-tool`),
   pro každý vault zvlášť. Když klíčenka není dostupná, Samar se zeptá, jestli smí heslo uložit čitelně
-  do `sync.toml` (smí ho číst jen tvůj účet); bez souhlasu připojení neuloží.
+  do `sync.toml` (smí ho číst jen tvůj účet); bez souhlasu připojení neuloží. U zamčené klíčenky
+  nabídne hlavně „Zkusit znovu“. Zámek zjišťuje přes `gdbus` nebo `busctl`; bez nich zamčenou
+  klíčenku od chybějícího hesla nemusí poznat.
 - **Dřívější společné připojení** (`[sync]` v globálním `config.toml`) platí dál jen pro vaulty, které
   se s ním už synchronizovaly; mají u sebe „Společné připojení“. Uložením úprav dostane vault
   vlastní. Nepřipojenému vaultu ho předá „Použít společné připojení“. V Nastavení už se společné
@@ -446,8 +450,9 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   nabídku otevře `Enter`, mezerník nebo šipka dolů, šipky vybírají, `Enter` potvrdí a `Esc` nebo klik
   vedle ji zavře beze změny.
 - **Dotazy** (smazání, odpojení, neuložené změny a další): `Enter` spustí zvýrazněné tlačítko, `Esc`
-  dotaz zavře, mezi tlačítky přechází `Tab` i šipky vlevo a vpravo. Čitelné uložení hesla, zavření bez
-  uložení ani mazání při synchronizaci `Enter` nepotvrdí.
+  dotaz zavře, mezi tlačítky přechází `Tab` i šipky vlevo a vpravo. Nevratnou akci `Enter`
+  nikdy nepotvrdí: smazání bez koše, mazání při synchronizaci, odpojení (maže uložená hesla), čitelné
+  uložení hesla ani zavření bez uložení.
 - **Ukládání:** přepínače a výběry platí hned. Text a číslo se uloží Enterem, přechodem jinam nebo
   zavřením Nastavení; neplatná hodnota se neuloží, Nastavení zůstane otevřené a ukáže u ní chybu
   i s tím, že hodnotu je potřeba opravit nebo zahodit.

@@ -167,15 +167,16 @@ impl Focus {
         }
     }
 
-    /// Ohlásí se operaci jako zastávka.
+    /// Ohlásí se operaci jako zastávka. Tichá operace (po kliku myší) rámeček neukáže, ani když
+    /// prvek fokus už má; rámeček, který vidět byl, zůstane.
     fn report(&mut self, step: bool, bounds: Rectangle, operation: &mut dyn Operation) {
         let id = self.id.clone();
-        let had = self.focused;
+        let shown = self.focused && self.visible;
         let mut mark = StopMark { step, quiet: false };
         operation.custom(Some(&id), bounds, &mut mark);
         operation.focusable(Some(&id), bounds, self);
-        if self.focused && !had && mark.quiet {
-            self.visible = false;
+        if mark.quiet {
+            self.visible = self.focused && shown;
         }
     }
 
@@ -1689,7 +1690,7 @@ impl Samar {
         modifiers: Modifiers,
         handled: bool,
     ) -> Option<Task<Message>> {
-        let asking = self.prompt.as_ref().is_some_and(|p| p.enter().is_some());
+        let asking = self.prompt_enter().is_some();
         if !(asking || self.prompt_over_settings()) || self.overlay.is_some() || !plain(modifiers) {
             return None;
         }
@@ -1739,5 +1740,49 @@ impl Samar {
             menu_style: Box::new(move |_| style::select_menu(&menu_theme)),
         }
         .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Dá fokus zastávce, kterou potká, jako [`DialogFocus`].
+    struct Give {
+        quiet: bool,
+    }
+
+    impl Operation for Give {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+
+        fn custom(&mut self, _id: Option<&Id>, _bounds: Rectangle, state: &mut dyn std::any::Any) {
+            if let Some(mark) = state.downcast_mut::<StopMark>() {
+                mark.quiet = self.quiet;
+            }
+        }
+
+        fn focusable(&mut self, _id: Option<&Id>, _bounds: Rectangle, state: &mut dyn Focusable) {
+            state.focus();
+        }
+    }
+
+    #[test]
+    fn a_quiet_move_never_shows_the_frame() {
+        let bounds = Rectangle::with_size(Size::new(10.0, 10.0));
+        let after = |focused, visible, quiet| {
+            let mut stop = Focus::new(&Id::new("prvek"));
+            (stop.focused, stop.visible) = (focused, visible);
+            stop.report(true, bounds, &mut Give { quiet });
+            assert!(stop.focused);
+            stop.visible
+        };
+        assert!(!after(false, false, true));
+        // Klik fokus dal prvku sám a operace ho na něj přesouvá znovu.
+        assert!(!after(true, false, true));
+        // Rámeček z klávesnice tichá operace neschová a hlasitá ho ukáže.
+        assert!(after(true, true, true));
+        assert!(after(true, false, false) && after(false, false, false));
     }
 }

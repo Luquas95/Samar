@@ -116,8 +116,7 @@ impl Samar {
                 ));
             }
             MenuItem::CopyPath => {
-                self.inform(format!("Cesta zkopírována: {path}"));
-                return iced::clipboard::write(path);
+                return self.update(Message::CopyPath(path));
             }
             MenuItem::ShowInFileManager => {
                 if let Some(workspace) = &self.workspace {
@@ -217,8 +216,8 @@ impl Samar {
             self.confirm_disconnect(path);
             return Task::none();
         }
-        if let Prompt::PlainPassword { path } = &prompt {
-            self.confirm_plain_password(path);
+        if let Prompt::PlainPassword { path, .. } = &prompt {
+            self.save_consented(path, true);
             return self.settings_effects();
         }
         if let Prompt::UnsavedSettings { what, next } = prompt {

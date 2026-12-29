@@ -125,17 +125,20 @@ pub fn same_remote(a: &str, b: &str) -> bool {
     address(a) == address(b)
 }
 
-/// Leží jedna složka uvnitř druhé (stejný server, ne stejná složka)? Kořen serveru obsahuje vše.
+/// Leží jedna složka uvnitř druhé (stejný server, ne stejná složka)?
 pub fn nested_remote(a: &str, b: &str) -> bool {
-    let ((host_a, a), (host_b, b)) = (address(a), address(b));
-    let inside = |outer: &str, inner: &str| {
-        inner != outer
-            && (outer.is_empty()
-                || inner
-                    .strip_prefix(outer)
-                    .is_some_and(|rest| rest.starts_with('/')))
-    };
-    host_a == host_b && (inside(a, b) || inside(b, a))
+    inside_remote(a, b) || inside_remote(b, a)
+}
+
+/// Leží složka `inner` uvnitř složky `outer` (stejný server)? Kořen serveru obsahuje vše.
+pub fn inside_remote(inner: &str, outer: &str) -> bool {
+    let ((inner_host, inner), (outer_host, outer)) = (address(inner), address(outer));
+    inner_host == outer_host
+        && inner != outer
+        && (outer.is_empty()
+            || inner
+                .strip_prefix(outer)
+                .is_some_and(|rest| rest.starts_with('/')))
 }
 
 /// Vedou obě adresy na stejný server (na složce nezáleží)?

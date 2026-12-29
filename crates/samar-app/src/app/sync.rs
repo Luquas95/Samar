@@ -23,6 +23,7 @@ use super::sync_connections::{
     Connection, Effective, Login, NOT_CONNECTED, SaveRun, SyncForm, TestRun,
 };
 use super::{Message, Prompt, Samar, modules};
+use crate::secrets;
 
 /// Výsledek běhu: byl nanečisto, spustil ho uživatel, a co udělal.
 type Outcome = Arc<Mutex<Option<(bool, bool, Result<Report, String>)>>>;
@@ -96,9 +97,17 @@ fn remote_id(url: &str) -> String {
 fn run(job: &Job) -> Result<Report, String> {
     let connection = &job.connection;
     let missing = |what: &str| format!("Chybí uložené {what}. Zadej ho v Nastavení → Vaulty.");
+    let unread = |error: String| {
+        if secrets::is_locked(&error) {
+            format!("{} Odemkni ji a synchronizuj znovu.", secrets::LOCKED)
+        } else {
+            error
+        }
+    };
     let password = connection
         .password
-        .resolve()?
+        .resolve()
+        .map_err(unread)?
         .ok_or_else(|| missing("heslo WebDAV"))?;
     let dav = WebDav::new(
         &connection.url,
@@ -110,7 +119,8 @@ fn run(job: &Job) -> Result<Report, String> {
     let cipher = if connection.encrypt {
         let passphrase = connection
             .passphrase
-            .resolve()?
+            .resolve()
+            .map_err(unread)?
             .ok_or_else(|| missing("heslo k šifrování"))?;
         Some(Cipher::new(&passphrase)?)
     } else {
@@ -418,6 +428,8 @@ impl Samar {
     pub(super) fn sync_poll(&mut self, now: Instant) -> Task<Message> {
         if self.sync_test_poll() {
             self.vault_tested();
+            // Ověření mohlo klíčenku odemknout.
+            self.refresh_shown_vaults();
         }
         let task = self.keyring_poll();
         self.sync_run_poll(now);
@@ -439,6 +451,8 @@ impl Samar {
                     let synced = !dry_run && report.errors.is_empty();
                     self.sync_contacted(&run.root, &run.login, synced);
                 }
+                // Běh mohl klíčenku odemknout a přesunout do ní čitelné heslo.
+                self.refresh_shown_vaults();
                 if !current {
                     return;
                 }

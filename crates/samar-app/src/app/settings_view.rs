@@ -54,8 +54,11 @@ const DIALOG_WINDOW_MIN: Size = Size::new(900.0, 600.0);
 const NAV_WIDTH: f32 = 240.0;
 /// Mezera mezi ikonou, názvem a počtem v položce navigace.
 const NAV_GAP: f32 = 8.0;
-/// Vodorovné okraje navigace, posuvníku a položky dohromady, s malou rezervou.
-const NAV_EDGES: f32 = 2.0 * 12.0 + 10.0 + 2.0 * 8.0 + 2.0;
+/// Okraj navigace; vpravo je v něm i posuvník seznamu oddílů.
+const NAV_PAD: f32 = 12.0;
+const NAV_SCROLL: f32 = 10.0;
+/// Vodorovné okraje navigace a položky dohromady, s malou rezervou.
+const NAV_EDGES: f32 = 2.0 * NAV_PAD + 2.0 * 8.0 + 2.0;
 /// Vodorovný okraj stránky.
 const PAD_X: f32 = 28.0;
 /// Vodorovný okraj řádku v kartě.
@@ -316,7 +319,13 @@ impl Samar {
         }
         let theme = self.theme.clone();
         let base = self.theme();
-        let list = scrollable(list.padding(iced::Padding::ZERO.right(10)))
+        // Posuvník má místo v pravém okraji navigace; všechny její prvky jsou tak stejně široké.
+        let edge = |content: Element<'a, Message>| {
+            container(content)
+                .width(Length::Fill)
+                .padding(iced::Padding::ZERO.right(NAV_SCROLL))
+        };
+        let list = scrollable(list.padding(iced::Padding::ZERO.right(NAV_SCROLL)))
             .id(settings_nav_id())
             .width(Length::Fill)
             .height(Length::Fill)
@@ -334,14 +343,14 @@ impl Samar {
             .align_y(Alignment::Center);
         container(
             column![
-                container(title).padding([4, 8]),
-                self.settings_search(window),
+                edge(container(title).padding([4, 8]).into()),
+                edge(self.settings_search(window)),
                 list,
             ]
-            .push(about)
+            .push(about.map(edge))
             .spacing(10),
         )
-        .padding(12)
+        .padding(iced::Padding::new(NAV_PAD).right(NAV_PAD - NAV_SCROLL))
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -1275,9 +1284,9 @@ impl Samar {
             .id(number.id)
             .font(self.ui_font.font)
             .size(size)
-            .padding([4, 6])
+            .padding(super::unit_field::padding(size))
             .width(Length::Fixed((size * 6.5).clamp(84.0, 200.0)))
-            .align_x(iced::alignment::Horizontal::Center)
+            .align_x(iced::alignment::Horizontal::Right)
             .on_input_maybe(editable.then_some(number.on_input))
             .on_submit_maybe(editable.then_some(number.on_submit))
             .style(move |_, status| {
@@ -1287,7 +1296,8 @@ impl Samar {
                     style::field(&theme, status)
                 }
             });
-        // Jednotka je v poli za číslem; všechna pole jsou stejně široká, sloupec tlačítek drží.
+        // Jednotka je v poli za číslem; všechna pole jsou stejně široká a čísla v nich končí na
+        // stejné hraně, i když jednotku nemají.
         let field: Element<'a, Message> = match unit {
             Some(unit) => UnitField::new(
                 field,
@@ -1389,7 +1399,7 @@ impl Samar {
             let ring = style::color(if chosen {
                 self.theme.colors.heading
             } else {
-                self.theme.colors.border
+                style::swatch_outline(&self.theme.colors)
             });
             let face = container(Space::new())
                 .width(Length::Fixed(18.0))

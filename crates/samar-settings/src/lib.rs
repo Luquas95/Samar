@@ -448,20 +448,31 @@ pub fn input_text(setting: &Setting, value: &Value) -> String {
     }
 }
 
-/// Hodnota volby z textu v poli ([`input_text`]); `Err` = chyba pro uživatele.
+/// Hodnota volby z textu v poli ([`input_text`]); `Err` = chyba pro uživatele. Volbu jmenuje
+/// popiskem, ne klíčem: ten uživatel okna Nastavení nezná.
 pub fn parse_input(setting: &Setting, text: &str) -> Result<Value, String> {
-    let (Some(unit), Kind::Int { min, max }) = (display_unit(setting.key), setting.kind) else {
-        return setting.parse_input(text);
+    let label = setting.label;
+    let Kind::Int { min, max } = setting.kind else {
+        return setting
+            .parse_input(text)
+            .map_err(|_| format!("{label}: tuhle hodnotu nejde použít."));
     };
-    match unit.parse(text) {
-        Some(value) if (min..=max).contains(&value) => Ok(Value::Int(value)),
-        _ => Err(format!(
-            "„{}“ nejde použít, zadej číslo od {} do {}.",
-            text.trim(),
-            unit.number(min),
-            unit.text(max)
-        )),
-    }
+    let unit = display_unit(setting.key);
+    let value = match unit {
+        Some(unit) => unit.parse(text),
+        None => text.trim().parse().ok(),
+    };
+    value
+        .filter(|value| (min..=max).contains(value))
+        .map(Value::Int)
+        .ok_or_else(|| match unit {
+            Some(unit) => format!(
+                "{label} musí být od {} do {}.",
+                unit.number(min),
+                unit.text(max)
+            ),
+            None => format!("{label} musí být číslo od {min} do {max}."),
+        })
 }
 
 /// Klíč volby „Omezit animace“.
@@ -1263,7 +1274,29 @@ mod tests {
             assert_eq!(result.is_err(), text != "1,", "{text}: {result:?}");
         }
         let error = parse_input(delay, "61").expect_err("mimo rozsah");
-        assert!(error.contains("od 0,2 do 60 s"), "{error}");
+        assert_eq!(error, "Automatické uložení musí být od 0,2 do 60 s.");
+    }
+
+    #[test]
+    fn invalid_numbers_are_explained_by_the_label_without_the_key() {
+        let schema = full_schema();
+        let indent = schema
+            .iter()
+            .find(|s| s.key == "editor.indent")
+            .expect("volba");
+        for text in ["99999", "-1", "nula", ""] {
+            let error = parse_input(indent, text).expect_err(text);
+            assert_eq!(error, "Odsazení musí být číslo od 0 do 8.");
+        }
+        assert_eq!(parse_input(indent, " 4 "), Ok(Value::Int(4)));
+        for setting in schema
+            .iter()
+            .filter(|s| matches!(s.kind, Kind::Int { .. } | Kind::Choice(_)))
+        {
+            let error = parse_input(setting, "nesmysl").expect_err(setting.key);
+            assert!(error.starts_with(setting.label), "{error}");
+            assert!(!error.contains(setting.key), "{error}");
+        }
     }
 
     #[test]

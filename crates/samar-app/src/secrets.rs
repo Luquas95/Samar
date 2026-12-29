@@ -15,19 +15,103 @@ pub(crate) const SECRET_KEYS: [&str; 3] = ["sync.password", "sync.passphrase", "
 #[cfg(test)]
 pub(crate) static TEST_TOOL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-fn program() -> String {
+/// Příkaz pro program `name`; v testech leží vedle falešného `secret-tool`.
+fn program(name: &str) -> Command {
     #[cfg(test)]
     {
-        TEST_TOOL
+        let tool = TEST_TOOL
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
-            .unwrap_or_else(|| "/nonexistent/secret-tool".to_owned())
+            .unwrap_or_else(|| "/nonexistent/secret-tool".to_owned());
+        Command::new(std::path::Path::new(&tool).with_file_name(name))
     }
     #[cfg(not(test))]
     {
-        "secret-tool".to_owned()
+        Command::new(name)
     }
+}
+
+/// Chyba, když uživatel klíčenku neodemkl; technický důvod může být za ní.
+pub(crate) const LOCKED: &str = "Systémová klíčenka je zamčená.";
+
+/// Je `error` chyba zamčené klíčenky ([`LOCKED`])?
+pub(crate) fn is_locked(error: &str) -> bool {
+    error.starts_with(LOCKED)
+}
+
+/// Dotazy na vlastnost `Locked` výchozí kolekce Secret Service. Druhý program je náhrada, když
+/// první v systému není.
+const LOCKED_QUERIES: [(&str, &[&str]); 2] = [
+    (
+        "gdbus",
+        &[
+            "call",
+            "--session",
+            "--timeout",
+            "5",
+            "--dest",
+            "org.freedesktop.secrets",
+            "--object-path",
+            "/org/freedesktop/secrets/aliases/default",
+            "--method",
+            "org.freedesktop.DBus.Properties.Get",
+            "org.freedesktop.Secret.Collection",
+            "Locked",
+        ],
+    ),
+    (
+        "busctl",
+        &[
+            "--user",
+            "--timeout=5",
+            "get-property",
+            "org.freedesktop.secrets",
+            "/org/freedesktop/secrets/aliases/default",
+            "org.freedesktop.Secret.Collection",
+            "Locked",
+        ],
+    ),
+];
+
+/// Je výchozí klíčenka zamčená? Jen se ptá, o odemčení nežádá. `None` = nejde zjistit (chybí
+/// `gdbus` i `busctl`, klíčenka neběží).
+pub(crate) fn default_locked() -> Option<bool> {
+    if cfg!(target_os = "android") {
+        return None;
+    }
+    LOCKED_QUERIES.iter().find_map(|(name, args)| {
+        let output = program(name)
+            .args(*args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())?;
+        locked_answer(&String::from_utf8_lossy(&output.stdout))
+    })
+}
+
+/// Odpověď `gdbus` („(<true>,)“) nebo `busctl` („b true“).
+fn locked_answer(text: &str) -> Option<bool> {
+    text.split(|c: char| !c.is_ascii_alphabetic())
+        .find_map(|word| word.parse().ok())
+}
+
+/// Neúspěch `secret-tool` s chybovým výstupem `stderr` způsobila zamčená klíčenka: vrátí její
+/// chybu. Po zrušené výzvě k odemčení nemusí `secret-tool` vypsat nic.
+fn locked_error(stderr: &str) -> Option<String> {
+    let text = stderr.to_lowercase();
+    let told = ["locked", "dismissed", "cancel"]
+        .iter()
+        .any(|word| text.contains(word));
+    (told || default_locked() == Some(true)).then(|| {
+        if stderr.is_empty() {
+            LOCKED.to_owned()
+        } else {
+            format!("{LOCKED} ({stderr})")
+        }
+    })
 }
 
 /// Klíč hesla jednoho vaultu: `sync.password@<otisk cesty>`. Cesta se předává skutečná
@@ -95,7 +179,7 @@ pub(crate) fn store(key: &str, label: &str, secret: &str) -> Result<(), String> 
     if cfg!(target_os = "android") {
         return Err("Klíčenka na Androidu zatím není podporovaná.".to_owned());
     }
-    let mut child = Command::new(program())
+    let mut child = program("secret-tool")
         .arg("store")
         .arg(format!("--label=Samar: {label}"))
         .args(attributes(key))
@@ -118,19 +202,18 @@ pub(crate) fn store(key: &str, label: &str, secret: &str) -> Result<(), String> 
     if output.status.success() {
         Ok(())
     } else {
-        Err(format!(
-            "Klíčenka heslo neuložila: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
+        let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        Err(locked_error(&error).unwrap_or_else(|| format!("Klíčenka heslo neuložila: {error}")))
     }
 }
 
-/// Heslo z klíčenky (`None`, když tam není).
+/// Heslo z klíčenky (`None`, když tam není). Zamčenou klíčenku si nechá odemknout; když to
+/// uživatel odmítne, vrátí chybu [`LOCKED`].
 pub(crate) fn lookup(key: &str) -> Result<Option<String>, String> {
     if cfg!(target_os = "android") {
         return Ok(None);
     }
-    let output = Command::new(program())
+    let output = program("secret-tool")
         .arg("lookup")
         .args(attributes(key))
         .stdin(Stdio::null())
@@ -138,9 +221,12 @@ pub(crate) fn lookup(key: &str) -> Result<Option<String>, String> {
         .output()
         .map_err(|e| unavailable(&e))?;
     if !output.status.success() {
-        // `secret-tool lookup` skončí kódem 1 i tehdy, když záznam neexistuje.
+        // `secret-tool lookup` skončí kódem 1 bez textu, když záznam neexistuje i když uživatel
+        // klíčenku neodemkl.
         let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        return if error.is_empty() {
+        return if let Some(locked) = locked_error(&error) {
+            Err(locked)
+        } else if error.is_empty() {
             Ok(None)
         } else {
             Err(format!("Klíčenka heslo nevydala: {error}"))
@@ -156,7 +242,7 @@ pub(crate) fn clear(key: &str) -> Result<(), String> {
     if cfg!(target_os = "android") {
         return Ok(());
     }
-    Command::new(program())
+    program("secret-tool")
         .arg("clear")
         .args(attributes(key))
         .stdin(Stdio::null())
@@ -180,18 +266,33 @@ pub(crate) mod tests {
 
     /// Falešný `secret-tool` ve složce `dir` (ukládá do souborů a zapisuje si argumenty); platí,
     /// dokud žije vrácený zámek. Dokud je ve složce soubor `hold`, neodpoví (zamčená klíčenka);
-    /// klíče, které obsahují text ze souboru `fail`, odmítne uložit.
+    /// klíče, které obsahují text ze souboru `fail`, odmítne uložit. Se souborem `locked` je
+    /// zamčená a odemčení uživatel odmítne; je-li ve složce i soubor `accept`, odemkne ji. Na
+    /// zámek odpovídá falešný `gdbus` vedle.
     pub(crate) fn fake_tool(dir: &std::path::Path) -> MutexGuard<'static, ()> {
         use std::os::unix::fs::PermissionsExt;
         let guard = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
         let script = dir.join("secret-tool");
         let store = dir.join("store");
+        let gdbus = dir.join("gdbus");
+        let locked = dir.join("locked");
+        std::fs::write(
+            &gdbus,
+            format!(
+                "#!/bin/sh\nif [ -e '{}' ]; then echo '(<true>,)'; else echo '(<false>,)'; fi\n",
+                locked.display()
+            ),
+        )
+        .expect("skript");
+        std::fs::set_permissions(&gdbus, std::fs::Permissions::from_mode(0o755)).expect("práva");
         std::fs::create_dir_all(&store).expect("složka");
         std::fs::write(
             &script,
             format!(
                 "#!/bin/sh\necho \"$@\" >> '{log}'\ncmd=$1; shift\n\
                  while [ -e '{hold}' ]; do sleep 0.02; done\n\
+                 if [ -e '{locked}' ]; then if [ -e '{accept}' ]; then rm -f '{locked}'; else \
+                 if [ $cmd = store ]; then cat > /dev/null; fi; exit 1; fi; fi\n\
                  case $cmd in\n store)\n \
                  if [ -e '{fail}' ]; then case \"$5\" in *\"$(cat '{fail}')\"*) \
                  echo odmítnuto >&2; exit 1;; esac; fi\n \
@@ -200,6 +301,8 @@ pub(crate) mod tests {
                  clear) rm -f '{store}'/\"$4\";;\nesac\n",
                 log = dir.join("args.log").display(),
                 hold = dir.join("hold").display(),
+                locked = locked.display(),
+                accept = dir.join("accept").display(),
                 fail = dir.join("fail").display(),
                 store = store.display(),
             ),
@@ -236,6 +339,42 @@ pub(crate) mod tests {
             args.contains("application samar key sync.password"),
             "{args}"
         );
+    }
+
+    #[test]
+    fn a_locked_keyring_is_not_a_missing_password() {
+        let dir = tempfile::tempdir().expect("složka");
+        let _tool = fake_tool(dir.path());
+        store("sync.password", "x", "tajne").expect("uloženo");
+        assert_eq!(default_locked(), Some(false));
+        std::fs::write(dir.path().join("locked"), "").expect("zámek");
+        assert_eq!(default_locked(), Some(true));
+        // Uživatel odemčení odmítl: `secret-tool` skončí kódem 1 bez textu.
+        assert_eq!(lookup("sync.password"), Err(LOCKED.to_owned()));
+        assert_eq!(store("sync.password", "x", "y"), Err(LOCKED.to_owned()));
+        // Bez programu na dotaz se chování nemění.
+        std::fs::remove_file(dir.path().join("gdbus")).expect("bez gdbus");
+        assert_eq!(default_locked(), None);
+        assert_eq!(lookup("sync.password"), Ok(None));
+        // Odemčení heslo vydá.
+        std::fs::write(dir.path().join("accept"), "").expect("odemčení");
+        assert_eq!(lookup("sync.password"), Ok(Some("tajne".to_owned())));
+    }
+
+    #[test]
+    fn answers_about_the_lock_are_read_from_both_programs() {
+        for (text, expected) in [
+            ("(<true>,)\n", Some(true)),
+            ("(<false>,)\n", Some(false)),
+            ("b true\n", Some(true)),
+            ("b false\n", Some(false)),
+            ("", None),
+            ("s \"nic\"", None),
+        ] {
+            assert_eq!(locked_answer(text), expected, "{text}");
+        }
+        let told = locked_error("Cannot create an item in a locked collection").expect("zámek");
+        assert!(is_locked(&told) && told.contains("locked collection"));
     }
 
     #[test]

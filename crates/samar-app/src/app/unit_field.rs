@@ -22,6 +22,17 @@ fn room(size: f32) -> f32 {
     size * 1.9
 }
 
+/// Okraje číselného pole při velikosti písma `size`. Pole bez jednotky je má stejné, aby čísla
+/// končila na stejné hraně.
+pub(super) fn padding(size: f32) -> Padding {
+    Padding {
+        top: 4.0,
+        bottom: 4.0,
+        left: PAD_X,
+        right: PAD_X + GAP + room(size),
+    }
+}
+
 /// Pole s číslem `shown` a jednotkou.
 pub(super) struct UnitField<'a> {
     field: Element<'a, Message>,
@@ -33,7 +44,7 @@ pub(super) struct UnitField<'a> {
 }
 
 impl<'a> UnitField<'a> {
-    /// Obalí pole; jeho okraje a zarovnání si nastaví samo.
+    /// Obalí pole s okraji [`padding`] zarovnané vpravo.
     pub(super) fn new(
         field: TextInput<'a, Message>,
         shown: &str,
@@ -41,17 +52,8 @@ impl<'a> UnitField<'a> {
         (font, size): (Font, f32),
         color: Color,
     ) -> Self {
-        let padding = Padding {
-            top: 4.0,
-            bottom: 4.0,
-            left: PAD_X,
-            right: PAD_X + GAP + room(size),
-        };
         Self {
-            field: field
-                .padding(padding)
-                .align_x(iced::alignment::Horizontal::Right)
-                .into(),
+            field: field.into(),
             shown: shown.to_owned(),
             unit,
             font,
