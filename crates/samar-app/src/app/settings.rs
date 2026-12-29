@@ -39,8 +39,7 @@ pub(super) use samar_settings::{ALL_MODULES, PREVIEW_NOTE, PREVIEW_SECTIONS, THE
 
 /// Oddíly aplikace v navigaci (id, název, ikona). Id a názvy jsou stejné jako ve sdíleném
 /// `samar_settings::SECTIONS` (hlídá to test), jen „Plocha Domů“ je tu součástí Obecného
-/// ([`MERGED_SECTIONS`]), [`VAULTS`] je jen na počítači a „files“ se tu jmenuje jinak
-/// ([`RENAMED_SECTIONS`]).
+/// ([`MERGED_SECTIONS`]) a [`VAULTS`] je jen na počítači.
 pub(super) const SAMAR_SECTIONS: [(&str, &str, Icon); 7] = [
     ("general", "Obecné", Icon::Sliders),
     ("appearance", "Vzhled", Icon::Palette),
@@ -50,11 +49,6 @@ pub(super) const SAMAR_SECTIONS: [(&str, &str, Icon); 7] = [
     ("keys", "Zkratky", Icon::Keyboard),
     ("about", "O aplikaci", Icon::Info),
 ];
-
-/// Oddíly, které se na počítači jmenují jinak než ve sdíleném schématu (to používá i Android):
-/// vedle stránky „Vaulty“ by se „Soubory a vault“ pletlo.
-#[cfg(test)]
-const RENAMED_SECTIONS: [(&str, &str); 1] = [("files", "Soubory a odkazy")];
 
 /// Stránka „O aplikaci“: v navigaci je až dole, za skupinami modulů.
 pub(super) const ABOUT: &str = "about";
@@ -327,6 +321,12 @@ pub(crate) enum After {
     Scope(Scope),
     /// Otevřít jiný vault.
     Open(PathBuf),
+    /// Založit vault ve složce a otevřít ho.
+    Create(PathBuf),
+    /// Otevřít ukázkový vault.
+    OpenSample,
+    /// Zavřít celou aplikaci.
+    Exit,
 }
 
 /// Rozepsané údaje, které se neukládají samy.
@@ -730,20 +730,6 @@ impl Samar {
     pub(super) fn shown_schema(&self) -> Vec<Setting> {
         let mut schema = self.schema();
         schema.retain(|setting| !SHARED_CONNECTION.contains(&setting.key));
-        // Sdílené texty říkají „téma“ a používá je i Android; tady se všude píše „motiv“.
-        for setting in &mut schema {
-            match setting.key {
-                "theme.preset" => setting.label = "Motiv",
-                "theme.colors.accent" => {
-                    setting.description =
-                        "Aktivní prvky, odkazy a kurzor, zápis #rrggbb (prázdné = podle motivu).";
-                }
-                "theme.colors.fg" | "theme.colors.bg" => {
-                    setting.description = "Zápis #rrggbb (prázdné = podle motivu).";
-                }
-                _ => {}
-            }
-        }
         schema
     }
 
@@ -930,11 +916,11 @@ impl Samar {
 
     /// Rozepsané údaje, které by akce `next` zahodila.
     fn unsaved_for(&self, next: &After) -> Option<Unsaved> {
-        let form = matches!(next, After::Close | After::CloseForm | After::Connect(_));
+        let form = !matches!(next, After::Scope(_));
         if form && self.vault_form_changed() {
             return Some(Unsaved::Connection);
         }
-        let blocks = matches!(next, After::Close | After::Scope(_) | After::Open(_));
+        let blocks = !matches!(next, After::CloseForm | After::Connect(_));
         BLOCKS
             .iter()
             .find(|block| blocks && self.block_changed(block.key))
@@ -1015,6 +1001,9 @@ impl Samar {
             After::Connect(vault) => self.vaults_message(VaultsMessage::Connect(vault)),
             After::Scope(scope) => self.settings_message(SettingsMessage::Scope(scope)),
             After::Open(path) => return self.update(Message::OpenVault(path)),
+            After::Create(path) => return self.update(Message::CreateVault(path)),
+            After::OpenSample => return self.update(Message::OpenSampleVault),
+            After::Exit => return self.close_requested(),
         }
         Task::none()
     }
@@ -1701,7 +1690,7 @@ impl Samar {
     }
 
     /// Soubor, do kterého okno zapisuje.
-    fn settings_target(&self, scope: &Scope) -> Result<PathBuf, String> {
+    pub(super) fn settings_target(&self, scope: &Scope) -> Result<PathBuf, String> {
         match scope {
             Scope::Vault => self
                 .workspace
@@ -1744,31 +1733,9 @@ impl Samar {
             return;
         }
         // Heslo jde do systémové klíčenky; v config.toml pak nezůstane (ADR 0047).
-        let mut value = value;
-        let mut keyring_note = None;
         if crate::secrets::is_secret(key) {
-            let label = self
-                .schema()
-                .iter()
-                .find(|s| s.key == key)
-                .map_or(key, |s| s.label);
-            match value {
-                Some(Value::Text(secret)) if !secret.is_empty() => {
-                    match crate::secrets::store(key, label, secret) {
-                        Ok(()) => {
-                            value = None;
-                            keyring_note = Some("Uloženo do systémové klíčenky.".to_owned());
-                        }
-                        Err(error) => {
-                            keyring_note =
-                                Some(format!("{error} Heslo je v globálním config.toml."));
-                        }
-                    }
-                }
-                _ => {
-                    let _ = crate::secrets::clear(key);
-                }
-            }
+            self.save_secret_option(key, value);
+            return;
         }
         // Přímé mazání zapíná jen společné nastavení; ve vaultu by se hodnota nepoužila
         // (`VaultConfig::load_layered`), tak ji tam nezapisuj a řekni, kde se zapíná.
@@ -1808,9 +1775,6 @@ impl Samar {
                 } else {
                     self.reload_config();
                 }
-                if keyring_note.is_some() {
-                    self.notice = keyring_note;
-                }
             }
             Err(error) => {
                 if let Some(window) = &mut self.settings {
@@ -1820,7 +1784,7 @@ impl Samar {
         }
     }
 
-    /// Volba `theme.*` jde do `theme.toml` vaultu, ne do `config.toml`; téma otevřeného vaultu
+    /// Volba `theme.*` jde do `theme.toml` vaultu, ne do `config.toml`; motiv otevřeného vaultu
     /// se hned přenačte.
     fn write_theme_setting(&mut self, key: &'static str, theme_key: &str, value: Option<&Value>) {
         let checked = match value {
@@ -2829,6 +2793,7 @@ impl Samar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::keyring::tests::settle;
     use crate::app::tests::{app, vault_dir};
     use std::fs;
 
@@ -2836,17 +2801,9 @@ mod tests {
     fn samar_sections_match_shared_schema() {
         // Oddíly sdíleného schématu bez těch, které jsou na počítači součástí jiného.
         let merged = |id: &str| MERGED_SECTIONS.iter().any(|(section, _)| *section == id);
-        let renamed = |(id, name): (&'static str, &'static str)| {
-            RENAMED_SECTIONS
-                .iter()
-                .find(|(own, _)| *own == id)
-                .copied()
-                .unwrap_or((id, name))
-        };
         let shared: Vec<(&str, &str)> = samar_settings::SECTIONS
             .into_iter()
             .filter(|(id, _)| !merged(id))
-            .map(renamed)
             .collect();
         let local: Vec<(&str, &str)> = SAMAR_SECTIONS
             .iter()
@@ -3361,6 +3318,7 @@ mod tests {
             "tajne-heslo-1".into(),
         ));
         app.settings_message(SettingsMessage::Commit("sync.password"));
+        settle(&mut app);
         let written = fs::read_to_string(&global).unwrap_or_default();
         assert!(!written.contains("tajne-heslo-1"), "{written}");
         assert_eq!(
@@ -3374,6 +3332,7 @@ mod tests {
         );
         // Výchozí hodnota heslo smaže i z klíčenky.
         app.settings_message(SettingsMessage::Reset("sync.password"));
+        settle(&mut app);
         assert_eq!(crate::secrets::lookup("sync.password"), Ok(None));
     }
 
@@ -3430,19 +3389,23 @@ mod tests {
         app.workspace =
             Some(crate::workspace::Workspace::open_with(dir.path(), Some(global.clone())).unwrap());
         app.load_modules();
-        assert_eq!(app.jira_config().unwrap().token, "stary-token");
+        assert_eq!(app.jira_config().unwrap().unwrap().token, "stary-token");
         // Uložení v Nastavení token přesune do klíčenky a ze souboru zmizí.
         let _ = app.open_settings();
         app.settings_message(SettingsMessage::Draft("jira.token", "novy-token".into()));
         app.settings_message(SettingsMessage::Commit("jira.token"));
+        settle(&mut app);
         let written = fs::read_to_string(&global).unwrap();
         assert!(!written.contains("token"), "{written}");
         assert_eq!(
             crate::secrets::lookup("jira.token"),
             Ok(Some("novy-token".to_owned()))
         );
-        assert_eq!(app.jira_config().unwrap().token, "novy-token");
+        assert!(app.jira_config().is_none(), "token se čte na pozadí");
+        settle(&mut app);
+        assert_eq!(app.jira_config().unwrap().unwrap().token, "novy-token");
         app.settings_message(SettingsMessage::Reset("jira.token"));
+        settle(&mut app);
         assert_eq!(crate::secrets::lookup("jira.token"), Ok(None));
     }
 
@@ -3458,6 +3421,7 @@ mod tests {
         let _ = app.open_settings();
         app.settings_message(SettingsMessage::Draft("sync.password", "heslo-2".into()));
         app.settings_message(SettingsMessage::Commit("sync.password"));
+        settle(&mut app);
         assert!(fs::read_to_string(&global).unwrap().contains("heslo-2"));
         assert!(
             app.notice

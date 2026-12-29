@@ -1,6 +1,9 @@
 //! Hesla v systémové klíčence (Secret Service: GNOME Keyring, KeePassXC, KWallet…) přes
 //! `secret-tool` z libsecret (ADR 0047). Heslo jde programu jen přes standardní vstup, nikdy
 //! v argumentech (ty vidí ostatní procesy). Bez klíčenky zůstane heslo v globálním `config.toml`.
+//!
+//! [`store`], [`lookup`] a [`clear`] čekají na odpověď klíčenky (i na její odemčení uživatelem).
+//! Volají se proto jen z vláken na pozadí (`app/keyring.rs`), nikdy z obsluhy zpráv ani z kreslení.
 
 use std::io::Write as _;
 use std::process::{Command, Stdio};
@@ -37,6 +40,17 @@ pub(crate) fn vault_key(base: &str, vault: &std::path::Path) -> String {
         .map(|b| format!("{b:02x}"))
         .collect();
     format!("{base}@{hash}")
+}
+
+/// Klíč hesla vaultu na místě `slot` (viz `SyncConnection::password_slot`); první místo má klíč
+/// bez přípony.
+pub(crate) fn vault_slot_key(base: &str, vault: &std::path::Path, slot: u8) -> String {
+    let key = vault_key(base, vault);
+    if slot == 0 {
+        key
+    } else {
+        format!("{key}.{slot}")
+    }
 }
 
 /// Patří volba do klíčenky?
@@ -165,7 +179,8 @@ pub(crate) mod tests {
     static SERIAL: Mutex<()> = Mutex::new(());
 
     /// Falešný `secret-tool` ve složce `dir` (ukládá do souborů a zapisuje si argumenty); platí,
-    /// dokud žije vrácený zámek.
+    /// dokud žije vrácený zámek. Dokud je ve složce soubor `hold`, neodpoví (zamčená klíčenka);
+    /// klíče, které obsahují text ze souboru `fail`, odmítne uložit.
     pub(crate) fn fake_tool(dir: &std::path::Path) -> MutexGuard<'static, ()> {
         use std::os::unix::fs::PermissionsExt;
         let guard = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
@@ -176,10 +191,16 @@ pub(crate) mod tests {
             &script,
             format!(
                 "#!/bin/sh\necho \"$@\" >> '{log}'\ncmd=$1; shift\n\
-                 case $cmd in\n store) cat > '{store}'/\"$5\";;\n \
+                 while [ -e '{hold}' ]; do sleep 0.02; done\n\
+                 case $cmd in\n store)\n \
+                 if [ -e '{fail}' ]; then case \"$5\" in *\"$(cat '{fail}')\"*) \
+                 echo odmítnuto >&2; exit 1;; esac; fi\n \
+                 cat > '{store}'/\"$5\";;\n \
                  lookup) cat '{store}'/\"$4\" 2>/dev/null || exit 1;;\n \
                  clear) rm -f '{store}'/\"$4\";;\nesac\n",
                 log = dir.join("args.log").display(),
+                hold = dir.join("hold").display(),
+                fail = dir.join("fail").display(),
                 store = store.display(),
             ),
         )

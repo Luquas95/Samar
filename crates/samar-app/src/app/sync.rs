@@ -3,23 +3,25 @@
 //!
 //! Platí připojení otevřeného vaultu (`sync_connections`), které je uložené **mimo vault**: hodnota
 //! z `config.toml` vaultu se ignoruje, takže cizí vault nemůže posílat soubory na vlastní server
-//! (ADR 0038). Vlastní synchronizace je v crate `samar-sync`.
+//! (ADR 0038). Hesla si z klíčenky čte až běh na pozadí ([`run`]). Vlastní synchronizace je v crate `samar-sync`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use iced::Task;
 use samar_core::sync_connections::real_vault_path;
 use samar_sync::crypto::Cipher;
 use samar_sync::engine::{self, Options, Report};
 use samar_sync::plan::Action;
 use samar_sync::webdav::WebDav;
 
+use super::keyring::KEYRING_POLL;
 use super::sync_connections::{
     Connection, Effective, NOT_CONNECTED, SaveRun, SyncForm, TestRun, Verified,
 };
-use super::{Prompt, Samar, modules};
+use super::{Message, Prompt, Samar, modules};
 
 /// Výsledek běhu: byl nanečisto, spustil ho uživatel, a co udělal.
 type Outcome = Arc<Mutex<Option<(bool, bool, Result<Report, String>)>>>;
@@ -279,10 +281,13 @@ impl Samar {
         found
     }
 
-    /// Má aplikace tikat kvůli synchronizaci? Během běhu často (výsledek se ukáže hned), s nastaveným
-    /// intervalem řídce, aby synchronizace běžela i v nečinnosti (#145).
+    /// Má aplikace tikat kvůli synchronizaci a klíčence? Během běhu často (výsledek se ukáže hned),
+    /// s nastaveným intervalem řídce, aby synchronizace běžela i v nečinnosti (#145).
     pub(super) fn sync_tick(&self) -> Option<Duration> {
-        if self.sync_running() || self.sync_testing() || self.sync_saving() {
+        if self.keyring_busy() {
+            return Some(KEYRING_POLL);
+        }
+        if self.sync_running() || self.sync_testing() {
             return Some(RUNNING_POLL);
         }
         (self.module_on(modules::SYNC) && self.sync.interval > 0).then_some(IDLE_POLL)
@@ -403,14 +408,18 @@ impl Samar {
         }
     }
 
-    /// Přečte výsledek dokončeného běhu a podle intervalu spustí další.
-    pub(super) fn sync_poll(&mut self, now: Instant) {
+    /// Převezme výsledky práce na pozadí: ověření připojení, klíčenky a synchronizace.
+    pub(super) fn sync_poll(&mut self, now: Instant) -> Task<Message> {
         if self.sync_test_poll() {
             self.vault_tested();
         }
-        if let Some(done) = self.sync_save_poll() {
-            self.vault_saved(done);
-        }
+        let task = self.keyring_poll();
+        self.sync_run_poll(now);
+        task
+    }
+
+    /// Přečte výsledek dokončeného běhu a podle intervalu spustí další.
+    fn sync_run_poll(&mut self, now: Instant) {
         if let Some(run) = &self.sync.running {
             let current = Some(&run.root) == self.sync.root.as_ref()
                 && Some(&run.url) == self.sync.url.as_ref();
@@ -490,7 +499,6 @@ impl Samar {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Message;
     use crate::app::tests::{app, vault_dir};
     use samar_core::sync_connections::{SyncConnection, SyncConnections};
 
@@ -624,7 +632,7 @@ mod tests {
         let mut app = app();
         let _ = app.update(Message::OpenVault(dir.path().to_owned()));
         let now = Instant::now();
-        app.sync_poll(now);
+        let _ = app.sync_poll(now);
         assert!(app.sync.next.is_none(), "interval z vaultu se ignoruje");
     }
 
@@ -667,7 +675,7 @@ mod tests {
         app.sync.declined = vec!["x.md".into()];
         app.sync.confirmed = vec!["y.md".into()];
         app.sync.last = Some(("10:00".into(), Ok(Report::default())));
-        app.sync_poll(Instant::now());
+        let _ = app.sync_poll(Instant::now());
         assert!(app.sync.next.is_some());
         // Obnovení beze změny stav nechá.
         app.sync_refresh().unwrap();
@@ -685,7 +693,7 @@ mod tests {
         assert!(!app.sync.first_approved && app.sync.next.is_none() && app.sync.last.is_none());
         assert!(app.sync.declined.is_empty() && app.sync.confirmed.is_empty());
         assert!(app.sync_status().is_none(), "běh patří jinému vaultu");
-        app.sync_poll(Instant::now());
+        let _ = app.sync_poll(Instant::now());
         assert!(!app.sync_running() && app.prompt.is_none() && app.sync.last.is_none());
 
         // Jiná adresa téhož vaultu: souhlas s plánem neplatí a dialog zmizí.

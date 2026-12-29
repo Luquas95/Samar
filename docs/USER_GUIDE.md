@@ -389,12 +389,13 @@ otevřený:
 2. „Ověřit připojení“ zkusí přihlášení a řekne, co je špatně; na server nic nezapisuje. Složku,
    která na serveru ještě není, založí první synchronizace.
 3. „Uložit“ (nebo Enter) připojení uloží. Čeká-li klíčenka na odemčení, formulář ukazuje „Čekám na
-   klíčenku…“ a aplikace běží dál. „Zrušit“ formulář zavře beze změny. `Esc` a zavření Nastavení se
-   u změněného formuláře zeptají, jestli údaje uložit, zahodit, nebo se k nim vrátit.
+   klíčenku…“ a aplikace běží dál. „Zrušit“ formulář zavře beze změny. `Esc`, zavření Nastavení,
+   otevření jiného vaultu i zavření celé aplikace se u změněného formuláře zeptají, jestli údaje
+   uložit, zahodit, nebo se k nim vrátit.
 
 Chyba je pod polem, kterého se týká. Karta vaultu ukazuje, jestli je připojení ověřené: „Uloženo,
 zatím neověřeno“, nebo „Ověřeno“ s časem (platí do ukončení aplikace); u otevřeného vaultu i poslední
-synchronizaci.
+synchronizaci. Ukazuje také, jestli je uložené heslo; dokud klíčenka neodpoví, stojí tam „Zjišťuji…“.
 
 Další volby formuláře: **Povolit nešifrované http://** (jen pro server v důvěryhodné síti),
 **Šifrovat obsah souborů** heslem o aspoň 8 znacích (názvy souborů zůstanou vidět, všechna zařízení
@@ -406,9 +407,11 @@ každých … minut** (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   Synchronizace. První běh ukáže plán a víc mazání najednou čeká na potvrzení. Konflikty se slučují
   po řádcích, jinak vznikne kopie „(konflikt …)“.
 - **Úprava:** „Upravit připojení“. Uložené heslo se neukazuje, prázdné pole ho ponechá; pro jiný
-  server nebo uživatele se musí zadat znovu.
+  server nebo uživatele se musí zadat znovu. Když se úprava neuloží, platí dál celé původní
+  připojení i s hesly.
 - **Odpojení:** „Odpojit“ synchronizaci vaultu zruší a odstraní jeho uložené heslo. Na serveru ani ve
-  vaultu se nic nesmaže a vault jde připojit znovu.
+  vaultu se nic nesmaže a vault jde připojit znovu. Než klíčenka heslo smaže, karta ukazuje
+  „Odpojuji…“ a její tlačítka jsou zašedlá.
 - **Kde je co uložené:** připojení jsou v souboru `sync.toml` vedle globálního `config.toml`
   (`~/.config/samar/sync.toml`), nikdy ve vaultu. Hesla jsou v systémové klíčence (`secret-tool`),
   pro každý vault zvlášť. Když klíčenka není dostupná, Samar se zeptá, jestli smí heslo uložit čitelně
@@ -428,7 +431,7 @@ každých … minut** (0 = jen ručně) a **Přenášet i nastavení vaultu**.
 
 - **Nastavení** otevře i zavře `Ctrl+,`; je to okno nad ztmavenou aplikací (v malém okně přes celou
   plochu). Zavře ho i křížek vpravo nahoře a `Esc` (ten nejdřív zavře otevřený seznam, vymaže
-  hledání a zavře formulář připojení), klik vedle okna ne. Volby jsou v kartách podle tématu; celý
+  hledání a zavře formulář připojení), klik vedle okna ne. Volby jsou v kartách podle toho, čeho se týkají; celý
   popis volby je v bublině.
   Vlevo jsou oddíly aplikace (Obecné, Vzhled, Editor, Soubory a odkazy, Vaulty, Zkratky, O aplikaci)
   a skupiny modulů: Úkoly a čas, Poznámky a šablony, Psaní a úpravy, Lišty a panely, Bloky
@@ -444,7 +447,9 @@ každých … minut** (0 = jen ručně) a **Přenášet i nastavení vaultu**.
 - **Ukládání:** přepínače a výběry platí hned. Text a číslo se uloží Enterem, přechodem jinam nebo
   zavřením Nastavení; neplatná hodnota se neuloží, Nastavení zůstane otevřené a ukáže u ní chybu.
   Seznam (TOML) se ukládá tlačítkem: rozepsaný text zůstane i po přechodu na jinou stránku a při
-  zavření Nastavení nebo změně „Platí pro“ se okno zeptá, co s ním.
+  zavření Nastavení nebo celé aplikace, otevření jiného vaultu nebo změně „Platí pro“ se okno
+  zeptá, co s ním. Hesla a tokeny jdou do systémové klíčenky; než je převezme, je pole zašedlé
+  a stojí u něj „Ukládám do klíčenky…“. Zavření aplikace na klíčenku počká, druhé zavření už ne.
 - **Hledání v Nastavení** nerozlišuje diakritiku a velikost písmen a slova hledá v libovolném
   pořadí. Najde volby (i vypnutých modulů), moduly, oddíly, karty a zkratky (ty jsou poslední), oddíly
   i podle příbuzných slov (např. „tmavý“ nebo „odebrat vault“); volba jde změnit přímo ve
@@ -494,7 +499,7 @@ každých … minut** (0 = jen ručně) a **Přenášet i nastavení vaultu**.
 | Proměnná | Účinek |
 |---|---|
 | `SAMAR_VAULT` | vault, který se otevře bez argumentu na příkazové řádce |
-| `SAMAR_THEME` | cesta k vlastnímu `theme.toml`, má přednost před tématem vaultu |
+| `SAMAR_THEME` | cesta k vlastnímu `theme.toml`, má přednost před motivem vaultu |
 | `SAMAR_MSAA=0` / `1` | vypne nebo zapne vyhlazování hran (jinak se vypne samo na grafikách Intel Gen7–8 s ovladačem hasvk) |
 
 ## Když něco nefunguje
@@ -540,7 +545,7 @@ tagu a dotaz začínající `#` nabídne nad výsledky řádek „Zobrazit tag�
 počítači; klepnutím na uzel poznámku otevřete. Táhnout uzly ani graf přibližovat na Androidu
 nejde. „Při spuštění
 otevřít“ (na počítači Nastavení → Obecné) platí i na Androidu. Mazání se řídí stejnou volbou
-jako na počítači (tam Nastavení → Soubory a odkazy, v Androidu Soubory a vault → Mazání): do koše ve vaultu s tlačítkem „Vrátit“,
+jako na počítači (Nastavení → Soubory a odkazy, volba Mazání): do koše ve vaultu s tlačítkem „Vrátit“,
 nebo s volbou „Smazat přímo“ (jde zapnout jen pro všechny vaulty) natrvalo; aplikace na to před
 smazáním upozorní a „Vrátit“ nenabídne. Obrazovka Synchronizace má přepínač „Přenášet i nastavení
 vaultu“ (`sync.settings`, výchozí zapnuto).

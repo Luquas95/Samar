@@ -39,12 +39,12 @@ tento repozitář.
 - **Úkoly a kalendář**: přednastavené pohledy a vlastní dotaz `tasks`, zaškrtávání v souboru,
   kalendář s denními, týdenními a měsíčními poznámkami (založení se šablonou a otázkami).
 - **Nastavení**: stejné členění a názvy jako na počítači (Obecné, Vzhled, Plocha Domů, Editor,
-  Soubory a vault, O aplikaci a oddíly modulů), hledání podle názvu, popisu i klíče volby,
+  Soubory a odkazy, O aplikaci a oddíly modulů), hledání podle názvu, popisu i klíče volby,
   „Vrátit výchozí“ u změněné volby, přepínač tento vault / všechny vaulty, zapnutí modulů
   a živý náhled ukázkové poznámky u Vzhledu a Editoru. Na tabletu je navigace nastavení
   v levém panelu a náhled vpravo, na telefonu seznam oddílů a náhled jako sbalitelná karta.
   Volby, popisy a výchozí hodnoty dává jádro (`settingsSchema`, crate `samar-settings`); které
-  z nich Android ukazuje, určuje `ui/settings/SettingsModel.kt` (`AndroidSettings`). Téma
+  z nich Android ukazuje, určuje `ui/settings/SettingsModel.kt` (`AndroidSettings`). Motiv
   a „Omezit animace“ se ukládají na zařízení.
 - **Synchronizace WebDAV**: na pozadí (WorkManager) i ručně, šifrování, potvrzení prvního
   běhu a mazání, přenos nastavení vaultu (jde vypnout); hesla jsou zašifrovaná klíčem v Android Keystore, ne v `config.toml`.

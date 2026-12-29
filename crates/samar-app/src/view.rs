@@ -1313,7 +1313,7 @@ impl Samar {
         items.extend(self.notice_items(font, size));
         if let Some(error) = &self.theme_error {
             items.push(part(
-                format!("Téma se nepodařilo načíst: {error}"),
+                format!("Motiv se nepodařilo načíst: {error}"),
                 style::color(colors.error),
             ));
         }

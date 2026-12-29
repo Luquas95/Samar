@@ -44,6 +44,7 @@ mod home_view;
 mod importer;
 mod integrations;
 mod integrations_view;
+mod keyring;
 pub(crate) mod keys;
 mod links;
 pub(crate) mod look;
@@ -597,6 +598,8 @@ pub(crate) struct Samar {
     deleted: deleted::DeletedState,
     pub(crate) mobile: mobile::Mobile,
     sync: sync::SyncState,
+    /// Práce s klíčenkou, která běží na pozadí.
+    keyring: keyring::Keyring,
     /// Stav nástěnek Kanban (zobrazení jako Markdown, tažená karta).
     board: board::BoardState,
     /// Pomodoro a souhrn měření času.
@@ -792,6 +795,7 @@ impl Samar {
             deleted: deleted::DeletedState::default(),
             mobile: mobile::Mobile::default(),
             sync: sync::SyncState::default(),
+            keyring: keyring::Keyring::default(),
             board: board::BoardState::default(),
             time: time::TimeState::default(),
             modules: modules::registry(),
@@ -1027,13 +1031,14 @@ impl Samar {
         }
         // Dokument aktivního tabu se načte (a PDF vykreslí) hned po přepnutí.
         let docs = self.sync_docs();
-        let jira = self.drain_jira();
         let spelling = self.sync_spelling();
-        let task = Task::batch([task, docs, jira, spelling]);
+        let task = Task::batch([task, docs, spelling]);
         // Po každé změně textu, poznámky nebo panelu se přepočítají shody hledání.
         self.sync_find();
         // Nové bloky `samar-js` se spočítají (hotové výsledky jsou v paměti).
         self.sync_scripts();
+        // Dotazy a token, o které si bloky `jira` řekly.
+        let task = Task::batch([task, self.drain_jira()]);
         // Živý náhled v Nastavení převezme změněné téma, písmo a režim (#306).
         self.sync_settings_preview();
         let note = self
@@ -1209,9 +1214,17 @@ impl Samar {
                 return Task::perform(pick_new_folder(), Message::NewVaultPicked);
             }
             Message::CreateVault(path) | Message::NewVaultPicked(Some(path)) => {
+                if self.ask_unsaved(settings::After::Create(path.clone())) {
+                    return self.settings_effects();
+                }
                 return self.create_vault(&path);
             }
-            Message::OpenSampleVault => return self.open_sample_vault(),
+            Message::OpenSampleVault => {
+                if self.ask_unsaved(settings::After::OpenSample) {
+                    return self.settings_effects();
+                }
+                return self.open_sample_vault();
+            }
             Message::Index(IndexEvent::Found { id, hits }) => {
                 // Odpověď pro hledání v panelu dopočítá řádky se shodou na pozadí.
                 if let Some(task) = self.side_search_found(id, &hits) {
@@ -1424,14 +1437,14 @@ impl Samar {
                     self.graph.tick();
                 }
                 self.agent_poll();
-                self.sync_poll(now);
+                let task = self.sync_poll(now);
                 if self.autosave.is_due(now) {
                     self.autosave.clear();
                     self.save();
                 }
                 self.rescue_tick();
                 // Skončilo ověření nebo uložení připojení: posun k chybě a klávesnice do pole.
-                return self.settings_effects();
+                return Task::batch([task, self.settings_effects()]);
             }
             Message::KeyPressed {
                 key,

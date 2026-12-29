@@ -27,6 +27,7 @@ use samar_core::settings::{Kind, Setting, Value};
 use samar_settings::Unit;
 
 use super::focus_ring::{Arrows, neighbours, stop_id};
+use super::keyring::EXIT_WAITS;
 use super::settings::{
     ABOUT, BLOCKS, Block, CARDS, ChoiceItem, Hit, PREVIEW_SECTIONS, ResetKind, SAMAR_SECTIONS,
     SCOPE_ERROR, Scope, ScopeItem, SettingsMessage, SettingsWindow, THEME_PER_VAULT, THEME_PREFIX,
@@ -786,8 +787,12 @@ impl Samar {
             .errors
             .get(SCOPE_ERROR)
             .map(|error| self.small(error.clone(), c.error));
+        let exiting = self
+            .exit_pending()
+            .then(|| self.small(EXIT_WAITS.to_owned(), c.accent));
         column![header.push(self.close_cell())]
             .push(below)
+            .push(exiting)
             .push(error)
             .spacing(8)
             .into()
@@ -925,6 +930,10 @@ impl Samar {
         if state.inherited {
             info = info.push(self.small("Ze společného nastavení".to_owned(), c.accent));
         }
+        let saving = self.option_saving(key);
+        if let Some(saving) = saving {
+            info = info.push(self.small(saving.to_owned(), c.muted));
+        }
         if let Some(own) = &state.vault_value {
             info = info.push(self.small(
                 format!(
@@ -936,13 +945,14 @@ impl Samar {
         }
         let locked = theme_locked(key, scope);
         let (control, below) = self.option_control(window, setting, &state.value, locked);
-        let control = self.veiled_on(self.theme.colors.surface, !locked, control);
+        let usable = !locked && saving.is_none();
+        let control = self.veiled_on(self.theme.colors.surface, usable, control);
         // Značka ovládacího prvku pro kontrolu bublin (`tip_audit`).
         let control: Element<'a, Message> = container(control)
             .id(iced::widget::Id::new(OPTION_CONTROL))
             .into();
         let side_by_side = wide && !below;
-        let reset_link = state.reset.map(|kind| {
+        let reset_link = state.reset.filter(|_| saving.is_none()).map(|kind| {
             let (label, tip) = match kind {
                 ResetKind::Default => (
                     "Vrátit výchozí",
@@ -1100,6 +1110,7 @@ impl Samar {
                     .get(key)
                     .cloned()
                     .unwrap_or_else(|| value.as_text());
+                let saving = self.option_saving(key);
                 let theme = self.theme.clone();
                 let field = text_input(&setting.default.as_text(), &shown)
                     .id(field_id(key))
@@ -1109,7 +1120,8 @@ impl Samar {
                     .padding([5, 8])
                     .width(Length::Fixed(240.0))
                     .on_input_maybe(
-                        (!locked).then_some(move |v| msg(SettingsMessage::Draft(key, v))),
+                        (!locked && saving.is_none())
+                            .then_some(move |v| msg(SettingsMessage::Draft(key, v))),
                     )
                     .on_submit(msg(SettingsMessage::Commit(key)))
                     .style(move |_, status| style::field(&theme, status));
@@ -1118,6 +1130,8 @@ impl Samar {
                         field,
                         if locked {
                             THEME_PER_VAULT.to_owned()
+                        } else if let Some(saving) = saving {
+                            saving.to_owned()
                         } else {
                             "Uloží se Enterem nebo přechodem jinam; prázdné pole vrátí výchozí"
                                 .to_owned()

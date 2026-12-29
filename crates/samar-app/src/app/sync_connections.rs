@@ -15,6 +15,7 @@ use samar_core::sync_connections::{
 use samar_sync::engine;
 use samar_sync::webdav::{Check, WebDav};
 
+use super::keyring::{Background, SecretState};
 use super::{Samar, modules};
 use crate::secrets;
 
@@ -135,7 +136,8 @@ impl From<FormError> for SaveError {
     }
 }
 
-/// Co se o připojení ukazuje; hesla tu nejsou, jen jestli jsou uložená.
+/// Co se o připojení ukazuje; hesla tu nejsou, jen jestli jsou uložená. Na to se klíčenky zeptá
+/// až [`Samar::check_secrets`] na pozadí.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SyncConnectionInfo {
     pub url: String,
@@ -144,8 +146,8 @@ pub(crate) struct SyncConnectionInfo {
     pub encrypt: bool,
     pub interval: u32,
     pub settings: bool,
-    pub password_saved: bool,
-    pub passphrase_saved: bool,
+    pub password: SecretState,
+    pub passphrase: SecretState,
 }
 
 /// Stav připojení vaultu.
@@ -242,16 +244,23 @@ pub(super) struct Verified {
 pub(super) struct SaveRun {
     vault: PathBuf,
     form: SyncForm,
-    target: SaveTarget,
-    slot: Arc<Mutex<Option<Result<SyncConnection, SaveError>>>>,
+    run: Background<Result<Stored, SaveError>>,
 }
 
-/// Kam se připojení po uložení hesel zapíše.
-#[derive(Debug, Clone)]
-struct SaveTarget {
-    file: PathBuf,
-    /// Vault už vlastní připojení měl.
-    had_own: bool,
+/// Uložené připojení.
+#[derive(Debug)]
+struct Stored {
+    vault: PathBuf,
+    login: Login,
+    /// Soubor, ve kterém zůstalo čitelné heslo.
+    plain: Option<PathBuf>,
+}
+
+/// Odpojení vaultu na pozadí: z klíčenky se mažou jeho hesla. Výsledek je upozornění.
+#[derive(Debug)]
+pub(super) struct Disconnect {
+    vault: PathBuf,
+    run: Background<Option<String>>,
 }
 
 /// Dokončené ukládání: `Ok` nese potvrzení pro uživatele.
@@ -304,12 +313,56 @@ impl Source {
     }
 }
 
+/// Klíč v klíčence, pod kterým má připojení vaultu platné heslo.
+#[derive(Debug, Clone, Copy, Default)]
+struct Slot {
+    now: u8,
+    /// Záznam na klíč opravdu odkazuje (heslo není čitelně v souboru a připojení je vlastní).
+    used: bool,
+}
+
+impl Slot {
+    fn of(slot: u8, text: &Option<String>) -> Self {
+        Self {
+            now: slot,
+            used: text.is_none(),
+        }
+    }
+
+    /// Kam zapsat nové heslo: platné se nikdy nepřepisuje.
+    fn next(self) -> u8 {
+        match (self.used, self.now) {
+            (false, now) => now,
+            (true, 0) => 1,
+            (true, _) => 0,
+        }
+    }
+}
+
+/// Co uložení změnilo v klíčence.
+#[derive(Debug, Default)]
+struct Changes {
+    /// Nově zapsané klíče; při neúspěchu se smažou.
+    written: Vec<String>,
+    /// Klíče, které po zápisu záznamu už neplatí.
+    replaced: Vec<String>,
+}
+
+fn clear_keys(keys: &[String]) {
+    for key in keys {
+        // Klíč, na který žádný záznam neodkazuje, nevadí: přepíše ho další úprava a smaže odpojení.
+        let _ = secrets::clear(key);
+    }
+}
+
 /// Zkontrolované připojení připravené k uložení (hesla ještě v klíčence nejsou).
 struct SavePlan {
     record: SyncConnection,
-    target: SaveTarget,
+    file: PathBuf,
     password: Source,
     passphrase: Option<Source>,
+    /// Kde má hesla dosavadní vlastní připojení.
+    slots: (Slot, Slot),
     /// Uživatel souhlasil s čitelným heslem v `sync.toml`.
     plain: bool,
 }
@@ -318,13 +371,36 @@ const ASK_PASSWORD: &str = "Zadej heslo.";
 const ASK_PASSPHRASE: &str = "Zadej heslo k šifrování.";
 
 impl SavePlan {
-    /// Uloží hesla do klíčenky a vrátí záznam k zápisu. Může čekat na odemčení klíčenky, takže
-    /// v aplikaci běží na pozadí.
-    fn store_secrets(self) -> Result<SyncConnection, SaveError> {
-        let mut record = self.record;
+    /// Uloží připojení i s hesly. Může čekat na odemčení klíčenky, takže běží na pozadí.
+    ///
+    /// Změna platí celá, nebo vůbec: nová hesla se zapíšou pod nepoužívané klíče a platit začnou
+    /// až atomickým zápisem `sync.toml`, který na ně odkáže. Chyba nebo pád aplikace kdykoli
+    /// předtím nechá starý záznam se starými hesly.
+    fn run(self) -> Result<Stored, SaveError> {
+        let file = self.file.clone();
+        let (record, changes) = self.store_secrets()?;
+        let stored = Stored {
+            vault: record.vault.clone(),
+            login: Login {
+                url: record.url.clone(),
+                user: record.user.clone(),
+            },
+            plain: (record.password.is_some() || record.passphrase.is_some()).then(|| file.clone()),
+        };
+        if let Err(error) = SyncConnections::update(&file, |all| all.set(record)) {
+            clear_keys(&changes.written);
+            return Err(SaveError::Form(error.into()));
+        }
+        clear_keys(&changes.replaced);
+        Ok(stored)
+    }
+
+    /// Zapíše nová hesla do klíčenky a vrátí záznam, který na ně odkazuje. Při chybě v klíčence
+    /// nic nového nezůstane.
+    fn store_secrets(self) -> Result<(SyncConnection, Changes), SaveError> {
         let password = self.password.read(FormField::Password, ASK_PASSWORD)?;
         let passphrase = match &self.passphrase {
-            Some(source) if record.encrypt => {
+            Some(source) if self.record.encrypt => {
                 let text = source.read(FormField::Passphrase, ASK_PASSPHRASE)?;
                 check_passphrase(&text)?;
                 Some(text)
@@ -333,47 +409,75 @@ impl SavePlan {
             Some(source) => source.read(FormField::Passphrase, "").ok(),
             None => None,
         };
-        let folder = record
-            .vault
+        let mut record = self.record.clone();
+        let mut changes = Changes::default();
+        let store = || -> Result<(), SaveError> {
+            (record.password, record.password_slot) = self.keep(
+                (PASSWORD, "heslo WebDAV"),
+                &self.password,
+                password,
+                self.slots.0,
+                &mut changes,
+            )?;
+            if let (Some(source), Some(text)) = (&self.passphrase, passphrase) {
+                (record.passphrase, record.passphrase_slot) = self.keep(
+                    (PASSPHRASE, "heslo k šifrování"),
+                    source,
+                    text,
+                    self.slots.1,
+                    &mut changes,
+                )?;
+            }
+            Ok(())
+        };
+        match store() {
+            Ok(()) => Ok((record, changes)),
+            Err(error) => {
+                clear_keys(&changes.written);
+                Err(error)
+            }
+        }
+    }
+
+    /// Uloží jedno heslo; vrátí text k zápisu do `sync.toml` (bez klíčenky) a platné místo.
+    fn keep(
+        &self,
+        (base, label): (&str, &str),
+        source: &Source,
+        text: String,
+        slot: Slot,
+        changes: &mut Changes,
+    ) -> Result<(Option<String>, u8), SaveError> {
+        let vault = &self.record.vault;
+        let current = secrets::vault_slot_key(base, vault, slot.now);
+        // Nezměněné heslo zůstane, kde je.
+        if matches!(source, Source::Saved(Secret::Keyring(saved)) if slot.used && *saved == current)
+        {
+            return Ok((None, slot.now));
+        }
+        if self.plain {
+            if slot.used {
+                changes.replaced.push(current);
+            }
+            return Ok((Some(text), 0));
+        }
+        let next = slot.next();
+        let key = secrets::vault_slot_key(base, vault, next);
+        let folder = vault
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let keep = |base: &str, label: &str, source: &Source, text: String| {
-            let key = secrets::vault_key(base, &record.vault);
-            if self.plain {
-                return Ok(Some(text));
-            }
-            if matches!(source, Source::Saved(Secret::Keyring(saved)) if *saved == key) {
-                return Ok(None);
-            }
-            match secrets::store(&key, &format!("{label} ({folder})"), &text) {
-                Ok(()) => Ok(None),
-                Err(_) if source.already_plain() => Ok(Some(text)),
-                Err(error) => Err(SaveError::NoKeyring(error)),
-            }
-        };
-        let stored =
-            keep(PASSWORD, "heslo WebDAV", &self.password, password).and_then(|password| {
-                let passphrase = match (&self.passphrase, passphrase) {
-                    (Some(source), Some(text)) => {
-                        keep(PASSPHRASE, "heslo k šifrování", source, text)?
-                    }
-                    _ => None,
-                };
-                Ok((password, passphrase))
-            });
-        match stored {
-            Ok((password, passphrase)) => {
-                record.password = password;
-                record.passphrase = passphrase;
-                Ok(record)
-            }
-            Err(error) => {
-                if !self.target.had_own {
-                    let _ = clear_secrets(&record.vault);
+        // Zapisuje se před voláním: i nezdařený zápis mohl něco uložit.
+        changes.written.push(key.clone());
+        match secrets::store(&key, &format!("{label} ({folder})"), &text) {
+            Ok(()) => {
+                if slot.used {
+                    changes.replaced.push(current);
                 }
-                Err(error)
+                Ok((None, next))
             }
+            Err(_) if source.already_plain() => Ok((Some(text), slot.now)),
+            Err(error) => Err(SaveError::NoKeyring(error)),
         }
     }
 }
@@ -419,7 +523,7 @@ impl std::fmt::Debug for Secret {
 }
 
 impl Secret {
-    /// Přečte heslo (může spustit `secret-tool`).
+    /// Přečte heslo; čeká na klíčenku, takže jen na pozadí.
     fn peek(&self) -> Result<Option<String>, String> {
         match self {
             Self::Plain { text, .. } => Ok(Some(text.clone())),
@@ -427,8 +531,8 @@ impl Secret {
         }
     }
 
-    /// Heslo pro běh. Heslo ze souboru se přesune do klíčenky (a ze souboru zmizí), pokud
-    /// klíčenka je; bez klíčenky se použije ze souboru.
+    /// Heslo pro běh; čeká na klíčenku, takže jen na pozadí. Heslo ze souboru se přesune do
+    /// klíčenky (a ze souboru zmizí), pokud klíčenka je; bez klíčenky se použije ze souboru.
     pub(super) fn resolve(&self) -> Result<Option<String>, String> {
         if let Self::Plain { text, key, place } = self
             && secrets::store(key, key, text).is_ok()
@@ -470,8 +574,8 @@ pub(super) struct Connection {
 impl Connection {
     /// Záznam vaultu ze `sync.toml` (soubor `file`).
     fn own(record: &SyncConnection, file: &Path) -> Self {
-        let secret = |text: &Option<String>, base: &str| {
-            let key = secrets::vault_key(base, &record.vault);
+        let secret = |text: &Option<String>, base: &str, slot: u8| {
+            let key = secrets::vault_slot_key(base, &record.vault, slot);
             match text.as_ref().filter(|t| !t.is_empty()) {
                 Some(text) => Secret::Plain {
                     text: text.clone(),
@@ -491,8 +595,8 @@ impl Connection {
             encrypt: record.encrypt,
             interval: record.interval.min(MAX_SYNC_INTERVAL),
             settings: record.settings,
-            password: secret(&record.password, PASSWORD),
-            passphrase: secret(&record.passphrase, PASSPHRASE),
+            password: secret(&record.password, PASSWORD, record.password_slot),
+            passphrase: secret(&record.passphrase, PASSPHRASE, record.passphrase_slot),
         }
     }
 
@@ -542,7 +646,10 @@ impl Connection {
     }
 
     fn info(&self) -> SyncConnectionInfo {
-        let saved = |secret: &Secret| matches!(secret.peek(), Ok(Some(_)));
+        let state = |secret: &Secret| match secret {
+            Secret::Plain { .. } => SecretState::Plain,
+            Secret::Keyring(key) => SecretState::Checking(key.clone()),
+        };
         SyncConnectionInfo {
             url: self.url.clone(),
             user: self.user.clone(),
@@ -550,8 +657,8 @@ impl Connection {
             encrypt: self.encrypt,
             interval: self.interval,
             settings: self.settings,
-            password_saved: saved(&self.password),
-            passphrase_saved: saved(&self.passphrase),
+            password: state(&self.password),
+            passphrase: state(&self.passphrase),
         }
     }
 }
@@ -650,8 +757,9 @@ impl Samar {
         Ok(effective(vault, &all, &file, Connection::legacy(&config)))
     }
 
-    /// Stav připojení vaultu (nemusí být otevřený). Čte soubory a ptá se klíčenky, takže se volá
-    /// při otevření obrazovky a po změně, ne při každém vykreslení.
+    /// Stav připojení vaultu (nemusí být otevřený). Čte soubory, takže se volá při otevření
+    /// obrazovky a po změně, ne při každém vykreslení. Klíčenky se neptá: hesla v ní jsou
+    /// [`SecretState::Checking`].
     pub(crate) fn sync_connection_of(&self, vault: &Path) -> SyncConnectionState {
         match self.sync_effective(vault) {
             Ok(Effective::Own(connection)) => SyncConnectionState::Own(connection.info()),
@@ -664,7 +772,7 @@ impl Samar {
     }
 
     /// Dosavadní společné připojení, které jde převzít: formulář z něj (`SyncForm::from`) stačí
-    /// poslat do [`Self::sync_save`], hesla se zkopírují. Ptá se klíčenky, viz výše.
+    /// poslat do [`Self::sync_save`], hesla se zkopírují.
     pub(crate) fn sync_legacy_available(&self) -> Option<SyncConnectionInfo> {
         Some(Connection::legacy(&self.sync_files()?.0)?.info())
     }
@@ -717,6 +825,8 @@ impl Samar {
             Err("Synchronizace tohoto vaultu právě probíhá, počkej na její konec.".to_owned())
         } else if self.sync_saving_for(vault) {
             Err("Připojení tohoto vaultu se právě ukládá, počkej na klíčenku.".to_owned())
+        } else if self.sync_disconnecting(vault) {
+            Err("Vault se právě odpojuje, počkej na klíčenku.".to_owned())
         } else {
             Ok(())
         }
@@ -747,7 +857,14 @@ impl Samar {
                 ),
             ));
         }
-        let had_own = all.get(&vault).is_some_and(|c| !c.disconnected);
+        let own = all.get(&vault).filter(|c| !c.disconnected);
+        let had_own = own.is_some();
+        let slots: (Slot, Slot) = own.map_or_else(Default::default, |c| {
+            (
+                Slot::of(c.password_slot, &c.password),
+                Slot::of(c.passphrase_slot, &c.passphrase),
+            )
+        });
         let previous = self.sync_previous(&vault, &all, &files);
         let password = Source::of(
             &form.password,
@@ -783,14 +900,14 @@ impl Samar {
                 encrypt: form.encrypt,
                 interval: form.interval,
                 settings: form.settings,
+                password_slot: slots.0.now,
+                passphrase_slot: slots.1.now,
                 ..SyncConnection::default()
             },
-            target: SaveTarget {
-                file: files.1,
-                had_own,
-            },
+            file: files.1,
             password,
             passphrase,
+            slots,
             plain,
         })
     }
@@ -798,8 +915,8 @@ impl Samar {
     /// Připojí vault, nebo upraví jeho připojení. Prázdné heslo znamená uložené (vlastní, jinak
     /// společné); heslo k jinému serveru nebo uživateli se ale musí zadat znovu.
     ///
-    /// Chybu formuláře vrátí hned. Hesla uloží do klíčenky na pozadí (může čekat na odemčení)
-    /// a výsledek předá [`Self::sync_save_poll`]. `plain` = uživatel souhlasil, že heslo bude
+    /// Chybu formuláře vrátí hned. Uloží na pozadí ([`SavePlan::run`], klíčenka může čekat na
+    /// odemčení) a výsledek předá [`Self::sync_save_poll`]. `plain` = uživatel souhlasil, že heslo bude
     /// čitelně v `sync.toml`.
     pub(super) fn sync_save(
         &mut self,
@@ -813,21 +930,11 @@ impl Samar {
                 .into());
         }
         let plan = self.sync_prepare(vault, form, plain)?;
-        let slot = Arc::new(Mutex::new(None));
-        let run = SaveRun {
+        self.sync.save = Some(SaveRun {
             vault: vault.to_owned(),
             form: form.clone(),
-            target: plan.target.clone(),
-            slot: Arc::clone(&slot),
-        };
-        std::thread::Builder::new()
-            .name("samar-sync-save".to_owned())
-            .spawn(move || {
-                let result = plan.store_secrets();
-                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
-            })
-            .map_err(|error| format!("Uložení se nepodařilo spustit: {error}"))?;
-        self.sync.save = Some(run);
+            run: Background::start("samar-sync-save", move || plan.run())?,
+        });
         Ok(())
     }
 
@@ -844,47 +951,24 @@ impl Samar {
             .is_some_and(|run| run.vault == vault || real_vault_path(&run.vault) == vault)
     }
 
-    /// Dokončí uložení, jakmile klíčenka odpoví: zapíše připojení do `sync.toml`.
+    /// Převezme výsledek uložení, jakmile klíčenka odpoví.
     pub(super) fn sync_save_poll(&mut self) -> Option<SaveDone> {
-        let result = self
-            .sync
-            .save
-            .as_ref()?
-            .slot
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()?;
-        let run = self.sync.save.take()?;
-        let result = result.and_then(|record| {
-            self.sync_store_record(&run.target, record, &run.form)
-                .map_err(|error| SaveError::Form(error.into()))
-        });
+        let result = self.sync.save.as_ref()?.run.take()?;
+        let SaveRun { vault, form, .. } = self.sync.save.take()?;
         Some(SaveDone {
-            vault: run.vault,
-            form: run.form,
-            result,
+            result: result.map(|stored| self.sync_stored(stored, &form)),
+            vault,
+            form,
         })
     }
 
-    /// Zapíše záznam do `sync.toml`; vrátí potvrzení pro uživatele.
-    fn sync_store_record(
-        &mut self,
-        target: &SaveTarget,
-        record: SyncConnection,
-        form: &SyncForm,
-    ) -> Result<String, String> {
-        let vault = record.vault.clone();
-        let login = Login {
-            url: record.url.clone(),
-            user: record.user.clone(),
-        };
-        let plain = record.password.is_some() || record.passphrase.is_some();
-        if let Err(error) = SyncConnections::update(&target.file, |all| all.set(record)) {
-            if !target.had_own {
-                let _ = clear_secrets(&vault);
-            }
-            return Err(error);
-        }
+    /// Nové připojení začalo platit; vrátí potvrzení pro uživatele.
+    fn sync_stored(&mut self, stored: Stored, form: &SyncForm) -> String {
+        let Stored {
+            vault,
+            login,
+            plain,
+        } = stored;
         // Ověření platí dál jen pro stejné údaje; heslo napsané ve formuláři muselo projít
         // ověřením právě teď.
         let typed = filled(&form.password).cloned().map(Typed);
@@ -897,14 +981,13 @@ impl Samar {
             self.sync.verified.remove(&vault);
         }
         let _ = self.sync_refresh();
-        Ok(if plain {
-            format!(
+        match plain {
+            Some(file) => format!(
                 "Připojení uloženo. Heslo je čitelně v souboru {}.",
-                target.file.display()
-            )
-        } else {
-            "Připojení uloženo.".to_owned()
-        })
+                file.display()
+            ),
+            None => "Připojení uloženo.".to_owned(),
+        }
     }
 
     /// Kdy se v tomto běhu aplikace naposledy ověřilo uložené připojení vaultu.
@@ -924,26 +1007,27 @@ impl Samar {
         let mut plan = self
             .sync_prepare(vault, form, false)
             .map_err(|error| error.text)?;
-        let target = plan.target.clone();
-        let mut stored = plan.store_secrets();
+        let mut stored = plan.run();
         if matches!(stored, Err(SaveError::NoKeyring(_))) {
             plan = self
                 .sync_prepare(vault, form, true)
                 .map_err(|error| error.text)?;
-            stored = plan.store_secrets();
+            stored = plan.run();
         }
-        let record = stored.map_err(|error| match error {
+        let stored = stored.map_err(|error| match error {
             SaveError::Form(error) => error.text,
             SaveError::NoKeyring(error) => error,
         })?;
-        self.sync_store_record(&target, record, form).map(drop)
+        self.sync_stored(stored, form);
+        Ok(())
     }
 
     /// Odpojí vault od serveru. Soubory na serveru, ve vaultu ani místní stav synchronizace se
-    /// nemažou; z klíčenky zmizí hesla vaultu (společná zůstanou jiným vaultům).
-    pub(crate) fn sync_disconnect(&mut self, vault: &Path) -> Result<(), String> {
+    /// nemažou; z klíčenky na pozadí zmizí hesla vaultu (společná zůstanou jiným vaultům) a konec
+    /// ohlásí [`Self::sync_disconnect_poll`].
+    pub(crate) fn sync_disconnect(&mut self, shown: &Path) -> Result<(), String> {
         let files = self.sync_files_or_error()?;
-        let vault = real_vault_path(vault);
+        let vault = real_vault_path(shown);
         self.sync_idle(&vault)?;
         let all = SyncConnections::load(&files.1)?;
         let legacy = Connection::legacy(&files.0);
@@ -968,15 +1052,42 @@ impl Samar {
         }
         self.sync.verified.remove(&vault);
         let _ = self.sync_refresh();
-        if let Some(own) = own
-            && let Err(error) = clear_secrets(&vault)
-            && matches!(own.password, Secret::Keyring(_))
-        {
-            self.notice = Some(format!(
-                "Vault je odpojený, ale jeho heslo mohlo zůstat v klíčence. {error}"
-            ));
-        }
+        let warning = |error: String| {
+            format!("Vault je odpojený, ale jeho heslo mohlo zůstat v klíčence. {error}")
+        };
+        let real = vault;
+        let run = Background::start("samar-sync-disconnect", move || {
+            let own = own?;
+            let error = clear_secrets(&real).err()?;
+            matches!(own.password, Secret::Keyring(_)).then(|| warning(error))
+        })
+        .map_err(warning)?;
+        self.keyring.disconnects.push(Disconnect {
+            vault: shown.to_owned(),
+            run,
+        });
         Ok(())
+    }
+
+    /// Odpojuje se právě vault `vault`?
+    pub(super) fn sync_disconnecting(&self, vault: &Path) -> bool {
+        self.keyring
+            .disconnects
+            .iter()
+            .any(|run| run.vault == vault || real_vault_path(&run.vault) == real_vault_path(vault))
+    }
+
+    /// Vaulty, jejichž odpojení skončilo, a případná upozornění.
+    pub(super) fn sync_disconnect_poll(&mut self) -> Vec<(PathBuf, Option<String>)> {
+        let mut done = Vec::new();
+        self.keyring.disconnects.retain(|run| {
+            let Some(warning) = run.run.take() else {
+                return true;
+            };
+            done.push((run.vault.clone(), warning));
+            false
+        });
+        done
     }
 
     /// Ověří na pozadí připojení z formuláře, nebo (`None`) připojení, které pro vault platí. Na
@@ -1116,10 +1227,15 @@ impl Verified {
     }
 }
 
+/// Smaže všechna hesla vaultu, i z míst, která právě neplatí.
 fn clear_secrets(vault: &Path) -> Result<(), String> {
-    let password = secrets::clear(&secrets::vault_key(PASSWORD, vault));
-    let passphrase = secrets::clear(&secrets::vault_key(PASSPHRASE, vault));
-    password.and(passphrase)
+    let mut result = Ok(());
+    for base in [PASSWORD, PASSPHRASE] {
+        for slot in [0, 1] {
+            result = result.and(secrets::clear(&secrets::vault_slot_key(base, vault, slot)));
+        }
+    }
+    result
 }
 
 /// Vlastní ověření (na vlákně pozadí).
@@ -1159,6 +1275,7 @@ fn check(
 mod tests {
     use super::*;
     use crate::app::Message;
+    use crate::app::keyring::tests::settle;
     use crate::app::tests::app;
     use std::fs;
     use std::io::{Read as _, Write as _};
@@ -1228,6 +1345,164 @@ mod tests {
         secrets::lookup(&secrets::vault_key(PASSWORD, vault)).unwrap()
     }
 
+    /// Je heslo uložené? Zeptá se klíčenky hned.
+    fn saved_in(state: &SecretState) -> bool {
+        match state {
+            SecretState::Checking(key) => secrets::lookup(key).is_ok_and(|text| text.is_some()),
+            other => matches!(other, SecretState::Saved | SecretState::Plain),
+        }
+    }
+
+    /// Odpojí vault a dočká se klíčenky.
+    fn disconnect(app: &mut Samar, vault: &Path) {
+        app.sync_disconnect(vault).unwrap();
+        assert!(app.sync_disconnecting(vault));
+        settle(app);
+        assert!(!app.sync_disconnecting(vault));
+    }
+
+    /// Hesla, která by použil běh synchronizace.
+    fn valid_secrets(app: &Samar, vault: &Path) -> (Option<String>, Option<String>) {
+        let Effective::Own(connection) = app.sync_effective(vault).unwrap() else {
+            panic!("vlastní");
+        };
+        (
+            connection.password.peek().unwrap(),
+            connection.passphrase.peek().unwrap(),
+        )
+    }
+
+    /// Celý obsah falešné klíčenky.
+    fn keyring(tools: &Path) -> std::collections::BTreeMap<String, String> {
+        fs::read_dir(tools.join("store"))
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                (name, fs::read_to_string(path).unwrap())
+            })
+            .collect()
+    }
+
+    fn encrypted(url: &str, password: &str, passphrase: &str) -> SyncForm {
+        SyncForm {
+            password: Some(password.to_owned()),
+            encrypt: true,
+            passphrase: Some(passphrase.to_owned()),
+            ..form(url)
+        }
+    }
+
+    #[test]
+    fn a_failed_second_password_leaves_the_keyring_and_the_file_as_they_were() {
+        let tools = tempfile::tempdir().unwrap();
+        let _tool = secrets::tests::fake_tool(tools.path());
+        let place = Place::new("");
+        let (own, fresh) = (place.vault("projekty"), place.vault("jiny"));
+        let mut app = place.app();
+        let url = "https://dav.example.com/a";
+        app.sync_connect(&own, &encrypted(url, "stare-heslo", "stare-sifrovani"))
+            .unwrap();
+        let before = (
+            keyring(tools.path()),
+            fs::read_to_string(place.file()).unwrap(),
+        );
+        fs::write(tools.path().join("fail"), PASSPHRASE).unwrap();
+        for (vault, url) in [(&own, url), (&fresh, "https://dav.example.com/b")] {
+            let changed = encrypted(url, "nove-heslo", "nove-sifrovani");
+            app.sync_save(vault, &changed, false).unwrap();
+            assert!(matches!(saved(&mut app), Err(SaveError::NoKeyring(_))));
+            let after = (
+                keyring(tools.path()),
+                fs::read_to_string(place.file()).unwrap(),
+            );
+            assert_eq!(after, before);
+        }
+        // Bez chyby projdou obě a stará z klíčenky zmizí.
+        fs::remove_file(tools.path().join("fail")).unwrap();
+        let changed = encrypted(url, "nove-heslo", "nove-sifrovani");
+        app.sync_save(&own, &changed, false).unwrap();
+        saved(&mut app).unwrap();
+        assert_eq!(
+            valid_secrets(&app, &own),
+            (Some("nove-heslo".into()), Some("nove-sifrovani".into()))
+        );
+        assert_eq!(keyring(tools.path()).len(), 2);
+        // Změna jen jednoho hesla druhé nechá a odpojení smaže obě, ať jsou kdekoli.
+        app.sync_connect(&own, &form(url)).unwrap();
+        assert_eq!(
+            valid_secrets(&app, &own),
+            (Some("tajne-heslo".into()), Some("nove-sifrovani".into()))
+        );
+        disconnect(&mut app, &own);
+        assert!(keyring(tools.path()).is_empty());
+    }
+
+    #[test]
+    fn a_failed_write_of_the_file_returns_the_keyring() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tools = tempfile::tempdir().unwrap();
+        let _tool = secrets::tests::fake_tool(tools.path());
+        let place = Place::new("");
+        let (own, fresh) = (place.vault("projekty"), place.vault("jiny"));
+        let mut app = place.app();
+        let folder = place.config().parent().unwrap().to_owned();
+        let writable = |on: bool| {
+            let mode = if on { 0o755 } else { 0o555 };
+            fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let fails = |app: &mut Samar, vault: &Path, url: &str| {
+            let before = (keyring(tools.path()), fs::read_to_string(place.file()).ok());
+            writable(false);
+            let changed = encrypted(url, "nove-heslo", "nove-sifrovani");
+            app.sync_save(vault, &changed, false).unwrap();
+            let result = saved(app);
+            writable(true);
+            assert!(matches!(result, Err(SaveError::Form(_))), "{result:?}");
+            let after = (keyring(tools.path()), fs::read_to_string(place.file()).ok());
+            assert_eq!(after, before);
+        };
+        // Nové připojení, dokud `sync.toml` vůbec není.
+        fails(&mut app, &fresh, "https://dav.example.com/b");
+        let url = "https://dav.example.com/a";
+        app.sync_connect(&own, &encrypted(url, "stare-heslo", "stare-sifrovani"))
+            .unwrap();
+        fails(&mut app, &own, url);
+        fails(&mut app, &fresh, "https://dav.example.com/b");
+        assert_eq!(
+            valid_secrets(&app, &own),
+            (Some("stare-heslo".into()), Some("stare-sifrovani".into()))
+        );
+    }
+
+    #[test]
+    fn a_crash_before_the_file_is_written_keeps_the_old_passwords() {
+        let tools = tempfile::tempdir().unwrap();
+        let _tool = secrets::tests::fake_tool(tools.path());
+        let place = Place::new("");
+        let vault = place.vault("projekty");
+        let mut app = place.app();
+        let url = "https://dav.example.com/a";
+        app.sync_connect(&vault, &encrypted(url, "stare-heslo", "stare-sifrovani"))
+            .unwrap();
+        // Hesla jsou v klíčence, na zápis souboru už nedošlo.
+        let changed = encrypted(url, "nove-heslo", "nove-sifrovani");
+        let plan = app.sync_prepare(&vault, &changed, false).unwrap();
+        assert!(plan.store_secrets().is_ok());
+        assert_eq!(keyring(tools.path()).len(), 4);
+        assert_eq!(
+            valid_secrets(&app, &vault),
+            (Some("stare-heslo".into()), Some("stare-sifrovani".into()))
+        );
+        // Další úprava i odpojení zbytky uklidí.
+        app.sync_connect(&vault, &changed).unwrap();
+        assert_eq!(keyring(tools.path()).len(), 2);
+        assert_eq!(
+            valid_secrets(&app, &vault),
+            (Some("nove-heslo".into()), Some("nove-sifrovani".into()))
+        );
+    }
+
     #[test]
     fn the_shared_connection_applies_only_to_vaults_synced_with_it() {
         let _tool = secrets::tests::no_tool();
@@ -1238,7 +1513,7 @@ mod tests {
             panic!("zděděné");
         };
         assert_eq!((info.url.as_str(), info.interval), (LEGACY_URL, 5));
-        assert!(!info.settings && !info.password_saved);
+        assert!(!info.settings && !saved_in(&info.password));
         assert_eq!(
             app.sync_connection_of(&fresh),
             SyncConnectionState::Disconnected
@@ -1277,7 +1552,7 @@ mod tests {
         let SyncConnectionState::Own(info) = app.sync_connection_of(&a) else {
             panic!("vlastní");
         };
-        assert!(info.password_saved && info.passphrase_saved && info.encrypt);
+        assert!(saved_in(&info.password) && saved_in(&info.passphrase) && info.encrypt);
         // Úprava bez hesel nechá uložená.
         let mut edited = SyncForm::from(&info);
         edited.interval = 30;
@@ -1287,7 +1562,7 @@ mod tests {
         edited.url = "https://jiny.example.com/a".to_owned();
         assert_eq!(app.sync_connect(&a, &edited).unwrap_err(), "Zadej heslo.");
 
-        app.sync_disconnect(&a).unwrap();
+        disconnect(&mut app, &a);
         assert_eq!(password_of(&a), None);
         assert_eq!(
             secrets::lookup(&secrets::vault_key(PASSPHRASE, &a)),
@@ -1342,7 +1617,7 @@ mod tests {
         let error = app.sync_connect(&b, &form(LEGACY_URL)).unwrap_err();
         assert!(error.contains("„zdedeny“"), "{error}");
         // Odpojením se adresa uvolní.
-        app.sync_disconnect(&inherited).unwrap();
+        disconnect(&mut app, &inherited);
         app.sync_connect(&b, &form(LEGACY_URL)).unwrap();
     }
 
@@ -1355,7 +1630,7 @@ mod tests {
         let vault = place.synced("projekty", LEGACY_URL);
         let mut app = place.app();
         let info = app.sync_legacy_available().unwrap();
-        assert!(info.password_saved);
+        assert!(saved_in(&info.password));
         app.sync_connect(&vault, &SyncForm::from(&info)).unwrap();
         assert!(matches!(
             app.sync_connection_of(&vault),
@@ -1363,7 +1638,7 @@ mod tests {
         ));
         assert_eq!(password_of(&vault).as_deref(), Some("spolecne-heslo"));
         // Po odpojení převzatého připojení se společné nesmí vrátit.
-        app.sync_disconnect(&vault).unwrap();
+        disconnect(&mut app, &vault);
         assert_eq!(
             app.sync_connection_of(&vault),
             SyncConnectionState::Disconnected
@@ -1377,7 +1652,7 @@ mod tests {
 
         // Totéž pro vault, který připojení jen zdědil.
         let other = place.synced("jiny", LEGACY_URL);
-        app.sync_disconnect(&other).unwrap();
+        disconnect(&mut app, &other);
         assert_eq!(
             app.sync_connection_of(&other),
             SyncConnectionState::Disconnected
@@ -1406,7 +1681,7 @@ mod tests {
             );
             assert!(matches!(
                 app.sync_connection_of(&vault),
-                SyncConnectionState::Own(info) if info.password_saved
+                SyncConnectionState::Own(info) if info.password == SecretState::Plain
             ));
         }
         // Klíčenka je zpátky: běh heslo přesune.

@@ -28,7 +28,7 @@ class SettingsModelTest {
     @Test
     fun sectionsFollowCoreOrderWithoutKeysAndLists() {
         assertEquals(
-            listOf("general" to "Obecné", "appearance" to "Vzhled", "home" to "Plocha Domů", "editor" to "Editor", "files" to "Soubory a vault", "about" to "O aplikaci"),
+            listOf("general" to "Obecné", "appearance" to "Vzhled", "home" to "Plocha Domů", "editor" to "Editor", "files" to "Soubory a odkazy", "about" to "O aplikaci"),
             AndroidSettings.sections(schema),
         )
     }
@@ -145,7 +145,7 @@ class SettingsModelTest {
 
     @Test
     fun titlesComeFromSchemaAndModules() {
-        assertEquals("Soubory a vault", sectionTitle("files", schema, TestSchema.modules, "Všechny moduly"))
+        assertEquals("Soubory a odkazy", sectionTitle("files", schema, TestSchema.modules, "Všechny moduly"))
         assertEquals("Úkoly", sectionTitle(ModuleIds.TASKS, schema, TestSchema.modules, "Všechny moduly"))
         assertEquals("Všechny moduly", sectionTitle(AndroidSettings.ALL_MODULES, schema, TestSchema.modules, "Všechny moduly"))
     }

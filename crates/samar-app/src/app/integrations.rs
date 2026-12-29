@@ -16,6 +16,7 @@ use samar_integrations::jira::{self, Issue, Query};
 use samar_integrations::media::{self, Item, Kind};
 use samar_script::{Inline, Node};
 
+use super::keyring::Background;
 use super::{Message, Samar, modules};
 use crate::editor_view::ScriptView;
 
@@ -98,14 +99,32 @@ pub(crate) enum JiraEntry {
     Failed(String),
 }
 
+/// API token Jiry z klíčenky.
+#[derive(Default)]
+enum JiraToken {
+    #[default]
+    Unread,
+    /// Blok si o token řekl; čtení spustí [`Samar::drain_jira`].
+    Wanted,
+    Reading(Background<Option<String>>),
+    /// `None` = v klíčence není, nebo klíčenka chybí.
+    Read(Option<String>),
+}
+
+/// Token se nevypisuje ani v ladicím výstupu.
+impl std::fmt::Debug for JiraToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("JiraToken")
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct JiraState {
     pub cache: HashMap<Query, JiraEntry>,
-    /// Dotazy čekající na odeslání (plní je kreslení bloku, odesílá `update`).
+    /// Dotazy čekající na odeslání (plní je výpočet bloku, odesílá `update`).
     queue: Vec<(jira::Config, Query)>,
-    /// API token z klíčenky, přečtený jednou (kreslení bloku nesmí pokaždé spouštět
-    /// `secret-tool`). Smaže se při každém načtení konfigurace.
-    keyring_token: Option<Option<String>>,
+    /// API token z klíčenky, čte se jednou na pozadí. Zapomene se při každém načtení konfigurace.
+    keyring_token: JiraToken,
 }
 
 #[derive(Debug, Default)]
@@ -406,8 +425,8 @@ impl Samar {
 
     // ---- Jira --------------------------------------------------------------------------
 
-    /// Přihlášení k Jiře z globálního nastavení.
-    pub(super) fn jira_config(&self) -> Result<jira::Config, String> {
+    /// Přihlášení k Jiře z globálního nastavení. `None` = token se teprve čte z klíčenky.
+    pub(super) fn jira_config(&self) -> Option<Result<jira::Config, String>> {
         let settings = modules::jira_settings();
         let (url, email, mut token) = (
             self.global_text(&settings[0]),
@@ -416,31 +435,69 @@ impl Samar {
         );
         // Token je v klíčence (ADR 0047); starý z globálního config.toml platí dál jako
         // záloha a do klíčenky se přesune při uložení v Nastavení.
-        if token.is_empty() {
-            token = self.jira_keyring_token();
-        }
         if url.is_empty() && email.is_empty() && token.is_empty() {
-            return Err(
+            return Some(Err(
                 "Jira není nastavená: zadej adresu, e-mail a API token v globálním nastavení (ne ve vaultu)."
                     .to_owned(),
-            );
+            ));
         }
-        jira::Config::new(&url, &email, &token)
+        if token.is_empty() {
+            token = self.jira_keyring_token()?;
+        }
+        Some(jira::Config::new(&url, &email, &token))
     }
 
-    /// Token Jiry z klíčenky (prázdný, když tam není nebo klíčenka chybí), z paměti.
-    fn jira_keyring_token(&self) -> String {
+    /// Token Jiry z klíčenky, z paměti (prázdný, když tam není nebo klíčenka chybí). Nepřečtený
+    /// si vyžádá a vrátí `None`.
+    fn jira_keyring_token(&self) -> Option<String> {
         let mut state = self.integ.jira.borrow_mut();
-        state
-            .keyring_token
-            .get_or_insert_with(|| crate::secrets::lookup("jira.token").ok().flatten())
-            .clone()
-            .unwrap_or_default()
+        match &state.keyring_token {
+            JiraToken::Read(token) => return Some(token.clone().unwrap_or_default()),
+            JiraToken::Unread => state.keyring_token = JiraToken::Wanted,
+            JiraToken::Wanted | JiraToken::Reading(_) => {}
+        }
+        None
     }
 
-    /// Po změně konfigurace se token z klíčenky přečte znovu.
+    /// Čeká nějaký blok na token z klíčenky?
+    pub(super) fn jira_token_pending(&self) -> bool {
+        matches!(
+            self.integ.jira.borrow().keyring_token,
+            JiraToken::Wanted | JiraToken::Reading(_)
+        )
+    }
+
+    /// Spustí čtení tokenu, o který si řekl blok.
+    fn start_jira_token(&mut self) {
+        let state = self.integ.jira.get_mut();
+        if matches!(state.keyring_token, JiraToken::Wanted) {
+            state.keyring_token = Background::start("samar-keyring-jira", || {
+                crate::secrets::lookup("jira.token").ok().flatten()
+            })
+            .map_or(JiraToken::Read(None), JiraToken::Reading);
+        }
+    }
+
+    /// Převezme přečtený token; čekající bloky se spočítají znovu.
+    pub(super) fn jira_token_poll(&mut self) {
+        let state = self.integ.jira.get_mut();
+        if let JiraToken::Reading(run) = &state.keyring_token
+            && let Some(token) = run.take()
+        {
+            state.keyring_token = JiraToken::Read(token);
+            self.scripts.forget_language("jira");
+        }
+    }
+
+    /// Po změně konfigurace se token z klíčenky přečte znovu. Blok, který na něj zrovna čeká,
+    /// si o něj řekne hned.
     pub(super) fn forget_jira_token(&self) {
-        self.integ.jira.borrow_mut().keyring_token = None;
+        let pending = self.jira_token_pending();
+        self.integ.jira.borrow_mut().keyring_token = if pending {
+            JiraToken::Wanted
+        } else {
+            JiraToken::Unread
+        };
     }
 
     /// Výstup bloku `jira`: z paměti, nebo „načítám“ (dotaz se pošle při dalším `update`).
@@ -455,8 +512,9 @@ impl Samar {
             Err(message) => return failure(message),
         };
         let config = match self.jira_config() {
-            Ok(config) => config,
-            Err(message) => return failure(message),
+            Some(Ok(config)) => config,
+            Some(Err(message)) => return failure(message),
+            None => return loading_view(),
         };
         let mut state = self.integ.jira.borrow_mut();
         match state.cache.get(&query) {
@@ -497,8 +555,9 @@ impl Samar {
         }
     }
 
-    /// Odešle dotazy, které si vyžádalo kreslení bloků.
+    /// Odešle dotazy, které si vyžádaly bloky, a začne číst token, na který čekají.
     pub(super) fn drain_jira(&mut self) -> Task<Message> {
+        self.start_jira_token();
         let queue = std::mem::take(&mut self.integ.jira.borrow_mut().queue);
         if queue.is_empty() {
             return Task::none();
@@ -686,7 +745,7 @@ mod tests {
         )]);
         let mut app = app();
         let _ = app.update(Message::OpenVault(dir.path().to_owned()));
-        assert!(app.jira_config().is_err());
+        assert!(app.jira_config().is_some_and(|config| config.is_err()));
         assert!(app.jira_view("key: A-1").error.is_some());
         assert!(app.integ.jira.borrow().queue.is_empty());
     }

@@ -202,6 +202,7 @@ impl Samar {
         };
         let name = std::mem::take(&mut self.prompt_input);
         if matches!(prompt, Prompt::ConfirmClose) {
+            self.keyring.exiting = true;
             return iced::exit();
         }
         if let Prompt::Rescue { path, .. } = &prompt {

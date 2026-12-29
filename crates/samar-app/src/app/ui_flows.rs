@@ -1541,14 +1541,50 @@ impl Vaults {
         self.settle();
     }
 
-    /// Dočká se konce ukládání na pozadí.
+    /// Dočká se klíčenky.
     fn settle(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while self.app.sync_saving() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-            let _ = self.app.update(Message::Tick(Instant::now()));
+        super::keyring::tests::settle(&mut self.app);
+    }
+
+    /// Klíčenka přestane odpovídat (čeká na odemčení), nebo začne.
+    fn hold(&self, on: bool) {
+        let file = self.dir.path().join("hold");
+        if on {
+            fs::write(file, "").unwrap();
+        } else {
+            fs::remove_file(file).unwrap();
         }
-        assert!(!self.app.sync_saving(), "ukládání neskončilo");
+    }
+
+    /// Klíčenka odmítne uložit klíče, které obsahují `key`.
+    fn refuse(&self, key: &str) {
+        fs::write(self.dir.path().join("fail"), key).unwrap();
+    }
+
+    fn setting(&mut self, message: SettingsMessage) {
+        let _ = self.app.update(Message::Settings(message));
+    }
+
+    /// Klik na křížek hlavního okna.
+    fn close(&mut self) {
+        let _ = self.app.update(Message::CloseRequested);
+    }
+
+    fn exiting(&self) -> bool {
+        self.app.keyring.exiting
+    }
+
+    fn root(&self) -> std::path::PathBuf {
+        let workspace = self.app.workspace.as_ref().unwrap();
+        workspace.vault().root().to_owned()
+    }
+
+    /// Připojí otevřený vault a dočká se klíčenky.
+    fn connect(&mut self) {
+        let vault = self.vault("otevreny");
+        self.send(super::vaults::VaultsMessage::Connect(vault));
+        self.fill(DAV, "tajne-heslo");
+        self.save();
     }
 
     fn form_open(&self) -> bool {
@@ -1684,9 +1720,231 @@ fn a_vault_is_connected_edited_and_disconnected_in_its_card() {
     click(&mut page.app, "Odpojit");
     assert!(shows(&page.app, "Odpojit vault „otevreny“ od WebDAV?"));
     click(&mut page.app, "Odpojit (Enter)");
+    page.settle();
     assert!(!shows(&page.app, &status) && shows(&page.app, "Připojit WebDAV…"));
     assert_eq!(crate::secrets::lookup(&key), Ok(None));
     assert!(vault.join("a.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_slow_keyring_never_blocks_the_vaults_page() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    page.connect();
+    assert!(shows(&page.app, "Heslo: uložené v klíčence"));
+    // Kdyby se na klíčenku čekalo v hlavním vlákně, test by tu zůstal stát.
+    page.hold(true);
+    page.app.close_settings();
+    let _ = page.app.update(Message::OpenSettings);
+    page.setting(SettingsMessage::Section("vaults"));
+    assert!(shows(&page.app, "Heslo: Zjišťuji…"));
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault.clone()));
+    // Karta i formulář: heslo a heslo k šifrování.
+    let placeholders = |page: &mut Vaults| -> Vec<&str> {
+        let window = page.app.settings.as_mut().unwrap();
+        window.vaults.secrets().map(|s| s.placeholder()).collect()
+    };
+    assert_eq!(placeholders(&mut page), ["zjišťuji, jestli je uložené…"; 4]);
+    page.hold(false);
+    page.settle();
+    let saved = "uložené, ponech prázdné";
+    assert_eq!(placeholders(&mut page), [saved, "", saved, ""]);
+    page.send(VaultsMessage::Cancel);
+    assert!(shows(&page.app, "Heslo: uložené v klíčence"));
+
+    page.hold(true);
+    click(&mut page.app, "Odpojit");
+    click(&mut page.app, "Odpojit (Enter)");
+    assert!(shows(&page.app, "Odpojuji…"));
+    assert!(!page.connections().contains("tajne-heslo"));
+    // Zašedlé akce nic nedělají a připojit vault zatím nejde.
+    click(&mut page.app, "Odpojit");
+    assert!(page.app.prompt.is_none());
+    page.hold(false);
+    page.settle();
+    assert!(!shows(&page.app, "Odpojuji…") && shows(&page.app, "Připojit WebDAV…"));
+    let key = crate::secrets::vault_key("sync.password", &vault);
+    assert_eq!(crate::secrets::lookup(&key), Ok(None));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_secret_option_is_stored_in_the_background() {
+    let mut page = Vaults::new("[jira]\nurl = \"https://jira.example.com\"\n");
+    let config = |page: &Vaults| fs::read_to_string(page.dir.path().join("config/config.toml"));
+    page.setting(SettingsMessage::Section("integration"));
+    page.setting(SettingsMessage::Search("jira.token".into()));
+    let stored = || crate::secrets::lookup("jira.token").unwrap();
+    page.hold(true);
+    page.setting(SettingsMessage::Draft("jira.token", "tajny-token".into()));
+    page.setting(SettingsMessage::Commit("jira.token"));
+    assert!(shows(&page.app, "Ukládám do klíčenky…"));
+    // Zavřené Nastavení uložení nezruší.
+    page.app.close_settings();
+    assert!(page.app.settings.is_none());
+    page.hold(false);
+    page.settle();
+    assert_eq!(stored().as_deref(), Some("tajny-token"));
+    assert!(!config(&page).unwrap().contains("tajny-token"));
+    // Klíčenka odmítne: heslo zůstane v globálním souboru a aplikace to řekne.
+    page.refuse("jira.token");
+    let _ = page.app.update(Message::OpenSettings);
+    page.setting(SettingsMessage::Draft("jira.token", "druhy-token".into()));
+    page.setting(SettingsMessage::Commit("jira.token"));
+    page.settle();
+    assert!(config(&page).unwrap().contains("druhy-token"));
+    let notice = page.app.notice.clone().unwrap();
+    assert!(notice.contains("v globálním config.toml"), "{notice}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_jira_token_is_read_in_the_background() {
+    let mut page =
+        Vaults::new("[jira]\nurl = \"https://jira.example.com\"\nemail = \"user@user.abc\"\n");
+    crate::secrets::store("jira.token", "token", "tajny-token").unwrap();
+    page.settle();
+    page.hold(true);
+    let view = page.app.jira_view("key: A-1");
+    assert!(view.error.is_none() && view.note.is_some());
+    let _ = page.app.update(Message::Tick(Instant::now()));
+    assert!(page.app.jira_config().is_none() && page.app.jira_token_pending());
+    page.hold(false);
+    page.settle();
+    let config = page.app.jira_config().unwrap().unwrap();
+    assert_eq!(config.token, "tajny-token");
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_the_application_asks_about_an_unsaved_connection() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault));
+    page.fill(DAV, "tajne-heslo");
+    // Zpět k úpravám.
+    page.close();
+    assert!(!page.exiting() && shows(&page.app, "Zahodit"));
+    page.close();
+    assert!(!page.exiting(), "dotaz už je na obrazovce");
+    click(&mut page.app, "Zpět k úpravám");
+    assert!(!page.exiting() && page.form_open());
+    // Uložit, ale klíčenka odmítne: aplikace zůstane i s údaji.
+    page.refuse("sync.password");
+    page.close();
+    click(&mut page.app, "Uložit (Enter)");
+    page.settle();
+    assert!(!page.exiting());
+    assert!(shows(&page.app, "Uložit heslo čitelně do souboru?"));
+    let _ = page.app.update(Message::PromptCancel);
+    assert!(!page.exiting() && page.form_open());
+    assert_eq!(page.connections(), "");
+    // Uložit: konec přijde, až klíčenka odpoví.
+    fs::remove_file(page.dir.path().join("fail")).unwrap();
+    page.close();
+    page.hold(true);
+    click(&mut page.app, "Uložit (Enter)");
+    assert!(!page.exiting());
+    assert!(shows(&page.app, super::keyring::EXIT_WAITS));
+    page.hold(false);
+    page.settle();
+    assert!(page.exiting());
+    assert!(page.connections().contains(DAV));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unsaved_connection_can_be_thrown_away_when_closing() {
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    page.send(super::vaults::VaultsMessage::Connect(vault));
+    page.fill(DAV, "tajne-heslo");
+    page.close();
+    click(&mut page.app, "Zahodit");
+    assert!(page.exiting());
+    assert_eq!(page.connections(), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_the_application_asks_about_unsaved_list_text() {
+    use iced::widget::text_editor::Content;
+    let mut page = Vaults::new("");
+    page.setting(SettingsMessage::Section("editor"));
+    let write = |page: &mut Vaults, text: &str| {
+        *page.app.settings_blocks.get_mut("editor.rule").unwrap() = Content::with_text(text);
+    };
+    // Neplatný text uložit nejde: aplikace zůstane otevřená.
+    write(&mut page, "[[neplatne");
+    page.close();
+    assert!(!page.exiting() && page.app.prompt.is_some());
+    click(&mut page.app, "Uložit (Enter)");
+    assert!(!page.exiting() && page.app.settings.is_some());
+    write(&mut page, "# rozepsáno");
+    page.close();
+    click(&mut page.app, "Uložit (Enter)");
+    assert!(page.exiting());
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_waits_for_the_keyring_once() {
+    let mut page = Vaults::new("");
+    page.hold(true);
+    page.setting(SettingsMessage::Draft("jira.token", "tajny-token".into()));
+    page.setting(SettingsMessage::Commit("jira.token"));
+    page.app.close_settings();
+    page.close();
+    assert!(!page.exiting());
+    assert_eq!(page.app.notice.as_deref(), Some(super::keyring::EXIT_WAITS));
+    page.hold(false);
+    page.settle();
+    assert!(page.exiting());
+
+    // Zamčená klíčenka konec nezdrží napořád.
+    page.app.keyring.exiting = false;
+    let _ = page.app.update(Message::OpenSettings);
+    page.hold(true);
+    page.setting(SettingsMessage::Draft("jira.token", "druhy-token".into()));
+    page.close();
+    assert!(!page.exiting());
+    page.close();
+    assert!(page.exiting());
+    page.hold(false);
+    page.settle();
+}
+
+#[cfg(unix)]
+#[test]
+fn another_vault_waits_for_the_unsaved_connection() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    let (vault, other) = (page.vault("otevreny"), page.vault("druhy"));
+    page.send(VaultsMessage::Connect(vault.clone()));
+    page.fill(DAV, "tajne-heslo");
+    let fresh = page.dir.path().join("novy");
+    for message in [
+        Message::OpenVault(other.clone()),
+        Message::CreateVault(fresh.clone()),
+        Message::OpenSampleVault,
+    ] {
+        let _ = page.app.update(message);
+        assert!(shows(&page.app, "Zpět k úpravám"));
+        let _ = page.app.update(Message::PromptCancel);
+        assert!(page.form_open() && page.root() == vault);
+    }
+    assert!(!fresh.exists());
+    let _ = page.app.update(Message::OpenVault(other.clone()));
+    page.hold(true);
+    click(&mut page.app, "Uložit (Enter)");
+    assert_eq!(page.root(), vault, "čeká se na klíčenku");
+    page.hold(false);
+    page.settle();
+    assert_eq!(page.root(), other);
+    assert!(page.connections().contains(DAV));
 }
 
 #[cfg(unix)]

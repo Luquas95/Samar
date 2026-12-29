@@ -25,11 +25,11 @@ pub use watch::{ThemeWatcher, watch};
 /// Chyba při načtení nebo sledování tématu.
 #[derive(Debug, thiserror::Error)]
 pub enum ThemeError {
-    #[error("soubor tématu {path} nejde přečíst: {source}")]
+    #[error("soubor motivu {path} nejde přečíst: {source}")]
     Read { path: PathBuf, source: io::Error },
-    #[error("neplatné téma: {0}")]
+    #[error("neplatný motiv: {0}")]
     Parse(#[from] toml::de::Error),
-    #[error("sledování souboru tématu selhalo: {0}")]
+    #[error("sledování souboru motivu selhalo: {0}")]
     Watch(#[from] notify::Error),
 }
 

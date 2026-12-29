@@ -44,6 +44,20 @@ pub struct SyncConnection {
     /// Heslo k šifrování, jen když není k dispozici systémová klíčenka.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub passphrase: Option<String>,
+    /// Pod kterým ze dvou klíčů vaultu je v klíčence platné heslo (0 nebo 1). Nové heslo se píše
+    /// pod ten druhý a platit začne až zápisem tohoto souboru, takže ho nezdařená úprava ani pád
+    /// aplikace nespojí se starým záznamem.
+    #[serde(skip_serializing_if = "is_first")]
+    pub password_slot: u8,
+    /// Totéž pro heslo k šifrování.
+    #[serde(skip_serializing_if = "is_first")]
+    pub passphrase_slot: u8,
+}
+
+/// První klíč se do souboru nepíše.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_first(slot: &u8) -> bool {
+    *slot == 0
 }
 
 impl Default for SyncConnection {
@@ -59,6 +73,8 @@ impl Default for SyncConnection {
             disconnected: false,
             password: None,
             passphrase: None,
+            password_slot: 0,
+            passphrase_slot: 0,
         }
     }
 }
@@ -269,6 +285,9 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("pass"), "prázdná hesla se nepíšou: {text}");
+        all.edit(Path::new("/mnt/projekty"), |c| c.password_slot = 1);
+        all.save(&file).unwrap();
+        assert_eq!(SyncConnections::load(&file).unwrap(), all);
     }
 
     #[test]
