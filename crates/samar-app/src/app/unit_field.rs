@@ -1,4 +1,4 @@
-//! Číselné pole s jednotkou uvnitř („13 px“). Jednotka není součást textu: kreslí se za číslem,
+//! Číselné pole s jednotkou uvnitř („13 px“), nebo bez ní (prázdná). Jednotka není součást textu: kreslí se za číslem,
 //! jen dokud se do pole nepíše. Číslo je zarovnané k ní, takže stojí v celém sloupci pod sebou
 //! a při psaní se neposune.
 
@@ -102,7 +102,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for UnitField<'_> {
     ) {
         if !Self::typing(tree) {
             let shown = format!("{} {}", self.shown, self.unit);
-            operation.text(None, layout.bounds(), &shown);
+            operation.text(None, layout.bounds(), shown.trim_end());
         }
         self.field
             .as_widget_mut()
@@ -168,7 +168,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for UnitField<'_> {
             cursor,
             viewport,
         );
-        if Self::typing(tree) {
+        if Self::typing(tree) || self.unit.is_empty() {
             return;
         }
         let bounds = layout.bounds();

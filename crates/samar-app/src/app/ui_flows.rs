@@ -12,6 +12,7 @@ use iced::{Point, Settings, Size};
 use iced_test::Simulator;
 use iced_test::selector::{Candidate, Target};
 
+use super::list_form::{ListMessage, item_field_id};
 use super::settings::SettingsMessage;
 use super::tests::{app, vault_dir};
 use super::{Message, Samar};
@@ -679,10 +680,15 @@ fn escape_closes_a_list_then_clears_the_search_then_closes_settings() {
 struct Live {
     cache: Option<iced_test::runtime::user_interface::Cache>,
     renderer: iced::Renderer,
+    size: Size,
 }
 
 impl Live {
     fn new() -> Self {
+        Self::with_size(WINDOW)
+    }
+
+    fn with_size(size: Size) -> Self {
         use iced_test::core::renderer::Headless;
         let renderer =
             iced_test::futures::futures::executor::block_on(<iced::Renderer as Headless>::new(
@@ -694,6 +700,7 @@ impl Live {
         Self {
             cache: Some(iced_test::runtime::user_interface::Cache::default()),
             renderer,
+            size,
         }
     }
 
@@ -702,7 +709,7 @@ impl Live {
         let mut messages: Vec<Message> = Vec::new();
         let mut ui = iced_test::runtime::UserInterface::build(
             app.view(),
-            WINDOW,
+            self.size,
             self.cache.take().unwrap_or_default(),
             &mut self.renderer,
         );
@@ -736,7 +743,7 @@ impl Live {
                     Action::Widget(operation) => {
                         let mut ui = iced_test::runtime::UserInterface::build(
                             app.view(),
-                            WINDOW,
+                            self.size,
                             self.cache.take().unwrap_or_default(),
                             &mut self.renderer,
                         );
@@ -774,7 +781,7 @@ impl Live {
         let mut messages: Vec<Message> = Vec::new();
         let mut ui = iced_test::runtime::UserInterface::build(
             app.view(),
-            WINDOW,
+            self.size,
             self.cache.take().unwrap_or_default(),
             &mut self.renderer,
         );
@@ -828,7 +835,7 @@ impl Live {
     fn operate(&mut self, app: &Samar, operation: impl Operation<()> + 'static) {
         let mut ui = iced_test::runtime::UserInterface::build(
             app.view(),
-            WINDOW,
+            self.size,
             self.cache.take().unwrap_or_default(),
             &mut self.renderer,
         );
@@ -847,7 +854,7 @@ impl Live {
         use iced_test::selector::Selector;
         let mut ui = iced_test::runtime::UserInterface::build(
             app.view(),
-            WINDOW,
+            self.size,
             self.cache.take().unwrap_or_default(),
             &mut self.renderer,
         );
@@ -904,7 +911,7 @@ fn a_new_page_starts_at_the_top_and_a_jump_scrolls_to_the_row() {
             .contains(super::modules::LINTER)
     );
     assert!(live.visible(&app, label).is_none());
-    live.operate(&app, ScrollToFocus::default());
+    live.operate(&app, ScrollToFocus::new(ScrollTarget::Focus));
     let row = live.visible(&app, label).expect("řádek volby je vidět");
     assert!(row.y > 60.0 && row.y < WINDOW.height, "{row:?}");
 
@@ -3955,18 +3962,23 @@ fn a_kanban_card_shows_every_detail_whole() {
         live.visible(&app, label)
             .unwrap_or_else(|| panic!("{label:?} na kartě není"))
     };
-    let due = at("📅 2020-01-01");
+    // Opakování je u termínu, samo by zabralo řádek.
+    let due = at("📅 2020-01-01 🔁");
     let late = at("po termínu");
-    let repeat = at("🔁");
     // „Domácnost“ je i ve stromu a v tabech; na kartě je pod údaji.
     let one_line = due.height * 1.5;
-    assert!(late.height < one_line && repeat.height < one_line);
-    assert!(repeat.width > 4.0 && repeat.x >= due.x);
+    assert!(due.height < 30.0 && late.height < one_line);
+    // Pod termínem hned následuje název poznámky, bez prázdného řádku.
+    let details = due.y.max(late.y);
     let mut ui = Simulator::with_size(Settings::default(), WINDOW, app.view());
     let below = ui.find(move |candidate: Candidate<'_>| match &candidate {
         Candidate::Text {
             content, bounds, ..
-        } if *content == "Domácnost" && bounds.y >= repeat.y + 1.0 && bounds.x >= due.x - 1.0 => {
+        } if *content == "Domácnost"
+            && bounds.y >= details + 1.0
+            && bounds.y < details + 2.5 * due.height
+            && bounds.x >= due.x - 1.0 =>
+        {
             Some(Target::from(candidate))
         }
         _ => None,
@@ -4075,7 +4087,7 @@ fn a_list_item_is_opened_edited_removed_and_returned() {
     click_seen(&mut live, &mut app, "Složka A → Čtení");
     assert!(live.visible(&app, "Vzor cesty").is_some());
     // „Zdroj“ má i výchozí režim výš na stránce, proto výběr šipkou v poli položky.
-    let mode = super::list_form::item_field_id("editor.rule", "mode");
+    let mode = item_field_id("editor.rule", "mode");
     live.tab_to(&mut app, &mode);
     live.named(&mut app, Named::ArrowLeft);
     let before = config_of(&dir);
@@ -4099,7 +4111,7 @@ fn a_list_item_is_opened_edited_removed_and_returned() {
 
 #[test]
 fn a_list_is_operated_without_a_mouse() {
-    use super::list_form::{item_field_id, row_id};
+    use super::list_form::row_id;
     let (dir, mut app) = rules_page();
     let mut live = Live::new();
     show_rules(&mut live, &mut app);
@@ -4153,7 +4165,7 @@ fn a_list_is_operated_without_a_mouse() {
 fn resetting_a_list_asks_and_enter_cancels() {
     let (dir, mut app) = rules_page();
     let ask = |app: &mut Samar| {
-        let reset = super::list_form::ListMessage::Reset;
+        let reset = ListMessage::Reset;
         let _ = app.update(Message::Settings(SettingsMessage::List(
             "editor.rule",
             reset,
@@ -4170,4 +4182,360 @@ fn resetting_a_list_asks_and_enter_cancels() {
     // Stejný text má i odkaz pod dotazem, kliknutí podle textu by trefilo jeho.
     let _ = app.update(Message::PromptSubmit);
     assert!(!config_of(&dir).contains("editor.rule"));
+}
+
+/// Zapne modul a otevře v Nastavení místo s volbou `key`.
+fn module_option(module: &'static str, key: &'static str) -> (tempfile::TempDir, Samar, Live) {
+    let (dir, mut app) = settings_in("general");
+    let _ = app.update(Message::ToggleModule(super::modules::ModuleToggle {
+        id: module,
+        enable: true,
+    }));
+    let mut live = Live::new();
+    live.send(&mut app, Message::Settings(SettingsMessage::Goto(key)));
+    (dir, app, live)
+}
+
+fn list_message(app: &mut Samar, live: &mut Live, key: &'static str, message: ListMessage) {
+    live.send(app, Message::Settings(SettingsMessage::List(key, message)));
+}
+
+fn search_of(app: &Samar) -> &str {
+    &app.settings.as_ref().unwrap().search
+}
+
+fn error_at(app: &Samar, key: &str) -> Option<String> {
+    app.settings.as_ref().unwrap().errors.get(key).cloned()
+}
+
+#[test]
+fn tab_from_a_new_list_item_goes_to_its_next_field() {
+    let key = "tasks.status";
+    let (dir, mut app, mut live) = module_option(super::modules::TASKS, key);
+    list_message(&mut app, &mut live, key, ListMessage::Add);
+    assert_eq!(
+        focused(&mut live, &app),
+        [Some(item_field_id(key, "symbol"))]
+    );
+    type_text(&mut live, &mut app, "?");
+    live.named(&mut app, Named::Tab);
+    assert_eq!(focused(&mut live, &app), [Some(item_field_id(key, "name"))]);
+    type_text(&mut live, &mut app, "Dotaz");
+    live.named(&mut app, Named::Tab);
+    assert!(config_of(&dir).contains("name = \"Dotaz\""));
+    // Fokus je na dalším prvku formuláře a psaní nespadne do hledání.
+    let at = focused(&mut live, &app);
+    assert_eq!(at, [Some(item_field_id(key, "kind"))]);
+    live.key(
+        &mut app,
+        iced::keyboard::Key::Named(Named::Tab),
+        Modifiers::SHIFT,
+    );
+    assert_eq!(focused(&mut live, &app), [Some(item_field_id(key, "name"))]);
+    assert_eq!(search_of(&app), "");
+}
+
+#[test]
+fn typing_without_focus_does_not_reach_the_settings_search() {
+    let (_dir, mut app) = settings_in("editor");
+    let mut live = Live::new();
+    assert!(focused(&mut live, &app).is_empty());
+    type_text(&mut live, &mut app, "abc");
+    assert_eq!(search_of(&app), "");
+}
+
+fn record(app: &mut Samar, action: &'static str, key: &str, modifiers: Modifiers) {
+    let _ = app.update(Message::Settings(SettingsMessage::KeyRecord(action)));
+    assert!(app.record_key(&iced::keyboard::Key::Character(key.into()), modifiers));
+}
+
+#[test]
+fn editing_shortcuts_cannot_be_taken() {
+    let (dir, mut app) = settings_in("general");
+    record(&mut app, "find", "c", Modifiers::CTRL);
+    assert_eq!(
+        error_at(&app, "find").as_deref(),
+        Some("Ctrl+C kopíruje text a nejde přiřadit.")
+    );
+    assert!(app.settings.as_ref().unwrap().key_clash.is_none());
+    assert!(!dir.path().join(".samar/config.toml").exists() || !config_of(&dir).contains("find"));
+
+    // Zápis přímo v souboru se nepoužije a varování to řekne.
+    let dir = vault_dir(&[
+        ("a.md", "x"),
+        (".samar/config.toml", "[keys]\nfind = \"Ctrl+C\"\n"),
+    ]);
+    let mut app = super::tests::app();
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    let running = app.keymap.shortcut("find").map(ToString::to_string);
+    assert_eq!(running.as_deref(), Some("Ctrl+F"));
+    let notice = format!("{:?}", app.notice);
+    assert!(
+        notice.contains("Ctrl+C kopíruje text a nejde přiřadit"),
+        "{notice}"
+    );
+}
+
+#[test]
+fn recording_a_shortcut_advises_and_names_the_consequence() {
+    let (_dir, mut app) = settings_in("keys");
+    let mut live = Live::new();
+    let filter = SettingsMessage::KeyFilter("Nová poznámka".to_owned());
+    let _ = app.update(Message::Settings(filter));
+    record(&mut app, "new-note", "g", Modifiers::empty());
+    assert!(live.visible(&app, "G: Přidej Ctrl nebo Alt").is_some());
+    assert_eq!(app.settings.as_ref().unwrap().recording, Some("new-note"));
+    let f9 = iced::keyboard::Key::Named(Named::F9);
+    assert!(app.record_key(&f9, Modifiers::empty()));
+    assert_eq!(app.effective_shortcuts().0["new-note"], "F9");
+
+    // Ctrl+N si mezitím vezme hledání; vrácení výchozí se zeptá stejně jako nahrání.
+    record(&mut app, "find", "n", Modifiers::CTRL);
+    let _ = app.update(Message::Settings(SettingsMessage::KeyReset("new-note")));
+    let owner = app.action_label("find");
+    let question = format!("Ctrl+N teď má {owner}; ta o ni přijde");
+    assert!(live.visible(&app, &question).is_some(), "{question}");
+    click_seen(&mut live, &mut app, "Přesunout sem");
+    let shortcuts = app.effective_shortcuts().0;
+    assert_eq!(
+        (&*shortcuts["new-note"], &*shortcuts["find"]),
+        ("Ctrl+N", "")
+    );
+}
+
+#[test]
+fn every_action_has_a_czech_name() {
+    let app = app();
+    for (id, _) in super::keys::DEFAULTS {
+        assert_ne!(app.action_label(id), *id, "akce {id} nemá název");
+    }
+}
+
+#[test]
+fn long_paths_are_shortened_in_the_middle_and_stay_different() {
+    let font = iced::Font::with_name("Fira Sans");
+    let long = |end: &str| format!("Projekty/Velmi dlouhý název složky s poznámkami/{end}");
+    let paths = [long("Leden"), long("Únor"), "Krátká".to_owned()];
+    let shown = super::sidebar::ellipsize_rows(&paths, font, 14.0, 180.0);
+    assert!(shown[0].starts_with("Proj") && shown[0].contains('…') && shown[0].ends_with("Leden"));
+    assert!(shown[1].ends_with("Únor"));
+    assert_ne!(shown[0], shown[1]);
+    assert_eq!(shown[2], "Krátká");
+}
+
+#[test]
+fn zero_reads_automatically_and_steps_to_the_smallest_value() {
+    let (dir, mut app) = settings_in("editor");
+    let mut live = Live::new();
+    let key = "editor.line-width";
+    // Sousední volba, aby pole samo nemělo fokus.
+    let goto = Message::Settings(SettingsMessage::Goto("editor.wrap"));
+    live.send(&mut app, goto);
+    assert!(live.visible(&app, "automaticky").is_some());
+    assert!(live.visible(&app, "0 px").is_none());
+    let step = |app: &mut Samar, delta| {
+        let _ = app.update(Message::Settings(SettingsMessage::Step(key, delta)));
+    };
+    step(&mut app, 10);
+    assert!(config_of(&dir).contains("line-width = 200"));
+    step(&mut app, -10);
+    assert!(!config_of(&dir).contains("line-width = 2"));
+    // Psaní do pole s „automaticky“ začne od prázdného a pole drží klávesnici.
+    let field = super::settings::field_id(key);
+    live.tab_to(&mut app, &field);
+    type_text(&mut live, &mut app, "50");
+    assert_eq!(focused(&mut live, &app), [Some(field)]);
+    live.named(&mut app, Named::Enter);
+    let error = error_at(&app, key).unwrap_or_default();
+    assert!(
+        error.contains("od 200") && error.contains("automaticky"),
+        "{error}"
+    );
+}
+
+#[test]
+fn two_task_statuses_cannot_share_a_symbol() {
+    let key = "tasks.status";
+    let (dir, mut app, mut live) = module_option(super::modules::TASKS, key);
+    let add = |app: &mut Samar, live: &mut Live, symbol: &str, name: &str| {
+        list_message(app, live, key, ListMessage::Add);
+        type_text(live, app, symbol);
+        live.named(app, Named::Tab);
+        type_text(live, app, name);
+        live.named(app, Named::Tab);
+    };
+    add(&mut app, &mut live, "?", "Otázka");
+    list_message(&mut app, &mut live, key, ListMessage::Done);
+    add(&mut app, &mut live, "?", "Jiná");
+    assert!(live.visible(&app, "Znak ? už má stav Otázka.").is_some());
+    assert_eq!(config_of(&dir).matches("[[tasks.status]]").count(), 1);
+    // Vestavěný stav přebít jde, formulář to řekne.
+    list_message(&mut app, &mut live, key, ListMessage::Discard);
+    list_message(&mut app, &mut live, key, ListMessage::Toggle(0));
+    let note = "Přebíjí vestavěný stav Otázka.";
+    assert!(live.visible(&app, note).is_some());
+}
+
+#[test]
+fn only_changed_options_say_where_they_come_from() {
+    use super::settings_view::origin;
+    assert_eq!(origin(false, false, false), None);
+    let (_dir, mut app) = settings_in("editor");
+    let mut live = Live::new();
+    assert!(live.visible(&app, "Výchozí").is_none());
+    // Řádek pod volbou po změně neposkočí.
+    let key = "editor.wrap";
+    live.send(&mut app, Message::Settings(SettingsMessage::Goto(key)));
+    let next = |live: &mut Live, app: &Samar| {
+        bounds_of(live, app, super::settings::field_id("editor.line-width")).map(|b| b.y)
+    };
+    let before = next(&mut live, &app);
+    assert!(before.is_some());
+    let off = SettingsMessage::Set(key, samar_core::settings::Value::Bool(false));
+    let _ = app.update(Message::Settings(off));
+    assert!(live.visible(&app, "Vrátit výchozí").is_some());
+    assert_eq!(next(&mut live, &app), before);
+}
+
+#[test]
+fn an_overridden_theme_offers_the_shared_one() {
+    use samar_core::settings::Value;
+    let (dir, mut app) = settings_in("appearance");
+    app.global_config = Some(dir.path().join("spolecne/config.toml"));
+    let _ = app.open_vault(dir.path());
+    let mut live = Live::new();
+    let scope = |scope| Message::Settings(SettingsMessage::Scope(scope));
+    let set = |key, value: &str| {
+        Message::Settings(SettingsMessage::Set(key, Value::Text(value.to_owned())))
+    };
+    live.send(&mut app, scope(super::settings::Scope::Global));
+    live.send(&mut app, set("theme.preset", "ocean"));
+    live.send(&mut app, scope(super::settings::Scope::Vault));
+    live.send(&mut app, set("theme.preset", "dark"));
+    assert!(live.visible(&app, "Použít společné").is_some());
+    assert!(live.visible(&app, "Vrátit výchozí").is_none());
+    let reset = SettingsMessage::Reset("theme.preset");
+    live.send(&mut app, Message::Settings(reset));
+    assert!(live.visible(&app, "Ze společného nastavení").is_some());
+}
+
+#[test]
+fn a_new_item_starting_with_a_choice_is_framed_and_scrolled_into_view() {
+    let (_dir, mut app) = rules_page();
+    let mut live = Live::with_size(Size::new(900.0, 620.0));
+    show_rules(&mut live, &mut app);
+    list_message(&mut app, &mut live, "editor.rule", ListMessage::Add);
+    let first = item_field_id("editor.rule", "folder");
+    assert_eq!(focused(&mut live, &app), [Some(first)]);
+    assert!(
+        !app.settings.as_ref().unwrap().ring.quiet,
+        "rámeček je vidět"
+    );
+    for label in ["Složka", "Vzor cesty", "Zahodit položku"] {
+        assert!(live.visible(&app, label).is_some(), "{label} není vidět");
+    }
+}
+
+#[test]
+fn languages_have_names_and_the_menu_stays_open() {
+    assert_eq!(super::spell::language_name("cs_CZ"), "Čeština");
+    assert_eq!(super::spell::language_name("en_US"), "Angličtina");
+    assert_eq!(super::spell::language_name("xx_YY"), "xx_YY");
+    let key = "spellcheck.languages";
+    assert!(super::pickers::stays_open(key));
+    let (_dir, mut app, mut live) = module_option(super::modules::SPELLCHECK, key);
+    app.settings.as_mut().unwrap().menu_open = true;
+    let value = samar_core::settings::Value::Text("xx_YY".to_owned());
+    let _ = app.update(Message::Settings(SettingsMessage::Set(key, value)));
+    assert!(app.settings.as_ref().unwrap().menu_open);
+    live.send(&mut app, Message::Settings(SettingsMessage::Goto(key)));
+    assert!(live.visible(&app, "xx_YY (slovník chybí)").is_some());
+}
+
+#[test]
+fn an_option_without_effect_is_skipped_by_tab_and_says_why() {
+    let (_dir, mut app) = settings_in("general");
+    let mut live = Live::new();
+    let homepage = super::settings::field_id("homepage");
+    live.send(
+        &mut app,
+        Message::Settings(SettingsMessage::Goto("homepage")),
+    );
+    let reason = samar_settings::depends_on("homepage").unwrap().reason;
+    let startup = |app: &mut Samar, value: &str| {
+        let value = samar_core::settings::Value::Text(value.to_owned());
+        let _ = app.update(Message::Settings(SettingsMessage::Set("startup", value)));
+    };
+    startup(&mut app, "last");
+    assert!(live.visible(&app, reason).is_some());
+    assert!(bounds_of(&mut live, &app, homepage.clone()).is_none());
+    startup(&mut app, "note");
+    assert!(live.visible(&app, reason).is_none());
+    assert!(bounds_of(&mut live, &app, homepage).is_some());
+}
+
+#[test]
+fn a_property_checkbox_takes_tab_and_space() {
+    use super::meta::property_id;
+    let (_dir, mut app) =
+        open_vault_and_note(&[("a.md", "---\nstav: x\nhotovo: false\n---\n")], "a");
+    let app = &mut app;
+    let _ = app.update(Message::PanelTab(super::bars::PanelTab::Properties));
+    let mut live = Live::new();
+    click_property(&mut live, app, "stav", 8.0);
+    live.named(app, Named::Tab);
+    assert_eq!(focused(&mut live, app), [Some(property_id("hotovo"))]);
+    live.named(app, Named::Space);
+    assert!(
+        note_text(app).contains("hotovo: true\n"),
+        "{}",
+        note_text(app)
+    );
+    // Tab jde dál, mezerník nic nenapsal do textu.
+    live.named(app, Named::Tab);
+    assert_ne!(focused(&mut live, app), [Some(property_id("hotovo"))]);
+    assert!(note_text(app).ends_with("---\n"));
+}
+
+#[test]
+fn escape_closes_the_menu_of_property_types() {
+    let (_dir, mut app) = note_with_properties();
+    let app = &mut app;
+    let mut live = Live::new();
+    let kind = super::focus_ring::stop_id("kind", "stav");
+    let menu = bounds_of(&mut live, app, kind).expect("výběr typu");
+    live.click(app, menu.center());
+    assert!(app.meta.menu);
+    live.named(app, Named::Escape);
+    assert!(!app.meta.menu);
+    assert!(note_text(app).contains("stav: x\n"));
+}
+
+#[test]
+fn texts_point_to_forms_and_name_things_once() {
+    for manifest in app().modules.manifests() {
+        assert!(!manifest.description.contains("[["), "{}", manifest.id);
+    }
+    let key = "toolbar.item";
+    let (_dir, mut app, mut live) = module_option(super::modules::NOTE_TOOLBAR, key);
+    list_message(&mut app, &mut live, key, ListMessage::Add);
+    assert!(live.visible(&app, "V celém vaultu").is_some());
+    // Neexistující příkaz vybrat nejde, ani napsáním do hledání.
+    live.tab_to(&mut app, &item_field_id(key, "action"));
+    live.named(&mut app, Named::Enter);
+    assert!(app.settings.as_ref().unwrap().menu_open);
+    type_text(&mut live, &mut app, "xyzq");
+    live.named(&mut app, Named::Enter);
+    assert!(live.visible(&app, "xyzq").is_none());
+    // Barva motivu, která je mezi tečkami, se vedle nich neopakuje.
+    let [red, blue] = ["#ff0000", "#0000ff"].map(|c| c.parse::<samar_theme::Rgba>().unwrap());
+    let extra = super::settings_view::extra_sample;
+    assert_eq!(extra(&[red], Some(red)), None);
+    assert_eq!(extra(&[red], Some(blue)), Some(blue));
+    // Barvu motivu najdou oba názvy.
+    for query in ["hlavní barva", "barva zvýraznění"] {
+        let (_dir, mut app) = settings_in("general");
+        let _ = app.update(Message::Settings(SettingsMessage::Search(query.to_owned())));
+        assert!(shows(&app, "Hlavní barva"), "{query}");
+    }
 }

@@ -30,6 +30,11 @@ impl Pick {
     }
 }
 
+/// Zůstane nabídka volby `key` po výběru otevřená? Zaškrtává se v ní víc položek.
+pub(super) fn stays_open(key: &str) -> bool {
+    pick_of(key).is_some_and(Pick::many)
+}
+
 /// Výběr pro volbu `key`; `None` = obyčejné pole.
 pub(super) fn pick_of(key: &str) -> Option<Pick> {
     Some(match key {
@@ -99,7 +104,14 @@ pub(super) struct Catalog {
 impl Catalog {
     fn load(vault: Option<&Vault>, templates_folder: &str) -> Self {
         let items = |names: Vec<String>| names.into_iter().map(PickItem::plain).collect();
-        let languages = items(super::spell::available());
+        let mut languages: Vec<PickItem> = super::spell::available()
+            .into_iter()
+            .map(|code| {
+                let label = language_label(&code);
+                PickItem::new(code, label)
+            })
+            .collect();
+        languages.sort_by_cached_key(|item| samar_core::fold_text(&item.label));
         let Some(vault) = vault else {
             return Self {
                 languages,
@@ -125,6 +137,14 @@ impl Catalog {
             ),
             commands: Vec::new(),
         }
+    }
+}
+
+/// Jazyk pro nabídku: „Čeština (cs_CZ)“, neznámý jen kódem.
+fn language_label(code: &str) -> String {
+    match super::spell::language_name(code) {
+        name if name == code => name,
+        name => format!("{name} ({code})"),
     }
 }
 
@@ -246,18 +266,20 @@ impl Samar {
             head,
             more,
             Some(selected),
-            move |query| match pick {
-                Pick::Folder => {
-                    let folder = query.trim_matches('/');
-                    // „/“ a „./…“ mají u příloh vlastní význam.
-                    let special = key == "attachments.folder" && query.starts_with(['/', '.']);
-                    let folder = if special { query } else { folder };
-                    PickItem::new(folder, format!("Nová složka „{folder}“"))
-                }
-                _ if pick.many() => {
-                    PickItem::new(toggled(&listed, query), format!("Přidat „{query}“"))
-                }
-                _ => PickItem::new(query, format!("Použít „{query}“")),
+            move |query| {
+                Some(match pick {
+                    Pick::Folder => {
+                        let folder = query.trim_matches('/');
+                        // „/“ a „./…“ mají u příloh vlastní význam.
+                        let special = key == "attachments.folder" && query.starts_with(['/', '.']);
+                        let folder = if special { query } else { folder };
+                        PickItem::new(folder, format!("Nová složka „{folder}“"))
+                    }
+                    _ if pick.many() => {
+                        PickItem::new(toggled(&listed, query), format!("Přidat „{query}“"))
+                    }
+                    _ => PickItem::new(query, format!("Použít „{query}“")),
+                })
             },
             move |item: PickItem| {
                 Message::Settings(if item.value == current {
@@ -268,6 +290,7 @@ impl Samar {
                     SettingsMessage::Set(key, Value::Text(item.value))
                 })
             },
+            pick.many(),
         );
         let how = if pick.many() {
             "kliknutím přidat nebo odebrat"
@@ -297,6 +320,19 @@ impl Samar {
         if pick.many() {
             let chosen = parts(value);
             let known = more.iter().map(|item| item.value.as_str());
+            let languages = pick == Pick::Languages;
+            let name_of = |value: &str| {
+                if languages {
+                    language_label(value)
+                } else {
+                    value.to_owned()
+                }
+            };
+            let lost = if languages {
+                "slovník chybí"
+            } else {
+                "neexistuje"
+            };
             let missing = chosen
                 .iter()
                 .filter(|name| known.clone().all(|k| k != **name));
@@ -305,17 +341,29 @@ impl Samar {
                 if chosen.is_empty() {
                     "Žádné".to_owned()
                 } else {
-                    chosen.join(", ")
+                    let names = chosen.iter().map(|value| {
+                        let gone = languages && known.clone().all(|k| k != *value);
+                        let name = if languages {
+                            super::spell::language_name(value)
+                        } else {
+                            (*value).to_owned()
+                        };
+                        if gone {
+                            format!("{name} ({lost})")
+                        } else {
+                            name
+                        }
+                    });
+                    names.collect::<Vec<_>>().join(", ")
                 },
             )];
-            head.extend(
-                missing.map(|name| {
-                    PickItem::new(toggled(value, name), format!("✓ {name} (neexistuje)"))
-                }),
-            );
+            head.extend(missing.map(|name| {
+                let label = format!("✓ {} ({lost})", name_of(name));
+                PickItem::new(toggled(value, name), label)
+            }));
             head.extend(known.clone().map(|name| {
                 let mark = if chosen.contains(&name) { "✓ " } else { "" };
-                PickItem::new(toggled(value, name), format!("{mark}{name}"))
+                PickItem::new(toggled(value, name), format!("{mark}{}", name_of(name)))
             }));
             let selected = head[0].clone();
             return (head, &[], selected);
@@ -445,7 +493,10 @@ mod tests {
         assert_eq!(selected, "A, Pryč");
         assert_eq!(labels, ["A, Pryč", "✓ Pryč (neexistuje)", "✓ A", "B"]);
         let (labels, _) = items(&app, "spellcheck.languages");
-        assert!(labels.contains(&"✓ cs_CZ".to_owned()), "{labels:?}");
+        assert!(
+            labels.contains(&"✓ Čeština (cs_CZ)".to_owned()),
+            "{labels:?}"
+        );
     }
 
     #[test]

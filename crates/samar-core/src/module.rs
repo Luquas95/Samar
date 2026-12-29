@@ -505,7 +505,7 @@ pub const BUILTIN: [Manifest; 48] = [
         ids::TASKS,
         ModuleGroup::Tasks,
         "Úkoly",
-        "Stavy, opakování, dialog úkolu, odložení, priorita a blok tasks s dotazem. Vlastní stavy: [[tasks.status]] v config.toml.",
+        "Stavy, opakování, dialog úkolu, odložení, priorita a blok tasks s dotazem. Vlastní stavy se zakládají mezi volbami modulu.",
         &[],
     ),
     builtin(
@@ -702,7 +702,7 @@ pub const BUILTIN: [Manifest; 48] = [
         ids::NOTE_TOOLBAR,
         ModuleGroup::Panels,
         "Lišta poznámky",
-        "Lišta nad editorem z [[toolbar.item]] v config.toml.",
+        "Lišta tlačítek nad editorem. Tlačítka se zakládají mezi volbami modulu.",
         &[],
     ),
     builtin(
@@ -730,7 +730,7 @@ pub const BUILTIN: [Manifest; 48] = [
         ids::TEMPLATES,
         ModuleGroup::Notes,
         "Šablony",
-        "Šablony v .samar/templates: proměnné, otázky, JS. Šablona podle složky: [[templates.rule]] v config.toml.",
+        "Šablony v .samar/templates: proměnné, otázky, JS. Šablona podle složky se nastavuje mezi volbami modulu.",
         &[],
     ),
     builtin(
@@ -751,7 +751,7 @@ pub const BUILTIN: [Manifest; 48] = [
         ids::LINTER,
         ModuleGroup::Writing,
         "Linter",
-        "Pravidla formátování podle markdownlint z [linter], úprava při uložení (Ctrl+S).",
+        "Pravidla formátování podle markdownlint, úprava při uložení (Ctrl+S).",
         &[],
     ),
     builtin(
@@ -800,7 +800,7 @@ pub const BUILTIN: [Manifest; 48] = [
         ids::EXTENSIONS,
         ModuleGroup::Blocks,
         "Rozšíření",
-        "Wasm rozšíření z .samar/extensions: vlastní bloky, oprávnění v [extensions].",
+        "Wasm rozšíření z .samar/extensions: vlastní bloky. Oprávnění se nastavují mezi volbami modulu.",
         &[ids::SCRIPTS],
     ),
     builtin(

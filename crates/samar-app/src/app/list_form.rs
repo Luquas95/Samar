@@ -20,7 +20,7 @@ use samar_core::settings::Value;
 use samar_core::settings::list::{self, Entry, Place};
 
 use super::focus_ring::stop_id;
-use super::settings::{BLOCKS, Scope, SettingsWindow, field_id};
+use super::settings::{BLOCKS, Scope, ScrollTarget, SettingsWindow, field_id};
 use super::{Message, Prompt, Samar, keys};
 
 /// Pole, které v souboru není: co udělá tlačítko lišty (podle toho, který klíč položka má).
@@ -100,7 +100,7 @@ const BUTTON_ACTIONS: &[(&str, &str)] = &[
 
 const FOLDER_HINT: &str = "Platí pro poznámky ve složce i v jejích podsložkách";
 const PATTERN_HINT: &str =
-    "Cesta poznámky od kořene vaultu, * nahradí část názvu a ** i složky, např. Deník/**/*.md";
+    "Cesta poznámky od kořene vaultu, * nahradí část názvu a ** i složky, např. Projekty/**/*.md";
 
 const MODE_RULE: &[Field] = &[
     field("folder", "Složka", FOLDER_HINT, FieldKind::Folder, false),
@@ -162,8 +162,8 @@ const TASK_STATUS: &[Field] = &[
     ),
     field(
         "next",
-        "Další znak",
-        "Na co stav přejde po kliknutí; prázdné = x, u hotových a zrušených mezera",
+        "Po odškrtnutí změnit na",
+        "Na jaký znak se stav změní po kliknutí na zaškrtávátko; prázdné = x, u hotových a zrušených mezera",
         FieldKind::Symbol,
         false,
     ),
@@ -591,6 +591,40 @@ pub(super) fn text_id(block: &str) -> iced::widget::Id {
     field_id(&format!("{block}.toml"))
 }
 
+/// Znak stavu, je-li to právě jeden znak.
+fn status_symbol(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(symbol), None) if !matches!(symbol, ']' | '\n') => Some(symbol),
+        _ => None,
+    }
+}
+
+/// Název vestavěného stavu, který vlastní stav se znakem `text` nahradí.
+pub(super) fn replaced_status(text: &str) -> Option<String> {
+    let symbol = status_symbol(text)?;
+    samar_md::TaskStatuses::default()
+        .all()
+        .iter()
+        .find(|status| status.symbol == symbol)
+        .map(|status| status.name.clone())
+}
+
+/// Jak se jmenuje jiný vlastní stav se znakem `text`.
+fn status_taken(text: &str, own: Option<&Place>, others: &[Entry]) -> Option<String> {
+    let taken = others
+        .iter()
+        .filter(|entry| Some(&entry.place) != own)
+        .map(|entry| load("tasks.status", entry).values)
+        .find(|values| value(values, "symbol") == text)?;
+    let name = value(&taken, "name").trim();
+    Some(if name.is_empty() {
+        format!("„{text}“")
+    } else {
+        name.to_owned()
+    })
+}
+
 /// Chyby polí: název pole a co s ním je.
 fn validate(
     block: &str,
@@ -620,14 +654,15 @@ fn validate(
             return None;
         }
         match field.kind {
-            FieldKind::Symbol => {
-                let mut chars = text.chars();
-                let single = matches!(
-                    (chars.next(), chars.next()),
-                    (Some(c), None) if !matches!(c, ']' | '\n')
-                );
-                (!single).then(|| "musí to být právě jeden znak, a ne ].".to_owned())
+            FieldKind::Symbol if status_symbol(text).is_none() => {
+                Some("musí to být právě jeden znak, a ne ].".to_owned())
             }
+            FieldKind::Symbol if field.key == "symbol" => {
+                let shown = if text == " " { "mezera" } else { text };
+                status_taken(text, own, others)
+                    .map(|name| format!("Znak {shown} už má stav {name}."))
+            }
+            FieldKind::Symbol => None,
             FieldKind::Choice(choices, _) => (!choices.iter().any(|(choice, _)| *choice == text))
                 .then(|| format!("neznámá hodnota „{text}“, vyber jednu z nabídky.")),
             FieldKind::Command => keys::message(text)
@@ -653,7 +688,15 @@ fn validate(
     fields(block)
         .iter()
         .filter(|field| visible(field, form, shared))
-        .filter_map(|field| Some((field.key, format!("{}: {}", field.label, check(field)?))))
+        .filter_map(|field| {
+            let error = check(field)?;
+            // „Znak ? už má stav Otázka.“ pole jmenuje samo.
+            Some(if error.starts_with(field.label) {
+                (field.key, error)
+            } else {
+                (field.key, format!("{}: {error}", field.label))
+            })
+        })
         .collect()
 }
 
@@ -908,6 +951,15 @@ impl Samar {
         }
     }
 
+    /// Pole položky, do kterého uživatel naposled psal.
+    pub(super) fn typed_item_field(&self) -> Option<iced::widget::Id> {
+        let window = self.settings.as_ref()?;
+        window.lists.iter().find_map(|(block, list)| {
+            let form = list.form.as_ref().filter(|form| form.dirty(block))?;
+            Some(item_field_id(block, form.typing?))
+        })
+    }
+
     /// Po kliku mimo rozepsané textové pole položky ho uloží (viz `settings_pointer_released`).
     pub(super) fn item_pointer_released(&self) -> Vec<iced::Task<Message>> {
         let Some(window) = &self.settings else {
@@ -978,7 +1030,19 @@ impl Samar {
                     form.touched.insert(key);
                     form.values.insert(key, text);
                 }
+                let new = |app: &Self| {
+                    let form = app.list(block).and_then(|list| list.form.as_ref());
+                    form.is_some_and(|form| form.entry.is_none())
+                };
+                let started = new(self);
                 self.commit_item(block);
+                // Z nové položky se stala uložená, na jiném místě seznamu: fokus zůstane na poli.
+                if started
+                    && !new(self)
+                    && let Some(window) = &mut self.settings
+                {
+                    window.ring.next = Some(item_field_id(block, key));
+                }
             }
             ListMessage::Commit => {
                 self.commit_item(block);
@@ -1065,6 +1129,9 @@ impl Samar {
             list.form = Some(ItemForm::new(None, values));
             let first = fields(block).first();
             window.ring.next = first.map(|field| item_field_id(block, field.key));
+            // Formulář je vidět celý a s rámečkem na prvním poli, i když „Přidat“ zmáčkla myš.
+            window.ring.quiet = false;
+            window.scroll = Some(ScrollTarget::Item);
         }
     }
 

@@ -227,7 +227,8 @@ ukáže je jako kód.
   a PDF obrázky z buněk tabulky vloží také. Obrázky z internetu (`![](https://…)`) se
   stahují jen se zapnutou globální volbou „Stahovat obrázky z internetu“ a nikdy z místní sítě.
 - **Tagy** `#tag`, `#projekt/podtag` a **vlastnosti** ve frontmatteru (YAML); záložky Osnova,
-  Vlastnosti a Tagy jsou v pravém panelu. Hodnota vlastnosti se uloží, jakmile pole opustíš.
+  Vlastnosti a Tagy jsou v pravém panelu. Hodnota vlastnosti se uloží, jakmile pole opustíš;
+  `Tab` jde po vlastnostech a zaškrtávátko přepíná mezerník.
   `Tab` a `Shift+Tab` ji uloží a přejdou na sousední vlastnost (dokola), `Enter` ji uloží a `Esc`
   vrátí původní; obojí pak vrátí klávesnici do textu. Neplatná zůstane rozepsaná s chybou u pole,
   i po zavření a novém spuštění aplikace (drží se ve stavu aplikace, ne ve vaultu). V záložce Tagy „Přejmenovat nebo sloučit #tag…“ přepíše
@@ -247,7 +248,7 @@ ukáže je jako kód.
   jsou v kontextovém menu. Čeština a angličtina jsou přibalené a fungují hned, bez dalšího
   programu; jazyky jsou v Nastavení → Psaní a úpravy → Kontrola pravopisu (výchozí `cs_CZ, en_US`). Další jazyk
   přidáš tak, že soubory slovníku ve formátu Hunspellu (např. `de_DE.aff` a `de_DE.dic`) vložíš do
-  `~/.local/share/samar/dictionaries` a jeho jméno připíšeš k jazykům; použijí se i slovníky
+  `~/.local/share/samar/dictionaries` a v nabídce jazyků ho zaškrtneš (jazyk bez slovníku je označený „slovník chybí“); použijí se i slovníky
   nainstalované v systému (`/usr/share/hunspell`). Vlastní slova jsou v `.samar/slovnik.txt`;
   běžné výrazy aplikace („vault“, „wikilink“, „Markdown“…) Samar zná. V režimu čtení se nic
   nepodtrhává.
@@ -525,22 +526,27 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   Bez otevřeného vaultu jde nastavit všechny vaulty a známé vaulty. S „Všechny vaulty“ je u volby, kterou si vault přepsal, jeho vlastní hodnota;
   „Použít společné“ ji ve vaultu odebere. Stejně fungují moduly (modul vypnutý pro všechny vaulty jde
   v jednom vaultu zapnout) a vzhled (společný je v `~/.config/samar/theme.toml`; vault s vlastním
-  motivem z něj nepřebírá barvy, efekty ani ikony). U každé hodnoty stojí, odkud platí
-  („Nastaveno pro tento vault“, „Ze společného nastavení“, „Výchozí“), a „Vrátit“ ji vrátí o vrstvu níž. Volby, které
+  motivem z něj nepřebírá barvy, efekty ani ikony). U změněné hodnoty stojí, odkud platí
+  („Nastaveno pro tento vault“, „Ze společného nastavení“), a odkaz vedle ji vrátí o vrstvu níž:
+  „Použít společné“, „Vrátit výchozí“, u barev a písem „Podle motivu“. Volba, kterou jiná volba právě vyřazuje
+  (např. šířka okna se zapnutým pamatováním velikosti), je zašedlá a píše proč. Volby, které
   spouští programy, sahají na síť nebo obsahují hesla, a volby okna a vyhlazování hran berou jen globální vrstvu.
 - **Zkratky** se mění v sekci Zkratky (jsou v ní po skupinách: soubory a navigace, hledání, editor,
   zobrazení, aplikace a pak skupiny modulů) nebo v `[keys]` (název akce = zkratka, např.
   `graph-view = "Ctrl+Shift+G"`, prázdný text akci odpojí). V sekci Zkratky klikněte na zkratku
   (nebo na ní stiskněte `Enter`) a stiskněte novou kombinaci; `Esc` nahrávání zruší, `Backspace`
-  nebo `Delete` zkratku odebere. Je-li kombinace obsazená, řádek řekne čím a nabídne „Přesto použít“
-  a „Zrušit“; „Vrátit výchozí“ vrátí změněnou. Pole nahoře filtruje podle názvu i podle kláves
+  nebo `Delete` zkratku odebere. Je-li kombinace obsazená, řádek řekne, který
+  příkaz o ni přijde, a nabídne „Přesunout sem“ a „Zrušit“; stejně se zeptá i „Vrátit výchozí“. Písmeno
+  potřebuje `Ctrl` nebo `Alt`, `F1`–`F12` stačí samotné. Zkratky pro úpravu textu a systémové (`Ctrl+C`, `Ctrl+V`,
+  `Ctrl+X`, `Ctrl+A`, `Ctrl+Z`, `Ctrl+Y`, `Ctrl+Shift+Z`, `Ctrl+Shift+V`, pohyb a mazání po slovech, `Alt+F4`…) přiřadit nejde;
+  zapsané ručně do souboru se nepoužijí a Samar na to upozorní. Pole nahoře filtruje podle názvu i podle kláves
   (`ctrl k`). Zkratku jde dát každému příkazu palety kromě zapínání a vypínání modulů. `F1` ukáže přehled všech zkratek.
 - **Motiv:** Default (výchozí, světlý), Dark, Ocean, X, UFO (se září a hvězdami), AMOLED nebo
-  Podle systému, vybírané z dlaždic s náhledem barev; písma, všechny barvy motivu, barvy
+  Podle systému, vybírané z dlaždic s náhledem barev; písma, všechny barvy motivu (barva odkazů a ovládacích prvků je „Hlavní barva“), barvy
   zvýraznění, efekty a ikony v sekci Vzhled (zapisuje se do `.samar/theme.toml`, s „Všechny vaulty“ do
   `~/.config/samar/theme.toml`); ruční úprava souboru se projeví živě.
 - **Okno a panely:** v Obecném je velikost okna po startu a zda si ji (i polohu) Samar pamatuje;
-  na Waylandu polohu určuje systém. Ve Vzhledu je šířka levého a pravého panelu, zda se pamatuje
+  na Waylandu polohu určuje systém. Ve Vzhledu je šířka levého a pravého panelu („automaticky“ = 0, první „+“ nastaví nejmenší šířku), zda se pamatuje
   jejich ruční změna, a záložka pravého panelu po otevření vaultu.
 - **Vyhlazování hran** (Vzhled → Vykreslování) platí po restartu; proměnná prostředí `SAMAR_MSAA=0|1`
   má přednost.
@@ -565,7 +571,7 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   | Seznam | Kde | Pole |
   |---|---|---|
   | Režim editoru podle složky | Editor | Složka, Vzor cesty (stačí jedno), Režim |
-  | Vlastní stavy úkolů | modul Úkoly | Znak, Název, Druh, Další znak |
+  | Vlastní stavy úkolů | modul Úkoly | Znak (každý jen jednou; vestavěný stav jde přebít), Název, Druh, Po odškrtnutí změnit na |
   | Šablona podle složky | modul Šablony | Složka, Vzor cesty (stačí jedno), Šablona |
   | Tlačítka lišty poznámky | modul Lišta poznámky | Název tlačítka, Po kliknutí (příkaz, vložit text, otevřít), Jen ve složce |
   | Oprávnění rozšíření | modul Rozšíření | Rozšíření, Zapnuté, Čtení, Zápis, Přístup k síti, Otisk souboru |

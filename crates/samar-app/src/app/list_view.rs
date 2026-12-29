@@ -8,10 +8,10 @@ use samar_core::settings::list::{Entry, Place};
 use super::focus_ring::{Arrows, neighbours, stop_id};
 use super::list_form::{
     Field, FieldKind, HASH, ItemForm, ListMessage, ListState, TITLE, fields, is_named, is_on,
-    item_field_id, load, move_id, row_id, text_id, visible,
+    item_field_id, load, move_id, replaced_status, row_id, text_id, visible,
 };
 use super::pickers::{PickItem, without_md};
-use super::settings::{Block, Scope, SettingsMessage, SettingsWindow, field_id};
+use super::settings::{Block, Scope, SettingsMessage, SettingsWindow, field_id, open_item_id};
 use super::settings_view::{OPTION_CONTROL, control_line, origin};
 use super::{Message, Samar};
 use crate::icons::{self, Icon};
@@ -19,7 +19,7 @@ use crate::motion::Switch;
 use crate::style;
 
 /// Šířka názvů polí vedle ovládacích prvků.
-const LABEL_WIDTH: f32 = 130.0;
+const LABEL_WIDTH: f32 = 160.0;
 const TEXT_WIDTH: f32 = 260.0;
 
 fn msg(block: &'static str, message: ListMessage) -> Message {
@@ -42,27 +42,29 @@ impl Samar {
         // Rozepsaný text TOML formulář zamkne, jinak by si navzájem přepsaly změny.
         let locked = self.block_changed(key);
         let shared_view = self.list_scope(window, key) == Scope::Global;
-        let mut item = column![
+        // Poznámky mizí a přibývají, položky pod nimi proto mají stálé místo: jinak by pole
+        // rozbalené položky po uložení přišlo o klávesnici.
+        let mut top = column![
             self.block_name(block),
             self.small(block.description.to_owned(), c.muted),
             self.list_origin(key, list, shared_view, locked),
         ]
         .spacing(4);
         if list.inherited(key) {
-            item = item.push(self.small(
+            top = top.push(self.small(
                 "Úprava tady založí vlastní seznam vaultu jako kopii společného; společný se nezmění.".to_owned(),
                 c.muted,
             ));
         }
         if is_named(key) && !shared_view {
-            item = item.push(self.small(
+            top = top.push(self.small(
                 "Vault smí rozšíření jen vypnout. Oprávnění se zapínají s „Platí pro: Všechny vaulty“."
                     .to_owned(),
                 c.muted,
             ));
         }
         if locked {
-            item = item.push(self.small(
+            top = top.push(self.small(
                 "Text TOML níž má neuložené změny. Ulož ho, nebo zahoď, pak půjdou položky upravit i tady.".to_owned(),
                 c.warning,
             ));
@@ -91,9 +93,11 @@ impl Samar {
         if let Some(form) = adding {
             let head = self.small("Nová položka".to_owned(), c.heading);
             let body = self.item_fields(window, key, form, (wide, shared_view, locked));
-            rows = rows.push(self.item_frame(column![head, body].spacing(8).into(), true));
+            // Stejná stavba jako u uložené položky ([`Self::item_row`]), kterou se stane.
+            let framed = self.item_frame(column![head, body].spacing(8).into(), true);
+            rows = rows.push(Arrows::with_alt(framed, None, None));
         }
-        item = item.push(container(rows).padding([4, 0]));
+        let mut item = column![top, container(rows).padding([4, 0])].spacing(4);
         if !locked {
             item = item.push(self.stop_link(
                 field_id(key),
@@ -120,8 +124,8 @@ impl Samar {
     ) -> Element<'a, Message> {
         let c = &self.theme.colors;
         let inherited = !list.shared.is_empty();
-        let (label, color) = origin(list.own.is_some(), inherited, shared_view);
-        let mut line = row![self.small(label.to_owned(), if color { c.accent } else { c.muted })];
+        let origin = origin(list.own.is_some(), inherited, shared_view);
+        let mut reset = None;
         if list.own.is_some() && !locked {
             let (label, tip) = if inherited {
                 (
@@ -134,14 +138,14 @@ impl Samar {
                     "Odebrat celý seznam z nastavení; výchozí je prázdný. Nejdřív se zeptá",
                 )
             };
-            line = line.push(self.stop_link(
+            reset = Some(self.stop_note(
                 stop_id("reset", key),
                 label,
-                true,
                 msg(key, ListMessage::Reset),
                 tip.to_owned(),
             ));
         }
+        let mut line = self.origin_line(origin, reset);
         let vault_has = shared_view
             && !is_named(key)
             && self
@@ -150,14 +154,20 @@ impl Samar {
         if vault_has {
             line = line.push(self.small("Otevřený vault má vlastní seznam".to_owned(), c.accent));
         }
-        line.spacing(10).align_y(Alignment::Center).wrap().into()
+        line.wrap().into()
     }
 
     /// Rámeček položky.
     fn item_frame<'a>(&self, content: Element<'a, Message>, open: bool) -> Element<'a, Message> {
         let c = &self.theme.colors;
         let border = style::color(if open { c.accent } else { c.border });
-        container(content)
+        let frame = container(content);
+        let frame = if open {
+            frame.id(open_item_id())
+        } else {
+            frame
+        };
+        frame
             .width(Length::Fill)
             .padding([6, 10])
             .style(move |_| container::Style {
@@ -291,9 +301,6 @@ impl Samar {
                 content.push(self.item_fields(window, key, form, (wide, shared_view, locked)));
         }
         let framed = self.item_frame(content.into(), form.is_some());
-        if is_named(key) || locked {
-            return framed;
-        }
         Arrows::with_alt(framed, moves(true), moves(false)).into()
     }
 
@@ -368,7 +375,15 @@ impl Samar {
                     "Schválit soubor rozšíření, jaký je teď ve složce .samar/extensions".to_owned(),
                 )
             });
-            let right = column![control].push(fill).push(error).spacing(3);
+            let replaced = (key_is_symbol(block, field) && error.is_none())
+                .then(|| replaced_status(form.values.get(field.key).map_or("", String::as_str)))
+                .flatten()
+                .map(|name| self.small(format!("Přebíjí vestavěný stav {name}."), c.muted));
+            let right = column![control]
+                .push(fill)
+                .push(error)
+                .push(replaced)
+                .spacing(3);
             body = body.push(if wide {
                 let label = container(label)
                     .width(Length::Fixed(LABEL_WIDTH))
@@ -483,7 +498,7 @@ impl Samar {
             | FieldKind::Template
             | FieldKind::Command
             | FieldKind::Extension => {
-                let (head, more, current) = item_choices(window, field, shown);
+                let (head, more, current) = item_choices(window, block, field, shown);
                 let name = current.to_string();
                 let kind = field.kind;
                 let list = self.search_select(
@@ -497,9 +512,12 @@ impl Samar {
                             FieldKind::Folder => query.trim_matches('/'),
                             _ => query,
                         };
-                        PickItem::new(query, format!("Použít „{query}“"))
+                        // Jiný než známý příkaz spustit nejde.
+                        (kind != FieldKind::Command)
+                            .then(|| PickItem::new(query, format!("Použít „{query}“")))
                     },
                     move |item: PickItem| pick(item.value),
+                    false,
                 );
                 let tip = format!("{label}: {name} (kliknutím vybrat, psaním hledat)");
                 self.with_bubble(list, tip, None)
@@ -521,7 +539,12 @@ impl Samar {
                     (_, HASH) => 2.0 * TEXT_WIDTH,
                     _ => TEXT_WIDTH,
                 };
-                let input = text_input("", shown)
+                let example = if key == "pattern" {
+                    "Projekty/**/*.md"
+                } else {
+                    ""
+                };
+                let input = text_input(example, shown)
                     .id(id)
                     .font(self.ui_font.font)
                     .size(size)
@@ -608,9 +631,15 @@ impl Samar {
     }
 }
 
+/// Je to znak vlastního stavu úkolu?
+fn key_is_symbol(block: &str, field: &Field) -> bool {
+    block == "tasks.status" && field.key == "symbol"
+}
+
 /// Zvláštní položky nabídky pole, ostatní položky a ta vybraná.
 fn item_choices<'a>(
     window: &'a SettingsWindow,
+    block: &str,
     field: &Field,
     value: &str,
 ) -> (Vec<PickItem>, &'a [PickItem], PickItem) {
@@ -623,7 +652,12 @@ fn item_choices<'a>(
         FieldKind::Extension => &catalog.extensions,
         _ => &[],
     };
-    let mut head = vec![PickItem::new("", "Nevybráno")];
+    // Tlačítko lišty bez složky je vidět všude, ostatní pole bez hodnoty prostě vybraná nejsou.
+    let nothing = match (block, field.key) {
+        ("toolbar.item", "folder") => "V celém vaultu",
+        _ => "Nevybráno",
+    };
+    let mut head = vec![PickItem::new("", nothing)];
     let plain = match field.kind {
         FieldKind::Note => without_md(value),
         _ => value,

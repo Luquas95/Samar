@@ -114,6 +114,15 @@ impl Keymap {
         defaults: &[(&str, &str)],
         overrides: &BTreeMap<String, String>,
     ) -> (Self, Vec<String>) {
+        Self::build_named(defaults, overrides, str::to_owned)
+    }
+
+    /// Jako [`Self::build`]; varování jmenují akce podle `name` (název příkazu pro uživatele).
+    pub fn build_named(
+        defaults: &[(&str, &str)],
+        overrides: &BTreeMap<String, String>,
+        name: impl Fn(&str) -> String,
+    ) -> (Self, Vec<String>) {
         let mut warnings = Vec::new();
         let default_of = |id: &str| {
             defaults
@@ -136,7 +145,8 @@ impl Keymap {
                 overridden.push(id.clone());
             } else {
                 warnings.push(format!(
-                    "Zkratky: „{text}“ u akce „{id}“ není platná zkratka, platí výchozí."
+                    "Zkratky: „{text}“ u akce „{}“ není platná zkratka, platí výchozí.",
+                    name(id)
                 ));
             }
         }
@@ -165,7 +175,8 @@ impl Keymap {
             }
             for id in clashing {
                 warnings.push(format!(
-                    "Zkratky: akce „{id}“ má zkratku, kterou už používá jiná akce, platí výchozí."
+                    "Zkratky: akce „{}“ má zkratku, kterou už používá jiná akce, platí výchozí.",
+                    name(&id)
                 ));
                 overridden.retain(|other| *other != id);
                 let default = default_of(&id).and_then(Shortcut::parse);

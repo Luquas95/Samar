@@ -11,7 +11,7 @@ use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream, StreamExt};
 use iced::widget::{column, container, pane_grid, stack};
 use iced::{Element, Length, Settings, Size, Subscription, Task, Theme, stream, window};
-use samar_core::{Autosave, EditorMode, Keymap, RecentVaults, VaultEvent};
+use samar_core::{Autosave, EditorMode, Keymap, RecentVaults, Shortcut, VaultEvent};
 use samar_index::{IndexEvent, Indexer, Progress};
 use samar_theme::ThemeError;
 
@@ -1725,6 +1725,7 @@ impl Samar {
             // Rozbalovací seznam dialogu; v Nastavení si ho hlídá okno samo.
             Message::Settings(settings::SettingsMessage::Menu(open)) if self.settings.is_none() => {
                 self.form_menu = open;
+                self.meta.menu = open && !self.dialog_on_top();
             }
             Message::Settings(message) => return self.settings_update(message),
             Message::ConfigChanged => self.reload_config(),
@@ -2507,8 +2508,20 @@ impl Samar {
         let Some(workspace) = &self.workspace else {
             return;
         };
-        let (overrides, mut warnings) = workspace.key_overrides();
-        let (keymap, more) = Keymap::build(keys::DEFAULTS, &overrides);
+        let (mut overrides, mut warnings) = workspace.key_overrides();
+        // Ručně zapsaná zkratka by jinak vzala třeba kopírování.
+        overrides.retain(|action, text| {
+            let reason = Shortcut::parse(text).and_then(|key| keys::reserved_reason(&key));
+            if let Some(reason) = &reason {
+                let name = self.action_label(action);
+                warnings.push(format!(
+                    "Zkratky: {reason} příkazu „{name}“, platí výchozí."
+                ));
+            }
+            reason.is_none()
+        });
+        let (keymap, more) =
+            Keymap::build_named(keys::DEFAULTS, &overrides, |id| self.action_label(id));
         warnings.extend(more);
         self.keymap = keymap;
         if !warnings.is_empty() && self.notice.is_none() {
@@ -3937,7 +3950,8 @@ pub(crate) mod tests {
         assert!(app.overlay.is_none());
         press(&mut app, Key::Character("o".into()), Modifiers::ALT);
         assert!(app.overlay.is_some());
-        assert!(app.notice.as_deref().is_some_and(|n| n.contains("search")));
+        let name = app.action_label("search");
+        assert!(app.notice.as_deref().is_some_and(|n| n.contains(&name)));
         let _ = app.update(Message::OverlayClose);
         press(
             &mut app,
@@ -4124,13 +4138,11 @@ pub(crate) mod tests {
         let (_dir, mut app) = open_with_note("a");
         // Ctrl+D je v mapě kláves (vybrat další výskyt), Alt+písmeno nic nevloží.
         assert_eq!(
-            app.keymap
-                .action(&samar_core::Shortcut::parse("Ctrl+D").unwrap()),
+            app.keymap.action(&Shortcut::parse("Ctrl+D").unwrap()),
             Some("select-next")
         );
         assert_eq!(
-            app.keymap
-                .action(&samar_core::Shortcut::parse("Ctrl+K").unwrap()),
+            app.keymap.action(&Shortcut::parse("Ctrl+K").unwrap()),
             Some("code-block")
         );
         let _ = app.update(Message::KeyPressed {

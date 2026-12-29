@@ -1,4 +1,4 @@
-//! Obal textového pole, který ohlásí, že uživatel pole opustil: klikl jinam, nebo fokus dostal
+//! Obal textového pole nebo zastávky (`focus_ring::Stop`), který ohlásí, že uživatel pole opustil: klikl jinam, nebo fokus dostal
 //! jiný prvek. Escape ohlásí zvlášť, pole ho bere jako odchod bez uložení, stejně tak Tab a Shift+Tab. Iced sám o ztrátě
 //! fokusu zprávu neposílá.
 
@@ -142,6 +142,17 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Leave<'_> {
             } else {
                 self.next.clone()
             });
+            shell.capture_event();
+        }
+        // Pole pustí Escape samo a ohlásí se níž; zastávka si fokus drží.
+        if probe.0
+            && !shell.is_event_captured()
+            && let Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Named(Named::Escape),
+                ..
+            }) = event
+        {
+            shell.publish(self.cancelled.clone());
             shell.capture_event();
         }
         let state = tree.state.downcast_mut::<Focused>();

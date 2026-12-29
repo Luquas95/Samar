@@ -157,7 +157,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "editor.mode",
             section: "editor",
             label: "Výchozí režim",
-            description: "Režim, ve kterém se poznámky otevírají (pravidla [[editor.rule]] mají přednost).",
+            description: "Režim, ve kterém se poznámky otevírají (režim podle složky v seznamu níže má přednost).",
             kind: Kind::Choice(MODES),
             default: Value::Text("live-preview".to_owned()),
         },
@@ -237,8 +237,11 @@ pub fn core_schema() -> Vec<Setting> {
             key: "editor.line-width",
             section: "editor",
             label: "Šířka řádku",
-            description: "Nejširší řádek textu v pixelech, editor se vycentruje; 0 = celá šířka panelu (méně než 200 také).",
-            kind: Kind::Int { min: 0, max: 4000 },
+            description: "Nejširší řádek textu v pixelech, nejméně 200; editor se vycentruje. Automaticky = celá šířka panelu.",
+            kind: Kind::AutoInt {
+                min: 200,
+                max: 4000,
+            },
             default: Value::Int(0),
         },
         Setting {
@@ -327,8 +330,8 @@ fn theme_detail_settings() -> Vec<Setting> {
     const COLORS: [(&str, &str, &str); 12] = [
         (
             "theme.colors.accent",
-            "Barva zvýraznění",
-            "Aktivní prvky, odkazy a kurzor.",
+            "Hlavní barva",
+            "Barva zvýraznění rozhraní: aktivní prvky, odkazy a kurzor.",
         ),
         (
             "theme.colors.fg",
@@ -372,8 +375,8 @@ fn theme_detail_settings() -> Vec<Setting> {
         ),
         (
             "theme.colors.on_accent",
-            "Text na zvýraznění",
-            "Text a ikony na ploše v barvě zvýraznění.",
+            "Text na hlavní barvě",
+            "Text a ikony na ploše v hlavní barvě.",
         ),
         (
             "theme.colors.warning",
@@ -401,7 +404,7 @@ fn theme_detail_settings() -> Vec<Setting> {
         (
             "theme.effects.glow",
             "Záře",
-            "Záře v barvě zvýraznění kolem aktivních prvků.",
+            "Záře v hlavní barvě kolem aktivních prvků.",
         ),
         (
             "theme.effects.breathe",
@@ -500,19 +503,22 @@ fn panel_settings() -> [Setting; 4] {
         section: "appearance",
         label,
         description,
-        kind: Kind::Int { min: 0, max: 1200 },
+        kind: Kind::AutoInt {
+            min: 120,
+            max: 1200,
+        },
         default: Value::Int(0),
     };
     [
         width(
             LEFT_WIDTH_KEY,
             "Šířka levého panelu",
-            "Šířka v pixelech, nejméně 120; 0 = pětina okna.",
+            "Šířka v pixelech, nejméně 120. Automaticky = pětina okna.",
         ),
         width(
             RIGHT_WIDTH_KEY,
             "Šířka pravého panelu",
-            "Šířka v pixelech, nejméně 120; 0 = čtvrtina místa vedle levého panelu.",
+            "Šířka v pixelech, nejméně 120. Automaticky = čtvrtina místa vedle levého panelu.",
         ),
         Setting {
             key: REMEMBER_WIDTH_KEY,
@@ -775,6 +781,81 @@ impl Unit {
     }
 }
 
+/// Co u volby znamená nula, je-li to jiné než množství: ukazuje se místo „0 px“.
+pub fn zero_word(setting: &Setting) -> Option<&'static str> {
+    match (setting.kind, setting.key) {
+        (Kind::AutoInt { .. }, _) => Some("automaticky"),
+        (_, "editor.indent") => Some("tabulátor"),
+        (_, "sync.interval") => Some("jen ručně"),
+        (_, "history.max-mb") => Some("bez stropu"),
+        (_, "canvas.snap" | "excalidraw.snap" | "drawio.snap") => Some("vypnuto"),
+        _ => None,
+    }
+}
+
+/// Závislost volby: něco dělá, jen když má jiná volba některou z hodnot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dependency {
+    /// Klíč řídící volby.
+    pub key: &'static str,
+    /// Její hodnoty ([`Value::as_text`]), se kterými závislá volba platí.
+    pub values: &'static [&'static str],
+    /// Platí závislá volba i s nenastavenou řídící volbou? `None` = rozhoduje výchozí hodnota.
+    pub unset: Option<bool>,
+    /// Proč volba teď nic nedělá, pro uživatele.
+    pub reason: &'static str,
+}
+
+impl Dependency {
+    /// Platí závislá volba, když má řídící hodnotu `value` (`explicit` = je v nastavení zapsaná)?
+    pub fn met(&self, value: &Value, explicit: bool) -> bool {
+        match self.unset {
+            Some(met) if !explicit => met,
+            _ => self.values.contains(&value.as_text().as_str()),
+        }
+    }
+}
+
+/// Na čem závisí volba `key`; `None` = platí vždy.
+pub fn depends_on(key: &str) -> Option<Dependency> {
+    let dependency = |key, values, unset, reason| {
+        Some(Dependency {
+            key,
+            values,
+            unset,
+            reason,
+        })
+    };
+    match key {
+        // Vyplněná poznámka se otevře i s nenastaveným „Při spuštění otevřít“ (`startup_choice`).
+        "homepage" => dependency(
+            STARTUP_KEY,
+            &["note"],
+            Some(true),
+            "Použije se, když „Při spuštění otevřít“ je Vybraná poznámka.",
+        ),
+        "new-notes.folder" => dependency(
+            "new-notes.location",
+            &["folder"],
+            None,
+            "Použije se, když „Nové poznámky“ jsou v Pevné složce.",
+        ),
+        WINDOW_WIDTH_KEY | WINDOW_HEIGHT_KEY => dependency(
+            REMEMBER_WINDOW_KEY,
+            &["false"],
+            None,
+            "Nepoužije se, dokud je zapnuté „Pamatovat velikost a polohu okna“.",
+        ),
+        "theme.effects.breathe" | "theme.effects.beam" | "theme.effects.float" => dependency(
+            REDUCE_MOTION,
+            &["false"],
+            None,
+            "Nepoužije se, dokud je zapnuté „Omezit animace“.",
+        ),
+        _ => None,
+    }
+}
+
 /// Text hodnoty do pole volby, bez přípony jednotky.
 pub fn input_text(setting: &Setting, value: &Value) -> String {
     match (display_unit(setting.key), value) {
@@ -787,12 +868,29 @@ pub fn input_text(setting: &Setting, value: &Value) -> String {
 /// popiskem, ne klíčem: ten uživatel okna Nastavení nezná.
 pub fn parse_input(setting: &Setting, text: &str) -> Result<Value, String> {
     let label = setting.label;
-    let Kind::Int { min, max } = setting.kind else {
-        return setting
-            .parse_input(text)
-            .map_err(|_| format!("{label}: tuhle hodnotu nejde použít."));
-    };
     let unit = display_unit(setting.key);
+    let (min, max) = match setting.kind {
+        Kind::Int { min, max } => (min, max),
+        Kind::AutoInt { min, max } => {
+            let word = text.trim();
+            if word.is_empty() || Some(word) == zero_word(setting) {
+                return Ok(Value::Int(0));
+            }
+            let value = unit.map_or_else(|| word.parse().ok(), |unit| unit.parse(word));
+            return value
+                .filter(|value| *value == 0 || (min..=max).contains(value))
+                .map(Value::Int)
+                .ok_or_else(|| {
+                    let max = unit.map_or_else(|| max.to_string(), |unit| unit.text(max));
+                    format!("{label} musí být od {min} do {max}, nebo 0 (automaticky).")
+                });
+        }
+        Kind::Bool | Kind::Text | Kind::Choice(_) => {
+            return setting
+                .parse_input(text)
+                .map_err(|_| format!("{label}: tuhle hodnotu nejde použít."));
+        }
+    };
     let value = match unit {
         Some(unit) => unit.parse(text),
         None => text.trim().parse().ok(),
@@ -1256,8 +1354,9 @@ pub fn spell_languages_setting() -> Setting {
         key: "spellcheck.languages",
         section: SPELLCHECK,
         label: "Jazyky",
-        description: "Slovníky oddělené čárkou. Přibalené jsou cs_CZ a en_US, další ve formátu Hunspellu \
-                      jde přidat. Slovo je správně, když ho zná kterýkoli z nich.",
+        description: "Ve kterých jazycích se kontroluje pravopis. Přibalená je čeština a angličtina, \
+                      další slovníky ve formátu Hunspellu jde přidat. Slovo je správně, když ho \
+                      zná kterýkoli z vybraných jazyků.",
         kind: Kind::Text,
         default: Value::Text("cs_CZ, en_US".to_owned()),
     }
@@ -1393,7 +1492,7 @@ fn templates_settings() -> Vec<Setting> {
             key: "templates.default",
             section: TEMPLATES,
             label: "Výchozí šablona",
-            description: "Šablona nové poznámky, na kterou neplatí žádné pravidlo [[templates.rule]] (prázdné = žádná).",
+            description: "Šablona nové poznámky, na kterou neplatí žádná šablona podle složky (prázdné = žádná).",
             kind: Kind::Text,
             default: Value::Text(String::new()),
         },
@@ -1627,13 +1726,73 @@ mod tests {
             assert_eq!(error, "Odsazení musí být číslo od 0 do 8.");
         }
         assert_eq!(parse_input(indent, " 4 "), Ok(Value::Int(4)));
-        for setting in schema
-            .iter()
-            .filter(|s| matches!(s.kind, Kind::Int { .. } | Kind::Choice(_)))
-        {
+        for setting in schema.iter().filter(|s| {
+            matches!(
+                s.kind,
+                Kind::Int { .. } | Kind::AutoInt { .. } | Kind::Choice(_)
+            )
+        }) {
             let error = parse_input(setting, "nesmysl").expect_err(setting.key);
             assert!(error.starts_with(setting.label), "{error}");
             assert!(!error.contains(setting.key), "{error}");
+        }
+    }
+
+    #[test]
+    fn automatic_widths_refuse_numbers_below_the_minimum() {
+        let schema = full_schema();
+        for (key, min, max) in [
+            (LEFT_WIDTH_KEY, 120, 1200),
+            (RIGHT_WIDTH_KEY, 120, 1200),
+            ("editor.line-width", 200, 4000),
+        ] {
+            let setting = schema.iter().find(|s| s.key == key).expect(key);
+            assert_eq!(setting.kind, Kind::AutoInt { min, max });
+            assert_eq!(zero_word(setting), Some("automaticky"));
+            for text in ["0", "", "automaticky"] {
+                assert_eq!(parse_input(setting, text), Ok(Value::Int(0)), "{text}");
+            }
+            let below = (min - 1).to_string();
+            let error = parse_input(setting, &below).expect_err(key);
+            assert_eq!(
+                error,
+                format!(
+                    "{} musí být od {min} do {max} px, nebo 0 (automaticky).",
+                    setting.label
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn dependencies_name_existing_options_and_values() {
+        let schema = full_schema();
+        for setting in &schema {
+            let Some(dependency) = depends_on(setting.key) else {
+                continue;
+            };
+            let control = schema
+                .iter()
+                .find(|s| s.key == dependency.key)
+                .expect(setting.key);
+            for value in dependency.values {
+                assert!(control.parse_input(value).is_ok(), "{}", setting.key);
+            }
+        }
+        let homepage = depends_on("homepage").expect("závislost");
+        let text = |value: &str| Value::Text(value.to_owned());
+        assert!(homepage.met(&text("home"), false) && homepage.met(&text("note"), true));
+        assert!(!homepage.met(&text("home"), true));
+        let width = depends_on(WINDOW_WIDTH_KEY).expect("závislost");
+        assert!(width.met(&Value::Bool(false), false) && !width.met(&Value::Bool(true), true));
+    }
+
+    #[test]
+    fn descriptions_do_not_point_to_the_file_format() {
+        let modules = samar_core::BUILTIN_MODULES.iter().map(|m| m.description);
+        let options = full_schema();
+        for text in options.iter().map(|s| s.description).chain(modules) {
+            assert!(!text.contains("[["), "{text}");
         }
     }
 

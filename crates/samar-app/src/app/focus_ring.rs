@@ -39,6 +39,7 @@ use super::importer::ImportMessage;
 use super::meta_edit::MetaEditMessage;
 use super::scripts::ScriptMessage;
 use super::settings::{SettingsMessage, dialog_id, settings_body_id};
+use super::sidebar::{ellipsize_middle, ellipsize_rows, text_width};
 use super::task_dialog::DialogMessage;
 use super::templates::TemplateMessage;
 use super::{Message, Prompt, Samar};
@@ -769,7 +770,7 @@ impl<'a> From<Arrows<'a>> for Element<'a, Message> {
     }
 }
 
-/// Obal zašedlého textového pole. `text_input` bez `on_input` se jinak dál hlásí jako prvek
+/// Obal zašedlého ovládacího prvku: klik ani Tab na něj nejde. Hlavně kvůli poli: `text_input` bez `on_input` se jinak dál hlásí jako prvek
 /// s fokusem a klik mu ho dá, i když do něj psát nejde. Obal je kolem pole pořád (`off` říká,
 /// jestli je zašedlé), aby pole při změně nepřišlo o svůj stav.
 pub(super) struct Inert<'a> {
@@ -886,6 +887,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Inert<'_> {
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
+        if self.off {
+            return mouse::Interaction::default();
+        }
         self.content.as_widget().mouse_interaction(
             &tree.children[0],
             layout,
@@ -936,8 +940,12 @@ pub(super) struct Select<'a, T> {
     selected: Option<T>,
     on_select: Box<dyn Fn(T) -> Message + 'a>,
     search: Option<Search<'a, T>>,
-    /// Řádky otevřené nabídky s hledáním.
-    shown: Vec<T>,
+    /// Řádky otevřené nabídky.
+    shown: Vec<Shown<T>>,
+    /// Výběr nabídku nezavře (zaškrtává se víc položek).
+    stay: bool,
+    /// Tab nabídku přeskočí.
+    skipped: bool,
     epoch: usize,
     font: Font,
     size: f32,
@@ -946,17 +954,36 @@ pub(super) struct Select<'a, T> {
     menu_style: menu::StyleFn<'a, iced::Theme>,
 }
 
+/// Řádek otevřené nabídky: položka a popisek zkrácený na šířku nabídky. Bez položky je to jen
+/// sdělení, že hledání nic nenašlo.
+#[derive(Clone)]
+struct Shown<T> {
+    option: Option<T>,
+    label: String,
+}
+
+impl<T> std::fmt::Display for Shown<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+/// Položka z textu, který uživatel napsal do hledání.
+type Custom<'a, T> = Box<dyn Fn(&str) -> Option<T> + 'a>;
+
 /// Hledání psaním v nabídce [`Select`].
 struct Search<'a, T> {
     /// Položky za `options`; může jich být hodně, proto se nekopírují.
     more: &'a [T],
-    /// Položka z napsaného textu, který v nabídce není.
-    custom: Box<dyn Fn(&str) -> T + 'a>,
+    /// Položka z napsaného textu, který v nabídce není; `None` = jiné než známé vybrat nejde.
+    custom: Custom<'a, T>,
     width: f32,
 }
 
 /// Kolik řádků má nabídka s hledáním.
 const MENU_ROWS: usize = 9;
+/// Nejširší nabídka s hledáním; delší cesty se zkrátí uprostřed.
+const MENU_MAX: f32 = 520.0;
 
 /// Stav nabídky.
 struct SelectState {
@@ -971,6 +998,8 @@ struct SelectState {
     query: String,
     matches: Vec<usize>,
     offset: Cell<usize>,
+    /// Šířka otevřené nabídky s hledáním: podle nejdelšího řádku, který už ukázala.
+    menu_width: f32,
 }
 
 type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
@@ -991,22 +1020,12 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
 
     /// Nabídka s hledáním: vybere položky podle napsaného textu a ukáže začátek, nebo vybranou.
     fn find(&self, state: &mut SelectState) {
-        let Some(search) = &self.search else {
+        if self.search.is_none() {
             return;
-        };
-        let query = samar_core::fold_text(&state.query);
-        let words: Vec<&str> = query.split_whitespace().collect();
-        let all = self.options.iter().chain(search.more).enumerate();
-        state.matches = all
-            .filter(|(_, option)| {
-                words.is_empty() || {
-                    let label = samar_core::fold_text(&option.to_string());
-                    words.iter().all(|word| label.contains(word))
-                }
-            })
-            .map(|(index, _)| index)
-            .collect();
-        let selected = words.is_empty().then_some(self.selected.as_ref()).flatten();
+        }
+        state.matches = self.matching(&state.query);
+        let idle = state.query.trim().is_empty();
+        let selected = idle.then_some(self.selected.as_ref()).flatten();
         let at = selected.and_then(|selected| {
             let mut matches = state.matches.iter();
             matches.position(|index| self.option(*index) == Some(selected))
@@ -1014,6 +1033,25 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
         state.offset.set(0);
         state.hovered = None;
         self.point(state, at.unwrap_or(0));
+    }
+
+    /// Pořadí položek, které obsahují všechna slova dotazu.
+    fn matching(&self, query: &str) -> Vec<usize> {
+        let query = samar_core::fold_text(query);
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let more = self.search.as_ref().map_or(&[][..], |search| search.more);
+        self.options
+            .iter()
+            .chain(more)
+            .enumerate()
+            .filter(|(_, option)| {
+                words.is_empty() || {
+                    let label = samar_core::fold_text(&option.to_string());
+                    words.iter().all(|word| label.contains(word))
+                }
+            })
+            .map(|(index, _)| index)
+            .collect()
     }
 
     /// Kolik řádků nabídka s hledáním má: nalezené a případně napsaný text jako nová položka.
@@ -1029,7 +1067,7 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
             self.option(*index)
                 .is_some_and(|option| option.to_string() == query)
         });
-        (!exists).then(|| (search.custom)(query))
+        if exists { None } else { (search.custom)(query) }
     }
 
     fn row(&self, state: &SelectState, index: usize) -> Option<T> {
@@ -1072,6 +1110,7 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
         state.open.set(true);
         state.hovered = self.position();
         state.query.clear();
+        state.menu_width = 0.0;
         self.find(state);
         if self.search.is_some() {
             shell.invalidate_layout();
@@ -1148,7 +1187,7 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
                     });
                     match option {
                         Some(option) if self.selected.as_ref() != Some(&option) => {
-                            state.open.set(false);
+                            state.open.set(self.stay);
                             shell.publish((self.on_select)(option));
                             shell.capture_event();
                         }
@@ -1186,6 +1225,7 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             query: String::new(),
             matches: Vec::new(),
             offset: Cell::new(0),
+            menu_width: 0.0,
         })
     }
 
@@ -1194,6 +1234,15 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
         if state.focus.retarget(&self.id) || state.epoch != self.epoch {
             state.open.set(false);
             state.epoch = self.epoch;
+        }
+        // Výběr změnil položky nabídky, která zůstala otevřená: zvýrazněný řádek se nehne.
+        if self.stay && state.open.get() && self.search.is_some() {
+            state.matches = self.matching(&state.query);
+            let rows = self.rows(state);
+            let offset = state.offset.get().min(rows.saturating_sub(MENU_ROWS));
+            state.offset.set(offset);
+            let last = (rows - offset).saturating_sub(1);
+            state.hovered = state.hovered.map(|index| index.min(last));
         }
     }
 
@@ -1245,7 +1294,11 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
         operation: &mut dyn Operation,
     ) {
         let state = tree.state.downcast_mut::<SelectState>();
-        state.focus.report(true, layout.bounds(), operation);
+        if let Some(selected) = &self.selected {
+            operation.text(None, layout.bounds(), &selected.to_string());
+        }
+        let step = !self.skipped;
+        state.focus.report(step, layout.bounds(), operation);
     }
 
     fn update(
@@ -1363,11 +1416,13 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             *viewport,
         );
         if self.search.is_some() {
-            // Dlouhá cesta se na konci uřízne, celá je v bublině.
+            // Dlouhá cesta se zkrátí uprostřed, celá je v bublině.
             let room = Size::new(bounds.width - self.padding.x() - self.size, height);
             let (label, color) = if !state.open.get() {
                 let label = self.selected.as_ref().map(ToString::to_string);
-                (label.unwrap_or_default(), look.text_color)
+                let label = label.unwrap_or_default();
+                let label = ellipsize_middle(&label, self.font, self.size, room.width);
+                (label, look.text_color)
             } else if state.query.is_empty() {
                 let count = state.matches.len();
                 (format!("Piš a hledej ({count})…"), look.placeholder_color)
@@ -1410,42 +1465,76 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             return None;
         }
         let bounds = layout.bounds();
+        let position = layout.position() + translation;
         let rows = self.search.as_ref().map(|_| self.rows(state));
-        if let Some(rows) = rows {
-            let first = state.offset.get();
-            self.shown = (first..rows.min(first + MENU_ROWS))
-                .filter_map(|index| self.row(state, index))
-                .collect();
-        }
-        let options = if rows.is_some() {
-            &self.shown
-        } else {
-            &self.options
+        let items: Vec<T> = match rows {
+            Some(rows) => {
+                let first = state.offset.get();
+                (first..rows.min(first + MENU_ROWS))
+                    .filter_map(|index| self.row(state, index))
+                    .collect()
+            }
+            None => self.options.clone(),
         };
-        let on_select = &self.on_select;
+        let mut labels: Vec<String> = items.iter().map(ToString::to_string).collect();
+        let mut place = (position, bounds.width);
+        if rows.is_some() {
+            // Nabídka je širší než pole, jen když má co ukázat; doleva, vpravo je kraj okna.
+            let widest = labels
+                .iter()
+                .map(|label| text_width(label, self.font, self.size))
+                .fold(0.0, f32::max);
+            let wanted = (widest + self.padding.x() + 4.0).min(MENU_MAX);
+            state.menu_width = state.menu_width.max(wanted).max(bounds.width);
+            let width = state
+                .menu_width
+                .min((viewport.width - 16.0).max(bounds.width));
+            let right = viewport.x + viewport.width - 8.0;
+            place = (
+                Point::new(position.x.min(right - width).max(viewport.x), position.y),
+                width,
+            );
+            let room = width - self.padding.x();
+            labels = ellipsize_rows(&labels, self.font, self.size, room);
+        }
+        self.shown = items
+            .into_iter()
+            .map(Some)
+            .zip(labels)
+            .map(|(option, label)| Shown { option, label })
+            .collect();
+        if rows == Some(0) {
+            self.shown.push(Shown {
+                option: None,
+                label: "Nic neodpovídá".to_owned(),
+            });
+        }
+        let (position, width) = place;
+        let (on_select, selected, stay) = (&self.on_select, &self.selected, self.stay);
         let open = &state.open;
         let scroll = rows.map(|rows| (&state.offset, rows.saturating_sub(MENU_ROWS)));
         let menu = menu::Menu::new(
             &mut state.menu,
-            options,
+            &self.shown,
             &mut state.hovered,
-            move |option| {
-                open.set(false);
-                on_select(option)
+            move |row: Shown<T>| match row.option {
+                Some(option) => {
+                    open.set(stay && selected.as_ref() != Some(&option));
+                    on_select(option)
+                }
+                None => {
+                    open.set(false);
+                    Message::Settings(SettingsMessage::Menu(false))
+                }
             },
             None,
             &self.menu_style,
         )
-        .width(bounds.width)
+        .width(width)
         .padding(self.padding)
         .font(self.font)
         .text_size(self.size);
-        let menu = menu.overlay(
-            layout.position() + translation,
-            *viewport,
-            bounds.height,
-            Length::Shrink,
-        );
+        let menu = menu.overlay(position, *viewport, bounds.height, Length::Shrink);
         Some(overlay::Element::new(Box::new(Dismiss {
             menu,
             open,
@@ -1576,6 +1665,8 @@ pub(super) struct DialogFocus {
     reveal: Option<(Id, f32)>,
     /// Fokus se přesouvá bez rámečku (naposled se klikalo myší).
     quiet: bool,
+    /// Odkud krokovat, když fokus nic nemá.
+    from: Option<Id>,
 }
 
 /// Prvek dialogu, který může mít fokus.
@@ -1626,7 +1717,14 @@ impl DialogFocus {
             focused: None,
             reveal: None,
             quiet: false,
+            from: None,
         }
+    }
+
+    /// Prvek, od kterého se krokuje, když ho mezitím přestavba okna o fokus připravila.
+    pub(super) fn from(mut self, id: Option<Id>) -> Self {
+        self.from = id;
+        self
     }
 
     /// Přesun nevyvolala klávesnice: zastávka dostane fokus bez rámečku.
@@ -1688,14 +1786,17 @@ impl DialogFocus {
     fn target(&self) -> Option<usize> {
         let count = self.seen.len();
         let steps = |index: &usize| self.seen.get(*index).is_some_and(|seen| seen.step);
+        let start = self
+            .focused
+            .or_else(|| self.from.as_ref().and_then(|id| self.position(id)));
         match &self.pass {
             Pass::Keep | Pass::Move(_) => None,
             Pass::Step(false) => {
-                let from = self.focused.map_or(0, |index| index + 1);
+                let from = start.map_or(0, |index| index + 1);
                 (from..count).chain(0..from).find(steps)
             }
             Pass::Step(true) => {
-                let from = self.focused.unwrap_or(count);
+                let from = start.unwrap_or(count);
                 (0..from).rev().chain((from..count).rev()).find(steps)
             }
             Pass::Go { id, page } => id.as_ref().and_then(|id| self.position(id)).or_else(|| {
@@ -2068,6 +2169,22 @@ impl Samar {
         )
     }
 
+    /// Malá nabídka v postranním panelu. Tab ji přeskočí, jde mezi hodnotami vlastností.
+    pub(super) fn compact_select<'a, T: Clone + ToString + PartialEq + 'a>(
+        &self,
+        id: Id,
+        options: Vec<T>,
+        selected: T,
+        on_select: impl Fn(T) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        let epoch = self.form_epoch;
+        let mut select = self.build_select(id, epoch, options, Some(selected), on_select, None);
+        select.size = style::small_size(self.theme.font.size);
+        select.padding = [2, 6].into();
+        select.skipped = true;
+        select.into()
+    }
+
     /// Rozbalovací nabídka Nastavení nebo dialogu.
     pub(super) fn select<'a, T: Clone + ToString + PartialEq + 'a>(
         &self,
@@ -2082,7 +2199,7 @@ impl Samar {
     }
 
     /// Nabídka s hledáním psaním: `head` a za nimi `more`; text, který v ní není, vybere jako
-    /// novou položku `custom`.
+    /// novou položku `custom`. Se `stay` zůstane po výběru otevřená.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn search_select<'a, T: Clone + ToString + PartialEq + 'a>(
         &self,
@@ -2091,16 +2208,18 @@ impl Samar {
         head: Vec<T>,
         more: &'a [T],
         selected: Option<T>,
-        custom: impl Fn(&str) -> T + 'a,
+        custom: impl Fn(&str) -> Option<T> + 'a,
         on_select: impl Fn(T) -> Message + 'a,
+        stay: bool,
     ) -> Element<'a, Message> {
         let search = Search {
             more,
             custom: Box::new(custom),
             width: 260.0,
         };
-        self.build_select(id, epoch, head, selected, on_select, Some(search))
-            .into()
+        let mut select = self.build_select(id, epoch, head, selected, on_select, Some(search));
+        select.stay = stay;
+        select.into()
     }
 
     fn build_select<'a, T: Clone + ToString + PartialEq + 'a>(
@@ -2121,6 +2240,8 @@ impl Samar {
             on_select: Box::new(on_select),
             search,
             shown: Vec::new(),
+            stay: false,
+            skipped: false,
             epoch,
             font: self.ui_font.font,
             size: self.theme.font.size,

@@ -602,8 +602,13 @@ impl Samar {
         } else if let Some(scheduled) = &task.scheduled {
             meta.push((format!("⏳ {scheduled}"), colors.muted));
         }
+        // Ikona opakování patří k termínu, bez něj k názvu poznámky: sama by zabrala řádek.
+        let mut note = stem_of(&task.path).to_owned();
         if task.recurrence.is_some() {
-            meta.push(("🔁".to_owned(), colors.muted));
+            match meta.first_mut() {
+                Some((date, _)) => date.push_str(" 🔁"),
+                None => note = format!("🔁 {note}"),
+            }
         }
         let title_color = if kind.is_open() {
             colors.fg
@@ -663,9 +668,9 @@ impl Samar {
                 for (label, color) in meta {
                     line = line.push(detail(label, color).wrapping(text::Wrapping::None));
                 }
-                content = content.push(line.wrap());
+                content = content.push(line.wrap().vertical_spacing(2.0));
             }
-            content = content.push(detail(stem_of(&task.path).to_owned(), colors.muted));
+            content = content.push(detail(note, colors.muted));
         }
         let dragged = Dragged {
             path: task.path.clone(),

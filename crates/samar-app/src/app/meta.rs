@@ -9,13 +9,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
-use iced::widget::{checkbox, column, container, pick_list, row, text_input};
+use iced::widget::{checkbox, column, container, row, text_input};
 use iced::{Element, Length, Padding, Task};
 use samar_core::{PropertyDraft, UiState};
 use samar_index::{Answer, Lookup, TagCount};
 use samar_md::{PropertyKind, PropertyValue, TextEdit};
 
-use super::focus_ring::DialogFocus;
+use super::focus_ring::{DialogFocus, stop_id};
 use super::leave::Leave;
 use super::links::Pending;
 use super::{Message, Samar};
@@ -28,6 +28,15 @@ pub(super) fn property_id(key: &str) -> iced::widget::Id {
 /// Seznam vlastností: Tab v něm krouží mezi poli.
 fn properties_id() -> iced::widget::Id {
     iced::widget::Id::new("properties")
+}
+
+/// Zaškrtávátko nebo výběr typu v panelu: Tab jde dál po vlastnostech, Escape zpět do textu.
+fn stop_in_panel(content: Element<'_, Message>) -> Element<'_, Message> {
+    let escape = Message::Meta(MetaMessage::Escape);
+    Leave::new(content, Message::Noop, escape, |back| {
+        Message::Meta(MetaMessage::Step(None, back))
+    })
+    .into()
 }
 
 /// Zpráva panelu metadat.
@@ -45,6 +54,8 @@ pub(crate) enum MetaMessage {
     Revert(String),
     /// Escape v poli nové vlastnosti.
     LeaveNew,
+    /// Escape na zaškrtávátku nebo výběru typu: zavře nabídku, jinak vrátí klávesnici editoru.
+    Escape,
     Check(String, bool),
     Kind(String, KindChoice),
     Remove(String),
@@ -99,6 +110,8 @@ pub(crate) struct Meta {
     drafts: BTreeMap<(String, String), Draft>,
     /// Stav aplikace drží rozepsané hodnoty tohoto vaultu.
     stored: bool,
+    /// Je otevřená nabídka typu některé vlastnosti?
+    pub(super) menu: bool,
     /// Název nové vlastnosti.
     new_key: String,
     /// Tagy vaultu s počtem poznámek.
@@ -181,6 +194,15 @@ impl Samar {
         }
     }
 
+    /// Zavře nabídku typu vlastnosti beze změny; `false` = žádná otevřená nebyla.
+    fn close_kind_menu(&mut self) -> bool {
+        let open = std::mem::take(&mut self.meta.menu);
+        if open {
+            self.form_epoch += 1;
+        }
+        open
+    }
+
     pub(super) fn meta_message(&mut self, message: MetaMessage) -> Task<Message> {
         let typing = matches!(message, MetaMessage::Input(..) | MetaMessage::NewKey(_));
         let mut task = Task::none();
@@ -198,9 +220,15 @@ impl Samar {
                 if let Some(key) = key {
                     self.submit_property(&key);
                 }
+                self.close_kind_menu();
                 task = iced::advanced::widget::operate(DialogFocus::step_in(properties_id(), back));
             }
             MetaMessage::LeaveNew => self.focus_active_editor(),
+            MetaMessage::Escape => {
+                if !self.close_kind_menu() {
+                    self.focus_active_editor();
+                }
+            }
             MetaMessage::Revert(key) => {
                 self.meta.drafts.remove(&(self.draft_note(), key));
                 self.focus_active_editor();
@@ -208,7 +236,11 @@ impl Samar {
             MetaMessage::Check(key, checked) => {
                 self.write_property(&key, &PropertyValue::Checkbox(checked));
             }
-            MetaMessage::Kind(key, KindChoice(kind)) => self.change_kind(&key, kind),
+            MetaMessage::Kind(key, KindChoice(kind)) => {
+                // Výběr nabídku zavřel.
+                self.meta.menu = false;
+                self.change_kind(&key, kind);
+            }
             MetaMessage::Remove(key) => {
                 let text = self.editor.editor().text();
                 if let Some(edit) = samar_md::remove_property(&text, &key) {
@@ -503,14 +535,13 @@ impl Samar {
                     .align_y(iced::Alignment::Center);
             if editable {
                 let changed = key.clone();
-                header = header.push(
-                    pick_list(KINDS, Some(KindChoice(kind)), move |choice| {
-                        Message::Meta(MetaMessage::Kind(changed.clone(), choice))
-                    })
-                    .font(font)
-                    .text_size(size * 0.85)
-                    .padding([1, 4]),
+                let kinds = self.compact_select(
+                    stop_id("kind", &key),
+                    KINDS.to_vec(),
+                    KindChoice(kind),
+                    move |choice| Message::Meta(MetaMessage::Kind(changed.clone(), choice)),
                 );
+                header = header.push(stop_in_panel(kinds));
                 header = header.push(self.link(
                     "×".to_owned(),
                     false,
@@ -521,10 +552,17 @@ impl Samar {
                 (PropertyValue::Checkbox(checked), true) => {
                     let toggled = key.clone();
                     let theme = self.theme.clone();
-                    checkbox(*checked)
+                    let mark = checkbox(*checked)
                         .style(move |_, status| crate::style::checkbox(&theme, status))
-                        .on_toggle(move |on| Message::Meta(MetaMessage::Check(toggled.clone(), on)))
-                        .into()
+                        .on_toggle(move |on| {
+                            Message::Meta(MetaMessage::Check(toggled.clone(), on))
+                        });
+                    let flip = Message::Meta(MetaMessage::Check(key.clone(), !checked));
+                    let stop = self
+                        .bare_stop(property_id(&key), mark)
+                        .on_activate(Some(flip))
+                        .untracked();
+                    stop_in_panel(stop.into())
                 }
                 (_, false) => self.label(value.as_text(), colors.fg),
                 _ => {

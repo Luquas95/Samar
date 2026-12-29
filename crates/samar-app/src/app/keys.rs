@@ -509,6 +509,40 @@ pub(crate) fn is_function_key(key: &str) -> bool {
         .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// Co dělá zkratka, kterou editor a textová pole zpracovávají napevno nebo ji má systém. Akci
+/// přiřadit nejde: přestalo by jít kopírovat, vracet změny nebo se pohybovat v textu.
+pub(crate) fn reserved(shortcut: &Shortcut) -> Option<&'static str> {
+    let Shortcut {
+        ctrl,
+        shift,
+        alt,
+        key,
+    } = shortcut;
+    Some(match (ctrl, shift, alt, key.as_str()) {
+        (true, false, false, "a") => "vybere celý text",
+        (true, false, false, "c") => "kopíruje text",
+        (true, false, false, "x") => "vyjme text",
+        (true, false, false, "v") => "vloží text ze schránky",
+        (true, true, false, "v") => "vloží text bez formátování",
+        (true, false, false, "z") => "vrátí poslední úpravu",
+        (true, true, false, "z") | (true, false, false, "y") => "zopakuje vrácenou úpravu",
+        (true, _, false, "left" | "right") => "posouvá kurzor po slovech",
+        (true, _, false, "home" | "end") => "skočí na začátek nebo konec textu",
+        (true, _, false, "backspace" | "delete") => "smaže celé slovo",
+        (true, false, true, "up" | "down") => "přidá kurzor na sousední řádek",
+        (false, _, true, "tab") => "přepíná okna",
+        (false, false, true, "f4") => "zavírá okno",
+        _ => return None,
+    })
+}
+
+/// Vysvětlení k vyhrazené zkratce ([`reserved`]) pro uživatele.
+pub(crate) fn reserved_reason(shortcut: &Shortcut) -> Option<String> {
+    let what = reserved(shortcut)?;
+    let shown = readable(&shortcut.to_string());
+    Some(format!("{shown} {what} a nejde přiřadit"))
+}
+
 /// Zkratka pro tooltip česky: šipky slovem (písmo nemá glyf `←`, UX-29), ostatní beze změny.
 pub(crate) fn readable(shortcut: &str) -> String {
     shortcut
@@ -589,6 +623,26 @@ mod tests {
                 "{id}: {text}"
             );
         }
+    }
+
+    #[test]
+    fn default_shortcuts_are_not_reserved_for_editing() {
+        for (id, text) in DEFAULTS {
+            if let Some(shortcut) = Shortcut::parse(text) {
+                assert_eq!(reserved(&shortcut), None, "{id}: {text}");
+            }
+        }
+        for text in ["Ctrl+C", "Ctrl+Shift+Z", "Ctrl+Left", "Ctrl+Backspace"] {
+            assert!(
+                reserved(&Shortcut::parse(text).unwrap()).is_some(),
+                "{text}"
+            );
+        }
+        let copy = reserved_reason(&Shortcut::parse("ctrl+c").unwrap());
+        assert_eq!(
+            copy.as_deref(),
+            Some("Ctrl+C kopíruje text a nejde přiřadit")
+        );
     }
 
     /// Stisk na české klávesnici: logický znak bez modifikátorů, znak s modifikátory a fyzická

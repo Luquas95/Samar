@@ -1355,6 +1355,9 @@ impl Samar {
                 enabled: !busy,
                 invalid: invalid(FormField::Interval),
                 unit: samar_settings::display_unit("sync.interval"),
+                zero: Some("jen ručně"),
+                auto: false,
+                typing: false,
             }),
         ));
         lines.push((

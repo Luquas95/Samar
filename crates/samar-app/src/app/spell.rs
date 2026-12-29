@@ -211,6 +211,67 @@ fn is_apostrophe(c: char) -> bool {
     matches!(c, '\'' | '’')
 }
 
+/// Český název jazyka slovníku; u neznámého kód.
+pub(crate) fn language_name(code: &str) -> String {
+    const NAMES: &[(&str, &str)] = &[
+        ("af", "Afrikánština"),
+        ("ar", "Arabština"),
+        ("be", "Běloruština"),
+        ("bg", "Bulharština"),
+        ("br", "Bretonština"),
+        ("bs", "Bosenština"),
+        ("ca", "Katalánština"),
+        ("cs", "Čeština"),
+        ("cy", "Velština"),
+        ("da", "Dánština"),
+        ("de", "Němčina"),
+        ("el", "Řečtina"),
+        ("en", "Angličtina"),
+        ("eo", "Esperanto"),
+        ("es", "Španělština"),
+        ("et", "Estonština"),
+        ("eu", "Baskičtina"),
+        ("fa", "Perština"),
+        ("fi", "Finština"),
+        ("fr", "Francouzština"),
+        ("ga", "Irština"),
+        ("gl", "Galicijština"),
+        ("he", "Hebrejština"),
+        ("hi", "Hindština"),
+        ("hr", "Chorvatština"),
+        ("hu", "Maďarština"),
+        ("id", "Indonéština"),
+        ("is", "Islandština"),
+        ("it", "Italština"),
+        ("ko", "Korejština"),
+        ("la", "Latina"),
+        ("lt", "Litevština"),
+        ("lv", "Lotyština"),
+        ("mk", "Makedonština"),
+        ("nb", "Norština (bokmål)"),
+        ("nl", "Nizozemština"),
+        ("nn", "Norština (nynorsk)"),
+        ("no", "Norština"),
+        ("pl", "Polština"),
+        ("pt", "Portugalština"),
+        ("ro", "Rumunština"),
+        ("ru", "Ruština"),
+        ("sk", "Slovenština"),
+        ("sl", "Slovinština"),
+        ("sq", "Albánština"),
+        ("sr", "Srbština"),
+        ("sv", "Švédština"),
+        ("tr", "Turečtina"),
+        ("uk", "Ukrajinština"),
+        ("vi", "Vietnamština"),
+    ];
+    let language = code.split(['_', '-']).next().unwrap_or(code).to_lowercase();
+    NAMES
+        .iter()
+        .find(|(known, _)| *known == language)
+        .map_or_else(|| code.to_owned(), |(_, name)| (*name).to_owned())
+}
+
 /// Jazyky z volby (`cs_CZ, en_US`) oddělené čárkou. Jméno jazyka je i jméno souboru, proto
 /// projdou jen písmena, číslice, `_` a `-`.
 pub(crate) fn dictionaries(setting: &str) -> String {
