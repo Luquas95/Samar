@@ -582,7 +582,7 @@ pub const BUILTIN: [Manifest; 48] = [
         ids::SYNC,
         ModuleGroup::Connections,
         "Synchronizace",
-        "Synchronizace vaultu přes WebDAV: podle hashů a časů, slučování změn, kopie při konfliktu, běh na pozadí a volitelné šifrování. Vyžaduje nastavení v globálním konfiguračním souboru.",
+        "Synchronizace vaultu přes WebDAV: podle hashů a časů, slučování změn, kopie při konfliktu, běh na pozadí a volitelné šifrování. Připojení k serveru se ukládá mimo vault.",
         &[],
     ),
     builtin(

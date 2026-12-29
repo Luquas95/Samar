@@ -20,6 +20,7 @@ use super::home::HomeMessage;
 use super::settings::{SAMAR_SECTIONS, Scope, SettingsMessage};
 use super::settings_view::OPTION_CONTROL;
 use super::tests::{app, vault_dir};
+use super::vaults::{FormEdit, VaultsMessage};
 use super::{Message, Samar, palette};
 use crate::bubble::BUBBLE_ID;
 use crate::icons::ICON_ID;
@@ -256,6 +257,17 @@ fn every_settings_control_has_a_tip_in_every_section() {
         assert_all_tipped(&app, &format!("Nastavení jiného vaultu → {page}"));
     }
     assert_eq!(app.settings.as_ref().map(|w| w.scope.clone()), Some(scope));
+    // Stránka Vaulty s rozbaleným formulářem i s heslem k šifrování.
+    let vault = std::fs::canonicalize(dir.path()).expect("cesta vaultu");
+    for message in [
+        VaultsMessage::Connect(vault),
+        VaultsMessage::Edit(FormEdit::Encrypt(true)),
+    ] {
+        let _ = app.update(Message::Settings(SettingsMessage::Section("vaults")));
+        let _ = app.update(Message::Settings(SettingsMessage::Vaults(message)));
+        assert_all_tipped(&app, "Nastavení → Vaulty s formulářem");
+    }
+    assert_eq!(count_controls(&app), 8);
     for query in ["barva", "graf", "hledat", "podle složky", "nic takového"] {
         let _ = app.update(Message::Settings(SettingsMessage::Search(query.into())));
         assert_all_tipped(&app, &format!("hledání „{query}“ v Nastavení"));

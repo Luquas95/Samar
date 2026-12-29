@@ -32,6 +32,12 @@ spustí, číslice `1`–`4` rovnou:
 
 Jiný vault otevře „Otevřít jinou složku…“ pod stromem nebo v paletě příkazů.
 
+Všechny známé vaulty jsou v **Nastavení → Vaulty**: každý jde otevřít, ukázat jeho nastavení,
+[připojit k WebDAV](#synchronizace-webdav) nebo **odebrat ze seznamu**. Odebráním se vault jen
+přestane nabízet; soubory na disku zůstanou, připojení WebDAV se neruší a složku jde kdykoli otevřít
+znovu. Otevřený vault odebrat nejde, nejdřív otevři jiný. Vault, jehož složka na disku není, má
+v seznamu poznámku „složka nenalezena“.
+
 Složka `.samar/` ve vaultu drží nastavení vaultu, šablony, historii verzí a záchranné kopie.
 Index je mimo vault (`~/.cache/samar/vaults/`), takže ho synchronizace složky nepřenáší.
 Ze Syncthingu nebo Nextcloudu jde vynechat ještě `.samar/history` a `.samar/rescue`; se zapnutou
@@ -359,8 +365,9 @@ tabulky poznámky i v exportu textem. Komentáře `%% %%` se vynechají.
 
 ## Integrace
 
-Vše, co spouští program nebo sahá na internet, se zapíná **jen v globálním nastavení**
-(`~/.config/samar/config.toml`), nikdy ve vaultu (cizí vault tak nemůže nic spustit):
+Vše, co spouští program nebo sahá na internet, se zapíná **jen mimo vault**, v globálním nastavení
+(`~/.config/samar/config.toml`, připojení WebDAV v `sync.toml` vedle něj); cizí vault tak nemůže nic
+spustit ani posílat soubory na vlastní server:
 
 - **AI agent:** panel „AI agent“ spustí Claude Code, Codex nebo OpenCode s vaultem jako pracovním adresářem;
   „AI: upravit výběr agentem…“ pošle vybraný text. Příkaz jde změnit (`agent.command`).
@@ -369,24 +376,55 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
   `jira` má, nebo že žádná poznámka otevřená není (ostatní poznámky načtou bloky znovu při
   otevření). Když Jira dotaz odmítne (chyba v JQL, neexistující úkol), blok ukáže její důvod.
 - **Import médií:** tab „Média“, hledání seriálů, filmů, alb a her (`media-import.network`).
-- **Synchronizace (WebDAV):** `[sync] url`, `user`, `password`; „Synchronizovat vault
-  (WebDAV) teď“ nebo po minutách (`sync.interval`). První běh ukáže plán a víc mazání najednou
-  čeká na potvrzení. Konflikty se slučují po řádcích, jinak vznikne kopie „(konflikt …)“; obsah jde
-  šifrovat. Hesla se ukládají do systémové klíčenky (`secret-tool`), bez klíčenky zůstanou
-  v `config.toml`.
-  Spolu s poznámkami se přenáší i **nastavení vaultu** (`sync.settings`, výchozí zapnuto), aby
-  zařízení připojená ke stejnému úložišti měla vault nastavený stejně: `.samar/config.toml`,
-  `theme.toml`, `types.toml`, `tree.toml`, `bookmarks.toml`, `slovnik.txt`, nástěnky
-  (`dashboards/`) a šablony (`templates/`). Nepřenáší se přihlášení k synchronizaci (je v globálním
-  nastavení), historie verzí, koše, záchranné kopie, skripty ani rozšíření. Liší-li se nastavení
-  na serveru a v zařízení, platí verze ze serveru a místní se uloží vedle jako kopie „(konflikt …)“.
+- **Synchronizace (WebDAV):** každý vault se svou složkou na serveru, viz níže.
+
+### Synchronizace (WebDAV)
+
+Každý vault má **vlastní připojení**. Nastavuje se v **Nastavení → Vaulty**, i u vaultu, který není
+otevřený:
+
+1. U vaultu zvol „Připojit WebDAV…“ a vyplň adresu složky na serveru (např.
+   `https://dav.example.com/poznamky`), uživatele (např. `user`) a heslo. Dva vaulty nemůžou
+   používat tutéž složku na serveru, poznámky by se smíchaly.
+2. „Ověřit připojení“ zkusí přihlášení a řekne, co je špatně; na server nic nezapisuje. Složku,
+   která na serveru ještě není, založí první synchronizace.
+3. „Uložit“ (nebo Enter) připojení uloží, „Zrušit“ nebo `Esc` formulář zavře beze změny. Bez uložení
+   ho zahodí i zavření Nastavení.
+
+Další volby formuláře: **Povolit nešifrované http://** (jen pro server v důvěryhodné síti),
+**Šifrovat obsah souborů** heslem o aspoň 8 znacích (názvy souborů zůstanou vidět, všechna zařízení
+musí mít stejné heslo a při jeho ztrátě nejdou soubory na serveru přečíst), **Automaticky po
+minutách** (0 = jen ručně) a **Přenášet i nastavení vaultu**.
+
+- **Spuštění:** „Synchronizovat teď“ u otevřeného vaultu, příkaz „Synchronizovat vault (WebDAV) teď“,
+  nebo sama po nastavených minutách. Synchronizuje se jen otevřený vault se zapnutým modulem
+  Synchronizace. První běh ukáže plán a víc mazání najednou čeká na potvrzení. Konflikty se slučují
+  po řádcích, jinak vznikne kopie „(konflikt …)“.
+- **Úprava:** „Upravit připojení“. Uložené heslo se neukazuje, prázdné pole ho ponechá; pro jiný
+  server nebo uživatele se musí zadat znovu.
+- **Odpojení:** „Odpojit“ synchronizaci vaultu zruší a odstraní jeho uložené heslo. Na serveru ani ve
+  vaultu se nic nesmaže a vault jde připojit znovu.
+- **Kde je co uložené:** připojení jsou v souboru `sync.toml` vedle globálního `config.toml`
+  (`~/.config/samar/sync.toml`), nikdy ve vaultu. Hesla jsou v systémové klíčence (`secret-tool`),
+  pro každý vault zvlášť; bez klíčenky zůstanou čitelně v `sync.toml`, který smí číst jen tvůj účet.
+- **Dřívější společné připojení** (`[sync]` v globálním `config.toml`) platí dál jen pro vaulty, které
+  se s ním už synchronizovaly; mají u sebe „Společné připojení“. Uložením úprav dostane vault
+  vlastní. Nepřipojenému vaultu ho předá „Použít společné připojení“. V Nastavení už se společné
+  připojení měnit nedá; když ho žádný vault nepoužívá, jde oddíl `[sync]` ze souboru smazat.
+- **Nastavení vaultu** se přenáší spolu s poznámkami (výchozí zapnuto), aby zařízení připojená ke
+  stejné složce měla vault nastavený stejně: `.samar/config.toml`, `theme.toml`, `types.toml`,
+  `tree.toml`, `bookmarks.toml`, `slovnik.txt`, nástěnky (`dashboards/`) a šablony (`templates/`).
+  Nepřenáší se připojení k serveru, historie verzí, koše, záchranné kopie, skripty ani rozšíření.
+  Liší-li se nastavení na serveru a v zařízení, platí verze ze serveru a místní se uloží vedle jako
+  kopie „(konflikt …)“.
 
 ## Nastavení a zkratky
 
 - **Nastavení** otevře i zavře `Ctrl+,`; je to okno nad ztmavenou aplikací (v malém okně přes celou
-  plochu). Zavře ho i křížek vpravo nahoře a `Esc` (ten nejdřív zavře otevřený seznam a vymaže
-  hledání), klik vedle okna ne. Volby jsou v kartách podle tématu; celý popis volby je v bublině.
-  Vlevo jsou oddíly aplikace (Obecné, Vzhled, Editor, Soubory a vault, Zkratky, O aplikaci)
+  plochu). Zavře ho i křížek vpravo nahoře a `Esc` (ten nejdřív zavře otevřený seznam, vymaže
+  hledání a zavře formulář připojení), klik vedle okna ne. Volby jsou v kartách podle tématu; celý
+  popis volby je v bublině.
+  Vlevo jsou oddíly aplikace (Obecné, Vzhled, Editor, Soubory a vault, Vaulty, Zkratky, O aplikaci)
   a skupiny modulů: Úkoly a čas, Poznámky a šablony, Psaní a úpravy, Lišty a panely, Bloky
   a skripty, Kresby, dokumenty a graf, Propojení a přenos. Ikona Moduly v levém panelu otevře
   první skupinu.
@@ -470,8 +508,8 @@ lišta, šuplíky se stromem a pravým panelem (švihnutí), editační lišta n
   jako HTML nefunguje;
 - vložení obrázku ze schránky a přetažení souboru nejsou, náhled odkazu (najetí myší) také ne;
 - kontrola pravopisu funguje jako na počítači; návrhy jsou v nabídce po dlouhém stisku slova;
-- smazané poznámky jdou do `.samar/trash` ve vaultu (s volbou „Smazat přímo“ se smažou rovnou), hesla synchronizace zůstávají v `config.toml`
-  aplikace (klíčenka chybí);
+- smazané poznámky jdou do `.samar/trash` ve vaultu (s volbou „Smazat přímo“ se smažou rovnou), hesla synchronizace zůstávají v souborech
+  nastavení aplikace (klíčenka chybí);
 - rozepsané slovo z klávesnice (preedit) není v editoru vidět, dokud se nepotvrdí.
 
 Nová aplikace pro Android v Kotlinu je rozpracovaná. Její plocha Domů má stejné widgety a stejný

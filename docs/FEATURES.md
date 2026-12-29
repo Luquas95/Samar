@@ -111,7 +111,7 @@ Dnešní Android je stejná aplikace jako desktop, jen s dotykovým ovládáním
 - export se ukládá bez dialogu do složky `Download/Samar`, tisk uloží PDF tamtéž; soubor pro
   import JSON/CSV se vybírá stejným procházením; kopírování jako HTML nefunguje;
 - vložení obrázku ze schránky a přetažení souboru nejsou;
-- klíčenka není, hesla synchronizace zůstávají v `config.toml` aplikace;
+- klíčenka není, hesla synchronizace zůstávají v souborech nastavení aplikace;
 - smazané soubory jdou do `.samar/trash` (koš systému tam není), s `[files] delete-to = "direct"`
   se smažou přímo;
 - náhled odkazu po najetí myší tam není k dispozici;

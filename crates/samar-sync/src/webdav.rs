@@ -107,7 +107,7 @@ impl WebDav {
             return Err("Adresa WebDAV není platná (bez přihlašovacích údajů a mezer).".to_owned());
         }
         if user.is_empty() || password.is_empty() {
-            return Err("Chybí uživatel nebo heslo WebDAV v globálním nastavení.".to_owned());
+            return Err("Chybí uživatel nebo heslo WebDAV.".to_owned());
         }
         let base_path = if path.is_empty() {
             String::new()

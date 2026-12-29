@@ -15,7 +15,7 @@ use crate::tabs::Tabs;
 use crate::workspace::{Problem, Resolution, SplitDirection};
 
 /// Cesta pro zobrazení: domovská složka jako `~`.
-fn tilde(path: &std::path::Path) -> String {
+pub(crate) fn tilde(path: &std::path::Path) -> String {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
     match home.and_then(|home| path.strip_prefix(home).ok().map(std::path::Path::to_owned)) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
@@ -591,6 +591,20 @@ impl Samar {
                     .spacing(12)
                     .align_y(iced::Alignment::Center),
                 );
+            }
+            Prompt::ConfirmForgetVault { .. } | Prompt::ConfirmDisconnect { .. } => {
+                if let Some((question, detail, confirm)) = Self::vault_question(prompt) {
+                    body = body.push(self.label(question, colors.fg));
+                    body = body.push(self.label(detail, colors.muted));
+                    body = body.push(
+                        row![
+                            self.primary(confirm, Message::PromptSubmit),
+                            self.link("Zrušit".into(), false, Message::PromptCancel),
+                        ]
+                        .spacing(12)
+                        .align_y(iced::Alignment::Center),
+                    );
+                }
             }
             Prompt::VaultReplace(state) => body = body.push(self.vault_replace_view(state)),
             Prompt::ConfirmBulk { title, lines, .. } => {

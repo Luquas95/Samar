@@ -79,6 +79,7 @@ pub(crate) mod tree;
 #[cfg(test)]
 mod ui_flows;
 mod vault_replace;
+mod vaults;
 mod views;
 mod welcome;
 mod zoom;
@@ -489,6 +490,14 @@ pub(crate) enum Prompt {
         dependents: Vec<String>,
         /// Jiný vault zvolený v Nastavení; `None` = otevřený.
         vault: Option<PathBuf>,
+    },
+    /// Odebrání vaultu ze seznamu známých (Nastavení → Vaulty).
+    ConfirmForgetVault {
+        path: PathBuf,
+    },
+    /// Odpojení vaultu od WebDAV (Nastavení → Vaulty).
+    ConfirmDisconnect {
+        path: PathBuf,
     },
     /// Hledat a nahradit ve vaultu (dotaz, náhrada, volby).
     VaultReplace(vault_replace::VaultReplace),
@@ -1178,7 +1187,9 @@ impl Samar {
                 return Task::perform(pick_folder(), Message::VaultPicked);
             }
             Message::VaultPicked(Some(path)) | Message::OpenVault(path) => {
-                return self.open_vault(&path);
+                let task = self.open_vault(&path);
+                self.vaults_open_result(&path);
+                return task;
             }
             Message::VaultPicked(None) | Message::NewVaultPicked(None) => {}
             Message::PickNewVault => {
@@ -1868,6 +1879,8 @@ impl Samar {
                             Prompt::ConfirmTrash { .. }
                                 | Prompt::ConfirmBulk { .. }
                                 | Prompt::ConfirmModuleOff { .. }
+                                | Prompt::ConfirmForgetVault { .. }
+                                | Prompt::ConfirmDisconnect { .. }
                                 | Prompt::Rescue { .. }
                         )
                     ) =>
@@ -2086,8 +2099,6 @@ impl Samar {
 
     /// Odebere vault ze seznamu naposledy otevřených. Soubory vaultu ani jeho připojení WebDAV
     /// se nemění. Otevřený vault odebrat nejde.
-    // Volá ho obrazovka Nastavení → Vaulty (navazující práce).
-    #[allow(dead_code)]
     pub(crate) fn forget_vault(&mut self, path: &Path) -> Result<(), String> {
         let real = samar_core::sync_connections::real_vault_path(path);
         if self

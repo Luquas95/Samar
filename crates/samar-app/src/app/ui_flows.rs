@@ -400,10 +400,9 @@ fn every_setting_has_a_row_in_its_settings_section() {
             enable: true,
         }));
     }
-    let schema: Vec<_> = core_schema()
-        .into_iter()
-        .chain(app.modules.all_settings().cloned())
-        .collect();
+    // Bez voleb společného připojení k WebDAV, ty nahradila stránka Vaulty.
+    let schema = app.shown_schema();
+    assert!(schema.len() > core_schema().len());
     assert!(schema.len() > 60, "{}", schema.len());
     for setting in &schema {
         let section = setting.section;
@@ -452,7 +451,14 @@ fn search_finds_by_label_description_and_key_and_leads_to_the_setting() {
             Some(super::modules::SYNC)
         )
     );
-    assert!(shows(&app, "Adresa WebDAV"));
+    // Volby připojení v kartě modulu nejsou, vede z ní odkaz na stránku Vaulty.
+    assert!(!shows(&app, "Adresa WebDAV"));
+    assert!(shows(
+        &app,
+        "Připojení se nastavuje pro každý vault zvlášť."
+    ));
+    click(&mut app, "Otevřít Vaulty");
+    assert_eq!(window(&app).0, "vaults");
 }
 
 #[test]
@@ -1381,4 +1387,245 @@ fn the_section_icons_wrap_instead_of_being_cut_off_in_a_narrow_panel() {
             assert!(lines.len() > 1, "poměr {ratio}: úzký panel ikony zalomí");
         }
     }
+}
+
+/// Stránka Vaulty v izolovaném prostředí: otevřený vault `otevreny` a známý `druhy`.
+#[cfg(unix)]
+struct Vaults {
+    dir: tempfile::TempDir,
+    app: Samar,
+    _tool: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(unix)]
+impl Vaults {
+    fn new(config: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let _tool = crate::secrets::tests::fake_tool(dir.path());
+        fs::create_dir_all(dir.path().join("config")).unwrap();
+        fs::write(dir.path().join("config/config.toml"), config).unwrap();
+        let mut app = app();
+        app.global_config = Some(dir.path().join("config/config.toml"));
+        app.recent_path = Some(dir.path().join("recent-vaults.toml"));
+        for name in ["druhy", "otevreny"] {
+            fs::create_dir_all(dir.path().join(name)).unwrap();
+            fs::write(dir.path().join(name).join("a.md"), "A").unwrap();
+            let _ = app.update(Message::OpenVault(dir.path().join(name)));
+        }
+        let _ = app.update(Message::OpenSettings);
+        let _ = app.update(Message::Settings(SettingsMessage::Section("vaults")));
+        Self { dir, app, _tool }
+    }
+
+    /// Skutečná cesta vaultu, jak ji drží seznam.
+    fn vault(&self, name: &str) -> std::path::PathBuf {
+        fs::canonicalize(self.dir.path()).unwrap().join(name)
+    }
+
+    fn send(&mut self, message: super::vaults::VaultsMessage) {
+        let _ = self
+            .app
+            .update(Message::Settings(SettingsMessage::Vaults(message)));
+    }
+
+    fn fill(&mut self, url: &str, password: &str) {
+        use super::vaults::{FormEdit, Hidden, VaultsMessage};
+        for edit in [
+            FormEdit::Url(url.into()),
+            FormEdit::User("user".into()),
+            FormEdit::Password(Hidden(password.into())),
+        ] {
+            self.send(VaultsMessage::Edit(edit));
+        }
+    }
+
+    fn connections(&self) -> String {
+        fs::read_to_string(self.dir.path().join("config/sync.toml")).unwrap_or_default()
+    }
+}
+
+#[cfg(unix)]
+const DAV: &str = "https://dav.example.com/poznamky";
+
+#[cfg(unix)]
+#[test]
+fn the_vaults_page_lists_known_vaults_and_has_no_scope_menu() {
+    let mut page = Vaults::new("");
+    let sections: Vec<&str> = page.app.nav_order();
+    let files = sections.iter().position(|id| *id == "files").unwrap();
+    assert_eq!(sections[files + 1], "vaults");
+    for label in [
+        "Vaulty",
+        "otevreny",
+        "druhy",
+        "otevřený",
+        "Nepřipojeno",
+        "Otevřít",
+        "Otevřít jinou složku…",
+    ] {
+        assert!(shows(&page.app, label), "{label}");
+    }
+    assert!(!shows(&page.app, "Platí pro") && !shows(&page.app, "jen všechny vaulty"));
+    // Nastavení jiného vaultu: „Platí pro“ se přepne a ukáže se Obecné.
+    let other = page.vault("druhy");
+    page.send(super::vaults::VaultsMessage::Show(other.clone(), "general"));
+    let window = page.app.settings.as_ref().unwrap();
+    assert_eq!(window.section, "general");
+    assert_eq!(window.scope, super::settings::Scope::Other(other));
+    // Složka, která zmizela, v seznamu zůstane s poznámkou a otevřít nejde.
+    fs::remove_dir_all(page.vault("druhy")).unwrap();
+    let _ = page
+        .app
+        .update(Message::Settings(SettingsMessage::Section("vaults")));
+    assert!(shows(&page.app, "složka nenalezena") && !shows(&page.app, "Otevřít"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_vault_is_opened_from_the_vaults_page() {
+    let mut page = Vaults::new("");
+    click(&mut page.app, "Otevřít");
+    let root = |page: &Vaults| {
+        let workspace = page.app.workspace.as_ref().unwrap();
+        workspace.vault().root().to_owned()
+    };
+    assert_eq!(root(&page), page.vault("druhy"));
+    assert!(shows(&page.app, "Otevřít"), "nabízí se zase ten první");
+    // Vault, který mezitím zmizel: stránka to řekne.
+    fs::remove_dir_all(page.vault("otevreny")).unwrap();
+    click(&mut page.app, "Otevřít");
+    assert_eq!(root(&page), page.vault("druhy"));
+    let notice = page.app.notice.clone().unwrap();
+    assert!(shows(&page.app, &notice), "{notice}");
+    assert!(!shows(&page.app, "otevreny"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_vault_is_removed_from_the_list_after_a_confirmation() {
+    let mut page = Vaults::new("");
+    let other = page.vault("druhy");
+    // Okno zrovna ukazuje nastavení odebíraného vaultu.
+    let scope = super::settings::Scope::Other(other.clone());
+    let _ = page
+        .app
+        .update(Message::Settings(SettingsMessage::Scope(scope)));
+    click(&mut page.app, "Odebrat ze seznamu");
+    assert!(shows(&page.app, "Odebrat vault „druhy“ ze seznamu?"));
+    let _ = page.app.update(Message::PromptCancel);
+    assert_eq!(page.app.recent.paths().len(), 2);
+    click(&mut page.app, "Odebrat ze seznamu");
+    click(&mut page.app, "Odebrat (Enter)");
+    assert_eq!(page.app.recent.paths(), [page.vault("otevreny")]);
+    assert!(other.join("a.md").exists(), "soubory zůstanou");
+    assert!(!shows(&page.app, "druhy") && !shows(&page.app, "Odebrat ze seznamu"));
+    let window = page.app.settings.as_ref().unwrap();
+    assert_eq!(window.scope, super::settings::Scope::Vault);
+    assert_eq!(window.scopes.len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_vault_is_connected_edited_and_disconnected_in_its_card() {
+    use super::vaults::{FormEdit, VaultsMessage};
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    click(&mut page.app, "Připojit WebDAV…");
+    assert!(shows(&page.app, "Adresa WebDAV") && !shows(&page.app, "Heslo k šifrování"));
+    page.fill(DAV, "tajne-heslo");
+    let window = format!("{:?}", page.app.settings);
+    assert!(!window.contains("tajne-heslo"), "heslo se nevypisuje");
+    page.send(VaultsMessage::Edit(FormEdit::Encrypt(true)));
+    assert!(shows(&page.app, "Heslo k šifrování"));
+    page.send(VaultsMessage::Edit(FormEdit::Encrypt(false)));
+    page.send(VaultsMessage::Edit(FormEdit::IntervalStep(10)));
+    page.send(VaultsMessage::Save);
+    let status = format!("WebDAV: {DAV} · uživatel user");
+    assert!(shows(&page.app, &status) && !shows(&page.app, "Adresa WebDAV"));
+    let written = page.connections();
+    assert!(written.contains("interval = 10"), "{written}");
+    assert!(!written.contains("heslo"), "{written}");
+
+    // Úprava bez zadání hesla nechá uložené.
+    click(&mut page.app, "Upravit připojení");
+    page.send(VaultsMessage::Edit(FormEdit::Interval("30".into())));
+    page.send(VaultsMessage::Save);
+    assert!(page.connections().contains("interval = 30"));
+    let key = crate::secrets::vault_key("sync.password", &vault);
+    let saved = crate::secrets::lookup(&key).unwrap();
+    assert_eq!(saved.as_deref(), Some("tajne-heslo"));
+
+    click(&mut page.app, "Odpojit");
+    assert!(shows(&page.app, "Odpojit vault „otevreny“ od WebDAV?"));
+    click(&mut page.app, "Odpojit (Enter)");
+    assert!(!shows(&page.app, &status) && shows(&page.app, "Připojit WebDAV…"));
+    assert_eq!(crate::secrets::lookup(&key), Ok(None));
+    assert!(vault.join("a.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_invalid_connection_shows_an_error_and_writes_nothing() {
+    use super::vaults::{FormEdit, VaultsMessage};
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault));
+    page.fill("ftp://dav.example.com", "tajne-heslo");
+    page.send(VaultsMessage::Save);
+    assert!(shows(&page.app, "Adresa musí začínat https://."));
+    // Úprava chybu zruší; špatný interval má vlastní.
+    page.fill(DAV, "tajne-heslo");
+    assert!(!shows(&page.app, "Adresa musí začínat https://."));
+    page.send(VaultsMessage::Edit(FormEdit::Interval("často".into())));
+    page.send(VaultsMessage::Save);
+    assert!(shows(
+        &page.app,
+        "Interval musí být celé číslo minut od 0 do 1440."
+    ));
+    // Ověření neplatné adresy se na server nedostane.
+    page.fill("http://dav.example.com/a", "tajne-heslo");
+    click(&mut page.app, "Ověřit připojení");
+    let refused = super::sync_connections::SyncTestOutcome::HttpRefused.message();
+    assert!(shows(&page.app, &refused));
+    page.fill("", "tajne-heslo");
+    assert!(!shows(&page.app, &refused));
+    click(&mut page.app, "Ověřit připojení");
+    assert!(shows(&page.app, "Zadej adresu složky na serveru WebDAV."));
+    assert_eq!(page.connections(), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn escape_closes_the_connection_form_before_settings() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault));
+    page.fill(DAV, "tajne-heslo");
+    assert!(!page.app.settings_navigable(), "šipky patří formuláři");
+    press(&mut page.app, ESCAPE, false, true);
+    let window = page.app.settings.as_ref().unwrap();
+    assert!(window.vaults.form.is_none() && window.section == "vaults");
+    assert!(page.app.settings_navigable());
+    press(&mut page.app, ESCAPE, false, false);
+    assert!(page.app.settings.is_none());
+    assert_eq!(page.connections(), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_shared_connection_is_taken_over_from_the_card() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new(&format!(
+        "[sync]\nurl = \"{DAV}\"\nuser = \"user\"\npassword = \"tajne-heslo\"\n"
+    ));
+    let label = format!("Použít společné připojení ({DAV})");
+    assert!(shows(&page.app, &label));
+    click(&mut page.app, &label);
+    assert!(shows(&page.app, &format!("WebDAV: {DAV} · uživatel user")));
+    // Tutéž složku na serveru druhý vault nedostane: údaje se otevřou k opravě.
+    let other = page.vault("druhy");
+    page.send(VaultsMessage::UseShared(other));
+    assert!(shows(&page.app, "Adresa WebDAV"));
+    assert!(!page.connections().contains("druhy"));
 }

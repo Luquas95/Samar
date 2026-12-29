@@ -208,8 +208,19 @@ impl Samar {
             self.restore_rescue(path);
             return Task::none();
         }
+        if let Prompt::ConfirmForgetVault { path } = &prompt {
+            self.confirm_forget(path);
+            return Task::none();
+        }
+        if let Prompt::ConfirmDisconnect { path } = &prompt {
+            self.confirm_disconnect(path);
+            return Task::none();
+        }
         if let Prompt::ConfirmSync { first, deletes, .. } = prompt {
-            self.editor.request_focus();
+            // Synchronizaci jde spustit i z Nastavení, klávesy pak patří jemu.
+            if self.settings.is_none() {
+                self.editor.request_focus();
+            }
             self.sync_confirm(first, deletes);
             return Task::none();
         }
@@ -297,7 +308,9 @@ impl Samar {
             | Prompt::ConfirmModuleOff { .. }
             | Prompt::VaultReplace(_)
             | Prompt::ConfirmClose
-            | Prompt::Rescue { .. } => Ok(None),
+            | Prompt::Rescue { .. }
+            | Prompt::ConfirmForgetVault { .. }
+            | Prompt::ConfirmDisconnect { .. } => Ok(None),
         };
         self.settle_autosave();
         match result {

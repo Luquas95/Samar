@@ -28,6 +28,7 @@ use samar_core::settings::{
 use samar_core::{ModuleGroup, Registry, Shortcut, Toggle, Vault, VaultConfig, fold_text};
 
 use super::modules::{EXTENSIONS, ModuleToggle, NOTE_TOOLBAR, TASKS, TEMPLATES};
+use super::vaults::{KEYWORDS, VaultsMessage, VaultsPage};
 use super::{Message, Samar, keys};
 use crate::editor_view::{Action, EditorState};
 use crate::icons::Icon;
@@ -37,18 +38,38 @@ pub(super) use samar_settings::{ALL_MODULES, PREVIEW_NOTE, PREVIEW_SECTIONS, THE
 
 /// Oddíly aplikace v navigaci (id, název, ikona). Id a názvy jsou stejné jako ve sdíleném
 /// `samar_settings::SECTIONS` (hlídá to test), jen „Plocha Domů“ je tu součástí Obecného
-/// ([`MERGED_SECTIONS`]).
-pub(super) const SAMAR_SECTIONS: [(&str, &str, Icon); 6] = [
+/// ([`MERGED_SECTIONS`]) a [`VAULTS`] je jen na počítači.
+pub(super) const SAMAR_SECTIONS: [(&str, &str, Icon); 7] = [
     ("general", "Obecné", Icon::Sliders),
     ("appearance", "Vzhled", Icon::Palette),
     ("editor", "Editor", Icon::PenLine),
     ("files", "Soubory a vault", Icon::FolderCog),
+    (VAULTS, "Vaulty", Icon::FolderOpen),
     ("keys", "Zkratky", Icon::Keyboard),
     ("about", "O aplikaci", Icon::Info),
 ];
 
 /// Stránka „O aplikaci“: v navigaci je až dole, za skupinami modulů.
 pub(super) const ABOUT: &str = "about";
+
+/// Stránka „Vaulty“: známé vaulty a jejich připojení (`vaults.rs`). Nemá volby ze schématu.
+pub(super) const VAULTS: &str = "vaults";
+
+/// Stránky bez „Platí pro“: nic na nich nezávisí na zvoleném rozsahu.
+pub(super) const UNSCOPED: [&str; 2] = [ABOUT, VAULTS];
+
+/// Volby dosavadního společného připojení. Čtou se dál (`sync_connections`), ale v Nastavení se
+/// neukazují: připojení má každý vault vlastní, na stránce Vaulty.
+const SHARED_CONNECTION: [&str; 8] = [
+    "sync.url",
+    "sync.user",
+    "sync.password",
+    "sync.allow-http",
+    "sync.encrypt",
+    "sync.passphrase",
+    "sync.interval",
+    "sync.settings",
+];
 
 /// Karta stránky aplikace: název a volby, které na ní jsou.
 #[derive(Debug, PartialEq, Eq)]
@@ -314,7 +335,7 @@ pub(super) const SCOPE_ERROR: &str = "scope";
 #[derive(Debug, Clone)]
 pub(crate) enum SettingsMessage {
     Close,
-    /// Esc: zavře nabídku, vymaže hledání, v malém okně se vrátí na oddíly, nebo zavře Nastavení.
+    /// Esc: zavře nabídku, vymaže hledání, zavře formulář připojení, v malém okně se vrátí na oddíly, nebo zavře Nastavení.
     Escape,
     /// Oddíl aplikace, skupina modulů, nebo modul (otevře jeho skupinu a rozbalí ho).
     Section(&'static str),
@@ -359,6 +380,8 @@ pub(crate) enum SettingsMessage {
     Preview(Action),
     /// Malé okno (telefon): ukázat seznam oddílů místo voleb.
     ShowNav,
+    /// Stránka Vaulty.
+    Vaults(VaultsMessage),
 }
 
 /// Kam se má po překreslení posunout obsah.
@@ -409,6 +432,8 @@ pub(crate) struct SettingsWindow {
     pub(super) menu_epoch: usize,
     /// Malé okno (telefon): místo voleb je vidět seznam oddílů.
     pub(super) nav_open: bool,
+    /// Stránka Vaulty: známé vaulty a formulář připojení.
+    pub(super) vaults: VaultsPage,
     /// Živý náhled: ukázková poznámka v editoru aplikace (režim čtení nebo zdroj).
     pub(super) preview: Option<EditorState>,
     /// Písmo a velikost, se kterými náhled vznikl (při změně se postaví znovu).
@@ -540,6 +565,13 @@ impl Samar {
         schema
     }
 
+    /// Schéma bez voleb, které v Nastavení nemají řádek ([`SHARED_CONNECTION`]).
+    pub(super) fn shown_schema(&self) -> Vec<Setting> {
+        let mut schema = self.schema();
+        schema.retain(|setting| !SHARED_CONNECTION.contains(&setting.key));
+        schema
+    }
+
     pub(super) fn open_settings(&mut self) -> Task<Message> {
         self.overlay = None;
         self.task_dialog = None;
@@ -561,6 +593,9 @@ impl Samar {
             self.refresh_settings_layers();
             if self.page_blocks(section).next().is_some() {
                 self.load_blocks();
+            }
+            if section == VAULTS {
+                self.refresh_vaults();
             }
         }
         self.editor.set_suspended(true);
@@ -633,8 +668,27 @@ impl Samar {
         window.drafts.clear();
         window.key_drafts.clear();
         window.errors.clear();
+        let vaults = window.section == VAULTS;
         self.refresh_settings_layers();
         self.load_blocks();
+        if vaults {
+            self.refresh_vaults();
+        }
+    }
+
+    /// Vault zmizel ze seznamu známých: nabídka „Platí pro“ ho už nenabízí, a ukazovalo-li okno
+    /// právě jeho nastavení, vrátí se k výchozímu rozsahu.
+    pub(super) fn settings_vault_forgotten(&mut self, vault: &Path) {
+        let scopes = self.scope_choices();
+        let opened = self.workspace.is_some();
+        let Some(window) = &mut self.settings else {
+            return;
+        };
+        window.scopes = scopes;
+        if matches!(&window.scope, Scope::Other(path) if path == vault) {
+            let scope = if opened { Scope::Vault } else { Scope::Global };
+            self.settings_message(SettingsMessage::Scope(scope));
+        }
     }
 
     /// Vrstvy nastavení, ze kterých rozsah `scope` čte hodnoty.
@@ -710,6 +764,7 @@ impl Samar {
         self.settings.as_ref().is_some_and(|window| {
             window.search.trim().is_empty() && window.recording.is_none() && !window.menu_open
         }) && !self.settings_covered()
+            && !self.vault_form_shown()
     }
 
     /// Tab a Shift+Tab v Nastavení: fokus na další nebo předchozí pole (hledání, čísla, texty).
@@ -820,7 +875,7 @@ impl Samar {
     /// Má stránka `page` nabídku „Platí pro“? Jen když je z čeho vybírat a na stránce je něco,
     /// co se mezi vaulty liší (volby, zkratky, vzhled, zapnutí modulů).
     pub(super) fn has_scope_switch(&self, page: &str, schema: &[Setting]) -> bool {
-        page != ABOUT
+        !UNSCOPED.contains(&page)
             && self
                 .settings
                 .as_ref()
@@ -892,7 +947,7 @@ impl Samar {
         if words.is_empty() {
             return Vec::new();
         }
-        let schema = self.schema();
+        let schema = self.shown_schema();
         let shortcuts = self.effective_shortcuts().0;
         let mut groups: Vec<HitGroup> = Vec::new();
         for page in self.nav_order() {
@@ -962,7 +1017,8 @@ impl Samar {
                 }
             }
             items.sort_by_key(|(rank, _)| *rank);
-            let page_rank = match_rank(&words, self.section_title(page), &[], "");
+            let keywords: &[&str] = if page == VAULTS { &[KEYWORDS] } else { &[] };
+            let page_rank = match_rank(&words, self.section_title(page), keywords, "");
             if page_rank.is_some() || !items.is_empty() {
                 groups.push(HitGroup {
                     page,
@@ -994,7 +1050,8 @@ impl Samar {
         let focus = if std::mem::take(&mut window.refocus) {
             iced::widget::operation::focus(search_id())
         } else {
-            Task::none()
+            self.take_vault_focus()
+                .map_or_else(Task::none, iced::widget::operation::focus)
         };
         Task::batch([scroll, focus])
     }
@@ -1063,6 +1120,9 @@ impl Samar {
         // Skok v rámci stránky (hledání, neplatná hodnota jiné volby) rozepsaný text nechá.
         if entered && self.page_blocks(page).next().is_some() {
             self.load_blocks();
+        }
+        if page == VAULTS {
+            self.refresh_vaults();
         }
     }
 
@@ -1497,6 +1557,7 @@ impl Samar {
                     | SettingsMessage::Scope(_)
                     | SettingsMessage::SearchSubmit
                     | SettingsMessage::ShowNav
+                    | SettingsMessage::Vaults(VaultsMessage::Show(..))
             );
             if leaving {
                 self.reveal(invalid);
@@ -1564,6 +1625,7 @@ impl Samar {
                 }
             }
             SettingsMessage::ShowNav => window.nav_open = true,
+            SettingsMessage::Vaults(message) => self.vaults_message(message),
             SettingsMessage::Preview(action) => {
                 // Náhled se jen přizpůsobí místu a posouvá; text se v něm neupravuje.
                 if matches!(
@@ -1705,6 +1767,7 @@ impl Samar {
     /// Co má Esc udělat: `None` = hotovo (zavřel se rozbalovací seznam).
     fn escape_step(&mut self) -> Option<SettingsMessage> {
         let compact = self.mobile.compact();
+        let form = self.vault_form_shown();
         let window = self.settings.as_mut()?;
         if std::mem::take(&mut window.menu_open) {
             window.menu_epoch = window.menu_epoch.wrapping_add(1);
@@ -1712,6 +1775,8 @@ impl Samar {
         }
         Some(if !window.search.is_empty() {
             SettingsMessage::SearchClear
+        } else if form {
+            SettingsMessage::Vaults(VaultsMessage::Cancel)
         } else if compact && !window.nav_open {
             SettingsMessage::ShowNav
         } else {
@@ -2292,6 +2357,7 @@ mod tests {
             .collect();
         let local: Vec<(&str, &str)> = SAMAR_SECTIONS
             .iter()
+            .filter(|(id, _, _)| *id != VAULTS)
             .map(|(id, name, _)| (*id, *name))
             .collect();
         assert_eq!(local, shared);
@@ -2300,7 +2366,7 @@ mod tests {
             assert!(samar_settings::section_name(section).is_some());
             assert_eq!(app.page_of(section), Some(page));
         }
-        assert_eq!(app.nav_order().len(), 13);
+        assert_eq!(app.nav_order().len(), 14);
         assert_eq!(app.page_of("neznámý"), None);
     }
 
@@ -2579,7 +2645,7 @@ mod tests {
         for page in ["general", "appearance", "editor", "files", "keys"] {
             assert!(switch(page), "{page}");
         }
-        assert!(!switch("about"));
+        assert!(!switch("about") && !switch(VAULTS));
         // Volba mapy je vždy globální, rozšíření ale jde nastavit v obou vrstvách.
         assert!(switch(ModuleGroup::Blocks.id()));
         assert!(switch(ModuleGroup::Tasks.id()));
@@ -2606,9 +2672,30 @@ mod tests {
         assert!(has(&found(&app, "editoru  pismo"), "theme.font.editor"));
         assert!(!has(&found(&app, "editoru nesmysl"), "theme.font.editor"));
         // Název modulu slova doplní, ale sám jeho volby nevypíše.
-        assert!(has(&found(&app, "synchronizace heslo"), "sync.password"));
+        assert!(has(&found(&app, "jira token"), "jira.token"));
         let sync = found(&app, "synchronizace");
-        assert!(sync.contains(&Hit::Module(SYNC)) && !has(&sync, "sync.url"));
+        assert!(sync.contains(&Hit::Module(SYNC)));
+        // Připojení k WebDAV je na stránce Vaulty, dřívější společné volby se nenabízejí.
+        for query in ["webdav", "synchronizace", "vault", "sync.url", "heslo"] {
+            let groups = app.settings_hits(query);
+            assert_eq!(
+                groups.iter().any(|group| group.page == VAULTS),
+                query != "sync.url",
+                "{query}"
+            );
+            assert!(
+                !found(&app, query)
+                    .iter()
+                    .any(|hit| matches!(hit, Hit::Setting(s) if s.section == SYNC)),
+                "{query}"
+            );
+        }
+        // Seznam skrytých voleb odpovídá schématu modulu.
+        let shared: Vec<&str> = super::super::modules::sync_settings()
+            .iter()
+            .map(|s| s.key)
+            .collect();
+        assert_eq!(shared, SHARED_CONNECTION);
         // Zkratky podle názvu akce, oddíly podle názvu.
         assert!(found(&app, "hledat dalsi").contains(&Hit::Key("find-next")));
         assert_eq!(app.settings_hits("o aplikaci")[0].page, "about");

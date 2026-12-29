@@ -27,10 +27,10 @@ use samar_core::settings::{Kind, Setting, Value};
 
 use super::settings::{
     ABOUT, BLOCKS, Block, CARDS, ChoiceItem, Hit, PREVIEW_SECTIONS, ResetKind, SAMAR_SECTIONS,
-    SCOPE_ERROR, Scope, ScopeItem, SettingsMessage, SettingsWindow, THEME_PREFIX, covers, field_id,
-    focus_id, scoped, search_id, settings_body_id,
+    SCOPE_ERROR, Scope, ScopeItem, SettingsMessage, SettingsWindow, THEME_PREFIX, UNSCOPED, VAULTS,
+    covers, field_id, focus_id, scoped, search_id, settings_body_id,
 };
-use super::{Message, Samar};
+use super::{Message, Samar, modules};
 use crate::editor_view;
 use crate::icons::{self, Icon};
 use crate::motion::{Appear, AppearStyle, Highlight, HighlightStyle, Switch};
@@ -74,6 +74,21 @@ const SHOWN_LIMIT: usize = 60;
 const PREVIEW_HEIGHT: f32 = 380.0;
 /// Id obalu ovládacího prvku volby: kontrola bublin (`tip_audit`) ověří, že má bublinu.
 pub(crate) const OPTION_CONTROL: &str = "samar-option-control";
+
+/// Číselné pole s krokováním ([`Samar::number_field`]).
+pub(super) struct NumberField<'s, I, S> {
+    pub(super) id: iced::widget::Id,
+    /// Text v poli (i rozepsaný).
+    pub(super) shown: &'s str,
+    /// Hodnota, od které se krokuje.
+    pub(super) current: i64,
+    pub(super) step: i64,
+    pub(super) min: i64,
+    pub(super) max: i64,
+    pub(super) on_input: I,
+    pub(super) on_submit: Message,
+    pub(super) on_step: S,
+}
 
 fn msg(message: SettingsMessage) -> Message {
     Message::Settings(message)
@@ -129,6 +144,7 @@ fn page_sentence(page: &str) -> &'static str {
         "appearance" => "Téma, písma, barvy a pohyb rozhraní.",
         "editor" => "Jak se poznámky zobrazují a píšou.",
         "files" => "Kam se ukládají poznámky a přílohy a co se indexuje.",
+        VAULTS => "Známé vaulty a jejich synchronizace se serverem WebDAV.",
         "keys" => "Klávesové zkratky akcí.",
         "about" => "Verze, licence a umístění souborů nastavení.",
         _ => "",
@@ -348,7 +364,11 @@ impl Samar {
     }
 
     /// Drobný text rozhraní (popisy, štítky, poznámky u voleb).
-    fn small<'a>(&self, content: String, color: samar_theme::Rgba) -> Element<'a, Message> {
+    pub(super) fn small<'a>(
+        &self,
+        content: String,
+        color: samar_theme::Rgba,
+    ) -> Element<'a, Message> {
         text(content)
             .font(self.ui_font.font)
             .size(style::small_size(self.theme.font.size))
@@ -359,7 +379,6 @@ impl Samar {
     /// Štítek věci s pevným rozsahem: téma a moduly má každý vault vlastní (`per_vault`), volby
     /// jen globální platí všude.
     fn fixed_badge<'a>(&'a self, per_vault: bool) -> Element<'a, Message> {
-        let border = style::color(self.theme.colors.border);
         let (label, tip) = if per_vault {
             (
                 "každý vault zvlášť",
@@ -368,7 +387,13 @@ impl Samar {
         } else {
             ("jen všechny vaulty", "Platí vždy ve všech vaultech")
         };
-        let badge = container(self.small(label.to_owned(), self.theme.colors.muted))
+        self.with_tip(self.badge(label), tip.to_owned())
+    }
+
+    /// Orámovaný štítek s krátkým textem.
+    pub(super) fn badge<'a>(&self, label: &str) -> Element<'a, Message> {
+        let border = style::color(self.theme.colors.border);
+        container(self.small(label.to_owned(), self.theme.colors.muted))
             .padding([1, 7])
             .style(move |_| container::Style {
                 border: iced::Border {
@@ -377,8 +402,8 @@ impl Samar {
                     radius: style::RADIUS_ROW.into(),
                 },
                 ..container::Style::default()
-            });
-        self.with_tip(badge, tip.to_owned())
+            })
+            .into()
     }
 
     /// Tenká oddělovací linka.
@@ -552,7 +577,7 @@ impl Samar {
             } else {
                 size.width
             };
-            let schema = self.schema();
+            let schema = self.shown_schema();
             let mut content = row![self.settings_body(window, &schema, center - 2.0 * PAD_X)]
                 .height(Length::Fill);
             if preview {
@@ -599,6 +624,8 @@ impl Samar {
         } else if page == ABOUT {
             let about = self.card_line(self.about_view(), false, 12.0);
             self.settings_card(None, vec![about])
+        } else if page == VAULTS {
+            self.vaults_page(window, wide)
         } else if let Some(group) = ModuleGroup::from_id(page) {
             self.group_page(window, group, schema, wide)
         } else {
@@ -700,7 +727,7 @@ impl Samar {
         };
         let scope = if switchable {
             Some(self.scope_picker(window))
-        } else if page == ABOUT || !query.is_empty() {
+        } else if UNSCOPED.contains(&page) || !query.is_empty() {
             None
         } else {
             // Není z čeho vybírat: jen společné nastavení.
@@ -1047,7 +1074,7 @@ impl Samar {
         }
     }
 
-    /// Krokování čísla: − pole +. Pole jde přepsat a potvrdit Enterem.
+    /// Krokování číselné volby.
     fn stepper<'a>(
         &'a self,
         window: &'a SettingsWindow,
@@ -1056,29 +1083,53 @@ impl Samar {
         min: i64,
         max: i64,
     ) -> Element<'a, Message> {
-        let c = &self.theme.colors;
-        let size = self.theme.font.size;
-        let step = step_of(min, max);
         let shown = window
             .drafts
             .get(key)
             .cloned()
             .unwrap_or_else(|| value.as_text());
+        self.number_field(NumberField {
+            id: field_id(key),
+            shown: &shown,
+            current: match value {
+                Value::Int(value) => *value,
+                _ => min,
+            },
+            step: step_of(min, max),
+            min,
+            max,
+            on_input: move |v| msg(SettingsMessage::Draft(key, v)),
+            on_submit: msg(SettingsMessage::Commit(key)),
+            on_step: move |delta| msg(SettingsMessage::Step(key, delta)),
+        })
+    }
+
+    /// Krokování čísla: − pole +. Pole jde přepsat a potvrdit Enterem.
+    pub(super) fn number_field<'a>(
+        &'a self,
+        number: NumberField<'_, impl Fn(String) -> Message + 'a, impl Fn(i64) -> Message>,
+    ) -> Element<'a, Message> {
+        let c = &self.theme.colors;
+        let size = self.theme.font.size;
+        let NumberField {
+            step,
+            min,
+            max,
+            current,
+            ..
+        } = number;
         let theme = self.theme.clone();
-        let field = text_input("", &shown)
-            .id(field_id(key))
+        let field = text_input("", number.shown)
+            .id(number.id)
             .font(self.ui_font.font)
             .size(size)
             .padding([4, 6])
             .width(Length::Fixed(72.0))
             .align_x(iced::alignment::Horizontal::Center)
-            .on_input(move |v| msg(SettingsMessage::Draft(key, v)))
-            .on_submit(msg(SettingsMessage::Commit(key)))
+            .on_input(number.on_input)
+            .on_submit(number.on_submit)
             .style(move |_, status| style::field(&theme, status));
-        let current = match value {
-            Value::Int(value) => *value,
-            _ => min,
-        };
+        let on_step = number.on_step;
         let button_for = |icon: Icon, delta: i64, tip: String, enabled: bool| {
             let theme = self.theme.clone();
             let face = container(icons::glyph(
@@ -1090,7 +1141,7 @@ impl Samar {
             .center_y(Length::Fixed(26.0));
             let pressable = button(face)
                 .padding(0)
-                .on_press_maybe(enabled.then(|| msg(SettingsMessage::Step(key, delta))))
+                .on_press_maybe(enabled.then(|| on_step(delta)))
                 .style(move |_, status| {
                     let mut style = style::flat_button(&theme, false, status);
                     if matches!(status, button::Status::Hovered | button::Status::Pressed) {
@@ -1222,6 +1273,9 @@ impl Samar {
                 };
                 if !on {
                     rows.push(indent(self.module_off_hint()));
+                }
+                if id == modules::SYNC {
+                    rows.push(indent(self.sync_moved_line()));
                 }
                 for setting in schema.iter().filter(|s| s.section == id) {
                     let option = self.option_row(window, setting, &window.scope, wide);

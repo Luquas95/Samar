@@ -5,9 +5,6 @@
 //! Dosavadní společné připojení (`sync.*` v globálním `config.toml`) platí dál jen pro vaulty,
 //! které se s ním už synchronizovaly.
 
-// Obrazovka v Nastavení, která tohle rozhraní volá, je navazující práce; s ní řádek zmizí.
-#![allow(dead_code)]
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -674,6 +671,8 @@ impl Samar {
         };
         if url.trim().starts_with("http://") && !allow_http {
             run.state = SyncTestState::Done(SyncTestOutcome::HttpRefused);
+        } else if let Some(Err(error)) = form.map(validate) {
+            run.state = SyncTestState::Done(SyncTestOutcome::Failed(error));
         } else {
             std::thread::Builder::new()
                 .name("samar-sync-test".to_owned())
