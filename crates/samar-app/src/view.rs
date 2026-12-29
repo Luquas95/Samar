@@ -605,6 +605,7 @@ impl Samar {
                      každý, kdo se k souboru dostane.",
                     colors.fg,
                 ));
+                body = body.push(self.label(crate::secrets::UNLOCK_HINT, colors.muted));
                 body = body.push(self.prompt_buttons([
                     (
                         "Zkusit znovu",
@@ -640,6 +641,61 @@ impl Samar {
                     (
                         "Uložit čitelně",
                         "Uložit připojení i s čitelným heslem do sync.toml",
+                        Message::PromptSubmit,
+                    ),
+                ]));
+            }
+            Prompt::PlainOption { key, locked: true } => {
+                body = body.push(self.label("Systémová klíčenka je zamčená", colors.heading));
+                body = body.push(self.label(
+                    format!(
+                        "Hodnota volby „{}“ se do ní uloží, až ji odemkneš. Jinak ji jde uložit jen \
+                         čitelně do souboru config.toml ve složce s nastavením aplikace (ne do \
+                         vaultu); přečte ji každý, kdo se k souboru dostane.",
+                        self.option_label(key)
+                    ),
+                    colors.fg,
+                ));
+                body = body.push(self.label(crate::secrets::UNLOCK_HINT, colors.muted));
+                body = body.push(self.prompt_buttons([
+                    (
+                        "Zkusit znovu",
+                        "Odemknout klíčenku a uložit hodnotu do ní",
+                        Message::PromptRetry,
+                    ),
+                    (
+                        "Uložit čitelně do souboru",
+                        "Uložit hodnotu čitelně do globálního config.toml",
+                        Message::PromptSubmit,
+                    ),
+                    (
+                        "Neukládat",
+                        "Zahodit napsanou hodnotu; nic se neuloží (Esc)",
+                        Message::PromptCancel,
+                    ),
+                ]));
+            }
+            Prompt::PlainOption { key, .. } => {
+                let label = self.option_label(key);
+                body = body.push(self.label(
+                    format!("Uložit „{label}“ čitelně do souboru?"),
+                    colors.heading,
+                ));
+                body = body.push(self.label(
+                    "Systémová klíčenka není dostupná. Hodnotu jde uložit jen čitelně do souboru \
+                     config.toml ve složce s nastavením aplikace (ne do vaultu); přečte ji každý, \
+                     kdo se k souboru dostane.",
+                    colors.warning,
+                ));
+                body = body.push(self.prompt_buttons([
+                    (
+                        "Neukládat",
+                        "Zahodit napsanou hodnotu; nic se neuloží",
+                        Message::PromptCancel,
+                    ),
+                    (
+                        "Uložit čitelně",
+                        "Uložit hodnotu čitelně do globálního config.toml",
                         Message::PromptSubmit,
                     ),
                 ]));

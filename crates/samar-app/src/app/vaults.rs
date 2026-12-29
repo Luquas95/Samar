@@ -17,6 +17,7 @@ use samar_core::sync_connections::MAX_SYNC_INTERVAL;
 
 use super::focus_ring::{Inert, stop_id};
 use super::keyring::SecretState;
+use super::keyring_cleanup::leftover_text;
 use super::settings::{
     After, Scope, ScrollTarget, SettingsMessage, SettingsWindow, VAULTS, field_id, focus_id,
 };
@@ -85,6 +86,8 @@ pub(crate) enum VaultsMessage {
     Sync,
     /// Požádá o odemčení klíčenky a zjistí znovu, která hesla jsou uložená.
     Unlock,
+    /// Smaže z klíčenky heslo, které tam po odpojeném vaultu zůstalo.
+    CleanKeyring(PathBuf),
     /// Ukáže nastavení vaultu: „Platí pro“ se přepne na něj a otevře se daný oddíl.
     Show(PathBuf, &'static str),
 }
@@ -174,6 +177,8 @@ fn vault_stop(action: &str, vault: &Path) -> iced::widget::Id {
 #[derive(Debug)]
 struct VaultCard {
     path: PathBuf,
+    /// Skutečná cesta, podle které se pamatují zbylá hesla.
+    real: PathBuf,
     open: bool,
     /// Složka na disku není.
     missing: bool,
@@ -258,6 +263,8 @@ impl ConnectForm {
 
 /// Stav, dokud klíčenka nesmaže hesla odpojovaného vaultu.
 const DISCONNECTING: &str = "Odpojuji…";
+/// Stav, dokud klíčenka nesmaže heslo, které v ní po vaultu zůstalo.
+const CLEANING: &str = "Mažu heslo z klíčenky…";
 /// Stav, dokud klíčenka nepřevezme heslo (může čekat na odemčení).
 const WAITING: &str = "Čekám na klíčenku…";
 
@@ -298,6 +305,7 @@ impl Samar {
         if self.settings.is_none() {
             return;
         }
+        self.leftovers_load();
         let open = self
             .workspace
             .as_ref()
@@ -316,6 +324,7 @@ impl Samar {
                 open: Some(&path) == open.as_ref(),
                 missing: !path.is_dir(),
                 connection: self.sync_connection_of(&path),
+                real: samar_core::sync_connections::real_vault_path(&path),
                 path,
             })
             .collect();
@@ -569,6 +578,12 @@ impl Samar {
                 self.keyring.unlock = true;
                 self.refresh_vaults();
             }
+            VaultsMessage::CleanKeyring(path) => {
+                self.vault_note(&path, None, false);
+                if let Err(error) = self.leftover_clean(&path, true) {
+                    self.vault_note(&path, Some(error), true);
+                }
+            }
             VaultsMessage::Show(path, section) => self.show_vault_settings(path, section),
         }
     }
@@ -758,14 +773,41 @@ impl Samar {
         }
     }
 
-    /// Odpojení skončilo.
-    pub(super) fn vault_disconnected(&mut self, vault: &Path, warning: Option<String>) {
+    /// Odpojení skončilo; `failed` = heslo v klíčence zůstalo. Řekne to karta vaultu i s tlačítkem
+    /// na nový pokus, bez otevřeného Nastavení stavový řádek.
+    pub(super) fn vault_disconnected(&mut self, vault: &Path, failed: bool) {
         self.check_ring();
-        if warning.is_some() {
+        if failed {
             self.cancel_exit();
-            self.vault_note(vault, warning, true);
+            if self.settings.is_none()
+                && let Some(left) = self.leftover_of(vault)
+            {
+                self.notice = Some(format!(
+                    "{} Smazat ho jde v Nastavení → Vaulty.",
+                    leftover_text(left, true)
+                ));
+            }
         }
         self.refresh_vaults();
+    }
+
+    /// Skončilo mazání zbylého hesla, které spustil uživatel. O neúspěchu dál mluví karta.
+    pub(super) fn vault_leftover_cleaned(&mut self, vault: &Path, error: Option<String>) {
+        self.check_ring();
+        if error.is_none() {
+            self.vault_note(
+                vault,
+                Some("Heslo je z klíčenky smazané.".to_owned()),
+                false,
+            );
+            if let Some(window) = &mut self.settings
+                && window.section == VAULTS
+            {
+                window.vaults.focus_card(vault);
+            }
+        }
+        // Klíčenka mohla být odemčená: karty ukážou, která hesla v ní jsou.
+        self.refresh_shown_vaults();
     }
 
     /// Potvrzené odebrání vaultu ze seznamu.
@@ -816,6 +858,16 @@ impl Samar {
             && !page.cards.iter().any(|card| card.path == note.vault)
         {
             body = body.push(self.outcome_line(note.text.clone(), note.bad));
+        }
+        // Vault, po kterém zůstalo heslo, mohl mezitím ze seznamu zmizet.
+        for vault in self.leftover_vaults() {
+            if !page.cards.iter().any(|card| card.real == vault) {
+                body = body.push(
+                    column![self.small(format!("Vault „{}“", name_of(&vault)), c.fg)]
+                        .push(self.leftover_line(&vault, true))
+                        .spacing(4),
+                );
+            }
         }
         if page.cards.is_empty() {
             body = body.push(self.small(
@@ -897,6 +949,7 @@ impl Samar {
                 info = info.push(self.secret_line("Heslo k šifrování", &own.passphrase));
             }
             if own.password.locked() || (own.encrypt && own.passphrase.locked()) {
+                info = info.push(self.small(secrets::UNLOCK_HINT.to_owned(), c.muted));
                 info = info.push(self.stop_link(
                     vault_stop("unlock", &card.path),
                     "Zkusit znovu",
@@ -956,6 +1009,10 @@ impl Samar {
         if let Some(note) = page.note.as_ref().filter(|note| note.vault == card.path) {
             info = info.push(self.outcome_line(note.text.clone(), note.bad));
         }
+        if !disconnecting {
+            let disconnected = matches!(card.connection, SyncConnectionState::Disconnected);
+            info = info.push(self.leftover_line(&card.real, disconnected));
+        }
         // Formulář svůj stav ukazuje sám; převzetí společného připojení ho nemá.
         let form_open = page.form.as_ref().is_some_and(|f| f.vault == card.path);
         if !form_open && self.sync_saving_for(&card.path) {
@@ -966,6 +1023,29 @@ impl Samar {
             .spacing(10)
             .width(Length::Fill)
             .into()
+    }
+
+    /// Heslo, které po vaultu zůstalo v klíčence, a tlačítko na nový pokus ho smazat.
+    fn leftover_line<'a>(
+        &'a self,
+        vault: &Path,
+        disconnected: bool,
+    ) -> Option<Element<'a, Message>> {
+        let left = self.leftover_of(vault)?;
+        let cleaning = self.leftover_cleaning(vault);
+        let mut lines = column![self.outcome_line(leftover_text(left, disconnected), true)];
+        if left.locked {
+            let hint = secrets::UNLOCK_HINT.to_owned();
+            lines = lines.push(self.small(hint, self.theme.colors.muted));
+        }
+        let button = self.stop_button(
+            vault_stop("clean", vault),
+            if cleaning { CLEANING } else { "Smazat heslo" },
+            "Odemknout klíčenku a smazat z ní heslo tohoto vaultu".to_owned(),
+            false,
+            (!cleaning).then(|| msg(VaultsMessage::CleanKeyring(vault.to_owned()))),
+        );
+        Some(lines.push(button).spacing(6).into())
     }
 
     /// Řádek karty: jestli je heslo uložené.

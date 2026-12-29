@@ -286,6 +286,37 @@ fn every_settings_control_has_a_tip_in_every_section() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn keyring_questions_and_the_left_password_have_tips() {
+    let dir = tempfile::tempdir().expect("dočasná složka");
+    let vault = std::fs::canonicalize(dir.path()).expect("cesta vaultu");
+    let mut app = app();
+    let _ = app.update(Message::OpenVault(vault.clone()));
+    let _ = app.update(Message::OpenSettings);
+    let _ = app.update(Message::Settings(SettingsMessage::Section("vaults")));
+    for locked in [true, false] {
+        app.leftover_add(
+            &vault,
+            &["sync.password@00".to_owned()],
+            Some(if locked { crate::secrets::LOCKED } else { "x" }),
+        );
+        assert_all_tipped(&app, "Nastavení → Vaulty se zbylým heslem");
+        let path = vault.clone();
+        for prompt in [
+            super::Prompt::PlainOption {
+                key: "jira.token",
+                locked,
+            },
+            super::Prompt::PlainPassword { path, locked },
+        ] {
+            app.ask_over_settings(prompt);
+            assert_all_tipped(&app, "dotaz na čitelné uložení");
+            app.prompt = None;
+        }
+    }
+}
+
 /// Počet ovládacích prvků voleb na obrazovce.
 fn count_controls(app: &Samar) -> usize {
     let count = Arc::new(Mutex::new(0usize));

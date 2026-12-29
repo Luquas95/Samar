@@ -20,6 +20,8 @@ use crate::fonts::{self, Resolved, SystemFonts};
 use crate::workspace::{Resolution, Saved, SplitDirection, Workspace};
 use crate::{icon, style};
 
+use keyring::PlainAnswer;
+
 mod attachments;
 mod bars;
 mod board;
@@ -45,6 +47,7 @@ mod importer;
 mod integrations;
 mod integrations_view;
 mod keyring;
+mod keyring_cleanup;
 pub(crate) mod keys;
 mod links;
 pub(crate) mod look;
@@ -512,6 +515,13 @@ pub(crate) enum Prompt {
         /// Klíčenka je jen zamčená: hlavní akce je zkusit to znovu.
         locked: bool,
     },
+    /// Klíčenka nepřevzala tajnou volbu Nastavení: smí se uložit čitelně do globálního
+    /// `config.toml`?
+    PlainOption {
+        key: &'static str,
+        /// Klíčenka je jen zamčená: hlavní akce je zkusit to znovu.
+        locked: bool,
+    },
     /// Rozepsané údaje v Nastavení, které by akce `next` zahodila.
     UnsavedSettings {
         what: settings::Unsaved,
@@ -551,10 +561,13 @@ impl Prompt {
             | Self::Rescue { .. } => confirm_if(true),
             Self::ConfirmTrash { .. } => confirm_if(!direct),
             Self::ConfirmSync { first, deletes, .. } => confirm_if(*first && deletes.is_empty()),
-            Self::PlainPassword { locked: true, .. } => Some(PromptEnter::Retry),
-            Self::PlainPassword { .. } | Self::ConfirmDisconnect { .. } | Self::ConfirmClose => {
-                confirm_if(false)
+            Self::PlainPassword { locked: true, .. } | Self::PlainOption { locked: true, .. } => {
+                Some(PromptEnter::Retry)
             }
+            Self::PlainPassword { .. }
+            | Self::PlainOption { .. }
+            | Self::ConfirmDisconnect { .. }
+            | Self::ConfirmClose => confirm_if(false),
             Self::NewNote { .. }
             | Self::NewFolder { .. }
             | Self::Rename { .. }
@@ -1344,11 +1357,17 @@ impl Samar {
                 return iced::clipboard::write(path);
             }
             Message::PromptRetry => {
-                if let Some(Prompt::PlainPassword { path, .. }) = self
-                    .prompt
-                    .take_if(|prompt| matches!(prompt, Prompt::PlainPassword { .. }))
-                {
-                    self.save_consented(&path, false);
+                match self.prompt.take_if(|prompt| {
+                    matches!(
+                        prompt,
+                        Prompt::PlainPassword { .. } | Prompt::PlainOption { .. }
+                    )
+                }) {
+                    Some(Prompt::PlainPassword { path, .. }) => self.save_consented(&path, false),
+                    Some(Prompt::PlainOption { key, .. }) => {
+                        self.answer_secret_option(key, PlainAnswer::Retry);
+                    }
+                    _ => {}
                 }
                 return self.settings_effects();
             }
@@ -1358,6 +1377,8 @@ impl Samar {
                         self.sync_decline(deletes);
                     } else if let Prompt::PlainPassword { path, .. } = &prompt {
                         self.decline_plain_password(path);
+                    } else if let Prompt::PlainOption { key, .. } = prompt {
+                        self.answer_secret_option(key, PlainAnswer::Drop);
                     }
                     // Pod dialogem může být Nastavení (vypnutí modulu): klávesy pak patří jemu.
                     // Dialog otevřený ze stromu (F2, Delete) vrací klávesnici stromu.

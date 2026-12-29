@@ -1794,12 +1794,15 @@ fn a_secret_option_is_stored_in_the_background() {
     page.settle();
     assert_eq!(stored().as_deref(), Some("tajny-token"));
     assert!(!config(&page).unwrap().contains("tajny-token"));
-    // Klíčenka odmítne: heslo zůstane v globálním souboru a aplikace to řekne.
+    // Klíčenka odmítne: do globálního souboru jde heslo jen se souhlasem.
     page.refuse("jira.token");
     let _ = page.app.update(Message::OpenSettings);
     page.setting(SettingsMessage::Draft("jira.token", "druhy-token".into()));
     page.setting(SettingsMessage::Commit("jira.token"));
     page.settle();
+    assert!(!config(&page).unwrap().contains("druhy-token"));
+    assert!(shows(&page.app, "Neukládat (Enter)"));
+    click(&mut page.app, "Uložit čitelně");
     assert!(config(&page).unwrap().contains("druhy-token"));
     let notice = page.app.notice.clone().unwrap();
     assert!(notice.contains("v globálním config.toml"), "{notice}");
@@ -2248,6 +2251,227 @@ fn a_locked_keyring_offers_to_try_again() {
     click(&mut page.app, "Zkusit znovu");
     page.settle();
     assert!(shows(&page.app, "Heslo: uložené v klíčence"));
+    assert!(!shows(&page.app, "Zkusit znovu"));
+}
+
+/// Zamkne klíčenku; `accept` = uživatel ji na výzvu odemkne.
+#[cfg(unix)]
+fn lock(page: &Vaults, accept: bool) {
+    let dir = page.dir.path();
+    fs::write(dir.join("locked"), "").unwrap();
+    if accept {
+        fs::write(dir.join("accept"), "").unwrap();
+    } else {
+        let _ = fs::remove_file(dir.join("accept"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_secret_option_is_never_readable_without_consent() {
+    use super::settings::field_id;
+    let mut page = Vaults::new("[jira]\nurl = \"https://jira.example.com\"\n");
+    let mut live = Live::new();
+    let config =
+        |page: &Vaults| fs::read_to_string(page.dir.path().join("config/config.toml")).unwrap();
+    let before = config(&page);
+    page.setting(SettingsMessage::Section("integration"));
+    page.setting(SettingsMessage::Search("jira.token".into()));
+    let field = field_id("jira.token");
+    let type_it = |live: &mut Live, page: &mut Vaults| {
+        live.tab_to(&mut page.app, &field);
+        page.setting(SettingsMessage::Draft("jira.token", "tajny-token".into()));
+        live.named(&mut page.app, Named::Enter);
+        wait(live, &mut page.app);
+    };
+    lock(&page, false);
+    type_it(&mut live, &mut page);
+    assert!(shows(&page.app, "Systémová klíčenka je zamčená"));
+    assert!(shows(&page.app, crate::secrets::UNLOCK_HINT));
+    assert!(shows(&page.app, "Uložit čitelně do souboru") && shows(&page.app, "Neukládat"));
+    assert_eq!(config(&page), before);
+    // Enter jen zkusí klíčenku znovu, zavření okna dotaz neobejde.
+    press(&mut page.app, enter(), false, false);
+    page.settle();
+    assert!(shows(&page.app, "Zkusit znovu (Enter)"));
+    page.close();
+    assert!(!page.exiting() && page.app.prompt.is_some());
+    // Neukládat: napsaná hodnota zmizí a pole má zase klávesnici.
+    live.send(&mut page.app, Message::PromptCancel);
+    assert_eq!(config(&page), before);
+    let window = page.app.settings.as_ref().unwrap();
+    assert!(!window.drafts.contains_key("jira.token") && page.app.prompt.is_none());
+    assert!(shows(
+        &page.app,
+        "Nová hodnota není uložená: systémová klíčenka je zamčená."
+    ));
+    assert_eq!(focused(&mut live, &page.app), [Some(field.clone())]);
+    // Odemčení při novém pokusu hodnotu uloží do klíčenky.
+    type_it(&mut live, &mut page);
+    lock(&page, true);
+    live.send(&mut page.app, Message::PromptRetry);
+    wait(&mut live, &mut page.app);
+    assert!(page.app.prompt.is_none());
+    assert_eq!(focused(&mut live, &page.app), [Some(field.clone())]);
+    assert_eq!(config(&page), before);
+    let stored = || crate::secrets::lookup("jira.token");
+    assert_eq!(stored(), Ok(Some("tajny-token".to_owned())));
+    // Mazání se zamčenou klíčenkou nezmizí potichu, po odemčení projde.
+    lock(&page, false);
+    page.setting(SettingsMessage::Reset("jira.token"));
+    page.settle();
+    assert!(shows(
+        &page.app,
+        "Hodnota v klíčence zůstala, protože klíčenka je zamčená. Odemkni ji a zkus to znovu."
+    ));
+    lock(&page, true);
+    page.setting(SettingsMessage::Reset("jira.token"));
+    page.settle();
+    assert_eq!(stored(), Ok(None));
+    // Čitelně jen s výslovným souhlasem.
+    lock(&page, false);
+    type_it(&mut live, &mut page);
+    click(&mut page.app, "Uložit čitelně do souboru");
+    assert!(config(&page).contains("tajny-token"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_question_about_a_secret_option_waits_for_other_dialogs() {
+    let mut page = Vaults::new("");
+    let config =
+        |page: &Vaults| fs::read_to_string(page.dir.path().join("config/config.toml")).unwrap();
+    lock(&page, false);
+    page.setting(SettingsMessage::Draft("jira.token", "tajny-token".into()));
+    page.setting(SettingsMessage::Commit("jira.token"));
+    page.app.close_settings();
+    let _ = page.app.update(Message::NewEntry(true));
+    assert!(page.app.prompt.is_some());
+    page.settle();
+    assert!(!shows(&page.app, "Systémová klíčenka je zamčená"));
+    assert!(page.app.sync_tick().is_some(), "dotaz ještě přijde");
+    let _ = page.app.update(Message::PromptCancel);
+    let _ = page.app.update(Message::Tick(Instant::now()));
+    assert!(shows(&page.app, "Systémová klíčenka je zamčená"));
+    press(&mut page.app, ESCAPE, false, false);
+    assert!(page.app.prompt.is_none() && !config(&page).contains("tajny-token"));
+    let notice = page.app.notice.clone().unwrap();
+    assert!(notice.contains("Nová hodnota není uložená"), "{notice}");
+}
+
+#[cfg(unix)]
+const LEFT: &str =
+    "Připojení je odpojené, ale heslo v klíčence zůstalo, protože klíčenka je zamčená.";
+
+/// Připojí otevřený vault a odpojí ho se zamčenou klíčenkou. Vrátí klíč jeho hesla.
+#[cfg(unix)]
+fn disconnect_locked(page: &mut Vaults) -> String {
+    page.app.ui_state_path = Some(page.dir.path().join("ui-state.toml"));
+    page.connect();
+    let key = crate::secrets::vault_key("sync.password", &page.vault("otevreny"));
+    assert!(crate::secrets::lookup(&key).unwrap().is_some());
+    lock(page, false);
+    click(&mut page.app, "Odpojit");
+    confirm_disconnect(page);
+    page.settle();
+    assert!(shows(&page.app, "Připojit WebDAV…"));
+    assert!(shows(&page.app, LEFT));
+    key
+}
+
+/// Je záznam ve falešné klíčence? Na zámek nehledí.
+#[cfg(unix)]
+fn in_keyring(page: &Vaults, key: &str) -> bool {
+    page.dir.path().join("store").join(key).exists()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_password_left_in_a_locked_keyring_is_told_and_deleted_later() {
+    use super::focus_ring::stop_id;
+    let mut page = Vaults::new("");
+    let mut live = Live::new();
+    let key = disconnect_locked(&mut page);
+    let state = |page: &Vaults| fs::read_to_string(page.dir.path().join("ui-state.toml")).unwrap();
+    assert!(state(&page).contains(&key) && !state(&page).contains("tajne-heslo"));
+    // Odmítnuté odemčení nic nezmění.
+    click(&mut page.app, "Smazat heslo");
+    assert!(shows(&page.app, "Mažu heslo z klíčenky…"));
+    page.settle();
+    assert!(shows(&page.app, LEFT) && in_keyring(&page, &key));
+    // Po restartu o heslu aplikace pořád ví.
+    page.app.keyring = super::keyring::Keyring::default();
+    page.setting(SettingsMessage::Section("vaults"));
+    assert!(shows(&page.app, LEFT));
+    // Klávesnicí, s odemčením.
+    lock(&page, true);
+    let vault = page.vault("otevreny");
+    live.tab_to(&mut page.app, &stop_id("vault-clean", vault.display()));
+    live.named(&mut page.app, Named::Enter);
+    wait(&mut live, &mut page.app);
+    assert!(!in_keyring(&page, &key) && !state(&page).contains(&key));
+    assert!(!shows(&page.app, LEFT) && !shows(&page.app, "Smazat heslo"));
+    assert!(shows(&page.app, "Heslo je z klíčenky smazané."));
+    let connect = stop_id("vault-connect", vault.display());
+    assert_eq!(focused(&mut live, &page.app), [Some(connect)]);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_next_use_of_the_keyring_deletes_the_left_password() {
+    let mut page = Vaults::new("");
+    let key = disconnect_locked(&mut page);
+    // Vault mezitím ze seznamu zmizel, o heslu se ví dál.
+    let open = page.vault("otevreny");
+    let _ = page.app.update(Message::OpenVault(page.vault("druhy")));
+    let _ = page.app.update(Message::OpenSettings);
+    page.app.confirm_forget(&open);
+    page.setting(SettingsMessage::Section("vaults"));
+    assert!(shows(&page.app, LEFT) && shows(&page.app, "Vault „otevreny“"));
+    // Uložení jiného hesla klíčenku odemklo.
+    lock(&page, true);
+    page.setting(SettingsMessage::Draft("jira.token", "tajny-token".into()));
+    page.setting(SettingsMessage::Commit("jira.token"));
+    page.settle();
+    assert!(!in_keyring(&page, &key) && in_keyring(&page, "jira.token"));
+    assert!(!shows(&page.app, LEFT));
+}
+
+#[cfg(unix)]
+#[test]
+fn connecting_again_cleans_up_but_keeps_the_new_password() {
+    let mut page = Vaults::new("");
+    let key = disconnect_locked(&mut page);
+    // Heslo k šifrování z dřívějška, na které nové připojení neodkazuje.
+    let old = crate::secrets::vault_slot_key("sync.passphrase", &page.vault("otevreny"), 0);
+    fs::write(page.dir.path().join("store").join(&old), "stare").unwrap();
+    lock(&page, true);
+    page.connect();
+    assert!(page.connections().contains(DAV));
+    let password = crate::secrets::lookup(&key).unwrap();
+    assert_eq!(password.as_deref(), Some("tajne-heslo"));
+    assert!(!in_keyring(&page, &old));
+    let state = fs::read_to_string(page.dir.path().join("ui-state.toml")).unwrap();
+    assert!(!state.contains("sync.pass"), "{state}");
+    assert!(shows(&page.app, "Heslo: uložené v klíčence"));
+}
+
+#[cfg(unix)]
+#[test]
+fn trying_again_unlocks_even_when_the_password_is_missing() {
+    let mut page = Vaults::new("");
+    page.connect();
+    let key = crate::secrets::vault_key("sync.password", &page.vault("otevreny"));
+    fs::remove_file(page.dir.path().join("store").join(&key)).unwrap();
+    lock(&page, false);
+    page.setting(SettingsMessage::Section("vaults"));
+    page.settle();
+    assert!(shows(&page.app, crate::secrets::UNLOCK_HINT));
+    // Samotné hledání chybějícího hesla by o odemčení nepožádalo a karta by zůstala u zámku.
+    lock(&page, true);
+    click(&mut page.app, "Zkusit znovu");
+    page.settle();
+    assert!(shows(&page.app, "Heslo: není uložené"));
     assert!(!shows(&page.app, "Zkusit znovu"));
 }
 

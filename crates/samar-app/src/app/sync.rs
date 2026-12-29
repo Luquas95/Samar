@@ -296,7 +296,7 @@ impl Samar {
     /// Má aplikace tikat kvůli synchronizaci a klíčence? Během běhu často (výsledek se ukáže hned),
     /// s nastaveným intervalem řídce, aby synchronizace běžela i v nečinnosti (#145).
     pub(super) fn sync_tick(&self) -> Option<Duration> {
-        if self.keyring_busy() {
+        if self.keyring_busy() || self.secret_option_waits() {
             return Some(KEYRING_POLL);
         }
         if self.sync_running() || self.sync_testing() {
@@ -429,6 +429,7 @@ impl Samar {
         if self.sync_test_poll() {
             self.vault_tested();
             // Ověření mohlo klíčenku odemknout.
+            self.keyring.opened = true;
             self.refresh_shown_vaults();
         }
         let task = self.keyring_poll();
@@ -450,6 +451,8 @@ impl Samar {
                     // přihlášení přijal.
                     let synced = !dry_run && report.errors.is_empty();
                     self.sync_contacted(&run.root, &run.login, synced);
+                    // Heslo se přečetlo, klíčenka tedy nejspíš není zamčená.
+                    self.sweep_leftovers();
                 }
                 // Běh mohl klíčenku odemknout a přesunout do ní čitelné heslo.
                 self.refresh_shown_vaults();

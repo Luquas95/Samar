@@ -484,6 +484,7 @@ impl Samar {
         if let JiraToken::Reading(run) = &state.keyring_token
             && let Some(token) = run.take()
         {
+            self.keyring.opened |= token.is_some();
             state.keyring_token = JiraToken::Read(token);
             self.scripts.forget_language("jira");
             return true;

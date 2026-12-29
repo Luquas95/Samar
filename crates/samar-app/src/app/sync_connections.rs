@@ -18,6 +18,7 @@ use samar_sync::engine;
 use samar_sync::webdav::{Check, WebDav};
 
 use super::keyring::{Background, SecretState};
+use super::keyring_cleanup::keyring_gate;
 use super::{Samar, modules};
 use crate::secrets;
 
@@ -252,13 +253,21 @@ struct Stored {
     login: Login,
     /// Soubor, ve kterém zůstalo čitelné heslo.
     plain: Option<PathBuf>,
+    /// Klíče, pod kterými jsou v klíčence nově platná hesla.
+    written: Vec<String>,
+    /// Neplatné klíče, které klíčenka nesmazala, a proč.
+    left: Option<(Vec<String>, String)>,
 }
 
-/// Odpojení vaultu na pozadí: z klíčenky se mažou jeho hesla. Výsledek je upozornění.
+/// Odpojení vaultu na pozadí: z klíčenky se mažou jeho hesla.
 #[derive(Debug)]
 pub(super) struct Disconnect {
     vault: PathBuf,
-    run: Background<Option<String>>,
+    /// Klíče všech hesel, která vault v klíčence mohl mít.
+    keys: Vec<String>,
+    /// Heslo v klíčence opravdu mělo být; jinak o neúspěchu není co říct.
+    expected: bool,
+    run: Background<Result<(), String>>,
 }
 
 /// Dokončené ukládání: `Ok` nese potvrzení pro uživatele.
@@ -284,14 +293,23 @@ impl Source {
             .or(saved.map(Self::Saved))
     }
 
+    /// Heslo, na kterém uživatel čeká: zamčenou klíčenku si nechá odemknout.
     fn read(&self, field: FormField, ask: &str) -> Result<String, FormError> {
         match self {
             Self::Typed(text) => Ok(text.clone()),
-            Self::Saved(secret) => match secret.peek() {
+            Self::Saved(secret) => match secret.unlock().and_then(|()| secret.peek()) {
                 Ok(Some(text)) => Ok(text),
                 Ok(None) => Err(FormError::at(field, ask)),
                 Err(detail) => Err(unread(field, ask, detail)),
             },
+        }
+    }
+
+    /// Heslo, bez kterého se práce obejde: kvůli němu se o odemčení nežádá.
+    fn glance(&self) -> Option<String> {
+        match self {
+            Self::Typed(text) => Some(text.clone()),
+            Self::Saved(secret) => secret.peek().ok().flatten(),
         }
     }
 
@@ -342,11 +360,11 @@ struct Changes {
     replaced: Vec<String>,
 }
 
-fn clear_keys(keys: &[String]) {
-    for key in keys {
-        // Klíč, na který žádný záznam neodkazuje, nevadí: přepíše ho další úprava a smaže odpojení.
-        let _ = secrets::clear(key);
-    }
+/// Smaže klíče z klíčenky; vrátí první chybu, ale zkusí všechny.
+fn clear_keys(keys: &[String]) -> Result<(), String> {
+    keys.iter()
+        .map(|key| secrets::clear(key))
+        .fold(Ok(()), Result::and)
 }
 
 /// Zkontrolované připojení připravené k uložení (hesla ještě v klíčence nejsou).
@@ -388,21 +406,29 @@ impl SavePlan {
     /// až atomickým zápisem `sync.toml`, který na ně odkáže. Chyba nebo pád aplikace kdykoli
     /// předtím nechá starý záznam se starými hesly.
     fn run(self) -> Result<Stored, SaveError> {
+        let _gate = keyring_gate();
         let file = self.file.clone();
         let (record, changes) = self.store_secrets()?;
-        let stored = Stored {
+        let mut stored = Stored {
             vault: record.vault.clone(),
             login: Login {
                 url: record.url.clone(),
                 user: record.user.clone(),
             },
             plain: (record.password.is_some() || record.passphrase.is_some()).then(|| file.clone()),
+            written: Vec::new(),
+            left: None,
         };
         if let Err(error) = SyncConnections::update(&file, |all| all.set(record)) {
-            clear_keys(&changes.written);
+            // Klíč, na který žádný záznam neodkazuje, nevadí: přepíše ho další úprava a smaže
+            // odpojení.
+            let _ = clear_keys(&changes.written);
             return Err(SaveError::Form(error.into()));
         }
-        clear_keys(&changes.replaced);
+        stored.left = clear_keys(&changes.replaced)
+            .err()
+            .map(|error| (changes.replaced, error));
+        stored.written = changes.written;
         Ok(stored)
     }
 
@@ -417,7 +443,7 @@ impl SavePlan {
                 Some(text)
             }
             // Vypnuté šifrování heslo nezahodí: bez něj by nešly přečíst soubory na serveru.
-            Some(source) => source.read(FormField::Passphrase, "").ok(),
+            Some(source) => source.glance(),
             None => None,
         };
         let mut record = self.record.clone();
@@ -444,7 +470,7 @@ impl SavePlan {
         match store() {
             Ok(()) => Ok((record, changes)),
             Err(error) => {
-                clear_keys(&changes.written);
+                let _ = clear_keys(&changes.written);
                 Err(error)
             }
         }
@@ -534,6 +560,14 @@ impl std::fmt::Debug for Secret {
 }
 
 impl Secret {
+    /// Nechá uživatele odemknout klíčenku, pokud v ní heslo je; jen na pozadí.
+    fn unlock(&self) -> Result<(), String> {
+        match self {
+            Self::Plain { .. } => Ok(()),
+            Self::Keyring(_) => secrets::unlock(),
+        }
+    }
+
     /// Přečte heslo; čeká na klíčenku, takže jen na pozadí.
     fn peek(&self) -> Result<Option<String>, String> {
         match self {
@@ -545,6 +579,7 @@ impl Secret {
     /// Heslo pro běh; čeká na klíčenku, takže jen na pozadí. Heslo ze souboru se přesune do
     /// klíčenky (a ze souboru zmizí), pokud klíčenka je; bez klíčenky se použije ze souboru.
     pub(super) fn resolve(&self) -> Result<Option<String>, String> {
+        let _gate = keyring_gate();
         if let Self::Plain { text, key, place } = self
             && secrets::store(key, key, text).is_ok()
         {
@@ -759,6 +794,11 @@ impl Samar {
     fn sync_files_or_error(&self) -> Result<(PathBuf, PathBuf), String> {
         self.sync_files()
             .ok_or_else(|| "Není známá složka globálního nastavení (chybí HOME).".to_owned())
+    }
+
+    /// Soubor s připojeními vaultů (`sync.toml`).
+    pub(super) fn sync_connections_file(&self) -> Result<PathBuf, String> {
+        Ok(self.sync_files_or_error()?.1)
     }
 
     pub(super) fn sync_effective(&self, vault: &Path) -> Result<Effective, String> {
@@ -1037,7 +1077,15 @@ impl Samar {
             vault,
             login,
             plain,
+            written,
+            left,
         } = stored;
+        self.leftover_forget(&vault, &written);
+        if let Some((keys, error)) = left {
+            self.leftover_add(&vault, &keys, Some(&error));
+        }
+        // Klíčenka heslo převzala: dokončí se i dřívější úklid.
+        self.keyring.opened |= plain.is_none();
         // Ověření platí dál jen pro stejné údaje; heslo napsané ve formuláři muselo projít
         // ověřením právě teď.
         let typed = filled(&form.password).cloned().map(Typed);
@@ -1217,20 +1265,31 @@ impl Samar {
         }
         self.sync_contact_forget(&vault);
         let _ = self.sync_refresh();
-        let warning = |error: String| {
-            format!("Vault je odpojený, ale jeho heslo mohlo zůstat v klíčence. {error}")
-        };
-        let real = vault;
+        let keys = own.as_ref().map(|_| vault_keys(&vault)).unwrap_or_default();
+        let in_keyring = |secret: &Secret| matches!(secret, Secret::Keyring(_));
+        let expected = own
+            .is_some_and(|c| in_keyring(&c.password) || (c.encrypt && in_keyring(&c.passphrase)))
+            || self.leftover_of(&vault).is_some();
+        // Zapíše se předem: mazání může přerušit i konec aplikace.
+        if expected {
+            self.leftover_add(&vault, &keys, None);
+        }
+        let cleared = keys.clone();
         let run = Background::start("samar-sync-disconnect", move || {
-            let own = own?;
-            let error = clear_secrets(&real).err()?;
-            matches!(own.password, Secret::Keyring(_)).then(|| warning(error))
-        })
-        .map_err(warning)?;
-        self.keyring.disconnects.push(Disconnect {
-            vault: shown.to_owned(),
-            run,
+            let _gate = keyring_gate();
+            clear_keys(&cleared)
         });
+        match run {
+            Ok(run) => self.keyring.disconnects.push(Disconnect {
+                vault: shown.to_owned(),
+                keys,
+                expected,
+                run,
+            }),
+            // Vault je odpojený; o zbylém hesle řekne karta.
+            Err(error) if expected => self.leftover_add(&vault, &[], Some(&error)),
+            Err(_) => {}
+        }
         Ok(())
     }
 
@@ -1242,17 +1301,33 @@ impl Samar {
             .any(|run| run.vault == vault || real_vault_path(&run.vault) == real_vault_path(vault))
     }
 
-    /// Vaulty, jejichž odpojení skončilo, a případná upozornění.
-    pub(super) fn sync_disconnect_poll(&mut self) -> Vec<(PathBuf, Option<String>)> {
+    /// Vaulty, jejichž odpojení skončilo; `true` = heslo v klíčence zůstalo, nebo mohlo zůstat
+    /// (`leftover_of`).
+    pub(super) fn sync_disconnect_poll(&mut self) -> Vec<(PathBuf, bool)> {
         let mut done = Vec::new();
-        self.keyring.disconnects.retain(|run| {
-            let Some(warning) = run.run.take() else {
-                return true;
-            };
-            done.push((run.vault.clone(), warning));
-            false
-        });
-        done
+        let mut index = 0;
+        while let Some(run) = self.keyring.disconnects.get(index) {
+            match run.run.take() {
+                Some(result) => done.push((self.keyring.disconnects.remove(index), result)),
+                None => index += 1,
+            }
+        }
+        done.into_iter()
+            .map(|(run, result)| {
+                let failed = match result {
+                    Ok(()) => {
+                        self.leftover_forget(&run.vault, &run.keys);
+                        false
+                    }
+                    Err(error) if run.expected => {
+                        self.leftover_add(&run.vault, &[], Some(&error));
+                        true
+                    }
+                    Err(_) => false,
+                };
+                (run.vault, failed)
+            })
+            .collect()
     }
 
     /// Ověří na pozadí připojení z formuláře, nebo (`None`) připojení, které pro vault platí.
@@ -1367,15 +1442,26 @@ fn contact_key(vault: &Path) -> String {
     real_vault_path(vault).display().to_string()
 }
 
-/// Smaže všechna hesla vaultu, i z míst, která právě neplatí.
-fn clear_secrets(vault: &Path) -> Result<(), String> {
-    let mut result = Ok(());
-    for base in [PASSWORD, PASSPHRASE] {
-        for slot in [0, 1] {
-            result = result.and(secrets::clear(&secrets::vault_slot_key(base, vault, slot)));
-        }
-    }
-    result
+/// Klíče všech hesel vaultu, i na místech, která právě neplatí.
+fn vault_keys(vault: &Path) -> Vec<String> {
+    [PASSWORD, PASSPHRASE]
+        .into_iter()
+        .flat_map(|base| [0, 1].map(|slot| secrets::vault_slot_key(base, vault, slot)))
+        .collect()
+}
+
+/// Klíče, na které odkazuje platné připojení vaultu; smazat se nesmí.
+pub(super) fn live_keys(all: &SyncConnections, vault: &Path) -> Vec<String> {
+    let Some(record) = all.get(vault).filter(|record| !record.disconnected) else {
+        return Vec::new();
+    };
+    let password = record
+        .password
+        .is_none()
+        .then(|| secrets::vault_slot_key(PASSWORD, vault, record.password_slot));
+    let passphrase = (record.encrypt && record.passphrase.is_none())
+        .then(|| secrets::vault_slot_key(PASSPHRASE, vault, record.passphrase_slot));
+    password.into_iter().chain(passphrase).collect()
 }
 
 /// Vlastní ověření (na vlákně pozadí).

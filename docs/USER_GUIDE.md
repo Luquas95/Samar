@@ -397,7 +397,8 @@ otevřený:
 Chyba je pod polem, kterého se týká. Karta vaultu ukazuje, kdy připojení naposledy fungovalo: „Ověřeno“
 nebo „Poslední synchronizace“ s časem (pamatuje se i po ukončení aplikace), jinak „Uloženo, zatím
 neověřeno“. Ukazuje také, jestli je uložené heslo; dokud klíčenka neodpoví, stojí tam „Zjišťuji…“.
-Je-li klíčenka zamčená, karta to řekne a „Zkusit znovu“ požádá o její odemčení.
+Je-li klíčenka zamčená, karta to řekne a „Zkusit znovu“ požádá o její odemčení. Když se výzva
+k odemčení neukáže, odemkni klíčenku v systému, např. v aplikaci Hesla a klíče, a zkus to znovu.
 
 Další volby formuláře: **Povolit nešifrované http://** (jen pro server v důvěryhodné síti),
 **Šifrovat obsah souborů** heslem o aspoň 8 znacích (názvy souborů zůstanou vidět, všechna zařízení
@@ -413,7 +414,9 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   připojení i s hesly.
 - **Odpojení:** „Odpojit“ synchronizaci vaultu zruší a odstraní jeho uložené heslo. Na serveru ani ve
   vaultu se nic nesmaže a vault jde připojit znovu. Než klíčenka heslo smaže, karta ukazuje
-  „Odpojuji…“ a její tlačítka jsou zašedlá.
+  „Odpojuji…“ a její tlačítka jsou zašedlá. Je-li klíčenka zamčená nebo neodpoví, vault se odpojí,
+  ale karta řekne, že heslo v klíčence zůstalo, a nabídne „Smazat heslo“. Samar si to pamatuje i po
+  ukončení a heslo smaže sám, jakmile klíčenku příště úspěšně použije, třeba při novém připojení.
 - **Kde je co uložené:** připojení jsou v souboru `sync.toml` vedle globálního `config.toml`
   (`~/.config/samar/sync.toml`), nikdy ve vaultu. Hesla jsou v systémové klíčence (`secret-tool`),
   pro každý vault zvlášť. Když klíčenka není dostupná, Samar se zeptá, jestli smí heslo uložit čitelně
@@ -459,7 +462,9 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   Seznam (TOML) se ukládá tlačítkem: rozepsaný text zůstane i po přechodu na jinou stránku a při
   zavření Nastavení nebo celé aplikace, otevření jiného vaultu nebo změně „Platí pro“ se okno
   zeptá, co s ním. Hesla a tokeny jdou do systémové klíčenky; než je převezme, je pole zašedlé
-  a stojí u něj „Ukládám do klíčenky…“. Zavření aplikace na klíčenku počká, druhé zavření už ne.
+  a stojí u něj „Ukládám do klíčenky…“. Když je klíčenka nepřevezme (je zamčená nebo není
+  dostupná), Samar se zeptá: „Zkusit znovu“ (jen u zamčené), uložit čitelně do globálního
+  `config.toml`, nebo „Neukládat“. Bez souhlasu se nikam čitelně nezapíšou. Zavření aplikace na klíčenku počká, druhé zavření už ne.
 - **Hledání v Nastavení** nerozlišuje diakritiku a velikost písmen a slova hledá v libovolném
   pořadí. Najde volby (i vypnutých modulů), moduly, oddíly, karty a zkratky (ty jsou poslední), oddíly
   i podle příbuzných slov (např. „tmavý“ nebo „odebrat vault“); volba jde změnit přímo ve

@@ -3535,7 +3535,7 @@ mod tests {
     }
 
     #[test]
-    fn without_a_keyring_the_password_stays_in_config_toml_with_a_notice() {
+    fn without_a_keyring_the_password_goes_to_config_toml_only_with_consent() {
         let dir = vault_dir(&[("a.md", "A")]);
         let _tool = crate::secrets::tests::no_tool();
         let global = dir.path().join("global.toml");
@@ -3544,9 +3544,26 @@ mod tests {
             Some(crate::workspace::Workspace::open_with(dir.path(), Some(global.clone())).unwrap());
         app.load_modules();
         let _ = app.open_settings();
-        app.settings_message(SettingsMessage::Draft("sync.password", "heslo-2".into()));
-        app.settings_message(SettingsMessage::Commit("sync.password"));
-        settle(&mut app);
+        let type_it = |app: &mut Samar| {
+            app.settings_message(SettingsMessage::Draft("sync.password", "heslo-2".into()));
+            app.settings_message(SettingsMessage::Commit("sync.password"));
+            settle(app);
+            assert!(!global.exists(), "bez souhlasu se nic nezapíše");
+            assert!(matches!(
+                app.prompt,
+                Some(Prompt::PlainOption {
+                    key: "sync.password",
+                    locked: false
+                })
+            ));
+            assert!(!format!("{:?}{:?}", app.prompt, app.keyring).contains("heslo-2"));
+        };
+        type_it(&mut app);
+        let _ = app.update(Message::PromptCancel);
+        assert!(!global.exists() && app.prompt.is_none());
+        assert!(app.settings.as_ref().unwrap().drafts.is_empty());
+        type_it(&mut app);
+        let _ = app.update(Message::PromptSubmit);
         assert!(fs::read_to_string(&global).unwrap().contains("heslo-2"));
         assert!(
             app.notice

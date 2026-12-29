@@ -97,6 +97,18 @@ pub struct UiState {
     pub layouts: std::collections::BTreeMap<String, VaultLayout>,
     /// Kdy naposledy odpověděl server WebDAV, podle cesty vaultu.
     pub servers: std::collections::BTreeMap<String, ServerContact>,
+    /// Hesla, která se nepodařilo smazat ze systémové klíčenky, podle cesty vaultu.
+    pub leftovers: std::collections::BTreeMap<String, KeyringLeftover>,
+}
+
+/// Nedokončený úklid klíčenky po odpojení vaultu nebo změně jeho hesla. Hesla tu nejsou, jen
+/// názvy záznamů, které se mají smazat.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyringLeftover {
+    pub keys: Vec<String>,
+    /// Poslední pokus nevyšel, protože byla klíčenka zamčená.
+    pub locked: bool,
 }
 
 /// Poslední úspěšné spojení vaultu se serverem. Platí jen pro uloženou adresu a uživatele;
@@ -120,6 +132,7 @@ impl Default for UiState {
             zoom: 1.0,
             layouts: std::collections::BTreeMap::new(),
             servers: std::collections::BTreeMap::new(),
+            leftovers: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -200,11 +213,19 @@ mod tests {
                 synced: None,
             },
         );
+        state.leftovers.insert(
+            "/home/user/Žluťoučký vault".to_owned(),
+            KeyringLeftover {
+                keys: vec!["sync.password@00".to_owned()],
+                locked: true,
+            },
+        );
         state.save(&file).unwrap();
         let loaded = UiState::load(&file);
         assert!((loaded.zoom - 1.3).abs() < 1e-6);
         assert_eq!(loaded.layouts, state.layouts);
         assert_eq!(loaded.servers, state.servers);
+        assert_eq!(loaded.leftovers, state.leftovers);
         fs::write(&file, "zoom = \"velký\"").unwrap();
         assert_eq!(UiState::load(&file), UiState::default());
     }

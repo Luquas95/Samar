@@ -3,6 +3,7 @@
 use iced::Task;
 use iced::widget::Id;
 
+use super::keyring::PlainAnswer;
 use super::{MenuItem, Message, Prompt, Samar};
 use crate::workspace::parent_of;
 
@@ -220,6 +221,10 @@ impl Samar {
             self.save_consented(path, true);
             return self.settings_effects();
         }
+        if let Prompt::PlainOption { key, .. } = prompt {
+            self.answer_secret_option(key, PlainAnswer::Plain);
+            return self.settings_effects();
+        }
         if let Prompt::UnsavedSettings { what, next } = prompt {
             return self.save_unsaved(what, next);
         }
@@ -319,6 +324,7 @@ impl Samar {
             | Prompt::ConfirmForgetVault { .. }
             | Prompt::ConfirmDisconnect { .. }
             | Prompt::PlainPassword { .. }
+            | Prompt::PlainOption { .. }
             | Prompt::UnsavedSettings { .. } => Ok(None),
         };
         self.settle_autosave();

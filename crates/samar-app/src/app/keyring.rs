@@ -4,8 +4,9 @@
 //! tiká častěji (`sync_tick`).
 //!
 //! Tady je kontrola, jestli jsou hesla uložená (stránka Vaulty), ukládání tajných voleb
-//! z Nastavení a čekání se zavřením aplikace. Ukládání připojení a odpojení je
-//! v `sync_connections`, token Jiry v `integrations`.
+//! z Nastavení (i dotaz, když je klíčenka nepřevezme) a čekání se zavřením aplikace. Ukládání
+//! připojení a odpojení je v `sync_connections`, token Jiry v `integrations`, nedokončené mazání
+//! v `keyring_cleanup`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,10 +15,11 @@ use std::time::Duration;
 use iced::Task;
 use samar_core::settings::{Value, write_value};
 
-use super::settings::{After, Scope};
+use super::keyring_cleanup::Leftovers;
+use super::settings::{After, Scope, field_id};
 use super::sync_connections::Disconnect;
 use super::vaults::Hidden;
-use super::{Message, Samar};
+use super::{Message, Prompt, Samar};
 use crate::secrets;
 
 /// Jak často se kontroluje, jestli klíčenka odpověděla.
@@ -156,7 +158,28 @@ struct OptionSave {
     key: &'static str,
     /// `None` = heslo se maže.
     secret: Option<Hidden>,
+    /// Nový pokus z dotazu: pole po něm dostane zpátky klávesnici.
+    again: bool,
     run: Background<Result<(), String>>,
+}
+
+/// Tajná volba, kterou klíčenka nepřevzala. Bez rozhodnutí uživatele se nikam nezapíše.
+#[derive(Debug)]
+struct OptionQuestion {
+    key: &'static str,
+    secret: Hidden,
+    locked: bool,
+}
+
+/// Odpověď na dotaz, co s tajnou volbou, kterou klíčenka nepřevzala.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PlainAnswer {
+    /// Zkusit klíčenku znovu.
+    Retry,
+    /// Uložit čitelně do globálního `config.toml`.
+    Plain,
+    /// Neukládat.
+    Drop,
 }
 
 /// Rozdělaná práce s klíčenkou.
@@ -168,6 +191,11 @@ pub(crate) struct Keyring {
     /// Uživatel chce klíčenku odemknout: příští kontrola o to požádá.
     pub(super) unlock: bool,
     options: Vec<OptionSave>,
+    /// Volby, které čekají na rozhodnutí uživatele; ptá se na ně po jedné.
+    questions: Vec<OptionQuestion>,
+    /// Klíčenka právě něco vydala nebo uložila, je tedy odemčená.
+    pub(super) opened: bool,
+    pub(super) leftovers: Leftovers,
     pub(super) disconnects: Vec<Disconnect>,
     /// Zavření aplikace čeká na dokončení zápisu.
     pub(super) exit_waits: bool,
@@ -185,7 +213,10 @@ impl Samar {
 
     /// Čeká se na odpověď klíčenky?
     pub(super) fn keyring_busy(&self) -> bool {
-        self.keyring_writing() || self.keyring.check.is_some() || self.jira_token_pending()
+        self.keyring_writing()
+            || self.keyring.check.is_some()
+            || self.leftovers_cleaning()
+            || self.jira_token_pending()
     }
 
     /// Převezme, co klíčenka mezitím dokončila.
@@ -199,8 +230,17 @@ impl Samar {
         if let Some(done) = self.sync_save_poll() {
             task = self.vault_saved(done);
         }
-        for (vault, warning) in self.sync_disconnect_poll() {
-            self.vault_disconnected(&vault, warning);
+        for (vault, failed) in self.sync_disconnect_poll() {
+            self.vault_disconnected(&vault, failed);
+        }
+        self.leftovers_poll();
+        if std::mem::take(&mut self.keyring.opened) {
+            self.sweep_leftovers();
+        }
+        // Dotaz nesmí překrýt jiný dialog; ukáže se, až se ten zavře.
+        if self.secret_option_waits() && !self.overlay_open() {
+            self.show_secret_option();
+            task = Task::batch([task, self.settings_effects()]);
         }
         if self.keyring.exit_waits && !self.keyring_writing() {
             self.keyring.exit_waits = false;
@@ -250,7 +290,11 @@ impl Samar {
         let asked = keys.clone();
         let unlock = std::mem::take(&mut self.keyring.unlock);
         let run = Background::start("samar-keyring-check", move || {
-            let mut locked = !unlock && secrets::default_locked() == Some(true);
+            let mut locked = if unlock {
+                secrets::unlock().is_err_and(|error| secrets::is_locked(&error))
+            } else {
+                secrets::default_locked() == Some(true)
+            };
             asked
                 .into_iter()
                 .map(|key| {
@@ -281,6 +325,9 @@ impl Samar {
             return;
         };
         self.keyring.check = None;
+        self.keyring.opened |= found
+            .values()
+            .any(|state| matches!(state, SecretState::Saved | SecretState::Missing));
         if std::mem::take(&mut self.keyring.check_again) {
             self.check_secrets();
         } else if let Some(window) = &mut self.settings {
@@ -290,6 +337,9 @@ impl Samar {
 
     /// Co se právě děje s tajnou volbou `key` (`None` = nic).
     pub(super) fn option_saving(&self, key: &str) -> Option<&'static str> {
+        if self.keyring.questions.iter().any(|q| q.key == key) {
+            return Some("Čeká na rozhodnutí, kam hodnotu uložit…");
+        }
         let save = self.keyring.options.iter().find(|save| save.key == key)?;
         Some(if save.secret.is_some() {
             "Ukládám do klíčenky…"
@@ -305,7 +355,7 @@ impl Samar {
             if let Some(window) = &mut self.settings {
                 window.errors.insert(
                     key,
-                    "Předchozí změna se ještě ukládá do klíčenky, zkus to za chvíli.".to_owned(),
+                    "Předchozí změna ještě není uložená, zkus to za chvíli.".to_owned(),
                 );
             }
             return;
@@ -314,15 +364,11 @@ impl Samar {
             Some(Value::Text(secret)) if !secret.is_empty() => Some(secret.clone()),
             _ => None,
         };
-        let label = self
-            .schema()
-            .iter()
-            .find(|s| s.key == key)
-            .map_or(key, |s| s.label);
+        let label = self.option_label(key);
         let sent = secret.clone();
         let run = Background::start("samar-keyring-option", move || match sent {
             Some(secret) => secrets::store(key, label, &secret),
-            None => secrets::clear(key),
+            None => secrets::unlock().and_then(|()| secrets::clear(key)),
         });
         match run {
             Ok(run) => {
@@ -333,19 +379,24 @@ impl Samar {
                 self.keyring.options.push(OptionSave {
                     key,
                     secret: secret.map(Hidden),
+                    again: false,
                     run,
                 });
             }
-            Err(error) => {
-                if let Some(window) = &mut self.settings {
-                    window.errors.insert(key, error);
-                }
-            }
+            Err(error) => self.option_trouble(key, &error),
         }
     }
 
-    /// Klíčenka odpověděla na tajnou volbu: uložené heslo zmizí z globálního `config.toml`,
-    /// nepřevzaté do něj zapíše (ADR 0047). `true` = něco se dokončilo.
+    /// Název volby v Nastavení.
+    pub(crate) fn option_label(&self, key: &'static str) -> &'static str {
+        self.schema()
+            .iter()
+            .find(|setting| setting.key == key)
+            .map_or(key, |setting| setting.label)
+    }
+
+    /// Klíčenka odpověděla na tajnou volbu: uložené heslo zmizí z globálního `config.toml`, na
+    /// nepřevzaté se zeptá ([`Self::show_secret_option`]). `true` = něco se dokončilo.
     fn option_saves_poll(&mut self) -> bool {
         let mut index = 0;
         let mut done = false;
@@ -354,8 +405,11 @@ impl Samar {
                 index += 1;
                 continue;
             };
-            let OptionSave { key, secret, .. } = self.keyring.options.remove(index);
-            self.option_saved(key, secret, result);
+            let save = self.keyring.options.remove(index);
+            self.option_saved(save.key, save.secret, result);
+            if save.again {
+                self.focus_option(save.key);
+            }
             done = true;
         }
         done
@@ -368,18 +422,65 @@ impl Samar {
         result: Result<(), String>,
     ) {
         self.check_ring();
-        let (value, note) = match (&secret, result) {
-            (Some(_), Ok(())) => (None, Some("Uloženo do systémové klíčenky.".to_owned())),
-            (Some(Hidden(secret)), Err(error)) => {
-                self.cancel_exit();
-                (
-                    Some(Value::Text(secret.clone())),
-                    Some(format!("{error} Heslo je v globálním config.toml.")),
-                )
+        match (secret, result) {
+            (Some(_), Ok(())) => {
+                self.keyring.opened = true;
+                let note = "Uloženo do systémové klíčenky.".to_owned();
+                self.write_secret_option(key, None, Some(note));
             }
-            // Bez klíčenky v ní heslo není; zbývá odebrat ho ze souboru.
-            (None, _) => (None, None),
-        };
+            (Some(secret), Err(error)) => {
+                self.cancel_exit();
+                self.keyring.questions.push(OptionQuestion {
+                    key,
+                    secret,
+                    locked: secrets::is_locked(&error),
+                });
+            }
+            (None, result) => {
+                self.write_secret_option(key, None, None);
+                // Bez klíčenky v ní heslo není a stačí ho odebrat ze souboru; v zamčené zůstalo
+                // a platilo by dál.
+                if result.is_err_and(|error| secrets::is_locked(&error)) {
+                    self.cancel_exit();
+                    self.option_trouble(
+                        key,
+                        "Hodnota v klíčence zůstala, protože klíčenka je zamčená. Odemkni ji a zkus to znovu.",
+                    );
+                }
+            }
+        }
+    }
+
+    /// Dotaz na tajnou volbu skončil: pole, ze kterého vznikl, dostane zpátky klávesnici, pokud ji
+    /// mezitím nemá jiný prvek.
+    fn focus_option(&mut self, key: &'static str) {
+        if let Some(window) = &mut self.settings
+            && window.ring.at.is_none()
+        {
+            window.ring.next = Some(field_id(key));
+        }
+    }
+
+    /// Chyba u tajné volby; bez otevřeného Nastavení ve stavovém řádku.
+    fn option_trouble(&mut self, key: &'static str, text: &str) {
+        match &mut self.settings {
+            Some(window) => {
+                window.errors.insert(key, text.to_owned());
+            }
+            None => self.notice = Some(format!("{}: {text}", self.option_label(key))),
+        }
+    }
+
+    /// Zapíše tajnou volbu čitelně do globálního `config.toml`, bez hodnoty ji z něj odebere.
+    fn write_secret_option(
+        &mut self,
+        key: &'static str,
+        secret: Option<Hidden>,
+        note: Option<String>,
+    ) {
+        let value = secret
+            .as_ref()
+            .map(|Hidden(secret)| Value::Text(secret.clone()));
         let written = self
             .settings_target(&Scope::Global)
             .and_then(|file| write_value(&file, key, value.as_ref()));
@@ -396,13 +497,67 @@ impl Samar {
                     Some(window) => {
                         window.errors.insert(key, error);
                         // Heslo není nikde uložené, vrátí se do pole.
-                        if let (Some(Hidden(secret)), Some(_)) = (secret, value) {
+                        if let Some(Hidden(secret)) = secret {
                             window.drafts.insert(key, secret);
                         }
                     }
                     None => self.notice = Some(error),
                 }
             }
+        }
+    }
+
+    /// Čeká tajná volba na rozhodnutí a dotaz na ni není vidět?
+    pub(super) fn secret_option_waits(&self) -> bool {
+        !self.keyring.questions.is_empty()
+            && !matches!(self.prompt, Some(Prompt::PlainOption { .. }))
+    }
+
+    /// Zeptá se, co s tajnou volbou, kterou klíčenka nepřevzala.
+    pub(super) fn show_secret_option(&mut self) {
+        if let Some(question) = self.keyring.questions.first() {
+            let (key, locked) = (question.key, question.locked);
+            self.ask_over_settings(Prompt::PlainOption { key, locked });
+        }
+    }
+
+    /// Provede rozhodnutí uživatele o tajné volbě. Bez souhlasu s čitelným uložením se hodnota
+    /// nikam nezapíše.
+    pub(super) fn answer_secret_option(&mut self, key: &'static str, answer: PlainAnswer) {
+        self.check_ring();
+        if self.settings.is_none() {
+            self.editor.request_focus();
+        }
+        let questions = &mut self.keyring.questions;
+        let Some(index) = questions.iter().position(|q| q.key == key) else {
+            return;
+        };
+        let OptionQuestion { secret, locked, .. } = questions.remove(index);
+        if answer != PlainAnswer::Retry {
+            self.focus_option(key);
+        }
+        match answer {
+            PlainAnswer::Retry => {
+                self.save_secret_option(key, Some(&Value::Text(secret.0)));
+                if let Some(save) = self.keyring.options.iter_mut().find(|s| s.key == key) {
+                    save.again = true;
+                }
+            }
+            PlainAnswer::Plain => {
+                let note = format!(
+                    "Hodnota volby „{}“ je čitelně v globálním config.toml.",
+                    self.option_label(key)
+                );
+                self.write_secret_option(key, Some(secret), Some(note));
+            }
+            PlainAnswer::Drop if locked => self.option_trouble(
+                key,
+                "Nová hodnota není uložená: systémová klíčenka je zamčená.",
+            ),
+            PlainAnswer::Drop => self.option_trouble(
+                key,
+                "Nová hodnota není uložená: nepodařilo se ji uložit do klíčenky.",
+            ),
         }
     }
 }

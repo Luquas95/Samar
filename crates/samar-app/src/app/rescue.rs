@@ -157,6 +157,7 @@ impl Samar {
             self.prompt,
             Some(
                 Prompt::ConfirmClose
+                    | Prompt::PlainOption { .. }
                     | Prompt::UnsavedSettings {
                         next: After::Exit,
                         ..
@@ -164,6 +165,14 @@ impl Samar {
             )
         ) {
             return Task::none();
+        }
+        // Tajná volba, kterou klíčenka nepřevzala, čeká na rozhodnutí pod jiným dialogem.
+        if self.secret_option_waits() {
+            self.overlay = None;
+            self.menu = None;
+            self.editor_menu = None;
+            self.show_secret_option();
+            return self.settings_effects();
         }
         // Rozepsaná pole otevřeného Nastavení; neplatná hodnota konec aplikace nezdrží.
         self.flush_drafts(None);
