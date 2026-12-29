@@ -253,7 +253,7 @@ impl SyncConnections {
 /// Soubor bude čitelný jen pro uživatele dřív, než se do něj cokoli zapíše (`write_atomic`
 /// přebírá práva stávajícího souboru).
 #[cfg(unix)]
-fn private_file(path: &Path) -> std::io::Result<()> {
+pub(crate) fn private_file(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     match fs::OpenOptions::new()
         .write(true)
@@ -270,7 +270,7 @@ fn private_file(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn private_file(_path: &Path) -> std::io::Result<()> {
+pub(crate) fn private_file(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 

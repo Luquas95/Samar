@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use iced::Task;
-use samar_core::settings::{Value, write_value};
+use samar_core::settings::{Value, write_secret_value, write_value};
 
 use super::keyring_cleanup::Leftovers;
 use super::settings::{After, Scope, field_id};
@@ -483,7 +483,11 @@ impl Samar {
             .map(|Hidden(secret)| Value::Text(secret.clone()));
         let written = self
             .settings_target(&Scope::Global)
-            .and_then(|file| write_value(&file, key, value.as_ref()));
+            .and_then(|file| match &value {
+                // Čitelně uložené tajemství smí číst jen uživatel.
+                Some(value) => write_secret_value(&file, key, value),
+                None => write_value(&file, key, None),
+            });
         match written {
             Ok(()) => {
                 self.reload_config();

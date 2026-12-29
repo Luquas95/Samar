@@ -234,6 +234,17 @@ pub fn write_value(path: &Path, key: &str, value: Option<&Value>) -> Result<(), 
     })
 }
 
+/// Zapíše tajnou hodnotu volby `key` čitelně do souboru `path` a nejdřív souboru nastaví práva
+/// jen pro uživatele (0600), i když už existuje. Když práva nastavit nejde, nezapíše nic.
+pub fn write_secret_value(path: &Path, key: &str, value: &Value) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("{}: {}", path.display(), crate::io_message(&e));
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(failed)?;
+    }
+    crate::sync_connections::private_file(path).map_err(failed)?;
+    write_value(path, key, Some(value))
+}
+
 /// Text volby `key` (tabulka nebo pole tabulek, např. `toolbar.item`) ze souboru `path`
 /// jako samostatný TOML (`[[toolbar.item]]` …); prázdný, když v souboru není.
 pub fn read_block(path: &Path, key: &str) -> Result<String, String> {
@@ -437,6 +448,29 @@ pub fn global_config_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_secret_value_makes_an_existing_file_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "[editor]\nindent = 2\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        write_secret_value(&path, "jira.token", &Value::Text("tajné".to_owned())).unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(fs::read_to_string(&path).unwrap().contains("tajné"));
+
+        let new = dir.path().join("nový").join("config.toml");
+        write_secret_value(&new, "jira.token", &Value::Text("tajné".to_owned())).unwrap();
+        assert_eq!(
+            fs::metadata(&new).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
 
     const CHOICES: &[(&str, &str)] = &[("above", "Nad"), ("below", "Pod")];
 
