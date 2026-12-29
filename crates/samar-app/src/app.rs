@@ -499,6 +499,15 @@ pub(crate) enum Prompt {
     ConfirmDisconnect {
         path: PathBuf,
     },
+    /// Klíčenka není dostupná: smí se heslo připojení vaultu uložit čitelně do `sync.toml`?
+    PlainPassword {
+        path: PathBuf,
+    },
+    /// Rozepsané údaje v Nastavení, které by akce `next` zahodila.
+    UnsavedSettings {
+        what: settings::Unsaved,
+        next: settings::After,
+    },
     /// Hledat a nahradit ve vaultu (dotaz, náhrada, volby).
     VaultReplace(vault_replace::VaultReplace),
 }
@@ -1187,6 +1196,9 @@ impl Samar {
                 return Task::perform(pick_folder(), Message::VaultPicked);
             }
             Message::VaultPicked(Some(path)) | Message::OpenVault(path) => {
+                if self.ask_unsaved(settings::After::Open(path.clone())) {
+                    return self.settings_effects();
+                }
                 let task = self.open_vault(&path);
                 self.vaults_open_result(&path);
                 return task;
@@ -1259,6 +1271,8 @@ impl Samar {
                 if let Some(prompt) = self.prompt.take() {
                     if let Prompt::ConfirmSync { deletes, .. } = prompt {
                         self.sync_decline(deletes);
+                    } else if let Prompt::PlainPassword { path } = &prompt {
+                        self.decline_plain_password(path);
                     }
                     // Pod dialogem může být Nastavení (vypnutí modulu): klávesy pak patří jemu.
                     // Dialog otevřený ze stromu (F2, Delete) vrací klávesnici stromu.
@@ -1267,6 +1281,7 @@ impl Samar {
                     }
                 }
                 self.prompt_input.clear();
+                return self.settings_effects();
             }
             Message::SetIcon(path, icon) => self.set_style(&path, Some(icon), None),
             Message::SetColor(path, color) => self.set_style(&path, None, Some(color)),
@@ -1407,6 +1422,8 @@ impl Samar {
                     self.save();
                 }
                 self.rescue_tick();
+                // Skončilo ověření nebo uložení připojení: posun k chybě a klávesnice do pole.
+                return self.settings_effects();
             }
             Message::KeyPressed {
                 key,
@@ -1497,6 +1514,8 @@ impl Samar {
                 }
             }
             Message::Noop => {}
+            // Pod otevřeným Nastavením se psát nedá.
+            Message::Focus(_) if self.settings.is_some() && !self.overlay_open() => {}
             Message::Focus(id) => return iced::widget::operation::focus(id),
             Message::CompletionMove(delta) => self.move_completion(delta),
             Message::CompletionAccept => self.accept_completion(None),
@@ -1881,11 +1900,20 @@ impl Samar {
                                 | Prompt::ConfirmModuleOff { .. }
                                 | Prompt::ConfirmForgetVault { .. }
                                 | Prompt::ConfirmDisconnect { .. }
+                                | Prompt::UnsavedSettings { .. }
                                 | Prompt::Rescue { .. }
                         )
                     ) =>
             {
                 Some(Message::PromptSubmit)
+            }
+            // Čitelné uložení hesla chce klik, Enter ho odmítne.
+            Key::Named(Named::Enter)
+                if !handled
+                    && self.overlay.is_none()
+                    && matches!(self.prompt, Some(Prompt::PlainPassword { .. })) =>
+            {
+                Some(Message::PromptCancel)
             }
             // Šipky v Nastavení přepínají oddíly navigace (#306).
             Key::Named(Named::ArrowUp) if !handled && self.settings_navigable() => Some(
@@ -1956,7 +1984,14 @@ impl Samar {
                     ));
             !(edits && self.editor.is_suspended())
         });
-        message.map_or_else(Task::none, |message| self.update(message))
+        let task = message.map_or_else(Task::none, |message| self.update(message));
+        // Zkratka mohla dát klávesnici poli pod Nastavením (třeba hledání v poznámce).
+        if self.settings.is_some() && !self.overlay_open() {
+            return task.chain(iced::advanced::widget::operate(
+                settings::DialogFocus::keep(),
+            ));
+        }
+        task
     }
 
     fn toggle_bookmark(&mut self, path: &str) {

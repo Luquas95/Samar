@@ -219,6 +219,65 @@ pub fn field(
     }
 }
 
+/// Vstupní pole s chybnou hodnotou: rámeček barvy `error`.
+pub fn invalid_field(
+    theme: &samar_theme::Theme,
+    status: iced::widget::text_input::Status,
+) -> iced::widget::text_input::Style {
+    let mut style = field(theme, status);
+    style.border.color = color(theme.colors.error);
+    style
+}
+
+/// Rozbalovací nabídka: stejné pozadí, rámeček a zaoblení jako [`field`].
+pub fn select(
+    theme: &samar_theme::Theme,
+    status: iced::widget::pick_list::Status,
+) -> iced::widget::pick_list::Style {
+    use iced::widget::pick_list::Status;
+    let c = &theme.colors;
+    let border = match status {
+        Status::Opened { .. } => color(c.accent),
+        Status::Hovered => color(c.muted),
+        Status::Active => color(c.border),
+    };
+    iced::widget::pick_list::Style {
+        text_color: color(c.fg),
+        placeholder_color: color(c.muted),
+        handle_color: color(c.muted),
+        background: color(c.bg).into(),
+        border: Border {
+            color: border,
+            width: 1.0,
+            radius: RADIUS_CONTROL.into(),
+        },
+    }
+}
+
+/// Seznam rozbalovací nabídky; vybraná položka má plochu výběru jako v navigaci.
+pub fn select_menu(theme: &samar_theme::Theme) -> iced::widget::overlay::menu::Style {
+    let c = &theme.colors;
+    iced::widget::overlay::menu::Style {
+        background: color(c.surface).into(),
+        border: Border {
+            color: color(c.border),
+            width: 1.0,
+            radius: RADIUS_CONTROL.into(),
+        },
+        text_color: color(c.fg),
+        selected_text_color: color(c.heading),
+        selected_background: color(c.selection).into(),
+        shadow: iced::Shadow {
+            color: Color {
+                a: 0.3,
+                ..Color::BLACK
+            },
+            offset: iced::Vector::new(0.0, 4.0),
+            blur_radius: 12.0,
+        },
+    }
+}
+
 /// Dělicí lišty mezi panely: při najetí a tažení svítí `accent`.
 pub fn splits(theme: &samar_theme::Theme) -> pane_grid::Style {
     let accent = color(theme.colors.accent);
@@ -271,12 +330,19 @@ pub fn small_size(size: f32) -> f32 {
 /// barvou `accent`, aby bylo jasné, co Enter udělá (UX-04, UX-17).
 pub fn primary_button(theme: &samar_theme::Theme, status: button::Status) -> button::Style {
     let mut style = flat_button(theme, true, status);
+    let disabled = status == button::Status::Disabled;
     style.border = Border {
-        color: color(theme.colors.accent),
+        color: color(if disabled {
+            theme.colors.border
+        } else {
+            theme.colors.accent
+        }),
         width: 1.0,
         radius: RADIUS_CONTROL.into(),
     };
-    style.shadow = glow(theme, 1.0);
+    if !disabled {
+        style.shadow = glow(theme, 1.0);
+    }
     style
 }
 

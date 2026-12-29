@@ -102,7 +102,7 @@ pub fn request(
         .next()
         .ok_or_else(|| format!("Server „{}“ nemá adresu.", target.host))?;
     let tcp = TcpStream::connect_timeout(&address, timeout)
-        .map_err(|e| format!("Spojení se serverem se nezdařilo: {e}"))?;
+        .map_err(|e| format!("Server neodpovídá: {e}"))?;
     tcp.set_read_timeout(Some(timeout))
         .map_err(|e| e.to_string())?;
     tcp.set_write_timeout(Some(timeout))
@@ -137,7 +137,7 @@ pub fn request(
             Ok(()) => Ok(()),
             // Server zavřel TLS bez close_notify: data už přišla.
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(()),
-            Err(e) => Err(format!("Čtení odpovědi se nezdařilo: {e}")),
+            Err(e) => Err(format!("Odpověď nejde přečíst: {e}")),
         }
     };
     if target.https {

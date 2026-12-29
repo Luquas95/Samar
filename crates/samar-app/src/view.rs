@@ -592,6 +592,62 @@ impl Samar {
                     .align_y(iced::Alignment::Center),
                 );
             }
+            Prompt::PlainPassword { .. } => {
+                body = body.push(self.label("Uložit heslo čitelně do souboru?", colors.heading));
+                body = body.push(self.label(
+                    "Systémová klíčenka není dostupná. Heslo jde uložit jen čitelně do souboru \
+                     sync.toml ve složce s nastavením aplikace (ne do vaultu); přečte ho každý, \
+                     kdo se k souboru dostane. Až klíčenka bude dostupná, heslo se do ní přesune.",
+                    colors.warning,
+                ));
+                body = body.push(
+                    row![
+                        self.vault_button(
+                            "Neukládat (Enter)",
+                            "Vrátit se k formuláři; nic se neuloží".to_owned(),
+                            true,
+                            Some(Message::PromptCancel),
+                        ),
+                        self.vault_button(
+                            "Uložit čitelně",
+                            "Uložit připojení i s čitelným heslem do sync.toml".to_owned(),
+                            false,
+                            Some(Message::PromptSubmit),
+                        ),
+                    ]
+                    .spacing(12)
+                    .align_y(iced::Alignment::Center),
+                );
+            }
+            Prompt::UnsavedSettings { what, .. } => {
+                let (title, detail) = what.question();
+                body = body.push(self.label(title, colors.heading));
+                body = body.push(self.label(detail, colors.muted));
+                body = body.push(
+                    row![
+                        self.vault_button(
+                            "Uložit (Enter)",
+                            "Uložit změny a pokračovat".to_owned(),
+                            true,
+                            Some(Message::PromptSubmit),
+                        ),
+                        self.vault_button(
+                            "Zahodit",
+                            "Zahodit neuložené změny a pokračovat".to_owned(),
+                            false,
+                            Some(what.discard()),
+                        ),
+                        self.vault_button(
+                            "Zpět k úpravám",
+                            "Nechat údaje rozepsané (Esc)".to_owned(),
+                            false,
+                            Some(Message::PromptCancel),
+                        ),
+                    ]
+                    .spacing(12)
+                    .align_y(iced::Alignment::Center),
+                );
+            }
             Prompt::ConfirmForgetVault { .. } | Prompt::ConfirmDisconnect { .. } => {
                 if let Some((question, detail, confirm)) = Self::vault_question(prompt) {
                     body = body.push(self.label(question, colors.fg));
@@ -659,6 +715,10 @@ impl Samar {
             body = body.push(self.label(notice.clone(), colors.warning));
         }
         let width = (self.mobile.window.width - 32.0).clamp(240.0, 420.0);
+        // Dotaz na neuložené údaje dobíhá i po zavření Nastavení, místo proto nemění.
+        if self.settings.is_some() || matches!(prompt, Prompt::UnsavedSettings { .. }) {
+            return self.modal_over_settings(body, width, Message::PromptCancel);
+        }
         self.modal(body, width, Message::PromptCancel)
     }
 

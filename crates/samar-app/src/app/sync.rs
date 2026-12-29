@@ -5,6 +5,7 @@
 //! z `config.toml` vaultu se ignoruje, takže cizí vault nemůže posílat soubory na vlastní server
 //! (ADR 0038). Vlastní synchronizace je v crate `samar-sync`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,7 +16,9 @@ use samar_sync::engine::{self, Options, Report};
 use samar_sync::plan::Action;
 use samar_sync::webdav::WebDav;
 
-use super::sync_connections::{Connection, Effective, NOT_CONNECTED, TestRun};
+use super::sync_connections::{
+    Connection, Effective, NOT_CONNECTED, SaveRun, SyncForm, TestRun, Verified,
+};
 use super::{Prompt, Samar, modules};
 
 /// Výsledek běhu: byl nanečisto, spustil ho uživatel, a co udělal.
@@ -55,6 +58,20 @@ pub(crate) struct SyncState {
     interval: u32,
     /// Poslední ověření připojení (nemusí být k otevřenému vaultu).
     pub(super) test: Option<TestRun>,
+    /// Připojení, které se právě ukládá.
+    pub(super) save: Option<SaveRun>,
+    /// Připojení ověřená v tomto běhu aplikace (podle skutečné cesty vaultu).
+    pub(super) verified: HashMap<PathBuf, Verified>,
+    /// Připojení, které čeká na souhlas s čitelným heslem v `sync.toml`.
+    pub(super) consent: Option<Consent>,
+}
+
+/// Neuložené připojení: klíčenka heslo nepřevzala.
+#[derive(Debug)]
+pub(super) struct Consent {
+    pub form: SyncForm,
+    /// Technický důvod z klíčenky.
+    pub detail: String,
 }
 
 /// Údaje jednoho běhu, přečtené v hlavním vlákně.
@@ -243,6 +260,9 @@ impl Samar {
             self.sync = SyncState {
                 running: self.sync.running.take(),
                 test: self.sync.test.take(),
+                save: self.sync.save.take(),
+                verified: std::mem::take(&mut self.sync.verified),
+                consent: self.sync.consent.take(),
                 ..SyncState::default()
             };
             // Dialog s plánem starého připojení by potvrdil běh s novým.
@@ -262,7 +282,7 @@ impl Samar {
     /// Má aplikace tikat kvůli synchronizaci? Během běhu často (výsledek se ukáže hned), s nastaveným
     /// intervalem řídce, aby synchronizace běžela i v nečinnosti (#145).
     pub(super) fn sync_tick(&self) -> Option<Duration> {
-        if self.sync_running() || self.sync_testing() {
+        if self.sync_running() || self.sync_testing() || self.sync_saving() {
             return Some(RUNNING_POLL);
         }
         (self.module_on(modules::SYNC) && self.sync.interval > 0).then_some(IDLE_POLL)
@@ -308,6 +328,13 @@ impl Samar {
         if let Some(run) = &self.sync.running {
             if manual && Some(&run.root) != self.sync.root.as_ref() {
                 self.inform("Ještě dobíhá synchronizace předchozího vaultu, zkus to za chvíli.");
+            }
+            return;
+        }
+        // Připojení se právě mění; běh by použil napůl uložené údaje.
+        if self.sync_saving() {
+            if manual {
+                self.inform("Ještě se ukládá připojení, zkus to za chvíli.");
             }
             return;
         }
@@ -378,7 +405,12 @@ impl Samar {
 
     /// Přečte výsledek dokončeného běhu a podle intervalu spustí další.
     pub(super) fn sync_poll(&mut self, now: Instant) {
-        self.sync_test_poll();
+        if self.sync_test_poll() {
+            self.vault_tested();
+        }
+        if let Some(done) = self.sync_save_poll() {
+            self.vault_saved(done);
+        }
         if let Some(run) = &self.sync.running {
             let current = Some(&run.root) == self.sync.root.as_ref()
                 && Some(&run.url) == self.sync.url.as_ref();

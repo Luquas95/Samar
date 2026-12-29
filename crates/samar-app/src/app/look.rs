@@ -462,7 +462,7 @@ impl Samar {
     fn open_section(&mut self, section: Section) -> Task<Message> {
         // Sekce je pod Nastavením, takže se zavře; neplatná hodnota v něm ho nechá otevřené.
         if section != Section::Modules && !self.close_settings() {
-            return Task::none();
+            return self.settings_effects();
         }
         // Ikona Hledat otevřené hledání v panelu zavře a vrátí strom.
         if section == Section::Search && self.side_search_open() {

@@ -284,21 +284,7 @@ impl Samar {
         width: f32,
         dismiss: Message,
     ) -> Element<'a, Message> {
-        let colors = &self.theme.colors;
-        let border = style::color(colors.border);
-        let background = style::color(colors.bg);
-        let panel = container(body)
-            .padding(14)
-            .width(Length::Fixed(width))
-            .style(move |_| container::Style {
-                background: Some(iced::Background::Color(background)),
-                border: iced::Border {
-                    color: border,
-                    width: 1.0,
-                    radius: 0.0.into(),
-                },
-                ..container::Style::default()
-            });
+        let panel = self.modal_panel(body, width);
         mouse_area(
             container(mouse_area(panel).on_press(Message::Noop))
                 .width(Length::Fill)
@@ -308,6 +294,38 @@ impl Samar {
         )
         .on_press(dismiss)
         .into()
+    }
+
+    /// Dialog uprostřed otevřeného Nastavení, které pod ním ztmavne. Kliky ani ukazatel k němu
+    /// neprojdou, klik vedle pošle `dismiss`.
+    pub(crate) fn modal_over_settings<'a>(
+        &self,
+        body: Column<'a, Message>,
+        width: f32,
+        dismiss: Message,
+    ) -> Element<'a, Message> {
+        let panel = mouse_area(self.modal_panel(body, width)).on_press(Message::Noop);
+        mouse_area(
+            container(panel)
+                .center(Length::Fill)
+                .style(|_| style::scrim()),
+        )
+        .on_press(dismiss)
+        .interaction(iced::mouse::Interaction::Idle)
+        .into()
+    }
+
+    /// Plocha dialogu, stejná jako u Nastavení.
+    fn modal_panel<'a>(
+        &self,
+        body: Column<'a, Message>,
+        width: f32,
+    ) -> container::Container<'a, Message> {
+        let theme = self.theme.clone();
+        container(body)
+            .padding(16)
+            .width(Length::Fixed(width))
+            .style(move |_| style::dialog(&theme))
     }
 
     pub(crate) fn meta_edit_view<'a>(&'a self, dialog: &'a MetaEdit) -> Element<'a, Message> {

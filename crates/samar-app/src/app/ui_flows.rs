@@ -264,7 +264,7 @@ fn palette_search_and_a_setting_written_to_config() {
 
     // Navigace je vidět i se skrytým levým panelem.
     assert!(!app.side_panel_shown(super::Area::LeftPanel));
-    assert!(shows(&app, "Soubory a vault"));
+    assert!(shows(&app, "Soubory a odkazy"));
 
     // Klik na název modulu rozbalí jeho volby; přepínač volby (vpravo v jejím řádku) se zapíše
     // do konfigurace vaultu.
@@ -866,7 +866,7 @@ fn the_live_preview_yields_to_options_in_a_narrow_window() {
             "náhled v okně {size:?}"
         );
         // Názvy voleb ani nadpis se neořízly: jsou celé uvnitř okna.
-        for label in ["Vzhled", "Velikost písma", "Barevné tagy", "Téma"] {
+        for label in ["Vzhled", "Velikost písma", "Barevné tagy", "Motiv"] {
             let target = ui
                 .find(text(label))
                 .unwrap_or_else(|error| panic!("{label:?} v okně {size:?} není: {error:?}"));
@@ -1439,6 +1439,27 @@ impl Vaults {
         }
     }
 
+    /// Uloží formulář a dočká se klíčenky.
+    fn save(&mut self) {
+        self.send(super::vaults::VaultsMessage::Save);
+        self.settle();
+    }
+
+    /// Dočká se konce ukládání na pozadí.
+    fn settle(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.app.sync_saving() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            let _ = self.app.update(Message::Tick(Instant::now()));
+        }
+        assert!(!self.app.sync_saving(), "ukládání neskončilo");
+    }
+
+    fn form_open(&self) -> bool {
+        let window = self.app.settings.as_ref();
+        window.is_some_and(|window| window.vaults.form.is_some())
+    }
+
     fn connections(&self) -> String {
         fs::read_to_string(self.dir.path().join("config/sync.toml")).unwrap_or_default()
     }
@@ -1540,6 +1561,15 @@ fn a_vault_is_connected_edited_and_disconnected_in_its_card() {
     page.send(VaultsMessage::Edit(FormEdit::Encrypt(false)));
     page.send(VaultsMessage::Edit(FormEdit::IntervalStep(10)));
     page.send(VaultsMessage::Save);
+    // Klíčenka se ptá na pozadí, formulář zatím čeká.
+    assert!(shows(&page.app, "Čekám na klíčenku…"));
+    page.send(VaultsMessage::Edit(FormEdit::Url(
+        "https://jiny.example.com".into(),
+    )));
+    page.send(VaultsMessage::Cancel);
+    page.settle();
+    assert!(shows(&page.app, "Připojení uloženo."));
+    assert!(shows(&page.app, "Uloženo, zatím neověřeno"));
     let status = format!("WebDAV: {DAV} · uživatel user");
     assert!(shows(&page.app, &status) && !shows(&page.app, "Adresa WebDAV"));
     let written = page.connections();
@@ -1549,7 +1579,7 @@ fn a_vault_is_connected_edited_and_disconnected_in_its_card() {
     // Úprava bez zadání hesla nechá uložené.
     click(&mut page.app, "Upravit připojení");
     page.send(VaultsMessage::Edit(FormEdit::Interval("30".into())));
-    page.send(VaultsMessage::Save);
+    page.save();
     assert!(page.connections().contains("interval = 30"));
     let key = crate::secrets::vault_key("sync.password", &vault);
     let saved = crate::secrets::lookup(&key).unwrap();
@@ -1585,7 +1615,10 @@ fn an_invalid_connection_shows_an_error_and_writes_nothing() {
     // Ověření neplatné adresy se na server nedostane.
     page.fill("http://dav.example.com/a", "tajne-heslo");
     click(&mut page.app, "Ověřit připojení");
-    let refused = super::sync_connections::SyncTestOutcome::HttpRefused.message();
+    let refused = super::sync_connections::SyncTestOutcome::HttpRefused
+        .verdict()
+        .unwrap_err()
+        .text;
     assert!(shows(&page.app, &refused));
     page.fill("", "tajne-heslo");
     assert!(!shows(&page.app, &refused));
@@ -1601,7 +1634,6 @@ fn escape_closes_the_connection_form_before_settings() {
     let mut page = Vaults::new("");
     let vault = page.vault("otevreny");
     page.send(VaultsMessage::Connect(vault));
-    page.fill(DAV, "tajne-heslo");
     assert!(!page.app.settings_navigable(), "šipky patří formuláři");
     press(&mut page.app, ESCAPE, false, true);
     let window = page.app.settings.as_ref().unwrap();
@@ -1619,13 +1651,180 @@ fn the_shared_connection_is_taken_over_from_the_card() {
     let mut page = Vaults::new(&format!(
         "[sync]\nurl = \"{DAV}\"\nuser = \"user\"\npassword = \"tajne-heslo\"\n"
     ));
-    let label = format!("Použít společné připojení ({DAV})");
-    assert!(shows(&page.app, &label));
-    click(&mut page.app, &label);
+    // Druhý vault ho nabízí také; první v okně je otevřený.
+    click(&mut page.app, "Použít společné připojení");
+    page.settle();
     assert!(shows(&page.app, &format!("WebDAV: {DAV} · uživatel user")));
     // Tutéž složku na serveru druhý vault nedostane: údaje se otevřou k opravě.
     let other = page.vault("druhy");
     page.send(VaultsMessage::UseShared(other));
     assert!(shows(&page.app, "Adresa WebDAV"));
     assert!(!page.connections().contains("druhy"));
+}
+
+/// Které pole má klávesnici: jeho id, `Some(None)` = pole bez id.
+#[cfg(unix)]
+fn focused(live: &mut Live, app: &Samar) -> Vec<Option<iced::widget::Id>> {
+    use std::sync::{Arc, Mutex};
+    struct Focused(Arc<Mutex<Vec<Option<iced::widget::Id>>>>);
+    impl Operation<()> for Focused {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
+            operate(self);
+        }
+        fn focusable(
+            &mut self,
+            id: Option<&iced::widget::Id>,
+            _bounds: iced::Rectangle,
+            state: &mut dyn iced::advanced::widget::operation::Focusable,
+        ) {
+            if state.is_focused() {
+                self.0.lock().unwrap().push(id.cloned());
+            }
+        }
+    }
+    let found = Arc::new(Mutex::new(Vec::new()));
+    live.operate(app, Focused(Arc::clone(&found)));
+    let found = found.lock().unwrap();
+    found.clone()
+}
+
+#[cfg(unix)]
+#[test]
+fn tab_circles_only_inside_the_settings_dialog() {
+    use super::settings::{DialogFocus, field_id, search_id};
+    use iced::advanced::widget::operation::focusable::focus;
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    page.send(super::vaults::VaultsMessage::Connect(vault));
+    let fields = [
+        search_id(),
+        field_id("vaults.url"),
+        field_id("vaults.user"),
+        field_id("vaults.password"),
+        field_id("vaults.interval"),
+    ];
+    let mut live = Live::new();
+    live.operate(&page.app, focus::<()>(search_id()));
+    // Dvě kola dopředu: za posledním polem je zase první.
+    for step in 1..=2 * fields.len() {
+        live.operate(&page.app, DialogFocus::step(false));
+        let expected = &fields[step % fields.len()];
+        assert_eq!(focused(&mut live, &page.app), [Some(expected.clone())]);
+    }
+    // A zpátky z prvního na poslední.
+    live.operate(&page.app, DialogFocus::step(true));
+    assert_eq!(focused(&mut live, &page.app), [Some(fields[4].clone())]);
+    // Pole pod dialogem klávesnici ztratí, pole dialogu ne.
+    let filter = super::sidebar::tree_filter_id();
+    live.operate(&page.app, focus::<()>(filter.clone()));
+    assert_eq!(focused(&mut live, &page.app), [Some(filter)]);
+    live.operate(&page.app, DialogFocus::keep());
+    assert!(focused(&mut live, &page.app).is_empty());
+    live.operate(&page.app, DialogFocus::step(false));
+    live.operate(&page.app, DialogFocus::keep());
+    assert_eq!(focused(&mut live, &page.app), [Some(search_id())]);
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_settings_asks_about_an_unsaved_connection() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault.clone()));
+    // Nezměněný formulář se neptá.
+    press(&mut page.app, comma(), true, false);
+    assert!(page.app.settings.is_none() && page.app.prompt.is_none());
+    press(&mut page.app, comma(), true, false);
+    page.send(VaultsMessage::Connect(vault));
+    page.fill(DAV, "tajne-heslo");
+    // Z jiné stránky se vrátí k formuláři.
+    let _ = page
+        .app
+        .update(Message::Settings(SettingsMessage::Section("editor")));
+    press(&mut page.app, comma(), true, false);
+    assert!(shows(&page.app, "Připojení není uložené"));
+    assert!(shows(&page.app, "Adresa WebDAV"));
+    assert!(!format!("{:?}", page.app.prompt).contains("tajne-heslo"));
+    click(&mut page.app, "Zpět k úpravám");
+    assert!(page.form_open() && page.app.prompt.is_none());
+    // Esc zavírá jen formulář, zeptá se také.
+    press(&mut page.app, ESCAPE, false, false);
+    click(&mut page.app, "Zahodit");
+    assert!(!page.form_open() && page.app.settings.is_some());
+    assert_eq!(page.connections(), "");
+    // Uložit: Nastavení se zavře, až klíčenka odpoví.
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault));
+    page.fill("ftp://dav.example.com", "tajne-heslo");
+    press(&mut page.app, comma(), true, false);
+    click(&mut page.app, "Uložit (Enter)");
+    assert!(page.form_open(), "neplatná adresa zavření zastaví");
+    assert!(shows(&page.app, "Adresa musí začínat https://."));
+    page.fill(DAV, "tajne-heslo");
+    press(&mut page.app, comma(), true, false);
+    click(&mut page.app, "Uložit (Enter)");
+    assert!(page.app.settings.is_some());
+    page.settle();
+    assert!(page.app.settings.is_none());
+    assert!(page.connections().contains(DAV));
+}
+
+#[cfg(unix)]
+#[test]
+fn without_a_keyring_a_readable_password_needs_consent() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    *crate::secrets::TEST_TOOL.lock().unwrap() = None;
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault));
+    page.fill(DAV, "tajne-heslo");
+    page.save();
+    assert!(shows(&page.app, "Uložit heslo čitelně do souboru?"));
+    // Enter čitelné uložení odmítne, formulář zůstane i s chybou.
+    let enter = iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter);
+    press(&mut page.app, enter, false, false);
+    assert!(page.form_open() && page.app.prompt.is_none());
+    assert!(shows(
+        &page.app,
+        "Připojení není uložené: heslo se nepodařilo uložit do klíčenky."
+    ));
+    assert_eq!(page.connections(), "");
+    page.save();
+    click(&mut page.app, "Uložit čitelně");
+    page.settle();
+    assert!(!page.form_open());
+    assert!(page.connections().contains("tajne-heslo"));
+}
+
+#[cfg(unix)]
+#[test]
+fn dialogs_over_settings_are_in_the_middle() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    let other = page.vault("druhy");
+    page.send(VaultsMessage::Forget(other));
+    let mut live = Live::new();
+    let question = live
+        .visible(&page.app, "Odebrat vault „druhy“ ze seznamu?")
+        .expect("dotaz");
+    let confirm = live
+        .visible(&page.app, "Odebrat (Enter)")
+        .expect("tlačítko");
+    let middle = (question.y + confirm.y + confirm.height) / 2.0;
+    assert!((middle - WINDOW.height / 2.0).abs() < 40.0, "{middle}");
+}
+
+#[test]
+fn the_shared_view_explains_that_the_theme_belongs_to_a_vault() {
+    let (dir, mut app) = settings_in("appearance");
+    let note = "Vzhled má každý vault vlastní. Vyber vault v „Platí pro“.";
+    assert!(!shows(&app, note) && !shows(&app, "každý vault zvlášť"));
+    let _ = app.update(Message::Settings(SettingsMessage::Scope(
+        super::settings::Scope::Global,
+    )));
+    assert!(shows(&app, note) && !shows(&app, "každý vault zvlášť"));
+    // Klik na jiný motiv nic neudělá.
+    click(&mut app, "Dark");
+    assert!(!dir.path().join(".samar/theme.toml").exists());
 }

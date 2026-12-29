@@ -6,7 +6,7 @@
 //! které se s ním už synchronizovaly.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use samar_core::settings::{Layers, Value, read_table, write_value};
 use samar_core::sync_connections::{
@@ -82,6 +82,59 @@ impl From<&SyncConnectionInfo> for SyncForm {
     }
 }
 
+/// Pole formuláře, kterého se chyba týká.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FormField {
+    Url,
+    User,
+    Password,
+    Passphrase,
+    Interval,
+}
+
+/// Chyba připojení: co ukázat, u kterého pole (`None` = týká se celého připojení) a technický
+/// detail pro bublinu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FormError {
+    pub field: Option<FormField>,
+    pub text: String,
+    pub detail: Option<String>,
+}
+
+impl FormError {
+    pub(super) fn at(field: FormField, text: impl Into<String>) -> Self {
+        Self {
+            field: Some(field),
+            text: text.into(),
+            detail: None,
+        }
+    }
+}
+
+impl From<String> for FormError {
+    fn from(text: String) -> Self {
+        Self {
+            field: None,
+            text,
+            detail: None,
+        }
+    }
+}
+
+/// Proč se připojení neuložilo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum SaveError {
+    Form(FormError),
+    /// Klíčenka heslo nepřevzala (technický důvod). Bez souhlasu se nikam jinam nezapíše.
+    NoKeyring(String),
+}
+
+impl From<FormError> for SaveError {
+    fn from(error: FormError) -> Self {
+        Self::Form(error)
+    }
+}
+
 /// Co se o připojení ukazuje; hesla tu nejsou, jen jestli jsou uložená.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SyncConnectionInfo {
@@ -118,20 +171,25 @@ pub(crate) enum SyncTestOutcome {
     /// Adresa `http://` bez povolení nešifrovaného spojení; nic se neposlalo.
     HttpRefused,
     /// Jiný problém (neplatná adresa, chybějící heslo, server bez WebDAV).
-    Failed(String),
+    Failed(FormError),
 }
 
 impl SyncTestOutcome {
-    pub fn message(&self) -> String {
+    /// Dobrá zpráva, nebo chyba k zobrazení.
+    pub fn verdict(&self) -> Result<&'static str, FormError> {
         match self {
-            Self::Ok => "Připojení funguje.".to_owned(),
-            Self::BadLogin => "Server odmítl uživatele nebo heslo.".to_owned(),
-            Self::MissingFolder => {
-                "Přihlášení funguje, ale složka na serveru zatím není. Založí ji první synchronizace."
-                    .to_owned()
-            }
-            Self::Unreachable(error) | Self::Failed(error) => error.clone(),
-            Self::HttpRefused => HTTP_REFUSED.to_owned(),
+            Self::Ok => Ok("Připojení funguje."),
+            Self::MissingFolder => Ok(
+                "Přihlášení funguje, ale složka na serveru zatím není. Založí ji první synchronizace.",
+            ),
+            Self::BadLogin => Err("Server odmítl uživatele nebo heslo.".to_owned().into()),
+            Self::Unreachable(error) => Err(FormError {
+                field: None,
+                text: "Server neodpovídá. Zkontroluj adresu a připojení k síti.".to_owned(),
+                detail: Some(error.clone()),
+            }),
+            Self::HttpRefused => Err(FormError::at(FormField::Url, HTTP_REFUSED)),
+            Self::Failed(error) => Err(error.clone()),
         }
     }
 }
@@ -148,8 +206,186 @@ pub(crate) enum SyncTestState {
 #[derive(Debug)]
 pub(super) struct TestRun {
     vault: PathBuf,
+    login: Login,
+    /// Zkoušelo se heslo napsané ve formuláři (`None` = uložené).
+    typed: Option<Typed>,
     state: SyncTestState,
     slot: Arc<Mutex<Option<SyncTestOutcome>>>,
+}
+
+/// Adresa a uživatel, pro které výsledek ověření platí.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Login {
+    url: String,
+    user: String,
+}
+
+/// Heslo z formuláře; v ladicím výstupu není.
+#[derive(Clone, PartialEq, Eq)]
+struct Typed(String);
+
+impl std::fmt::Debug for Typed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Typed")
+    }
+}
+
+/// Úspěšné ověření uloženého připojení. Drží se jen v paměti, do ukončení aplikace.
+#[derive(Debug)]
+pub(super) struct Verified {
+    login: Login,
+    at: String,
+}
+
+/// Ukládání připojení na pozadí: klíčenka může čekat na odemčení.
+#[derive(Debug)]
+pub(super) struct SaveRun {
+    vault: PathBuf,
+    form: SyncForm,
+    target: SaveTarget,
+    slot: Arc<Mutex<Option<Result<SyncConnection, SaveError>>>>,
+}
+
+/// Kam se připojení po uložení hesel zapíše.
+#[derive(Debug, Clone)]
+struct SaveTarget {
+    file: PathBuf,
+    /// Vault už vlastní připojení měl.
+    had_own: bool,
+}
+
+/// Dokončené ukládání: `Ok` nese potvrzení pro uživatele.
+#[derive(Debug)]
+pub(super) struct SaveDone {
+    pub vault: PathBuf,
+    pub form: SyncForm,
+    pub result: Result<String, SaveError>,
+}
+
+/// Odkud se vezme heslo, které se ukládá.
+enum Source {
+    Typed(String),
+    Saved(Secret),
+}
+
+impl Source {
+    /// Heslo z formuláře, jinak uložené; `None`, když není ani jedno.
+    fn of(typed: &Option<String>, saved: Option<Secret>) -> Option<Self> {
+        filled(typed)
+            .cloned()
+            .map(Self::Typed)
+            .or(saved.map(Self::Saved))
+    }
+
+    fn read(&self, field: FormField, ask: &str) -> Result<String, FormError> {
+        match self {
+            Self::Typed(text) => Ok(text.clone()),
+            Self::Saved(secret) => match secret.peek() {
+                Ok(Some(text)) => Ok(text),
+                Ok(None) => Err(FormError::at(field, ask)),
+                Err(detail) => Err(FormError {
+                    field: Some(field),
+                    text: format!("{ask} Uložené se z klíčenky nepodařilo přečíst."),
+                    detail: Some(detail),
+                }),
+            },
+        }
+    }
+
+    /// Je heslo už teď čitelně v `sync.toml`? Pak s tím uživatel souhlasil.
+    fn already_plain(&self) -> bool {
+        matches!(
+            self,
+            Self::Saved(Secret::Plain {
+                place: Place::Connections { .. },
+                ..
+            })
+        )
+    }
+}
+
+/// Zkontrolované připojení připravené k uložení (hesla ještě v klíčence nejsou).
+struct SavePlan {
+    record: SyncConnection,
+    target: SaveTarget,
+    password: Source,
+    passphrase: Option<Source>,
+    /// Uživatel souhlasil s čitelným heslem v `sync.toml`.
+    plain: bool,
+}
+
+const ASK_PASSWORD: &str = "Zadej heslo.";
+const ASK_PASSPHRASE: &str = "Zadej heslo k šifrování.";
+
+impl SavePlan {
+    /// Uloží hesla do klíčenky a vrátí záznam k zápisu. Může čekat na odemčení klíčenky, takže
+    /// v aplikaci běží na pozadí.
+    fn store_secrets(self) -> Result<SyncConnection, SaveError> {
+        let mut record = self.record;
+        let password = self.password.read(FormField::Password, ASK_PASSWORD)?;
+        let passphrase = match &self.passphrase {
+            Some(source) if record.encrypt => {
+                let text = source.read(FormField::Passphrase, ASK_PASSPHRASE)?;
+                check_passphrase(&text)?;
+                Some(text)
+            }
+            // Vypnuté šifrování heslo nezahodí: bez něj by nešly přečíst soubory na serveru.
+            Some(source) => source.read(FormField::Passphrase, "").ok(),
+            None => None,
+        };
+        let folder = record
+            .vault
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let keep = |base: &str, label: &str, source: &Source, text: String| {
+            let key = secrets::vault_key(base, &record.vault);
+            if self.plain {
+                return Ok(Some(text));
+            }
+            if matches!(source, Source::Saved(Secret::Keyring(saved)) if *saved == key) {
+                return Ok(None);
+            }
+            match secrets::store(&key, &format!("{label} ({folder})"), &text) {
+                Ok(()) => Ok(None),
+                Err(_) if source.already_plain() => Ok(Some(text)),
+                Err(error) => Err(SaveError::NoKeyring(error)),
+            }
+        };
+        let stored =
+            keep(PASSWORD, "heslo WebDAV", &self.password, password).and_then(|password| {
+                let passphrase = match (&self.passphrase, passphrase) {
+                    (Some(source), Some(text)) => {
+                        keep(PASSPHRASE, "heslo k šifrování", source, text)?
+                    }
+                    _ => None,
+                };
+                Ok((password, passphrase))
+            });
+        match stored {
+            Ok((password, passphrase)) => {
+                record.password = password;
+                record.passphrase = passphrase;
+                Ok(record)
+            }
+            Err(error) => {
+                if !self.target.had_own {
+                    let _ = clear_secrets(&record.vault);
+                }
+                Err(error)
+            }
+        }
+    }
+}
+
+fn check_passphrase(text: &str) -> Result<(), FormError> {
+    if text.chars().count() < MIN_PASSPHRASE {
+        return Err(FormError::at(
+            FormField::Passphrase,
+            format!("Heslo k šifrování musí mít aspoň {MIN_PASSPHRASE} znaků."),
+        ));
+    }
+    Ok(())
 }
 
 /// Kde je uložené heslo.
@@ -349,26 +585,32 @@ fn effective(
 }
 
 /// Zkontroluje adresu a uživatele z formuláře.
-fn validate(form: &SyncForm) -> Result<(), String> {
+fn validate(form: &SyncForm) -> Result<(), FormError> {
     let (url, user) = (form.url.trim(), form.user.trim());
+    let bad_url = |text: &str| Err(FormError::at(FormField::Url, text));
     if url.is_empty() {
-        return Err("Zadej adresu složky na serveru WebDAV.".to_owned());
-    }
-    if user.is_empty() {
-        return Err("Zadej uživatele.".to_owned());
+        return bad_url("Zadej adresu složky na serveru WebDAV.");
     }
     if url.starts_with("http://") {
         if !form.allow_http {
-            return Err(HTTP_REFUSED.to_owned());
+            return bad_url(HTTP_REFUSED);
         }
     } else if !url.starts_with("https://") {
-        return Err("Adresa musí začínat https://.".to_owned());
+        return bad_url("Adresa musí začínat https://.");
+    }
+    if user.is_empty() {
+        return Err(FormError::at(FormField::User, "Zadej uživatele."));
     }
     if form.interval > MAX_SYNC_INTERVAL {
-        return Err(format!("Interval je nejvýš {MAX_SYNC_INTERVAL} minut."));
+        return Err(FormError::at(
+            FormField::Interval,
+            format!("Interval je nejvýš {MAX_SYNC_INTERVAL} minut."),
+        ));
     }
     // Zbytek (prázdný server, přihlášení v adrese, mezery) hlídá klient; heslo se tu nekontroluje.
-    WebDav::new(url, user, "-", form.allow_http).map(drop)
+    WebDav::new(url, user, "-", form.allow_http)
+        .map(drop)
+        .map_err(|error| FormError::at(FormField::Url, error))
 }
 
 /// „projekty“ (/cesta/projekty)
@@ -381,22 +623,6 @@ fn vault_name(vault: &Path) -> String {
 
 fn filled(text: &Option<String>) -> Option<&String> {
     text.as_ref().filter(|t| !t.is_empty())
-}
-
-/// Heslo z formuláře, jinak uložené; `ask` vyzve k zadání, když není ani jedno.
-fn form_or_saved(
-    text: &Option<String>,
-    saved: Option<&Secret>,
-    ask: &str,
-) -> Result<String, String> {
-    if let Some(text) = filled(text) {
-        return Ok(text.clone());
-    }
-    match saved.map(Secret::peek) {
-        Some(Ok(Some(text))) => Ok(text),
-        Some(Err(error)) => Err(format!("{ask} Uložené nejde přečíst: {error}")),
-        _ => Err(ask.to_owned()),
-    }
 }
 
 impl Samar {
@@ -438,7 +664,7 @@ impl Samar {
     }
 
     /// Dosavadní společné připojení, které jde převzít: formulář z něj (`SyncForm::from`) stačí
-    /// poslat do [`Self::sync_connect`], hesla se zkopírují. Ptá se klíčenky, viz výše.
+    /// poslat do [`Self::sync_save`], hesla se zkopírují. Ptá se klíčenky, viz výše.
     pub(crate) fn sync_legacy_available(&self) -> Option<SyncConnectionInfo> {
         Some(Connection::legacy(&self.sync_files()?.0)?.info())
     }
@@ -489,102 +715,228 @@ impl Samar {
     fn sync_idle(&self, vault: &Path) -> Result<(), String> {
         if self.sync_running_for(vault) {
             Err("Synchronizace tohoto vaultu právě probíhá, počkej na její konec.".to_owned())
+        } else if self.sync_saving_for(vault) {
+            Err("Připojení tohoto vaultu se právě ukládá, počkej na klíčenku.".to_owned())
         } else {
             Ok(())
         }
     }
 
-    /// Připojí vault, nebo upraví jeho připojení. Prázdné heslo znamená uložené (vlastní, jinak
-    /// společné); heslo k jinému serveru nebo uživateli se ale musí zadat znovu.
-    pub(crate) fn sync_connect(&mut self, vault: &Path, form: &SyncForm) -> Result<(), String> {
+    /// Zkontroluje formulář a připraví uložení. Klíčenky se neptá.
+    fn sync_prepare(
+        &self,
+        vault: &Path,
+        form: &SyncForm,
+        plain: bool,
+    ) -> Result<SavePlan, FormError> {
         validate(form)?;
         let files = self.sync_files_or_error()?;
         let vault = real_vault_path(vault);
         if !vault.is_dir() {
-            return Err(format!("Složka vaultu {} neexistuje.", vault_name(&vault)));
+            return Err(format!("Složka vaultu {} neexistuje.", vault_name(&vault)).into());
         }
         self.sync_idle(&vault)?;
         let all = SyncConnections::load(&files.1)?;
         let (url, user) = (form.url.trim(), form.user.trim());
         if let Some(other) = self.sync_address_owner(&vault, url, &all, &files) {
-            return Err(format!(
-                "Tuhle složku na serveru už používá vault {}. Zvol jinou, jinak by se poznámky smíchaly.",
-                vault_name(&other)
+            return Err(FormError::at(
+                FormField::Url,
+                format!(
+                    "Tuhle složku na serveru už používá vault {}. Zvol jinou, jinak by se poznámky smíchaly.",
+                    vault_name(&other)
+                ),
             ));
         }
         let had_own = all.get(&vault).is_some_and(|c| !c.disconnected);
         let previous = self.sync_previous(&vault, &all, &files);
-        let password = form_or_saved(
+        let password = Source::of(
             &form.password,
             previous
                 .as_ref()
                 .filter(|c| same_server(&c.url, url) && c.user == user)
-                .map(|c| &c.password),
-            "Zadej heslo.",
-        )?;
+                .map(|c| c.password.clone()),
+        )
+        .ok_or_else(|| FormError::at(FormField::Password, ASK_PASSWORD))?;
         let passphrase = if form.encrypt {
-            let passphrase = form_or_saved(
+            let source = Source::of(
                 &form.passphrase,
                 previous
-                    .as_ref()
                     .filter(|c| had_own || c.encrypt)
-                    .map(|c| &c.passphrase),
-                "Zadej heslo k šifrování.",
-            )?;
-            if passphrase.chars().count() < MIN_PASSPHRASE {
-                return Err(format!(
-                    "Heslo k šifrování musí mít aspoň {MIN_PASSPHRASE} znaků."
-                ));
+                    .map(|c| c.passphrase),
+            )
+            .ok_or_else(|| FormError::at(FormField::Passphrase, ASK_PASSPHRASE))?;
+            if let Source::Typed(text) = &source {
+                check_passphrase(text)?;
             }
-            Some(passphrase)
+            Some(source)
         } else {
-            // Vypnuté šifrování heslo nezahodí: bez něj by nešly přečíst soubory na serveru.
             previous
                 .filter(|_| had_own)
-                .and_then(|c| c.passphrase.peek().ok().flatten())
+                .map(|c| Source::Saved(c.passphrase))
         };
+        Ok(SavePlan {
+            record: SyncConnection {
+                vault,
+                url: url.to_owned(),
+                user: user.to_owned(),
+                allow_http: form.allow_http,
+                encrypt: form.encrypt,
+                interval: form.interval,
+                settings: form.settings,
+                ..SyncConnection::default()
+            },
+            target: SaveTarget {
+                file: files.1,
+                had_own,
+            },
+            password,
+            passphrase,
+            plain,
+        })
+    }
 
-        let folder = vault
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let mut keyring_error = None;
-        let mut keep = |base: &str, label: &str, text: String| {
-            let key = secrets::vault_key(base, &vault);
-            match secrets::store(&key, &format!("{label} ({folder})"), &text) {
-                Ok(()) => None,
-                Err(error) => {
-                    keyring_error = Some(error);
-                    Some(text)
-                }
-            }
+    /// Připojí vault, nebo upraví jeho připojení. Prázdné heslo znamená uložené (vlastní, jinak
+    /// společné); heslo k jinému serveru nebo uživateli se ale musí zadat znovu.
+    ///
+    /// Chybu formuláře vrátí hned. Hesla uloží do klíčenky na pozadí (může čekat na odemčení)
+    /// a výsledek předá [`Self::sync_save_poll`]. `plain` = uživatel souhlasil, že heslo bude
+    /// čitelně v `sync.toml`.
+    pub(super) fn sync_save(
+        &mut self,
+        vault: &Path,
+        form: &SyncForm,
+        plain: bool,
+    ) -> Result<(), FormError> {
+        if self.sync_saving() {
+            return Err("Ještě se ukládá předchozí připojení, počkej na klíčenku."
+                .to_owned()
+                .into());
+        }
+        let plan = self.sync_prepare(vault, form, plain)?;
+        let slot = Arc::new(Mutex::new(None));
+        let run = SaveRun {
+            vault: vault.to_owned(),
+            form: form.clone(),
+            target: plan.target.clone(),
+            slot: Arc::clone(&slot),
         };
-        let record = SyncConnection {
-            vault: vault.clone(),
-            url: url.to_owned(),
-            user: user.to_owned(),
-            allow_http: form.allow_http,
-            encrypt: form.encrypt,
-            interval: form.interval,
-            settings: form.settings,
-            disconnected: false,
-            password: keep(PASSWORD, "heslo WebDAV", password),
-            passphrase: passphrase.and_then(|p| keep(PASSPHRASE, "heslo k šifrování", p)),
+        std::thread::Builder::new()
+            .name("samar-sync-save".to_owned())
+            .spawn(move || {
+                let result = plan.store_secrets();
+                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+            })
+            .map_err(|error| format!("Uložení se nepodařilo spustit: {error}"))?;
+        self.sync.save = Some(run);
+        Ok(())
+    }
+
+    /// Ukládá se právě nějaké připojení?
+    pub(super) fn sync_saving(&self) -> bool {
+        self.sync.save.is_some()
+    }
+
+    /// Ukládá se právě připojení vaultu `vault`?
+    pub(super) fn sync_saving_for(&self, vault: &Path) -> bool {
+        self.sync
+            .save
+            .as_ref()
+            .is_some_and(|run| run.vault == vault || real_vault_path(&run.vault) == vault)
+    }
+
+    /// Dokončí uložení, jakmile klíčenka odpoví: zapíše připojení do `sync.toml`.
+    pub(super) fn sync_save_poll(&mut self) -> Option<SaveDone> {
+        let result = self
+            .sync
+            .save
+            .as_ref()?
+            .slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()?;
+        let run = self.sync.save.take()?;
+        let result = result.and_then(|record| {
+            self.sync_store_record(&run.target, record, &run.form)
+                .map_err(|error| SaveError::Form(error.into()))
+        });
+        Some(SaveDone {
+            vault: run.vault,
+            form: run.form,
+            result,
+        })
+    }
+
+    /// Zapíše záznam do `sync.toml`; vrátí potvrzení pro uživatele.
+    fn sync_store_record(
+        &mut self,
+        target: &SaveTarget,
+        record: SyncConnection,
+        form: &SyncForm,
+    ) -> Result<String, String> {
+        let vault = record.vault.clone();
+        let login = Login {
+            url: record.url.clone(),
+            user: record.user.clone(),
         };
-        if let Err(error) = SyncConnections::update(&files.1, |all| all.set(record)) {
-            if !had_own {
+        let plain = record.password.is_some() || record.passphrase.is_some();
+        if let Err(error) = SyncConnections::update(&target.file, |all| all.set(record)) {
+            if !target.had_own {
                 let _ = clear_secrets(&vault);
             }
             return Err(error);
         }
-        let _ = self.sync_refresh();
-        if let Some(error) = keyring_error {
-            self.notice = Some(format!(
-                "{error} Heslo je čitelně v souboru {}.",
-                files.1.display()
-            ));
+        // Ověření platí dál jen pro stejné údaje; heslo napsané ve formuláři muselo projít
+        // ověřením právě teď.
+        let typed = filled(&form.password).cloned().map(Typed);
+        let tested = self.sync.test.as_ref().is_some_and(|test| {
+            test.vault == vault && test.login == login && test.typed == typed && test.passed()
+        });
+        if tested {
+            self.sync.verified.insert(vault, Verified::now(login));
+        } else if typed.is_some() {
+            self.sync.verified.remove(&vault);
         }
-        Ok(())
+        let _ = self.sync_refresh();
+        Ok(if plain {
+            format!(
+                "Připojení uloženo. Heslo je čitelně v souboru {}.",
+                target.file.display()
+            )
+        } else {
+            "Připojení uloženo.".to_owned()
+        })
+    }
+
+    /// Kdy se v tomto běhu aplikace naposledy ověřilo uložené připojení vaultu.
+    pub(super) fn sync_verified(&self, vault: &Path, info: &SyncConnectionInfo) -> Option<&str> {
+        let verified = self
+            .sync
+            .verified
+            .get(vault)
+            .or_else(|| self.sync.verified.get(&real_vault_path(vault)))?;
+        (verified.login.url == info.url && verified.login.user == info.user)
+            .then_some(verified.at.as_str())
+    }
+
+    /// Uložení bez čekání na pozadí; bez klíčenky zapíše heslo do `sync.toml`.
+    #[cfg(test)]
+    pub(super) fn sync_connect(&mut self, vault: &Path, form: &SyncForm) -> Result<(), String> {
+        let mut plan = self
+            .sync_prepare(vault, form, false)
+            .map_err(|error| error.text)?;
+        let target = plan.target.clone();
+        let mut stored = plan.store_secrets();
+        if matches!(stored, Err(SaveError::NoKeyring(_))) {
+            plan = self
+                .sync_prepare(vault, form, true)
+                .map_err(|error| error.text)?;
+            stored = plan.store_secrets();
+        }
+        let record = stored.map_err(|error| match error {
+            SaveError::Form(error) => error.text,
+            SaveError::NoKeyring(error) => error,
+        })?;
+        self.sync_store_record(&target, record, form).map(drop)
     }
 
     /// Odpojí vault od serveru. Soubory na serveru, ve vaultu ani místní stav synchronizace se
@@ -614,6 +966,7 @@ impl Samar {
         if self.sync.test.as_ref().is_some_and(|t| t.vault == vault) {
             self.sync.test = None;
         }
+        self.sync.verified.remove(&vault);
         let _ = self.sync_refresh();
         if let Some(own) = own
             && let Err(error) = clear_secrets(&vault)
@@ -633,7 +986,7 @@ impl Samar {
         &mut self,
         vault: &Path,
         form: Option<&SyncForm>,
-    ) -> Result<(), String> {
+    ) -> Result<(), FormError> {
         let vault = real_vault_path(vault);
         let (url, user, allow_http, given, saved) = match form {
             Some(form) => {
@@ -660,12 +1013,17 @@ impl Samar {
                 Effective::Own(c) | Effective::Inherited(c) => {
                     (c.url, c.user, c.allow_http, None, Some(c.password))
                 }
-                Effective::None => return Err("Vault není připojený.".to_owned()),
+                Effective::None => return Err("Vault není připojený.".to_owned().into()),
             },
         };
         let slot = Arc::new(Mutex::new(None));
         let mut run = TestRun {
             vault,
+            login: Login {
+                url: url.clone(),
+                user: user.clone(),
+            },
+            typed: given.clone().map(Typed),
             state: SyncTestState::Running,
             slot: Arc::clone(&slot),
         };
@@ -683,9 +1041,7 @@ impl Samar {
                         (None, None) => Ok(None),
                     };
                     let outcome = check(&url, &user, password, allow_http);
-                    *slot
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
+                    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
                 })
                 .map_err(|error| format!("Ověření se nepodařilo spustit: {error}"))?;
         }
@@ -711,17 +1067,51 @@ impl Samar {
             .is_some_and(|t| t.state == SyncTestState::Running)
     }
 
-    /// Převezme výsledek dokončeného ověření.
-    pub(super) fn sync_test_poll(&mut self) {
-        if let Some(test) = &mut self.sync.test {
-            let outcome = test
-                .slot
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some(outcome) = outcome {
-                test.state = SyncTestState::Done(outcome);
+    /// Převezme výsledek dokončeného ověření; `true`, když právě přišel.
+    pub(super) fn sync_test_poll(&mut self) -> bool {
+        let Some(test) = &mut self.sync.test else {
+            return false;
+        };
+        let Some(outcome) = test
+            .slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        else {
+            return false;
+        };
+        test.state = SyncTestState::Done(outcome);
+        // Heslo napsané ve formuláři ještě uložené není; to rozhodne až uložení.
+        if test.typed.is_none() {
+            if test.passed() {
+                let verified = Verified::now(test.login.clone());
+                self.sync.verified.insert(test.vault.clone(), verified);
+            } else if self
+                .sync
+                .verified
+                .get(&test.vault)
+                .is_some_and(|verified| verified.login == test.login)
+            {
+                self.sync.verified.remove(&test.vault);
             }
+        }
+        true
+    }
+}
+
+impl TestRun {
+    fn passed(&self) -> bool {
+        matches!(&self.state, SyncTestState::Done(outcome) if outcome.verdict().is_ok())
+    }
+}
+
+impl Verified {
+    fn now(login: Login) -> Self {
+        Self {
+            login,
+            at: crate::clock::now()
+                .strftime("%-d. %-m. v %H:%M")
+                .to_string(),
         }
     }
 }
@@ -741,17 +1131,25 @@ fn check(
 ) -> SyncTestOutcome {
     let password = match password {
         Ok(Some(password)) => password,
-        Ok(None) => return SyncTestOutcome::Failed("Zadej heslo.".to_owned()),
-        Err(error) => return SyncTestOutcome::Failed(error),
+        Ok(None) => {
+            return SyncTestOutcome::Failed(FormError::at(FormField::Password, ASK_PASSWORD));
+        }
+        Err(detail) => {
+            return SyncTestOutcome::Failed(FormError {
+                field: Some(FormField::Password),
+                text: format!("{ASK_PASSWORD} Uložené se z klíčenky nepodařilo přečíst."),
+                detail: Some(detail),
+            });
+        }
     };
     match WebDav::new(url, user, &password, allow_http) {
-        Err(error) => SyncTestOutcome::Failed(error),
+        Err(error) => SyncTestOutcome::Failed(FormError::at(FormField::Url, error)),
         Ok(dav) => match dav.check() {
             Check::Ok => SyncTestOutcome::Ok,
             Check::BadLogin => SyncTestOutcome::BadLogin,
             Check::MissingFolder => SyncTestOutcome::MissingFolder,
             Check::Unreachable(error) => SyncTestOutcome::Unreachable(error),
-            Check::Unexpected(error) => SyncTestOutcome::Failed(error),
+            Check::Unexpected(error) => SyncTestOutcome::Failed(error.into()),
         },
     }
 }
@@ -1002,13 +1400,6 @@ mod tests {
             app.sync_connect(&vault, &form("https://dav.example.com/a"))
                 .unwrap();
             assert!(
-                app.notice
-                    .as_deref()
-                    .is_some_and(|n| n.contains("sync.toml")),
-                "{:?}",
-                app.notice
-            );
-            assert!(
                 fs::read_to_string(place.file())
                     .unwrap()
                     .contains("tajne-heslo")
@@ -1035,6 +1426,110 @@ mod tests {
                 .contains("tajne-heslo")
         );
         assert_eq!(password_of(&vault).as_deref(), Some("tajne-heslo"));
+    }
+
+    /// Dočká se konce ukládání na pozadí.
+    fn saved(app: &mut Samar) -> Result<String, SaveError> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            assert!(app.sync_tick().is_some(), "aplikace se budí");
+            if let Some(done) = app.sync_save_poll() {
+                return done.result;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("ukládání neskončilo");
+    }
+
+    #[test]
+    fn saving_in_the_background_never_writes_a_readable_password_without_consent() {
+        let place = Place::new("");
+        let vault = place.vault("projekty");
+        let mut app = place.app();
+        let mut fields = form("https://dav.example.com/a");
+        {
+            let _tool = secrets::tests::no_tool();
+            app.sync_save(&vault, &fields, false).unwrap();
+            assert!(app.sync_saving_for(&vault));
+            assert!(app.sync_save(&vault, &fields, false).is_err(), "už běží");
+            assert!(matches!(saved(&mut app), Err(SaveError::NoKeyring(_))));
+            assert!(!place.file().exists(), "bez souhlasu se nic nezapíše");
+            app.sync_save(&vault, &fields, true).unwrap();
+            assert!(saved(&mut app).unwrap().contains("sync.toml"));
+            // Další úprava se na čitelné heslo znovu neptá.
+            fields.password = None;
+            fields.interval = 5;
+            app.sync_save(&vault, &fields, false).unwrap();
+            assert!(saved(&mut app).is_ok());
+        }
+        let tools = tempfile::tempdir().unwrap();
+        let _tool = secrets::tests::fake_tool(tools.path());
+        app.sync_save(&vault, &fields, false).unwrap();
+        assert_eq!(saved(&mut app).unwrap(), "Připojení uloženo.");
+        assert!(
+            !fs::read_to_string(place.file())
+                .unwrap()
+                .contains("tajne-heslo")
+        );
+        assert_eq!(password_of(&vault).as_deref(), Some("tajne-heslo"));
+        assert!(!app.sync_saving());
+    }
+
+    #[test]
+    fn errors_name_their_field_and_hide_technical_details() {
+        let _tool = secrets::tests::no_tool();
+        let place = Place::new("");
+        let vault = place.vault("projekty");
+        let mut app = place.app();
+        let mut field = |change: &dyn Fn(&mut SyncForm)| {
+            let mut form = form("https://dav.example.com/a");
+            change(&mut form);
+            app.sync_save(&vault, &form, false).unwrap_err().field
+        };
+        assert_eq!(field(&|f| f.url = "ftp://x".into()), Some(FormField::Url));
+        assert_eq!(field(&|f| f.user.clear()), Some(FormField::User));
+        assert_eq!(field(&|f| f.password = None), Some(FormField::Password));
+        assert_eq!(field(&|f| f.encrypt = true), Some(FormField::Passphrase));
+        assert_eq!(field(&|f| f.interval = 5000), Some(FormField::Interval));
+
+        let refused = SyncTestOutcome::Unreachable("Connection refused".to_owned())
+            .verdict()
+            .unwrap_err();
+        assert_eq!(
+            refused.text,
+            "Server neodpovídá. Zkontroluj adresu a připojení k síti."
+        );
+        assert_eq!(refused.detail.as_deref(), Some("Connection refused"));
+    }
+
+    #[test]
+    fn a_successful_test_is_remembered_only_for_the_tested_login() {
+        let tools = tempfile::tempdir().unwrap();
+        let _tool = secrets::tests::fake_tool(tools.path());
+        let place = Place::new("");
+        let vault = place.vault("projekty");
+        let mut app = place.app();
+        let mut fields = form(&answering("207 Multi-Status"));
+        fields.allow_http = true;
+        app.sync_test(&vault, Some(&fields)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !app.sync_test_poll() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let info = |app: &Samar| match app.sync_connection_of(&vault) {
+            SyncConnectionState::Own(info) => info,
+            other => panic!("{other:?}"),
+        };
+        app.sync_connect(&vault, &fields).unwrap();
+        assert!(app.sync_verified(&vault, &info(&app)).is_some());
+        // Interval ověření neruší, jiné heslo ano.
+        let mut edited = SyncForm::from(&info(&app));
+        edited.interval = 5;
+        app.sync_connect(&vault, &edited).unwrap();
+        assert!(app.sync_verified(&vault, &info(&app)).is_some());
+        edited.password = Some("jine-heslo".to_owned());
+        app.sync_connect(&vault, &edited).unwrap();
+        assert!(app.sync_verified(&vault, &info(&app)).is_none());
     }
 
     #[test]

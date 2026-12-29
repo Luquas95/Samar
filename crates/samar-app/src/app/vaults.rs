@@ -15,11 +15,13 @@ use iced::{Alignment, Element, Length};
 use samar_core::sync_connections::MAX_SYNC_INTERVAL;
 
 use super::settings::{
-    Scope, ScrollTarget, SettingsMessage, SettingsWindow, VAULTS, field_id, focus_id,
+    After, Scope, ScrollTarget, SettingsMessage, SettingsWindow, VAULTS, field_id, focus_id,
 };
 use super::settings_view::{NumberField, OPTION_CONTROL, step_of};
+use super::sync::Consent;
 use super::sync_connections::{
-    SyncConnectionInfo, SyncConnectionState, SyncForm, SyncTestOutcome, SyncTestState,
+    FormError, FormField, SaveDone, SaveError, SyncConnectionInfo, SyncConnectionState, SyncForm,
+    SyncTestState,
 };
 use super::{Message, Prompt, Samar, modules};
 use crate::icons::{self, Icon};
@@ -34,6 +36,17 @@ const USER_FIELD: &str = "vaults.user";
 const PASSWORD_FIELD: &str = "vaults.password";
 const PASSPHRASE_FIELD: &str = "vaults.passphrase";
 const INTERVAL_FIELD: &str = "vaults.interval";
+
+/// Klíč pole, kterého se týká chyba.
+fn field_key(field: FormField) -> &'static str {
+    match field {
+        FormField::Url => URL_FIELD,
+        FormField::User => USER_FIELD,
+        FormField::Password => PASSWORD_FIELD,
+        FormField::Passphrase => PASSPHRASE_FIELD,
+        FormField::Interval => INTERVAL_FIELD,
+    }
+}
 
 /// Slova, podle kterých stránku najde hledání v Nastavení (vedle jejího názvu).
 pub(super) const KEYWORDS: &str = "WebDAV synchronizace připojení server cloud adresa uživatel heslo šifrování interval nedávné složka otevřít odebrat odpojit";
@@ -93,10 +106,21 @@ pub(super) struct VaultsPage {
     /// Dosavadní společné připojení, které jde převzít.
     shared: Option<SyncConnectionInfo>,
     pub(super) form: Option<ConnectForm>,
-    /// Výsledek poslední akce, který se má ukázat u vaultu (chyba, upozornění).
-    note: Option<(PathBuf, String)>,
-    /// Dát klávesnici prvnímu poli právě otevřeného formuláře.
-    focus: bool,
+    /// Výsledek poslední akce, který se má ukázat u vaultu.
+    note: Option<Note>,
+    /// Pole formuláře, kterému dát klávesnici.
+    focus: Option<&'static str>,
+    /// Co udělat, až se připojení uloží.
+    after: Option<After>,
+}
+
+/// Zpráva u karty vaultu.
+#[derive(Debug)]
+struct Note {
+    vault: PathBuf,
+    text: String,
+    /// Chyba nebo upozornění, jinak potvrzení.
+    bad: bool,
 }
 
 /// Známý vault.
@@ -118,20 +142,29 @@ pub(super) struct ConnectForm {
     interval: String,
     password_saved: bool,
     passphrase_saved: bool,
-    error: Option<String>,
+    error: Option<FormError>,
+    /// Údaje, se kterými se formulář otevřel.
+    start: (SyncForm, String),
 }
 
 impl ConnectForm {
     fn new(vault: &Path, info: Option<&SyncConnectionInfo>) -> Self {
         let fields = info.map(SyncForm::from).unwrap_or_default();
+        let interval = fields.interval.to_string();
         Self {
             vault: vault.to_owned(),
-            interval: fields.interval.to_string(),
+            start: (fields.clone(), interval.clone()),
+            interval,
             fields,
             password_saved: info.is_some_and(|info| info.password_saved),
             passphrase_saved: info.is_some_and(|info| info.passphrase_saved),
             error: None,
         }
+    }
+
+    /// Napsal uživatel něco, co není uložené?
+    fn changed(&self) -> bool {
+        self.fields != self.start.0 || self.interval.trim() != self.start.1
     }
 
     fn edit(&mut self, edit: FormEdit) {
@@ -140,10 +173,14 @@ impl ConnectForm {
         match edit {
             FormEdit::Url(url) => fields.url = url,
             FormEdit::User(user) => fields.user = user,
-            FormEdit::Password(Hidden(password)) => fields.password = Some(password),
+            FormEdit::Password(Hidden(password)) => {
+                fields.password = Some(password).filter(|text| !text.is_empty());
+            }
             FormEdit::AllowHttp(on) => fields.allow_http = on,
             FormEdit::Encrypt(on) => fields.encrypt = on,
-            FormEdit::Passphrase(Hidden(passphrase)) => fields.passphrase = Some(passphrase),
+            FormEdit::Passphrase(Hidden(passphrase)) => {
+                fields.passphrase = Some(passphrase).filter(|text| !text.is_empty());
+            }
             FormEdit::Interval(text) => self.interval = text,
             FormEdit::IntervalStep(delta) => {
                 let value = self.minutes().saturating_add(delta);
@@ -156,6 +193,18 @@ impl ConnectForm {
     /// Interval pro krokování; nečitelný text se počítá jako nula.
     fn minutes(&self) -> i64 {
         self.interval.trim().parse().unwrap_or(0)
+    }
+}
+
+/// Stav, dokud klíčenka nepřevezme heslo (může čekat na odemčení).
+const WAITING: &str = "Čekám na klíčenku…";
+
+/// Chyba po odmítnutí čitelného hesla; `detail` je technický důvod z klíčenky.
+fn not_stored(detail: String) -> FormError {
+    FormError {
+        field: None,
+        text: "Připojení není uložené: heslo se nepodařilo uložit do klíčenky.".to_owned(),
+        detail: Some(detail),
     }
 }
 
@@ -176,9 +225,10 @@ fn edit(edit: FormEdit) -> Message {
 }
 
 impl Samar {
-    /// Znovu načte seznam vaultů a jejich připojení. Čte soubory a ptá se klíčenky.
+    /// Znovu načte seznam vaultů a jejich připojení. Čte soubory a ptá se klíčenky; dokud se do
+    /// ní na pozadí ukládá heslo, nečeká na ni a načte se až po uložení.
     pub(super) fn refresh_vaults(&mut self) {
-        if self.settings.is_none() {
+        if self.settings.is_none() || self.sync_saving() {
             return;
         }
         let open = self
@@ -226,7 +276,7 @@ impl Samar {
         // Vault, který nejde otevřít, ze seznamu zmizel.
         self.refresh_vaults();
         let notice = self.notice.clone();
-        self.vault_note(path, notice);
+        self.vault_note(path, notice, true);
     }
 
     /// Je vidět rozepsaný formulář připojení? Pak mu patří Esc a šipky nepřepínají oddíly.
@@ -242,16 +292,65 @@ impl Samar {
 
     /// Pole, kterému má po překreslení patřit klávesnice.
     pub(super) fn take_vault_focus(&mut self) -> Option<iced::widget::Id> {
-        let page = &mut self.settings.as_mut()?.vaults;
-        std::mem::take(&mut page.focus).then(|| field_id(URL_FIELD))
+        self.settings.as_mut()?.vaults.focus.take().map(field_id)
+    }
+
+    /// Má otevřený formulář připojení neuložené změny? Ukládaný je považovaný za uložený.
+    pub(super) fn vault_form_changed(&self) -> bool {
+        self.open_form()
+            .is_some_and(|form| form.changed() && !self.sync_saving_for(&form.vault))
+    }
+
+    fn open_form(&self) -> Option<&ConnectForm> {
+        self.settings.as_ref()?.vaults.form.as_ref()
+    }
+
+    /// Otevře stránku Vaulty u rozepsaného formuláře.
+    pub(super) fn show_vault_form(&mut self) {
+        self.settings_message(SettingsMessage::Section(VAULTS));
+        if let Some(window) = &mut self.settings {
+            window.scroll = Some(ScrollTarget::Focus);
+            window.vaults.focus = Some(URL_FIELD);
+        }
+    }
+
+    /// Zavře formulář bez uložení.
+    pub(super) fn drop_vault_form(&mut self) {
+        if let Some(window) = &mut self.settings {
+            window.vaults.form = None;
+        }
+        self.sync_test_clear();
+    }
+
+    /// Zavírá se Nastavení, když se připojení teprve ukládá: poprvé počká na klíčenku a zavře se
+    /// samo (`true`), podruhé už nečeká a uložení doběhne na pozadí.
+    pub(super) fn close_after_saving(&mut self) -> bool {
+        let saving = self
+            .open_form()
+            .is_some_and(|form| self.sync_saving_for(&form.vault));
+        let Some(window) = &mut self.settings else {
+            return false;
+        };
+        if !saving || window.vaults.after.replace(After::Close) == Some(After::Close) {
+            return false;
+        }
+        self.show_vault_form();
+        true
     }
 
     /// Ukáže zprávu u vaultu; bez otevřeného Nastavení ve stavovém řádku.
-    fn vault_note(&mut self, vault: &Path, note: Option<String>) {
-        match &mut self.settings {
-            Some(window) => window.vaults.note = note.map(|note| (vault.to_owned(), note)),
-            None if note.is_some() => self.notice = note,
-            None => {}
+    fn vault_note(&mut self, vault: &Path, note: Option<String>, bad: bool) {
+        match (&mut self.settings, note) {
+            (Some(window), note) => {
+                window.vaults.note = note.map(|text| Note {
+                    vault: vault.to_owned(),
+                    text,
+                    bad,
+                });
+            }
+            (None, Some(note)) if bad => self.notice = Some(note),
+            (None, Some(note)) => self.inform(note),
+            (None, None) => {}
         }
     }
 
@@ -270,6 +369,27 @@ impl Samar {
     }
 
     pub(super) fn vaults_message(&mut self, message: VaultsMessage) {
+        // Ukládané údaje se do odpovědi klíčenky nemění.
+        let saving = self
+            .open_form()
+            .is_some_and(|form| self.sync_saving_for(&form.vault));
+        if saving
+            && matches!(
+                message,
+                VaultsMessage::Edit(_)
+                    | VaultsMessage::Test
+                    | VaultsMessage::Save
+                    | VaultsMessage::Cancel
+                    | VaultsMessage::Connect(_)
+            )
+        {
+            return;
+        }
+        if let VaultsMessage::Connect(vault) = &message
+            && self.ask_unsaved(After::Connect(vault.clone()))
+        {
+            return;
+        }
         let Some(window) = &mut self.settings else {
             return;
         };
@@ -288,37 +408,30 @@ impl Samar {
                         SyncConnectionState::Disconnected | SyncConnectionState::Broken(_) => None,
                     });
                 page.form = Some(ConnectForm::new(&vault, info));
-                page.focus = true;
+                page.focus = Some(URL_FIELD);
                 self.sync_test_clear();
             }
             VaultsMessage::UseShared(vault) => {
                 let Some(shared) = page.shared.clone() else {
                     return;
                 };
-                let fields = SyncForm::from(&shared);
-                page.form = None;
-                self.sync_test_clear();
-                match self.with_warning(|app| app.sync_connect(&vault, &fields)) {
-                    Ok(warning) => self.vault_note(&vault, warning),
-                    // Chybí heslo nebo adresu používá jiný vault: údaje jde rovnou opravit.
-                    Err(error) => {
-                        if let Some(window) = &mut self.settings {
-                            let mut form = ConnectForm::new(&vault, Some(&shared));
-                            form.error = Some(error);
-                            window.vaults.form = Some(form);
-                            window.vaults.focus = true;
-                            window.scroll = Some(ScrollTarget::Focus);
-                        }
-                    }
+                // Chybí heslo nebo adresu používá jiný vault: údaje jde rovnou opravit.
+                if let Err(error) = self.sync_save(&vault, &SyncForm::from(&shared), false) {
+                    self.vault_save_failed(&vault, error);
                 }
-                self.refresh_vaults();
             }
             VaultsMessage::Edit(edit) => {
+                // Výsledek ověření platil pro předchozí údaje; intervalu a přenosu nastavení se netýká.
+                let login = !matches!(
+                    edit,
+                    FormEdit::Interval(_) | FormEdit::IntervalStep(_) | FormEdit::Settings(_)
+                );
                 if let Some(form) = &mut page.form {
                     form.edit(edit);
                 }
-                // Výsledek ověření platil pro předchozí údaje.
-                self.sync_test_clear();
+                if login {
+                    self.sync_test_clear();
+                }
             }
             VaultsMessage::Test => {
                 let Some(form) = &mut page.form else {
@@ -329,20 +442,19 @@ impl Samar {
                 let (vault, mut fields) = (form.vault.clone(), form.fields.clone());
                 // Interval se ověření netýká, kontroluje se až při uložení.
                 fields.interval = 0;
-                if let Err(error) = self.sync_test(&vault, Some(&fields)) {
-                    self.vault_form_error(error);
+                match self.sync_test(&vault, Some(&fields)) {
+                    // Zjevná chyba je známá hned.
+                    Ok(()) => self.vault_tested(),
+                    Err(error) => self.vault_form_error(error),
                 }
             }
-            VaultsMessage::Save => self.save_vault_form(),
-            VaultsMessage::Cancel => {
-                page.form = None;
-                self.sync_test_clear();
-            }
+            VaultsMessage::Save => self.save_vault_form(None),
+            VaultsMessage::Cancel => self.drop_vault_form(),
             VaultsMessage::Disconnect(path) => {
-                self.ask_about_vault(Prompt::ConfirmDisconnect { path });
+                self.ask_over_settings(Prompt::ConfirmDisconnect { path });
             }
             VaultsMessage::Forget(path) => {
-                self.ask_about_vault(Prompt::ConfirmForgetVault { path });
+                self.ask_over_settings(Prompt::ConfirmForgetVault { path });
             }
             VaultsMessage::Sync => {
                 let Some(root) = self
@@ -356,55 +468,147 @@ impl Samar {
                     app.sync_start(true);
                     Ok(())
                 });
-                self.vault_note(&root, result.unwrap_or_else(Some));
+                self.vault_note(&root, result.unwrap_or_else(Some), true);
             }
             VaultsMessage::Show(path, section) => self.show_vault_settings(path, section),
         }
     }
 
-    fn vault_form_error(&mut self, error: String) {
+    /// Ukáže chybu ve formuláři: u jejího pole, nebo na konci, a pole dostane klávesnici.
+    fn vault_form_error(&mut self, error: FormError) {
         if let Some(window) = &mut self.settings
             && let Some(form) = &mut window.vaults.form
         {
+            window.vaults.focus = error.field.map(field_key);
             form.error = Some(error);
-            // Chyba je na konci formuláře, který může být pod okrajem okna.
+            // Chyba může být mimo viditelnou část okna.
             window.scroll = Some(ScrollTarget::Focus);
         }
     }
 
-    fn save_vault_form(&mut self) {
-        let Some(form) = self.settings.as_ref().and_then(|w| w.vaults.form.as_ref()) else {
+    /// Chyba, kterou má formulář ukázat: poslední akce, jinak ověření.
+    fn form_error(&self, form: &ConnectForm) -> Option<FormError> {
+        form.error
+            .clone()
+            .or_else(|| match self.sync_test_state(&form.vault)? {
+                SyncTestState::Done(outcome) => outcome.verdict().err(),
+                SyncTestState::Running => None,
+            })
+    }
+
+    /// Ověření připojení skončilo: posune se k výsledku a chybné pole dostane klávesnici.
+    pub(super) fn vault_tested(&mut self) {
+        let Some(field) = self
+            .open_form()
+            .map(|form| self.form_error(form).and_then(|error| error.field))
+        else {
             return;
         };
-        let (vault, mut fields) = (form.vault.clone(), form.fields.clone());
-        match form.interval.trim().parse() {
-            Ok(minutes) => fields.interval = minutes,
-            Err(_) => {
-                self.vault_form_error(format!(
-                    "Interval musí být celé číslo minut od 0 do {MAX_SYNC_INTERVAL}."
-                ));
-                return;
-            }
-        }
-        match self.with_warning(|app| app.sync_connect(&vault, &fields)) {
-            Ok(warning) => {
-                if let Some(window) = &mut self.settings {
-                    window.vaults.form = None;
-                }
-                self.sync_test_clear();
-                self.vault_note(&vault, warning);
-                self.refresh_vaults();
-            }
-            Err(error) => self.vault_form_error(error),
+        if let Some(window) = &mut self.settings
+            && window.section == VAULTS
+        {
+            window.scroll = Some(ScrollTarget::Focus);
+            window.vaults.focus = field.map(field_key);
         }
     }
 
-    /// Potvrzovací dialog nad Nastavením.
-    fn ask_about_vault(&mut self, prompt: Prompt) {
-        self.prompt = Some(prompt);
-        // Stará stavová hláška do dialogu nepatří (stejně jako u ostatních dialogů).
-        self.notice = None;
-        self.editor.set_suspended(true);
+    /// Uloží formulář na pozadí; po úspěchu se udělá `next`.
+    pub(super) fn save_vault_form(&mut self, next: Option<After>) {
+        let Some(form) = self.open_form() else {
+            return;
+        };
+        let (vault, mut fields) = (form.vault.clone(), form.fields.clone());
+        let result = match form.interval.trim().parse() {
+            Ok(minutes) => {
+                fields.interval = minutes;
+                self.sync_save(&vault, &fields, false)
+            }
+            Err(_) => Err(FormError::at(
+                FormField::Interval,
+                format!("Interval musí být celé číslo minut od 0 do {MAX_SYNC_INTERVAL}."),
+            )),
+        };
+        if let Some(window) = &mut self.settings {
+            window.vaults.after = next.filter(|_| result.is_ok());
+            if let Some(form) = &mut window.vaults.form {
+                form.error = None;
+            }
+        }
+        if let Err(error) = result {
+            self.vault_form_error(error);
+        }
+    }
+
+    /// Klíčenka odpověděla a ukládání skončilo.
+    pub(super) fn vault_saved(&mut self, done: SaveDone) {
+        let SaveDone {
+            vault,
+            form,
+            result,
+        } = done;
+        match result {
+            Ok(text) => {
+                let mut after = None;
+                if let Some(window) = &mut self.settings {
+                    window.vaults.form.take_if(|form| form.vault == vault);
+                    after = window.vaults.after.take();
+                }
+                if self.open_form().is_none() {
+                    self.sync_test_clear();
+                }
+                self.refresh_vaults();
+                let closing = after == Some(After::Close);
+                if let Some(next) = after {
+                    // Po uložení připojení se jen zavírá nebo otevírá formulář, úloha je prázdná.
+                    drop(self.continue_after(next));
+                }
+                if !closing || self.settings.is_none() {
+                    self.vault_note(&vault, Some(text), false);
+                }
+            }
+            // Dotaz nesmí překrýt jiný dialog ani se ztratit pod ním.
+            Err(SaveError::NoKeyring(detail)) if !self.overlay_open() => {
+                self.sync.consent = Some(Consent { form, detail });
+                self.ask_over_settings(Prompt::PlainPassword { path: vault });
+            }
+            Err(SaveError::NoKeyring(detail)) => self.vault_save_failed(&vault, not_stored(detail)),
+            Err(SaveError::Form(error)) => self.vault_save_failed(&vault, error),
+        }
+    }
+
+    /// Připojení se neuložilo: chyba patří do formuláře, u převzetí společného připojení se
+    /// k ní formulář otevře.
+    fn vault_save_failed(&mut self, vault: &Path, error: FormError) {
+        if let Some(window) = &mut self.settings {
+            let page = &mut window.vaults;
+            page.after = None;
+            if page.form.is_none()
+                && let Some(shared) = &page.shared
+            {
+                page.form = Some(ConnectForm::new(vault, Some(shared)));
+            }
+            if page.form.as_ref().is_some_and(|form| form.vault == vault) {
+                self.vault_form_error(error);
+                return;
+            }
+        }
+        self.vault_note(vault, Some(error.text), true);
+    }
+
+    /// Uživatel souhlasí s čitelným heslem v `sync.toml`.
+    pub(super) fn confirm_plain_password(&mut self, vault: &Path) {
+        if let Some(consent) = self.sync.consent.take()
+            && let Err(error) = self.sync_save(vault, &consent.form, true)
+        {
+            self.vault_save_failed(vault, error);
+        }
+    }
+
+    /// Uživatel čitelné heslo odmítl: nic se neuloží, formulář zůstane.
+    pub(super) fn decline_plain_password(&mut self, vault: &Path) {
+        if let Some(consent) = self.sync.consent.take() {
+            self.vault_save_failed(vault, not_stored(consent.detail));
+        }
     }
 
     /// Potvrzené odpojení vaultu od serveru.
@@ -418,7 +622,7 @@ impl Samar {
             }
             Err(error) => Some(error),
         };
-        self.vault_note(vault, note);
+        self.vault_note(vault, note, true);
         self.refresh_vaults();
     }
 
@@ -426,7 +630,7 @@ impl Samar {
     pub(super) fn confirm_forget(&mut self, vault: &Path) {
         match self.forget_vault(vault) {
             Ok(()) => self.settings_vault_forgotten(vault),
-            Err(error) => self.vault_note(vault, Some(error)),
+            Err(error) => self.vault_note(vault, Some(error), true),
         }
         self.refresh_vaults();
     }
@@ -465,10 +669,11 @@ impl Samar {
         )]
         .spacing(14);
         // Vault, kterého se zpráva týká, v seznamu být nemusí (nešel otevřít).
-        if let Some((path, note)) = &page.note
-            && !page.cards.iter().any(|card| card.path == *path)
+        if let Some(note) = &page.note
+            && !page.cards.iter().any(|card| card.path == note.vault)
         {
-            body = body.push(self.small(note.clone(), c.error));
+            let color = if note.bad { c.error } else { c.accent };
+            body = body.push(self.small(note.text.clone(), color));
         }
         if page.cards.is_empty() {
             body = body.push(self.small(
@@ -477,7 +682,7 @@ impl Samar {
             ));
         }
         for card in &page.cards {
-            let mut rows = vec![self.card_line(self.vault_card(page, card), false, 12.0)];
+            let mut rows = vec![self.card_line(self.vault_card(page, card, wide), false, 12.0)];
             if let Some(form) = page.form.as_ref().filter(|form| form.vault == card.path) {
                 rows.extend(self.vault_form(form, wide));
             }
@@ -487,7 +692,12 @@ impl Samar {
     }
 
     /// Hlavní řádek karty: název, cesta, stav připojení a akce.
-    fn vault_card<'a>(&'a self, page: &'a VaultsPage, card: &'a VaultCard) -> Element<'a, Message> {
+    fn vault_card<'a>(
+        &'a self,
+        page: &'a VaultsPage,
+        card: &'a VaultCard,
+        wide: bool,
+    ) -> Element<'a, Message> {
         let c = &self.theme.colors;
         let size = self.theme.font.size;
         let mut font = self.ui_font.font;
@@ -534,6 +744,18 @@ impl Samar {
             SyncConnectionState::Own(_) | SyncConnectionState::Inherited(_)
         );
         let module_on = self.module_on(modules::SYNC);
+        // Poslední synchronizace otevřeného vaultu; povedená připojení zároveň ověřila.
+        let last = self.sync_status().filter(|_| card.open && connected);
+        if let SyncConnectionState::Own(own) | SyncConnectionState::Inherited(own) =
+            &card.connection
+            && last.as_ref().is_none_or(|(_, failed)| *failed)
+        {
+            let verified = self.sync_verified(&card.path, own).map_or_else(
+                || "Uloženo, zatím neověřeno".to_owned(),
+                |at| format!("Ověřeno {at}"),
+            );
+            info = info.push(self.small(verified, c.muted));
+        }
         if card.open && connected {
             if !module_on {
                 info = info.push(
@@ -556,108 +778,165 @@ impl Samar {
                     .wrap(),
                 );
             }
-            if let Some((status, failed)) = self.sync_status() {
+            if let Some((status, failed)) = last {
                 info = info.push(self.long_text(status, if failed { c.error } else { c.muted }));
             }
         }
-        if let Some((_, note)) = page.note.as_ref().filter(|(path, _)| *path == card.path) {
-            info = info.push(self.long_text(note.clone(), c.error));
+        if let Some(note) = page.note.as_ref().filter(|note| note.vault == card.path) {
+            let color = if note.bad { c.error } else { c.accent };
+            info = info.push(self.long_text(note.text.clone(), color));
+        }
+        // Formulář svůj stav ukazuje sám; převzetí společného připojení ho nemá.
+        let form_open = page.form.as_ref().is_some_and(|f| f.vault == card.path);
+        if !form_open && self.sync_saving_for(&card.path) {
+            info = info.push(self.small(WAITING.to_owned(), c.muted));
         }
         column![info]
-            .push(self.vault_actions(page, card, connected, connected && module_on))
+            .push(self.vault_actions(page, card, connected && module_on, wide))
             .spacing(10)
             .width(Length::Fill)
             .into()
     }
 
-    /// Tlačítka karty; co u vaultu nemá smysl, chybí.
+    /// Akce karty: jedna hlavní zvýrazněná, běžná tlačítka a stranou tlumené odkazy, které něco
+    /// ruší. Co u vaultu nemá smysl, chybí.
     fn vault_actions<'a>(
         &'a self,
         page: &'a VaultsPage,
         card: &'a VaultCard,
-        connected: bool,
         syncs: bool,
+        wide: bool,
     ) -> Option<Element<'a, Message>> {
         let path = || card.path.clone();
         let form_open = page.form.as_ref().is_some_and(|f| f.vault == card.path);
+        let connected = matches!(
+            card.connection,
+            SyncConnectionState::Own(_) | SyncConnectionState::Inherited(_)
+        );
         let mut buttons: Vec<Element<'a, Message>> = Vec::new();
-        let mut add = |label: &str, tip: &str, message: Message| {
-            buttons.push(self.vault_button(label, tip.to_owned(), false, Some(message)));
+        let mut add = |label: &str, tip: String, main: bool, message: Option<Message>| {
+            buttons.push(self.vault_button(label, tip, main, message));
         };
         if !card.open && !card.missing {
             add(
                 "Otevřít",
-                "Otevřít tento vault místo současného",
-                Message::OpenVault(path()),
+                "Otevřít tento vault místo současného".to_owned(),
+                true,
+                Some(Message::OpenVault(path())),
             );
         }
-        if card.open && syncs && !self.sync_running() {
+        if card.open && syncs {
             add(
                 "Synchronizovat teď",
-                "Synchronizovat vault se serverem; první běh nejdřív ukáže plán",
-                msg(VaultsMessage::Sync),
+                "Synchronizovat vault se serverem; první běh nejdřív ukáže plán".to_owned(),
+                true,
+                (!self.sync_running()).then(|| msg(VaultsMessage::Sync)),
+            );
+        }
+        // Při otevřeném formuláři je zavření a uložení v něm.
+        let connectable = !card.missing && !form_open && !self.sync_saving_for(&card.path);
+        let disconnected = matches!(card.connection, SyncConnectionState::Disconnected);
+        if connectable && disconnected {
+            add(
+                "Připojit WebDAV…",
+                "Nastavit synchronizaci vaultu se složkou na serveru WebDAV".to_owned(),
+                card.open,
+                Some(msg(VaultsMessage::Connect(path()))),
+            );
+            if let Some(shared) = &page.shared {
+                add(
+                    "Použít společné připojení",
+                    format!(
+                        "Převzít pro tento vault i s heslem dosavadní připojení společné všem vaultům: {}",
+                        shared.url
+                    ),
+                    false,
+                    Some(msg(VaultsMessage::UseShared(path()))),
+                );
+            }
+        }
+        if connectable && connected {
+            add(
+                "Upravit připojení",
+                "Změnit adresu, přihlášení a další údaje připojení".to_owned(),
+                false,
+                Some(msg(VaultsMessage::Connect(path()))),
             );
         }
         if !card.missing {
             add(
                 "Nastavení vaultu",
-                "Ukázat a měnit volby tohoto vaultu",
-                msg(VaultsMessage::Show(path(), "general")),
+                "Ukázat a měnit volby tohoto vaultu".to_owned(),
+                false,
+                Some(msg(VaultsMessage::Show(path(), "general"))),
             );
-            // Při otevřeném formuláři je zavření a uložení v něm.
-            if !form_open {
-                match &card.connection {
-                    SyncConnectionState::Disconnected => {
-                        add(
-                            "Připojit WebDAV…",
-                            "Nastavit synchronizaci vaultu se složkou na serveru WebDAV",
-                            msg(VaultsMessage::Connect(path())),
-                        );
-                        if let Some(shared) = &page.shared {
-                            add(
-                                &format!("Použít společné připojení ({})", shared.url),
-                                "Převzít pro tento vault dosavadní připojení společné všem vaultům i s heslem",
-                                msg(VaultsMessage::UseShared(path())),
-                            );
-                        }
-                    }
-                    SyncConnectionState::Own(_) | SyncConnectionState::Inherited(_) => add(
-                        "Upravit připojení",
-                        "Změnit adresu, přihlášení a další údaje připojení",
-                        msg(VaultsMessage::Connect(path())),
-                    ),
-                    SyncConnectionState::Broken(_) => {}
-                }
-            }
         }
+        let mut links: Vec<Element<'a, Message>> = Vec::new();
         if connected {
-            add(
+            links.push(self.quiet_link(
                 "Odpojit",
                 "Zrušit připojení vaultu k serveru; soubory zůstanou",
                 msg(VaultsMessage::Disconnect(path())),
-            );
+            ));
         }
         if !card.open {
-            add(
+            links.push(self.quiet_link(
                 "Odebrat ze seznamu",
                 "Vault se přestane nabízet; soubory na disku zůstanou",
                 msg(VaultsMessage::Forget(path())),
-            );
+            ));
         }
-        (!buttons.is_empty()).then(|| {
+        if buttons.is_empty() && links.is_empty() {
+            return None;
+        }
+        let buttons = container(
             row(buttons)
                 .spacing(8)
                 .align_y(Alignment::Center)
                 .wrap()
-                .vertical_spacing(8.0)
+                .vertical_spacing(8.0),
+        )
+        .width(Length::Fill);
+        let links = row(links).spacing(14).align_y(Alignment::Center);
+        Some(if wide {
+            row![buttons, links]
+                .spacing(16)
+                .align_y(Alignment::Center)
+                .into()
+        } else {
+            column![buttons, container(links).align_right(Length::Fill)]
+                .spacing(8)
                 .into()
         })
+    }
+
+    /// Tlumený odkaz pro akci, která něco ruší; rozsvítí se až pod ukazatelem.
+    fn quiet_link<'a>(&'a self, label: &str, tip: &str, message: Message) -> Element<'a, Message> {
+        let theme = self.theme.clone();
+        let link = button(
+            text(label.to_owned())
+                .font(self.ui_font.font)
+                .size(style::small_size(self.theme.font.size)),
+        )
+        .padding([4, 0])
+        .on_press(message)
+        .style(move |_, status| {
+            let mut look = style::flat_button(&theme, false, status);
+            if status == button::Status::Active {
+                look.text_color = style::color(theme.colors.muted);
+            }
+            look
+        });
+        self.with_tip(link, tip.to_owned())
     }
 
     /// Řádky formuláře připojení.
     fn vault_form<'a>(&'a self, form: &'a ConnectForm, wide: bool) -> Vec<Element<'a, Message>> {
         let c = &self.theme.colors;
         let fields = &form.fields;
+        let busy = self.sync_saving_for(&form.vault);
+        let error = self.form_error(form);
+        let invalid = |field: FormField| error.as_ref().is_some_and(|e| e.field == Some(field));
         let saved = |saved: bool| {
             if saved {
                 "uložené, ponech prázdné"
@@ -677,45 +956,52 @@ impl Samar {
                 "Adresa WebDAV",
                 "Složka na serveru, každý vault má svou.",
                 c.muted,
+                Some(FormField::Url),
                 self.vault_field(
-                    URL_FIELD,
+                    FormField::Url,
                     "https://dav.example.com/poznamky",
                     &fields.url,
                     false,
                     "Adresa složky na serveru WebDAV",
                     FormEdit::Url,
+                    (busy, invalid(FormField::Url)),
                 ),
             ),
             (
                 "Uživatel",
                 "Jméno pro přihlášení k serveru.",
                 c.muted,
+                Some(FormField::User),
                 self.vault_field(
-                    USER_FIELD,
+                    FormField::User,
                     "",
                     &fields.user,
                     false,
                     "Jméno pro přihlášení k serveru",
                     FormEdit::User,
+                    (busy, invalid(FormField::User)),
                 ),
             ),
             (
                 "Heslo",
                 "Uloží se do systémové klíčenky.",
                 c.muted,
+                Some(FormField::Password),
                 self.vault_field(
-                    PASSWORD_FIELD,
+                    FormField::Password,
                     saved(form.password_saved),
                     fields.password.as_deref().unwrap_or_default(),
                     true,
                     "Heslo k serveru; prázdné pole ponechá uložené",
                     |text| FormEdit::Password(Hidden(text)),
+                    (busy, invalid(FormField::Password)),
                 ),
             ),
             (
                 "Povolit nešifrované http://",
                 "Jen pro server v důvěryhodné síti: heslo i soubory jdou bez šifrování.",
                 c.muted,
+                None,
                 switch(
                     fields.allow_http,
                     "Povolit nešifrované http://",
@@ -726,6 +1012,7 @@ impl Samar {
                 "Šifrovat obsah souborů",
                 "Zašifruje se před nahráním, názvy souborů zůstanou vidět. Všechna zařízení musí mít stejné heslo.",
                 c.muted,
+                None,
                 switch(fields.encrypt, "Šifrovat obsah souborů", FormEdit::Encrypt),
             ),
         ];
@@ -734,21 +1021,24 @@ impl Samar {
                 "Heslo k šifrování",
                 "Aspoň 8 znaků. Při ztrátě hesla nejdou soubory na serveru přečíst.",
                 c.warning,
+                Some(FormField::Passphrase),
                 self.vault_field(
-                    PASSPHRASE_FIELD,
+                    FormField::Passphrase,
                     saved(form.passphrase_saved),
                     fields.passphrase.as_deref().unwrap_or_default(),
                     true,
                     "Heslo, kterým se šifruje obsah souborů; prázdné pole ponechá uložené",
                     |text| FormEdit::Passphrase(Hidden(text)),
+                    (busy, invalid(FormField::Passphrase)),
                 ),
             ));
         }
         let max = i64::from(MAX_SYNC_INTERVAL);
         lines.push((
-            "Automaticky po minutách",
-            "0 = jen ručně.",
+            "Synchronizovat každých … minut",
+            "0 = jen ručně",
             c.muted,
+            Some(FormField::Interval),
             self.number_field(NumberField {
                 id: field_id(INTERVAL_FIELD),
                 shown: &form.interval,
@@ -759,12 +1049,15 @@ impl Samar {
                 on_input: |text| edit(FormEdit::Interval(text)),
                 on_submit: msg(VaultsMessage::Save),
                 on_step: |delta| edit(FormEdit::IntervalStep(delta)),
+                enabled: !busy,
+                invalid: invalid(FormField::Interval),
             }),
         ));
         lines.push((
             "Přenášet i nastavení vaultu",
             "Volby, vzhled, záložky, nástěnky a šablony ze složky .samar; hesla ne.",
             c.muted,
+            None,
             switch(
                 fields.settings,
                 "Přenášet i nastavení vaultu",
@@ -773,13 +1066,26 @@ impl Samar {
         ));
         let mut rows: Vec<Element<'a, Message>> = lines
             .into_iter()
-            .map(|(label, hint, color, control)| {
-                let line = self.vault_form_line(label, hint, color, control, wide);
+            .map(|(label, hint, color, field, control)| {
+                // Chyba je pod svým polem; značka je pro posun obsahu k ní.
+                let error = error
+                    .as_ref()
+                    .filter(|error| field.is_some() && error.field == field)
+                    .map(|error| {
+                        container(self.form_error_text(error))
+                            .id(focus_id())
+                            .max_width(FIELD_WIDTH)
+                    });
+                let line = self.vault_form_line((label, hint, color), control, error, wide);
                 self.card_line(line, false, 10.0)
             })
             .collect();
-        // Značka pro posun obsahu k výsledku ověření nebo chybě.
-        let footer = container(self.vault_form_footer(form)).id(focus_id());
+        // Značka pro posun obsahu k výsledku ověření nebo obecné chybě.
+        let general = error.as_ref().filter(|error| error.field.is_none());
+        let mut footer = container(self.vault_form_footer(form, general, busy));
+        if error.is_none() || general.is_some() {
+            footer = footer.id(focus_id());
+        }
         rows.push(self.card_line(footer, false, 12.0));
         rows
     }
@@ -787,10 +1093,9 @@ impl Samar {
     /// Řádek formuláře: vlevo název a vysvětlení, vpravo (v úzkém sloupci pod nimi) prvek.
     fn vault_form_line<'a>(
         &'a self,
-        label: &'static str,
-        hint: &'static str,
-        hint_color: samar_theme::Rgba,
+        (label, hint, hint_color): (&'static str, &'static str, samar_theme::Rgba),
         control: Element<'a, Message>,
+        error: Option<container::Container<'a, Message>>,
         wide: bool,
     ) -> Element<'a, Message> {
         let mut font = self.ui_font.font;
@@ -805,6 +1110,7 @@ impl Samar {
         .spacing(3);
         // Značka pro kontrolu bublin, stejná jako u voleb.
         let control = container(control).id(iced::widget::Id::new(OPTION_CONTROL));
+        let control = column![control].push(error).spacing(4);
         if wide {
             row![info.width(Length::Fill), control]
                 .spacing(16)
@@ -815,67 +1121,90 @@ impl Samar {
         }
     }
 
-    /// Textové pole formuláře; Enter formulář uloží.
+    /// Text chyby a pod ním tlumeně technický detail.
+    fn form_error_text<'a>(&'a self, error: &FormError) -> Element<'a, Message> {
+        let c = &self.theme.colors;
+        let detail = error
+            .detail
+            .as_ref()
+            .map(|detail| self.long_text(format!("Podrobnosti: {detail}"), c.muted));
+        column![self.long_text(error.text.clone(), c.error)]
+            .push(detail)
+            .spacing(3)
+            .into()
+    }
+
+    /// Textové pole formuláře; Enter formulář uloží. Během ukládání (`busy`) se do něj nepíše,
+    /// chybné (`invalid`) má rámeček chyby.
+    #[allow(clippy::too_many_arguments)]
     fn vault_field<'a>(
         &'a self,
-        key: &'static str,
+        field: FormField,
         placeholder: &str,
         value: &str,
         secret: bool,
         tip: &str,
         change: fn(String) -> FormEdit,
+        (busy, invalid): (bool, bool),
     ) -> Element<'a, Message> {
         let theme = self.theme.clone();
         let field = text_input(placeholder, value)
-            .id(field_id(key))
+            .id(field_id(field_key(field)))
             .secure(secret)
             .font(self.ui_font.font)
             .size(self.theme.font.size)
             .padding([5, 8])
             .width(Length::Fixed(FIELD_WIDTH))
-            .on_input(move |text| edit(change(text)))
-            .on_submit(msg(VaultsMessage::Save))
-            .style(move |_, status| style::field(&theme, status));
+            .on_input_maybe((!busy).then_some(move |text| edit(change(text))))
+            .on_submit_maybe((!busy).then(|| msg(VaultsMessage::Save)))
+            .style(move |_, status| {
+                if invalid {
+                    style::invalid_field(&theme, status)
+                } else {
+                    style::field(&theme, status)
+                }
+            });
         self.with_tip(field, tip.to_owned())
     }
 
-    /// Konec formuláře: výsledek ověření, chyba a tlačítka.
-    fn vault_form_footer<'a>(&'a self, form: &'a ConnectForm) -> Element<'a, Message> {
+    /// Konec formuláře: výsledek ověření, obecná chyba a tlačítka.
+    fn vault_form_footer<'a>(
+        &'a self,
+        form: &'a ConnectForm,
+        error: Option<&FormError>,
+        busy: bool,
+    ) -> Element<'a, Message> {
         let c = &self.theme.colors;
         let test = self.sync_test_state(&form.vault);
         let testing = test == Some(&SyncTestState::Running);
-        let result = test.map(|state| match state {
-            SyncTestState::Running => self.small("Ověřuji…".to_owned(), c.muted),
-            SyncTestState::Done(outcome) => {
-                let good = matches!(
-                    outcome,
-                    SyncTestOutcome::Ok | SyncTestOutcome::MissingFolder
-                );
-                self.long_text(outcome.message(), if good { c.accent } else { c.error })
-            }
-        });
-        let error = form
-            .error
-            .as_ref()
-            .map(|error| self.long_text(error.clone(), c.error));
+        let result = match test {
+            _ if busy => Some(self.small(WAITING.to_owned(), c.muted)),
+            Some(SyncTestState::Running) => Some(self.small("Ověřuji…".to_owned(), c.muted)),
+            Some(SyncTestState::Done(outcome)) => outcome
+                .verdict()
+                .ok()
+                .map(|text| self.long_text(text.to_owned(), c.accent)),
+            None => None,
+        };
+        let error = error.map(|error| self.form_error_text(error));
         let buttons = row![
             self.vault_button(
                 "Uložit",
                 "Uložit připojení vaultu (Enter)".to_owned(),
                 true,
-                Some(msg(VaultsMessage::Save)),
+                (!busy).then(|| msg(VaultsMessage::Save)),
             ),
             self.vault_button(
                 "Ověřit připojení",
                 "Zkusit se přihlásit k serveru; nic se na něj nezapíše".to_owned(),
                 false,
-                (!testing).then(|| msg(VaultsMessage::Test)),
+                (!testing && !busy).then(|| msg(VaultsMessage::Test)),
             ),
             self.vault_button(
                 "Zrušit",
                 "Zavřít formulář bez uložení (Esc)".to_owned(),
                 false,
-                Some(msg(VaultsMessage::Cancel)),
+                (!busy).then(|| msg(VaultsMessage::Cancel)),
             ),
         ]
         .spacing(8)
@@ -902,7 +1231,7 @@ impl Samar {
     }
 
     /// Orámované tlačítko; `strong` = hlavní akce. Bez zprávy je zašedlé.
-    fn vault_button<'a>(
+    pub(crate) fn vault_button<'a>(
         &'a self,
         label: &str,
         tip: String,

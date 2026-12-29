@@ -216,6 +216,13 @@ impl Samar {
             self.confirm_disconnect(path);
             return Task::none();
         }
+        if let Prompt::PlainPassword { path } = &prompt {
+            self.confirm_plain_password(path);
+            return self.settings_effects();
+        }
+        if let Prompt::UnsavedSettings { what, next } = prompt {
+            return self.save_unsaved(what, next);
+        }
         if let Prompt::ConfirmSync { first, deletes, .. } = prompt {
             // Synchronizaci jde spustit i z Nastavení, klávesy pak patří jemu.
             if self.settings.is_none() {
@@ -310,7 +317,9 @@ impl Samar {
             | Prompt::ConfirmClose
             | Prompt::Rescue { .. }
             | Prompt::ConfirmForgetVault { .. }
-            | Prompt::ConfirmDisconnect { .. } => Ok(None),
+            | Prompt::ConfirmDisconnect { .. }
+            | Prompt::PlainPassword { .. }
+            | Prompt::UnsavedSettings { .. } => Ok(None),
         };
         self.settle_autosave();
         match result {

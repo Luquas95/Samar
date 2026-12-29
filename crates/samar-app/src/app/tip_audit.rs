@@ -268,6 +268,18 @@ fn every_settings_control_has_a_tip_in_every_section() {
         assert_all_tipped(&app, "Nastavení → Vaulty s formulářem");
     }
     assert_eq!(count_controls(&app), 8);
+    // Chyba u pole a dotaz na neuložené připojení.
+    let _ = app.update(Message::Settings(SettingsMessage::Vaults(
+        VaultsMessage::Save,
+    )));
+    assert_all_tipped(&app, "Nastavení → Vaulty s chybou pole");
+    let _ = app.update(Message::Settings(SettingsMessage::Close));
+    assert!(
+        app.prompt.is_some(),
+        "rozepsaný formulář se jen tak nezavře"
+    );
+    assert_all_tipped(&app, "dotaz na neuložené připojení");
+    let _ = app.update(Message::PromptCancel);
     for query in ["barva", "graf", "hledat", "podle složky", "nic takového"] {
         let _ = app.update(Message::Settings(SettingsMessage::Search(query.into())));
         assert_all_tipped(&app, &format!("hledání „{query}“ v Nastavení"));
