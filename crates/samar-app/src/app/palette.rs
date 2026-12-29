@@ -716,7 +716,7 @@ impl Overlay {
 }
 
 /// Rozdělí úryvek z indexu na úseky; úseky v `[hranatých závorkách]` jsou nalezená slova.
-fn snippet_runs(snippet: &str) -> Vec<(String, bool)> {
+pub(super) fn snippet_runs(snippet: &str) -> Vec<(String, bool)> {
     let mut runs = Vec::new();
     let mut rest = snippet.replace('\n', " ");
     while !rest.is_empty() {
@@ -855,6 +855,36 @@ fn note_label(path: &str) -> String {
     path.strip_suffix(".md").unwrap_or(path).to_owned()
 }
 
+/// Umí aplikace soubor otevřít (poznámka, dokument, nebo příloha ve výchozím programu)?
+fn opens(path: &str) -> bool {
+    !crate::system::is_foreign_file(path) || crate::system::opens(path)
+}
+
+/// Popisek souboru v rychlém přepínači: poznámka bez přípony, ostatní soubory s ní.
+fn file_label(path: &str) -> String {
+    if DocumentKind::of(path).is_some() {
+        path.to_owned()
+    } else {
+        note_label(path)
+    }
+}
+
+/// Kolikátým znakem začíná přípona souboru (i dvojitá, `.excalidraw.md`); `None` = není.
+fn extension_start(path: &str) -> Option<usize> {
+    let name_at = path.rfind('/').map_or(0, |slash| slash + 1);
+    let name = path[name_at..].to_lowercase();
+    // Malá písmena můžou mít jinou délku v bajtech, počítá se od konce ve znacích.
+    let extension = [".excalidraw.md", ".drawio.svg"]
+        .into_iter()
+        .find(|double| name.ends_with(double))
+        .map(|double| double.chars().count())
+        .or_else(|| {
+            let dot = name.rfind('.').filter(|dot| *dot > 0)?;
+            Some(name[dot..].chars().count())
+        })?;
+    path.chars().count().checked_sub(extension)
+}
+
 impl Samar {
     /// Výzva v poli překryvného okna; u „Přesunout do…“ i s tím, co se přesouvá.
     fn overlay_placeholder(&self, kind: OverlayKind) -> String {
@@ -905,14 +935,15 @@ impl Samar {
                     return Task::none();
                 };
                 // Pořadí kandidátů je pořadí při stejné shodě: otevřené taby, nedávné, ostatní.
-                let mut open: Vec<&str> =
-                    workspace.tabs().paths().filter(|p| !p.is_empty()).collect();
+                // Pohledy aplikace (Úkoly, Graf…) nejsou soubory, otevírá je paleta příkazů.
+                let file = |path: &str| !path.is_empty() && !crate::workspace::is_view(path);
+                let mut open: Vec<&str> = workspace.tabs().paths().filter(|p| file(p)).collect();
                 for path in workspace.recent() {
-                    if !open.contains(&path.as_str()) {
+                    if file(path) && !open.contains(&path.as_str()) {
                         open.push(path);
                     }
                 }
-                let notes = match workspace.vault().list_notes() {
+                let notes = match workspace.vault().list_files() {
                     Ok(notes) => notes,
                     Err(error) => {
                         self.notice = Some(error.to_string());
@@ -921,9 +952,13 @@ impl Samar {
                 };
                 open.iter()
                     .map(|path| (*path).to_owned())
-                    .chain(notes.into_iter().filter(|n| !open.contains(&n.as_str())))
+                    .chain(
+                        notes
+                            .into_iter()
+                            .filter(|path| opens(path) && !open.contains(&path.as_str())),
+                    )
                     .map(|path| Entry {
-                        label: note_label(&path),
+                        label: file_label(&path),
                         target: Target::Note(path),
                         detail: String::new(),
                         positions: Vec::new(),
@@ -1182,8 +1217,12 @@ impl Samar {
                         snippet: String::new(),
                     }
                 }))
-                // Příkazy vypnutých modulů v paletě nejsou.
-                .filter(|entry| self.palette_entry_enabled(&entry.target))
+                // Příkazy vypnutých modulů v paletě nejsou, ani úpravy textu, který není vidět.
+                .filter(|entry| {
+                    self.palette_entry_enabled(&entry.target)
+                        && !Self::target_message(&entry.target)
+                            .is_some_and(|message| self.blocked_by_hidden_text(&message))
+                })
                 .chain(
                     self.module_commands()
                         .into_iter()
@@ -1200,6 +1239,18 @@ impl Samar {
         self.menu = None;
         self.overlay = Some(Overlay::new(kind, candidates));
         operation::focus(input_id())
+    }
+
+    /// Zpráva příkazu palety, který jde poslat rovnou.
+    fn target_message(target: &Target) -> Option<Message> {
+        match target {
+            Target::Command(command) => Some(command.message()),
+            Target::Edit(action) => super::keys::message(action),
+            Target::Format(action) => Some(Message::Format(*action)),
+            Target::Table(action) => Some(Message::Table(*action)),
+            Target::Task(command) => Some(Message::TaskCommand(*command)),
+            _ => None,
+        }
     }
 
     /// Je položka palety dostupná se zapnutými moduly?
@@ -1438,15 +1489,24 @@ impl Samar {
 
         let mut line = row![piece(if selected { "› " } else { "  " }.to_owned(), base)];
         let chars: Vec<char> = entry.label.chars().collect();
+        // Přípona kresby, plátna nebo přílohy je tlumená; poznámka ji v popisku nemá.
+        let extension = match &entry.target {
+            Target::Note(path) if *path == entry.label => extension_start(path),
+            _ => None,
+        }
+        .unwrap_or(chars.len());
         let mut start = 0;
         while start < chars.len() {
             let matched = entry.positions.contains(&start);
+            let muted = start >= extension;
             let end = (start..chars.len())
-                .find(|i| entry.positions.contains(i) != matched)
+                .find(|i| entry.positions.contains(i) != matched || (*i >= extension) != muted)
                 .unwrap_or(chars.len());
             let run: String = chars[start..end].iter().collect();
             line = line.push(if matched {
                 piece(run, hit).font(font)
+            } else if muted {
+                piece(run, style::color(colors.muted))
             } else {
                 piece(run, base)
             });
@@ -1720,6 +1780,48 @@ mod tests {
         overlay.selected = VISIBLE - 1;
         overlay.move_selection(1);
         assert_eq!(overlay.window_start(), 1);
+    }
+
+    #[test]
+    fn the_switcher_offers_drawings_and_attachments_but_no_views() {
+        let dir = crate::app::tests::vault_dir(&[
+            ("Kresby/Mapa sítě.excalidraw.md", "x"),
+            ("Plán.canvas", "{}"),
+            ("foto.png", ""),
+            ("skript.sh", ""),
+            ("poznámka.md", "x"),
+        ]);
+        let mut app = crate::app::tests::app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::OpenDeletedView);
+        let _ = app.update(Message::OpenTasksView);
+        let _ = app.update(Message::OpenOverlay(OverlayKind::Switcher));
+        let labels = app.overlay_labels();
+        for label in [
+            "Kresby/Mapa sítě.excalidraw.md",
+            "Plán.canvas",
+            "foto.png",
+            "poznámka",
+        ] {
+            assert!(labels.iter().any(|l| l == label), "{label}: {labels:?}");
+        }
+        assert_eq!(labels.len(), 4, "pohledy ani skripty ne: {labels:?}");
+
+        // Shoda je první a vybraná, založení poznámky poslední.
+        let _ = app.update(Message::OverlayInput("mapa".into()));
+        let overlay = app.overlay.as_ref().unwrap();
+        assert_eq!(overlay.selected, 0);
+        assert_eq!(targets(overlay), ["Kresby/Mapa sítě.excalidraw.md", "mapa"]);
+        let _ = app.update(Message::OverlayAccept);
+        let tabs = app.workspace.as_ref().unwrap().tabs();
+        assert_eq!(tabs.active_path(), Some("Kresby/Mapa sítě.excalidraw.md"));
+    }
+
+    #[test]
+    fn the_muted_extension_starts_after_the_name() {
+        assert_eq!(extension_start("a/Mapa.excalidraw.md"), Some(6));
+        assert_eq!(extension_start("Plán.canvas"), Some(4));
+        assert_eq!(extension_start("a.b/bez"), None);
     }
 
     #[test]

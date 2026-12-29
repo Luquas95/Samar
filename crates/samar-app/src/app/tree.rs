@@ -205,6 +205,11 @@ impl Samar {
             self.keyring.exiting = true;
             return iced::exit();
         }
+        if let Prompt::ConfirmPurge(what) = &prompt {
+            self.purge_confirmed(what);
+            self.editor.request_focus();
+            return Task::none();
+        }
         if let Prompt::Rescue { path, .. } = &prompt {
             self.restore_rescue(path);
             return Task::none();
@@ -330,6 +335,7 @@ impl Samar {
             | Prompt::PlainPassword { .. }
             | Prompt::PlainOption { .. }
             | Prompt::ConfirmDeleteOption { .. }
+            | Prompt::ConfirmPurge(_)
             | Prompt::UnsavedSettings { .. } => Ok(None),
         };
         self.settle_autosave();
@@ -455,7 +461,6 @@ impl Samar {
             && self.menu.is_none()
             && self.editor_menu.is_none()
             && self.settings.is_none()
-            && self.find.is_none()
             && self.task_dialog.is_none()
             && self.template_dialog.is_none()
             && self.meta_edit.is_none()
@@ -605,12 +610,16 @@ impl Samar {
                 // Klik na složku nechá klávesnici stromu (šipky pak pokračují od ní).
                 self.focus_tree(Some(source));
             } else {
-                // Klik myší na poznámku ji otevře a klávesnici dá editoru: uživatel rovnou
-                // píše (jako v Obsidianu). Strom si pamatuje řádek pro pozdější šipky.
+                // Klik myší na poznámku ji otevře a klávesnici nechá stromu: šipky, F2 a Delete
+                // platí pro řádek, na který uživatel klikl. Editoru ji dá Enter, dvojklik nebo
+                // klik do textu.
                 self.open_note(&source);
-                self.tree_focus = false;
-                self.tree_cursor = Some(source);
-                self.editor.request_focus();
+                self.focus_tree(Some(source));
+                // Prst klávesy stromu nemá, dotykem se otevírá rovnou k psaní.
+                if self.touch_ui() {
+                    self.tree_focus = false;
+                    self.editor.request_focus();
+                }
             }
             return;
         }

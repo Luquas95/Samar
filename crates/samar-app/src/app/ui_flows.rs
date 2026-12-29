@@ -3432,3 +3432,139 @@ fn a_broken_theme_file_is_one_czech_sentence_shown_once() {
     assert_eq!(count(&app), 0);
     assert!(app.settings.as_ref().unwrap().errors.is_empty());
 }
+
+/// Napíše text klávesu po klávese do pole s fokusem.
+fn type_text(live: &mut Live, app: &mut Samar, text: &str) {
+    for letter in text.chars() {
+        let key = iced::keyboard::Key::Character(letter.to_string().into());
+        live.key(app, key, Modifiers::empty());
+    }
+}
+
+#[test]
+fn a_property_is_saved_when_its_field_is_left_and_escape_takes_it_back() {
+    use super::bars::PanelTab;
+    use super::meta::property_id;
+    let (_dir, mut app) = open_vault_and_note(
+        &[
+            ("a.md", "---\nstav: x\ntermin: 2026-01-02\n---\ntext\n"),
+            ("b.md", "B"),
+        ],
+        "a",
+    );
+    let app = &mut app;
+    let _ = app.update(Message::PanelTab(PanelTab::Properties));
+    let mut live = Live::new();
+    let stav = bounds_of(&mut live, app, property_id("stav")).expect("pole stav");
+    let termin = bounds_of(&mut live, app, property_id("termin")).expect("pole termin");
+    // Každý klik jinam za konec textu: dva rychlé na totéž místo by byly dvojklik (výběr slova).
+    let mut from_right = 0.0;
+    let mut end = |field: iced::Rectangle| {
+        from_right += 10.0;
+        Point::new(field.x + field.width - from_right, field.center_y())
+    };
+    let value = |app: &Samar, line: &str| app.editor.editor().text().lines().any(|l| l == line);
+
+    // Klik do jiného pole hodnotu uloží.
+    live.click(app, end(stav));
+    type_text(&mut live, app, "yz");
+    assert!(value(app, "stav: x"), "během psaní se nezapisuje");
+    live.click(app, end(termin));
+    assert!(value(app, "stav: xyz"), "{}", app.editor.editor().text());
+
+    // Escape vrátí původní hodnotu a nic nezapíše.
+    live.click(app, end(stav));
+    type_text(&mut live, app, "!");
+    live.named(app, Named::Escape);
+    live.click(app, end(termin));
+    assert!(value(app, "stav: xyz"), "{}", app.editor.editor().text());
+
+    // Neplatné datum se nezapíše, rozepsaný text zůstane i s chybou.
+    type_text(&mut live, app, "9");
+    live.click(app, end(stav));
+    assert!(value(app, "termin: 2026-01-02"));
+    assert_eq!(app.property_draft("termin"), Some(("2026-01-029", true)));
+
+    // Přepnutí poznámky uloží rozepsanou hodnotu do té, které patří.
+    type_text(&mut live, app, "w");
+    let _ = app.update(Message::OpenNote("b.md".into()));
+    let _ = app.update(Message::OpenNote("a.md".into()));
+    assert!(value(app, "stav: xyzw"), "{}", app.editor.editor().text());
+}
+
+#[test]
+fn tab_walks_through_the_task_dialog_and_enter_saves_it() {
+    use super::focus_ring::stop_id;
+    use super::task_dialog::DialogMessage;
+    use super::tasks::TaskCommand;
+    let (_dir, mut app) = open_vault_and_note(&[("a.md", "")], "a");
+    let app = &mut app;
+    let mut live = Live::new();
+    live.send(app, Message::TaskCommand(TaskCommand::Dialog));
+    assert!(app.task_dialog.is_some());
+    type_text(&mut live, app, "Koupit");
+    let button = |message: DialogMessage| {
+        iced::widget::Id::from(format!(
+            "settings-prompt-{:?}",
+            Message::TaskDialog(message)
+        ))
+    };
+    live.tab_to(app, &stop_id("form", "status"));
+    live.tab_to(app, &button(DialogMessage::Save));
+    // Shift+Tab se vrátí, Tab z posledního tlačítka začne zase polem popisu.
+    let tab = || iced::keyboard::Key::Named(Named::Tab);
+    live.key(app, tab(), Modifiers::SHIFT);
+    assert_ne!(focused(&mut live, app), [Some(button(DialogMessage::Save))]);
+    live.tab_to(app, &button(DialogMessage::Cancel));
+    live.named(app, Named::Tab);
+    type_text(&mut live, app, "!");
+    // Esc zavře nejdřív rozbalený seznam, dialog zůstane.
+    live.tab_to(app, &stop_id("form", "status"));
+    live.named(app, Named::Enter);
+    assert!(app.form_menu);
+    live.named(app, Named::Escape);
+    assert!(app.task_dialog.is_some() && !app.form_menu);
+    live.tab_to(app, &button(DialogMessage::Save));
+    live.named(app, Named::Enter);
+    assert!(app.task_dialog.is_none());
+    let text = app.editor.editor().text();
+    assert!(text.contains("- [ ] Koupit!"), "{text}");
+
+    // Escape dialog zavře bez zápisu.
+    live.send(app, Message::TaskCommand(TaskCommand::Dialog));
+    live.named(app, Named::Escape);
+    assert!(app.task_dialog.is_none());
+    assert_eq!(app.editor.editor().text(), text);
+}
+
+#[test]
+fn tab_reaches_the_buttons_of_a_name_prompt_and_the_graph_filter() {
+    let (dir, mut app) = open_vault_and_note(&[("a.md", "[[b]]"), ("b.md", "")], "a");
+    let app = &mut app;
+    let mut live = Live::new();
+    let new_note = Message::MenuPick(super::MenuItem::NewNote, String::new());
+    live.send(app, new_note);
+    type_text(&mut live, app, "Nova");
+    let cancel = iced::widget::Id::from(format!("settings-prompt-{:?}", Message::PromptCancel));
+    live.tab_to(app, &cancel);
+    live.named(app, Named::Enter);
+    assert!(app.prompt.is_none());
+    assert!(
+        !dir.path().join("Nova.md").exists(),
+        "Enter na „Zrušit“ ruší"
+    );
+
+    let _ = app.update(Message::OpenGraphView);
+    let mut seen = Vec::new();
+    for _ in 0..12 {
+        live.named(app, Named::Tab);
+        seen.extend(focused(&mut live, app));
+    }
+    let global = super::focus_ring::stop_id("graph", "Globální");
+    let orphans = super::focus_ring::stop_id("graph", "orphans");
+    assert!(seen.contains(&Some(global)), "{seen:?}");
+    assert!(seen.contains(&None), "pole filtru: {seen:?}");
+    live.tab_to(app, &orphans);
+    live.named(app, Named::Space);
+    assert!(app.graph.filter.orphans);
+}

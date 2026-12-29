@@ -13,15 +13,24 @@ use iced::{Element, Length, Padding};
 use samar_index::{Answer, Lookup, TagCount};
 use samar_md::{PropertyKind, PropertyValue, TextEdit};
 
+use super::leave::Leave;
 use super::links::Pending;
 use super::{Message, Samar};
+
+/// Id pole s hodnotou vlastnosti `key`.
+pub(super) fn property_id(key: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("property-{key}"))
+}
 
 /// Zpráva panelu metadat.
 #[derive(Debug, Clone)]
 pub(crate) enum MetaMessage {
-    /// Psaní do pole hodnoty vlastnosti (uloží se Enterem).
+    /// Psaní do pole hodnoty vlastnosti.
     Input(String, String),
+    /// Enter v poli, nebo jeho opuštění: uloží rozepsanou hodnotu.
     Submit(String),
+    /// Escape v poli: vrátí původní hodnotu.
+    Revert(String),
     Check(String, bool),
     Kind(String, KindChoice),
     Remove(String),
@@ -61,12 +70,19 @@ const KINDS: [KindChoice; 5] = [
     KindChoice(PropertyKind::Checkbox),
 ];
 
+/// Rozepsaná hodnota vlastnosti a proč ji nejde uložit.
+#[derive(Debug, Default)]
+struct Draft {
+    text: String,
+    error: Option<String>,
+}
+
 /// Stav panelu metadat.
 #[derive(Debug, Default)]
 pub(crate) struct Meta {
-    /// Rozepsané hodnoty vlastností (klíč → text pole) a poznámka, ke které patří.
-    drafts: BTreeMap<String, String>,
-    drafts_note: String,
+    /// Rozepsané hodnoty vlastností podle poznámky a klíče. Neplatná hodnota tu čeká, i když
+    /// uživatel poznámku opustí.
+    drafts: BTreeMap<(String, String), Draft>,
     /// Název nové vlastnosti.
     new_key: String,
     /// Tagy vaultu s počtem poznámek.
@@ -151,11 +167,14 @@ impl Samar {
 
     pub(super) fn meta_message(&mut self, message: MetaMessage) {
         match message {
-            MetaMessage::Input(key, value) => {
-                self.sync_drafts();
-                self.meta.drafts.insert(key, value);
+            MetaMessage::Input(key, text) => {
+                let draft = Draft { text, error: None };
+                self.meta.drafts.insert((self.draft_note(), key), draft);
             }
             MetaMessage::Submit(key) => self.submit_property(&key),
+            MetaMessage::Revert(key) => {
+                self.meta.drafts.remove(&(self.draft_note(), key));
+            }
             MetaMessage::Check(key, checked) => {
                 self.write_property(&key, &PropertyValue::Checkbox(checked));
             }
@@ -165,7 +184,7 @@ impl Samar {
                 if let Some(edit) = samar_md::remove_property(&text, &key) {
                     self.apply_frontmatter_edit(&text, &edit);
                 }
-                self.meta.drafts.remove(&key);
+                self.meta.drafts.remove(&(self.draft_note(), key));
             }
             MetaMessage::NewKey(key) => self.meta.new_key = key,
             MetaMessage::Add => self.add_property(),
@@ -194,17 +213,39 @@ impl Samar {
         }
     }
 
-    /// Rozepsané hodnoty patří k jedné poznámce; v jiné se zahodí.
-    fn sync_drafts(&mut self) {
-        let note = self
-            .workspace
+    /// Poznámka, ke které patří rozepsané hodnoty panelu.
+    fn draft_note(&self) -> String {
+        self.workspace
             .as_ref()
             .and_then(|ws| ws.note())
             .map(|note| note.relative().to_owned())
-            .unwrap_or_default();
-        if self.meta.drafts_note != note {
-            self.meta.drafts.clear();
-            self.meta.drafts_note = note;
+            .unwrap_or_default()
+    }
+
+    /// Rozepsaná hodnota vlastnosti otevřené poznámky a jestli u ní svítí chyba.
+    #[cfg(test)]
+    pub(super) fn property_draft(&self, key: &str) -> Option<(&str, bool)> {
+        let slot = (self.draft_note(), key.to_owned());
+        let draft = self.meta.drafts.get(&slot)?;
+        Some((draft.text.as_str(), draft.error.is_some()))
+    }
+
+    /// Uloží všechny rozepsané hodnoty otevřené poznámky: volá se, než uživatel poznámku nebo
+    /// panel opustí. Neplatné zůstanou rozepsané s chybou.
+    pub(super) fn commit_properties(&mut self) {
+        if self.meta.drafts.is_empty() {
+            return;
+        }
+        let note = self.draft_note();
+        let keys: Vec<String> = self
+            .meta
+            .drafts
+            .keys()
+            .filter(|(path, _)| *path == note)
+            .map(|(_, key)| key.clone())
+            .collect();
+        for key in keys {
+            self.submit_property(&key);
         }
     }
 
@@ -217,8 +258,12 @@ impl Samar {
     }
 
     fn submit_property(&mut self, key: &str) {
-        self.sync_drafts();
-        let Some(input) = self.meta.drafts.get(key).cloned() else {
+        let slot = (self.draft_note(), key.to_owned());
+        // V režimu čtení se text nemění, rozepsaná hodnota počká.
+        if !self.editor.is_editable() {
+            return;
+        }
+        let Some(input) = self.meta.drafts.get(&slot).map(|draft| draft.text.clone()) else {
             return;
         };
         let current = self
@@ -230,14 +275,20 @@ impl Samar {
             .map_or(PropertyKind::Text, |entry| self.kind_of(key, &entry.value));
         match PropertyValue::from_input(kind, &input) {
             Some(value) => {
-                self.write_property(key, &value);
-                self.meta.drafts.remove(key);
+                // Hodnota vrácená na původní nic nemění a nemá co přidat do historie úprav.
+                if current.is_none_or(|entry| entry.value.convert(kind) != value) {
+                    self.write_property(key, &value);
+                }
+                self.meta.drafts.remove(&slot);
             }
             None => {
-                self.notice = Some(match kind {
-                    PropertyKind::Date => format!("„{input}“ není datum ve tvaru RRRR-MM-DD."),
-                    _ => format!("„{input}“ není číslo."),
-                });
+                let error = match kind {
+                    PropertyKind::Date => "Není datum ve tvaru RRRR-MM-DD, neuloženo.",
+                    _ => "Není číslo, neuloženo.",
+                };
+                if let Some(draft) = self.meta.drafts.get_mut(&slot) {
+                    draft.error = Some(error.to_owned());
+                }
             }
         }
     }
@@ -267,7 +318,8 @@ impl Samar {
                 self.write_property(key, &converted);
             }
         }
-        self.meta.drafts.remove(key);
+        // Rozepsaná hodnota mohla být neplatná jen pro předchozí typ.
+        self.submit_property(key);
     }
 
     fn add_property(&mut self) {
@@ -344,13 +396,7 @@ impl Samar {
         let editable = self.editor.is_editable();
         let size = self.theme.font.size;
         let font = self.ui_font.font;
-        let note = self
-            .workspace
-            .as_ref()
-            .and_then(|ws| ws.note())
-            .map(|note| note.relative().to_owned())
-            .unwrap_or_default();
-        let drafts_valid = self.meta.drafts_note == note;
+        let note = self.draft_note();
         let mut list = column![].spacing(10);
         if entries.is_empty() {
             list = list.push(self.label("Poznámka nemá vlastnosti.", colors.muted));
@@ -390,24 +436,42 @@ impl Samar {
                 }
                 (_, false) => self.label(value.as_text(), colors.fg),
                 _ => {
-                    let shown = drafts_valid
-                        .then(|| self.meta.drafts.get(&key).cloned())
-                        .flatten()
-                        .unwrap_or_else(|| value.as_text());
+                    let draft = self.meta.drafts.get(&(note.clone(), key.clone()));
+                    let error = draft.and_then(|draft| draft.error.clone());
+                    let shown = draft.map_or_else(|| value.as_text(), |draft| draft.text.clone());
                     let placeholder = match kind {
                         PropertyKind::Date => "RRRR-MM-DD",
                         PropertyKind::Number => "číslo",
                         PropertyKind::List => "a, b, c",
                         _ => "prázdné",
                     };
-                    let (input, submit) = (key.clone(), key.clone());
-                    text_input(placeholder, &shown)
+                    let (input, theme) = (key.clone(), self.theme.clone());
+                    let invalid = error.is_some();
+                    let submit = Message::Meta(MetaMessage::Submit(key.clone()));
+                    let field = text_input(placeholder, &shown)
+                        .id(property_id(&key))
                         .font(font)
                         .size(size)
                         .on_input(move |text| {
                             Message::Meta(MetaMessage::Input(input.clone(), text))
                         })
-                        .on_submit(Message::Meta(MetaMessage::Submit(submit)))
+                        .on_submit(submit.clone())
+                        .style(move |_, status| {
+                            if invalid {
+                                crate::style::invalid_field(&theme, status)
+                            } else {
+                                crate::style::field(&theme, status)
+                            }
+                        });
+                    // Klik jinam hodnotu uloží, Escape ji vrátí.
+                    let field = Leave::new(
+                        field,
+                        submit,
+                        Message::Meta(MetaMessage::Revert(key.clone())),
+                    );
+                    column![field]
+                        .push(error.map(|error| self.label(error, colors.error)))
+                        .spacing(2)
                         .into()
                 }
             };
@@ -421,7 +485,6 @@ impl Samar {
                     .on_input(|key| Message::Meta(MetaMessage::NewKey(key)))
                     .on_submit(Message::Meta(MetaMessage::Add)),
             );
-            list = list.push(self.label("Hodnotu uloží Enter.", colors.muted));
         }
         list.into()
     }

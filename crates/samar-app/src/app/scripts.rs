@@ -15,7 +15,7 @@ use samar_script::{BlockOutput, Hit, Host, Limits, Page, ScriptInput, TaskInfo};
 use super::links::Pending;
 use super::{Message, Samar};
 use iced::Task;
-use iced::widget::{column, row, text_input};
+use iced::widget::{column, text_input};
 use samar_script::Action;
 
 use crate::editor_view::{ScriptHit, ScriptResults, ScriptView};
@@ -507,11 +507,18 @@ impl Samar {
                 .padding([3, 6])
                 .on_input(move |v| msg(ScriptMessage::Input(v)))
                 .on_submit(msg(ScriptMessage::Submit)),
-            row![
-                self.link_small("Uložit", true, msg(ScriptMessage::Submit)),
-                self.link_small("Zrušit", false, msg(ScriptMessage::Cancel)),
-            ]
-            .spacing(16),
+            self.prompt_buttons([
+                (
+                    "Uložit",
+                    "Předat hodnotu skriptu",
+                    msg(ScriptMessage::Submit)
+                ),
+                (
+                    "Zrušit",
+                    "Zavřít bez uložení (Esc)",
+                    msg(ScriptMessage::Cancel)
+                ),
+            ]),
         ]
         .spacing(8);
         self.modal(body, 460.0, msg(ScriptMessage::Cancel))

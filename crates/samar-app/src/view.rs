@@ -4,7 +4,7 @@ use iced::widget::{
     Space, button, column, container, mouse_area, row, scrollable, text, text_input,
 };
 use iced::{Background, Color, Element, Length};
-use samar_core::{Conflict, TreeEntry};
+use samar_core::TreeEntry;
 
 use crate::app::{Area, IndexStatus, MenuItem, Message, Prompt, PromptEnter, Samar, keys, tree};
 use crate::editor_view;
@@ -12,13 +12,13 @@ use crate::editor_view::EditorState;
 use crate::icons::{self, Icon};
 use crate::style;
 use crate::tabs::Tabs;
-use crate::workspace::{Problem, Resolution, SplitDirection};
+use crate::workspace::{Problem, SplitDirection};
 
 /// Tlačítko dotazu: popisek, bublina a zpráva.
-type PromptButton<'a> = (&'a str, &'static str, Message);
+pub(crate) type PromptButton<'a> = (&'a str, &'static str, Message);
 
 /// „Zrušit“ v dotazech.
-const CANCEL: PromptButton<'static> = (
+pub(crate) const CANCEL: PromptButton<'static> = (
     "Zrušit",
     "Zavřít dotaz, nic se nestane (Esc)",
     Message::PromptCancel,
@@ -345,6 +345,11 @@ impl Samar {
         .on_exit(Message::HoverLeave(entry.path.clone()))
         .on_right_press(Message::ContextMenu(entry.path.clone()))
         .on_middle_press(Message::OpenInNewTab(entry.path.clone()));
+        let area = if entry.is_dir {
+            area
+        } else {
+            area.on_double_click(Message::TreeEdit(entry.path.clone()))
+        };
         // Celá cesta v bublině: název ve stromu je bez složky a u dlouhých se zalomí (ADR 0056).
         self.with_bubble(area, entry.path.clone(), None)
     }
@@ -717,6 +722,16 @@ impl Samar {
                     Message::PromptSubmit,
                 )));
             }
+            Prompt::ConfirmPurge(what) => {
+                let (question, detail, confirm) = what.question();
+                body = body.push(self.label(question, colors.heading));
+                body = body.push(self.label(detail.clone(), colors.warning));
+                body = body.push(self.confirm_buttons((
+                    confirm,
+                    "Smazat nevratně",
+                    Message::PromptSubmit,
+                )));
+            }
             Prompt::UnsavedSettings { what, .. } => {
                 let (title, detail) = what.question();
                 body = body.push(self.label(title, colors.heading));
@@ -785,7 +800,11 @@ impl Samar {
                     Message::SetColor(path.clone(), None),
                 ));
                 body = body.push(swatches.wrap());
-                body = body.push(self.link("Hotovo".into(), true, Message::PromptCancel));
+                body = body.push(self.prompt_buttons([(
+                    "Hotovo",
+                    "Zavřít výběr ikony a barvy",
+                    Message::PromptCancel,
+                )]));
             }
         }
         if let Some(notice) = &self.notice {
@@ -811,7 +830,7 @@ impl Samar {
 
     /// Řada tlačítek dotazu, všude stejná: první je zvýrazněné a spustí ho i Enter
     /// ([`Samar::prompt_enter`]), mezi nimi se chodí tabulátorem a šipkami.
-    fn prompt_buttons<'a, const N: usize>(
+    pub(crate) fn prompt_buttons<'a, const N: usize>(
         &'a self,
         buttons: [PromptButton<'a>; N],
     ) -> Element<'a, Message> {
@@ -831,19 +850,19 @@ impl Samar {
 
     /// Malé tlačítko s jedním znakem (ikona nebo vzorek barvy).
     fn choice<'a>(&self, label: String, color: Color, message: Message) -> Element<'a, Message> {
-        button(
+        let face = button(
             text(label)
                 .font(self.ui_font.font)
                 .size(self.theme.font.size)
                 .color(color),
         )
         .padding([0, 2])
-        .on_press(message)
+        .on_press(message.clone())
         .style(|_, _| button::Style {
             background: None,
             ..button::Style::default()
-        })
-        .into()
+        });
+        self.prompt_stop(face.into(), message)
     }
 
     fn editor_area(&self) -> Element<'_, Message> {
@@ -967,14 +986,18 @@ impl Samar {
                 ))
             }
         };
-        let toolbar = if is_active && has_note && self.board_as_markdown() {
-            self.board_markdown_bar()
-        } else {
-            is_active
-                .then(|| self.note_toolbar())
-                .flatten()
-                .unwrap_or_else(|| Space::new().height(Length::Shrink).into())
+        let toolbar: Element<'_, Message> = match (
+            is_active.then(|| self.board_switch_bar()).flatten(),
+            is_active.then(|| self.note_toolbar()).flatten(),
+        ) {
+            (Some(switch), Some(bar)) => column![switch, bar].into(),
+            (Some(bar), None) | (None, Some(bar)) => bar,
+            (None, None) => Space::new().height(Length::Shrink).into(),
         };
+        let conflict = is_active
+            .then(|| self.conflict_bar())
+            .flatten()
+            .unwrap_or_else(|| Space::new().height(Length::Shrink).into());
         // Lišta hledání je pod taby aktivní skupiny, taby neposkočí (UX-22). Místo ní je vždy
         // prázdný prvek, aby editor zůstal na stejném místě ve stromu prvků (jinak by Iced
         // založil nový stav editoru).
@@ -989,6 +1012,7 @@ impl Samar {
             .unwrap_or_else(|| Space::new().height(Length::Shrink).into());
         column![
             self.tab_bar(tabs, is_active),
+            conflict,
             edit_bar,
             find_bar,
             toolbar,
@@ -1240,16 +1264,6 @@ impl Samar {
         let part = |message: String, color: Color| -> Element<'_, Message> {
             text(message).font(font).size(size).color(color).into()
         };
-        let action = |label: &str, resolution: Resolution, tip: &str| -> Element<'_, Message> {
-            let theme = self.theme.clone();
-            self.with_tip(
-                button(text(label.to_owned()).font(font).size(size))
-                    .padding(0)
-                    .on_press(Message::Resolve(resolution))
-                    .style(move |_, status| style::flat_button(&theme, true, status)),
-                tip.to_owned(),
-            )
-        };
         // Údaj stavového řádku s bublinou, která ho vysvětlí (ADR 0056).
         let tipped = |message: String, color: Color, tip: String| -> Element<'_, Message> {
             self.with_tip(text(message).font(font).size(size).color(color), tip)
@@ -1299,33 +1313,12 @@ impl Samar {
             Some(workspace) => {
                 if let Some(note) = workspace.note() {
                     match note.problem() {
-                        Some(Problem::Conflict(Conflict::Modified)) => {
-                            items.push(part(
-                                "Soubor se změnil na disku, neukládám.".into(),
-                                style::color(colors.warning),
-                            ));
-                            items.push(action(
-                                "Načíst z disku",
-                                Resolution::LoadFromDisk,
-                                "Zahodit změny v editoru a načíst soubor z disku",
-                            ));
-                            items.push(action(
-                                "Přepsat disk",
-                                Resolution::OverwriteDisk,
-                                "Uložit text z editoru přes změněný soubor na disku",
-                            ));
-                        }
-                        Some(Problem::Conflict(Conflict::Deleted)) => {
-                            items.push(part(
-                                "Soubor byl na disku smazán.".into(),
-                                style::color(colors.warning),
-                            ));
-                            items.push(action(
-                                "Uložit znovu",
-                                Resolution::OverwriteDisk,
-                                "Znovu vytvořit smazaný soubor s textem z editoru",
-                            ));
-                        }
+                        // Co se stalo a co s tím, řekne pruh nad textem (`conflict_bar`).
+                        Some(Problem::Conflict(_)) => items.push(tipped(
+                            "neukládá se".into(),
+                            style::color(colors.warning),
+                            "Vyber nad textem, která verze poznámky platí".to_owned(),
+                        )),
                         Some(Problem::Failed(error)) => {
                             items.push(part(
                                 format!("Uložení selhalo: {error}"),

@@ -123,6 +123,7 @@ impl Samar {
                 Some(message) => self.update(message),
                 None => Task::none(),
             },
+            ToolbarCommand::Insert(_) if self.text_hidden() => Task::none(),
             ToolbarCommand::Insert(text) => {
                 self.insert_text(&text);
                 self.editor.request_focus();
@@ -152,6 +153,17 @@ impl Samar {
         self.editor.request_focus();
     }
 
+    /// Mění položka lišty text u kurzoru? Na nástěnce se pak neukazuje.
+    fn item_needs_text(&self, item: &ToolbarItem) -> bool {
+        match &item.command {
+            ToolbarCommand::Action(action) => {
+                keys::message(action).is_some_and(|m| self.blocked_by_hidden_text(&m))
+            }
+            ToolbarCommand::Insert(_) => true,
+            ToolbarCommand::Open(_) => false,
+        }
+    }
+
     /// Položky lišty poznámky pro otevřenou poznámku (podle složky).
     pub(super) fn toolbar_items_for_note(&self) -> Vec<(usize, &ToolbarItem)> {
         let relative = self
@@ -162,11 +174,13 @@ impl Samar {
         let Some(relative) = relative else {
             return Vec::new();
         };
+        let hidden = self.text_hidden();
         self.bars
             .items
             .iter()
             .enumerate()
             .filter(|(_, item)| item.applies_to(&relative))
+            .filter(|(_, item)| !hidden || !self.item_needs_text(item))
             .collect()
     }
 

@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use iced::Task;
 use iced::widget::{Id, operation};
+use samar_core::fold_text;
 use samar_editor::{Search, SearchOptions};
 
 use super::{Message, Samar};
@@ -35,6 +36,8 @@ pub(crate) struct Find {
     current: Option<usize>,
     /// Chyba v regulárním výrazu.
     pub(crate) error: Option<String>,
+    /// Hledá se jako ve fulltextu, bez ohledu na diakritiku: dotaz přišel z hledání ve vaultu.
+    folded: bool,
     /// Pro kterou verzi textu a poznámku jsou shody spočítané.
     stamp: Option<(u64, bool, Option<String>)>,
     /// Výběr v editoru při otevření lišty (znaky); nabízí se pro „Ve výběru“.
@@ -56,7 +59,15 @@ impl Find {
     /// Dopočítá shody v `text`; aktuální je první od pozice `from` (dokola).
     fn recompute(&mut self, text: &str, from: usize) {
         self.error = None;
-        let search = match Search::new(&self.query, self.options) {
+        // Převod zachová počet znaků, pozice shod proto platí i v původním textu.
+        let fold = self.folds();
+        let (query, folded) = if fold {
+            (fold_text(&self.query), Some(fold_text(text)))
+        } else {
+            (self.query.clone(), None)
+        };
+        let text = folded.as_deref().unwrap_or(text);
+        let search = match Search::new(&query, self.options) {
             Ok(search) => search,
             Err(error) => {
                 self.error = Some(error.to_string());
@@ -77,6 +88,27 @@ impl Find {
             } else {
                 Some(0)
             });
+    }
+
+    /// Hledá se bez ohledu na diakritiku? Regulární výraz a rozlišení velikosti písmen chtějí
+    /// text přesně.
+    fn folds(&self) -> bool {
+        self.folded && !self.options.regex && !self.options.case_sensitive
+    }
+
+    /// Nahradí v `text` všechny shody nezávislé na diakritice. Vrací nahrazovaný úsek (znaky)
+    /// a jeho nový text.
+    fn replace_folded(&self, text: &str) -> Option<(Range<usize>, String)> {
+        let span = self.matches.first()?.start..self.matches.last()?.end;
+        let chars: Vec<char> = text.chars().collect();
+        let mut out = String::new();
+        let mut at = span.start;
+        for range in &self.matches {
+            out.extend(chars.get(at..range.start)?);
+            out.push_str(&self.replacement);
+            at = range.end;
+        }
+        Some((span, out))
     }
 
     fn search(&self) -> Option<Search> {
@@ -107,6 +139,8 @@ impl Samar {
         self.find = Some(find);
         self.refresh_find(true);
         self.editor.set_suspended(true);
+        self.tree_focus = false;
+        self.panel_cursor = None;
         operation::focus(input_id())
     }
 
@@ -120,7 +154,7 @@ impl Samar {
 
     /// Jako [`Self::find_fulltext_match`], ale vybere první shodu od místa `from` (bajty).
     pub(super) fn find_fulltext_match_from(&mut self, query: &str, from: usize) {
-        if self.workspace.as_ref().is_none_or(|ws| ws.note().is_none()) {
+        if self.workspace.is_none() || self.text_hidden() {
             return;
         }
         let text = self.editor.editor().text();
@@ -129,6 +163,7 @@ impl Samar {
         };
         let mut find = self.find.take().unwrap_or_default();
         find.query = query;
+        find.folded = true;
         find.scope = None;
         find.selection = None;
         self.find = Some(find);
@@ -244,6 +279,21 @@ impl Samar {
 
     pub(super) fn replace_all_matches(&mut self) {
         if self.refuse_replace_in_reading() {
+            return;
+        }
+        let folded = self.find.as_ref().filter(|find| find.folds()).map(|find| {
+            let text = self.editor.editor().text();
+            (find.replace_folded(&text), find.count())
+        });
+        if let Some((replaced, count)) = folded {
+            if let Some((span, new)) = replaced {
+                let delta = new.chars().count() as isize - span.len() as isize;
+                self.editor.replace_range(span, &new);
+                self.shift_scope(delta);
+                self.touched_by_find();
+                self.refresh_find(true);
+                self.inform(format!("Nahrazeno: {count}."));
+            }
             return;
         }
         let Some(search) = self.find.as_ref().and_then(Find::search) else {
@@ -384,6 +434,10 @@ impl Samar {
         use iced::widget::{Space, button, column, container, row, text, text_input};
         use iced::{Alignment, Length};
 
+        // Nástěnka a pohledy nemají text, ve kterém by se hledalo.
+        if self.text_hidden() {
+            return None;
+        }
         let find = self.find.as_ref()?;
         let colors = &self.theme.colors;
         let size = self.theme.font.size;
@@ -516,21 +570,22 @@ impl Samar {
 }
 
 /// Text pro hledání v poznámce z dotazu fulltextu: bez syntaxe FTS. Celý dotaz, když je
-/// v `text` (bez ohledu na velikost písmen), jinak jeho nejdelší slovo, které v textu je.
+/// v `text`, jinak jeho nejdelší slovo, které v textu je. Velikost písmen ani diakritika
+/// nerozhodují, stejně jako v indexu.
 pub(super) fn find_query(query: &str, text: &str) -> Option<String> {
     let words: Vec<&str> = query
         .split(|c: char| c.is_whitespace() || matches!(c, '"' | '*' | '(' | ')' | '^'))
         .filter(|word| !word.is_empty() && !matches!(*word, "AND" | "OR" | "NOT" | "NEAR"))
         .collect();
-    let lower = text.to_lowercase();
+    let folded = fold_text(text);
     let phrase = words.join(" ");
-    if !phrase.is_empty() && lower.contains(&phrase.to_lowercase()) {
+    if !phrase.is_empty() && folded.contains(&fold_text(&phrase)) {
         return Some(phrase);
     }
     let mut candidates = words;
     candidates.sort_by_key(|word| std::cmp::Reverse(word.chars().count()));
     candidates
         .into_iter()
-        .find(|word| lower.contains(&word.to_lowercase()))
+        .find(|word| folded.contains(&fold_text(word)))
         .map(str::to_owned)
 }

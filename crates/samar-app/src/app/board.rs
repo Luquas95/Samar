@@ -2,7 +2,7 @@
 //! frontmatteru se v aktivním panelu ukáže jako sloupce s kartami místo editoru. Karty jde
 //! přetáhnout (i v rámci sloupce), zaškrtnout a přidat, sloupce přidat. Každá úprava je jedna
 //! změna textu editoru (undo, automatické uložení); úpravy dělá `samar_md::kanban`.
-//! Přepínač „Markdown“ ukáže zdroj v editoru.
+//! Přepínač „Nástěnka / Markdown“ na konci lišty tabů ukáže zdroj v editoru.
 
 use std::collections::{HashMap, HashSet};
 
@@ -288,43 +288,25 @@ impl Samar {
         );
         let theme = self.theme.clone();
         let base = self.theme();
-        let header = row![
-            self.label("Nástěnka Kanban", colors.muted),
-            Space::new().width(Length::Fill),
-            self.link_small(
-                "Zobrazit Markdown",
-                false,
-                msg(BoardMessage::Markdown(true))
-            ),
-        ]
-        .align_y(iced::Alignment::Center);
-        column![
-            header,
-            scrollable(lanes)
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::default()
-                ))
-                .height(Length::Fill)
-                .style(move |_, status| style::scroll(&theme, &base, status)),
-        ]
-        .spacing(8)
-        .into()
+        scrollable(lanes)
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::default(),
+            ))
+            .height(Length::Fill)
+            .style(move |_, status| style::scroll(&theme, &base, status))
+            .into()
     }
 
-    /// Lišta nad zdrojem nástěnky s návratem na nástěnku.
-    pub(crate) fn board_markdown_bar(&self) -> Element<'_, Message> {
-        row![
-            self.label("Nástěnka Kanban (Markdown)", self.theme.colors.muted),
-            Space::new().width(Length::Fill),
-            self.link_small(
-                "Zobrazit nástěnku",
-                true,
-                Message::Board(BoardMessage::Markdown(false))
-            ),
-        ]
-        .padding([4, 12])
-        .align_y(iced::Alignment::Center)
-        .into()
+    /// Přepínač „Nástěnka / Markdown“ nad obsahem, když lišta tabů přepínač nemá (úzké
+    /// rozložení, vypnutý modul Lišta nástrojů).
+    pub(crate) fn board_switch_bar(&self) -> Option<Element<'_, Message>> {
+        let board = self.board_note().is_some() || self.board_as_markdown();
+        (board && self.tab_controls().is_none()).then(|| {
+            row![Space::new().width(Length::Fill), self.mode_switch()]
+                .padding([4, 12])
+                .align_y(iced::Alignment::Center)
+                .into()
+        })
     }
 }
 

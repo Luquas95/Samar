@@ -180,6 +180,41 @@ fn every_icon_control_has_a_tip() {
 }
 
 #[test]
+fn board_conflict_trash_and_dialogs_have_tips() {
+    use super::tasks::TaskCommand;
+    let board = "---\nkanban-plugin: board\n---\n\n## Hotovo\n\n- [ ] karta\n";
+    let dir = vault_dir(&[("a.md", "text\n"), ("b.md", "B"), ("Deska.md", board)]);
+    let mut app = app();
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    let _ = app.update(Message::OpenNote("Deska.md".into()));
+    assert_all_tipped(&app, "nástěnka");
+
+    let _ = app.update(Message::OpenNote("a.md".into()));
+    for message in [
+        Message::TaskCommand(TaskCommand::Dialog),
+        Message::OpenMetaEdit,
+        Message::OpenVaultReplace(None),
+    ] {
+        let state = format!("{message:?}");
+        let _ = app.update(message);
+        assert!(app.dialog_on_top(), "{state}");
+        assert_all_tipped(&app, &state);
+        (app.task_dialog, app.meta_edit, app.prompt) = (None, None, None);
+    }
+
+    let edit = crate::editor_view::Action::Insert("moje ".into());
+    let _ = app.update(Message::Editor(edit));
+    std::fs::write(dir.path().join("a.md"), "cizí").expect("zápis");
+    let _ = app.update(Message::SaveNow);
+    assert!(app.conflict_bar().is_some());
+    assert_all_tipped(&app, "konflikt s diskem");
+    let _ = app.update(Message::Resolve(crate::workspace::Resolution::LoadFromDisk));
+
+    let _ = app.update(Message::OpenDeletedView);
+    assert_all_tipped(&app, "Smazané a historie");
+}
+
+#[test]
 fn every_home_control_has_a_tip_also_in_edit_mode() {
     let dir = vault_dir(&[
         (

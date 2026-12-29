@@ -62,11 +62,12 @@ ukáže je jako kód.
   připnuté poznámky, strom s počty poznámek ve složkách, Koš, „Otevřít složku vaultu“ a úplně
   dole Nastavení. Skrytý panel vrátí tlačítko na začátku lišty tabů. Každý prvek má bublinu
   s popisem a zkratkou.
-- **Lišta tabů:** zpět a vpřed, taby a na konci přepínač režimu (Zdroj / Live / Čtení), rozdělení
-  editoru a pravý panel.
+- **Lišta tabů:** zpět a vpřed, taby a na konci přepínač režimu (Zdroj / Live / Čtení,
+  u nástěnky Nástěnka / Markdown), rozdělení editoru a pravý panel.
 - **Editační lišta** pod taby: vrátit, znovu, tučně, kurzíva, nadpis, odrážka, úkol, odkaz, kód
   a tabulka. Lišta stojí pořád na svém místě; když nejde psát do poznámky (klávesnice je ve
-  stromu nebo v panelu, otevřený je pohled), jsou tlačítka jen tlumená a nereagují. Obě lišty i plovoucí
+  stromu nebo v panelu, otevřený je pohled), jsou tlačítka jen tlumená a nereagují. Na nástěnce
+  z ní zůstane jen vrátit a znovu. Obě lišty i plovoucí
   lišta nad výběrem jdou vypnout v Nastavení → Lišty a panely.
 - **Panely:** levý `Ctrl+Shift+B`, pravý `Ctrl+Shift+R`; rozdělení vpravo a dolů a zavření panelu
   jsou v liště a v paletě.
@@ -108,8 +109,10 @@ ukáže je jako kód.
 - **Příkazová paleta** `Ctrl+P`: všechny příkazy, i ty bez zkratky, a zapnutí či vypnutí modulů
   („Modul: zapnout/vypnout …“). **Otevřít poznámku** `Ctrl+O`, **hledat v poznámkách**
   `Ctrl+Shift+F` (snese i překlep; otevřený výsledek skočí na shodu a `F3`, `Shift+F3` přejdou
-  na další a předchozí), **nastavení** `Ctrl+,`. Když `Ctrl+O` nic nenajde, nabídne „Vytvořit
-  poznámku „…““.
+  na další a předchozí), **nastavení** `Ctrl+,`. `Ctrl+O` hledá i kresby, plátna, PDF a přílohy,
+  které jde otevřít (s příponou); „Vytvořit poznámku „…““ je vždy poslední řádek.
+- **Hledání v poznámkách** nerozlišuje velikost písmen ani diakritiku: „ukol“ najde i „Úkol“,
+  spočítá ho, v ukázkách řádků zvýrazní a po kliku označí v poznámce.
 - **Taby** (`Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+W`, domovský tab `Ctrl+T`), **zpět a vpřed**
   v historii (`Alt+←`, `Alt+→`, boční tlačítka myši), **druhý panel** (`F6`). Každý tab si pamatuje
   kurzor, rolování a historii úprav.
@@ -121,15 +124,17 @@ ukáže je jako kód.
   `Ctrl+Shift+H` (i odkaz v hledání v poznámkách): náhled dotčených poznámek, potvrzení a vrácení
   příkazem „Vrátit poslední hromadnou operaci“.
 - Poznámka se ukládá sama (`Ctrl+S` uloží hned); změnu z jiného programu Samar zachytí, a při
-  souběžné úpravě nabídne volbu. Neuložený text z pádu nebo ukončení se nabídne k obnově po
+  souběžné úpravě ukáže nad textem pruh „Nechat moji verzi“ / „Načíst verzi z disku“. Dokud
+  nevybereš, neukládá se; verze, kterou druhá nahradí, zůstane v historii verzí. Tlačítka
+  z klávesnice: `Shift+F6`. Neuložený text z pádu nebo ukončení se nabídne k obnově po
   otevření vaultu (záchranné kopie).
 
 ## Strom souborů a záložky
 
 - Složky nahoře; „Změnit řazení stromu“ (paleta) přepíná A–Z, Z–A a podle změny.
-- **Klávesnice ve stromu:** klik myší na poznámku ji otevře a klávesnici dá editoru, takže jde
-  rovnou psát. Klik na složku a příkaz „Klávesnice dál: strom, pravý panel, editor“ dají
-  klávesnici stromu (zkratka `Shift+F6`), řádek s fokusem je orámovaný a strom se k němu odroluje. Šipky
+- **Klávesnice ve stromu:** klik myší na poznámku ji otevře a klávesnice zůstane ve stromu;
+  do editoru ji dá `Enter`, dvojklik nebo klik do textu. Klávesnici stromu dá i příkaz
+  „Klávesnice dál: strom, pravý panel, editor“ (zkratka `Shift+F6`), řádek s fokusem je orámovaný a strom se k němu odroluje. Šipky
   nahoru a dolů posouvají výběr, vpravo a vlevo rozbalí a sbalí složku, `Enter` otevře poznámku
   (`Shift+Enter` v novém tabu), `F2` přejmenuje, `Delete` smaže do koše, `Ctrl+Z` vrátí právě
   smazanou položku, `Esc` nebo `Tab` vrátí klávesnici editoru. Dokud má klávesnici strom, žádná
@@ -214,7 +219,8 @@ ukáže je jako kód.
   a PDF obrázky z buněk tabulky vloží také. Obrázky z internetu (`![](https://…)`) se
   stahují jen se zapnutou globální volbou „Stahovat obrázky z internetu“ a nikdy z místní sítě.
 - **Tagy** `#tag`, `#projekt/podtag` a **vlastnosti** ve frontmatteru (YAML); záložky Osnova,
-  Vlastnosti a Tagy jsou v pravém panelu. V záložce Tagy „Přejmenovat nebo sloučit #tag…“ přepíše
+  Vlastnosti a Tagy jsou v pravém panelu. Hodnota vlastnosti se uloží, jakmile pole opustíš
+  (nebo Enterem), `Esc` vrátí původní; neplatná zůstane rozepsaná s chybou u pole. V záložce Tagy „Přejmenovat nebo sloučit #tag…“ přepíše
   tag ve všech poznámkách (s náhledem).
 - **Šablony** a **denní, týdenní a měsíční poznámky**: v paletě příkazů („Šablona: vložit do
   poznámky…“, „Denní poznámka: dnes“…). Kalendář je záložka pravého panelu.
@@ -240,14 +246,17 @@ ukáže je jako kód.
 
 Řádky `- [ ] text 📅 2026-12-01 ⏫` jsou úkoly (termín, priorita, opakování, závislosti 🆔/⛔).
 
-- `Ctrl+L` přepne stav úkolu, `Ctrl+Shift+T` otevře dialog úkolu (vytvořit nebo upravit). Odložení
+- `Ctrl+L` přepne stav úkolu, `Ctrl+Shift+T` otevře dialog úkolu (vytvořit nebo upravit): `Tab`
+  a `Shift+Tab` chodí mezi poli a tlačítky, `Enter` uloží, `Esc` zruší. Odložení
   o den a týden a změna priority jsou v paletě.
 - „Úkoly: seznam, kanban, kalendář a agenda“ (`Ctrl+Alt+U`) ukáže úkoly celého vaultu.
 - Blok ` ```tasks ` v poznámce ukáže výsledek dotazu v jazyce pluginu Tasks (`not done`,
   `due before tomorrow`, `group by`…).
 - „Čas: Pomodoro a měření času“: časovač a měření času u úkolů („Úkol: měřit čas“).
 - **Nástěnka Kanban** (modul): poznámka s `kanban-plugin: basic` ve frontmatteru (formát pluginu
-  Kanban) se ukáže jako nástěnka; karty jde přetahovat, přepínač „Markdown“ ukáže zdroj.
+  Kanban) se ukáže jako nástěnka; karty jde přetahovat, přepínač „Nástěnka / Markdown“ (`Ctrl+E`)
+  ukáže zdroj. Na nástěnce text není vidět, proto na ní nefungují úpravy textu ani `Ctrl+F`;
+  vrátit a znovu ano.
 
 ## Bloky v poznámkách
 
@@ -302,7 +311,8 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
 
 ## Pohledy
 
-- **Graf** (`Ctrl+Shift+G`): graf odkazů, lokální graf a radar podle témat a priority.
+- **Graf** (`Ctrl+Shift+G`): graf odkazů, lokální graf a radar podle témat a priority. `Tab` chodí
+  mezi poli filtru a tlačítky nad grafem.
 - **Plátno, kresby, diagramy:** soubory `.canvas`, `.excalidraw(.md)` a `.drawio(.svg)` se otevřou
   jako taby; kreslí se nástroji v liště (výběr, obdélník, elipsa, čára, šipka, tužka, text), změny
   se ukládají hned a jdou vrátit. „Nové plátno“ a podobně: paleta příkazů. Karty plátna ukazují
@@ -331,7 +341,7 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
 - **Historie verzí:** „Historie verzí: obnovit…“. Verze vznikají při ukládání (interval, stáří
   a strop velikosti v Nastavení → Poznámky a šablony → Historie verzí).
 - **Smazané a historie** (paleta): co je v koši z tohoto vaultu, jde obnovit nebo smazat natrvalo,
-  „Vysypat…“ po potvrzení smaže vše. Smazanou poznámku jde obnovit i z historie verzí a u verzí
+  „Vysypat…“ smaže vše. Každé mazání natrvalo se nejdřív zeptá a `Enter` ho nepotvrdí. Smazanou poznámku jde obnovit i z historie verzí a u verzí
   poznámky ukázat rozdíl proti aktuálnímu textu. Rozdíl je nahoře v pohledu a ukazuje jen změněné
   řádky se třemi řádky okolí a počtem přidaných (+) a odebraných (−) řádků; nezměněné úseky jsou
   sbalené („… 40 řádků beze změn (rozbalit)“) a klik je rozbalí. Historie jde s poznámkou při přejmenování;
@@ -454,7 +464,7 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   vedle ji zavře beze změny.
 - **Dotazy** (smazání, odpojení, neuložené změny a další): `Enter` spustí zvýrazněné tlačítko, `Esc`
   dotaz zavře, mezi tlačítky přechází `Tab` i šipky vlevo a vpravo. Nevratnou akci `Enter`
-  nikdy nepotvrdí: smazání bez koše, mazání při synchronizaci, odpojení (maže uložená hesla), smazání
+  nikdy nepotvrdí: smazání bez koše, smazání z koše a historie, mazání při synchronizaci, odpojení (maže uložená hesla), smazání
   uloženého tokenu, čitelné uložení hesla ani zavření bez uložení.
 - **Ukládání:** přepínače a výběry platí hned. Text a číslo se uloží Enterem, přechodem jinam nebo
   zavřením Nastavení; neplatná hodnota se neuloží, Nastavení zůstane otevřené a ukáže u ní chybu
@@ -530,7 +540,7 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
 - Index vynechává složku šablon, složky `node_modules` a složky z volby „Vynechat z indexu“
   (Nastavení → Soubory a odkazy, v `config.toml` `[index] exclude = "Export, Archiv/Staré"`). Z obří poznámky čte
   prvních 8 MiB. Graf pojmenovává uzly názvem souboru jako strom.
-- Poznámka se neuloží: stavový řádek ukáže důvod (konflikt s diskem, práva).
+- Poznámka se neuloží: konflikt s diskem ukáže pruh nad textem, jiný důvod (práva) stavový řádek.
 - Kontrola pravopisu nic nepodtrhává: pro některý ze zvolených jazyků chybí slovník
   (Nastavení → Psaní a úpravy → Kontrola pravopisu), nebo je modul vypnutý.
 - Hlášení a nápady: issues na GitHubu (`Luquas95/Samar`).

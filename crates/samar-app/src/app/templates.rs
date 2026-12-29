@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use iced::widget::{Id, column, container, mouse_area, pick_list, row, text_input};
+use iced::widget::{Id, column, container, mouse_area, row, text_input};
 use iced::{Element, Length, Task};
 use jiff::civil::DateTime;
 use samar_template::{Context, Question};
@@ -232,13 +232,9 @@ impl Samar {
                 ),
                 Question::Select { options, .. } => (
                     "Vyber".to_owned(),
-                    pick_list(options.clone(), Some(answer), move |v| {
+                    self.form_select(index, options.clone(), answer, move |v| {
                         msg(TemplateMessage::Answer(index, v))
-                    })
-                    .font(font)
-                    .text_size(size)
-                    .padding([2, 6])
-                    .into(),
+                    }),
                 ),
             };
             body = body.push(
@@ -250,16 +246,22 @@ impl Samar {
                 .align_y(iced::Alignment::Center),
             );
         }
-        body = body.push(
-            row![
-                self.link_small("Vložit", true, msg(TemplateMessage::Accept)),
-                self.link_small("Zrušit", false, msg(TemplateMessage::Cancel)),
-            ]
-            .spacing(16),
-        );
+        body = body.push(self.prompt_buttons([
+            (
+                "Vložit",
+                "Vložit šablonu s vyplněnými odpověďmi",
+                msg(TemplateMessage::Accept),
+            ),
+            (
+                "Zrušit",
+                "Zavřít bez vložení šablony (Esc)",
+                msg(TemplateMessage::Cancel),
+            ),
+        ]));
         let border = style::color(colors.border);
         let background = style::color(colors.bg);
         let panel = container(body)
+            .id(super::focus_ring::prompt_dialog_id())
             .padding(14)
             .width(Length::Fixed(560.0))
             .style(move |_| container::Style {

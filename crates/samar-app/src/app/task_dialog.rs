@@ -4,9 +4,7 @@
 //! editoru (`samar_md::TaskFields::render`). Odložení a změna priority bez dialogu jsou
 //! příkazy v paletě (`task-postpone-*`, `task-priority-*`).
 
-use iced::widget::{
-    Space, button, column, container, mouse_area, pick_list, row, text, text_input,
-};
+use iced::widget::{Space, button, column, container, mouse_area, row, text, text_input};
 use iced::{Element, Length};
 use jiff::civil::Date;
 use samar_core::date::{add_days, add_months, monday};
@@ -360,25 +358,18 @@ impl Samar {
         let current = StatusChoice(self.editor.tasks().statuses.get(dialog.fields.status));
         body = body.push(field(
             "Stav",
-            pick_list(statuses, Some(current), move |c| {
+            self.form_select("status", statuses, current, move |c| {
                 msg(DialogMessage::Status(c))
-            })
-            .font(font)
-            .text_size(size)
-            .padding([2, 6])
-            .into(),
+            }),
         ));
         body = body.push(field(
             "Priorita",
-            pick_list(
-                PRIORITIES,
-                Some(PriorityChoice(dialog.fields.priority)),
+            self.form_select(
+                "priority",
+                PRIORITIES.to_vec(),
+                PriorityChoice(dialog.fields.priority),
                 move |c| msg(DialogMessage::Priority(c)),
-            )
-            .font(font)
-            .text_size(size)
-            .padding([2, 6])
-            .into(),
+            ),
         ));
         let recurrence = dialog.fields.recurrence.clone().unwrap_or_default();
         let rule_hint = match recurrence.trim() {
@@ -410,13 +401,13 @@ impl Samar {
                         .width(Length::Fixed(140.0))
                         .on_input(move |v| msg(DialogMessage::Date(slot, v)))
                         .on_submit(msg(DialogMessage::Save)),
-                    self.link_small(
+                    self.prompt_link(
                         "Kalendář",
                         dialog.picking == Some(slot),
                         msg(DialogMessage::Pick(slot))
                     ),
-                    self.link_small("Dnes", false, msg(DialogMessage::PickDay(slot, today))),
-                    self.link_small(
+                    self.prompt_link("Dnes", false, msg(DialogMessage::PickDay(slot, today))),
+                    self.prompt_link(
                         "Zítra",
                         false,
                         msg(DialogMessage::PickDay(
@@ -424,7 +415,10 @@ impl Samar {
                             today.tomorrow().unwrap_or(today)
                         )),
                     ),
-                    self.link_small("×", false, msg(DialogMessage::Clear(slot))),
+                    self.with_tip(
+                        self.prompt_link("×", false, msg(DialogMessage::Clear(slot))),
+                        "Vymazat datum".to_owned(),
+                    ),
                 ]
                 .spacing(8)
                 .align_y(iced::Alignment::Center)
@@ -457,17 +451,23 @@ impl Samar {
         if let Some(error) = &dialog.error {
             body = body.push(self.label(error.clone(), colors.error));
         }
-        body = body.push(
-            row![
-                self.link_small("Uložit", true, msg(DialogMessage::Save)),
-                self.link_small("Zrušit", false, msg(DialogMessage::Cancel)),
-            ]
-            .spacing(16),
-        );
+        body = body.push(self.prompt_buttons([
+            (
+                "Uložit",
+                "Zapsat úkol do poznámky",
+                msg(DialogMessage::Save),
+            ),
+            (
+                "Zrušit",
+                "Zavřít bez uložení (Esc)",
+                msg(DialogMessage::Cancel),
+            ),
+        ]));
 
         let border = style::color(colors.border);
         let background = style::color(colors.bg);
         let panel = container(body)
+            .id(super::focus_ring::prompt_dialog_id())
             .padding(14)
             .width(Length::Fixed(640.0))
             .style(move |_| container::Style {
@@ -514,14 +514,14 @@ impl Samar {
         let mut grid = column![
             row![
                 self.with_tip(
-                    self.link_small("‹", false, msg(DialogMessage::Month(-1))),
+                    self.prompt_link("‹", false, msg(DialogMessage::Month(-1))),
                     samar_core::tips::MONTH_PREVIOUS.label.to_owned(),
                 ),
                 container(self.label(format!("{name} {}", month.year()), colors.accent))
                     .width(Length::Fixed(160.0))
                     .align_x(iced::Alignment::Center),
                 self.with_tip(
-                    self.link_small("›", false, msg(DialogMessage::Month(1))),
+                    self.prompt_link("›", false, msg(DialogMessage::Month(1))),
                     samar_core::tips::MONTH_NEXT.label.to_owned(),
                 ),
             ]
@@ -555,33 +555,33 @@ impl Samar {
                 let active = Some(day) == selected;
                 let is_today = day == today;
                 let theme = self.theme.clone();
-                cells = cells.push(
-                    button(
-                        text(day.day().to_string())
-                            .font(self.ui_font.font)
-                            .size(self.theme.font.size)
-                            .color(style::color(color))
-                            .width(Length::Fill)
-                            .align_x(iced::Alignment::Center),
-                    )
-                    .width(Length::Fixed(32.0))
-                    .padding([2, 0])
-                    .on_press(msg(DialogMessage::PickDay(slot, day)))
-                    .style(move |_, status| {
-                        let mut base = style::flat_button(&theme, active, status);
-                        if active {
-                            base.background =
-                                Some(iced::Background::Color(style::color(theme.colors.accent)));
-                        } else if is_today {
-                            base.border = iced::Border {
-                                color: style::color(theme.colors.accent),
-                                width: 1.0,
-                                radius: 2.0.into(),
-                            };
-                        }
-                        base
-                    }),
-                );
+                let pick = msg(DialogMessage::PickDay(slot, day));
+                let face = button(
+                    text(day.day().to_string())
+                        .font(self.ui_font.font)
+                        .size(self.theme.font.size)
+                        .color(style::color(color))
+                        .width(Length::Fill)
+                        .align_x(iced::Alignment::Center),
+                )
+                .width(Length::Fixed(32.0))
+                .padding([2, 0])
+                .on_press(pick.clone())
+                .style(move |_, status| {
+                    let mut base = style::flat_button(&theme, active, status);
+                    if active {
+                        base.background =
+                            Some(iced::Background::Color(style::color(theme.colors.accent)));
+                    } else if is_today {
+                        base.border = iced::Border {
+                            color: style::color(theme.colors.accent),
+                            width: 1.0,
+                            radius: 2.0.into(),
+                        };
+                    }
+                    base
+                });
+                cells = cells.push(self.prompt_stop(face.into(), pick));
             }
             grid = grid.push(cells);
         }

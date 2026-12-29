@@ -14,6 +14,7 @@ use iced::{Color, Element, Length, Point, Rectangle, Size, Vector, mouse};
 use samar_graph::{Filter, Graph, GroupBy, Layout, NoteNode, RINGS, RadarItem, RadarPoint, radar};
 use samar_index::{Answer, Lookup, PageInfo};
 
+use super::focus_ring::stop_id;
 use super::links::Pending;
 use super::shifted::Shifted;
 use super::{Message, Samar};
@@ -996,6 +997,11 @@ impl canvas::Program<Message> for GraphCanvas<'_> {
     }
 }
 
+/// Lišta grafu: přepínače a filtr.
+pub(super) fn controls_id() -> iced::widget::Id {
+    iced::widget::Id::new("graph-controls")
+}
+
 impl Samar {
     /// Otevře tab s grafem a načte data z indexu.
     pub(super) fn open_graph_view(&mut self) {
@@ -1122,6 +1128,37 @@ impl Samar {
         .into()
     }
 
+    /// Odkaz v liště grafu v kruhu fokusu.
+    fn graph_link<'a>(&self, label: &str, active: bool, message: Message) -> Element<'a, Message> {
+        self.bare_stop(
+            stop_id("graph", label),
+            self.small_link(label, active, message.clone()),
+        )
+        .on_activate(Some(message))
+        .untracked()
+        .into()
+    }
+
+    /// Tab v grafu chodí mezi poli filtru a tlačítky nad ním.
+    pub(super) fn graph_key(
+        &self,
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+    ) -> Option<iced::Task<Message>> {
+        use iced::keyboard::{Key, key::Named};
+        let shown = self
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.tabs().active_path() == Some(GRAPH_VIEW));
+        let tab = matches!(key, Key::Named(Named::Tab)) && super::focus_ring::plain(modifiers);
+        (shown && tab && !self.overlay_open() && self.settings.is_none()).then(|| {
+            iced::advanced::widget::operate(super::focus_ring::DialogFocus::step_in(
+                controls_id(),
+                modifiers.shift(),
+            ))
+        })
+    }
+
     pub(crate) fn graph_view(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
         if !self.module_on(super::modules::GRAPH) {
@@ -1137,7 +1174,7 @@ impl Samar {
             ("Lokální", Mode::Local),
             ("Radar", Mode::Radar),
         ] {
-            modes = modes.push(self.small_link(
+            modes = modes.push(self.graph_link(
                 label,
                 state.mode == mode,
                 msg(GraphMessage::Mode(mode)),
@@ -1151,7 +1188,7 @@ impl Samar {
             ("složka", GroupBy::Folder),
             ("žádné", GroupBy::None),
         ] {
-            groups = groups.push(self.small_link(
+            groups = groups.push(self.graph_link(
                 label,
                 state.group_by == group,
                 msg(GraphMessage::Group(group)),
@@ -1183,16 +1220,21 @@ impl Samar {
                     .push(input("Tag", &state.filter.tag, GraphMessage::Tag))
                     .push(input("Název", &state.filter.text, GraphMessage::Text))
                     .push(
-                        checkbox(state.filter.orphans)
-                            .label("Bez odkazů")
-                            .on_toggle(|on| Message::Graph(GraphMessage::Orphans(on)))
-                            .text_size(self.theme.font.size),
+                        self.bare_stop(
+                            stop_id("graph", "orphans"),
+                            checkbox(state.filter.orphans)
+                                .label("Bez odkazů")
+                                .on_toggle(|on| Message::Graph(GraphMessage::Orphans(on)))
+                                .text_size(self.theme.font.size),
+                        )
+                        .on_activate(Some(msg(GraphMessage::Orphans(!state.filter.orphans))))
+                        .untracked(),
                     );
             }
             Mode::Local => {
                 controls = controls.push(self.label("Hloubka:", colors.muted));
                 for depth in 1..=4 {
-                    controls = controls.push(self.small_link(
+                    controls = controls.push(self.graph_link(
                         &depth.to_string(),
                         state.depth == depth,
                         msg(GraphMessage::Depth(depth)),
@@ -1215,13 +1257,13 @@ impl Samar {
             }
         }
         controls = controls
-            .push(self.small_link(
+            .push(self.graph_link(
                 "Popisky",
                 state.labels,
                 msg(GraphMessage::Labels(!state.labels)),
             ))
-            .push(self.small_link("Vycentrovat", false, msg(GraphMessage::Reset)))
-            .push(self.small_link("Obnovit", false, msg(GraphMessage::Refresh)));
+            .push(self.graph_link("Vycentrovat", false, msg(GraphMessage::Reset)))
+            .push(self.graph_link("Obnovit", false, msg(GraphMessage::Refresh)));
         let (nodes, edges) = state.counts();
         let status = if state.mode == Mode::Radar {
             format!("{nodes} poznámek na radaru")
@@ -1243,8 +1285,14 @@ impl Samar {
         // V úzkém panelu se lišty zalomí po celých prvcích, ne uprostřed popisku.
         container(
             column![
-                header.wrap().vertical_spacing(4.0),
-                controls.wrap().vertical_spacing(4.0),
+                container(
+                    column![
+                        header.wrap().vertical_spacing(4.0),
+                        controls.wrap().vertical_spacing(4.0),
+                    ]
+                    .spacing(8),
+                )
+                .id(controls_id()),
                 body,
                 self.label(status, colors.muted)
             ]

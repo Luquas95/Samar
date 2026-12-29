@@ -604,7 +604,7 @@ impl Workspace {
     pub fn save_before_bulk(&mut self, editor: &EditorState) -> Result<(), String> {
         if self.is_dirty(editor) && self.save(editor) == Saved::No {
             return Err(
-                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
+                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš konflikt s diskem nebo chybu ukládání."
                     .into(),
             );
         }
@@ -1553,7 +1553,7 @@ impl Workspace {
     fn save_for_switch(&mut self, editor: &EditorState) -> Result<(), String> {
         if self.is_dirty(editor) && self.save(editor) == Saved::No {
             return Err(
-                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
+                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš konflikt s diskem nebo chybu ukládání."
                     .into(),
             );
         }
@@ -1768,7 +1768,7 @@ impl Workspace {
         }
         if self.is_dirty(editor) && self.save(editor) == Saved::No {
             return Err(
-                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
+                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš konflikt s diskem nebo chybu ukládání."
                     .into(),
             );
         }
@@ -1904,7 +1904,7 @@ impl Workspace {
             None => {
                 if self.is_dirty(editor) && self.save(editor) == Saved::No {
                     return Err(
-                        "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
+                        "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš konflikt s diskem nebo chybu ukládání."
                             .into(),
                     );
                 }
@@ -1990,15 +1990,33 @@ impl Workspace {
         let Some(note) = self.note.as_mut() else {
             return;
         };
+        // Verze, kterou druhá nahradí, jde do historie vždy, bez ohledu na odstup kopií.
+        let settings = samar_core::history::HistorySettings {
+            interval: std::time::Duration::ZERO,
+            ..self.config.history()
+        };
+        let keep = |vault: &Vault, relative: &str, text: &str| {
+            samar_core::history::record(vault, relative, None, text, crate::clock::now(), settings)
+        };
         match resolution {
-            Resolution::LoadFromDisk => match note.session.reload() {
-                Ok(text) => {
-                    editor.replace_text(&text);
-                    note.saved_revision = editor.editor().revision();
-                    note.problem = None;
+            Resolution::LoadFromDisk => {
+                // Text z editoru, který verze z disku nahradí, zůstane v historii.
+                let mine = editor.editor().text();
+                if let Err(error) = keep(&self.vault, note.relative(), &mine) {
+                    note.problem = Some(Problem::Failed(format!(
+                        "Tvoji verzi nejde uložit do historie, z disku se nic nenačetlo: {error}"
+                    )));
+                    return;
                 }
-                Err(error) => note.problem = Some(Problem::Failed(error.to_string())),
-            },
+                match note.session.reload() {
+                    Ok(text) => {
+                        editor.replace_text(&text);
+                        note.saved_revision = editor.editor().revision();
+                        note.problem = None;
+                    }
+                    Err(error) => note.problem = Some(Problem::Failed(error.to_string())),
+                }
+            }
             Resolution::OverwriteDisk => {
                 // Cizí verze z disku se před přepsáním uloží do historie, ať jde vrátit.
                 let disk = self
@@ -2006,25 +2024,13 @@ impl Workspace {
                     .resolve(note.relative())
                     .ok()
                     .and_then(|path| std::fs::read_to_string(path).ok());
-                if let Some(disk) = disk {
-                    let settings = samar_core::history::HistorySettings {
-                        interval: std::time::Duration::ZERO,
-                        ..self.config.history()
-                    };
-                    let recorded = samar_core::history::record(
-                        &self.vault,
-                        note.relative(),
-                        None,
-                        &disk,
-                        crate::clock::now(),
-                        settings,
-                    );
-                    if let Err(error) = recorded {
-                        note.problem = Some(Problem::Failed(format!(
-                            "Verzi z disku nejde uložit do historie, disk se nepřepsal: {error}"
-                        )));
-                        return;
-                    }
+                if let Some(disk) = disk
+                    && let Err(error) = keep(&self.vault, note.relative(), &disk)
+                {
+                    note.problem = Some(Problem::Failed(format!(
+                        "Verzi z disku nejde uložit do historie, disk se nepřepsal: {error}"
+                    )));
+                    return;
                 }
                 let revision = editor.editor().revision();
                 match note.session.save_overwriting(&editor.editor().text()) {

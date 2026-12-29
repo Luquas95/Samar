@@ -35,7 +35,12 @@ use iced::{
     Vector, mouse, touch,
 };
 
+use super::importer::ImportMessage;
+use super::meta_edit::MetaEditMessage;
+use super::scripts::ScriptMessage;
 use super::settings::{SettingsMessage, dialog_id, settings_body_id};
+use super::task_dialog::DialogMessage;
+use super::templates::TemplateMessage;
 use super::{Message, Prompt, Samar};
 use crate::style;
 
@@ -104,7 +109,7 @@ impl From<FocusReport> for () {
 }
 
 /// Klávesy bez Ctrl, Alt a Super; ty patří zkratkám aplikace.
-fn plain(modifiers: Modifiers) -> bool {
+pub(super) fn plain(modifiers: Modifiers) -> bool {
     !(modifiers.control() || modifiers.alt() || modifiers.logo())
 }
 
@@ -322,7 +327,7 @@ impl<'a> Stop<'a> {
         self
     }
 
-    fn untracked(mut self) -> Self {
+    pub(super) fn untracked(mut self) -> Self {
         self.tracked = false;
         self
     }
@@ -1388,6 +1393,11 @@ impl DialogFocus {
         Self::new(prompt_dialog_id(), Pass::Step(back))
     }
 
+    /// Totéž v jiném ohraničeném místě okna (pruh konfliktu s diskem).
+    pub(super) fn step_in(place: Id, back: bool) -> Self {
+        Self::new(place, Pass::Step(back))
+    }
+
     pub(super) fn go(id: Id) -> Self {
         Self::new(
             dialog_id(),
@@ -1676,23 +1686,55 @@ impl Samar {
             .into()
     }
 
-    /// Je otevřený dotaz nad Nastavením? Dotaz na neuložené údaje dobíhá i po jeho zavření.
-    pub(crate) fn prompt_over_settings(&self) -> bool {
-        self.prompt.as_ref().is_some_and(|prompt| {
-            self.settings.is_some() || matches!(prompt, Prompt::UnsavedSettings { .. })
-        })
+    /// Je nahoře dotaz nebo dialog s poli (úkol, šablona, vlastnosti, import, vstup skriptu)?
+    pub(super) fn dialog_on_top(&self) -> bool {
+        self.overlay.is_none()
+            && self.menu.is_none()
+            && self.editor_menu.is_none()
+            && self.overlay_open()
     }
 
-    /// Tab a šipky do stran v dotazu krouží mezi jeho tlačítky.
+    /// Enter mimo pole a tlačítka: potvrdí dialog s poli. Dotazy s tlačítky řeší
+    /// [`Samar::prompt_enter`].
+    pub(super) fn dialog_submit(&self) -> Option<Message> {
+        if !self.dialog_on_top() || self.form_menu {
+            return None;
+        }
+        if let Some(prompt) = &self.prompt {
+            return match prompt {
+                Prompt::Style { .. } => Some(Message::PromptCancel),
+                _ => Some(Message::PromptSubmit),
+            };
+        }
+        if self.settings.is_some() {
+            None
+        } else if self.template_dialog.is_some() {
+            Some(Message::Template(TemplateMessage::Accept))
+        } else if self.script_input.is_some() {
+            Some(Message::Script(ScriptMessage::Submit))
+        } else if self.meta_edit.is_some() {
+            Some(Message::MetaEdit(MetaEditMessage::Run))
+        } else if self.importer.is_some() {
+            Some(Message::Import(ImportMessage::Run))
+        } else {
+            Some(Message::TaskDialog(DialogMessage::Save))
+        }
+    }
+
+    /// Tab a šipky do stran v dotazu nebo dialogu krouží mezi jeho poli a tlačítky.
     pub(super) fn settings_prompt_key(
         &self,
         key: &Key,
         modifiers: Modifiers,
         handled: bool,
     ) -> Option<Task<Message>> {
-        let asking = self.prompt_enter().is_some();
-        if !(asking || self.prompt_over_settings()) || self.overlay.is_some() || !plain(modifiers) {
+        if !self.dialog_on_top() || !plain(modifiers) {
             return None;
+        }
+        // Otevřený rozbalovací seznam si klávesy nechává, dokud ho Esc nezavře.
+        if self.form_menu {
+            let tab = matches!(key, Key::Named(Named::Tab));
+            return tab.then(Task::none);
         }
         let back = match key {
             Key::Named(Named::Tab) => modifiers.shift(),
@@ -1716,7 +1758,34 @@ impl Samar {
             .into()
     }
 
-    /// Rozbalovací nabídka Nastavení.
+    /// Textový odkaz dialogu v kruhu fokusu.
+    pub(super) fn prompt_link<'a>(
+        &'a self,
+        label: &str,
+        active: bool,
+        message: Message,
+    ) -> Element<'a, Message> {
+        self.prompt_stop(self.link_small(label, active, message.clone()), message)
+    }
+
+    /// Rozbalovací nabídka dialogu v kruhu fokusu.
+    pub(super) fn form_select<'a, T: Clone + ToString + PartialEq + 'a>(
+        &self,
+        name: impl std::fmt::Display,
+        options: Vec<T>,
+        selected: T,
+        on_select: impl Fn(T) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        self.select(
+            stop_id("form", name),
+            self.form_epoch,
+            options,
+            Some(selected),
+            on_select,
+        )
+    }
+
+    /// Rozbalovací nabídka Nastavení nebo dialogu.
     pub(super) fn select<'a, T: Clone + ToString + PartialEq + 'a>(
         &self,
         id: Id,

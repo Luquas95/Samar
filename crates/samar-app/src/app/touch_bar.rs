@@ -56,7 +56,7 @@ pub(crate) enum BarAction {
 
 impl BarAction {
     /// Editační akce vrací editoru fokus (a s ním klávesnici).
-    fn edits(self) -> bool {
+    pub(super) fn edits(self) -> bool {
         !matches!(
             self,
             Self::Tree
@@ -299,11 +299,16 @@ impl Samar {
 
     /// Editační lišta pod editorem; jen když jde psát do otevřené poznámky.
     pub(crate) fn touch_edit_bar(&self) -> Option<Element<'_, Message>> {
-        if !self.module_on(super::modules::EDIT_TOOLBAR) || !self.can_edit_from_bar() {
+        // Na nástěnce zbude jen Vrátit a Znovu.
+        let board = self.board_note().is_some() && self.overlay.is_none();
+        if !self.module_on(super::modules::EDIT_TOOLBAR) || !(board || self.can_edit_from_bar()) {
             return None;
         }
         let mut bar = row![].spacing(6).align_y(Alignment::Center);
         for (label, action) in EDIT_BUTTONS {
+            if board && !matches!(action, BarAction::Undo | BarAction::Redo) {
+                continue;
+            }
             bar = bar.push(self.bar_cell(label, action, false));
         }
         Some(self.bar_frame(bar.wrap().vertical_spacing(0.0).into()))
@@ -312,7 +317,10 @@ impl Samar {
     /// Jde psát do otevřené poznámky (a nic ji nepřekrývá)?
     pub(crate) fn can_edit_from_bar(&self) -> bool {
         let open = self.workspace.as_ref().is_some_and(|w| w.note().is_some());
-        open && self.overlay.is_none() && self.editor.is_editable() && !self.editor.is_suspended()
+        open && !self.text_hidden()
+            && self.overlay.is_none()
+            && self.editor.is_editable()
+            && !self.editor.is_suspended()
     }
 
     fn bar_frame<'a>(&self, content: Element<'a, Message>) -> Element<'a, Message> {
