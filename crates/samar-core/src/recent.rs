@@ -59,8 +59,12 @@ impl RecentVaults {
         self.vaults.truncate(MAX_RECENT);
     }
 
+    /// Odebere vault ze seznamu (soubory vaultu zůstanou). Seznam drží skutečné cesty, takže se
+    /// najde i cesta zapsaná přes symbolický odkaz.
     pub fn remove(&mut self, vault: &Path) {
-        self.vaults.retain(|existing| existing != vault);
+        let real = crate::sync_connections::real_vault_path(vault);
+        self.vaults
+            .retain(|existing| existing != vault && *existing != real);
     }
 
     /// Zapomene vaulty, jejichž složka už neexistuje.
@@ -223,7 +227,12 @@ mod tests {
         recent.add(dir.path());
         recent.retain_existing();
         assert_eq!(recent.paths(), [dir.path()]);
-        recent.remove(dir.path());
+        // Jinak zapsaná cesta ke stejné složce.
+        let sub = dir.path().join("projekty");
+        fs::create_dir(&sub).unwrap();
+        recent = RecentVaults::default();
+        recent.add(&fs::canonicalize(dir.path()).unwrap());
+        recent.remove(&sub.join(".."));
         assert!(recent.paths().is_empty());
     }
 }

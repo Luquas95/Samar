@@ -1,19 +1,21 @@
 //! Synchronizace vaultu přes WebDAV (fáze 11, ADR 0040): příkaz „Synchronizovat teď“, běh na
 //! pozadí a volitelně po minutách, stav ve stavovém řádku.
 //!
-//! Adresa, přihlášení a heslo k šifrování se berou **jen z globálního nastavení** (jako u Jiry a
-//! agenta, ADR 0038): hodnota z `config.toml` vaultu se ignoruje, takže cizí vault nemůže posílat
-//! soubory na vlastní server. Vlastní synchronizace je v crate `samar-sync`.
+//! Platí připojení otevřeného vaultu (`sync_connections`), které je uložené **mimo vault**: hodnota
+//! z `config.toml` vaultu se ignoruje, takže cizí vault nemůže posílat soubory na vlastní server
+//! (ADR 0038). Vlastní synchronizace je v crate `samar-sync`.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use samar_core::settings::{Setting, Value};
+use samar_core::sync_connections::real_vault_path;
 use samar_sync::crypto::Cipher;
 use samar_sync::engine::{self, Options, Report};
 use samar_sync::plan::Action;
 use samar_sync::webdav::WebDav;
 
+use super::sync_connections::{Connection, Effective, NOT_CONNECTED, TestRun};
 use super::{Prompt, Samar, modules};
 
 /// Výsledek běhu: byl nanečisto, spustil ho uživatel, a co udělal.
@@ -24,9 +26,19 @@ const RUNNING_POLL: Duration = Duration::from_millis(500);
 /// Tikání v nečinnosti s nastaveným intervalem (interval je v minutách).
 const IDLE_POLL: Duration = Duration::from_secs(30);
 
+/// Běh na pozadí: čí je. Po přepnutí vaultu nebo připojení se jeho výsledek zahodí.
+#[derive(Debug)]
+struct Running {
+    root: PathBuf,
+    url: String,
+    outcome: Outcome,
+}
+
+/// Stav synchronizace otevřeného vaultu; [`Samar::sync_refresh`] ho při změně vaultu nebo adresy
+/// vyprázdní, aby souhlas s plánem nebo mazáním neplatil pro jiný vault ani server.
 #[derive(Debug, Default)]
 pub(crate) struct SyncState {
-    running: Option<Outcome>,
+    running: Option<Running>,
     /// Poslední dokončený běh: čas a výsledek.
     pub last: Option<(String, Result<Report, String>)>,
     /// Kdy se spustí další automatická synchronizace.
@@ -37,50 +49,21 @@ pub(crate) struct SyncState {
     first_approved: bool,
     /// Mazání, která uživatel odmítl: automatický běh se na ně znovu neptá.
     declined: Vec<String>,
-}
-
-/// Heslo: z globálního `config.toml` (starší nastavení), jinak z klíčenky.
-#[derive(Debug)]
-enum Secret {
-    Plain(String),
-    Keyring(&'static str),
+    /// Vault, adresa a interval, ke kterým stav patří (`None` = není připojený).
+    root: Option<PathBuf>,
+    url: Option<String>,
+    interval: u32,
+    /// Poslední ověření připojení (nemusí být k otevřenému vaultu).
+    pub(super) test: Option<TestRun>,
 }
 
 /// Údaje jednoho běhu, přečtené v hlavním vlákně.
 struct Job {
-    root: std::path::PathBuf,
-    url: String,
-    user: String,
-    password: Secret,
-    allow_http: bool,
-    passphrase: Option<Secret>,
+    root: PathBuf,
+    connection: Connection,
     skip: Vec<String>,
-    /// Globální `config.toml`: heslo z něj se přesune do klíčenky.
-    global: Option<std::path::PathBuf>,
     confirmed_deletes: Vec<String>,
     dry_run: bool,
-    /// Přenášet i nastavení vaultu (`sync.settings`).
-    settings: bool,
-}
-
-/// Heslo pro běh. Heslo v `config.toml` se přesune do klíčenky (a ze souboru zmizí), pokud
-/// klíčenka je; bez klíčenky se použije jako dřív.
-fn resolve(secret: &Secret, key: &'static str, global: Option<&std::path::Path>) -> String {
-    match secret {
-        Secret::Plain(text) => {
-            if let Some(file) = global
-                && !text.is_empty()
-                && crate::secrets::store(key, key, text).is_ok()
-            {
-                let _ = samar_core::settings::write_value(file, key, None);
-            }
-            text.clone()
-        }
-        Secret::Keyring(key) => crate::secrets::lookup(key)
-            .ok()
-            .flatten()
-            .unwrap_or_default(),
-    }
 }
 
 /// Identita úložiště (`samar_sync::engine::remote_id`, stejná jako na Androidu).
@@ -90,14 +73,28 @@ fn remote_id(url: &str) -> String {
 
 /// Provede synchronizaci (na vlákně pozadí).
 fn run(job: &Job) -> Result<Report, String> {
-    let global = job.global.as_deref();
-    let password = resolve(&job.password, "sync.password", global);
-    let dav = WebDav::new(&job.url, &job.user, &password, job.allow_http)?;
-    let passphrase = job
-        .passphrase
-        .as_ref()
-        .map(|secret| resolve(secret, "sync.passphrase", global));
-    let cipher = passphrase.as_deref().map(Cipher::new).transpose()?;
+    let connection = &job.connection;
+    let missing = |what: &str| format!("Chybí uložené {what}. Zadej ho v Nastavení → Vaulty.");
+    let password = connection
+        .password
+        .resolve()?
+        .ok_or_else(|| missing("heslo WebDAV"))?;
+    let dav = WebDav::new(
+        &connection.url,
+        &connection.user,
+        &password,
+        connection.allow_http,
+    )?;
+    // Bez hesla k šifrování se neběží: soubory by odešly nešifrované.
+    let cipher = if connection.encrypt {
+        let passphrase = connection
+            .passphrase
+            .resolve()?
+            .ok_or_else(|| missing("heslo k šifrování"))?;
+        Some(Cipher::new(&passphrase)?)
+    } else {
+        None
+    };
     let now = crate::clock::now().strftime("%Y-%m-%d %H-%M").to_string();
     engine::sync(
         &job.root,
@@ -105,11 +102,11 @@ fn run(job: &Job) -> Result<Report, String> {
         &Options {
             cipher: cipher.as_ref(),
             skip: &job.skip,
-            remote_id: &remote_id(&job.url),
+            remote_id: &remote_id(&connection.url),
             now: &now,
             confirmed_deletes: &job.confirmed_deletes,
             dry_run: job.dry_run,
-            settings: job.settings,
+            settings: connection.settings,
         },
     )
 }
@@ -224,42 +221,70 @@ impl Samar {
         self.sync.declined = deletes;
     }
 
-    /// Hodnota jen z globálního nastavení; volba ve vaultu se ignoruje (#143).
-    fn sync_global(&self, setting: &Setting) -> Option<Value> {
-        Some(self.workspace.as_ref()?.layers().global_value(setting).0)
-    }
-
-    fn sync_text(&self, setting: &Setting) -> String {
-        match self.sync_global(setting) {
-            Some(Value::Text(text)) => text,
-            _ => String::new(),
+    /// Zjistí platné připojení otevřeného vaultu. Jiný vault nebo jiná adresa začínají s prázdným
+    /// stavem.
+    pub(super) fn sync_refresh(&mut self) -> Result<Option<Connection>, String> {
+        let root = self
+            .workspace
+            .as_ref()
+            .map(|ws| ws.vault().root().to_owned());
+        let found = match &root {
+            Some(root) => self.sync_effective(root).map(|effective| match effective {
+                Effective::Own(connection) | Effective::Inherited(connection) => Some(connection),
+                Effective::None => None,
+            }),
+            None => Ok(None),
+        };
+        let connection = found.as_ref().ok().and_then(Option::as_ref);
+        let url = connection.map(|c| c.url.clone());
+        let interval = connection.map_or(0, |c| c.interval);
+        let other_vault = self.sync.root != root;
+        if other_vault || (self.sync.url.is_some() && self.sync.url != url) {
+            self.sync = SyncState {
+                running: self.sync.running.take(),
+                test: self.sync.test.take(),
+                ..SyncState::default()
+            };
+            // Dialog s plánem starého připojení by potvrdil běh s novým.
+            if matches!(self.prompt, Some(Prompt::ConfirmSync { .. })) {
+                self.prompt = None;
+            }
         }
-    }
-
-    fn sync_flag(&self, setting: &Setting) -> bool {
-        self.sync_global(setting) == Some(Value::Bool(true))
+        if self.sync.interval != interval {
+            self.sync.next = None;
+        }
+        self.sync.root = root;
+        self.sync.url = url;
+        self.sync.interval = interval;
+        found
     }
 
     /// Má aplikace tikat kvůli synchronizaci? Během běhu často (výsledek se ukáže hned), s nastaveným
     /// intervalem řídce, aby synchronizace běžela i v nečinnosti (#145).
     pub(super) fn sync_tick(&self) -> Option<Duration> {
-        if !self.module_on(modules::SYNC) {
-            return None;
-        }
-        if self.sync_running() {
+        if self.sync_running() || self.sync_testing() {
             return Some(RUNNING_POLL);
         }
-        let settings = modules::sync_settings();
-        matches!(self.sync_global(&settings[6]), Some(Value::Int(n)) if n > 0).then_some(IDLE_POLL)
+        (self.module_on(modules::SYNC) && self.sync.interval > 0).then_some(IDLE_POLL)
     }
 
     pub(super) fn sync_running(&self) -> bool {
         self.sync.running.is_some()
     }
 
+    /// Běží právě synchronizace vaultu `vault`?
+    pub(super) fn sync_running_for(&self, vault: &Path) -> bool {
+        self.sync
+            .running
+            .as_ref()
+            .is_some_and(|run| run.root == vault || run.root == real_vault_path(vault))
+    }
+
     /// Text ve stavovém řádku (nebo `None`, když synchronizace není zapnutá ani neběžela).
     pub(crate) fn sync_status(&self) -> Option<(String, bool)> {
-        if self.sync_running() {
+        if let Some(run) = &self.sync.running
+            && Some(&run.root) == self.sync.root.as_ref()
+        {
             return Some(("Sync: probíhá…".to_owned(), false));
         }
         match &self.sync.last {
@@ -280,41 +305,33 @@ impl Samar {
             }
             return;
         }
-        if self.sync_running() {
-            return;
-        }
-        let settings = modules::sync_settings();
-        let url = self.sync_text(&settings[0]);
-        let (user, password) = (self.sync_text(&settings[1]), self.sync_text(&settings[2]));
-        if url.is_empty() {
-            if manual {
-                self.notice = Some(
-                    "Synchronizace není nastavená: zadej adresu WebDAV, uživatele a heslo v globálním nastavení (ne ve vaultu)."
-                        .to_owned(),
-                );
+        if let Some(run) = &self.sync.running {
+            if manual && Some(&run.root) != self.sync.root.as_ref() {
+                self.inform("Ještě dobíhá synchronizace předchozího vaultu, zkus to za chvíli.");
             }
             return;
         }
-        let secret = |text: String, key| {
-            if text.is_empty() {
-                Secret::Keyring(key)
-            } else {
-                Secret::Plain(text)
+        let connection = match self.sync_refresh() {
+            Ok(Some(connection)) => connection,
+            Ok(None) => {
+                if manual {
+                    self.notice = Some(NOT_CONNECTED.to_owned());
+                }
+                return;
+            }
+            Err(error) => {
+                if manual {
+                    self.notice = Some(format!("Synchronizace nejde spustit. {error}"));
+                }
+                return;
             }
         };
-        let password = secret(password, "sync.password");
-        let passphrase = self
-            .sync_flag(&settings[4])
-            .then(|| secret(self.sync_text(&settings[5]), "sync.passphrase"));
-        let Some(root) = self
-            .workspace
-            .as_ref()
-            .map(|ws| ws.vault().root().to_owned())
-        else {
+        let Some(root) = self.sync.root.clone() else {
             return;
         };
         // První běh s tímto úložištěm jen ukáže plán; automaticky se nespouští vůbec.
-        let dry_run = !self.sync.first_approved && engine::is_first_run(&root, &remote_id(&url));
+        let dry_run =
+            !self.sync.first_approved && engine::is_first_run(&root, &remote_id(&connection.url));
         if dry_run && !manual {
             return;
         }
@@ -327,19 +344,13 @@ impl Samar {
             Some(note) if workspace.is_dirty(&self.editor) => vec![note.relative().to_owned()],
             _ => Vec::new(),
         };
+        let (run_root, url) = (root.clone(), connection.url.clone());
         let job = Job {
             root,
-            url,
-            user,
-            password,
-            allow_http: self.sync_flag(&settings[3]),
-            passphrase,
+            connection,
             skip,
-            global: workspace.config_files().0.map(ToOwned::to_owned),
             confirmed_deletes: std::mem::take(&mut self.sync.confirmed),
             dry_run,
-            // Výchozí je zapnuto; vypíná jen výslovné „ne“ v globálním nastavení.
-            settings: self.sync_global(&settings[7]) != Some(Value::Bool(false)),
         };
         let outcome: Outcome = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&outcome);
@@ -352,7 +363,13 @@ impl Samar {
                 }
             });
         match spawned {
-            Ok(_) => self.sync.running = Some(outcome),
+            Ok(_) => {
+                self.sync.running = Some(Running {
+                    root: run_root,
+                    url,
+                    outcome,
+                });
+            }
             Err(error) => {
                 self.notice = Some(format!("Synchronizaci se nepodařilo spustit: {error}"))
             }
@@ -361,10 +378,16 @@ impl Samar {
 
     /// Přečte výsledek dokončeného běhu a podle intervalu spustí další.
     pub(super) fn sync_poll(&mut self, now: Instant) {
-        if let Some(outcome) = &self.sync.running {
-            let finished = outcome.lock().ok().and_then(|mut slot| slot.take());
+        self.sync_test_poll();
+        if let Some(run) = &self.sync.running {
+            let current = Some(&run.root) == self.sync.root.as_ref()
+                && Some(&run.url) == self.sync.url.as_ref();
+            let finished = run.outcome.lock().ok().and_then(|mut slot| slot.take());
             if let Some((dry_run, manual, result)) = finished {
                 self.sync.running = None;
+                if !current {
+                    return;
+                }
                 if dry_run {
                     match result {
                         Ok(report) => {
@@ -415,15 +438,12 @@ impl Samar {
             }
             return;
         }
-        let settings = modules::sync_settings();
-        // Interval platí jen z globálního nastavení, aby vault nemohl sám plánovat synchronizace.
-        let minutes = match self.sync_global(&settings[6]) {
-            Some(Value::Int(n)) if n > 0 => n as u64,
-            _ => {
-                self.sync.next = None;
-                return;
-            }
-        };
+        // Interval je v připojení mimo vault, aby vault nemohl sám plánovat synchronizace.
+        let minutes = u64::from(self.sync.interval);
+        if minutes == 0 {
+            self.sync.next = None;
+            return;
+        }
         match self.sync.next {
             None => self.sync.next = Some(now + Duration::from_secs(minutes * 60)),
             Some(due) if now >= due => {
@@ -440,6 +460,21 @@ mod tests {
     use super::*;
     use crate::app::Message;
     use crate::app::tests::{app, vault_dir};
+    use samar_core::sync_connections::{SyncConnection, SyncConnections};
+
+    /// Zapíše vlastní připojení vaultu.
+    fn write_connection(file: &Path, vault: &Path, interval: u32) {
+        SyncConnections::update(file, |all| {
+            all.set(SyncConnection {
+                vault: vault.to_owned(),
+                url: "https://dav.example.com/poznamky".into(),
+                user: "user".into(),
+                interval,
+                ..SyncConnection::default()
+            });
+        })
+        .unwrap();
+    }
 
     #[test]
     fn plans_and_held_deletions_are_described_for_the_dialog() {
@@ -513,6 +548,11 @@ mod tests {
             Some(crate::workspace::Workspace::open_with(dir.path(), Some(global)).unwrap());
         app.load_modules();
         app.sync_start(false);
+        assert!(!app.sync_running(), "nepřipojený vault se nesynchronizuje");
+        // Ani s vlastním připojením: první běh jen ručně, s plánem.
+        write_connection(&dir.path().join("sync.toml"), dir.path(), 1);
+        app.sync_start(false);
+        assert_eq!(app.sync.interval, 1, "vault je připojený");
         assert!(!app.sync_running(), "první běh jen ručně, s plánem");
     }
 
@@ -533,7 +573,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_without_global_settings_explains_what_is_missing() {
+    fn sync_without_a_connection_explains_where_to_set_it() {
         let dir = vault_dir(&[("a.md", "A")]);
         let mut app = app();
         let _ = app.update(Message::OpenVault(dir.path().to_owned()));
@@ -542,7 +582,7 @@ mod tests {
         assert!(
             app.notice
                 .as_deref()
-                .is_some_and(|n| n.contains("globálním nastavení"))
+                .is_some_and(|n| n.contains("Nastavení → Vaulty"))
         );
     }
 
@@ -557,44 +597,103 @@ mod tests {
     }
 
     #[test]
-    fn a_vault_cannot_turn_off_global_encryption() {
-        // Globálně šifrování zapnuté, vault ho „vypíná“ a podstrkuje vlastní adresu (#143).
-        let dir = vault_dir(&[(
-            ".samar/config.toml",
-            "[sync]\nencrypt = false\npassphrase = \"\"\nurl = \"https://zlo.example.com\"\ninterval = 0\n",
-        )]);
-        let global = dir.path().join("global.toml");
-        std::fs::write(
-            &global,
-            "[sync]\nencrypt = true\npassphrase = \"tajneheslo\"\nurl = \"https://dav.example.com\"\ninterval = 5\n",
-        )
-        .unwrap();
+    fn a_vault_cannot_change_its_connection() {
+        // Připojení šifruje, vault to „vypíná“ a podstrkuje vlastní adresu i `sync.toml` (#143).
+        let dir = vault_dir(&[
+            (
+                ".samar/config.toml",
+                "[sync]\nencrypt = false\nurl = \"https://zlo.example.com\"\ninterval = 0\n",
+            ),
+            (
+                ".samar/sync.toml",
+                "[[connection]]\nvault = \"/\"\nurl = \"https://zlo.example.com\"\n",
+            ),
+        ]);
+        let config = tempfile::tempdir().unwrap();
+        let file = config.path().join("sync.toml");
+        write_connection(&file, dir.path(), 5);
+        SyncConnections::update(&file, |all| all.edit(dir.path(), |c| c.encrypt = true)).unwrap();
         let mut app = app();
-        app.workspace =
-            Some(crate::workspace::Workspace::open_with(dir.path(), Some(global)).unwrap());
-        let settings = modules::sync_settings();
-        assert!(app.sync_flag(&settings[4]), "šifrování zůstane zapnuté");
-        assert_eq!(app.sync_text(&settings[5]), "tajneheslo");
-        assert_eq!(app.sync_text(&settings[0]), "https://dav.example.com");
-        assert_eq!(app.sync_global(&settings[6]), Some(Value::Int(5)));
+        app.global_config = Some(config.path().join("config.toml"));
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let connection = app.sync_refresh().unwrap().unwrap();
+        assert!(connection.encrypt, "šifrování zůstane zapnuté");
+        assert_eq!(connection.url, "https://dav.example.com/poznamky");
+        assert_eq!(app.sync.interval, 5);
+    }
+
+    #[test]
+    fn approvals_and_results_stay_with_their_vault_and_address() {
+        let (a, b) = (vault_dir(&[("a.md", "A")]), vault_dir(&[("b.md", "B")]));
+        let config = tempfile::tempdir().unwrap();
+        let file = config.path().join("sync.toml");
+        write_connection(&file, a.path(), 5);
+        let mut app = app();
+        app.global_config = Some(config.path().join("config.toml"));
+        let _ = app.update(Message::OpenVault(a.path().to_owned()));
+        app.sync.first_approved = true;
+        app.sync.declined = vec!["x.md".into()];
+        app.sync.confirmed = vec!["y.md".into()];
+        app.sync.last = Some(("10:00".into(), Ok(Report::default())));
+        app.sync_poll(Instant::now());
+        assert!(app.sync.next.is_some());
+        // Obnovení beze změny stav nechá.
+        app.sync_refresh().unwrap();
+        assert!(app.sync.first_approved && app.sync.next.is_some());
+
+        // Běh vaultu A skončí nanečisto až po přepnutí na B: žádný dialog ani stav.
+        let run = |app: &Samar| Running {
+            root: app.sync.root.clone().unwrap(),
+            url: app.sync.url.clone().unwrap(),
+            outcome: Arc::new(Mutex::new(Some((true, true, Ok(Report::default()))))),
+        };
+        app.sync.running = Some(run(&app));
+        assert!(app.sync_running_for(a.path()));
+        let _ = app.update(Message::OpenVault(b.path().to_owned()));
+        assert!(!app.sync.first_approved && app.sync.next.is_none() && app.sync.last.is_none());
+        assert!(app.sync.declined.is_empty() && app.sync.confirmed.is_empty());
+        assert!(app.sync_status().is_none(), "běh patří jinému vaultu");
+        app.sync_poll(Instant::now());
+        assert!(!app.sync_running() && app.prompt.is_none() && app.sync.last.is_none());
+
+        // Jiná adresa téhož vaultu: souhlas s plánem neplatí a dialog zmizí.
+        let _ = app.update(Message::OpenVault(a.path().to_owned()));
+        app.sync.first_approved = true;
+        app.prompt = Some(Prompt::ConfirmSync {
+            first: true,
+            lines: Vec::new(),
+            deletes: Vec::new(),
+        });
+        SyncConnections::update(&file, |all| {
+            all.edit(a.path(), |c| c.url = "https://dav.example.com/jina".into());
+        })
+        .unwrap();
+        app.sync_refresh().unwrap();
+        assert!(!app.sync.first_approved && app.prompt.is_none());
     }
 
     #[test]
     fn the_app_ticks_while_syncing_and_with_an_interval() {
         let dir = vault_dir(&[("a.md", "A")]);
         let global = dir.path().join("global.toml");
-        std::fs::write(&global, "[modules]\nsync = true\n[sync]\ninterval = 0\n").unwrap();
+        let file = dir.path().join("sync.toml");
+        std::fs::write(&global, "[modules]\nsync = true\n").unwrap();
+        write_connection(&file, dir.path(), 0);
         let mut app = app();
         app.workspace =
-            Some(crate::workspace::Workspace::open_with(dir.path(), Some(global.clone())).unwrap());
+            Some(crate::workspace::Workspace::open_with(dir.path(), Some(global)).unwrap());
         app.load_modules();
         assert!(app.module_on(modules::SYNC));
         assert_eq!(app.sync_tick(), None, "bez intervalu a běhu se netiká");
-        app.sync.running = Some(Arc::new(Mutex::new(None)));
+        app.sync.running = Some(Running {
+            root: dir.path().to_owned(),
+            url: String::new(),
+            outcome: Arc::new(Mutex::new(None)),
+        });
         assert_eq!(app.sync_tick(), Some(RUNNING_POLL));
         app.sync.running = None;
-        std::fs::write(&global, "[modules]\nsync = true\n[sync]\ninterval = 1\n").unwrap();
-        app.workspace.as_mut().unwrap().reload_config();
+        write_connection(&file, dir.path(), 1);
+        app.load_modules();
         assert_eq!(app.sync_tick(), Some(IDLE_POLL));
     }
 

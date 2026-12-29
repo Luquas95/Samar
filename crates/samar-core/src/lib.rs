@@ -30,6 +30,7 @@ mod recent;
 pub mod rescue;
 mod session;
 pub mod settings;
+pub mod sync_connections;
 mod templates;
 mod text_format;
 mod timelog;

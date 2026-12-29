@@ -9,6 +9,8 @@ use base64::Engine;
 use crate::engine::{Remote, RemoteMeta};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// Ověření připojení: uživatel čeká u formuláře.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 /// Největší stahovaný soubor.
 const MAX_DOWNLOAD: u64 = 200 * 1024 * 1024;
 const MAX_ENTRIES: usize = 200_000;
@@ -16,6 +18,20 @@ const MAX_ENTRIES: usize = 200_000;
 const MAX_LISTING: usize = 32 * 1024 * 1024;
 const MAX_DEPTH: usize = 40;
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><d:getcontentlength/><d:resourcetype/></d:prop></d:propfind>"#;
+
+/// Výsledek ověření připojení ([`WebDav::check`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Check {
+    Ok,
+    /// Server odmítl uživatele nebo heslo (401, 403).
+    BadLogin,
+    /// Přihlášení prošlo, ale složka na serveru není (první synchronizace ji založí).
+    MissingFolder,
+    /// Se serverem se nepodařilo spojit; proč.
+    Unreachable(String),
+    /// Server odpověděl něčím jiným než WebDAV (přesměrování, chyba); popis.
+    Unexpected(String),
+}
 
 /// Klient jedné složky na serveru.
 pub struct WebDav {
@@ -140,6 +156,18 @@ impl WebDav {
         body: &[u8],
         max_body: usize,
     ) -> Result<crate::http1::Response, String> {
+        self.call_within(TIMEOUT, method, url, depth, body, max_body)
+    }
+
+    fn call_within(
+        &self,
+        timeout: Duration,
+        method: &str,
+        url: &str,
+        depth: Option<&str>,
+        body: &[u8],
+        max_body: usize,
+    ) -> Result<crate::http1::Response, String> {
         if !self.allow_http && !url.starts_with("https://") {
             return Err("Povolené jsou jen adresy https.".to_owned());
         }
@@ -148,7 +176,7 @@ impl WebDav {
             headers.push(("Depth", depth.to_owned()));
             headers.push(("Content-Type", "application/xml".to_owned()));
         }
-        crate::http1::request(method, url, &headers, body, max_body, TIMEOUT)
+        crate::http1::request(method, url, &headers, body, max_body, timeout)
             .map_err(|e| format!("Spojení s WebDAV se nezdařilo: {e}"))
     }
 
@@ -165,6 +193,28 @@ impl WebDav {
             response.status,
             String::from_utf8_lossy(&response.body).into_owned(),
         ))
+    }
+
+    /// Ověří adresu a přihlášení jedním dotazem `PROPFIND` na složku; na server nic nezapíše.
+    pub fn check(&self) -> Check {
+        let response = self.call_within(
+            CHECK_TIMEOUT,
+            "PROPFIND",
+            &self.url(""),
+            Some("0"),
+            PROPFIND_BODY.as_bytes(),
+            MAX_LISTING,
+        );
+        match response.map(|r| r.status) {
+            Err(error) => Check::Unreachable(error),
+            Ok(207) => Check::Ok,
+            Ok(401 | 403) => Check::BadLogin,
+            Ok(404) => Check::MissingFolder,
+            Ok(200 | 405 | 501) => {
+                Check::Unexpected("Na téhle adrese server WebDAV neumí.".to_owned())
+            }
+            Ok(other) => Check::Unexpected(Self::status_error(other)),
+        }
     }
 
     /// Vytvoří složku a všechny nadřazené (existující se přeskočí).
@@ -558,6 +608,56 @@ mod tests {
                 .expect("zámek")
                 .contains_key("Projekty/Nový plán.md")
         );
+    }
+
+    #[test]
+    fn a_check_tells_what_is_wrong_and_writes_nothing() {
+        let (url, tree) = server();
+        let check = |url: &str| {
+            WebDav::new(url, "user", "heslo", true)
+                .expect("platné")
+                .check()
+        };
+        assert_eq!(check(&url), Check::Ok);
+        assert_eq!(check(&format!("{url}/chybi")), Check::MissingFolder);
+        assert!(tree.lock().expect("zámek").is_empty(), "nic se nezakládá");
+        assert!(matches!(
+            check("http://127.0.0.1:1/dav"),
+            Check::Unreachable(_)
+        ));
+        for (status, expected) in [
+            ("401 Unauthorized", Check::BadLogin),
+            ("403 Forbidden", Check::BadLogin),
+        ] {
+            assert_eq!(check(&answering(status)), expected);
+        }
+        for status in ["200 OK", "302 Found", "500 Error"] {
+            assert!(matches!(check(&answering(status)), Check::Unexpected(_)));
+        }
+    }
+
+    /// Server, který na jeden požadavek odpoví daným stavem.
+    fn answering(status: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("port");
+        let url = format!("http://{}/dav", listener.local_addr().expect("adresa"));
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("spojení");
+            let mut reader = BufReader::new(stream.try_clone().expect("klon"));
+            let mut length = 0;
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 2 {
+                if let Some(v) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap_or(0);
+                }
+                line.clear();
+            }
+            let _ = reader.read_exact(&mut vec![0u8; length]);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        });
+        url
     }
 
     #[test]

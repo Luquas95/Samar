@@ -27,6 +27,18 @@ fn program() -> String {
     }
 }
 
+/// Klíč hesla jednoho vaultu: `sync.password@<otisk cesty>`. Cesta se předává skutečná
+/// (`real_vault_path`), stejná složka tak má vždy stejný klíč.
+pub(crate) fn vault_key(base: &str, vault: &std::path::Path) -> String {
+    use sha2::Digest as _;
+    let hash: String = sha2::Sha256::digest(vault.as_os_str().as_encoded_bytes())
+        .iter()
+        .take(16)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("{base}@{hash}")
+}
+
 /// Patří volba do klíčenky?
 pub(crate) fn is_secret(key: &str) -> bool {
     SECRET_KEYS.contains(&key)
@@ -203,6 +215,16 @@ pub(crate) mod tests {
             args.contains("application samar key sync.password"),
             "{args}"
         );
+    }
+
+    #[test]
+    fn every_vault_has_its_own_stable_key() {
+        let key = |path: &str| vault_key("sync.password", std::path::Path::new(path));
+        assert_eq!(key("/mnt/projekty"), key("/mnt/projekty"));
+        assert_ne!(key("/mnt/projekty"), key("/mnt/jiny"));
+        assert!(key("/mnt/projekty").starts_with("sync.password@"));
+        assert!(!key("/mnt/projekty").contains("projekty"));
+        assert!(is_masked(&key("/mnt/projekty")));
     }
 
     #[test]
