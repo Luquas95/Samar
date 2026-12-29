@@ -1057,7 +1057,7 @@ impl Samar {
         };
         let line = self.long_text(format!("{label}: {}", state.text()), color);
         match state.detail() {
-            Some(detail) => self.with_tip(line, format!("Podrobnosti: {detail}")),
+            Some(detail) => self.with_bubble(line, format!("Podrobnosti: {detail}"), None),
             None => line,
         }
     }

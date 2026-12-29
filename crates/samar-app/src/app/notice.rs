@@ -151,7 +151,7 @@ impl Samar {
     }
 
     /// Text na jeden řádek; delší se zkrátí a celý je v tooltipu. Na úzkém displeji celý text.
-    fn one_line(
+    pub(crate) fn one_line(
         &self,
         message: &str,
         color: iced::Color,
@@ -176,9 +176,30 @@ impl Samar {
         if short == message {
             label.into()
         } else {
-            self.with_tip(label, message.to_owned())
+            self.with_bubble(label, message.to_owned(), None)
         }
     }
+}
+
+/// Spojí hlášky do jedné: nejdřív všechny věty (první řádky), pod ně podrobnosti.
+pub(super) fn join_messages<'a>(messages: impl IntoIterator<Item = &'a str>) -> String {
+    let mut sentences = Vec::new();
+    let mut details = Vec::new();
+    for message in messages {
+        match message.split_once('\n') {
+            Some((sentence, detail)) => {
+                sentences.push(sentence);
+                details.push(detail);
+            }
+            None => sentences.push(message),
+        }
+    }
+    let mut joined = sentences.join(" ");
+    for detail in details {
+        joined.push('\n');
+        joined.push_str(detail);
+    }
+    joined
 }
 
 /// Zkrátí text na `max` znaků s výpustkou.
@@ -208,6 +229,15 @@ mod tests {
         assert_eq!(app.notice.as_deref(), Some("Uložení selhalo"));
         let _ = app.update(Message::DismissNotice);
         assert!(app.notice.is_none());
+    }
+
+    #[test]
+    fn joined_messages_start_with_sentences_and_keep_details_below() {
+        assert_eq!(join_messages(["První.", "Druhá."]), "První. Druhá.");
+        assert_eq!(
+            join_messages(["První.\ncesta\nvýpis", "Druhá.", "Třetí.\njiný"]),
+            "První. Druhá. Třetí.\ncesta\nvýpis\njiný"
+        );
     }
 
     #[test]

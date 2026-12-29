@@ -31,6 +31,7 @@ use samar_core::{ModuleGroup, Registry, Shortcut, Toggle, Vault, VaultConfig, fo
 use super::focus_ring::{DialogFocus, FocusReport, Ring, nearest_offset, neighbours, stop_id};
 use super::keyring::SecretState;
 use super::modules::{EXTENSIONS, ModuleToggle, NOTE_TOOLBAR, TASKS, TEMPLATES};
+use super::notice::join_messages;
 use super::vaults::{KEYWORDS, VaultsMessage, VaultsPage};
 use super::{Message, Prompt, Samar, keys};
 use crate::editor_view::{Action, EditorState};
@@ -608,6 +609,8 @@ pub(crate) struct SettingsWindow {
     pub(super) secrets: BTreeMap<&'static str, SecretState>,
     /// Právě zkopírovaná cesta a do kdy to její odkaz potvrzuje.
     pub(super) copied: Option<(String, Instant)>,
+    /// Hlášky zavřené křížkem: totéž varování k nastavení se po dalším načtení znovu neukáže.
+    pub(super) dismissed: BTreeSet<String>,
     /// Živý náhled: ukázková poznámka v editoru aplikace (režim čtení nebo zdroj).
     pub(super) preview: Option<EditorState>,
     /// Písmo a velikost, se kterými náhled vznikl (při změně se postaví znovu).
@@ -1774,6 +1777,17 @@ impl Samar {
         warnings
     }
 
+    /// Ukáže varování k nastavení; hlášky vzniklé při jeho načítání zůstanou za nimi.
+    pub(super) fn report_config_warnings(&mut self) {
+        let warnings = self.config_warnings();
+        if warnings.is_empty() {
+            return;
+        }
+        let other = self.notice.take();
+        let all = warnings.iter().map(String::as_str).chain(other.as_deref());
+        self.notice = Some(join_messages(all));
+    }
+
     /// Přenačte nastavení z disku a promítne ho do celé aplikace (okno Nastavení, ruční úprava).
     pub(super) fn reload_config(&mut self) {
         self.reload_running_config();
@@ -1796,7 +1810,6 @@ impl Samar {
             }
             self.index_options = options;
         }
-        let warnings = self.config_warnings();
         self.notice = None;
         self.load_modules();
         self.apply_vault_editor_mode();
@@ -1813,8 +1826,15 @@ impl Samar {
                 .pomodoro
                 .set_settings(workspace.pomodoro_settings());
         }
-        if !warnings.is_empty() {
-            self.notice = Some(warnings.join(" "));
+        self.report_config_warnings();
+        // Varování, které uživatel v otevřeném Nastavení zavřel, se vrátí, až když se změní.
+        if let Some(window) = &mut self.settings {
+            let notice = self.notice.as_ref();
+            if notice.is_some_and(|notice| window.dismissed.contains(notice)) {
+                self.notice = None;
+            } else {
+                window.dismissed.clear();
+            }
         }
     }
 
@@ -1927,7 +1947,13 @@ impl Samar {
             self.theme_file(&scope)
                 .filter(|_| scope != Scope::Global)
                 .ok_or_else(|| THEME_PER_VAULT.to_owned())
-                .and_then(|file| write_value(&file, theme_key, value).map(|()| file))
+                .and_then(|file| match write_value(&file, theme_key, value) {
+                    Ok(()) => Ok(file),
+                    // Rozbitý soubor: táž věta, jakou hlásí načtení motivu.
+                    Err(error) => Err(samar_theme::Theme::load_or_default(&file)
+                        .err()
+                        .map_or(error, |e| e.to_string())),
+                })
         });
         match result {
             Ok(file) => {
@@ -3449,6 +3475,46 @@ mod tests {
         app.settings_message(SettingsMessage::Scope(Scope::Vault));
         app.settings_message(SettingsMessage::Step("theme.font.size", 2));
         assert!(dir.path().join(".samar/theme.toml").exists());
+    }
+
+    #[test]
+    fn a_dismissed_config_warning_returns_only_when_its_text_changes() {
+        let (_dir, global, mut app) = layered("[editor\n", "");
+        let wrap = |app: &mut Samar, on: bool| {
+            app.settings_message(SettingsMessage::Set("editor.wrap", Value::Bool(on)));
+        };
+        let sentence = |app: &Samar| {
+            let notice = app.notice.as_deref();
+            notice.and_then(|n| n.lines().next()).map(str::to_owned)
+        };
+        let on_line = |line: usize| {
+            Some(format!(
+                "Společné nastavení se nepodařilo načíst: chyba v global.toml na řádku {line}."
+            ))
+        };
+        wrap(&mut app, false);
+        assert_eq!(sentence(&app), on_line(1));
+        let _ = app.update(Message::DismissNotice);
+        wrap(&mut app, true);
+        assert_eq!(app.notice, None, "zavřené varování se nevrací");
+        // Jiná zavřená hláška na to nemá vliv.
+        app.notice = Some("Něco se nepovedlo.".to_owned());
+        let _ = app.update(Message::DismissNotice);
+        wrap(&mut app, false);
+        assert_eq!(app.notice, None);
+        // Jiná chyba se ukáže, a po ní i ta původní.
+        fs::write(&global, "[editor]\nindent = = 2\n").unwrap();
+        wrap(&mut app, true);
+        assert_eq!(sentence(&app), on_line(2));
+        fs::write(&global, "[editor\n").unwrap();
+        wrap(&mut app, false);
+        assert_eq!(sentence(&app), on_line(1));
+        // Nové otevření Nastavení si zavřené hlášky nepamatuje.
+        let _ = app.update(Message::DismissNotice);
+        app.close_settings();
+        let _ = app.open_settings();
+        wrap(&mut app, true);
+        assert_eq!(sentence(&app), on_line(1));
     }
 
     #[test]

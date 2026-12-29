@@ -623,7 +623,8 @@ pub(crate) struct Samar {
     pub(super) theme_path: Option<PathBuf>,
     /// Cesta z `SAMAR_THEME`: má přednost před tématem vaultu.
     theme_override: bool,
-    /// Poslední chyba při čtení `theme.toml`; platí dál předchozí funkční téma.
+    /// Poslední chyba při čtení `theme.toml` (věta a pod ní podrobnosti); platí dál předchozí
+    /// funkční téma.
     pub(crate) theme_error: Option<String>,
     system_fonts: SystemFonts,
     pub(crate) ui_font: Resolved,
@@ -1701,7 +1702,12 @@ impl Samar {
             // záchranné kopie a okno se zeptá.
             Message::CloseRequested => return self.close_requested(),
             Message::DismissNotice => {
-                self.notice = None;
+                // Totéž varování se po změně jiné volby v Nastavení už neukáže.
+                if let Some(notice) = self.notice.take()
+                    && let Some(window) = &mut self.settings
+                {
+                    window.dismissed.insert(notice);
+                }
                 // V Nastavení s hláškou zmizí i křížek, který mohl mít fokus.
                 self.check_ring();
                 return self.settings_effects();
@@ -1732,6 +1738,7 @@ impl Samar {
     /// Použije téma z načteného `theme.toml`; rozbitý soubor nesmí shodit ani přebarvit aplikaci,
     /// jen se ohlásí a platí dál předchozí téma.
     pub(super) fn apply_theme(&mut self, theme: Result<samar_theme::Theme, String>) {
+        let before = self.theme_error.take();
         match theme {
             Ok(theme) => {
                 self.ui_font = self.system_fonts.resolve(&theme.font.ui);
@@ -1748,7 +1755,6 @@ impl Samar {
                 // Text editoru má hned nové barvy, okolí se do nich prolne (ADR 0057).
                 let syntax = Some(style::syntax_colors(&theme, &self.formatting));
                 self.theme = self.fade_theme(theme);
-                self.theme_error = None;
                 self.editor.set_syntax(syntax);
                 if let Some(editor) = self
                     .workspace
@@ -1759,6 +1765,12 @@ impl Samar {
                 }
             }
             Err(error) => self.theme_error = Some(error),
+        }
+        // Stará chyba souboru u volby vzhledu v Nastavení už neplatí.
+        if before != self.theme_error
+            && let (Some(before), Some(window)) = (before, &mut self.settings)
+        {
+            window.errors.retain(|_, error| *error != before);
         }
     }
 
@@ -1890,12 +1902,7 @@ impl Samar {
                         .pomodoro
                         .set_settings(workspace.pomodoro_settings());
                 }
-                let warnings = self.config_warnings();
-                if !warnings.is_empty() {
-                    let mut all = warnings;
-                    all.extend(self.notice.take());
-                    self.notice = Some(all.join(" "));
-                }
+                self.report_config_warnings();
                 self.rescue_offered.clear();
                 self.offer_rescue();
                 // Co se ukáže po otevření, až jsou známé moduly a obnovené taby (ADR 0058).

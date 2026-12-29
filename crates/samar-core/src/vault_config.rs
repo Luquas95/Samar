@@ -495,7 +495,7 @@ pub fn write_module(vault: &Vault, id: &str, enabled: bool) -> Result<(), String
     };
     let mut document: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|e| format!("{} nejde upravit: {e}", path.display()))?;
+        .map_err(|e| crate::settings::unwritable(&path, &text, &e))?;
     if is_default && !document.contains_key("modules") {
         return Ok(());
     }
@@ -750,24 +750,34 @@ impl VaultConfig {
         use crate::settings::{Layers, migrate, read_table};
         let mut warnings = Vec::new();
         let vault_file = vault.config_file();
-        let mut read = |path: &std::path::Path| {
-            match migrate(path) {
+        let mut read = |path: &std::path::Path, what: &str| {
+            let migrated = migrate(path);
+            let table = match read_table(path) {
+                Ok(table) => table,
+                // Tutéž chybu hlásí i převod, stačí jednou.
+                Err(error) => {
+                    warnings.push(format!("{what} se nepodařilo načíst: {error}"));
+                    return toml::Table::new();
+                }
+            };
+            match migrated {
                 Ok(notes) if !notes.is_empty() => warnings.push(format!(
                     "Nastavení převedeno na novou verzi ({}): {}.",
                     path.display(),
                     notes.join(", ")
                 )),
                 Ok(_) => {}
-                Err(error) => warnings.push(format!("Nastavení: {error}")),
+                Err(error) => warnings.push(format!(
+                    "{what} se nepodařilo převést na novou verzi: {error}"
+                )),
             }
-            read_table(path).unwrap_or_else(|error| {
-                warnings.push(format!("Nastavení: {error}"));
-                toml::Table::new()
-            })
+            table
         };
         let layers = Layers {
-            global: global.map(&mut read).unwrap_or_default(),
-            vault: read(&vault_file),
+            global: global
+                .map(|path| read(path, "Společné nastavení"))
+                .unwrap_or_default(),
+            vault: read(&vault_file, "Nastavení vaultu"),
         };
         let merged = layers.merged();
         let mut config: Self = toml::Value::Table(merged).try_into().unwrap_or_default();
@@ -1648,6 +1658,17 @@ mod tests {
 
         let (_dir, vault) = vault_with("[formatting]\ndefault-highlight = \"\"\n");
         assert_eq!(VaultConfig::load(&vault).default_highlight(), "yellow");
+    }
+
+    #[test]
+    fn a_broken_config_is_reported_once_in_czech() {
+        let (_dir, vault) = vault_with("[editor]\nindent = = 2\n");
+        let (_, _, warnings) = VaultConfig::load_layered(None, &vault);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(
+            warnings[0].lines().next(),
+            Some("Nastavení vaultu se nepodařilo načíst: chyba v config.toml na řádku 2.")
+        );
     }
 
     #[test]

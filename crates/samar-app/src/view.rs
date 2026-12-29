@@ -1386,10 +1386,7 @@ impl Samar {
         items.extend(self.time_status());
         items.extend(self.notice_items(font, size));
         if let Some(error) = &self.theme_error {
-            items.push(part(
-                format!("Motiv se nepodařilo načíst: {error}"),
-                style::color(colors.error),
-            ));
+            items.push(self.one_line(error, style::color(colors.error), font, size));
         }
         let mut warned: Vec<&str> = Vec::new();
         for (resolved, name) in [

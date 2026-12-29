@@ -322,13 +322,18 @@ impl Samar {
                 .into(),
             );
         }
+        // Chyba motivu, kterou už ukazuje volba vzhledu, se dole neopakuje.
+        let at_option = |error: &str| {
+            window.errors.iter().any(|(key, shown)| {
+                shown == error && key.starts_with(THEME_PREFIX) && self.option_shown(key)
+            })
+        };
         if let Some(error) = self
             .theme_error
             .as_ref()
-            .filter(|_| window.section == "appearance")
+            .filter(|error| window.section == "appearance" && !at_option(error))
         {
-            let text = format!("Motiv se nepodařilo načíst: {error}");
-            lines.push(self.status_text(&text, true));
+            lines.push(self.status_text(error, true));
         }
         if lines.is_empty() {
             return None;
@@ -339,14 +344,20 @@ impl Samar {
         Some(column![self.separator(), lines].into())
     }
 
-    /// Hláška stavového řádku dialogu; příliš dlouhá se zkrátí a celá je v bublině.
+    /// Hláška stavového řádku dialogu nebo chyba u volby: vidět je věta (první řádek), příliš
+    /// dlouhá zkrácená, a celé znění s podrobnostmi je v bublině. Dotyk bubliny nemá, tam je
+    /// hláška celá.
     fn status_text<'a>(&'a self, message: &str, bad: bool) -> Element<'a, Message> {
-        let short = shorten(message, STATUS_CHARS);
+        if self.touch_ui() {
+            return self.outcome_line(message.to_owned(), bad);
+        }
+        let sentence = message.lines().next().unwrap_or_default();
+        let short = shorten(sentence, STATUS_CHARS);
         let line = self.outcome_line(short.clone(), bad);
         if short == message {
             line
         } else {
-            self.with_tip(line, message.to_owned())
+            self.with_bubble(line, message.to_owned(), None)
         }
     }
 
@@ -675,7 +686,7 @@ impl Samar {
         key: &'static str,
         error: &str,
     ) -> Element<'a, Message> {
-        let mut line = row![self.outcome_line(error.to_owned(), true)].spacing(10);
+        let mut line = row![self.status_text(error, true)].spacing(10);
         if window.drafts.contains_key(key) || window.key_drafts.contains_key(key) {
             line = line.push(self.stop_link(
                 stop_id("discard", key),
@@ -1169,7 +1180,7 @@ impl Samar {
         };
         let line = self.small(state.option_text(), color);
         let mut lines = column![match state.detail() {
-            Some(detail) => self.with_tip(line, format!("Podrobnosti: {detail}")),
+            Some(detail) => self.with_bubble(line, format!("Podrobnosti: {detail}"), None),
             None => line,
         }]
         .spacing(3);
@@ -1707,7 +1718,7 @@ impl Samar {
         ]
         .spacing(4);
         if let Some(error) = window.errors.get(key) {
-            item = item.push(self.outcome_line(error.clone(), true));
+            item = item.push(self.status_text(error, true));
         }
         self.card_line(item, window.focus == Some(key), 12.0)
     }
@@ -1959,7 +1970,7 @@ impl Samar {
         let error = window
             .errors
             .get(id)
-            .map(|error| self.small(error.clone(), c.error));
+            .map(|error| self.status_text(error, true));
         let item = column![line].push(error).spacing(6);
         self.card_line(item, window.focus == Some(id), 12.0)
     }

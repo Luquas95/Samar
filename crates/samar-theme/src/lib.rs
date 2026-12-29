@@ -22,14 +22,23 @@ pub use skin::{ArtSlot, IconSet, Illustrations, SectionIcon, Skin};
 pub use tags::{MIN_CONTRAST, contrast_ratio, ensure_contrast, luminance, tag_color};
 pub use watch::{ThemeWatcher, watch};
 
-/// Chyba při načtení nebo sledování tématu.
+/// Chyba při načtení nebo sledování tématu. Text má na prvním řádku celou českou větu pro
+/// uživatele, pod ní technické podrobnosti.
 #[derive(Debug, thiserror::Error)]
 pub enum ThemeError {
-    #[error("soubor motivu {path} nejde přečíst: {source}")]
+    #[error("Motiv se nepodařilo načíst: soubor theme.toml nejde přečíst.\n{path}: {source}")]
     Read { path: PathBuf, source: io::Error },
-    #[error("neplatný motiv: {0}")]
-    Parse(#[from] toml::de::Error),
-    #[error("sledování souboru motivu selhalo: {0}")]
+    #[error(
+        "Motiv se nepodařilo načíst: chyba v theme.toml{}.\n{}",
+        .line.map(|line| format!(" na řádku {line}")).unwrap_or_default(),
+        .source.to_string().trim_end()
+    )]
+    Parse {
+        /// Řádek chyby (od 1), když ho parser zná.
+        line: Option<usize>,
+        source: toml::de::Error,
+    },
+    #[error("Změny v theme.toml se samy neprojeví: soubor nejde sledovat.\n{0}")]
     Watch(#[from] notify::Error),
 }
 
@@ -259,6 +268,18 @@ impl Theme {
     /// Načte téma z textu ve formátu `theme.toml`. Klíč `preset` vybere výchozí barvy
     /// (bez něj `default`); hodnoty v souboru je přepíšou.
     pub fn from_toml(source: &str) -> Result<Self, ThemeError> {
+        Self::parse(source).map_err(|error| ThemeError::Parse {
+            line: error.span().map(|span| {
+                let before = source.bytes().take(span.start);
+                let line = before.filter(|byte| *byte == b'\n').count() + 1;
+                // Chyba na samém konci souboru patří k poslednímu řádku, ne za něj.
+                line.min(source.lines().count().max(1))
+            }),
+            source: error,
+        })
+    }
+
+    fn parse(source: &str) -> Result<Self, toml::de::Error> {
         let mut table: toml::Table = toml::from_str(source)?;
         let preset = table
             .remove("preset")
@@ -269,7 +290,10 @@ impl Theme {
             merge(&mut merged, table);
             table = merged;
         }
-        Ok(toml::Value::Table(table).try_into()?)
+        // Sloučená tabulka už neví, kde v souboru hodnota byla; místo chyby najde nové čtení.
+        toml::Value::Table(table)
+            .try_into()
+            .map_err(|error| toml::from_str::<Self>(source).err().unwrap_or(error))
     }
 
     /// Načte téma ze souboru; chybějící soubor je chyba (viz [`Theme::load_or_default`]).
@@ -486,7 +510,27 @@ mod tests {
     #[test]
     fn invalid_color_is_an_error() {
         let err = Theme::from_toml("[colors]\nfg = \"zelená\"\n").unwrap_err();
-        assert!(matches!(err, ThemeError::Parse(_)), "{err}");
+        assert!(
+            matches!(err, ThemeError::Parse { line: Some(2), .. }),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_broken_file_is_one_czech_sentence_with_the_line_and_details_below() {
+        for (source, line) in [
+            ("[colors\n", 1),
+            ("preset = \"ufo\"\n\n[colors]\nfg = = 1\n", 4),
+            ("preset = \"ufo\"\n[font]\nsize = \"velké\"\n", 3),
+        ] {
+            let error = Theme::from_toml(source).unwrap_err().to_string();
+            let (sentence, details) = error.split_once('\n').unwrap();
+            assert_eq!(
+                sentence,
+                format!("Motiv se nepodařilo načíst: chyba v theme.toml na řádku {line}.")
+            );
+            assert!(!details.trim().is_empty());
+        }
     }
 
     #[test]

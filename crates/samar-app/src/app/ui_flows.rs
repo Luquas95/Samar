@@ -3388,3 +3388,47 @@ fn messages_are_shown_inside_the_settings_dialog() {
     assert!(bounds_of(&mut live, &app, close).is_none());
     assert_eq!(focused(&mut live, &app).len(), 1, "fokus se neztratí");
 }
+
+#[test]
+fn a_broken_theme_file_is_one_czech_sentence_shown_once() {
+    use samar_core::settings::Value;
+    const SENTENCE: &str = "Motiv se nepodařilo načíst: chyba v theme.toml na řádku 1.";
+    let count = |app: &Samar| {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(0));
+        let counter = std::sync::Arc::clone(&seen);
+        let window = app.settings.as_ref().expect("otevřené Nastavení");
+        let mut ui = Simulator::with_size(Settings::default(), WINDOW, app.settings_view(window));
+        let _ = ui.find(move |candidate: Candidate<'_>| -> Option<Target> {
+            if let Candidate::Text { content, .. } = candidate {
+                assert!(!content.contains("TOML parse error"), "{content}");
+                if content == SENTENCE {
+                    *counter.lock().unwrap() += 1;
+                }
+            }
+            None
+        });
+        let count: usize = *seen.lock().unwrap();
+        count
+    };
+    let (dir, mut app) = settings_in("appearance");
+    let file = dir.path().join(".samar/theme.toml");
+    let reload = |app: &mut Samar| {
+        let theme = samar_theme::Theme::load_or_default(&file).map_err(|e| e.to_string());
+        let _ = app.update(Message::ThemeReloaded(theme));
+    };
+    fs::write(&file, "[colors\n").unwrap();
+    reload(&mut app);
+    assert_eq!(count(&app), 1, "ve stavovém řádku dialogu");
+    // Změna motivu rozbitý soubor nepřepíše: chyba je u volby a dole se neopakuje.
+    let set = SettingsMessage::Set("theme.preset", Value::Text("dark".into()));
+    let _ = app.update(Message::Settings(set));
+    let window = app.settings.as_ref().unwrap();
+    assert!(window.errors["theme.preset"].starts_with(SENTENCE));
+    assert_eq!(count(&app), 1, "jen u volby");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "[colors\n");
+    // Oprava souboru chybu odebere i u volby.
+    fs::write(&file, "").unwrap();
+    reload(&mut app);
+    assert_eq!(count(&app), 0);
+    assert!(app.settings.as_ref().unwrap().errors.is_empty());
+}

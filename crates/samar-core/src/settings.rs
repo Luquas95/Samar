@@ -10,7 +10,9 @@
 //! - **Validace:** neplatná hodnota = varování a platí výchozí.
 //! - **Migrace:** staré klíče se při načtení přepíšou na nové ([`migrate`]).
 
+use std::fmt::Display;
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 /// Typ volby.
@@ -141,12 +143,41 @@ pub fn merge(base: &mut toml::Table, top: &toml::Table) {
     }
 }
 
+/// Chyba syntaxe v souboru `path` s textem `text`: na prvním řádku česká věta (`chyba
+/// v config.toml na řádku 3.`), pod ní cesta a výpis parseru jako podrobnosti pro bublinu.
+pub(crate) fn syntax_problem(
+    path: &Path,
+    text: &str,
+    span: Option<Range<usize>>,
+    error: &dyn Display,
+) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    format!(
+        "chyba v {}{}.\n{}\n{}",
+        name.to_string_lossy(),
+        at_line(text, span),
+        path.display(),
+        error.to_string().trim_end()
+    )
+}
+
+/// ` na řádku 3` podle místa chyby v textu; prázdné, když ho parser nezná.
+fn at_line(text: &str, span: Option<Range<usize>>) -> String {
+    let Some(span) = span else {
+        return String::new();
+    };
+    let before = text.bytes().take(span.start);
+    let line = before.filter(|byte| *byte == b'\n').count() + 1;
+    // Chyba na samém konci souboru patří k poslednímu řádku, ne za něj.
+    format!(" na řádku {}", line.min(text.lines().count().max(1)))
+}
+
 /// Načte TOML tabulku ze souboru; chybějící soubor je prázdná tabulka, rozbitý chyba.
 pub fn read_table(path: &Path) -> Result<toml::Table, String> {
     match fs::read_to_string(path) {
         Ok(text) => text
             .parse::<toml::Table>()
-            .map_err(|e| format!("{}: {e}", path.display())),
+            .map_err(|e| syntax_problem(path, &text, e.span(), &e)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(toml::Table::new()),
         Err(error) => Err(format!("{}: {}", path.display(), crate::io_message(&error))),
     }
@@ -253,9 +284,10 @@ pub fn read_block(path: &Path, key: &str) -> Result<String, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
         Err(error) => return Err(format!("{}: {}", path.display(), crate::io_message(&error))),
     };
-    let document: toml_edit::DocumentMut = text
-        .parse()
-        .map_err(|e| format!("{} nejde přečíst: {e}", path.display()))?;
+    let document: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
+        let problem = syntax_problem(path, &text, e.span(), &e);
+        format!("Soubor nejde přečíst: {problem}")
+    })?;
     let mut item = document.as_item();
     for part in key.split('.') {
         match item.get(part) {
@@ -271,8 +303,10 @@ pub fn read_block(path: &Path, key: &str) -> Result<String, String> {
 /// Nahradí volbu `key` v souboru `path` obsahem `block` (TOML, který smí obsahovat jen
 /// `key`); prázdný `block` volbu odebere. Komentáře a ostatní volby souboru zůstanou.
 pub fn write_block(path: &Path, key: &str, block: &str) -> Result<(), String> {
-    let parsed: toml_edit::DocumentMut =
-        block.parse().map_err(|e| format!("Neplatné TOML: {e}"))?;
+    let parsed: toml_edit::DocumentMut = block.parse().map_err(|e: toml_edit::TomlError| {
+        let line = at_line(block, e.span());
+        format!("Neplatné TOML: chyba{line}.\n{}", e.to_string().trim_end())
+    })?;
     let mut item = parsed.as_item();
     let parts: Vec<&str> = key.split('.').collect();
     for (depth, part) in parts.iter().enumerate() {
@@ -337,6 +371,12 @@ fn remove_path(table: &mut toml_edit::Table, key: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Soubor s chybou syntaxe se nepřepisuje: proč a kde chyba je.
+pub(crate) fn unwritable(path: &Path, text: &str, error: &toml_edit::TomlError) -> String {
+    let problem = syntax_problem(path, text, error.span(), error);
+    format!("Soubor nejde upravit: {problem}")
+}
+
 /// Upraví TOML dokument v souboru (chybějící = prázdný) a zapíše ho atomicky.
 fn edit_document(
     path: &Path,
@@ -347,9 +387,8 @@ fn edit_document(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(format!("{}: {}", path.display(), crate::io_message(&error))),
     };
-    let mut document: toml_edit::DocumentMut = text
-        .parse()
-        .map_err(|e| format!("{} nejde upravit: {e}", path.display()))?;
+    let mut document: toml_edit::DocumentMut =
+        text.parse().map_err(|e| unwritable(path, &text, &e))?;
     change(&mut document).map_err(|e| format!("{}: {e}", path.display()))?;
     let new = document.to_string();
     if new == text {
@@ -469,6 +508,31 @@ mod tests {
         assert_eq!(
             fs::metadata(&new).unwrap().permissions().mode() & 0o777,
             0o600
+        );
+    }
+
+    #[test]
+    fn a_syntax_error_is_one_czech_sentence_with_the_line_and_details_below() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for (text, line) in [("[editor\n", 1), ("[editor]\nindent = 2\nwrap = = 1\n", 3)] {
+            fs::write(&path, text).unwrap();
+            let error = read_table(&path).unwrap_err();
+            let (sentence, details) = error.split_once('\n').unwrap();
+            assert_eq!(sentence, format!("chyba v config.toml na řádku {line}."));
+            assert!(details.starts_with(&path.display().to_string()));
+            assert!(details.contains("TOML"), "{details}");
+            let error = write_value(&path, "editor.indent", None).unwrap_err();
+            assert_eq!(
+                error.lines().next().unwrap(),
+                format!("Soubor nejde upravit: chyba v config.toml na řádku {line}.")
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+        let error = write_block(&path, "toolbar.item", "[[toolbar.item]\n").unwrap_err();
+        assert_eq!(
+            error.lines().next(),
+            Some("Neplatné TOML: chyba na řádku 1.")
         );
     }
 
