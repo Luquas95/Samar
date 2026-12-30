@@ -21,10 +21,11 @@ use samar_core::{Period, PeriodicNotes, Vault, plural};
 use samar_md::{TaskStatuses, ToggleOptions};
 use samar_sync::caldav::Item;
 use samar_sync::caldav::client::{CalDav, Calendar, Check, Collection};
-use samar_sync::caldav::sync::{self as engine, Options, Report};
+use samar_sync::caldav::sync::{self as engine, HeldDelete, Options, Report};
 
 use super::keyring::{Background, SecretState};
 use super::keyring_cleanup::keyring_gate;
+use super::sync::{Status, waiting_deletes};
 use super::sync_connections::{FormError, FormField, SaveError};
 use super::{Message, Prompt, Samar, modules};
 use crate::secrets;
@@ -44,7 +45,38 @@ const NOT_CONNECTED: &str =
 
 const ASK_PASSWORD: &str = "Zadej heslo.";
 
-const HTTP_REFUSED: &str = "Adresa začíná http://, heslo i úkoly by šly bez šifrování. Použij https://, nebo nešifrované spojení povol.";
+/// Uložené heslo patřilo jinému serveru nebo uživateli.
+const ASK_PASSWORD_AGAIN: &str = "Server nebo uživatel se změnil, zadej heslo znovu.";
+
+const HTTP_REFUSED: &str = "Adresa začíná http://, heslo i úkoly by šly bez šifrování. Použij https://, nebo níže zapni Povolit nešifrované http://.";
+
+/// Adresa po uložení není kalendář pro úkoly; aplikace rovnou hledá, co na serveru je.
+const NOT_A_CALENDAR: &str = "Na téhle adrese není kalendář pro úkoly, připojení se neuložilo. Hledám kalendáře na serveru, vyber jeden níže.";
+
+/// Připojení je uložené, server se ale nepodařilo zastihnout.
+pub(crate) const UNVERIFIED: &str = "Uloženo, zatím neověřeno";
+
+/// Nejvýš tolik názvů úkolů dotaz na mazání vypíše v jedné skupině.
+const SHOWN_NAMES: usize = 5;
+
+/// Ověří adresu a přihlášení na serveru.
+pub(crate) type Verify = fn(&CalDavConnection, &str) -> Check;
+
+/// Skutečné ověření na serveru.
+#[cfg(not(test))]
+fn server_check(record: &CalDavConnection, password: &str) -> Check {
+    match CalDav::new(&record.url, &record.user, password, record.allow_http) {
+        Ok(calendar) => calendar.check(),
+        Err(error) => Check::Unexpected(error),
+    }
+}
+
+/// Testy na síť nesahají: adresa platí za ověřenou, dokud test neurčí jinak
+/// ([`CalDavState::verify`]).
+#[cfg(test)]
+fn server_check(_: &CalDavConnection, _: &str) -> Check {
+    Check::Ok
+}
 
 /// Formulář připojení kalendáře. Prázdné (`None`) heslo znamená „nech uložené“.
 #[derive(Clone, PartialEq, Eq, Default)]
@@ -74,6 +106,8 @@ pub(crate) struct CalendarInfo {
     pub user: String,
     pub allow_http: bool,
     pub interval: u32,
+    /// Vault se s tímto kalendářem ještě nesynchronizoval.
+    pub first: bool,
     pub password: SecretState,
 }
 
@@ -124,13 +158,31 @@ pub(super) struct ProbeRun {
 pub(super) struct SaveRun {
     vault: PathBuf,
     form: CalendarForm,
-    run: Background<Result<Stored, SaveError>>,
+    run: Background<Result<Stored, Unsaved>>,
+}
+
+/// Proč se připojení neuložilo.
+#[derive(Debug)]
+enum Unsaved {
+    Error(SaveError),
+    /// Na adrese není kalendář pro úkoly: formulář má rovnou hledat kalendáře.
+    NotCalendar,
+}
+
+impl From<SaveError> for Unsaved {
+    fn from(error: SaveError) -> Self {
+        Self::Error(error)
+    }
 }
 
 /// Uložené připojení.
 #[derive(Debug)]
 struct Stored {
     vault: PathBuf,
+    /// Server adresu i přihlášení potvrdil; jinak neodpovídal a nese technický důvod.
+    unverified: Option<String>,
+    /// Vault se s tímto kalendářem ještě nespojoval (nové připojení nebo jiný kalendář).
+    fresh: bool,
     /// Soubor, ve kterém zůstalo čitelné heslo.
     plain: Option<PathBuf>,
     /// Klíč, pod který se zapsalo nové heslo.
@@ -145,6 +197,10 @@ pub(super) struct SaveDone {
     pub vault: PathBuf,
     pub form: CalendarForm,
     pub result: Result<String, SaveError>,
+    /// Adresa není kalendář pro úkoly: formulář má rovnou hledat kalendáře na serveru.
+    pub find: bool,
+    /// Nové připojení otevřeného vaultu: rovnou se má spočítat plán první synchronizace.
+    pub plan: bool,
 }
 
 /// Neuložené připojení: klíčenka heslo nepřevzala a čeká se na souhlas s čitelným heslem.
@@ -193,8 +249,8 @@ pub(crate) struct CalDavState {
     first_approved: bool,
     /// Plán první synchronizace je spočítaný a čeká na potvrzení.
     plan_waiting: bool,
-    /// Mazání, která uživatel odmítl: automatický běh se na ně znovu neptá.
-    declined: Vec<String>,
+    /// Ověření adresy při uložení; `None` = skutečný server (testy si dosadí vlastní odpověď).
+    verify: Option<Verify>,
     /// Vault, adresa a interval, ke kterým stav patří (`None` = není připojený).
     root: Option<PathBuf>,
     url: Option<String>,
@@ -353,6 +409,7 @@ fn plan_lines(report: &Report) -> Vec<String> {
             "Na potvrzení čeká smazání: {}",
             tasks(report.held_deletes.len())
         ));
+        lines.extend(named_deletes(&report.held_deletes));
     }
     if lines.is_empty() {
         lines.push("Poznámky i kalendář jsou stejné, nic se nezmění.".to_owned());
@@ -361,38 +418,77 @@ fn plan_lines(report: &Report) -> Vec<String> {
     lines
 }
 
+/// Čekající mazání jmenovitě, zvlášť kalendář a zvlášť poznámky; z každé skupiny nejvýš
+/// [`SHOWN_NAMES`] názvů.
+fn named_deletes(held: &[HeldDelete]) -> Vec<String> {
+    [
+        (false, "Smaže se v kalendáři:"),
+        (true, "Označí se jako zrušené v poznámkách:"),
+    ]
+    .into_iter()
+    .filter_map(|(local, title)| {
+        let names: Vec<&str> = held
+            .iter()
+            .filter(|held| held.local == local)
+            .map(|held| match held.summary.trim() {
+                "" => "(bez názvu)",
+                name => name,
+            })
+            .collect();
+        if names.is_empty() {
+            return None;
+        }
+        let shown = names[..names.len().min(SHOWN_NAMES)].join(", ");
+        Some(if names.len() > SHOWN_NAMES {
+            format!("{title} {shown} a další {}", names.len() - SHOWN_NAMES)
+        } else {
+            format!("{title} {shown}")
+        })
+    })
+    .collect()
+}
+
 /// Řádky pro dialog s mazáním, které čeká na potvrzení.
-fn delete_lines(count: usize) -> Vec<String> {
-    vec![
-        format!(
-            "Synchronizace by najednou smazala nebo zrušila {} (v kalendáři, nebo označením jako \
-             zrušené v poznámkách).",
-            tasks(count)
-        ),
+fn delete_lines(held: &[HeldDelete]) -> Vec<String> {
+    let mut lines = vec![format!(
+        "Synchronizace by najednou smazala nebo zrušila {}.",
+        tasks(held.len())
+    )];
+    lines.extend(named_deletes(held));
+    lines.push(
         "Častěji je to chyba (přesunutá složka, vyprázdněný kalendář) než záměr. Potvrď to jen \
          tehdy, když ty úkoly opravdu mají zmizet."
             .to_owned(),
-    ]
+    );
+    lines
 }
 
-/// Na co se má běh zeptat. Automatický běh se na mazání, které uživatel už odmítl, znovu neptá.
-fn question(dry_run: bool, manual: bool, report: &Report, declined: &[String]) -> Option<Question> {
+/// Cesty položek, kterými se čekající mazání potvrzuje.
+fn hrefs(held: &[HeldDelete]) -> Vec<String> {
+    held.iter().map(|held| held.href.clone()).collect()
+}
+
+/// Dotaz na mazání, které po běhu čeká na potvrzení.
+fn delete_question(report: &Report) -> Option<Question> {
+    let held = &report.held_deletes;
+    (!held.is_empty()).then(|| Question {
+        first: false,
+        lines: delete_lines(held),
+        deletes: hrefs(held),
+    })
+}
+
+/// Na co se má běh hned zeptat. Automatický běh dialog neotevírá: čekající mazání ukáže stavový
+/// řádek a karta vaultu a dotaz otevře až uživatel ([`Samar::caldav_ask`]).
+fn question(dry_run: bool, manual: bool, report: &Report) -> Option<Question> {
     if dry_run {
         return Some(Question {
             first: true,
             lines: plan_lines(report),
-            deletes: report.held_deletes.clone(),
+            deletes: hrefs(&report.held_deletes),
         });
     }
-    let held = &report.held_deletes;
-    if held.is_empty() || (!manual && held.as_slice() == declined) {
-        return None;
-    }
-    Some(Question {
-        first: false,
-        lines: delete_lines(held.len()),
-        deletes: held.clone(),
-    })
+    delete_question(report).filter(|_| manual)
 }
 
 /// Souhrn běhu pro stavový řádek a kartu vaultu.
@@ -416,7 +512,14 @@ fn summary(report: &Report) -> String {
             ],
         ),
         (report.added_local, ["přidán", "přidány", "přidáno"]),
-        (report.changed_local, ["změněn", "změněny", "změněno"]),
+        (
+            report.changed_local,
+            [
+                "změněn v poznámkách",
+                "změněny v poznámkách",
+                "změněno v poznámkách",
+            ],
+        ),
         (report.cancelled_local, ["zrušen", "zrušeny", "zrušeno"]),
         (report.conflicts, ["konflikt", "konflikty", "konfliktů"]),
     ]
@@ -424,14 +527,12 @@ fn summary(report: &Report) -> String {
     .filter(|(count, _)| *count > 0)
     .map(|(count, [one, few, many])| plural(count, one, few, many))
     .collect();
-    if parts.is_empty() {
+    // „Beze změn“ vedle chyby nebo čekajícího mazání by mátlo.
+    if parts.is_empty() && report.errors.is_empty() && report.held_deletes.is_empty() {
         parts.push("beze změn".to_owned());
     }
     if !report.held_deletes.is_empty() {
-        parts.push(format!(
-            "{} smazání čeká na potvrzení",
-            report.held_deletes.len()
-        ));
+        parts.push(waiting_deletes(report.held_deletes.len()));
     }
     if !report.errors.is_empty() {
         parts.push(format!("nepovedlo se: {}", report.errors.len()));
@@ -439,9 +540,23 @@ fn summary(report: &Report) -> String {
     parts.join(", ")
 }
 
+/// Chyba běhu srozumitelně: věta pro uživatele a technický důvod stranou.
+fn run_error(error: &str) -> (String, Option<String>) {
+    let error = connection_error(error.to_owned());
+    (error.text, error.detail)
+}
+
+/// Je chyba běhu nedostupný server?
+fn is_unreachable(error: &str) -> bool {
+    error.starts_with(UNREACHABLE)
+}
+
+/// Začátek chyby klienta, když se se serverem nejde spojit.
+const UNREACHABLE: &str = "Spojení s kalendářem se nezdařilo";
+
 /// Chyba spojení se serverem srozumitelně, technický důvod stranou.
 fn connection_error(error: String) -> FormError {
-    if error.starts_with("Spojení s kalendářem se nezdařilo") {
+    if is_unreachable(&error) {
         FormError {
             field: None,
             text: "Server neodpovídá. Zkontroluj adresu a připojení k síti.".to_owned(),
@@ -532,6 +647,14 @@ struct SavePlan {
     plain: bool,
     /// Odkazuje dosavadní záznam vaultu na heslo v klíčence? (Místo je v `record.password_slot`.)
     slot_used: bool,
+    /// Vault dosud připojený nebyl, nebo byl k jinému kalendáři.
+    fresh: bool,
+}
+
+/// Platí uložené heslo i pro adresu a uživatele z formuláře? Patří jen ke stejnému serveru a
+/// uživateli.
+pub(crate) fn keeps_password(saved_url: &str, saved_user: &str, form: &CalendarForm) -> bool {
+    same_server(saved_url, form.url.trim()) && saved_user == form.user.trim()
 }
 
 /// Klíč hesla kalendáře na místě `slot`.
@@ -550,8 +673,38 @@ impl SavePlan {
     /// Změna platí celá, nebo vůbec: nové heslo se zapíše pod nepoužívaný klíč a platit začne až
     /// atomickým zápisem `sync.toml`, který na něj odkáže. Chyba nebo pád aplikace kdykoli
     /// předtím nechá starý záznam se starým heslem.
-    fn run(self) -> Result<Stored, SaveError> {
+    ///
+    /// Předtím adresu ověří jako „Ověřit připojení“: co není kalendář pro úkoly nebo kam se nejde
+    /// přihlásit, se neuloží. Server, který neodpovídá, uložení nebrání.
+    fn run(self, verify: Verify) -> Result<Stored, Unsaved> {
+        let mut unverified = None;
+        match self.password.read() {
+            Ok(password) => match verify(&self.record, &password) {
+                Check::Ok => {}
+                Check::Unreachable(error) => unverified = Some(error),
+                Check::NotTasks => return Err(Unsaved::NotCalendar),
+                check => {
+                    if let Err(error) = verdict(check) {
+                        return Err(SaveError::Form(error).into());
+                    }
+                }
+            },
+            // Heslo v klíčence chybí: bez něj připojení nemá smysl.
+            Err(error) if error.detail.is_none() => return Err(SaveError::Form(error).into()),
+            // Klíčenka neodpověděla; nezměněné heslo v ní zůstává, ověří ho první běh.
+            Err(error) => unverified = error.detail,
+        }
+        let stored = self.store()?;
+        Ok(Stored {
+            unverified,
+            ..stored
+        })
+    }
+
+    /// Zapíše heslo a záznam připojení.
+    fn store(self) -> Result<Stored, SaveError> {
         let _gate = keyring_gate();
+        let fresh = self.fresh;
         let mut record = self.record;
         let now = record.password_slot.min(1);
         let current = slot_key(&record.vault, now);
@@ -585,8 +738,20 @@ impl SavePlan {
                 written = Some(key);
                 old = replaced;
             }
-            // Nezměněné heslo zůstane, kde je.
-            Source::Plain(text) => record.password = Some(text),
+            // Čitelné heslo, se kterým uživatel souhlasil právě teď, zůstane v souboru.
+            Source::Plain(text) if self.plain => record.password = Some(text),
+            // Jinak se ho uložení pokusí přesunout do klíčenky; bez ní zůstane, kde je. Běh
+            // synchronizace se o přesun nepokouší, klíčenka by se ptala při každém.
+            Source::Plain(text) => {
+                // Na místo u čitelného hesla žádný záznam neodkazuje, nic platného se nepřepíše.
+                let key = slot_key(&record.vault, now);
+                if secrets::store(&key, &key, &text).is_ok() {
+                    written = Some(key);
+                } else {
+                    let _ = secrets::clear(&key);
+                    record.password = Some(text);
+                }
+            }
             Source::Keyring(_) => {}
         }
         let plain = record.password.is_some().then(|| self.file.clone());
@@ -601,6 +766,8 @@ impl SavePlan {
         let left = old.and_then(|key| secrets::clear(&key).err().map(|error| (key, error)));
         Ok(Stored {
             vault,
+            unverified: None,
+            fresh,
             plain,
             written,
             left,
@@ -641,7 +808,6 @@ fn validate(form: &CalendarForm) -> Result<(), FormError> {
 struct Job {
     vault: Vault,
     record: CalDavConnection,
-    file: PathBuf,
     statuses: TaskStatuses,
     toggle: ToggleOptions,
     confirmed_deletes: Vec<String>,
@@ -651,25 +817,15 @@ struct Job {
     history: Option<HistorySettings>,
 }
 
-/// Heslo pro běh; čeká na klíčenku, takže jen na pozadí. Heslo ze souboru se přesune do klíčenky
-/// (a ze souboru zmizí), pokud klíčenka je; bez klíčenky se použije ze souboru.
-fn run_password(record: &CalDavConnection, file: &Path) -> Result<String, String> {
-    let _gate = keyring_gate();
-    // U čitelného hesla na místo žádný záznam neodkazuje, přesun do něj nic platného nepřepíše.
-    let key = slot_key(&record.vault, record.password_slot);
+/// Heslo pro běh; čeká na klíčenku, takže jen na pozadí. Čitelné heslo ze souboru se použije tak,
+/// jak je: do klíčenky ho přesouvá jen uložení připojení ([`SavePlan::store`]), jinak by se
+/// klíčenka ptala při každém běhu.
+fn run_password(record: &CalDavConnection) -> Result<String, String> {
     if let Some(text) = record.password.as_ref().filter(|text| !text.is_empty()) {
-        if secrets::store(&key, &key, text).is_ok() {
-            // Nepovede-li se zápis, heslo v souboru zůstane a zkusí se to příště.
-            let _ = SyncConnections::update(file, |all| {
-                all.edit_caldav(&record.vault, |c| {
-                    if c.password.as_ref() == Some(text) {
-                        c.password = None;
-                    }
-                });
-            });
-        }
         return Ok(text.clone());
     }
+    let _gate = keyring_gate();
+    let key = slot_key(&record.vault, record.password_slot);
     match secrets::lookup(&key) {
         Ok(Some(password)) => Ok(password),
         Ok(None) => Err("Chybí uložené heslo kalendáře. Zadej ho v Nastavení → Vaulty.".to_owned()),
@@ -684,7 +840,7 @@ fn run_password(record: &CalDavConnection, file: &Path) -> Result<String, String
 /// Provede synchronizaci úkolů (na vlákně pozadí).
 fn run(job: &Job) -> Result<Report, String> {
     let record = &job.record;
-    let password = run_password(record, &job.file)?;
+    let password = run_password(record)?;
     let calendar = CalDav::new(&record.url, &record.user, &password, record.allow_http)?;
     run_with(job, &calendar)
 }
@@ -730,14 +886,51 @@ impl Samar {
             self.caldav.first_approved = true;
             self.caldav.plan_waiting = false;
         }
-        self.caldav.declined.clear();
         self.caldav.confirmed = deletes;
         self.caldav_start(true);
     }
 
-    /// Uživatel dialog zavřel: odmítnutá mazání se automaticky znovu nenabízejí.
-    pub(super) fn caldav_decline(&mut self, deletes: Vec<String>) {
-        self.caldav.declined = deletes;
+    /// Otevře dotaz synchronizace nad oknem. Klávesnici si vezme: co uživatel právě píše, nesmí
+    /// skončit v poznámce a Enter patří dotazu.
+    fn caldav_show(&mut self, asked: Question) {
+        self.caldav.plan_waiting = asked.first;
+        self.ask_over_settings(Prompt::ConfirmTasks {
+            first: asked.first,
+            lines: asked.lines,
+            deletes: asked.deletes,
+        });
+    }
+
+    /// Kliknutí na stav úkolů: otevře dotaz, který čeká na potvrzení (plán první synchronizace
+    /// znovu spočítá), jinak Nastavení → Vaulty.
+    pub(super) fn caldav_ask(&mut self) -> Task<Message> {
+        if self.prompt.is_some() {
+            return Task::none();
+        }
+        if self.caldav.plan_waiting {
+            self.caldav_start(true);
+            return Task::none();
+        }
+        let waiting = match &self.caldav.last {
+            Some((_, Ok(report))) => delete_question(report),
+            _ => None,
+        };
+        match waiting {
+            Some(asked) => {
+                self.caldav_show(asked);
+                Task::none()
+            }
+            None => self.open_vaults(),
+        }
+    }
+
+    /// Otevře Nastavení na stránce Vaulty.
+    pub(super) fn open_vaults(&mut self) -> Task<Message> {
+        let opened = self.open_settings();
+        let shown = self.settings_update(super::settings::SettingsMessage::Section(
+            super::settings::VAULTS,
+        ));
+        Task::batch([opened, shown])
     }
 
     /// Zjistí připojený kalendář otevřeného vaultu. Jiný vault nebo jiná adresa začínají
@@ -766,11 +959,12 @@ impl Samar {
                 save: self.caldav.save.take(),
                 consent: self.caldav.consent.take(),
                 disconnects: std::mem::take(&mut self.caldav.disconnects),
+                verify: self.caldav.verify,
                 ..CalDavState::default()
             };
             // Dialog s plánem starého připojení by potvrdil běh s novým.
             if matches!(self.prompt, Some(Prompt::ConfirmTasks { .. })) {
-                self.prompt = None;
+                self.sync_prompt_gone();
             }
         }
         if self.caldav.interval != interval {
@@ -815,30 +1009,71 @@ impl Samar {
         self.module_on(modules::CALDAV) && self.caldav.interval > 0
     }
 
-    /// Text ve stavovém řádku a na kartě vaultu (`None`, když se úkoly nesynchronizují).
-    pub(crate) fn caldav_status(&self) -> Option<(String, bool)> {
+    /// Stav pro stavový řádek a kartu vaultu (`None`, když se úkoly nesynchronizují). Text pro
+    /// stavový řádek je vždy krátký a na jeden řádek; podrobnosti jsou v bublině a na kartě.
+    pub(crate) fn caldav_state(&self) -> Option<Status> {
         if !self.module_on(modules::CALDAV) {
             return None;
         }
         if let Some(run) = &self.caldav.running
             && Some(&run.root) == self.caldav.root.as_ref()
         {
-            return Some(("Úkoly: probíhá…".to_owned(), false));
+            return Some(Status::plain("Úkoly: probíhá…"));
         }
         if self.caldav.plan_waiting {
-            return Some((
-                "Úkoly: první synchronizace čeká na potvrzení".to_owned(),
-                false,
-            ));
+            return Some(Status {
+                asks: true,
+                ..Status::plain("Úkoly: první synchronizace čeká na potvrzení")
+            });
         }
         match &self.caldav.last {
-            Some((at, Ok(report))) => Some((
-                format!("Úkoly {at}: {}", summary(report)),
-                !report.errors.is_empty(),
-            )),
-            Some((at, Err(error))) => Some((format!("Úkoly {at}: nepovedlo se. {error}"), true)),
+            Some((at, Ok(report))) => {
+                let full = format!("Úkoly {at}: {}", summary(report));
+                let held = report.held_deletes.len();
+                Some(Status {
+                    label: if held > 0 {
+                        format!("Úkoly: {}", waiting_deletes(held))
+                    } else if report.errors.is_empty() {
+                        full.lines().next().unwrap_or_default().to_owned()
+                    } else {
+                        format!("Úkoly: nepovedlo se ({})", report.errors.len())
+                    },
+                    full,
+                    detail: (!report.errors.is_empty()).then(|| report.errors.join("\n")),
+                    bad: !report.errors.is_empty(),
+                    asks: held > 0,
+                })
+            }
+            Some((at, Err(error))) => {
+                let (text, detail) = run_error(error);
+                Some(Status {
+                    label: "Úkoly: nepovedlo se".to_owned(),
+                    full: format!("Úkoly {at}: nepovedlo se. {text}"),
+                    detail,
+                    bad: true,
+                    asks: false,
+                })
+            }
             None => None,
         }
+    }
+
+    /// Pro testy rozhraní: poslední běh skončil s tímto výsledkem.
+    #[cfg(test)]
+    pub(crate) fn caldav_finished(&mut self, report: Report) {
+        self.caldav.last = Some(("10:00".to_owned(), Ok(report)));
+    }
+
+    /// Pro testy rozhraní: odpověď serveru při ověření ukládaného připojení.
+    #[cfg(test)]
+    pub(crate) fn caldav_verify_with(&mut self, verify: Verify) {
+        self.caldav.verify = Some(verify);
+    }
+
+    /// Krátký text stavu a jestli jde o chybu.
+    #[cfg(test)]
+    pub(crate) fn caldav_status(&self) -> Option<(String, bool)> {
+        self.caldav_state().map(|state| (state.label, state.bad))
     }
 
     /// Co se při posledním běhu nepovedlo (pro kartu vaultu).
@@ -888,8 +1123,7 @@ impl Samar {
                 return;
             }
         };
-        let (Some(root), Ok(file)) = (self.caldav.root.clone(), self.sync_connections_file())
-        else {
+        let Some(root) = self.caldav.root.clone() else {
             return;
         };
         let Some(remote) = remote_id(&record) else {
@@ -921,7 +1155,6 @@ impl Samar {
         let (settings, _) = super::tasks::settings_of(workspace);
         let job = Job {
             vault: workspace.vault().clone(),
-            file,
             statuses: settings.statuses.clone(),
             toggle: settings.toggle_options(crate::clock::today()),
             confirmed_deletes: std::mem::take(&mut self.caldav.confirmed),
@@ -1006,7 +1239,7 @@ impl Samar {
                 // Heslo se přečetlo, klíčenka tedy nejspíš není zamčená.
                 self.sweep_leftovers();
             }
-            // Běh mohl klíčenku odemknout a přesunout do ní čitelné heslo.
+            // Běh mohl klíčenku odemknout a vault se mohl poprvé synchronizovat.
             self.refresh_shown_vaults();
             if !current {
                 return;
@@ -1025,16 +1258,13 @@ impl Samar {
                     indexer.sync();
                 }
             }
-            if let Some(asked) = question(dry_run, manual, report, &self.caldav.declined)
-                && (dry_run || self.prompt.is_none())
-            {
-                self.notice = None;
-                self.caldav.plan_waiting = asked.first;
-                self.prompt = Some(Prompt::ConfirmTasks {
-                    first: asked.first,
-                    lines: asked.lines,
-                    deletes: asked.deletes,
-                });
+            if let Some(asked) = question(dry_run, manual, report) {
+                if self.prompt.is_none() {
+                    self.caldav_show(asked);
+                } else {
+                    // Jiný dotaz má přednost; tenhle otevře kliknutí na stav úkolů.
+                    self.caldav.plan_waiting = asked.first;
+                }
             }
             if !dry_run {
                 self.caldav.last = Some((at, result));
@@ -1074,6 +1304,7 @@ impl Samar {
             user: record.user.clone(),
             allow_http: record.allow_http,
             interval: record.interval.min(MAX_SYNC_INTERVAL),
+            first: remote_id(record).is_none_or(|remote| is_first_run(&record.vault, &remote)),
             password: match record.password.as_ref().filter(|text| !text.is_empty()) {
                 Some(_) => SecretState::Plain,
                 None => SecretState::Checking(slot_key(&record.vault, record.password_slot)),
@@ -1122,24 +1353,33 @@ impl Samar {
                     None => Source::Keyring(slot_key(&record.vault, slot)),
                 },
             );
-        let password = typed
-            .map(Source::Typed)
-            .or(saved)
-            .ok_or_else(|| FormError::at(FormField::Password, ASK_PASSWORD))?;
+        let password = typed.map(Source::Typed).or(saved).ok_or_else(|| {
+            FormError::at(
+                FormField::Password,
+                if existing.is_some() {
+                    ASK_PASSWORD_AGAIN
+                } else {
+                    ASK_PASSWORD
+                },
+            )
+        })?;
+        let record = CalDavConnection {
+            vault,
+            url: url.to_owned(),
+            user: user.to_owned(),
+            allow_http: form.allow_http,
+            interval: form.interval,
+            password: None,
+            password_slot: slot,
+        };
+        let fresh = existing.is_none_or(|old| remote_id(old) != remote_id(&record));
         Ok(SavePlan {
-            record: CalDavConnection {
-                vault,
-                url: url.to_owned(),
-                user: user.to_owned(),
-                allow_http: form.allow_http,
-                interval: form.interval,
-                password: None,
-                password_slot: slot,
-            },
+            record,
             file,
             password,
             plain,
             slot_used,
+            fresh,
         })
     }
 
@@ -1159,10 +1399,11 @@ impl Samar {
         }
         let plan = self.caldav_check(vault, form, plain)?;
         self.caldav_idle(&plan.record.vault)?;
+        let verify = self.caldav.verify.unwrap_or(server_check);
         self.caldav.save = Some(SaveRun {
             vault: vault.to_owned(),
             form: form.clone(),
-            run: Background::start("samar-caldav-save", move || plan.run())?,
+            run: Background::start("samar-caldav-save", move || plan.run(verify))?,
         });
         Ok(())
     }
@@ -1179,28 +1420,49 @@ impl Samar {
     fn caldav_save_poll(&mut self) -> Option<SaveDone> {
         let result = self.caldav.save.as_ref()?.run.take()?;
         let SaveRun { vault, form, .. } = self.caldav.save.take()?;
-        let result = result.map(|stored| {
-            // Heslo, které po dřívějším odpojení mělo zmizet, zase platí.
-            if let Some(key) = stored.written {
-                self.leftover_forget(&stored.vault, &[key]);
+        let (mut find, mut plan) = (false, false);
+        let result = match result {
+            Ok(stored) => {
+                // Heslo, které po dřívějším odpojení mělo zmizet, zase platí.
+                if let Some(key) = stored.written {
+                    self.leftover_forget(&stored.vault, &[key]);
+                }
+                // Staré heslo, které klíčenka nesmazala, se smaže později.
+                if let Some((key, error)) = stored.left {
+                    self.leftover_add(&stored.vault, &[key], Some(&error));
+                }
+                let _ = self.caldav_refresh();
+                // Nový kalendář otevřeného vaultu: plán první synchronizace hned, bez hledání
+                // tlačítka. Server, který neodpovídá, by plán stejně nespočítal.
+                plan = stored.fresh
+                    && stored.unverified.is_none()
+                    && self.caldav.root.as_deref().is_some_and(|root| {
+                        root == stored.vault || real_vault_path(root) == stored.vault
+                    });
+                let mut text = match &stored.unverified {
+                    Some(_) => format!("{UNVERIFIED}: server neodpovídá."),
+                    None => "Kalendář připojen.".to_owned(),
+                };
+                if let Some(file) = stored.plain {
+                    text = format!("{text} Heslo je čitelně v souboru {}.", file.display());
+                }
+                Ok(text)
             }
-            // Staré heslo, které klíčenka nesmazala, se smaže později.
-            if let Some((key, error)) = stored.left {
-                self.leftover_add(&stored.vault, &[key], Some(&error));
+            Err(Unsaved::NotCalendar) => {
+                find = true;
+                Err(SaveError::Form(FormError::at(
+                    FormField::Url,
+                    NOT_A_CALENDAR,
+                )))
             }
-            let _ = self.caldav_refresh();
-            match stored.plain {
-                Some(file) => format!(
-                    "Kalendář připojen. Heslo je čitelně v souboru {}.",
-                    file.display()
-                ),
-                None => "Kalendář připojen.".to_owned(),
-            }
-        });
+            Err(Unsaved::Error(error)) => Err(error),
+        };
         Some(SaveDone {
             vault,
             form,
             result,
+            find,
+            plan,
         })
     }
 
@@ -1522,7 +1784,7 @@ mod tests {
             changed_local: 1,
             ..Report::default()
         };
-        let asked = question(true, true, &report, &[]).unwrap();
+        let asked = question(true, true, &report).unwrap();
         assert!(asked.first && asked.deletes.is_empty());
         assert_eq!(
             asked.lines,
@@ -1532,26 +1794,56 @@ mod tests {
                 "Změní se v poznámkách: 1 úkol",
             ]
         );
-        let nothing = question(true, true, &Report::default(), &[]).unwrap();
+        let nothing = question(true, true, &Report::default()).unwrap();
         assert_eq!(
             nothing.lines,
             ["Poznámky i kalendář jsou stejné, nic se nezmění."]
         );
         // Ostrý běh bez držených mazání se neptá.
-        assert_eq!(question(false, true, &report, &[]), None);
-        let held: Vec<String> = (0..5).map(|n| format!("/cal/{n}.ics")).collect();
+        assert_eq!(question(false, true, &report), None);
+        // Sedm úkolů zmizelo z poznámek (smažou se v kalendáři), jeden z kalendáře.
+        let mut held: Vec<HeldDelete> = (1..=7)
+            .map(|n| HeldDelete {
+                href: format!("/cal/{n}.ics"),
+                summary: format!("Úkol {n}"),
+                local: false,
+            })
+            .collect();
+        held.push(HeldDelete {
+            href: "/cal/8.ics".to_owned(),
+            summary: "Zavolat".to_owned(),
+            local: true,
+        });
         let report = Report {
             held_deletes: held.clone(),
             ..Report::default()
         };
-        let asked = question(false, false, &report, &[]).unwrap();
+        let asked = question(false, true, &report).unwrap();
         assert!(!asked.first);
-        assert_eq!(asked.deletes, held, "potvrzuje se přesně držený seznam");
-        assert!(asked.lines[0].contains("5 úkolů"), "{:?}", asked.lines);
-        // Odmítnuté mazání automatický běh znovu nenabízí, ruční ano; jiný seznam taky.
-        assert_eq!(question(false, false, &report, &held), None);
-        assert!(question(false, true, &report, &held).is_some());
-        assert!(question(false, false, &report, &held[..4]).is_some());
+        assert_eq!(
+            asked.deletes,
+            hrefs(&held),
+            "potvrzuje se přesně držený seznam"
+        );
+        // Dotaz říká jmenovitě, co zmizí kde; dlouhý seznam zkrátí.
+        assert_eq!(
+            asked.lines[..3],
+            [
+                "Synchronizace by najednou smazala nebo zrušila 8 úkolů.",
+                "Smaže se v kalendáři: Úkol 1, Úkol 2, Úkol 3, Úkol 4, Úkol 5 a další 2",
+                "Označí se jako zrušené v poznámkách: Zavolat",
+            ],
+            "{:?}",
+            asked.lines
+        );
+        assert!(asked.lines[3].starts_with("Častěji je to chyba"));
+        // Automatický běh dialog neotevírá; dotaz čeká, až ho uživatel otevře sám.
+        assert_eq!(question(false, false, &report), None);
+        assert_eq!(delete_question(&report), Some(asked));
+        // Plán první synchronizace čekající mazání vyjmenuje taky.
+        let plan = question(true, true, &report).unwrap();
+        assert!(plan.first && plan.deletes.len() == 8);
+        assert!(plan.lines.iter().any(|line| line.ends_with("Zavolat")));
     }
 
     #[test]
@@ -1563,18 +1855,118 @@ mod tests {
             added_local: 5,
             ..Report::default()
         };
-        assert_eq!(summary(&report), "2 nahrány, 5 přidáno, 1 změněn");
+        assert_eq!(
+            summary(&report),
+            "2 nahrány, 5 přidáno, 1 změněn v poznámkách"
+        );
+        let held = HeldDelete {
+            href: "/cal/a.ics".to_owned(),
+            summary: "Úkol".to_owned(),
+            local: false,
+        };
         let report = Report {
             deleted_remote: 1,
             cancelled_local: 2,
             conflicts: 1,
-            held_deletes: vec!["/cal/a.ics".to_owned(); 4],
+            held_deletes: vec![held; 4],
             errors: vec!["x".to_owned()],
             ..Report::default()
         };
         assert_eq!(
             summary(&report),
             "1 smazán v kalendáři, 2 zrušeny, 1 konflikt, 4 smazání čeká na potvrzení, nepovedlo se: 1"
+        );
+        // „Beze změn“ vedle chyby by mátlo.
+        let failed = Report {
+            errors: vec!["x".to_owned()],
+            ..Report::default()
+        };
+        assert_eq!(summary(&failed), "nepovedlo se: 1");
+    }
+
+    #[test]
+    fn the_status_bar_text_is_one_short_line_and_details_go_to_the_bubble() {
+        let _tool = secrets::tests::no_tool();
+        let (_dir, _config, mut app) = connected(0);
+        let label = |app: &Samar| {
+            let state = app.caldav_state().unwrap();
+            let shown = crate::app::notice::status_label(&state.label);
+            assert!(
+                !shown.contains('\n') && shown.chars().count() <= 60,
+                "{shown}"
+            );
+            (shown, state)
+        };
+        // Chyba je ve stavovém řádku jen krátce; celý text a technický důvod jsou stranou.
+        let technical = "Spojení s kalendářem se nezdařilo: io: Connection refused\nřádek 2";
+        app.caldav.last = Some(("10:00".to_owned(), Err(technical.to_owned())));
+        let (shown, state) = label(&app);
+        assert_eq!(shown, "Úkoly: nepovedlo se");
+        assert!(state.bad && !state.asks);
+        assert_eq!(
+            state.full,
+            "Úkoly 10:00: nepovedlo se. Server neodpovídá. Zkontroluj adresu a připojení k síti."
+        );
+        assert_eq!(state.detail.as_deref(), Some(technical));
+        assert!(state.tip().contains("Nastavení → Vaulty") && state.tip().contains("refused"));
+        // Jiná chyba běhu zůstane, jak je, ve stavovém řádku ale taky není.
+        app.caldav.last = Some(("10:00".to_owned(), Err("x".repeat(300))));
+        let (shown, state) = label(&app);
+        assert_eq!(shown, "Úkoly: nepovedlo se");
+        assert!(state.full.ends_with(&"x".repeat(300)) && state.detail.is_none());
+        // Dlouhý souhrn se zkrátí výpustkou.
+        let report = Report {
+            uploaded: 12,
+            changed_remote: 13,
+            deleted_remote: 14,
+            added_local: 15,
+            changed_local: 16,
+            cancelled_local: 17,
+            conflicts: 18,
+            ..Report::default()
+        };
+        app.caldav.last = Some(("10:00".to_owned(), Ok(report)));
+        let (shown, state) = label(&app);
+        assert!(
+            shown.ends_with('…') && state.full.chars().count() > 60,
+            "{shown}"
+        );
+        assert!(!state.bad && !state.asks);
+        // Čekající mazání je krátká výzva, na kterou jde kliknout.
+        let report = Report {
+            held_deletes: vec![
+                HeldDelete {
+                    href: "/cal/a.ics".to_owned(),
+                    summary: "Zavolat".to_owned(),
+                    local: false,
+                };
+                4
+            ],
+            ..Report::default()
+        };
+        app.caldav.last = Some(("10:00".to_owned(), Ok(report)));
+        let (shown, state) = label(&app);
+        assert_eq!(shown, "Úkoly: 4 smazání čeká na potvrzení");
+        assert!(state.asks && state.tip().contains("otevřeš dotaz"));
+        // Kliknutí dotaz otevře; Enter ho nepotvrdí.
+        let _ = app.update(Message::CalDavAsk);
+        let Some(Prompt::ConfirmTasks {
+            first,
+            lines,
+            deletes,
+        }) = &app.prompt
+        else {
+            panic!("dotaz na mazání");
+        };
+        assert!(!first && deletes.len() == 4);
+        assert!(
+            lines[1].starts_with("Smaže se v kalendáři: Zavolat"),
+            "{lines:?}"
+        );
+        let _ = app.update(Message::PromptCancel);
+        assert!(
+            app.prompt.is_none() && app.caldav_state().unwrap().asks,
+            "čeká dál"
         );
     }
 
@@ -1701,28 +2093,108 @@ mod tests {
             assert!(saved(&mut app).is_ok());
             assert!(fs::read_to_string(&file).unwrap().contains("heslo"));
         }
-        // Klíčenka je zpátky: běh heslo přesune.
+        // Klíčenka je zpátky. Běh čitelné heslo jen použije: o přesun se nepokouší, klíčenka by
+        // se jinak ptala při každém.
         let tools = tempfile::tempdir().unwrap();
         let _tool = secrets::tests::fake_tool(tools.path());
-        let record = SyncConnections::load(&file)
-            .unwrap()
-            .caldav(&vault)
-            .cloned()
-            .unwrap();
-        assert_eq!(run_password(&record, &file).unwrap(), "heslo");
-        assert!(!fs::read_to_string(&file).unwrap().contains("heslo"));
+        let record = || {
+            SyncConnections::load(&file)
+                .unwrap()
+                .caldav(&vault)
+                .cloned()
+                .unwrap()
+        };
         let key = secrets::vault_key(PASSWORD, &vault);
+        assert_eq!(run_password(&record()).unwrap(), "heslo");
+        assert!(fs::read_to_string(&file).unwrap().contains("heslo"));
+        assert_eq!(secrets::lookup(&key).unwrap(), None);
+        // Přesune ho až uložení připojení.
+        let again = CalendarForm {
+            password: None,
+            ..fields.clone()
+        };
+        app.caldav_save(&vault, &again, false).unwrap();
+        assert_eq!(saved(&mut app).unwrap(), "Kalendář připojen.");
+        assert!(!fs::read_to_string(&file).unwrap().contains("heslo"));
         assert_eq!(secrets::lookup(&key).unwrap().as_deref(), Some("heslo"));
-        let record = SyncConnections::load(&file)
-            .unwrap()
-            .caldav(&vault)
-            .cloned()
-            .unwrap();
-        assert_eq!(run_password(&record, &file).unwrap(), "heslo");
+        assert_eq!(run_password(&record()).unwrap(), "heslo");
         // Bez hesla běh řekne, co udělat.
         secrets::clear(&key).unwrap();
-        let error = run_password(&record, &file).unwrap_err();
+        let error = run_password(&record()).unwrap_err();
         assert!(error.contains("Nastavení → Vaulty"), "{error}");
+    }
+
+    #[test]
+    fn saving_checks_the_address_like_the_test_button() {
+        let tools = tempfile::tempdir().unwrap();
+        let _tool = secrets::tests::fake_tool(tools.path());
+        let dir = vault_dir(&[("a.md", "A")]);
+        let vault = real_vault_path(dir.path());
+        let (_config, mut app, file) = place();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let fields = form("https://server.example/dav/");
+        let save = |app: &mut Samar, check: Verify, fields: &CalendarForm| {
+            app.caldav.verify = Some(check);
+            app.caldav_save(&vault, fields, false).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                assert!(Instant::now() < deadline, "uložení neskončilo");
+                if let Some(done) = app.caldav_save_poll() {
+                    return done;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        // Adresa účtu není kalendář: nic se neuloží a formulář má hledat kalendáře.
+        let done = save(&mut app, |_, _| Check::NotTasks, &fields);
+        let Err(SaveError::Form(error)) = &done.result else {
+            panic!("{:?}", done.result);
+        };
+        assert_eq!(error.field, Some(FormField::Url));
+        assert!(done.find && !done.plan && !file.exists());
+        // Špatné heslo patří k poli hesla.
+        let done = save(&mut app, |_, _| Check::BadLogin, &fields);
+        let Err(SaveError::Form(error)) = &done.result else {
+            panic!("{:?}", done.result);
+        };
+        assert_eq!(error.field, Some(FormField::Password));
+        assert!(!done.find && !file.exists());
+        assert_eq!(
+            secrets::lookup(&secrets::vault_key(PASSWORD, &vault)).unwrap(),
+            None
+        );
+        // Server, který neodpovídá, uložení nebrání; plán se ale nepočítá.
+        let unreachable: Verify = |_, _| Check::Unreachable(format!("{UNREACHABLE}: timeout"));
+        let done = save(&mut app, unreachable, &fields);
+        assert_eq!(
+            done.result.as_ref().unwrap(),
+            "Uloženo, zatím neověřeno: server neodpovídá."
+        );
+        assert!(!done.plan && file.exists());
+        assert!(app.caldav_connection_of(&vault).unwrap().first);
+        // Jiný, ověřený kalendář otevřeného vaultu: rovnou plán první synchronizace.
+        let other = form("https://server.example/dav/ukoly/");
+        let done = save(&mut app, |_, _| Check::Ok, &other);
+        assert_eq!(done.result.as_ref().unwrap(), "Kalendář připojen.");
+        assert!(done.plan && !done.find);
+        // Úprava téhož připojení plán znovu neukazuje.
+        let edited = CalendarForm {
+            password: None,
+            interval: 10,
+            ..other.clone()
+        };
+        let done = save(&mut app, |_, _| Check::Ok, &edited);
+        assert!(done.result.is_ok() && !done.plan);
+        // Po změně serveru nebo uživatele se heslo zadává znovu.
+        let moved = CalendarForm {
+            url: "https://jiny.example/dav/ukoly/".to_owned(),
+            ..edited.clone()
+        };
+        let error = app.caldav_save(&vault, &moved, false).unwrap_err();
+        assert_eq!(error.field, Some(FormField::Password));
+        assert_eq!(error.text, ASK_PASSWORD_AGAIN);
+        assert!(keeps_password(&other.url, &other.user, &edited));
+        assert!(!keeps_password(&other.url, &other.user, &moved));
     }
 
     #[test]
@@ -1765,7 +2237,7 @@ mod tests {
         assert!(matches!(result, Err(SaveError::Form(_))), "{result:?}");
         assert_eq!(fs::read_to_string(&file).unwrap(), before);
         assert_eq!((stored(0).as_deref(), stored(1)), (Some("heslo"), None));
-        assert_eq!(run_password(&record(), &file).unwrap(), "heslo");
+        assert_eq!(run_password(&record()).unwrap(), "heslo");
 
         // Povedená změna přepne místo a staré heslo smaže.
         app.caldav_save(&vault, &changed, false).unwrap();
@@ -1779,7 +2251,7 @@ mod tests {
             (stored(0), stored(1).as_deref()),
             (None, Some("nove-heslo"))
         );
-        assert_eq!(run_password(&record(), &file).unwrap(), "nove-heslo");
+        assert_eq!(run_password(&record()).unwrap(), "nove-heslo");
         let all = SyncConnections::load(&file).unwrap();
         assert_eq!(live_keys(&all, &vault), Some(keys[1].clone()));
         assert_eq!(
@@ -1911,7 +2383,6 @@ mod tests {
         Job {
             vault: Vault::open(root).unwrap(),
             record: CalDavConnection::default(),
-            file: PathBuf::new(),
             statuses: TaskStatuses::default(),
             toggle: ToggleOptions::new(jiff::civil::date(2027, 1, 1)),
             confirmed_deletes: Vec::new(),
@@ -2056,7 +2527,6 @@ mod tests {
             handled: false,
         });
         assert!(app.prompt.is_none() && app.caldav.confirmed.is_empty());
-        assert_eq!(app.caldav.declined, held);
         // Zrušení taky ne.
         ask(&mut app, false);
         let _ = app.update(Message::PromptCancel);
@@ -2066,7 +2536,6 @@ mod tests {
         app.caldav.plan_waiting = true;
         let _ = app.update(Message::PromptSubmit);
         assert!(app.caldav.first_approved && !app.caldav.plan_waiting);
-        assert!(app.caldav.declined.is_empty());
         assert!(app.caldav_running(), "běh se spustil");
         assert!(app.caldav.confirmed.is_empty(), "seznam převzal běh");
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -2076,7 +2545,7 @@ mod tests {
             let _ = app.update(Message::Tick(Instant::now()));
         }
         let (status, failed) = app.caldav_status().unwrap();
-        assert!(failed && status.starts_with("Úkoly "), "{status}");
+        assert!(failed && status == "Úkoly: nepovedlo se", "{status}");
     }
 
     #[test]
@@ -2084,7 +2553,6 @@ mod tests {
         let _tool = secrets::tests::no_tool();
         let (dir, config, mut app) = connected(5);
         app.caldav.first_approved = true;
-        app.caldav.declined = vec!["/cal/x.ics".to_owned()];
         app.caldav.last = Some(("10:00".to_owned(), Ok(Report::default())));
         assert_eq!(
             app.caldav_status(),
@@ -2107,7 +2575,7 @@ mod tests {
         .unwrap();
         app.caldav_refresh().unwrap();
         assert!(!app.caldav.first_approved && app.prompt.is_none());
-        assert!(app.caldav.declined.is_empty() && app.caldav_status().is_none());
+        assert!(app.caldav_status().is_none());
         // Jiný vault taky začíná s prázdným stavem a bez intervalu.
         app.caldav.last = Some(("10:00".to_owned(), Ok(Report::default())));
         let other = vault_dir(&[("b.md", "B")]);

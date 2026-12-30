@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use samar_core::settings::{Layers, Value, read_table, write_value};
+use samar_core::settings::{Layers, Value, read_table};
 use samar_core::sync_connections::{
     MAX_SYNC_INTERVAL, SyncConnection, SyncConnections, inside_remote, nested_remote,
     real_vault_path, same_remote, same_server,
@@ -576,30 +576,14 @@ impl Secret {
         }
     }
 
-    /// Heslo pro běh; čeká na klíčenku, takže jen na pozadí. Heslo ze souboru se přesune do
-    /// klíčenky (a ze souboru zmizí), pokud klíčenka je; bez klíčenky se použije ze souboru.
+    /// Heslo pro běh; čeká na klíčenku, takže jen na pozadí. Čitelné heslo ze souboru se použije
+    /// tak, jak je: do klíčenky ho přesouvá jen uložení připojení ([`SavePlan::keep`]). Běh se
+    /// o přesun nepokouší, jinak by se klíčenka, která heslo nepřevzala, ptala při každém.
     pub(super) fn resolve(&self) -> Result<Option<String>, String> {
-        let _gate = keyring_gate();
-        if let Self::Plain { text, key, place } = self
-            && secrets::store(key, key, text).is_ok()
-        {
-            // Nepovede-li se zápis, heslo v souboru zůstane a zkusí se to příště.
-            let _ = match place {
-                Place::Config(file) => write_value(file, key, None),
-                Place::Connections { file, vault } => SyncConnections::update(file, |all| {
-                    all.edit(vault, |c| {
-                        let field = if key.starts_with(PASSWORD) {
-                            &mut c.password
-                        } else {
-                            &mut c.passphrase
-                        };
-                        if field.as_ref() == Some(text) {
-                            *field = None;
-                        }
-                    });
-                }),
-            };
+        if let Self::Plain { text, .. } = self {
+            return Ok(Some(text.clone()));
         }
+        let _gate = keyring_gate();
         self.peek()
     }
 }
@@ -1898,7 +1882,8 @@ pub(super) mod tests {
                 SyncConnectionState::Own(info) if info.password == SecretState::Plain
             ));
         }
-        // Klíčenka je zpátky: běh heslo přesune.
+        // Klíčenka je zpátky. Běh čitelné heslo jen použije: o přesun se nepokouší, klíčenka by
+        // se jinak ptala při každém.
         let tools = tempfile::tempdir().unwrap();
         let _tool = secrets::tests::fake_tool(tools.path());
         let Effective::Own(connection) = app.sync_effective(&vault).unwrap() else {
@@ -1909,6 +1894,18 @@ pub(super) mod tests {
             connection.password.resolve().unwrap().as_deref(),
             Some("tajne-heslo")
         );
+        assert!(
+            fs::read_to_string(place.file())
+                .unwrap()
+                .contains("tajne-heslo")
+        );
+        assert_eq!(password_of(&vault), None);
+        // Přesune ho až uložení připojení.
+        let unchanged = SyncForm {
+            password: None,
+            ..form("https://dav.example.com/a")
+        };
+        app.sync_connect(&vault, &unchanged).unwrap();
         assert!(
             !fs::read_to_string(place.file())
                 .unwrap()

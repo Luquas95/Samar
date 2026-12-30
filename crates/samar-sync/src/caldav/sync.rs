@@ -55,6 +55,17 @@ impl std::fmt::Debug for Options<'_> {
     }
 }
 
+/// Mazání, které čeká na potvrzení: co a kde by zmizelo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldDelete {
+    /// Cesta položky na serveru; tou se mazání potvrzuje ([`Options::confirmed_deletes`]).
+    pub href: String,
+    /// Název úkolu při poslední synchronizaci.
+    pub summary: String,
+    /// `true` = úkol se označí jako zrušený v poznámce, `false` = položka se smaže v kalendáři.
+    pub local: bool,
+}
+
 /// Co běh udělal (při `dry_run` co by udělal).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Report {
@@ -71,8 +82,8 @@ pub struct Report {
     pub cancelled_local: usize,
     /// Pole změněná na obou stranách.
     pub conflicts: usize,
-    /// Mazání, která čekají na potvrzení (cesty položek na serveru).
-    pub held_deletes: Vec<String>,
+    /// Mazání, která čekají na potvrzení.
+    pub held_deletes: Vec<HeldDelete>,
     /// Co se tentokrát nepodařilo a proč.
     pub errors: Vec<String>,
 }
@@ -607,19 +618,24 @@ pub fn run(root: &Path, calendar: &dyn Calendar, options: &Options<'_>) -> Resul
     // 4. Pojistka: hromadné mazání je skoro vždy chyba (přesunutá složka, vyprázdněný kalendář).
     //    Potvrzení platí jen pro položky, které uživatel viděl; ostatní se posoudí znovu.
     let confirmed = |link: &Link| options.confirmed_deletes.contains(&link.href);
-    let unconfirmed: Vec<String> = state
+    let waiting: Vec<HeldDelete> = state
         .links
         .iter()
         .zip(&plans)
         .filter(|(link, plan)| {
             matches!(plan, Plan::DeleteRemote | Plan::CancelLocal(_)) && !confirmed(link)
         })
-        .map(|(link, _)| link.href.clone())
+        .map(|(link, plan)| HeldDelete {
+            href: link.href.clone(),
+            summary: link.base.summary.clone(),
+            local: matches!(plan, Plan::CancelLocal(_)),
+        })
         .collect();
+    let unconfirmed: Vec<String> = waiting.iter().map(|held| held.href.clone()).collect();
     let hold =
         unconfirmed.len() > UNCONFIRMED_DELETES || unconfirmed.len() * 4 > state.links.len().max(4);
     if hold {
-        run.report.held_deletes.clone_from(&unconfirmed);
+        run.report.held_deletes = waiting;
     }
 
     // 5. Provedení.
@@ -1302,6 +1318,10 @@ mod tests {
         // Skutečné smazání projde až s potvrzením.
         fs::remove_file(vault.dir.path().join("Plan.md")).unwrap();
         let held = vault.sync(&calendar).held_deletes;
+        // Dotaz říká, co a kde zmizí: úkoly smazané z poznámek se smažou v kalendáři.
+        assert!(held.iter().all(|h| !h.local));
+        assert!(held.iter().any(|h| h.summary == "\u{da}kol 1"), "{held:?}");
+        let held: Vec<String> = held.into_iter().map(|h| h.href).collect();
         // Potvrzení jen části: zbytek je pořád hromadné mazání a čeká dál.
         let report = vault.sync_with(&calendar, &held[..2], false);
         assert_eq!((report.held_deletes.len(), report.deleted_remote), (6, 2));

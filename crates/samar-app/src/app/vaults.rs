@@ -145,6 +145,8 @@ struct Note {
     text: String,
     /// Chyba nebo upozornění, jinak potvrzení.
     bad: bool,
+    /// Týká se kalendáře pro úkoly: ukáže se v části „Úkoly v kalendáři“.
+    calendar: bool,
 }
 
 impl VaultsPage {
@@ -562,12 +564,22 @@ impl Samar {
 
     /// Ukáže zprávu u vaultu; bez otevřeného Nastavení ve stavovém řádku.
     fn vault_note(&mut self, vault: &Path, note: Option<String>, bad: bool) {
+        self.note_at(vault, note, bad, false);
+    }
+
+    /// Zpráva o kalendáři pro úkoly: na kartě vaultu se ukáže v části „Úkoly v kalendáři“.
+    fn calendar_note(&mut self, vault: &Path, note: Option<String>, bad: bool) {
+        self.note_at(vault, note, bad, true);
+    }
+
+    fn note_at(&mut self, vault: &Path, note: Option<String>, bad: bool, calendar: bool) {
         match (&mut self.settings, note) {
             (Some(window), note) => {
                 window.vaults.note = note.map(|text| Note {
                     vault: vault.to_owned(),
                     text,
                     bad,
+                    calendar,
                 });
             }
             (None, Some(note)) if bad => self.notice = Some(note),
@@ -1097,6 +1109,22 @@ impl Samar {
         if card.open {
             title = title.push(self.badge("otevřený"));
         }
+        // Volby vaultu patří k vaultu, ne k jeho připojení: odkaz je u názvu.
+        if !card.missing {
+            title = title.push(self.stop_link(
+                vault_stop("settings", &card.path),
+                "Nastavení vaultu",
+                true,
+                msg(VaultsMessage::Show(card.path.clone(), "general")),
+                "Ukázat a měnit volby tohoto vaultu".to_owned(),
+            ));
+        }
+        let mut heading = self.ui_font.font;
+        heading.weight = iced::font::Weight::Semibold;
+        let heading = text("Synchronizace souborů (WebDAV)")
+            .font(heading)
+            .size(style::small_size(size))
+            .color(style::color(c.heading));
         let (state, color) = match &card.connection {
             SyncConnectionState::Own(info) => (
                 format!("WebDAV: {} · uživatel {}", info.url, info.user),
@@ -1116,6 +1144,8 @@ impl Samar {
         if card.missing {
             info = info.push(self.small("složka nenalezena".to_owned(), c.warning));
         }
+        // Stav připojení je pod nadpisem své části, stejně jako u kalendáře.
+        info = info.push(container(heading).padding(iced::Padding::ZERO.top(6.0)));
         let disconnecting = self.sync_disconnecting(&card.path);
         info = info.push(if disconnecting {
             self.long_text(DISCONNECTING.to_owned(), c.muted)
@@ -1189,8 +1219,22 @@ impl Samar {
                     self.long_text(status, c.muted)
                 });
             }
+            // Mazání, které čeká na potvrzení: automatický běh se sám neptá.
+            if self.sync_state().is_some_and(|state| state.asks) {
+                info = info.push(self.stop_link(
+                    vault_stop("sync-ask", &card.path),
+                    "Potvrdit mazání…",
+                    true,
+                    Message::SyncAsk,
+                    "Ukázat, co by synchronizace smazala, a rozhodnout o tom".to_owned(),
+                ));
+            }
         }
-        if let Some(note) = page.note.as_ref().filter(|note| note.vault == card.path) {
+        if let Some(note) = page
+            .note
+            .as_ref()
+            .filter(|note| note.vault == card.path && !note.calendar)
+        {
             info = info.push(self.outcome_line(note.text.clone(), note.bad));
         }
         if !disconnecting {
@@ -1318,15 +1362,6 @@ impl Samar {
                 "Změnit adresu, přihlášení a další údaje připojení".to_owned(),
                 false,
                 Some(msg(VaultsMessage::Connect(path()))),
-            );
-        }
-        if !card.missing {
-            add(
-                "settings",
-                "Nastavení vaultu",
-                "Ukázat a měnit volby tohoto vaultu".to_owned(),
-                false,
-                Some(msg(VaultsMessage::Show(path(), "general"))),
             );
         }
         let mut links: Vec<Element<'a, Message>> = Vec::new();

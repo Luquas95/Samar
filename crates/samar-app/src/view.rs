@@ -1550,18 +1550,13 @@ impl Samar {
             )),
         }
 
-        if let Some((label, bad)) = self.sync_status() {
-            items.push(if bad {
-                StatusItem::message(label, style::color(colors.error))
-            } else {
-                part(label, style::color(colors.muted), Some(Yields::Sync))
-            });
+        // Stav synchronizace je vždy na jeden řádek s krátkým textem; chyba a podrobnosti jsou
+        // v bublině.
+        if let Some(state) = self.sync_state() {
+            items.push(self.sync_part(state, Message::SyncAsk));
         }
-        if let Some((label, bad)) = self.caldav_status() {
-            items.push(part(
-                label,
-                style::color(if bad { colors.error } else { colors.muted }),
-            ));
+        if let Some(state) = self.caldav_state() {
+            items.push(self.sync_part(state, Message::CalDavAsk));
         }
         items.extend(self.time_status());
         items.extend(self.notice_items());

@@ -2663,15 +2663,15 @@ fn a_test_with_a_locked_keyring_does_not_blame_the_password() {
 
 #[cfg(unix)]
 #[test]
-fn a_sync_run_refreshes_the_password_on_the_card() {
+fn a_readable_password_moves_to_the_keyring_on_save_and_never_during_a_run() {
     use super::vaults::{FormEdit, VaultsMessage};
     let mut page = Vaults::new("[modules]\nsync = true\n");
     let mut live = Live::new();
     // Heslo zůstalo čitelně v souboru, klíčenka tehdy nebyla.
     let tool = crate::secrets::TEST_TOOL.lock().unwrap().take();
     let vault = page.vault("otevreny");
-    page.send(VaultsMessage::Connect(vault));
-    // Na portu 1 nic neposlouchá: běh skončí chybou, heslo ale přesune.
+    page.send(VaultsMessage::Connect(vault.clone()));
+    // Na portu 1 nic neposlouchá: běh skončí chybou.
     page.fill("http://127.0.0.1:1/dav", "tajne-heslo");
     page.send(VaultsMessage::Edit(FormEdit::AllowHttp(true)));
     page.save();
@@ -2690,7 +2690,14 @@ fn a_sync_run_refreshes_the_password_on_the_card() {
         }
         page.settle();
     };
+    // Klíčenka je zpátky, běh ale čitelné heslo jen použije: o přesun se nepokouší, klíčenka by
+    // se jinak ptala při každém.
     run(&mut page);
+    assert!(page.connections().contains("tajne-heslo"));
+    assert!(shows(&page.app, plain));
+    // Přesune ho až uložení připojení; karta stav hesla hned opraví.
+    page.send(VaultsMessage::Connect(vault));
+    page.save();
     assert!(!page.connections().contains("tajne-heslo"));
     assert!(!shows(&page.app, plain) && shows(&page.app, "Heslo: uložené v klíčence"));
     // Zamčená klíčenka není chybějící ani špatné heslo.
@@ -5197,10 +5204,20 @@ fn a_calendar_for_tasks_connects_and_disconnects_on_the_vault_card() {
     use super::vaults::{FormEdit, VaultsMessage};
     let mut page = Vaults::new("");
     let vault = page.vault("otevreny");
+    // Každá část karty má svůj nadpis a pod ním svůj stav.
+    assert!(shows(&page.app, "Synchronizace souborů (WebDAV)"));
     assert!(shows(&page.app, "Úkoly v kalendáři"));
+    assert!(shows(&page.app, "Nastavení vaultu"));
     assert!(shows(&page.app, "Připojit kalendář…"));
+    // Server při ukládání neodpovídá: připojení se uloží jako neověřené a plán se nepočítá.
+    page.app.caldav_verify_with(|_, _| {
+        samar_sync::caldav::client::Check::Unreachable(
+            "Spojení s kalendářem se nezdařilo: timeout".to_owned(),
+        )
+    });
     page.send(VaultsMessage::ConnectCalendar(vault.clone()));
     assert!(shows(&page.app, "Adresa kalendáře") && shows(&page.app, "Najít kalendáře"));
+    assert!(shows(&page.app, "Ověřit připojení"));
     assert!(!shows(&page.app, "Adresa WebDAV"));
     // Chyba je pod svým polem a nic se neuloží.
     page.send(VaultsMessage::Save);
@@ -5221,9 +5238,43 @@ fn a_calendar_for_tasks_connects_and_disconnects_on_the_vault_card() {
     let saved = page.connections();
     assert!(saved.contains("[[caldav]]") && saved.contains("interval = 15"));
     assert!(!saved.contains("tajne-heslo"), "heslo je v klíčence");
-    assert!(shows(&page.app, "Kalendář připojen."));
+    assert!(shows(
+        &page.app,
+        "Uloženo, zatím neověřeno: server neodpovídá."
+    ));
+    assert!(
+        !page.app.caldav_running(),
+        "neověřené připojení plán nepočítá"
+    );
     assert!(shows(&page.app, "Synchronizovat úkoly teď"));
     assert!(shows(&page.app, "Zatím nesynchronizováno."));
+    assert!(shows(
+        &page.app,
+        "Automaticky začne až po první synchronizaci."
+    ));
+    // Po změně serveru heslo z klíčenky neplatí: pole ho nenabízí a formulář si o něj řekne.
+    page.send(VaultsMessage::ConnectCalendar(vault.clone()));
+    page.send(VaultsMessage::Edit(FormEdit::Url(
+        "https://jiny.example/cal/ukoly/".into(),
+    )));
+    page.send(VaultsMessage::Save);
+    assert!(shows(
+        &page.app,
+        "Server nebo uživatel se změnil, zadej heslo znovu."
+    ));
+    page.send(VaultsMessage::Edit(FormEdit::Url(
+        "https://server.example/cal/ukoly/".into(),
+    )));
+    page.send(VaultsMessage::Cancel);
+    assert!(
+        page.app
+            .settings
+            .as_ref()
+            .unwrap()
+            .vaults
+            .calendar
+            .is_none()
+    );
     // Odpojení se ptá; smaže připojení i heslo.
     page.send(VaultsMessage::DisconnectCalendar(vault));
     assert!(shows(&page.app, "Odpojit kalendář od vaultu „otevreny“?"));
@@ -5232,4 +5283,67 @@ fn a_calendar_for_tasks_connects_and_disconnects_on_the_vault_card() {
     assert!(!page.connections().contains("[[caldav]]"));
     assert!(shows(&page.app, "Připojit kalendář…"));
     assert!(!shows(&page.app, "Synchronizovat úkoly teď"));
+}
+
+/// Dotaz synchronizace otevřený nad poznámkou si bere klávesnici: psaní ani Enter nesmí skončit
+/// v textu a mazání Enter nikdy nepotvrdí.
+#[test]
+fn a_sync_question_over_the_note_takes_the_keyboard_and_enter_never_deletes() {
+    use super::Prompt;
+    use samar_sync::caldav::sync::{HeldDelete, Report};
+    let (_dir, mut app) = open_vault_and_note(&[("Deník.md", "")], "Deník");
+    let app = &mut app;
+    let mut live = Live::new();
+    live.click(app, Point::new(700.0, 120.0));
+    type_text(&mut live, app, "ab");
+    live.named(app, Named::Enter);
+    // Kontrola: bez dotazu má klávesnici editor.
+    assert_eq!(app.editor.editor().text(), "ab\n");
+
+    // Úkoly: po automatickém běhu čeká mazání, dotaz otevře až kliknutí na stav.
+    app.caldav_finished(Report {
+        held_deletes: (1..=4)
+            .map(|n| HeldDelete {
+                href: format!("/cal/{n}.ics"),
+                summary: format!("Úkol {n}"),
+                local: n == 4,
+            })
+            .collect(),
+        ..Report::default()
+    });
+    assert!(app.prompt.is_none(), "sám se dotaz neotevře");
+    assert!(shows(app, "Úkoly: 4 smazání čeká na potvrzení"));
+    click(app, "Úkoly: 4 smazání čeká na potvrzení");
+    assert!(matches!(app.prompt, Some(Prompt::ConfirmTasks { .. })));
+    assert!(shows(app, "Smaže se v kalendáři: Úkol 1, Úkol 2, Úkol 3"));
+    assert!(shows(app, "Označí se jako zrušené v poznámkách: Úkol 4"));
+    type_text(&mut live, app, "x");
+    live.named(app, Named::Enter);
+    assert_eq!(app.editor.editor().text(), "ab\n", "nic se nezapsalo");
+    assert!(app.prompt.is_none(), "Enter dotaz na mazání jen zavřel");
+    assert!(!app.caldav_running(), "a nic nespustil");
+    // Po zavření se klávesnice vrátí editoru.
+    type_text(&mut live, app, "c");
+    assert_eq!(app.editor.editor().text(), "ab\nc");
+
+    // Soubory (WebDAV): totéž.
+    app.sync.last = Some((
+        "10:00".to_owned(),
+        Ok(samar_sync::engine::Report {
+            held_deletes: vec!["b.md".to_owned(); 5],
+            ..samar_sync::engine::Report::default()
+        }),
+    ));
+    assert!(app.prompt.is_none(), "sám se dotaz neotevře");
+    click(app, "Sync: 5 smazání čeká na potvrzení");
+    assert!(matches!(app.prompt, Some(Prompt::ConfirmSync { .. })));
+    type_text(&mut live, app, "x");
+    live.named(app, Named::Enter);
+    assert_eq!(app.editor.editor().text(), "ab\nc", "nic se nezapsalo");
+    assert!(app.prompt.is_none() && !app.sync_running());
+    // Esc dotaz zavře a do poznámky taky nic nenapíše.
+    click(app, "Sync: 5 smazání čeká na potvrzení");
+    live.named(app, Named::Escape);
+    assert!(app.prompt.is_none());
+    assert_eq!(app.editor.editor().text(), "ab\nc");
 }

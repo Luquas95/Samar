@@ -467,7 +467,9 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
 
 - **Spuštění:** „Synchronizovat teď“ u otevřeného vaultu, příkaz „Synchronizovat vault (WebDAV) teď“,
   nebo sama po nastavených minutách. Synchronizuje se jen otevřený vault se zapnutým modulem
-  Synchronizace. První běh ukáže plán a víc mazání najednou čeká na potvrzení. Konflikty se slučují
+  Synchronizace. První běh ukáže plán a víc mazání najednou čeká na potvrzení. Po ručním spuštění
+  se dotaz na mazání ukáže hned; automatický běh ho neotevírá a ve stavovém řádku i na kartě vaultu
+  nechá „Sync: N smazání čeká na potvrzení“, na které stačí kliknout. Konflikty se slučují
   po řádcích, jinak vznikne kopie „(konflikt …)“.
 - **Úprava:** „Upravit připojení“. Uložené heslo se neukazuje, prázdné pole ho ponechá; pro jiný
   server nebo uživatele se musí zadat znovu. Když se úprava neuloží, platí dál celé původní
@@ -480,7 +482,8 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
 - **Kde je co uložené:** připojení jsou v souboru `sync.toml` vedle globálního `config.toml`
   (`~/.config/samar/sync.toml`), nikdy ve vaultu. Hesla jsou v systémové klíčence (`secret-tool`),
   pro každý vault zvlášť. Když klíčenka není dostupná, Samar se zeptá, jestli smí heslo uložit čitelně
-  do `sync.toml` (smí ho číst jen tvůj účet); bez souhlasu připojení neuloží. U zamčené klíčenky
+  do `sync.toml` (smí ho číst jen tvůj účet); bez souhlasu připojení neuloží. Čitelné heslo se do
+  klíčenky zkusí přesunout při dalším uložení připojení, ne při synchronizaci. U zamčené klíčenky
   nabídne hlavně „Zkusit znovu“. Zámek zjišťuje přes `gdbus` nebo `busctl`; bez nich zamčenou
   klíčenku od chybějícího hesla nemusí poznat.
 - **Dřívější společné připojení** (`[sync]` v globálním `config.toml`) platí dál jen pro vaulty, které
@@ -520,22 +523,30 @@ Samar pamatuje ve vaultu v souboru `.samar/caldav-state.json`.
 1. Zvol „Připojit kalendář…“ a vyplň adresu, uživatele (např. `user`) a heslo. Kde to služba
    nabízí, použij **heslo aplikace**, ne heslo k účtu; u účtu s dvoufázovým ověřením to jinak nejde.
 2. Adresa může být přímo kalendář pro úkoly (např. `https://server.example/dav/kalendare/ukoly/`),
-   nebo jen adresa účtu či serveru. „Najít kalendáře“ se pak přihlásí, vypíše kalendáře, do kterých
-   jdou ukládat úkoly, a výběr vyplní adresu.
-3. „Ověřit“ zkusí přihlášení a zjistí, jestli kalendář přijímá úkoly; nic nezapisuje. Hlášku „Na
-   téhle adrese není kalendář pro úkoly“ vyřeší „Najít kalendáře“.
+   nebo jen adresa účtu či serveru. „Najít kalendáře“ se pak přihlásí a pod pokynem „Vyber
+   kalendář:“ vypíše kalendáře, do kterých jdou ukládat úkoly. Výběr vyplní adresu a zůstane
+   v seznamu označený („Vybráno: …“); jediný nalezený kalendář se vybere sám.
+3. „Ověřit připojení“ zkusí přihlášení a zjistí, jestli kalendář přijímá úkoly; nic nezapisuje.
 4. **Synchronizovat každých** tolik minut (0 = jen ručně) a **Povolit nešifrované http://** (jen pro
-   server v důvěryhodné síti) fungují jako u WebDAV. „Uložit“ připojení uloží.
+   server v důvěryhodné síti) fungují jako u WebDAV.
+5. „Uložit“ adresu ověří stejně jako „Ověřit připojení“. Adresu, na které není kalendář pro úkoly,
+   neuloží, řekne to u pole adresy a rovnou vyhledá kalendáře na serveru. Špatné heslo hlásí
+   u pole hesla. Když server neodpovídá, připojení se uloží se zprávou „Uloženo, zatím neověřeno“.
 
 Heslo je v systémové klíčence, připojení v souboru `sync.toml` vedle globálního `config.toml`, nikdy
 ve vaultu. Bez dostupné klíčenky se Samar zeptá, jestli smí heslo uložit čitelně do `sync.toml`.
+Čitelné heslo se do klíčenky zkusí přesunout při dalším uložení připojení, ne při synchronizaci.
+Po změně serveru nebo uživatele se heslo zadává znovu.
 
 - **Spuštění:** „Synchronizovat úkoly teď“ na kartě otevřeného vaultu, příkaz „Synchronizovat úkoly
   s kalendářem teď“, nebo samo po nastavených minutách. Synchronizuje se jen otevřený vault a nikdy
   současně se synchronizací souborů. Výsledek je ve stavovém řádku (např. „Úkoly 14:05: 2 nahrány,
-  1 změněn“) a na kartě vaultu.
+  1 změněn v poznámkách“) a na kartě vaultu. Chybu stavový řádek hlásí krátce („Úkoly: nepovedlo
+  se“); celý text je v bublině a na kartě vaultu, kliknutí otevře Nastavení → Vaulty.
 - **První synchronizace** s kalendářem nejdřív ukáže plán: kolik úkolů se nahraje, kolik jich
-  přibude v poznámkách a kolik se změní. Provede se až po potvrzení a sama od sebe se nespustí.
+  přibude v poznámkách a kolik se změní. Po uložení nového připojení otevřeného vaultu se plán
+  spočítá a ukáže hned. Provede se až po potvrzení a sama od sebe se nespustí; do té doby karta
+  říká „Automaticky začne až po první synchronizaci.“
 - **Nové úkoly ze služby** se připíšou do denní poznámky dne svého termínu (volba „Nové úkoly ze
   služby ukládat do denní poznámky dne termínu“, potřebuje modul Denní poznámky); chybějící denní
   poznámka se založí. Jinak jdou do poznámky z volby „Poznámka pro nové úkoly ze služby, které do
@@ -543,8 +554,12 @@ ve vaultu. Bez dostupné klíčenky se Samar zeptá, jestli smí heslo uložit �
 - **Mazání:** úkol smazaný ve službě se v poznámce označí jako zrušený, řádek nezmizí. Úkol smazaný
   z poznámky (nebo úkol, kterému zmizel termín) se smaže i ve službě.
 - **Pojistka proti hromadnému mazání:** má-li jeden běh smazat nebo zrušit víc než tři úkoly nebo
-  víc než čtvrtinu synchronizovaných, nic nesmaže a zeptá se na potvrzení s jejich počtem. Enter
-  takový dialog nepotvrdí. Odmítnuté mazání se znovu nabídne až při ručním spuštění.
+  víc než čtvrtinu synchronizovaných, nic nesmaže a čeká na potvrzení. Dotaz vypíše úkoly jménem,
+  zvlášť ty, které se smažou v kalendáři, a ty, které se označí jako zrušené v poznámkách (z každé
+  skupiny nejvýš pět, zbytek počtem). Enter takový dotaz nepotvrdí, jen ho zavře.
+- **Automatický běh dotaz neotevírá**, abys o nic nepřišel při psaní: ve stavovém řádku a na kartě
+  vaultu zůstane „Úkoly: N smazání čeká na potvrzení“ a dotaz otevře až kliknutí na ten text. Po
+  ručním spuštění se dotaz ukáže hned. Odmítnuté mazání čeká dál a jde potvrdit později.
 - **Konflikty** se řeší po polích: změníš-li v poznámce termín a ve službě prioritu, platí obojí.
   Změní-li se stejné pole na obou stranách, vyhraje novější změna a dosavadní verze poznámky se
   uloží do historie verzí (je-li modul Historie zapnutý).

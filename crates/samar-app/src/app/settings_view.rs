@@ -182,7 +182,7 @@ fn page_sentence(page: &str) -> &'static str {
         "appearance" => "Motiv, písma, barvy a pohyb rozhraní.",
         "editor" => "Jak se poznámky zobrazují a píšou.",
         "files" => "Kam se ukládají poznámky a přílohy a co se indexuje.",
-        VAULTS => "Známé vaulty a jejich synchronizace se serverem WebDAV.",
+        VAULTS => "Známé vaulty, synchronizace souborů a úkolů.",
         "keys" => "Klávesové zkratky akcí.",
         "about" => "Verze, licence a umístění souborů nastavení.",
         _ => "",

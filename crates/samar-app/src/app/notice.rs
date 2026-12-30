@@ -275,6 +275,47 @@ impl Samar {
         items
     }
 
+    /// Stav synchronizace ve stavovém řádku: vždy jeden řádek s krátkým textem; celý text a
+    /// technický důvod jsou v bublině. Běžný stav je tlumený údaj, který hlášce ustoupí. Když
+    /// něco čeká na potvrzení nebo se nepovedlo, zůstává vždy a je to odkaz: `on_press` otevře
+    /// čekající dotaz, jinak Nastavení → Vaulty.
+    pub(crate) fn sync_part(
+        &self,
+        state: super::sync::Status,
+        on_press: Message,
+    ) -> StatusItem<'_> {
+        let colors = &self.theme.colors;
+        let color = style::color(if state.bad {
+            colors.error
+        } else if state.asks {
+            colors.warning
+        } else {
+            colors.muted
+        });
+        let short = status_label(&state.label);
+        let whole = short == state.full;
+        let label = text(short.clone())
+            .font(self.ui_font.font)
+            .size(self.theme.font.size)
+            .color(color)
+            .wrapping(text::Wrapping::None);
+        if !(state.bad || state.asks) {
+            // Běžný stav je jen údaj.
+            let element: Element<'_, Message> = if whole {
+                label.into()
+            } else {
+                self.with_bubble(label, state.full, None)
+            };
+            return StatusItem::fixed(element, short, Some(Yields::Sync));
+        }
+        let theme = self.theme.clone();
+        let link = button(label)
+            .padding(0)
+            .on_press(on_press)
+            .style(move |_, status| style::flat_button(&theme, true, status));
+        StatusItem::fixed(self.with_bubble(link, state.tip(), None), short, None)
+    }
+
     /// Řádek údajů a hlášek na šířku, kterou dostane. Na úzkém displeji, kde bubliny nejsou, se
     /// hlášky ukážou celé a řádek se zalomí.
     pub(crate) fn status_line<'a>(
@@ -418,6 +459,14 @@ pub(super) fn join_messages<'a>(messages: impl IntoIterator<Item = &'a str>) -> 
         joined.push_str(detail);
     }
     joined
+}
+
+/// Nejvýš tolik znaků stavu synchronizace se vejde do stavového řádku vedle ostatních údajů.
+const STATUS_CHARS: usize = 60;
+
+/// Stav synchronizace pro stavový řádek: první řádek textu, zkrácený výpustkou.
+pub(crate) fn status_label(label: &str) -> String {
+    shorten(label.lines().next().unwrap_or_default(), STATUS_CHARS)
 }
 
 /// Zkrátí text na `max` znaků s výpustkou.

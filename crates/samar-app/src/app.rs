@@ -362,6 +362,11 @@ pub(crate) enum Message {
     SyncNow,
     /// Synchronizovat úkoly s kalendářem (CalDAV) teď.
     CalDavNow,
+    /// Kliknutí na stav synchronizace souborů ve stavovém řádku: dotaz, který čeká na potvrzení,
+    /// jinak Nastavení → Vaulty.
+    SyncAsk,
+    /// Totéž u stavu synchronizace úkolů.
+    CalDavAsk,
     /// „Vrátit poslední hromadnou operaci“.
     UndoBulk,
     /// Zahodit index a sestavit ho znovu (paleta).
@@ -1579,11 +1584,9 @@ impl Samar {
             }
             Message::PromptCancel => {
                 if let Some(prompt) = self.prompt.take() {
-                    if let Prompt::ConfirmSync { deletes, .. } = prompt {
-                        self.sync_decline(deletes);
-                    } else if let Prompt::ConfirmTasks { deletes, .. } = prompt {
-                        self.caldav_decline(deletes);
-                    } else if let Prompt::PlainPassword { path, .. } = &prompt {
+                    // Odmítnuté mazání při synchronizaci čeká dál: stav ve stavovém řádku a na
+                    // kartě vaultu dotaz kdykoli otevře znovu.
+                    if let Prompt::PlainPassword { path, .. } = &prompt {
                         self.decline_plain_password(path);
                     } else if let Prompt::PlainOption { key, .. } = prompt {
                         self.answer_secret_option(key, PlainAnswer::Drop);
@@ -1676,6 +1679,8 @@ impl Samar {
             Message::OpenAgentView => self.open_agent_view(),
             Message::SyncNow => self.sync_start(true),
             Message::CalDavNow => self.caldav_start(true),
+            Message::SyncAsk => return self.sync_ask(),
+            Message::CalDavAsk => return self.caldav_ask(),
             Message::UndoBulk => self.undo_bulk(),
             Message::RebuildIndex => {
                 if let Some(indexer) = &self.indexer {

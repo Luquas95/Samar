@@ -5,21 +5,23 @@
 
 use std::path::Path;
 
-use iced::widget::{Space, column, container, row, text};
+use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length, Task};
 use samar_core::plural;
 use samar_core::sync_connections::MAX_SYNC_INTERVAL;
+use samar_sync::caldav::client::Collection;
 
 use super::{
-    CalendarDraft, DISCONNECTING, FIELD_WIDTH, FormEdit, Hidden, INTERVAL_FIELD, URL_FIELD,
-    VaultCard, VaultsMessage, VaultsPage, WAITING, edit, field_key, msg, not_stored, vault_stop,
+    CalendarDraft, DISCONNECTING, FIELD_WIDTH, FormEdit, Hidden, INTERVAL_FIELD, VaultCard,
+    VaultsMessage, VaultsPage, WAITING, edit, field_key, msg, not_stored, vault_stop,
 };
-use crate::app::caldav::{Consent, ProbeKind, ProbeResult, ProbeState, SaveDone};
+use crate::app::caldav::{Consent, ProbeKind, ProbeResult, ProbeState, SaveDone, keeps_password};
 use crate::app::focus_ring::stop_id;
 use crate::app::settings::{After, ScrollTarget, SettingsMessage, VAULTS, field_id, focus_id};
 use crate::app::settings_view::{NumberField, step_of};
 use crate::app::sync_connections::{FormError, FormField, SaveError};
 use crate::app::{Message, Prompt, Samar, modules};
+use crate::icons::{self, Icon};
 use crate::{secrets, style};
 
 impl Samar {
@@ -41,17 +43,15 @@ impl Samar {
         }
     }
 
-    /// Uživatel vybral nalezený kalendář: jeho adresa se vyplní do formuláře.
+    /// Uživatel vybral nalezený kalendář: jeho adresa se vyplní do formuláře. Seznam zůstane
+    /// vidět s označenou položkou, výběr jde změnit.
     pub(super) fn calendar_pick(&mut self, url: String) {
         if let Some(window) = &mut self.settings
             && let Some(form) = &mut window.vaults.calendar
         {
             form.error = None;
             form.fields.url = url;
-            // Seznam s vybraným tlačítkem zmizí, klávesnice se vrátí k adrese.
-            window.vaults.focus = Some(field_id(URL_FIELD));
         }
-        self.caldav_probe_clear();
     }
 
     /// Ověří připojení z formuláře, nebo podle něj najde kalendáře.
@@ -106,6 +106,29 @@ impl Samar {
     /// Ověření nebo hledání skončilo: posune se k výsledku a chybné pole dostane klávesnici.
     pub(in crate::app) fn calendar_probed(&mut self) {
         self.check_ring();
+        let outcome = self
+            .open_calendar()
+            .and_then(|form| self.caldav_probe_state(&form.vault))
+            .and_then(|state| match state {
+                ProbeState::Done(result) => Some(result.clone()),
+                ProbeState::Running(_) => None,
+            });
+        if let Some(window) = &mut self.settings
+            && let Some(form) = &mut window.vaults.calendar
+        {
+            match outcome {
+                // Jediný nalezený kalendář není z čeho vybírat.
+                Some(Ok(ProbeResult::Found(found))) if found.len() == 1 => {
+                    form.error = None;
+                    form.fields.url.clone_from(&found[0].url);
+                }
+                // Nalezené kalendáře nahradí chybu, kvůli které se hledalo.
+                Some(Ok(ProbeResult::Found(_))) => form.error = None,
+                // Chybu zkoušky ukáže formulář místo té dosavadní.
+                Some(Err(_)) => form.error = None,
+                Some(Ok(ProbeResult::Tested(_))) | None => {}
+            }
+        }
         let Some(field) = self
             .open_calendar()
             .map(|form| self.calendar_error(form).and_then(|error| error.field))
@@ -155,6 +178,8 @@ impl Samar {
             vault,
             form,
             result,
+            find,
+            plan,
         } = done;
         match result {
             Ok(text) => {
@@ -173,11 +198,29 @@ impl Samar {
                 }
                 self.refresh_vaults();
                 let closing = after == Some(After::Close);
+                // Uložení, po kterém se jde jinam (jiný vault, konec aplikace), plán neukazuje.
+                let stays = after.is_none();
                 if let Some(next) = after {
                     task = self.continue_after(next);
                 }
                 if !closing || self.settings.is_none() {
-                    self.vault_note(&vault, Some(text), false);
+                    self.calendar_note(&vault, Some(text), false);
+                }
+                // Nové připojení: plán první synchronizace hned, uživatel nemusí hledat tlačítko.
+                if plan && stays {
+                    self.caldav_start(true);
+                }
+            }
+            // Adresa není kalendář: chyba je u adresy a rovnou se hledá, co na serveru je.
+            Err(SaveError::Form(error)) if find => {
+                self.calendar_save_failed(&vault, error);
+                if let Some(fields) = self
+                    .open_calendar()
+                    .filter(|form| form.vault == vault)
+                    .map(|form| form.fields.clone())
+                {
+                    // Chyba zůstane u adresy, dokud hledání neskončí; co se nenajde, řekne ono.
+                    let _ = self.caldav_probe(&vault, &fields, ProbeKind::Find);
                 }
             }
             // Dotaz nesmí překrýt jiný dialog ani se ztratit pod ním.
@@ -208,7 +251,7 @@ impl Samar {
         if self.open_calendar().is_some_and(|form| form.vault == vault) {
             self.calendar_form_error(error, "save");
         } else {
-            self.vault_note(vault, Some(error.text), true);
+            self.calendar_note(vault, Some(error.text), true);
         }
     }
 
@@ -222,9 +265,9 @@ impl Samar {
                     // „Připojit kalendář…“ téhož vaultu; do konce odpojování je zašedlé.
                     window.vaults.focus = Some(vault_stop("calendar-connect", vault));
                 }
-                self.vault_note(vault, None, false);
+                self.calendar_note(vault, None, false);
             }
-            Err(error) => self.vault_note(vault, Some(error), true),
+            Err(error) => self.calendar_note(vault, Some(error), true),
         }
         self.refresh_vaults();
     }
@@ -282,6 +325,8 @@ impl Samar {
                 }
                 let automatic = if calendar.interval == 0 {
                     "Synchronizuje se jen ručně.".to_owned()
+                } else if calendar.first {
+                    "Automaticky začne až po první synchronizaci.".to_owned()
                 } else {
                     format!(
                         "Synchronizuje se samo po {}.",
@@ -295,9 +340,18 @@ impl Samar {
                 };
                 info = info.push(self.small(automatic, c.muted));
                 if card.open {
-                    match self.caldav_status() {
-                        Some((status, true)) => info = info.push(self.outcome_line(status, true)),
-                        Some((status, false)) => info = info.push(self.long_text(status, c.muted)),
+                    match self.caldav_state() {
+                        Some(state) if state.bad => {
+                            let line = self.outcome_line(state.full, true);
+                            // Technický důvod jen v bublině.
+                            info = info.push(match state.detail {
+                                Some(detail) => {
+                                    self.with_bubble(line, format!("Podrobnosti: {detail}"), None)
+                                }
+                                None => line,
+                            });
+                        }
+                        Some(state) => info = info.push(self.long_text(state.full, c.muted)),
                         None => {
                             info = info
                                 .push(self.small("Zatím nesynchronizováno.".to_owned(), c.muted));
@@ -306,9 +360,27 @@ impl Samar {
                     for error in self.caldav_errors().iter().take(3) {
                         info = info.push(self.long_text(error.clone(), c.error));
                     }
+                    // Plán nebo mazání, které čeká na potvrzení: automatický běh se sám neptá.
+                    if self.caldav_state().is_some_and(|state| state.asks) {
+                        info = info.push(self.stop_link(
+                            vault_stop("calendar-ask", &card.path),
+                            "Zobrazit dotaz…",
+                            true,
+                            Message::CalDavAsk,
+                            "Ukázat, co čeká na potvrzení, a rozhodnout o tom".to_owned(),
+                        ));
+                    }
                 }
             }
             None => info = info.push(self.long_text("Nepřipojeno".to_owned(), c.muted)),
+        }
+        // Zprávy o kalendáři (připojení, odpojení) patří sem, ne k synchronizaci souborů.
+        if let Some(note) = page
+            .note
+            .as_ref()
+            .filter(|note| note.vault == card.path && note.calendar)
+        {
+            info = info.push(self.outcome_line(note.text.clone(), note.bad));
         }
         if !form_open && saving {
             info = info.push(self.small(WAITING.to_owned(), c.muted));
@@ -328,7 +400,10 @@ impl Samar {
                 "calendar-sync",
                 "Synchronizovat úkoly teď",
                 "Synchronizovat úkoly s kalendářem; první běh nejdřív ukáže plán",
-                false,
+                // Dokud první synchronizace neproběhla, je to další krok.
+                card.calendar
+                    .as_ref()
+                    .is_some_and(|calendar| calendar.first),
                 (!self.caldav_running()).then(|| msg(VaultsMessage::SyncTasks)),
             );
         }
@@ -433,7 +508,12 @@ impl Samar {
                 Some(FormField::Password),
                 self.vault_field(
                     FormField::Password,
-                    form.password.placeholder(),
+                    // Uložené heslo patří jen ke stejnému serveru a uživateli.
+                    if keeps_password(&form.start.0.url, &form.start.0.user, fields) {
+                        form.password.placeholder()
+                    } else {
+                        ""
+                    },
                     fields.password.as_deref().unwrap_or_default(),
                     true,
                     "Heslo ke kalendářové službě; prázdné pole ponechá uložené",
@@ -524,19 +604,56 @@ impl Samar {
             ]
             .spacing(6);
         if let Some(ProbeState::Done(Ok(ProbeResult::Found(found)))) = state {
-            for calendar in found {
-                let name = if calendar.name.trim().is_empty() {
+            let c = &self.theme.colors;
+            let size = self.theme.font.size;
+            let side = style::small_size(size).round() + 1.0;
+            let name_of = |calendar: &'a Collection| {
+                if calendar.name.trim().is_empty() {
                     calendar.url.as_str()
                 } else {
                     calendar.name.trim()
+                }
+            };
+            // Pokyn je přímo nad seznamem, ne až na konci formuláře.
+            list = list.push(self.small("Vyber kalendář:".to_owned(), c.fg));
+            let mut picked = None;
+            for calendar in found {
+                let name = name_of(calendar);
+                let selected = calendar.url == form.fields.url.trim();
+                if selected {
+                    picked = Some(name);
+                }
+                // Výběr jednoho z několika: vybraný má značku, ostatní prázdné místo.
+                let mark: Element<'a, Message> = if selected {
+                    icons::decor(Icon::Check, style::color(c.accent), side)
+                } else {
+                    Space::new().width(side).height(side).into()
                 };
-                list = list.push(self.stop_button(
+                let label = text(name.to_owned())
+                    .font(self.ui_font.font)
+                    .size(size)
+                    .color(style::color(if selected { c.heading } else { c.fg }));
+                let message =
+                    (!busy).then(|| msg(VaultsMessage::PickCalendar(calendar.url.clone())));
+                let theme = self.theme.clone();
+                let choice = button(row![mark, label].spacing(6).align_y(Alignment::Center))
+                    .padding([3, 6])
+                    .width(Length::Fill)
+                    .on_press_maybe(message.clone())
+                    .style(move |_, status| style::flat_button(&theme, selected, status));
+                let tip = if selected {
+                    format!("Vybraný kalendář: {}", calendar.url)
+                } else {
+                    format!("Vybrat kalendář „{name}“: {}", calendar.url)
+                };
+                list = list.push(self.stop_text(
                     stop_id("calendar-pick", &calendar.url),
-                    name,
-                    format!("Použít kalendář „{name}“: {}", calendar.url),
-                    false,
-                    (!busy).then(|| msg(VaultsMessage::PickCalendar(calendar.url.clone()))),
+                    self.with_tip(choice, tip),
+                    message,
                 ));
+            }
+            if let Some(name) = picked {
+                list = list.push(self.outcome_line(format!("Vybráno: {name}"), false));
             }
         }
         container(list).width(Length::Fixed(FIELD_WIDTH)).into()
@@ -565,7 +682,7 @@ impl Samar {
             }
             Some(ProbeState::Done(Ok(ProbeResult::Found(found)))) => Some(self.outcome_line(
                 format!(
-                    "Nalezeno: {}. Vyber ten, se kterým se mají úkoly synchronizovat.",
+                    "Nalezeno: {}. Vybraný kalendář potvrď tlačítkem Uložit.",
                     plural(found.len(), "kalendář", "kalendáře", "kalendářů")
                 ),
                 false,
@@ -583,7 +700,7 @@ impl Samar {
             ),
             self.stop_button(
                 stop_id("form", "test"),
-                "Ověřit",
+                "Ověřit připojení",
                 "Zkusit se přihlásit a zjistit, jestli kalendář přijímá úkoly; nic se nezapíše"
                     .to_owned(),
                 false,
