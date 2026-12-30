@@ -345,6 +345,10 @@ impl Samar {
             self.reset_list(key);
             return self.settings_effects();
         }
+        if let Prompt::ApproveExtension(request) = &prompt {
+            self.approve_confirmed(request);
+            return self.settings_effects();
+        }
         if let Prompt::PlainPassword { path, .. } = &prompt {
             self.save_consented(path, true);
             return self.settings_effects();
@@ -455,6 +459,7 @@ impl Samar {
             | Prompt::PlainOption { .. }
             | Prompt::ConfirmDeleteOption { .. }
             | Prompt::ConfirmResetList { .. }
+            | Prompt::ApproveExtension(_)
             | Prompt::ConfirmPurge(_)
             | Prompt::UnsavedSettings { .. } => Ok(None),
         };

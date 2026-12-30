@@ -413,9 +413,8 @@ impl Workspace {
         sha256: &str,
     ) -> (bool, samar_script::Permissions, Vec<String>) {
         let mut warnings = Vec::new();
-        let (merged, warning) = self.config.extension(name);
+        let (_, warning) = self.config.extension(name);
         warnings.extend(warning);
-        let enabled = merged.enabled != Some(false);
         let grant = |table: &toml::Table| -> Option<toml::Table> {
             table
                 .get("extensions")?
@@ -424,6 +423,11 @@ impl Workspace {
                 .as_table()
                 .cloned()
         };
+        // Vypnutí platí z obou vrstev: vault rozšíření vypnuté uživatelem znovu nezapne.
+        let enabled = ![&self.layers.global, &self.layers.vault]
+            .into_iter()
+            .filter_map(grant)
+            .any(|own| own.get("enabled").and_then(toml::Value::as_bool) == Some(false));
         let flag = |table: &toml::Table, key: &str| {
             table
                 .get(key)

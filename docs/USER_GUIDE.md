@@ -329,8 +329,18 @@ sha256 = "…"        # otisk souboru; bez shody se oprávnění nepoužijí
 ```
 
 Bez oprávnění rozšíření běží, ale k poznámkám nesmí. Když se soubor od schválení změní, oprávnění
-přestanou platit: blok to napíše a položka v Nastavení ukáže „otisk nesouhlasí“. Tlačítko „Schválit
-novou verzi“ u ní (i při úpravě nastavení vaultu) zapíše nový otisk do společného nastavení.
+přestanou platit: blok to napíše a položka v Nastavení ukáže „otisk nesouhlasí“ i to, která
+oprávnění teď neplatí. Stejně ukáže soubor, který nikdo neschválil nebo který ve vaultu chybí.
+
+„Schválit novou verzi“ (u nového souboru „Schválit soubor“) se nejdřív zeptá. Dotaz vypíše název
+rozšíření, cestu souboru ve vaultu, oprávnění, která začnou platit, a dosavadní i nový otisk;
+„Zobrazit celé otisky“ je ukáže bez zkrácení. `Enter` a `Esc` dotaz zruší. Teprve „Schválit“ zapíše
+nový otisk do společného nastavení. Když se soubor nebo oprávnění mezitím změní, nezapíše se nic a
+Nastavení tě vyzve ke kontrole. Schválit jde jen soubor otevřeného vaultu.
+
+Vault smí rozšíření jen vypnout. Oprávnění, otisk ani zapnutí z jeho `config.toml` neplatí a schválit
+je nejde: rozšíření vypnuté ve společném nastavení vault nezapne. Odkaz „Oprávnění rozšíření se
+nastavují ve společném nastavení“ u takové položky přepne „Platí pro“ na Všechny vaulty.
 
 ## Pohledy
 
@@ -584,8 +594,8 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   poznámce odpovídá); oprávnění rozšíření pořadí nemají. „Vrátit výchozí“ odebere celý seznam a
   nejdřív se zeptá. Seznam ze společného nastavení se při první změně ve vaultu zkopíruje do vaultu
   a dál platí vaultu vlastní; „Použít společné“ ho odebere. Oprávnění rozšíření jdou zapnout jen
-  s „Platí pro: Všechny vaulty“ a potřebují otisk souboru (doplní ho odkaz pod polem), vault smí
-  rozšíření jen vypnout.
+  s „Platí pro: Všechny vaulty“ a potřebují otisk souboru (doplní ho odkaz pod polem, nejdřív se
+  zeptá), vault smí rozšíření jen vypnout. Odebrané oprávnění vrátí „Zpět“ taky jen tam.
   Pod seznamem je **Pokročilé: upravit jako TOML** pro ruční zápis. Komentáře a klíče, které
   formulář nezná, v souboru zůstanou; taková položka má štítek „upraveno ručně“. Dokud je rozepsaný
   text, nejdou měnit položky, a naopak.

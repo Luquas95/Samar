@@ -7,8 +7,9 @@ use samar_core::settings::list::{Entry, Place};
 
 use super::focus_ring::{Arrows, neighbours, stop_id};
 use super::list_form::{
-    Approval, Field, FieldKind, HASH, ItemForm, ListMessage, ListState, TITLE, fields, is_named,
-    is_on, item_field_id, load, move_id, replaced_status, row_id, text_id, visible,
+    Approval, ApproveRequest, Field, FieldKind, HASH, ItemForm, ListMessage, ListState, TITLE,
+    fields, is_named, is_on, item_field_id, load, move_id, replaced_status, row_id, text_id,
+    visible,
 };
 use super::pickers::{PickItem, without_md};
 use super::settings::{Block, Scope, SettingsMessage, SettingsWindow, field_id, open_item_id};
@@ -21,6 +22,8 @@ use crate::style;
 /// Šířka názvů polí vedle ovládacích prvků.
 const LABEL_WIDTH: f32 = 160.0;
 const TEXT_WIDTH: f32 = 260.0;
+/// Odkaz u oprávnění zapsaných ve vaultu.
+const SHARED_RIGHTS: &str = "Oprávnění rozšíření se nastavují ve společném nastavení";
 
 fn msg(block: &'static str, message: ListMessage) -> Message {
     Message::Settings(SettingsMessage::List(block, message))
@@ -211,13 +214,11 @@ impl Samar {
             text(summary.clone())
                 .font(self.ui_font.font)
                 .size(size)
-                .color(style::color(
-                    if self.approval(key, entry) == Approval::Fine {
-                        c.fg
-                    } else {
-                        c.warning
-                    }
-                ))
+                .color(style::color(if self.approval(key, entry).settled() {
+                    c.fg
+                } else {
+                    c.warning
+                }))
                 .wrapping(text::Wrapping::WordOrGlyph)
                 .width(Length::Fill),
         ]
@@ -302,7 +303,8 @@ impl Samar {
         } else {
             column![head, actions.wrap()].spacing(4).into()
         };
-        let mut content = column![line].spacing(8);
+        let shared_link = self.shared_link(key, entry, index, locked);
+        let mut content = column![line].push(shared_link).spacing(8);
         if let Some(form) = form {
             content =
                 content.push(self.item_fields(window, key, form, (wide, shared_view, locked)));
@@ -320,7 +322,7 @@ impl Samar {
     ) -> Element<'a, Message> {
         let c = &self.theme.colors;
         let summary = self.item_summary(key, entry);
-        let color = if self.approval(key, entry) == Approval::Fine {
+        let color = if self.approval(key, entry).settled() {
             c.muted
         } else {
             c.warning
@@ -354,9 +356,7 @@ impl Samar {
         let Place::Name(name) = &entry.place else {
             return None;
         };
-        if locked || !self.can_approve(key, entry) {
-            return None;
-        }
+        let message = self.approve_message(key, entry).filter(|_| !locked)?;
         let label = if self.approval(key, entry) == Approval::Changed {
             "Schválit novou verzi"
         } else {
@@ -366,11 +366,46 @@ impl Samar {
             stop_id("approve", name),
             label,
             true,
-            msg(key, ListMessage::Approve(name.clone())),
+            msg(key, message),
             format!(
-                "Povolit souboru {name}.wasm, jaký je teď ve složce .samar/extensions, nastavená oprávnění"
+                "Povolit souboru {name}.wasm ze složky .samar/extensions oprávnění ze společného nastavení. Nejdřív ukáže, která to jsou"
             ),
         ))
+    }
+
+    /// Vysvětlení u oprávnění zapsaných ve vaultu, kde neplatí, s odkazem do společného nastavení.
+    fn shared_link<'a>(
+        &'a self,
+        key: &'static str,
+        entry: &Entry,
+        index: usize,
+        locked: bool,
+    ) -> Option<Element<'a, Message>> {
+        if locked || !self.asks_in_vault(key, entry) {
+            return None;
+        }
+        Some(self.stop_link(
+            stop_id("shared", format!("{key}-{index}")),
+            SHARED_RIGHTS,
+            true,
+            msg(key, ListMessage::ShowShared),
+            "Přepnout „Platí pro“ na Všechny vaulty".to_owned(),
+        ))
+    }
+
+    /// Odkaz dotazu na schválení, který ukáže otisky celé.
+    pub(crate) fn approve_hash_link(&self, request: &ApproveRequest) -> Element<'_, Message> {
+        let (label, tip) = if request.full() {
+            ("Zkrátit otisky", "Ukázat jen začátek a konec otisků")
+        } else {
+            ("Zobrazit celé otisky", "Ukázat všechny znaky obou otisků")
+        };
+        let message = msg("extensions", ListMessage::FullHash);
+        let link = self.with_tip(
+            self.link_small(label, false, message.clone()),
+            tip.to_owned(),
+        );
+        self.prompt_stop(link, message)
     }
 
     /// Pole rozbalené položky a co s ní dál.
@@ -403,6 +438,7 @@ impl Samar {
             );
             let error = form.error(field.key).map(|e| self.status_text(e, true));
             let fill = field.key == HASH
+                && shared_view
                 && window
                     .catalog
                     .extensions
@@ -414,7 +450,7 @@ impl Samar {
                     "Doplnit otisk souboru v otevřeném vaultu",
                     true,
                     msg(block, ListMessage::FillHash),
-                    "Schválit soubor rozšíření, jaký je teď ve složce .samar/extensions".to_owned(),
+                    "Schválit soubor rozšíření ze složky .samar/extensions. Nejdřív ukáže, co tím začne platit".to_owned(),
                 )
             });
             let replaced = (key_is_symbol(block, field) && error.is_none())

@@ -4267,6 +4267,47 @@ fn resetting_a_list_asks_and_enter_cancels() {
     assert!(!config_of(&dir).contains("editor.rule"));
 }
 
+#[test]
+fn approving_an_extension_asks_and_is_operated_by_the_keyboard() {
+    use super::focus_ring::{prompt_stop_id, stop_id};
+    let dir = vault_dir(&[("a.md", "x"), (".samar/extensions/slova.wasm", "soubor")]);
+    let global = dir.path().join("global.toml");
+    let shared = "[extensions.slova]\nread = true\nnetwork = true\n";
+    fs::write(&global, shared).unwrap();
+    let mut app = app();
+    app.global_config = Some(global.clone());
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    let _ = app.update(Message::OpenSettings);
+    let _ = app.update(Message::ToggleModule(super::modules::ModuleToggle {
+        id: super::modules::EXTENSIONS,
+        enable: true,
+    }));
+    let mut live = Live::new();
+    let goto = Message::Settings(SettingsMessage::Goto("extensions"));
+    live.send(&mut app, goto);
+    let written = |global: &std::path::Path| fs::read_to_string(global).unwrap();
+    let approve = stop_id("approve", "slova");
+    live.tab_to(&mut app, &approve);
+    live.named(&mut app, Named::Enter);
+    assert!(shows(&app, "Schválit soubor rozšíření „slova“?"));
+    assert!(shows(&app, "Začne platit: čtení poznámek, přístup k síti"));
+    assert!(shows(&app, "Zobrazit celé otisky"));
+    // Enter dotaz zruší a klávesnice se vrátí na odkaz.
+    live.named(&mut app, Named::Enter);
+    assert!(app.prompt.is_none() && !written(&global).contains("sha256"));
+    assert_eq!(focused(&mut live, &app), [Some(approve)]);
+
+    live.named(&mut app, Named::Enter);
+    let full = Message::Settings(SettingsMessage::List("extensions", ListMessage::FullHash));
+    live.tab_to(&mut app, &prompt_stop_id(&full));
+    live.named(&mut app, Named::Enter);
+    assert!(shows(&app, "Zkrátit otisky"));
+    live.tab_to(&mut app, &prompt_stop_id(&Message::PromptSubmit));
+    live.named(&mut app, Named::Enter);
+    assert!(app.prompt.is_none());
+    assert!(written(&global).contains("sha256 = "));
+}
+
 /// Zapne modul a otevře v Nastavení místo s volbou `key`.
 fn module_option(module: &'static str, key: &'static str) -> (tempfile::TempDir, Samar, Live) {
     let (dir, mut app) = settings_in("general");

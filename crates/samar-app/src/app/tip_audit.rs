@@ -343,6 +343,24 @@ fn every_list_form_has_tips() {
     let _ = app.update(Message::OpenVault(dir.path().to_owned()));
     let _ = app.update(Message::OpenSettings);
     let blocks = super::settings::BLOCKS;
+    // Dotaz na schválení rozšíření, se zkrácenými i celými otisky.
+    let _ = app.update(Message::Settings(SettingsMessage::Scope(Scope::Global)));
+    for message in [
+        ListMessage::Toggle(0),
+        ListMessage::FillHash,
+        ListMessage::FullHash,
+    ] {
+        let _ = app.update(Message::Settings(SettingsMessage::List(
+            "extensions",
+            message,
+        )));
+    }
+    assert!(matches!(
+        app.prompt,
+        Some(super::Prompt::ApproveExtension(_))
+    ));
+    assert_all_tipped(&app, "dotaz na schválení rozšíření");
+    let _ = app.update(Message::PromptCancel);
     for scope in [Scope::Vault, Scope::Global] {
         let _ = app.update(Message::Settings(SettingsMessage::Scope(scope.clone())));
         for block in blocks {

@@ -13,14 +13,14 @@
 //! Vykreslení je v `list_view`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use iced::widget::text_editor;
 use samar_core::settings::Value;
 use samar_core::settings::list::{self, Entry, Place};
 
 use super::focus_ring::stop_id;
-use super::settings::{BLOCKS, Scope, ScrollTarget, SettingsWindow, field_id};
+use super::settings::{BLOCKS, Scope, ScrollTarget, SettingsMessage, SettingsWindow, field_id};
 use super::{Message, Prompt, Samar, keys};
 
 /// Pole, které v souboru není: co udělá tlačítko lišty (podle toho, který klíč položka má).
@@ -486,20 +486,133 @@ pub(super) struct ListState {
     pub(super) shared: Vec<Entry>,
     pub(super) form: Option<ItemForm>,
     /// Otisky souborů rozšíření ve zvoleném vaultu (jen seznam rozšíření).
-    hashes: BTreeMap<String, String>,
+    /// `None` = žádný vault, kde by se hledaly.
+    hashes: Option<BTreeMap<String, String>>,
     /// Je rozbalená úprava jako TOML?
     pub(super) advanced: bool,
 }
 
-/// Platí oprávnění položky rozšíření pro soubor, který je ve vaultu?
+/// Platí oprávnění rozšíření ze společného nastavení pro soubor, který je ve vaultu?
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Approval {
-    /// Platí, žádná nejsou, nebo soubor ve vaultu není.
+    /// Platí, žádná nejsou, nebo není otevřený vault, kde by se soubor hledal.
     Fine,
     /// Soubor se od schválení změnil.
     Changed,
     /// Otisk chybí, soubor nikdo neschválil.
     Missing,
+    /// Soubor ve vaultu není.
+    NoFile,
+    /// Oprávnění jsou zapsaná jen ve vaultu, a ten je dát nesmí.
+    VaultOnly,
+}
+
+impl Approval {
+    /// Není co řešit: společná položka pro soubor, který má jiný vault, je v pořádku.
+    pub(super) fn settled(self) -> bool {
+        matches!(self, Self::Fine | Self::NoFile)
+    }
+}
+
+/// Soubor rozšíření už není ten, který stránka nebo dotaz ukázaly.
+const FILE_CHANGED: &str = "Soubor se mezitím změnil, zkontroluj ho a schval znovu.";
+/// Oprávnění už nejsou ta, která dotaz ukázal.
+const RIGHTS_CHANGED: &str = "Oprávnění se mezitím změnila, zkontroluj je a schval soubor znovu.";
+
+/// Zapnutá oprávnění v pořadí [`PERMISSIONS`].
+type Rights = [bool; 3];
+
+fn rights(values: &Values) -> Rights {
+    PERMISSIONS.map(|key| is_on(values, key))
+}
+
+fn any(rights: Rights) -> bool {
+    rights.contains(&true)
+}
+
+/// Názvy zapnutých oprávnění oddělené čárkou.
+fn named_rights(rights: Rights, names: [&str; 3]) -> String {
+    let on = names.into_iter().zip(rights).filter(|(_, on)| *on);
+    on.map(|(name, _)| name).collect::<Vec<_>>().join(", ")
+}
+
+/// Co rozšíření s oprávněními dělá.
+fn done_by(rights: Rights) -> String {
+    named_rights(rights, ["čte poznámky", "mění poznámky", "smí na síť"])
+}
+
+/// Co se má schválit; přesně to, co ukazuje dotaz.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ApproveRequest {
+    name: String,
+    /// Otisk souboru, který dotaz ukazuje. Žádný jiný se nezapíše.
+    hash: String,
+    /// Dosavadní otisk ve společném nastavení; prázdný = žádný.
+    old: String,
+    rights: Rights,
+    enabled: bool,
+    /// Otisk se doplní do rozbalené položky a uloží s ní.
+    fill: bool,
+    /// Ukázat otisky celé?
+    full: bool,
+}
+
+impl ApproveRequest {
+    pub(crate) fn title(&self) -> String {
+        format!("Schválit soubor rozšíření „{}“?", self.name)
+    }
+
+    pub(crate) fn lines(&self) -> Vec<String> {
+        let rights = named_rights(
+            self.rights,
+            ["čtení poznámek", "změna poznámek", "přístup k síti"],
+        );
+        let grants = if rights.is_empty() {
+            "Žádné oprávnění nezačne platit, uloží se jen otisk.".to_owned()
+        } else if self.enabled {
+            format!("Začne platit: {rights}")
+        } else {
+            format!("Začne platit, až rozšíření zapneš: {rights}")
+        };
+        let old = if self.old.is_empty() {
+            "žádný, soubor ještě nikdo neschválil".to_owned()
+        } else {
+            self.shown_hash(&self.old)
+        };
+        vec![
+            format!(
+                "Soubor ve vaultu: {}/{}.wasm",
+                super::extensions::EXTENSIONS_FOLDER,
+                self.name
+            ),
+            grants,
+            format!("Dosavadní otisk: {old}"),
+            format!("Nový otisk: {}", self.shown_hash(&self.hash)),
+        ]
+    }
+
+    pub(crate) fn warning(&self) -> &'static str {
+        "Schvaluj jen soubor, kterému věříš. Otisk se zapíše do společného nastavení a platí ve všech vaultech."
+    }
+
+    pub(super) fn full(&self) -> bool {
+        self.full
+    }
+
+    /// Otisk zkráceně, nebo celý po osmi znacích, aby se zalomil.
+    fn shown_hash(&self, hash: &str) -> String {
+        let chars: Vec<char> = hash.chars().collect();
+        if self.full {
+            let groups = chars.chunks(8).map(|part| part.iter().collect::<String>());
+            return groups.collect::<Vec<_>>().join(" ");
+        }
+        if chars.len() <= 24 {
+            return hash.to_owned();
+        }
+        let start: String = chars[..12].iter().collect();
+        let end: String = chars[chars.len() - 8..].iter().collect();
+        format!("{start}…{end}")
+    }
 }
 
 impl ListState {
@@ -577,10 +690,18 @@ pub(crate) enum ListMessage {
     Reset,
     /// Rozbalí nebo sbalí úpravu jako TOML.
     Advanced,
-    /// Doplní otisk souboru rozšíření z otevřeného vaultu.
+    /// Zeptá se na doplnění otisku souboru rozšíření z otevřeného vaultu.
     FillHash,
-    /// Schválí soubor rozšíření z otevřeného vaultu: zapíše jeho otisk do společného nastavení.
-    Approve(String),
+    /// Zeptá se na schválení souboru rozšíření z otevřeného vaultu. `hash` je otisk, který
+    /// stránka znala, když odkaz ukázala; jiný soubor se neschválí.
+    Approve {
+        name: String,
+        hash: String,
+    },
+    /// Ukáže v dotazu na schválení otisky celé, nebo zkráceně.
+    FullHash,
+    /// Přepne „Platí pro“ na Všechny vaulty.
+    ShowShared,
 }
 
 /// Naposled odebraná položka pro „Zpět“ v hlášce.
@@ -783,17 +904,15 @@ impl Samar {
                 .and_then(|layers| list::entries(&layers.global, block).ok().flatten()),
         };
         let hashes = match &scope {
-            _ if block != EXTENSIONS_BLOCK => BTreeMap::new(),
+            _ if block != EXTENSIONS_BLOCK => None,
             Scope::Other(_) => window
                 .other
                 .as_ref()
-                .map(|other| super::extensions::file_hashes(&other.vault))
-                .unwrap_or_default(),
+                .map(|other| super::extensions::file_hashes(&other.vault)),
             Scope::Vault | Scope::Global => self
                 .workspace
                 .as_ref()
-                .map(|workspace| super::extensions::file_hashes(workspace.vault()))
-                .unwrap_or_default(),
+                .map(|workspace| super::extensions::file_hashes(workspace.vault())),
         };
         let Some(window) = &mut self.settings else {
             return;
@@ -892,10 +1011,30 @@ impl Samar {
         true
     }
 
+    /// Soubor zvoleného rozsahu, do kterého se seznam zapisuje. Vault, jehož složka `.samar` vede
+    /// odkazem do společného nastavení, by v něm změnil oprávnění rozšíření: to se odmítne.
+    pub(super) fn list_target(&self, block: &str) -> Result<PathBuf, String> {
+        let window = self.settings.as_ref().ok_or("Nastavení je zavřené.")?;
+        let scope = self.list_scope(window, block);
+        let file = self.settings_target(&scope)?;
+        if block == EXTENSIONS_BLOCK && scope != Scope::Global {
+            let real =
+                |file: &Path| Some(file.parent()?.canonicalize().ok()?.join(file.file_name()?));
+            let shared = self.settings_target(&Scope::Global).ok();
+            let shared = shared.and_then(|shared| real(&shared));
+            if shared.is_some() && real(&file) == shared {
+                return Err(
+                    "Nastavení vaultu vede odkazem do společného nastavení, oprávnění rozšíření v něm změnit nejde."
+                        .to_owned(),
+                );
+            }
+        }
+        Ok(file)
+    }
+
     /// Soubor, do kterého se seznam zapisuje. Dědí-li ho vault, nejdřív ho do vaultu zkopíruje.
     fn own_list_file(&self, block: &'static str) -> Result<PathBuf, String> {
-        let window = self.settings.as_ref().ok_or("Nastavení je zavřené.")?;
-        let file = self.settings_target(&self.list_scope(window, block))?;
+        let file = self.list_target(block)?;
         if self.list(block).is_some_and(|list| list.inherited(block)) {
             let shared = self.settings_target(&Scope::Global)?;
             let text = samar_core::settings::read_block(&shared, block)?;
@@ -1007,10 +1146,7 @@ impl Samar {
                     if focused {
                         Message::Noop
                     } else {
-                        Message::Settings(super::settings::SettingsMessage::List(
-                            block,
-                            ListMessage::Commit,
-                        ))
+                        Message::Settings(SettingsMessage::List(block, ListMessage::Commit))
                     }
                 }))
             })
@@ -1102,7 +1238,16 @@ impl Samar {
                 }
             }
             ListMessage::FillHash => self.fill_hash(block),
-            ListMessage::Approve(name) => self.approve(block, &name),
+            ListMessage::Approve { name, hash } => self.ask_approval(block, name, hash),
+            ListMessage::FullHash => {
+                if let Some(Prompt::ApproveExtension(request)) = &mut self.prompt {
+                    request.full = !request.full;
+                }
+            }
+            ListMessage::ShowShared => {
+                self.settings_message(SettingsMessage::Scope(Scope::Global));
+                self.follow_row(block, None);
+            }
         }
     }
 
@@ -1216,6 +1361,18 @@ impl Samar {
         let Some(item) = self.removed_item.take() else {
             return;
         };
+        // Vrácená položka by oprávnění zapsala do společného nastavení, i když stránka ukazuje vault.
+        if item.block == EXTENSIONS_BLOCK
+            && self.settings.is_some()
+            && self.shared_scope(item.block).is_err()
+            && self.settings_target(&Scope::Global).as_ref() == Ok(&item.file)
+        {
+            self.removed_item = Some(item);
+            self.inform_removed_item(
+                "Vrátit oprávnění rozšíření jde jen s „Platí pro: Všechny vaulty“.".to_owned(),
+            );
+            return;
+        }
         self.info = None;
         if let Err(error) = list::restore(&item.file, item.block, &item.removed) {
             self.notice = Some(error);
@@ -1338,7 +1495,7 @@ impl Samar {
         };
         let scope = self.list_scope(window, block);
         let result = self
-            .settings_target(&scope)
+            .list_target(block)
             .and_then(|file| samar_core::settings::write_block(&file, block, ""));
         if self.list_result(block, result) {
             self.drop_item(block);
@@ -1347,61 +1504,192 @@ impl Samar {
         }
     }
 
-    /// Platí oprávnění položky `entry` pro soubor ve zvoleném vaultu?
+    /// Položka rozšíření `name` ve společném nastavení. Jen z ní platí oprávnění a otisk.
+    fn global_extension(&self, name: &str) -> Option<&Entry> {
+        let window = self.settings.as_ref()?;
+        let list = window.lists.get(EXTENSIONS_BLOCK)?;
+        let entries = match self.list_scope(window, EXTENSIONS_BLOCK) {
+            Scope::Global => list.own.as_deref().unwrap_or_default(),
+            Scope::Vault | Scope::Other(_) => &list.shared,
+        };
+        entries
+            .iter()
+            .find(|entry| matches!(&entry.place, Place::Name(own) if own == name))
+    }
+
+    /// Má položka oprávnění zapsaná ve vaultu? Ta nikdy neplatí. Společné položky, které stránka
+    /// vaultu ukazuje vedle jeho vlastních, k nim nepatří.
+    pub(super) fn asks_in_vault(&self, block: &str, entry: &Entry) -> bool {
+        let own = self.list(block).and_then(|list| list.own.as_ref());
+        block == EXTENSIONS_BLOCK
+            && self.shared_scope(block).is_err()
+            && own.is_some_and(|own| own.iter().any(|own| own.place == entry.place))
+            && any(rights(&load(block, entry).values))
+    }
+
+    /// Platí oprávnění rozšíření pro soubor ve zvoleném vaultu? Rozhoduje jen společná položka
+    /// téhož názvu, ať je `entry` odkudkoli.
     pub(super) fn approval(&self, block: &str, entry: &Entry) -> Approval {
-        if block != EXTENSIONS_BLOCK {
+        let (EXTENSIONS_BLOCK, Place::Name(name)) = (block, &entry.place) else {
             return Approval::Fine;
-        }
-        let values = load(block, entry).values;
-        if !PERMISSIONS.iter().any(|key| is_on(&values, key)) {
-            return Approval::Fine;
-        }
-        let pinned = value(&values, HASH).trim();
-        let file = self
-            .list(block)
-            .and_then(|list| list.hashes.get(value(&values, TITLE)));
-        match file {
+        };
+        let global = self
+            .global_extension(name)
+            .map(|global| load(block, global).values)
+            .filter(|values| any(rights(values)));
+        let Some(global) = global else {
+            return if self.asks_in_vault(block, entry) {
+                Approval::VaultOnly
+            } else {
+                Approval::Fine
+            };
+        };
+        let pinned = value(&global, HASH).trim();
+        let hashes = self.list(block).and_then(|list| list.hashes.as_ref());
+        match hashes.map(|hashes| hashes.get(name)) {
+            Some(None) => Approval::NoFile,
             _ if pinned.is_empty() => Approval::Missing,
-            Some(file) if !file.eq_ignore_ascii_case(pinned) => Approval::Changed,
+            Some(Some(file)) if !file.eq_ignore_ascii_case(pinned) => Approval::Changed,
             _ => Approval::Fine,
         }
     }
 
-    /// Jde soubor položky schválit? Jen soubor otevřeného vaultu, ne jiného zvoleného.
-    pub(super) fn can_approve(&self, block: &str, entry: &Entry) -> bool {
+    /// Zpráva, která soubor položky schválí, s otiskem, který stránka právě zná. `None` = není co
+    /// schvalovat: soubor platí nebo chybí, oprávnění jsou jen ve vaultu, nebo je zvolený jiný
+    /// vault, než je otevřený.
+    pub(super) fn approve_message(&self, block: &str, entry: &Entry) -> Option<ListMessage> {
         let Place::Name(name) = &entry.place else {
-            return false;
+            return None;
         };
-        let other = matches!(
-            self.settings.as_ref().map(|window| &window.scope),
-            Some(Scope::Other(_))
-        );
-        !other
-            && self.approval(block, entry) != Approval::Fine
-            && self
-                .list(block)
-                .is_some_and(|list| list.hashes.contains_key(name))
+        let window = self.settings.as_ref()?;
+        if matches!(window.scope, Scope::Other(_))
+            || !matches!(
+                self.approval(block, entry),
+                Approval::Changed | Approval::Missing
+            )
+        {
+            return None;
+        }
+        let hash = self.list(block)?.hashes.as_ref()?.get(name)?;
+        Some(ListMessage::Approve {
+            name: name.clone(),
+            hash: hash.clone(),
+        })
     }
 
-    /// Zapíše otisk souboru rozšíření `name` k jeho oprávněním ve společném nastavení.
-    fn approve(&mut self, block: &'static str, name: &str) {
+    /// Je soubor rozšíření `name` v otevřeném vaultu pořád ten s otiskem `hash`?
+    fn same_extension_file(&self, name: &str, hash: &str) -> Result<(), String> {
+        if self.extension_hash(name)? == hash {
+            Ok(())
+        } else {
+            Err(FILE_CHANGED.to_owned())
+        }
+    }
+
+    /// Otisk souboru rozšíření `name` v otevřeném vaultu, čtený teď z disku.
+    fn extension_hash(&self, name: &str) -> Result<String, String> {
+        let window = self.settings.as_ref().ok_or("Nastavení je zavřené.")?;
+        if matches!(window.scope, Scope::Other(_)) {
+            return Err("schválit jde jen soubor otevřeného vaultu.".to_owned());
+        }
+        let workspace = self
+            .workspace
+            .as_ref()
+            .ok_or("není otevřený žádný vault.")?;
+        super::extensions::file_hash(workspace.vault(), name)
+    }
+
+    /// Společné nastavení a položka rozšíření `name` v něm, čtené teď z disku.
+    fn stored_extension(&self, name: &str) -> Result<(PathBuf, Entry), String> {
+        let file = self.settings_target(&Scope::Global)?;
+        let table = samar_core::settings::read_table(&file)?;
+        let entry = list::entries(&table, EXTENSIONS_BLOCK)?
+            .unwrap_or_default()
+            .into_iter()
+            .find(|entry| matches!(&entry.place, Place::Name(own) if own == name))
+            .ok_or_else(|| format!("„{name}“ ve společném nastavení není."))?;
+        Ok((file, entry))
+    }
+
+    /// Zeptá se na schválení souboru rozšíření `name`, jehož otisk stránka ukazovala jako `hash`.
+    fn ask_approval(&mut self, block: &'static str, name: String, hash: String) {
+        if block != EXTENSIONS_BLOCK {
+            return;
+        }
         if !self.commit_item(block) {
             self.show_item_errors(block);
             return;
         }
-        let result = self.settings_target(&Scope::Global).and_then(|file| {
-            let workspace = self
-                .workspace
-                .as_ref()
-                .ok_or("není otevřený žádný vault.")?;
-            let hash = super::extensions::file_hash(workspace.vault(), name)?;
-            let table = samar_core::settings::read_table(&file)?;
-            let entry = list::entries(&table, block)?
-                .unwrap_or_default()
-                .into_iter()
-                .find(|entry| matches!(&entry.place, Place::Name(own) if own == name))
-                .ok_or_else(|| format!("„{name}“ ve společném nastavení není."))?;
-            let change = (HASH, Some(Value::Text(hash)));
+        let request = self.same_extension_file(&name, &hash).and_then(|()| {
+            let (_, entry) = self.stored_extension(&name)?;
+            let values = load(block, &entry).values;
+            let rights = rights(&values);
+            if !any(rights) {
+                return Err(format!(
+                    "„{name}“ ve společném nastavení žádná oprávnění nemá."
+                ));
+            }
+            Ok(ApproveRequest {
+                name,
+                hash,
+                old: value(&values, HASH).trim().to_owned(),
+                rights,
+                enabled: is_on(&values, "enabled"),
+                fill: false,
+                full: false,
+            })
+        });
+        self.show_approval(block, request);
+    }
+
+    /// Otevře dotaz na schválení, nebo ukáže, proč schvalovat nejde.
+    fn show_approval(&mut self, block: &'static str, request: Result<ApproveRequest, String>) {
+        match request {
+            Ok(request) => {
+                self.list_result(block, Ok(()));
+                self.ask_over_settings(Prompt::ApproveExtension(request));
+            }
+            Err(error) => {
+                self.list_result(block, Err(error));
+            }
+        }
+    }
+
+    /// Potvrzené schválení. Zapíše jen otisk, který dotaz ukázal, a jen když soubor i oprávnění
+    /// jsou pořád ty z dotazu.
+    pub(super) fn approve_confirmed(&mut self, request: &ApproveRequest) {
+        let block = EXTENSIONS_BLOCK;
+        let same = self.same_extension_file(&request.name, &request.hash);
+        if request.fill {
+            let form = self.list(block).and_then(|list| list.form.as_ref());
+            let asked = form.is_some_and(|form| {
+                value(&form.values, TITLE).trim() == request.name
+                    && rights(&form.values) == request.rights
+            });
+            let same = same.and_then(|()| self.shared_scope(block));
+            match same {
+                Ok(()) if asked => {
+                    self.list_message(block, ListMessage::Pick(HASH, request.hash.clone()));
+                }
+                Ok(()) => {
+                    self.list_result(block, Err(RIGHTS_CHANGED.to_owned()));
+                }
+                Err(error) => {
+                    self.list_result(block, Err(error));
+                }
+            }
+            return;
+        }
+        let result = same.and_then(|()| {
+            let (file, entry) = self.stored_extension(&request.name)?;
+            let values = load(block, &entry).values;
+            if rights(&values) != request.rights
+                || value(&values, HASH).trim() != request.old
+                || is_on(&values, "enabled") != request.enabled
+            {
+                return Err(RIGHTS_CHANGED.to_owned());
+            }
+            let change = (HASH, Some(Value::Text(request.hash.clone())));
             list::update(&file, block, &entry, None, &[change])
         });
         if self.list_result(block, result) {
@@ -1409,18 +1697,46 @@ impl Samar {
         }
     }
 
+    /// Chyba, když stránka neukazuje společné nastavení.
+    fn shared_scope(&self, block: &str) -> Result<(), String> {
+        let shared = self
+            .settings
+            .as_ref()
+            .is_some_and(|window| self.list_scope(window, block) == Scope::Global);
+        if shared {
+            Ok(())
+        } else {
+            Err("oprávnění rozšíření se nastavují ve společném nastavení.".to_owned())
+        }
+    }
+
+    /// Zeptá se na doplnění otisku souboru do rozbalené položky společného nastavení.
     fn fill_hash(&mut self, block: &'static str) {
         let Some(form) = self.list(block).and_then(|list| list.form.as_ref()) else {
             return;
         };
         let name = value(&form.values, TITLE).trim().to_owned();
+        let (old, rights) = (
+            value(&form.initial, HASH).trim().to_owned(),
+            rights(&form.values),
+        );
+        let enabled = is_on(&form.values, "enabled");
         let hash = self
-            .workspace
-            .as_ref()
-            .ok_or_else(|| "není otevřený žádný vault.".to_owned())
-            .and_then(|workspace| super::extensions::file_hash(workspace.vault(), &name));
+            .shared_scope(block)
+            .and_then(|()| self.extension_hash(&name));
         match hash {
-            Ok(hash) => self.list_message(block, ListMessage::Pick(HASH, hash)),
+            Ok(hash) => self.show_approval(
+                block,
+                Ok(ApproveRequest {
+                    name,
+                    hash,
+                    old,
+                    rights,
+                    enabled,
+                    fill: true,
+                    full: false,
+                }),
+            ),
             Err(error) => {
                 if let Some(form) = self.list_mut(block).and_then(|l| l.form.as_mut()) {
                     form.touched.insert(HASH);
@@ -1430,8 +1746,41 @@ impl Samar {
         }
     }
 
+    /// Rozšíření jedním řádkem: co z oprávnění platí, a co je jen zapsané a proč neplatí.
+    fn extension_summary(&self, block: &str, name: &str, entry: &Entry) -> String {
+        let own = load(block, entry).values;
+        let global = self
+            .global_extension(name)
+            .map_or_else(|| blank(block), |global| load(block, global).values);
+        let granted = done_by(rights(&global));
+        let mut state = Vec::new();
+        // Vypnout ho smí společné nastavení i vault.
+        if !is_on(&own, "enabled") || !is_on(&global, "enabled") {
+            state.push("vypnuté".to_owned());
+        }
+        let approval = self.approval(block, entry);
+        state.push(match approval {
+            Approval::Fine if granted.is_empty() => "bez oprávnění".to_owned(),
+            Approval::Fine => granted,
+            Approval::Changed => format!("otisk nesouhlasí, oprávnění teď neplatí ({granted})"),
+            Approval::Missing => format!("neschválený soubor, oprávnění teď neplatí ({granted})"),
+            Approval::NoFile => format!("soubor chybí, oprávnění teď neplatí ({granted})"),
+            Approval::VaultOnly => format!(
+                "bez oprávnění, zapsaná ve vaultu neplatí ({})",
+                done_by(rights(&own))
+            ),
+        });
+        if approval != Approval::VaultOnly && self.asks_in_vault(block, entry) {
+            state.push("oprávnění zapsaná ve vaultu neplatí".to_owned());
+        }
+        format!("{name} – {}", state.join(", "))
+    }
+
     /// Položka jedním řádkem.
     pub(super) fn item_summary(&self, block: &str, entry: &Entry) -> String {
+        if let (EXTENSIONS_BLOCK, Place::Name(name)) = (block, &entry.place) {
+            return self.extension_summary(block, name, entry);
+        }
         let loaded = load(block, entry);
         if loaded.broken {
             return match &entry.place {
@@ -1439,18 +1788,7 @@ impl Samar {
                 Place::Name(name) => name.clone(),
             };
         }
-        // Dokud soubor není schválený, žádné oprávnění nemá, ať je v nastavení cokoli.
-        let state = match self.approval(block, entry) {
-            Approval::Fine => return self.values_summary(block, &loaded.values),
-            Approval::Changed => "otisk nesouhlasí, oprávnění neplatí",
-            Approval::Missing => "neschválený soubor, oprávnění neplatí",
-        };
-        let off = if is_on(&loaded.values, "enabled") {
-            ""
-        } else {
-            "vypnuté, "
-        };
-        format!("{} – {off}{state}", value(&loaded.values, TITLE))
+        self.values_summary(block, &loaded.values)
     }
 
     fn values_summary(&self, block: &str, values: &Values) -> String {
@@ -1509,25 +1847,8 @@ impl Samar {
                 };
                 format!("{} – {what}{folder}", or_blank(text("label")))
             }
-            _ => {
-                let mut state = Vec::new();
-                if !is_on(values, "enabled") {
-                    state.push("vypnuté");
-                }
-                for (key, label) in [
-                    ("read", "čte poznámky"),
-                    ("write", "mění poznámky"),
-                    ("network", "smí na síť"),
-                ] {
-                    if is_on(values, key) {
-                        state.push(label);
-                    }
-                }
-                if state.is_empty() {
-                    state.push("bez oprávnění");
-                }
-                format!("{} – {}", or_blank(text(TITLE)), state.join(", "))
-            }
+            // Rozšíření popisuje `extension_summary`.
+            _ => String::new(),
         }
     }
 }
@@ -1540,7 +1861,7 @@ pub(super) fn move_id(block: &str, index: usize, up: bool) -> iced::widget::Id {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::settings::{After, SettingsMessage, Unsaved};
+    use crate::app::settings::{After, Unsaved};
     use crate::app::tests::{app, vault_dir};
     use std::fs;
 
@@ -1611,6 +1932,38 @@ mod tests {
                 .iter()
                 .map(|entry| self.app.item_summary(block, entry))
                 .collect()
+        }
+
+        /// Řádky otevřeného dotazu na schválení rozšíření.
+        fn asked(&self) -> Vec<String> {
+            match &self.app.prompt {
+                Some(Prompt::ApproveExtension(request)) => request.lines(),
+                other => panic!("dotaz na schválení není otevřený: {other:?}"),
+            }
+        }
+
+        /// Řádek společné položky rozšíření ve vaultu, nebo vlastní položky zvolené vrstvy.
+        fn extension(&self) -> Entry {
+            let state = self.state(WASM);
+            let beside = state.beside(WASM).into_iter().next();
+            beside.or(state.shown(WASM).first()).unwrap().clone()
+        }
+
+        /// Zmáčkne „Schválit…“ tak, jak ho stránka ukazuje.
+        fn approve(&mut self) {
+            let entry = self.extension();
+            let message = self.app.approve_message(WASM, &entry).unwrap();
+            self.send(WASM, message);
+        }
+
+        fn change_file(&self, text: &str) {
+            let file = self.dir.path().join(".samar/extensions/slova.wasm");
+            fs::write(file, text).unwrap();
+        }
+
+        fn error(&self) -> Option<&str> {
+            let window = self.app.settings.as_ref().unwrap();
+            window.errors.get(WASM).map(String::as_str)
         }
 
         fn text(&self, block: &str) -> String {
@@ -1801,6 +2154,13 @@ mod tests {
         assert_eq!(page.shared(), "[extensions.slova]\n");
         assert_eq!(page.form(WASM).missing(WASM), ["Otisk souboru"]);
         page.send(WASM, ListMessage::FillHash);
+        // Otisk se nezapíše bez dotazu, který oprávnění vyjmenuje.
+        assert_eq!(page.shared(), "[extensions.slova]\n");
+        assert!(
+            page.asked()
+                .contains(&"Začne platit: čtení poznámek".to_owned())
+        );
+        let _ = page.app.update(Message::PromptSubmit);
         let file = page.dir.path().join(".samar/extensions/slova.wasm");
         assert!(file.is_file());
         let hash = page.form(WASM).values[HASH].clone();
@@ -1841,31 +2201,228 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_extension_file_is_marked_and_can_be_approved_again() {
+    fn a_changed_extension_file_is_approved_only_after_a_question() {
         let old = "0".repeat(64);
         let shared = format!("[extensions.slova]\nread = true\nwrite = true\nsha256 = \"{old}\"\n");
         let mut page = Page::new(&shared, "");
-        // Ve vaultu je vidět společná položka, schválit ji jde i odtud.
-        let entry = page.state(WASM).beside(WASM)[0].clone();
-        let summary = page.app.item_summary(WASM, &entry);
-        assert_eq!(summary, "slova – otisk nesouhlasí, oprávnění neplatí");
-        assert!(page.app.can_approve(WASM, &entry));
+        // Ve vaultu je vidět společná položka i to, která oprávnění teď neplatí.
+        let summary =
+            "slova – otisk nesouhlasí, oprávnění teď neplatí (čte poznámky, mění poznámky)";
+        assert_eq!(page.app.item_summary(WASM, &page.extension()), summary);
+        page.approve();
+        assert_eq!(page.shared(), shared, "samotný klik nic nezapíše");
+        let new = page.state(WASM).hashes.as_ref().unwrap()["slova"].clone();
+        let short = |hash: &str| format!("{}…{}", &hash[..12], &hash[56..]);
+        assert_eq!(
+            page.asked(),
+            [
+                "Soubor ve vaultu: .samar/extensions/slova.wasm".to_owned(),
+                "Začne platit: čtení poznámek, změna poznámek".to_owned(),
+                format!("Dosavadní otisk: {}", short(&old)),
+                format!("Nový otisk: {}", short(&new)),
+            ]
+        );
+        page.send(WASM, ListMessage::FullHash);
+        assert!(page.asked()[3].replace(' ', "").ends_with(&new));
+        // Výchozí je Zrušit.
+        assert_eq!(
+            page.app.prompt_enter(),
+            Some(crate::app::PromptEnter::Cancel)
+        );
+        let _ = page.app.update(Message::PromptCancel);
+        assert_eq!(page.shared(), shared);
+
         page.setting(SettingsMessage::Scope(Scope::Global));
         assert_eq!(page.rows(WASM), [summary]);
-        page.send(WASM, ListMessage::Approve("slova".into()));
+        page.approve();
+        let _ = page.app.update(Message::PromptSubmit);
         assert_eq!(page.rows(WASM), ["slova – čte poznámky, mění poznámky"]);
-        assert!(!page.shared().contains(&old), "{}", page.shared());
-        let entry = page.state(WASM).shown(WASM)[0].clone();
-        assert!(!page.app.can_approve(WASM, &entry));
+        assert_eq!(page.shared(), shared.replace(&old, &new));
+        let entry = page.extension();
+        assert!(page.app.approve_message(WASM, &entry).is_none());
 
-        // Nikdy neschválený soubor.
-        let mut page = Page::new("[extensions.slova]\nread = true\n", "");
-        page.setting(SettingsMessage::Scope(Scope::Vault));
-        let entry = page.state(WASM).beside(WASM)[0].clone();
-        assert_eq!(page.app.approval(WASM, &entry), Approval::Missing);
-        page.send(WASM, ListMessage::Approve("slova".into()));
+        // Nikdy neschválený soubor; vypnuté rozšíření to v dotazu řekne.
+        let mut page = Page::new("[extensions.slova]\nnetwork = true\nenabled = false\n", "");
+        assert_eq!(
+            page.app.item_summary(WASM, &page.extension()),
+            "slova – vypnuté, neschválený soubor, oprávnění teď neplatí (smí na síť)"
+        );
+        page.approve();
+        let lines = page.asked();
+        assert_eq!(
+            lines[1],
+            "Začne platit, až rozšíření zapneš: přístup k síti"
+        );
+        assert!(lines[2].contains("žádný"), "{lines:?}");
+        let _ = page.app.update(Message::PromptSubmit);
         assert!(page.shared().contains("sha256 = "), "{}", page.shared());
         assert_eq!(page.vault(), "");
+    }
+
+    #[test]
+    fn a_file_or_permissions_changed_meanwhile_are_not_approved() {
+        let shared = "[extensions.slova]\nread = true\n";
+        let changed = Some("Soubor se mezitím změnil, zkontroluj ho a schval znovu.");
+        // Mezi zobrazením a klikem.
+        let mut page = Page::new(shared, "");
+        page.change_file("jiný");
+        page.approve();
+        assert!(page.app.prompt.is_none());
+        assert_eq!((page.error(), page.shared().as_str()), (changed, shared));
+        // Stav se načetl znovu, další klik se ptá na nový soubor. Změna mezi dotazem a potvrzením.
+        page.approve();
+        assert_eq!(page.error(), None);
+        page.change_file("ještě jiný");
+        let _ = page.app.update(Message::PromptSubmit);
+        assert_eq!((page.error(), page.shared().as_str()), (changed, shared));
+        // Oprávnění přidaná, nebo položka odebraná, když dotaz čekal.
+        for (now, error) in [
+            (
+                "[extensions.slova]\nread = true\nnetwork = true\n",
+                "Oprávnění se mezitím změnila",
+            ),
+            ("", "ve společném nastavení není"),
+        ] {
+            let mut page = Page::new(shared, "");
+            page.approve();
+            fs::write(&page.global, now).unwrap();
+            let _ = page.app.update(Message::PromptSubmit);
+            assert!(page.error().unwrap().contains(error), "{:?}", page.error());
+            assert_eq!(page.shared(), now);
+        }
+
+        // Doplnění otisku ve formuláři má stejnou pojistku.
+        let mut page = Page::new("", "");
+        page.setting(SettingsMessage::Scope(Scope::Global));
+        page.send(WASM, ListMessage::Add);
+        page.pick(WASM, TITLE, "slova");
+        page.pick(WASM, "write", "true");
+        page.send(WASM, ListMessage::FillHash);
+        assert_eq!(page.asked()[1], "Začne platit: změna poznámek");
+        page.change_file("jiný");
+        let _ = page.app.update(Message::PromptSubmit);
+        assert_eq!(page.error(), changed);
+        assert_eq!(page.shared(), "[extensions.slova]\n");
+    }
+
+    #[test]
+    fn permissions_in_the_vault_are_never_approved() {
+        let hash = "0".repeat(64);
+        let vault = format!("[extensions.slova]\nread = true\nsha256 = \"{hash}\"\n");
+        let mut page = Page::new("", &vault);
+        let entry = page.extension();
+        assert_eq!(page.app.approval(WASM, &entry), Approval::VaultOnly);
+        assert!(page.app.approve_message(WASM, &entry).is_none());
+        assert_eq!(
+            page.rows(WASM),
+            ["slova – bez oprávnění, zapsaná ve vaultu neplatí (čte poznámky)"]
+        );
+        // Ani podvržená zpráva ani doplnění otisku z pohledu vaultu nic nezapíšou.
+        let new = page.state(WASM).hashes.as_ref().unwrap()["slova"].clone();
+        page.send(
+            WASM,
+            ListMessage::Approve {
+                name: "slova".into(),
+                hash: new.clone(),
+            },
+        );
+        assert!(page.app.prompt.is_none() && page.error().is_some());
+        page.send(WASM, ListMessage::Toggle(0));
+        page.send(WASM, ListMessage::FillHash);
+        assert!(page.app.prompt.is_none());
+        page.pick(WASM, "write", "true");
+        assert_eq!(page.shared(), "");
+        let workspace = page.app.workspace.as_ref().unwrap();
+        let (_, permissions, _) = workspace.extension("slova", &new);
+        assert!(!permissions.read && !permissions.write && !permissions.network);
+        // Odkaz vede do společného nastavení.
+        assert!(page.app.asks_in_vault(WASM, &entry));
+        page.send(WASM, ListMessage::ShowShared);
+        assert_eq!(page.app.settings.as_ref().unwrap().scope, Scope::Global);
+
+        // Vault, který tvrdí víc: stav i dotaz se řídí společnou položkou, ne jeho.
+        let all = "[extensions.slova]\nread = true\nwrite = true\nnetwork = true\n";
+        let mut page = Page::new("[extensions.slova]\nread = true\n", all);
+        assert_eq!(
+            page.rows(WASM),
+            [
+                "slova – neschválený soubor, oprávnění teď neplatí (čte poznámky), oprávnění zapsaná ve vaultu neplatí"
+            ]
+        );
+        page.approve();
+        assert_eq!(page.asked()[1], "Začne platit: čtení poznámek");
+        let _ = page.app.update(Message::PromptSubmit);
+        assert_eq!(
+            page.shared(),
+            format!("[extensions.slova]\nread = true\nsha256 = \"{new}\"\n")
+        );
+        assert_eq!(page.vault(), all);
+        // Společná bez oprávnění: není co schvalovat, ať vault tvrdí cokoli.
+        let page = Page::new("[extensions.slova]\n", all);
+        let entry = page.extension();
+        assert!(page.app.approve_message(WASM, &entry).is_none());
+    }
+
+    #[test]
+    fn a_missing_extension_file_keeps_its_permissions_in_sight() {
+        let hash = "0".repeat(64);
+        let shared = format!("[extensions.mapy]\nnetwork = true\nsha256 = \"{hash}\"\n");
+        let page = Page::new(&shared, "");
+        let entry = page.extension();
+        assert_eq!(
+            page.app.item_summary(WASM, &entry),
+            "mapy – soubor chybí, oprávnění teď neplatí (smí na síť)"
+        );
+        assert!(page.app.approve_message(WASM, &entry).is_none());
+    }
+
+    #[test]
+    fn the_vault_page_never_writes_permissions_into_the_shared_settings() {
+        let hash = "0".repeat(64);
+        let shared = format!("[extensions.slova]\nread = true\nsha256 = \"{hash}\"\n");
+        let mut page = Page::new(&shared, "");
+        // „Zpět“ po odebrání ve společném nastavení počká, až ho stránka zase ukazuje.
+        page.setting(SettingsMessage::Scope(Scope::Global));
+        page.send(WASM, ListMessage::Remove(0));
+        page.setting(SettingsMessage::Scope(Scope::Vault));
+        let _ = page.app.update(Message::UndoListItem);
+        assert_eq!(page.shared(), "");
+        page.setting(SettingsMessage::Scope(Scope::Global));
+        let _ = page.app.update(Message::UndoListItem);
+        assert_eq!(page.shared(), shared);
+        // Text TOML ve vaultu píše jen do vaultu.
+        page.setting(SettingsMessage::Scope(Scope::Vault));
+        let text = "[extensions.slova]\nwrite = true\n";
+        let edit = text_editor::Edit::Paste(std::sync::Arc::new(text.to_owned()));
+        page.setting(SettingsMessage::BlockEdit(
+            WASM,
+            text_editor::Action::Edit(edit),
+        ));
+        page.setting(SettingsMessage::BlockSave(WASM));
+        assert_eq!(page.shared(), shared);
+        assert!(page.vault().contains("write = true"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_vault_linked_to_the_shared_settings_cannot_change_permissions() {
+        let shared = "[extensions.slova]\nread = true\n";
+        let user = tempfile::tempdir().unwrap();
+        let global = user.path().join("config.toml");
+        fs::write(&global, shared).unwrap();
+        let dir = vault_dir(&[("a.md", "x")]);
+        let _ = fs::remove_dir_all(dir.path().join(".samar"));
+        std::os::unix::fs::symlink(user.path(), dir.path().join(".samar")).unwrap();
+        let mut app = app();
+        app.global_config = Some(global.clone());
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::OpenSettings);
+        let mut page = Page { dir, global, app };
+        page.send(WASM, ListMessage::Toggle(0));
+        page.pick(WASM, "write", "true");
+        page.send(WASM, ListMessage::Discard);
+        page.send(WASM, ListMessage::Remove(0));
+        assert_eq!(page.shared(), shared);
     }
 
     #[test]

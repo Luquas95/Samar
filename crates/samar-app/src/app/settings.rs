@@ -2882,7 +2882,7 @@ impl Samar {
             .map(iced::widget::text_editor::Content::text)
             .unwrap_or_default();
         let result = self
-            .settings_target(&scope)
+            .list_target(key)
             .and_then(|file| samar_core::settings::write_block(&file, key, &text));
         match result {
             Ok(()) => {

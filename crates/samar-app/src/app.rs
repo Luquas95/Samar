@@ -559,6 +559,8 @@ pub(crate) enum Prompt {
     ConfirmResetList {
         key: &'static str,
     },
+    /// Schválení souboru rozšíření: jeho otisk se zapíše k oprávněním ve společném nastavení.
+    ApproveExtension(list_form::ApproveRequest),
     /// Nevratné smazání z koše nebo z historie verzí.
     ConfirmPurge(deleted::Purge),
     /// Rozepsané údaje v Nastavení, které by akce `next` zahodila.
@@ -581,8 +583,8 @@ pub(crate) enum PromptEnter {
 
 impl Prompt {
     /// Co udělá Enter v dotazu s tlačítky. Nevratnou akci (mazání bez koše i při synchronizaci,
-    /// odpojení se smazáním uložených hesel, smazání tajné volby, čitelné heslo, zavření bez uložení) Enter nikdy
-    /// nepotvrdí. `direct` = maže se bez koše. `None` = dialog s vlastním ovládáním.
+    /// odpojení se smazáním uložených hesel, smazání tajné volby, čitelné heslo, zavření bez uložení)
+    /// ani schválení rozšíření Enter nikdy nepotvrdí. `direct` = maže se bez koše. `None` = dialog s vlastním ovládáním.
     fn enter(&self, direct: bool) -> Option<PromptEnter> {
         let confirm_if = |safe: bool| {
             Some(if safe {
@@ -608,6 +610,7 @@ impl Prompt {
             | Self::ConfirmDisconnect { .. }
             | Self::ConfirmDeleteOption { .. }
             | Self::ConfirmResetList { .. }
+            | Self::ApproveExtension(_)
             | Self::ConfirmPurge(_)
             | Self::ConfirmClose => confirm_if(false),
             Self::NewNote { .. }

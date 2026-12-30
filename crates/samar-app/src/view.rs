@@ -766,6 +766,22 @@ impl Samar {
                     true,
                 ));
             }
+            Prompt::ApproveExtension(request) => {
+                body = body.push(self.label(request.title(), colors.heading));
+                for line in request.lines() {
+                    body = body.push(self.label(line, colors.fg));
+                }
+                body = body.push(self.approve_hash_link(request));
+                body = body.push(self.label(request.warning(), colors.warning));
+                body = body.push(self.confirm_buttons(
+                    (
+                        "Schválit",
+                        "Zapsat nový otisk do společného nastavení",
+                        Message::PromptSubmit,
+                    ),
+                    false,
+                ));
+            }
             Prompt::ConfirmPurge(what) => {
                 let (question, detail, confirm) = what.question();
                 body = body.push(self.label(question, colors.heading));

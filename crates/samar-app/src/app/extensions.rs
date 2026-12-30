@@ -13,7 +13,7 @@ use samar_script::{ExtensionHost, Extensions, PageData};
 use super::Samar;
 
 /// Složka rozšíření ve vaultu.
-const EXTENSIONS_FOLDER: &str = ".samar/extensions";
+pub(super) const EXTENSIONS_FOLDER: &str = ".samar/extensions";
 
 /// Načtená rozšíření a jazyky jejich bloků.
 #[derive(Debug, Default)]
@@ -302,6 +302,32 @@ mod tests {
         assert!(app.editor.script_sources().is_empty());
 
         let (_dir, app) = open_with("[extensions.slova]\nenabled = false\n", granted);
+        assert!(app.extensions.languages.is_empty());
+    }
+
+    #[test]
+    fn a_vault_can_only_turn_an_extension_off() {
+        let hash = sha256_hex(&example());
+        let all = "read = true\nwrite = true\nnetwork = true\n";
+        let vault = format!("[extensions.slova]\nenabled = true\n{all}sha256 = \"{hash}\"\n");
+        let allowed = |global: &str| {
+            let (_dir, app) = open_with(&vault, global);
+            let (enabled, permissions, _) =
+                app.workspace.as_ref().unwrap().extension("slova", &hash);
+            let on = [permissions.read, permissions.write, permissions.network];
+            (enabled, on, app.extensions.languages.contains("slova"))
+        };
+        // Vault si oprávnění nedá, ani se správným otiskem.
+        assert_eq!(allowed(""), (true, [false; 3], true));
+        // Nepřidá je k těm společným a svým otiskem neschválí neschválený soubor.
+        let read = "[extensions.slova]\nread = true\n";
+        let pinned = format!("{read}sha256 = \"{hash}\"\n");
+        assert_eq!(allowed(&pinned), (true, [true, false, false], true));
+        assert_eq!(allowed(read), (true, [false; 3], true));
+        // Rozšíření, které uživatel vypnul všude, vault nezapne, ani chybným zápisem.
+        let off = format!("{pinned}enabled = false\n");
+        assert!(!allowed(&off).0 && !allowed(&off).2);
+        let (_dir, app) = open_with("[extensions.slova]\nread = \"ano\"\n", &off);
         assert!(app.extensions.languages.is_empty());
     }
 
