@@ -26,8 +26,25 @@ class SyncServices private constructor(context: Context) {
                 val vault = app?.vaultManager?.current?.value
                 if (vault != null && vault.root == root) {
                     vault.syncIndex()
+                    // Přenesené nastavení vaultu mohlo změnit i zapnuté moduly.
+                    app.vaultManager.refreshModules()
                 }
             },
+        )
+
+    /** Stav modulu Synchronizace a plánování podle něj. */
+    val module: SyncModuleGate =
+        SyncModuleGate(
+            configStore = config,
+            store = PrefsSyncModuleStore(appContext),
+            schedule =
+                object : SyncSchedule {
+                    override fun apply(config: SyncConfig, configured: Boolean) =
+                        SyncScheduler.apply(appContext, config, configured)
+
+                    override fun cancelAll() = SyncScheduler.cancelAll(appContext)
+                },
+            isConfigured = ::isConfigured,
         )
 
     /** Je nastavení úplné (adresa, uživatel, hesla)? */
@@ -37,10 +54,10 @@ class SyncServices private constructor(context: Context) {
         return validate(config, password, passphrase).isEmpty()
     }
 
-    /** Znovu naplánuje periodickou synchronizaci podle uloženého nastavení. */
+    /** Znovu naplánuje periodickou synchronizaci podle uloženého nastavení a stavu modulu. */
     fun reschedule() {
         val current = config.load()
-        SyncScheduler.apply(appContext, current, isConfigured(current))
+        module.reschedule(current, isConfigured(current))
     }
 
     companion object {

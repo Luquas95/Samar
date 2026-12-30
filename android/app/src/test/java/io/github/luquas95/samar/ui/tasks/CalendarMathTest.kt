@@ -1,6 +1,7 @@
 package io.github.luquas95.samar.ui.tasks
 
 import io.github.luquas95.samar.core.CalendarMonth
+import io.github.luquas95.samar.core.Period
 import io.github.luquas95.samar.core.StatusKind
 import io.github.luquas95.samar.core.Task
 import io.github.luquas95.samar.core.TaskGroup
@@ -130,6 +131,18 @@ class CalendarMathTest {
     fun zrusenyUkolJeUzavreny() {
         assertTrue(CalendarMath.isClosed(task(kind = StatusKind.CANCELLED)))
         assertFalse(CalendarMath.isClosed(task(kind = StatusKind.IN_PROGRESS)))
+    }
+
+    @Test
+    fun zacatekObdobi() {
+        // Čtvrtek 17. 12. 2026.
+        val day = LocalDate.of(2026, 12, 17)
+        assertEquals(day, CalendarMath.periodStart(Period.DAY, day))
+        assertEquals(LocalDate.of(2026, 12, 14), CalendarMath.periodStart(Period.WEEK, day))
+        assertEquals(LocalDate.of(2026, 12, 1), CalendarMath.periodStart(Period.MONTH, day))
+        // Pondělí zůstane, neděle patří k pondělí před ní (i přes hranici roku).
+        assertEquals(LocalDate.of(2026, 12, 14), CalendarMath.periodStart(Period.WEEK, LocalDate.of(2026, 12, 14)))
+        assertEquals(LocalDate.of(2026, 12, 28), CalendarMath.periodStart(Period.WEEK, LocalDate.of(2027, 1, 3)))
     }
 
     @Test

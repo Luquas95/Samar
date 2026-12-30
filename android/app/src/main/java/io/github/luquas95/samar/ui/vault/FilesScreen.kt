@@ -160,7 +160,7 @@ fun VaultHost(
     owner: ViewModelStoreOwner,
     permissionGranted: Boolean,
     snackbar: SnackbarHostState,
-    onOpenNote: (String) -> Unit,
+    onOpenNote: (path: String, cursor: Int?) -> Unit,
     onNavigate: (Route) -> Unit,
     onVaultClosed: () -> Unit,
 ) {
@@ -186,7 +186,7 @@ fun VaultHost(
         val target = state.target ?: return@LaunchedEffect
         viewModel.navigated()
         when (target) {
-            is FilesTarget.OpenNote -> onOpenNote(target.path)
+            is FilesTarget.OpenNote -> onOpenNote(target.path, target.cursor)
             is FilesTarget.OpenExternal ->
                 if (!openExternally(context, target.absolutePath, chooserTitle)) viewModel.onExternalOpenFailed()
             FilesTarget.VaultPicker -> onVaultClosed()

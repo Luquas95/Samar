@@ -104,6 +104,85 @@ class SyncViewModelTest {
     }
 
     @Test
+    fun leavingWithoutEditsDoesNotAsk() =
+        runTest {
+            configStore.config = SyncConfig(vaultRoot = root, url = "https://dav.example.ts.net/projekty/", user = "user@user.abc")
+            val model = model()
+            assertFalse(model.state.value.unsavedEdits)
+            assertTrue(model.requestLeave())
+            assertFalse(model.state.value.confirmLeave)
+        }
+
+    @Test
+    fun leavingWithEditsAsksAndStayKeepsThem() =
+        runTest {
+            val model = model()
+            model.onForm { it.copy(url = "https://dav.example.ts.net/projekty/") }
+            assertTrue(model.state.value.unsavedEdits)
+            assertFalse(model.requestLeave())
+            assertTrue(model.state.value.confirmLeave)
+            model.stay()
+            assertFalse(model.state.value.confirmLeave)
+            assertEquals("https://dav.example.ts.net/projekty/", model.state.value.form.url)
+            assertTrue(model.state.value.unsavedEdits)
+        }
+
+    @Test
+    fun discardReturnsFormToSavedState() =
+        runTest {
+            configStore.config = SyncConfig(vaultRoot = root, url = "https://dav.example.ts.net/projekty/", user = "user@user.abc")
+            val model = model()
+            model.onForm { it.copy(user = "User", wifiOnly = false) }
+            model.onPasswordDraft("heslo")
+            assertFalse(model.requestLeave())
+            model.discardEdits()
+            val state = model.state.value
+            assertFalse(state.confirmLeave)
+            assertFalse(state.unsavedEdits)
+            assertEquals("user@user.abc", state.form.user)
+            assertEquals("", state.passwordDraft)
+            assertTrue(secrets.values.isEmpty())
+            assertTrue(model.requestLeave())
+        }
+
+    @Test
+    fun typedPasswordAloneCountsAsUnsaved() =
+        runTest {
+            val model = model()
+            model.onPassphraseDraft("tajné heslo")
+            assertFalse(model.requestLeave())
+            assertTrue(model.state.value.confirmLeave)
+        }
+
+    @Test
+    fun savedFormLeavesWithoutAsking() =
+        runTest {
+            val model = model()
+            model.onForm { it.copy(url = "https://dav.example.ts.net/projekty/", user = "user@user.abc") }
+            model.onPasswordDraft("heslo")
+            model.save()
+            assertEquals(SaveOutcome.Saved, model.state.value.saveOutcome)
+            assertFalse(model.state.value.unsavedEdits)
+            assertTrue(model.requestLeave())
+        }
+
+    @Test
+    fun prefillFromGlobalConfigIsNotAnEdit() =
+        runTest {
+            backend.globalConfig =
+                buildJsonObject {
+                    putJsonObject("sync") {
+                        put("url", "https://dav.example.ts.net/projekty/")
+                        put("user", "user@user.abc")
+                    }
+                }
+            val model = model()
+            assertEquals("https://dav.example.ts.net/projekty/", model.state.value.form.url)
+            assertFalse(model.state.value.unsavedEdits)
+            assertTrue(model.requestLeave())
+        }
+
+    @Test
     fun saveRejectsIncompleteForm() =
         runTest {
             val model = model()
@@ -157,6 +236,36 @@ class SyncViewModelTest {
             model.syncNow()
             assertEquals(0, control.runs)
             assertTrue(SyncProblem.NO_URL in model.state.value.formProblems)
+        }
+
+    @Test
+    fun syncNowWithoutPasswordSaysSoAtTheButton() =
+        runTest {
+            configStore.config = SyncConfig(vaultRoot = root, url = "https://dav.example.ts.net/a", user = "user@user.abc")
+            val model = model()
+            model.syncNow()
+            assertEquals(0, control.runs)
+            val first = model.state.value.refusal
+            assertEquals(SyncProblem.NO_PASSWORD, first?.problem)
+            assertEquals(SyncField.PASSWORD, first?.let { fieldOf(it.problem) })
+            // Další klepnutí skočí na pole znovu, psaní hlášku smaže.
+            model.syncNow()
+            assertTrue(model.state.value.refusal != first)
+            model.onPasswordDraft("heslo")
+            assertNull(model.state.value.refusal)
+            model.syncNow()
+            assertNull(model.state.value.refusal)
+            assertEquals(1, control.runs)
+        }
+
+    @Test
+    fun syncNowReportsProblemsOfDirtyForm() =
+        runTest {
+            val model = model()
+            model.onForm { it.copy(url = "https://dav.example.ts.net/a") }
+            model.syncNow()
+            assertEquals(SyncProblem.NO_USER, model.state.value.refusal?.problem)
+            assertEquals(0, control.runs)
         }
 
     @Test

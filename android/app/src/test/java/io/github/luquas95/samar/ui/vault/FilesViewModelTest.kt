@@ -140,6 +140,19 @@ class FilesViewModelTest {
         }
 
     @Test
+    fun createNoteOpensAtTemplateCursor() =
+        runTest {
+            vault.noteTemplate = "Projekt"
+            vault.templates = mapOf("Projekt" to "# Projekt\n- \n")
+            vault.templateCursor = 12
+            val model = viewModel()
+            model.showNewNote()
+            model.onNameChange("Nový")
+            model.confirmName()
+            assertEquals(FilesTarget.OpenNote("Nový.md", cursor = 12), model.uiState.value.target)
+        }
+
+    @Test
     fun templateNotImplementedIsSilent() =
         runTest {
             vault.noteTemplate = "Projekt"

@@ -34,6 +34,13 @@ class EditorTapTest {
     }
 
     @Test
+    fun newNoteGetsKeyboardEvenWithTemplateText() {
+        assertTrue(focusesOnOpen(length = 0, startWriting = false))
+        assertTrue(focusesOnOpen(length = 120, startWriting = true))
+        assertFalse(focusesOnOpen(length = 120, startWriting = false))
+    }
+
+    @Test
     fun tagOpensOnlyWithCursorOutside() {
         assertTrue(opensTag(10, 14, cursor = 0))
         assertFalse(opensTag(10, 14, cursor = 12))

@@ -89,9 +89,30 @@ sealed interface SaveOutcome {
     data class Failed(val message: String) : SaveOutcome
 }
 
+/** Pole formuláře, na které jde skočit z hlášení chyby. */
+enum class SyncField { URL, USER, PASSWORD, PASSPHRASE }
+
+/** Pole, ve kterém se [problem] opravuje; `null` = ve formuláři takové není. */
+fun fieldOf(problem: SyncProblem): SyncField? =
+    when (problem) {
+        SyncProblem.NO_VAULT -> null
+        SyncProblem.NO_URL, SyncProblem.BAD_URL, SyncProblem.HTTP_NOT_ALLOWED -> SyncField.URL
+        SyncProblem.NO_USER -> SyncField.USER
+        SyncProblem.NO_PASSWORD -> SyncField.PASSWORD
+        SyncProblem.NO_PASSPHRASE, SyncProblem.SHORT_PASSPHRASE -> SyncField.PASSPHRASE
+    }
+
+/**
+ * „Synchronizovat teď“ se nespustilo kvůli [problem]. [attempt] odlišuje opakované klepnutí, aby
+ * obrazovka na pole skočila znovu.
+ */
+data class SyncRefusal(val problem: SyncProblem, val attempt: Int)
+
 /** Stav obrazovky Synchronizace. */
 data class SyncUiState(
     val form: SyncForm = SyncForm(),
+    /** Formulář, jak ho obrazovka naposledy načetla, předvyplnila nebo uložila (bez úprav uživatele). */
+    val baseline: SyncForm = SyncForm(),
     val saved: SyncConfig = SyncConfig(),
     val hasPassword: Boolean = false,
     val hasPassphrase: Boolean = false,
@@ -102,8 +123,12 @@ data class SyncUiState(
     val vaultRoot: String? = null,
     /** Chyby formuláře po pokusu o uložení. */
     val formProblems: List<SyncProblem> = emptyList(),
+    /** Proč se „Synchronizovat teď“ nespustilo; ukazuje se přímo u tlačítka. */
+    val refusal: SyncRefusal? = null,
     val saving: Boolean = false,
     val saveOutcome: SaveOutcome? = null,
+    /** Odchod z obrazovky čeká na odpověď „Zahodit neuložené změny?“. */
+    val confirmLeave: Boolean = false,
     val running: Boolean = false,
     val manual: ManualWorkState = ManualWorkState.IDLE,
     val sync: SyncState = SyncState(),
@@ -113,6 +138,10 @@ data class SyncUiState(
         get() =
             form != SyncForm.of(saved) || passwordDraft.isNotEmpty() || passphraseDraft.isNotEmpty() ||
                 (vaultRoot != null && saved.url.isNotEmpty() && saved.vaultRoot != vaultRoot)
+
+    /** Rozepsal uživatel ve formuláři něco, co by odchodem z obrazovky zmizelo? */
+    val unsavedEdits: Boolean
+        get() = form != baseline || passwordDraft.isNotEmpty() || passphraseDraft.isNotEmpty()
 
     /** Chybí v uloženém nastavení něco pro běh? */
     val savedProblems: List<SyncProblem>
@@ -170,10 +199,14 @@ class SyncViewModel(
 
     private var vault: SyncVault? = null
 
+    /** Kolikrát se „Synchronizovat teď“ nespustilo. */
+    private var refusals = 0
+
     private fun initialState(): SyncUiState {
         val saved = configStore.load()
         return SyncUiState(
             form = SyncForm.of(saved),
+            baseline = SyncForm.of(saved),
             saved = saved,
             hasPassword = secrets.has(SecretKind.PASSWORD),
             hasPassphrase = secrets.has(SecretKind.PASSPHRASE),
@@ -204,19 +237,49 @@ class SyncViewModel(
             } catch (error: SamarException) {
                 null
             } ?: return
-        mutable.update { if (it.form.url.isEmpty()) it.copy(form = form) else it }
+        // Předvyplnění není úprava uživatele: odchod bez dalších změn se neptá.
+        mutable.update { if (it.form.url.isEmpty()) it.copy(form = form, baseline = form) else it }
+    }
+
+    /**
+     * Uživatel chce odejít (systémové Zpět, šipka v liště). `true` = odejít hned; s rozepsanými
+     * změnami se nejdřív zeptá ([SyncUiState.confirmLeave]) a vrátí `false`.
+     */
+    fun requestLeave(): Boolean {
+        if (!mutable.value.unsavedEdits) return true
+        mutable.update { it.copy(confirmLeave = true) }
+        return false
+    }
+
+    /** Odpověď „Zůstat“: formulář zůstane rozepsaný. */
+    fun stay() {
+        mutable.update { it.copy(confirmLeave = false) }
+    }
+
+    /** Odpověď „Zahodit“: formulář se vrátí k uloženému stavu; obrazovka pak odejde. */
+    fun discardEdits() {
+        mutable.update {
+            it.copy(
+                confirmLeave = false,
+                form = it.baseline,
+                passwordDraft = "",
+                passphraseDraft = "",
+                formProblems = emptyList(),
+                refusal = null,
+            )
+        }
     }
 
     fun onForm(transform: (SyncForm) -> SyncForm) {
-        mutable.update { it.copy(form = transform(it.form), formProblems = emptyList(), saveOutcome = null) }
+        mutable.update { it.copy(form = transform(it.form), formProblems = emptyList(), refusal = null, saveOutcome = null) }
     }
 
     fun onPasswordDraft(value: String) {
-        mutable.update { it.copy(passwordDraft = value, formProblems = emptyList(), saveOutcome = null) }
+        mutable.update { it.copy(passwordDraft = value, formProblems = emptyList(), refusal = null, saveOutcome = null) }
     }
 
     fun onPassphraseDraft(value: String) {
-        mutable.update { it.copy(passphraseDraft = value, formProblems = emptyList(), saveOutcome = null) }
+        mutable.update { it.copy(passphraseDraft = value, formProblems = emptyList(), refusal = null, saveOutcome = null) }
     }
 
     /** Smaže uložené heslo ([SecretKind]). */
@@ -258,7 +321,7 @@ class SyncViewModel(
             mutable.update { it.copy(formProblems = problems) }
             return
         }
-        mutable.update { it.copy(saving = true, formProblems = emptyList(), saveOutcome = null) }
+        mutable.update { it.copy(saving = true, formProblems = emptyList(), refusal = null, saveOutcome = null) }
         viewModelScope.launch {
             val config = current.form.toConfig(root)
             try {
@@ -279,6 +342,7 @@ class SyncViewModel(
                     saving = false,
                     saved = config,
                     form = SyncForm.of(config),
+                    baseline = SyncForm.of(config),
                     passwordDraft = "",
                     passphraseDraft = "",
                     hasPassword = secrets.has(SecretKind.PASSWORD),
@@ -324,14 +388,22 @@ class SyncViewModel(
         if (current.busy) return
         if (current.dirty) {
             save { control.runNow() }
+            refuse(mutable.value.formProblems)
             return
         }
         val problems = current.savedProblems
         if (problems.isNotEmpty()) {
-            mutable.update { it.copy(formProblems = problems) }
+            refuse(problems)
             return
         }
         control.runNow()
+    }
+
+    /** Ohlásí u tlačítka první z chyb [problems], kvůli kterým se synchronizace nespustila. */
+    private fun refuse(problems: List<SyncProblem>) {
+        val first = problems.firstOrNull() ?: return
+        refusals++
+        mutable.update { it.copy(formProblems = problems, refusal = SyncRefusal(first, refusals)) }
     }
 
     /** Zruší běh, který čeká na síť. */

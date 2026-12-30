@@ -1006,6 +1006,10 @@ pub const TOUCH_DESCRIPTIONS: &[(&str, &str)] = &[
         "Dlouhé řádky se zalomí do šířky editoru. Vypnuto = editor se posouvá i do strany (tažením prstem).",
     ),
     (
+        "new-notes.location",
+        "Kam se zakládá nová poznámka z lišty nebo palety; menu stromu zakládá ve složce, u které se otevřelo. Nenastavené = podle Obsidianu, jinak kořen.",
+    ),
+    (
         "files.delete-to",
         "Kam jde smazaná poznámka, soubor nebo složka; koš je v tomto zařízení vždy ve vaultu (.samar/trash). „Smazat přímo“ maže natrvalo, jen ve složce synchronizované cloudem skončí soubor v koši serveru. Zapnout jde jen pro všechny vaulty, vault si pak může vybrat koš.",
     ),
@@ -1333,6 +1337,11 @@ pub fn global_only(key: &str) -> bool {
                 | "agent.command"
                 | "agent.trust-vault-config"
         )
+}
+
+/// Volby, které aplikace čte jen při startu: změna se projeví až po restartu.
+pub fn needs_restart(key: &str) -> bool {
+    matches!(key, ANTIALIASING_KEY | WINDOW_WIDTH_KEY | WINDOW_HEIGHT_KEY)
 }
 
 /// Volba exportu do HTML: v barvách aktuálního tématu, nebo papírově (výchozí). PDF a tisk
@@ -1837,7 +1846,7 @@ mod tests {
         let schema = full_schema();
         for (key, text) in TOUCH_DESCRIPTIONS {
             assert!(schema.iter().any(|s| s.key == *key), "{key}");
-            for word in ["Shift", "kolečk", "touchpad", "myš", "posuvník"] {
+            for word in ["Shift", "Ctrl", "kolečk", "touchpad", "myš", "posuvník"] {
                 assert!(!text.contains(word), "{key}: {word}");
             }
         }

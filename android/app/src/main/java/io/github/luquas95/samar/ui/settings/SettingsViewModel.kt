@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.luquas95.samar.core.ConfigScope
 import io.github.luquas95.samar.core.ErrorCode
 import io.github.luquas95.samar.core.IndexReport
+import io.github.luquas95.samar.core.ModuleIds
 import io.github.luquas95.samar.core.ModuleInfo
 import io.github.luquas95.samar.core.ModuleToggleResult
 import io.github.luquas95.samar.core.SamarException
@@ -87,8 +88,11 @@ sealed interface RebuildState {
     data class Failed(val error: UiError) : RebuildState
 }
 
-/** Dotaz na vypnutí modulu [id], na kterém závisí zapnuté moduly [dependents] (jména). */
-data class ModuleConfirm(val id: String, val name: String, val dependents: List<String>)
+/**
+ * Dotaz na vypnutí modulu [id], na kterém závisí zapnuté moduly [dependents] (jména).
+ * [connected] = jde o Synchronizaci s nastaveným připojením.
+ */
+data class ModuleConfirm(val id: String, val name: String, val dependents: List<String>, val connected: Boolean = false)
 
 /** Stav Nastavení. */
 data class SettingsUiState(
@@ -127,8 +131,13 @@ data class SettingsUiState(
  * volby (`writeSetting`, `null` = vrátit výchozí), zapnutí modulu s potvrzením závislých,
  * oddíl, hledání a rozsah zápisu. [vaults] = otevřený vault, při výměně se vše načte znovu.
  * [initialSection] = oddíl, se kterým se Nastavení otevřelo (cíl z jiné obrazovky).
+ * [syncConnected] = má synchronizace nastavené připojení k serveru?
  */
-class SettingsViewModel(vaults: Flow<SettingsBackend?>, initialSection: String? = null) : ViewModel() {
+class SettingsViewModel(
+    vaults: Flow<SettingsBackend?>,
+    initialSection: String? = null,
+    private val syncConnected: () -> Boolean = { false },
+) : ViewModel() {
     private val mutable = MutableStateFlow(SettingsUiState(section = initialSection))
     val state: StateFlow<SettingsUiState> = mutable.asStateFlow()
 
@@ -228,6 +237,10 @@ class SettingsViewModel(vaults: Flow<SettingsBackend?>, initialSection: String? 
 
     /** Přepínač modulu [id]. */
     fun toggleModule(id: String, enabled: Boolean) {
+        if (!enabled && id == ModuleIds.SYNC && syncConnected()) {
+            mutable.update { it.copy(confirm = ModuleConfirm(id, it.nameOf(id), emptyList(), connected = true)) }
+            return
+        }
         changeModule(id, enabled, force = false)
     }
 
@@ -235,7 +248,8 @@ class SettingsViewModel(vaults: Flow<SettingsBackend?>, initialSection: String? 
     fun confirmModuleOff() {
         val confirm = mutable.value.confirm ?: return
         mutable.update { it.copy(confirm = null) }
-        changeModule(confirm.id, enabled = false, force = true)
+        // Dotaz na připojení závislé moduly nevyjmenoval: jsou-li, jádro se na ně zeptá.
+        changeModule(confirm.id, enabled = false, force = !confirm.connected)
     }
 
     fun dismissConfirm() {

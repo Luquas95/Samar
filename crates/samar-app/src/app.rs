@@ -66,7 +66,7 @@ mod meta;
 mod meta_edit;
 mod mobile;
 mod modules;
-mod notice;
+pub(crate) mod notice;
 pub(crate) mod palette;
 mod panel;
 mod pickers;
@@ -204,6 +204,8 @@ pub(crate) enum Message {
     /// Okno ztratilo fokus nebo aplikace odešla do pozadí (Android): rozpracované úpravy
     /// se uloží hned, nečeká se na odpočet autosave (#124).
     FocusLost,
+    /// Okno dostalo fokus: soubory rozšíření mohl mezitím změnit jiný program.
+    FocusGained,
     VaultEvents(Vec<VaultEvent>),
     /// Zpráva z indexu běžícího na pozadí.
     Index(IndexEvent),
@@ -559,6 +561,8 @@ pub(crate) enum Prompt {
     ConfirmResetList {
         key: &'static str,
     },
+    /// Schválení souboru rozšíření: jeho otisk se zapíše k oprávněním ve společném nastavení.
+    ApproveExtension(list_form::ApproveRequest),
     /// Nevratné smazání z koše nebo z historie verzí.
     ConfirmPurge(deleted::Purge),
     /// Rozepsané údaje v Nastavení, které by akce `next` zahodila.
@@ -581,8 +585,8 @@ pub(crate) enum PromptEnter {
 
 impl Prompt {
     /// Co udělá Enter v dotazu s tlačítky. Nevratnou akci (mazání bez koše i při synchronizaci,
-    /// odpojení se smazáním uložených hesel, smazání tajné volby, čitelné heslo, zavření bez uložení) Enter nikdy
-    /// nepotvrdí. `direct` = maže se bez koše. `None` = dialog s vlastním ovládáním.
+    /// odpojení se smazáním uložených hesel, smazání tajné volby, čitelné heslo, zavření bez uložení)
+    /// ani schválení rozšíření Enter nikdy nepotvrdí. `direct` = maže se bez koše. `None` = dialog s vlastním ovládáním.
     fn enter(&self, direct: bool) -> Option<PromptEnter> {
         let confirm_if = |safe: bool| {
             Some(if safe {
@@ -608,6 +612,7 @@ impl Prompt {
             | Self::ConfirmDisconnect { .. }
             | Self::ConfirmDeleteOption { .. }
             | Self::ConfirmResetList { .. }
+            | Self::ApproveExtension(_)
             | Self::ConfirmPurge(_)
             | Self::ConfirmClose => confirm_if(false),
             Self::NewNote { .. }
@@ -799,6 +804,8 @@ pub(crate) struct Samar {
     week_start: samar_core::date::WeekStart,
     /// Velikost okna a šířky bočních panelů.
     frame: prefs::Frame,
+    /// Hodnoty voleb platných až po restartu, se kterými aplikace běží.
+    running: prefs::Running,
     /// Plocha Domů (ADR 0058).
     home: home::Home,
     /// Otevřený dialog úpravy vlastností (MetaEdit).
@@ -836,6 +843,7 @@ impl Samar {
         let (mut app, _) = Self::with_theme_path(theme_path, "");
         app.theme_override = theme_env.is_some();
         app.global_config = samar_core::settings::global_config_path();
+        app.running = prefs::Running::load(app.global_config.as_deref());
         app.apply_look_settings();
 
         app.recent_path = RecentVaults::default_path();
@@ -960,6 +968,7 @@ impl Samar {
             calendar: daily::Calendar::default(),
             week_start: samar_core::date::WeekStart::default(),
             frame: prefs::Frame::default(),
+            running: prefs::Running::default(),
             home: home::Home::default(),
             meta_edit: None,
             importer: None,
@@ -1007,11 +1016,14 @@ impl Samar {
                     .as_ref()
                     .and_then(|ws| ws.tabs().active_path())
                     .is_some_and(|path| path != crate::workspace::HOME);
-                if restored {
-                    self.open_note_in_new_tab(&relative);
-                } else {
-                    self.open_note(&relative);
-                }
+                // Otevření poznámky nesmaže hlášky z otevírání vaultu (třeba o rozšířeních).
+                self.keeping_notice(|app| {
+                    if restored {
+                        app.open_note_in_new_tab(&relative);
+                    } else {
+                        app.open_note(&relative);
+                    }
+                });
             }
             task
         } else {
@@ -1088,6 +1100,8 @@ impl Samar {
             let (global, vault) = workspace.config_files();
             let mut files = vec![vault];
             files.extend(global.map(ToOwned::to_owned));
+            // Otevřené Nastavení ukazuje, jestli je soubor rozšíření pořád ten schválený.
+            files.extend(self.shown_extension_files());
             subscriptions.push(Subscription::run_with(files, watch_config));
         }
         // Informační hláška a potvrzení kopírování zmizí samy (UX-23).
@@ -1553,6 +1567,8 @@ impl Samar {
                         self.decline_plain_password(path);
                     } else if let Prompt::PlainOption { key, .. } = prompt {
                         self.answer_secret_option(key, PlainAnswer::Drop);
+                    } else if matches!(prompt, Prompt::ApproveExtension(_)) {
+                        self.refresh_hashes();
                     }
                     // Pod dialogem může být Nastavení (vypnutí modulu): klávesy pak patří jemu.
                     // Dialog otevřený ze stromu (F2, Delete) vrací klávesnici stromu.
@@ -1863,6 +1879,12 @@ impl Samar {
                     .is_some_and(|ws| ws.is_dirty(&self.editor) && ws.can_autosave());
                 if dirty || self.autosave.is_pending() {
                     self.save();
+                }
+            }
+            Message::FocusGained => {
+                if self.refresh_hashes() {
+                    self.check_ring();
+                    return self.settings_effects();
                 }
             }
             Message::LintNote => self.lint_note_command(),

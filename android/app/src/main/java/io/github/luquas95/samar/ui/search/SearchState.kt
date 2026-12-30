@@ -31,7 +31,7 @@ sealed interface Load<out T> {
 val <T> Load<T>.valueOrNull: T? get() = (this as? Load.Ready<T>)?.value
 
 /** Žádost o otevření poznámky v editoru (obrazovka ji provede a potvrdí). */
-data class OpenRequest(val path: String, val line: Int? = null)
+data class OpenRequest(val path: String, val line: Int? = null, val cursor: Int? = null)
 
 /**
  * Spouští jen poslední úlohu: nová úloha zruší předchozí (i její čekání na debounce). Volá se

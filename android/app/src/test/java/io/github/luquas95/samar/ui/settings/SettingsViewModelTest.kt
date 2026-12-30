@@ -117,6 +117,9 @@ internal class FakeSettingsBackend : SettingsBackend {
     var rebuilds = 0
     var applied = 0
 
+    /** Globální vrstva `config.toml`, jak ji vrátí [readConfig]. */
+    var globalConfig: JsonObject = JsonObject(emptyMap())
+
     override suspend fun info(): VaultInfo {
         failInfo?.let { throw it }
         return VaultInfo(name = "projekty", root = "/storage/emulated/0/projekty", warnings = warnings)
@@ -124,7 +127,8 @@ internal class FakeSettingsBackend : SettingsBackend {
 
     override suspend fun schema(): SettingsSchema = TestSchema.schema(global, vault)
 
-    override suspend fun readConfig(scope: ConfigScope): JsonObject = JsonObject(emptyMap())
+    override suspend fun readConfig(scope: ConfigScope): JsonObject =
+        if (scope == ConfigScope.GLOBAL) globalConfig else JsonObject(emptyMap())
 
     override suspend fun writeSetting(scope: ConfigScope, key: String, value: JsonElement): List<String> {
         failWrite?.let { throw it }
@@ -279,6 +283,35 @@ class SettingsViewModelTest {
             model.confirmModuleOff()
             assertNull(model.state.value.confirm)
             assertFalse(model.state.value.modules.first { it.id == ModuleIds.TASKS }.enabled)
+        }
+
+    @Test
+    fun turningOffConnectedSyncAsksFirst() =
+        runTest {
+            val backend = FakeSettingsBackend()
+            var connected = true
+            val model = SettingsViewModel(MutableStateFlow(backend), syncConnected = { connected })
+            fun syncOn() = model.state.value.modules.first { it.id == ModuleIds.SYNC }.enabled
+            model.toggleModule(ModuleIds.SYNC, true)
+            assertNull(model.state.value.confirm)
+            assertTrue(syncOn())
+
+            model.toggleModule(ModuleIds.SYNC, false)
+            assertEquals(true, model.state.value.confirm?.connected)
+            assertTrue(syncOn())
+            model.dismissConfirm()
+            assertTrue(syncOn())
+            model.toggleModule(ModuleIds.SYNC, false)
+            model.confirmModuleOff()
+            assertNull(model.state.value.confirm)
+            assertFalse(syncOn())
+
+            // Bez připojení se neptá.
+            connected = false
+            model.toggleModule(ModuleIds.SYNC, true)
+            model.toggleModule(ModuleIds.SYNC, false)
+            assertNull(model.state.value.confirm)
+            assertFalse(syncOn())
         }
 
     @Test

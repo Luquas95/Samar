@@ -64,6 +64,8 @@ const NAV_SCROLL: f32 = 10.0;
 const NAV_EDGES: f32 = 2.0 * NAV_PAD + 2.0 * 8.0 + 2.0;
 /// Vodorovný okraj stránky.
 const PAD_X: f32 = 28.0;
+/// Výška patky pro hlášku pod stránkou (bez oddělovače): okraje a řádek s křížkem.
+const STATUS_ROOM: f32 = 48.0;
 /// Vodorovný okraj řádku v kartě.
 const CARD_PAD: f32 = 16.0;
 /// Část vodorovného okraje, kterou má řádek karty sám ([`Samar::card_line`]): zvýraznění řádku
@@ -198,15 +200,40 @@ fn plain(description: &str) -> String {
         .collect()
 }
 
-/// První věta popisu a zbytek.
+/// Zkratky, jejichž tečka větu nekončí.
+const ABBREVIATIONS: [&str; 14] = [
+    "např", "tj", "tzv", "tzn", "atd", "atp", "apod", "aj", "mj", "resp", "popř", "příp", "č",
+    "str",
+];
+
+/// Končí `text` (bez tečky) zkratkou?
+fn ends_with_abbreviation(text: &str) -> bool {
+    let word = text
+        .rsplit(|c: char| !c.is_alphabetic())
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    ABBREVIATIONS.contains(&word.as_str())
+}
+
+/// Je na konci `text` otevřená závorka nebo uvozovka?
+fn is_enclosed(text: &str) -> bool {
+    let count = |c: char| text.matches(c).count();
+    count('(') > count(')') || count('„') > count('“') || count('"') % 2 == 1
+}
+
+/// První věta popisu a zbytek. Tečka zkratky, v závorce ani v uvozovkách větu nekončí.
 fn first_sentence(description: &str) -> (&str, &str) {
     description
         .match_indices(". ")
         .find(|(index, _)| {
+            let before = &description[..*index];
             description[index + 2..]
                 .chars()
                 .next()
                 .is_some_and(char::is_uppercase)
+                && !ends_with_abbreviation(before)
+                && !is_enclosed(before)
         })
         .map_or((description, ""), |(index, _)| {
             (&description[..=index], &description[index + 2..])
@@ -310,11 +337,19 @@ impl Samar {
         window: &'a SettingsWindow,
         page: Element<'a, Message>,
     ) -> Element<'a, Message> {
-        // Obal je tu vždy, ať obsah při změně hlášky neztratí posun a klávesnici.
-        column![container(page).height(Length::Fill)]
+        // Obal je tu vždy, ať obsah při změně hlášky neztratí posun a klávesnici. Patka pro
+        // jednu hlášku je pod ním stále a stejně vysoká, ať obsah při zmizení hlášky neposkočí
+        // pod myší; oddělovač dává odrolované stránce spodní hranu.
+        let status = row![Space::new().height(STATUS_ROOM)]
             .push(self.settings_status(window))
-            .height(Length::Fill)
-            .into()
+            .align_y(Alignment::Center);
+        column![
+            container(page).height(Length::Fill),
+            self.separator(),
+            status
+        ]
+        .height(Length::Fill)
+        .into()
     }
 
     fn settings_status<'a>(&'a self, window: &'a SettingsWindow) -> Option<Element<'a, Message>> {
@@ -386,7 +421,7 @@ impl Samar {
         let lines = container(column(lines).spacing(4))
             .width(Length::Fill)
             .padding([8.0, PAD_X]);
-        Some(column![self.separator(), lines].into())
+        Some(lines.into())
     }
 
     /// Hláška stavového řádku dialogu nebo chyba u volby: vidět je věta (první řádek), příliš
@@ -1130,7 +1165,7 @@ impl Samar {
                     "Otevřený vault má vlastní hodnotu: {}",
                     shown_value(setting, own)
                 ),
-                c.accent,
+                c.muted,
             ));
         }
         let (control, below) = self.option_control(window, setting, &state.value);
@@ -1138,6 +1173,9 @@ impl Samar {
         let idle = self.option_idle(key, scope);
         if let Some(reason) = idle {
             info = info.push(self.small(reason.to_owned(), c.fg));
+        }
+        if idle.is_none() && self.waits_for_restart(key, &state.value) {
+            info = info.push(self.small("Projeví se po restartu.".to_owned(), c.warning));
         }
         let control = if idle.is_some() {
             Inert::new(control, true).into()
@@ -1185,7 +1223,7 @@ impl Samar {
         });
         let origin = (!secret).then(|| {
             let shared = *scope == Scope::Global || modules::global_only(key);
-            self.origin_line(origin(state.own, state.inherited, shared), reset_link)
+            self.origin_line(origin(state.own, state.inherited, shared), reset_link, None)
         });
         // Původ hodnoty má celou šířku karty: vedle širokého prvku (barvy) by se odkaz zalomil
         // a řádek po změně poskočil.
@@ -1216,17 +1254,19 @@ impl Samar {
         (!dependency.met(&state.value, explicit)).then_some(dependency.reason)
     }
 
-    /// Řádek pod volbou: odkud hodnota je a návrat o vrstvu níž. Místo má i prázdný, aby stránka
-    /// po změně hodnoty neposkočila.
+    /// Řádek pod volbou: odkud hodnota je, návrat o vrstvu níž a poznámka. Místo má i prázdný,
+    /// aby stránka po změně hodnoty neposkočila; výplň je poslední, jinak by texty odsadila.
     pub(super) fn origin_line<'a>(
         &self,
         origin: Option<&str>,
         reset: Option<Element<'a, Message>>,
+        note: Option<Element<'a, Message>>,
     ) -> iced::widget::Row<'a, Message> {
         let height = (style::small_size(self.theme.font.size) * 1.3).ceil();
         row![]
-            .push(origin.map(|origin| self.small(origin.to_owned(), self.theme.colors.accent)))
+            .push(origin.map(|origin| self.small(origin.to_owned(), self.theme.colors.muted)))
             .push(reset)
+            .push(note)
             .push(Space::new().height(height))
             .spacing(10)
             .align_y(Alignment::Center)
@@ -1950,6 +1990,12 @@ impl Samar {
                 size.round(),
             )
         });
+        // Rozbalená karta to píše u položek.
+        let alerts = if on && !expanded && id == modules::EXTENSIONS {
+            [self.waiting_extensions(), self.broken_extensions()]
+        } else {
+            [None, None]
+        };
         let info = row![
             self.module_badge(manifest.group, on, window.focus == Some(id)),
             column![
@@ -1959,6 +2005,12 @@ impl Samar {
                     .color(style::color(if on { c.heading } else { c.muted })),
                 self.small(sentence.to_owned(), c.muted),
             ]
+            .extend(
+                alerts
+                    .into_iter()
+                    .flatten()
+                    .map(|alert| self.small(alert, c.warning))
+            )
             .spacing(3)
             .width(Length::Fill),
         ]
@@ -2023,9 +2075,14 @@ impl Samar {
         let toggle = Some(msg(SettingsMessage::Module(id, !on)));
         line = line.push(self.stop(stop_id("switch", id), self.with_tip(switch, tip), toggle));
         let origin = self.module_origin(window, id, manifest.default_enabled);
+        // Seznam se stejným klíčem jako modul (rozšíření) ukazuje v rozbalené kartě chybu sám.
+        let listed = !found
+            && BLOCKS.iter().any(|block| block.key == id)
+            && self.module_open(window, id, &[]);
         let error = window
             .errors
             .get(id)
+            .filter(|_| !listed)
             .map(|error| self.status_text(error, true));
         let item = column![line, origin].push(error).spacing(6);
         self.card_line(item, window.focus == Some(id), 12.0)
@@ -2060,14 +2117,13 @@ impl Samar {
                 ),
             ));
         }
-        let mut line = self.origin_line(origin, reset);
-        if let Some(vault) = vault.filter(|_| shared_view) {
-            line = line.push(self.small(
+        let note = vault.filter(|_| shared_view).map(|vault| {
+            self.small(
                 format!("Otevřený vault má vlastní nastavení: {}", state(vault)),
                 c.accent,
-            ));
-        }
-        container(line.spacing(10).align_y(Alignment::Center).wrap())
+            )
+        });
+        container(self.origin_line(origin, reset, note).wrap())
             .padding(iced::Padding::ZERO.left(BADGE + BADGE_GAP))
             .into()
     }
@@ -2285,6 +2341,31 @@ mod tests {
         }
         assert_eq!(first_sentence("Jedna. Druhá."), ("Jedna.", "Druhá."));
         assert_eq!(first_sentence("Např. takhle."), ("Např. takhle.", ""));
+        assert_eq!(
+            first_sentence("Vzor, např. Deník. Druhá."),
+            ("Vzor, např. Deník.", "Druhá.")
+        );
+        assert_eq!(
+            first_sentence("Klíč (první. Druhý) a „A. B“ dál. Konec."),
+            ("Klíč (první. Druhý) a „A. B“ dál.", "Konec.")
+        );
+    }
+
+    #[test]
+    fn no_shown_description_ends_with_an_abbreviation_or_inside_brackets() {
+        let schema = samar_settings::full_schema();
+        let touch = schema
+            .iter()
+            .filter_map(|setting| samar_settings::touch_description(setting.key));
+        let modules = samar_core::BUILTIN_MODULES.iter().map(|m| m.description);
+        let all = schema.iter().map(|setting| setting.description);
+        for description in all.chain(touch).chain(modules) {
+            let text = plain(description);
+            let (first, _) = first_sentence(&text);
+            let body = first.trim_end_matches('.');
+            assert!(!ends_with_abbreviation(body), "{first}");
+            assert!(!is_enclosed(first), "{first}");
+        }
     }
 
     #[test]

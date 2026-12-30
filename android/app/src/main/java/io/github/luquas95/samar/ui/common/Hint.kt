@@ -2,6 +2,7 @@
 
 package io.github.luquas95.samar.ui.common
 
+import android.content.res.Configuration
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -21,14 +22,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 
 /**
+ * Zkratka [shortcut], má-li se ukázat: jen s připojenou fyzickou klávesnicí. [keyboard]
+ * a [hardKeyboardHidden] jsou stejnojmenné údaje z [Configuration].
+ */
+internal fun usableShortcut(shortcut: String?, keyboard: Int, hardKeyboardHidden: Int): String? =
+    shortcut.takeIf {
+        keyboard == Configuration.KEYBOARD_QWERTY && hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES
+    }
+
+/**
  * Bublina s popisem (ADR 0056): jediný pomocník pro popis ovládacího prvku. Na dotykovém displeji
  * se ukáže po dlouhém stisku, s myší nebo perem po najetí. [label] je název akce (stejný text
- * dostane čtečka obrazovky jako `contentDescription`), [shortcut] klávesová zkratka, je-li.
+ * dostane čtečka obrazovky jako `contentDescription`), [shortcut] klávesová zkratka, je-li
+ * (ukáže se jen s připojenou fyzickou klávesnicí, [usableShortcut]).
  * V tématu UFO má bublina zelenou záři (obrys v barvě záře). Objevení a zmizení řídí schéma pohybu
  * Material z tématu, takže s „Omezit animace“ nebo systémovým „Odstranit animace“ je okamžité.
  * Prvky s protějškem na počítači berou [label] ze společné tabulky [Tips].
@@ -43,6 +55,8 @@ fun Hint(
 ) {
     val palette = LocalSamarPalette.current
     val glow = palette.effects.glow
+    val configuration = LocalConfiguration.current
+    val shownShortcut = usableShortcut(shortcut, configuration.keyboard, configuration.hardKeyboardHidden)
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(position, 4.dp),
         tooltip = {
@@ -53,7 +67,7 @@ fun Hint(
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(label)
-                    if (shortcut != null) Text(shortcut, fontFamily = FontFamily.Monospace)
+                    if (shownShortcut != null) Text(shownShortcut, fontFamily = FontFamily.Monospace)
                 }
             }
         },

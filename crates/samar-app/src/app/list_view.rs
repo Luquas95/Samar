@@ -7,8 +7,9 @@ use samar_core::settings::list::{Entry, Place};
 
 use super::focus_ring::{Arrows, neighbours, stop_id};
 use super::list_form::{
-    Field, FieldKind, HASH, ItemForm, ListMessage, ListState, TITLE, fields, is_named, is_on,
-    item_field_id, load, move_id, replaced_status, row_id, text_id, visible,
+    Approval, ApproveRequest, Field, FieldKind, HASH, ItemForm, ListMessage, ListState, TITLE,
+    approve_label, fields, is_named, is_on, item_field_id, load, move_id, replaced_status, row_id,
+    text_id, visible, written_rights,
 };
 use super::pickers::{PickItem, without_md};
 use super::settings::{Block, Scope, SettingsMessage, SettingsWindow, field_id, open_item_id};
@@ -21,6 +22,14 @@ use crate::style;
 /// Šířka názvů polí vedle ovládacích prvků.
 const LABEL_WIDTH: f32 = 160.0;
 const TEXT_WIDTH: f32 = 260.0;
+/// Proč ve vaultu nejde rozšíření zapnout.
+const OFF_FOR_ALL: &str = "Rozšíření je vypnuté ve společném nastavení, zapnout ho jde jen s „Platí pro: Všechny vaulty“.";
+/// Poznámka pod položkou s oprávněními zapsanými ve vaultu.
+const VAULT_RIGHTS: &str = "Oprávnění zapsaná ve vaultu se nepoužijí.";
+/// Řádek rozbalené položky vaultu, která žádná oprávnění zapsaná nemá.
+const SHARED_RIGHTS: &str = "Oprávnění se nastavují ve společném nastavení";
+/// Odkaz, který rozbalí stejné rozšíření ve společném nastavení.
+const OPEN_SHARED: &str = "Otevřít ve společném nastavení";
 
 fn msg(block: &'static str, message: ListMessage) -> Message {
     Message::Settings(SettingsMessage::List(block, message))
@@ -86,6 +95,9 @@ impl Samar {
         for entry in list.beside(key) {
             rows = rows.push(self.shared_item(key, entry, locked));
         }
+        for problem in self.unlisted_problems(key) {
+            rows = rows.push(self.small(problem, c.warning));
+        }
         let adding = list.form.as_ref().filter(|form| form.entry.is_none());
         if entries.is_empty() && adding.is_none() && list.beside(key).is_empty() {
             rows = rows.push(self.small("Seznam je prázdný.".to_owned(), c.fg));
@@ -108,6 +120,15 @@ impl Samar {
             ));
         }
         if let Some(error) = window.errors.get(key) {
+            item = item.push(self.status_text(error, true));
+        }
+        // Položka, které se odmítnutí týká, už v seznamu není.
+        if let Some((name, error)) = &list.refused
+            && !entries
+                .iter()
+                .chain(list.beside(key))
+                .any(|entry| entry.place == Place::Name(name.clone()))
+        {
             item = item.push(self.status_text(error, true));
         }
         item = item.push(self.list_text(block, list, locked));
@@ -145,16 +166,14 @@ impl Samar {
                 tip.to_owned(),
             ));
         }
-        let mut line = self.origin_line(origin, reset);
         let vault_has = shared_view
             && !is_named(key)
             && self
                 .layers_for(&Scope::Global)
                 .is_some_and(|layers| samar_core::settings::lookup(&layers.vault, key).is_some());
-        if vault_has {
-            line = line.push(self.small("Otevřený vault má vlastní seznam".to_owned(), c.accent));
-        }
-        line.wrap().into()
+        let note =
+            vault_has.then(|| self.small("Otevřený vault má vlastní seznam".to_owned(), c.muted));
+        self.origin_line(origin, reset, note).wrap().into()
     }
 
     /// Rámeček položky.
@@ -211,7 +230,11 @@ impl Samar {
             text(summary.clone())
                 .font(self.ui_font.font)
                 .size(size)
-                .color(style::color(c.fg))
+                .color(style::color(if self.approval(key, entry).settled() {
+                    c.fg
+                } else {
+                    c.warning
+                }))
                 .wrapping(text::Wrapping::WordOrGlyph)
                 .width(Length::Fill),
         ]
@@ -252,6 +275,7 @@ impl Samar {
             };
             actions = actions.push(self.with_bubble(self.badge("upraveno ručně"), tip, None));
         }
+        actions = actions.push(self.approve_link(key, entry, locked));
         let moves = |up: bool| {
             let possible = if up { index > 0 } else { index + 1 < count };
             (possible && !locked && !is_named(key)).then(|| msg(key, ListMessage::Move(index, up)))
@@ -295,7 +319,16 @@ impl Samar {
         } else {
             column![head, actions.wrap()].spacing(4).into()
         };
-        let mut content = column![line].spacing(8);
+        // Rozbalená položka říká totéž v řádku o oprávněních ([`Self::rights_line`]).
+        let shared_link = if form.is_none() || locked {
+            self.shared_link(key, entry, index, locked)
+        } else {
+            None
+        };
+        let mut content = column![line]
+            .push(self.refusal(key, entry))
+            .push(shared_link)
+            .spacing(8);
         if let Some(form) = form {
             content =
                 content.push(self.item_fields(window, key, form, (wide, shared_view, locked)));
@@ -313,12 +346,18 @@ impl Samar {
     ) -> Element<'a, Message> {
         let c = &self.theme.colors;
         let summary = self.item_summary(key, entry);
+        let color = if self.approval(key, entry).settled() {
+            c.muted
+        } else {
+            c.warning
+        };
         let mut line = row![
-            self.small(summary.clone(), c.muted),
-            self.small("Ze společného nastavení".to_owned(), c.accent),
+            self.small(summary.clone(), color),
+            self.small("Ze společného nastavení".to_owned(), c.muted),
         ]
         .spacing(12)
         .align_y(Alignment::Center);
+        line = line.push(self.approve_link(key, entry, locked));
         if let (Place::Name(name), false) = (&entry.place, locked) {
             line = line.push(self.stop_link(
                 stop_id("override", name),
@@ -328,7 +367,135 @@ impl Samar {
                 format!("Založit ve vaultu vlastní položku pro {name}, třeba ji tu vypnout"),
             ));
         }
-        self.item_frame(line.wrap().into(), false)
+        let content = column![line.wrap()]
+            .push(self.refusal(key, entry))
+            .spacing(8);
+        self.item_frame(content.into(), false)
+    }
+
+    /// Proč se soubor rozšíření naposled neschválil.
+    fn refusal<'a>(&'a self, key: &str, entry: &Entry) -> Option<Element<'a, Message>> {
+        let list = self.settings.as_ref()?.lists.get(key)?;
+        let (name, error) = list.refused.as_ref()?;
+        (entry.place == Place::Name(name.clone())).then(|| self.status_text(error, true))
+    }
+
+    /// „Schválit novou verzi“ u rozšíření, jehož soubor není ten schválený.
+    fn approve_link<'a>(
+        &'a self,
+        key: &'static str,
+        entry: &Entry,
+        locked: bool,
+    ) -> Option<Element<'a, Message>> {
+        let Place::Name(name) = &entry.place else {
+            return None;
+        };
+        let message = self.approve_message(key, entry).filter(|_| !locked)?;
+        let label = approve_label(self.approval(key, entry) == Approval::Changed);
+        Some(self.stop_link(
+            stop_id("approve", name),
+            label,
+            true,
+            msg(key, message),
+            format!(
+                "Povolit souboru {name}.wasm ze složky .samar/extensions oprávnění ze společného nastavení. Nejdřív ukáže, která to jsou"
+            ),
+        ))
+    }
+
+    /// Poznámka u oprávnění zapsaných ve vaultu, kde neplatí, s odkazem do společného nastavení.
+    fn shared_link<'a>(
+        &'a self,
+        key: &'static str,
+        entry: &Entry,
+        index: usize,
+        locked: bool,
+    ) -> Option<Element<'a, Message>> {
+        if !self.asks_in_vault(key, entry) {
+            return None;
+        }
+        let Place::Name(name) = &entry.place else {
+            return None;
+        };
+        let link = (!locked)
+            .then(|| self.open_shared(stop_id("shared", format!("{key}-{index}")), key, name));
+        Some(
+            row![self.small(VAULT_RIGHTS.to_owned(), self.theme.colors.muted)]
+                .push(link)
+                .spacing(12)
+                .align_y(Alignment::Center)
+                .wrap()
+                .into(),
+        )
+    }
+
+    /// Oprávnění v rozbalené položce vaultu, kde neplatí: která v ní jsou zapsaná s odkazem na
+    /// jejich odebrání, jinak kde se nastavují. Odkaz do společného nastavení chybí, když ho už
+    /// má zamčený přepínač „Zapnuté“ (`linked`).
+    fn rights_line<'a>(
+        &'a self,
+        block: &'static str,
+        form: &ItemForm,
+        linked: bool,
+    ) -> Element<'a, Message> {
+        let written = written_rights(&form.values);
+        let name = form.values.get(TITLE).map_or("", |name| name.trim());
+        let drop = (!written.is_empty()).then(|| {
+            self.stop_link(
+                stop_id("drop-rights", block),
+                "Odebrat zapsaná oprávnění",
+                true,
+                msg(block, ListMessage::DropRights),
+                "Odebrat zapsaná oprávnění a otisk z config.toml vaultu; hláška dole je umí vrátit"
+                    .to_owned(),
+            )
+        });
+        let shared = (!linked && !name.is_empty())
+            .then(|| self.open_shared(stop_id("shared-rights", block), block, name));
+        // Vedle odkazu do společného nastavení stačí říct, čeho se týká.
+        let text = match (written.is_empty(), shared.is_some()) {
+            (true, true) => "Oprávnění:".to_owned(),
+            (true, false) => SHARED_RIGHTS.to_owned(),
+            (false, _) => format!("Zapsáno ve vaultu, neplatí: {written}"),
+        };
+        row![self.small(text, self.theme.colors.muted)]
+            .push(drop)
+            .push(shared)
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .wrap()
+            .into()
+    }
+
+    /// Odkaz, který přepne na společné nastavení a rozbalí v něm rozšíření `name`.
+    fn open_shared<'a>(
+        &'a self,
+        id: iced::widget::Id,
+        key: &'static str,
+        name: &str,
+    ) -> Element<'a, Message> {
+        self.stop_link(
+            id,
+            OPEN_SHARED,
+            true,
+            msg(key, ListMessage::ShowShared(name.to_owned())),
+            format!("Přepnout „Platí pro“ na Všechny vaulty a otevřít tam {name}"),
+        )
+    }
+
+    /// Odkaz dotazu na schválení, který ukáže otisky celé.
+    pub(crate) fn approve_hash_link(&self, request: &ApproveRequest) -> Element<'_, Message> {
+        let (label, tip) = if request.full() {
+            ("Zkrátit otisky", "Ukázat jen začátek a konec otisků")
+        } else {
+            ("Zobrazit celé otisky", "Ukázat všechny znaky obou otisků")
+        };
+        let message = msg("extensions", ListMessage::FullHash);
+        let link = self.with_tip(
+            self.link_small(label, true, message.clone()),
+            tip.to_owned(),
+        );
+        self.prompt_stop(link, message)
     }
 
     /// Pole rozbalené položky a co s ní dál.
@@ -360,26 +527,41 @@ impl Samar {
                 None,
             );
             let error = form.error(field.key).map(|e| self.status_text(e, true));
-            let fill = field.key == HASH
-                && window
-                    .catalog
-                    .extensions
-                    .iter()
-                    .any(|item| Some(&item.value) == form.values.get(TITLE));
-            let fill = fill.then(|| {
+            let fill = (field.key == HASH && shared_view)
+                .then(|| self.fill_label(block, form))
+                .flatten();
+            let fill = fill.map(|label| {
                 self.stop_link(
                     stop_id("hash", block),
-                    "Doplnit otisk souboru v otevřeném vaultu",
+                    label,
                     true,
                     msg(block, ListMessage::FillHash),
-                    "Schválit soubor rozšíření, jaký je teď ve složce .samar/extensions".to_owned(),
+                    "Schválit soubor rozšíření ze složky .samar/extensions. Nejdřív ukáže, co tím začne platit".to_owned(),
                 )
+            });
+            let off = field.key == "enabled" && self.off_for_all(block, form);
+            let problem = (field.key == TITLE)
+                .then(|| self.form_problem(block, form))
+                .flatten();
+            let note = match (problem, field.key) {
+                (Some(problem), _) => Some(self.small(problem, c.warning)),
+                (None, "enabled") if off => Some(self.small(OFF_FOR_ALL.to_owned(), c.muted)),
+                (None, TITLE) => self
+                    .form_file(block, form)
+                    .map(|file| self.small(file, c.muted)),
+                _ => None,
+            };
+            let shared = off.then(|| {
+                let name = form.values.get(TITLE).map_or("", |name| name.trim());
+                self.open_shared(stop_id("shared-on", block), block, name)
             });
             let replaced = (key_is_symbol(block, field) && error.is_none())
                 .then(|| replaced_status(form.values.get(field.key).map_or("", String::as_str)))
                 .flatten()
                 .map(|name| self.small(format!("Přebíjí vestavěný stav {name}."), c.muted));
             let right = column![control]
+                .push(note)
+                .push(shared)
                 .push(fill)
                 .push(error)
                 .push(replaced)
@@ -392,6 +574,9 @@ impl Samar {
             } else {
                 column![label, right].spacing(3).into()
             });
+        }
+        if is_named(block) && !shared_view {
+            body = body.push(self.rights_line(block, form, self.off_for_all(block, form)));
         }
         let dirty = self.item_changed(block);
         let missing = form.missing(block);
@@ -445,6 +630,14 @@ impl Samar {
         let pick = move |value: String| msg(block, ListMessage::Pick(key, value));
         let line = Length::Fixed(control_line(size));
         match field.kind {
+            FieldKind::Switch(_) if key == "enabled" && self.off_for_all(block, form) => {
+                let style = self
+                    .switch_style()
+                    .unavailable(style::color(self.theme.colors.muted));
+                let switch = Switch::new(false, style, self.look.short());
+                let switch = self.with_tip(switch, OFF_FOR_ALL.to_owned());
+                container(self.stop(id, switch, None)).center_y(line).into()
+            }
             FieldKind::Switch(_) => {
                 let on = is_on(&form.values, key);
                 let switch = Switch::new(on, self.switch_style(), self.look.short())

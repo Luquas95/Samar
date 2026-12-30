@@ -14,8 +14,13 @@ import kotlinx.coroutines.sync.withLock
  *
  * Index vaultu leží v soukromé cache aplikace (`cacheDir/index`, ADR 0050: cache mimo vault),
  * globální nastavení v `filesDir/config.toml`.
+ *
+ * @param onModules po každém načtení zapnutých modulů vaultu (plánování synchronizace)
  */
-class VaultManager(context: Context) {
+class VaultManager(
+    context: Context,
+    private val onModules: (root: String, enabled: Set<String>) -> Unit = { _, _ -> },
+) {
     private val appContext = context.applicationContext
     private val lock = Mutex()
     private val state = MutableStateFlow<VaultRepository?>(null)
@@ -38,13 +43,15 @@ class VaultManager(context: Context) {
             enabledModules.value = null
             return
         }
-        enabledModules.value =
+        val enabled =
             try {
                 repository.modules().filter { it.enabled }.map { it.id }.toSet()
             } catch (error: SamarException) {
                 // Bez seznamu platí výchozí stav (vše zapnuté); chybu ukáže Nastavení.
                 null
             }
+        enabledModules.value = enabled
+        if (enabled != null) onModules(repository.root, enabled)
     }
 
     /** Globální `config.toml` aplikace (volby synchronizace a další globální volby). */

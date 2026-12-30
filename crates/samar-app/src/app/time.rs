@@ -16,6 +16,7 @@ use jiff::civil::Date;
 use samar_core::date::add_days;
 use samar_core::{PomodoroSettings, format_duration};
 
+use super::notice::{StatusItem, Yields};
 use super::{Message, Samar};
 use crate::style;
 
@@ -312,7 +313,7 @@ impl Samar {
 
     /// Položky stavového řádku: běžící Pomodoro a měření (klik otevře pohled Čas, resp. měření
     /// zastaví).
-    pub(crate) fn time_status(&self) -> Vec<Element<'_, Message>> {
+    pub(crate) fn time_status(&self) -> Vec<StatusItem<'_>> {
         let mut items = Vec::new();
         if !self.module_on(super::modules::TIME) {
             return items;
@@ -353,17 +354,17 @@ impl Samar {
         items
     }
 
-    fn status_button<'a>(&self, label: String, message: Message) -> Element<'a, Message> {
+    fn status_button<'a>(&self, label: String, message: Message) -> StatusItem<'a> {
         let theme = self.theme.clone();
-        button(
-            text(label)
+        let button = button(
+            text(label.clone())
                 .font(self.ui_font.font)
                 .size(self.theme.font.size),
         )
         .padding(0)
         .on_press(message)
-        .style(move |_, status| style::flat_button(&theme, true, status))
-        .into()
+        .style(move |_, status| style::flat_button(&theme, true, status));
+        StatusItem::fixed(button, label, Some(Yields::Time))
     }
 
     /// Pohled „Čas“: Pomodoro, běžící měření a souhrny za dnešek a týden.

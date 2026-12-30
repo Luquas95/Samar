@@ -46,6 +46,17 @@ fun lineStartOfIndex(text: CharSequence, line: Int): Int {
     return text.length
 }
 
+/**
+ * Pozice kurzoru po otevření poznámky: [cursor] (UTF-16), pokud v [text] leží. Když nesedí
+ * (text se mezitím změnil a je kratší, záporná hodnota), začátek řádku [line], a bez něj konec textu.
+ */
+fun cursorOrFallback(text: CharSequence, cursor: Int, line: Int?): Int =
+    when {
+        cursor in 0..text.length -> cursor
+        line != null -> lineStartOfIndex(text, line)
+        else -> text.length
+    }
+
 // --- Prefix seznamu ------------------------------------------------------------------------------
 
 /**

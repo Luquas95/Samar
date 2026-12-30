@@ -82,7 +82,7 @@ import io.github.luquas95.samar.ui.common.Tips
 @Composable
 fun CalendarScreen(
     onBack: () -> Unit,
-    onOpenNote: (path: String, line: Int?) -> Unit,
+    onOpenNote: (path: String, line: Int?, created: Boolean, cursor: Int?) -> Unit,
     onOpenTasks: () -> Unit,
 ) {
     val app = samarApp()
@@ -94,7 +94,7 @@ fun CalendarScreen(
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
-                is CalendarEvent.OpenNote -> openNote(event.path, event.line)
+                is CalendarEvent.OpenNote -> openNote(event.path, event.line, event.created, event.cursor)
             }
         }
     }

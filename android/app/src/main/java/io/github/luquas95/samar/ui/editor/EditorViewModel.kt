@@ -109,7 +109,8 @@ data class EditorUiState(
 
 /** Jednorázové události pro obrazovku (navigace, prohlížeč, hlášky). */
 sealed interface EditorEvent {
-    data class OpenNote(val path: String, val line: Int?) : EditorEvent
+    /** [cursor] = přesná pozice kurzoru (UTF-16) v právě založené poznámce se šablonou. */
+    data class OpenNote(val path: String, val line: Int?, val cursor: Int? = null) : EditorEvent
 
     data class OpenUrl(val url: String) : EditorEvent
 
@@ -160,7 +161,23 @@ class EditorViewModel(
     private val handle: SavedStateHandle,
     /** Naposledy otevřená poznámka vaultu a pozice v ní (přežije konec procesu); `null` = nepamatovat. */
     private val lastNotes: LastNoteStore? = null,
+    startWriting: Boolean = false,
+    /**
+     * Přesná pozice kurzoru po načtení (UTF-16), např. značka `{{cursor}}` šablony právě založené
+     * poznámky. Má přednost před [initialLine]; když v načteném textu nesedí (text je kratší),
+     * použije se [initialLine], jinak konec textu.
+     */
+    initialCursor: Int? = null,
 ) : ViewModel() {
+    /** Má pole po načtení dostat klávesnici, i když poznámka není prázdná? Platí jednou. */
+    var startWriting = startWriting && handle.get<Boolean>(KEY_WRITING) != true
+        private set
+
+    fun writingStarted() {
+        startWriting = false
+        handle[KEY_WRITING] = true
+    }
+
     /** Text poznámky (sdílený s polem editoru). */
     val source = PlatformTextSource()
 
@@ -214,6 +231,7 @@ class EditorViewModel(
     private val restoredSelection: TextRange? =
         handle.get<Int>(KEY_SELECTION_START)?.let { start -> TextRange(start, handle.get<Int>(KEY_SELECTION_END) ?: start) }
     private var pendingLine: Int? = if (restoredSelection == null) initialLine else null
+    private var pendingCursor: Int? = if (restoredSelection == null) initialCursor else null
 
     private var autosaveJob: Job? = null
     private var completionJob: Job? = null
@@ -293,10 +311,11 @@ class EditorViewModel(
             val note = saver.load()
             val text = note.text
             val line = pendingLine
+            val cursor = pendingCursor
             // Bez uložené pozice obrazovky a bez cílového řádku: pozice z minulého otevření
             // (naposledy otevřená poznámka vaultu, přežije i konec procesu).
             val last =
-                if (restoredSelection == null && line == null) {
+                if (restoredSelection == null && line == null && cursor == null) {
                     vaultRoot?.let { root -> lastNotePosition(lastNotes?.get(root), path, text.length) }
                 } else {
                     null
@@ -304,17 +323,20 @@ class EditorViewModel(
             if (last?.anchor != null && handle.get<Int>(KEY_ANCHOR) == null) handle[KEY_ANCHOR] = last.anchor
             val selection =
                 restoredSelection?.let { TextRange(it.start.coerceIn(0, text.length), it.end.coerceIn(0, text.length)) }
+                    ?: cursor?.let { TextRange(cursorOrFallback(text, it, line)) }
                     ?: line?.let { TextRange(lineStartOfIndex(text, it)) }
                     ?: last?.let { TextRange(it.selectionStart, it.selectionEnd) }
-                    ?: TextRange(0)
+                    // Právě založená poznámka se šablonou: psát se začne za jejím textem.
+                    ?: TextRange(if (startWriting) text.length else 0)
             source.load(text, selection)
             loaded = true
             pendingLine = null
+            pendingCursor = null
             state.update {
                 it.copy(
                     phase = EditorPhase.READY,
                     save = SaveStatus.SAVED,
-                    jump = if (line != null) selection.start else it.jump,
+                    jump = if (line != null || cursor != null) selection.start else it.jump,
                 )
             }
             requestHighlight()
@@ -823,7 +845,7 @@ class EditorViewModel(
                 // Šablona je doplněk: při chybě zůstane poznámka prázdná a chyba se jen ohlásí.
                 created.templateProblem?.let { eventChannel.trySend(EditorEvent.Message(R.string.editor_template_failed, listOf(it))) }
                 flush()
-                eventChannel.trySend(EditorEvent.OpenNote(created.path, null))
+                eventChannel.trySend(EditorEvent.OpenNote(created.path, null, created.cursor))
             } catch (error: SamarException) {
                 if (error.code == ErrorCode.ALREADY_EXISTS) {
                     eventChannel.trySend(EditorEvent.OpenNote(target, null))
@@ -1352,6 +1374,7 @@ class EditorViewModel(
         const val KEY_SELECTION_END = "editor_selection_end"
         const val KEY_ANCHOR = "editor_anchor"
         const val KEY_READING = "editor_reading"
+        const val KEY_WRITING = "editor_writing"
         const val MODE_PROPERTY = "samar-mode"
         const val LAST_NOTE_DELAY_MS = 500L
 

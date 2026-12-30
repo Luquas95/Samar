@@ -331,11 +331,13 @@ fn every_list_form_has_tips() {
         [[templates.rule]]\nfolder = \"A\"\ntemplate = \"T\"\n\
         [[toolbar.item]]\nlabel = \"a\"\ninsert = \"x\"\n[[toolbar.item]]\nlabel = \"b\"\nopen = \"a\"\n\
         [extensions.a]\nread = true\n";
-    let dir = vault_dir(&[
-        ("a.md", "A"),
-        (".samar/config.toml", config),
-        (".samar/extensions/a.wasm", "x"),
-    ]);
+    let dir = vault_dir(&[("a.md", "A"), (".samar/config.toml", config)]);
+    let folder = dir.path().join(".samar/extensions");
+    std::fs::create_dir_all(&folder).expect("složka");
+    std::fs::write(folder.join("a.wasm"), super::extensions::example()).expect("zápis");
+    // Poškozený soubor s položkou i bez ní.
+    std::fs::write(folder.join("b.wasm"), "x").expect("zápis");
+    std::fs::write(folder.join("c.wasm"), "x").expect("zápis");
     let shared = dir.path().join("global.toml");
     std::fs::write(&shared, format!("{config}[extensions.b]\nread = true\n")).expect("zápis");
     let mut app = app();
@@ -343,6 +345,24 @@ fn every_list_form_has_tips() {
     let _ = app.update(Message::OpenVault(dir.path().to_owned()));
     let _ = app.update(Message::OpenSettings);
     let blocks = super::settings::BLOCKS;
+    // Dotaz na schválení rozšíření, se zkrácenými i celými otisky.
+    let _ = app.update(Message::Settings(SettingsMessage::Scope(Scope::Global)));
+    for message in [
+        ListMessage::Toggle(0),
+        ListMessage::FillHash,
+        ListMessage::FullHash,
+    ] {
+        let _ = app.update(Message::Settings(SettingsMessage::List(
+            "extensions",
+            message,
+        )));
+    }
+    assert!(matches!(
+        app.prompt,
+        Some(super::Prompt::ApproveExtension(_))
+    ));
+    assert_all_tipped(&app, "dotaz na schválení rozšíření");
+    let _ = app.update(Message::PromptCancel);
     for scope in [Scope::Vault, Scope::Global] {
         let _ = app.update(Message::Settings(SettingsMessage::Scope(scope.clone())));
         for block in blocks {

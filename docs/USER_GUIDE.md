@@ -328,7 +328,34 @@ read = true
 sha256 = "…"        # otisk souboru; bez shody se oprávnění nepoužijí
 ```
 
-Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
+Bez oprávnění rozšíření běží, ale k poznámkám nesmí; blok pak napíše, co mu chybí a kde to povolit.
+Když se soubor od schválení změní, oprávnění přestanou platit: blok to napíše a položka v Nastavení
+ukáže „otisk nesouhlasí“ i to, která oprávnění teď neplatí. Stejně ukáže soubor, který nikdo
+neschválil nebo který ve vaultu chybí. Sbalená karta modulu pak píše, kolik rozšíření čeká na
+schválení. Změnu souboru na disku otevřené Nastavení pozná samo.
+
+Poškozený soubor (nebo soubor, který rozšířením není) položka označí „poškozený soubor, rozšíření
+neběží“ a schválit nejde. Blok pojmenovaný stejně jako soubor pak místo výsledku ukáže „Soubor
+zly.wasm je poškozený nebo to není rozšíření.“ Po otevření vaultu na rozšíření, která potřebují
+pozornost, upozorní stavový řádek; když jich je víc, napíše jejich počet a podrobnosti jsou u položek.
+Když se hláška do stavového řádku nevejde, ustoupí jí ostatní údaje, a teprve pak se zkrátí; celý text
+je v bublině po najetí myší.
+
+„Schválit novou verzi“ (u nového souboru „Schválit soubor“) se nejdřív zeptá. Dotaz vypíše název
+rozšíření, oprávnění, která začnou platit (Čtení poznámek, Změna poznámek, Přístup k síti), cestu
+souboru ve vaultu a dosavadní i nový otisk; „Zobrazit celé otisky“ je ukáže bez zkrácení. `Enter`
+a `Esc` dotaz zruší. Teprve „Schválit“ zapíše nový otisk do společného nastavení a Nastavení to dole
+potvrdí. Když se soubor nebo oprávnění mezitím změní, nezapíše se nic a položka tě vyzve ke kontrole.
+Schválit jde jen soubor otevřeného vaultu.
+
+Vault smí rozšíření jen vypnout. Oprávnění, otisk ani zapnutí z jeho `config.toml` neplatí a schválit
+je nejde. Rozšíření vypnuté ve společném nastavení vault nezapne: přepínač „Zapnuté“ je u něj
+zamčený a souhrn píše, která oprávnění budou platit po zapnutí. Položka s oprávněními ve vaultu má
+pod souhrnem poznámku „Oprávnění zapsaná ve vaultu se nepoužijí.“ Rozbalená místo ní vyjmenuje, co je
+ve vaultu zapsané, a „Odebrat zapsaná oprávnění“ tato oprávnění i s otiskem z jeho `config.toml` smaže (ostatní
+volby položky zůstanou, „Zpět“ v hlášce je vrátí). Odkaz „Otevřít ve společném nastavení“ přepne
+„Platí pro“ na Všechny vaulty a rozbalí tam stejné rozšíření; když tam není, předvyplní novou položku
+s vypnutými oprávněními.
 
 ## Pohledy
 
@@ -547,8 +574,9 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   `~/.config/samar/theme.toml`); ruční úprava souboru se projeví živě.
 - **Okno a panely:** v Obecném je velikost okna po startu a zda si ji (i polohu) Samar pamatuje;
   na Waylandu polohu určuje systém. Ve Vzhledu je šířka levého a pravého panelu („automaticky“ = 0, první „+“ nastaví nejmenší šířku), zda se pamatuje
-  jejich ruční změna, a záložka pravého panelu po otevření vaultu.
-- **Vyhlazování hran** (Vzhled → Vykreslování) platí po restartu; proměnná prostředí `SAMAR_MSAA=0|1`
+  jejich ruční změna (každý vault má své šířky; návrat na „automaticky“ zapamatovanou zapomene), a záložka pravého panelu po otevření vaultu.
+- **Vyhlazování hran** (Vzhled → Vykreslování) platí po restartu, stejně jako šířka a výška okna; dokud
+  aplikace běží s jinou hodnotou, stojí u volby „Projeví se po restartu.“ Proměnná prostředí `SAMAR_MSAA=0|1`
   má přednost.
 - **První den týdne** (Obecné → Kalendář): pondělí, neděle nebo sobota ve všech kalendářích a v souhrnu
   času. Čísla týdnů a týdenní poznámky zůstávají podle ISO.
@@ -574,15 +602,15 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   | Vlastní stavy úkolů | modul Úkoly | Znak (každý jen jednou; vestavěný stav jde přebít), Název, Druh, Po odškrtnutí změnit na |
   | Šablona podle složky | modul Šablony | Složka, Vzor cesty (stačí jedno), Šablona |
   | Tlačítka lišty poznámky | modul Lišta poznámky | Název tlačítka, Po kliknutí (příkaz, vložit text, otevřít), Jen ve složce |
-  | Oprávnění rozšíření | modul Rozšíření | Rozšíření, Zapnuté, Čtení, Zápis, Přístup k síti, Otisk souboru |
+  | Oprávnění rozšíření | modul Rozšíření | Rozšíření, Zapnuté, Čtení poznámek, Změna poznámek, Přístup k síti, Otisk souboru |
 
   Klik na položku ji rozbalí, „Přidat položku“ založí novou. „Odebrat“ jde vrátit odkazem „Zpět“
   v hlášce dole. Pořadí mění „Nahoru“ a „Dolů“ nebo `Alt+↑` a `Alt+↓` (u pravidel platí první, které
   poznámce odpovídá); oprávnění rozšíření pořadí nemají. „Vrátit výchozí“ odebere celý seznam a
   nejdřív se zeptá. Seznam ze společného nastavení se při první změně ve vaultu zkopíruje do vaultu
   a dál platí vaultu vlastní; „Použít společné“ ho odebere. Oprávnění rozšíření jdou zapnout jen
-  s „Platí pro: Všechny vaulty“ a potřebují otisk souboru (doplní ho odkaz pod polem), vault smí
-  rozšíření jen vypnout.
+  s „Platí pro: Všechny vaulty“ a potřebují otisk souboru (doplní ho odkaz „Schválit soubor“
+  pod polem, nejdřív se zeptá), vault smí rozšíření jen vypnout. Odebrané oprávnění vrátí „Zpět“ taky jen tam.
   Pod seznamem je **Pokročilé: upravit jako TOML** pro ruční zápis. Komentáře a klíče, které
   formulář nezná, v souboru zůstanou; taková položka má štítek „upraveno ručně“. Dokud je rozepsaný
   text, nejdou měnit položky, a naopak.
@@ -645,4 +673,7 @@ otevřít“ (na počítači Nastavení → Obecné) platí i na Androidu. Mazá
 jako na počítači (Nastavení → Soubory a odkazy, volba Mazání): do koše ve vaultu s tlačítkem „Vrátit“,
 nebo s volbou „Smazat přímo“ (jde zapnout jen pro všechny vaulty) natrvalo; aplikace na to před
 smazáním upozorní a „Vrátit“ nenabídne. Obrazovka Synchronizace má přepínač „Přenášet i nastavení
-vaultu“ (`sync.settings`, výchozí zapnuto).
+vaultu“ (`sync.settings`, výchozí zapnuto). Když „Synchronizovat teď“ nemá vše potřebné, napíše důvod u
+tlačítka a přejde na pole, které je potřeba opravit. Modul na jeho stránce zapíná a vypíná jen
+přepínač; vypnutí Synchronizace s nastaveným připojením je potřeba potvrdit. Nově založená denní
+poznámka má hned klávesnici, i když ji vyplnila šablona.

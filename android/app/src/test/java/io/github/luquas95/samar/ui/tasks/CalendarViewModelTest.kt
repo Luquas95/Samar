@@ -112,7 +112,7 @@ class CalendarViewModelTest {
             advanceUntilIdle()
             assertEquals(listOf("Deník/2026-12-17.md"), backend.created)
             assertTrue(backend.saved.isEmpty())
-            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-17.md", null), vm.events.first())
+            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-17.md", null, created = true), vm.events.first())
         }
 
     @Test
@@ -130,7 +130,104 @@ class CalendarViewModelTest {
             advanceUntilIdle()
             assertEquals(listOf("Týdny/2026-W51.md"), backend.created)
             assertEquals("# Týden\n\n- \n", backend.saved["Týdny/2026-W51.md"])
-            assertEquals(CalendarEvent.OpenNote("Týdny/2026-W51.md", 2), vm.events.first())
+            assertEquals(CalendarEvent.OpenNote("Týdny/2026-W51.md", 2, created = true, cursor = 10), vm.events.first())
+        }
+
+    @Test
+    fun kurzorSablonyDojdeDoEditoruPresne() =
+        runTest(main.dispatcher) {
+            val text = "# čtvrtek 17. prosince 2026\n## Poznámky\n- \n"
+            val cursor = text.indexOf("- ") + 2
+            backend.periodic = { _, _ -> PeriodicNote("Deník/2026-12-17.md", exists = false, template = "Den") }
+            backend.render = { _, _ -> RenderedTemplate(text, cursor = cursor) }
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.openToday()
+            advanceUntilIdle()
+            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-17.md", 2, created = true, cursor = cursor), vm.events.first())
+        }
+
+    @Test
+    fun kurzorZaKoncemTextuSeOrizne() =
+        runTest(main.dispatcher) {
+            backend.periodic = { _, _ -> PeriodicNote("Deník/2026-12-17.md", exists = false, template = "Den") }
+            backend.render = { _, _ -> RenderedTemplate("a\nb", cursor = 99) }
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.openToday()
+            advanceUntilIdle()
+            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-17.md", 1, created = true, cursor = 3), vm.events.first())
+        }
+
+    @Test
+    fun sablonaJinehoDneDostaneJehoDatumAAktualniCas() =
+        runTest(main.dispatcher) {
+            backend.periodic = { _, date -> PeriodicNote("Deník/$date.md", exists = false, template = "Den") }
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.select(LocalDate.of(2026, 12, 16))
+            advanceUntilIdle()
+            vm.openSelectedDay()
+            advanceUntilIdle()
+            assertEquals(listOf("Deník/2026-12-16.md"), backend.created)
+            assertEquals(listOf(LocalDateTime.of(2026, 12, 16, 8, 30)), backend.renderedAt)
+        }
+
+    @Test
+    fun sablonaTydneAMesiceDostaneZacatekObdobi() =
+        runTest(main.dispatcher) {
+            backend.periodic = { period, date -> PeriodicNote("$period/$date.md", exists = false, template = "Období") }
+            val vm = viewModel()
+            advanceUntilIdle()
+            // Čtvrtek 17. 12. 2026: týden začíná v pondělí 14. 12., měsíc 1. 12.
+            vm.openThisWeek()
+            advanceUntilIdle()
+            vm.openThisMonth()
+            advanceUntilIdle()
+            // Jiný měsíc než dnešní, den uprostřed týdne.
+            vm.openPeriod(Period.MONTH, LocalDate.of(2027, 2, 20))
+            advanceUntilIdle()
+            vm.openPeriod(Period.WEEK, LocalDate.of(2027, 1, 3))
+            advanceUntilIdle()
+            assertEquals(
+                listOf(
+                    LocalDateTime.of(2026, 12, 14, 8, 30),
+                    LocalDateTime.of(2026, 12, 1, 8, 30),
+                    LocalDateTime.of(2027, 2, 1, 8, 30),
+                    LocalDateTime.of(2026, 12, 28, 8, 30),
+                ),
+                backend.renderedAt,
+            )
+        }
+
+    @Test
+    fun sablonaZeSlozkyDostaneDatumPoznamky() =
+        runTest(main.dispatcher) {
+            backend.createdTemplate = "Den"
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.openPeriod(Period.DAY, LocalDate.of(2026, 12, 16))
+            advanceUntilIdle()
+            assertEquals(listOf(LocalDateTime.of(2026, 12, 16, 8, 30)), backend.renderedAt)
+        }
+
+    @Test
+    fun otazkySablonyNeztratiDatumPoznamky() =
+        runTest(main.dispatcher) {
+            backend.periodic = { _, date -> PeriodicNote("Deník/$date.md", exists = false, template = "Den") }
+            backend.questions = mapOf("Den" to listOf(TemplateQuestion(QuestionType.PROMPT, "nálada", "Nálada")))
+            backend.render = { _, _ -> RenderedTemplate("# Den\n- \n", cursor = 8) }
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.openPeriod(Period.DAY, LocalDate.of(2026, 12, 16))
+            advanceUntilIdle()
+            assertEquals(LocalDate.of(2026, 12, 16), vm.uiState.value.pending?.start)
+            assertTrue(backend.renderedAt.isEmpty())
+            vm.answer("nálada", "dobrá")
+            vm.confirmPending()
+            advanceUntilIdle()
+            assertEquals(listOf(LocalDateTime.of(2026, 12, 16, 8, 30)), backend.renderedAt)
+            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-16.md", 1, created = true, cursor = 8), vm.events.first())
         }
 
     @Test
@@ -161,7 +258,7 @@ class CalendarViewModelTest {
             assertNull(vm.uiState.value.pending)
             assertEquals(listOf("Deník/2026-12-17.md"), backend.created)
             assertEquals("Den" to mapOf("nálada" to "dobrá", "počasí" to "déšť"), backend.rendered.single())
-            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-17.md", null), vm.events.first())
+            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-17.md", null, created = true), vm.events.first())
         }
 
     @Test
@@ -195,7 +292,7 @@ class CalendarViewModelTest {
     fun chybySablonyChtejiPotvrzeni() =
         runTest(main.dispatcher) {
             backend.periodic = { _, _ -> PeriodicNote("Deník/2026-12-17.md", exists = false, template = "Den") }
-            backend.render = { _, _ -> RenderedTemplate("text\n", cursor = null, errors = listOf("chyba výrazu")) }
+            backend.render = { _, _ -> RenderedTemplate("text\n- \n", cursor = 7, errors = listOf("chyba výrazu")) }
             val vm = viewModel()
             advanceUntilIdle()
             vm.openToday()
@@ -204,7 +301,7 @@ class CalendarViewModelTest {
             assertNotNull(filled)
             assertEquals(listOf("chyba výrazu"), filled!!.warnings.errors)
             vm.acknowledgeFilled()
-            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-17.md", null), vm.events.first())
+            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-17.md", 1, created = true, cursor = 7), vm.events.first())
         }
 
     @Test

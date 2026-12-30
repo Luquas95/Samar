@@ -7,6 +7,7 @@ use iced::{Background, Color, Element, Length};
 use samar_core::TreeEntry;
 
 use crate::app::focus_ring::prompt_stop_id;
+use crate::app::notice::{StatusItem, Yields};
 use crate::app::sidebar::{ellipsize, text_width};
 use crate::app::vaults::Face;
 use crate::app::{
@@ -766,6 +767,35 @@ impl Samar {
                     true,
                 ));
             }
+            Prompt::ApproveExtension(request) => {
+                let strong = |line: String, weight| {
+                    let mut font = self.ui_font.font;
+                    font.weight = weight;
+                    text(line)
+                        .font(font)
+                        .size(self.theme.font.size)
+                        .color(style::color(colors.heading))
+                };
+                body = body.push(strong(request.title(), iced::font::Weight::Bold));
+                let mut grants = column![].spacing(3);
+                for line in request.grants() {
+                    grants = grants.push(strong(line, iced::font::Weight::Medium));
+                }
+                body = body.push(grants);
+                for line in request.details() {
+                    body = body.push(self.label(line, colors.muted));
+                }
+                body = body.push(self.approve_hash_link(request));
+                body = body.push(self.label(request.warning(), colors.warning));
+                body = body.push(self.confirm_buttons(
+                    (
+                        "Schválit",
+                        "Zapsat nový otisk do společného nastavení",
+                        Message::PromptSubmit,
+                    ),
+                    false,
+                ));
+            }
             Prompt::ConfirmPurge(what) => {
                 let (question, detail, confirm) = what.question();
                 body = body.push(self.label(question, colors.heading));
@@ -1348,15 +1378,27 @@ impl Samar {
 
     /// Stavový řádek: pozice, stav ukládání, konflikt s tlačítky, chyby a upozornění.
     fn status_row(&self) -> Element<'_, Message> {
+        self.status_line(move || self.status_items())
+    }
+
+    /// Údaje stavového řádku a hlášky za nimi.
+    fn status_items(&self) -> Vec<StatusItem<'_>> {
         let colors = &self.theme.colors;
         let size = self.theme.font.size;
         let font = self.ui_font.font;
-        let part = |message: String, color: Color| -> Element<'_, Message> {
-            text(message).font(font).size(size).color(color).into()
+        let label = |message: &str, color: Color| {
+            text(message.to_owned())
+                .font(font)
+                .size(size)
+                .color(color)
+                .wrapping(text::Wrapping::None)
+        };
+        let part = |message: String, color: Color, yields: Option<Yields>| {
+            StatusItem::fixed(label(&message, color), message, yields)
         };
         // Údaj stavového řádku s bublinou, která ho vysvětlí (ADR 0056).
-        let tipped = |message: String, color: Color, tip: String| -> Element<'_, Message> {
-            self.with_tip(text(message).font(font).size(size).color(color), tip)
+        let tipped = |message: String, color: Color, tip: String, yields: Option<Yields>| {
+            StatusItem::fixed(self.with_tip(label(&message, color), tip), message, yields)
         };
 
         let cursor = self.editor.editor().cursor();
@@ -1364,9 +1406,10 @@ impl Samar {
         // Paleta příkazů pro dotyk a zařízení bez klávesnice (#125); s klávesnicí Ctrl+P.
         if self.workspace.is_some() {
             let theme = self.theme.clone();
-            items.push(
+            let name = "Příkazy";
+            items.push(StatusItem::fixed(
                 self.with_tip(
-                    button(text("Příkazy").font(font).size(size))
+                    button(text(name).font(font).size(size))
                         .padding(0)
                         .on_press(Message::OpenOverlay(
                             crate::app::palette::OverlayKind::Palette,
@@ -1374,7 +1417,9 @@ impl Samar {
                         .style(move |_, status| style::flat_button(&theme, true, status)),
                     keys::tip(&self.keymap, "Paleta příkazů", "command-palette"),
                 ),
-            );
+                name,
+                None,
+            ));
         }
         // Údaje o kurzoru a počet slov jen u otevřené poznámky, ne na Domů, v grafu ani
         // u dokumentu (UX-32).
@@ -1383,18 +1428,18 @@ impl Samar {
             .as_ref()
             .is_some_and(|workspace| workspace.note().is_some());
         if note_open {
-            items.push(self.with_tip(
-                part(
-                    format!("Ř {}, S {}", cursor.line + 1, cursor.column + 1),
-                    style::color(colors.muted),
-                ),
+            items.push(tipped(
+                format!("Ř {}, S {}", cursor.line + 1, cursor.column + 1),
+                style::color(colors.muted),
                 format!("Řádek {}, sloupec {}", cursor.line + 1, cursor.column + 1),
+                Some(Yields::Cursor),
             ));
             if let Some(count) = self.word_count_text() {
                 items.push(tipped(
                     count,
                     style::color(colors.muted),
                     "Počet slov a znaků poznámky (s výběrem jen výběru)".to_owned(),
+                    Some(Yields::Words),
                 ));
             }
         }
@@ -1408,9 +1453,10 @@ impl Samar {
                             "neukládá se".into(),
                             style::color(colors.warning),
                             "Vyber nad textem, která verze poznámky platí".to_owned(),
+                            None,
                         )),
                         Some(Problem::Failed(error)) => {
-                            items.push(part(
+                            items.push(StatusItem::message(
                                 format!("Uložení selhalo: {error}"),
                                 style::color(colors.error),
                             ));
@@ -1424,12 +1470,14 @@ impl Samar {
                                     "Změny se za chvíli uloží samy; uložit hned",
                                     "save",
                                 ),
+                                Some(Yields::Saved),
                             ));
                         }
                         None => items.push(tipped(
                             "uloženo".into(),
                             style::color(colors.muted),
                             "Poznámka je uložená na disku".to_owned(),
+                            Some(Yields::Saved),
                         )),
                     }
                 }
@@ -1437,17 +1485,21 @@ impl Samar {
             None => items.push(part(
                 "Bez vaultu se text neukládá.".into(),
                 style::color(colors.warning),
+                None,
             )),
         }
 
         match &self.index_status {
             IndexStatus::Idle => {}
-            IndexStatus::Running(None) => {
-                items.push(part("Indexuji…".into(), style::color(colors.muted)))
-            }
+            IndexStatus::Running(None) => items.push(part(
+                "Indexuji…".into(),
+                style::color(colors.muted),
+                Some(Yields::Index),
+            )),
             IndexStatus::Running(Some(progress)) => items.push(part(
                 format!("Indexuji {}/{}", progress.done, progress.total),
                 style::color(colors.muted),
+                Some(Yields::Index),
             )),
             IndexStatus::Ready(count) => items.push(tipped(
                 format!(
@@ -1456,23 +1508,25 @@ impl Samar {
                 ),
                 style::color(colors.muted),
                 "Index pro hledání, odkazy a úkoly je aktuální".to_owned(),
+                Some(Yields::Index),
             )),
-            IndexStatus::Failed(error) => items.push(part(
+            IndexStatus::Failed(error) => items.push(StatusItem::message(
                 format!("Index selhal: {error}"),
                 style::color(colors.error),
             )),
         }
 
         if let Some((label, bad)) = self.sync_status() {
-            items.push(part(
-                label,
-                style::color(if bad { colors.error } else { colors.muted }),
-            ));
+            items.push(if bad {
+                StatusItem::message(label, style::color(colors.error))
+            } else {
+                part(label, style::color(colors.muted), Some(Yields::Sync))
+            });
         }
         items.extend(self.time_status());
-        items.extend(self.notice_items(font, size));
+        items.extend(self.notice_items());
         if let Some(error) = &self.theme_error {
-            items.push(self.one_line(error, style::color(colors.error), font, size));
+            items.push(StatusItem::message(error, style::color(colors.error)));
         }
         let mut warned: Vec<&str> = Vec::new();
         for (resolved, name) in [
@@ -1482,18 +1536,12 @@ impl Samar {
             // UI i editor mívají stejný font, upozornění stačí jednou.
             if !resolved.found && !warned.contains(&name.as_str()) {
                 warned.push(name);
-                items.push(part(
+                items.push(StatusItem::message(
                     format!("Font „{name}“ není nainstalovaný, používám Figtree."),
                     style::color(colors.warning),
                 ));
             }
         }
-
-        if self.mobile.compact() {
-            // Úzký displej: hlášky a chyby by jinak skončily za okrajem.
-            row(items).spacing(16).wrap().into()
-        } else {
-            row(items).spacing(16).into()
-        }
+        items
     }
 }

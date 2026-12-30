@@ -4,7 +4,7 @@
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, container, row};
+use iced::widget::{column, container};
 use iced::{Element, Length, Task};
 
 use super::{Message, Samar};
@@ -66,12 +66,13 @@ impl Samar {
 
     /// Celé okno bez vaultu: jen uvítání a pod ním hlášky (chyba otevření vaultu).
     pub(super) fn welcome_screen(&self) -> Element<'_, Message> {
-        let notices = self.notice_items(self.ui_font.font, self.theme.font.size);
+        let notices = (self.info.is_some() || self.notice.is_some())
+            .then(|| self.status_line(move || self.notice_items()));
         column![
             container(self.welcome_view())
                 .width(Length::Fill)
                 .height(Length::Fill),
-            container(row(notices).spacing(16)).padding([4, 12]),
+            container(column![].push(notices)).padding([4, 12]),
         ]
         .width(Length::Fill)
         .height(Length::Fill)

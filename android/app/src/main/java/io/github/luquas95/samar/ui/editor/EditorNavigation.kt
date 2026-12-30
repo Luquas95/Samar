@@ -37,6 +37,8 @@ fun NavGraphBuilder.editorGraph(navController: NavHostController) {
                     initialLine = route.line,
                     handle = createSavedStateHandle(),
                     lastNotes = PrefsLastNoteStore(app),
+                    startWriting = route.write,
+                    initialCursor = route.cursor,
                 )
             }
 
@@ -94,12 +96,12 @@ fun NavGraphBuilder.editorGraph(navController: NavHostController) {
             remember(navController, route.path) {
                 EditorNavigationActions(
                     back = { navController.popBackStack() },
-                    openNote = { path, line ->
+                    openNote = { path, line, cursor ->
                         // Stejná poznámka už je nahoře (druhá událost téhož klepnutí, odkaz
                         // doručený až po navigaci): podruhé ji do historie Zpět nedávat.
                         val top = navController.currentBackStackEntry
                         val sameOnTop = top != null && top.destination.hasRoute<Route.Editor>() && top.toRoute<Route.Editor>().path == path
-                        if (!sameOnTop) navController.navigate(Route.Editor(path, line))
+                        if (!sameOnTop) navController.navigate(Route.Editor(path, line, cursor = cursor))
                     },
                     openTag = { tag -> navController.navigate(Route.Search(tab = SearchTab.TAGS, tag = tag)) },
                     openLinks = { path -> navController.navigate(Route.Links(path)) },

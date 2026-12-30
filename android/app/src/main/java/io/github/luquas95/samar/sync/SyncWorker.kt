@@ -30,7 +30,9 @@ class SyncWorker(
     override suspend fun doWork(): Result {
         val trigger =
             if (inputData.getBoolean(KEY_MANUAL, false)) SyncTrigger.MANUAL else SyncTrigger.PERIODIC
-        SyncServices.get(applicationContext).runner.run(trigger)
+        val services = SyncServices.get(applicationContext)
+        // Práce mohla zůstat naplánovaná i po vypnutí modulu; pak skončí bez synchronizace.
+        services.module.runIfOn { services.runner.run(trigger) }
         return Result.success()
     }
 
@@ -62,7 +64,7 @@ object SyncScheduler {
 
     /**
      * Naplánuje periodickou synchronizaci podle [config], nebo ji zruší (interval 0 nebo
-     * neúplné nastavení). Volá se po každé změně nastavení.
+     * neúplné nastavení). Stav modulu hlídá [SyncModuleGate], volá se jen přes něj.
      */
     fun apply(context: Context, config: SyncConfig, configured: Boolean) {
         val manager = WorkManager.getInstance(context.applicationContext)
@@ -95,6 +97,12 @@ object SyncScheduler {
     /** Zruší ruční spuštění, které ještě čeká na síť. */
     fun cancelManual(context: Context) {
         WorkManager.getInstance(context.applicationContext).cancelUniqueWork(MANUAL_WORK)
+    }
+
+    /** Zruší periodickou i ruční práci (vypnutý modul Synchronizace). */
+    fun cancelAll(context: Context) {
+        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(PERIODIC_WORK)
+        cancelManual(context)
     }
 
     /** Stav ručního spuštění. */
