@@ -55,7 +55,7 @@ impl ExtensionHost for VaultExtensionHost {
     fn write(&self, path: &str, text: &str) -> Result<(), String> {
         let file = self.vault.resolve_note(path).map_err(|e| e.to_string())?;
         let root = std::fs::canonicalize(self.vault.root()).map_err(samar_core::io_text)?;
-        let outside = || format!("{path}: mimo vault");
+        let outside = || format!("Poznámka {path} by byla mimo vault, zapsat ji nejde.");
         let parent = file.parent().ok_or_else(outside)?;
         // Nejhlubší existující předek musí být ve vaultu (žádný symbolický odkaz ven) ještě
         // před založením složek a celá složka znovu po něm.
@@ -121,6 +121,18 @@ pub(super) fn extension_files(vault: &Vault) -> Vec<(String, PathBuf)> {
     files
 }
 
+/// Kde by soubory rozšíření `names` ve vaultu byly; prázdné, když složku rozšíření nemá.
+pub(super) fn expected_files<'a>(
+    vault: &Vault,
+    names: impl Iterator<Item = &'a str>,
+) -> Vec<PathBuf> {
+    let dir = vault.resolve(EXTENSIONS_FOLDER).ok();
+    let Some(dir) = dir.filter(|dir| dir.is_dir()) else {
+        return Vec::new();
+    };
+    names.map(|name| dir.join(format!("{name}.wasm"))).collect()
+}
+
 /// Otisky souborů všech rozšíření ve vaultu podle názvu.
 pub(super) fn file_hashes(vault: &Vault) -> std::collections::BTreeMap<String, String> {
     extension_files(vault)
@@ -135,7 +147,11 @@ pub(super) fn file_hash(vault: &Vault, name: &str) -> Result<String, String> {
         .into_iter()
         .find(|(own, _)| own == name)
         .map(|(_, file)| file)
-        .ok_or_else(|| format!("soubor {name}.wasm v otevřeném vaultu není."))?;
+        .ok_or_else(|| {
+            format!(
+                "soubor {name}.wasm v otevřeném vaultu není, nahraj ho do složky .samar/extensions."
+            )
+        })?;
     let bytes = std::fs::read(file).map_err(samar_core::io_text)?;
     Ok(sha256_hex(&bytes))
 }
@@ -158,12 +174,18 @@ impl Samar {
                     Ok(mut host) => {
                         for (name, file) in files {
                             let Ok(bytes) = std::fs::read(&file) else {
-                                warnings.push(format!("Rozšíření {name} nejde přečíst."));
+                                warnings.push(samar_script::unreadable_file(&name));
                                 continue;
                             };
                             let hash = sha256_hex(&bytes);
                             let (enabled, permissions, found) = workspace.extension(&name, &hash);
                             warnings.extend(found);
+                            // V otevřeném Nastavení totéž nese položka i karta rozšíření.
+                            if self.settings.is_none() {
+                                warnings.extend(
+                                    workspace.extension_rights_warnings(&name, permissions),
+                                );
+                            }
                             if !enabled {
                                 continue;
                             }
@@ -268,7 +290,7 @@ mod tests {
         );
         let notice = app.notice.clone().unwrap_or_default();
         assert!(
-            notice.contains("vaultu se nepoužijí") && notice.contains("sha256 = "),
+            notice.contains("vaultu se nepoužijí") && notice.contains("ještě není schválený"),
             "{notice}"
         );
         app.open_note("a.md");
@@ -290,7 +312,7 @@ mod tests {
         let _ = changed.update(Message::Noop);
         assert!(
             output(&changed)[0].contains(
-                "Soubor rozšíření se od schválení změnil. Schval ho znovu v Nastavení → Rozšíření."
+                "Soubor rozšíření se od schválení změnil. Schval ho znovu v Nastavení → Bloky a skripty → Rozšíření."
             ),
             "{:?}",
             output(&changed)

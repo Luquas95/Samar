@@ -20,7 +20,7 @@ pub use block::{
 pub use blocks::{STATIC_BLOCKS, static_nodes};
 pub use declarative::{CompileError, DECLARATIVE, MAP_LANGUAGE, compile};
 #[cfg(feature = "wasm")]
-pub use wasm::{ExtensionHost, Extensions, PageData, Permissions, Unapproved};
+pub use wasm::{ExtensionHost, Extensions, PageData, Permissions, Unapproved, unreadable_file};
 
 use rquickjs::{CatchResultExt, Coerced, Context, Ctx, IntoJs, Object, Runtime};
 

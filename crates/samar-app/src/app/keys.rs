@@ -598,6 +598,7 @@ pub(super) fn window_event(event: Event, status: Status, _window: window::Id) ->
         }
         Event::Touch(touch::Event::FingerLost { .. }) => Some(Message::PointerReleased),
         Event::Window(window::Event::Unfocused) => Some(Message::FocusLost),
+        Event::Window(window::Event::Focused) => Some(Message::FocusGained),
         Event::Window(window::Event::Moved(position)) => Some(Message::WindowMoved(position)),
         // Puštění do editoru obstará editor sám (zachytí ho).
         Event::Window(window::Event::FileDropped(path)) if status == Status::Ignored => {

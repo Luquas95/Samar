@@ -204,6 +204,8 @@ pub(crate) enum Message {
     /// Okno ztratilo fokus nebo aplikace odešla do pozadí (Android): rozpracované úpravy
     /// se uloží hned, nečeká se na odpočet autosave (#124).
     FocusLost,
+    /// Okno dostalo fokus: soubory rozšíření mohl mezitím změnit jiný program.
+    FocusGained,
     VaultEvents(Vec<VaultEvent>),
     /// Zpráva z indexu běžícího na pozadí.
     Index(IndexEvent),
@@ -1095,6 +1097,8 @@ impl Samar {
             let (global, vault) = workspace.config_files();
             let mut files = vec![vault];
             files.extend(global.map(ToOwned::to_owned));
+            // Otevřené Nastavení ukazuje, jestli je soubor rozšíření pořád ten schválený.
+            files.extend(self.shown_extension_files());
             subscriptions.push(Subscription::run_with(files, watch_config));
         }
         // Informační hláška a potvrzení kopírování zmizí samy (UX-23).
@@ -1560,6 +1564,8 @@ impl Samar {
                         self.decline_plain_password(path);
                     } else if let Prompt::PlainOption { key, .. } = prompt {
                         self.answer_secret_option(key, PlainAnswer::Drop);
+                    } else if matches!(prompt, Prompt::ApproveExtension(_)) {
+                        self.refresh_hashes();
                     }
                     // Pod dialogem může být Nastavení (vypnutí modulu): klávesy pak patří jemu.
                     // Dialog otevřený ze stromu (F2, Delete) vrací klávesnici stromu.
@@ -1870,6 +1876,12 @@ impl Samar {
                     .is_some_and(|ws| ws.is_dirty(&self.editor) && ws.can_autosave());
                 if dirty || self.autosave.is_pending() {
                     self.save();
+                }
+            }
+            Message::FocusGained => {
+                if self.refresh_hashes() {
+                    self.check_ring();
+                    return self.settings_effects();
                 }
             }
             Message::LintNote => self.lint_note_command(),

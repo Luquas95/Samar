@@ -4290,7 +4290,9 @@ fn approving_an_extension_asks_and_is_operated_by_the_keyboard() {
     live.tab_to(&mut app, &approve);
     live.named(&mut app, Named::Enter);
     assert!(shows(&app, "Schválit soubor rozšíření „slova“?"));
-    assert!(shows(&app, "Začne platit: čtení poznámek, přístup k síti"));
+    for line in ["Začne platit:", "• Čtení poznámek", "• Přístup k síti"] {
+        assert!(shows(&app, line), "{line}");
+    }
     assert!(shows(&app, "Zobrazit celé otisky"));
     // Enter dotaz zruší a klávesnice se vrátí na odkaz.
     live.named(&mut app, Named::Enter);
@@ -4306,6 +4308,39 @@ fn approving_an_extension_asks_and_is_operated_by_the_keyboard() {
     live.named(&mut app, Named::Enter);
     assert!(app.prompt.is_none());
     assert!(written(&global).contains("sha256 = "));
+    assert!(shows(&app, "Soubor rozšíření slova je schválený."));
+
+    // Sbalená karta řekne, že něco čeká, rozbalená to ukáže u položky a odmítnutí jen jednou.
+    fs::write(dir.path().join(".samar/extensions/slova.wasm"), "jiný").unwrap();
+    let _ = app.update(Message::FocusGained);
+    let waits = "1 rozšíření čeká na schválení";
+    assert!(!shows(&app, waits));
+    let expand = Message::Settings(SettingsMessage::Expand(super::modules::EXTENSIONS));
+    let _ = app.update(expand.clone());
+    assert!(shows(&app, waits));
+    let _ = app.update(expand);
+    assert!(shows(&app, "Schválit novou verzi"));
+    // Odkaz nese otisk, který stránka ukazovala; soubor je už jiný.
+    let approve = ListMessage::Approve {
+        name: "slova".to_owned(),
+        hash: "0".repeat(64),
+    };
+    let _ = app.update(Message::Settings(SettingsMessage::List(
+        "extensions",
+        approve,
+    )));
+    assert!(app.prompt.is_none());
+    let refused = "Soubor se mezitím změnil, zkontroluj ho a schval znovu.";
+    let count = std::sync::Arc::new(std::sync::Mutex::new(0));
+    let seen = std::sync::Arc::clone(&count);
+    let mut ui = Simulator::with_size(Settings::default(), WINDOW, app.view());
+    let _ = ui.find(move |candidate: Candidate<'_>| -> Option<Point> {
+        if matches!(candidate, Candidate::Text { content, .. } if content == refused) {
+            *seen.lock().unwrap() += 1;
+        }
+        None
+    });
+    assert_eq!(*count.lock().unwrap(), 1);
 }
 
 /// Zapne modul a otevře v Nastavení místo s volbou `key`.

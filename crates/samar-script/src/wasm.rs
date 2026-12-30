@@ -90,15 +90,19 @@ impl State {
         });
         if let Some(waiting) = waiting {
             return if waiting.changed {
-                "Soubor rozšíření se od schválení změnil. Schval ho znovu v Nastavení → Rozšíření."
+                "Soubor rozšíření se od schválení změnil. Schval ho znovu v Nastavení → Bloky a skripty → Rozšíření."
             } else {
-                "Soubor rozšíření ještě není schválený. Schval ho v Nastavení → Rozšíření."
+                "Soubor rozšíření ještě není schválený. Schval ho v Nastavení → Bloky a skripty → Rozšíření."
             }
             .to_owned();
         }
+        let action = match what {
+            "read" => "číst poznámky",
+            _ => "měnit poznámky",
+        };
         format!(
-            "rozšíření {} nemá oprávnění {what} ([extensions.{}] {what} = true)",
-            self.name, self.name
+            "Rozšíření {} nesmí {action}. Povolíš to v Nastavení → Bloky a skripty → Rozšíření.",
+            self.name
         )
     }
 }
@@ -130,7 +134,7 @@ impl host::Host for State {
         }
         self.host
             .read(&path)
-            .ok_or_else(|| format!("poznámka {path} neexistuje"))
+            .ok_or_else(|| format!("Poznámka {path} neexistuje. Zkontroluj její cestu v bloku."))
     }
 
     fn write_note(&mut self, path: String, text: String) -> Result<(), String> {
@@ -149,6 +153,42 @@ impl host::Host for State {
             .collect();
         eprintln!("rozšíření {}: {clean}", self.name);
     }
+}
+
+/// Technickou příčinu zapíše do logu a vrátí `text`, který uživateli řekne, co s tím.
+fn failure(name: &str, detail: &dyn std::fmt::Display, text: String) -> String {
+    eprintln!("rozšíření {name}: {detail}");
+    text
+}
+
+/// Soubor rozšíření nejde přečíst.
+pub fn unreadable_file(name: &str) -> String {
+    format!("Soubor {name}.wasm nejde přečíst. Zkontroluj, jestli k němu máš přístup.")
+}
+
+/// Rozšíření je v pořádku komponenta, ale s touhle verzí aplikace nejde spustit.
+fn incompatible(name: &str) -> String {
+    format!(
+        "Rozšíření {name} nejde spustit, nejspíš je pro jinou verzi Samaru. Zkus jeho jiné vydání."
+    )
+}
+
+/// Rozšíření při běhu spadlo.
+fn crashed(name: &str) -> String {
+    format!(
+        "Rozšíření {name} při běhu selhalo. Zkontroluj zápis bloku, nebo zkus jiné vydání rozšíření."
+    )
+}
+
+/// Rozšíření vrátilo něco, co vykreslit nejde.
+fn unreadable(name: &str) -> String {
+    format!("Rozšíření {name} vrátilo výstup, kterému Samar nerozumí. Zkus jeho jiné vydání.")
+}
+
+/// Běh rozšíření v aplikaci nejde připravit.
+fn no_engine(detail: &dyn std::fmt::Display) -> String {
+    eprintln!("rozšíření: {detail}");
+    "Rozšíření teď nejdou spustit. Zkontroluj místo na disku a spusť Samar znovu.".to_owned()
 }
 
 /// Načtené rozšíření.
@@ -204,19 +244,19 @@ impl Extensions {
         if let Some(dir) = cache_dir {
             let mut cache = CacheConfig::new();
             cache.with_directory(dir);
-            let cache = Cache::new(cache).map_err(|e| format!("cache rozšíření: {e}"))?;
+            let cache = Cache::new(cache).map_err(|e| no_engine(&e))?;
             config.cache(Some(cache));
         }
-        let engine = Engine::new(&config).map_err(|e| e.to_string())?;
+        let engine = Engine::new(&config).map_err(|e| no_engine(&e))?;
         let mut linker = Linker::new(&engine);
         // Nový Rust (std pro wasm32-wasip2) volá `wasi:cli/exit.exit-with-code`; od WASI 0.2.12
         // (wasmtime-wasi 4x) je stabilní a linkuje se vždy, bez zvláštní volby.
-        wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| e.to_string())?;
+        wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| no_engine(&e))?;
         Extension::add_to_linker::<State, wasmtime::component::HasSelf<State>>(
             &mut linker,
             |state| state,
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| no_engine(&e))?;
         Ok(Self {
             engine,
             linker,
@@ -265,7 +305,7 @@ impl Extensions {
         file: &Path,
         permissions: Permissions,
     ) -> Result<(), String> {
-        let bytes = std::fs::read(file).map_err(|e| format!("rozšíření {name}: {e}"))?;
+        let bytes = std::fs::read(file).map_err(|e| failure(name, &e, unreadable_file(name)))?;
         self.load_bytes(name, &bytes, permissions)
     }
 
@@ -277,15 +317,17 @@ impl Extensions {
         bytes: &[u8],
         permissions: Permissions,
     ) -> Result<(), String> {
-        let component = Component::from_binary(&self.engine, bytes)
-            .map_err(|e| format!("rozšíření {name}: {e}"))?;
+        let component = Component::from_binary(&self.engine, bytes).map_err(|e| {
+            let text = format!("Soubor {name}.wasm je poškozený nebo to není rozšíření.");
+            failure(name, &format_args!("{e:#}"), text)
+        })?;
         let mut store = self.store(name, permissions, Arc::new(NoVault));
         let instance = Extension::instantiate(&mut store, &component, &self.linker)
-            .map_err(|e| format!("rozšíření {name}: {e:#}"))?;
+            .map_err(|e| failure(name, &format_args!("{e:#}"), incompatible(name)))?;
         let languages = instance
             .samar_api_blocks()
             .call_languages(&mut store)
-            .map_err(|e| format!("rozšíření {name}: {e:#}"))?;
+            .map_err(|e| failure(name, &format_args!("{e:#}"), incompatible(name)))?;
         self.loaded.retain(|l| l.name != name);
         self.loaded.push(Loaded {
             name: name.to_owned(),
@@ -315,27 +357,30 @@ impl Extensions {
             .loaded
             .iter()
             .find(|l| l.languages.iter().any(|x| x == language))
-            .ok_or_else(|| format!("žádné rozšíření neumí blok {language}"))?;
-        let mut store = self.store(&loaded.name, loaded.permissions, host);
+            .ok_or_else(|| format!("Blok {language} neumí žádné zapnuté rozšíření."))?;
+        let name = loaded.name.as_str();
+        let mut store = self.store(name, loaded.permissions, host);
         let instance = Extension::instantiate(&mut store, &loaded.component, &self.linker)
-            .map_err(|e| format!("rozšíření {}: {e:#}", loaded.name))?;
+            .map_err(|e| failure(name, &format_args!("{e:#}"), incompatible(name)))?;
         let json = instance
             .samar_api_blocks()
             .call_render(&mut store, language, source, note)
             .map_err(|e| {
-                if store.get_fuel().is_ok_and(|fuel| fuel == 0) {
-                    format!("rozšíření {} běželo příliš dlouho", loaded.name)
+                let text = if store.get_fuel().is_ok_and(|fuel| fuel == 0) {
+                    format!("Rozšíření {name} běželo příliš dlouho. Zkus blok zmenšit.")
                 } else {
-                    format!("rozšíření {}: {e:#}", loaded.name)
-                }
+                    crashed(name)
+                };
+                failure(name, &format_args!("{e:#}"), text)
             })??;
         let nodes: Vec<serde_json::Value> = serde_json::from_str(&json)
-            .map_err(|e| format!("rozšíření {}: JSON: {e}", loaded.name))?;
+            .map_err(|e| failure(name, &format_args!("JSON: {e}"), unreadable(name)))?;
         nodes
             .into_iter()
             .map(|node| {
-                serde_json::from_value(node.clone())
-                    .map_err(|e| format!("rozšíření {}: neznámý uzel {node}: {e}", loaded.name))
+                serde_json::from_value(node.clone()).map_err(|e| {
+                    failure(name, &format_args!("neznámý uzel: {e}"), unreadable(name))
+                })
             })
             .collect()
     }
@@ -404,6 +449,19 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_file_is_reported_in_plain_words() {
+        let mut extensions = Extensions::new(None).unwrap();
+        for bytes in [&b"soubor"[..], b"", b"\0asm\x01\0\0\0"] {
+            assert_eq!(
+                extensions
+                    .load_bytes("prehled", bytes, Permissions::default())
+                    .unwrap_err(),
+                "Soubor prehled.wasm je poškozený nebo to není rozšíření."
+            );
+        }
+    }
+
+    #[test]
     fn without_permission_reading_is_refused() {
         let mut extensions = Extensions::new(None).unwrap();
         extensions
@@ -412,12 +470,15 @@ mod tests {
         let error = extensions
             .render("slova", "", "a.md", Arc::new(TestVault::default()))
             .unwrap_err();
-        assert!(error.contains("nemá oprávnění read"), "{error}");
+        assert_eq!(
+            error,
+            "Rozšíření slova nesmí číst poznámky. Povolíš to v Nastavení → Bloky a skripty → Rozšíření."
+        );
         // Povolené, ale soubor není ten schválený: hlásí se skutečná příčina.
         for (read, changed, expected) in [
             (true, true, "se od schválení změnil"),
             (true, false, "ještě není schválený"),
-            (false, true, "nemá oprávnění read"),
+            (false, true, "nesmí číst poznámky"),
         ] {
             let permissions = Permissions {
                 unapproved: Some(Unapproved {

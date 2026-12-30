@@ -767,9 +767,22 @@ impl Samar {
                 ));
             }
             Prompt::ApproveExtension(request) => {
-                body = body.push(self.label(request.title(), colors.heading));
-                for line in request.lines() {
-                    body = body.push(self.label(line, colors.fg));
+                let strong = |line: String, weight| {
+                    let mut font = self.ui_font.font;
+                    font.weight = weight;
+                    text(line)
+                        .font(font)
+                        .size(self.theme.font.size)
+                        .color(style::color(colors.heading))
+                };
+                body = body.push(strong(request.title(), iced::font::Weight::Bold));
+                let mut grants = column![].spacing(3);
+                for line in request.grants() {
+                    grants = grants.push(strong(line, iced::font::Weight::Medium));
+                }
+                body = body.push(grants);
+                for line in request.details() {
+                    body = body.push(self.label(line, colors.muted));
                 }
                 body = body.push(self.approve_hash_link(request));
                 body = body.push(self.label(request.warning(), colors.warning));

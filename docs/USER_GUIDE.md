@@ -328,19 +328,24 @@ read = true
 sha256 = "…"        # otisk souboru; bez shody se oprávnění nepoužijí
 ```
 
-Bez oprávnění rozšíření běží, ale k poznámkám nesmí. Když se soubor od schválení změní, oprávnění
-přestanou platit: blok to napíše a položka v Nastavení ukáže „otisk nesouhlasí“ i to, která
-oprávnění teď neplatí. Stejně ukáže soubor, který nikdo neschválil nebo který ve vaultu chybí.
+Bez oprávnění rozšíření běží, ale k poznámkám nesmí; blok pak napíše, co mu chybí a kde to povolit.
+Když se soubor od schválení změní, oprávnění přestanou platit: blok to napíše a položka v Nastavení
+ukáže „otisk nesouhlasí“ i to, která oprávnění teď neplatí. Stejně ukáže soubor, který nikdo
+neschválil nebo který ve vaultu chybí. Sbalená karta modulu pak píše, kolik rozšíření čeká na
+schválení. Změnu souboru na disku otevřené Nastavení pozná samo.
 
 „Schválit novou verzi“ (u nového souboru „Schválit soubor“) se nejdřív zeptá. Dotaz vypíše název
-rozšíření, cestu souboru ve vaultu, oprávnění, která začnou platit, a dosavadní i nový otisk;
-„Zobrazit celé otisky“ je ukáže bez zkrácení. `Enter` a `Esc` dotaz zruší. Teprve „Schválit“ zapíše
-nový otisk do společného nastavení. Když se soubor nebo oprávnění mezitím změní, nezapíše se nic a
-Nastavení tě vyzve ke kontrole. Schválit jde jen soubor otevřeného vaultu.
+rozšíření, oprávnění, která začnou platit (Čtení poznámek, Změna poznámek, Přístup k síti), cestu
+souboru ve vaultu a dosavadní i nový otisk; „Zobrazit celé otisky“ je ukáže bez zkrácení. `Enter`
+a `Esc` dotaz zruší. Teprve „Schválit“ zapíše nový otisk do společného nastavení a Nastavení to dole
+potvrdí. Když se soubor nebo oprávnění mezitím změní, nezapíše se nic a položka tě vyzve ke kontrole.
+Schválit jde jen soubor otevřeného vaultu.
 
 Vault smí rozšíření jen vypnout. Oprávnění, otisk ani zapnutí z jeho `config.toml` neplatí a schválit
-je nejde: rozšíření vypnuté ve společném nastavení vault nezapne. Odkaz „Oprávnění rozšíření se
-nastavují ve společném nastavení“ u takové položky přepne „Platí pro“ na Všechny vaulty.
+je nejde. Rozšíření vypnuté ve společném nastavení vault nezapne: přepínač „Zapnuté“ je u něj
+zamčený a souhrn píše, která oprávnění budou platit po zapnutí. Odkaz „Oprávnění rozšíření se
+nastavují ve společném nastavení“ u položky s oprávněními ve vaultu přepne „Platí pro“ na Všechny
+vaulty a rozbalí tam stejné rozšíření; když tam není, předvyplní novou položku s vypnutými oprávněními.
 
 ## Pohledy
 
@@ -587,15 +592,15 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   | Vlastní stavy úkolů | modul Úkoly | Znak (každý jen jednou; vestavěný stav jde přebít), Název, Druh, Po odškrtnutí změnit na |
   | Šablona podle složky | modul Šablony | Složka, Vzor cesty (stačí jedno), Šablona |
   | Tlačítka lišty poznámky | modul Lišta poznámky | Název tlačítka, Po kliknutí (příkaz, vložit text, otevřít), Jen ve složce |
-  | Oprávnění rozšíření | modul Rozšíření | Rozšíření, Zapnuté, Čtení, Zápis, Přístup k síti, Otisk souboru |
+  | Oprávnění rozšíření | modul Rozšíření | Rozšíření, Zapnuté, Čtení poznámek, Změna poznámek, Přístup k síti, Otisk souboru |
 
   Klik na položku ji rozbalí, „Přidat položku“ založí novou. „Odebrat“ jde vrátit odkazem „Zpět“
   v hlášce dole. Pořadí mění „Nahoru“ a „Dolů“ nebo `Alt+↑` a `Alt+↓` (u pravidel platí první, které
   poznámce odpovídá); oprávnění rozšíření pořadí nemají. „Vrátit výchozí“ odebere celý seznam a
   nejdřív se zeptá. Seznam ze společného nastavení se při první změně ve vaultu zkopíruje do vaultu
   a dál platí vaultu vlastní; „Použít společné“ ho odebere. Oprávnění rozšíření jdou zapnout jen
-  s „Platí pro: Všechny vaulty“ a potřebují otisk souboru (doplní ho odkaz pod polem, nejdřív se
-  zeptá), vault smí rozšíření jen vypnout. Odebrané oprávnění vrátí „Zpět“ taky jen tam.
+  s „Platí pro: Všechny vaulty“ a potřebují otisk souboru (doplní ho odkaz „Schválit soubor“
+  pod polem, nejdřív se zeptá), vault smí rozšíření jen vypnout. Odebrané oprávnění vrátí „Zpět“ taky jen tam.
   Pod seznamem je **Pokročilé: upravit jako TOML** pro ruční zápis. Komentáře a klíče, které
   formulář nezná, v souboru zůstanou; taková položka má štítek „upraveno ručně“. Dokud je rozepsaný
   text, nejdou měnit položky, a naopak.

@@ -1253,7 +1253,7 @@ impl Samar {
     ) -> iced::widget::Row<'a, Message> {
         let height = (style::small_size(self.theme.font.size) * 1.3).ceil();
         row![]
-            .push(origin.map(|origin| self.small(origin.to_owned(), self.theme.colors.accent)))
+            .push(origin.map(|origin| self.small(origin.to_owned(), self.theme.colors.muted)))
             .push(reset)
             .push(Space::new().height(height))
             .spacing(10)
@@ -1978,6 +1978,10 @@ impl Samar {
                 size.round(),
             )
         });
+        // Rozbalená karta to píše u položek.
+        let waiting = (on && !expanded && id == modules::EXTENSIONS)
+            .then(|| self.waiting_extensions())
+            .flatten();
         let info = row![
             self.module_badge(manifest.group, on, window.focus == Some(id)),
             column![
@@ -1987,6 +1991,7 @@ impl Samar {
                     .color(style::color(if on { c.heading } else { c.muted })),
                 self.small(sentence.to_owned(), c.muted),
             ]
+            .push(waiting.map(|waiting| self.small(waiting, c.warning)))
             .spacing(3)
             .width(Length::Fill),
         ]
@@ -2051,9 +2056,14 @@ impl Samar {
         let toggle = Some(msg(SettingsMessage::Module(id, !on)));
         line = line.push(self.stop(stop_id("switch", id), self.with_tip(switch, tip), toggle));
         let origin = self.module_origin(window, id, manifest.default_enabled);
+        // Seznam se stejným klíčem jako modul (rozšíření) ukazuje v rozbalené kartě chybu sám.
+        let listed = !found
+            && BLOCKS.iter().any(|block| block.key == id)
+            && self.module_open(window, id, &[]);
         let error = window
             .errors
             .get(id)
+            .filter(|_| !listed)
             .map(|error| self.status_text(error, true));
         let item = column![line, origin].push(error).spacing(6);
         self.card_line(item, window.focus == Some(id), 12.0)

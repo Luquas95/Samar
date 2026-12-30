@@ -406,15 +406,20 @@ impl Workspace {
     /// Nastavení Wasm rozšíření `name` se souborem s otiskem `sha256`: zda se má načíst
     /// (vault ho smí vypnout) a oprávnění. Oprávnění platí jen z globálního `config.toml`
     /// uživatele a jen pro soubor se stejným `sha256`, aby si cizí vault nemohl povolit čtení,
-    /// zápis ani síť sám. Vrací i varování.
+    /// zápis ani síť sám. Vrací i varování k chybnému zápisu; co je s oprávněními, řekne
+    /// [`Self::extension_rights_warnings`].
     pub fn extension(
         &self,
         name: &str,
         sha256: &str,
     ) -> (bool, samar_script::Permissions, Vec<String>) {
-        let mut warnings = Vec::new();
         let (_, warning) = self.config.extension(name);
-        warnings.extend(warning);
+        let warnings = warning.map(|detail| {
+            eprintln!("{detail}");
+            format!(
+                "Rozšíření {name}: v config.toml má chybnou hodnotu. Oprav ji v Nastavení → Bloky a skripty → Rozšíření."
+            )
+        });
         let grant = |table: &toml::Table| -> Option<toml::Table> {
             table
                 .get("extensions")?
@@ -439,11 +444,6 @@ impl Workspace {
                 .iter()
                 .any(|key| flag(table, key))
         };
-        if grant(&self.layers.vault).is_some_and(|t| asks(&t)) {
-            warnings.push(format!(
-                "Rozšíření {name}: oprávnění ve config.toml vaultu se nepoužijí, patří do globálního nastavení."
-            ));
-        }
         let mut permissions = samar_script::Permissions::default();
         if let Some(table) = grant(&self.layers.global).filter(asks) {
             let pinned = table.get("sha256").and_then(toml::Value::as_str);
@@ -461,18 +461,38 @@ impl Workspace {
                     write: flag(&table, "write"),
                     changed,
                 });
-                warnings.push(if changed {
-                    format!(
-                        "Rozšíření {name}: soubor se od schválení změnil, oprávnění neplatí. Schval ho znovu v Nastavení → Rozšíření."
-                    )
-                } else {
-                    format!(
-                        "Rozšíření {name}: oprávnění platí jen pro schválený soubor. Schval ho v Nastavení → Rozšíření, nebo doplň do globálního [extensions.{name}] sha256 = \"{sha256}\"."
-                    )
-                });
             }
         }
-        (enabled, permissions, warnings)
+        (enabled, permissions, warnings.into_iter().collect())
+    }
+
+    /// Která oprávnění rozšíření `name` neplatí a proč: zapsaná ve vaultu, nebo čekající na
+    /// schválení souboru (`permissions` z [`Self::extension`]).
+    pub fn extension_rights_warnings(
+        &self,
+        name: &str,
+        permissions: samar_script::Permissions,
+    ) -> Vec<String> {
+        let own = self.layers.vault.get("extensions");
+        let own = own.and_then(|list| list.get(name));
+        let asks = ["read", "write", "network"].iter().any(|key| {
+            let flag = own.and_then(|own| own.get(*key));
+            flag.and_then(toml::Value::as_bool) == Some(true)
+        });
+        let vault = asks.then(|| {
+            format!(
+                "Rozšíření {name}: oprávnění v config.toml vaultu se nepoužijí, nastavují se ve společném nastavení."
+            )
+        });
+        let waiting = permissions.unapproved.map(|waiting| {
+            let what = if waiting.changed {
+                "soubor se od schválení změnil, oprávnění neplatí. Schval ho znovu"
+            } else {
+                "soubor ještě není schválený, oprávnění neplatí. Schval ho"
+            };
+            format!("Rozšíření {name}: {what} v Nastavení → Bloky a skripty → Rozšíření.")
+        });
+        vault.into_iter().chain(waiting).collect()
     }
 
     /// Nastavení linteru (`[linter]`).

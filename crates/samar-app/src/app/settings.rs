@@ -2445,6 +2445,9 @@ impl Samar {
                 let expanded = &mut self.settings_memory.expanded;
                 if !expanded.remove(id) {
                     expanded.insert(id);
+                    if id == EXTENSIONS {
+                        self.refresh_hashes();
+                    }
                 }
             }
             SettingsMessage::Menu(open) => window.menu_open = open,
@@ -2827,6 +2830,7 @@ impl Samar {
             window.block_base.clear();
             for list in window.lists.values_mut() {
                 list.form = None;
+                list.refused = None;
             }
         }
         self.load_blocks();
