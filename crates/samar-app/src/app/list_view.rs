@@ -443,20 +443,21 @@ impl Samar {
         let drop = (!written.is_empty()).then(|| {
             self.stop_link(
                 stop_id("drop-rights", block),
-                "Odebrat z vaultu",
+                "Odebrat zapsaná oprávnění",
                 true,
                 msg(block, ListMessage::DropRights),
                 "Odebrat zapsaná oprávnění a otisk z config.toml vaultu; hláška dole je umí vrátit"
                     .to_owned(),
             )
         });
-        let text = if written.is_empty() {
-            SHARED_RIGHTS.to_owned()
-        } else {
-            format!("Zapsáno ve vaultu, neplatí: {written}")
-        };
         let shared = (!linked && !name.is_empty())
             .then(|| self.open_shared(stop_id("shared-rights", block), block, name));
+        // Vedle odkazu do společného nastavení stačí říct, čeho se týká.
+        let text = match (written.is_empty(), shared.is_some()) {
+            (true, true) => "Oprávnění:".to_owned(),
+            (true, false) => SHARED_RIGHTS.to_owned(),
+            (false, _) => format!("Zapsáno ve vaultu, neplatí: {written}"),
+        };
         row![self.small(text, self.theme.colors.muted)]
             .push(drop)
             .push(shared)

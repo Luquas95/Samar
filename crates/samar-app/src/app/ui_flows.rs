@@ -4453,8 +4453,8 @@ fn an_open_vault_item_shows_rights_in_one_line() {
     live.tab_to(&mut app, &stop_id("drop-rights", "extensions"));
     live.named(&mut app, Named::Enter);
     assert_eq!(config_of(&dir), "[extensions.slova]\nenabled = false\n");
-    assert!(shows(&app, "Oprávnění se nastavují ve společném nastavení"));
-    assert!(!shows(&app, "Odebrat z vaultu"));
+    assert!(shows(&app, "Oprávnění:"));
+    assert!(!shows(&app, "Odebrat zapsaná oprávnění"));
     assert_eq!(count_texts(&app, link), 1);
 }
 
@@ -4483,7 +4483,7 @@ fn a_notice_fits_the_status_bar_at_common_widths() {
     let mut app = app();
     // Otevření poznámky po startu hlášku nechá, pozdější klik na poznámku ji zavře.
     let _ = app.open_from_argument(&dir.path().join("a.md"));
-    let whole = "3 rozšíření potřebují pozornost (Nastavení → Rozšíření)";
+    let whole = "3 rozšíření potřebují pozornost (Nastavení → Bloky a skripty)";
     assert_eq!(app.notice.as_deref(), Some(whole));
     // Začátek hlášky `start` ve stavovém řádku: text a jestli je celý v bublině.
     let shown = |app: &Samar, width: f32, start: &'static str| -> (String, bool) {
@@ -4515,7 +4515,7 @@ fn a_notice_fits_the_status_bar_at_common_widths() {
     for width in [1100.0, 1280.0] {
         assert_eq!(shown(&app, width, start), (whole.to_owned(), true));
     }
-    let single = "Rozšíření slova se změnilo, schval novou verzi (Nastavení → Rozšíření)";
+    let single = "Rozšíření slova se změnilo, schval novou verzi (Nastavení → Bloky a skripty)";
     app.notice = Some(single.to_owned());
     let (text, tipped) = shown(&app, 1280.0, "Rozšíření slova");
     assert!(tipped && text == single, "{text}");

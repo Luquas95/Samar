@@ -352,7 +352,7 @@ Vault smí rozšíření jen vypnout. Oprávnění, otisk ani zapnutí z jeho `c
 je nejde. Rozšíření vypnuté ve společném nastavení vault nezapne: přepínač „Zapnuté“ je u něj
 zamčený a souhrn píše, která oprávnění budou platit po zapnutí. Položka s oprávněními ve vaultu má
 pod souhrnem poznámku „Oprávnění zapsaná ve vaultu se nepoužijí.“ Rozbalená místo ní vyjmenuje, co je
-ve vaultu zapsané, a „Odebrat z vaultu“ tato oprávnění i s otiskem z jeho `config.toml` smaže (ostatní
+ve vaultu zapsané, a „Odebrat zapsaná oprávnění“ tato oprávnění i s otiskem z jeho `config.toml` smaže (ostatní
 volby položky zůstanou, „Zpět“ v hlášce je vrátí). Odkaz „Otevřít ve společném nastavení“ přepne
 „Platí pro“ na Všechny vaulty a rozbalí tam stejné rozšíření; když tam není, předvyplní novou položku
 s vypnutými oprávněními.

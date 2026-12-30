@@ -402,7 +402,9 @@ pub(super) fn visible(field: &Field, form: &ItemForm, shared: bool) -> bool {
 /// Zapnutá oprávnění jejich názvy, jak stojí uvnitř věty; prázdné = žádné.
 pub(super) fn written_rights(values: &Values) -> String {
     let on = RIGHT_NAMES.iter().zip(rights(values)).filter(|(_, on)| *on);
+    let hash = (!value(values, HASH).trim().is_empty()).then(|| "otisk souboru".to_owned());
     on.map(|(name, _)| name.to_lowercase())
+        .chain(hash)
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -2879,7 +2881,10 @@ mod tests {
             .collect();
         assert_eq!(shown, [TITLE, "enabled"]);
         let written = |page: &Page| written_rights(&page.form(WASM).values);
-        assert_eq!(written(&page), "čtení poznámek, změna poznámek");
+        assert_eq!(
+            written(&page),
+            "čtení poznámek, změna poznámek, otisk souboru"
+        );
 
         page.send(WASM, ListMessage::DropRights);
         let rest = "[extensions.slova]\nenabled = false # jen tady\n";
@@ -2891,7 +2896,10 @@ mod tests {
         page.pick(WASM, "enabled", "true");
         let _ = page.app.update(Message::UndoListItem);
         assert!(is_on(&page.form(WASM).values, "enabled"));
-        assert_eq!(written(&page), "čtení poznámek, změna poznámek");
+        assert_eq!(
+            written(&page),
+            "čtení poznámek, změna poznámek, otisk souboru"
+        );
         assert!(page.vault().contains(&hash));
 
         // Nezbude nic: zmizí celá položka a vrátí se celá.

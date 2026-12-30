@@ -64,6 +64,8 @@ const NAV_SCROLL: f32 = 10.0;
 const NAV_EDGES: f32 = 2.0 * NAV_PAD + 2.0 * 8.0 + 2.0;
 /// Vodorovný okraj stránky.
 const PAD_X: f32 = 28.0;
+/// Výška místa pro hlášku pod stránkou: oddělovač, okraje a řádek s křížkem.
+const STATUS_ROOM: f32 = 49.0;
 /// Vodorovný okraj řádku v kartě.
 const CARD_PAD: f32 = 16.0;
 /// Část vodorovného okraje, kterou má řádek karty sám ([`Samar::card_line`]): zvýraznění řádku
@@ -335,9 +337,12 @@ impl Samar {
         window: &'a SettingsWindow,
         page: Element<'a, Message>,
     ) -> Element<'a, Message> {
-        // Obal je tu vždy, ať obsah při změně hlášky neztratí posun a klávesnici.
-        column![container(page).height(Length::Fill)]
+        // Obal je tu vždy, ať obsah při změně hlášky neztratí posun a klávesnici. Místo pro
+        // jednu hlášku je pod ním stále, ať obsah při jejím zmizení neposkočí pod myší.
+        let status = row![Space::new().height(STATUS_ROOM)]
             .push(self.settings_status(window))
+            .align_y(Alignment::End);
+        column![container(page).height(Length::Fill), status]
             .height(Length::Fill)
             .into()
     }
