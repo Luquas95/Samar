@@ -920,4 +920,51 @@ mod tests {
         let ok = CalDav::new("https://server.example/dav/ukoly", "user", "heslo", false).unwrap();
         assert_eq!(ok.id(), "https://server.example/dav/ukoly/");
     }
+
+    /// Zkouška proti skutečnému serveru CalDAV. Adresa serveru nebo účtu, uživatel a heslo se
+    /// berou z proměnných `SAMAR_CALDAV_URL`, `SAMAR_CALDAV_USER` a `SAMAR_CALDAV_PASSWORD`;
+    /// položku, kterou založí, po sobě smaže.
+    #[test]
+    #[ignore = "potřebuje skutečný server CalDAV v proměnných SAMAR_CALDAV_*"]
+    fn talks_to_a_real_server() {
+        let var = |name: &str| std::env::var(name).unwrap();
+        let (url, user, password) = (
+            var("SAMAR_CALDAV_URL"),
+            var("SAMAR_CALDAV_USER"),
+            var("SAMAR_CALDAV_PASSWORD"),
+        );
+        let http = url.starts_with("http://");
+        let found = CalDav::discover(&url, &user, &password, http).unwrap();
+        assert!(!found.is_empty());
+        let calendar = CalDav::new(&found[0].url, &user, &password, http).unwrap();
+        assert_eq!(calendar.check(), Check::Ok);
+
+        let first = calendar.changes(None).unwrap();
+        assert!(first.full);
+        let href = calendar.href_for("samar-zkouska-1");
+        let Outcome::Done(etag) = calendar.put(&href, ITEM, Condition::New).unwrap() else {
+            panic!("položka už na serveru je");
+        };
+        assert_eq!(
+            calendar.put(&href, ITEM, Condition::New),
+            Ok(Outcome::Conflict)
+        );
+
+        let listed = calendar.changes(first.token.as_deref()).unwrap();
+        let entry = listed.changed.iter().find(|l| l.href == href).unwrap();
+        let fetched = calendar.fetch(std::slice::from_ref(&href)).unwrap();
+        assert_eq!(fetched.len(), 1);
+        assert_eq!(fetched[0].etag, entry.etag);
+        assert!(fetched[0].data.contains("SUMMARY:A & <B>"));
+        if let Some(etag) = etag {
+            assert_eq!(etag, entry.etag);
+        }
+
+        assert_eq!(calendar.delete(&href, "spatny-etag"), Ok(Outcome::Conflict));
+        assert_eq!(calendar.delete(&href, &entry.etag), Ok(Outcome::Done(None)));
+        if let Some(token) = listed.token {
+            let after = calendar.changes(Some(&token)).unwrap();
+            assert!(after.removed.contains(&href) || after.full);
+        }
+    }
 }
