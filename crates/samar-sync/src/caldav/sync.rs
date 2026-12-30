@@ -32,8 +32,9 @@ pub struct Options<'a> {
     pub toggle: ToggleOptions,
     /// Čas běhu v sekundách od roku 1970 (UTC).
     pub now: u64,
-    /// Uživatel potvrdil hromadné mazání z minulého běhu.
-    pub confirm_deletes: bool,
+    /// Mazání, která uživatel potvrdil: cesty položek z [`Report::held_deletes`] minulého
+    /// běhu. Potvrzení platí jen pro ně; jiná mazání pojistka posoudí znovu.
+    pub confirmed_deletes: &'a [String],
     /// Jen spočítat, co by se stalo; nic nezapsat.
     pub dry_run: bool,
     /// Poznámka (cesta ve vaultu) pro úkol, který vznikl ve službě. Volající ji případně
@@ -48,7 +49,7 @@ impl std::fmt::Debug for Options<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Options")
             .field("now", &self.now)
-            .field("confirm_deletes", &self.confirm_deletes)
+            .field("confirmed_deletes", &self.confirmed_deletes.len())
             .field("dry_run", &self.dry_run)
             .finish_non_exhaustive()
     }
@@ -70,8 +71,8 @@ pub struct Report {
     pub cancelled_local: usize,
     /// Pole změněná na obou stranách.
     pub conflicts: usize,
-    /// Mazání, která čekají na potvrzení.
-    pub held_deletes: usize,
+    /// Mazání, která čekají na potvrzení (cesty položek na serveru).
+    pub held_deletes: Vec<String>,
     /// Co se tentokrát nepodařilo a proč.
     pub errors: Vec<String>,
 }
@@ -198,7 +199,8 @@ impl Scan {
     fn excludes(&self, file: &str) -> bool {
         self.unreadable
             .iter()
-            .any(|u| file == u || (u.ends_with('/') && file.starts_with(u.as_str())))
+            // `/` je kořen vaultu: nepřečetlo se nic.
+            .any(|u| u == "/" || file == u || (u.ends_with('/') && file.starts_with(u.as_str())))
     }
 }
 
@@ -209,11 +211,13 @@ fn scan(
     statuses: &TaskStatuses,
     out: &mut Scan,
 ) {
-    let Ok(entries) = fs::read_dir(dir) else {
+    // Složka, kterou nejde přečíst celou, se bere jako nepřečtená: bez toho by úkoly z ní
+    // vypadaly jako smazané a smazaly by se i ve službě.
+    let listing: Result<Vec<_>, _> = fs::read_dir(dir).and_then(Iterator::collect);
+    let Ok(mut entries) = listing else {
         out.unreadable.push(format!("{prefix}/"));
         return;
     };
-    let mut entries: Vec<_> = entries.flatten().collect();
     entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -515,6 +519,9 @@ pub fn run(root: &Path, calendar: &dyn Calendar, options: &Options<'_>) -> Resul
     let linked: BTreeSet<&str> = state.links.iter().map(|l| l.file.as_str()).collect();
     let mut scanned = Scan::default();
     scan(root, "", &linked, &options.statuses, &mut scanned);
+    if scanned.excludes("") {
+        return Err("Složku vaultu nejde přečíst, úkoly se nesynchronizovaly.".to_owned());
+    }
     for path in &scanned.unreadable {
         run.fail(format!(
             "{path}: nejde přečíst, úkoly z ní se tentokrát nesynchronizují."
@@ -598,14 +605,21 @@ pub fn run(root: &Path, calendar: &dyn Calendar, options: &Options<'_>) -> Resul
     }
 
     // 4. Pojistka: hromadné mazání je skoro vždy chyba (přesunutá složka, vyprázdněný kalendář).
-    let deletes = plans
+    //    Potvrzení platí jen pro položky, které uživatel viděl; ostatní se posoudí znovu.
+    let confirmed = |link: &Link| options.confirmed_deletes.contains(&link.href);
+    let unconfirmed: Vec<String> = state
+        .links
         .iter()
-        .filter(|p| matches!(p, Plan::DeleteRemote | Plan::CancelLocal(_)))
-        .count();
-    let hold = !options.confirm_deletes
-        && (deletes > UNCONFIRMED_DELETES || deletes * 4 > state.links.len().max(4));
+        .zip(&plans)
+        .filter(|(link, plan)| {
+            matches!(plan, Plan::DeleteRemote | Plan::CancelLocal(_)) && !confirmed(link)
+        })
+        .map(|(link, _)| link.href.clone())
+        .collect();
+    let hold =
+        unconfirmed.len() > UNCONFIRMED_DELETES || unconfirmed.len() * 4 > state.links.len().max(4);
     if hold {
-        run.report.held_deletes = deletes;
+        run.report.held_deletes.clone_from(&unconfirmed);
     }
 
     // 5. Provedení.
@@ -618,7 +632,11 @@ pub fn run(root: &Path, calendar: &dyn Calendar, options: &Options<'_>) -> Resul
         match plan {
             Plan::Skip => kept.push(link),
             Plan::Forget => {}
-            Plan::DeleteRemote | Plan::CancelLocal(_) if hold => kept.push(link),
+            Plan::DeleteRemote | Plan::CancelLocal(_)
+                if hold && unconfirmed.contains(&link.href) =>
+            {
+                kept.push(link);
+            }
             Plan::DeleteRemote => {
                 run.report.deleted_remote += 1;
                 if dry {
@@ -819,7 +837,35 @@ pub fn run(root: &Path, calendar: &dyn Calendar, options: &Options<'_>) -> Resul
         let Some(uid) = todo.text("UID").filter(|u| !u.trim().is_empty()) else {
             continue;
         };
-        if !open(&item) || item.summary.is_empty() {
+        if item.summary.is_empty() {
+            continue;
+        }
+        // Úkol, který už v poznámkách je (jiné zařízení ho nahrálo, nebo se ztratil stav),
+        // se jen sváže; jinak by vznikl podruhé na obou stranách. Rozdíl v ostatních polích
+        // se příště vyřeší jako místní změna: poznámka je zdrojem pravdy.
+        let twin = scanned
+            .tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| !l.taken && l.item.summary == item.summary)
+            .min_by_key(|(_, l)| (l.item != item, l.item.due != item.due))
+            .map(|(at, _)| at);
+        if let Some(at) = twin {
+            let local = &mut scanned.tasks[at];
+            local.taken = true;
+            if !options.dry_run {
+                kept.push(Link {
+                    uid,
+                    href: href.clone(),
+                    etag: etag.clone(),
+                    file: local.file.clone(),
+                    line: local.line,
+                    base: item,
+                });
+            }
+            continue;
+        }
+        if !open(&item) {
             continue;
         }
         run.report.added_local += 1;
@@ -1044,14 +1090,14 @@ mod tests {
             fs::read_to_string(self.dir.path().join(name)).unwrap()
         }
 
-        fn sync_with(&self, calendar: &Fake, confirm: bool, dry_run: bool) -> Report {
+        fn sync_with(&self, calendar: &Fake, confirmed: &[String], dry_run: bool) -> Report {
             let place = |_: &Item| Ok("Prijate.md".to_owned());
             let keep = |file: &str| self.kept.borrow_mut().push(file.to_owned());
             let options = Options {
                 statuses: TaskStatuses::default(),
                 toggle: ToggleOptions::new("2027-01-10".parse().unwrap()),
                 now: 1_800_000_000,
-                confirm_deletes: confirm,
+                confirmed_deletes: confirmed,
                 dry_run,
                 place: &place,
                 keep: &keep,
@@ -1060,7 +1106,7 @@ mod tests {
         }
 
         fn sync(&self, calendar: &Fake) -> Report {
-            self.sync_with(calendar, false, false)
+            self.sync_with(calendar, &[], false)
         }
     }
 
@@ -1221,7 +1267,8 @@ mod tests {
         vault.sync(&calendar);
         vault.write("Plan.md", "- [ ] B\n- [ ] C 📅 2027-01-07\n- [ ] D 📅 2027-01-08\n- [ ] E 📅 2027-01-09\n- [ ] F 📅 2027-01-09\n- [ ] G 📅 2027-01-09\n- [ ] H 📅 2027-01-09\n");
         let report = vault.sync(&calendar);
-        assert_eq!((report.deleted_remote, report.held_deletes), (2, 0));
+        assert_eq!(report.deleted_remote, 2);
+        assert!(report.held_deletes.is_empty());
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         let text = calendar.text();
         assert!(!text.contains("SUMMARY:A") && !text.contains("SUMMARY:B"));
@@ -1240,15 +1287,19 @@ mod tests {
         // Poznámka zmizela (třeba odpojená složka).
         fs::remove_file(vault.dir.path().join("Plan.md")).unwrap();
         let report = vault.sync(&calendar);
-        assert_eq!((report.held_deletes, report.deleted_remote), (8, 0));
+        assert_eq!((report.held_deletes.len(), report.deleted_remote), (8, 0));
         assert_eq!(calendar.hrefs().len(), 8);
         // Po návratu poznámky je zase klid a nic se nesmazalo.
         vault.write("Plan.md", &lines);
         assert!(vault.sync(&calendar).is_quiet());
         // Skutečné smazání projde až s potvrzením.
         fs::remove_file(vault.dir.path().join("Plan.md")).unwrap();
-        let report = vault.sync_with(&calendar, true, false);
-        assert_eq!((report.held_deletes, report.deleted_remote), (0, 8));
+        let held = vault.sync(&calendar).held_deletes;
+        // Potvrzení jen části: zbytek je pořád hromadné mazání a čeká dál.
+        let report = vault.sync_with(&calendar, &held[..2], false);
+        assert_eq!((report.held_deletes.len(), report.deleted_remote), (6, 2));
+        let report = vault.sync_with(&calendar, &held, false);
+        assert_eq!((report.held_deletes.len(), report.deleted_remote), (0, 6));
         assert!(calendar.hrefs().is_empty());
     }
 
@@ -1341,7 +1392,7 @@ mod tests {
         let vault = Vault::new(&[("Plan.md", note)]);
         let calendar = Fake::new();
         calendar.add("novy", "UID:n1\nSUMMARY:Zavolat\nDUE;VALUE=DATE:20270112");
-        let report = vault.sync_with(&calendar, false, true);
+        let report = vault.sync_with(&calendar, &[], true);
         assert_eq!((report.uploaded, report.added_local), (1, 1));
         assert_eq!(calendar.hrefs().len(), 1);
         assert_eq!(vault.read("Plan.md"), note);
@@ -1381,5 +1432,74 @@ mod tests {
         vault.sync(&calendar);
         assert_eq!(calendar.only().get("DUE").unwrap().value, "20270106");
         assert!(vault.sync(&calendar).is_quiet());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_read_is_not_taken_for_deleted_tasks() {
+        use std::os::unix::fs::PermissionsExt;
+        let lines: String = (1..=3)
+            .map(|n| format!("- [ ] \u{da}kol {n} 📅 2027-01-0{n}\n"))
+            .collect();
+        let vault = Vault::new(&[
+            ("Prace/Plan.md", &lines),
+            ("Doma.md", "- [ ] Doma 📅 2027-01-05\n"),
+        ]);
+        let calendar = Fake::new();
+        vault.sync(&calendar);
+        let folder = vault.dir.path().join("Prace");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+        // Pod správcem práva čtení nebrání; pak test nic neověří.
+        let blocked = fs::read_dir(&folder).is_err();
+        let report = vault.sync(&calendar);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        if blocked {
+            assert_eq!(report.deleted_remote, 0);
+            assert!(report.held_deletes.is_empty());
+            assert_eq!(report.errors.len(), 1);
+            assert_eq!(calendar.hrefs().len(), 4);
+        }
+        assert!(vault.sync(&calendar).is_quiet());
+    }
+
+    #[test]
+    fn a_vault_that_cannot_be_read_stops_the_run() {
+        let calendar = Fake::new();
+        let place = |_: &Item| Ok("Prijate.md".to_owned());
+        let keep = |_: &str| {};
+        let options = Options {
+            statuses: TaskStatuses::default(),
+            toggle: ToggleOptions::new("2027-01-10".parse().unwrap()),
+            now: 1_800_000_000,
+            confirmed_deletes: &[],
+            dry_run: false,
+            place: &place,
+            keep: &keep,
+        };
+        let missing = std::env::temp_dir().join("samar-caldav-neexistuje");
+        assert!(run(&missing, &calendar, &options).is_err());
+    }
+
+    #[test]
+    fn a_second_device_links_existing_tasks_instead_of_doubling_them() {
+        let note = "- [ ] N\u{e1}kup 📅 2027-01-05\n- [x] Hotov\u{e9} 📅 2027-01-02 ✅ 2027-01-02\n- [ ] Jen tady 📅 2027-01-07\n";
+        let first = Vault::new(&[(
+            "Plan.md",
+            "- [ ] N\u{e1}kup 📅 2027-01-05\n- [ ] Hotov\u{e9} 📅 2027-01-02\n",
+        )]);
+        let calendar = Fake::new();
+        first.sync(&calendar);
+        // Druhé zařízení má stejné poznámky (přišly synchronizací souborů), ale žádné vazby.
+        let second = Vault::new(&[("Plan.md", note)]);
+        let report = second.sync(&calendar);
+        assert_eq!((report.added_local, report.uploaded), (0, 1));
+        assert_eq!(second.read("Plan.md"), note);
+        assert_eq!(calendar.hrefs().len(), 3);
+        // Rozdíl (tady hotovo, ve službě otevřeno) se dorovná podle poznámky.
+        let report = second.sync(&calendar);
+        assert_eq!((report.changed_remote, report.changed_local), (1, 0));
+        assert!(calendar.text().contains("STATUS:COMPLETED"));
+        assert_eq!(second.read("Plan.md"), note);
+        assert!(second.sync(&calendar).is_quiet());
     }
 }
