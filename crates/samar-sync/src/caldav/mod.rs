@@ -1,6 +1,7 @@
 //! Synchronizace úkolů s kalendářovou službou přes CalDAV: úkol s termínem je ve službě položka
 //! `VTODO`. Zdrojem pravdy zůstávají poznámky; vazba úkolu na položku se drží mimo jejich text.
 
+pub mod client;
 pub mod ical;
 pub mod item;
 
