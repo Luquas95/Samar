@@ -155,9 +155,14 @@ impl Item {
         let mut scheduled = date("X-SAMAR-SCHEDULED");
         let mut start = dtstart.clone();
         // Bez data začátku nese `DTSTART` plánované datum; změna ve službě se tedy týká jeho.
-        if todo.get("X-SAMAR-DTSTART").is_some() {
-            start = None;
-            scheduled = dtstart;
+        match todo.text("X-SAMAR-DTSTART").as_deref().map(str::trim) {
+            // Začátek doplněný jen kvůli opakování (kopie termínu) úkolu nepatří.
+            Some("DUE") => start = None,
+            Some(_) => {
+                start = None;
+                scheduled = dtstart;
+            }
+            None => {}
         }
         let recurrence = match todo.text("X-SAMAR-RECURRENCE") {
             Some(text) if one_line(&text).is_some() => one_line(&text),
@@ -230,6 +235,7 @@ impl Item {
         if current.recurrence != self.recurrence {
             self.write_recurrence(todo);
         }
+        anchor_recurrence(todo);
         let changed = *todo != before;
         if changed {
             todo.set("LAST-MODIFIED", "", stamp);
@@ -282,6 +288,31 @@ impl Item {
                 todo.set_text("X-SAMAR-RECURRENCE", text);
             }
         }
+    }
+}
+
+/// Opakování (`RRULE`) musí mít podle RFC 5545 začátek `DTSTART`. Úkol bez data začátku
+/// i plánovaného data ho dostane jako kopii termínu se značkou, podle které se při čtení
+/// nebere za začátek úkolu; kopie se drží v souladu s termínem a s opakováním i mizí.
+fn anchor_recurrence(todo: &mut Todo) {
+    let borrowed = todo
+        .text("X-SAMAR-DTSTART")
+        .is_some_and(|mark| mark.trim() == "DUE");
+    let wanted = todo.get("RRULE").is_some() && (borrowed || todo.get("DTSTART").is_none());
+    match todo.get("DUE").filter(|_| wanted) {
+        Some(due) => {
+            if todo.get("DTSTART").as_ref() != Some(&due) {
+                todo.set("DTSTART", &due.params, &due.value);
+            }
+            if !borrowed {
+                todo.set("X-SAMAR-DTSTART", "", "DUE");
+            }
+        }
+        None if borrowed => {
+            todo.remove("DTSTART");
+            todo.remove("X-SAMAR-DTSTART");
+        }
+        None => {}
     }
 }
 
@@ -370,6 +401,29 @@ mod tests {
         let read = Item::from_todo(&todo);
         assert_eq!(read.scheduled.as_deref(), Some("2027-01-04"));
         assert_eq!(read.start, None);
+    }
+
+    #[test]
+    fn a_recurring_task_without_a_start_borrows_it_from_the_due_date() {
+        let line = "- [ ] Z\u{e1}lohy 🔁 every week 📅 2027-01-08";
+        let mut todo = sent(line);
+        let text = todo.render();
+        assert!(text.contains("DTSTART;VALUE=DATE:20270108\r\n"), "{text}");
+        assert!(text.contains("X-SAMAR-DTSTART:DUE\r\n"));
+        assert_eq!(Item::from_todo(&todo), item(line));
+        // Posun termínu posune i vypůjčený začátek; bez opakování zmizí.
+        item("- [ ] Z\u{e1}lohy 🔁 every week 📅 2027-01-15").apply_to_todo(&mut todo, STAMP);
+        assert!(todo.render().contains("DTSTART;VALUE=DATE:20270115\r\n"));
+        item("- [ ] Z\u{e1}lohy 📅 2027-01-15").apply_to_todo(&mut todo, STAMP);
+        let text = todo.render();
+        assert!(
+            !text.contains("DTSTART") && !text.contains("RRULE"),
+            "{text}"
+        );
+        // Skutečný začátek se nepřepisuje.
+        let own = sent("- [ ] Z\u{e1}lohy 🔁 every week 🛫 2027-01-01 📅 2027-01-08").render();
+        assert!(own.contains("DTSTART;VALUE=DATE:20270101\r\n"));
+        assert!(!own.contains("X-SAMAR-DTSTART"));
     }
 
     #[test]

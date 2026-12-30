@@ -133,7 +133,9 @@ fn xml_escape(text: &str) -> String {
 
 fn status_error(status: u16) -> String {
     match status {
-        401 | 403 => "Server odmítl přihlášení (zkontroluj uživatele a heslo).".to_owned(),
+        401 => "Server odmítl přihlášení (zkontroluj uživatele a heslo).".to_owned(),
+        403 => "Na tuhle adresu server nedovolí zapisovat. Vyber kalendář v Upravit připojení."
+            .to_owned(),
         404 => "Kalendář na serveru není (404).".to_owned(),
         300..=399 => "Server přesměrovává (zkontroluj adresu kalendáře).".to_owned(),
         507 => "Na serveru není místo (507).".to_owned(),
