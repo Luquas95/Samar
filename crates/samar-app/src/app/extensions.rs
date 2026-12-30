@@ -34,6 +34,9 @@ impl ExtensionState {
     }
 }
 
+/// Kde se rozšíření spravují; tím končí hlášky ve stavovém řádku.
+const SETTINGS_PATH: &str = "(Nastavení → Bloky a skripty)";
+
 /// Delší hláška o jediném rozšíření (dlouhý název) by ve stavovém řádku přišla o smysl.
 const SINGLE_CHARS: usize = 90;
 
@@ -47,7 +50,12 @@ fn attention(problems: &[Vec<String>]) -> Option<String> {
         && let [message] = only.as_slice()
         && message.chars().count() <= SINGLE_CHARS
     {
-        return Some(message.clone());
+        // Každá hláška říká, kde se to dá spravit.
+        return Some(if message.contains(SETTINGS_PATH) {
+            message.clone()
+        } else {
+            format!("{} {SETTINGS_PATH}", message.trim_end_matches('.'))
+        });
     }
     let count = samar_core::plural(
         problems.len(),
@@ -55,7 +63,7 @@ fn attention(problems: &[Vec<String>]) -> Option<String> {
         "rozšíření potřebují pozornost",
         "rozšíření potřebuje pozornost",
     );
-    Some(format!("{count} (Nastavení → Bloky a skripty)"))
+    Some(format!("{count} {SETTINGS_PATH}"))
 }
 
 /// Přístup rozšíření k vaultu: poznámky z indexu, čtení a zápis jen `.md` mimo skryté složky.
@@ -475,7 +483,9 @@ mod tests {
         let (dir, mut app) = vault_with(&[("zly", b"text")], config, note);
         let _ = app.open_vault(dir.path());
         let damaged = "Soubor zly.wasm je poškozený nebo to není rozšíření.";
-        assert_eq!(app.notice.as_deref(), Some(damaged));
+        let notice =
+            "Soubor zly.wasm je poškozený nebo to není rozšíření (Nastavení → Bloky a skripty)";
+        assert_eq!(app.notice.as_deref(), Some(notice));
         app.open_note("a.md");
         let _ = app.update(Message::Noop);
         assert_eq!(output(&app), [damaged]);
